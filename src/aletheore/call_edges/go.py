@@ -608,7 +608,7 @@ class _Walker:
         if ident is not None and ident.type in ("generic_type", "index_expression"):
             ident = ident.child_by_field_name("type") or ident.child_by_field_name("operand")
         name_node = ident.child_by_field_name("field") if ident is not None and ident.type == "selector_expression" else ident
-        graph.add(CallEdge(self.f.rel, qual, call.start_point[0] + 1, tgt[1], tgt[3], "resolved", tgt[2], name_node.start_point[1] if name_node is not None else 0))
+        graph.add(CallEdge(self.f.rel, qual, (name_node if name_node is not None else call).start_point[0] + 1, tgt[1], tgt[3], "resolved", tgt[2], name_node.start_point[1] if name_node is not None else 0))
 
 
 class _Scope:

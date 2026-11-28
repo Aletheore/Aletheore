@@ -14,6 +14,13 @@ _BUILTINS = set(dir(builtins))
 _PARSER = Parser(_g.PY_LANGUAGE)
 
 
+def _name_line(call: Node) -> int:
+    fn = call.child_by_field_name("function")
+    if fn is not None and fn.type == "attribute":
+        fn = fn.child_by_field_name("attribute")
+    return (fn if fn is not None else call).start_point[0] + 1
+
+
 def _name_col(call: Node) -> int:
     fn = call.child_by_field_name("function")
     if fn is not None and fn.type == "attribute":
@@ -502,7 +509,7 @@ def _walk_file(f: _File, resolver: _Resolver, graph: CallGraph) -> None:
 
     def emit(node: Node, caller: str, target, confidence: str):
         tf = resolver.files.get(target[0])
-        graph.add(CallEdge(f.rel, caller, node.start_point[0] + 1, target[0], target[1], confidence, tf.lines.get(target[1], 0) if tf else 0, _name_col(node)))
+        graph.add(CallEdge(f.rel, caller, _name_line(node), target[0], target[1], confidence, tf.lines.get(target[1], 0) if tf else 0, _name_col(node)))
 
     def class_ctor(rel: str, cname: str):
         # The class's own __init__ if it has one; otherwise the class itself. An inherited
