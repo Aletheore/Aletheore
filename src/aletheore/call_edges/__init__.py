@@ -38,4 +38,8 @@ def build_call_graph(repo_path, languages=None) -> CallGraph:
         from .java import extract_java
 
         extract_java(repo, graph)
+    if "csharp" in wanted:
+        from .csharp import extract_csharp
+
+        extract_csharp(repo, graph)
     return graph

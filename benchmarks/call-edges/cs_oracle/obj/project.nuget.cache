@@ -1,0 +1,12 @@
+{
+  "version": 2,
+  "dgSpecHash": "uc1BISRUfnQ=",
+  "success": true,
+  "projectFilePath": "/Users/arihantkaul/dev/aletheore-calls/benchmarks/call-edges/cs_oracle/cs_oracle.csproj",
+  "expectedPackageFiles": [
+    "/Users/arihantkaul/.nuget/packages/microsoft.codeanalysis.analyzers/3.3.4/microsoft.codeanalysis.analyzers.3.3.4.nupkg.sha512",
+    "/Users/arihantkaul/.nuget/packages/microsoft.codeanalysis.common/4.12.0/microsoft.codeanalysis.common.4.12.0.nupkg.sha512",
+    "/Users/arihantkaul/.nuget/packages/microsoft.codeanalysis.csharp/4.12.0/microsoft.codeanalysis.csharp.4.12.0.nupkg.sha512"
+  ],
+  "logs": []
+}

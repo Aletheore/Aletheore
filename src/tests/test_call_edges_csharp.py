@@ -1,0 +1,56 @@
+from pathlib import Path
+
+from aletheore.call_edges import build_call_graph
+
+
+def _graph(tmp_path: Path, files: dict[str, str]):
+    for rel, text in files.items():
+        path = tmp_path / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    return build_call_graph(tmp_path, ["csharp"])
+
+
+def _pairs(graph):
+    return {(e.caller, e.callee) for e in graph.edges}
+
+
+def test_unqualified_static_and_typed_receiver_calls_resolve(tmp_path):
+    g = _graph(tmp_path, {
+        "A.cs": "namespace N;\npublic class Util { public static int Twice(int x) => x * 2; }\npublic class Other { public void Go() {} }\npublic class Svc {\n  void Helper() {}\n  void Run(Other o) { Helper(); Util.Twice(2); o.Go(); }\n}\n",
+    })
+    pairs = _pairs(g)
+    assert ("Svc.Run", "Svc.Helper") in pairs
+    assert ("Svc.Run", "Util.Twice") in pairs
+    assert ("Svc.Run", "Other.Go") in pairs
+
+
+def test_generic_types_with_different_arity_are_distinct_and_params_methods_fit(tmp_path):
+    g = _graph(tmp_path, {
+        "A.cs": "namespace N;\npublic class Box { public static void Make() {} }\npublic class Box<T> { public static void Make() {} }\npublic class U {\n  static void P(params int[] xs) {}\n  void Run() { Box.Make(); Box<int>.Make(); P(1, 2, 3); }\n}\n",
+    })
+    lines = {(e.line, e.callee_line) for e in g.edges if e.callee.endswith("Make")}
+    assert lines == {(6, 2), (6, 3)}
+    assert any(e.callee == "U.P" for e in g.edges)
+
+
+def test_overloads_are_chosen_by_argument_type_and_ambiguity_is_left_out(tmp_path):
+    g = _graph(tmp_path, {
+        "A.cs": "namespace N;\npublic class C {\n  void Put(string s) {}\n  void Put(int n) {}\n  void Go(object o) { Put(\"a\"); Put(1); Put(o); }\n}\n",
+    })
+    assert {e.callee_line for e in g.edges if e.callee == "C.Put"} == {3, 4}
+
+
+def test_inactive_preprocessor_branches_and_explicit_interface_members_are_ignored(tmp_path):
+    g = _graph(tmp_path, {
+        "A.cs": "namespace N;\npublic interface I { void Go(); }\npublic class C : I {\n#if NEVER\n  void Pick() {}\n#else\n  void Pick(int x) {}\n#endif\n  void I.Go() {}\n  void Run() { Pick(1); }\n}\n",
+    })
+    assert ("C.Run", "C.Pick") in _pairs(g)
+    assert not any(e.callee == "C.Go" for e in g.edges)
+
+
+def test_implicit_default_constructor_points_at_the_type(tmp_path):
+    g = _graph(tmp_path, {
+        "A.cs": "namespace N;\npublic class K { }\npublic class U { object M() => new K(); }\n",
+    })
+    assert ("U.M", "K.<init>") in _pairs(g)

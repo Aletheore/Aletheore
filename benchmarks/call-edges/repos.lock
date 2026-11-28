@@ -1,3 +1,8 @@
+AutoMapper https://github.com/AutoMapper/AutoMapper 79d10deec5881a617c38e7373f354694044bf83d
+FluentValidation https://github.com/FluentValidation/FluentValidation 5903fa65863ec66dabf10646b9c09b33130a03e8
+Humanizer https://github.com/Humanizr/Humanizer 4574b93883bf48e3f0f3bca73297054537317ab2
+Newtonsoft.Json https://github.com/JamesNK/Newtonsoft.Json 52fa3aef1f2cadcd3a3f874251eddc98d3efbbaa
+Polly https://github.com/App-vNext/Polly b00fab782b8021b944034cb2f199dd2c0a20b7eb
 attrs https://github.com/python-attrs/attrs af29c2a4a6f6a874a7b9c5873f5222d131a1f8d2
 axios https://github.com/axios/axios 307610704699ba531ded4c3cb22b2806af57f646
 chi https://github.com/go-chi/chi c64ed7d6635f33a8b2feaff7dcfa55677023ac7d
@@ -23,6 +28,7 @@ pluggy https://github.com/pytest-dev/pluggy baa68a21ffe26127eefd4a30b45c42c3707c
 pydantic-core https://github.com/pydantic/pydantic-core 383eb95a19433754c0cecf7025b50c26b6d97a36
 requests https://github.com/psf/requests 3c7baaa05ab4aa49cc819ce3a819d260de19c157
 rich https://github.com/Textualize/rich 3a109ccdffe5b2d0e30684a304fbd388e99ce57b
+serilog https://github.com/serilog/serilog 43105b35095337d77f022561a8f2d3db2f9a7937
 typer https://github.com/tiangolo/typer 6d6383fca42f7f451cc04c49b7bf828e18245a53
 viper https://github.com/spf13/viper 528f7416c4b56a4948673984b190bf8713f0c3c4
 zap https://github.com/uber-go/zap 4892335e05f14bce8a98a69a577fcf3844a42623

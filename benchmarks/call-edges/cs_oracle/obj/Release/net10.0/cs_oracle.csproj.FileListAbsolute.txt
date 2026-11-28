@@ -1,0 +1,17 @@
+/tmp/cs_oracle/cs_oracle
+/tmp/cs_oracle/cs_oracle.deps.json
+/tmp/cs_oracle/cs_oracle.runtimeconfig.json
+/tmp/cs_oracle/cs_oracle.dll
+/tmp/cs_oracle/cs_oracle.pdb
+/Users/arihantkaul/dev/aletheore-calls/benchmarks/call-edges/cs_oracle/obj/Release/net10.0/cs_oracle.csproj.AssemblyReference.cache
+/Users/arihantkaul/dev/aletheore-calls/benchmarks/call-edges/cs_oracle/obj/Release/net10.0/cs_oracle.GeneratedMSBuildEditorConfig.editorconfig
+/Users/arihantkaul/dev/aletheore-calls/benchmarks/call-edges/cs_oracle/obj/Release/net10.0/cs_oracle.AssemblyInfoInputs.cache
+/Users/arihantkaul/dev/aletheore-calls/benchmarks/call-edges/cs_oracle/obj/Release/net10.0/cs_oracle.AssemblyInfo.cs
+/Users/arihantkaul/dev/aletheore-calls/benchmarks/call-edges/cs_oracle/obj/Release/net10.0/cs_oracle.csproj.CoreCompileInputs.cache
+/Users/arihantkaul/dev/aletheore-calls/benchmarks/call-edges/cs_oracle/obj/Release/net10.0/cs_oracle.sourcelink.json
+/Users/arihantkaul/dev/aletheore-calls/benchmarks/call-edges/cs_oracle/obj/Release/net10.0/cs_oracle.csproj.Up2Date
+/Users/arihantkaul/dev/aletheore-calls/benchmarks/call-edges/cs_oracle/obj/Release/net10.0/cs_oracle.dll
+/Users/arihantkaul/dev/aletheore-calls/benchmarks/call-edges/cs_oracle/obj/Release/net10.0/refint/cs_oracle.dll
+/Users/arihantkaul/dev/aletheore-calls/benchmarks/call-edges/cs_oracle/obj/Release/net10.0/cs_oracle.pdb
+/Users/arihantkaul/dev/aletheore-calls/benchmarks/call-edges/cs_oracle/obj/Release/net10.0/cs_oracle.genruntimeconfig.cache
+/Users/arihantkaul/dev/aletheore-calls/benchmarks/call-edges/cs_oracle/obj/Release/net10.0/ref/cs_oracle.dll
