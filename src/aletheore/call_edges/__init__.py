@@ -26,4 +26,8 @@ def build_call_graph(repo_path, languages=None) -> CallGraph:
         from .python import extract_python
 
         extract_python(repo, graph)
+    if "go" in wanted:
+        from .go import extract_go
+
+        extract_go(repo, graph)
     return graph
