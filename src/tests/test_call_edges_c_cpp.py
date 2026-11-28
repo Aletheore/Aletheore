@@ -1,0 +1,53 @@
+from pathlib import Path
+
+from aletheore.call_edges import build_call_graph
+
+
+def _graph(tmp_path: Path, lang: str, files: dict[str, str]):
+    for rel, text in files.items():
+        path = tmp_path / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    return build_call_graph(tmp_path, [lang])
+
+
+def _pairs(g):
+    return {(e.caller, e.callee, e.callee_file) for e in g.edges}
+
+
+def test_c_calls_resolve_to_static_then_unique_global_definitions(tmp_path):
+    g = _graph(tmp_path, "c", {
+        "a.c": "static int helper(int x) { return x; }\nint api(void) { return helper(1); }\n",
+        "b.c": "int api(void);\nstatic int helper(int x) { return x + 1; }\nint use(void) { return api() + helper(2); }\n",
+    })
+    pairs = _pairs(g)
+    assert ("api", "helper", "a.c") in pairs
+    assert ("use", "api", "a.c") in pairs and ("use", "helper", "b.c") in pairs
+
+
+def test_c_function_pointers_macros_and_conditional_definitions_are_not_linked(tmp_path):
+    g = _graph(tmp_path, "c", {
+        "a.c": "#define MAC(x) real(x)\nint real(int x) { return x; }\nint f(int (*real2)(int)) { return real2(1) + MAC(2); }\n"
+               "#ifdef X\nstatic int g(void) { return 1; }\n#else\nstatic int g(void) { return 2; }\n#endif\nint h(void) { return g(); }\n",
+    })
+    assert not any(e.caller in ("f", "h") for e in g.edges)
+
+
+def test_cpp_methods_namespaces_and_declared_receivers(tmp_path):
+    g = _graph(tmp_path, "cpp", {
+        "a.cpp": (
+            "namespace n {\nint helper(int a) { return a; }\nclass Foo {\n public:\n  int bar(int x) const;\n  int inl() { return bar(1) + helper(2); }\n};\n"
+            "int Foo::bar(int x) const { return x; }\n}\n"
+            "int run(n::Foo& f, n::Foo* p) { return f.bar(1) + p->bar(2) + n::helper(3); }\n"
+        ),
+    })
+    pairs = {(e.caller, e.callee) for e in g.edges}
+    assert ("Foo::inl", "Foo::bar") in pairs and ("Foo::inl", "helper") in pairs
+    assert ("run", "Foo::bar") in pairs and ("run", "helper") in pairs
+
+
+def test_cpp_overloads_with_the_same_arity_are_left_unresolved(tmp_path):
+    g = _graph(tmp_path, "cpp", {
+        "a.cpp": "void put(int a) {}\nvoid put(const char* s) {}\nvoid run() { put(1); }\n",
+    })
+    assert not g.edges

@@ -9,6 +9,7 @@ Each call edge is scored against an independent oracle that shares no resolution
 | TypeScript / JavaScript | the TypeScript checker | `ts_oracle/oracle.js` | `score_ts.py` |
 | Java | javac attribution (`com.sun.source`) | `java_oracle/Oracle.java` | `score_java.py` |
 | Rust | rust-analyzer LSIF export (`brew install rust-analyzer`) | `oracle_rust.py` | `score_rust.py` |
+| C / C++ | libclang (`pip install libclang`), targets matched by clang USR | `oracle_clang.py` | `score_c.py`, `score_cpp.py` |
 | C# | Roslyn semantic model | `cs_oracle/Program.cs` | `score_cs.py` |
 
 Matching key: call-site file, line and column of the callee name, plus the callee's file and definition line.

@@ -18,9 +18,13 @@ SETS = {
     "typescript": ("ts", "score_ts.py", [("ky", "dev"), ("hono", "dev"), ("zod", "dev"), ("commander.js", "held"), ("fastify", "held"), ("axios", "held"), ("redux", "fresh"), ("uuid", "fresh"), ("turndown", "fresh")]),
     "java": ("java", "score_java.py", [("gson", "dev"), ("jsoup", "dev"), ("javapoet", "dev"), ("commons-cli", "held"), ("commons-codec", "held"), ("commons-csv", "held"), ("jackson-core", "fresh"), ("commons-io", "fresh"), ("commons-collections", "fresh")]),
     "rust": ("rs", "score_rust.py", [("fd", "dev"), ("mini-redis", "dev"), ("ripgrep", "dev"), ("bat", "dev"), ("anyhow", "fresh"), ("log", "fresh"), ("hyperfine", "fresh")]),
+    "c": ("c", "score_c.py", [("lua", "dev"), ("cJSON", "dev"), ("zlib", "dev"), ("sds", "fresh"), ("inih", "fresh"), ("parson", "fresh")]),
+    "cpp": ("cpp", "score_cpp.py", [("fmt", "dev"), ("spdlog", "dev"), ("CLI11", "dev"), ("cxxopts", "dev")]),
     "csharp": ("cs", "score_cs.py", [("FluentValidation", "dev"), ("Polly", "dev"), ("Humanizer", "dev"), ("AutoMapper", "held"), ("serilog", "held"), ("Newtonsoft.Json", "held"), ("Dapper", "fresh"), ("MediatR", "fresh"), ("GuardClauses", "fresh")]),
 }
 BUILD = {
+    "c": lambda r, out: [sys.executable, str(here / "oracle_clang.py"), str(repos / r), str(out), "c"],
+    "cpp": lambda r, out: [sys.executable, str(here / "oracle_clang.py"), str(repos / r), str(out), "cpp"],
     "rust": lambda r, out: [sys.executable, str(here / "oracle_rust.py"), str(repos / r), str(out)],
     "python": lambda r, out: [sys.executable, str(here / "oracle_python.py"), str(repos / r), str(out)],
     "typescript": lambda r, out: ["node", "--max-old-space-size=6000", str(here / "ts_oracle/oracle.js"), str(repos / r), str(out)],
