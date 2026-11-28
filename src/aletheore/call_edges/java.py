@@ -632,7 +632,7 @@ class _Walker:
         name_n = call.child_by_field_name("name")
         obj = call.child_by_field_name("object")
         args_n = call.child_by_field_name("arguments")
-        args = list(args_n.named_children) if args_n is not None else []
+        args = [a for a in args_n.named_children if a.type not in ("line_comment", "block_comment")] if args_n is not None else []
         name = _t(src, name_n)
         cands = None
         if obj is None:
@@ -688,6 +688,23 @@ class _Walker:
         if picked is None:
             return None
         return picked[0], picked[1], name_n
+
+    def is_external(self, call: Node, env: "_Scope") -> bool:
+        obj = call.child_by_field_name("object")
+        if obj is None:
+            return False
+        if obj.type in ("identifier", "field_access"):
+            if self.as_type(obj, env):
+                return False
+            if obj.type == "identifier":
+                n = _t(self.src, obj)
+                found, ty = env.lookup(n)
+                if found:
+                    return isinstance(ty, str) and ty.startswith("prim:")
+                if n in self.f.singles and self.f.singles[n] not in self.ctx.types:
+                    return True
+        ty = self.type_of(obj, env)
+        return isinstance(ty, str) and ty.startswith("prim:")
 
     def anon_ok(self, t: _Type) -> bool:
         return not self.has_unknown_super(t)
@@ -859,7 +876,7 @@ class _Walker:
             self.ctx.graph.call_sites += 1
             r = self.resolve_call(n, env)
             if r is None:
-                self.ctx.graph.unresolved += 1
+                self.ctx.graph.miss(self.is_external(n, env))
             else:
                 self.emit(n, caller, r[0], r[1], r[2])
         for c in n.children:
@@ -879,7 +896,7 @@ class _Walker:
             return
         tt = self.ctx.types[fqn]
         args_n = n.child_by_field_name("arguments")
-        args = list(args_n.named_children) if args_n is not None else []
+        args = [a for a in args_n.named_children if a.type not in ("line_comment", "block_comment")] if args_n is not None else []
         if not tt.ctors:
             g.unresolved += 1  # implicit default constructor: nothing declared to point at
             return
@@ -909,7 +926,7 @@ class _Walker:
             g.unresolved += 1
             return
         args_n = n.child_by_field_name("arguments")
-        picked = self.pick(target.ctors, list(args_n.named_children) if args_n is not None else [], env)
+        picked = self.pick(target.ctors, [a for a in args_n.named_children if a.type not in ("line_comment", "block_comment")] if args_n is not None else [], env)
         if picked is None:
             g.unresolved += 1
             return

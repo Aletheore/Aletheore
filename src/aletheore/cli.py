@@ -181,6 +181,7 @@ QUERY_KIND_GROUPS: dict[str, list[str]] = {
         "dead-code",
         "schema",
         "ast-pattern",
+        "calls",
     ],
     "Security": ["secrets", "vulnerabilities", "licenses", "static-analysis"],
     "Runtime": ["endpoints", "database", "infrastructure", "environment-variables", "error-handling"],
@@ -1046,6 +1047,7 @@ def _index(repo_path: str) -> int:
 
 
 _QUERY_TARGET_HINTS = {
+    "calls": "a repo-relative file path, optionally FILE:SYMBOL, e.g. src/app.py:Server.handle",
     "imports": "a repo-relative file path, e.g. src/app.py",
     "imported-by": "a repo-relative file path, e.g. src/app.py",
     "symbols": "a repo-relative file path, e.g. src/app.py",
@@ -1187,6 +1189,14 @@ def _query(
         return 0
 
     repo = Path(repo_path).resolve()
+    if kind == "calls":
+        if target is None:
+            print("error: query type 'calls' requires a repo-relative file path (aletheore query calls src/app.py:handle)", file=sys.stderr)
+            return 1
+        from aletheore.call_edges.query import find_calls
+
+        _print_query_result(find_calls(repo, target, symbol))
+        return 0
     evidence = _load_evidence_or_exit(repo)
 
     if kind == "symbol-source":
@@ -2392,7 +2402,7 @@ def _query_flow(kwargs: dict) -> bool:
         start = [row.key for row in rows].index(picked.key)
         kind = picked.key
         required = QUERY_FUNCTIONS.get(kind, (None, False))[1] or kind in (
-            "answer", "search-codebase", "symbol-source", "ast-pattern"
+            "answer", "search-codebase", "symbol-source", "ast-pattern", "calls"
         )
         target = None
         if required or kind not in ("schema", "changes"):
@@ -3160,7 +3170,7 @@ def query(
             "For 'secrets' it is a file-path filter, not a keyword: there is no 'all'"
         ),
     ),
-    symbol: Optional[str] = typer.Argument(None, help="symbol name for 'symbol-source'"),
+    symbol: Optional[str] = typer.Argument(None, help="symbol name for 'symbol-source' or 'calls'"),
     repo_path: str = typer.Option(".", "--path", help="repository path"),
     full: bool = typer.Option(
         False, "--full", help="show the full raw diff instead of the curated summary (only 'changes')"

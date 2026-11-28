@@ -54,3 +54,13 @@ def test_implicit_default_constructor_points_at_the_type(tmp_path):
         "A.cs": "namespace N;\npublic class K { }\npublic class U { object M() => new K(); }\n",
     })
     assert ("U.M", "K.<init>") in _pairs(g)
+
+
+def test_preprocessor_symbols_can_be_defined(tmp_path):
+    (tmp_path / "A.cs").write_text(
+        "namespace N;\npublic class C {\n#if FAST\n  void Pick(int x) {}\n#else\n  void Pick(string s) {}\n#endif\n  void Run() { Pick(1); }\n}\n"
+    )
+    off = build_call_graph(tmp_path, ["csharp"])
+    on = build_call_graph(tmp_path, ["csharp"], csharp_defines=["FAST"])
+    assert {e.callee_line for e in off.edges} == {6}
+    assert {(e.caller, e.callee_line) for e in on.edges} == {("C.Run", 4)}

@@ -17,8 +17,9 @@ def main() -> None:
     ap.add_argument("--callers", help="FILE[:SYMBOL] whose callers to list")
     ap.add_argument("--callees", help="FILE[:SYMBOL] whose callees to list")
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--csharp-define", action="append", default=[], help="treat this #if symbol as defined (repeatable)")
     args = ap.parse_args()
-    graph = build_call_graph(args.repo, args.language or ["python", "go", "typescript", "java", "csharp"])
+    graph = build_call_graph(args.repo, args.language or ["python", "go", "typescript", "java", "csharp"], args.csharp_define)
     edges = sorted(graph.edges, key=lambda e: (e.caller_file, e.line, e.col))
     if args.callers:
         edges = [e for e in edges if _match(args.callers, e.callee_file, e.callee)]

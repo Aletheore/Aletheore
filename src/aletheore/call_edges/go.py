@@ -590,6 +590,21 @@ class _Walker:
             return self.result_types(tgt[4], tgt[5])
         return None
 
+    def is_external(self, fn: Node, env: "_Scope") -> bool:
+        while fn is not None and fn.type == "parenthesized_expression":
+            fn = fn.named_children[0] if fn.named_children else None
+        if fn is None:
+            return False
+        if fn.type == "identifier":
+            n = _t(self.src, fn)
+            return n in _BUILTIN_FUNCS and not env.lookup(n)[0]
+        if fn.type == "selector_expression":
+            op = fn.child_by_field_name("operand")
+            if op is not None and op.type == "identifier":
+                n = _t(self.src, op)
+                return not env.lookup(n)[0] and n in self.f.imports and self.f.imports[n] is None
+        return False
+
     # ---------- emit ----------
     def one_call(self, call: Node, qual: str, env: "_Scope", graph: CallGraph) -> None:
         fn = call.child_by_field_name("function")
@@ -600,7 +615,7 @@ class _Walker:
         graph.call_sites += 1
         tgt = self.callee_target(call, env)
         if tgt is None:
-            graph.unresolved += 1
+            graph.miss(self.is_external(fn, env))
             return
         ident = fn
         while ident is not None and ident.type == "parenthesized_expression":

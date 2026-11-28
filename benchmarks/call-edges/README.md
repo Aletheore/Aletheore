@@ -19,3 +19,29 @@ the TypeScript oracle loads one program per repo.
 
 Repos are pinned by the clone's HEAD at run time (`~/dev/callbench/repos`). Dev repos were read for misses.
 Held-out repos were scored without reading their misses (typer, attrs, rich; gitleaks, fzf, cli; commander, fastify, axios; commons-cli, commons-codec, commons-csv; AutoMapper, serilog, Newtonsoft.Json).
+
+## Reproducing
+
+```sh
+./fetch_repos.sh                                   # clones every repo in repos.lock at its pinned SHA
+pip install jedi                                   # Python oracle
+(cd go_oracle && go build -o /tmp/go_oracle .)     # Go oracle
+(cd ts_oracle && npm install typescript@5.6.3)     # TypeScript oracle
+javac -d /tmp/java_oracle java_oracle/Oracle.java  # Java oracle
+(cd cs_oracle && dotnet build -c Release -o /tmp/cs_oracle)  # C# oracle
+python run_all.py                                  # builds missing truth, scores every repo, rewrites RESULTS.md
+```
+
+## Roles and honesty notes
+
+- `dev`: misses were read and the extractor was tuned on them.
+- `held`: scored without reading misses at first. Some were touched afterwards: attrs (the oracle was changed after it
+  failed there) and Newtonsoft.Json (generic parser bugs were fixed after its wrong edges were shown). Treat their numbers
+  as optimistic. commons-cli/codec/csv, AutoMapper, serilog, gitleaks, fzf, cli, commander, fastify, axios, typer and rich
+  were not tuned on.
+- `fresh`: added after the audit and scored once before any change. GuardClauses (C#, 0.957 on first run) and
+  jackson-core (Java, 0.998) exposed two real bugs, both fixed afterwards: overloads that differ only by generic
+  constraints, and comments inside argument lists being counted as arguments. Their current numbers are post-fix.
+- Counters: `call_sites = edges + external + unresolved` up to edges shared by several sites. `external` means the target
+  is provably outside the repo (non-repo import, builtin, external receiver type); `unresolved` is everything else.
+- C# `#if` branches are evaluated with no symbols defined unless `csharp_defines` / `--csharp-define` is given.

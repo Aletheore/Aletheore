@@ -18,9 +18,17 @@ class CallEdge:
 @dataclass
 class CallGraph:
     edges: set[CallEdge] = field(default_factory=set)
-    call_sites: int = 0      # call expressions seen inside a caller
-    unresolved: int = 0      # call sites that produced no edge
-    external: int = 0        # call sites whose target is provably outside the repo or a builtin
+    call_sites: int = 0      # call expressions seen inside a caller; == edges + external + unresolved (an edge may be shared by sites)
+    unresolved: int = 0      # no edge and not provably external: ambiguous, untyped, dynamic
+    external: int = 0        # no edge because the target is provably outside the repo (non-repo import, builtin, external type)
 
     def add(self, edge: CallEdge) -> None:
         self.edges.add(edge)
+
+    def miss(self, external: bool = False) -> None:
+        """Record a call site that produced no edge. `external` only when the target is provably outside the repo
+        (a non-repo import, a builtin, or a receiver whose declared type is not in the repo)."""
+        if external:
+            self.external += 1
+        else:
+            self.unresolved += 1

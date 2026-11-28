@@ -91,3 +91,13 @@ def test_command_line_lists_callers_and_the_default_covers_every_language(tmp_pa
                          env={**__import__("os").environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1])})
     edges = json.loads(out.stdout)["edges"]
     assert {(e["caller"], e["callee"]) for e in edges} == {("g", "f"), ("G", "F")}
+
+
+def test_query_calls_lists_callers_and_callees_without_a_scan(tmp_path):
+    from aletheore.call_edges.query import find_calls
+
+    (tmp_path / "a.py").write_text("def f():\n    return 1\n\n\ndef g():\n    return f()\n\n\ndef h():\n    return g()\n")
+    result = find_calls(tmp_path, "a.py:g")
+    assert [r["caller"] for r in result["callers"]] == ["h"]
+    assert [r["callee"] for r in result["callees"]] == ["f"]
+    assert find_calls(tmp_path, "a.py", "f")["total_callers"] == 1

@@ -11,6 +11,7 @@ from ..scanner import graph as _g
 from .model import CallEdge, CallGraph
 
 _PARSER = Parser(_g.CSHARP_LANGUAGE)
+_DEFINES: frozenset = frozenset()   # conditional-compilation symbols treated as defined during one extraction
 _TYPE_DECLS = ("class_declaration", "struct_declaration", "interface_declaration", "enum_declaration", "record_declaration", "record_struct_declaration")
 _ALIAS = {"String": "string", "Int32": "int", "Int64": "long", "Int16": "short", "Byte": "byte", "SByte": "sbyte", "UInt32": "uint", "UInt64": "ulong",
           "UInt16": "ushort", "Boolean": "bool", "Double": "double", "Single": "float", "Char": "char", "Object": "object", "Decimal": "decimal"}
@@ -81,7 +82,7 @@ def _cond(src: bytes, n: Node | None) -> bool:
         return False
     t = n.type
     if t == "identifier":
-        return False
+        return _t(src, n) in _DEFINES
     if t in ("boolean_literal", "true", "false"):
         return _t(src, n) == "true"
     if t == "parenthesized_expression" and n.named_children:
@@ -213,7 +214,16 @@ def _key(name: str, arity: int) -> str:
     return f"{name}`{arity}" if arity else name
 
 
-def extract_csharp(repo: Path, graph: CallGraph) -> None:
+def extract_csharp(repo: Path, graph: CallGraph, defines=()) -> None:
+    global _DEFINES
+    saved, _DEFINES = _DEFINES, frozenset(defines)
+    try:
+        _extract_csharp(repo, graph)
+    finally:
+        _DEFINES = saved
+
+
+def _extract_csharp(repo: Path, graph: CallGraph) -> None:
     types: dict[str, _Type] = {}
     files: list[_File] = []
     exts: dict[str, list[_M]] = {}
@@ -663,12 +673,14 @@ class _Walker:
         if any(a.type == "argument" and any(c.type == "name_colon" for c in a.children) for a in args):
             return None  # named arguments
         n = len(args)
-        seen, uniq = set(), []
+        seen, uniq = {}, []
         for m in cands:
             k = self.sig_key(m)
             if k in seen:
+                if seen[k] == m.owner and m.tparams:
+                    return None  # same owner, same written signature: overloads told apart only by generic constraints
                 continue
-            seen.add(k)
+            seen[k] = m.owner
             uniq.append(m)
         fitting = [m for m in uniq if self.fits(m, n)]
         if not fitting:
@@ -864,7 +876,7 @@ class _Walker:
         src = self.src
         name = _t(src, name_n)
         args_n = inv.child_by_field_name("arguments")
-        args = list(args_n.named_children) if args_n is not None else []
+        args = [a for a in args_n.named_children if a.type != "comment"] if args_n is not None else []
         cands = None
         if recv is None:
             found, local = env.lookup(name)
@@ -927,6 +939,16 @@ class _Walker:
         if picked is None:
             return None
         return picked[0], picked[1], name_n
+
+    def is_external(self, inv: Node, env: "_Scope") -> bool:
+        parts = self.call_parts(inv)
+        if parts is None or parts[0] is None:
+            return False
+        recv = parts[0]
+        if recv.type in ("identifier", "member_access_expression", "generic_name") and self.as_type(recv, env):
+            return False
+        ty = self.type_of(recv, env)
+        return isinstance(ty, str) and ty.startswith("prim:")
 
     def ext_applies(self, m: _M, recv_ty: str) -> bool:
         ow = self.ctx.types[m.owner]
@@ -1093,7 +1115,7 @@ class _Walker:
             self.ctx.graph.call_sites += 1
             r = self.resolve_call(n, env)
             if r is None:
-                self.ctx.graph.unresolved += 1
+                self.ctx.graph.miss(self.is_external(n, env))
             else:
                 m, conf, name_n = r
                 if m.owner == "":
@@ -1123,7 +1145,7 @@ class _Walker:
             return
         tt = self.ctx.types[fqn]
         args_n = n.child_by_field_name("arguments")
-        args = list(args_n.named_children) if args_n is not None else []
+        args = [a for a in args_n.named_children if a.type != "comment"] if args_n is not None else []
         if not tt.ctors:
             if tt.kind in ("class", "struct") and not args:
                 g.add(CallEdge(self.f.rel, caller, name_n.start_point[0] + 1, tt.files[0].rel, (tt.fqn[len(tt.ns) + 1:] if tt.ns else tt.fqn) + ".<init>", "resolved", tt.line, name_n.start_point[1]))

@@ -845,6 +845,18 @@ class _Walker:
             return (m[0], m[1], m[2], prop_n, m[3], m[4]) if m else None
         return None
 
+    def is_external(self, fn: Node, env: _Scope) -> bool:
+        cur = fn
+        while cur is not None and cur.type in ("member_expression", "call_expression", "parenthesized_expression", "non_null_expression"):
+            cur = cur.child_by_field_name("object") if cur.type == "member_expression" else (cur.child_by_field_name("function") if cur.type == "call_expression" else (cur.named_children[0] if cur.named_children else None))
+        if cur is None or cur.type != "identifier":
+            return False
+        n = _t(self.src, cur)
+        if env.lookup(n)[0]:
+            return False
+        b = self.f.bindings.get(n)
+        return b is not None and b[0] == "ext"
+
     def one_call(self, call: Node, env: _Scope, caller: str, cls, in_fn_expr: bool) -> None:
         graph = self.ctx.graph
         fn = call.child_by_field_name("function")
@@ -854,7 +866,7 @@ class _Walker:
         self.cur_class = None if in_fn_expr else cls
         tgt = self.callee_target(call, env)
         if tgt is None:
-            graph.unresolved += 1
+            graph.miss(self.is_external(fn, env))
             return
         name_node = tgt[3]
         graph.add(CallEdge(self.f.rel, caller, name_node.start_point[0] + 1, tgt[0], tgt[1], "resolved", tgt[2], name_node.start_point[1]))

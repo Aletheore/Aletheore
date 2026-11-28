@@ -16,7 +16,7 @@ from .model import CallEdge, CallGraph
 __all__ = ["CallEdge", "CallGraph", "build_call_graph"]
 
 
-def build_call_graph(repo_path, languages=None) -> CallGraph:
+def build_call_graph(repo_path, languages=None, csharp_defines=()) -> CallGraph:
     from pathlib import Path
 
     repo = Path(repo_path).resolve()
@@ -41,5 +41,5 @@ def build_call_graph(repo_path, languages=None) -> CallGraph:
     if "csharp" in wanted:
         from .csharp import extract_csharp
 
-        extract_csharp(repo, graph)
+        extract_csharp(repo, graph, csharp_defines)
     return graph
