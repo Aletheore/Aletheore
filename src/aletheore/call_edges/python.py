@@ -1,0 +1,722 @@
+"""Python call-edge extraction: scoping + imports + `self`, no name-only guesses."""
+from __future__ import annotations
+
+import builtins
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from tree_sitter import Node, Parser
+
+from ..scanner import graph as _g
+from .model import CallEdge, CallGraph
+
+_BUILTINS = set(dir(builtins))
+_PARSER = Parser(_g.PY_LANGUAGE)
+
+
+def _name_col(call: Node) -> int:
+    fn = call.child_by_field_name("function")
+    if fn is not None and fn.type == "attribute":
+        fn = fn.child_by_field_name("attribute")
+    return fn.start_point[1] if fn is not None else 0
+
+
+def _text(source: bytes, node: Node) -> str:
+    return source[node.start_byte:node.end_byte].decode(errors="ignore")
+
+
+@dataclass
+class _Class:
+    name: str
+    methods: set[str] = field(default_factory=set)
+    attrs: dict[str, list[tuple]] = field(default_factory=dict)  # attr -> [("ctor"|"ann", text) | ("unknown",)]
+    enter_self: bool = False        # __enter__/__aenter__ just returns self
+    bases: list[str] = field(default_factory=list)   # dotted base expressions as written
+
+
+@dataclass
+class _File:
+    rel: str
+    source: bytes
+    root: Node
+    functions: set[str] = field(default_factory=set)       # top-level function names
+    classes: dict[str, _Class] = field(default_factory=dict)
+    # name -> ("module", relfile) | ("symbol", relfile, name) | ("external",)
+    bindings: dict[str, tuple] = field(default_factory=dict)
+    assigned: set[str] = field(default_factory=set)         # module-level plain assignments
+    conditional_defs: set[str] = field(default_factory=set)  # defs/classes inside if/try at module level
+    returns: dict[str, str] = field(default_factory=dict)    # qualified def name -> return annotation text
+    lines: dict[str, int] = field(default_factory=dict)     # qualified def name -> 1-based line
+
+
+def _iter_py_files(repo: Path) -> list[Path]:
+    return sorted(p for p in _g._iter_source_files(repo) if p.suffix == ".py")
+
+
+def _dotted(source: bytes, node: Node) -> str:
+    return _text(source, node).replace(" ", "").replace("\n", "")
+
+
+def _collect_imports(repo, roots, f: _File, scope: Node, abs_path: Path, into: dict[str, tuple]) -> None:
+    source = f.source
+    for node in scope.children:
+        if node.type == "import_statement":
+            for child in node.named_children:
+                if child.type == "aliased_import":
+                    name = child.child_by_field_name("name")
+                    alias = child.child_by_field_name("alias")
+                    dotted = _dotted(source, name)
+                    target, _ = _g._resolve_python_module(repo, dotted, abs_path, roots)
+                    into[_text(source, alias)] = ("module", target) if target else ("external",)
+                elif child.type == "dotted_name":
+                    dotted = _dotted(source, child)
+                    head = dotted.split(".")[0]
+                    # `import a.b.c` binds `a`; deeper segments are resolved at the call site.
+                    target, _ = _g._resolve_python_module(repo, head, abs_path, roots)
+                    into[head] = ("module", target) if target else ("external",)
+        elif node.type == "import_from_statement":
+            module_node = node.child_by_field_name("module_name")
+            if module_node is None:
+                continue
+            dotted = _dotted(source, module_node)
+            target, _ = _g._resolve_python_module(repo, dotted, abs_path, roots)
+            if target is not None and any(c.type == "wildcard_import" for c in node.children):
+                into["*" + target] = ("star", target)
+            names = []
+            for child in node.children_by_field_name("name"):
+                if child.type == "aliased_import":
+                    names.append((_dotted(source, child.child_by_field_name("name")), _text(source, child.child_by_field_name("alias"))))
+                else:
+                    n = _dotted(source, child)
+                    names.append((n, n))
+            for name, bound in names:
+                if target is None:
+                    into[bound] = ("external",)
+                    continue
+                # `from pkg import mod` may name a submodule rather than a symbol.
+                sub, _ = _g._resolve_python_module(repo, f"{dotted}.{name}" if not dotted.endswith(".") else f"{dotted}{name}", abs_path, roots)
+                into[bound] = ("symbol", target, name, sub)
+
+
+def _param_annotations(func: Node, source: bytes) -> dict[str, str]:
+    out: dict[str, str] = {}
+    params = func.child_by_field_name("parameters")
+    for p in (params.named_children if params is not None else []):
+        if p.type in ("typed_parameter", "typed_default_parameter"):
+            ident = next((c for c in p.named_children if c.type == "identifier"), None)
+            ann = p.child_by_field_name("type")
+            if ident is not None and ann is not None:
+                out[_text(source, ident)] = _text(source, ann)
+    return out
+
+
+def _scan_method_attrs(source: bytes, method: Node, cls: "_Class") -> None:
+    params = method.child_by_field_name("parameters")
+    if params is None or not params.named_children:
+        return
+    p0 = params.named_children[0]
+    first = _text(source, p0 if p0.type == "identifier" else (next((c for c in p0.named_children if c.type == "identifier"), p0)))
+    name = _text(source, method.child_by_field_name("name"))
+    ann = _param_annotations(method, source)
+    body = method.child_by_field_name("body")
+    if body is None:
+        return
+    if name in ("__enter__", "__aenter__"):
+        returns = []
+        stack = list(body.children)
+        while stack:
+            n = stack.pop()
+            if n.type in ("function_definition", "class_definition", "lambda"):
+                continue
+            if n.type == "return_statement":
+                returns.append(_text(source, n).strip())
+            stack.extend(n.children)
+        cls.enter_self = bool(returns) and all(r == f"return {first}" for r in returns)
+    stack = list(body.children)
+    while stack:
+        n = stack.pop()
+        if n.type in ("function_definition", "class_definition", "lambda"):
+            continue
+        if n.type == "assignment":
+            left = n.child_by_field_name("left")
+            right = n.child_by_field_name("right")
+            if left is not None and left.type == "attribute" and left.child_by_field_name("object") is not None and left.child_by_field_name("object").type == "identifier" and _text(source, left.child_by_field_name("object")) == first:
+                attr = _text(source, left.child_by_field_name("attribute"))
+                declared = n.child_by_field_name("type")
+                if declared is not None:
+                    cls.attrs.setdefault(attr, []).append(("ann", _text(source, declared)))
+                elif right is None:
+                    pass
+                elif right.type == "none" or (right.type == "identifier" and _text(source, right) == "None"):
+                    pass
+                elif right.type == "call" and right.child_by_field_name("function") is not None and right.child_by_field_name("function").type in ("identifier", "attribute"):
+                    cls.attrs.setdefault(attr, []).append(("ctor", _dotted(source, right.child_by_field_name("function"))))
+                elif right.type == "identifier" and _text(source, right) in ann:
+                    cls.attrs.setdefault(attr, []).append(("ann", ann[_text(source, right)]))
+                else:
+                    cls.attrs.setdefault(attr, []).append(("unknown",))
+        elif n.type == "augmented_assignment":
+            pass
+        stack.extend(n.children)
+
+
+def _index_file(repo, roots, abs_path: Path) -> _File | None:
+    try:
+        source = abs_path.read_bytes()
+    except OSError:
+        return None
+    root = _PARSER.parse(source).root_node
+    f = _File(rel=str(abs_path.relative_to(repo)), source=source, root=root)
+    _collect_imports(repo, roots, f, root, abs_path, f.bindings)
+    for node in root.children:
+        target = node
+        if node.type == "decorated_definition":
+            target = node.child_by_field_name("definition") or node
+        if target.type == "function_definition":
+            fname = _text(source, target.child_by_field_name("name"))
+            f.functions.add(fname)
+            f.lines[fname] = target.start_point[0] + 1
+            rt = target.child_by_field_name("return_type")
+            if rt is not None:
+                f.returns[fname] = _text(source, rt)
+        elif target.type == "class_definition":
+            name = _text(source, target.child_by_field_name("name"))
+            cls = _Class(name)
+            f.lines[name] = target.start_point[0] + 1
+            supers = target.child_by_field_name("superclasses")
+            if supers is not None:
+                for arg in supers.named_children:
+                    if arg.type in ("identifier", "attribute"):
+                        cls.bases.append(_dotted(source, arg))
+            body = target.child_by_field_name("body")
+            for member in (body.children if body else []):
+                m = member
+                if m.type == "decorated_definition":
+                    m = m.child_by_field_name("definition") or m
+                if m.type == "function_definition":
+                    mname = _text(source, m.child_by_field_name("name"))
+                    cls.methods.add(mname)
+                    f.lines[f"{name}.{mname}"] = m.start_point[0] + 1
+                    rt = m.child_by_field_name("return_type")
+                    if rt is not None:
+                        f.returns[f"{name}.{mname}"] = _text(source, rt)
+                    _scan_method_attrs(source, m, cls)
+                elif m.type == "expression_statement":
+                    for c in m.children:
+                        if c.type == "assignment" and c.child_by_field_name("type") is not None and c.child_by_field_name("left") is not None and c.child_by_field_name("left").type == "identifier":
+                            cls.attrs.setdefault(_text(source, c.child_by_field_name("left")), []).append(("ann", _text(source, c.child_by_field_name("type"))))
+            f.classes[name] = cls
+        elif node.type == "expression_statement":
+            for c in node.children:
+                if c.type == "assignment":
+                    left = c.child_by_field_name("left")
+                    if left is not None and left.type == "identifier":
+                        f.assigned.add(_text(source, left))
+        elif node.type in ("if_statement", "try_statement"):
+            # Conditional imports (`try: import x except ImportError`) still bind names.
+            for block in node.children:
+                if block.type in ("block", "else_clause", "except_clause", "elif_clause", "finally_clause"):
+                    inner = block
+                    if block.type != "block":
+                        inner = next((c for c in block.children if c.type == "block"), None)
+                    if inner is not None:
+                        for inner_node in inner.children:
+                            d = inner_node.child_by_field_name("definition") if inner_node.type == "decorated_definition" else inner_node
+                            if d is not None and d.type in ("function_definition", "class_definition"):
+                                f.conditional_defs.add(_text(source, d.child_by_field_name("name")))
+                        extra: dict[str, tuple] = {}
+                        _collect_imports(repo, roots, f, inner, abs_path, extra)
+                        for k, v in extra.items():
+                            f.bindings.setdefault(k, v)
+    return f
+
+
+class _Resolver:
+    def __init__(self, files: dict[str, _File]):
+        self.files = files
+
+    # --- symbol lookup -------------------------------------------------
+    def lookup(self, rel: str, name: str, depth: int = 0):
+        """Resolve `name` as seen at module level of `rel`.
+
+        Returns ("function", rel, name) | ("class", rel, name) | ("module", rel) | None.
+        """
+        f = self.files.get(rel)
+        if f is None or depth > 6:
+            return None
+        if name in f.conditional_defs:
+            return None  # defined conditionally (platform/version fallbacks): which one runs is not static
+        if name in f.functions:
+            return ("function", rel, name)
+        if name in f.classes:
+            return ("class", rel, name)
+        binding = f.bindings.get(name)
+        if binding is None:
+            if not name.startswith("_"):
+                for key, b in f.bindings.items():
+                    if b[0] == "star" and b[1] in self.files:
+                        hit = self.lookup(b[1], name, depth + 1)
+                        if hit is not None:
+                            return hit
+            if rel.endswith("__init__.py"):
+                base = rel[: -len("__init__.py")]
+                for cand in (f"{base}{name}.py", f"{base}{name}/__init__.py"):
+                    if cand in self.files:
+                        return ("module", cand)
+            return None
+        if binding[0] == "module":
+            return ("module", binding[1])
+        if binding[0] == "symbol":
+            _, target, sym, sub = binding
+            hit = self.lookup(target, sym, depth + 1) if target in self.files else None
+            if hit is not None:
+                return hit
+            if sub:
+                return ("module", sub)
+        return None
+
+    def type_ref(self, rel: str, text: str):
+        """Annotation text -> (rel, class) when it names exactly one in-repo class (Optional/| None unwrapped)."""
+        t = text.strip().strip("\"'")
+        for wrap in ("Optional[", "typing.Optional["):
+            if t.startswith(wrap) and t.endswith("]"):
+                t = t[len(wrap):-1]
+        parts = [x.strip() for x in t.split("|")]
+        parts = [x for x in parts if x != "None"]
+        if len(parts) != 1 or not parts[0] or any(c in parts[0] for c in "[](), "):
+            return None
+        names = parts[0].strip("\"'").split(".")
+        hit = self.lookup(rel, names[0])
+        for part in names[1:]:
+            if hit and hit[0] == "module":
+                hit = self.lookup(hit[1], part)
+            else:
+                return None
+        return (hit[1], hit[2]) if hit and hit[0] == "class" else None
+
+    def attr_type(self, rel: str, cls: str, attr: str, depth: int = 0):
+        """Class of `self.<attr>` when every assignment agrees on one in-repo class."""
+        f = self.files.get(rel)
+        c = f.classes.get(cls) if f else None
+        if c is None or depth > 5:
+            return None
+        found = set()
+        if attr in c.attrs:
+            for desc in c.attrs[attr]:
+                if desc[0] == "unknown":
+                    return None
+                if desc[0] == "ann":
+                    ref = self.type_ref(rel, desc[1])
+                else:
+                    ref = None
+                    parts = desc[1].split(".")
+                    hit = self.lookup(rel, parts[0])
+                    for part in parts[1:]:
+                        hit = self.lookup(hit[1], part) if hit and hit[0] == "module" else None
+                    if hit and hit[0] == "class":
+                        ref = (hit[1], hit[2])
+                if ref is None:
+                    return None
+                found.add(ref)
+            return found.pop() if len(found) == 1 else None
+        bases = []
+        for base in c.bases:
+            parts = base.split(".")
+            hit = self.lookup(rel, parts[0])
+            for part in parts[1:]:
+                hit = self.lookup(hit[1], part) if hit and hit[0] == "module" else None
+            if hit and hit[0] == "class":
+                r = self.attr_type(hit[1], hit[2], attr, depth + 1)
+                if r:
+                    bases.append(r)
+        return bases[0] if len(set(bases)) == 1 else None
+
+    def method(self, rel: str, cls: str, name: str, depth: int = 0):
+        """Find `name` on class `cls` of file `rel`, walking in-repo bases. -> (rel, qual) | None"""
+        f = self.files.get(rel)
+        if f is None or depth > 6:
+            return None
+        c = f.classes.get(cls)
+        if c is None:
+            return None
+        if name in c.methods:
+            return (rel, f"{cls}.{name}")
+        found = []
+        for base in c.bases:
+            parts = base.split(".")
+            hit = self.lookup(rel, parts[0])
+            for part in parts[1:]:
+                if hit and hit[0] == "module":
+                    hit = self.lookup(hit[1], part)
+            if hit and hit[0] == "class":
+                m = self.method(hit[1], hit[2], name, depth + 1)
+                if m:
+                    found.append(m)
+        # Multiple bases defining the same name: MRO would decide, so stay silent.
+        return found[0] if len(found) == 1 else None
+
+
+def _own_names(func: Node, source: bytes) -> tuple[set[str], dict[str, list[Node]], dict[str, int], dict[str, Node]]:
+    """Names bound inside `func` (params + any binding statement) and its plain `x = Call()` assignments."""
+    bound: set[str] = set()
+    assigns: dict[str, list[Node]] = {}
+    counts: dict[str, int] = {}
+    withs: dict[str, Node] = {}
+    params = func.child_by_field_name("parameters")
+    if params is not None:
+        for p in params.named_children:
+            node = p
+            while node is not None and node.type not in ("identifier",):
+                if node.type in ("typed_parameter", "default_parameter", "typed_default_parameter", "list_splat_pattern", "dictionary_splat_pattern"):
+                    inner = node.child_by_field_name("name") or next((c for c in node.named_children if c.type == "identifier"), None)
+                    node = inner
+                else:
+                    node = None
+            if node is not None:
+                bound.add(_text(source, node))
+
+    def targets(n: Node):
+        if n.type == "identifier":
+            bound.add(_text(source, n))
+            counts[_text(source, n)] = counts.get(_text(source, n), 0) + 1
+        elif n.type in ("pattern_list", "tuple_pattern", "list_pattern", "list_splat_pattern", "parenthesized_expression", "tuple"):
+            for c in n.named_children:
+                targets(c)
+
+    stack = list(func.child_by_field_name("body").children) if func.child_by_field_name("body") else []
+    while stack:
+        n = stack.pop()
+        if n.type in ("function_definition", "class_definition"):
+            nm = n.child_by_field_name("name")
+            if nm is not None:
+                bound.add(_text(source, nm))
+            continue  # their own bodies bind their own names
+        if n.type == "assignment":
+            left = n.child_by_field_name("left")
+            if left is not None:
+                targets(left)
+                if left.type == "identifier":
+                    assigns.setdefault(_text(source, left), []).append(n)
+        elif n.type in ("augmented_assignment",):
+            left = n.child_by_field_name("left")
+            if left is not None:
+                targets(left)
+        elif n.type in ("for_statement", "for_in_clause"):
+            left = n.child_by_field_name("left")
+            if left is not None:
+                targets(left)
+        elif n.type == "as_pattern":
+            alias = n.child_by_field_name("alias")
+            if alias is not None:
+                for c in alias.named_children or [alias]:
+                    targets(c)
+                inner = alias.named_children[0] if alias.named_children else alias
+                if inner.type == "identifier" and n.parent is not None and n.parent.type == "with_item" and n.named_children:
+                    withs[_text(source, inner)] = n.named_children[0]
+        elif n.type in ("global_statement", "nonlocal_statement"):
+            for c in n.named_children:
+                bound.add(("!" + _text(source, c)))  # marker: not a local binding
+        elif n.type == "named_expression":
+            nm = n.child_by_field_name("name")
+            if nm is not None:
+                targets(nm)
+        elif n.type in ("import_statement", "import_from_statement"):
+            for c in n.named_children:
+                if c.type == "aliased_import":
+                    a = c.child_by_field_name("alias")
+                    if a is not None:
+                        bound.add(_text(source, a))
+                elif c.type == "dotted_name":
+                    bound.add(_text(source, c).split(".")[0])
+        stack.extend(n.children)
+    return bound, assigns, counts, withs
+
+
+def extract_python(repo: Path, graph: CallGraph) -> None:
+    roots = _g._python_source_roots(repo)
+    files: dict[str, _File] = {}
+    for abs_path in _iter_py_files(repo):
+        f = _index_file(repo, roots, abs_path)
+        if f is not None:
+            files[f.rel] = f
+    resolver = _Resolver(files)
+    for f in files.values():
+        _walk_file(f, resolver, graph)
+
+
+def _walk_file(f: _File, resolver: _Resolver, graph: CallGraph) -> None:
+    source = f.source
+
+    def visit(node: Node, caller: str | None, cls: str | None, func: Node | None, ctx: dict | None):
+        t = node.type
+        if t == "class_definition":
+            name = _text(source, node.child_by_field_name("name"))
+            qual_cls = name if cls is None else f"{cls}.{name}"
+            body = node.child_by_field_name("body")
+            for dec_or_child in node.children:
+                if dec_or_child == body:
+                    continue
+                visit(dec_or_child, caller, cls, func, ctx)
+            if body is not None:
+                for child in body.children:
+                    visit(child, caller, qual_cls, None, ctx)
+            return
+        if t == "function_definition":
+            name = _text(source, node.child_by_field_name("name"))
+            if cls is not None and func is None:
+                qual = f"{cls}.{name}"
+            elif caller is not None:
+                qual = f"{caller}.{name}"
+            else:
+                qual = name
+            bound, assigns, counts, withs = _own_names(node, source)
+            ptypes = _param_annotations(node, source)
+            params = node.child_by_field_name("parameters")
+            first = None
+            if params is not None and params.named_children:
+                p0 = params.named_children[0]
+                first = _text(source, p0 if p0.type == "identifier" else (p0.child_by_field_name("name") or next((c for c in p0.named_children if c.type == "identifier"), p0)))
+            new_ctx = {
+                "bound": bound, "assigns": assigns, "counts": counts, "withs": withs, "ptypes": ptypes, "fn": node, "self": first if cls is not None and func is None else (ctx or {}).get("self"),
+                "cls": cls if func is None else (ctx or {}).get("cls"), "outer_bound": (ctx or {}).get("bound", set()) | (ctx or {}).get("outer_bound", set()),
+            }
+            # Decorators and default values are evaluated in the enclosing scope.
+            body = node.child_by_field_name("body")
+            for child in node.children:
+                if child == body:
+                    continue
+                if child.type != "parameters" and child.type != "identifier":
+                    visit(child, caller, cls, func, ctx)
+            if body is not None:
+                for child in body.children:
+                    visit(child, qual, cls, node, new_ctx)
+            return
+        if t == "decorated_definition":
+            for child in node.children:
+                visit(child, caller, cls, func, ctx)
+            return
+        if t == "call" and caller is not None:
+            _handle_call(node, caller, ctx)
+        for child in node.children:
+            visit(child, caller, cls, func, ctx)
+
+    def emit(node: Node, caller: str, target, confidence: str):
+        tf = resolver.files.get(target[0])
+        graph.add(CallEdge(f.rel, caller, node.start_point[0] + 1, target[0], target[1], confidence, tf.lines.get(target[1], 0) if tf else 0, _name_col(node)))
+
+    def class_ctor(rel: str, cname: str):
+        # The class's own __init__ if it has one; otherwise the class itself. An inherited
+        # __init__ is not named, because the class is what is being instantiated.
+        cf = resolver.files.get(rel)
+        if cf and cname in cf.classes and "__init__" in cf.classes[cname].methods:
+            return (rel, f"{cname}.__init__")
+        return (rel, cname)
+
+    def resolve_chain(parts: list[str], ctx: dict):
+        """Resolve a dotted expression of names (a.b.c) to a symbol hit at module level, or None."""
+        head = parts[0]
+        if head in ctx["bound"] or head in ctx["outer_bound"] or ("!" + head) in ctx["bound"]:
+            return None
+        hit = resolver.lookup(f.rel, head)
+        for part in parts[1:]:
+            if hit is None:
+                return None
+            if hit[0] == "module":
+                hit = resolver.lookup(hit[1], part)
+            elif hit[0] == "class":
+                return ("method", hit[1], hit[2], part) if part else None
+            else:
+                return None
+        return hit
+
+    def chain_parts(node: Node):
+        parts = []
+        cur = node
+        while cur.type == "attribute":
+            parts.append(_text(source, cur.child_by_field_name("attribute")))
+            cur = cur.child_by_field_name("object")
+        if cur.type != "identifier":
+            return None
+        parts.append(_text(source, cur))
+        parts.reverse()
+        return parts
+
+    def type_of(expr: Node, ctx: dict, depth: int = 0):
+        """The in-repo class an expression is an instance of, or None. Never guesses."""
+        if depth > 4 or expr is None:
+            return None
+        if expr.type == "identifier":
+            n = _text(source, expr)
+            if ctx.get("self") == n and ctx.get("cls") and "." not in ctx["cls"] and ctx["cls"] in f.classes:
+                return (f.rel, ctx["cls"])
+            if n not in ctx["bound"]:
+                return None
+            if ctx["counts"].get(n, 0) == 0 and n in ctx["ptypes"]:
+                return resolver.type_ref(f.rel, ctx["ptypes"][n])
+            if ctx["counts"].get(n, 0) != 1 or n in ctx["ptypes"]:
+                return None
+            if n in ctx["withs"]:
+                ref = type_of(ctx["withs"][n], ctx, depth + 1)
+                if ref:
+                    cf = resolver.files.get(ref[0])
+                    if cf and ref[1] in cf.classes and cf.classes[ref[1]].enter_self:
+                        return ref
+                return None
+            assigns = ctx["assigns"].get(n, [])
+            if len(assigns) == 1:
+                declared = assigns[0].child_by_field_name("type")
+                if declared is not None:
+                    return resolver.type_ref(f.rel, _text(source, declared))
+                return type_of(assigns[0].child_by_field_name("right"), ctx, depth + 1)
+            return None
+        if expr.type == "attribute":
+            recv = type_of(expr.child_by_field_name("object"), ctx, depth + 1)
+            if recv is None:
+                return None
+            return resolver.attr_type(recv[0], recv[1], _text(source, expr.child_by_field_name("attribute")))
+        if expr.type == "await":
+            return type_of(expr.named_children[0], ctx, depth + 1) if expr.named_children else None
+        if expr.type == "call":
+            fn = expr.child_by_field_name("function")
+            if fn is None:
+                return None
+            if fn.type in ("identifier", "attribute"):
+                parts = chain_parts(fn)
+                if parts and (parts[0] in ctx["bound"] or parts[0] in ctx["outer_bound"]):
+                    parts = None
+                if parts:
+                    hit = resolve_chain(parts, ctx)
+                    if hit and hit[0] == "class":
+                        return (hit[1], hit[2])
+                    if hit and hit[0] == "function":
+                        ret = resolver.files[hit[1]].returns.get(hit[2])
+                        return resolver.type_ref(hit[1], ret) if ret else None
+            if fn.type == "attribute":
+                recv = type_of(fn.child_by_field_name("object"), ctx, depth + 1)
+                if recv:
+                    m = resolver.method(recv[0], recv[1], _text(source, fn.child_by_field_name("attribute")))
+                    if m:
+                        ret = resolver.files[m[0]].returns.get(m[1])
+                        return resolver.type_ref(m[0], ret) if ret else None
+        return None
+
+    def _handle_call(node: Node, caller: str, ctx: dict):
+        graph.call_sites += 1
+        fn = node.child_by_field_name("function")
+        if fn is None:
+            graph.unresolved += 1
+            return
+        if fn.type == "identifier":
+            name = _text(source, fn)
+            if name in ctx["bound"] or name in ctx["outer_bound"]:
+                local = ctx["assigns"].get(name)
+                graph.unresolved += 1
+                return
+            hit = resolver.lookup(f.rel, name)
+            if hit is None:
+                if name in _BUILTINS or f.bindings.get(name, ("",))[0] == "external":
+                    graph.external += 1
+                else:
+                    graph.unresolved += 1
+                return
+            if hit[0] == "function":
+                emit(node, caller, (hit[1], hit[2]), "resolved")
+            elif hit[0] == "class":
+                emit(node, caller, class_ctor(hit[1], hit[2]), "resolved")
+            else:
+                graph.unresolved += 1
+            return
+        if fn.type != "attribute":
+            graph.unresolved += 1
+            return
+        attr = _text(source, fn.child_by_field_name("attribute"))
+        obj = fn.child_by_field_name("object")
+        # self.m() / cls.m()
+        if obj.type == "identifier" and ctx.get("self") and _text(source, obj) == ctx["self"] and ctx.get("cls"):
+            cls_name = ctx["cls"].split(".")[0] if "." not in ctx["cls"] else None
+            if cls_name:
+                m = resolver.method(f.rel, cls_name, attr)
+                if m:
+                    emit(node, caller, m, "resolved")
+                    return
+            graph.unresolved += 1
+            return
+        is_super = obj.type == "call" and obj.child_by_field_name("function") is not None and _text(source, obj.child_by_field_name("function")) == "super"
+        if obj.type in ("attribute", "call", "await") and not is_super:
+            ref = type_of(obj, ctx)
+            if ref:
+                m = resolver.method(ref[0], ref[1], attr)
+                if m:
+                    emit(node, caller, m, "inferred")
+                    return
+            if obj.type != "attribute" or chain_parts(obj) is None or (chain_parts(obj)[0] in ctx["bound"] or chain_parts(obj)[0] == ctx.get("self")):
+                graph.unresolved += 1
+                return
+        # super().m()
+        if obj.type == "call" and obj.child_by_field_name("function") is not None and _text(source, obj.child_by_field_name("function")) == "super" and ctx.get("cls"):
+            cls_name = ctx["cls"] if "." not in ctx["cls"] else None
+            c = f.classes.get(cls_name) if cls_name else None
+            if c is not None:
+                found = []
+                for base in c.bases:
+                    parts = base.split(".")
+                    h = resolver.lookup(f.rel, parts[0])
+                    for part in parts[1:]:
+                        if h and h[0] == "module":
+                            h = resolver.lookup(h[1], part)
+                    if h and h[0] == "class":
+                        mm = resolver.method(h[1], h[2], attr)
+                        if mm:
+                            found.append(mm)
+                if len(found) == 1:
+                    emit(node, caller, found[0], "resolved")
+                    return
+            graph.unresolved += 1
+            return
+        # dotted chain of plain names: mod.f(), mod.Class(), mod.Class.method(), Class.method()
+        parts = []
+        cur = fn
+        while cur.type == "attribute":
+            parts.append(_text(source, cur.child_by_field_name("attribute")))
+            cur = cur.child_by_field_name("object")
+        if cur.type == "identifier":
+            parts.append(_text(source, cur))
+            parts.reverse()
+            head = parts[0]
+            if head in ctx["bound"] and len(parts) >= 2:
+                ref = type_of(obj, ctx)
+                if ref:
+                    m = resolver.method(ref[0], ref[1], attr)
+                    if m:
+                        emit(node, caller, m, "inferred")
+                        return
+                graph.unresolved += 1
+                return
+            if head in ctx["bound"] or head in ctx["outer_bound"]:
+                graph.unresolved += 1
+                return
+            binding = f.bindings.get(head)
+            if binding is not None and binding[0] == "external":
+                graph.external += 1
+                return
+            hit = resolve_chain(parts, ctx)
+            if hit is None:
+                graph.unresolved += 1
+                return
+            if hit[0] == "function":
+                emit(node, caller, (hit[1], hit[2]), "resolved")
+            elif hit[0] == "class":
+                emit(node, caller, class_ctor(hit[1], hit[2]), "resolved")
+            elif hit[0] == "method":
+                m = resolver.method(hit[1], hit[2], hit[3])
+                if m:
+                    emit(node, caller, m, "resolved")
+                else:
+                    graph.unresolved += 1
+            else:
+                graph.unresolved += 1
+            return
+        graph.unresolved += 1
+
+    for child in f.root.children:
+        visit(child, None, None, None, {"bound": set(), "outer_bound": set(), "assigns": {}, "counts": {}, "withs": {}, "ptypes": {}, "self": None, "cls": None})

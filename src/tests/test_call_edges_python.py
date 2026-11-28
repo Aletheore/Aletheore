@@ -1,0 +1,80 @@
+from pathlib import Path
+
+from aletheore.call_edges import build_call_graph
+
+
+def _graph(tmp_path: Path, files: dict[str, str]):
+    for rel, text in files.items():
+        path = tmp_path / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    return build_call_graph(tmp_path)
+
+
+def _pairs(graph):
+    return {(e.caller, e.callee_file, e.callee, e.confidence) for e in graph.edges}
+
+
+def test_local_function_import_and_module_attribute_calls_resolve(tmp_path):
+    g = _graph(tmp_path, {
+        "pkg/__init__.py": "",
+        "pkg/util.py": "def helper():\n    return 1\n\n\ndef other():\n    return 2\n",
+        "pkg/main.py": "from pkg.util import helper\nfrom pkg import util\n\n\ndef run():\n    helper()\n    util.other()\n",
+    })
+    assert ("run", "pkg/util.py", "helper", "resolved") in _pairs(g)
+    assert ("run", "pkg/util.py", "other", "resolved") in _pairs(g)
+
+
+def test_a_local_name_that_shadows_an_import_is_not_linked(tmp_path):
+    g = _graph(tmp_path, {
+        "a.py": "def helper():\n    return 1\n",
+        "b.py": "from a import helper\n\n\ndef run(helper):\n    helper()\n",
+    })
+    assert not g.edges
+
+
+def test_self_and_inherited_methods_resolve(tmp_path):
+    g = _graph(tmp_path, {
+        "m.py": "class Base:\n    def ping(self):\n        pass\n\n\nclass Child(Base):\n    def go(self):\n        self.ping()\n        super().ping()\n",
+    })
+    assert ("Child.go", "m.py", "Base.ping", "resolved") in _pairs(g)
+
+
+def test_a_name_defined_conditionally_is_left_unresolved(tmp_path):
+    g = _graph(tmp_path, {
+        "w.py": "def fallback():\n    pass\n",
+        "m.py": "import sys\nif sys.platform == 'win32':\n    from w import fallback\nelse:\n    def fallback():\n        pass\n\n\ndef run():\n    fallback()\n",
+    })
+    assert not any(e.callee == "fallback" for e in g.edges)
+
+
+def test_typed_receivers_are_inferred_and_marked(tmp_path):
+    g = _graph(tmp_path, {
+        "m.py": "class Client:\n    def get(self):\n        pass\n\n\ndef run(c: Client):\n    c.get()\n\n\ndef make():\n    x = Client()\n    x.get()\n",
+    })
+    assert ("run", "m.py", "Client.get", "inferred") in _pairs(g)
+    assert ("make", "m.py", "Client.get", "inferred") in _pairs(g)
+
+
+def test_a_reassigned_variable_is_not_typed(tmp_path):
+    g = _graph(tmp_path, {
+        "m.py": "class A:\n    def go(self):\n        pass\n\n\nclass B:\n    def go(self):\n        pass\n\n\ndef run(flag):\n    x = A()\n    if flag:\n        x = B()\n    x.go()\n",
+    })
+    assert not any(e.callee.endswith(".go") for e in g.edges)
+
+
+def test_star_import_and_package_submodule_calls_resolve(tmp_path):
+    g = _graph(tmp_path, {
+        "lib/__init__.py": "from ._core import *\n",
+        "lib/_core.py": "def api():\n    pass\n",
+        "app.py": "import lib\n\n\ndef run():\n    lib.api()\n",
+    })
+    assert ("run", "lib/_core.py", "api", "resolved") in _pairs(g)
+
+
+def test_instantiation_points_at_own_init_or_the_class(tmp_path):
+    g = _graph(tmp_path, {
+        "m.py": "class WithInit:\n    def __init__(self):\n        pass\n\n\nclass Plain(WithInit):\n    pass\n\n\ndef run():\n    WithInit()\n    Plain()\n",
+    })
+    assert ("run", "m.py", "WithInit.__init__", "resolved") in _pairs(g)
+    assert ("run", "m.py", "Plain", "resolved") in _pairs(g)

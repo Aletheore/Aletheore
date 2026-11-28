@@ -1,0 +1,29 @@
+"""Resolved symbol-level call edges.
+
+An edge says: this call site, inside this caller, invokes this exact definition. A call
+whose target cannot be pinned to one definition from the source alone is left out and
+counted as unresolved. A name-only match is never an edge, because a wrong arrow looks
+the same as a right one once it is stored.
+
+Every edge carries `confidence`:
+  - "resolved": the target follows from scoping and imports alone.
+  - "inferred": the target also needs a light type step, such as `x = Foo()` then `x.run()`.
+"""
+from __future__ import annotations
+
+from .model import CallEdge, CallGraph
+
+__all__ = ["CallEdge", "CallGraph", "build_call_graph"]
+
+
+def build_call_graph(repo_path, languages=None) -> CallGraph:
+    from pathlib import Path
+
+    repo = Path(repo_path).resolve()
+    graph = CallGraph()
+    wanted = set(languages) if languages else {"python"}
+    if "python" in wanted:
+        from .python import extract_python
+
+        extract_python(repo, graph)
+    return graph
