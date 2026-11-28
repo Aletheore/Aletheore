@@ -1195,7 +1195,11 @@ def _query(
             return 1
         from aletheore.call_edges.query import find_calls
 
-        _print_query_result(find_calls(repo, target, symbol))
+        try:
+            stored = load_evidence(repo)
+        except Exception:  # noqa: BLE001 - no scan yet: compute on demand
+            stored = None
+        _print_query_result(find_calls(repo, target, symbol, stored))
         return 0
     evidence = _load_evidence_or_exit(repo)
 

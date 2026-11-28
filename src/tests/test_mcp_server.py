@@ -262,6 +262,7 @@ async def test_build_server_registers_expected_tools(tmp_path):
         "aletheore_search",
         "aletheore_ast_pattern",
         "aletheore_symbol_source",
+        "aletheore_calls",
         "aletheore_locate",
         "aletheore_verify_citations",
         "aletheore_scan",
@@ -283,7 +284,7 @@ async def test_build_server_registers_expected_tools(tmp_path):
         "aletheore_remove_custom_skill",
     }
     assert expected.issubset(names)
-    assert len(names) == 47
+    assert len(names) == 48
     assert "aletheore_answer" not in names
 
 
@@ -652,6 +653,25 @@ async def test_aletheore_overview_returns_repo_summary(tmp_path):
     assert body["module_count"] == 2
     assert "languages" in body
     assert "git" in body
+
+
+@pytest.mark.asyncio
+async def test_aletheore_calls_lists_callers_and_callees_from_the_stored_call_graph(tmp_path):
+    repo = make_repo_with_evidence(tmp_path)
+    evidence_path = repo / ".aletheore" / "air.json"
+    evidence = json.loads(evidence_path.read_text())
+    evidence["repository"]["call_graph"] = {
+        "checked": True, "version": 1, "languages": ["python"], "files": ["a.py"],
+        "edges": [[0, "bar", 7, 0, "foo", 1, 0]], "truncated": False,
+        "stats": {"call_sites": 1, "edges": 1, "external": 0, "unresolved": 0},
+    }
+    evidence_path.write_text(json.dumps(evidence))
+    server = build_server(repo)
+
+    result = await server.call_tool("aletheore_calls", {"file": "a.py", "symbol": "foo", "direction": "callers"})
+
+    text = result.content[0].text
+    assert "bar" in text and "a.py:7" in text and "source: scan" in text
 
 
 @pytest.mark.asyncio

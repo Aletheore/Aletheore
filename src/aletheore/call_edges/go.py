@@ -10,7 +10,7 @@ from pathlib import Path
 from tree_sitter import Node, Parser
 
 from ..scanner import graph as _g
-from .model import CallEdge, CallGraph
+from .model import CallEdge, CallGraph, source_files
 
 _PARSER = Parser(_g.GO_LANGUAGE)
 _BUILTIN_FUNCS = {"append", "cap", "clear", "close", "complex", "copy", "delete", "imag", "len", "make", "max", "min", "new", "panic", "print", "println", "real", "recover"}
@@ -54,7 +54,7 @@ class _File:
 
 
 def _go_files(repo: Path) -> list[Path]:
-    return sorted(p for p in _g._iter_source_files(repo) if p.suffix == ".go")
+    return source_files(repo, {".go"})
 
 
 def _modules(repo: Path) -> list[tuple[str, str]]:

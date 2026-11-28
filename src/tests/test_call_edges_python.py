@@ -101,3 +101,29 @@ def test_query_calls_lists_callers_and_callees_without_a_scan(tmp_path):
     assert [r["caller"] for r in result["callers"]] == ["h"]
     assert [r["callee"] for r in result["callees"]] == ["f"]
     assert find_calls(tmp_path, "a.py", "f")["total_callers"] == 1
+
+
+def test_scan_stores_call_edges_in_the_evidence_and_query_calls_reads_them(tmp_path):
+    from aletheore.call_edges.query import find_calls
+    from aletheore.call_edges.store import map_call_graph, stored_edges
+
+    (tmp_path / "a.py").write_text("def f():\n    return 1\n\n\ndef g():\n    return f()\n")
+    (tmp_path / "b.go").write_text("package b\n\nfunc F() {}\n\nfunc G() { F() }\n")
+    section = map_call_graph(tmp_path)
+    assert section["checked"] and section["languages"] == ["go", "python"] and not section["truncated"]
+    assert {(e["caller"], e["callee"]) for e in stored_edges(section)} == {("g", "f"), ("G", "F")}
+    assert section["stats"]["edges"] == 2
+    evidence = {"repository": {"call_graph": section}}
+    result = find_calls(tmp_path, "a.py:f", None, evidence)
+    assert result["source"] == "scan" and [r["caller"] for r in result["callers"]] == ["g"]
+
+
+def test_ignored_paths_and_the_opt_out_variable_are_respected(tmp_path, monkeypatch):
+    from aletheore.call_edges.store import map_call_graph
+
+    (tmp_path / "vendor").mkdir()
+    (tmp_path / "vendor" / "x.py").write_text("def f():\n    return 1\n\n\ndef g():\n    return f()\n")
+    (tmp_path / "a.py").write_text("def f():\n    return 1\n\n\ndef g():\n    return f()\n")
+    assert map_call_graph(tmp_path, ["vendor"])["stats"]["edges"] == 1
+    monkeypatch.setenv("ALETHEORE_NO_CALL_GRAPH", "1")
+    assert map_call_graph(tmp_path)["checked"] is False

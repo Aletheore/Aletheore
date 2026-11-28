@@ -232,6 +232,19 @@ AIR_JSON_SCHEMA: dict = {
                         "entry_points_detected": _ANY_LIST,
                     }
                 ),
+                "call_graph": _obj(
+                    {
+                        "checked": _BOOL,
+                        "reason": _STR,
+                        "version": _INT,
+                        "languages": _ANY_LIST,
+                        "files": _ANY_LIST,
+                        "edges": _ANY_LIST,
+                        "truncated": _BOOL,
+                        "stats": _ANY_OBJECT,
+                    },
+                    required=["checked"],
+                ),
                 "error_handling": _obj(
                     {
                         "checked": _BOOL,
@@ -244,7 +257,7 @@ AIR_JSON_SCHEMA: dict = {
                     required=["checked"],
                 ),
             }
-        ), "error_handling", "unreadable_files"),
+        ), "error_handling", "unreadable_files", "call_graph"),
         # A repo with no commits yields {"available": False} and nothing
         # else, so `available` is the only unconditionally required key here.
         # Consumers must branch on it before reading anything below.

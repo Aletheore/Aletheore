@@ -1563,6 +1563,29 @@ def _register_symbol_source_tool(mcp_instance: MCPServer, repo_path: Path) -> No
             return _error_result({"error": str(exc)})
 
 
+def _register_calls_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
+    @mcp_instance.tool(name="aletheore_calls", annotations=READ_ONLY_ANNOTATIONS)
+    @_guard_evidence_read_errors
+    def aletheore_calls(file: str, symbol: str = "", direction: str = "both", limit: int = 50) -> str:
+        """Callers and callees of a function, method ("Class.method") or class in file; empty symbol means the whole file.
+        direction: callers, callees or both. Resolved edges only, so an empty list is not proof; see `note` and `source`."""
+        from aletheore.call_edges.query import find_calls
+
+        try:
+            evidence = read_evidence(repo_path)
+        except Exception:  # noqa: BLE001 - no scan yet: computed on demand
+            evidence = None
+        result = find_calls(repo_path, file, symbol or None, evidence)
+        if direction == "callers":
+            result["callees"] = []
+        elif direction == "callees":
+            result["callers"] = []
+        cap = max(1, min(int(limit), 200))
+        result["callers"] = result["callers"][:cap]
+        result["callees"] = result["callees"][:cap]
+        return _toon_result(result)
+
+
 def _register_verify_citations_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
     @mcp_instance.tool(name="aletheore_verify_citations", annotations=READ_ONLY_ANNOTATIONS)
     @_guard_evidence_read_errors
@@ -2110,6 +2133,7 @@ def build_server(
     _register_search_tool(mcp_instance, repo_path)
     _register_ast_pattern_tool(mcp_instance, repo_path)
     _register_symbol_source_tool(mcp_instance, repo_path)
+    _register_calls_tool(mcp_instance, repo_path)
     _register_verify_citations_tool(mcp_instance, repo_path)
     _register_code_evidence_tools(mcp_instance, repo_path)
 

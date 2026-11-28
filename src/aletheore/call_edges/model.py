@@ -32,3 +32,13 @@ class CallGraph:
             self.external += 1
         else:
             self.unresolved += 1
+
+
+# Paths the scan was told to ignore (.aletheore.json `ignored_paths`); set for the duration of one build_call_graph call.
+IGNORED_PATHS: list[str] | None = None
+
+
+def source_files(repo, suffixes) -> list:
+    from ..scanner import graph as _g
+
+    return sorted(p for p in _g._iter_source_files(repo, IGNORED_PATHS) if p.suffix in suffixes)

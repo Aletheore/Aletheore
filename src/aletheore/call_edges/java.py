@@ -8,7 +8,7 @@ from pathlib import Path
 from tree_sitter import Node, Parser
 
 from ..scanner import graph as _g
-from .model import CallEdge, CallGraph
+from .model import CallEdge, CallGraph, source_files
 
 _PARSER = Parser(_g.JAVA_LANGUAGE)
 _TYPE_DECLS = ("class_declaration", "interface_declaration", "enum_declaration", "record_declaration", "annotation_type_declaration")
@@ -71,7 +71,7 @@ def extract_java(repo: Path, graph: CallGraph) -> None:
     types: dict[str, _Type] = {}
     pkg_types: dict[str, dict[str, str]] = {}
     files: list[_File] = []
-    for path in sorted(p for p in _g._iter_source_files(repo) if p.suffix == ".java"):
+    for path in source_files(repo, {".java"}):
         if path.name in ("module-info.java", "package-info.java"):
             continue
         try:

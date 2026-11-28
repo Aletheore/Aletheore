@@ -11,7 +11,7 @@ from pathlib import Path
 from tree_sitter import Node, Parser
 
 from ..scanner import graph as _g
-from .model import CallEdge, CallGraph
+from .model import CallEdge, CallGraph, source_files
 
 _LANG = {
     ".ts": _g.TS_LANGUAGE, ".mts": _g.TS_LANGUAGE, ".cts": _g.TS_LANGUAGE, ".tsx": _g.TSX_LANGUAGE,
@@ -61,7 +61,7 @@ class _File:
 
 
 def _ts_files(repo: Path) -> list[Path]:
-    return sorted(p for p in _g._iter_source_files(repo) if p.suffix in _LANG and not re.search(r"\.d\.[mc]?ts$", p.name))
+    return [p for p in source_files(repo, set(_LANG)) if not re.search(r"\.d\.[mc]?ts$", p.name)]
 
 
 def extract_typescript(repo: Path, graph: CallGraph) -> None:

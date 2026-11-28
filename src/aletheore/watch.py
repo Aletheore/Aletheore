@@ -446,6 +446,7 @@ def rebuild(
         scan_git_history=False,
         analyze_architecture=False,
         check_hotspots=False,
+        map_call_edges=False,
         check_static_analysis=False,
         edit_gitignore=edit_gitignore,
     )

@@ -16,7 +16,19 @@ from .model import CallEdge, CallGraph
 __all__ = ["CallEdge", "CallGraph", "build_call_graph"]
 
 
-def build_call_graph(repo_path, languages=None, csharp_defines=()) -> CallGraph:
+def build_call_graph(repo_path, languages=None, csharp_defines=(), ignored_paths=None) -> CallGraph:
+    from pathlib import Path
+
+    from . import model
+
+    model.IGNORED_PATHS = ignored_paths
+    try:
+        return _build(Path(repo_path), languages, csharp_defines)
+    finally:
+        model.IGNORED_PATHS = None
+
+
+def _build(repo_path, languages, csharp_defines) -> CallGraph:
     from pathlib import Path
 
     repo = Path(repo_path).resolve()

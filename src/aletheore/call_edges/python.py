@@ -8,7 +8,7 @@ from pathlib import Path
 from tree_sitter import Node, Parser
 
 from ..scanner import graph as _g
-from .model import CallEdge, CallGraph
+from .model import CallEdge, CallGraph, source_files
 
 _BUILTINS = set(dir(builtins))
 _PARSER = Parser(_g.PY_LANGUAGE)
@@ -57,7 +57,7 @@ class _File:
 
 
 def _iter_py_files(repo: Path) -> list[Path]:
-    return sorted(p for p in _g._iter_source_files(repo) if p.suffix == ".py")
+    return source_files(repo, {".py"})
 
 
 def _dotted(source: bytes, node: Node) -> str:
