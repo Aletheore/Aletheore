@@ -866,7 +866,6 @@ class _Walker:
         args_n = inv.child_by_field_name("arguments")
         args = list(args_n.named_children) if args_n is not None else []
         cands = None
-        recv_ty = None
         if recv is None:
             found, local = env.lookup(name)
             if found and isinstance(local, tuple) and local[0] == "F":
@@ -896,7 +895,6 @@ class _Walker:
             if len(sups) != 1:
                 return None
             cands = self.collect_methods(sups[0], name)
-            recv_ty = sups[0]
         else:
             ty = None
             if recv.type in ("identifier", "member_access_expression", "generic_name"):
@@ -906,7 +904,6 @@ class _Walker:
             if ty is None or ty.startswith("prim:") or ty not in self.ctx.types:
                 # extension methods on an external or untyped receiver cannot be pinned
                 return None
-            recv_ty = ty
             cands = self.collect_methods(ty, name)
             if not cands:
                 ext = [m for m in self.ctx.exts.get(name, []) if self.ext_applies(m, ty)]
@@ -953,7 +950,7 @@ class _Walker:
     def emit_edge(self, node_name: Node, caller: str, m: _M, conf: str) -> None:
         ow = self.ctx.types[m.owner]
         qual = f"{(ow.fqn[len(ow.ns) + 1:] if ow.ns else ow.fqn).replace(chr(96), '_')}.{m.name}"
-        self.ctx.graph.add(CallEdge(self.f.rel, caller, node_name.start_point[0] + 1, ow.files[0].rel if False else self.file_of(m), qual, conf, m.line, node_name.start_point[1]))
+        self.ctx.graph.add(CallEdge(self.f.rel, caller, node_name.start_point[0] + 1, self.file_of(m), qual, conf, m.line, node_name.start_point[1]))
 
     def file_of(self, m: _M) -> str:
         ow = self.ctx.types[m.owner]
@@ -971,7 +968,6 @@ class _Walker:
         self.chain.append(t)
         env = _Scope(None)
         body = node.child_by_field_name("body")
-        params = node.child_by_field_name("parameters")
         for m in (_flat(self.src, body) if body is not None else []):
             self.visit_member(m, t, env)
         self.chain.pop()

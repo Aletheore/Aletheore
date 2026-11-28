@@ -116,6 +116,7 @@ class _Ctx:
         self.types = types
         self.pkg_types = pkg_types
         self.graph = graph
+        self.anon_supers: dict[str, str] = {}
 
 
 def _index_type(f: _File, node: Node, outer: _Type | None, types, pkg_types) -> _Type | None:
@@ -313,7 +314,7 @@ class _Walker:
     def supers(self, t: _Type) -> list[str]:
         """In-repo direct supertypes (resolved in the declaring file's context)."""
         if t.kind == "anon":
-            s = anon_supers.get(t.fqn)
+            s = self.ctx.anon_supers.get(t.fqn)
             return [s] if s and s in self.ctx.types else []
         cache = self.ctx.__dict__.setdefault("super_cache", {})
         if t.fqn in cache:
@@ -341,7 +342,7 @@ class _Walker:
         if depth > 5:
             return True
         if t.kind == "anon":
-            s = anon_supers.get(t.fqn)
+            s = self.ctx.anon_supers.get(t.fqn)
             return not (s and s in self.ctx.types) or self.has_unknown_super(self.ctx.types[s], depth + 1)
         cache = self.ctx.__dict__.setdefault("unk_cache", {})
         if t.fqn in cache:
@@ -458,7 +459,6 @@ class _Walker:
         p = m.params[i] if i < len(m.params) else None
         if p is None:
             return None
-        txt = _t(owner.file.src, p)
         r = w.local_type(p)
         if r is None:
             return None
@@ -635,7 +635,6 @@ class _Walker:
         args = list(args_n.named_children) if args_n is not None else []
         name = _t(src, name_n)
         cands = None
-        static_only = False
         if obj is None:
             # unqualified: innermost enclosing type that declares or inherits the name
             for tt in reversed(self.chain):
@@ -677,8 +676,7 @@ class _Walker:
             ty = None
             if obj.type == "identifier" or obj.type == "field_access":
                 ty = self.as_type(obj, env)
-                if ty:
-                    static_only = True
+                pass
             if ty is None:
                 ty = self.type_of(obj, env, depth + 1)
             if ty is None or ty.startswith("prim:") or ty not in self.ctx.types:
@@ -783,7 +781,7 @@ class _Walker:
         if super_fqn:
             anon.ifaces = []
             anon.superclass = None
-            anon_supers.setdefault(anon.fqn, super_fqn)
+            self.ctx.anon_supers.setdefault(anon.fqn, super_fqn)
         self.ctx.types[anon.fqn] = anon
         _index_members(self.f, body, anon, self.ctx.types, self.ctx.pkg_types)
         self.chain.append(anon)
@@ -918,5 +916,3 @@ class _Walker:
         qual = (target.fqn[len(target.file.pkg) + 1:] if target.file.pkg else target.fqn) + ".<init>"
         g.add(CallEdge(self.f.rel, caller, ctor.start_point[0] + 1, target.rel, qual, picked[1], picked[0].line, ctor.start_point[1]))
 
-
-anon_supers: dict[str, str] = {}

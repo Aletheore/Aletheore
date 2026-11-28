@@ -78,3 +78,16 @@ def test_instantiation_points_at_own_init_or_the_class(tmp_path):
     })
     assert ("run", "m.py", "WithInit.__init__", "resolved") in _pairs(g)
     assert ("run", "m.py", "Plain", "resolved") in _pairs(g)
+
+
+def test_command_line_lists_callers_and_the_default_covers_every_language(tmp_path):
+    import json
+    import subprocess
+    import sys
+
+    (tmp_path / "a.py").write_text("def f():\n    return 1\n\n\ndef g():\n    return f()\n")
+    (tmp_path / "b.go").write_text("package b\n\nfunc F() {}\n\nfunc G() { F() }\n")
+    out = subprocess.run([sys.executable, "-m", "aletheore.call_edges", str(tmp_path), "--json"], capture_output=True, text=True, check=True,
+                         env={**__import__("os").environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1])})
+    edges = json.loads(out.stdout)["edges"]
+    assert {(e["caller"], e["callee"]) for e in edges} == {("g", "f"), ("G", "F")}

@@ -21,7 +21,7 @@ def build_call_graph(repo_path, languages=None) -> CallGraph:
 
     repo = Path(repo_path).resolve()
     graph = CallGraph()
-    wanted = set(languages) if languages else {"python"}
+    wanted = set(languages) if languages else {"python", "go", "typescript", "java", "csharp"}
     if "python" in wanted:
         from .python import extract_python
 

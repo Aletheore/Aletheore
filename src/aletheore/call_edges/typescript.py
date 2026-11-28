@@ -272,7 +272,6 @@ def _index_decl(f: _File, decl: Node, exported: bool, is_default: bool) -> None:
 
 
 def _index_class(f: _File, decl: Node, cls: _Cls) -> None:
-    src = f.src
     for c in decl.children:
         if c.type == "class_heritage":
             for h in c.children:
