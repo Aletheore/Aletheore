@@ -17,9 +17,11 @@ SETS = {
     "go": ("go", "score_go.py", [("cobra", "dev"), ("chi", "dev"), ("gin", "dev"), ("viper", "dev"), ("zap", "dev"), ("gitleaks", "held"), ("fzf", "held"), ("cli", "held"), ("logrus", "fresh"), ("testify", "fresh"), ("mux", "fresh")]),
     "typescript": ("ts", "score_ts.py", [("ky", "dev"), ("hono", "dev"), ("zod", "dev"), ("commander.js", "held"), ("fastify", "held"), ("axios", "held"), ("redux", "fresh"), ("uuid", "fresh"), ("turndown", "fresh")]),
     "java": ("java", "score_java.py", [("gson", "dev"), ("jsoup", "dev"), ("javapoet", "dev"), ("commons-cli", "held"), ("commons-codec", "held"), ("commons-csv", "held"), ("jackson-core", "fresh"), ("commons-io", "fresh"), ("commons-collections", "fresh")]),
+    "rust": ("rs", "score_rust.py", [("fd", "dev"), ("mini-redis", "dev"), ("ripgrep", "dev"), ("bat", "dev"), ("anyhow", "fresh"), ("log", "fresh"), ("hyperfine", "fresh")]),
     "csharp": ("cs", "score_cs.py", [("FluentValidation", "dev"), ("Polly", "dev"), ("Humanizer", "dev"), ("AutoMapper", "held"), ("serilog", "held"), ("Newtonsoft.Json", "held"), ("Dapper", "fresh"), ("MediatR", "fresh"), ("GuardClauses", "fresh")]),
 }
 BUILD = {
+    "rust": lambda r, out: [sys.executable, str(here / "oracle_rust.py"), str(repos / r), str(out)],
     "python": lambda r, out: [sys.executable, str(here / "oracle_python.py"), str(repos / r), str(out)],
     "typescript": lambda r, out: ["node", "--max-old-space-size=6000", str(here / "ts_oracle/oracle.js"), str(repos / r), str(out)],
     "csharp": lambda r, out: ["dotnet", str(Path(os.environ.get("CS_ORACLE", "/tmp/cs_oracle")) / "cs_oracle.dll"), str(repos / r), str(out)],

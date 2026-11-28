@@ -33,7 +33,7 @@ def _build(repo_path, languages, csharp_defines) -> CallGraph:
 
     repo = Path(repo_path).resolve()
     graph = CallGraph()
-    wanted = set(languages) if languages else {"python", "go", "typescript", "java", "csharp"}
+    wanted = set(languages) if languages else {"python", "go", "typescript", "java", "csharp", "rust"}
     if "python" in wanted:
         from .python import extract_python
 
@@ -54,4 +54,8 @@ def _build(repo_path, languages, csharp_defines) -> CallGraph:
         from .csharp import extract_csharp
 
         extract_csharp(repo, graph, csharp_defines)
+    if "rust" in wanted:
+        from .rust import extract_rust
+
+        extract_rust(repo, graph)
     return graph

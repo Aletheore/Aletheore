@@ -9,7 +9,7 @@ from . import build_call_graph
 CALL_GRAPH_VERSION = 1
 MAX_STORED_EDGES = 150_000
 _EXT_LANG = {".py": "python", ".go": "go", ".ts": "typescript", ".tsx": "typescript", ".mts": "typescript", ".cts": "typescript",
-             ".js": "typescript", ".jsx": "typescript", ".mjs": "typescript", ".cjs": "typescript", ".java": "java", ".cs": "csharp"}
+             ".js": "typescript", ".jsx": "typescript", ".mjs": "typescript", ".cjs": "typescript", ".java": "java", ".cs": "csharp", ".rs": "rust"}
 _CONF = {"resolved": 0, "inferred": 1}
 
 
