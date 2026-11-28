@@ -34,4 +34,8 @@ def build_call_graph(repo_path, languages=None) -> CallGraph:
         from .typescript import extract_typescript
 
         extract_typescript(repo, graph)
+    if "java" in wanted:
+        from .java import extract_java
+
+        extract_java(repo, graph)
     return graph

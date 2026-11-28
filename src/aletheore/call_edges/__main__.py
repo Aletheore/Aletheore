@@ -13,12 +13,12 @@ def _match(target: str, file: str, name: str) -> bool:
 def main() -> None:
     ap = argparse.ArgumentParser(prog="python -m aletheore.call_edges")
     ap.add_argument("repo")
-    ap.add_argument("--language", action="append", choices=["python", "go", "typescript", "javascript"])
+    ap.add_argument("--language", action="append", choices=["python", "go", "typescript", "javascript", "java"])
     ap.add_argument("--callers", help="FILE[:SYMBOL] whose callers to list")
     ap.add_argument("--callees", help="FILE[:SYMBOL] whose callees to list")
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args()
-    graph = build_call_graph(args.repo, args.language or ["python", "go", "typescript"])
+    graph = build_call_graph(args.repo, args.language or ["python", "go", "typescript", "java"])
     edges = sorted(graph.edges, key=lambda e: (e.caller_file, e.line, e.col))
     if args.callers:
         edges = [e for e in edges if _match(args.callers, e.callee_file, e.callee)]
