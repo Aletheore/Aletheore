@@ -62,6 +62,58 @@ Precision is over edges the oracle judged; recall over the oracle's in-repo targ
 | commons-io | fresh | 1.000 | 0.683 | 14381 | 10805 | 22498 |
 | commons-collections | fresh | 0.999 | 0.829 | 17899 | 10046 | 15494 |
 
+## rust
+
+| repo | role | precision | recall | edges | external | unresolved |
+|---|---|---|---|---|---|---|
+| fd | dev | 1.000 | 0.890 | 738 | 380 | 1977 |
+| mini-redis | dev | 0.996 | 0.892 | 248 | 168 | 570 |
+| ripgrep | dev | 1.000 | 0.769 | 5741 | 1426 | 7120 |
+| bat | dev | 1.000 | 0.900 | 1381 | 744 | 5829 |
+| anyhow | fresh | 1.000 | 0.799 | 283 | 175 | 256 |
+| log | fresh | 1.000 | 0.623 | 265 | 102 | 392 |
+| hyperfine | fresh | 1.000 | 0.538 | 459 | 255 | 2149 |
+
+## c
+
+| repo | role | precision | recall | edges | external | unresolved |
+|---|---|---|---|---|---|---|
+| lua | dev | 1.000 | 0.762 | 3596 | 382 | 4673 |
+| cJSON | dev | 1.000 | 0.314 | 1547 | 329 | 2161 |
+| zlib | dev | 1.000 | 0.423 | 600 | 1203 | 1036 |
+| sds | fresh | 1.000 | 0.615 | 137 | 90 | 132 |
+| inih | fresh | 1.000 | 0.543 | 30 | 85 | 25 |
+| parson | fresh | 1.000 | 0.458 | 365 | 113 | 93 |
+
+## cpp
+
+| repo | role | precision | recall | edges | external | unresolved |
+|---|---|---|---|---|---|---|
+| fmt | dev | 0.995 | 0.273 | 1966 | 0 | 13523 |
+| spdlog | dev | 1.000 | 0.852 | 643 | 0 | 2455 |
+| CLI11 | dev | 0.971 | 0.311 | 200 | 0 | 4257 |
+| cxxopts | dev | 0.995 | 0.524 | 1007 | 0 | 2452 |
+
+## kotlin
+
+| repo | role | precision | recall | edges | external | unresolved |
+|---|---|---|---|---|---|---|
+| clikt | dev | 0.996 | 0.144 | 526 | 0 | 4474 |
+| kotlinx-cli | dev | 1.000 | 0.379 | 144 | 0 | 470 |
+| mordant | dev | 0.936 | 0.441 | 2117 | 0 | 6825 |
+| kotlinpoet | dev | 0.957 | 0.179 | 1485 | 0 | 14954 |
+| kotlin-logging | dev | 0.916 | 0.469 | 252 | 0 | 1262 |
+
+## swift
+
+| repo | role | precision | recall | edges | external | unresolved |
+|---|---|---|---|---|---|---|
+| swift-log | dev | 0.998 | 0.318 | 520 | 0 | 1300 |
+| swift-argument-parser | dev | 0.992 | 0.301 | 819 | 0 | 2538 |
+| Alamofire | dev | 0.984 | 0.456 | 2639 | 0 | 9537 |
+| SwiftyJSON | dev | 1.000 | 0.441 | 337 | 0 | 1223 |
+| KeychainAccess | dev | 1.000 | 0.069 | 776 | 0 | 2244 |
+
 ## csharp
 
 | repo | role | precision | recall | edges | external | unresolved |

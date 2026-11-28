@@ -42,5 +42,5 @@ def find_calls(repo: Path, target: str, symbol: str | None = None, evidence: dic
         "total_callees": len(callees),
         "truncated": len(callers) > _LIMIT or len(callees) > _LIMIT,
         "source": source,
-        "note": "resolved edges only (Python, Go, TypeScript/JavaScript, Java, C#); other languages and unresolved calls are not listed",
+        "note": "resolved edges only (Python, Go, TypeScript/JavaScript, Java, C#, Rust, C, C++, Kotlin, Swift); Ruby, PHP and unresolved calls are not listed",
     }

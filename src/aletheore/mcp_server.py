@@ -1568,7 +1568,7 @@ def _register_calls_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
     @_guard_evidence_read_errors
     def aletheore_calls(file: str, symbol: str = "", direction: str = "both", limit: int = 50) -> str:
         """Callers and callees of a function, method ("Class.method") or class in file; empty symbol means the whole file.
-        direction: callers, callees or both. Resolved edges only, so an empty list is not proof; see `note` and `source`."""
+        direction: callers, callees or both. Resolved edges only (not Ruby/PHP), so an empty list is not proof; see `note`."""
         from aletheore.call_edges.query import find_calls
 
         try:
