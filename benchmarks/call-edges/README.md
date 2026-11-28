@@ -11,6 +11,7 @@ Each call edge is scored against an independent oracle that shares no resolution
 | Rust | rust-analyzer LSIF export (`brew install rust-analyzer`) | `oracle_rust.py` | `score_rust.py` |
 | C / C++ | libclang (`pip install libclang`), targets matched by clang USR | `oracle_clang.py` | `score_c.py`, `score_cpp.py` |
 | Kotlin | the Kotlin compiler's own K1 resolution (`kt_oracle/KtOracle.java`, Java so the deprecated K1 API can be called) | `kt_oracle/KtOracle.java` | `score_kt.py` |
+| Swift | sourcekit-lsp `textDocument/definition` (repo must build with SwiftPM first; `Type(...)` resolves to the type itself) | `oracle_swift.py` | `score_swift.py` |
 | C# | Roslyn semantic model | `cs_oracle/Program.cs` | `score_cs.py` |
 
 Matching key: call-site file, line and column of the callee name, plus the callee's file and definition line.

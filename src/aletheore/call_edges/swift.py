@@ -1,0 +1,612 @@
+"""Swift call-edge extraction: types, extensions, protocols, label-matched overloads, declared-type receivers.
+Calls resolve only when the callee's argument labels fit exactly one declaration and the receiver type is pinned by a
+declaration. Closure parameter types, generics and implicit-member expressions are left unresolved."""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from tree_sitter import Node, Parser
+
+from ..scanner import graph as _g
+from .model import CallEdge, CallGraph, source_files
+
+_PARSER = Parser(_g.SWIFT_LANGUAGE)
+
+
+def _t(src: bytes, n: Node) -> str:
+    return src[n.start_byte:n.end_byte].decode(errors="ignore")
+
+
+@dataclass
+class _Fn:
+    name: str
+    rel: str
+    line: int
+    params: list            # (label|None, has_default, variadic)
+    ret: Node | None
+    owner: str | None
+    file: "_File | None" = None
+    static: bool = False
+
+
+@dataclass
+class _Type:
+    name: str
+    kind: str               # struct | class | enum | protocol | actor
+    rel: str
+    line: int
+    file: "_File | None" = None
+    bases: list = field(default_factory=list)     # (type node, file)
+    methods: dict[str, list[_Fn]] = field(default_factory=dict)
+    inits: list[_Fn] = field(default_factory=list)
+    props: dict[str, tuple] = field(default_factory=dict)   # name -> (type node|None, init node|None, file)
+    nested: dict[str, str] = field(default_factory=dict)
+    cases: set = field(default_factory=set)
+    ambiguous: bool = False
+    has_extension_base: bool = False
+
+
+@dataclass
+class _File:
+    rel: str
+    src: bytes
+    root: Node
+    module: str = ""
+
+
+def _type_text(src: bytes, n: Node | None) -> str | None:
+    """user_type / optional_type / array wrapper -> dotted simple name, or None."""
+    if n is None:
+        return None
+    t = n.type
+    if t in ("optional_type",):
+        return _type_text(src, n.child_by_field_name("wrapped") or (n.named_children[0] if n.named_children else None))
+    if t == "user_type":
+        ids = [x for x in n.children if x.type == "type_identifier"]
+        return ".".join(_t(src, i) for i in ids) if ids else None
+    if t == "type_identifier":
+        return _t(src, n)
+    return None
+
+
+def _label_params(src: bytes, fn_node: Node):
+    out = []
+    for c in fn_node.children:
+        if c.type != "parameter":
+            continue
+        ext = c.child_by_field_name("external_name")
+        names = [x for x in c.children if x.type == "simple_identifier"]
+        internal = c.child_by_field_name("name")
+        label = None
+        if ext is not None:
+            label = None if _t(src, ext) == "_" else _t(src, ext)
+        elif names:
+            label = _t(src, names[0])
+        has_default = c.child_by_field_name("default_value") is not None
+        variadic = any(x.type == "..." for x in c.children)
+        out.append((label, has_default, variadic, next((x for x in c.children if x.type in ("user_type", "optional_type")), None)))
+    return out
+
+
+def extract_swift(repo: Path, graph: CallGraph) -> None:
+    ctx = _Ctx(graph)
+    for path in source_files(repo, {".swift"}):
+        if ".build" in path.parts:
+            continue
+        try:
+            src = path.read_bytes()
+        except OSError:
+            continue
+        root = _PARSER.parse(src).root_node
+        f = _File(str(path.relative_to(repo)), src, root)
+        ctx.files.append(f)
+        ctx.index(f, root, None)
+    ctx.resolve_extensions()
+    for f in ctx.files:
+        w = _Walker(ctx, f)
+        w.walk(f.root, None)
+
+
+class _Ctx:
+    def __init__(self, graph: CallGraph):
+        self.graph = graph
+        self.files: list[_File] = []
+        self.types: dict[str, _Type] = {}
+        self.funcs: dict[str, list[_Fn]] = {}
+        self.extensions: list = []          # (type name text, file, node)
+
+    def index(self, f: _File, container: Node, outer: _Type | None) -> None:
+        src = f.src
+        for n in container.children:
+            t = n.type
+            if t in ("class_declaration", "protocol_declaration"):
+                kind = _t(src, n.child_by_field_name("declaration_kind")) if n.child_by_field_name("declaration_kind") is not None else "class"
+                nm = n.child_by_field_name("name")
+                if kind == "extension":
+                    self.extensions.append((_type_text(src, nm), f, n, outer))
+                    continue
+                name = _type_text(src, nm) or (_t(src, nm) if nm is not None else None)
+                if name is None:
+                    continue
+                key = (outer.name + "." if outer else "") + name
+                ty = self.types.get(key)
+                if ty is not None and ty.rel != f.rel:
+                    ty.ambiguous = True
+                    continue
+                ty = _Type(key, kind, f.rel, nm.start_point[0] + 1, f)
+                self.types[key] = ty
+                if outer is not None:
+                    outer.nested[name] = key
+                for c in n.children:
+                    if c.type == "inheritance_specifier":
+                        ty.bases.append((c.child_by_field_name("inherits_from") or (c.named_children[0] if c.named_children else None), f))
+                body = n.child_by_field_name("body")
+                self.index_members(f, body, ty)
+            elif t == "function_declaration":
+                nm = n.child_by_field_name("name")
+                if nm is not None and outer is None:
+                    fn = _Fn(_t(src, nm), f.rel, nm.start_point[0] + 1, _label_params(src, n), self.ret_type(n), None, f)
+                    self.funcs.setdefault(fn.name, []).append(fn)
+
+    def ret_type(self, fn_node: Node):
+        after_arrow = False
+        for c in fn_node.children:
+            if c.type == "->":
+                after_arrow = True
+            elif after_arrow and c.type in ("user_type", "optional_type"):
+                return c
+        return None
+
+    def index_members(self, f: _File, body: Node | None, ty: _Type) -> None:
+        src = f.src
+        if body is None:
+            return
+        for m in body.children:
+            t = m.type
+            if t in ("function_declaration", "protocol_function_declaration"):
+                nm = m.child_by_field_name("name")
+                if nm is None:
+                    continue
+                mods = next((x for x in m.children if x.type == "modifiers"), None)
+                static = mods is not None and any(_t(src, x) in ("static", "class") for x in mods.named_children)
+                fn = _Fn(_t(src, nm), f.rel, nm.start_point[0] + 1, _label_params(src, m), self.ret_type(m), ty.name, f, static)
+                ty.methods.setdefault(fn.name, []).append(fn)
+            elif t == "init_declaration":
+                ty.inits.append(_Fn("init", f.rel, m.child_by_field_name("name").start_point[0] + 1 if m.child_by_field_name("name") is not None else m.start_point[0] + 1, _label_params(src, m), None, ty.name, f))
+            elif t in ("property_declaration", "protocol_property_declaration"):
+                pat = m.child_by_field_name("name")
+                bound = pat.child_by_field_name("bound_identifier") if pat is not None else None
+                ta = next((x for x in m.children if x.type == "type_annotation"), None)
+                tn = ta.child_by_field_name("name") if ta is not None else None
+                val = m.child_by_field_name("value")
+                if bound is not None:
+                    ty.props[_t(src, bound)] = (tn, val, f)
+            elif t in ("class_declaration", "protocol_declaration"):
+                self.index(f, _One(m), ty)
+            elif t == "enum_entry":
+                for c in m.children:
+                    if c.type == "simple_identifier":
+                        ty.cases.add(_t(src, c))
+
+    def resolve_extensions(self) -> None:
+        for name, f, n, outer in self.extensions:
+            if name is None:
+                continue
+            ty = self.types.get(name) or self.types.get((outer.name + "." if outer else "") + name)
+            if ty is None:
+                continue
+            for c in n.children:
+                if c.type == "inheritance_specifier":
+                    ty.bases.append((c.child_by_field_name("inherits_from") or (c.named_children[0] if c.named_children else None), f))
+            self.index_members(f, n.child_by_field_name("body"), ty)
+
+
+class _One:
+    def __init__(self, n: Node):
+        self.children = [n]
+
+
+def _fit(fns: list[_Fn], labels: list[str | None]):
+    """Swift labels are part of the name: the call's labels must equal the declaration's, skipping defaulted parameters."""
+    ok = []
+    for fn in fns:
+        i = 0
+        good = True
+        params = fn.params
+        pi = 0
+        for lab in labels:
+            while pi < len(params) and params[pi][0] != lab and params[pi][1] and not params[pi][2]:
+                pi += 1
+            if pi >= len(params):
+                good = False
+                break
+            if params[pi][0] != lab and not params[pi][2]:
+                good = False
+                break
+            if not params[pi][2]:
+                pi += 1
+        if good:
+            while pi < len(params):
+                if not params[pi][1] and not params[pi][2]:
+                    good = False
+                    break
+                pi += 1
+        if good:
+            ok.append(fn)
+    keys = {(f.owner, f.name, f.rel, f.line) for f in ok}
+    return ok[0] if len(keys) == 1 else None
+
+
+class _Scope:
+    __slots__ = ("vars", "parent")
+
+    def __init__(self, parent):
+        self.vars: dict = {}
+        self.parent = parent
+
+    def child(self):
+        return _Scope(self)
+
+    def lookup(self, name: str):
+        s = self
+        while s is not None:
+            if name in s.vars:
+                return True, s.vars[name]
+            s = s.parent
+        return False, None
+
+
+class _Walker:
+    def __init__(self, ctx: _Ctx, f: _File):
+        self.ctx = ctx
+        self.f = f
+        self.src = f.src
+        self.chain: list[_Type] = []
+
+    # ---------- types ----------
+    def resolve(self, name: str | None, chain=None) -> str | None:
+        if not name:
+            return None
+        chain = self.chain if chain is None else chain
+        if name == "Self" and chain:
+            return chain[-1].name
+        for t in reversed(chain):
+            cand = f"{t.name}.{name}"
+            if cand in self.ctx.types:
+                return cand
+        first = name.split(".")[0]
+        for t in reversed(chain):
+            cand = t.nested.get(first)
+            if cand:
+                full = ".".join([cand] + name.split(".")[1:])
+                if full in self.ctx.types:
+                    return full
+        if name in self.ctx.types and not self.ctx.types[name].ambiguous:
+            return name
+        return None
+
+    def bases_of(self, ty: _Type) -> list[str]:
+        cache = self.ctx.__dict__.setdefault("bases_cache", {})
+        if ty.name in cache:
+            return cache[ty.name]
+        cache[ty.name] = []
+        out = []
+        for node, f in ty.bases:
+            r = _Walker(self.ctx, f).resolve(_type_text(f.src, node), self.chain_of(ty))
+            if r and r != ty.name:
+                out.append(r)
+        cache[ty.name] = out
+        return out
+
+    def chain_of(self, ty: _Type):
+        parts = ty.name.split(".")
+        return [self.ctx.types[".".join(parts[:i])] for i in range(1, len(parts) + 1) if ".".join(parts[:i]) in self.ctx.types]
+
+    def unknown_base(self, ty: _Type, depth: int = 0) -> bool:
+        if depth > 5:
+            return True
+        names = {self.ctx.types[b].name.split(".")[-1] for b in self.bases_of(ty)}
+        for node, f in ty.bases:
+            nm = (_type_text(f.src, node) or "").split(".")[-1]
+            if nm not in names:
+                if ty.kind in ("struct", "enum", "protocol") or nm in ("Error", "Equatable", "Hashable", "Codable", "Sendable", "CustomStringConvertible", "Comparable", "Identifiable", "Decodable", "Encodable", "CaseIterable", "RawRepresentable"):
+                    continue
+                return True
+        return any(self.unknown_base(self.ctx.types[b], depth + 1) for b in self.bases_of(ty))
+
+    def methods_of(self, tname: str, name: str, depth: int = 0, seen=None):
+        seen = seen if seen is not None else set()
+        if tname in seen or depth > 6 or tname not in self.ctx.types:
+            return []
+        seen.add(tname)
+        ty = self.ctx.types[tname]
+        out = list(ty.methods.get(name, []))
+        if out:
+            return out
+        for b in self.bases_of(ty):
+            out.extend(self.methods_of(b, name, depth + 1, seen))
+        return out
+
+    def prop_type(self, tname: str, name: str, depth: int = 0):
+        ty = self.ctx.types.get(tname)
+        if ty is None or depth > 5:
+            return None
+        if name in ty.props:
+            tn, val, f = ty.props[name]
+            w = _Walker(self.ctx, f)
+            w.chain = self.chain_of(ty)
+            if tn is not None:
+                return w.resolve(_type_text(f.src, tn))
+            if val is not None:
+                return w.type_of(val, _Scope(None), 0)
+            return None
+        for b in self.bases_of(ty):
+            r = self.prop_type(b, name, depth + 1)
+            if r:
+                return r
+        return None
+
+    # ---------- walk ----------
+    def walk(self, container: Node, outer: _Type | None) -> None:
+        src = self.src
+        for n in container.children:
+            t = n.type
+            if t in ("class_declaration", "protocol_declaration"):
+                kind = _t(src, n.child_by_field_name("declaration_kind")) if n.child_by_field_name("declaration_kind") is not None else "class"
+                nm = n.child_by_field_name("name")
+                name = _type_text(src, nm) or (_t(src, nm) if nm is not None else None)
+                if kind == "extension":
+                    base = self.ctx.types.get(name or "") or (self.ctx.types.get(f"{outer.name}.{name}") if outer else None)
+                    ty = base
+                else:
+                    key = (outer.name + "." if outer else "") + (name or "")
+                    ty = self.ctx.types.get(key)
+                if ty is None:
+                    continue
+                self.chain.append(ty)
+                body = n.child_by_field_name("body")
+                for m in (body.children if body is not None else []):
+                    self.member(m, ty)
+                self.chain.pop()
+            elif t == "function_declaration":
+                self.function(n, None)
+            elif t == "property_declaration":
+                self.visit(n, _Scope(None), "<init>")
+
+    def member(self, m: Node, ty: _Type) -> None:
+        t = m.type
+        if t == "function_declaration":
+            self.function(m, ty)
+        elif t == "init_declaration":
+            self.function(m, ty, init=True)
+        elif t in ("class_declaration", "protocol_declaration"):
+            self.walk(_One(m), ty)
+        elif t == "property_declaration":
+            self.visit(m, _Scope(None), f"{ty.name}.<init>")
+
+    def function(self, n: Node, ty: _Type | None, init: bool = False) -> None:
+        src = self.src
+        nm = n.child_by_field_name("name")
+        name = "init" if init else (_t(src, nm) if nm is not None else "?")
+        env = _Scope(None)
+        for c in n.children:
+            if c.type == "parameter":
+                names = [x for x in c.children if x.type == "simple_identifier"]
+                internal = c.child_by_field_name("name")
+                bound = None
+                # `foo bar: T` -> bar is the second simple_identifier; `bar: T` -> the first
+                if len(names) >= 2:
+                    bound = names[1]
+                elif names:
+                    bound = names[0]
+                tn = next((x for x in c.children if x.type in ("user_type", "optional_type")), None)
+                if bound is not None:
+                    env.vars[_t(src, bound)] = self.resolve(_type_text(src, tn))
+        if ty is not None:
+            env.vars["self"] = ty.name
+        body = n.child_by_field_name("body")
+        if body is not None:
+            self.visit(body, env, f"{ty.name}.{name}" if ty is not None else name)
+
+    def visit(self, n: Node, env: _Scope, caller: str) -> None:
+        t = n.type
+        src = self.src
+        if t in ("function_body", "statements", "if_statement", "for_statement", "guard_statement", "lambda_literal", "switch_entry", "while_statement"):
+            env = env.child() if t != "statements" else env
+        if t == "function_declaration":
+            nm = n.child_by_field_name("name")
+            if nm is not None:
+                inner = env.child()
+                for c in n.children:
+                    if c.type == "parameter":
+                        names = [x for x in c.children if x.type == "simple_identifier"]
+                        bound = names[1] if len(names) >= 2 else (names[0] if names else None)
+                        tn = next((x for x in c.children if x.type in ("user_type", "optional_type")), None)
+                        if bound is not None:
+                            inner.vars[_t(src, bound)] = self.resolve(_type_text(src, tn))
+                env.vars[_t(src, nm)] = ("F", _Fn(_t(src, nm), self.f.rel, nm.start_point[0] + 1, _label_params(src, n), self.ctx.ret_type(n), None, self.f))
+                body = n.child_by_field_name("body")
+                if body is not None:
+                    self.visit(body, inner, caller)
+            return
+        if t == "property_declaration":
+            pat = n.child_by_field_name("name")
+            bound = pat.child_by_field_name("bound_identifier") if pat is not None else None
+            ta = next((x for x in n.children if x.type == "type_annotation"), None)
+            tn = ta.child_by_field_name("name") if ta is not None else None
+            val = n.child_by_field_name("value")
+            if val is not None:
+                self.visit(val, env, caller)
+            if bound is not None:
+                env.vars[_t(src, bound)] = self.resolve(_type_text(src, tn)) if tn is not None else (self.type_of(val, env, 0) if val is not None else None)
+            return
+        if t == "for_statement":
+            item = n.child_by_field_name("item")
+            if item is not None:
+                b = item.child_by_field_name("bound_identifier")
+                if b is not None:
+                    env.vars[_t(src, b)] = None
+        if t in ("if_statement", "guard_statement"):
+            bound = [c for c in n.children if c.type == "simple_identifier" and n.field_name_for_child(list(n.children).index(c)) == "bound_identifier"]
+            conds = [c for c in n.children if n.field_name_for_child(list(n.children).index(c)) == "condition"]
+            for b in bound:
+                src_expr = conds[-1] if conds else None
+                env.vars[_t(src, b)] = self.type_of(src_expr, env, 0) if src_expr is not None and src_expr.type != "=" else None
+        if t == "lambda_literal":
+            env.vars["$0"] = None
+        if t == "call_expression":
+            self.one_call(n, env, caller)
+        for c in n.children:
+            self.visit(c, env, caller)
+
+    # ---------- typing ----------
+    def type_of(self, e: Node | None, env: _Scope, depth: int = 0) -> str | None:
+        if e is None or depth > 5:
+            return None
+        t = e.type
+        src = self.src
+        if t in ("postfix_expression", "parenthesized_expression", "await_expression", "try_expression"):
+            inner = e.child_by_field_name("target") or (e.named_children[0] if e.named_children else None)
+            return self.type_of(inner, env, depth + 1)
+        if t == "self_expression":
+            found, v = env.lookup("self")
+            return v if found else (self.chain[-1].name if self.chain else None)
+        if t == "simple_identifier":
+            n = _t(src, e)
+            found, v = env.lookup(n)
+            if found:
+                return v if isinstance(v, str) else None
+            for ty in reversed(self.chain):
+                r = self.prop_type(ty.name, n)
+                if r:
+                    return r
+                if n in ty.props or self.unknown_base(ty):
+                    return None
+            return None
+        if t == "navigation_expression":
+            tgt = e.child_by_field_name("target")
+            suf = e.child_by_field_name("suffix")
+            sname = suf.child_by_field_name("suffix") if suf is not None else None
+            if tgt is None or sname is None:
+                return None
+            rt = self.type_of(tgt, env, depth + 1)
+            return self.prop_type(rt, _t(src, sname)) if rt else None
+        if t == "call_expression":
+            c0 = e.children[0] if e.children else None
+            if c0 is not None and c0.type == "simple_identifier":
+                nm = _t(src, c0)
+                if not env.lookup(nm)[0]:
+                    r = self.resolve(nm)
+                    if r is not None:
+                        return r
+            tgt = self.callee(e, env, depth + 1)
+            if tgt is not None and tgt.ret is not None:
+                ow = self.ctx.types.get(tgt.owner) if tgt.owner else None
+                w = _Walker(self.ctx, tgt.file)
+                w.chain = self.chain_of(ow) if ow else []
+                return w.resolve(_type_text(tgt.file.src, tgt.ret))
+        return None
+
+    # ---------- calls ----------
+    def labels(self, call: Node) -> list[str | None]:
+        va = None
+        trailing = False
+        for c in call.children:
+            if c.type == "call_suffix":
+                va = next((x for x in c.children if x.type == "value_arguments"), None)
+                trailing = any(x.type == "lambda_literal" for x in c.children)
+        out: list[str | None] = []
+        for a in (va.named_children if va is not None else []):
+            if a.type == "value_argument":
+                lab = a.child_by_field_name("name")
+                out.append(_t(self.src, lab.named_children[0]) if lab is not None and lab.named_children else None)
+        if trailing:
+            out.append("<trailing>")
+        return out
+
+    def callee(self, call: Node, env: _Scope, depth: int = 0):
+        src = self.src
+        c0 = call.children[0] if call.children else None
+        labels = self.labels(call)
+        trailing = labels and labels[-1] == "<trailing>"
+        if trailing:
+            labels = labels[:-1]
+        if c0 is None:
+            return None
+
+        def fit(fns):
+            ok = _fit(fns, labels)
+            if ok is None and trailing:
+                ok = None
+            return ok
+
+        if c0.type == "simple_identifier":
+            name = _t(src, c0)
+            found, v = env.lookup(name)
+            if found:
+                if isinstance(v, tuple) and v[0] == "F":
+                    return fit([v[1]])
+                return None
+            for ty in reversed(self.chain):
+                m = self.methods_of(ty.name, name)
+                if m:
+                    return fit(m)
+                if self.unknown_base(ty):
+                    return None
+            cands = self.ctx.funcs.get(name)
+            return fit(cands) if cands else None
+        if c0.type == "navigation_expression":
+            tgt = c0.child_by_field_name("target")
+            suf = c0.child_by_field_name("suffix")
+            sname = suf.child_by_field_name("suffix") if suf is not None else None
+            if tgt is None or sname is None:
+                return None
+            name = _t(src, sname)
+            if tgt.type == "simple_identifier" and not env.lookup(_t(src, tgt))[0]:
+                ty = self.resolve(_t(src, tgt))
+                if ty is not None and not any(_t(src, tgt) in t_.props for t_ in self.chain):
+                    m = [f for f in self.methods_of(ty, name) if f.static]
+                    return fit(m) if m else None
+            rt = self.type_of(tgt, env, depth + 1)
+            if rt is None:
+                return None
+            m = self.methods_of(rt, name)
+            return fit(m) if m else None
+        return None
+
+    def one_call(self, call: Node, env: _Scope, caller: str) -> None:
+        g = self.ctx.graph
+        src = self.src
+        c0 = call.children[0] if call.children else None
+        if c0 is None:
+            return
+        suffix = next((c for c in call.children if c.type == "call_suffix"), None)
+        if suffix is None or src[suffix.start_byte:suffix.start_byte + 1] == b"[":
+            return  # a subscript, not a call
+        g.call_sites += 1
+        labels = [x for x in self.labels(call) if x != "<trailing>"]
+        if c0.type == "simple_identifier":
+            name = _t(src, c0)
+            if not env.lookup(name)[0] and not any(self.methods_of(t.name, name) for t in self.chain) and name not in self.ctx.funcs:
+                ty = self.resolve(name)
+                if ty is not None:
+                    tt = self.ctx.types[ty]
+                    if tt.kind in ("struct", "class", "actor", "enum"):
+                        # sourcekit resolves `Type(...)` to the type declaration itself, so that is the edge target
+                        g.add(CallEdge(self.f.rel, caller, c0.start_point[0] + 1, tt.rel, f"{tt.name}.init", "resolved", tt.line, c0.start_point[1]))
+                        return
+        tgt = self.callee(call, env)
+        if tgt is None:
+            g.unresolved += 1
+            return
+        if c0.type == "simple_identifier":
+            name_n = c0
+        else:
+            suf = c0.child_by_field_name("suffix")
+            name_n = suf.child_by_field_name("suffix") if suf is not None else None
+        if name_n is None:
+            g.unresolved += 1
+            return
+        qual = f"{tgt.owner}.{tgt.name}" if tgt.owner else tgt.name
+        g.add(CallEdge(self.f.rel, caller, name_n.start_point[0] + 1, tgt.rel, qual, "resolved", tgt.line, name_n.start_point[1]))

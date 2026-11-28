@@ -1,12 +1,15 @@
+Alamofire https://github.com/Alamofire/Alamofire d0c82bba2866cf4e62da6e7f49c2b7f0f050c9ca
 AutoMapper https://github.com/AutoMapper/AutoMapper 79d10deec5881a617c38e7373f354694044bf83d
 CLI11 https://github.com/CLIUtils/CLI11 e0081476ab5ce61a4efc2d8e7f3196a9cb3f137f
 Dapper https://github.com/DapperLib/Dapper b5e17f95e19ab8c10d0287bda1c3f16951c20a5f
 FluentValidation https://github.com/FluentValidation/FluentValidation 5903fa65863ec66dabf10646b9c09b33130a03e8
 GuardClauses https://github.com/ardalis/GuardClauses 7a5cbc075fe80066682359b2d086ad3b86864c44
 Humanizer https://github.com/Humanizr/Humanizer 4574b93883bf48e3f0f3bca73297054537317ab2
+KeychainAccess https://github.com/kishikawakatsumi/KeychainAccess e0c7eebc5a4465a3c4680764f26b7a61f567cdaf
 MediatR https://github.com/jbogard/MediatR 1fad4c7a35c8dd4e733a0f8d43e28eddc1aa5f5b
 Newtonsoft.Json https://github.com/JamesNK/Newtonsoft.Json 52fa3aef1f2cadcd3a3f874251eddc98d3efbbaa
 Polly https://github.com/App-vNext/Polly b00fab782b8021b944034cb2f199dd2c0a20b7eb
+SwiftyJSON https://github.com/SwiftyJSON/SwiftyJSON 3d2544101a03f22b2217d464dc7d359eeb86e159
 anyhow https://github.com/dtolnay/anyhow c89c9b82b155f701a20eb4a9d3609ad09df5a62f
 attrs https://github.com/python-attrs/attrs af29c2a4a6f6a874a7b9c5873f5222d131a1f8d2
 axios https://github.com/axios/axios 307610704699ba531ded4c3cb22b2806af57f646
@@ -62,6 +65,8 @@ ripgrep https://github.com/BurntSushi/ripgrep 3e85c6c148fdce38a99ceeb9d2780dc7b0
 sds https://github.com/antirez/sds 5347739b1581fcba74fd5cab1fc21d2aef317d71
 serilog https://github.com/serilog/serilog 43105b35095337d77f022561a8f2d3db2f9a7937
 spdlog https://github.com/gabime/spdlog 71ab85cdcde1de4c4ab824305ec8cbde8f30c483
+swift-argument-parser https://github.com/apple/swift-argument-parser d225b6fe8aed45478d1e36e770bf269c5d48d3a9
+swift-log https://github.com/apple/swift-log b8b0487e6f78f9dfb6f486472926a03ffe0c5660
 testify https://github.com/stretchr/testify 87a7b9d57689f6579db2da795ab8deeab29cb724
 tqdm https://github.com/tqdm/tqdm 9cf5a12b1f955468a17f0ba3c59092b23e4258ac
 turndown https://github.com/mixmark-io/turndown b86e2b18539fa4922acf7001902255e2ce5bf0b9

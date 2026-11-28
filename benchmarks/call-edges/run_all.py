@@ -21,6 +21,7 @@ SETS = {
     "c": ("c", "score_c.py", [("lua", "dev"), ("cJSON", "dev"), ("zlib", "dev"), ("sds", "fresh"), ("inih", "fresh"), ("parson", "fresh")]),
     "cpp": ("cpp", "score_cpp.py", [("fmt", "dev"), ("spdlog", "dev"), ("CLI11", "dev"), ("cxxopts", "dev")]),
     "kotlin": ("kt", "score_kt.py", [("clikt", "dev"), ("kotlinx-cli", "dev"), ("mordant", "dev"), ("kotlinpoet", "dev"), ("kotlin-logging", "dev")]),
+    "swift": ("sw", "score_swift.py", [("swift-log", "dev"), ("swift-argument-parser", "dev"), ("Alamofire", "dev"), ("SwiftyJSON", "dev"), ("KeychainAccess", "dev")]),
     "csharp": ("cs", "score_cs.py", [("FluentValidation", "dev"), ("Polly", "dev"), ("Humanizer", "dev"), ("AutoMapper", "held"), ("serilog", "held"), ("Newtonsoft.Json", "held"), ("Dapper", "fresh"), ("MediatR", "fresh"), ("GuardClauses", "fresh")]),
 }
 def _kt_cmd(r, out):
@@ -31,6 +32,7 @@ def _kt_cmd(r, out):
 
 
 BUILD = {
+    "swift": lambda r, out: [sys.executable, str(here / "oracle_swift.py"), str(repos / r), str(out)],
     "kotlin": _kt_cmd,
     "c": lambda r, out: [sys.executable, str(here / "oracle_clang.py"), str(repos / r), str(out), "c"],
     "cpp": lambda r, out: [sys.executable, str(here / "oracle_clang.py"), str(repos / r), str(out), "cpp"],
