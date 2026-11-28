@@ -18,7 +18,11 @@ _YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 IGNORED_DIRS = {
     ".git", "node_modules", "__pycache__", ".venv", "venv", ".aletheore",
     ".mypy_cache", ".pytest_cache", ".ruff_cache", ".tox", ".cache",
-    "dist", "build", "out", "release", ".next", "coverage", "htmlcov",
+    # "release" is deliberately NOT here: it is an ordinary source directory name (the GitHub CLI's
+    # pkg/cmd/release command, release-engineering packages), and name-based pruning drops it at any
+    # depth. Build output named "release" lives under an ignored parent (target/, build/) or is
+    # git-ignored, which git_visible_paths already prunes in a git repository.
+    "dist", "build", "out", ".next", "coverage", "htmlcov",
     # Repowise's own index/cache directory - no .git of its own (so the
     # nested-git-worktree detector below never catches it), gitignored by
     # convention, never project source.

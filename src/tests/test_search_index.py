@@ -3407,3 +3407,18 @@ def test_hosted_embedding_confirmation_is_skipped_when_already_consented(monkeyp
 
     confirm_fn.assert_not_called()
     hosted.assert_called_once()
+
+
+def test_rank_by_file_orders_files_by_summed_score_and_keeps_chunk_order_inside_a_file():
+    from aletheore.search_index import _rank_by_file
+
+    hits = [
+        {"module_path": "a.py", "start_line": 1, "_rrf": 0.030},  # one strong chunk
+        {"module_path": "b.py", "start_line": 1, "_rrf": 0.020},
+        {"module_path": "b.py", "start_line": 9, "_rrf": 0.019},
+        {"module_path": "b.py", "start_line": 20, "_rrf": 0.010},  # b sums to 0.049 > a's 0.030
+        {"module_path": "c.py", "start_line": 1, "_rrf": 0.015},
+    ]
+    ordered = _rank_by_file(hits)
+    assert [h["module_path"] for h in ordered] == ["b.py", "b.py", "b.py", "a.py", "c.py"]
+    assert [h["start_line"] for h in ordered[:3]] == [1, 9, 20]
