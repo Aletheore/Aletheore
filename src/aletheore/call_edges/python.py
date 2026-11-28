@@ -397,7 +397,17 @@ def _own_names(func: Node, source: bytes) -> tuple[set[str], dict[str, list[Node
             nm = n.child_by_field_name("name")
             if nm is not None:
                 bound.add(_text(source, nm))
+                counts[_text(source, nm)] = counts.get(_text(source, nm), 0) + 1
+                withs["def:" + _text(source, nm)] = n
             continue  # their own bodies bind their own names
+        if n.type == "decorated_definition":
+            d = n.child_by_field_name("definition")
+            if d is not None and d.child_by_field_name("name") is not None:
+                nm = d.child_by_field_name("name")
+                bound.add(_text(source, nm))
+                counts[_text(source, nm)] = counts.get(_text(source, nm), 0) + 1
+                withs["def:" + _text(source, nm)] = d
+            continue
         if n.type == "assignment":
             left = n.child_by_field_name("left")
             if left is not None:
@@ -511,6 +521,10 @@ def _walk_file(f: _File, resolver: _Resolver, graph: CallGraph) -> None:
         tf = resolver.files.get(target[0])
         graph.add(CallEdge(f.rel, caller, _name_line(node), target[0], target[1], confidence, tf.lines.get(target[1], 0) if tf else 0, _name_col(node)))
 
+    def emit_local(node: Node, caller: str, d: Node):
+        nm = d.child_by_field_name("name")
+        graph.add(CallEdge(f.rel, caller, _name_line(node), f.rel, _text(source, nm), "resolved", nm.start_point[0] + 1, _name_col(node)))
+
     def class_ctor(rel: str, cname: str):
         # The class's own __init__ if it has one; otherwise the class itself. An inherited
         # __init__ is not named, because the class is what is being instantiated.
@@ -616,7 +630,10 @@ def _walk_file(f: _File, resolver: _Resolver, graph: CallGraph) -> None:
         if fn.type == "identifier":
             name = _text(source, fn)
             if name in ctx["bound"] or name in ctx["outer_bound"]:
-                local = ctx["assigns"].get(name)
+                d = ctx["withs"].get("def:" + name)
+                if d is not None and ctx["counts"].get(name, 0) == 1 and name in ctx["bound"]:
+                    emit_local(node, caller, d)
+                    return
                 graph.unresolved += 1
                 return
             hit = resolver.lookup(f.rel, name)
