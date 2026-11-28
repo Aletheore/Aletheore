@@ -20,9 +20,18 @@ SETS = {
     "rust": ("rs", "score_rust.py", [("fd", "dev"), ("mini-redis", "dev"), ("ripgrep", "dev"), ("bat", "dev"), ("anyhow", "fresh"), ("log", "fresh"), ("hyperfine", "fresh")]),
     "c": ("c", "score_c.py", [("lua", "dev"), ("cJSON", "dev"), ("zlib", "dev"), ("sds", "fresh"), ("inih", "fresh"), ("parson", "fresh")]),
     "cpp": ("cpp", "score_cpp.py", [("fmt", "dev"), ("spdlog", "dev"), ("CLI11", "dev"), ("cxxopts", "dev")]),
+    "kotlin": ("kt", "score_kt.py", [("clikt", "dev"), ("kotlinx-cli", "dev"), ("mordant", "dev"), ("kotlinpoet", "dev"), ("kotlin-logging", "dev")]),
     "csharp": ("cs", "score_cs.py", [("FluentValidation", "dev"), ("Polly", "dev"), ("Humanizer", "dev"), ("AutoMapper", "held"), ("serilog", "held"), ("Newtonsoft.Json", "held"), ("Dapper", "fresh"), ("MediatR", "fresh"), ("GuardClauses", "fresh")]),
 }
+def _kt_cmd(r, out):
+    lib = sorted(Path("/opt/homebrew/Cellar/kotlin").glob("*/libexec/lib"))[-1]
+    jars = ["kotlin-compiler.jar", "kotlin-stdlib.jar", "kotlin-script-runtime.jar", "kotlin-reflect.jar", "trove4j.jar", "annotations-13.0.jar", "kotlinx-coroutines-core-jvm.jar"]
+    cp = ":".join(str(lib / j) for j in jars) + ":" + os.environ.get("KT_ORACLE", "/tmp/kt_oracle")
+    return ["java", "-Xmx6g", "-cp", cp, "KtOracle", str(repos / r), str(out), str(lib / "kotlin-stdlib.jar")]
+
+
 BUILD = {
+    "kotlin": _kt_cmd,
     "c": lambda r, out: [sys.executable, str(here / "oracle_clang.py"), str(repos / r), str(out), "c"],
     "cpp": lambda r, out: [sys.executable, str(here / "oracle_clang.py"), str(repos / r), str(out), "cpp"],
     "rust": lambda r, out: [sys.executable, str(here / "oracle_rust.py"), str(repos / r), str(out)],

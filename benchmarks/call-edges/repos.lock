@@ -15,6 +15,7 @@ cJSON https://github.com/DaveGamble/cJSON 6d9f2443ab071f86e5d9b43025a40929ec41c4
 chi https://github.com/go-chi/chi c64ed7d6635f33a8b2feaff7dcfa55677023ac7d
 cli https://github.com/urfave/cli d5c06cb04479eeacbbb9378ea26261b6be516320
 click https://github.com/pallets/click 08b803cf32ceb2ae6a772c62d5da42757a897d44
+clikt https://github.com/ajalt/clikt 2abee8970c351100a07a7ea5f627fda56088b115
 cobra https://github.com/spf13/cobra adbc8813901bba65827259daa8e22ff94ec1f30e
 commander.js https://github.com/tj/commander.js a5a7dc084d4d2b7932e85ca049c5204e50a2c721
 commons-cli https://github.com/apache/commons-cli 113170d330b87dd45243c38d3c023653448d84d3
@@ -40,12 +41,16 @@ jackson-core https://github.com/FasterXML/jackson-core 61fe015fcaf7cf842a976d37d
 javapoet https://github.com/square/javapoet b9017a9503b76e11b4ad4c1a9f050e2d29112cb0
 jinja https://github.com/pallets/jinja 5ef70112a1ff19c05324ff889dd30405b1002044
 jsoup https://github.com/jhy/jsoup d90d57521d931db7bf7ee464a4c0a1a9293db088
+kotlin-logging https://github.com/oshai/kotlin-logging 5d29bb850cc42878f8255326a918b4e740d26c58
+kotlinpoet https://github.com/square/kotlinpoet 181ca64ce263098505d2014d6cd6967e74231082
+kotlinx-cli https://github.com/Kotlin/kotlinx-cli 32112b630b3f1e01c2b446173410be895d456e5e
 ky https://github.com/sindresorhus/ky 3541888878c4d303a8bc2ad61815f4e048f55a5d
 log https://github.com/rust-lang/log 75fcb86da1cce3b9476c58c911482ec43ec235f4
 logrus https://github.com/sirupsen/logrus 954b418844d9dd2b6321f3fa09f8aad97e3015de
 lua https://github.com/lua/lua 361c09007a04442bbce370f4a80d4f4b1357ae87
 mini-redis https://github.com/tokio-rs/mini-redis 3d93b42bc363220f85af4fc9e1bebd35b588a4a3
 mongoose https://github.com/cesanta/mongoose c71c2d5f88dc8d15731b2bc88f8053afec947761
+mordant https://github.com/ajalt/mordant 1c60ccc8204c2ed5d812ab3919d600979101cd40
 mux https://github.com/gorilla/mux db9d1d0073d27a0a2d9a8c1bc52aa0af4374d265
 parson https://github.com/kgabis/parson ec53fb6528b45811df9db0db22cab96a94a96a11
 pluggy https://github.com/pytest-dev/pluggy baa68a21ffe26127eefd4a30b45c42c3707c4a53

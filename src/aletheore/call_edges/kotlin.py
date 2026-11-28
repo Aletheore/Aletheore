@@ -1,0 +1,800 @@
+"""Kotlin call-edge extraction: packages and imports, classes/objects/companions, extension functions, declared-type
+receivers, lexical scopes and arity-with-defaults overload selection. Lambda parameter types, generics and scope-function
+receivers are left unresolved."""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from tree_sitter import Node, Parser
+
+from ..scanner import graph as _g
+from .model import CallEdge, CallGraph, source_files
+
+_PARSER = Parser(_g.KOTLIN_LANGUAGE)
+_CLASS_KINDS = ("class_declaration", "object_declaration")
+
+
+def _t(src: bytes, n: Node) -> str:
+    return src[n.start_byte:n.end_byte].decode(errors="ignore")
+
+
+@dataclass
+class _Fn:
+    name: str
+    rel: str
+    line: int
+    required: int
+    total: int
+    vararg: bool
+    ret: Node | None
+    owner: str | None
+    file: "_File | None" = None
+    ext_recv: Node | None = None
+    ptypes: list = field(default_factory=list)
+
+
+@dataclass
+class _Cls:
+    fqn: str
+    name: str
+    rel: str
+    line: int
+    pkg: str
+    kind: str                       # class | interface | object | enum
+    file: "_File | None" = None
+    bases: list = field(default_factory=list)
+    methods: dict[str, list[_Fn]] = field(default_factory=dict)
+    statics: dict[str, list[_Fn]] = field(default_factory=dict)     # companion-object members
+    props: dict[str, tuple] = field(default_factory=dict)           # name -> (type node|None, init node|None)
+    nested: dict[str, str] = field(default_factory=dict)
+    ctor_required: int = 0
+    ctor_total: int = 0
+    secondary: list = field(default_factory=list)
+    tparams: set = field(default_factory=set)
+    ambiguous: bool = False
+
+
+@dataclass
+class _File:
+    rel: str
+    src: bytes
+    root: Node
+    pkg: str = ""
+    imports: dict[str, str] = field(default_factory=dict)
+    wildcards: list[str] = field(default_factory=list)
+
+
+def _qname(src: bytes, n: Node | None) -> str:
+    return _t(src, n).replace(" ", "").replace("\n", "") if n is not None else ""
+
+
+def _params(src: bytes, pl: Node | None):
+    req = tot = 0
+    vararg = False
+    types = []
+    pending_vararg = False
+    for c in (pl.children if pl is not None else []):
+        if c.type == "parameter_modifiers":
+            pending_vararg = any(_t(src, m) == "vararg" for m in c.named_children)
+        elif c.type in ("parameter", "class_parameter"):
+            tot += 1
+            has_default = any(x.type == "=" for x in c.children)
+            if pending_vararg:
+                vararg = True
+                pending_vararg = False
+            elif not has_default:
+                req += 1
+            ty = next((x for x in c.children if x.type in ("user_type", "nullable_type", "function_type", "parenthesized_type")), None)
+            types.append(ty)
+    return req, tot, vararg, types
+
+
+def extract_kotlin(repo: Path, graph: CallGraph) -> None:
+    ctx = _Ctx(graph)
+    for path in source_files(repo, {".kt"}):
+        try:
+            src = path.read_bytes()
+        except OSError:
+            continue
+        root = _PARSER.parse(src).root_node
+        f = _File(str(path.relative_to(repo)), src, root)
+        for c in root.children:
+            if c.type == "package_header":
+                f.pkg = _qname(src, next((x for x in c.children if x.type == "qualified_identifier"), None))
+            elif c.type == "import":
+                q = next((x for x in c.children if x.type == "qualified_identifier"), None)
+                if q is None:
+                    continue
+                full = _qname(src, q)
+                star = any(x.type == "*" for x in c.children)
+                alias = c.children[-1] if any(x.type == "as" for x in c.children) else None
+                if star:
+                    f.wildcards.append(full)
+                else:
+                    f.imports[_t(src, alias) if alias is not None else full.rsplit(".", 1)[-1]] = full
+        ctx.files.append(f)
+        ctx.index_container(f, root, f.pkg, None)
+    for f in ctx.files:
+        w = _Walker(ctx, f)
+        w.walk_container(f.root, f.pkg, None)
+
+
+class _Ctx:
+    def __init__(self, graph: CallGraph):
+        self.graph = graph
+        self.files: list[_File] = []
+        self.classes: dict[str, _Cls] = {}
+        self.top: dict[str, list[_Fn]] = {}          # pkg.name -> fns
+        self.exts: dict[str, list[_Fn]] = {}         # name -> extension fns
+        self.props_top: dict[str, tuple] = {}
+
+    def index_container(self, f: _File, container: Node, pkg: str, cls: _Cls | None) -> None:
+        src = f.src
+        for n in container.children:
+            t = n.type
+            if t in _CLASS_KINDS:
+                nm = n.child_by_field_name("name") or next((x for x in n.children if x.type == "identifier"), None)
+                if nm is None:
+                    continue
+                name = _t(src, nm)
+                fqn = (cls.fqn + "." if cls else (pkg + "." if pkg else "")) + name
+                kind = "object" if t == "object_declaration" else ("interface" if any(x.type == "interface" for x in n.children) else "class")
+                c = _Cls(fqn, name, f.rel, nm.start_point[0] + 1, pkg, kind, f)
+                if fqn in self.classes and self.classes[fqn].rel != f.rel:
+                    self.classes[fqn].ambiguous = True  # expect/actual or per-platform copies: which one is meant is not static
+                    c = _Cls(fqn + "#dup", name, f.rel, nm.start_point[0] + 1, pkg, kind, f)
+                    self.classes[c.fqn] = c
+                    continue
+                self.classes[fqn] = c
+                if cls is not None:
+                    cls.nested[name] = fqn
+                tp = next((x for x in n.children if x.type == "type_parameters"), None)
+                for p in (tp.named_children if tp is not None else []):
+                    pn = next((x for x in p.children if x.type == "identifier"), None)
+                    if pn is not None:
+                        c.tparams.add(_t(src, pn))
+                pc = next((x for x in n.children if x.type == "primary_constructor"), None)
+                if pc is not None:
+                    pl = next((x for x in pc.children if x.type == "class_parameters"), None)
+                    c.ctor_required, c.ctor_total, _, _ = _params(src, pl)
+                    for p in (pl.children if pl is not None else []):
+                        if p.type == "class_parameter" and any(x.type in ("val", "var") for x in p.children):
+                            pn = next((x for x in p.children if x.type == "identifier"), None)
+                            ty = next((x for x in p.children if x.type in ("user_type", "nullable_type")), None)
+                            if pn is not None:
+                                c.props[_t(src, pn)] = (ty, None)
+                else:
+                    c.ctor_required = c.ctor_total = 0
+                ds = next((x for x in n.children if x.type == "delegation_specifiers"), None)
+                for d in (ds.named_children if ds is not None else []):
+                    ty = d.named_children[0] if d.named_children else None
+                    if ty is not None and ty.type == "constructor_invocation":
+                        ty = next((x for x in ty.children if x.type == "user_type"), None)
+                    if ty is not None:
+                        c.bases.append((ty, f))
+                body = next((x for x in n.children if x.type == "class_body"), None)
+                if body is not None:
+                    self.index_body(f, body, pkg, c)
+            elif t == "function_declaration":
+                self.index_fn(f, n, pkg, cls, False)
+            elif t == "property_declaration" and cls is None:
+                vd = next((x for x in n.children if x.type == "variable_declaration"), None)
+                if vd is not None:
+                    pn = next((x for x in vd.children if x.type == "identifier"), None)
+                    ty = next((x for x in vd.children if x.type in ("user_type", "nullable_type")), None)
+                    init = next((x for x in n.children if x.type == "call_expression"), None)
+                    if pn is not None:
+                        self.props_top[(pkg + "." if pkg else "") + _t(src, pn)] = (ty, init, f)
+
+    def index_body(self, f: _File, body: Node, pkg: str, c: _Cls) -> None:
+        src = f.src
+        for m in body.children:
+            t = m.type
+            if t == "function_declaration":
+                self.index_fn(f, m, pkg, c, False)
+            elif t == "companion_object":
+                cb = next((x for x in m.children if x.type == "class_body"), None)
+                for x in (cb.children if cb is not None else []):
+                    if x.type == "function_declaration":
+                        self.index_fn(f, x, pkg, c, True)
+            elif t in _CLASS_KINDS:
+                self.index_container(f, _Wrap(body, [m]), pkg, c)
+            elif t == "property_declaration":
+                vd = next((x for x in m.children if x.type == "variable_declaration"), None)
+                if vd is not None:
+                    pn = next((x for x in vd.children if x.type == "identifier"), None)
+                    ty = next((x for x in vd.children if x.type in ("user_type", "nullable_type")), None)
+                    init = next((x for x in m.children if x.type == "call_expression"), None)
+                    if pn is not None:
+                        c.props[_t(src, pn)] = (ty, init)
+            elif t == "secondary_constructor":
+                pl = next((x for x in m.children if x.type == "function_value_parameters"), None)
+                c.secondary.append(_params(src, pl)[:3] + (m.children[0].start_point[0] + 1,))
+
+    def index_fn(self, f: _File, n: Node, pkg: str, cls: _Cls | None, static: bool) -> None:
+        src = f.src
+        nm = n.child_by_field_name("name")
+        if nm is None:
+            return
+        name = _t(src, nm)
+        pl = next((x for x in n.children if x.type == "function_value_parameters"), None)
+        req, tot, var, ptypes = _params(src, pl)
+        # return type: a type node between ':' and the body; extension receiver: a type node before '.'
+        ret = None
+        recv = None
+        seen_colon = False
+        seen_dot = False
+        for ch in n.children:
+            if ch.type == "." and not seen_dot:
+                seen_dot = True
+            if ch.type == ":" and ch.start_byte > (pl.end_byte if pl is not None else 0):
+                seen_colon = True
+            elif seen_colon and ch.type in ("user_type", "nullable_type") and ret is None:
+                ret = ch
+        if seen_dot:
+            recv = next((x for x in n.children if x.type in ("user_type", "nullable_type") and x.end_byte <= nm.start_byte), None)
+        fn = _Fn(name, f.rel, nm.start_point[0] + 1, req, tot, var, ret, cls.fqn if cls else None, f, recv, ptypes)
+        if recv is not None:
+            self.exts.setdefault(name, []).append(fn)
+        elif cls is not None:
+            (cls.statics if static else cls.methods).setdefault(name, []).append(fn)
+        else:
+            self.top.setdefault((pkg + "." if pkg else "") + name, []).append(fn)
+
+
+class _Wrap:
+    """A container that lists one specific child, so nested declarations reuse index_container."""
+
+    def __init__(self, parent: Node, children: list[Node]):
+        self.children = children
+
+
+def _fit(fns: list[_Fn], n: int):
+    ok = [m for m in fns if (m.required <= n <= m.total) or (m.vararg and n >= m.required)]
+    keys = {(m.owner, m.name, m.required, m.total, m.vararg, m.rel, m.line) for m in ok}
+    return ok[0] if len(keys) == 1 else None
+
+
+class _Scope:
+    __slots__ = ("vars", "parent")
+
+    def __init__(self, parent):
+        self.vars: dict = {}
+        self.parent = parent
+
+    def child(self):
+        return _Scope(self)
+
+    def lookup(self, name: str):
+        s = self
+        while s is not None:
+            if name in s.vars:
+                return True, s.vars[name]
+            s = s.parent
+        return False, None
+
+
+class _Walker:
+    def __init__(self, ctx: _Ctx, f: _File):
+        self.ctx = ctx
+        self.f = f
+        self.src = f.src
+        self.chain: list[_Cls] = []
+        self.pkg = f.pkg
+
+    # ---------- types ----------
+    def type_name(self, node: Node | None) -> str | None:
+        if node is None:
+            return None
+        t = node.type
+        if t == "nullable_type":
+            return self.type_name(node.named_children[0] if node.named_children else None)
+        if t == "user_type":
+            ids = [x for x in node.children if x.type == "identifier"]
+            return ".".join(_t(self.src, i) for i in ids) if ids else None
+        return None
+
+    def resolve_type(self, node: Node | None, f: _File | None = None, chain=None, pkg=None) -> str | None:
+        name = self.type_name(node)
+        if name is None:
+            return None
+        return self.resolve_name(name, f or self.f, self.chain if chain is None else chain, self.pkg if pkg is None else pkg)
+
+    def resolve_name(self, name: str, f: _File, chain, pkg: str) -> str | None:
+        first, _, rest = name.partition(".")
+        for c in reversed(chain):
+            if first in c.tparams:
+                return None
+            cur = c
+            cand = c.nested.get(first)
+            if cand is None and c.name == first:
+                cand = c.fqn
+            if cand is None:
+                cand = self.nested_in_bases(c, first, 0)
+            if cand is not None:
+                full = cand + ("." + rest if rest else "")
+                if full in self.ctx.classes:
+                    return full
+        cands = []
+        if first in f.imports:
+            cands.append(f.imports[first] + ("." + rest if rest else ""))
+        cands.append((pkg + "." if pkg else "") + name)
+        for w in f.wildcards:
+            cands.append(f"{w}.{name}")
+        cands.append(name)
+        for c in cands:
+            if c in self.ctx.classes:
+                return None if self.ctx.classes[c].ambiguous else c
+        return None
+
+    def nested_in_bases(self, c: _Cls, name: str, depth: int):
+        if depth > 5:
+            return None
+        for b in self.bases_of(c):
+            bc = self.ctx.classes[b]
+            if name in bc.nested:
+                return bc.nested[name]
+            r = self.nested_in_bases(bc, name, depth + 1)
+            if r:
+                return r
+        return None
+
+    def bases_of(self, c: _Cls) -> list[str]:
+        cache = self.ctx.__dict__.setdefault("bases_cache", {})
+        if c.fqn in cache:
+            return cache[c.fqn]
+        cache[c.fqn] = []
+        out = []
+        w = _Walker(self.ctx, c.file)
+        chain = []
+        cur = c
+        while cur is not None:
+            chain.append(cur)
+            parent = cur.fqn.rsplit(".", 1)[0] if "." in cur.fqn else None
+            cur = self.ctx.classes.get(parent) if parent else None
+        chain.reverse()
+        for node, f in c.bases:
+            r = w.resolve_type(node, f, [x for x in chain if x is not c], c.pkg)
+            if r and r in self.ctx.classes and r != c.fqn:
+                out.append(r)
+        cache[c.fqn] = out
+        return out
+
+    def unknown_base(self, c: _Cls, depth: int = 0) -> bool:
+        if depth > 5:
+            return True
+        for node, f in c.bases:
+            nm = _Walker(self.ctx, f).type_name(node)
+            known = None
+            for b in self.bases_of(c):
+                if self.ctx.classes[b].name == (nm or "").rsplit(".", 1)[-1]:
+                    known = b
+            if known is None:
+                return True
+            if self.unknown_base(self.ctx.classes[known], depth + 1):
+                return True
+        return False
+
+    # ---------- members ----------
+    def find_methods(self, cfqn: str, name: str, statics: bool = False, depth: int = 0, seen=None):
+        seen = seen if seen is not None else set()
+        if cfqn in seen or depth > 6 or cfqn not in self.ctx.classes:
+            return []
+        seen.add(cfqn)
+        c = self.ctx.classes[cfqn]
+        out = list((c.statics if statics else c.methods).get(name, []))
+        if statics and c.kind == "object":
+            out += c.methods.get(name, [])
+        for b in self.bases_of(c):
+            out.extend(self.find_methods(b, name, statics, depth + 1, seen))
+        return out
+
+    def prop_type(self, cfqn: str, name: str, depth: int = 0):
+        c = self.ctx.classes.get(cfqn)
+        if c is None or depth > 5:
+            return None
+        if name in c.props:
+            ty, init = c.props[name]
+            guard = self.ctx.__dict__.setdefault("prop_guard", set())
+            if (cfqn, name) in guard:
+                return None
+            w = _Walker(self.ctx, c.file)
+            chain = self.chain_for(c)
+            if ty is not None:
+                return w.resolve_type(ty, c.file, chain, c.pkg)
+            if init is not None:
+                w.chain = chain
+                w.pkg = c.pkg
+                guard.add((cfqn, name))
+                try:
+                    return w.type_of(init, _Scope(None), 0)
+                finally:
+                    guard.discard((cfqn, name))
+            return None
+        for b in self.bases_of(c):
+            r = self.prop_type(b, name, depth + 1)
+            if r:
+                return r
+        return None
+
+    def chain_for(self, c: _Cls):
+        out, cur = [], c
+        while cur is not None:
+            out.append(cur)
+            parent = cur.fqn.rsplit(".", 1)[0] if "." in cur.fqn else None
+            cur = self.ctx.classes.get(parent) if parent else None
+        return list(reversed(out))
+
+    # ---------- walk ----------
+    def walk_container(self, container, pkg: str, cls: _Cls | None) -> None:
+        src = self.src
+        for n in container.children:
+            t = n.type
+            if t in _CLASS_KINDS:
+                nm = n.child_by_field_name("name") or next((x for x in n.children if x.type == "identifier"), None)
+                if nm is None:
+                    continue
+                parent = self.chain[-1].fqn + "." if self.chain else (pkg + "." if pkg else "")
+                c = self.ctx.classes.get(parent + _t(src, nm))
+                if c is None:
+                    continue
+                self.chain.append(c)
+                body = next((x for x in n.children if x.type == "class_body"), None)
+                # property initialisers in the primary constructor are not calls; walk the body
+                for m in (body.children if body is not None else []):
+                    self.walk_member(m, pkg, c)
+                self.chain.pop()
+            elif t == "function_declaration":
+                self.function(n, pkg, None, False)
+            elif t == "property_declaration":
+                self.visit(n, _Scope(None), "<init>")
+
+    def walk_member(self, m: Node, pkg: str, c: _Cls) -> None:
+        t = m.type
+        if t == "function_declaration":
+            self.function(m, pkg, c, False)
+        elif t == "companion_object":
+            cb = next((x for x in m.children if x.type == "class_body"), None)
+            for x in (cb.children if cb is not None else []):
+                if x.type == "function_declaration":
+                    self.function(x, pkg, c, True)
+        elif t in _CLASS_KINDS:
+            self.walk_container(_Wrap(None, [m]), pkg, c)
+        elif t == "property_declaration":
+            self.visit(m, _Scope(None), f"{c.name}.<init>")
+        elif t == "secondary_constructor":
+            self.visit(m, _Scope(None), f"{c.name}.<init>")
+
+    def function(self, n: Node, pkg: str, cls: _Cls | None, static: bool) -> None:
+        src = self.src
+        nm = n.child_by_field_name("name")
+        if nm is None:
+            return
+        name = _t(src, nm)
+        qual = f"{cls.name}.{name}" if cls is not None else name
+        env = _Scope(None)
+        pl = next((x for x in n.children if x.type == "function_value_parameters"), None)
+        for p in (pl.children if pl is not None else []):
+            if p.type == "parameter":
+                pn = next((x for x in p.children if x.type == "identifier"), None)
+                ty = next((x for x in p.children if x.type in ("user_type", "nullable_type")), None)
+                if pn is not None:
+                    env.vars[_t(src, pn)] = self.resolve_type(ty)
+        # an extension function's `this` is its receiver type
+        recv = None
+        seen_dot = any(ch.type == "." for ch in n.children)
+        if seen_dot:
+            rn = next((x for x in n.children if x.type in ("user_type", "nullable_type") and x.end_byte <= nm.start_byte), None)
+            recv = self.resolve_type(rn)
+        env.vars["this"] = ("this", cls.fqn) if cls is not None and recv is None else (("this", recv) if recv else None)
+        body = next((x for x in n.children if x.type == "function_body"), None)
+        if body is not None:
+            self.visit(body, env, qual)
+
+    def visit(self, n: Node, env: _Scope, caller: str) -> None:
+        t = n.type
+        src = self.src
+        if t in ("block", "lambda_literal", "for_statement", "when_entry", "catch_block", "if_expression", "while_statement"):
+            env = env.child()
+        if t == "function_declaration":  # local function: bind, then walk with its own scope
+            nm = n.child_by_field_name("name")
+            if nm is not None:
+                inner = env.child()
+                pl = next((x for x in n.children if x.type == "function_value_parameters"), None)
+                for p in (pl.children if pl is not None else []):
+                    if p.type == "parameter":
+                        pn = next((x for x in p.children if x.type == "identifier"), None)
+                        ty = next((x for x in p.children if x.type in ("user_type", "nullable_type")), None)
+                        if pn is not None:
+                            inner.vars[_t(src, pn)] = self.resolve_type(ty)
+                req, tot, var, _ = _params(src, pl)
+                env.vars[_t(src, nm)] = ("F", _Fn(_t(src, nm), self.f.rel, nm.start_point[0] + 1, req, tot, var, None, None, self.f))
+                body = next((x for x in n.children if x.type == "function_body"), None)
+                if body is not None:
+                    self.visit(body, inner, caller)
+            return
+        if t == "lambda_literal":
+            pl = next((x for x in n.children if x.type == "lambda_parameters"), None)
+            for p in (pl.named_children if pl is not None else []):
+                pn = p if p.type == "identifier" else next((x for x in p.children if x.type == "identifier"), None)
+                if pn is not None:
+                    ty = next((x for x in p.children if x.type in ("user_type", "nullable_type")), None) if p.type != "identifier" else None
+                    env.vars[_t(src, pn)] = self.resolve_type(ty) if ty is not None else None
+            env.vars["it"] = None
+            hint = self.ctx.__dict__.get("lambda_hints", {}).get(n.start_byte)
+            if hint is not None:
+                if hint[0]:
+                    env.vars["this"] = ("this", hint[0])
+                if hint[1]:
+                    env.vars["it"] = hint[1]
+        if t == "property_declaration":
+            vd = next((x for x in n.children if x.type == "variable_declaration"), None)
+            init = next((x for x in n.children if x.type not in ("variable_declaration", "modifiers", "val", "var", "=", "property_delegate") and x.is_named), None)
+            if init is not None:
+                self.visit(init, env, caller)
+            if vd is not None:
+                pn = next((x for x in vd.children if x.type == "identifier"), None)
+                ty = next((x for x in vd.children if x.type in ("user_type", "nullable_type")), None)
+                if pn is not None:
+                    env.vars[_t(src, pn)] = self.resolve_type(ty) if ty is not None else (self.type_of(init, env, 0) if init is not None else None)
+                else:
+                    for x in vd.children:
+                        if x.type == "multi_variable_declaration":
+                            pass
+            return
+        if t == "for_statement":
+            for x in n.children:
+                if x.type == "variable_declaration":
+                    pn = next((y for y in x.children if y.type == "identifier"), None)
+                    if pn is not None:
+                        env.vars[_t(src, pn)] = None
+        if t == "call_expression":
+            self.one_call(n, env, caller)
+            self.hint_lambdas(n, env)
+        for c in n.children:
+            self.visit(c, env, caller)
+
+    def hint_lambdas(self, call: Node, env: _Scope) -> None:
+        """A lambda passed for a parameter typed `T.() -> R` sees T as `this`; for `(T) -> R` its `it` is T."""
+        tgt = self.callee(call, env)
+        if tgt is None or not tgt.ptypes:
+            return
+        hints = self.ctx.__dict__.setdefault("lambda_hints", {})
+        va = next((x for x in call.children if x.type == "value_arguments"), None)
+        positional = [a for a in (va.named_children if va is not None else []) if a.type == "value_argument"]
+        lambdas = []
+        for i, a in enumerate(positional):
+            lam = next((x for x in a.children if x.type == "lambda_literal"), None)
+            if lam is not None and i < len(tgt.ptypes):
+                lambdas.append((lam, tgt.ptypes[i]))
+        trailing = next((x for x in call.children if x.type == "annotated_lambda"), None)
+        if trailing is not None:
+            lam = next((x for x in trailing.children if x.type == "lambda_literal"), None)
+            if lam is not None:
+                lambdas.append((lam, tgt.ptypes[-1]))
+        owner = self.ctx.classes.get(tgt.owner) if tgt.owner else None
+        chain = self.chain_for(owner) if owner else []
+        w = _Walker(self.ctx, tgt.file)
+        for lam, pty in lambdas:
+            if pty is None or pty.type != "function_type":
+                continue
+            recv = None
+            kids = pty.children
+            if len(kids) > 2 and kids[0].type == "user_type" and kids[1].type == ".":
+                recv = w.resolve_type(kids[0], tgt.file, chain, tgt.file.pkg)
+            fp = next((x for x in kids if x.type == "function_type_parameters"), None)
+            single = [x for x in (fp.named_children if fp is not None else []) if x.type in ("user_type", "nullable_type")]
+            it_ty = w.resolve_type(single[0], tgt.file, chain, tgt.file.pkg) if len(single) == 1 and recv is None else None
+            hints[lam.start_byte] = (recv, it_ty)
+
+    # ---------- typing ----------
+    def type_of(self, e: Node | None, env: _Scope, depth: int = 0) -> str | None:
+        if e is None or depth > 5:
+            return None
+        t = e.type
+        src = self.src
+        if t in ("parenthesized_expression",):
+            return self.type_of(e.named_children[0] if e.named_children else None, env, depth + 1)
+        if t == "postfix_expression" or t == "non_null_expression":
+            return self.type_of(e.named_children[0] if e.named_children else None, env, depth + 1)
+        if t == "this_expression":
+            found, v = env.lookup("this")
+            return v[1] if found and v else None
+        if t == "identifier":
+            n = _t(src, e)
+            found, v = env.lookup(n)
+            if found:
+                return v if isinstance(v, str) else None
+            for c in reversed(self.chain):
+                r = self.prop_type(c.fqn, n)
+                if r:
+                    return r
+                if n in c.props or self.unknown_base(c):
+                    return None
+            full = (self.pkg + "." if self.pkg else "") + n
+            if full in self.ctx.props_top:
+                ty, init, pf = self.ctx.props_top[full]
+                w = _Walker(self.ctx, pf)
+                return w.resolve_type(ty, pf, [], pf.pkg) if ty is not None else None
+            return None
+        if t == "navigation_expression":
+            recv, name = self.split_nav(e)
+            if recv is None:
+                return None
+            rt = self.type_of(recv, env, depth + 1)
+            return self.prop_type(rt, name) if rt in self.ctx.classes else None
+        if t == "call_expression":
+            callee = e.children[0] if e.children else None
+            if callee is not None and callee.type == "identifier":
+                nm = _t(src, callee)
+                if not env.lookup(nm)[0]:
+                    cls = self.resolve_name(nm, self.f, self.chain, self.pkg)
+                    if cls is not None:
+                        return cls
+            tgt = self.callee(e, env, depth + 1)
+            if tgt is not None and tgt.ret is not None:
+                owner = self.ctx.classes.get(tgt.owner) if tgt.owner else None
+                w = _Walker(self.ctx, tgt.file)
+                chain = self.chain_for(owner) if owner else []
+                return w.resolve_type(tgt.ret, tgt.file, chain, tgt.file.pkg)
+        return None
+
+    def split_nav(self, nav: Node):
+        kids = [c for c in nav.children if c.type not in (".", "?.", "::")]
+        if len(kids) < 2:
+            return None, None
+        last = kids[-1]
+        if last.type == "navigation_suffix":
+            last = last.named_children[-1] if last.named_children else None
+        if last is None:
+            return None, None
+        return kids[0], _t(self.src, last)
+
+    # ---------- calls ----------
+    def callee(self, call: Node, env: _Scope, depth: int = 0):
+        src = self.src
+        c0 = call.children[0] if call.children else None
+        va = next((x for x in call.children if x.type == "value_arguments"), None)
+        nargs = len(va.named_children) if va is not None else 0
+        if any(x.type == "annotated_lambda" for x in call.children):
+            nargs += 1
+        if c0 is None:
+            return None
+        if c0.type == "identifier":
+            name = _t(src, c0)
+            found, v = env.lookup(name)
+            if found:
+                if isinstance(v, tuple) and v[0] == "F":
+                    return _fit([v[1]], nargs)
+                return None
+            found_this, tv = env.lookup("this")
+            if found_this and tv and tv[1] in self.ctx.classes and (not self.chain or tv[1] != self.chain[-1].fqn):
+                m = self.find_methods(tv[1], name) + self.find_methods(tv[1], name, True)
+                if m:
+                    return _fit(m, nargs)
+                if self.unknown_base(self.ctx.classes[tv[1]]):
+                    return None
+            for c in reversed(self.chain):
+                m = self.find_methods(c.fqn, name) + self.find_methods(c.fqn, name, True)
+                if m:
+                    return _fit(m, nargs)
+                if self.unknown_base(c):
+                    return None
+            full = (self.pkg + "." if self.pkg else "") + name
+            cands = self.ctx.top.get(full)
+            if not cands and name in self.f.imports:
+                imp = self.f.imports[name]
+                cands = self.ctx.top.get(imp)
+                if not cands and "." in imp:
+                    owner_fq, _, member = imp.rpartition(".")
+                    if owner_fq in self.ctx.classes:
+                        cands = self.find_methods(owner_fq, member, True)
+            if not cands:
+                for w in self.f.wildcards:
+                    cands = self.ctx.top.get(f"{w}.{name}")
+                    if cands:
+                        break
+            return _fit(cands, nargs) if cands else None
+        if c0.type == "navigation_expression":
+            recv, name = self.split_nav(c0)
+            if recv is None:
+                return None
+            # Class.member() / object.member()
+            if recv.type == "identifier" and not env.lookup(_t(src, recv))[0] and not any(_t(src, recv) in c.props for c in self.chain):
+                cfq = self.resolve_name(_t(src, recv), self.f, self.chain, self.pkg)
+                if cfq is not None:
+                    m = self.find_methods(cfq, name, True)
+                    return _fit(m, nargs) if m else None
+            rt = self.type_of(recv, env, depth + 1)
+            if rt is None or rt not in self.ctx.classes:
+                return None
+            m = self.find_methods(rt, name)
+            if m:
+                return _fit(m, nargs)
+            ext = [e for e in self.ctx.exts.get(name, []) if self.ext_applies(e, rt)]
+            return _fit(ext, nargs) if ext else None
+        return None
+
+    def ext_applies(self, e: _Fn, rt: str) -> bool:
+        w = _Walker(self.ctx, e.file)
+        r = w.resolve_type(e.ext_recv, e.file, [], e.file.pkg)
+        return r == rt or (r is not None and r in self.all_bases(rt))
+
+    def all_bases(self, fqn: str, depth: int = 0) -> set:
+        out: set = set()
+        if depth > 6 or fqn not in self.ctx.classes:
+            return out
+        for b in self.bases_of(self.ctx.classes[fqn]):
+            out.add(b)
+            out |= self.all_bases(b, depth + 1)
+        return out
+
+    def one_call(self, call: Node, env: _Scope, caller: str) -> None:
+        g = self.ctx.graph
+        g.call_sites += 1
+        src = self.src
+        c0 = call.children[0] if call.children else None
+        if c0 is None:
+            return
+        # constructor call: Foo(...) naming a class
+        if c0.type == "identifier":
+            name = _t(src, c0)
+            if not env.lookup(name)[0]:
+                cfq = self.resolve_name(name, self.f, self.chain, self.pkg)
+                full_fn = (self.pkg + "." if self.pkg else "") + name
+                shadow = any(self.find_methods(c.fqn, name) for c in self.chain) or bool(self.ctx.top.get(full_fn)) or bool(self.ctx.top.get(self.f.imports.get(name, "")))
+                if shadow and cfq is not None:
+                    g.unresolved += 1
+                    return
+                if cfq is not None and not shadow:
+                    c = self.ctx.classes[cfq]
+                    if c.kind in ("class",):
+                        va = next((x for x in call.children if x.type == "value_arguments"), None)
+                        n = (len(va.named_children) if va is not None else 0) + (1 if any(x.type == "annotated_lambda" for x in call.children) else 0)
+                        cands = []
+                        if not c.secondary or c.ctor_total or True:
+                            cands.append((c.ctor_required, c.ctor_total, False, c.line))
+                        cands += [(r, t_, v, ln) for r, t_, v, ln in c.secondary]
+                        ok = [x for x in cands if (x[0] <= n <= x[1]) or (x[2] and n >= x[0])]
+                        if len(ok) != 1:
+                            g.unresolved += 1
+                            return
+                        g.add(CallEdge(self.f.rel, caller, c0.start_point[0] + 1, c.rel, f"{c.name}.<init>", "resolved", ok[0][3], c0.start_point[1]))
+                        return
+        if c0.type == "navigation_expression":
+            qn = _qname(src, c0)
+            first = qn.split(".")[0]
+            if qn.replace("?", "").count(".") >= 1 and not env.lookup(first)[0]:
+                cfq = self.resolve_name(qn, self.f, self.chain, self.pkg)
+                if cfq is not None and self.ctx.classes[cfq].kind == "class":
+                    c = self.ctx.classes[cfq]
+                    va = next((x for x in call.children if x.type == "value_arguments"), None)
+                    n_ = (len(va.named_children) if va is not None else 0) + (1 if any(x.type == "annotated_lambda" for x in call.children) else 0)
+                    cands = [(c.ctor_required, c.ctor_total, False, c.line)] + [(r, t_, v, ln) for r, t_, v, ln in c.secondary]
+                    ok = [x for x in cands if (x[0] <= n_ <= x[1]) or (x[2] and n_ >= x[0])]
+                    kids = [x for x in c0.children if x.type not in (".", "?.", "::")]
+                    last = kids[-1].named_children[-1] if kids and kids[-1].type == "navigation_suffix" and kids[-1].named_children else kids[-1]
+                    if len(ok) == 1:
+                        g.add(CallEdge(self.f.rel, caller, last.start_point[0] + 1, c.rel, f"{c.name}.<init>", "resolved", ok[0][3], last.start_point[1]))
+                    else:
+                        g.unresolved += 1
+                    return
+        tgt = self.callee(call, env)
+        if tgt is None:
+            g.unresolved += 1
+            return
+        if c0.type == "identifier":
+            name_n = c0
+        else:
+            kids = [c for c in c0.children if c.type not in (".", "?.", "::")]
+            last = kids[-1] if kids else None
+            if last is not None and last.type == "navigation_suffix":
+                last = last.named_children[-1] if last.named_children else None
+            name_n = last
+        if name_n is None:
+            g.unresolved += 1
+            return
+        owner = self.ctx.classes.get(tgt.owner) if tgt.owner else None
+        qual = f"{owner.name}.{tgt.name}" if owner else tgt.name
+        g.add(CallEdge(self.f.rel, caller, name_n.start_point[0] + 1, tgt.rel, qual, "resolved", tgt.line, name_n.start_point[1]))

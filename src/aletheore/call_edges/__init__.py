@@ -33,7 +33,7 @@ def _build(repo_path, languages, csharp_defines) -> CallGraph:
 
     repo = Path(repo_path).resolve()
     graph = CallGraph()
-    wanted = set(languages) if languages else {"python", "go", "typescript", "java", "csharp", "rust", "c", "cpp"}
+    wanted = set(languages) if languages else {"python", "go", "typescript", "java", "csharp", "rust", "c", "cpp", "kotlin"}
     if "python" in wanted:
         from .python import extract_python
 
@@ -66,4 +66,8 @@ def _build(repo_path, languages, csharp_defines) -> CallGraph:
         from .cpp import extract_cpp
 
         extract_cpp(repo, graph)
+    if "kotlin" in wanted:
+        from .kotlin import extract_kotlin
+
+        extract_kotlin(repo, graph)
     return graph
