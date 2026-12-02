@@ -3719,7 +3719,7 @@ def _extract_csharp(
                             if n.child_by_field_name("type") is not None
                             else None
                         ),
-                        is_public=not _is_nested_in_function(n),
+                        is_public=_csharp_is_public(n, source),
                     ))
             elif n.type == "field_declaration":
                 declaration = next(
@@ -3736,7 +3736,7 @@ def _extract_csharp(
                             fields.append(_symbol_entry(
                                 source, name_node, n,
                                 return_type=text(field_type) if field_type is not None else None,
-                                is_public=not _is_nested_in_function(n),
+                                is_public=_csharp_is_public(n, source),
                             ))
             elif n.type in ("method_declaration", "constructor_declaration"):
                 name_node = n.child_by_field_name("name")

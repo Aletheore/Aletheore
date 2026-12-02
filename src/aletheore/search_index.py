@@ -415,16 +415,6 @@ _INTERFACE_DIR_MARKERS = frozenset({"interfaces", "contracts"})
 
 _PHP_INTERFACE_DECL = re.compile(r"^\s*interface\s+\w", re.MULTILINE)
 _JAVA_CSHARP_INTERFACE_DECL = re.compile(r"^\s*(?:public\s+|internal\s+)?interface\s+\w", re.MULTILINE)
-# "abstract" deliberately excluded from the modifier alternation: this
-# regex is used to decide whether a Java/C# file has a *concrete* class
-# alongside its interface (see _is_declaration_only_file below), and an
-# abstract class has no instantiable implementation of its own - a file
-# with only an interface plus an abstract class is functionally still
-# pure contract, same as interface-only.
-_JAVA_CSHARP_CLASS_DECL = re.compile(
-    r"^\s*(?:public\s+|internal\s+|private\s+|protected\s+|sealed\s+|static\s+|partial\s+|final\s+)*class\s+\w",
-    re.MULTILINE,
-)
 _RUST_TRAIT_DECL = re.compile(r"^\s*(?:pub\s+)?trait\s+\w", re.MULTILINE)
 # A trait method WITH a default body reads `fn name(...) { ... }`; a bare
 # signature ends in `;`. One match anywhere in the file is enough to treat
@@ -450,9 +440,12 @@ _TS_ASSIGNED_FUNCTION = re.compile(
     r"=\s*(?:async\s+)?(?:\([^()]*\)|\w+)\s*(?::[^=]+)?=>|=\s*(?:async\s+)?function\b"
 )
 
+# "abstract" is deliberately not in the modifier alternation: this decides whether a Java/C# file has a *concrete* type alongside its
+# interface, and an abstract class has no instantiable implementation of its own - a file with only an interface plus an abstract class
+# is still pure contract. An enum is data, not behaviour, so it does not count either.
 _JAVA_CSHARP_CONCRETE_TYPE_DECL = re.compile(
     r"^\s*(?:(?:public|private|protected|internal|sealed|static|final|partial|nested)\s+)*"
-    r"(?:class|struct|record|enum)\s+\w",
+    r"(?:class|struct|record)\s+\w",
     re.MULTILINE,
 )
 _JAVA_CSHARP_METHOD_BODY = re.compile(r"\)\s*(?:throws\s+[^\{]+)?\{")
@@ -501,8 +494,11 @@ def _is_declaration_only_file(module_path: str, language: str, source: str) -> b
     test, an interface is legitimately the answer to "where is the contract
     for X defined?" - see the rank penalty in _rrf_fuse.
 
-    Known gaps, left for a real corpus to surface before chasing them: Java
-    8+ `default` interface methods (an interface CAN have a body there), Go
+    Java and C# files that hold an interface next to a concrete class, or an
+    interface with `default` method bodies, are not declaration-only (see
+    _has_concrete_implementation).
+
+    Known gaps, left for a real corpus to surface before chasing them: Go
     interfaces (usually not split into their own file by convention, unlike
     PHP/Java/C#), and PHP abstract classes (deliberately not treated as
     declaration-only - unlike `interface`, PHP's `abstract class` routinely
@@ -513,8 +509,11 @@ def _is_declaration_only_file(module_path: str, language: str, source: str) -> b
     name = parts[-1]
     if name.endswith(".d.ts"):
         return True
+    if in_interface_dir and language not in ("php", "java", "csharp"):
+        # The directory is the signal for every language except the three below, which refine it with what the file contains.
+        return True
     if language == "php":
-        return (in_interface_dir or bool(_PHP_INTERFACE_DECL.search(source))) and not _has_concrete_implementation(language, source)
+        return in_interface_dir or bool(_PHP_INTERFACE_DECL.search(source))
     if language in ("java", "csharp"):
         code = _JAVA_CSHARP_COMMENTS.sub("\n", source)
         return (in_interface_dir or bool(_JAVA_CSHARP_INTERFACE_DECL.search(code))) and not _has_concrete_implementation(language, code)

@@ -36,7 +36,7 @@ def build_evidence_packet(
             continue
         changed_dependencies.update(module.get("imports", []))
         symbols = module.get("symbols", {})
-        for group in ("functions", "classes", "constants"):
+        for group in ("functions", "classes", "constants", "properties", "fields"):
             for entry in symbols.get(group, []):
                 name = entry.get("name")
                 if not name:

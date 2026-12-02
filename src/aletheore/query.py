@@ -268,7 +268,7 @@ def evidence_target_not_found_message(evidence: dict, kind: str, target: str | N
         names = []
         for module in evidence["repository"]["modules"]:
             symbols = module.get("symbols", {})
-            for group in ("functions", "classes", "constants"):
+            for group in ("functions", "classes", "constants", "properties", "fields"):
                 names += [e["name"] for e in symbols.get(group, []) if e.get("name")]
         close = difflib.get_close_matches(target, list(dict.fromkeys(names)), n=3, cutoff=0.6)
         return _not_found("symbol", target, close)
@@ -485,7 +485,10 @@ def _has_symbol(module: dict, symbol_name: str) -> bool:
     symbols = module["symbols"]
     return any(
         entry["name"] == symbol_name
-        for entry in symbols["functions"] + symbols["classes"] + symbols.get("constants", [])
+        for entry in (
+            symbols["functions"] + symbols["classes"] + symbols.get("constants", [])
+            + symbols.get("properties", []) + symbols.get("fields", [])
+        )
     )
 
 
