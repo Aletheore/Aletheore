@@ -1044,6 +1044,7 @@ def test_node_modules_is_skipped_even_inside_a_source_tree(tmp_path):
     (tmp_path / "src/a.js").write_text("var a = 1;\n")
     assert _scanned_paths(tmp_path) == ["src/a.js"]
 
+
 def test_a_source_directory_named_release_is_scanned(tmp_path):
     """gh's pkg/cmd/release held 30 real Go files that were invisible to the scan, the import graph and
     semantic search because "release" was in IGNORED_DIRS and pruned at any depth."""
