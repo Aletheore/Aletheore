@@ -62,7 +62,7 @@ def _modules(repo: Path) -> list[tuple[str, str]]:
     for gm in repo.rglob("go.mod"):
         if any(part in _g.IGNORED_DIRS for part in gm.relative_to(repo).parts[:-1]):
             continue
-        m = re.search(r"^module\s+(\S+)", gm.read_text(errors="ignore"), re.M)
+        m = re.search(r"^module\s+(\S+)", gm.read_text(encoding="utf-8", errors="ignore"), re.M)
         if m:
             mods.append((m.group(1).strip('"'), str(gm.parent.relative_to(repo)) if gm.parent != repo else ""))
     return sorted(mods, key=lambda x: -len(x[0]))

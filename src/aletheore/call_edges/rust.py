@@ -141,7 +141,7 @@ class _Ctx:
         pkgs = []
         for m in manifests:
             try:
-                data = tomllib.loads(m.read_text(errors="ignore"))
+                data = tomllib.loads(m.read_text(encoding="utf-8", errors="ignore"))
             except Exception:
                 continue
             pkgs.append((m.parent, data))

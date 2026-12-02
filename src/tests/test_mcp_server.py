@@ -2489,7 +2489,8 @@ def test_server_instructions_tell_agents_to_search_hallbook_before_specialist_ta
 
 # Measured on master: 35,459 characters over 46 tools. The paging sentence moved into the server instructions (33,821)
 # and the four paging arguments moved off 18 tools onto one aletheore_page tool (26,979, 47 tools).
-FULL_PROFILE_DEFINITION_CHAR_BUDGET = 27_500
+# aletheore_calls (call edges) adds one tool, 48 in all: 28,182 characters measured.
+FULL_PROFILE_DEFINITION_CHAR_BUDGET = 28_300
 
 
 async def _full_profile_tools(tmp_path):
