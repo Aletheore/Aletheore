@@ -21,11 +21,11 @@ def build_call_graph(repo_path, languages=None, csharp_defines=(), ignored_paths
 
     from . import model
 
-    model.IGNORED_PATHS = ignored_paths
+    token = model.IGNORED_PATHS.set(ignored_paths)
     try:
         return _build(Path(repo_path), languages, csharp_defines)
     finally:
-        model.IGNORED_PATHS = None
+        model.IGNORED_PATHS.reset(token)
 
 
 def _build(repo_path, languages, csharp_defines) -> CallGraph:

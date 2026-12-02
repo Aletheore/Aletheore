@@ -56,7 +56,8 @@ for lang, (pre, scorer, items) in SETS.items():
         if not tf.exists():
             rows.append(f"| {repo} | {role} | n/a | n/a | | | |")
             continue
-        out = subprocess.run([sys.executable, str(here / scorer), str(repos / repo), str(tf)], capture_output=True, text=True).stdout.splitlines()[0]
+        out = subprocess.run([sys.executable, str(here / scorer), str(repos / repo), str(tf)], capture_output=True, text=True).stdout.splitlines()
+        out = out[0] if out else ""
         m = re.search(r"edges (\d+).*precision ([\d.]+)\s+recall ([\d.]+)", out)
         sys.path.insert(0, str(here.parents[1] / "src"))
         from aletheore.call_edges import build_call_graph

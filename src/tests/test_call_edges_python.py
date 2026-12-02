@@ -127,3 +127,14 @@ def test_ignored_paths_and_the_opt_out_variable_are_respected(tmp_path, monkeypa
     assert map_call_graph(tmp_path, ["vendor"])["stats"]["edges"] == 1
     monkeypatch.setenv("ALETHEORE_NO_CALL_GRAPH", "1")
     assert map_call_graph(tmp_path)["checked"] is False
+
+
+def test_ignored_paths_are_scoped_to_one_build_and_restored_afterwards(tmp_path):
+    from aletheore.call_edges import build_call_graph, model
+
+    (tmp_path / "keep.py").write_text("def a():\n    pass\n\ndef b():\n    a()\n")
+    (tmp_path / "skip").mkdir()
+    (tmp_path / "skip" / "x.py").write_text("def c():\n    pass\n\ndef d():\n    c()\n")
+    graph = build_call_graph(tmp_path, ["python"], ignored_paths=["skip/"])
+    assert {e.caller_file for e in graph.edges} == {"keep.py"}
+    assert model.IGNORED_PATHS.get() is None

@@ -57,3 +57,11 @@ def test_a_function_value_or_untyped_receiver_is_left_unresolved(tmp_path):
         "a.go": "package a\n\nfunc helper() {}\n\nfunc run(helper func(), v any) {\n\thelper()\n\tv.Close()\n}\n",
     })
     assert not g.edges
+
+
+def test_an_unreadable_go_mod_does_not_stop_go_extraction(tmp_path):
+    (tmp_path / "go.mod").mkdir()  # reading a directory as a file raises OSError
+    (tmp_path / "a.go").write_text("package a\n\nfunc F() {}\n\nfunc G() { F() }\n")
+    from aletheore.call_edges import build_call_graph
+
+    assert any(e.caller == "G" and e.callee == "F" for e in build_call_graph(tmp_path, ["go"]).edges)

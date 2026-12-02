@@ -93,17 +93,13 @@ def extract_c(repo: Path, graph: CallGraph) -> None:
     for rel in files:
         by_base.setdefault(Path(rel).name, []).append(rel)
 
-    closure_cache: dict[str, set[str]] = {}
+    direct_cache: dict[str, list[str]] = {}
 
-    def includes_of(rel: str, depth: int = 0) -> set[str]:
-        if rel in closure_cache:
-            return closure_cache[rel]
-        closure_cache[rel] = set()
-        out: set[str] = set()
-        if depth < 6:
+    def direct_includes(rel: str) -> list[str]:
+        if rel not in direct_cache:
+            resolved: list[str] = []
             for inc in files[rel].includes:
-                cand = str((Path(rel).parent / inc))
-                cand = str(Path(cand)).replace("./", "")
+                cand = str(Path(str(Path(rel).parent / inc))).replace("./", "")
                 target = None
                 if cand in files:
                     target = cand
@@ -111,11 +107,32 @@ def extract_c(repo: Path, graph: CallGraph) -> None:
                     options = [r for r in by_base.get(Path(inc).name, []) if r.endswith(inc)]
                     if len(options) == 1:
                         target = options[0]
-                if target and target not in out:
-                    out.add(target)
-                    out |= includes_of(target, depth + 1)
-        closure_cache[rel] = out
-        return out
+                if target:
+                    resolved.append(target)
+            direct_cache[rel] = resolved
+        return direct_cache[rel]
+
+    closure_cache: dict[str, set[str]] = {}
+
+    def includes_of(rel: str) -> set[str]:
+        """Files reachable through quote includes, up to 6 levels deep. A breadth-first walk with its own visited
+        set, so an include cycle (a.h and b.h include each other) cannot leave a half-built set in the cache."""
+        if rel in closure_cache:
+            return closure_cache[rel]
+        seen: set[str] = set()
+        frontier = [rel]
+        for _ in range(6):
+            nxt = []
+            for cur in frontier:
+                for target in direct_includes(cur):
+                    if target not in seen:
+                        seen.add(target)
+                        nxt.append(target)
+            frontier = nxt
+            if not frontier:
+                break
+        closure_cache[rel] = seen
+        return seen
 
     for f in files.values():
         for d in f.defs:

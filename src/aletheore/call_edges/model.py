@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextvars
 from dataclasses import dataclass, field
 
 
@@ -35,10 +36,11 @@ class CallGraph:
 
 
 # Paths the scan was told to ignore (.aletheore.json `ignored_paths`); set for the duration of one build_call_graph call.
-IGNORED_PATHS: list[str] | None = None
+# A ContextVar, not a module global, so overlapping builds in different threads cannot reset each other's value.
+IGNORED_PATHS: contextvars.ContextVar[list[str] | None] = contextvars.ContextVar("call_edges_ignored_paths", default=None)
 
 
 def source_files(repo, suffixes) -> list:
     from ..scanner import graph as _g
 
-    return sorted(p for p in _g._iter_source_files(repo, IGNORED_PATHS) if p.suffix in suffixes)
+    return sorted(p for p in _g._iter_source_files(repo, IGNORED_PATHS.get()) if p.suffix in suffixes)

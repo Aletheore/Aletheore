@@ -51,3 +51,20 @@ def test_cpp_overloads_with_the_same_arity_are_left_unresolved(tmp_path):
         "a.cpp": "void put(int a) {}\nvoid put(const char* s) {}\nvoid run() { put(1); }\n",
     })
     assert not g.edges
+
+
+def test_c_include_cycle_does_not_hide_a_static_helper_from_its_includer(tmp_path):
+    """a.h and b.h include each other and b.h also includes c.h, which holds a static helper. 1_user.c enters the
+    cycle through b.h first; 2_user.c includes only a.h and must still reach c.h through the cycle, so the call binds
+    to c.h's static helper and not to the one non-static definition of the same name elsewhere."""
+    g = _graph(tmp_path, "c", {
+        "a.h": '#include "b.h"\n',
+        "b.h": '#include "a.h"\n#include "c.h"\n',
+        "c.h": "static int helper(int x) { return x; }\n",
+        "1_user.c": '#include "b.h"\nint first(void) { return helper(0); }\n',
+        "2_user.c": '#include "a.h"\nint second(void) { return helper(1); }\n',
+        "other.c": "int helper(int x) { return x + 1; }\n",
+    })
+    pairs = _pairs(g)
+    assert ("second", "helper", "c.h") in pairs
+    assert ("second", "helper", "other.c") not in pairs
