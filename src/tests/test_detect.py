@@ -1043,3 +1043,13 @@ def test_node_modules_is_skipped_even_inside_a_source_tree(tmp_path):
     (tmp_path / "src/node_modules/pkg/index.js").write_text("module.exports = 1\n")
     (tmp_path / "src/a.js").write_text("var a = 1;\n")
     assert _scanned_paths(tmp_path) == ["src/a.js"]
+
+
+def test_a_source_directory_named_release_is_scanned(tmp_path):
+    """gh's pkg/cmd/release held 30 real Go files that were invisible to the scan, the import graph and
+    semantic search because "release" was in IGNORED_DIRS and pruned at any depth."""
+    (tmp_path / "pkg" / "release").mkdir(parents=True)
+    (tmp_path / "pkg" / "release" / "list.go").write_text("package release\n\nfunc List() {}\n")
+    (tmp_path / "pkg" / "other.go").write_text("package pkg\n")
+    by_name = {entry["name"]: entry for entry in detect_languages(tmp_path)}
+    assert by_name["go"]["file_count"] == 2
