@@ -108,3 +108,40 @@ def test_shield_pin_cache_version_includes_the_grammars(monkeypatch):
     monkeypatch.setattr(deps, "_parser_version_cache", None)
     monkeypatch.setattr(file_cache, "_grammar_versions", lambda: "tree-sitter=999")
     assert deps._parser_version() != first
+
+
+def test_endpoint_list_is_capped(tmp_path, monkeypatch):
+    from aletheore import endpoints
+
+    (tmp_path / "app.py").write_text("from flask import Flask\napp = Flask(__name__)\n" + "".join(f"@app.route('/r{i}')\ndef f{i}(): pass\n" for i in range(20)))
+    monkeypatch.setattr(endpoints, "MAX_ENDPOINTS", 5)
+    result = endpoints.map_api_endpoints(tmp_path)
+    assert len(result["endpoints"]) == 5 and result["truncated"] is True and result["total"] == 20
+    monkeypatch.setattr(endpoints, "MAX_ENDPOINTS", 50)
+    assert "truncated" not in endpoints.map_api_endpoints(tmp_path)
+
+
+def test_one_malformed_server_skill_entry_does_not_abort_the_merge(monkeypatch):
+    from aletheore import skill_hub_sync
+
+    class Resp:
+        def __init__(self, payload):
+            self.payload = payload
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return self.payload
+
+    listing = {"account_id": "a", "skills": [{"nothing": 1}, "junk", {"name": "../evil"}, {"name": "good-skill"}]}
+    merged = []
+    monkeypatch.setattr(skill_hub_sync, "_personal_token", lambda: "t")
+    monkeypatch.setattr(skill_hub_sync.httpx, "get", lambda *a, **k: Resp(listing))
+    monkeypatch.setattr(skill_hub_sync, "_handle_account_switch", lambda account: None)
+    monkeypatch.setattr(skill_hub_sync, "_load_pending_deletes", lambda: set())
+    monkeypatch.setattr(skill_hub_sync, "_load_sync_state", lambda: {})
+    monkeypatch.setattr(skill_hub_sync.skill_hub, "list_custom_skill_names", lambda: [])
+    monkeypatch.setattr(skill_hub_sync, "_merge_one_server_skill", lambda name, *a, **k: merged.append(name))
+    skill_hub_sync.pull_merge_custom_skills()
+    assert merged == ["good-skill"]
