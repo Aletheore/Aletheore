@@ -158,3 +158,25 @@ def test_broker_post_that_cannot_reach_the_room_does_not_spend_the_quota():
                 assert exc.code == 503, exc.code
     finally:
         broker.stop()
+
+
+def test_claude_read_only_run_hard_denies_write_tools(tmp_path, monkeypatch):
+    from aletheore.council import runners
+
+    seen = {}
+    monkeypatch.setattr(runners, "_resolve", lambda name: "/bin/claude")
+
+    def fake(argv, cwd, env, timeout_s):
+        seen["argv"] = argv
+        return 0, '{"type":"result","result":"ok","is_error":false}\n', "", False
+
+    monkeypatch.setattr(runners, "_run_process", fake)
+    runner = runners.ClaudeRunner()
+    runner.run("hi", tmp_path, tmp_path / "m.json", {}, 5, read_only=True)
+    argv = seen["argv"]
+    denied = argv[argv.index("--disallowedTools") + 1:argv.index("--allowedTools")]
+    assert {"Write", "Edit", "Bash", "NotebookEdit", "MultiEdit"} <= set(denied)
+    assert argv.index("--disallowedTools") < argv.index("--allowedTools")
+    seen.clear()
+    runner.run("hi", tmp_path, tmp_path / "m.json", {}, 5, read_only=False)
+    assert "--disallowedTools" not in seen["argv"]
