@@ -195,6 +195,8 @@ def _user_adapter(kind: str, spec) -> Adapter:
 
     def build(s: Spec) -> Launch:
         chosen = read_only_command if s.read_only else command
+        if not s.session and chosen is not None and any("{session}" in a for a in chosen):
+            raise AdapterError(f"agent '{kind}': {{session}} is only for resume_command / read_only_resume_command, not for the normal command")
         if s.session:
             chosen = read_only_resume_command if s.read_only else resume_command
             if chosen is None:

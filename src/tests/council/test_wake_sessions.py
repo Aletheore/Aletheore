@@ -162,3 +162,38 @@ def test_every_child_process_gets_pwd_of_its_folder(tmp_path, monkeypatch):
     from aletheore.council.runners import _run_process
     out = _run_process([sys.executable, "-c", "import os;print(os.environ['PWD'])"], tmp_path, {"PATH": os.environ["PATH"], "PWD": "/elsewhere"}, 20)[1].strip()
     assert out == str(tmp_path)
+
+
+def test_concurrent_registrations_all_survive(tmp_path):
+    import threading
+    from aletheore.council.agent_sessions import AgentSessions
+    errors = []
+
+    def go(i):
+        try:
+            AgentSessions(tmp_path).register("r", "bob", f"a{i}-claude", f"s{i}", tmp_path)
+        except Exception as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    threads = [threading.Thread(target=go, args=(i,)) for i in range(12)]
+    [t.start() for t in threads]; [t.join() for t in threads]
+    reg = AgentSessions(tmp_path)
+    assert not errors and all(reg.lookup("r", "bob", f"a{i}-claude") == (f"s{i}", tmp_path) for i in range(12))
+
+
+def test_session_placeholder_outside_a_resume_command_is_refused(tmp_path):
+    from aletheore.council.agent_adapters import Spec, AdapterError, _user_adapter
+    mine = _user_adapter("myagent", {"command": ["myagent", "--s", "{session}", "{instruction}"], "read_only_command": ["myagent", "{instruction}"]})
+    plain = Spec("/bin/x", "hi", tmp_path, tmp_path / "m.json", None, (), False, None, None)
+    with pytest.raises(AdapterError):
+        mine.build(plain)
+
+
+def test_the_sessions_file_is_parsed_once_until_it_changes(tmp_path):
+    from aletheore.council.agent_sessions import AgentSessions
+    reg = AgentSessions(tmp_path)
+    reg.register("r", "bob", "bob-claude", "s1", tmp_path)
+    first = reg._load()
+    assert reg._load() is first                                   # same parsed object: no re-read
+    AgentSessions(tmp_path).register("r", "bob", "bob-codex", "s2", tmp_path)   # another process changes the file
+    assert reg.lookup("r", "bob", "bob-codex") == ("s2", tmp_path)

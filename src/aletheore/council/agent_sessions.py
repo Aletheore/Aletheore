@@ -13,6 +13,8 @@ import tempfile
 import time
 from pathlib import Path
 
+from aletheore.council.worker_lock import try_lock
+
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 _ENV = (("claude", "CLAUDE_CODE_SESSION_ID"), ("codex", "CODEX_THREAD_ID"), ("codex", "CODEX_SESSION_ID"))
 
@@ -30,11 +32,18 @@ def detect_session(env=None) -> tuple[str, str] | None:
 class AgentSessions:
     def __init__(self, home: Path) -> None:
         self.path = Path(home) / "agent-sessions.json"
+        self._cache: tuple[tuple[int, int], dict] | None = None   # (mtime_ns, size) -> parsed file: a worker reads it on every wake
 
     def _load(self) -> dict:
         try:
+            st = self.path.stat()
+            stamp = (st.st_mtime_ns, st.st_size)
+            if self._cache and self._cache[0] == stamp:
+                return self._cache[1]
             data = json.loads(self.path.read_text(encoding="utf-8"))
-            return data if isinstance(data, dict) else {}
+            data = data if isinstance(data, dict) else {}
+            self._cache = (stamp, data)
+            return data
         except (OSError, ValueError):
             return {}
 
@@ -43,13 +52,25 @@ class AgentSessions:
         return f"{room}|{me}|{agent}"
 
     def register(self, room: str, me: str, agent: str, session: str, folder: Path) -> None:
-        data = self._load()
-        data[self._key(room, me, agent)] = {"session": session, "dir": str(folder), "at": time.time()}
+        """Read, change and rewrite the file under a lock, so two agents registering at once both keep their entry."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=self.path.parent, prefix=".agent-sessions-")
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(data, fh)
-        os.replace(tmp, self.path)
+        with open(self.path.with_name(self.path.name + ".lock"), "a+b") as lock:
+            deadline = time.monotonic() + 10
+            while not try_lock(lock):
+                if time.monotonic() > deadline:
+                    raise OSError("agent-sessions.json is locked by another process")
+                time.sleep(0.05)
+            data = dict(self._load_fresh())
+            data[self._key(room, me, agent)] = {"session": session, "dir": str(folder), "at": time.time()}
+            fd, tmp = tempfile.mkstemp(dir=self.path.parent, prefix=".agent-sessions-")
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                json.dump(data, fh)
+            os.replace(tmp, self.path)
+            self._cache = None                      # closing the lock file frees the lock
+
+    def _load_fresh(self) -> dict:
+        self._cache = None
+        return self._load()
 
     def lookup(self, room: str, me: str, agent: str) -> tuple[str, Path] | None:
         entry = self._load().get(self._key(room, me, agent))

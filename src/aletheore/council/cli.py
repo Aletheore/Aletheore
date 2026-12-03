@@ -920,6 +920,7 @@ def worker(
                                      help="wake a sleeping session: a mention of AGENT continues this saved Claude Code or Codex conversation (run the worker in the folder the session was started in; repeatable)"),
 ) -> None:
     wake_sessions = _parse_resume(resume, Path.cwd())
+    _sessions = AgentSessions(home())   # one reader for the worker's life: it only re-parses the file when the file changes
     r = _room(room)
     dispatcher = None
     if planner:
@@ -945,7 +946,7 @@ def worker(
     daemon = WorkerDaemon(r.store, r, me, _MyRunners(), bundles=bundle_store(r.store), parallel=True, wake_from=set(wake_from),
                           max_wakes=0 if no_wake else max_wakes, wake_cooldown_s=WAKE_COOLDOWN_S, max_wake_depth=max_wake_depth,
                           wake_sessions=wake_sessions,
-                          session_lookup=lambda a: AgentSessions(home()).lookup(room, me, a))
+                          session_lookup=lambda a: _sessions.lookup(room, me, a))
     console.print(f"Worker for {me} running in room {room} (Ctrl+C to stop)", highlight=False, markup=False)
     if not no_wake:
         others = f", and {', '.join(sorted(set(wake_from)))}" if wake_from else ""
@@ -985,7 +986,9 @@ def _register_session(room: str, me: str, agents: list[str], start_worker: bool,
             return f"no agent id ending in {kind!r} given: nothing registered (pass --agent {me}-{kind})"
     reg = AgentSessions(home())
     for a in ids:
-        reg.register(room, me, a, session, Path.cwd())
+        held = reg.lookup(room, me, a)
+        if not held or held != (session, Path.cwd()):   # `wait --agent` calls this every time: write only what changed
+            reg.register(room, me, a, session, Path.cwd())
     note = f"registered {', '.join(ids)}: a mention now wakes this session"
     if start_worker:
         probe = WorkerLock(home(), room, me)
