@@ -991,7 +991,7 @@ def _register_session(room: str, me: str, agents: list[str], start_worker: bool,
             try:
                 reg.register(room, me, a, session, Path.cwd())
             except OSError as exc:  # a locked or unreadable sessions file: say so in one line, change nothing
-                raise ValueError(f"could not record the session ({exc}); nothing was changed") from None
+                raise ValueError(f"could not record the session: {exc}") from None
     note = f"registered {', '.join(ids)}: a mention now wakes this session"
     if start_worker:
         probe = WorkerLock(home(), room, me)

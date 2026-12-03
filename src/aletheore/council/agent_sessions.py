@@ -60,12 +60,21 @@ class AgentSessions:
                 if time.monotonic() > deadline:
                     raise OSError("agent-sessions.json is locked by another process")
                 time.sleep(0.05)
+            self._aside = None
             data = self._read_for_update()
             data[self._key(room, me, agent)] = {"session": session, "dir": str(folder), "at": time.time()}
-            fd, tmp = tempfile.mkstemp(dir=self.path.parent, prefix=".agent-sessions-")
-            with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                json.dump(data, fh)
-            os.replace(tmp, self.path)
+            try:
+                fd, tmp = tempfile.mkstemp(dir=self.path.parent, prefix=".agent-sessions-")
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    json.dump(data, fh)
+                os.replace(tmp, self.path)
+            except OSError:
+                if self._aside is not None and not self.path.exists():   # the write failed after the bad file was set aside: put it back
+                    try:
+                        os.replace(self._aside, self.path)
+                    except OSError:
+                        pass
+                raise
             self._cache = None                      # closing the lock file frees the lock
 
     def _read_for_update(self) -> dict:
@@ -74,17 +83,18 @@ class AgentSessions:
         error: guessing "empty" there would erase every other agent's entry."""
         self._cache = None
         try:
-            text = self.path.read_text(encoding="utf-8")
+            raw = self.path.read_bytes()
         except FileNotFoundError:
             return {}
         try:
-            data = json.loads(text)
+            data = json.loads(raw.decode("utf-8"))      # bytes that are not UTF-8 are a corrupt file too, not a crash
         except ValueError:
             data = None
         if isinstance(data, dict):
             return data
         aside = self.path.with_name(f"{self.path.name}.bad-{time.time_ns()}")
         os.replace(self.path, aside)            # if even this fails, the error stops the registration and the file is left as it was
+        self._aside = aside
         return {}
 
     def lookup(self, room: str, me: str, agent: str) -> tuple[str, Path] | None:

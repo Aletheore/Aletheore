@@ -240,3 +240,23 @@ def test_an_unreadable_file_stops_the_write_instead_of_erasing_entries(tmp_path,
         reg.register("r", "bob", "bob-codex", "s2", tmp_path)
     monkeypatch.undo()
     assert reg.lookup("r", "bob", "bob-claude") == ("s1", tmp_path)
+
+
+def test_a_non_utf8_sessions_file_is_kept_aside_not_a_crash(tmp_path):
+    from aletheore.council.agent_sessions import AgentSessions
+    reg = AgentSessions(tmp_path)
+    reg.path.write_bytes(b'{"x": "\xff\xfe"}')
+    reg.register("r", "bob", "bob-claude", "s1", tmp_path)
+    assert reg.lookup("r", "bob", "bob-claude") == ("s1", tmp_path)
+    assert len(list(tmp_path.glob("agent-sessions.json.bad-*"))) == 1
+
+
+def test_a_failed_write_after_setting_a_bad_file_aside_puts_it_back(tmp_path, monkeypatch):
+    from aletheore.council import agent_sessions
+    from aletheore.council.agent_sessions import AgentSessions
+    reg = AgentSessions(tmp_path)
+    reg.path.write_text("not json", encoding="utf-8")
+    monkeypatch.setattr(agent_sessions.tempfile, "mkstemp", lambda **k: (_ for _ in ()).throw(OSError("disk full")))
+    with pytest.raises(OSError):
+        reg.register("r", "bob", "bob-claude", "s1", tmp_path)
+    assert reg.path.read_text(encoding="utf-8") == "not json"
