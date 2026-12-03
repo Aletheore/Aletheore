@@ -57,7 +57,7 @@ describe("ported policy pages", () => {
     expect(html).toContain("Gemini 4 Hydrogen (Google) for Flash and AIR");
     expect(html).toContain("Muse Ember (Meta) for Flash Lite");
     expect(html).toContain("strict zero-data-retention routing");
-    expect(html).toContain("Every request tells OpenRouter to use only providers that do not collect or train on prompts.");
+    expect(html).toContain("Every request sets OpenRouter's data-collection setting to deny, which limits routing to providers that state they do not collect or train on prompts.");
     expect(html).toContain("If OpenRouter is unavailable the review fails; we do not fall back to a different gateway.");
     // Flash review no longer runs on IndieRouter or falls back to OpenAI and DeepSeek; the old free-tier chain is gone too.
     expect(html).not.toContain("our provider for Flash review is");
