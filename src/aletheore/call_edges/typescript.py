@@ -1,0 +1,891 @@
+"""TypeScript / JavaScript call-edge extraction.
+
+Receivers are typed only from declarations: annotations, `new X()`, `this`, class fields, declared return
+types. Variables are scoped lexically and bound in source order. Anything else stays unresolved."""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from tree_sitter import Node, Parser
+
+from ..scanner import graph as _g
+from .model import CallEdge, CallGraph, source_files
+
+_LANG = {
+    ".ts": _g.TS_LANGUAGE, ".mts": _g.TS_LANGUAGE, ".cts": _g.TS_LANGUAGE, ".tsx": _g.TSX_LANGUAGE,
+    ".js": _g.JS_LANGUAGE, ".jsx": _g.JS_LANGUAGE, ".mjs": _g.JS_LANGUAGE, ".cjs": _g.JS_LANGUAGE,
+}
+_PARSERS: dict = {}
+_NULLISH = {"null", "undefined"}
+_FN_VALUE = ("arrow_function", "function_expression", "function")
+
+
+def _t(src: bytes, n: Node) -> str:
+    return src[n.start_byte:n.end_byte].decode(errors="ignore")
+
+
+def _parser(ext: str) -> Parser:
+    if ext not in _PARSERS:
+        _PARSERS[ext] = Parser(_LANG[ext])
+    return _PARSERS[ext]
+
+
+@dataclass
+class _Cls:
+    name: str
+    rel: str
+    line: int
+    interface: bool = False
+    methods: dict[str, int] = field(default_factory=dict)       # instance method / fn-valued field -> name line
+    statics: dict[str, int] = field(default_factory=dict)
+    fields: dict[str, list] = field(default_factory=dict)       # name -> [("ann", node)|("new", node)|("param", node)|("unknown",)]
+    rets: dict[str, Node] = field(default_factory=dict)         # method -> return annotation node
+    bases: list[Node] = field(default_factory=list)
+    ctor_line: int = 0
+
+
+@dataclass
+class _File:
+    rel: str
+    src: bytes
+    root: Node
+    funcs: dict[str, tuple] = field(default_factory=dict)       # name -> (line, ret_node|None)
+    classes: dict[str, _Cls] = field(default_factory=dict)
+    vars: dict[str, tuple] = field(default_factory=dict)        # name -> (type_node|None, value_node|None)
+    bindings: dict[str, tuple] = field(default_factory=dict)    # local -> ("sym", rel, name) | ("ns", rel) | ("ext",)
+    exports: dict[str, tuple] = field(default_factory=dict)     # exported -> ("local", name) | ("re", rel, name) | ("ns", rel)
+    stars: list[str] = field(default_factory=list)
+    default_local: str | None = None
+
+
+def _ts_files(repo: Path) -> list[Path]:
+    return [p for p in source_files(repo, set(_LANG)) if not re.search(r"\.d\.[mc]?ts$", p.name)]
+
+
+def extract_typescript(repo: Path, graph: CallGraph) -> None:
+    workspaces = _g._load_js_workspaces(repo)
+    aliases = _g._load_ts_aliases(repo)
+    files: dict[str, _File] = {}
+    paths: dict[str, Path] = {}
+    for path in _ts_files(repo):
+        try:
+            src = path.read_bytes()
+        except OSError:
+            continue
+        root = _parser(path.suffix).parse(src).root_node
+        rel = path.relative_to(repo).as_posix()
+        f = _File(rel, src, root)
+        files[rel] = f
+        paths[rel] = path
+
+    def resolve(f: _File, spec: str):
+        r = _g._resolve_js_import(repo, paths[f.rel], spec, workspaces, aliases)
+        return r if r in files else None
+
+    for f in files.values():
+        _index(f, lambda spec, f=f: resolve(f, spec))
+    ctx = _Ctx(files, graph)
+    for f in files.values():
+        _Walker(f, ctx).run()
+
+
+class _Ctx:
+    def __init__(self, files, graph):
+        self.files = files
+        self.graph = graph
+
+
+def _string_value(src: bytes, node: Node | None) -> str | None:
+    if node is None or node.type != "string":
+        return None
+    frag = next((c for c in node.children if c.type == "string_fragment"), None)
+    return _t(src, frag) if frag is not None else ""
+
+
+def _unwrap_export(node: Node) -> tuple[Node, bool, bool]:
+    """-> (declaration node, exported, is_default)."""
+    if node.type == "export_statement":
+        decl = node.child_by_field_name("declaration")
+        is_default = any(c.type == "default" for c in node.children)
+        if decl is not None:
+            return decl, True, is_default
+    return node, False, False
+
+
+def _index(f: _File, resolve) -> None:
+    src = f.src
+    for top in f.root.children:
+        if top.type == "import_statement":
+            spec = _string_value(src, top.child_by_field_name("source"))
+            target = resolve(spec) if spec is not None else None
+            clause = next((c for c in top.children if c.type == "import_clause"), None)
+            if clause is None:
+                continue
+            for c in clause.children:
+                if c.type == "identifier":
+                    f.bindings[_t(src, c)] = ("sym", target, "default") if target else ("ext",)
+                elif c.type == "namespace_import":
+                    ident = next((x for x in c.children if x.type == "identifier"), None)
+                    if ident is not None:
+                        f.bindings[_t(src, ident)] = ("ns", target) if target else ("ext",)
+                elif c.type == "named_imports":
+                    for spec_node in c.children:
+                        if spec_node.type != "import_specifier":
+                            continue
+                        nm = spec_node.child_by_field_name("name")
+                        al = spec_node.child_by_field_name("alias")
+                        local = _t(src, al) if al is not None else _t(src, nm)
+                        f.bindings[local] = ("sym", target, _t(src, nm)) if target else ("ext",)
+            continue
+        if top.type == "export_statement" and top.child_by_field_name("declaration") is None:
+            spec = _string_value(src, top.child_by_field_name("source"))
+            target = resolve(spec) if spec is not None else None
+            if any(c.type == "default" for c in top.children):
+                val = top.child_by_field_name("value")
+                if val is not None and val.type == "identifier":
+                    f.default_local = _t(src, val)
+                continue
+            clause = next((c for c in top.children if c.type == "export_clause"), None)
+            has_star = any(c.type == "*" for c in top.children)
+            ns_export = next((c for c in top.children if c.type == "namespace_export"), None)
+            if clause is not None:
+                for e in clause.children:
+                    if e.type != "export_specifier":
+                        continue
+                    nm = _t(src, e.child_by_field_name("name"))
+                    al = e.child_by_field_name("alias")
+                    ex = _t(src, al) if al is not None else nm
+                    if spec is None:
+                        f.exports[ex] = ("local", nm)
+                    elif target:
+                        f.exports[ex] = ("re", target, nm)
+            elif has_star and target:
+                f.stars.append(target)
+            elif ns_export is not None and target:
+                ident = next((x for x in ns_export.children if x.type == "identifier"), None)
+                if ident is not None:
+                    f.exports[_t(src, ident)] = ("ns", target)
+            continue
+        decl, exported, is_default = _unwrap_export(top)
+        _index_decl(f, decl, exported, is_default)
+        # CommonJS: const x = require("./m") / const { a, b: c } = require("./m")
+        if decl.type in ("lexical_declaration", "variable_declaration"):
+            for vd in decl.children:
+                if vd.type != "variable_declarator":
+                    continue
+                val = vd.child_by_field_name("value")
+                if val is not None and val.type == "call_expression":
+                    fn = val.child_by_field_name("function")
+                    args = val.child_by_field_name("arguments")
+                    if fn is not None and _t(src, fn) == "require" and args is not None and args.named_children:
+                        target = resolve(_string_value(src, args.named_children[0]) or "")
+                        name = vd.child_by_field_name("name")
+                        if name.type == "identifier":
+                            f.bindings[_t(src, name)] = ("ns", target) if target else ("ext",)
+                            f.vars.pop(_t(src, name), None)
+                        elif name.type == "object_pattern":
+                            for p in name.named_children:
+                                if p.type == "shorthand_property_identifier_pattern":
+                                    f.bindings[_t(src, p)] = ("sym", target, _t(src, p)) if target else ("ext",)
+                                elif p.type == "pair_pattern":
+                                    k, v = p.child_by_field_name("key"), p.child_by_field_name("value")
+                                    if v is not None and v.type == "identifier":
+                                        f.bindings[_t(src, v)] = ("sym", target, _t(src, k)) if target else ("ext",)
+                                    f.vars.pop(_t(src, v), None) if v is not None else None
+        if top.type == "expression_statement" and top.named_children and top.named_children[0].type == "assignment_expression":
+            _index_cjs_export(f, top.named_children[0])
+
+
+def _index_cjs_export(f: _File, asg: Node) -> None:
+    src = f.src
+    left, right = asg.child_by_field_name("left"), asg.child_by_field_name("right")
+    if left is None or right is None:
+        return
+    lt = _t(src, left)
+    if lt == "module.exports":
+        if right.type == "identifier":
+            f.default_local = _t(src, right)
+            f.exports["default"] = ("local", _t(src, right))
+        elif right.type == "object":
+            for p in right.named_children:
+                if p.type == "shorthand_property_identifier":
+                    f.exports[_t(src, p)] = ("local", _t(src, p))
+                elif p.type == "pair":
+                    k, v = p.child_by_field_name("key"), p.child_by_field_name("value")
+                    if v is not None and v.type == "identifier":
+                        f.exports[_t(src, k)] = ("local", _t(src, v))
+    else:
+        m = re.fullmatch(r"(?:module\.)?exports\.(\w+)", lt)
+        if m and right.type == "identifier":
+            f.exports[m.group(1)] = ("local", _t(src, right))
+
+
+def _index_decl(f: _File, decl: Node, exported: bool, is_default: bool) -> None:
+    src = f.src
+    t = decl.type
+    if t in ("function_declaration", "generator_function_declaration"):
+        nm = decl.child_by_field_name("name")
+        if nm is not None:
+            name = _t(src, nm)
+            prior = f.funcs.get(name)
+            f.funcs[name] = (nm.start_point[0] + 1, decl.child_by_field_name("return_type"), prior is not None and prior[2])
+            if prior is not None:  # overload signatures share one name: the earlier line stays valid
+                f.funcs[name] = (prior[0], prior[1] or decl.child_by_field_name("return_type"), False)
+            if exported:
+                f.exports["default" if is_default else name] = ("local", name)
+    elif t in ("class_declaration", "abstract_class_declaration", "interface_declaration"):
+        nm = decl.child_by_field_name("name")
+        if nm is None:
+            return
+        cls = _Cls(_t(src, nm), f.rel, nm.start_point[0] + 1, interface=(t == "interface_declaration"))
+        _index_class(f, decl, cls)
+        f.classes[cls.name] = cls
+        if exported:
+            f.exports["default" if is_default else cls.name] = ("local", cls.name)
+    elif t == "type_alias_declaration":
+        nm = decl.child_by_field_name("name")
+        val = decl.child_by_field_name("value")
+        if nm is not None and val is not None and val.type == "object_type":
+            cls = _Cls(_t(src, nm), f.rel, nm.start_point[0] + 1, interface=True)
+            _index_members(f, val, cls)
+            f.classes[cls.name] = cls
+            if exported:
+                f.exports[cls.name] = ("local", cls.name)
+    elif t in ("lexical_declaration", "variable_declaration"):
+        for vd in decl.children:
+            if vd.type != "variable_declarator":
+                continue
+            name_n = vd.child_by_field_name("name")
+            if name_n is None or name_n.type != "identifier":
+                continue
+            name = _t(src, name_n)
+            val = vd.child_by_field_name("value")
+            ann = vd.child_by_field_name("type")
+            if val is not None and val.type in _FN_VALUE:
+                f.funcs[name] = (name_n.start_point[0] + 1, val.child_by_field_name("return_type"), False)
+            else:
+                f.vars[name] = (ann, val)
+            if exported:
+                f.exports[name] = ("local", name)
+
+
+def _index_class(f: _File, decl: Node, cls: _Cls) -> None:
+    for c in decl.children:
+        if c.type == "class_heritage":
+            for h in c.children:
+                if h.type == "extends_clause":
+                    v = h.child_by_field_name("value")
+                    if v is not None:
+                        cls.bases.append(v)
+        elif c.type == "extends_type_clause":
+            cls.bases.extend(x for x in c.named_children if x.type in ("type_identifier", "nested_type_identifier", "generic_type"))
+    body = decl.child_by_field_name("body")
+    if body is not None:
+        _index_members(f, body, cls)
+
+
+def _index_members(f: _File, body: Node, cls: _Cls) -> None:
+    src = f.src
+    for m in body.children:
+        t = m.type
+        nm = m.child_by_field_name("name")
+        if t in ("method_definition", "method_signature", "abstract_method_signature") and nm is not None:
+            name = _t(src, nm)
+            static = any(c.type == "static" for c in m.children)
+            line = nm.start_point[0] + 1
+            if name == "constructor":
+                cls.ctor_line = m.start_point[0] + 1
+                params = m.child_by_field_name("parameters")
+                for p in (params.named_children if params is not None else []):
+                    if p.type in ("required_parameter", "optional_parameter") and any(x.type in ("accessibility_modifier", "readonly") for x in p.children):
+                        pat, ty = p.child_by_field_name("pattern"), p.child_by_field_name("type")
+                        if pat is not None and pat.type == "identifier" and ty is not None:
+                            cls.fields.setdefault(_t(src, pat), []).append(("ann", ty))
+                self_scan_ctor(f, m, cls)
+                continue
+            if any(c.type in ("get", "set") for c in m.children):
+                continue
+            (cls.statics if static else cls.methods)[name] = line
+            rt = m.child_by_field_name("return_type")
+            if rt is not None:
+                cls.rets[("s:" if static else "") + name] = rt
+        elif t in ("public_field_definition", "field_definition") and nm is not None:
+            name = _t(src, nm)
+            static = any(c.type == "static" for c in m.children)
+            val = m.child_by_field_name("value")
+            ty = m.child_by_field_name("type")
+            if val is not None and val.type in _FN_VALUE:
+                (cls.statics if static else cls.methods)[name] = nm.start_point[0] + 1
+                rt = val.child_by_field_name("return_type")
+                if rt is not None:
+                    cls.rets[("s:" if static else "") + name] = rt
+            elif not static:
+                if ty is not None:
+                    cls.fields.setdefault(name, []).append(("ann", ty))
+                elif val is not None and val.type == "new_expression":
+                    cls.fields.setdefault(name, []).append(("new", val))
+                elif val is not None:
+                    cls.fields.setdefault(name, []).append(("unknown",))
+        elif t == "property_signature" and nm is not None:
+            ty = m.child_by_field_name("type")
+            if ty is not None:
+                cls.fields.setdefault(_t(src, nm), []).append(("ann", ty))
+
+
+def self_scan_ctor(f: _File, ctor: Node, cls: _Cls) -> None:
+    """`this.x = new Foo()` / `this.x = param` inside the constructor."""
+    src = f.src
+    params = ctor.child_by_field_name("parameters")
+    ptypes = {}
+    for p in (params.named_children if params is not None else []):
+        pat, ty = p.child_by_field_name("pattern"), p.child_by_field_name("type")
+        if pat is not None and pat.type == "identifier" and ty is not None:
+            ptypes[_t(src, pat)] = ty
+    stack = list(ctor.child_by_field_name("body").children) if ctor.child_by_field_name("body") else []
+    while stack:
+        n = stack.pop()
+        if n.type in ("function_declaration", "function_expression", "arrow_function", "class_declaration"):
+            continue
+        if n.type == "assignment_expression":
+            left, right = n.child_by_field_name("left"), n.child_by_field_name("right")
+            if left is not None and left.type == "member_expression" and left.child_by_field_name("object") is not None and left.child_by_field_name("object").type == "this":
+                name = _t(src, left.child_by_field_name("property"))
+                if right is not None and right.type == "new_expression":
+                    cls.fields.setdefault(name, []).append(("new", right))
+                elif right is not None and right.type == "identifier" and _t(src, right) in ptypes:
+                    cls.fields.setdefault(name, []).append(("ann", ptypes[_t(src, right)]))
+                else:
+                    cls.fields.setdefault(name, []).append(("unknown",))
+        stack.extend(n.children)
+
+
+class _Scope:
+    __slots__ = ("vars", "parent")
+
+    def __init__(self, parent=None):
+        self.vars: dict = {}
+        self.parent = parent
+
+    def child(self):
+        return _Scope(self)
+
+    def lookup(self, name: str):
+        s = self
+        while s is not None:
+            if name in s.vars:
+                return True, s.vars[name]
+            s = s.parent
+        return False, None
+
+
+class _Walker:
+    def __init__(self, f: _File, ctx: _Ctx):
+        self.f = f
+        self.src = f.src
+        self.ctx = ctx
+
+    # ---------- symbol lookup ----------
+    def export_lookup(self, rel: str, name: str, depth: int = 0):
+        """-> ("func", rel, name) | ("class", rel, name) | ("var", rel, name) | ("ns", rel) | None."""
+        f = self.ctx.files.get(rel)
+        if f is None or depth > 6:
+            return None
+        spec = f.exports.get(name)
+        if spec is None and name == "default" and f.default_local:
+            spec = ("local", f.default_local)
+        if spec is not None:
+            if spec[0] == "local":
+                return self.module_lookup(rel, spec[1], depth + 1)
+            if spec[0] == "re":
+                return self.export_lookup(spec[1], spec[2], depth + 1)
+            if spec[0] == "ns":
+                return ("ns", spec[1])
+        for star in f.stars:
+            hit = self.export_lookup(star, name, depth + 1)
+            if hit:
+                return hit
+        return None
+
+    def module_lookup(self, rel: str, name: str, depth: int = 0):
+        f = self.ctx.files.get(rel)
+        if f is None or depth > 6:
+            return None
+        if name in f.funcs:
+            return ("func", rel, name)
+        if name in f.classes:
+            return ("class", rel, name)
+        if name in f.vars:
+            return ("var", rel, name)
+        b = f.bindings.get(name)
+        if b is None:
+            return None
+        if b[0] == "sym":
+            hit = self.export_lookup(b[1], b[2], depth + 1)
+            return hit
+        if b[0] == "ns":
+            return ("ns", b[1])
+        return None
+
+    def class_of(self, hit):
+        return (hit[1], hit[2]) if hit and hit[0] == "class" else None
+
+    # ---------- type references ----------
+    def type_ref(self, node: Node | None, rel: str | None = None, depth: int = 0):
+        """Annotation -> ("C", rel, name) | ("P", ref) | None."""
+        rel = rel or self.f.rel
+        f = self.ctx.files[rel]
+        src = f.src
+        if node is None or depth > 5:
+            return None
+        t = node.type
+        if t in ("type_annotation", "parenthesized_type", "readonly_type"):
+            return self.type_ref(node.named_children[0] if node.named_children else None, rel, depth + 1)
+        if t == "union_type":
+            parts = [c for c in node.named_children if not (c.type in ("literal_type", "predefined_type") and _t(src, c) in _NULLISH)]
+            return self.type_ref(parts[0], rel, depth + 1) if len(parts) == 1 else None
+        if t == "generic_type":
+            name = node.child_by_field_name("name")
+            if name is not None and _t(src, name) == "Promise":
+                args = node.child_by_field_name("type_arguments")
+                inner = self.type_ref(args.named_children[0], rel, depth + 1) if args is not None and args.named_children else None
+                return ("P", inner) if inner else None
+            return self.type_ref(name, rel, depth + 1)
+        if t == "type_identifier":
+            hit = self.module_lookup(rel, _t(src, node))
+            return ("C", hit[1], hit[2]) if hit and hit[0] == "class" else None
+        if t == "nested_type_identifier":
+            mod = node.child_by_field_name("module")
+            nm = node.child_by_field_name("name")
+            if mod is not None and mod.type == "identifier" and nm is not None:
+                hit = self.module_lookup(rel, _t(src, mod))
+                if hit and hit[0] == "ns":
+                    h2 = self.export_lookup(hit[1], _t(src, nm))
+                    return ("C", h2[1], h2[2]) if h2 and h2[0] == "class" else None
+        return None
+
+    # ---------- class members ----------
+    def find_member(self, cref, name: str, static: bool = False, depth: int = 0):
+        """Method on class (own first, then bases) -> (rel, qual, line, ret_node, owner_rel) or None."""
+        if depth > 5 or cref is None:
+            return None
+        f = self.ctx.files.get(cref[0])
+        cls = f.classes.get(cref[1]) if f else None
+        if cls is None:
+            return None
+        table = cls.statics if static else cls.methods
+        if name in table:
+            return (cref[0], f"{cls.name}.{name}", table[name], cls.rets.get(("s:" if static else "") + name), cref[0])
+        hits = []
+        for base in cls.bases:
+            bref = self.base_ref(base, cref[0])
+            if bref:
+                h = self.find_member(bref, name, static, depth + 1)
+                if h:
+                    hits.append(h)
+        return hits[0] if len(hits) == 1 else None
+
+    def base_ref(self, node: Node, rel: str):
+        """Base class / extended interface expression -> ("C", rel, name) or None."""
+        f = self.ctx.files[rel]
+        if node.type == "identifier":
+            hit = self.module_lookup(rel, _t(f.src, node))
+            return (hit[1], hit[2]) if hit and hit[0] == "class" else None
+        if node.type == "member_expression":
+            obj, prop = node.child_by_field_name("object"), node.child_by_field_name("property")
+            if obj is not None and obj.type == "identifier" and prop is not None:
+                hit = self.module_lookup(rel, _t(f.src, obj))
+                if hit and hit[0] == "ns":
+                    h2 = self.export_lookup(hit[1], _t(f.src, prop))
+                    return (h2[1], h2[2]) if h2 and h2[0] == "class" else None
+            return None
+        ref = self.type_ref(node, rel)
+        return (ref[1], ref[2]) if ref and ref[0] == "C" else None
+
+    def field_type(self, cref, name: str, depth: int = 0):
+        if depth > 5 or cref is None:
+            return None
+        f = self.ctx.files.get(cref[0])
+        cls = f.classes.get(cref[1]) if f else None
+        if cls is None:
+            return None
+        if name in cls.fields:
+            found = set()
+            for d in cls.fields[name]:
+                if d[0] == "unknown":
+                    return None
+                if d[0] == "ann":
+                    r = self.type_ref(d[1], cref[0])
+                else:
+                    r = self.new_type(d[1], cref[0])
+                if r is None:
+                    return None
+                found.add(r)
+            return found.pop() if len(found) == 1 else None
+        hits = []
+        for base in cls.bases:
+            b = self.base_ref(base, cref[0])
+            if b:
+                r = self.field_type(b, name, depth + 1)
+                if r:
+                    hits.append(r)
+        return hits[0] if len(set(hits)) == 1 else None
+
+    def new_type(self, node: Node, rel: str):
+        ctor = node.child_by_field_name("constructor")
+        w = self if rel == self.f.rel else _Walker(self.ctx.files[rel], self.ctx)
+        pair = w.resolve_class_expr(ctor, _Scope())
+        return ("C", pair[0], pair[1]) if pair else None
+
+    def resolve_class_expr(self, expr: Node | None, env: _Scope):
+        """Identifier or ns.Class expression naming an in-repo class -> (rel, name)."""
+        if expr is None:
+            return None
+        if expr.type == "identifier":
+            n = _t(self.src, expr)
+            if env.lookup(n)[0]:
+                return None
+            hit = self.module_lookup(self.f.rel, n)
+            return (hit[1], hit[2]) if hit and hit[0] == "class" else None
+        if expr.type == "member_expression":
+            hit = self.resolve_member_chain(expr, env)
+            return (hit[1], hit[2]) if hit and hit[0] == "class" else None
+        return None
+
+    def resolve_member_chain(self, expr: Node, env: _Scope):
+        """a.b.c made only of names, resolved through namespace imports. -> symbol hit or None."""
+        parts = []
+        cur = expr
+        while cur is not None and cur.type == "member_expression":
+            parts.append(_t(self.src, cur.child_by_field_name("property")))
+            cur = cur.child_by_field_name("object")
+        if cur is None or cur.type != "identifier":
+            return None
+        head = _t(self.src, cur)
+        if env.lookup(head)[0]:
+            return None
+        parts.reverse()
+        hit = self.module_lookup(self.f.rel, head)
+        for p in parts:
+            if hit is None or hit[0] != "ns":
+                return None
+            hit = self.export_lookup(hit[1], p)
+        return hit
+
+    # ---------- walk ----------
+    def run(self) -> None:
+        env = _Scope()
+        for top in self.f.root.children:
+            self.visit(top, env, "<module>", None, False)
+
+    def bind_params(self, params: Node | None, env: _Scope) -> None:
+        for p in (params.named_children if params is not None else []):
+            pat = p.child_by_field_name("pattern") if p.type in ("required_parameter", "optional_parameter") else p
+            if pat is None:
+                continue
+            ty = self.type_ref(p.child_by_field_name("type")) if p.type in ("required_parameter", "optional_parameter") else None
+            if pat.type == "identifier":
+                env.vars[_t(self.src, pat)] = ty
+            elif pat.type in ("object_pattern", "array_pattern", "rest_pattern", "assignment_pattern"):
+                for ident in self.pattern_names(pat):
+                    env.vars[ident] = None
+
+    def pattern_names(self, pat: Node) -> list[str]:
+        out = []
+        stack = [pat]
+        while stack:
+            n = stack.pop()
+            if n.type in ("identifier", "shorthand_property_identifier_pattern"):
+                out.append(_t(self.src, n))
+            elif n.type in ("pair_pattern",):
+                v = n.child_by_field_name("value")
+                if v is not None:
+                    stack.append(v)
+            else:
+                stack.extend(n.named_children)
+        return out
+
+    def visit(self, n: Node, env: _Scope, caller: str, cls, in_fn_expr: bool) -> None:
+        """cls: (rel, name) of the enclosing class for `this`, or None."""
+        t = n.type
+        src = self.src
+        if t == "export_statement":
+            for c in n.children:
+                self.visit(c, env, caller, cls, in_fn_expr)
+            return
+        if t in ("class_declaration", "abstract_class_declaration", "class"):
+            nm = n.child_by_field_name("name")
+            cname = _t(src, nm) if nm is not None else None
+            cref = (self.f.rel, cname) if cname and cname in self.f.classes else None
+            for c in n.children:
+                if c.type == "class_heritage":
+                    self.visit(c, env, caller, cls, in_fn_expr)
+            body = n.child_by_field_name("body")
+            for m in (body.children if body is not None else []):
+                if m.type in ("method_definition", "public_field_definition", "field_definition") and m.child_by_field_name("name") is None:
+                    continue
+                if m.type == "method_definition":
+                    mname = _t(src, m.child_by_field_name("name"))
+                    inner = env.child()
+                    self.bind_params(m.child_by_field_name("parameters"), inner)
+                    b = m.child_by_field_name("body")
+                    qual = f"{cname}.{mname}" if cname else mname
+                    if b is not None:
+                        self.visit(b, inner, qual, cref, False)
+                elif m.type in ("public_field_definition", "field_definition"):
+                    v = m.child_by_field_name("value")
+                    fname = _t(src, m.child_by_field_name("name"))
+                    qual = f"{cname}.{fname}" if cname else fname
+                    if v is not None:
+                        if v.type in ("arrow_function",):
+                            inner = env.child()
+                            self.bind_params(v.child_by_field_name("parameters"), inner)
+                            body_n = v.child_by_field_name("body")
+                            if body_n is not None:
+                                self.visit(body_n, inner, qual, cref, False)
+                        else:
+                            self.visit(v, env, qual, cref, False)
+            return
+        if t in ("function_declaration", "generator_function_declaration"):
+            nm = n.child_by_field_name("name")
+            name = _t(src, nm) if nm is not None else caller
+            inner = env.child()
+            self.bind_params(n.child_by_field_name("parameters"), inner)
+            b = n.child_by_field_name("body")
+            if b is not None:
+                self.visit(b, inner, name if caller == "<module>" else caller, None, True)
+            return
+        if t in ("function_expression", "function", "generator_function"):
+            inner = env.child()
+            self.bind_params(n.child_by_field_name("parameters"), inner)
+            b = n.child_by_field_name("body")
+            if b is not None:
+                self.visit(b, inner, caller, None, True)
+            return
+        if t == "arrow_function":
+            inner = env.child()
+            params = n.child_by_field_name("parameters")
+            if params is None:
+                p = n.child_by_field_name("parameter")
+                if p is not None and p.type == "identifier":
+                    inner.vars[_t(src, p)] = None
+            else:
+                self.bind_params(params, inner)
+            b = n.child_by_field_name("body")
+            if b is not None:
+                self.visit(b, inner, caller, cls, in_fn_expr)
+            return
+        if t in ("statement_block", "for_statement", "for_in_statement", "switch_statement", "catch_clause", "switch_case", "switch_default"):
+            env = env.child()
+            if t == "statement_block":
+                for c in n.children:
+                    d = c.child_by_field_name("declaration") if c.type == "export_statement" else c
+                    if d is not None and d.type in ("function_declaration", "generator_function_declaration"):
+                        nm_ = d.child_by_field_name("name")
+                        if nm_ is not None:
+                            env.vars[_t(src, nm_)] = ("F", nm_.start_point[0] + 1, d.child_by_field_name("return_type"))
+            if t == "catch_clause":
+                p = n.child_by_field_name("parameter")
+                if p is not None:
+                    for nm_ in self.pattern_names(p):
+                        env.vars[nm_] = None
+            if t == "for_in_statement":
+                left = n.child_by_field_name("left")
+                if left is not None:
+                    for nm_ in self.pattern_names(left):
+                        env.vars[nm_] = None
+        if t in ("lexical_declaration", "variable_declaration"):
+            for vd in n.children:
+                if vd.type != "variable_declarator":
+                    continue
+                self.cur_class = None if in_fn_expr else cls
+                val = vd.child_by_field_name("value")
+                name_n = vd.child_by_field_name("name")
+                is_fn = val is not None and val.type in _FN_VALUE
+                if val is not None:
+                    self.visit(val, env, (_t(src, name_n) if is_fn and caller == "<module>" and name_n.type == "identifier" else caller), cls, in_fn_expr)
+                if name_n is None:
+                    continue
+                if name_n.type == "identifier" and is_fn:
+                    env.vars[_t(src, name_n)] = ("F", name_n.start_point[0] + 1, val.child_by_field_name("return_type"))
+                elif name_n.type == "identifier":
+                    ann = vd.child_by_field_name("type")
+                    ty = self.type_ref(ann) if ann is not None else (self.type_of(val, env) if val is not None else None)
+                    env.vars[_t(src, name_n)] = ty
+                else:
+                    for nm_ in self.pattern_names(name_n):
+                        env.vars[nm_] = None
+            return
+        if t == "call_expression":
+            self.one_call(n, env, caller, cls, in_fn_expr)
+        elif t == "new_expression":
+            self.one_new(n, env, caller)
+        for c in n.children:
+            self.visit(c, env, caller, cls, in_fn_expr)
+
+    # ---------- typing ----------
+    def type_of(self, e: Node | None, env: _Scope, cls=None, depth: int = 0):
+        if e is None or depth > 5:
+            return None
+        t = e.type
+        src = self.src
+        if t in ("parenthesized_expression", "non_null_expression", "satisfies_expression"):
+            return self.type_of(e.named_children[0] if e.named_children else None, env, cls, depth + 1)
+        if t == "as_expression":
+            tn = e.named_children[-1] if e.named_children else None
+            return self.type_ref(tn) if tn is not None and tn.type != "as_const" else None
+        if t == "await_expression":
+            r = self.type_of(e.named_children[0] if e.named_children else None, env, cls, depth + 1)
+            return r[1] if r and r[0] == "P" else (r if r and r[0] == "C" else None)
+        if t == "new_expression":
+            pair = self.resolve_class_expr(e.child_by_field_name("constructor"), env)
+            return ("C", pair[0], pair[1]) if pair else None
+        if t == "identifier":
+            n = _t(src, e)
+            found, ty = env.lookup(n)
+            if found:
+                return None if ty and ty[0] == "F" else ty
+            return self.var_type(self.f.rel, n, depth)
+        if t == "member_expression":
+            obj = e.child_by_field_name("object")
+            prop = _t(src, e.child_by_field_name("property"))
+            if obj is not None and obj.type == "this":
+                return self.field_type(self.cur_class, prop) if self.cur_class else None
+            hit = self.resolve_member_chain(e, env)
+            if hit and hit[0] == "var":
+                return self.var_type(hit[1], hit[2], depth)
+            recv = self.type_of(obj, env, cls, depth + 1)
+            if recv and recv[0] == "C":
+                return self.field_type((recv[1], recv[2]), prop)
+            return None
+        if t == "call_expression":
+            tgt = self.callee_target(e, env, depth + 1)
+            if tgt and tgt[4] is not None:
+                return self.type_ref(tgt[4], tgt[5])
+            return None
+        return None
+
+    def var_type(self, rel: str, name: str, depth: int):
+        f = self.ctx.files.get(rel)
+        if f is None or name not in f.vars or depth > 4:
+            return None
+        ann, val = f.vars[name]
+        if ann is not None:
+            return self.type_ref(ann, rel)
+        if val is not None:
+            w = self if rel == self.f.rel else _Walker(f, self.ctx)
+            return w.type_of(val, _Scope(), None, depth + 1)
+        return None
+
+    # ---------- calls ----------
+    cur_class = None
+
+    def callee_target(self, call: Node, env: _Scope, depth: int = 0):
+        """-> (rel, qual, line, name_node, ret_node, ret_rel) or None."""
+        src = self.src
+        fn = call.child_by_field_name("function")
+        while fn is not None and fn.type in ("parenthesized_expression", "non_null_expression"):
+            fn = fn.named_children[0] if fn.named_children else None
+        if fn is None:
+            return None
+        if fn.type == "identifier":
+            name = _t(src, fn)
+            found, local = env.lookup(name)
+            if found:
+                if local and local[0] == "F":
+                    return (self.f.rel, name, local[1], fn, local[2], self.f.rel)
+                return None
+            hit = self.module_lookup(self.f.rel, name)
+            if hit and hit[0] == "func":
+                tf = self.ctx.files[hit[1]]
+                line, ret, _ = tf.funcs[hit[2]]
+                return (hit[1], hit[2], line, fn, ret, hit[1])
+            return None
+        if fn.type != "member_expression":
+            return None
+        obj = fn.child_by_field_name("object")
+        prop_n = fn.child_by_field_name("property")
+        if obj is None or prop_n is None or prop_n.type != "property_identifier":
+            return None
+        prop = _t(src, prop_n)
+        if obj.type == "this":
+            m = self.find_member(self.cur_class, prop) if self.cur_class else None
+            return (m[0], m[1], m[2], prop_n, m[3], m[4]) if m else None
+        if obj.type == "super":
+            cls = self.ctx.files[self.cur_class[0]].classes.get(self.cur_class[1]) if self.cur_class else None
+            if cls is None:
+                return None
+            hits = []
+            for base in cls.bases:
+                b = self.base_ref(base, self.cur_class[0])
+                if b:
+                    h = self.find_member(b, prop)
+                    if h:
+                        hits.append(h)
+            m = hits[0] if len(hits) == 1 else None
+            return (m[0], m[1], m[2], prop_n, m[3], m[4]) if m else None
+        hit = self.resolve_member_chain(fn, env)
+        if hit and hit[0] == "func":
+            tf = self.ctx.files[hit[1]]
+            line, ret, _ = tf.funcs[hit[2]]
+            return (hit[1], hit[2], line, prop_n, ret, hit[1])
+        # static call: Class.method() or ns.Class.method()
+        cls_hit = None
+        if obj.type == "identifier" and not env.lookup(_t(src, obj))[0]:
+            cls_hit = self.module_lookup(self.f.rel, _t(src, obj))
+        elif obj.type == "member_expression":
+            cls_hit = self.resolve_member_chain(obj, env)
+        if cls_hit and cls_hit[0] == "class":
+            m = self.find_member((cls_hit[1], cls_hit[2]), prop, static=True)
+            return (m[0], m[1], m[2], prop_n, m[3], m[4]) if m else None
+        recv = self.type_of(obj, env, None, depth + 1)
+        if recv and recv[0] == "C":
+            m = self.find_member((recv[1], recv[2]), prop)
+            return (m[0], m[1], m[2], prop_n, m[3], m[4]) if m else None
+        return None
+
+    def is_external(self, fn: Node, env: _Scope) -> bool:
+        cur = fn
+        while cur is not None and cur.type in ("member_expression", "call_expression", "parenthesized_expression", "non_null_expression"):
+            cur = cur.child_by_field_name("object") if cur.type == "member_expression" else (cur.child_by_field_name("function") if cur.type == "call_expression" else (cur.named_children[0] if cur.named_children else None))
+        if cur is None or cur.type != "identifier":
+            return False
+        n = _t(self.src, cur)
+        if env.lookup(n)[0]:
+            return False
+        b = self.f.bindings.get(n)
+        return b is not None and b[0] == "ext"
+
+    def one_call(self, call: Node, env: _Scope, caller: str, cls, in_fn_expr: bool) -> None:
+        graph = self.ctx.graph
+        fn = call.child_by_field_name("function")
+        if fn is None or fn.type == "super":
+            return
+        graph.call_sites += 1
+        self.cur_class = None if in_fn_expr else cls
+        tgt = self.callee_target(call, env)
+        if tgt is None:
+            graph.miss(self.is_external(fn, env))
+            return
+        name_node = tgt[3]
+        graph.add(CallEdge(self.f.rel, caller, name_node.start_point[0] + 1, tgt[0], tgt[1], "resolved", tgt[2], name_node.start_point[1]))
+
+    def one_new(self, node: Node, env: _Scope, caller: str) -> None:
+        graph = self.ctx.graph
+        graph.call_sites += 1
+        ctor = node.child_by_field_name("constructor")
+        pair = self.resolve_class_expr(ctor, env)
+        if pair is None:
+            graph.unresolved += 1
+            return
+        tf = self.ctx.files[pair[0]]
+        cls = tf.classes.get(pair[1])
+        if cls is None or cls.interface:
+            graph.unresolved += 1
+            return
+        name_node = ctor.child_by_field_name("property") if ctor.type == "member_expression" else ctor
+        if cls.ctor_line:
+            graph.add(CallEdge(self.f.rel, caller, name_node.start_point[0] + 1, pair[0], f"{pair[1]}.constructor", "resolved", cls.ctor_line, name_node.start_point[1]))
+        else:
+            graph.add(CallEdge(self.f.rel, caller, name_node.start_point[0] + 1, pair[0], pair[1], "resolved", cls.line, name_node.start_point[1]))

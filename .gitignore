@@ -84,3 +84,7 @@ council/deploy/council_tokens.json
 council/deploy/registry.env
 council/deploy/secrets/
 council/deploy/backups/
+
+# call-edge benchmark: .NET build output
+benchmarks/call-edges/cs_oracle/obj/
+benchmarks/call-edges/cs_oracle/bin/

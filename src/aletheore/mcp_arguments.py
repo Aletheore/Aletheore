@@ -118,6 +118,12 @@ ARGUMENT_DESCRIPTIONS: dict[str, dict[str, str]] = {
         "symbol": "Function or class name alone, e.g. my_function (not path::name).",
         "max_lines": "Lines of source to return before cutting a long symbol (default 120); 0 returns everything.",
     },
+    "aletheore_calls": {
+        "file": "Repo-relative file path as in the scan.",
+        "symbol": "Function, Class.method or class; empty for the whole file.",
+        "direction": "callers, callees or both.",
+        "limit": "Max edges per side, 1-200.",
+    },
     "aletheore_verify_citations": {
         "report_text": "The full report text; every file:line citation in it is checked against the evidence and file lengths.",
     },
