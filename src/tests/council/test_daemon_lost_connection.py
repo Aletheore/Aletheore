@@ -176,10 +176,11 @@ def test_claude_read_only_run_hard_denies_write_tools(tmp_path, monkeypatch):
     argv = seen["argv"]
     denied = argv[argv.index("--disallowedTools") + 1:argv.index("--allowedTools")]
     assert {"Write", "Edit", "Bash", "NotebookEdit", "MultiEdit"} <= set(denied)
+    assert argv[argv.index("--setting-sources") + 1] == "user"
     assert argv.index("--disallowedTools") < argv.index("--allowedTools")
     seen.clear()
     runner.run("hi", tmp_path, tmp_path / "m.json", {}, 5, read_only=False)
-    assert "--disallowedTools" not in seen["argv"]
+    assert "--disallowedTools" not in seen["argv"] and "--setting-sources" not in seen["argv"]
 
 
 class SymlinkRunner(ScriptedRunner):

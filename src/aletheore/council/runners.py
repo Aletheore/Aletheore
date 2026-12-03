@@ -198,6 +198,7 @@ class ClaudeRunner:
             argv += ["--add-dir", *image_dirs]  # lets the agent's Read tool open the attached images
         tools = [t for t in self.allowed_tools if t not in READ_ONLY_DENIED_TOOLS] if read_only else list(self.allowed_tools)
         if read_only:
+            argv += ["--setting-sources", "user"]  # the repository under review must not widen what a read-only worker may do
             argv += ["--disallowedTools", *READ_ONLY_HARD_DENY]  # variadic, so before --allowedTools, which must come last
         argv += ["--allowedTools", *tools]  # variadic: must come last
         code, out, err, timed_out = _run_process(argv, worktree, build_child_env(identity_env), timeout_s)
