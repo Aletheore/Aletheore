@@ -197,3 +197,24 @@ def test_the_sessions_file_is_parsed_once_until_it_changes(tmp_path):
     assert reg._load() is first                                   # same parsed object: no re-read
     AgentSessions(tmp_path).register("r", "bob", "bob-codex", "s2", tmp_path)   # another process changes the file
     assert reg.lookup("r", "bob", "bob-codex") == ("s2", tmp_path)
+
+
+def test_a_rewrite_with_the_same_size_and_mtime_is_still_seen(tmp_path):
+    from aletheore.council.agent_sessions import AgentSessions
+    reg = AgentSessions(tmp_path)
+    reg.register("r", "bob", "bob-claude", "aaaa-1111", tmp_path)
+    assert reg.lookup("r", "bob", "bob-claude")[0] == "aaaa-1111"
+    stat = reg.path.stat()
+    AgentSessions(tmp_path).register("r", "bob", "bob-claude", "bbbb-2222", tmp_path)   # same length
+    os.utime(reg.path, ns=(stat.st_atime_ns, stat.st_mtime_ns))                         # and the old mtime
+    assert reg.path.stat().st_size == stat.st_size
+    assert reg.lookup("r", "bob", "bob-claude")[0] == "bbbb-2222"
+
+
+def test_a_corrupt_sessions_file_is_kept_aside_not_erased(tmp_path):
+    from aletheore.council.agent_sessions import AgentSessions
+    reg = AgentSessions(tmp_path)
+    reg.path.write_text('{"r|bob|bob-claude": {"session": "x"', encoding="utf-8")      # truncated
+    reg.register("r", "bob", "bob-codex", "s2", tmp_path)
+    assert reg.lookup("r", "bob", "bob-codex") == ("s2", tmp_path)
+    assert "bob-claude" in reg.path.with_name(reg.path.name + ".bad").read_text(encoding="utf-8")

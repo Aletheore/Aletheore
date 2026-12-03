@@ -32,12 +32,12 @@ def detect_session(env=None) -> tuple[str, str] | None:
 class AgentSessions:
     def __init__(self, home: Path) -> None:
         self.path = Path(home) / "agent-sessions.json"
-        self._cache: tuple[tuple[int, int], dict] | None = None   # (mtime_ns, size) -> parsed file: a worker reads it on every wake
+        self._cache: tuple[tuple[int, int, int], dict] | None = None   # (mtime_ns, size, inode) -> parsed file; every write replaces the file, so the inode changes even when the other two do not: a worker reads it on every wake
 
     def _load(self) -> dict:
         try:
             st = self.path.stat()
-            stamp = (st.st_mtime_ns, st.st_size)
+            stamp = (st.st_mtime_ns, st.st_size, st.st_ino)
             if self._cache and self._cache[0] == stamp:
                 return self._cache[1]
             data = json.loads(self.path.read_text(encoding="utf-8"))
@@ -60,7 +60,7 @@ class AgentSessions:
                 if time.monotonic() > deadline:
                     raise OSError("agent-sessions.json is locked by another process")
                 time.sleep(0.05)
-            data = dict(self._load_fresh())
+            data = self._read_for_update()
             data[self._key(room, me, agent)] = {"session": session, "dir": str(folder), "at": time.time()}
             fd, tmp = tempfile.mkstemp(dir=self.path.parent, prefix=".agent-sessions-")
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
@@ -68,9 +68,22 @@ class AgentSessions:
             os.replace(tmp, self.path)
             self._cache = None                      # closing the lock file frees the lock
 
-    def _load_fresh(self) -> dict:
+    def _read_for_update(self) -> dict:
+        """The file's entries, for a rewrite. A file that exists but cannot be read is kept aside as agent-sessions.json.bad, never silently overwritten."""
         self._cache = None
-        return self._load()
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+        except FileNotFoundError:
+            return {}
+        except (OSError, ValueError):
+            pass
+        try:
+            os.replace(self.path, self.path.with_name(self.path.name + ".bad"))
+        except OSError:
+            pass
+        return {}
 
     def lookup(self, room: str, me: str, agent: str) -> tuple[str, Path] | None:
         entry = self._load().get(self._key(room, me, agent))
