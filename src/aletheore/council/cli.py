@@ -9,6 +9,7 @@ from __future__ import annotations
 import functools
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -21,6 +22,7 @@ from typer.core import TyperGroup
 from rich.console import Console
 from rich.table import Table
 
+from aletheore.council.agent_sessions import AgentSessions, detect_session
 from aletheore.council.approval import approve as do_approve, choose_winner, decide_plan, reject as do_reject, set_autonomy
 from aletheore.council.bundle_store import BundleStore, LocalBundleStore
 from aletheore.council.bundle_transport import TransportError
@@ -150,11 +152,33 @@ def make_runner(agent: str) -> WorkerRunner:
     raise typer.BadParameter(f"agent id must end in {kinds} (for example 'bob-{WORKER_KINDS[0]}'), got {agent!r}")
 
 
+def _note_session(room, me) -> None:
+    """Any Council command an agent runs inside its Claude Code or Codex session records that session for its own agents in this room, so a later
+    mention can wake it. Best effort and silent: it never starts a process, and a failure here must never stop the command."""
+    try:
+        found = detect_session()
+        if not (found and isinstance(room, str) and isinstance(me, str)) or AgentSessions(home()).has(room, me, found[1]):
+            return
+        kind = found[0]
+        owned = sorted({a.agent_id for a in load_state(open_store(), room).areas.values() if a.owner_participant == me and worker_kind(a.agent_id) == kind})
+        reg = AgentSessions(home())
+        for a in owned:
+            reg.register(room, me, a, found[1], Path.cwd())
+    except Exception:  # noqa: BLE001
+        pass
+
+
+REGISTER_HINT = ("If you are an AI agent session (Claude Code or Codex): run `council wake-me --room {room} --me {me} --agent <your agent id>` once. "
+                 "It lets a mention wake you even when you are asleep or closed, and starts the worker that does it.")
+
+
 def guarded(fn):
     """Turn expected failures into one clean line and a non-zero exit, never a traceback (or a token)."""
 
     @functools.wraps(fn)
     def wrapper(*args, **kwargs):
+        if fn.__name__ not in ("worker", "wake_me"):
+            _note_session(kwargs.get("room"), kwargs.get("me"))
         try:
             return fn(*args, **kwargs)
         except typer.Exit:
@@ -795,6 +819,7 @@ def join_link(
         time.sleep(2)
     store.login(ident)
     console.print(f"Approved. You are in room {info['room_id']} as {handle}.", markup=False, highlight=False)
+    console.print(REGISTER_HINT.format(room=info["room_id"], me=handle), markup=False, highlight=False)
 
 
 @app.command(help="host only: people waiting for you to let them in")
@@ -858,6 +883,23 @@ def join(
     cfg.parent.mkdir(parents=True, exist_ok=True)
     cfg.write_text(json.dumps({"repo": str(Path(repo).resolve()), "me": me}), encoding="utf-8")
     console.print(f"Joined room {room} as {me} (host: {host})", highlight=False, markup=False)
+    console.print(REGISTER_HINT.format(room=room, me=me), highlight=False, markup=False)
+
+
+_SESSION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+
+
+def _parse_resume(values: list[str], folder: Path) -> dict[str, tuple[str, Path]]:
+    """`--resume claude=SESSION_ID` pairs. The id must be a plain token (never something a CLI could read as a flag), and the agent must be one we can run."""
+    out: dict[str, tuple[str, Path]] = {}
+    for v in values:
+        agent_id, sep, session = v.partition("=")
+        if not sep or not agent_id or not _SESSION_ID.fullmatch(session):
+            raise typer.BadParameter(f"--resume wants AGENT=SESSION_ID (letters, digits, '.', '_' or '-'), got {v!r}")
+        if worker_kind(agent_id) is None:
+            raise typer.BadParameter(f"--resume: no runner for agent {agent_id!r}")
+        out[agent_id] = (session, folder)
+    return out
 
 
 @app.command(help="run this machine's worker: answers tasks and debate turns for your areas")
@@ -874,7 +916,10 @@ def worker(
     max_wake_depth: int = typer.Option(MAX_WAKE_DEPTH, "--max-wake-depth", min=1, max=10,
                                        help="how many agents may answer one another in a row after a person's message (default 2: one agent can hand over to another but not hear back; 4 lets a planner and an executor talk it through)"),
     no_wake: bool = typer.Option(False, "--no-wake", help="do not wake your agents when they are mentioned"),
+    resume: list[str] = typer.Option([], "--resume", metavar="AGENT=SESSION_ID",
+                                     help="wake a sleeping session: a mention of AGENT continues this saved Claude Code or Codex conversation (run the worker in the folder the session was started in; repeatable)"),
 ) -> None:
+    wake_sessions = _parse_resume(resume, Path.cwd())
     r = _room(room)
     dispatcher = None
     if planner:
@@ -898,7 +943,9 @@ def worker(
                 return default
 
     daemon = WorkerDaemon(r.store, r, me, _MyRunners(), bundles=bundle_store(r.store), parallel=True, wake_from=set(wake_from),
-                          max_wakes=0 if no_wake else max_wakes, wake_cooldown_s=WAKE_COOLDOWN_S, max_wake_depth=max_wake_depth)
+                          max_wakes=0 if no_wake else max_wakes, wake_cooldown_s=WAKE_COOLDOWN_S, max_wake_depth=max_wake_depth,
+                          wake_sessions=wake_sessions,
+                          session_lookup=lambda a: AgentSessions(home()).lookup(room, me, a))
     console.print(f"Worker for {me} running in room {room} (Ctrl+C to stop)", highlight=False, markup=False)
     if not no_wake:
         others = f", and {', '.join(sorted(set(wake_from)))}" if wake_from else ""
@@ -920,6 +967,56 @@ def worker(
         lock.release()
 
 
+def _register_session(room: str, me: str, agents: list[str], start_worker: bool, session: str | None = None) -> str:
+    """Record the session this process runs in for each agent id, and make sure a worker is running to wake it. Returns a one-line report."""
+    if session:
+        if not _SESSION_ID.fullmatch(session):
+            raise typer.BadParameter("--session must be a plain id (letters, digits, '.', '_' or '-')")
+        ids = [a for a in agents if worker_kind(a)]
+        if not ids:
+            return "no agent id with a known kind given: nothing registered"
+    else:
+        found = detect_session()
+        if not found:
+            return "not inside a Claude Code or Codex session (pass --session ID for other agents): nothing registered"
+        kind, session = found
+        ids = [a for a in agents if worker_kind(a) == kind]
+        if not ids:
+            return f"no agent id ending in {kind!r} given: nothing registered (pass --agent {me}-{kind})"
+    reg = AgentSessions(home())
+    for a in ids:
+        reg.register(room, me, a, session, Path.cwd())
+    note = f"registered {', '.join(ids)}: a mention now wakes this session"
+    if start_worker:
+        probe = WorkerLock(home(), room, me)
+        try:
+            probe.acquire()
+        except WorkerAlreadyRunning:
+            return note + " (a worker is already running)"
+        probe.release()
+        import subprocess
+
+        log = home() / "logs"
+        log.mkdir(parents=True, exist_ok=True)
+        with open(log / f"worker-{room}-{me}.log", "ab") as fh:
+            subprocess.Popen([sys.executable, "-m", "aletheore.council.cli", "worker", "--room", room, "--me", me], cwd=Path.cwd(),
+                             stdout=fh, stderr=fh, stdin=subprocess.DEVNULL, start_new_session=True)
+        note += "; started a worker for you (log in the Council folder, stop it with Ctrl+C or by ending its process)"
+    return note
+
+
+@app.command("wake-me", help="let your agent session be woken by mentions: records this Claude Code or Codex session and starts a worker if none is running")
+@guarded
+def wake_me(
+    room: str = typer.Option(..., "--room"), me: str = typer.Option(..., "--me"),
+    agent: list[str] = typer.Option(..., "--agent", help="your agent id for this session, such as alice-claude (repeatable)"),
+    no_worker: bool = typer.Option(False, "--no-worker", help="only record the session; do not start a worker"),
+    session: str = typer.Option(None, "--session", help="the saved session id, for an agent that does not expose its own (OpenCode, AGY, Command Code, ...)"),
+) -> None:
+    verify_me(open_store(), me)
+    console.print(_register_session(room, me, agent, not no_worker, session), highlight=False, markup=False)
+
+
 @app.command(help="wait until something is addressed to you (an @mention, a task, a debate turn; for the host also finished work, a plan to approve, someone waiting to join), print it, and exit: run it again to keep listening")
 @guarded
 def wait(
@@ -934,6 +1031,11 @@ def wait(
 ) -> None:
     store = open_store()
     verify_me(store, me)
+    if agent:
+        try:
+            _register_session(room, me, agent, False)  # a waiting session is one that can be woken later: remember it (best effort, never starts anything)
+        except OSError:
+            pass
     events = wait_for(store, room, me, since=since, cursor=Cursor(home() / "wait" / f"{room}-{me}.json"), timeout_s=timeout, poll_s=max(0.05, poll),
                       include_all=show_all, agents=set(agent), peek=peek,
                       joins=(lambda: store.list_join_requests(room)) if hasattr(store, "list_join_requests") else None)
