@@ -28,6 +28,7 @@ from mcp.server.mcpserver import MCPServer
 
 from aletheore.council import invites
 from aletheore.council.agent_posts import neutralize
+from aletheore.git_exec import git_executable
 from aletheore.council.room import Room
 from aletheore.council.router import RoomRouter
 from aletheore.council.agent_adapters import known_kinds
@@ -108,7 +109,11 @@ class ControlTools:
         path = Path(repo) if isinstance(repo, str) and repo.strip() else None
         if path is None or not path.is_absolute() or not path.is_dir():
             raise ControlError("repo must be the full path of an existing folder")
-        if subprocess.run(["git", "-C", str(path), "rev-parse", "--verify", "HEAD"], capture_output=True).returncode != 0:  # nosec B603, B607 - argument list, no shell, no user-controlled program; found on PATH on purpose
+        try:
+            git = git_executable()
+        except FileNotFoundError:
+            raise ControlError("git is not installed or not on PATH") from None
+        if subprocess.run([git, "-C", str(path), "rev-parse", "--verify", "HEAD"], capture_output=True).returncode != 0:  # nosec B603 - argument list, absolute git, no shell
             raise ControlError("that folder is not a git repository with at least one commit")
         title = (title or "").strip()
         if len(title) > MAX_TITLE or any(ord(c) < 32 for c in title):
