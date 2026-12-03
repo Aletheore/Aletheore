@@ -25,7 +25,7 @@ from aletheore.council.state import FINAL_TASK_STATUS, Area, load_state
 from aletheore.council.store import RoomStore, read_all
 from aletheore.council.worktrees import (
     GitError, MergeResult, _git, branch_changed_files, changed_files, commit_all, create_worktree, files_outside_area, integration_branch,
-    head_sha, merge_branch, worker_branch,
+    discard_changes, head_sha, merge_branch, worker_branch,
 )
 
 WORKER_TIMEOUT_S = 1800
@@ -217,6 +217,7 @@ class Room:
             return
         reason = blocked_reason(result.final_text)
         if reason is not None:  # the agent says it could not do the work: say so, whatever else it wrote
+            discard_changes(worktree)  # and keep what it half-wrote out of the next task's commit
             self._post(EventType.TASK, f"{task_id}:blocked", {"op": "blocked", "task_id": task_id, "note": clip_text(reason or "no reason given", 300)},
                        owner, agent, thread=task_id)
             return

@@ -101,6 +101,13 @@ def commit_all(worktree: Path, message: str) -> bool:
     return True
 
 
+def discard_changes(worktree: Path) -> None:
+    """Throw away uncommitted edits and untracked files in a worker's own worktree (never the user's checkout), so work an
+    agent abandoned cannot be committed later under another task's name."""
+    _git(worktree, "reset", "--hard", "-q")
+    _git(worktree, "clean", "-fdq")
+
+
 def head_sha(worktree: Path) -> str:
     return _git(worktree, "rev-parse", "HEAD").stdout.strip()
 
