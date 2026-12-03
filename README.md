@@ -257,8 +257,9 @@ context profiles are optional and change which tools that agent can access.
 
 The hosted GitHub App adds PR reviews, managed audits, AIRview architecture pages,
 AI-marked symbol documentation, and endpoint monitoring with source context.
-Availability depends on the selected plan. Free AI reviews are globally rate-limited and
-subject to availability. See [current plans and limits](https://www.aletheore.com/pricing)
+Availability depends on the selected plan. Every installation gets 20 free AI PR reviews a
+month (each pull request counts once per month, resetting on the 1st, UTC), subject to
+availability. See [current plans and limits](https://www.aletheore.com/pricing)
 rather than relying on a price copied into this README.
 
 [Install the Aletheore GitHub App](https://github.com/apps/aletheore/installations/new)
