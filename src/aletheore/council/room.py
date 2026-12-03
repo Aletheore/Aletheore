@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import threading
 import time
@@ -126,9 +127,14 @@ class Room:
         path = self.state_dir / "mcp" / self.room_id / f"{agent_id}.json"
         path.parent.mkdir(parents=True, exist_ok=True)
         servers = {"council": {
-            "command": sys.executable, "args": ["-m", "aletheore.council.mcp_tools"],
+            "command": sys.executable, "args": ["-P", "-m", "aletheore.council.mcp_tools"],  # -P: the worker's worktree must not shadow modules
             "env": self._identity(participant, agent_id)}} if self.agent_tools else {}
-        path.write_text(json.dumps({"mcpServers": servers}), encoding="utf-8")
+        # The file carries the broker token: owner-only, created that way (no window where it is world-readable).
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps({"mcpServers": servers}))
+        if os.name != "nt":
+            os.chmod(path, 0o600)  # an existing file keeps its old mode through O_CREAT
         return path
 
     # -- API ---------------------------------------------------------------------
