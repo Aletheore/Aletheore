@@ -49,6 +49,12 @@ _LOCK_RETRIES = 5
 _LOCK_RETRY_DELAY_S = 0.2
 
 
+def _is_lock_contention(stderr: str) -> bool:
+    """git's "Unable to create '.../index.lock': File exists" (another git is running), not any message that merely
+    names a file such as yarn.lock."""
+    return "Unable to create" in stderr and ".lock" in stderr
+
+
 def _git(cwd: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess:
     env = {k: os.environ[k] for k in _GIT_ENV_ALLOW if k in os.environ}
     env["GIT_TERMINAL_PROMPT"] = "0"
@@ -56,7 +62,7 @@ def _git(cwd: Path, *args: str, check: bool = True) -> subprocess.CompletedProce
     for attempt in range(_LOCK_RETRIES):
         result = subprocess.run(argv, cwd=str(cwd), capture_output=True, text=True, encoding="utf-8", errors="replace", env=env)  # nosec B603 - argument list, no shell, no user-controlled program
         # several rooms and workers can use one repository at once; git takes short-lived .lock files, so wait and retry
-        if result.returncode != 0 and ".lock" in (result.stderr or "") and attempt < _LOCK_RETRIES - 1:
+        if result.returncode != 0 and _is_lock_contention(result.stderr or "") and attempt < _LOCK_RETRIES - 1:
             time.sleep(_LOCK_RETRY_DELAY_S * (2 ** attempt))
             continue
         break

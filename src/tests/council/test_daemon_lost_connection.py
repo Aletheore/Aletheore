@@ -120,3 +120,41 @@ def test_a_blocked_task_does_not_leave_its_edits_for_the_next_task(world):
     changed = branch_changed_files(room.repo, room.room_id, branch)
     assert "redis/real.py" in changed
     assert "redis/half.py" not in changed, "the abandoned file was committed under the next task"
+
+
+def test_git_lock_retry_only_for_a_lock_file_that_exists():
+    from aletheore.council.worktrees import _is_lock_contention
+
+    assert _is_lock_contention("fatal: Unable to create '/r/.git/index.lock': File exists.")
+    assert not _is_lock_contention("error: pathspec 'yarn.lock' did not match any file(s) known to git")
+
+
+def test_broker_post_that_cannot_reach_the_room_does_not_spend_the_quota():
+    import json
+    import urllib.request
+
+    from aletheore.council.broker import Broker
+
+    class Store:
+        def host_of(self, room_id):
+            return "alice"
+
+        def last_seq(self, room_id):
+            return 0
+
+        def append(self, draft):
+            raise ConnectionError("down")
+
+    broker = Broker(Store(), "r1", "alice")
+    url = broker.start()
+    try:
+        token = broker.mint("claude", max_posts=1)
+        request = urllib.request.Request(url + "/post", method="POST", data=json.dumps({"type": "claim", "thread_id": "t", "text": "x"}).encode(),
+                                         headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json", "Host": f"127.0.0.1:{broker.port}"})
+        for _ in range(3):  # a failing store must not exhaust the single post
+            try:
+                urllib.request.urlopen(request, timeout=5)
+            except urllib.error.HTTPError as exc:
+                assert exc.code == 503, exc.code
+    finally:
+        broker.stop()
