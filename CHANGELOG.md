@@ -5,8 +5,8 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
-- **Changed: Council area globs.** `*` and `?` in an area glob now stay inside one folder; only `**` crosses folders. An area written `src/*` used to accept `src/a/b.py` by accident and now rejects it. Write `src/**` to include subfolders.
-- Fixed: one very deeply nested source file no longer drops the call graph or aborts a scan; Council workers re-claim cut-off tasks, ignore the repository's own Claude settings in read-only runs, and block symlinks that leave the repository; Shield hooks end lock waits before their hard stop.
+- **Changed: Council area globs.** `*` and `?` in an area glob now stay inside one folder; only `**` crosses folders. An area written `src/*` used to accept `src/a/b.py` by accident and now rejects it. Write `src/**` to include the folders below it.
+- Fixed: one very deeply nested source file no longer drops the call graph or aborts a scan; Council workers re-claim cut-off tasks, ignore the repository's own Claude settings in read-only runs, and block symlinks that leave the repository; Shield hooks end lock waits and file-replace retries before their hard stop; Council also re-sends debate turns after a lost connection, refunds room-call quota when a call fails, and discards half-written edits when a task is BLOCKED.
 - **Dropped the separate commercial license.** Aletheore's CLI source is available under AGPL-3.0 only. `COMMERCIAL-LICENSE.md` is removed. Contributions now use a DCO sign-off, and pull requests are welcome without an issue first.
 - Fixed: `aletheore tests-for` (and `dependents`) said "No test file imports ..." when the repo's own `.aletheore.json` listed its test folders under `ignored_paths`, so those tests were never scanned. They now say which ignored paths hide tests and that the answer cannot see them.
 - Fixed: on Windows, `tests-for`, `dependents`, `usages`, `cycles` and every `--under` option now accept backslash paths (`src\app\x.py`), a leading `.\`, an absolute path inside the repo, and a different letter case, as the other commands already did.
