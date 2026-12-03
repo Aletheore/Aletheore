@@ -31,7 +31,7 @@ describe("ported policy pages", () => {
     expect(html).toContain("IndieRouter does not retain prompts or use them to train models");
   });
   it("keep the dated headers and the 14-day refund window", () => {
-    expect(legal.privacy.updated).toBe("Last updated: October 2026");
+    expect(legal.privacy.updated).toBe("Last updated: December 2026");
     expect(legal.terms.updated).toBe("Last updated: November 2026");
     expect(legal.refund.html).toContain("14 days");
   });
@@ -50,6 +50,21 @@ describe("ported policy pages", () => {
   });
   it("disclose the free-tier provider on the privacy page (PR 811)", () => {
     expect(legal.privacy.html).toContain("indierouter.ai");
+  });
+  it("name the provider that carries Flash review, and drop the retired review providers", () => {
+    const html = legal.privacy.html.replace(/\s+/g, " ");
+    expect(html).toContain("openrouter.ai");
+    expect(html).toContain("Gemini 4 Hydrogen (Google) for Flash and AIR");
+    expect(html).toContain("Muse Ember (Meta) for Flash Lite");
+    expect(html).toContain("strict zero-data-retention routing");
+    expect(html).toContain("Every request tells OpenRouter to use only providers that do not collect or train on prompts.");
+    expect(html).toContain("If OpenRouter is unavailable the review fails; we do not fall back to a different gateway.");
+    // Flash review no longer runs on IndieRouter or falls back to OpenAI and DeepSeek; the old free-tier chain is gone too.
+    expect(html).not.toContain("our provider for Flash review is");
+    expect(html).not.toContain("Flash review falls back");
+    expect(html).not.toContain("Groq, Google (Gemini)");
+    expect(html).not.toContain("Thesean");
+    expect(html).toContain("up to 20 Flash Lite reviews a month");
   });
   it("link internally by clean paths, never .html", () => {
     for (const p of Object.values(legal)) {
