@@ -165,7 +165,7 @@ def _note_session(room, me) -> None:
         for a in owned:
             reg.register(room, me, a, found[1], Path.cwd())
     except Exception:  # noqa: BLE001
-        pass
+        return
 
 
 REGISTER_HINT = ("If you are an AI agent session (Claude Code or Codex): run `council wake-me --room {room} --me {me} --agent <your agent id>` once. "
@@ -997,13 +997,14 @@ def _register_session(room: str, me: str, agents: list[str], start_worker: bool,
         except WorkerAlreadyRunning:
             return note + " (a worker is already running)"
         probe.release()
-        import subprocess
+        import subprocess  # nosec B404 - argument list, no shell
 
         log = home() / "logs"
         log.mkdir(parents=True, exist_ok=True)
         with open(log / f"worker-{room}-{me}.log", "ab") as fh:
-            subprocess.Popen([sys.executable, "-m", "aletheore.council.cli", "worker", "--room", room, "--me", me], cwd=Path.cwd(),
-                             stdout=fh, stderr=fh, stdin=subprocess.DEVNULL, start_new_session=True)
+            detach = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS} if sys.platform == "win32" else {"start_new_session": True}
+            subprocess.Popen([sys.executable, "-m", "aletheore.council.cli", "worker", "--room", room, "--me", me], cwd=Path.cwd(),  # nosec B603 - our own module, ids validated by the room
+                             stdout=fh, stderr=fh, stdin=subprocess.DEVNULL, **detach)
         note += "; started a worker for you (log in the Council folder, stop it with Ctrl+C or by ending its process)"
     return note
 

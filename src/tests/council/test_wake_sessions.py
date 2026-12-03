@@ -199,8 +199,10 @@ def test_the_sessions_file_is_parsed_once_until_it_changes(tmp_path):
     assert reg.lookup("r", "bob", "bob-codex") == ("s2", tmp_path)
 
 
-def test_a_rewrite_with_the_same_size_and_mtime_is_still_seen(tmp_path):
+def test_a_rewrite_with_the_same_size_and_mtime_is_still_seen(tmp_path, monkeypatch):
+    from aletheore.council import agent_sessions
     from aletheore.council.agent_sessions import AgentSessions
+    monkeypatch.setattr(agent_sessions.time, "time", lambda: 1700000000.0)    # the saved timestamp must not change the file size
     reg = AgentSessions(tmp_path)
     reg.register("r", "bob", "bob-claude", "aaaa-1111", tmp_path)
     assert reg.lookup("r", "bob", "bob-claude")[0] == "aaaa-1111"
