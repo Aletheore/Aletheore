@@ -199,3 +199,10 @@ def test_hook_main_sets_and_the_budget_shrinks(monkeypatch):
         assert fsutil.bounded_budget(5.0) == 0.0
     finally:
         fsutil.set_hook_deadline(None)
+
+
+def test_a_git_tracked_build_dir_beside_a_manifest_is_kept_as_source():
+    from aletheore.scanner.detect import is_ignored_dir_name, visible_key
+
+    assert not is_ignored_dir_name("build", "", frozenset({visible_key("build")}), "build", ("Makefile", "main.c"))
+    assert is_ignored_dir_name("build", "", frozenset(), "build", ("Makefile",))
