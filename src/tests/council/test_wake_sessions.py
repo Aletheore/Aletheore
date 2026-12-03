@@ -230,12 +230,12 @@ def test_an_unreadable_file_stops_the_write_instead_of_erasing_entries(tmp_path,
     from aletheore.council.agent_sessions import AgentSessions
     reg = AgentSessions(tmp_path)
     reg.register("r", "bob", "bob-claude", "s1", tmp_path)
-    real = Path.read_text
+    real = Path.read_bytes
     def locked(self, *a, **k):
         if self.name == "agent-sessions.json":
             raise PermissionError("held open by another process")
         return real(self, *a, **k)
-    monkeypatch.setattr(Path, "read_text", locked)
+    monkeypatch.setattr(Path, "read_bytes", locked)
     with pytest.raises(OSError):
         reg.register("r", "bob", "bob-codex", "s2", tmp_path)
     monkeypatch.undo()
