@@ -260,3 +260,23 @@ def test_a_failed_write_after_setting_a_bad_file_aside_puts_it_back(tmp_path, mo
     with pytest.raises(OSError):
         reg.register("r", "bob", "bob-claude", "s1", tmp_path)
     assert reg.path.read_text(encoding="utf-8") == "not json"
+
+
+def test_a_failed_write_leaves_no_temp_file_and_a_failed_restore_names_the_kept_copy(tmp_path, monkeypatch):
+    from aletheore.council import agent_sessions
+    from aletheore.council.agent_sessions import AgentSessions
+    reg = AgentSessions(tmp_path)
+    reg.register("r", "bob", "bob-claude", "s1", tmp_path)
+    real = agent_sessions.os.replace
+    monkeypatch.setattr(agent_sessions.os, "replace", lambda a, b: (_ for _ in ()).throw(OSError("denied")) if str(b).endswith("agent-sessions.json") else real(a, b))
+    with pytest.raises(OSError):
+        reg.register("r", "bob", "bob-codex", "s2", tmp_path)
+    assert not list(tmp_path.glob(".agent-sessions-*"))                       # the temp file was removed
+    monkeypatch.undo()
+    reg.path.write_text("not json", encoding="utf-8")
+    monkeypatch.setattr(agent_sessions.os, "replace",
+                        lambda a, b: (_ for _ in ()).throw(OSError("denied")) if str(b).endswith("agent-sessions.json") else real(a, b))
+    with pytest.raises(OSError) as err:
+        reg.register("r", "bob", "bob-codex", "s2", tmp_path)
+    (aside,) = list(tmp_path.glob("agent-sessions.json.bad-*"))
+    assert aside.name in str(err.value) and aside.read_text(encoding="utf-8") == "not json"

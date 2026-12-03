@@ -63,18 +63,26 @@ class AgentSessions:
             self._aside = None
             data = self._read_for_update()
             data[self._key(room, me, agent)] = {"session": session, "dir": str(folder), "at": time.time()}
+            tmp = None
             try:
                 fd, tmp = tempfile.mkstemp(dir=self.path.parent, prefix=".agent-sessions-")
                 with os.fdopen(fd, "w", encoding="utf-8") as fh:
                     json.dump(data, fh)
                 os.replace(tmp, self.path)
-            except OSError:
-                if self._aside is not None and not self.path.exists():   # the write failed after the bad file was set aside: put it back
+            except OSError as exc:
+                if tmp is not None:
+                    try:
+                        os.unlink(tmp)                      # a failed write leaves no stray temp file
+                    except OSError:
+                        pass
+                if self._aside is None:
+                    raise
+                if not self.path.exists():                  # the bad file was set aside and the write failed: put it back
                     try:
                         os.replace(self._aside, self.path)
                     except OSError:
-                        pass
-                raise
+                        raise OSError(f"{exc}; the previous sessions file could not be put back and is kept as {self._aside}") from exc
+                raise OSError(f"{exc}; the unreadable previous sessions file was left in place") from exc
             self._cache = None                      # closing the lock file frees the lock
 
     def _read_for_update(self) -> dict:
