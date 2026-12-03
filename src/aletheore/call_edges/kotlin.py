@@ -98,7 +98,7 @@ def extract_kotlin(repo: Path, graph: CallGraph) -> None:
         except OSError:
             continue
         root = _PARSER.parse(src).root_node
-        f = _File(str(path.relative_to(repo)), src, root)
+        f = _File(path.relative_to(repo).as_posix(), src, root)
         for c in root.children:
             if c.type == "package_header":
                 f.pkg = _qname(src, next((x for x in c.children if x.type == "qualified_identifier"), None))

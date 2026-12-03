@@ -81,7 +81,7 @@ def extract_java(repo: Path, graph: CallGraph) -> None:
         root = _PARSER.parse(src).root_node
         pkg_node = next((c for c in root.children if c.type == "package_declaration"), None)
         pkg = _dotted(src, next(c for c in pkg_node.children if c.type in ("scoped_identifier", "identifier"))) if pkg_node else ""
-        f = _File(str(path.relative_to(repo)), src, root, pkg)
+        f = _File(path.relative_to(repo).as_posix(), src, root, pkg)
         files.append(f)
         for c in root.children:
             if c.type == "import_declaration":

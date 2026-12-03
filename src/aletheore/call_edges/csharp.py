@@ -234,7 +234,7 @@ def _extract_csharp(repo: Path, graph: CallGraph) -> None:
         except OSError:
             continue
         root = _PARSER.parse(src).root_node
-        f = _File(str(path.relative_to(repo)), src, root)
+        f = _File(path.relative_to(repo).as_posix(), src, root)
         f.proj = _project_of(repo, path, proj_cache)
         _collect_usings(f)
         files.append(f)

@@ -111,7 +111,7 @@ def extract_cpp(repo: Path, graph: CallGraph) -> None:
         except OSError:
             continue
         root = _PARSER.parse(src).root_node
-        f = _File(str(path.relative_to(repo)), src, root)
+        f = _File(path.relative_to(repo).as_posix(), src, root)
         ctx.files.append(f)
         ctx.index_scope(f, root, "", None)
     ctx.finish()

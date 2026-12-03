@@ -173,7 +173,7 @@ def _index_file(repo, roots, abs_path: Path) -> _File | None:
     except OSError:
         return None
     root = _PARSER.parse(source).root_node
-    f = _File(rel=str(abs_path.relative_to(repo)), source=source, root=root)
+    f = _File(rel=abs_path.relative_to(repo).as_posix(), source=source, root=root)
     _collect_imports(repo, roots, f, root, abs_path, f.bindings)
     for node in root.children:
         target = node

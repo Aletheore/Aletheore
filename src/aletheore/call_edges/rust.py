@@ -131,7 +131,7 @@ class _Ctx:
         self.crates: list[_Crate] = []
         self.by_name: dict[str, _Crate] = {}
         self.all_impls: list[_Impl] = []
-        self.rs_files = {str(p.relative_to(repo)): p for p in source_files(repo, {".rs"})}
+        self.rs_files = {p.relative_to(repo).as_posix(): p for p in source_files(repo, {".rs"})}
         self.mods_by_file: dict[str, list] = {}
         self._impls_for: dict[int, list] | None = None
 
@@ -154,7 +154,7 @@ class _Ctx:
             lib_name = _snake(lib.get("name", name))
             roots = []
             if lib_path.exists():
-                c = _Crate(lib_name, str(lib_path.relative_to(self.repo)))
+                c = _Crate(lib_name, lib_path.relative_to(self.repo).as_posix())
                 lib_crates[lib_name] = c
                 roots.append(c)
             bins = [(_snake(b.get("name", name)), d / b["path"]) for b in data.get("bin", []) if "path" in b]
@@ -167,15 +167,15 @@ class _Ctx:
                     bins.append((sub.name, sub / "main.rs"))
             for n, p in bins:
                 if p.exists():
-                    roots.append(_Crate(n, str(p.relative_to(self.repo))))
+                    roots.append(_Crate(n, p.relative_to(self.repo).as_posix()))
             for kind in ("tests", "examples", "benches"):
                 dd = d / kind
                 if dd.exists():
                     for sub in sorted(dd.glob("*")):
                         if sub.suffix == ".rs":
-                            roots.append(_Crate(f"{kind}/{sub.stem}", str(sub.relative_to(self.repo))))
+                            roots.append(_Crate(f"{kind}/{sub.stem}", sub.relative_to(self.repo).as_posix()))
                         elif (sub / "main.rs").exists():
-                            roots.append(_Crate(f"{kind}/{sub.name}", str((sub / "main.rs").relative_to(self.repo))))
+                            roots.append(_Crate(f"{kind}/{sub.name}", (sub / "main.rs").relative_to(self.repo).as_posix()))
             self.crates.extend(roots)
         # a package name resolves to its library crate, for `use name::...` from bins/tests/other packages
         self.by_name = lib_crates
@@ -271,7 +271,7 @@ class _Ctx:
                 else:
                     target = self.mod_file(mod, name, n, src)
                     if target is not None:
-                        rel = str(target.relative_to(self.repo))
+                        rel = target.relative_to(self.repo).as_posix()
                         cdir = target.parent if target.name == "mod.rs" else target.parent / target.stem
                         child = self.load_module(mod.crate, mod.path + (name,), rel, cdir, mod, None)
                         mod.items[name] = _Item("mod", name, mod, nm.start_point[0] + 1, n, mod.rel, child)

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+import posixpath
 from pathlib import Path
 
 from tree_sitter import Node, Parser
@@ -63,7 +64,7 @@ def extract_c(repo: Path, graph: CallGraph) -> None:
         except OSError:
             continue
         root = _PARSER.parse(src).root_node
-        rel = str(path.relative_to(repo))
+        rel = path.relative_to(repo).as_posix()
         f = _File(rel, src, root)
         files[rel] = f
         stack = [(c, False) for c in root.children]
@@ -91,7 +92,7 @@ def extract_c(repo: Path, graph: CallGraph) -> None:
     # include closure: quote includes resolved against the including file's directory, then by repo-wide basename
     by_base: dict[str, list[str]] = {}
     for rel in files:
-        by_base.setdefault(Path(rel).name, []).append(rel)
+        by_base.setdefault(posixpath.basename(rel), []).append(rel)
 
     direct_cache: dict[str, list[str]] = {}
 
@@ -99,12 +100,12 @@ def extract_c(repo: Path, graph: CallGraph) -> None:
         if rel not in direct_cache:
             resolved: list[str] = []
             for inc in files[rel].includes:
-                cand = str(Path(str(Path(rel).parent / inc))).replace("./", "")
+                cand = posixpath.normpath(posixpath.join(posixpath.dirname(rel), inc))
                 target = None
                 if cand in files:
                     target = cand
                 else:
-                    options = [r for r in by_base.get(Path(inc).name, []) if r.endswith(inc)]
+                    options = [r for r in by_base.get(posixpath.basename(inc), []) if r.endswith(inc)]
                     if len(options) == 1:
                         target = options[0]
                 if target:

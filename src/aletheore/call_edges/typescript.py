@@ -75,7 +75,7 @@ def extract_typescript(repo: Path, graph: CallGraph) -> None:
         except OSError:
             continue
         root = _parser(path.suffix).parse(src).root_node
-        rel = str(path.relative_to(repo))
+        rel = path.relative_to(repo).as_posix()
         f = _File(rel, src, root)
         files[rel] = f
         paths[rel] = path

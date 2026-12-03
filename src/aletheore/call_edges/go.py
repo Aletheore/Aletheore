@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from tree_sitter import Node, Parser
 
@@ -68,7 +68,7 @@ def _modules(repo: Path) -> list[tuple[str, str]]:
             continue
         m = re.search(r"^module\s+(\S+)", text, re.M)
         if m:
-            mods.append((m.group(1).strip('"'), str(gm.parent.relative_to(repo)) if gm.parent != repo else ""))
+            mods.append((m.group(1).strip('"'), gm.parent.relative_to(repo).as_posix() if gm.parent != repo else ""))
     return sorted(mods, key=lambda x: -len(x[0]))
 
 
@@ -94,8 +94,8 @@ def extract_go(repo: Path, graph: CallGraph) -> None:
         if clause is None:
             continue
         name = _t(src, next(c for c in clause.children if c.type == "package_identifier"))
-        rel = str(path.relative_to(repo))
-        d = str(Path(rel).parent)
+        rel = path.relative_to(repo).as_posix()
+        d = PurePosixPath(rel).parent.as_posix()
         pkg = pkg_for((d, name))
         dir_pkgs.setdefault(d, {})
         if not name.endswith("_test"):
@@ -106,7 +106,7 @@ def extract_go(repo: Path, graph: CallGraph) -> None:
         for modpath, moddir in mods:
             if path == modpath or path.startswith(modpath + "/"):
                 rest = path[len(modpath):].lstrip("/")
-                return str(Path(moddir) / rest) if (moddir or rest) else "."
+                return (PurePosixPath(moddir) / rest).as_posix() if (moddir or rest) else "."
         return None
 
     def key_for_dir(d: str):
