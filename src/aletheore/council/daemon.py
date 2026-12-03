@@ -45,7 +45,7 @@ class _Recent:
     """A set that remembers the most recent `limit` members, for a worker that runs for weeks: what it holds is "already
     handled" markers, and an entry old enough to fall out belongs to an event the room log no longer replays."""
 
-    def __init__(self, limit: int = 50_000) -> None:
+    def __init__(self, limit: int = 500_000) -> None:
         self._items: OrderedDict = OrderedDict()
         self.limit = limit
 

@@ -110,7 +110,7 @@ class ControlTools:
         if path is None or not path.is_absolute() or not path.is_dir():
             raise ControlError("repo must be the full path of an existing folder")
         try:
-            git = git_executable()
+            git = git_executable(absolute_path_only=True)
         except FileNotFoundError:
             raise ControlError("git is not installed or not on PATH") from None
         if subprocess.run([git, "-C", str(path), "rev-parse", "--verify", "HEAD"], capture_output=True).returncode != 0:  # nosec B603 - argument list, absolute git, no shell
