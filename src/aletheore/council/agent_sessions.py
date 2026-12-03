@@ -69,20 +69,22 @@ class AgentSessions:
             self._cache = None                      # closing the lock file frees the lock
 
     def _read_for_update(self) -> dict:
-        """The file's entries, for a rewrite. A file that exists but cannot be read is kept aside as agent-sessions.json.bad, never silently overwritten."""
+        """The file's entries, for a rewrite. A file that parses but is not an object, or does not parse, is kept aside under a name of its own
+        (agent-sessions.json.bad-<time>), never overwritten. A file that cannot be read at all (locked by another process) stops the write with an
+        error: guessing "empty" there would erase every other agent's entry."""
         self._cache = None
         try:
-            data = json.loads(self.path.read_text(encoding="utf-8"))
-            if isinstance(data, dict):
-                return data
+            text = self.path.read_text(encoding="utf-8")
         except FileNotFoundError:
             return {}
-        except (OSError, ValueError):
-            pass
         try:
-            os.replace(self.path, self.path.with_name(self.path.name + ".bad"))
-        except OSError:
-            pass
+            data = json.loads(text)
+        except ValueError:
+            data = None
+        if isinstance(data, dict):
+            return data
+        aside = self.path.with_name(f"{self.path.name}.bad-{time.time_ns()}")
+        os.replace(self.path, aside)            # if even this fails, the error stops the registration and the file is left as it was
         return {}
 
     def lookup(self, room: str, me: str, agent: str) -> tuple[str, Path] | None:

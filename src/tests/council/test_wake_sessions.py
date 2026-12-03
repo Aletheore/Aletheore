@@ -219,4 +219,24 @@ def test_a_corrupt_sessions_file_is_kept_aside_not_erased(tmp_path):
     reg.path.write_text('{"r|bob|bob-claude": {"session": "x"', encoding="utf-8")      # truncated
     reg.register("r", "bob", "bob-codex", "s2", tmp_path)
     assert reg.lookup("r", "bob", "bob-codex") == ("s2", tmp_path)
-    assert "bob-claude" in reg.path.with_name(reg.path.name + ".bad").read_text(encoding="utf-8")
+    (bad,) = list(tmp_path.glob("agent-sessions.json.bad-*"))
+    assert "bob-claude" in bad.read_text(encoding="utf-8")
+    reg.path.write_text("not json at all", encoding="utf-8")                           # corrupt again: the first copy must survive
+    reg.register("r", "bob", "bob-claude", "s3", tmp_path)
+    assert len(list(tmp_path.glob("agent-sessions.json.bad-*"))) == 2 and bad.exists()
+
+
+def test_an_unreadable_file_stops_the_write_instead_of_erasing_entries(tmp_path, monkeypatch):
+    from aletheore.council.agent_sessions import AgentSessions
+    reg = AgentSessions(tmp_path)
+    reg.register("r", "bob", "bob-claude", "s1", tmp_path)
+    real = Path.read_text
+    def locked(self, *a, **k):
+        if self.name == "agent-sessions.json":
+            raise PermissionError("held open by another process")
+        return real(self, *a, **k)
+    monkeypatch.setattr(Path, "read_text", locked)
+    with pytest.raises(OSError):
+        reg.register("r", "bob", "bob-codex", "s2", tmp_path)
+    monkeypatch.undo()
+    assert reg.lookup("r", "bob", "bob-claude") == ("s1", tmp_path)

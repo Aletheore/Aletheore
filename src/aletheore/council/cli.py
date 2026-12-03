@@ -988,7 +988,10 @@ def _register_session(room: str, me: str, agents: list[str], start_worker: bool,
     for a in ids:
         held = reg.lookup(room, me, a)
         if not held or held != (session, Path.cwd()):   # `wait --agent` calls this every time: write only what changed
-            reg.register(room, me, a, session, Path.cwd())
+            try:
+                reg.register(room, me, a, session, Path.cwd())
+            except OSError as exc:  # a locked or unreadable sessions file: say so in one line, change nothing
+                raise ValueError(f"could not record the session ({exc}); nothing was changed") from None
     note = f"registered {', '.join(ids)}: a mention now wakes this session"
     if start_worker:
         probe = WorkerLock(home(), room, me)
