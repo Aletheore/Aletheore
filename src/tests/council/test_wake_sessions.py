@@ -279,7 +279,7 @@ def test_a_failed_write_leaves_no_temp_file_and_a_failed_restore_names_the_kept_
     with pytest.raises(OSError) as err:
         reg.register("r", "bob", "bob-codex", "s2", tmp_path)
     (aside,) = list(tmp_path.glob("agent-sessions.json.bad-*"))
-    assert aside.name in " ".join(err.value.__notes__) and aside.read_text(encoding="utf-8") == "not json"
+    assert aside.name in str(err.value) and aside.read_text(encoding="utf-8") == "not json"
 
 
 def test_the_original_error_type_and_errno_survive_a_failed_write(tmp_path, monkeypatch):
@@ -292,4 +292,21 @@ def test_the_original_error_type_and_errno_survive_a_failed_write(tmp_path, monk
     with pytest.raises(PermissionError) as err:
         reg.register("r", "bob", "bob-claude", "s1", tmp_path)
     assert err.value.errno == errno.EACCES
-    assert reg.path.read_text(encoding="utf-8") == "not json" and not getattr(err.value, "__notes__", [])   # restored: no misleading note
+    assert reg.path.read_text(encoding="utf-8") == "not json" and "kept as" not in str(err.value)   # restored: no misleading note
+
+
+def test_the_error_message_names_the_kept_file_and_keeps_type_and_errno(tmp_path, monkeypatch):
+    import errno
+    from aletheore.council import agent_sessions
+    from aletheore.council.agent_sessions import AgentSessions
+    reg = AgentSessions(tmp_path)
+    reg.path.write_text("not json", encoding="utf-8")
+    real_replace, real_mk = agent_sessions.os.replace, agent_sessions.tempfile.mkstemp
+    def mk(**k):
+        reg.path.write_text("{}", encoding="utf-8")        # another process wrote a file meanwhile: the put-back is skipped
+        raise PermissionError(errno.EACCES, "denied")
+    monkeypatch.setattr(agent_sessions.tempfile, "mkstemp", mk)
+    with pytest.raises(PermissionError) as err:
+        reg.register("r", "bob", "bob-claude", "s1", tmp_path)
+    (aside,) = list(tmp_path.glob("agent-sessions.json.bad-*"))
+    assert err.value.errno == errno.EACCES and aside.name in str(err.value) and "denied" in str(err.value)
