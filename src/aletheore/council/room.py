@@ -25,7 +25,7 @@ from aletheore.council.state import FINAL_TASK_STATUS, Area, load_state
 from aletheore.council.store import RoomStore, read_all
 from aletheore.council.worktrees import (
     GitError, MergeResult, _git, branch_changed_files, changed_files, commit_all, create_worktree, files_outside_area, integration_branch,
-    discard_changes, head_sha, merge_branch, worker_branch,
+    discard_changes, escaping_symlinks, head_sha, merge_branch, worker_branch,
 )
 
 WORKER_TIMEOUT_S = 1800
@@ -222,7 +222,8 @@ class Room:
                        owner, agent, thread=task_id)
             return
         committed = commit_all(worktree, f"Council: {agent} work on {area_name}")
-        outside = files_outside_area(changed_files(worktree, integration_branch(self.room_id)), area.globs)
+        outside = sorted(set(files_outside_area(changed_files(worktree, integration_branch(self.room_id)), area.globs))
+                         | set(escaping_symlinks(worktree, f"{integration_branch(self.room_id)}...HEAD")))
         if outside:
             self._post(EventType.TASK, f"{task_id}:blocked", {"op": "blocked", "task_id": task_id, "files": outside}, owner, agent, thread=task_id)
         elif not committed and head_sha(worktree) == head_before:
@@ -328,7 +329,8 @@ class Room:
         area = load_state(self.store, self.room_id).areas[area_name]
         branch = worker_branch(self.room_id, area.agent_id)
         ref = self._branch_ref(branch, bundles) or branch
-        outside = files_outside_area(branch_changed_files(self.repo, self.room_id, ref), area.globs)
+        outside = sorted(set(files_outside_area(branch_changed_files(self.repo, self.room_id, ref), area.globs))
+                         | set(escaping_symlinks(self.repo, f"{integration_branch(self.room_id)}...{ref}")))
         if outside:
             return MergeResult(False, [], f"blocked: files outside the area {area_name}: {', '.join(sorted(outside))}")
         result = merge_branch(self.repo, self.room_id, ref)

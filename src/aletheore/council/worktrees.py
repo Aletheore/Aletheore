@@ -7,8 +7,8 @@ branch and working tree are never touched.
 
 from __future__ import annotations
 
-import fnmatch
 import os
+import posixpath
 import time
 import re
 import shutil
@@ -129,8 +129,61 @@ def branch_changed_files(repo: Path, room_id: str, branch: str) -> list[str]:
     return sorted(line.replace("\\", "/") for line in out.splitlines() if line.strip())
 
 
+def escaping_symlinks(cwd: Path, rev_range: str) -> list[str]:
+    """Symlinks a change adds whose target leaves the repository: an absolute path, or enough `..` to climb out. A name-based
+    area check cannot see these (the link's own name is inside the area), and a later merge or checkout would put the link in
+    front of whatever tools read it."""
+    out = _git(cwd, "diff", "--raw", "-z", "--no-renames", "--diff-filter=AM", rev_range).stdout
+    fields = out.split("\0")
+    escaping = []
+    i = 0
+    while i + 1 < len(fields):
+        meta, path = fields[i], fields[i + 1]
+        i += 2
+        if not meta.startswith(":"):
+            continue
+        parts = meta.split()
+        if len(parts) < 5 or parts[1] != "120000":  # new mode: a symbolic link
+            continue
+        target = _git(cwd, "cat-file", "-p", parts[3], check=False).stdout.strip()
+        norm = posixpath.normpath(posixpath.join(posixpath.dirname(path), target.replace("\\", "/")))
+        if not target or target.startswith(("/", "\\")) or re.match(r"^[A-Za-z]:", target) or norm == ".." or norm.startswith("../"):
+            escaping.append(path.replace("\\", "/"))
+    return sorted(escaping)
+
+
+def _glob_regex(glob: str) -> re.Pattern:
+    """A path glob where `*` and `?` stay inside one folder and only `**` crosses folders (fnmatch lets `*` cross `/`, so
+    `src/*` would also have allowed `src/a/b.py`)."""
+    out, i = [], 0
+    while i < len(glob):
+        c = glob[i]
+        if glob.startswith("**/", i):
+            out.append("(?:.*/)?")
+            i += 3
+        elif glob.startswith("**", i):
+            out.append(".*")
+            i += 2
+        elif c == "*":
+            out.append("[^/]*")
+            i += 1
+        elif c == "?":
+            out.append("[^/]")
+            i += 1
+        elif c == "[" and "]" in glob[i + 2:]:
+            j = glob.index("]", i + 2)
+            body = glob[i + 1:j]
+            out.append("[" + ("^" if body[:1] == "!" else "") + re.escape(body.lstrip("!")).replace("\\-", "-") + "]")
+            i = j + 1
+        else:
+            out.append(re.escape(c))
+            i += 1
+    return re.compile("".join(out) + r"\Z", re.S)
+
+
 def files_outside_area(changed: list[str], globs: list[str]) -> list[str]:
-    return [f for f in changed if not any(fnmatch.fnmatchcase(f, g) for g in globs)]
+    patterns = [_glob_regex(g) for g in globs]
+    return [f for f in changed if not any(p.match(f) for p in patterns)]
 
 
 @dataclass

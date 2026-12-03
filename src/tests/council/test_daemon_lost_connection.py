@@ -180,3 +180,46 @@ def test_claude_read_only_run_hard_denies_write_tools(tmp_path, monkeypatch):
     seen.clear()
     runner.run("hi", tmp_path, tmp_path / "m.json", {}, 5, read_only=False)
     assert "--disallowedTools" not in seen["argv"]
+
+
+class SymlinkRunner(ScriptedRunner):
+    def __init__(self, target, **kw):
+        super().__init__(**kw)
+        self.target = target
+
+    def run(self, instruction, worktree, mcp_config, identity_env, timeout_s, images=(), read_only=False):
+        import os
+
+        os.symlink(self.target, os.path.join(worktree, "redis", "link"))
+        return super().run(instruction, worktree, mcp_config, identity_env, timeout_s, images=images, read_only=read_only)
+
+
+def test_a_symlink_that_leaves_the_repository_blocks_the_task(world):
+    task_id = world["alice"].request_task("redis", "build cache")
+    runner = SymlinkRunner("../../../../etc/passwd", final_text="done", writes={"redis/n.py": "1\n"})
+    d = WorkerDaemon(world["store"], world["alice"], "alice", {"codex": runner}, bundles=world["bundles"])
+    d.run_once()
+    task = load_state(world["store"], world["alice"].room_id).tasks[task_id]
+    assert task.status == "blocked" and "redis/link" in task.blocked_files
+
+
+def test_a_symlink_to_a_file_inside_the_area_is_allowed(world):
+    task_id = world["alice"].request_task("redis", "build cache")
+    runner = SymlinkRunner("n.py", final_text="done", writes={"redis/n.py": "1\n"})
+    d = WorkerDaemon(world["store"], world["alice"], "alice", {"codex": runner}, bundles=world["bundles"])
+    d.run_once()
+    assert load_state(world["store"], world["alice"].room_id).tasks[task_id].status == "done"
+
+
+def test_area_globs_star_stays_in_one_folder_and_double_star_crosses():
+    from aletheore.council.worktrees import files_outside_area
+
+    assert files_outside_area(["src/a.py", "src/sub/b.py"], ["src/*"]) == ["src/sub/b.py"]
+    assert files_outside_area(["src/a.py", "src/sub/b.py", "src/sub/deep/c.py"], ["src/**"]) == []
+    assert files_outside_area(["a.md", "docs/a.md", "docs/x/a.md"], ["**/*.md"]) == []
+    assert files_outside_area(["x/a.py", "y/a.py"], ["x/**"]) == ["y/a.py"]
+    assert files_outside_area(["lib/a1.py", "lib/ab.py", "lib/a/b.py"], ["lib/a?.py"]) == ["lib/a/b.py"]
+    assert files_outside_area(["f.py", "g.py", "h.py"], ["[fg].py"]) == ["h.py"]
+    assert files_outside_area(["f.py", "g.py", "h.py"], ["[!fg].py"]) == ["f.py", "g.py"]
+    assert files_outside_area(["anything/at/all"], ["**"]) == []
+    assert files_outside_area(["a+b.py"], ["a+b.py"]) == []
