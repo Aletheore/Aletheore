@@ -121,7 +121,7 @@ def _iter_source_files(repo_path: Path, ignored_paths: list[str] | None = None):
         dirnames[:] = [
             d
             for d in dirnames
-            if not is_ignored_dir_name(d, rel_dir, visible[1] if visible else None, f"{rel_dir}/{d}" if rel_dir != "." else d)
+            if not is_ignored_dir_name(d, rel_dir, visible[1] if visible else None, f"{rel_dir}/{d}" if rel_dir != "." else d, filenames)
             and not is_ignored(f"{rel_dir}/{d}" if rel_dir != "." else d, patterns)
             and (visible is None or visible_key(f"{rel_dir}/{d}" if rel_dir != "." else d) in visible[1])
         ]

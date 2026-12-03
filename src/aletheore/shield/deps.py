@@ -166,11 +166,25 @@ def _unit_key(files: dict[str, str]) -> str:
     return hashlib.sha256(text.encode("utf-8", "surrogateescape")).hexdigest()
 
 
-def _parser_version() -> str:
-    """Stored with the cache: pins parsed by another Aletheore version are never served (its parsers may differ)."""
-    from aletheore import __version__
+_parser_version_cache: str | None = None
 
-    return str(__version__)
+
+def _parser_version() -> str:
+    """Stored with the cache: pins parsed by another Aletheore version are never served (its parsers may differ).
+
+    The version alone is not enough: it does not move in an editable or development install, and an upgraded tree-sitter
+    grammar can change parse results with no Aletheore change at all (the scan cache already keys on both, see
+    file_cache.code_version). Computed once per process, because a hook pays for every import and lookup."""
+    global _parser_version_cache
+    if _parser_version_cache is None:
+        from aletheore import __version__
+        from aletheore.file_cache import _grammar_versions
+
+        import hashlib
+
+        grammars = hashlib.blake2b(_grammar_versions().encode(), digest_size=6).hexdigest()
+        _parser_version_cache = f"{__version__}+{grammars}"
+    return _parser_version_cache
 
 
 class _PinCache:

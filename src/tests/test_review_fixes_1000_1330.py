@@ -67,3 +67,44 @@ def test_evidence_hook_git_search_ignores_relative_path_entries(tmp_path, monkey
     monkeypatch.setattr(evidence_hook.subprocess, "run", lambda *a, **k: type("R", (), {"returncode": 1, "stdout": ""})())
     evidence_hook._fill_history_from_git(tmp_path, {"files": {}})
     assert seen.get("absolute_only") is True
+
+
+def _scan_names(root):
+    from aletheore.scanner.graph import _iter_source_files
+
+    return sorted(p.relative_to(root).as_posix() for p in _iter_source_files(root, None))
+
+
+def test_build_output_beside_a_manifest_is_skipped_even_under_src(tmp_path):
+    # a Python project rooted at src/ leaves src/build/lib/... behind after `pip install .`
+    (tmp_path / "src" / "pkg").mkdir(parents=True)
+    (tmp_path / "src" / "pyproject.toml").write_text('[project]\nname = "p"\n')
+    (tmp_path / "src" / "pkg" / "a.py").write_text("def f(): pass\n")
+    (tmp_path / "src" / "build" / "lib" / "pkg").mkdir(parents=True)
+    (tmp_path / "src" / "build" / "lib" / "pkg" / "a.py").write_text("def f(): pass\n")
+    (tmp_path / "src" / "dist").mkdir()
+    (tmp_path / "src" / "dist" / "gen.py").write_text("x = 1\n")
+    names = _scan_names(tmp_path)
+    assert "src/pkg/a.py" in names
+    assert not [n for n in names if n.startswith(("src/build/", "src/dist/"))]
+
+
+def test_a_source_package_named_build_without_a_manifest_beside_it_is_kept(tmp_path):
+    # Java's org.apache.commons.io.build: a real package, no manifest next to it
+    package = tmp_path / "src" / "main" / "java" / "org" / "x" / "build"
+    package.mkdir(parents=True)
+    (package / "Builder.java").write_text("package org.x.build;\npublic class Builder {}\n")
+    assert "src/main/java/org/x/build/Builder.java" in _scan_names(tmp_path)
+
+
+def test_shield_pin_cache_version_includes_the_grammars(monkeypatch):
+    from aletheore.shield import deps
+
+    monkeypatch.setattr(deps, "_parser_version_cache", None)
+    first = deps._parser_version()
+    assert "+" in first
+    import aletheore.file_cache as file_cache
+
+    monkeypatch.setattr(deps, "_parser_version_cache", None)
+    monkeypatch.setattr(file_cache, "_grammar_versions", lambda: "tree-sitter=999")
+    assert deps._parser_version() != first
