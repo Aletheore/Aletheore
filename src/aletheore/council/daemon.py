@@ -11,7 +11,7 @@ import tempfile
 import threading
 import time
 import uuid
-from collections import deque
+from collections import OrderedDict, deque
 from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -39,6 +39,30 @@ MAX_CLAIM_ATTEMPTS = 5     # times one worker claims a task again after its run 
 UNCLAIMED_AFTER_S = 600.0  # the host reports a task nobody has started after this long
 SILENT_AFTER_S = 360.0     # ...and a running task that has sent nothing for this long (a running task reports every PROGRESS_EVERY_S)
 PROGRESS_EVERY_S = 120.0
+
+
+class _Recent:
+    """A set that remembers the most recent `limit` members, for a worker that runs for weeks: what it holds is "already
+    handled" markers, and an entry old enough to fall out belongs to an event the room log no longer replays."""
+
+    def __init__(self, limit: int = 50_000) -> None:
+        self._items: OrderedDict = OrderedDict()
+        self.limit = limit
+
+    def add(self, item) -> None:
+        self._items.pop(item, None)
+        self._items[item] = None
+        while len(self._items) > self.limit:
+            self._items.popitem(last=False)
+
+    def discard(self, item) -> None:
+        self._items.pop(item, None)
+
+    def __contains__(self, item) -> bool:
+        return item in self._items
+
+    def __len__(self) -> int:
+        return len(self._items)
 
 
 def backoff_s(interval_s: float, failures: int) -> float:
@@ -104,8 +128,8 @@ class WorkerDaemon:
         # memory stays flat however long the room has run.
         self._proj = Projector(host=room.host)
         self._my_claims: dict[str, list[Event]] = {}
-        self._my_turns: set[str] = set()
-        self._decided_threads: set[str] = set()
+        self._my_turns: _Recent = _Recent()
+        self._decided_threads: _Recent = _Recent()
         self._snap_at = 0
         self._read_to = 0
         self._deferred: dict[str, Event] = {}
@@ -126,7 +150,7 @@ class WorkerDaemon:
         self.max_wake_depth, self.max_wake_age_s = max_wake_depth, max_wake_age_s
         self._gate = WakeGate(max_wakes, wake_window_s, wake_cooldown_s)
         self._wake_window_s = wake_window_s
-        self._wake_done: set[str] = set()                 # wake keys this participant already claimed or answered
+        self._wake_done: _Recent = _Recent()                 # wake keys this participant already claimed or answered
         self._wake_pending: dict[str, tuple[Event, str]] = {}
         self._wake_notified: dict[tuple[str, str, str], float] = {}  # (reason, agent, sender) -> when we last said "skipped": one notice per window
         self._jobs: dict[str, str] = {}                   # agent -> its standing job
@@ -134,12 +158,12 @@ class WorkerDaemon:
         self.unclaimed_after_s, self.silent_after_s, self.progress_every_s = unclaimed_after_s, silent_after_s, progress_every_s
         self._task_req: dict[str, float] = {}             # task id -> when it was requested
         self._task_last: dict[str, float] = {}            # task id -> when its owner last did or said anything about it
-        self._stalled: set[tuple[str, str]] = set()       # (task id, reason) already reported
+        self._stalled: _Recent = _Recent()       # (task id, reason) already reported
         self._wake_claims: dict[str, dict] = {}           # wake key -> the claim this participant made (to notice one that was never answered)
-        self._chat_tasks: set[str] = set()                # chat task commands this worker already looked at
+        self._chat_tasks: _Recent = _Recent()                # chat task commands this worker already looked at
         self._chat_retry: dict[str, Event] = {}           # host '/task' commands whose request could not be written yet
         self._post_retry_pause_s = 1.0
-        self._wake_answered: set[str] = set()             # wake keys that got an answer or a failure notice
+        self._wake_answered: _Recent = _Recent()             # wake keys that got an answer or a failure notice
         self._reported_errors: set[str] = set()           # errors this worker already told the room about
 
     # -- loop ----------------------------------------------------------------------
@@ -606,6 +630,7 @@ class WorkerDaemon:
                 at = 0.0
             key = (str(e.body.get("reason", "")), e.sender_agent, str(e.body.get("to", "") if e.body.get("reason") != "budget" else ""))
             self._wake_notified[key] = max(self._wake_notified.get(key, 0.0), at)  # a restarted worker keeps the rate limit
+            self._trim_notified()
         if e.type is EventType.QUESTION and e.body.get("kind") in ("chat", "ask") and isinstance(e.body.get("text"), str):
             self._recent.append((e.sender_agent or e.sender_participant, clip_text(e.body["text"], RECENT_MESSAGE_CHARS), e.event_id))
         elif e.type is EventType.SYSTEM and e.body.get("subtype") == "standing_job" and isinstance(e.body.get("agent"), str):
@@ -694,6 +719,12 @@ class WorkerDaemon:
             actions += self._submit(f"wake:{key}", agent, lambda e=e, agent=agent, key=key: self._run_wake(e, agent, key))
         return actions
 
+    def _trim_notified(self) -> None:
+        """Forget the oldest skipped-notice times past a large bound (a window is minutes; this is only for very long runs)."""
+        if len(self._wake_notified) > 5000:
+            for key in sorted(self._wake_notified, key=self._wake_notified.get)[: len(self._wake_notified) - 4000]:
+                del self._wake_notified[key]
+
     def _notify_skipped(self, e: Event, agent: str, now: float, reason: str = "budget", note: str = "") -> int:
         """Say in the room that a mention was not answered, and why. One notice per reason, agent and sender per window, so nobody can make this
         worker post a flood by mentioning an agent over and over. The text never contains an @name: a notice must not wake anyone."""
@@ -703,6 +734,7 @@ class WorkerDaemon:
         if last is not None and now - last < self._wake_window_s:
             return 0
         self._wake_notified[key] = now
+        self._trim_notified()
         note = note or f"{agent} was woken too often; it answers again when the window passes"
         self.store.append(EventDraft(
             self.room.room_id, f"wakeskip:{e.event_id}:{agent}", e.thread_id, EventType.SYSTEM, self.me, agent, e.event_id,

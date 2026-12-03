@@ -223,3 +223,15 @@ def test_area_globs_star_stays_in_one_folder_and_double_star_crosses():
     assert files_outside_area(["f.py", "g.py", "h.py"], ["[!fg].py"]) == ["f.py", "g.py"]
     assert files_outside_area(["anything/at/all"], ["**"]) == []
     assert files_outside_area(["a+b.py"], ["a+b.py"]) == []
+
+
+def test_recent_set_forgets_the_oldest_past_its_limit():
+    from aletheore.council.daemon import _Recent
+
+    r = _Recent(limit=3)
+    for k in "abcd":
+        r.add(k)
+    assert "a" not in r and all(k in r for k in "bcd") and len(r) == 3
+    r.add("b")
+    r.add("e")
+    assert "c" not in r and "b" in r
