@@ -21,6 +21,7 @@ class CallGraph:
     edges: set[CallEdge] = field(default_factory=set)
     call_sites: int = 0      # call expressions seen inside a caller; == edges + external + unresolved (an edge may be shared by sites)
     unresolved: int = 0      # no edge and not provably external: ambiguous, untyped, dynamic
+    failed_languages: list[str] = field(default_factory=list)  # languages whose extraction raised: their edges are missing
     external: int = 0        # no edge because the target is provably outside the repo (non-repo import, builtin, external type)
 
     def add(self, edge: CallEdge) -> None:

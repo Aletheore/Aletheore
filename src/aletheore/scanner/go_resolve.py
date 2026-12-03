@@ -28,6 +28,8 @@ ENABLED = os.environ.get("ALETHEORE_GO_SAMEPKG", "1") != "0"
 _LANGUAGE = Language(tsgo.language())
 _IGNORED_NAMES = {"_", "init", "main"}
 
+_MAX_EXPR_DEPTH = 200  # deeper than any hand-written expression; keeps the recursive descent far from the interpreter limit
+
 
 def _text(source: bytes, node: Node) -> str:
     return source[node.start_byte:node.end_byte].decode(errors="ignore")
@@ -229,17 +231,17 @@ def analyse_members(source: bytes) -> tuple:
         name = _base_type_name(source, node)
         return ("T", name) if name else None
 
-    def expr_desc(node: Node | None) -> tuple | None:
-        if node is None:
+    def expr_desc(node: Node | None, depth: int = 0) -> tuple | None:
+        if node is None or depth > _MAX_EXPR_DEPTH:  # a chain this long is generated code: treat it as unknown, not as a crash
             return None
         t = node.type
         if t == "identifier":
             return var_desc.get(_text(source, node))
         if t == "parenthesized_expression":
             inner = [c for c in node.children if c.is_named]
-            return expr_desc(inner[0]) if inner else None
+            return expr_desc(inner[0], depth + 1) if inner else None
         if t == "unary_expression" and node.children and node.children[0].type in ("&", "*"):
-            return expr_desc(node.children[-1])
+            return expr_desc(node.children[-1], depth + 1)
         if t == "composite_literal":
             return type_desc(node.child_by_field_name("type"))
         if t == "call_expression":
@@ -253,7 +255,7 @@ def analyse_members(source: bytes) -> tuple:
                     return type_desc(named[0]) if len(named) == 1 else None
                 return ("call", _text(source, fn))
             if fn.type == "selector_expression":
-                inner = expr_desc(fn.child_by_field_name("operand"))
+                inner = expr_desc(fn.child_by_field_name("operand"), depth + 1)
                 field = fn.child_by_field_name("field")
                 if inner is not None and field is not None:
                     return ("mcall", inner, _text(source, field))

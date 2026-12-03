@@ -7670,7 +7670,11 @@ def _add_kotlin_name_edges(repo_path: Path, modules: list[dict]) -> None:
         confidence = module.setdefault("import_confidence", {})
         tree_data = parsed.get(rel)
         if tree_data is not None:
-            for dest in sorted(member_files(tree_data[0], tree_data[1], rel, kotlin_classes.get(rel, {}), resolver)):
+            try:
+                member_links = member_files(tree_data[0], tree_data[1], rel, kotlin_classes.get(rel, {}), resolver)
+            except RecursionError:  # a file nested deeper than the member walker can follow: its member links are skipped, not the scan
+                member_links = set()
+            for dest in sorted(member_links):
                 if dest not in present:
                     present.add(dest)
                     module.setdefault("imports", []).append(dest)
