@@ -75,14 +75,12 @@ class AgentSessions:
                         os.unlink(tmp)                      # a failed write leaves no stray temp file
                     except OSError:
                         pass
-                if self._aside is None:
-                    raise
-                if not self.path.exists():                  # the bad file was set aside and the write failed: put it back
+                if self._aside is not None and not self.path.exists():   # the bad file was set aside and the write failed: put it back
                     try:
                         os.replace(self._aside, self.path)
                     except OSError:
-                        raise OSError(f"{exc}; the previous sessions file could not be put back and is kept as {self._aside}") from exc
-                raise OSError(f"{exc}; the unreadable previous sessions file was left in place") from exc
+                        exc.add_note(f"the previous sessions file could not be put back and is kept as {self._aside}")
+                raise                                       # the original error, with its type and errno
             self._cache = None                      # closing the lock file frees the lock
 
     def _read_for_update(self) -> dict:
