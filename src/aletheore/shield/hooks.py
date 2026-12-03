@@ -56,6 +56,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple, NoReturn
 
+from aletheore.shield import fsutil
 from aletheore.shield.locking import file_lock
 
 PRE_EDIT_STOP_S = 2.0
@@ -608,6 +609,7 @@ def main(argv: list[str] | None = None, stdin=None, stdout=None, stderr=None) ->
                 _debug(stderr)
 
         stop = globals()[_STOPS[event]]
+        fsutil.set_hook_deadline(time.monotonic() + stop)  # lock waits and replace retries must end before the hard stop
         thread = threading.Thread(target=worker, name=f"aletheore-shield-{event}", daemon=True)
         thread.start()
         thread.join(stop)

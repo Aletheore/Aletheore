@@ -145,3 +145,57 @@ def test_one_malformed_server_skill_entry_does_not_abort_the_merge(monkeypatch):
     monkeypatch.setattr(skill_hub_sync, "_merge_one_server_skill", lambda name, *a, **k: merged.append(name))
     skill_hub_sync.pull_merge_custom_skills()
     assert merged == ["good-skill"]
+
+
+@pytest.mark.parametrize("raw", ["/", "", "\\", "//"])
+def test_under_that_means_the_whole_repo_by_accident_is_flagged(capsys, raw):
+    from aletheore.cli import _warn_unmatched_under
+
+    _warn_unmatched_under({"repository": {"modules": [{"path": "src/a.py"}]}}, [raw])
+    assert "whole repository" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("raw", [".", "./", "src"])
+def test_under_dot_or_a_real_folder_is_not_flagged(capsys, raw):
+    from aletheore.cli import _warn_unmatched_under
+
+    _warn_unmatched_under({"repository": {"modules": [{"path": "src/a.py"}]}}, [raw])
+    assert "whole repository" not in capsys.readouterr().err
+
+
+def test_hook_waits_end_before_the_hard_stop(tmp_path, monkeypatch):
+    import time
+
+    from aletheore.shield import fsutil
+
+    monkeypatch.setattr(fsutil, "_RETRY_REPLACE", True)
+
+    def refuse(source, target):
+        raise PermissionError("sharing violation")
+
+    monkeypatch.setattr(fsutil.os, "replace", refuse)
+    source = tmp_path / "s"
+    source.write_text("x")
+    fsutil.set_hook_deadline(time.monotonic() + 0.05)
+    try:
+        started = time.monotonic()
+        with pytest.raises(PermissionError):
+            fsutil._replace(str(source), tmp_path / "t")
+        assert time.monotonic() - started < 0.5, "the retry ran past the hook's stop instead of failing cleanly"
+    finally:
+        fsutil.set_hook_deadline(None)
+    assert fsutil.bounded_budget(2.0) == 2.0
+
+
+def test_hook_main_sets_and_the_budget_shrinks(monkeypatch):
+    import time
+
+    from aletheore.shield import fsutil
+
+    fsutil.set_hook_deadline(time.monotonic() + 1.0)
+    try:
+        assert 0.0 < fsutil.bounded_budget(5.0) <= 1.0
+        fsutil.set_hook_deadline(time.monotonic() - 1.0)
+        assert fsutil.bounded_budget(5.0) == 0.0
+    finally:
+        fsutil.set_hook_deadline(None)
