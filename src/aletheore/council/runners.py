@@ -121,6 +121,7 @@ def _run_process(argv: list[str], cwd: Path, env: dict[str, str], timeout_s: int
         kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
     else:
         kwargs["start_new_session"] = True
+    env = {**env, "PWD": str(cwd)}  # a shell sets this; OpenCode finds a saved session by it and hangs without it (found waking a sleeping session)
     try:
         proc = subprocess.Popen(  # nosec B603 - argument list, no shell, no user-controlled program
             argv, cwd=str(cwd), env=env, stdin=subprocess.DEVNULL,
@@ -173,9 +174,15 @@ def _failure(code: int, stderr: str, events: list[dict], timed_out: bool, timeou
 class ClaudeRunner:
     name = "claude"
 
-    def __init__(self, model: str | None = None, allowed_tools: tuple[str, ...] = DEFAULT_CLAUDE_TOOLS) -> None:
+    def __init__(self, model: str | None = None, allowed_tools: tuple[str, ...] = DEFAULT_CLAUDE_TOOLS,
+                 session: str | None = None, session_dir: Path | None = None) -> None:
         self.model = model
         self.allowed_tools = allowed_tools
+        self.session, self.session_dir = session, session_dir
+
+    def resumed(self, session: str, session_dir: Path) -> "ClaudeRunner":
+        """The same runner, continuing a saved Claude Code conversation instead of starting a new one (how a sleeping session is woken)."""
+        return ClaudeRunner(self.model, self.allowed_tools, session, Path(session_dir))
 
     def run(self, instruction: str, worktree: Path, mcp_config: Path, identity_env: dict[str, str], timeout_s: int,
             images: tuple[Path, ...] = (), read_only: bool = False) -> RunResult:
@@ -188,6 +195,8 @@ class ClaudeRunner:
             "--output-format", "stream-json", "--verbose",
             "--strict-mcp-config", "--mcp-config", str(mcp_config),
         ]
+        if self.session:
+            argv += ["--resume", self.session]
         if self.model:
             argv += ["--model", self.model]
         image_dirs = list(dict.fromkeys(str(Path(i).parent) for i in images))
@@ -195,7 +204,8 @@ class ClaudeRunner:
             argv += ["--add-dir", *image_dirs]  # lets the agent's Read tool open the attached images
         tools = [t for t in self.allowed_tools if t not in READ_ONLY_DENIED_TOOLS] if read_only else list(self.allowed_tools)
         argv += ["--allowedTools", *tools]  # variadic: must come last
-        code, out, err, timed_out = _run_process(argv, worktree, build_child_env(identity_env), timeout_s)
+        cwd = self.session_dir if self.session and self.session_dir else worktree  # Claude finds a saved conversation by the folder it ran in
+        code, out, err, timed_out = _run_process(argv, cwd, build_child_env(identity_env), timeout_s)
         events = _parse_events(out)
         if timed_out or code != 0:
             return _failure(code, err, events, timed_out, timeout_s)
@@ -213,8 +223,13 @@ def _toml_env(env: dict[str, str]) -> str:
 class CodexRunner:
     name = "codex"
 
-    def __init__(self, model: str | None = None) -> None:
+    def __init__(self, model: str | None = None, session: str | None = None, session_dir: Path | None = None) -> None:
         self.model = model
+        self.session, self.session_dir = session, session_dir
+
+    def resumed(self, session: str, session_dir: Path) -> "CodexRunner":
+        """The same runner, continuing a saved Codex conversation instead of starting a new one (how a sleeping session is woken)."""
+        return CodexRunner(self.model, session, Path(session_dir))
 
     def run(self, instruction: str, worktree: Path, mcp_config: Path, identity_env: dict[str, str], timeout_s: int,
             images: tuple[Path, ...] = (), read_only: bool = False) -> RunResult:
@@ -233,6 +248,15 @@ class CodexRunner:
         except AgentLaunchError as exc:
             return RunResult(False, str(exc), -1, [])
         argv = [binary, "exec"]
+        if self.session:  # `exec resume` takes fewer flags than `exec`: the sandbox and folder are set below with -c and the working directory
+            argv += ["resume", "--json", "-c", 'sandbox_mode="read-only"' if read_only else 'sandbox_mode="workspace-write"']
+            if self.model:
+                argv += ["-m", self.model]
+            for o in overrides:
+                argv += ["-c", o]
+            argv += [self.session, instruction]
+            code, out, err, timed_out = _run_process(argv, self.session_dir or worktree, build_child_env(identity_env), timeout_s)
+            return self._read(code, out, err, timed_out, timeout_s)
         for image in images:  # before the other flags: --image takes several values and must not swallow the prompt
             argv += ["-i", str(image)]
         argv += ["--json", "--sandbox", "read-only" if read_only else "workspace-write", "-C", str(worktree)]
@@ -244,6 +268,10 @@ class CodexRunner:
             argv += ["-c", o]
         argv.append(instruction)
         code, out, err, timed_out = _run_process(argv, worktree, build_child_env(identity_env), timeout_s)
+        return self._read(code, out, err, timed_out, timeout_s)
+
+    @staticmethod
+    def _read(code: int, out: str, err: str, timed_out: bool, timeout_s: int) -> RunResult:
         events = _parse_events(out)
         if timed_out or code != 0:
             return _failure(code, err, events, timed_out, timeout_s)

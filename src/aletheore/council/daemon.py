@@ -89,6 +89,8 @@ class WorkerDaemon:
         wake_cooldown_s: float = 0.0,
         max_wake_depth: int = MAX_WAKE_DEPTH,
         max_wake_age_s: float = MAX_WAKE_AGE_S,
+        wake_sessions: dict[str, tuple[str, Path]] | None = None,
+        session_lookup=None,
         unclaimed_after_s: float = UNCLAIMED_AFTER_S,
         silent_after_s: float = SILENT_AFTER_S,
         progress_every_s: float = PROGRESS_EVERY_S,
@@ -121,6 +123,8 @@ class WorkerDaemon:
         # an agent here; nothing a message says changes that list.
         self.wake_from = set(wake_from or ())
         self.max_wake_depth, self.max_wake_age_s = max_wake_depth, max_wake_age_s
+        self.session_lookup = session_lookup              # agent id -> (session id, folder) or None: sessions agents registered themselves
+        self.wake_sessions = dict(wake_sessions or {})   # agent id -> (saved session id, its folder): a mention wakes that conversation, not a blank run
         self._gate = WakeGate(max_wakes, wake_window_s, wake_cooldown_s)
         self._wake_window_s = wake_window_s
         self._wake_done: set[str] = set()                 # wake keys this participant already claimed or answered
@@ -699,12 +703,22 @@ class WorkerDaemon:
             body = header + f"({omitted} older messages left out to fit)\n"
         return head + body + tail
 
+    def _resume(self, runner, saved: tuple[str, Path], agent: str):
+        make = getattr(runner, "resumed", None)
+        resumed = make(*saved) if make else None
+        if resumed is None:
+            raise RuntimeError(f"{agent} cannot continue a saved session")  # reported as a failed wake, never a silent blank run
+        return resumed
+
     def _run_wake(self, e: Event, agent: str, key: str) -> int:
         runner = self.runners.get(agent)
         try:
             if runner is None:
                 raise RuntimeError(f"no local runner for agent {agent}")
             worktree, _ = self.room._worktree(agent)
+            saved = self.wake_sessions.get(agent) or (self.session_lookup(agent) if self.session_lookup else None)
+            if saved:
+                runner = self._resume(runner, saved, agent)
             result = runner.run(self._wake_prompt(e, agent), worktree, self.room._mcp_config(self.me, agent),
                                 self.room._identity(self.me, agent), self.task_timeout_s, read_only=True)
             ok, text = result.ok, result.final_text

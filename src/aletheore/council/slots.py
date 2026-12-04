@@ -62,6 +62,11 @@ class LimitedRunner:
             raise AttributeError(name)
         return getattr(self.inner, name)
 
+    def resumed(self, session, session_dir):
+        """A runner that continues a saved conversation (wakes a sleeping session); it still waits for a free slot. None if the agent cannot."""
+        make = getattr(self.inner, "resumed", None)
+        return LimitedRunner(make(session, session_dir), self.slots, self.wait_s) if make else None
+
     def run(self, instruction, worktree, mcp_config, identity_env, timeout_s, images=(), read_only=False) -> RunResult:
         try:
             handle = self.slots.acquire(timeout_s=self.wait_s)
