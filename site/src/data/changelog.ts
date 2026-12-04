@@ -30,6 +30,13 @@ export type ChangelogEntry = {
  */
 export const changelogEntries: ChangelogEntry[] = [
   {
+    date: "2026-12-04",
+    title: "Aletheore 0.15.0: Council can wake a sleeping agent session, and the CLI is AGPL-3.0 only",
+    tags: ["feature"],
+    body: "Aletheore 0.15.0 is on PyPI (pip install --upgrade aletheore). Council can now wake a sleeping Claude Code or Codex session: an @mention continues the saved conversation, read-only, with no open terminal needed. Council area globs are stricter: * and ? stay inside one folder, and only ** crosses folders. The separate commercial license is gone; the CLI source is AGPL-3.0 only. Fixes: a deeply nested source file no longer drops the call graph, tests-for explains when ignored paths hide tests, Windows backslash paths work in every --under option, and 28 more file reads and writes name UTF-8.",
+    link: { label: "Full changelog", href: "https://github.com/Aletheore/Aletheore/blob/master/CHANGELOG.md" },
+  },
+  {
     date: "2026-11-22",
     title: "Aletheore 0.14.1: a Council shell-denial fix, and better Go, Rust and C import maps",
     tags: ["fix"],

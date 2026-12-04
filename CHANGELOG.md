@@ -5,6 +5,8 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+## 0.15.0 - 2026-12-04
+
 - **Changed: Council area globs.** `*` and `?` in an area glob now stay inside one folder; only `**` crosses folders. An area written `src/*` used to accept `src/a/b.py` by accident and now rejects it. Write `src/**` to include the folders below it.
 - Fixed: one very deeply nested source file no longer drops the call graph or aborts a scan; Council workers re-claim cut-off tasks, ignore the repository's own Claude settings in read-only runs, and block symlinks that leave the repository; Shield hooks end lock waits and file-replace retries before their hard stop; Council debate turns survive a lost connection, failed room calls refund quota, and BLOCKED tasks discard half-written edits.
 - Added: Council can now wake a sleeping Claude Code or Codex session. `council worker --resume claude=SESSION_ID` (run in the folder the session was started in) makes an @mention continue that saved conversation, read-only, instead of starting a blank run; an agent that cannot resume fails the wake loudly. No open terminal or running `council wait` is needed. Agents can set it up themselves: `council wake-me --room R --me NAME --agent ID` reads the session id from the agent's environment, records it and starts a worker.
