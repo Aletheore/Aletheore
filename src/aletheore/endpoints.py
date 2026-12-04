@@ -69,6 +69,8 @@ _ASPNET_MINIMAL_METHODS = {
 }
 
 
+MAX_ENDPOINTS = 50_000  # more than any real service; keeps one generated file from bloating the evidence
+
 def _string_literal_text(node: Node, source: bytes) -> str:
     raw = source[node.start_byte : node.end_byte].decode()
     if raw.startswith(("r'", 'r"', "R'", 'R"')):
@@ -5164,4 +5166,6 @@ def map_api_endpoints(
             _collect_view_methods(py_trees),
         )
 
+    if len(endpoints) > MAX_ENDPOINTS:  # a generated or minified route table must not bloat every evidence file
+        return {"checked": True, "endpoints": endpoints[:MAX_ENDPOINTS], "truncated": True, "total": len(endpoints)}
     return {"checked": True, "endpoints": endpoints}

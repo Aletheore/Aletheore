@@ -6,6 +6,8 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
+from aletheore.shield.fsutil import bounded_budget
+
 _RETRY_OPEN = os.name == "nt"
 
 
@@ -14,7 +16,7 @@ def file_lock(path: Path, timeout: float = 0.25):
     """Yield whether a bounded OS lock was acquired; process exit releases it automatically."""
     path.parent.mkdir(parents=True, exist_ok=True)
     flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
-    end = time.monotonic() + timeout
+    end = time.monotonic() + bounded_budget(timeout)
     while True:
         try:
             descriptor = os.open(path, flags, 0o600)

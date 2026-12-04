@@ -61,6 +61,9 @@ _ENV_ALLOW = (
 # A read-only run answers in text (the worker posts the answer for it): it may read the room but not write files or post with the tool, which would
 # skip the hand-off depth that keeps agents from waking each other without end.
 READ_ONLY_DENIED_TOOLS = ("Write", "Edit", "mcp__council__council_post")
+# Denied outright for a read-only run, on top of leaving them out of the allow list: a deny rule wins over any allow rule, so
+# a repository's own settings cannot widen what a read-only worker may do.
+READ_ONLY_HARD_DENY = ("Write", "Edit", "MultiEdit", "NotebookEdit", "Bash", "mcp__council__council_post")
 
 DEFAULT_CLAUDE_TOOLS = (
     "Read", "Write", "Edit", "Glob", "Grep",
@@ -203,6 +206,9 @@ class ClaudeRunner:
         if image_dirs:
             argv += ["--add-dir", *image_dirs]  # lets the agent's Read tool open the attached images
         tools = [t for t in self.allowed_tools if t not in READ_ONLY_DENIED_TOOLS] if read_only else list(self.allowed_tools)
+        if read_only:
+            argv += ["--setting-sources", "user"]  # the repository under review must not widen what a read-only worker may do
+            argv += ["--disallowedTools", *READ_ONLY_HARD_DENY]  # variadic, so before --allowedTools, which must come last
         argv += ["--allowedTools", *tools]  # variadic: must come last
         cwd = self.session_dir if self.session and self.session_dir else worktree  # Claude finds a saved conversation by the folder it ran in
         code, out, err, timed_out = _run_process(argv, cwd, build_child_env(identity_env), timeout_s)

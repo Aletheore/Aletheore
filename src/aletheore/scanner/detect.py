@@ -355,7 +355,15 @@ AMBIGUOUS_OUTPUT_DIRS = frozenset({"build", "out", "dist", "release"})
 _SOURCE_TREE_PARTS = frozenset({"src", "source", "sources"})
 
 
-def is_ignored_dir_name(name: str, rel_dir: str, tracked_dirs: frozenset | None = None, rel_path: str = "") -> bool:
+# A directory that holds one of these is a project root, and a build/out/dist/release directory beside it is that project's own
+# build output, even when a `src` directory sits somewhere above (a Python project rooted at src/ leaves src/build/lib/...).
+_PROJECT_MANIFESTS = frozenset({
+    "pyproject.toml", "setup.py", "setup.cfg", "package.json", "Cargo.toml", "pom.xml", "build.gradle", "build.gradle.kts",
+    "CMakeLists.txt", "Makefile",
+})
+
+
+def is_ignored_dir_name(name: str, rel_dir: str, tracked_dirs: frozenset | None = None, rel_path: str = "", siblings=()) -> bool:
     """True when `name` (a directory directly under `rel_dir`) is skipped as non-source.
 
     The unambiguous names (node_modules, .git, __pycache__ ...) always are. `build`, `out`, `dist` and `release` are
@@ -368,6 +376,8 @@ def is_ignored_dir_name(name: str, rel_dir: str, tracked_dirs: frozenset | None 
         return True
     if tracked_dirs is not None and rel_path and visible_key(rel_path) in tracked_dirs:
         return False
+    if _PROJECT_MANIFESTS.intersection(siblings):
+        return True  # beside a project manifest it is that project's build output, whatever is above it
     return not any(part in _SOURCE_TREE_PARTS for part in rel_dir.split("/"))
 
 
@@ -410,7 +420,7 @@ def _iter_source_files(repo_path: Path, ignored_paths: list[str] | None = None):
         dirnames[:] = [
             d
             for d in dirnames
-            if not is_ignored_dir_name(d, rel_dir, visible[1] if visible else None, f"{rel_dir}/{d}" if rel_dir != "." else d)
+            if not is_ignored_dir_name(d, rel_dir, visible[1] if visible else None, f"{rel_dir}/{d}" if rel_dir != "." else d, filenames)
             and not is_ignored(f"{rel_dir}/{d}" if rel_dir != "." else d, patterns)
             and (visible is None or visible_key(f"{rel_dir}/{d}" if rel_dir != "." else d) in visible[1])
         ]

@@ -577,7 +577,10 @@ class _Walker:
     def run(self) -> None:
         env = _Scope()
         for top in self.f.root.children:
-            self.visit(top, env, "<module>", None, False)
+            try:
+                self.visit(top, env, "<module>", None, False)
+            except RecursionError:  # nested deeper than the walker can follow: keep the edges found so far
+                self.ctx.graph.unresolved += 1
 
     def bind_params(self, params: Node | None, env: _Scope) -> None:
         for p in (params.named_children if params is not None else []):

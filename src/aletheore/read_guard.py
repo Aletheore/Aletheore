@@ -66,6 +66,8 @@ def _save_state(path: Path, state: dict[str, Any]) -> None:
 # many characters, so a bigger file was only partly shown by it.
 _READ_TOOL_MAX_LINES = 2000
 _READ_TOOL_MAX_LINE_CHARS = 2000
+# 2,000 lines of up to 2,000 characters (4 bytes each at most) is 16 MB; any file beyond it cannot be shown whole.
+_MAX_TRACKED_BYTES = _READ_TOOL_MAX_LINES * _READ_TOOL_MAX_LINE_CHARS * 4
 
 
 def _fits_in_one_read(data: bytes) -> bool:
@@ -82,6 +84,10 @@ def _file_digest(path: Path) -> tuple[str, int] | None:
     Read limits would be recorded as read in full after its head was shown, and a later read of
     the rest would be denied with a reason that says the whole file was already seen."""
     try:
+        # One whole-file Read shows at most 2,000 lines of 2,000 characters, so nothing bigger can ever be recorded:
+        # stat first, rather than read a multi-gigabyte log into memory on every Read to find that out.
+        if path.stat().st_size > _MAX_TRACKED_BYTES:
+            return None
         data = path.read_bytes()
     except OSError:
         return None

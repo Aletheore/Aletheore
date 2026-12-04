@@ -60,6 +60,7 @@ class Broker:
         class Handler(BaseHTTPRequestHandler):
             server_version = "council-broker"
             sys_version = ""
+            timeout = 30  # a local client that stalls mid-request must not hold a handler thread for ever
 
             def log_message(self, *args) -> None:  # never log requests: they carry tokens and message text
                 pass
@@ -171,7 +172,12 @@ class Broker:
             if rec.reads_left <= 0:
                 return h.reply(429, {"detail": "this run has used all its reads"})
             rec.reads_left -= 1
-        events = self.store.read_after(self.room_id, max(0, after), min(max(1, limit), MAX_READ_LIMIT))
+        try:
+            events = self.store.read_after(self.room_id, max(0, after), min(max(1, limit), MAX_READ_LIMIT))
+        except Exception:
+            with self._lock:
+                rec.reads_left += 1  # the room could not be read: that did not use a read
+            raise
         h.reply(200, {"text": read_text(events), "last_seq": events[-1].seq if events else max(0, after)})
 
     def _post(self, h, rec: _Token) -> None:
@@ -201,5 +207,10 @@ class Broker:
             if rec.posts_left <= 0:
                 return h.reply(429, {"detail": "this run has used all its posts"})
             rec.posts_left -= 1
-        event = self.store.append(draft)
+        try:
+            event = self.store.append(draft)
+        except Exception:
+            with self._lock:
+                rec.posts_left += 1  # nothing reached the room: that did not use a post
+            raise
         h.reply(200, {"seq": event.seq})

@@ -121,7 +121,7 @@ def _iter_source_files(repo_path: Path, ignored_paths: list[str] | None = None):
         dirnames[:] = [
             d
             for d in dirnames
-            if not is_ignored_dir_name(d, rel_dir, visible[1] if visible else None, f"{rel_dir}/{d}" if rel_dir != "." else d)
+            if not is_ignored_dir_name(d, rel_dir, visible[1] if visible else None, f"{rel_dir}/{d}" if rel_dir != "." else d, filenames)
             and not is_ignored(f"{rel_dir}/{d}" if rel_dir != "." else d, patterns)
             and (visible is None or visible_key(f"{rel_dir}/{d}" if rel_dir != "." else d) in visible[1])
         ]
@@ -7670,7 +7670,11 @@ def _add_kotlin_name_edges(repo_path: Path, modules: list[dict]) -> None:
         confidence = module.setdefault("import_confidence", {})
         tree_data = parsed.get(rel)
         if tree_data is not None:
-            for dest in sorted(member_files(tree_data[0], tree_data[1], rel, kotlin_classes.get(rel, {}), resolver)):
+            try:
+                member_links = member_files(tree_data[0], tree_data[1], rel, kotlin_classes.get(rel, {}), resolver)
+            except RecursionError:  # a file nested deeper than the member walker can follow: its member links are skipped, not the scan
+                member_links = set()
+            for dest in sorted(member_links):
                 if dest not in present:
                     present.add(dest)
                     module.setdefault("imports", []).append(dest)

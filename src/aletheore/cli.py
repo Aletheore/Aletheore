@@ -1066,6 +1066,9 @@ def _warn_unmatched_under(evidence: dict, under: list[str]) -> None:
     from aletheore.scope_filter import normalize_under
 
     paths = [m["path"] for m in evidence.get("repository", {}).get("modules", []) if m.get("path")]
+    for raw in under:
+        if raw.strip() in ("", "/", "\\") or raw.strip().strip("./\\") == "" and raw.strip() not in (".", "./"):
+            print(f"warning: --under {raw!r} is the whole repository, so nothing is narrowed (use '.' for that on purpose)", file=sys.stderr)
     for prefix in normalize_under(under):
         if not any(p.startswith(prefix) for p in paths):
             print(f"warning: no files under {prefix.rstrip('/')} in this scan", file=sys.stderr)

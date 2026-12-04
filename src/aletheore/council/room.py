@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import threading
 import time
@@ -24,7 +25,7 @@ from aletheore.council.state import FINAL_TASK_STATUS, Area, load_state
 from aletheore.council.store import RoomStore, read_all
 from aletheore.council.worktrees import (
     GitError, MergeResult, _git, branch_changed_files, changed_files, commit_all, create_worktree, files_outside_area, integration_branch,
-    head_sha, merge_branch, worker_branch,
+    discard_changes, escaping_symlinks, head_sha, merge_branch, worker_branch,
 )
 
 WORKER_TIMEOUT_S = 1800
@@ -126,9 +127,14 @@ class Room:
         path = self.state_dir / "mcp" / self.room_id / f"{agent_id}.json"
         path.parent.mkdir(parents=True, exist_ok=True)
         servers = {"council": {
-            "command": sys.executable, "args": ["-m", "aletheore.council.mcp_tools"],
+            "command": sys.executable, "args": ["-P", "-m", "aletheore.council.mcp_tools"],  # -P: the worker's worktree must not shadow modules
             "env": self._identity(participant, agent_id)}} if self.agent_tools else {}
-        path.write_text(json.dumps({"mcpServers": servers}), encoding="utf-8")
+        # The file carries the broker token: owner-only, created that way (no window where it is world-readable).
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps({"mcpServers": servers}))
+        if os.name != "nt":
+            os.chmod(path, 0o600)  # an existing file keeps its old mode through O_CREAT
         return path
 
     # -- API ---------------------------------------------------------------------
@@ -211,11 +217,13 @@ class Room:
             return
         reason = blocked_reason(result.final_text)
         if reason is not None:  # the agent says it could not do the work: say so, whatever else it wrote
+            discard_changes(worktree)  # and keep what it half-wrote out of the next task's commit
             self._post(EventType.TASK, f"{task_id}:blocked", {"op": "blocked", "task_id": task_id, "note": clip_text(reason or "no reason given", 300)},
                        owner, agent, thread=task_id)
             return
         committed = commit_all(worktree, f"Council: {agent} work on {area_name}")
-        outside = files_outside_area(changed_files(worktree, integration_branch(self.room_id)), area.globs)
+        outside = sorted(set(files_outside_area(changed_files(worktree, integration_branch(self.room_id)), area.globs))
+                         | set(escaping_symlinks(worktree, f"{integration_branch(self.room_id)}...HEAD")))
         if outside:
             self._post(EventType.TASK, f"{task_id}:blocked", {"op": "blocked", "task_id": task_id, "files": outside}, owner, agent, thread=task_id)
         elif not committed and head_sha(worktree) == head_before:
@@ -321,7 +329,8 @@ class Room:
         area = load_state(self.store, self.room_id).areas[area_name]
         branch = worker_branch(self.room_id, area.agent_id)
         ref = self._branch_ref(branch, bundles) or branch
-        outside = files_outside_area(branch_changed_files(self.repo, self.room_id, ref), area.globs)
+        outside = sorted(set(files_outside_area(branch_changed_files(self.repo, self.room_id, ref), area.globs))
+                         | set(escaping_symlinks(self.repo, f"{integration_branch(self.room_id)}...{ref}")))
         if outside:
             return MergeResult(False, [], f"blocked: files outside the area {area_name}: {', '.join(sorted(outside))}")
         result = merge_branch(self.repo, self.room_id, ref)

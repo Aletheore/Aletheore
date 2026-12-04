@@ -11,7 +11,7 @@ import tempfile
 import threading
 import time
 import uuid
-from collections import deque
+from collections import OrderedDict, deque
 from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -35,9 +35,34 @@ from aletheore.council.worktrees import worker_branch
 _FINAL = FINAL_TASK_STATUS  # a task in one of these is never started or claimed again
 MAX_ERROR_NOTICES = 20     # distinct errors one worker tells the room about; more would be noise
 MAX_BACKOFF_S = 30.0
+MAX_CLAIM_ATTEMPTS = 5     # times one worker claims a task again after its run was cut off by a lost connection
 UNCLAIMED_AFTER_S = 600.0  # the host reports a task nobody has started after this long
 SILENT_AFTER_S = 360.0     # ...and a running task that has sent nothing for this long (a running task reports every PROGRESS_EVERY_S)
 PROGRESS_EVERY_S = 120.0
+
+
+class _Recent:
+    """A set that remembers the most recent `limit` members, for a worker that runs for weeks: what it holds is "already
+    handled" markers, and an entry old enough to fall out belongs to an event the room log no longer replays."""
+
+    def __init__(self, limit: int = 500_000) -> None:
+        self._items: OrderedDict = OrderedDict()
+        self.limit = limit
+
+    def add(self, item) -> None:
+        self._items.pop(item, None)
+        self._items[item] = None
+        while len(self._items) > self.limit:
+            self._items.popitem(last=False)
+
+    def discard(self, item) -> None:
+        self._items.pop(item, None)
+
+    def __contains__(self, item) -> bool:
+        return item in self._items
+
+    def __len__(self) -> int:
+        return len(self._items)
 
 
 def backoff_s(interval_s: float, failures: int) -> float:
@@ -105,11 +130,13 @@ class WorkerDaemon:
         # memory stays flat however long the room has run.
         self._proj = Projector(host=room.host)
         self._my_claims: dict[str, list[Event]] = {}
-        self._my_turns: set[str] = set()
-        self._decided_threads: set[str] = set()
+        self._my_turns: _Recent = _Recent()
+        self._decided_threads: _Recent = _Recent()
         self._snap_at = 0
         self._read_to = 0
         self._deferred: dict[str, Event] = {}
+        self._requeue: dict[str, Event] = {}      # task requests whose run on a worker thread was cut off; merged back into _deferred on the next pass
+        self._turns_todo: dict[str, Event] = {}   # debate turns addressed to this participant that have not been started yet (kept across a lost connection)
         # parallel mode: tasks and debate turns run on worker threads, one lane per agent (an agent's task and turns
         # share its worktree, so they take turns), while the main loop keeps reading the room
         self._pool = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="council-work") if parallel else None
@@ -127,7 +154,7 @@ class WorkerDaemon:
         self.wake_sessions = dict(wake_sessions or {})   # agent id -> (saved session id, its folder): a mention wakes that conversation, not a blank run
         self._gate = WakeGate(max_wakes, wake_window_s, wake_cooldown_s)
         self._wake_window_s = wake_window_s
-        self._wake_done: set[str] = set()                 # wake keys this participant already claimed or answered
+        self._wake_done: _Recent = _Recent()                 # wake keys this participant already claimed or answered
         self._wake_pending: dict[str, tuple[Event, str]] = {}
         self._wake_notified: dict[tuple[str, str, str], float] = {}  # (reason, agent, sender) -> when we last said "skipped": one notice per window
         self._jobs: dict[str, str] = {}                   # agent -> its standing job
@@ -135,12 +162,12 @@ class WorkerDaemon:
         self.unclaimed_after_s, self.silent_after_s, self.progress_every_s = unclaimed_after_s, silent_after_s, progress_every_s
         self._task_req: dict[str, float] = {}             # task id -> when it was requested
         self._task_last: dict[str, float] = {}            # task id -> when its owner last did or said anything about it
-        self._stalled: set[tuple[str, str]] = set()       # (task id, reason) already reported
+        self._stalled: _Recent = _Recent()       # (task id, reason) already reported
         self._wake_claims: dict[str, dict] = {}           # wake key -> the claim this participant made (to notice one that was never answered)
-        self._chat_tasks: set[str] = set()                # chat task commands this worker already looked at
+        self._chat_tasks: _Recent = _Recent()                # chat task commands this worker already looked at
         self._chat_retry: dict[str, Event] = {}           # host '/task' commands whose request could not be written yet
         self._post_retry_pause_s = 1.0
-        self._wake_answered: set[str] = set()             # wake keys that got an answer or a failure notice
+        self._wake_answered: _Recent = _Recent()             # wake keys that got an answer or a failure notice
         self._reported_errors: set[str] = set()           # errors this worker already told the room about
 
     # -- loop ----------------------------------------------------------------------
@@ -180,8 +207,10 @@ class WorkerDaemon:
         with self._lanes_guard:
             return self._lanes.setdefault(agent, threading.Lock())
 
-    def _submit(self, key: str, agent: str, fn):
-        """Run `fn` now (inline mode) or on a worker thread in this agent's lane. A key already in flight is skipped."""
+    def _submit(self, key: str, agent: str, fn, on_error=None):
+        """Run `fn` now (inline mode) or on a worker thread in this agent's lane. A key already in flight is skipped.
+        A job that raises is reported to the room (once per distinct error) and handed to `on_error`, so the caller can
+        put the work back instead of losing it silently."""
         if self._pool is None:
             return fn()
         with self._lanes_guard:
@@ -193,7 +222,10 @@ class WorkerDaemon:
             try:
                 with self._lane(agent):
                     return fn()
-            except Exception:  # noqa: BLE001  a crashed job must not kill the pool; an unfinished claim is re-claimed later
+            except Exception as exc:  # noqa: BLE001  a crashed job must not kill the pool
+                self._report_error(exc)
+                if on_error is not None:
+                    on_error(exc)
                 return 0
             finally:
                 with self._lanes_guard:
@@ -229,6 +261,9 @@ class WorkerDaemon:
             self._held.remove((task_id, agent))
 
     def run_once(self) -> int:
+        while self._requeue:
+            task_id, req = self._requeue.popitem()
+            self._deferred[task_id] = req
         if self._held:
             self._retry_held()
         fresh = read_all(self.store, self.room.room_id, self._read_to)
@@ -265,9 +300,10 @@ class WorkerDaemon:
             if op == "request":
                 self._deferred[e.body.get("task_id", "")] = e
             elif op == "debate_turn" and e.body.get("participant") == self.me:
-                actions += self._submit(f"turn:{e.body.get('turn_id')}", str(e.body.get("agent")), lambda e=e: self._handle_turn(e))
+                self._turns_todo[str(e.body.get("turn_id"))] = e
         if todo:
             self.after_seq = todo[-1].seq
+        actions += self._start_turns()
         actions += self._wake_step(fresh, state)
         actions += self._interrupted_step()
         if self.me == state.host:
@@ -304,12 +340,20 @@ class WorkerDaemon:
         if claims:
             last = claims[-1]
             if last.body.get("instance") == self.instance:
-                return 0
-            # a lease pauses while the host is away: only time the host could be reached counts towards a claim going stale
-            paused = max(0.0, self._down_s() - float(last.body.get("down", 0.0)))
-            stale = self.clock() - float(last.body.get("at", 0.0)) - paused > self.claim_timeout_s
-            if not (stale and last.sender_participant == self.me):
-                return None
+                if f"task:{task_id}" in self._inflight:
+                    return 0  # still running here
+                # Claimed by this worker but nothing is running and the task has no result: its run was cut off (a lost
+                # connection after the claim). Claim it again, a few times, instead of leaving it claimed for the next hour.
+                if attempt >= MAX_CLAIM_ATTEMPTS:
+                    self.store.append(EventDraft(self.room.room_id, f"{task_id}:failed", task_id, EventType.TASK, self.me, area.agent_id, None,
+                                                 {"op": "failed", "task_id": task_id, "note": f"the worker lost its connection {attempt} times while running this task"}))
+                    return 1
+            else:
+                # a lease pauses while the host is away: only time the host could be reached counts towards a claim going stale
+                paused = max(0.0, self._down_s() - float(last.body.get("down", 0.0)))
+                stale = self.clock() - float(last.body.get("at", 0.0)) - paused > self.claim_timeout_s
+                if not (stale and last.sender_participant == self.me):
+                    return None
         if self._host_away():
             return None  # the host has been gone a while: do not start new work, keep the request pending for when it returns
         claim = self.store.append(EventDraft(
@@ -344,7 +388,11 @@ class WorkerDaemon:
                 self._held.append((task_id, area.agent_id))  # the work is done and kept; it is uploaded when the host answers
             return 1
 
-        return self._submit(f"task:{task_id}", area.agent_id, work)
+        def requeue(exc: Exception) -> None:
+            if isinstance(exc, ConnectionError):
+                self._requeue[task_id] = req  # claimed, then cut off: claim it again at the next pass
+
+        return self._submit(f"task:{task_id}", area.agent_id, work, on_error=requeue)
 
     def _start_progress(self, task_id: str, agent: str) -> Callable[[], None]:
         """While a task runs, say so every `progress_every_s`, so the host can tell a slow task from a stuck one. Returns the function that stops it:
@@ -517,6 +565,27 @@ class WorkerDaemon:
         ))
 
     # -- debate turns --------------------------------------------------------------
+    def _start_turns(self) -> int:
+        """Start every debate turn waiting for this participant. A turn stays queued until it has been started, so a
+        lost connection (here, or in a worker thread) puts it back for the next pass instead of dropping it: the room
+        log is read past an event once, and the turn event would never be seen again."""
+        actions = 0
+        for turn_id, e in list(self._turns_todo.items()):
+            key = f"turn:{e.body.get('turn_id')}"
+            if key in self._inflight:
+                continue  # still running on a worker thread
+            def requeue(exc, turn_id=turn_id, e=e) -> None:
+                if isinstance(exc, ConnectionError):
+                    self._turns_todo[turn_id] = e
+
+            del self._turns_todo[turn_id]
+            try:
+                actions += self._submit(key, str(e.body.get("agent")), lambda e=e: self._handle_turn(e), on_error=requeue)
+            except ConnectionError:
+                self._turns_todo[turn_id] = e  # inline run: the server could not be reached, try again at the next poll
+                raise
+        return actions
+
     def _handle_turn(self, e: Event) -> int:
         body = e.body
         turn_id, agent = body.get("turn_id"), body.get("agent")
@@ -565,6 +634,7 @@ class WorkerDaemon:
                 at = 0.0
             key = (str(e.body.get("reason", "")), e.sender_agent, str(e.body.get("to", "") if e.body.get("reason") != "budget" else ""))
             self._wake_notified[key] = max(self._wake_notified.get(key, 0.0), at)  # a restarted worker keeps the rate limit
+            self._trim_notified()
         if e.type is EventType.QUESTION and e.body.get("kind") in ("chat", "ask") and isinstance(e.body.get("text"), str):
             self._recent.append((e.sender_agent or e.sender_participant, clip_text(e.body["text"], RECENT_MESSAGE_CHARS), e.event_id))
         elif e.type is EventType.SYSTEM and e.body.get("subtype") == "standing_job" and isinstance(e.body.get("agent"), str):
@@ -653,6 +723,12 @@ class WorkerDaemon:
             actions += self._submit(f"wake:{key}", agent, lambda e=e, agent=agent, key=key: self._run_wake(e, agent, key))
         return actions
 
+    def _trim_notified(self) -> None:
+        """Forget the oldest skipped-notice times past a large bound (a window is minutes; this is only for very long runs)."""
+        if len(self._wake_notified) > 5000:
+            for key in sorted(self._wake_notified, key=self._wake_notified.get)[: len(self._wake_notified) - 4000]:
+                del self._wake_notified[key]
+
     def _notify_skipped(self, e: Event, agent: str, now: float, reason: str = "budget", note: str = "") -> int:
         """Say in the room that a mention was not answered, and why. One notice per reason, agent and sender per window, so nobody can make this
         worker post a flood by mentioning an agent over and over. The text never contains an @name: a notice must not wake anyone."""
@@ -662,6 +738,7 @@ class WorkerDaemon:
         if last is not None and now - last < self._wake_window_s:
             return 0
         self._wake_notified[key] = now
+        self._trim_notified()
         note = note or f"{agent} was woken too often; it answers again when the window passes"
         self.store.append(EventDraft(
             self.room.room_id, f"wakeskip:{e.event_id}:{agent}", e.thread_id, EventType.SYSTEM, self.me, agent, e.event_id,

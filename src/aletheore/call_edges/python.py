@@ -743,4 +743,7 @@ def _walk_file(f: _File, resolver: _Resolver, graph: CallGraph) -> None:
         graph.unresolved += 1
 
     for child in f.root.children:
-        visit(child, None, None, None, {"bound": set(), "outer_bound": set(), "assigns": {}, "counts": {}, "withs": {}, "ptypes": {}, "self": None, "cls": None})
+        try:
+            visit(child, None, None, None, {"bound": set(), "outer_bound": set(), "assigns": {}, "counts": {}, "withs": {}, "ptypes": {}, "self": None, "cls": None})
+        except RecursionError:  # a file nested deeper than the walker can follow: keep the edges found so far, count the rest as unresolved
+            graph.unresolved += 1

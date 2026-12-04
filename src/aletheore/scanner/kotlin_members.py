@@ -126,10 +126,14 @@ def collect_classes(root: Node, source: bytes, rel: str, known: set[str] | None 
                             )
                 read_body(cls, next((c for c in node.children if c.type in ("class_body", "enum_class_body")), None))
                 classes.append(cls)
-        for child in node.children:
-            visit(child)
 
-    visit(root)
+    # Iterative, so a deeply nested expression (a long builder chain) cannot overflow the interpreter stack; the stack
+    # holds children reversed so classes are still collected in source order.
+    pending = [root]
+    while pending:
+        node = pending.pop()
+        visit(node)
+        pending.extend(reversed(node.children))
     return classes
 
 
