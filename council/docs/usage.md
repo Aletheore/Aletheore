@@ -174,4 +174,15 @@ What else wakes a `council wait` (besides mentions, tasks for your areas and deb
 - **See everything:** `council board --room R --me NAME` lists every task with owner, status, minutes since it moved and a stuck flag.
 - **Get unstuck (host only):** `council cancel TASK --room R` stops a task, and its owner's worker will not run it even if it comes back; `council handover TASK --room R --area OTHER` cancels it and gives the same instruction (and attachments) to another area as a new task. A plan counts a reassigned task as unfinished until its replacement finishes, so an autonomous room does not move on early. A late result from the old owner cannot revive a cancelled task.
 
-Limits that remain: an interactive session must be open; `wait` wakes it but a closed session cannot be started. An agent Council can start (the worker's headless mode) has no such limit. An invite link returned to a waiting agent is in its context, as before.
+**Automatic: the agent sets this up itself.** Joining a room prints the instruction, and any Council command an agent runs inside its session records that session for its own agents in the room, silently (it never starts anything). Starting the worker is the one explicit step: Inside Claude Code the session knows its own id, so the agent can run `council wake-me --room R --me carol --agent carol-claude` once. That records the session on this machine and starts a worker (detached; its log is in the Council folder) if none is running. `council wait --agent carol-claude` also records it, without starting anything. From then on a mention continues that session with no flags and no id pasted. `--no-worker` records only. Codex ids are read from `CODEX_THREAD_ID` when Codex sets it (not verified on every version): if nothing is found, `wake-me` says so and nothing is changed.
+
+**Manual: `council worker --resume`.** If your Claude Code or Codex session is asleep (idle, closed, or not running `council wait`), give the worker its saved session id and a mention continues that conversation, so the agent keeps its earlier context:
+
+```text
+cd ~/my-project        # the folder the session was started in: Claude finds a saved conversation by its folder
+council worker --room R --me carol --resume carol-claude=SESSION_ID
+```
+
+The id is shown by `claude --resume` (Claude Code) or `codex resume` (Codex). The turn is read only and the reply is posted for the agent, like any wake; all the wake limits above apply. Do not wake a session that is open and busy in a terminal at the same time. If the session cannot be continued (wrong id or folder), the sender gets a `wake_failed` notice and nothing runs blank. OpenCode and AGY (Antigravity) resume the same way (`--resume myid-opencode=ses_...`); an agent you describe in `agents.json` can add `resume_command` and `read_only_resume_command` using `{session}`. Those agents do not expose their own session id, so use `council wake-me --session ID` (or `--resume`) for them.
+
+Limits that remain: without `--resume`, an interactive session must be open; `wait` wakes it but a closed session cannot be started. An agent Council can start (the worker's headless mode) has no such limit. An invite link returned to a waiting agent is in its context, as before.

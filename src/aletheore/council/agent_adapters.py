@@ -43,6 +43,7 @@ class Spec:
     images: tuple
     read_only: bool
     model: str | None
+    session: str | None = None   # a saved conversation to continue (how a sleeping session is woken)
 
 
 @dataclass(frozen=True)
@@ -68,6 +69,8 @@ def _opencode_build(s: Spec) -> Launch:
         cfg["mcp"] = {"council": {"type": "local", "command": [s.mcp_entry["command"], *s.mcp_entry.get("args", [])],
                                   "environment": s.mcp_entry.get("env", {}), "enabled": True}}
     argv = [s.binary, "run", "--pure", "--format=json"]
+    if s.session:
+        argv += ["-s", s.session]
     if s.model:
         argv += ["-m", s.model]
     for image in s.images:  # before "--": -f takes several values
@@ -99,6 +102,8 @@ _AGY_DENY = ["command(*)", "read_url(*)", "mcp(*)"]  # no shell, no web, no MCP:
 def _agy_build(s: Spec) -> Launch:
     settings = json.dumps({"permissions": {"deny": _AGY_DENY}})
     argv = [s.binary, "--mode", "plan" if s.read_only else "accept-edits", "--output-format", "json", "--settings=" + settings]
+    if s.session:
+        argv += ["--conversation", s.session]
     if s.model:
         argv += ["--model", s.model]
     argv.append("--print=" + s.instruction)  # attached to the flag: a leading dash can never be taken for another flag
@@ -151,7 +156,7 @@ def _command_list(kind: str, key: str, value, required_placeholder: bool = True)
 def _fill(argv: list[str], s: Spec) -> list[str]:
     out = []
     for i, a in enumerate(argv):
-        a = a.replace("{instruction}", s.instruction).replace("{worktree}", str(s.worktree)).replace("{mcp_config}", str(s.mcp_config))
+        a = a.replace("{instruction}", s.instruction).replace("{worktree}", str(s.worktree)).replace("{mcp_config}", str(s.mcp_config)).replace("{session}", s.session or "")
         out.append(s.binary if i == 0 else a)
     return out
 
@@ -182,12 +187,20 @@ def _user_adapter(kind: str, spec) -> Adapter:
     field = spec.get("field")
     if output != "text" and not (isinstance(field, str) and field):
         raise AdapterError(f"agent '{kind}': output '{output}' needs a field (the dotted path to the answer, for example result.text)")
+    resume_command = _command_list(kind, "resume_command", spec["resume_command"]) if "resume_command" in spec else None
+    read_only_resume_command = _command_list(kind, "read_only_resume_command", spec["read_only_resume_command"]) if "read_only_resume_command" in spec else None
     extra_env = spec.get("env", {})
     if not isinstance(extra_env, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in extra_env.items()):
         raise AdapterError(f"agent '{kind}': env must map names to text values (put no secrets in it)")
 
     def build(s: Spec) -> Launch:
         chosen = read_only_command if s.read_only else command
+        if not s.session and chosen is not None and any("{session}" in a for a in chosen):
+            raise AdapterError(f"agent '{kind}': {{session}} is only for resume_command / read_only_resume_command, not for the normal command")
+        if s.session:
+            chosen = read_only_resume_command if s.read_only else resume_command
+            if chosen is None:
+                raise AdapterError(f"agent '{kind}' has no {'read_only_' if s.read_only else ''}resume_command in agents.json, so a saved session cannot be continued")
         if chosen is None:
             raise AdapterError(f"agent '{kind}' has no read-only command configured, so it cannot run a read-only (planning) turn")
         return Launch(_fill(chosen, s), dict(extra_env))
@@ -237,10 +250,15 @@ def known_kinds() -> tuple[str, ...]:
 
 # ---- the runner -------------------------------------------------------------------------------------------------------------------------------
 class AdapterRunner:
-    def __init__(self, adapter: Adapter, model: str | None = None) -> None:
+    def __init__(self, adapter: Adapter, model: str | None = None, session: str | None = None, session_dir: Path | None = None) -> None:
         self.adapter = adapter
         self.name = adapter.kind
         self.model = model
+        self.session, self.session_dir = session, session_dir
+
+    def resumed(self, session: str, session_dir: Path) -> "AdapterRunner":
+        """The same runner, continuing a saved conversation instead of starting a new one."""
+        return AdapterRunner(self.adapter, self.model, session, Path(session_dir))
 
     def run(self, instruction: str, worktree: Path, mcp_config: Path, identity_env: dict[str, str], timeout_s: int,
             images: tuple[Path, ...] = (), read_only: bool = False) -> RunResult:
@@ -256,11 +274,11 @@ class AdapterRunner:
         except (OSError, ValueError, AttributeError):
             entry = None
         try:
-            launch = self.adapter.build(Spec(binary, instruction, Path(worktree), Path(mcp_config), entry, tuple(images), read_only, self.model))
+            launch = self.adapter.build(Spec(binary, instruction, Path(worktree), Path(mcp_config), entry, tuple(images), read_only, self.model, self.session))
         except AdapterError as exc:
             return RunResult(False, str(exc), -1, [])
         env = {**build_child_env(identity_env), **launch.env}
-        code, out, err, timed_out = _run_process(launch.argv, Path(worktree), env, timeout_s)
+        code, out, err, timed_out = _run_process(launch.argv, (self.session_dir if self.session and self.session_dir else Path(worktree)), env, timeout_s)
         if timed_out:
             return _failure(code, err, [], True, timeout_s)
         return self.adapter.parse(out, err, code)
