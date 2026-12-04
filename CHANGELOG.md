@@ -5,6 +5,8 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Fixed: a Shield time budget could hand a git call a timeout a hair above the budget (float rounding in `(start + seconds) - now`); the time left is now capped at the budget length.
+
 ## 0.15.0 - 2026-12-04
 
 - **Changed: Council area globs.** `*` and `?` in an area glob now stay inside one folder; only `**` crosses folders. An area written `src/*` used to accept `src/a/b.py` by accident and now rejects it. Write `src/**` to include the folders below it.
