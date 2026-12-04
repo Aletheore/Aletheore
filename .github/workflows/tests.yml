@@ -96,7 +96,9 @@ jobs:
 
       - name: Run tests
         working-directory: src
-        run: pytest
+        # Parallel workers: the suite starts many subprocesses and git calls, which are slow on
+        # Windows, so one serial process took 18 to 20 of the 30 minutes.
+        run: pytest -n auto --durations=25
 
   # macOS is the third platform the CLI and the MCP server run on. It differs from Linux in
   # ways that have mattered here: file-event backend (FSEvents, not inotify), errno numbers,
