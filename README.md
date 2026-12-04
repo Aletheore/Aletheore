@@ -284,7 +284,7 @@ jobs:
   evidence:
     runs-on: ubuntu-latest
     steps:
-      - uses: Aletheore/Aletheore@v0.14.1
+      - uses: Aletheore/Aletheore@v0.15.0
         with:
           fail-on-new-secrets: true
 ```

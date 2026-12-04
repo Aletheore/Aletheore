@@ -30,6 +30,27 @@ export type ChangelogEntry = {
  */
 export const changelogEntries: ChangelogEntry[] = [
   {
+    date: "2026-12-04",
+    title: "Reviews now run through OpenRouter, with an optional zero-retention mode",
+    tags: ["feature"],
+    body: "Flash and AIR reviews are now written by Gemini 4 Hydrogen and Flash Lite reviews by Muse Ember, which also scores its own findings and drops the weak ones, all through OpenRouter. Every request tells OpenRouter to use only providers that do not collect or train on prompts. An installation can ask us to switch on strict zero-retention routing, which uses only zero-retention endpoints on Google Vertex; if those are unavailable the review fails instead of running anywhere else. The privacy policy names the providers and models.",
+    link: { label: "Privacy policy", href: "/privacy" },
+  },
+  {
+    date: "2026-12-04",
+    title: "Aletheore 0.15.0: Council can wake a sleeping agent session, and the CLI is AGPL-3.0 only",
+    tags: ["feature"],
+    body: "Aletheore 0.15.0 is on PyPI (pip install --upgrade aletheore). Council can now wake a sleeping Claude Code or Codex session: an @mention continues the saved conversation, read-only, with no open terminal needed. Council area globs are stricter: * and ? stay inside one folder, and only ** crosses folders. The separate commercial license is gone; the CLI source is AGPL-3.0 only. Fixes: a deeply nested source file no longer drops the call graph, tests-for explains when ignored paths hide tests, Windows backslash paths work in every --under option, and 28 more file reads and writes name UTF-8.",
+    link: { label: "Full changelog", href: "https://github.com/Aletheore/Aletheore/blob/master/CHANGELOG.md" },
+  },
+  {
+    date: "2026-11-26",
+    title: "20 free AI reviews on pull requests a month, on every GitHub install",
+    tags: ["feature"],
+    body: "Every GitHub App installation now gets free AI reviews on up to 20 pull requests a month, reviewed like Flash Lite: more findings, with more noise, so expect some that are minor or wrong. A pull request counts once per month however many times you push to it, and the count resets on the 1st (UTC). After the 20th, the next new pull request gets one short note instead of a review. Free reviews share a global monthly budget and can pause for everyone if it runs out. This replaces the earlier free review.",
+    link: { label: "See plans", href: "/pricing" },
+  },
+  {
     date: "2026-11-22",
     title: "Aletheore 0.14.1: a Council shell-denial fix, and better Go, Rust and C import maps",
     tags: ["fix"],
