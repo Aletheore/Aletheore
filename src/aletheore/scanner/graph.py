@@ -92,7 +92,7 @@ KNOWN_SOURCE_EXTENSIONS_WITHOUT_GRAMMAR = {
     # coverage was partial. Only programming languages belong here - a data or
     # doc extension would make the coverage gap list meaningless.
     ".dart", ".ex", ".exs", ".lua", ".zig",
-    ".hs", ".clj", ".erl", ".jl",
+    ".hs", ".clj", ".cljs", ".cljc", ".erl", ".jl",
 }
 
 MAX_SOURCE_FILE_BYTES = 2 * 1024 * 1024
