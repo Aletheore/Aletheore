@@ -124,3 +124,18 @@ def test_hono_constructor_chain_allows_parens_non_null_and_a_cast(tmp_path):
     # the base path has to survive the parentheses, the `!` and the `as` cast, on every call in the chain
     code = 'import { Hono } from "hono"\nconst app = (new Hono()!).basePath("/v1").get("/a", h).post("/b", h) as Hono\n'
     assert _routes(tmp_path, {"index.ts": code}) == [("GET", "/v1/a"), ("POST", "/v1/b")]
+
+
+def test_hono_base_path_on_an_assignment_constructor_chain(tmp_path):
+    # not a const/let declarator — previously kept the routes but dropped basePath
+    code = 'import { Hono } from "hono"\nlet api\napi = new Hono().basePath("/v1").get("/a", h).post("/b", h)\n'
+    assert _routes(tmp_path, {"index.ts": code}) == [("GET", "/v1/a"), ("POST", "/v1/b")]
+
+
+def test_hono_base_path_on_export_default_return_and_argument_constructor_chains(tmp_path):
+    files = {
+        "a.ts": 'import { Hono } from "hono"\nexport default new Hono().basePath("/v1").get("/a", h)\n',
+        "b.ts": 'import { Hono } from "hono"\nfunction make() { return new Hono().basePath("/v2").post("/b", h) }\n',
+        "c.ts": 'import { Hono } from "hono"\nserve(new Hono().basePath("/v3").put("/c", h))\n',
+    }
+    assert _routes(tmp_path, files) == [("GET", "/v1/a"), ("POST", "/v2/b"), ("PUT", "/v3/c")]
