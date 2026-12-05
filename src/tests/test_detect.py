@@ -465,13 +465,13 @@ def test_detect_database_finds_generic_migrations_directory(tmp_path):
     repo = tmp_path / "repo"
     migrations = repo / "migrations"
     migrations.mkdir(parents=True)
-    (migrations / "001_initial.sql").write_text("CREATE TABLE x (id INT);\n")
-    (migrations / "002_add_column.sql").write_text("ALTER TABLE x ADD y INT;\n")
+    for extension in (".py", ".sql", ".js", ".ts", ".rb"):
+        (migrations / f"001_initial{extension}").write_text("migration\n")
     (migrations / "README.md").write_text("not a migration\n")
 
     result = detect_database(repo)
 
-    assert result["migration_directories"] == [{"path": "migrations", "file_count": 2}]
+    assert result["migration_directories"] == [{"path": "migrations", "file_count": 5}]
 
 
 def test_detect_database_finds_case_insensitive_dotnet_migrations_directory(tmp_path):
@@ -493,6 +493,21 @@ def test_detect_database_counts_php_migrations(tmp_path):
     assert result["migration_directories"] == [
         {"path": "database/migrations", "file_count": 1}
     ]
+
+
+def test_detect_database_counts_uppercase_php_and_cs_migrations(tmp_path):
+    repo = tmp_path / "repo"
+    migrations = repo / "MIGRATIONS"
+    migrations.mkdir(parents=True)
+    (migrations / "2024_01_01_create_users_table.PHP").write_text("<?php\n")
+    (migrations / "20240101_Init.CS").write_text("public class Init {}\n")
+
+    result = detect_database(repo)
+
+    assert result["migration_directories"] == [
+        {"path": "MIGRATIONS", "file_count": 2}
+    ]
+
 
 def test_detect_database_finds_flyway_style_singular_migration_directory(tmp_path):
     """Found via real-repo stress testing (killbill, a real Java/Flyway
