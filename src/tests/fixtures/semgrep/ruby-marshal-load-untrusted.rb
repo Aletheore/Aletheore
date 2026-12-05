@@ -37,3 +37,33 @@ def load_a_constant
   # ok: ruby-marshal-load-untrusted
   Marshal.load(CACHED)
 end
+
+def load_through_the_top_level_constant
+  # ruleid: ruby-marshal-load-untrusted
+  ::Marshal.load(params[:qualified])
+end
+
+def load_from_io_read
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.load(IO.read("/tmp/import.bin"))
+end
+
+def load_from_a_file_new_read
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.load(File.new("/tmp/import.bin").read)
+end
+
+def load_from_stdin
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.load($stdin.read)
+end
+
+def load_with_a_block
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.load(params[:payload]) { |obj| obj }
+end
+
+def load_a_binary_file
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.load(File.binread("imported.bin"))
+end

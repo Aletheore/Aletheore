@@ -18,6 +18,9 @@ rules:
       - pattern-either:
           - pattern: Marshal.load($ARG, ...)
           - pattern: Marshal.restore($ARG, ...)
+          # The top-level-qualified spelling runs the same code.
+          - pattern: ::Marshal.load($ARG, ...)
+          - pattern: ::Marshal.restore($ARG, ...)
       - metavariable-pattern:
           metavariable: $ARG
           patterns:
@@ -32,3 +35,11 @@ rules:
                 - pattern: cookies[...]
                 - pattern: cookies.$FIELD
                 - pattern: File.read(...)
+                - pattern: File.new(...).read
+                - pattern: File.open(...).read
+                - pattern: IO.read(...)
+                - pattern: IO.binread(...)
+                - pattern: File.binread(...)
+                - pattern: open(...).read
+                - pattern: $STDIN.read
+                - pattern: $STDIN.read(...)
