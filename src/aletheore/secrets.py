@@ -164,6 +164,35 @@ SECRET_PATTERNS = [
     ("private_key_header", re.compile(r"-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----"), 0),
     ("slack_token", re.compile(r"xox[baprs]-[A-Za-z0-9-]{10,}"), 0),
     ("google_api_key", re.compile(r"AIza[0-9A-Za-z_-]{35}"), 0),
+    ("gitlab_token", re.compile(r"(?<![A-Za-z0-9_-])gl(?:pat|ft|so|rt|dt)-[A-Za-z0-9_-]{20}(?![A-Za-z0-9_-])"), 0),
+    ("huggingface_token", re.compile(r"(?<![A-Za-z0-9_])hf_[A-Za-z0-9]{34}(?![A-Za-z0-9_])"), 0),
+    (
+        "sendgrid_key",
+        re.compile(r"(?<![A-Za-z0-9_-])SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])"),
+        0,
+    ),
+    (
+        "digitalocean_token",
+        re.compile(r"(?<![A-Za-z0-9_])dop_v1_[A-Fa-f0-9]{64}(?![A-Za-z0-9_])"),
+        0,
+    ),
+    # Anthropic and OpenAI key shapes (issue #1362). Both use `sk-` with hyphens,
+    # so they cannot collide with Stripe's underscore-separated `sk_live_`/`sk_test_`.
+    # The legacy OpenAI form is limited to 48 alphanumerics on purpose: allowing
+    # `-` there would also swallow `sk-proj-...` and `sk-ant-...`, which have their
+    # own entries above and keep a more specific `pattern` name in the finding.
+    ("anthropic_api_key", re.compile(r"sk-ant-[A-Za-z0-9_-]{20,}"), 0),
+    ("openai_api_key", re.compile(
+        # Current keys carry a purpose segment: sk-proj-..., sk-svcacct-..., sk-admin-...
+        r"sk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])"
+        # Legacy keys are `sk-` plus exactly 48 alphanumerics. The trailing
+        # boundary is required: without it a 49+ character run matched its first
+        # 48 characters, which reported a false positive and redacted only part
+        # of the token. It rejects only alphanumerics, not `-`/`_`, so a key
+        # followed by a separator (`sk-...-backup`) is still caught and redacted
+        # while the separator stays readable.
+        r"|sk-[A-Za-z0-9]{48}(?![A-Za-z0-9])"
+    ), 0),
     # A leaked npm or PyPI publish token is worse than most of the credentials
     # above: whoever holds it can publish a new release of the package itself.
     # Neither is left to generic_credential_assignment, because that pattern
@@ -184,7 +213,7 @@ SECRET_PATTERNS = [
     # PyPI: a publish token is "pypi-" followed by the base64url of a macaroon
     # whose first bytes are 0x02 0x01, the host's length and the host itself, so
     # "pypi.org" gives the familiar AgEIcHlwaS5vcmc. TestPyPI encodes
-    # testpypi.org and starts AgEMdGVzdHB5cGkub3Jn instead - only "AgE" is
+    # test.pypi.org and starts AgENdGVzdC5weXBpLm9yZw instead - only "AgE" is
     # shared by every index, which is why the match starts there rather than at
     # the longer pypi.org prefix. Real tokens run well past 100 base64url
     # characters; 20 is safely above a truncated documentation example (which
