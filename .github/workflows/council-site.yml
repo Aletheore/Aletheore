@@ -13,8 +13,10 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  # Only a pull request supersedes itself: a push to master (or a release run)
-  # must always finish, so an earlier commit's result is never lost.
+  # Only a pull request run is superseded by a newer one. A run on master is
+  # never cancelled by a later push, but GitHub still keeps a single queued run
+  # per group, so rapid pushes can drop a queued run before it starts - this
+  # block stops the cancellation, not that queue limit.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
