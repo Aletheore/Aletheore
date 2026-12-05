@@ -1066,7 +1066,13 @@ def _extract_sveltekit_routes(rel_path: str, source: bytes, repo_path: Path) -> 
         return []
     text = _strip_js_comments(source.decode(errors="replace"))
     found = _js_http_exports(text)
-    fallback = re.search(r"export\s+(?:async\s+)?(?:function|const)\s+fallback\b", text)
+    fallback = re.search(r"export\s+(?:(?:async\s+)?function|const|let|var)\s+fallback\b", text)
+    if fallback is None:
+        fallback = next(
+            (m for m in _NEXT_EXPORT_LIST.finditer(text)
+             if "fallback" in (item.split(" as ")[-1].strip() for item in m.group(1).split(","))),
+            None,
+        )
     if fallback:
         found["ANY"] = text.count("\n", 0, fallback.start()) + 1
     segments = (_sveltekit_segment(f) for f in route.group(2).split("/") if f)
@@ -5047,6 +5053,8 @@ def map_api_endpoints(
             unchanged_endpoints is not None
             and rel_path in unchanged_endpoints
             and rel_path not in cross_file_mount_defining_files
+            # a SvelteKit route also depends on package.json, which the file's own hash does not cover
+            and not _SVELTEKIT_SERVER.search(rel_path)
         ):
             endpoints.extend(unchanged_endpoints[rel_path])
             continue

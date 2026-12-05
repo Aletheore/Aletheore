@@ -56,3 +56,20 @@ def test_monorepo_package(tmp_path):
         "apps/other/src/routes/b/+server.ts": "export function GET() {}\n",
     }
     assert _routes(tmp_path, files) == [("GET", "/a")]
+
+
+def test_fallback_in_export_list_or_let(tmp_path):
+    files = {
+        "package.json": KIT,
+        "src/routes/a/+server.ts": "const fallback = () => {}\nexport { fallback }\n",
+        "src/routes/b/+server.ts": "export let fallback = () => {}\n",
+    }
+    assert _routes(tmp_path, files) == [("ANY", "/a"), ("ANY", "/b")]
+
+
+def test_cached_routes_are_rechecked_when_the_dependency_is_removed(tmp_path):
+    files = {"package.json": KIT, "src/routes/a/+server.ts": "export function GET() {}\n"}
+    assert _routes(tmp_path, files) == [("GET", "/a")]
+    cached = {"src/routes/a/+server.ts": map_api_endpoints(tmp_path)["endpoints"]}
+    (tmp_path / "package.json").write_text("{}", encoding="utf-8")
+    assert map_api_endpoints(tmp_path, unchanged_endpoints=cached)["endpoints"] == []
