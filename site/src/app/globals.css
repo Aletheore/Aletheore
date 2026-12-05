@@ -388,3 +388,15 @@ body {
   .companion-chat[data-keyboard="true"] { top: auto; bottom: calc(var(--chat-keyboard-inset, 0px) + 12px); height: calc(var(--chat-viewport-height, 100dvh) - 24px); }
 }
 .companion-chat__command code { white-space: pre-wrap; }
+
+/* PR Reviews page */
+@keyframes pr-scan { 0% { top: -2rem; } 100% { top: 100%; } }
+@keyframes pr-row-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes pr-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
+.pr-scanline { animation: pr-scan 2.4s ease-in-out infinite; }
+.pr-row { animation: pr-row-in 0.5s ease-out both; }
+.pr-stage { animation: pr-row-in 0.35s ease-out both; }
+.pr-pulse { animation: pr-pulse 1.4s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .pr-scanline, .pr-row, .pr-stage, .pr-pulse { animation: none; }
+}

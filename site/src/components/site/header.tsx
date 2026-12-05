@@ -1,10 +1,10 @@
 "use client";
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { Menu } from "lucide-react";
+import { ChevronDown, Menu } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { getStartedHref, navLinks, prefetchFor } from "@/data/site-links";
+import { getStartedHref, moreLinks, navLinks, prefetchFor, primaryLinks } from "@/data/site-links";
 import { cn } from "@/lib/utils";
 import { FollowDialog } from "./follow-dialog";
 import { Logo } from "./logo";
@@ -30,20 +30,32 @@ export function Header() {
     >
       <nav aria-label="Main" className="mx-auto flex max-w-[1080px] items-center justify-between px-8 py-[18px]">
         <Logo />
-        <div className="hidden items-center gap-[22px] text-[13.5px] min-[1060px]:flex">
-          {navLinks.map((l) =>
-            l.external ? (
-              <a key={l.href} href={l.href} className="text-muted hover:text-ink" rel="noopener">{l.label}</a>
-            ) : (
-              <Link key={l.href} href={l.href} prefetch={prefetchFor(l.href)} className="text-muted hover:text-ink">{l.label}</Link>
-            ),
-          )}
-          <Button variant="ghost" onClick={() => setFollowOpen(true)} aria-haspopup="dialog">Follow Updates</Button>
+        <div className="hidden items-center gap-[26px] text-[13.5px] min-[900px]:flex">
+          {primaryLinks.map((l) => (
+            <Link key={l.href} href={l.href} prefetch={prefetchFor(l.href)} className="text-muted hover:text-ink">{l.label}</Link>
+          ))}
+          <div className="group relative">
+            <button className="inline-flex items-center gap-1 text-muted hover:text-ink group-focus-within:text-ink" aria-haspopup="true">
+              More <ChevronDown className="size-3.5" aria-hidden="true" />
+            </button>
+            <div className="invisible absolute right-0 top-full z-50 pt-3 opacity-0 transition-opacity group-focus-within:visible group-focus-within:opacity-100 group-hover:visible group-hover:opacity-100">
+              <div className="flex min-w-[170px] flex-col border border-line bg-paper p-1.5 shadow-[0_12px_34px_rgba(0,0,0,0.5)]">
+                {moreLinks.map((l) =>
+                  l.external ? (
+                    <a key={l.href} href={l.href} rel="noopener" className="px-3 py-2 text-muted hover:bg-line/40 hover:text-ink">{l.label}</a>
+                  ) : (
+                    <Link key={l.href} href={l.href} prefetch={prefetchFor(l.href)} className="px-3 py-2 text-muted hover:bg-line/40 hover:text-ink">{l.label}</Link>
+                  ),
+                )}
+                <button onClick={() => setFollowOpen(true)} aria-haspopup="dialog" className="px-3 py-2 text-left text-muted hover:bg-line/40 hover:text-ink">Follow Updates</button>
+              </div>
+            </div>
+          </div>
           <Button asChild><a href={getStartedHref}>Get Started</a></Button>
         </div>
         <Dialog open={menuOpen} onOpenChange={setMenuOpen}>
           <DialogTrigger asChild>
-            <button className="inline-flex size-10 items-center justify-center rounded-[4px] border border-line min-[1060px]:hidden" aria-label="Open menu">
+            <button className="inline-flex size-10 items-center justify-center rounded-[4px] border border-line min-[900px]:hidden" aria-label="Open menu">
               <Menu className="size-5" aria-hidden="true" />
             </button>
           </DialogTrigger>
