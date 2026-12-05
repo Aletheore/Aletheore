@@ -1100,8 +1100,8 @@ _NUXT_HTTP_METHODS = {m.lower() for m in _HTTP_METHODS}
 def _nuxt_segment(segment: str) -> str:
     """One segment of a Nuxt server route -> its URL segment (`[id]`, `[[id]]`, `[...slug]`, `[[...slug]]`, `[...]`
     -> `{id}`, `{id?}`, `{...slug}`, `{...slug?}`, `{...}`)."""
-    segment = re.sub(r"\[\[(\.\.\.[^\][]*|[^\][]+)\]\]", r"{\1?}", segment)
-    return re.sub(r"\[(\.\.\.[^\][]*|[^\][]+)\]", r"{\1}", segment)
+    segment = re.sub(r"\[\[(\.\.\.(?:[A-Za-z0-9_-]+)?|[A-Za-z0-9_-]+)\]\]", r"{\1?}", segment)
+    return re.sub(r"(?<!\[)\[(\.\.\.(?:[A-Za-z0-9_-]+)?|[A-Za-z0-9_-]+)\](?!\])", r"{\1}", segment)
 
 
 def _is_nuxt_project(folder: Path) -> bool:
