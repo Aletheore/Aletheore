@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { PrReviewScene } from "@/components/scenes/pr-review-scene";
 import { Reveal } from "@/components/site/reveal";
+import { Testimonial } from "@/components/sections/testimonial";
 import { StatRow } from "@/components/site/stat-row";
 import { Section } from "@/components/site/section";
 import { getStartedHref, installGitHubAppHref } from "@/data/site-links";
@@ -63,8 +64,10 @@ export default function PrReviewsPage() {
         </div>
       </Section>
 
+      <Testimonial />
+
       <Section id="plans" eyebrow="Plans" title="Pick how thorough it should be."
-        intro={<>Credit and top-ups are on the <a className="underline decoration-stamp underline-offset-4" href="/pricing">pricing page</a>. Every review names the plan it ran for.</>}>
+        intro={<>Start free, with no card. Flash Lite&apos;s $3 of monthly credit covers about 750 reviews, which is under a cent each. Credit and top-ups are on the <a className="underline decoration-stamp underline-offset-4" href="/pricing">pricing page</a>.</>}>
         <div className="grid gap-px border border-line bg-line sm:grid-cols-3">
           {tiers.map(([n, a, d], i) => (
             <Reveal key={n} delay={i * 110} className="bg-paper p-6">
