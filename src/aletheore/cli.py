@@ -4,6 +4,7 @@ import difflib
 import hashlib
 import json
 import os
+import platform
 import shutil
 import socket
 import sys
@@ -67,6 +68,7 @@ from aletheore.evidence import (
     scan_repository,
     write_evidence,
 )
+from aletheore.git_exec import git_executable
 from aletheore.git_intel.analyzer import GIT_ANALYSIS_RESOURCE_EXIT_CODE, GitAnalysisError
 from aletheore.healthcheck import is_healthy_status, run_healthcheck, save_healthcheck
 from aletheore.evidence_diff import real_new_secrets, vulnerability_check_skipped_in
@@ -455,6 +457,7 @@ _COMMAND_SUMMARIES = [
     ("login", "authenticate and save a managed-audit API token"),
     ("logout", "clear the locally saved managed-audit and Hallbook tokens"),
     ("status", "installed version, update availability, and login state"),
+    ("doctor", "which agent CLIs and optional scanners are installed"),
 ]
 
 
@@ -474,7 +477,7 @@ _COMMAND_GROUPS = [
     ),
     ("Agents and skills", ["mcp", "mcp-install", "audit", "hallbook", "skill-hub", "hook", "tokens", "shield", "council"]),
     ("Dashboard and watch", ["dashboard", "watch", "init"]),
-    ("Account", ["login", "logout", "status", "config"]),
+    ("Account", ["login", "logout", "status", "doctor", "config"]),
 ]
 
 
@@ -2285,7 +2288,7 @@ _MAIN_MENU = [
 _COMMAND_RUNS = {
     "demo": ["demo"],
     "scan": ["scan", "."], "audit": ["audit", "."], "query": ["query"], "dashboard": ["dashboard", "."],
-    "init": ["init", "."], "cycles": ["cycles"], "login": ["login"], "logout": ["logout"], "status": ["status"],
+    "init": ["init", "."], "cycles": ["cycles"], "login": ["login"], "logout": ["logout"], "status": ["status"], "doctor": ["doctor"],
     "index": ["index", "."], "watch": ["watch", "."],
 }
 _COMMAND_PROMPTS = {
@@ -4308,6 +4311,85 @@ def logout(
         console.print("[bold green]Logged out.[/bold green] Saved tokens removed.")
     else:
         console.print("Not logged in - nothing to clear.")
+
+
+# (name, the executables its static_analysis wrapper looks up, install hint)
+_DOCTOR_SCANNERS: tuple[tuple[str, tuple[str, ...], str], ...] = (
+    ("semgrep", ("semgrep",), "pipx install semgrep"),
+    ("gosec", ("gosec",), "go install github.com/securego/gosec/v2/cmd/gosec@latest"),
+    ("bandit", ("bandit",), "pipx install bandit"),
+    ("trivy", ("trivy",), "see https://trivy.dev/docs/latest/getting-started/installation/"),
+    ("pmd", ("pmd",), "see https://docs.pmd-code.org/latest/pmd_userdocs_installation.html"),
+    ("bearer", ("bearer",), "see https://docs.bearer.com/reference/installation/"),
+    ("joern", ("joern", "gosrc2cpg"), "see https://docs.joern.io/installation/"),
+    (
+        "sonar-scanner",
+        ("sonar-scanner",),
+        "see https://docs.sonarsource.com/sonarqube-server/analyzing-source-code/scanners/sonarscanner/",
+    ),
+)
+
+
+def _doctor_item(name: str, path: str | None) -> dict:
+    return {"name": name, "found": path is not None, "path": os.path.abspath(path) if path else None}
+
+
+def _doctor_report() -> dict:
+    """Locate everything Aletheore can use. Nothing is executed and nothing touches the network."""
+    try:
+        git_path = git_executable()
+    except FileNotFoundError:
+        git_path = None
+    # Only the local CLI adapters have something to locate. The API adapters are configured by key, and
+    # ollama's is_available() makes an HTTP request, which this command must not do.
+    agents = [
+        _doctor_item(adapter.name, shutil.which(adapter.executable) if adapter.is_available() else None)
+        for adapter in KNOWN_ADAPTERS
+        if hasattr(adapter, "executable")
+    ]
+    scanners = []
+    for name, executables, hint in _DOCTOR_SCANNERS:
+        paths = [shutil.which(executable) for executable in executables]
+        item = _doctor_item(name, paths[0] if all(paths) else None)
+        if not item["found"]:
+            item["install_hint"] = hint
+        scanners.append(item)
+    return {
+        "python": {"name": "python", "found": True, "path": sys.executable, "version": platform.python_version()},
+        "git": _doctor_item("git", git_path),
+        "agents": agents,
+        "scanners": scanners,
+    }
+
+
+@app.command(help="report which agent CLIs and optional scanners are installed")
+def doctor(
+    as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON"),
+) -> None:
+    report = _doctor_report()
+    # typer.echo, not the Rich console: one line per item, never wrapped, and paths are never read as markup.
+    if as_json:
+        typer.echo(json.dumps(report, indent=2))
+        return
+
+    def _line(item: dict) -> str:
+        if item["found"]:
+            state = f"found      {item['path']}"
+        else:
+            state = "not found"
+            if "install_hint" in item:
+                state += f" - install: {item['install_hint']}"
+        return f"  {item['name']:<14} {state}"
+
+    python = report["python"]
+    typer.echo(f"Python {python['version']}  {python['path']}")
+    typer.echo(_line(report["git"]))
+    typer.echo("Agent CLIs")
+    for item in report["agents"]:
+        typer.echo(_line(item))
+    typer.echo("Optional scanners")
+    for item in report["scanners"]:
+        typer.echo(_line(item))
 
 
 @app.command(help="show installed version, update availability, and login state")

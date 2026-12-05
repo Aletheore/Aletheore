@@ -5,6 +5,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Added: `aletheore doctor` reports which agent CLIs and optional scanners Aletheore can find, with install hints for missing scanners and `--json` output. It only locates executables and always exits 0.
 - Added: `query endpoints` maps SvelteKit `+server.ts` / `+server.js` routes (framework `sveltekit`).
 - Fixed: a Shield time budget could hand a git call a timeout a hair above the budget (float rounding in `(start + seconds) - now`); the time left is now capped at the budget length.
 
