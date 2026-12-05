@@ -2841,11 +2841,9 @@ def _extract_javalin_kotlin_routes(root: Node, source: bytes, rel_path: str) -> 
         path = source[content.start_byte : content.end_byte].decode() if content is not None else ""
         if not path.startswith("/"):
             continue
-        trailing_lambda = (
-            next((c for c in n.parent.children if c.type == "annotated_lambda"), None)
-            if n.parent is not None and n.parent.type == "call_expression"
-            else None
-        )
+        trailing_lambda = next((c for c in n.children if c.type == "annotated_lambda"), None)
+        if trailing_lambda is None and n.parent is not None and n.parent.type == "call_expression":
+            trailing_lambda = next((c for c in n.parent.children if c.type == "annotated_lambda"), None)
         if len(val_args) < 2 and trailing_lambda is None:
             continue
         handler_node = trailing_lambda if trailing_lambda is not None else val_args[1]
