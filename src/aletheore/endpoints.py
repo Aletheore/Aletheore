@@ -2771,6 +2771,104 @@ def _extract_jaxrs_routes(
     return entries
 
 
+_JAVALIN_VERBS = {"get", "post", "put", "delete", "patch", "head", "options"}
+
+
+def _javalin_handler_label(node: Node | None, source: bytes) -> str:
+    if node is None:
+        return "<lambda>"
+    if node.type in ("lambda_expression", "lambda_literal", "annotated_lambda"):
+        return "<lambda>"
+    text = source[node.start_byte : node.end_byte].decode().strip()
+    return text or "<lambda>"
+
+
+def _extract_javalin_java_routes(root: Node, source: bytes, rel_path: str) -> list[dict]:
+    entries: list[dict] = []
+    for n in _walk_tree(root):
+        if n.type != "method_invocation":
+            continue
+        name_node = n.child_by_field_name("name")
+        args = n.child_by_field_name("arguments")
+        if name_node is None or args is None:
+            continue
+        verb = source[name_node.start_byte : name_node.end_byte].decode()
+        if verb not in _JAVALIN_VERBS:
+            continue
+        named = args.named_children
+        if len(named) < 2 or named[0].type != "string_literal":
+            continue
+        path = _java_string_literal_text(named[0], source)
+        if not path.startswith("/"):
+            continue
+        entries.append(
+            {
+                "method": verb.upper(),
+                "path": path,
+                "framework": "javalin",
+                "file": rel_path,
+                "line": n.start_point[0] + 1,
+                "handler": _javalin_handler_label(named[1], source),
+                "unresolved": False,
+                "note": None,
+            }
+        )
+    return entries
+
+
+def _extract_javalin_kotlin_routes(root: Node, source: bytes, rel_path: str) -> list[dict]:
+    entries: list[dict] = []
+    for n in _walk_tree(root):
+        if n.type != "call_expression":
+            continue
+        nav = next((c for c in n.children if c.type == "navigation_expression"), None)
+        args = next((c for c in n.children if c.type == "value_arguments"), None)
+        if nav is None or args is None:
+            continue
+        ident = next((c for c in reversed(nav.children) if c.type == "identifier"), None)
+        if ident is None:
+            continue
+        verb = source[ident.start_byte : ident.end_byte].decode()
+        if verb not in _JAVALIN_VERBS:
+            continue
+        val_args = [c for c in args.children if c.type == "value_argument"]
+        if not val_args:
+            continue
+        str_lit = next((c for c in val_args[0].children if c.type == "string_literal"), None)
+        if str_lit is None:
+            continue
+        content = next((c for c in str_lit.children if c.type in ("string_fragment", "string_content")), None)
+        path = source[content.start_byte : content.end_byte].decode() if content is not None else ""
+        if not path.startswith("/"):
+            continue
+        trailing_lambda = (
+            next((c for c in n.parent.children if c.type == "annotated_lambda"), None)
+            if n.parent is not None and n.parent.type == "call_expression"
+            else None
+        )
+        if len(val_args) < 2 and trailing_lambda is None:
+            continue
+        handler_node = trailing_lambda if trailing_lambda is not None else val_args[1]
+        entries.append(
+            {
+                "method": verb.upper(),
+                "path": path,
+                "framework": "javalin",
+                "file": rel_path,
+                "line": n.start_point[0] + 1,
+                "handler": _javalin_handler_label(handler_node, source),
+                "unresolved": False,
+                "note": None,
+            }
+        )
+    return entries
+
+
+def _extract_javalin_routes(root: Node, source: bytes, rel_path: str, is_kotlin: bool = False) -> list[dict]:
+    """Javalin routes in Java (`app.get("/items", handler)`) or Kotlin (`app.get("/items") { ctx -> ... }`)."""
+    return _extract_javalin_kotlin_routes(root, source, rel_path) if is_kotlin else _extract_javalin_java_routes(root, source, rel_path)
+
+
 _KOTLIN_STRING = re.compile(r'"((?:[^"\\]|\\.)*)"')
 _KOTLIN_SPRING_CONTROLLERS = {"RestController", "Controller"}
 
@@ -5102,6 +5200,8 @@ def map_api_endpoints(
                 )
             if b"io.micronaut" in source:
                 endpoints.extend(_extract_micronaut_routes(source, rel_path))
+            if b"io.javalin" in source:
+                endpoints.extend(_extract_javalin_routes(tree.root_node, source, rel_path))
         elif suffix == ".swift":
             source = read_bytes_or_none(path)
             if source is None:
@@ -5153,6 +5253,8 @@ def map_api_endpoints(
             if b"io.micronaut" in source:
                 endpoints.extend(_extract_micronaut_routes(source, rel_path))
             endpoints.extend(_extract_kotlin_spring_routes(tree.root_node, source, rel_path))
+            if b"io.javalin" in source:
+                endpoints.extend(_extract_javalin_routes(tree.root_node, source, rel_path, is_kotlin=True))
 
     if any(e.get("framework") == "django" for e in endpoints):
         py_trees = []
