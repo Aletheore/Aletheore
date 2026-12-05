@@ -5,6 +5,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Added: secret scanning now reports npm publish tokens (`npm_token`) and PyPI publish tokens (`pypi_token`, TestPyPI's included). These usually appear with no credential name beside them (an `.npmrc` `_authToken` value, a pip index URL, a CI log, a shell command), which the name-based generic pattern cannot catch.
 - Added: `query endpoints` maps SvelteKit `+server.ts` / `+server.js` routes (framework `sveltekit`).
 - Fixed: a Shield time budget could hand a git call a timeout a hair above the budget (float rounding in `(start + seconds) - now`); the time left is now capped at the budget length.
 
