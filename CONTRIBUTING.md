@@ -18,9 +18,12 @@ You don't need to open an issue first. To send a PR:
    inline comment before you ask for a human review:
    - If the finding is real, fix it and push. The bot marks a comment as no
      longer detected once the code changes.
-   - If it is a false positive, reply `/dismiss` with a short reason. Aletheore
-     won't raise that finding again on this repo, and your reason helps us
-     improve the reviewer.
+   - If it is a false positive, reply `/dismiss` in that comment's own thread
+     (not as a separate top-level PR comment), with a short reason after it,
+     for example `/dismiss this path is only reached in tests`. Aletheore
+     won't raise that finding again on this repo, so only dismiss when you are
+     sure it is wrong; if you are unsure, say so in the thread and we will
+     look.
 
    A PR with unaddressed bot findings usually gets sent back for them first,
    so doing this up front saves a round trip.
