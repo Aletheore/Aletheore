@@ -1184,35 +1184,91 @@ def _js_resolve_relative(repo_path: Path, from_file: Path, spec: str) -> str | N
     return None
 
 
+def _unwrap_js_expression(node: Node | None) -> Node | None:
+    """Parentheses, `as` / `satisfies` casts and `!` don't change the value a call chain starts from."""
+    while node is not None and node.type in (
+        "parenthesized_expression", "as_expression", "satisfies_expression", "non_null_expression",
+    ):
+        node = node.named_children[0] if node.named_children else None
+    return node
+
+
+def _chain_binding_name(call: Node, source: bytes) -> str | None:
+    """`const api = new Hono().get('/a').post('/b')` -> `api`, for either call. None when the chain isn't assigned."""
+    node: Node | None = call
+    parent = node.parent
+    while parent is not None:
+        if (
+            parent.type == "member_expression"
+            and parent.child_by_field_name("object") == node
+            and parent.parent is not None
+            and parent.parent.type == "call_expression"
+        ):
+            node = parent.parent
+            parent = node.parent
+            continue
+        if parent.type in ("parenthesized_expression", "as_expression", "satisfies_expression", "non_null_expression"):
+            node = parent
+            parent = node.parent
+            continue
+        break
+    if parent is None or parent.type != "variable_declarator":
+        return None
+    name = parent.child_by_field_name("name")
+    if name is None or name.type != "identifier":
+        return None
+    return source[name.start_byte : name.end_byte].decode()
+
+
 def _js_call_receiver(call: Node, source: bytes) -> str | None:
-    """The variable a (possibly chained) method call starts from: `app.get(..).post(..)` -> `app`."""
+    """The variable a (possibly chained) method call starts from: `app.get(..).post(..)` -> `app`.
+
+    A chain rooted at a constructor has no identifier there (`const api = new Hono().get(..).post(..)`); the variable
+    it is assigned to is the receiver, so a Hono `basePath` or `route()` mount still applies to every call in it.
+    """
     func = call.child_by_field_name("function")
     node = func.child_by_field_name("object") if func is not None and func.type == "member_expression" else None
-    while node is not None and node.type == "call_expression":
+    node = _unwrap_js_expression(node)
+    while node is not None and node.type == "call_expression":  # child links only, so this cannot cycle
         inner = node.child_by_field_name("function")
         node = inner.child_by_field_name("object") if inner is not None and inner.type == "member_expression" else None
-    return source[node.start_byte : node.end_byte].decode() if node is not None and node.type == "identifier" else None
+        node = _unwrap_js_expression(node)
+    if node is not None and node.type == "identifier":
+        return source[node.start_byte : node.end_byte].decode()
+    if node is not None and node.type == "new_expression":
+        return _chain_binding_name(call, source)
+    return None
 
 
 def _js_string_arg(node: Node | None, source: bytes) -> str | None:
     return _js_string_literal_text(node, source) if node is not None and node.type == "string" else None
 
 
+# Methods that return the same Hono app. Walking past them reaches `new Hono()` / `basePath()` on a chained constructor.
+_HONO_CHAIN_PASSTHROUGH = _EXPRESS_ROUTE_METHODS | {"head", "options", "use", "on", "route"}
+
+
 def _hono_chain_base_path(value: Node | None, source: bytes) -> str | None:
-    """`new Hono()` -> ""; `new Hono().basePath('/v1')` -> "/v1"; anything else -> None (not a Hono instance)."""
+    """`new Hono()` -> ""; `new Hono().basePath('/v1')` -> "/v1".
+
+    Route calls chained off that constructor (`new Hono().get('/a').post('/b')`, including after `basePath`) are the
+    same instance. Anything that does not end at `new Hono()` / `new OpenAPIHono()` -> None.
+    """
     base = ""
-    node = value
-    while node is not None and node.type == "call_expression":
+    node = _unwrap_js_expression(value)
+    while node is not None and node.type == "call_expression":  # child links only, so this cannot cycle
         func = node.child_by_field_name("function")
         if func is None or func.type != "member_expression":
             return None
         prop = func.child_by_field_name("property")
-        if prop is None or source[prop.start_byte : prop.end_byte].decode() != "basePath":
+        name = source[prop.start_byte : prop.end_byte].decode() if prop is not None else ""
+        if name == "basePath":
+            args = node.child_by_field_name("arguments")
+            literal = _js_string_arg(args.named_children[0] if args is not None and args.named_children else None, source)
+            base = "/" + literal.strip("/") + base if literal and literal.strip("/") else base
+        elif name not in _HONO_CHAIN_PASSTHROUGH:
             return None
-        args = node.child_by_field_name("arguments")
-        literal = _js_string_arg(args.named_children[0] if args is not None and args.named_children else None, source)
-        base = "/" + literal.strip("/") + base if literal and literal.strip("/") else base
-        node = func.child_by_field_name("object")
+        node = _unwrap_js_expression(func.child_by_field_name("object"))
     if node is not None and node.type == "new_expression":
         ctor = node.child_by_field_name("constructor")
         if ctor is not None and source[ctor.start_byte : ctor.end_byte].decode() in ("Hono", "OpenAPIHono"):
