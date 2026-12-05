@@ -58,15 +58,15 @@ export default function PrReviewsPage() {
         <Reveal>
           <div className="max-w-[780px] overflow-hidden rounded-[6px] border border-line-strong bg-term shadow-[0_18px_40px_-24px_rgba(0,0,0,0.7)]">
             <div className="border-b border-line px-4 py-2.5 font-display text-[11.5px] text-muted">pkg/apiserver/rest/dualwriter_mode3.go · DeleteCollection</div>
-            <pre className="overflow-x-auto py-3 font-display text-[12.5px] leading-[1.9]">
-              <div className="flex gap-3 px-4"><span className="w-3 shrink-0 text-faint"> </span><span>{"go func() {"}</span></div>
-              <div className="flex gap-3 px-4"><span className="w-3 shrink-0 text-faint"> </span><span>{"    startLegacy := time.Now()"}</span></div>
-              <div className="flex gap-3 px-4"><span className="w-3 shrink-0 text-faint"> </span><span>{"    _, err := d.Legacy.DeleteCollection(ctx, deleteValidation, options, listOptions)"}</span></div>
-              <div className="flex gap-3 bg-success/10 px-4"><span className="w-3 shrink-0 text-success">+</span><span>{"    d.recordStorageDuration(err != nil, mode3Str, options.Kind, method, startLegacy)"}</span></div>
-              <div className="flex gap-3 px-4"><span className="w-3 shrink-0 text-faint"> </span><span>{"}()"}</span></div>
-            </pre>
+            <pre className="overflow-x-auto py-3 font-display text-[12.5px] leading-[1.9]"><code className="block">
+                <span className="flex w-max min-w-full gap-3 px-4"><span className="w-3 shrink-0 text-faint"> </span><span>{"go func() {"}</span></span>
+                <span className="flex w-max min-w-full gap-3 px-4"><span className="w-3 shrink-0 text-faint"> </span><span>{"    startLegacy := time.Now()"}</span></span>
+                <span className="flex w-max min-w-full gap-3 px-4"><span className="w-3 shrink-0 text-faint"> </span><span>{"    _, err := d.Legacy.DeleteCollection(ctx, deleteValidation, options, listOptions)"}</span></span>
+                <span className="flex w-max min-w-full gap-3 px-4 bg-success/10"><span className="w-3 shrink-0 text-success">+</span><span>{"    d.recordStorageDuration(err != nil, mode3Str, options.Kind, method, startLegacy)"}</span></span>
+                <span className="flex w-max min-w-full gap-3 px-4"><span className="w-3 shrink-0 text-faint"> </span><span>{"}()"}</span></span>
+            </code></pre>
             <div className="mx-4 mb-4 rounded-[4px] border border-line-strong bg-raised p-4 text-[13px] leading-[1.6]">
-              <p className="mb-1 font-display text-[11px] text-faint">aletheore · line 166</p>
+              <p className="mb-1 font-display text-[11px] text-faint">aletheore · DeleteCollection</p>
               <p className="font-semibold">recordStorageDuration called instead of recordLegacyDuration in DeleteCollection</p>
               <p className="mt-1 text-muted">Inside the async Legacy.DeleteCollection goroutine, <code className="font-display text-[12px]">d.recordStorageDuration</code> is called with <code className="font-display text-[12px]">startLegacy</code> instead of <code className="font-display text-[12px]">d.recordLegacyDuration</code>, attributing Legacy durations and errors to Storage metrics.</p>
             </div>

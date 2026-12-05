@@ -57,7 +57,7 @@ function Stage({ step }: { step: number }) {
               <span className={c.keep ? "text-ink" : "text-faint line-through"}>{c.text}</span>
             </li>
           ))}
-          <li className="border-t border-dashed border-line-strong pt-3 text-faint">4 candidates · 2 posted</li>
+          <li className="border-t border-dashed border-line-strong pt-3 text-faint">{candidates.length} candidates · {candidates.filter((c) => c.keep).length} posted</li>
         </ul>
       ) : null}
       {id === "comment" ? (
