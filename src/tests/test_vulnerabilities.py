@@ -559,6 +559,90 @@ def test_parse_composer_pins_reads_packages_array(tmp_path):
     assert ("symfony/console", "7.1.6", "Packagist") in pins
 
 
+def test_parse_pip_pins_reads_uv_lock(tmp_path):
+    from aletheore.vulnerabilities import _parse_pip_pins
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "uv.lock").write_text(
+        'version = 1\n'
+        '[[package]]\n'
+        'name = "myproject"\n'
+        'version = "0.1.0"\n'
+        'source = { virtual = "." }\n'
+        '\n'
+        '[[package]]\n'
+        'name = "requests"\n'
+        'version = "2.31.0"\n'
+        'source = { registry = "https://pypi.org/simple" }\n'
+        '\n'
+        '[[package]]\n'
+        'name = "urllib3"\n'
+        'version = "2.0.7"\n',
+        encoding="utf-8",
+    )
+    pins = _parse_pip_pins(repo)
+    assert ("requests", "2.31.0", "PyPI") in pins
+    assert ("urllib3", "2.0.7", "PyPI") in pins
+    names = {name for name, _version, _eco in pins}
+    assert "myproject" not in names, "the project's own virtual entry must be skipped"
+
+
+def test_parse_pip_pins_reads_poetry_lock(tmp_path):
+    from aletheore.vulnerabilities import _parse_pip_pins
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "poetry.lock").write_text(
+        '[[package]]\n'
+        'name = "django"\n'
+        'version = "3.2.0"\n'
+        'category = "main"\n'
+        '\n'
+        '[[package]]\n'
+        'name = "localpkg"\n'
+        'version = "1.0.0"\n'
+        'source = { editable = "." }\n',
+        encoding="utf-8",
+    )
+    pins = _parse_pip_pins(repo)
+    assert ("django", "3.2.0", "PyPI") in pins
+    assert "localpkg" not in {name for name, _v, _e in pins}
+
+
+def test_parse_pip_pins_prefers_lockfile_over_declared_ranges(tmp_path):
+    """A lockfile carries the transitive tree; pyproject.toml only ranges."""
+    from aletheore.vulnerabilities import _parse_pip_pins
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "pyproject.toml").write_text(
+        '[project]\nname = "demo"\ndependencies = ["requests>=2.0"]\n',
+        encoding="utf-8",
+    )
+    (repo / "uv.lock").write_text(
+        '[[package]]\nname = "requests"\nversion = "2.31.0"\n'
+        '\n[[package]]\nname = "certifi"\nversion = "2024.2.2"\n',
+        encoding="utf-8",
+    )
+    pins = _parse_pip_pins(repo)
+    assert ("requests", "2.31.0", "PyPI") in pins
+    assert ("certifi", "2024.2.2", "PyPI") in pins, "transitive dep from the lockfile"
+    assert ("requests", "2.0", "PyPI") not in pins, "the declared range must lose to the pin"
+
+
+def test_parse_pip_pins_ignores_invalid_lockfile(tmp_path):
+    from aletheore.vulnerabilities import _parse_pip_pins
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "uv.lock").write_text("[[package]\nname = broken\n", encoding="utf-8")
+    assert _parse_pip_pins(repo) == []
+
+
+def test_parse_toml_lock_pins_returns_empty_for_missing_file(tmp_path):
+    from aletheore.vulnerabilities import _parse_toml_lock_pins
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    assert _parse_toml_lock_pins(repo, "uv.lock") == []
+
+
 def test_parse_composer_pins_empty_when_no_composer_lock(tmp_path):
     from aletheore.vulnerabilities import _parse_composer_pins
 

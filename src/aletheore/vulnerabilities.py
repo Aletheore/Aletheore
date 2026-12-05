@@ -98,7 +98,52 @@ def _parse_python_dependency_value(name: str, value: object) -> tuple[str, str, 
     return (name.lower().replace("_", "-"), cleaned, "PyPI")
 
 
+def _parse_toml_lock_pins(repo_path: Path, filename: str) -> list[tuple[str, str, str]]:
+    """Pinned packages from a Poetry or uv lockfile, for PyPI.
+
+    Both formats repeat a ``[[package]]`` table with ``name`` and ``version``,
+    so one reader covers them. A Poetry-managed or uv-managed project usually
+    has no pinned ``requirements.txt``, so before this only declared version
+    ranges were seen and transitive dependencies were invisible.
+
+    The project's own package is skipped: ``uv.lock`` records it as
+    ``source = { virtual = "." }`` (or ``editable`` for a path install) and
+    ``poetry.lock`` has no entry for it at all, but a virtual/editable entry
+    must never be sent to PyPI. An unreadable or invalid file returns ``[]``
+    rather than raising, matching the other parsers here.
+    """
+    path = repo_path / filename
+    if not path.exists():
+        return []
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8", errors="ignore"))
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError):
+        return []
+    pins = []
+    for package in data.get("package", []):
+        if not isinstance(package, dict):
+            continue
+        name = package.get("name")
+        version = package.get("version")
+        if not isinstance(name, str) or not isinstance(version, str):
+            continue
+        source = package.get("source")
+        if isinstance(source, dict) and (
+                source.get("virtual") is not None or "editable" in source):
+            # The project itself, not a dependency.
+            continue
+        pins.append((name, version.lstrip("v"), "PyPI"))
+    return pins
+
+
 def _parse_pip_pins(repo_path: Path) -> list[tuple[str, str, str]]:
+    # A Poetry or uv project pins the full transitive tree in its lockfile while
+    # pyproject.toml only carries ranges, so the lockfile is preferred when it
+    # is there - the same precedence _parse_composer_pins gives composer.lock.
+    for lockfile in ("poetry.lock", "uv.lock"):
+        locked = _parse_toml_lock_pins(repo_path, lockfile)
+        if locked:
+            return locked
     requirements = repo_path / "requirements.txt"
     pins = []
     if requirements.exists():
