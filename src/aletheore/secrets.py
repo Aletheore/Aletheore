@@ -176,6 +176,13 @@ SECRET_PATTERNS = [
         re.compile(r"(?<![A-Za-z0-9_])dop_v1_[A-Fa-f0-9]{64}(?![A-Za-z0-9_])"),
         0,
     ),
+    # Anthropic and OpenAI key shapes (issue #1362). Both use `sk-` with hyphens,
+    # so they cannot collide with Stripe's underscore-separated `sk_live_`/`sk_test_`.
+    # The legacy OpenAI form is limited to 48 alphanumerics on purpose: allowing
+    # `-` there would also swallow `sk-proj-...` and `sk-ant-...`, which have their
+    # own entries above and keep a more specific `pattern` name in the finding.
+    ("anthropic_api_key", re.compile(r"sk-ant-[A-Za-z0-9_-]{20,}"), 0),
+    ("openai_api_key", re.compile(r"sk-(?:proj-[A-Za-z0-9_-]{20,}|[A-Za-z0-9]{48})"), 0),
     (
         "generic_credential_assignment",
         re.compile(
