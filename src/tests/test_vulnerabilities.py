@@ -883,6 +883,15 @@ def test_parse_python_lock_pins_skips_git_and_private_registry_entries(tmp_path)
         'type = "legacy"\n'
         'url = "https://pypi.example.com/simple"\n'
         'reference = "private"\n'
+        "\n"
+        "[[package]]\n"
+        'name = "idna"\n'
+        'version = "3.10"\n'
+        "\n"
+        "[package.source]\n"
+        'type = "legacy"\n'
+        'url = "https://pypi.org/simple"\n'
+        'reference = "pypi-named"\n'
     )
     uv_lock = tmp_path / "uv.lock"
     uv_lock.write_text(
@@ -904,7 +913,10 @@ def test_parse_python_lock_pins_skips_git_and_private_registry_entries(tmp_path)
         'source = { registry = "https://pypi.example.com/simple" }\n'
     )
 
-    assert _parse_python_lock_pins(poetry_lock) == [("requests", "2.32.3", "PyPI")]
+    assert _parse_python_lock_pins(poetry_lock) == [
+        ("requests", "2.32.3", "PyPI"),
+        ("idna", "3.10", "PyPI"),
+    ]
     assert _parse_python_lock_pins(uv_lock) == [("urllib3", "2.2.3", "PyPI")]
 
 

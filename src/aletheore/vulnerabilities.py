@@ -213,6 +213,11 @@ def _is_pypi_lock_source(source) -> bool:
     registry = source.get("registry")
     if isinstance(registry, str):
         return registry.rstrip("/").lower() in _PYPI_SIMPLE_INDEXES
+    # poetry.lock writes PyPI added as a named source as
+    # { type = "legacy", url = "https://pypi.org/simple" }, with no registry key.
+    url = source.get("url")
+    if isinstance(url, str):
+        return url.rstrip("/").lower() in _PYPI_SIMPLE_INDEXES
     return False
 
 
