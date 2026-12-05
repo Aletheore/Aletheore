@@ -41,13 +41,19 @@ def test_server_routes_index_and_catch_all_segments(tmp_path):
         "server/routes/sitemap.xml.ts": "export default defineEventHandler(() => '<urlset/>')\n",
         "server/api/files/[...slug].delete.js": "export default defineEventHandler(() => ({}))\n",
         "server/api/fallback/[...].get.mjs": "export default defineEventHandler(() => ({}))\n",
+        "server/routes/[[...slug]].ts": "export default defineEventHandler(() => ({}))\n",
+        "server/api/items/[[id]].get.ts": "export default defineEventHandler(() => ({}))\n",
+        "server/api/orgs/[org.id]/members.get.ts": "export default defineEventHandler(() => [])\n",
     }
     assert _routes(tmp_path, files) == [
         ("ANY", "/"),
         ("ANY", "/api"),
         ("ANY", "/sitemap.xml"),
+        ("ANY", "/{...slug?}"),
         ("DELETE", "/api/files/{...slug}"),
         ("GET", "/api/fallback/{...}"),
+        ("GET", "/api/items/{id?}"),
+        ("GET", "/api/orgs/{org.id}/members"),
         ("GET", "/api/users"),
         ("GET", "/api/v1.0/users"),
         ("GET", "/health"),
@@ -113,3 +119,24 @@ def test_named_as_default_export_and_cached_routes_recheck(tmp_path):
     cached = {"server/api/a.patch.ts": map_api_endpoints(tmp_path)["endpoints"]}
     (tmp_path / "package.json").write_text("{}", encoding="utf-8")
     assert map_api_endpoints(tmp_path, unchanged_endpoints=cached)["endpoints"] == []
+
+
+def test_package_json_is_checked_once_per_scan_and_skipped_without_export(tmp_path, monkeypatch):
+    import aletheore.endpoints as endpoints_mod
+
+    calls = 0
+    orig = endpoints_mod._is_nuxt_project
+
+    def counting(folder):
+        nonlocal calls
+        calls += 1
+        return orig(folder)
+
+    monkeypatch.setattr(endpoints_mod, "_is_nuxt_project", counting)
+    files = {
+        "server/api/a.get.ts": "export default defineEventHandler(() => 1)\n",
+        "server/api/b.post.ts": "export default defineEventHandler(() => 2)\n",
+        "server/api/helper.ts": "export const x = 1\n",
+    }
+    assert _routes(tmp_path, files) == [("GET", "/api/a"), ("POST", "/api/b")]
+    assert calls == 1
