@@ -14,6 +14,31 @@ You don't need to open an issue first. To send a PR:
    [Developer Certificate of Origin](https://developercertificate.org/). That is
    the only paperwork needed.
 
+## Running the tests
+
+The suite lives in `src/tests` and runs on Python 3.11, 3.12, 3.13 and 3.14 —
+the versions CI tests. From a clean checkout:
+
+    python -m venv .venv
+    source .venv/bin/activate
+    cd src
+    pip install -e ".[dev]"
+
+That installs the package in editable mode together with the test dependencies
+(`pytest`, `pytest-asyncio`, `pytest-xdist` and friends). Then the whole suite
+is one command from the `src` directory — `[tool.pytest.ini_options]` in
+`src/pyproject.toml` points pytest at `src/tests`:
+
+    pytest
+
+One file, or one test:
+
+    pytest tests/test_cli.py
+    pytest tests/test_cli.py::test_importing_cli_does_not_eagerly_load_heavy_dependencies
+
+For a faster full pass, `pytest -n auto` spreads the suite across one worker
+per core.
+
 ## What else is welcome
 
 - **Bug reports and feature proposals** via [GitHub
