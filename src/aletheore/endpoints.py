@@ -978,6 +978,18 @@ def _strip_js_comments(text: str) -> str:
     return re.sub(r"//[^\n]*|/\*.*?\*/", lambda m: re.sub(r"[^\n]", " ", m.group(0)), text, flags=re.S)
 
 
+def _js_http_exports(text: str) -> dict[str, int]:
+    """The HTTP methods a module exports (a function, a const, or `export { GET }`) -> the line of the export."""
+    found: dict[str, int] = {}
+    for match in _NEXT_HTTP_EXPORT.finditer(text):
+        found.setdefault(match.group(1) or match.group(2), text.count("\n", 0, match.start()) + 1)
+    for match in _NEXT_EXPORT_LIST.finditer(text):
+        for name in (item.split(" as ")[-1].strip() for item in match.group(1).split(",")):
+            if name in ("GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"):
+                found.setdefault(name, text.count("\n", 0, match.start()) + 1)
+    return found
+
+
 def _extract_nextjs_routes(rel_path: str, source: bytes, repo_path: Path | None = None) -> list[dict]:
     """Next.js file-system API routes. App router: `app/**/route.ts` (or under `src/`) exporting `GET`, `POST`, ... (a
     function, a const, or `export { GET }`); route groups `(group)` and slots `@slot` are not part of the URL and `[id]` /
@@ -1010,14 +1022,7 @@ def _extract_nextjs_routes(rel_path: str, source: bytes, repo_path: Path | None 
 
     if app:
         folders = [f for f in app.group(2).split("/") if f]
-        found: dict[str, int] = {}
-        for match in _NEXT_HTTP_EXPORT.finditer(text):
-            found.setdefault(match.group(1) or match.group(2), text.count("\n", 0, match.start()) + 1)
-        for match in _NEXT_EXPORT_LIST.finditer(text):
-            for name in (item.split(" as ")[-1].strip() for item in match.group(1).split(",")):
-                if name in ("GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"):
-                    found.setdefault(name, text.count("\n", 0, match.start()) + 1)
-        for method, line in sorted(found.items()):
+        for method, line in sorted(_js_http_exports(text).items()):
             emit(method, folders, line)
         return entries
     default_export = re.search(r"export\s+default\b", text)
@@ -1027,6 +1032,64 @@ def _extract_nextjs_routes(rel_path: str, source: bytes, repo_path: Path | None 
             segments = segments[:-1]
         emit("ANY", segments, text.count("\n", 0, default_export.start()) + 1)
     return entries
+
+
+_SVELTEKIT_SERVER = re.compile(r"^((?:[^/]+/)*?)src/routes/((?:[^/]+/)*)\+server\.(?:ts|js)$")
+
+
+def _sveltekit_segment(segment: str) -> str | None:
+    """One folder name of a SvelteKit route -> its URL segment; None for a `(group)`. `[id]`, `[...rest]` and
+    `[[lang]]` become `{id}`, `{...rest}` and `{lang?}`; a matcher (`[id=integer]`) is dropped from the name."""
+    if segment.startswith("(") and segment.endswith(")"):
+        return None
+    segment = re.sub(r"\[\[(\w+)(?:=\w+)?\]\]", r"{\1?}", segment)
+    return re.sub(r"\[(\.\.\.)?(\w+)(?:=\w+)?\]", r"{\1\2}", segment)
+
+
+def _is_sveltekit_project(folder: Path) -> bool:
+    """`src/routes/` is a SvelteKit router only where the folder holding `src/` has a package.json that depends on
+    `@sveltejs/kit`."""
+    try:
+        package_json = folder / "package.json"
+        return package_json.is_file() and bool(
+            re.search(r'"@sveltejs/kit"\s*:', package_json.read_text(encoding="utf-8", errors="ignore"))
+        )
+    except OSError:
+        return False
+
+
+def _extract_sveltekit_routes(rel_path: str, source: bytes, repo_path: Path) -> list[dict]:
+    """SvelteKit endpoints: `src/routes/**/+server.ts` (or `.js`) exporting `GET`, `POST`, ... or `fallback` (any
+    method). A configured `kit.paths.base` or custom routes folder is not applied."""
+    route = _SVELTEKIT_SERVER.search(rel_path)
+    if route is None or not _is_sveltekit_project((repo_path / route.group(1)).resolve()):
+        return []
+    text = _strip_js_comments(source.decode(errors="replace"))
+    found = _js_http_exports(text)
+    fallback = re.search(r"export\s+(?:(?:async\s+)?function|const|let|var)\s+fallback\b", text)
+    if fallback is None:
+        fallback = next(
+            (m for m in _NEXT_EXPORT_LIST.finditer(text)
+             if "fallback" in (item.split(" as ")[-1].strip() for item in m.group(1).split(","))),
+            None,
+        )
+    if fallback:
+        found["ANY"] = text.count("\n", 0, fallback.start()) + 1
+    segments = (_sveltekit_segment(f) for f in route.group(2).split("/") if f)
+    url = "/" + "/".join(seg for seg in segments if seg)
+    return [
+        {
+            "method": method,
+            "path": url,
+            "framework": "sveltekit",
+            "file": rel_path,
+            "line": line,
+            "handler": method if method != "ANY" else "fallback",
+            "unresolved": False,
+            "note": None,
+        }
+        for method, line in sorted(found.items())
+    ]
 
 
 def _js_object_pairs(obj: Node, source: bytes) -> dict[str, Node]:
@@ -4990,6 +5053,8 @@ def map_api_endpoints(
             unchanged_endpoints is not None
             and rel_path in unchanged_endpoints
             and rel_path not in cross_file_mount_defining_files
+            # a SvelteKit route also depends on package.json, which the file's own hash does not cover
+            and not _SVELTEKIT_SERVER.search(rel_path)
         ):
             endpoints.extend(unchanged_endpoints[rel_path])
             continue
@@ -5042,6 +5107,7 @@ def map_api_endpoints(
             tree = parsers["js"].parse(source)
             endpoints.extend(_extract_express_family_routes(tree.root_node, source, rel_path, hono_prefixes, express_extract))
             endpoints.extend(_extract_nextjs_routes(rel_path, source, repo_path))
+            endpoints.extend(_extract_sveltekit_routes(rel_path, source, repo_path))
             endpoints.extend(_extract_js_route_objects(tree.root_node, source, rel_path))
         elif suffix == ".ts":
             source = read_bytes_or_none(path)
@@ -5050,6 +5116,7 @@ def map_api_endpoints(
             tree = parsers["ts"].parse(source)
             endpoints.extend(_extract_express_family_routes(tree.root_node, source, rel_path, hono_prefixes, express_extract))
             endpoints.extend(_extract_nextjs_routes(rel_path, source, repo_path))
+            endpoints.extend(_extract_sveltekit_routes(rel_path, source, repo_path))
             endpoints.extend(_extract_js_route_objects(tree.root_node, source, rel_path))
             if b"@Controller" in source:
                 endpoints.extend(_extract_nestjs_routes(tree.root_node, source, rel_path, nest_global_prefix))
