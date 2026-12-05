@@ -1432,6 +1432,7 @@ def test_known_adapters_includes_every_provider():
         "mistral",
         "grok-build",
         "grok",
+        "cursor_agent",
         "ollama",
         "deepseek",
     }
