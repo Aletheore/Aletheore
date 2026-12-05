@@ -636,6 +636,60 @@ def test_parse_pip_pins_ignores_invalid_lockfile(tmp_path):
     assert _parse_pip_pins(repo) == []
 
 
+def test_parse_toml_lock_pins_survives_a_directory_named_like_a_lockfile(tmp_path):
+    """A path that is not a readable file must not raise (review finding).
+
+    `exists()` is true for a directory too, so the read raised
+    IsADirectoryError out of a parser whose contract is to return `[]`.
+    """
+    from aletheore.vulnerabilities import _parse_toml_lock_pins
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "uv.lock").mkdir()
+    assert _parse_toml_lock_pins(repo, "uv.lock") == []
+
+
+def test_parse_toml_lock_pins_skips_non_pypi_sources(tmp_path):
+    """Only public-index entries are looked up on PyPI (review finding).
+
+    A package locked from git or from a private index is not the PyPI package
+    with that name, so reporting its CVE would name the wrong code.
+    """
+    from aletheore.vulnerabilities import _parse_toml_lock_pins
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "poetry.lock").write_text(
+        '[[package]]\nname = "fromgit"\nversion = "1.0.0"\n'
+        'source = { type = "git", url = "https://github.com/x/y.git" }\n'
+        '\n[[package]]\nname = "privatepkg"\nversion = "2.0.0"\n'
+        'source = { type = "legacy", url = "https://nexus.internal/simple" }\n'
+        '\n[[package]]\nname = "realpkg"\nversion = "3.0.0"\n'
+        'source = { type = "legacy", url = "https://pypi.org/simple" }\n'
+        '\n[[package]]\nname = "nosource"\nversion = "4.0.0"\n',
+        encoding="utf-8",
+    )
+    names = {name for name, _v, _e in _parse_toml_lock_pins(repo, "poetry.lock")}
+    assert names == {"realpkg", "nosource"}, names
+
+
+def test_parse_toml_lock_pins_skips_uv_git_and_private_registries(tmp_path):
+    from aletheore.vulnerabilities import _parse_toml_lock_pins
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "uv.lock").write_text(
+        '[[package]]\nname = "proj"\nversion = "0.1.0"\n'
+        'source = { virtual = "." }\n'
+        '\n[[package]]\nname = "fromgit"\nversion = "1.0.0"\n'
+        'source = { git = "https://github.com/x/y?rev=abc" }\n'
+        '\n[[package]]\nname = "frompypi"\nversion = "5.0.0"\n'
+        'source = { registry = "https://pypi.org/simple" }\n'
+        '\n[[package]]\nname = "fromprivate"\nversion = "6.0.0"\n'
+        'source = { registry = "https://nexus.internal/simple" }\n',
+        encoding="utf-8",
+    )
+    assert [name for name, _v, _e in _parse_toml_lock_pins(repo, "uv.lock")] == ["frompypi"]
+
+
 def test_parse_toml_lock_pins_returns_empty_for_missing_file(tmp_path):
     from aletheore.vulnerabilities import _parse_toml_lock_pins
     repo = tmp_path / "repo"

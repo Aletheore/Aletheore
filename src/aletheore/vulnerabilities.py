@@ -5,7 +5,9 @@ import ssl
 import time
 import tomllib
 import urllib.error
+import urllib.parse
 import urllib.request
+from urllib.parse import urlsplit
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 from pathlib import Path
 
@@ -98,6 +100,36 @@ def _parse_python_dependency_value(name: str, value: object) -> tuple[str, str, 
     return (name.lower().replace("_", "-"), cleaned, "PyPI")
 
 
+_PACKAGE_INDEX_HOSTS = frozenset({"pypi.org", "pypi.python.org", "files.pythonhosted.org"})
+
+
+def _lock_source_is_pypi(source: object) -> bool:
+    """True when a lockfile entry came from the public PyPI index.
+
+    A package locked from a git URL, a local path or a private index is not
+    something to look up on PyPI: a name collision would report a CVE against
+    the wrong code, which is worse than reporting nothing. Only the default
+    entry (no `source`) and entries whose URL host is PyPI count. The project's
+    own `virtual`/`editable` entry is handled by the caller.
+    """
+    if source is None:
+        return True
+    if not isinstance(source, dict):
+        return False
+    if any(key in source for key in ("virtual", "editable", "directory", "file", "git", "path")):
+        return False
+    kind = source.get("type")
+    if kind in ("git", "directory", "file", "url"):
+        return False
+    url = source.get("registry") or source.get("url")
+    if not isinstance(url, str):
+        # e.g. uv's `source = { registry = ... }` always carries a URL, so a
+        # missing one means we cannot tell where it came from.
+        return False
+    host = (urlsplit(url).hostname or "").lower()
+    return host in _PACKAGE_INDEX_HOSTS
+
+
 def _parse_toml_lock_pins(repo_path: Path, filename: str) -> list[tuple[str, str, str]]:
     """Pinned packages from a Poetry or uv lockfile, for PyPI.
 
@@ -117,7 +149,9 @@ def _parse_toml_lock_pins(repo_path: Path, filename: str) -> list[tuple[str, str
         return []
     try:
         data = tomllib.loads(path.read_text(encoding="utf-8", errors="ignore"))
-    except (tomllib.TOMLDecodeError, UnicodeDecodeError):
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError, OSError):
+        # OSError covers IsADirectoryError, PermissionError and a file removed
+        # between the exists() check and the read.
         return []
     pins = []
     for package in data.get("package", []):
@@ -131,6 +165,8 @@ def _parse_toml_lock_pins(repo_path: Path, filename: str) -> list[tuple[str, str
         if isinstance(source, dict) and (
                 source.get("virtual") is not None or "editable" in source):
             # The project itself, not a dependency.
+            continue
+        if not _lock_source_is_pypi(source):
             continue
         pins.append((name, version.lstrip("v"), "PyPI"))
     return pins
