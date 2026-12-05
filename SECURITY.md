@@ -3,12 +3,12 @@
 **Purpose:** Define how security issues should be reported and handled.
 **Status:** Active baseline
 **Owner:** TODO
-**Related Documents:** [.github/ISSUE_TEMPLATE/security-report.md](.github/ISSUE_TEMPLATE/security-report.md), [docs/operations/DATA-HANDLING.md](docs/operations/DATA-HANDLING.md)
+**Related Documents:** [Security tab](https://github.com/Aletheore/Aletheore/security), [docs/operations/DATA-HANDLING.md](docs/operations/DATA-HANDLING.md)
 **Last Updated:** 2026-08-10
 
 ## Purpose
 
-This document defines the current security reporting and handling process for Veridion and the hosted Aletheore service.
+This document defines the current security reporting and handling process for Aletheore and the hosted Aletheore service.
 
 ## Supported Scope
 
