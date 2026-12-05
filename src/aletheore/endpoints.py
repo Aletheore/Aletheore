@@ -4082,7 +4082,9 @@ def _codeigniter_join_path(prefix: str, path: str) -> str:
 def _extract_codeigniter_routes(source: bytes, rel_path: str) -> list[dict]:
     """CodeIgniter 4 routes in `Routes.php`: `$routes->get('items', 'Items::index')`, `add`, `match(['get', 'post'], ...)`,
     and nested `$routes->group('api', function ($routes) { ... })`. Paths have no leading slash in CI4, so `/` is prepended."""
-    text = source.decode(errors="replace")
+    raw_text = source.decode(errors="replace")
+    # Blank out // and /* ... */ comments while preserving newlines so line numbers stay accurate.
+    text = re.sub(r"/\*.*?\*/|//[^\n]*", lambda m: re.sub(r"[^\n]", " ", m.group(0)), raw_text, flags=re.S)
     groups = [(m.end() - 1, _php_brace_end(text, m.end() - 1), m.group(2)) for m in _CODEIGNITER_GROUP.finditer(text)]
     entries: list[dict] = []
 

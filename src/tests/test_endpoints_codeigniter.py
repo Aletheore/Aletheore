@@ -52,3 +52,12 @@ def test_non_codeigniter_php_file_is_ignored(tmp_path):
 $routes->get("items", "Items::index");
 """
     assert _routes(tmp_path, code, rel="other.php") == []
+
+
+def test_commented_out_routes_and_options_are_handled(tmp_path):
+    code = """<?php
+// $routes->get("old", "Old::index");
+/* $routes->post("disabled", "Disabled::create"); */
+$routes->get("items", "Items::index", ["as" => "items_list"]);
+"""
+    assert _routes(tmp_path, code) == [("GET", "/items", "Items::index")]
