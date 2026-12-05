@@ -557,6 +557,8 @@ def extract_routes(
         if method_name == "route" and named and named[0].type == "string":
             # the chain's first link: handled from the outermost verb call above
             continue
+        while obj is not None and obj.type == "parenthesized_expression" and obj.named_children:
+            obj = obj.named_children[0]  # `(new Map()).get('/key')`
         if obj is not None and obj.type == "new_expression" and not _is_router_constructor(obj, source):
             continue  # `new Map().get('/key')`: an ordinary call on an instance of a non-router class
         if named and named[0].type == "string":
