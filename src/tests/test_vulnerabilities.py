@@ -856,6 +856,58 @@ def test_parse_python_pins_reads_uv_lock_and_skips_the_project_itself(tmp_path):
     ]
 
 
+def test_parse_python_lock_pins_skips_git_and_private_registry_entries(tmp_path):
+    from aletheore.vulnerabilities import _parse_python_lock_pins
+
+    poetry_lock = tmp_path / "poetry.lock"
+    poetry_lock.write_text(
+        "[[package]]\n"
+        'name = "requests"\n'
+        'version = "2.32.3"\n'
+        "\n"
+        "[[package]]\n"
+        'name = "forked-lib"\n'
+        'version = "1.0.0"\n'
+        "\n"
+        "[package.source]\n"
+        'type = "git"\n'
+        'url = "https://github.com/example/forked-lib.git"\n'
+        'reference = "main"\n'
+        'resolved_reference = "abc123"\n'
+        "\n"
+        "[[package]]\n"
+        'name = "internal-lib"\n'
+        'version = "2.0.0"\n'
+        "\n"
+        "[package.source]\n"
+        'type = "legacy"\n'
+        'url = "https://pypi.example.com/simple"\n'
+        'reference = "private"\n'
+    )
+    uv_lock = tmp_path / "uv.lock"
+    uv_lock.write_text(
+        "version = 1\n"
+        "\n"
+        "[[package]]\n"
+        'name = "urllib3"\n'
+        'version = "2.2.3"\n'
+        'source = { registry = "https://pypi.org/simple" }\n'
+        "\n"
+        "[[package]]\n"
+        'name = "forked-lib"\n'
+        'version = "1.0.0"\n'
+        'source = { git = "https://github.com/example/forked-lib.git?rev=main#abc123" }\n'
+        "\n"
+        "[[package]]\n"
+        'name = "internal-lib"\n'
+        'version = "2.0.0"\n'
+        'source = { registry = "https://pypi.example.com/simple" }\n'
+    )
+
+    assert _parse_python_lock_pins(poetry_lock) == [("requests", "2.32.3", "PyPI")]
+    assert _parse_python_lock_pins(uv_lock) == [("urllib3", "2.2.3", "PyPI")]
+
+
 def test_parse_python_pins_invalid_lockfile_returns_nothing_from_it(tmp_path):
     from aletheore.vulnerabilities import _parse_python_lock_pins, _parse_python_pins
 

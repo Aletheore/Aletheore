@@ -204,6 +204,18 @@ def _parse_pip_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     return pins
 
 
+_PYPI_SIMPLE_INDEXES = frozenset({"https://pypi.org/simple", "https://pypi.python.org/simple"})
+
+
+def _is_pypi_lock_source(source) -> bool:
+    if not isinstance(source, dict):
+        return False
+    registry = source.get("registry")
+    if isinstance(registry, str):
+        return registry.rstrip("/").lower() in _PYPI_SIMPLE_INDEXES
+    return False
+
+
 def _parse_python_lock_pins(lock_file: Path) -> list[tuple[str, str, str]]:
     # poetry.lock and uv.lock are both TOML with repeated [[package]] tables.
     try:
@@ -220,10 +232,15 @@ def _parse_python_lock_pins(lock_file: Path) -> list[tuple[str, str, str]]:
         name, version = pkg.get("name"), pkg.get("version")
         if not isinstance(name, str) or not isinstance(version, str) or not name or not version:
             continue
-        # uv.lock lists the project itself (source = { virtual = "." } or
-        # { editable = "." }); it is not a PyPI package and must not be queried.
+        # Only PyPI packages may be queried as PyPI. poetry.lock omits the
+        # source table for PyPI and writes one (type = "git", "directory",
+        # "legacy", ...) for anything else; uv.lock writes
+        # source = { registry = "https://pypi.org/simple" } for PyPI and
+        # { git, path, directory, url, virtual, editable } or another registry
+        # otherwise (including the project itself). A git package or private
+        # fork looked up on PyPI by name would report advisories that do not apply.
         source = pkg.get("source")
-        if isinstance(source, dict) and ("virtual" in source or "editable" in source):
+        if source is not None and not _is_pypi_lock_source(source):
             continue
         pins.append((name.lower().replace("_", "-"), version, "PyPI"))
     return pins
