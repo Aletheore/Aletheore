@@ -313,6 +313,27 @@ The example pins an existing release; review and pin a commit SHA for your own d
 policy. Fork PRs can have read-only tokens: comment posting may be unavailable even when
 analysis succeeds. See [Action inputs](action.yml) and the [CLI reference](src/README.md).
 
+To use the diff in a later step, give the Action an `id` and read its `diff-json` output.
+
+```yaml
+steps:
+  - uses: Aletheore/Aletheore@v0.15.0
+    id: evidence
+    with:
+      fail-on-new-vulnerabilities: true
+      fail-on-new-layer-violations: true
+      post-pr-comment: false
+  - name: Read the JSON diff
+    env:
+      DIFF_JSON: ${{ steps.evidence.outputs.diff-json }}
+    run: printf '%s\n' "$DIFF_JSON" | jq .
+```
+
+`fail-on-new-vulnerabilities` makes the step fail on a new dependency vulnerability.
+`fail-on-new-layer-violations` makes it fail on a new layer-convention violation.
+Set `post-pr-comment` to `false` to skip posting the diff as a PR comment.
+To compare other Git refs, set `base-ref` and `head-ref`. Set `full` to `true` for the raw diff.
+
 </details>
 
 ## What the scanner understands
