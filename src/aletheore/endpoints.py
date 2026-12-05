@@ -1350,10 +1350,13 @@ def _extract_express_family_routes(
     entries = (base_extract or _extract_express_routes)(root, source, rel_path)
     koa = _koa_router_prefixes(root, source) if re.search(rb"""['"](?:@koa/router|koa-router|koa-tree-router|@koa/[\w-]*router)['"]""", source) else {}
     hono = {key[1]: prefixes for key, prefixes in (hono_prefixes or {}).items() if key[0] == rel_path}
-    if not entries or not (koa or hono):
+    # A constructor chain with basePath may not be bound to a const/let (`api = new Hono().basePath(...)`,
+    # `export default ...`, a return, an argument). Those never land in `hono`, so still walk when basePath is present.
+    if not entries or not (koa or hono or b"basePath" in source):
         return entries
     verbs = {"get", "post", "put", "delete", "patch", "head", "options", "all", "use", "route"}
     receivers: dict[int, list[str | None]] = {}
+    chain_bases: dict[int, list[str | None]] = {}  # basePath on the call's own `new Hono()` / `new OpenAPIHono()` chain
     for call in _walk_tree(root):
         if call.type != "call_expression":
             continue
@@ -1361,6 +1364,7 @@ def _extract_express_family_routes(
         prop = func.child_by_field_name("property") if func is not None and func.type == "member_expression" else None
         if prop is not None and source[prop.start_byte : prop.end_byte].decode() in verbs:
             receivers.setdefault(call.start_point[0] + 1, []).append(_js_call_receiver(call, source))  # source order
+            chain_bases.setdefault(call.start_point[0] + 1, []).append(_hono_chain_base_path(call, source))
     taken: dict[int, int] = {}
     adjusted: list[dict] = []
     for entry in entries:
@@ -1368,11 +1372,16 @@ def _extract_express_family_routes(
         index = taken.get(entry["line"], 0)  # several routes on one line take their receivers in source order
         taken[entry["line"]] = index + 1
         receiver = on_line[index] if index < len(on_line) else None
+        on_bases = chain_bases.get(entry["line"], [])
+        chain_base = on_bases[index] if index < len(on_bases) else None
         if receiver in koa:
             adjusted.append({**entry, "path": koa[receiver] + entry["path"] if entry["path"] != "/" else koa[receiver]})
         elif receiver in hono and hono[receiver] != [""]:
             for prefix in hono[receiver]:
                 adjusted.append({**entry, "path": (prefix + entry["path"]) if entry["path"] != "/" else (prefix or "/")})
+        elif chain_base:
+            # named-instance prefixes above already cover const/let; this is the unbound constructor-chain case
+            adjusted.append({**entry, "path": (chain_base + entry["path"]) if entry["path"] != "/" else (chain_base or "/")})
         else:
             adjusted.append(entry)
     return adjusted
