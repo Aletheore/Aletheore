@@ -42,6 +42,8 @@ def test_categorize_license_recognizes_permissive_spdx_identifiers_missing_from_
 def test_categorize_license_recognizes_public_domain_dedications_as_permissive():
     assert categorize_license("CC0-1.0") == "permissive"
     assert categorize_license("Public Domain") == "permissive"
+    assert categorize_license("Public-Domain") == "permissive"
+    assert categorize_license("PublicDomain") == "permissive"
 
 
 def test_categorize_license_keeps_no_grant_markers_unknown():
