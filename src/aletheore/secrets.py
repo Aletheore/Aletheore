@@ -188,8 +188,10 @@ SECRET_PATTERNS = [
         # Legacy keys are `sk-` plus exactly 48 alphanumerics. The trailing
         # boundary is required: without it a 49+ character run matched its first
         # 48 characters, which reported a false positive and redacted only part
-        # of the token.
-        r"|sk-[A-Za-z0-9]{48}(?![A-Za-z0-9_-])"
+        # of the token. It rejects only alphanumerics, not `-`/`_`, so a key
+        # followed by a separator (`sk-...-backup`) is still caught and redacted
+        # while the separator stays readable.
+        r"|sk-[A-Za-z0-9]{48}(?![A-Za-z0-9])"
     ), 0),
     (
         "generic_credential_assignment",

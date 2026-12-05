@@ -98,6 +98,24 @@ def test_find_secrets_detects_legacy_openai_key(tmp_path):
     assert result["findings"][0]["pattern"] == "openai_api_key"
 
 
+def test_find_secrets_detects_a_legacy_key_before_a_separator(tmp_path):
+    """A key followed by `-`/`_` is still a key (review follow-up).
+
+    The trailing boundary must reject a 49+ alphanumeric run (which would be
+    truncated), but not a separator: `sk-<48>-backup` is redacted rather than
+    leaking the whole value.
+    """
+    body = "aB3dE5gH7jK9mN1pQ3sT5vX7zA9cE1gI3kM5oQ7sUdF9hJ1l"
+    assert len(body) == 48, body
+    for index, suffix in enumerate(("-backup", "_backup")):
+        repo = tmp_path / f"case{index}"
+        repo.mkdir()
+        (repo / "config.py").write_text(f'x = "sk-{body}{suffix}"\n')
+        result = find_secrets(repo)
+        assert len(result["findings"]) == 1, (suffix, result["findings"])
+        assert result["findings"][0]["pattern"] == "openai_api_key"
+
+
 def test_find_secrets_keeps_stripe_keys_distinct_from_openai(tmp_path):
     """Stripe's `sk_live_` must keep its own pattern; it is not an OpenAI key."""
     repo = tmp_path / "repo"
