@@ -71,3 +71,19 @@ def test_prefix_call_on_a_non_router_in_a_file_without_koa_is_ignored(tmp_path):
 def test_two_routes_on_one_line_each_get_their_own_receiver(tmp_path):
     code = "import { Hono } from 'hono'\nconst app = new Hono()\nconst api = new Hono().basePath('/v1')\napp.get('/a', h); api.get('/b', h)\napp.route('/api', api)\n"
     assert _routes(tmp_path, {"i.ts": code}) == [("GET", "/a"), ("GET", "/api/v1/b")]
+
+
+def test_constructor_calls_that_are_not_routers_are_not_routes(tmp_path):
+    code = """const m = new Map().get("/key")
+const v = new URLSearchParams(location.search).get("/name")
+const h = new Headers({ a: "b" }).get("/content-type")
+"""
+    assert _routes(tmp_path, {"fp.ts": code}) == []
+
+
+def test_hono_and_elysia_new_expressions_still_yield_routes(tmp_path):
+    code = """import { Hono } from 'hono'
+new Hono().get("/a", (c) => c.text('a'))
+new Elysia().get("/b", () => 'b')
+"""
+    assert _routes(tmp_path, {"app.ts": code}) == [("GET", "/a"), ("GET", "/b")]
