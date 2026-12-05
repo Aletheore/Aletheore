@@ -23,12 +23,11 @@ describe("hallbook launch switch", () => {
     expect(navLinks.map((l) => l.href)).not.toContain("/hallbook");
   });
 
-  it("adds Hallbook to the nav once launched, in the same place as before", async () => {
+  it("adds Hallbook to the More menu once launched", async () => {
     vi.stubEnv("NEXT_PUBLIC_HALLBOOK_LAUNCHED", "1");
-    const { navLinks } = await load();
-    const hrefs = navLinks.map((l) => l.href);
-    expect(hrefs).toContain("/hallbook");
-    expect(hrefs.indexOf("/hallbook")).toBe(hrefs.indexOf("/developers") + 1);
+    const { navLinks, moreLinks } = await load();
+    expect(navLinks.map((l) => l.href)).toContain("/hallbook");
+    expect(moreLinks.map((l) => l.href)).toContain("/hallbook");
   });
 
   it("the page stays a known route either way, so a direct visit works", async () => {
