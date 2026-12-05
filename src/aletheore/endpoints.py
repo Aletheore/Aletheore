@@ -4079,13 +4079,53 @@ def _codeigniter_join_path(prefix: str, path: str) -> str:
     return "/" + "/".join(parts) if parts else "/"
 
 
+def _codeigniter_blank_comments(text: str) -> str:
+    """Blank PHP `//`, `#` (outside `#[` attributes), and `/* ... */` comments while preserving string literals and newlines."""
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    quote = ""
+    while i < n:
+        ch = text[i]
+        if quote:
+            out.append(ch)
+            if ch == "\\" and i + 1 < n:
+                out.append(text[i + 1])
+                i += 2
+                continue
+            if ch == quote:
+                quote = ""
+            i += 1
+        elif ch in ("'", '"'):
+            quote = ch
+            out.append(ch)
+            i += 1
+        elif text.startswith("//", i) or (ch == "#" and not text.startswith("#[", i)):
+            while i < n and text[i] != "\n":
+                out.append(" ")
+                i += 1
+        elif text.startswith("/*", i):
+            while i < n and not text.startswith("*/", i):
+                out.append("\n" if text[i] == "\n" else " ")
+                i += 1
+            if i < n:
+                out.extend((" ", " "))
+                i += 2
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out)
+
+
 def _extract_codeigniter_routes(source: bytes, rel_path: str) -> list[dict]:
     """CodeIgniter 4 routes in `Routes.php`: `$routes->get('items', 'Items::index')`, `add`, `match(['get', 'post'], ...)`,
     and nested `$routes->group('api', function ($routes) { ... })`. Paths have no leading slash in CI4, so `/` is prepended."""
-    raw_text = source.decode(errors="replace")
-    # Blank out // and /* ... */ comments while preserving newlines so line numbers stay accurate.
-    text = re.sub(r"/\*.*?\*/|//[^\n]*", lambda m: re.sub(r"[^\n]", " ", m.group(0)), raw_text, flags=re.S)
-    groups = [(m.end() - 1, _php_brace_end(text, m.end() - 1), m.group(2)) for m in _CODEIGNITER_GROUP.finditer(text)]
+    text = _codeigniter_blank_comments(source.decode(errors="replace"))
+    groups = [
+        (start, end, m.group(2))
+        for m in _CODEIGNITER_GROUP.finditer(text)
+        if (start := m.end() - 1) < (end := _php_brace_end(text, start))
+    ]
     entries: list[dict] = []
 
     def group_prefix(pos: int) -> str:

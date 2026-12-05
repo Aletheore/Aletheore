@@ -57,7 +57,8 @@ $routes->get("items", "Items::index");
 def test_commented_out_routes_and_options_are_handled(tmp_path):
     code = """<?php
 // $routes->get("old", "Old::index");
+# $routes->delete("hash_old", "Old::delete");
 /* $routes->post("disabled", "Disabled::create"); */
-$routes->get("items", "Items::index", ["as" => "items_list"]);
+$routes->get("items", "Items::index", ["as" => "items_list", "origin" => "https://example.com"]);
 """
     assert _routes(tmp_path, code) == [("GET", "/items", "Items::index")]
