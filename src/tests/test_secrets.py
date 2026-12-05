@@ -110,6 +110,34 @@ def test_find_secrets_keeps_stripe_keys_distinct_from_openai(tmp_path):
     assert result["findings"][0]["pattern"] == "stripe_key"
 
 
+def test_find_secrets_detects_openai_service_account_keys(tmp_path):
+    """Purpose segments other than `proj-` are OpenAI keys too (review finding 2)."""
+    body = "aB3dE5gH7jK9mN1pQ3sT5vX7zA9cE1gI3kM5oQ7sUdF9hJ1l"
+    for purpose in ("svcacct", "admin"):
+        repo = tmp_path / purpose
+        repo.mkdir()
+        key = "-".join(("sk", purpose, body))
+        (repo / "config.py").write_text(f'x = "{key}"\n')
+        result = find_secrets(repo)
+        assert len(result["findings"]) == 1, (purpose, result["findings"])
+        assert result["findings"][0]["pattern"] == "openai_api_key"
+
+
+def test_find_secrets_does_not_truncate_a_longer_sk_run(tmp_path):
+    """A 49+ character run is not a legacy 48-character key (review finding 1).
+
+    Without a trailing boundary the pattern matched the first 48 characters and
+    reported a false positive, redacting only part of the token.
+    """
+    body = "aB3dE5gH7jK9mN1pQ3sT5vX7zA9cE1gI3kM5oQ7sUdF9hJ1l"
+    assert len(body) == 48, body
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "config.py").write_text(f'x = "sk-{body}X"\n')
+    result = find_secrets(repo)
+    assert result["findings"] == []
+
+
 def test_find_secrets_does_not_match_a_truncated_sk_prefix(tmp_path):
     """`sk-` with nothing after it is not a credential."""
     repo = tmp_path / "repo"

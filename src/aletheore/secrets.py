@@ -182,7 +182,15 @@ SECRET_PATTERNS = [
     # `-` there would also swallow `sk-proj-...` and `sk-ant-...`, which have their
     # own entries above and keep a more specific `pattern` name in the finding.
     ("anthropic_api_key", re.compile(r"sk-ant-[A-Za-z0-9_-]{20,}"), 0),
-    ("openai_api_key", re.compile(r"sk-(?:proj-[A-Za-z0-9_-]{20,}|[A-Za-z0-9]{48})"), 0),
+    ("openai_api_key", re.compile(
+        # Current keys carry a purpose segment: sk-proj-..., sk-svcacct-..., sk-admin-...
+        r"sk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])"
+        # Legacy keys are `sk-` plus exactly 48 alphanumerics. The trailing
+        # boundary is required: without it a 49+ character run matched its first
+        # 48 characters, which reported a false positive and redacted only part
+        # of the token.
+        r"|sk-[A-Za-z0-9]{48}(?![A-Za-z0-9_-])"
+    ), 0),
     (
         "generic_credential_assignment",
         re.compile(
