@@ -1048,3 +1048,72 @@ def test_a_failed_secrets_scan_does_not_cache_the_unscanned_file_as_clean(tmp_pa
     assert len(result["findings"]) == 1
     assert result["findings"][0]["path"] == "config.py"
     assert (tmp_path / "repo" / ".aletheore" / "file-cache.db").exists()  # the cache really was in play
+
+def test_find_secrets_detects_gitlab_huggingface_sendgrid_and_digitalocean_tokens(tmp_path):
+    import random
+    import string
+
+    rng = random.Random(42)
+    alnum_dash_underscore = string.ascii_letters + string.digits + "-_"
+
+    gitlab = "glpat-" + "".join(rng.choice(alnum_dash_underscore) for _ in range(20))
+    huggingface = "hf_" + "".join(rng.choice(string.ascii_letters) for _ in range(34))
+    sendgrid = (
+        "SG."
+        + "".join(rng.choice(alnum_dash_underscore) for _ in range(22))
+        + "."
+        + "".join(rng.choice(alnum_dash_underscore) for _ in range(43))
+    )
+    digitalocean = "dop_v1_" + "".join(rng.choice("0123456789abcdef") for _ in range(64))
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "app.py").write_text(
+        f'x = "{gitlab}"\n'
+        f'y = "{huggingface}"\n'
+        f'z = "{sendgrid}"\n'
+        f'w = "{digitalocean}"\n'
+    )
+
+    findings = find_secrets(repo)["findings"]
+    by_pattern = {f["pattern"]: f for f in findings}
+
+    assert set(by_pattern.keys()) == {
+        "gitlab_token",
+        "huggingface_token",
+        "sendgrid_key",
+        "digitalocean_token",
+    }
+    assert all(f["likely_placeholder"] is False for f in findings)
+
+
+def test_find_secrets_ignores_near_misses_for_provider_tokens(tmp_path):
+    import random
+    import string
+
+    rng = random.Random(99)
+    alnum_dash_underscore = string.ascii_letters + string.digits + "-_"
+
+    short_gitlab = "glpat-" + "".join(rng.choice(alnum_dash_underscore) for _ in range(19))
+    short_hf = "hf_" + "".join(rng.choice(string.ascii_letters) for _ in range(33))
+    short_sendgrid = (
+        "SG."
+        + "".join(rng.choice(alnum_dash_underscore) for _ in range(21))
+        + "."
+        + "".join(rng.choice(alnum_dash_underscore) for _ in range(43))
+    )
+    short_do = "dop_v1_" + "".join(rng.choice("0123456789abcdef") for _ in range(63))
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "near_misses.py").write_text(
+        'model_name = "hf_model"\n'
+        f'a = "{short_gitlab}"\n'
+        f'b = "{short_hf}"\n'
+        f'c = "{short_sendgrid}"\n'
+        f'd = "{short_do}"\n'
+    )
+
+    result = find_secrets(repo)
+
+    assert result["findings"] == []

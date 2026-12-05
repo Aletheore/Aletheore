@@ -164,6 +164,10 @@ SECRET_PATTERNS = [
     ("private_key_header", re.compile(r"-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----"), 0),
     ("slack_token", re.compile(r"xox[baprs]-[A-Za-z0-9-]{10,}"), 0),
     ("google_api_key", re.compile(r"AIza[0-9A-Za-z_-]{35}"), 0),
+    ("gitlab_token", re.compile(r"\bglpat-[A-Za-z0-9_-]{20}\b"), 0),
+    ("huggingface_token", re.compile(r"\bhf_[A-Za-z]{34}\b"), 0),
+    ("sendgrid_key", re.compile(r"\bSG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}\b"), 0),
+    ("digitalocean_token", re.compile(r"\bdop_v1_[0-9a-f]{64}\b"), 0),
     (
         "generic_credential_assignment",
         re.compile(
