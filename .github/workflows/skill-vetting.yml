@@ -22,6 +22,12 @@ on:
       - "src/tests/test_skill_vetting*.py"
       - ".github/workflows/skill-vetting.yml"
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # Only a pull request supersedes itself: a push to master (or a release run)
+  # must always finish, so an earlier commit's result is never lost.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
