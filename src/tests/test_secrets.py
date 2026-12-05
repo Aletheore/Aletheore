@@ -12,7 +12,11 @@ from aletheore.secrets import find_secrets, load_secrets_baseline
     ("pattern_name", "prefix_parts", "lengths", "alphabet", "separator"),
     [
         ("gitlab_token", ("gl", "pat-"), (20,), string.ascii_letters + string.digits + "_-", ""),
-        ("huggingface_token", ("h", "f_"), (34,), string.ascii_letters, ""),
+        ("gitlab_token", ("gl", "ft-"), (20,), string.ascii_letters + string.digits + "_-", ""),
+        ("gitlab_token", ("gl", "so-"), (20,), string.ascii_letters + string.digits + "_-", ""),
+        ("gitlab_token", ("gl", "rt-"), (20,), string.ascii_letters + string.digits + "_-", ""),
+        ("gitlab_token", ("gl", "dt-"), (20,), string.ascii_letters + string.digits + "_-", ""),
+        ("huggingface_token", ("h", "f_"), (34,), string.ascii_letters + string.digits, ""),
         ("sendgrid_key", ("S", "G."), (22, 43), string.ascii_letters + string.digits + "_-", "."),
         ("digitalocean_token", ("dop", "_v1_"), (64,), string.hexdigits[:16], ""),
     ],
