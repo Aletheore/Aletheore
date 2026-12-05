@@ -463,6 +463,21 @@ def resolve(all_facts: list[dict]):
     return final, unresolved, resolved_sites, receiver_node
 
 
+_ROUTER_CLASSES = frozenset({"Hono", "OpenAPIHono", "Elysia", "Router", "KoaRouter", "FastifyRouter"})
+
+
+def _is_router_constructor(new_node: Node, source: bytes) -> bool:
+    """True when `new X(...)` builds a known router class (`Hono`, `Elysia`, `Router`, also as `express.Router`)."""
+    ctor = new_node.child_by_field_name("constructor")
+    if ctor is None:
+        return False
+    if ctor.type == "member_expression":
+        ctor = ctor.child_by_field_name("property")
+        if ctor is None:
+            return False
+    return _text(source, ctor) in _ROUTER_CLASSES
+
+
 def extract_routes(
     root: Node, source: bytes, rel_path: str, prefixes: dict, unresolved_nodes: set, resolved_sites: set,
     receiver_node, helpers,
@@ -542,6 +557,8 @@ def extract_routes(
         if method_name == "route" and named and named[0].type == "string":
             # the chain's first link: handled from the outermost verb call above
             continue
+        if obj is not None and obj.type == "new_expression" and not _is_router_constructor(obj, source):
+            continue  # `new Map().get('/key')`: an ordinary call on an instance of a non-router class
         if named and named[0].type == "string":
             path = string_text(named[0], source)
             if not looks_like_path(path):
