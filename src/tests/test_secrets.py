@@ -1,7 +1,47 @@
 import json
+import secrets
+import string
+
+import pytest
 
 import aletheore.secrets as secrets_module
 from aletheore.secrets import find_secrets, load_secrets_baseline
+
+
+@pytest.mark.parametrize(
+    ("pattern_name", "prefix_parts", "lengths", "alphabet", "separator"),
+    [
+        ("gitlab_token", ("gl", "pat-"), (20,), string.ascii_letters + string.digits + "_-", ""),
+        ("gitlab_token", ("gl", "ft-"), (20,), string.ascii_letters + string.digits + "_-", ""),
+        ("gitlab_token", ("gl", "so-"), (20,), string.ascii_letters + string.digits + "_-", ""),
+        ("gitlab_token", ("gl", "rt-"), (20,), string.ascii_letters + string.digits + "_-", ""),
+        ("gitlab_token", ("gl", "dt-"), (20,), string.ascii_letters + string.digits + "_-", ""),
+        ("huggingface_token", ("h", "f_"), (34,), string.ascii_letters + string.digits, ""),
+        ("sendgrid_key", ("S", "G."), (22, 43), string.ascii_letters + string.digits + "_-", "."),
+        ("digitalocean_token", ("dop", "_v1_"), (64,), string.hexdigits[:16], ""),
+    ],
+)
+def test_provider_token_detection_and_near_misses(
+    tmp_path, pattern_name, prefix_parts, lengths, alphabet, separator
+):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    parts = ["".join(secrets.choice(alphabet) for _ in range(length)) for length in lengths]
+    value = "".join(prefix_parts) + separator.join(parts)
+    (repo / "config.txt").write_text(
+        f"x = {value}\n"
+        f"https://example.org/{value}\n"
+        f"x = {value[:-1]}\n"
+        f"x = {value}A\n"
+        "hf_model = 1\n"
+        f"API_TOKEN = {value}\n"
+    )
+    findings = find_secrets(repo)["findings"]
+    assert [(f["line"], f["pattern"]) for f in findings] == [
+        (1, pattern_name), (2, pattern_name), (6, pattern_name)
+    ]
+    assert all(f["match_preview"].startswith("sha256:") for f in findings)
+    assert all(value not in f["match_preview"] for f in findings)
 
 
 def test_find_secrets_detects_aws_key(tmp_path):
