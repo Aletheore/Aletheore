@@ -1,0 +1,34 @@
+rules:
+  - id: ruby-marshal-load-untrusted
+    languages: [ruby]
+    severity: ERROR
+    metadata:
+      category: security
+      cwe:
+        "CWE-502: Deserialization of Untrusted Data"
+      confidence: MEDIUM
+      references:
+        - https://ruby-doc.org/core/Marshal.html
+        - https://owasp.org/www-community/vulnerabilities/Deserialization_of_untrusted_data
+    message: >
+      Marshal.load/restore on data that came from a request, cookie or file can
+      revive arbitrary Ruby objects whose initialization runs code. Prefer JSON,
+      or sign the payload and verify the signature before loading it.
+    patterns:
+      - pattern-either:
+          - pattern: Marshal.load($ARG, ...)
+          - pattern: Marshal.restore($ARG, ...)
+      - metavariable-pattern:
+          metavariable: $ARG
+          patterns:
+            - pattern-either:
+                - pattern: params
+                - pattern: params[...]
+                - pattern: params.$FIELD
+                - pattern: request
+                - pattern: request.$FIELD
+                - pattern: request.$FIELD(...)
+                - pattern: cookies
+                - pattern: cookies[...]
+                - pattern: cookies.$FIELD
+                - pattern: File.read(...)
