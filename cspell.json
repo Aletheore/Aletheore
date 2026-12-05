@@ -35,6 +35,7 @@
     "certifi",
     "hallbook",
     "npmjs",
+    "npmrc",
     "hardlinked",
     "monkeypatch",
     "setattr",

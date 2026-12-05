@@ -1,7 +1,26 @@
+import base64
 import json
+import random
+import string
 
 import aletheore.secrets as secrets_module
 from aletheore.secrets import find_secrets, load_secrets_baseline
+
+_ALNUM_ALPHABET = string.ascii_letters + string.digits
+_BASE64URL_ALPHABET = _ALNUM_ALPHABET + "-_"
+
+
+def _random_token(rng: random.Random, length: int, alphabet: str = _ALNUM_ALPHABET) -> str:
+    return "".join(rng.choice(alphabet) for _ in range(length))
+
+
+def _macaroon_header(host: str) -> str:
+    """The stable part of a PyPI publish token: base64url of the macaroon's
+    first bytes (0x02 0x01), the host's length and the host itself. Kept here
+    rather than spelled out per host so the TestPyPI case shows what differs."""
+    blob = bytes([0x02, 0x01, len(host)]) + host.encode()
+    return base64.urlsafe_b64encode(blob).decode().rstrip("=")
+
 
 
 def test_find_secrets_detects_aws_key(tmp_path):
@@ -676,6 +695,91 @@ def test_find_secrets_detects_fine_grained_github_and_sts_aws_tokens(tmp_path):
 
     patterns = {finding["pattern"] for finding in find_secrets(repo)["findings"]}
     assert patterns == {"github_token", "aws_access_key_id"}
+
+
+def test_find_secrets_detects_npm_and_pypi_publish_tokens(tmp_path):
+    # The tokens are generated here rather than written out as literals: a
+    # realistic-looking publish token in a repository is exactly what GitHub's
+    # push protection and this scanner's own history scan exist to block, and
+    # a fixed seed still keeps the test deterministic.
+    # The helper reproduces the prefix every real token carries; the familiar
+    # pypi-AgEIcHlwaS5vcmc is what it yields for pypi.org.
+    assert _macaroon_header("pypi.org") == "AgEIcHlwaS5vcmc"
+    rng = random.Random(1363)
+    npm_token = "npm_" + _random_token(rng, 36)
+    pypi_token = "pypi-" + _macaroon_header("pypi.org") + _random_token(rng, 110, _BASE64URL_ALPHABET)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    # Neither line names the value: no TOKEN=/API_KEY= beside it, so only a
+    # format-specific pattern can catch them (issue #1363's own repro).
+    (repo / "publish.sh").write_text(f"x = {npm_token}\n")
+    (repo / "index-url.txt").write_text(f"x = {pypi_token}\n")
+
+    findings = find_secrets(repo)["findings"]
+
+    assert sorted((finding["path"], finding["line"], finding["pattern"]) for finding in findings) == [
+        ("index-url.txt", 1, "pypi_token"),
+        ("publish.sh", 1, "npm_token"),
+    ]
+    # A real token is not a placeholder, and the generic assignment pattern
+    # must not report the same value a second time under its own name.
+    assert all(finding["likely_placeholder"] is False for finding in findings)
+
+
+def test_find_secrets_detects_npm_and_pypi_tokens_inside_a_url(tmp_path):
+    # Where these tokens actually leak: pasted into a registry URL or a shell
+    # command, surrounded by punctuation rather than sitting alone on a line.
+    rng = random.Random(42)
+    npm_token = "npm_" + _random_token(rng, 36)
+    pypi_token = "pypi-" + _macaroon_header("pypi.org") + _random_token(rng, 90, _BASE64URL_ALPHABET)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "notes.md").write_text(
+        f"registry={{\"_authToken\":\"{npm_token}\"}}\n"
+        f"pip install --index-url https://__token__:{pypi_token}@upload.pypi.org/legacy/\n"
+    )
+
+    patterns = [finding["pattern"] for finding in find_secrets(repo)["findings"]]
+
+    assert patterns == ["npm_token", "pypi_token"]
+
+
+def test_find_secrets_detects_a_testpypi_publish_token(tmp_path):
+    # TestPyPI tokens encode testpypi.org rather than pypi.org, so only the
+    # "AgE" start is shared with a pypi.org token - a pattern anchored on the
+    # longer pypi.org prefix misses every TestPyPI token.
+    rng = random.Random(1358)
+    token = "pypi-" + _macaroon_header("testpypi.org") + _random_token(rng, 100, _BASE64URL_ALPHABET)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "publish.sh").write_text(f"x = {token}\n")
+
+    findings = find_secrets(repo)["findings"]
+
+    assert [(finding["pattern"], finding["path"]) for finding in findings] == [("pypi_token", "publish.sh")]
+    assert findings[0]["likely_placeholder"] is False
+
+
+def test_find_secrets_ignores_npm_and_pypi_near_misses(tmp_path):
+    # Shapes that only resemble a token: npm's own script/variable names, a
+    # run one character short of npm's 36, a name that merely ends in "npm_",
+    # the bare PyPI header, a documentation example truncated with "..." (which
+    # leaves no base64url run), and an ordinary package name starting pypi-.
+    rng = random.Random(7)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "package.json").write_text(
+        json.dumps({"scripts": {"npm_install": "npm ci", "npm_run_tests": "npm test"}}) + "\n"
+    )
+    (repo / "short.js").write_text(f"x = npm_{_random_token(rng, 35)}\n")
+    (repo / "prefixed.js").write_text(f"x = mynpm_{_random_token(rng, 36)}\n")
+    (repo / "names.md").write_text(
+        "The header is pypi-AgEIcHlwaS5vcmc and the body varies.\n"
+        "For example: pypi-AgEIcHlwaS5vcmc...\n"
+        "Packages: pypi-simple-html-parser, pypi-json-api-client\n"
+    )
+
+    assert find_secrets(repo)["findings"] == []
 
 
 def test_find_secrets_ignores_ignored_dirs_and_binary_extensions(tmp_path):
