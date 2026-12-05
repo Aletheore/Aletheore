@@ -77,6 +77,7 @@ def test_constructor_calls_that_are_not_routers_are_not_routes(tmp_path):
     code = """const m = new Map().get("/key")
 const v = new URLSearchParams(location.search).get("/name")
 const h = new Headers({ a: "b" }).get("/content-type")
+const p = (new Map()).get("/paren")
 """
     assert _routes(tmp_path, {"fp.ts": code}) == []
 
