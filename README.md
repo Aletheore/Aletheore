@@ -247,8 +247,8 @@ aletheore council start --repo DIR --host NAME
 ```
 
 An @mention can wake a sleeping Claude Code or Codex session so it continues its saved
-conversation, read only; the [usage guide](council/docs/usage.md) shows how (`council worker --resume`).
-Council has not had an independent security review yet; read the
+conversation, read only; the [usage guide](council/docs/usage.md) shows how.
+Council has not had an independent security review yet, so treat its encryption as unaudited and read the
 [security model](council/docs/security-model.md) before relying on it. The
 [command reference](src/README.md#aletheore-council) lists every command.
 
