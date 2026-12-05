@@ -722,6 +722,22 @@ def _looks_like_alembic_versions_file(path: Path) -> bool:
         return False
 
 
+def _has_drizzle_marker(directory: Path, repo_path: Path) -> bool:
+    """A Drizzle output directory must have a marker in its project ancestry."""
+    while True:
+        if any(p.is_file() for p in directory.glob("drizzle.config.*")):
+            return True
+        try:
+            dependencies = _npm_dependencies(directory)
+        except (AttributeError, TypeError):
+            dependencies = {}
+        if {"drizzle-orm", "drizzle-kit"} & dependencies.keys():
+            return True
+        if directory == repo_path or directory.parent == directory:
+            return False
+        directory = directory.parent
+
+
 def _detect_migration_directories(repo_path: Path, pruned_tree=None) -> list[dict]:
     results: list[dict] = []
     # Materialized to a list (not left as a generator) even when the
@@ -743,6 +759,14 @@ def _detect_migration_directories(repo_path: Path, pruned_tree=None) -> list[dic
             {"path": path.relative_to(repo_path).as_posix(), "file_count": file_count}
         )
 
+    # Drizzle Kit's default output is named "drizzle", which by itself is
+    # too generic. Require a configuration file or dependency in the same
+    # project (or an ancestor) before treating it as SQL migrations.
+    for path, is_dir in pruned_tree:
+        if not is_dir or path.name != "drizzle" or not _has_drizzle_marker(path.parent, repo_path):
+            continue
+        file_count = sum(1 for f in path.iterdir() if f.is_file() and f.suffix == ".sql")
+        results.append({"path": path.relative_to(repo_path).as_posix(), "file_count": file_count})
     # Alembic's own generator names the migrations directory "alembic" by
     # default, but real projects very commonly rename it - Apache Superset
     # (a large, well-known real repo) uses migrations/versions, not

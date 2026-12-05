@@ -474,6 +474,54 @@ def test_detect_database_finds_generic_migrations_directory(tmp_path):
     assert result["migration_directories"] == [{"path": "migrations", "file_count": 2}]
 
 
+def test_detect_drizzle_migrations_and_extract_schema_with_config(tmp_path):
+    from aletheore.schema_map import extract_schema
+    repo = tmp_path / "repo"
+    drizzle = repo / "drizzle"
+    drizzle.mkdir(parents=True)
+    (repo / "drizzle.config.ts").write_text("export default {};\n")
+    (drizzle / "0000_init.sql").write_text(
+        'CREATE TABLE "users" ("id" serial PRIMARY KEY NOT NULL, "email" text NOT NULL);'
+    )
+    dirs = detect_database(repo)["migration_directories"]
+    assert dirs == [{"path": "drizzle", "file_count": 1}]
+    schema = extract_schema(repo, [item["path"] for item in dirs])
+    assert [table["name"] for table in schema["tables"]] == ["users"]
+    assert [column["name"] for column in schema["tables"][0]["columns"]] == ["id", "email"]
+
+
+def test_detect_drizzle_migrations_with_dependency_in_nested_project(tmp_path):
+    repo = tmp_path / "repo"
+    project = repo / "packages" / "app"
+    drizzle = project / "drizzle"
+    drizzle.mkdir(parents=True)
+    (project / "package.json").write_text(json.dumps({"devDependencies": {"drizzle-kit": "^1.0"}}))
+    (drizzle / "0000_init.sql").write_text("CREATE TABLE users (id INT);")
+    assert detect_database(repo)["migration_directories"] == [
+        {"path": "packages/app/drizzle", "file_count": 1}
+    ]
+
+
+def test_detect_drizzle_migrations_with_orm_dependency_and_relative_repo_path(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    drizzle = repo / "drizzle"
+    drizzle.mkdir(parents=True)
+    (repo / "package.json").write_text(json.dumps({"dependencies": {"drizzle-orm": "^1.0"}}))
+    (drizzle / "0000_init.sql").write_text("CREATE TABLE users (id INT);")
+    monkeypatch.chdir(tmp_path)
+    assert detect_database(Path("repo"))["migration_directories"] == [
+        {"path": "drizzle", "file_count": 1}
+    ]
+
+
+def test_ignore_unrelated_drizzle_directory_without_marker(tmp_path):
+    repo = tmp_path / "repo"
+    drizzle = repo / "drizzle"
+    drizzle.mkdir(parents=True)
+    (drizzle / "0000_init.sql").write_text("CREATE TABLE users (id INT);")
+    assert detect_database(repo)["migration_directories"] == []
+
+
 def test_detect_database_finds_flyway_style_singular_migration_directory(tmp_path):
     """Found via real-repo stress testing (killbill, a real Java/Flyway
     billing platform): "migration" (singular) is Flyway's own documented
