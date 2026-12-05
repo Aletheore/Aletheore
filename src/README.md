@@ -331,6 +331,7 @@ There are fourteen distinct `--agent` values:
 | Mistral | `mistral-vibe` | `mistral` |
 | xAI | `grok-build` | `grok` |
 | Cursor | `cursor_agent` | — |
+| DeepSeek | — | `deepseek` |
 | Provider-agnostic/local | `opencode` | `ollama` |
 
 CLI adapters require that the vendor's own CLI is installed and already authenticated. They

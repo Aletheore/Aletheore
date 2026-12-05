@@ -1438,6 +1438,34 @@ def test_known_adapters_includes_every_provider():
     }
 
 
+def test_readme_documents_every_known_adapter():
+    import re
+    from pathlib import Path
+
+    from aletheore.cli import KNOWN_ADAPTERS
+
+    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+    header = "| Provider family | CLI adapter | API/local adapter |"
+    assert header in readme
+    table_lines = []
+    in_table = False
+    for line in readme.splitlines():
+        if line.strip() == header:
+            in_table = True
+            continue
+        if in_table:
+            if not line.lstrip().startswith("|"):
+                break
+            if set(line.replace("|", "").replace("-", "").strip()) == set():
+                continue
+            table_lines.append(line)
+
+    documented = [name for row in table_lines for name in re.findall(r"`([^`]+)`", row)]
+    known = {a.name for a in KNOWN_ADAPTERS}
+    assert len(documented) == len(known)
+    assert set(documented) == known
+
+
 def test_audit_shows_consent_prompt_for_api_based_adapter_and_proceeds_on_yes(tmp_path):
     repo = tmp_path
     (repo / "main.py").write_text("x = 1\n")
