@@ -732,12 +732,13 @@ def _detect_migration_directories(repo_path: Path, pruned_tree=None) -> list[dic
     for path, is_dir in pruned_tree:
         if not is_dir:
             continue
-        if path.name not in MIGRATION_DIR_NAME_MARKERS:
+        if path.name.lower() not in MIGRATION_DIR_NAME_MARKERS:
             continue
         file_count = sum(
             1
             for f in path.iterdir()
-            if f.is_file() and f.suffix in (".py", ".sql", ".js", ".ts", ".rb")
+            if f.is_file()
+            and f.suffix.lower() in (".py", ".sql", ".js", ".ts", ".rb", ".php", ".cs")
         )
         results.append(
             {"path": path.relative_to(repo_path).as_posix(), "file_count": file_count}
