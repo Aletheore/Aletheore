@@ -1641,6 +1641,73 @@ def test_parse_yarn_lock_pins_reads_yarn_berry_blocks_and_skips_workspaces(tmp_p
     ]
 
 
+def test_parse_yarn_lock_pins_skips_entries_that_do_not_come_from_the_registry(tmp_path):
+    from aletheore.vulnerabilities import _parse_yarn_lock_pins
+
+    # A local, git or tarball package has a version of its own, but it is not
+    # that version of the registry package with the same name.
+    berry = tmp_path / "berry.lock"
+    berry.write_text(
+        "__metadata:\n  version: 8\n\n"
+        '"local-pkg@file:../local-pkg::locator=app%40workspace%3A.":\n  version: 1.0.0\n\n'
+        '"linked@link:../linked::locator=app%40workspace%3A.":\n  version: 0.0.0-use.local\n\n'
+        '"portal-pkg@portal:../portal-pkg::locator=app%40workspace%3A.":\n  version: 2.0.0\n\n'
+        '"git-pkg@https://github.com/user/git-pkg.git#commit=abc":\n  version: 3.0.0\n\n'
+        '"tar-pkg@https://example.com/tar-pkg-4.0.0.tgz":\n  version: 4.0.0\n\n'
+        '"left-pad@patch:left-pad@npm%3A1.3.0#./left-pad.patch::version=1.3.0&hash=abc":\n  version: 1.3.0\n\n'
+        '"left-pad@npm:1.3.0":\n  version: 1.3.0\n  resolution: "left-pad@npm:1.3.0"\n\n'
+        '"pad-alias@npm:left-pad@1.1.3":\n  version: 1.1.3\n  resolution: "left-pad@npm:1.1.3"\n\n'
+        '"scoped-alias@npm:@babel/core@^7.24.0":\n  version: 7.24.0\n  resolution: "@babel/core@npm:7.24.0"\n'
+    )
+    assert sorted(_parse_yarn_lock_pins(berry)) == [
+        ("@babel/core", "7.24.0", "npm"),
+        ("left-pad", "1.1.3", "npm"),
+        ("left-pad", "1.3.0", "npm"),
+    ]
+
+    v1 = tmp_path / "v1.lock"
+    v1.write_text(
+        "# yarn lockfile v1\n\n"
+        '"local-pkg@file:../local-pkg":\n  version "1.0.0"\n\n'
+        '"git-pkg@git+https://github.com/user/git-pkg.git":\n  version "3.0.0"\n\n'
+        'short-pkg@user/short-pkg:\n  version "5.0.0"\n\n'
+        '"tar-pkg@https://example.com/tar-pkg-4.0.0.tgz":\n  version "4.0.0"\n\n'
+        '"pad-alias@npm:left-pad@1.1.3":\n  version "1.1.3"\n\n'
+        '"range-pkg@>= 1.0.0 < 2", range-pkg@latest:\n  version "1.4.0"\n'
+    )
+    assert sorted(_parse_yarn_lock_pins(v1)) == [
+        ("left-pad", "1.1.3", "npm"),
+        ("range-pkg", "1.4.0", "npm"),
+    ]
+
+
+def test_parse_pnpm_lock_pins_reads_an_aliased_dependency_under_its_real_name(tmp_path):
+    from aletheore.vulnerabilities import _parse_pnpm_lock_pins
+
+    # Written by `pnpm add pad-alias@npm:left-pad@1.3.0` (pnpm 9): the alias
+    # only appears under "importers:", "packages:" is keyed by the real name.
+    lock = tmp_path / "pnpm-lock.yaml"
+    lock.write_text(
+        "lockfileVersion: '9.0'\n\nimporters:\n\n  .:\n    dependencies:\n      pad-alias:\n"
+        "        specifier: npm:left-pad@1.3.0\n        version: left-pad@1.3.0\n\n"
+        "packages:\n\n  left-pad@1.3.0:\n    resolution: {integrity: sha512-bbb}\n\n"
+        "snapshots:\n\n  left-pad@1.3.0: {}\n"
+    )
+
+    assert _parse_pnpm_lock_pins(lock) == [("left-pad", "1.3.0", "npm")]
+
+
+@pytest.mark.parametrize("lockfile", ["pnpm-lock.yaml", "yarn.lock"])
+def test_parse_npm_pins_falls_back_to_package_json_when_the_lockfile_cannot_be_read(tmp_path, lockfile):
+    from aletheore.vulnerabilities import _parse_npm_pins
+
+    (tmp_path / "package.json").write_text(json.dumps({"dependencies": {"left-pad": "^1.3.0"}}))
+    # A directory with the lockfile's name: exists() is true, reading raises.
+    (tmp_path / lockfile).mkdir()
+
+    assert _parse_npm_pins(tmp_path) == [("left-pad", "1.3.0", "npm")]
+
+
 def test_parse_npm_pins_prefers_package_lock_over_pnpm_and_yarn_lockfiles(tmp_path):
     from aletheore.vulnerabilities import _parse_npm_pins
 

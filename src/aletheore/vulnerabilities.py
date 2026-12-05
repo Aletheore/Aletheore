@@ -325,7 +325,11 @@ def _parse_npm_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     for lockfile, parse in (("pnpm-lock.yaml", _parse_pnpm_lock_pins), ("yarn.lock", _parse_yarn_lock_pins)):
         lock_path = repo_path / lockfile
         if lock_path.exists():
-            pins = parse(lock_path)
+            try:
+                pins = parse(lock_path)
+            except OSError:
+                # A directory by that name or an unreadable file: same as none.
+                pins = []
             if pins:
                 return pins
 
@@ -389,7 +393,15 @@ def _parse_yarn_lock_pins(lock_path: Path) -> list[tuple[str, str, str]]:
             if header.endswith(":"):
                 spec = header[:-1].split(",", 1)[0].strip().strip("'\"")
                 name, source = _split_npm_lock_spec(spec)
-                if not source or source.startswith("workspace:"):
+                if source.startswith("npm:"):
+                    # An alias, "alias@npm:real@^1.0.0", resolves to "real".
+                    real, real_range = _split_npm_lock_spec(source[4:])
+                    if real_range:
+                        name = real
+                elif not source or ":" in source or "/" in source:
+                    # workspace:, file:, link:, patch:, a git or tarball URL,
+                    # or "user/repo": not a registry package, whatever version
+                    # its own package.json gave it.
                     name = ""
             continue
         # Exactly two spaces: a dependency that is itself called "version"
