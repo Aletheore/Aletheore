@@ -204,6 +204,46 @@ def _parse_pip_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     return pins
 
 
+def _parse_python_lock_pins(lock_file: Path) -> list[tuple[str, str, str]]:
+    # poetry.lock and uv.lock are both TOML with repeated [[package]] tables.
+    try:
+        data = tomllib.loads(lock_file.read_text(encoding="utf-8", errors="ignore"))
+    except tomllib.TOMLDecodeError:
+        return []
+    packages = data.get("package", [])
+    if not isinstance(packages, list):
+        return []
+    pins = []
+    for pkg in packages:
+        if not isinstance(pkg, dict):
+            continue
+        name, version = pkg.get("name"), pkg.get("version")
+        if not isinstance(name, str) or not isinstance(version, str) or not name or not version:
+            continue
+        # uv.lock lists the project itself (source = { virtual = "." } or
+        # { editable = "." }); it is not a PyPI package and must not be queried.
+        source = pkg.get("source")
+        if isinstance(source, dict) and ("virtual" in source or "editable" in source):
+            continue
+        pins.append((name.lower().replace("_", "-"), version, "PyPI"))
+    return pins
+
+
+def _parse_python_pins(repo_path: Path) -> list[tuple[str, str, str]]:
+    # Lockfile preferred for vulnerability scanning: it carries the resolved
+    # transitive tree, where requirements.txt/pyproject.toml of a Poetry or uv
+    # project only declare ranges. _parse_pip_pins stays declared-only since
+    # dead-code's unused-dependency check needs direct dependencies alone (see
+    # _parse_npm_direct_pins).
+    for lock_name in ("poetry.lock", "uv.lock"):
+        lock_file = repo_path / lock_name
+        if lock_file.exists():
+            pins = _parse_python_lock_pins(lock_file)
+            if pins:
+                return pins
+    return _parse_pip_pins(repo_path)
+
+
 def _parse_npm_direct_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     # package.json only, deliberately never package-lock.json: this is used
     # for checks that ask "is a *declared* dependency unused", where a lock
@@ -883,7 +923,7 @@ def _parse_gradle_pins(repo_path: Path) -> list[tuple[str, str, str]]:
 
 def _pin_parsers():
     return (
-        _parse_pip_pins, _parse_npm_pins, _parse_go_pins, _parse_cargo_pins, _parse_maven_pins,
+        _parse_python_pins, _parse_npm_pins, _parse_go_pins, _parse_cargo_pins, _parse_maven_pins,
         _parse_gemfile_lock_pins, _parse_composer_pins, _parse_nuget_pins, _parse_gradle_pins,
         _parse_swift_package_resolved_pins,
     )

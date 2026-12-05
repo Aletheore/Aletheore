@@ -795,6 +795,93 @@ def test_parse_pip_pins_is_additive_for_requirements_and_pyproject(tmp_path):
     assert ("asgiref", "3.12.1", "PyPI") in pins
 
 
+def test_parse_python_pins_prefers_poetry_lock_over_pyproject(tmp_path):
+    from aletheore.vulnerabilities import _parse_python_pins
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "pyproject.toml").write_text('[tool.poetry.dependencies]\npython = "^3.12"\nrequests = "^2.0"\n')
+    (repo / "poetry.lock").write_text(
+        "[[package]]\n"
+        'name = "requests"\n'
+        'version = "2.32.3"\n'
+        "\n"
+        "[[package]]\n"
+        'name = "Charset_Normalizer"\n'
+        'version = "3.4.0"\n'
+        "\n"
+        "[metadata]\n"
+        'lock-version = "2.0"\n'
+    )
+
+    assert _parse_python_pins(repo) == [
+        ("requests", "2.32.3", "PyPI"),
+        ("charset-normalizer", "3.4.0", "PyPI"),
+    ]
+
+
+def test_parse_python_pins_reads_uv_lock_and_skips_the_project_itself(tmp_path):
+    from aletheore.vulnerabilities import _parse_python_pins
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "pyproject.toml").write_text('[project]\nname = "myapp"\ndependencies = ["requests>=2.0"]\n')
+    (repo / "uv.lock").write_text(
+        "version = 1\n"
+        "\n"
+        "[[package]]\n"
+        'name = "myapp"\n'
+        'version = "0.1.0"\n'
+        'source = { virtual = "." }\n'
+        "\n"
+        "[[package]]\n"
+        'name = "mylib"\n'
+        'version = "0.2.0"\n'
+        'source = { editable = "." }\n'
+        "\n"
+        "[[package]]\n"
+        'name = "requests"\n'
+        'version = "2.32.3"\n'
+        'source = { registry = "https://pypi.org/simple" }\n'
+        "\n"
+        "[[package]]\n"
+        'name = "urllib3"\n'
+        'version = "2.2.3"\n'
+        'source = { registry = "https://pypi.org/simple" }\n'
+    )
+
+    assert _parse_python_pins(repo) == [
+        ("requests", "2.32.3", "PyPI"),
+        ("urllib3", "2.2.3", "PyPI"),
+    ]
+
+
+def test_parse_python_pins_invalid_lockfile_returns_nothing_from_it(tmp_path):
+    from aletheore.vulnerabilities import _parse_python_lock_pins, _parse_python_pins
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "poetry.lock").write_text("[[package]\nname = \n")
+    (repo / "uv.lock").write_text("not = [valid toml\n")
+
+    assert _parse_python_lock_pins(repo / "poetry.lock") == []
+    assert _parse_python_lock_pins(repo / "uv.lock") == []
+    assert _parse_python_pins(repo) == []
+
+
+def test_parse_pip_pins_ignores_lockfiles(tmp_path):
+    # dead-code's unused-dependency check reads _parse_pip_pins; transitive
+    # lockfile entries must not show up there.
+    from aletheore.vulnerabilities import _parse_pip_pins
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "requirements.txt").write_text("requests==2.32.3\n")
+    (repo / "poetry.lock").write_text('[[package]]\nname = "urllib3"\nversion = "2.2.3"\n')
+
+    assert _parse_pip_pins(repo) == [("requests", "2.32.3", "PyPI")]
+
+
 def test_parse_npm_pins_prefers_package_lock_resolved_versions(tmp_path):
     from aletheore.vulnerabilities import _parse_npm_pins
 
