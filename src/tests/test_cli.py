@@ -1380,14 +1380,15 @@ def test_scan_command_nudges_free_tier_users_toward_the_github_app(tmp_path):
 
 def test_scan_command_nudge_stays_honest_about_the_rate_limit(tmp_path):
     # The install CTA itself shouldn't lead with the hedge (that undercuts
-    # the ask), but the rate-limit disclosure must still be there somewhere -
+    # the ask), but the free-tier disclosure must still be there somewhere -
     # softer placement isn't license to drop it.
     (tmp_path / "main.py").write_text("x = 1\n")
 
     result = runner.invoke(app, ["scan", str(tmp_path)])
 
     assert result.exit_code == 0
-    assert "rate-limited" in result.output
+    assert "up to 20 free AI PR reviews a month" in result.output
+    assert "rate-limited" not in result.output
 
 
 def test_scan_command_does_not_nudge_after_a_git_analysis_error(tmp_path):

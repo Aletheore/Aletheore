@@ -402,7 +402,7 @@ def _free_pr_review_nudge() -> str:
         "free tier reviews PRs with the same evidence-grounded findings this run just "
         "used. Install the GitHub App: "
         "[bold cyan]https://github.com/apps/aletheore/installations/new[/bold cyan]\n"
-        "[dim](free tier is globally rate-limited)[/dim]"
+        "[dim](up to 20 free AI PR reviews a month per install, resetting on the 1st, UTC)[/dim]"
     )
 
 
