@@ -4063,6 +4063,68 @@ def _extract_slim_routes(source: bytes, rel_path: str) -> list[dict]:
     return entries
 
 
+_CODEIGNITER_VERB_ROUTE = re.compile(
+    r"""\$routes->(get|post|put|patch|delete|options|head|add)\(\s*(['"])([^'"]*)\2\s*,\s*([^;)]+?)\s*(?:,\s*\[[^\]]*\])?\s*\)"""
+)
+_CODEIGNITER_MATCH_ROUTE = re.compile(
+    r"""\$routes->match\(\s*\[([^\]]+)\]\s*,\s*(['"])([^'"]*)\2\s*,\s*([^;)]+?)\s*(?:,\s*\[[^\]]*\])?\s*\)"""
+)
+_CODEIGNITER_GROUP = re.compile(
+    r"""\$routes->group\(\s*(['"])([^'"]*)\1\s*,\s*(?:\[[^\]]*\]\s*,\s*)?function\b[^{]*\{"""
+)
+
+
+def _codeigniter_join_path(prefix: str, path: str) -> str:
+    parts = [p.strip("/") for p in (prefix, path) if p and p.strip("/")]
+    return "/" + "/".join(parts) if parts else "/"
+
+
+def _extract_codeigniter_routes(source: bytes, rel_path: str) -> list[dict]:
+    """CodeIgniter 4 routes in `Routes.php`: `$routes->get('items', 'Items::index')`, `add`, `match(['get', 'post'], ...)`,
+    and nested `$routes->group('api', function ($routes) { ... })`. Paths have no leading slash in CI4, so `/` is prepended."""
+    text = source.decode(errors="replace")
+    groups = [(m.end() - 1, _php_brace_end(text, m.end() - 1), m.group(2)) for m in _CODEIGNITER_GROUP.finditer(text)]
+    entries: list[dict] = []
+
+    def group_prefix(pos: int) -> str:
+        return "/".join(g[2].strip("/") for g in sorted(groups) if g[0] < pos < g[1] and g[2].strip("/"))
+
+    for match in _CODEIGNITER_VERB_ROUTE.finditer(text):
+        verb, path, handler_raw = match.group(1), match.group(3), match.group(4)
+        entries.append(
+            {
+                "method": "ANY" if verb == "add" else verb.upper(),
+                "path": _codeigniter_join_path(group_prefix(match.start()), path),
+                "framework": "codeigniter",
+                "file": rel_path,
+                "line": text.count("\n", 0, match.start()) + 1,
+                "handler": _slim_handler_label(handler_raw),
+                "unresolved": False,
+                "note": None,
+            }
+        )
+
+    for match in _CODEIGNITER_MATCH_ROUTE.finditer(text):
+        methods_raw, path, handler_raw = match.group(1), match.group(3), match.group(4)
+        full_path = _codeigniter_join_path(group_prefix(match.start()), path)
+        line = text.count("\n", 0, match.start()) + 1
+        handler = _slim_handler_label(handler_raw)
+        for m in re.findall(r"""['"]([A-Za-z]+)['"]""", methods_raw):
+            entries.append(
+                {
+                    "method": m.upper(),
+                    "path": full_path,
+                    "framework": "codeigniter",
+                    "file": rel_path,
+                    "line": line,
+                    "handler": handler,
+                    "unresolved": False,
+                    "note": None,
+                }
+            )
+    return entries
+
+
 def _slim_handler_label(raw: str | None) -> str:
     if not raw:
         return "unknown"
@@ -5137,6 +5199,8 @@ def map_api_endpoints(
                 endpoints.extend(_extract_symfony_routes(source, rel_path))
             if b"Slim\\" in source or b"Slim/" in source:
                 endpoints.extend(_extract_slim_routes(source, rel_path))
+            if path.name == "Routes.php" or b"CodeIgniter" in source:
+                endpoints.extend(_extract_codeigniter_routes(source, rel_path))
         elif suffix == ".cs":
             source = read_bytes_or_none(path)
             if source is None:
