@@ -1,5 +1,5 @@
-// Fixture for csharp-binaryformatter-deserialize. Lines marked `// ruleid:` must
-// be reported; `// ok:` lines must stay silent.
+// Regression fixture for the csharp-binaryformatter-deserialize Semgrep rule.
+// Positive cases must match; negative cases must stay silent.
 
 using System.IO;
 using System.Runtime.Serialization.Formatters.Binary;
@@ -47,6 +47,15 @@ namespace Demo
             // ruleid: csharp-binaryformatter-deserialize
             return assigned.Deserialize(stream);
         }
+
+        public object ParameterFormatterBlock(BinaryFormatter formatter, Stream stream)
+        {
+            // ruleid: csharp-binaryformatter-deserialize
+            return formatter.Deserialize(stream);
+        }
+
+        // ruleid: csharp-binaryformatter-deserialize
+        public object ParameterFormatterExpr(BinaryFormatter formatter, Stream stream) => formatter.Deserialize(stream);
 
         public void SafeSerialize(Stream stream, object payload)
         {

@@ -47,3 +47,15 @@ rules:
                 - pattern: |
                     $FMT = new System.Runtime.Serialization.Formatters.Binary.BinaryFormatter(...);
                     ...
+                - pattern: |
+                    $RET $METHOD(..., BinaryFormatter $FMT, ...) {
+                      ...
+                    }
+                - pattern: |
+                    $RET $METHOD(..., System.Runtime.Serialization.Formatters.Binary.BinaryFormatter $FMT, ...) {
+                      ...
+                    }
+                - pattern: |
+                    $RET $METHOD(..., BinaryFormatter $FMT, ...) => ...;
+                - pattern: |
+                    $RET $METHOD(..., System.Runtime.Serialization.Formatters.Binary.BinaryFormatter $FMT, ...) => ...;
