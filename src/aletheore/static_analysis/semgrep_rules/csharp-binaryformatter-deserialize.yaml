@@ -14,8 +14,13 @@ rules:
       BinaryFormatter.Deserialize is insecure and cannot be made safe against
       untrusted input: deserializing attacker-controlled data can execute
       arbitrary code. Prefer System.Text.Json or another safe serializer.
-    # Known gaps: a formatter received by a constructor parameter, and one that is
-    # reassigned or shadowed before use, are not tracked (no dataflow in this rule).
+    # Known gaps: a formatter reassigned or shadowed before the call is not tracked
+    # (no dataflow). A C# 12 primary constructor (`class C(BinaryFormatter f)`) is
+    # not parsed by the pinned Semgrep C# grammar, so that parameter is not matched.
+    # A `record` constructor is not visited by this grammar either.
+    # `$CTOR(...) { ... }` parses and matches no constructor; `public $CTOR(...)`
+    # does not parse. A constructor matches when its name is the enclosing class
+    # or struct (`class $C { $C(...) { ... } }`).
     pattern-either:
       - pattern: new BinaryFormatter(...).Deserialize(...)
       - pattern: new System.Runtime.Serialization.Formatters.Binary.BinaryFormatter(...).Deserialize(...)
@@ -64,3 +69,177 @@ rules:
                     - metavariable-regex:
                         metavariable: $T
                         regex: ^((ref|in|out)\s+)?(System\.Runtime\.Serialization\.Formatters\.Binary\.)?BinaryFormatter\??$
+      # Constructor parameters have no return type, so the method patterns
+      # above skip them. The constructor name has to be the enclosing class
+      # or struct; a free `$CTOR(...)` pattern matches nothing.
+      - patterns:
+          - pattern: $FMT.Deserialize(...)
+          - pattern-either:
+              - pattern-inside: |
+                  class $C {
+                    ...
+                    $C(..., $T $FMT, ...) {
+                      ...
+                    }
+                    ...
+                  }
+              - pattern-inside: |
+                  struct $C {
+                    ...
+                    $C(..., $T $FMT, ...) {
+                      ...
+                    }
+                    ...
+                  }
+          - metavariable-regex:
+              metavariable: $T
+              regex: ^((ref|in|out)\s+)?(System\.Runtime\.Serialization\.Formatters\.Binary\.)?BinaryFormatter\??$
+
+      # `var $LOCAL = $FMT` also matches an explicitly typed local
+      # (`BinaryFormatter local = formatter`) in this C# grammar.
+      - patterns:
+          - pattern: $LOCAL.Deserialize(...)
+          - pattern-either:
+              - pattern-inside: |
+                  class $C {
+                    ...
+                    $C(..., $T $FMT, ...) {
+                      ...
+                      var $LOCAL = $FMT;
+                      ...
+                    }
+                    ...
+                  }
+              - pattern-inside: |
+                  struct $C {
+                    ...
+                    $C(..., $T $FMT, ...) {
+                      ...
+                      var $LOCAL = $FMT;
+                      ...
+                    }
+                    ...
+                  }
+          - metavariable-regex:
+              metavariable: $T
+              regex: ^((ref|in|out)\s+)?(System\.Runtime\.Serialization\.Formatters\.Binary\.)?BinaryFormatter\??$
+
+      # A field (or property) assigned from the parameter. The bare-name
+      # check keeps `$FIELD` from also binding `this._formatter`, which would
+      # report the same call twice.
+      - patterns:
+          - pattern: $FIELD.Deserialize(...)
+          - metavariable-regex:
+              metavariable: $FIELD
+              regex: ^[A-Za-z_][A-Za-z0-9_]*$
+          - pattern-either:
+              - pattern-inside: |
+                  class $C {
+                    ...
+                    $C(..., $T $FMT, ...) {
+                      ...
+                      $FIELD = $FMT;
+                      ...
+                    }
+                    ...
+                  }
+              - pattern-inside: |
+                  struct $C {
+                    ...
+                    $C(..., $T $FMT, ...) {
+                      ...
+                      $FIELD = $FMT;
+                      ...
+                    }
+                    ...
+                  }
+          - metavariable-regex:
+              metavariable: $T
+              regex: ^((ref|in|out)\s+)?(System\.Runtime\.Serialization\.Formatters\.Binary\.)?BinaryFormatter\??$
+
+      - patterns:
+          - pattern: this.$FIELD.Deserialize(...)
+          - pattern-either:
+              - pattern-inside: |
+                  class $C {
+                    ...
+                    $C(..., $T $FMT, ...) {
+                      ...
+                      this.$FIELD = $FMT;
+                      ...
+                    }
+                    ...
+                  }
+              - pattern-inside: |
+                  struct $C {
+                    ...
+                    $C(..., $T $FMT, ...) {
+                      ...
+                      this.$FIELD = $FMT;
+                      ...
+                    }
+                    ...
+                  }
+          - metavariable-regex:
+              metavariable: $T
+              regex: ^((ref|in|out)\s+)?(System\.Runtime\.Serialization\.Formatters\.Binary\.)?BinaryFormatter\??$
+
+      - patterns:
+          - pattern: $FIELD.Deserialize(...)
+          - metavariable-regex:
+              metavariable: $FIELD
+              regex: ^[A-Za-z_][A-Za-z0-9_]*$
+          - pattern-either:
+              - pattern-inside: |
+                  class $C {
+                    ...
+                    $C(..., $T $FMT, ...) {
+                      ...
+                      this.$FIELD = $FMT;
+                      ...
+                    }
+                    ...
+                  }
+              - pattern-inside: |
+                  struct $C {
+                    ...
+                    $C(..., $T $FMT, ...) {
+                      ...
+                      this.$FIELD = $FMT;
+                      ...
+                    }
+                    ...
+                  }
+          - metavariable-regex:
+              metavariable: $T
+              regex: ^((ref|in|out)\s+)?(System\.Runtime\.Serialization\.Formatters\.Binary\.)?BinaryFormatter\??$
+
+      - patterns:
+          - pattern: this.$FIELD.Deserialize(...)
+          - metavariable-regex:
+              metavariable: $FIELD
+              regex: ^[A-Za-z_][A-Za-z0-9_]*$
+          - pattern-either:
+              - pattern-inside: |
+                  class $C {
+                    ...
+                    $C(..., $T $FMT, ...) {
+                      ...
+                      $FIELD = $FMT;
+                      ...
+                    }
+                    ...
+                  }
+              - pattern-inside: |
+                  struct $C {
+                    ...
+                    $C(..., $T $FMT, ...) {
+                      ...
+                      $FIELD = $FMT;
+                      ...
+                    }
+                    ...
+                  }
+          - metavariable-regex:
+              metavariable: $T
+              regex: ^((ref|in|out)\s+)?(System\.Runtime\.Serialization\.Formatters\.Binary\.)?BinaryFormatter\??$

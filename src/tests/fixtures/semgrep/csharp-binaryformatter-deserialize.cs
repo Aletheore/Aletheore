@@ -110,4 +110,162 @@ namespace Demo
             return custom.Deserialize(stream);
         }
     }
+
+    public class ConstructorParameterDirect
+    {
+        public ConstructorParameterDirect(BinaryFormatter formatter, Stream stream)
+        {
+            var other = new Custom.Safe.BinaryFormatter();
+            // ok: csharp-binaryformatter-deserialize
+            other.Deserialize(stream);
+
+            // ruleid: csharp-binaryformatter-deserialize
+            formatter.Deserialize(stream);
+        }
+
+        public ConstructorParameterDirect(Stream stream, BinaryFormatter formatter = null)
+        {
+            // ruleid: csharp-binaryformatter-deserialize
+            formatter.Deserialize(stream);
+        }
+
+        private ConstructorParameterDirect(BinaryFormatter formatter)
+        {
+            // ruleid: csharp-binaryformatter-deserialize
+            formatter.Deserialize(null);
+        }
+
+        // ruleid: csharp-binaryformatter-deserialize
+        public ConstructorParameterDirect(Stream stream, int ignored, BinaryFormatter formatter) => formatter.Deserialize(stream);
+    }
+
+    public class ConstructorParameterQualified
+    {
+        public ConstructorParameterQualified(System.Runtime.Serialization.Formatters.Binary.BinaryFormatter formatter, Stream stream)
+        {
+            // ruleid: csharp-binaryformatter-deserialize
+            formatter.Deserialize(stream);
+        }
+    }
+
+    public class ConstructorParameterField
+    {
+        private readonly BinaryFormatter _formatter;
+
+        public ConstructorParameterField(BinaryFormatter formatter)
+        {
+            _formatter = formatter;
+        }
+
+        public object Load(Stream stream)
+        {
+            // ruleid: csharp-binaryformatter-deserialize
+            return _formatter.Deserialize(stream);
+        }
+    }
+
+    public class ConstructorParameterThisField
+    {
+        private BinaryFormatter _formatter;
+
+        public ConstructorParameterThisField(BinaryFormatter formatter)
+        {
+            this._formatter = formatter;
+        }
+
+        public object Load(Stream stream)
+        {
+            // ruleid: csharp-binaryformatter-deserialize
+            return this._formatter.Deserialize(stream);
+        }
+    }
+
+    public class ConstructorParameterThisAssignBareUse
+    {
+        private BinaryFormatter _formatter;
+
+        public ConstructorParameterThisAssignBareUse(BinaryFormatter formatter)
+        {
+            this._formatter = formatter;
+        }
+
+        public object Load(Stream stream)
+        {
+            // ruleid: csharp-binaryformatter-deserialize
+            return _formatter.Deserialize(stream);
+        }
+    }
+
+    public class ConstructorParameterBareAssignThisUse
+    {
+        private BinaryFormatter _formatter;
+
+        public ConstructorParameterBareAssignThisUse(BinaryFormatter formatter)
+        {
+            _formatter = formatter;
+        }
+
+        public object Load(Stream stream)
+        {
+            // ruleid: csharp-binaryformatter-deserialize
+            return this._formatter.Deserialize(stream);
+        }
+    }
+
+    public class ConstructorParameterLocal
+    {
+        public ConstructorParameterLocal(BinaryFormatter formatter, Stream stream)
+        {
+            var local = formatter;
+            // ruleid: csharp-binaryformatter-deserialize
+            local.Deserialize(stream);
+
+            BinaryFormatter typed = formatter;
+            // ruleid: csharp-binaryformatter-deserialize
+            typed.Deserialize(stream);
+        }
+    }
+
+    public struct ConstructorParameterStruct
+    {
+        private BinaryFormatter _formatter;
+
+        public ConstructorParameterStruct(BinaryFormatter formatter, Stream stream)
+        {
+            this._formatter = formatter;
+            // ruleid: csharp-binaryformatter-deserialize
+            formatter.Deserialize(stream);
+        }
+
+        public object Load(Stream stream)
+        {
+            // ruleid: csharp-binaryformatter-deserialize
+            return _formatter.Deserialize(stream);
+        }
+    }
+
+    public class ConstructorParameterSafe
+    {
+        public ConstructorParameterSafe(Custom.Safe.BinaryFormatter formatter, Stream stream)
+        {
+            // ok: csharp-binaryformatter-deserialize
+            formatter.Deserialize(stream);
+        }
+    }
+
+    public class ConstructorParameterSafeField
+    {
+        private readonly Custom.Safe.BinaryFormatter _formatter;
+
+        public ConstructorParameterSafeField(Custom.Safe.BinaryFormatter formatter)
+        {
+            _formatter = formatter;
+        }
+
+        public object Load(Stream stream)
+        {
+            // ok: csharp-binaryformatter-deserialize
+            return _formatter.Deserialize(stream);
+        }
+    }
 }
