@@ -430,6 +430,7 @@ class CuratedSkill:
     shelf: str = ""
     requires: list[str] = field(default_factory=list)
     quality: int = 0
+    upstream_commit: str | None = None
 
 
 def _provenance(frontmatter: dict) -> dict:
@@ -472,6 +473,8 @@ def _parse_skill_file(path: Path) -> CuratedSkill | None:
         provenance = _provenance(frontmatter)
         requires = provenance.get("requires")
         quality = provenance.get("quality")
+        raw_commit = provenance.get("upstream_commit")
+        upstream_commit = raw_commit.strip() or None if isinstance(raw_commit, str) else None
         category = frontmatter["skill_id"].split("/", 1)[0]
         return CuratedSkill(
             skill_id=frontmatter["skill_id"],
@@ -483,6 +486,7 @@ def _parse_skill_file(path: Path) -> CuratedSkill | None:
             shelf=str(frontmatter.get("shelf") or _SEED_SHELF.get(category, "other")),
             requires=[str(item) for item in requires] if isinstance(requires, list) else [],
             quality=quality if isinstance(quality, int) else 0,
+            upstream_commit=upstream_commit,
         )
     except Exception as exc:
         logger.warning("Skipping malformed bundled skill file %s: %s", path, exc)
@@ -1994,8 +1998,8 @@ def skill_info(skill_id: str) -> dict:
         return {
             "skill_id": skill.skill_id, "title": skill.title, "custom": True, "shelf": _CUSTOM_CATEGORY,
             "shelf_title": _shelf_title(_CUSTOM_CATEGORY), "category": _CUSTOM_CATEGORY, "license": None,
-            "copyright": None, "source_url": None, "requires": [], "files_total": 0, "scripts": 0,
-            "license_file": False,
+            "copyright": None, "source_url": None, "upstream_commit": None, "requires": [], "files_total": 0,
+            "scripts": 0, "license_file": False,
         }
     curated = get_bundled_skill(skill_id)
     skill_md = _bundled_skill_md_path(skill_id)
@@ -2006,7 +2010,8 @@ def skill_info(skill_id: str) -> dict:
         "skill_id": curated.skill_id, "title": curated.title, "custom": False, "shelf": curated.shelf,
         "shelf_title": _shelf_title(curated.shelf), "category": curated.skill_id.split("/", 1)[0],
         "license": curated.license or "", "copyright": skill_copyright(curated.skill_id),
-        "source_url": curated.source_url or "", "requires": list(curated.requires), "files_total": len(files),
+        "source_url": curated.source_url or "", "upstream_commit": curated.upstream_commit,
+        "requires": list(curated.requires), "files_total": len(files),
         "scripts": sum(1 for rel in files if _is_script(rel)),
         "license_file": any(skill_md.parent.glob("LICENSE*")),
     }

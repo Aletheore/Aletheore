@@ -816,3 +816,82 @@ def test_custom_skill_matched_by_name_never_reaches_high_confidence(tmp_path, mo
     assert skill_hub.hook_suggestion("flaky test triage checklist") is None or "custom/" not in (
         skill_hub.hook_suggestion("flaky test triage checklist") or ""
     )
+
+
+def test_hallbook_info_json_for_curated_skill():
+    import json
+    from typer.testing import CliRunner
+    from aletheore.cli import app
+
+    runner = CliRunner()
+    result = runner.invoke(app, ["hallbook", "info", "debugging/systematic-debugging", "--json"])
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.output)
+    assert data == skill_hub.skill_info("debugging/systematic-debugging")
+    assert data["skill_id"] == "debugging/systematic-debugging"
+    assert data["title"] == "Systematic Debugging"
+    assert data["license"] == "MIT"
+    assert "Jesse Vincent" in data["copyright"]
+    assert data["source_url"].startswith("https://github.com/")
+    assert isinstance(data["upstream_commit"], str) and len(data["upstream_commit"]) >= 7
+    assert data["custom"] is False
+
+    bare = runner.invoke(app, ["hallbook", "info", "systematic-debugging", "--json"])
+    assert bare.exit_code == 0, bare.output
+    assert json.loads(bare.output) == data
+
+
+def test_hallbook_info_json_for_custom_skill(tmp_path, monkeypatch):
+    import json
+    from typer.testing import CliRunner
+    from aletheore.cli import app
+
+    monkeypatch.setattr(skill_hub, "custom_skills_dir", lambda: tmp_path)
+    skill_hub.add_custom_skill("mine", "steps")
+    result = CliRunner().invoke(app, ["hallbook", "info", "custom/mine", "--json"])
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.output)
+    assert data["skill_id"] == "custom/mine"
+    assert data["custom"] is True
+    assert data["license"] is None
+    assert data["copyright"] is None
+    assert data["source_url"] is None
+    assert data["upstream_commit"] is None
+
+
+def test_hallbook_info_json_catalogue_summary():
+    import json
+    from typer.testing import CliRunner
+    from aletheore.cli import app
+
+    result = CliRunner().invoke(app, ["hallbook", "info", "--json"])
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.output)
+    expected = skill_hub.catalogue_summary()
+    assert data["total"] == expected["total"]
+    assert [tuple(item) for item in data["licenses"]] == expected["licenses"]
+    assert data["shelves"] == expected["shelves"]
+    assert data["notice_path"] == expected["notice_path"]
+    assert data["notice_present"] == expected["notice_present"]
+
+
+def test_hallbook_info_json_rejects_licence_flag():
+    from typer.testing import CliRunner
+    from aletheore.cli import app
+
+    result = CliRunner().invoke(app, ["hallbook", "info", "debugging/systematic-debugging", "--json", "--licence"])
+    assert result.exit_code == 1
+    assert result.output.startswith("error:")
+    assert "--json" in result.output and "--licence" in result.output
+    assert "{" not in result.output
+
+
+def test_hallbook_info_json_unknown_skill_exits_without_json():
+    from typer.testing import CliRunner
+    from aletheore.cli import app
+
+    result = CliRunner().invoke(app, ["hallbook", "info", "systematic-debuging", "--json"])
+    assert result.exit_code == 1
+    assert result.output.startswith("error:")
+    assert "Did you mean: debugging/systematic-debugging" in result.output
+    assert "{" not in result.output
