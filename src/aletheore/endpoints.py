@@ -4182,11 +4182,17 @@ def _extract_codeigniter_routes(source: bytes, rel_path: str) -> list[dict]:
             calls.append((match, args))
             continue
         prefix = _php_literal(args[0]) if args else None
-        if prefix is None or len(args) < 2 or not re.match(r"function\b", args[-1]):
+        closure = re.match(r"(?:static\s+)?(function|fn)\b", args[-1]) if len(args) >= 2 else None
+        if prefix is None or closure is None:
             continue
         closure_at = text.rfind(args[-1], open_index, close_index)
-        start = text.find("{", closure_at, close_index)
-        if start >= 0 and start < (end := _php_brace_end(text, start)):
+        if closure.group(1) == "fn":
+            # `fn ($routes) => $routes->get(...)`: the body runs from `=>` to the end of the call.
+            start, end = text.find("=>", closure_at, close_index), close_index
+        else:
+            start = text.find("{", closure_at, close_index)
+            end = _php_brace_end(text, start) if start >= 0 else -1
+        if 0 <= start < end:
             groups.append((start, end, prefix))
     entries: list[dict] = []
 

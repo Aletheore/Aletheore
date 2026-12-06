@@ -131,3 +131,22 @@ $routes->match(['get', 'post'], 'five', 'C::five', ['filter' => ['a', 'b']]);
         ("GET", "/four", "C::four"),
         ("POST", "/five", "C::five"),
     ]
+
+
+def test_static_function_and_arrow_function_groups_keep_the_prefix(tmp_path):
+    code = """<?php
+$routes->group('a', static function ($routes) {
+    $routes->get('one', 'C::one');
+});
+$routes->group('b', ['filter' => 'x'], static function ($routes) {
+    $routes->get('two', 'C::two');
+});
+$routes->group('c', fn ($routes) => $routes->get('three', 'C::three'));
+$routes->get('after', 'C::after');
+"""
+    assert _routes(tmp_path, code) == [
+        ("GET", "/a/one", "C::one"),
+        ("GET", "/after", "C::after"),
+        ("GET", "/b/two", "C::two"),
+        ("GET", "/c/three", "C::three"),
+    ]
