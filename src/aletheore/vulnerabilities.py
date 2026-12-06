@@ -340,6 +340,9 @@ def _parse_npm_pins(repo_path: Path) -> list[tuple[str, str, str]]:
 # git or tarball URLs, workspace:) carry no version OSV could look up.
 _NPM_LOCK_VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z.+-]*$")
 _PNPM_V5_KEY_RE = re.compile(r"^((?:@[^/@]+/)?[^/@]+)/([0-9][^/_]*)(?:_.*)?$")
+# "real" in "alias@npm:real": a package name, not a range such as "^1.0.0",
+# "1.x", "*" or ">=1 <2".
+_YARN_BARE_ALIAS_RE = re.compile(r"^(?:@[a-z0-9~][a-z0-9._~-]*/)?[a-z][a-z0-9._~-]*$")
 
 
 def _split_npm_lock_spec(spec: str) -> tuple[str, str]:
@@ -383,20 +386,30 @@ def _parse_yarn_lock_pins(lock_path: Path) -> list[tuple[str, str, str]]:
     # Yarn 2+ writes `"name@npm:range":` and `  version: 1.2.3`; both are read.
     pins: list[tuple[str, str, str]] = []
     seen: set[tuple[str, str]] = set()
-    name = ""
+    name = version = ""
+
+    def flush() -> None:
+        if name and _NPM_LOCK_VERSION_RE.match(version) and (name, version) not in seen:
+            seen.add((name, version))
+            pins.append((name, version, "npm"))
+
     for line in lock_path.read_text(encoding="utf-8", errors="ignore").splitlines():
         if not line.strip() or line.startswith("#"):
             continue
         if not line[0].isspace():
+            flush()
             header = line.rstrip()
-            name = ""
+            name = version = ""
             if header.endswith(":"):
                 spec = header[:-1].split(",", 1)[0].strip().strip("'\"")
                 name, source = _split_npm_lock_spec(spec)
                 if source.startswith("npm:"):
-                    # An alias, "alias@npm:real@^1.0.0", resolves to "real".
+                    # An alias, "alias@npm:real@^1.0.0" or "alias@npm:real",
+                    # resolves to "real". A bare word may also be a dist-tag
+                    # ("name@npm:next"); the block's resolution line settles
+                    # that below.
                     real, real_range = _split_npm_lock_spec(source[4:])
-                    if real_range:
+                    if real_range or _YARN_BARE_ALIAS_RE.match(real):
                         name = real
                 elif not source or ":" in source or "/" in source:
                     # workspace:, file:, link:, patch:, a git or tarball URL,
@@ -404,16 +417,22 @@ def _parse_yarn_lock_pins(lock_path: Path) -> list[tuple[str, str, str]]:
                     # its own package.json gave it.
                     name = ""
             continue
+        if not name:
+            continue
         # Exactly two spaces: a dependency that is itself called "version"
         # sits one level deeper, under "dependencies:".
         match = re.match(r"^ {2}version:?\s+\"?([^\"\s]+)\"?\s*$", line)
-        if not match or not name:
+        if match:
+            version = match.group(1)
             continue
-        version = match.group(1)
-        if _NPM_LOCK_VERSION_RE.match(version) and (name, version) not in seen:
-            seen.add((name, version))
-            pins.append((name, version, "npm"))
-        name = ""
+        # The package the block really resolved to: Yarn 2+ writes
+        # `resolution: "real@npm:1.2.3"`, Yarn v1 the registry tarball URL.
+        match = re.match(r"^ {2}resolution:\s+\"?([^\"\s]+)@npm:", line) or re.match(
+            r"^ {2}resolved\s+\"?[^\"\s]*?/((?:@[^/\"\s]+(?:/|%2[fF]))?[^/\"\s]+)/-/", line
+        )
+        if match:
+            name = re.sub(r"%2[fF]", "/", match.group(1))
+    flush()
     return pins
 
 

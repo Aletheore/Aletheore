@@ -1681,6 +1681,43 @@ def test_parse_yarn_lock_pins_skips_entries_that_do_not_come_from_the_registry(t
     ]
 
 
+def test_parse_yarn_lock_pins_reads_an_alias_without_a_range_under_its_real_name(tmp_path):
+    from aletheore.vulnerabilities import _parse_yarn_lock_pins
+
+    # "alias@npm:real" has no "@range" after the real name. The block's own
+    # resolution line names the package; a dist-tag ("npm:next") is not one.
+    berry = tmp_path / "berry.lock"
+    berry.write_text(
+        "__metadata:\n  version: 8\n\n"
+        '"pad-alias@npm:left-pad":\n  version: 1.3.0\n  resolution: "left-pad@npm:1.3.0"\n\n'
+        '"scoped-alias@npm:@babel/core":\n  version: 7.24.0\n  resolution: "@babel/core@npm:7.24.0"\n\n'
+        '"react@npm:next":\n  version: 19.0.0\n  resolution: "react@npm:19.0.0"\n\n'
+        '"bare-alias@npm:is-odd":\n  version: 3.0.1\n'
+    )
+    assert sorted(_parse_yarn_lock_pins(berry)) == [
+        ("@babel/core", "7.24.0", "npm"),
+        ("is-odd", "3.0.1", "npm"),
+        ("left-pad", "1.3.0", "npm"),
+        ("react", "19.0.0", "npm"),
+    ]
+
+    v1 = tmp_path / "v1.lock"
+    v1.write_text(
+        "# yarn lockfile v1\n\n"
+        '"pad-alias@npm:left-pad":\n  version "1.3.0"\n'
+        '  resolved "https://registry.yarnpkg.com/left-pad/-/left-pad-1.3.0.tgz#5b8a3a7765dfe001261dde915589e782f8c94d1e"\n\n'
+        '"scoped-alias@npm:@babel/core":\n  version "7.24.0"\n'
+        '  resolved "https://registry.npmjs.org/@babel%2fcore/-/core-7.24.0.tgz#56cbda6b185ae9d9bed369816a8f4423c5f2ff1b"\n\n'
+        'react@next:\n  version "19.0.0"\n'
+        '  resolved "https://registry.yarnpkg.com/react/-/react-19.0.0.tgz#6e1969251b9f108870aa4bff37a0ce9ddfaaabdd"\n'
+    )
+    assert sorted(_parse_yarn_lock_pins(v1)) == [
+        ("@babel/core", "7.24.0", "npm"),
+        ("left-pad", "1.3.0", "npm"),
+        ("react", "19.0.0", "npm"),
+    ]
+
+
 def test_parse_pnpm_lock_pins_reads_an_aliased_dependency_under_its_real_name(tmp_path):
     from aletheore.vulnerabilities import _parse_pnpm_lock_pins
 
