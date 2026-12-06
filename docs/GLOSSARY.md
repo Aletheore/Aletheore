@@ -32,7 +32,7 @@ in alphabetical order. Each entry links to the file or section that explains it 
   [`aletheore dependents`](../src/README.md#aletheore-dependents-file-path).
 - **Cycle** — a group of files that import each other in a circle. `aletheore cycles` lists each
   group with an example chain. See [`aletheore cycles`](../src/README.md#aletheore-cycles-path).
-- **Dead code** — files nothing else in the repository imports and that are not recognised entry
+- **Dead code** — files nothing else in the repository imports and that are not recognized entry
   points. `aletheore query dead-code` lists them, and `dead_code_entry_points` in
   `.aletheore.json` adds entry points the scanner cannot detect. See
   [`aletheore query`](../src/README.md#aletheore-query-kind-target) and
