@@ -630,6 +630,32 @@ def _extract_flask_fastapi_routes(
 ) -> list[dict]:
     entries: list[dict] = []
 
+    # Sanic and Quart use the same decorator shapes. Infer a file-wide
+    # framework only when imports identify one unambiguous framework;
+    # do not mistake comments, strings or relative imports for evidence.
+    imported_frameworks: set[str] = set()
+    if b"sanic" in source or b"quart" in source:
+        for node in _walk_tree(root):
+            if node.type == "import_from_statement":
+                module = node.child_by_field_name("module_name")
+                modules = [module] if module is not None else []
+            elif node.type == "import_statement":
+                modules = node.children_by_field_name("name")
+            else:
+                continue
+            for module in modules:
+                if module.type == "aliased_import":
+                    module = module.child_by_field_name("name")
+                if module is not None and module.type == "dotted_name":
+                    name = source[module.start_byte:module.end_byte].decode().split(".")[0]
+                    if name in {"flask", "fastapi", "sanic", "quart"}:
+                        imported_frameworks.add(name)
+    alternate_framework = (
+        next(iter(imported_frameworks))
+        if imported_frameworks in ({"sanic"}, {"quart"})
+        else None
+    )
+
     def literal(node: Node | None) -> str | None:
         if node is None or node.type != "string":
             return None
@@ -811,7 +837,7 @@ def _extract_flask_fastapi_routes(
                                 {
                                     "method": method,
                                     "path": entry_path,
-                                    "framework": "flask",
+                                    "framework": "flask" if is_blueprint else alternate_framework or "flask",
                                     "file": rel_path,
                                     "line": line,
                                     "handler": handler,
@@ -825,7 +851,7 @@ def _extract_flask_fastapi_routes(
                             {
                                 "method": attribute_name.upper(),
                                 "path": entry_path,
-                                "framework": "flask" if is_blueprint else "flask_or_fastapi",
+                                "framework": "flask" if is_blueprint else alternate_framework or "flask_or_fastapi",
                                 "file": rel_path,
                                 "line": line,
                                 "handler": handler,
