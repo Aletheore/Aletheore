@@ -1,5 +1,6 @@
 # Docs
 
+- [TROUBLESHOOTING.md](TROUBLESHOOTING.md) — common CLI failures, their causes, and fixes.
 - `AIR-SCHEMA.md` — the AIR evidence contract, its versioning, and the rules for changing it.
   Read this before touching anything `scan_repository` emits.
 - `JAVA-COMMAND-INJECTION-RULE.md` — what the bundled
