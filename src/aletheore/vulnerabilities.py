@@ -204,6 +204,68 @@ def _parse_pip_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     return pins
 
 
+_PYPI_SIMPLE_INDEXES = frozenset({"https://pypi.org/simple", "https://pypi.python.org/simple"})
+
+
+def _is_pypi_lock_source(source) -> bool:
+    if not isinstance(source, dict):
+        return False
+    registry = source.get("registry")
+    if isinstance(registry, str):
+        return registry.rstrip("/").lower() in _PYPI_SIMPLE_INDEXES
+    # poetry.lock writes PyPI added as a named source as
+    # { type = "legacy", url = "https://pypi.org/simple" }, with no registry key.
+    url = source.get("url")
+    if isinstance(url, str):
+        return url.rstrip("/").lower() in _PYPI_SIMPLE_INDEXES
+    return False
+
+
+def _parse_python_lock_pins(lock_file: Path) -> list[tuple[str, str, str]]:
+    # poetry.lock and uv.lock are both TOML with repeated [[package]] tables.
+    try:
+        data = tomllib.loads(lock_file.read_text(encoding="utf-8", errors="ignore"))
+    except tomllib.TOMLDecodeError:
+        return []
+    packages = data.get("package", [])
+    if not isinstance(packages, list):
+        return []
+    pins = []
+    for pkg in packages:
+        if not isinstance(pkg, dict):
+            continue
+        name, version = pkg.get("name"), pkg.get("version")
+        if not isinstance(name, str) or not isinstance(version, str) or not name or not version:
+            continue
+        # Only PyPI packages may be queried as PyPI. poetry.lock omits the
+        # source table for PyPI and writes one (type = "git", "directory",
+        # "legacy", ...) for anything else; uv.lock writes
+        # source = { registry = "https://pypi.org/simple" } for PyPI and
+        # { git, path, directory, url, virtual, editable } or another registry
+        # otherwise (including the project itself). A git package or private
+        # fork looked up on PyPI by name would report advisories that do not apply.
+        source = pkg.get("source")
+        if source is not None and not _is_pypi_lock_source(source):
+            continue
+        pins.append((name.lower().replace("_", "-"), version, "PyPI"))
+    return pins
+
+
+def _parse_python_pins(repo_path: Path) -> list[tuple[str, str, str]]:
+    # Lockfile preferred for vulnerability scanning: it carries the resolved
+    # transitive tree, where requirements.txt/pyproject.toml of a Poetry or uv
+    # project only declare ranges. _parse_pip_pins stays declared-only since
+    # dead-code's unused-dependency check needs direct dependencies alone (see
+    # _parse_npm_direct_pins).
+    for lock_name in ("poetry.lock", "uv.lock"):
+        lock_file = repo_path / lock_name
+        if lock_file.exists():
+            pins = _parse_python_lock_pins(lock_file)
+            if pins:
+                return pins
+    return _parse_pip_pins(repo_path)
+
+
 def _parse_npm_direct_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     # package.json only, deliberately never package-lock.json: this is used
     # for checks that ask "is a *declared* dependency unused", where a lock
@@ -883,7 +945,7 @@ def _parse_gradle_pins(repo_path: Path) -> list[tuple[str, str, str]]:
 
 def _pin_parsers():
     return (
-        _parse_pip_pins, _parse_npm_pins, _parse_go_pins, _parse_cargo_pins, _parse_maven_pins,
+        _parse_python_pins, _parse_npm_pins, _parse_go_pins, _parse_cargo_pins, _parse_maven_pins,
         _parse_gemfile_lock_pins, _parse_composer_pins, _parse_nuget_pins, _parse_gradle_pins,
         _parse_swift_package_resolved_pins,
     )
