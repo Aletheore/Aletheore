@@ -1,6 +1,6 @@
 import os
 import shutil
-import subprocess
+import subprocess  # nosec B404 - resolved executable and argv list; shell=False
 
 from aletheore.adapters.base import AdapterInvocationError, AgentAdapter
 from aletheore.subprocess_utils import command_argv
