@@ -218,6 +218,81 @@ def test_flask_style_routes_keep_existing_label_when_imports_are_ambiguous():
     assert entries[0]["framework"] == "flask_or_fastapi"
 
 
+def test_map_api_endpoints_labels_sanic_blueprint_routes(tmp_path):
+    (tmp_path / "app.py").write_text(
+        'from sanic import Sanic, Blueprint\n'
+        'app = Sanic("x")\n'
+        'bp = Blueprint("b", url_prefix="/v1")\n'
+        '@app.get("/a")\n'
+        'async def a(request): ...\n'
+        '@bp.get("/b")\n'
+        'async def b(request): ...\n'
+        '@bp.route("/c", methods=["POST"])\n'
+        'async def c(request): ...\n',
+        encoding="utf-8",
+    )
+    entries = map_api_endpoints(tmp_path)["endpoints"]
+    assert {(e["method"], e["path"], e["framework"]) for e in entries} == {
+        ("GET", "/a", "sanic"),
+        ("GET", "/v1/b", "sanic"),
+        ("POST", "/v1/c", "sanic"),
+    }
+
+
+def test_map_api_endpoints_labels_quart_blueprint_routes(tmp_path):
+    (tmp_path / "app.py").write_text(
+        'from quart import Quart, Blueprint\n'
+        'app = Quart(__name__)\n'
+        'bp = Blueprint("b", __name__, url_prefix="/v1")\n'
+        '@app.get("/a")\n'
+        'async def a(): ...\n'
+        '@bp.get("/b")\n'
+        'async def b(): ...\n'
+        '@bp.route("/c", methods=["POST"])\n'
+        'async def c(): ...\n',
+        encoding="utf-8",
+    )
+    entries = map_api_endpoints(tmp_path)["endpoints"]
+    assert {(e["method"], e["path"], e["framework"]) for e in entries} == {
+        ("GET", "/a", "quart"),
+        ("GET", "/v1/b", "quart"),
+        ("POST", "/v1/c", "quart"),
+    }
+
+
+def test_map_api_endpoints_keeps_flask_blueprint_label(tmp_path):
+    (tmp_path / "app.py").write_text(
+        'from flask import Flask, Blueprint\n'
+        'app = Flask(__name__)\n'
+        'bp = Blueprint("b", __name__, url_prefix="/v1")\n'
+        '@bp.get("/b")\n'
+        'def b(): ...\n'
+        '@bp.route("/c", methods=["POST"])\n'
+        'def c(): ...\n',
+        encoding="utf-8",
+    )
+    entries = map_api_endpoints(tmp_path)["endpoints"]
+    assert {(e["method"], e["path"], e["framework"]) for e in entries} == {
+        ("GET", "/v1/b", "flask"),
+        ("POST", "/v1/c", "flask"),
+    }
+
+
+def test_map_api_endpoints_keeps_flask_label_for_ambiguous_blueprint_imports(tmp_path):
+    (tmp_path / "app.py").write_text(
+        'from flask import Flask\n'
+        'from sanic import Blueprint\n'
+        'bp = Blueprint("b", url_prefix="/v1")\n'
+        '@bp.get("/b")\n'
+        'def b(): ...\n',
+        encoding="utf-8",
+    )
+    entries = map_api_endpoints(tmp_path)["endpoints"]
+    assert {(e["method"], e["path"], e["framework"]) for e in entries} == {
+        ("GET", "/v1/b", "flask"),
+    }
+
+
 def test_extract_fastapi_composes_router_and_include_prefixes():
     # include_router(...) prefixes are supplied via external_router_mount_prefixes
     # here, not written inline - _extract_flask_fastapi_routes no longer collects
