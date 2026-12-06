@@ -27,7 +27,8 @@ the versions CI tests. From a clean checkout:
 That installs the package in editable mode together with the test dependencies
 (`pytest`, `pytest-asyncio`, `pytest-xdist` and friends). Then the whole suite
 is one command from the `src` directory — `[tool.pytest.ini_options]` in
-`src/pyproject.toml` points pytest at `src/tests`:
+`src/pyproject.toml` sets `testpaths = ["tests"]`, so pytest looks in the `tests`
+folder next to it:
 
     pytest
 
