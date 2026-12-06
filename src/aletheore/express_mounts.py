@@ -463,6 +463,59 @@ def resolve(all_facts: list[dict]):
     return final, unresolved, resolved_sites, receiver_node
 
 
+_NON_HANDLER_TYPES = frozenset({"object", "string", "template_string", "number", "true", "false", "null", "undefined"})
+
+
+def _is_handler(node):
+    return node is not None and node.type not in _NON_HANDLER_TYPES
+
+
+_ROUTER_CLASSES = frozenset({"Hono", "OpenAPIHono", "Elysia", "Router", "KoaRouter", "FastifyRouter"})
+
+
+def _is_router_constructor(new_node: Node, source: bytes) -> bool:
+    """True when `new X(...)` builds a known router class (`Hono`, `Elysia`, `Router`, also as `express.Router`)."""
+    ctor = new_node.child_by_field_name("constructor")
+    if ctor is None:
+        return False
+    if ctor.type == "member_expression":
+        ctor = ctor.child_by_field_name("property")
+        if ctor is None:
+            return False
+    return _text(source, ctor) in _ROUTER_CLASSES
+
+
+def _unwrap_js_expression(node: Node | None) -> Node | None:
+    """Parentheses, `as` / `satisfies` casts and `!` don't change the value a call chain starts from."""
+    while node is not None and node.type in (
+        "parenthesized_expression", "as_expression", "satisfies_expression", "non_null_expression",
+    ):
+        node = node.named_children[0] if node.named_children else None
+    return node
+
+
+def _rooted_at_new(node: Node | None, source: bytes) -> bool:
+    """True when `node` is `new Ctor()` or calls that return that value (`new Hono().basePath('/v1')`).
+
+    Route verbs are not stepped through: the caller already walked those. An identifier on the other side
+    (`helper.lookup().get('/a')`) is not a constructor, so that chain stays ignored.
+    """
+    while node is not None:  # child links only, so this cannot cycle
+        node = _unwrap_js_expression(node)
+        if node is None or node.type == "new_expression":
+            # only a known router class roots a route chain: `new Map().get('/a').post('/b')` is not a router
+            return node is not None and _is_router_constructor(node, source)
+        if node.type != "call_expression":
+            return False
+        func = node.child_by_field_name("function")
+        if func is None or func.type != "member_expression":
+            return False
+        if _text(source, func.child_by_field_name("property")) in _VERBS:
+            return False
+        node = func.child_by_field_name("object")
+    return False
+
+
 def extract_routes(
     root: Node, source: bytes, rel_path: str, prefixes: dict, unresolved_nodes: set, resolved_sites: set,
     receiver_node, helpers,
@@ -537,17 +590,25 @@ def extract_routes(
                 # `router.get('/a', hA).post('/b', hB)`: a chain of verb calls rooted at a router; the outer verb is an
                 # ordinary route on that router (the inner ones are visited when the walk reaches them)
                 receiver_name = _text(source, cursor)
-            else:
+            elif not _rooted_at_new(cursor, source):
+                # `new Hono().get('/a').post('/b')` and `new Elysia()...` fall through and emit this one verb; the
+                # inner calls are emitted when the walk reaches them, so the chain is not counted twice. Any other
+                # root (a plain call) is not a router and stays ignored.
                 continue
         if method_name == "route" and named and named[0].type == "string":
             # the chain's first link: handled from the outermost verb call above
             continue
+        obj = _unwrap_js_expression(obj)  # `(new Map()).get('/key')`
+        if obj is not None and obj.type == "new_expression" and not _is_router_constructor(obj, source):
+            continue  # `new Map().get('/key')`: an ordinary call on an instance of a non-router class
         if named and named[0].type == "string":
             path = string_text(named[0], source)
             if not looks_like_path(path):
                 continue
             handler_node = named[1] if len(named) > 1 else None
             if method_name in _VERBS:
+                if (receiver_name is None or receiver_node(rel_path, receiver_name) is None) and not _is_handler(handler_node):
+                    continue
                 emit("ANY" if method_name == "all" else method_name.upper(), path, handler_node, line, receiver_name)
             elif method_name == "use":
                 if (rel_path, n.start_byte) in resolved_sites:

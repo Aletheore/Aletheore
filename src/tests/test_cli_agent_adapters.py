@@ -4,6 +4,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from aletheore.adapters.amp_cli import AmpCliAdapter
 from aletheore.adapters.base import AdapterInvocationError
 from aletheore.adapters.codex_cli import CodexCliAdapter
 from aletheore.adapters.cursor_agent import CursorAgentAdapter
@@ -29,7 +30,8 @@ from aletheore.adapters.mistral_vibe import MistralVibeAdapter
             ["mistral-vibe", "--prompt", "do the audit", "--auto-approve", "--output", "text"],
         ),
         (GrokBuildAdapter, "grok-build", "grok", ["grok", "-p", "do the audit"]),
-        (CursorAgentAdapter, "cursor_agent", "cursor-agent", ["cursor-agent", "-p", "do the audit"]),
+        (AmpCliAdapter, "amp-cli", "amp", ["amp", "-x", "do the audit"]),
+        (CursorAgentAdapter, "cursor-agent", "cursor-agent", ["cursor-agent", "-p", "do the audit"]),
     ],
 )
 def test_cli_adapter_contract(adapter_cls, name, binary, expected_command):
@@ -82,6 +84,7 @@ def test_cli_adapter_contract(adapter_cls, name, binary, expected_command):
         (GeminiCliAdapter, "gemini"),
         (MistralVibeAdapter, "mistral-vibe"),
         (GrokBuildAdapter, "grok"),
+        (AmpCliAdapter, "amp"),
         (CursorAgentAdapter, "cursor-agent"),
     ],
 )
@@ -107,6 +110,7 @@ def test_cli_adapter_invoke_resolves_which_to_an_absolute_path(adapter_cls, bina
 @pytest.mark.parametrize(
     ("module_name", "adapter_cls_name"),
     [
+        ("aletheore.adapters.amp_cli", "AmpCliAdapter"),
         ("aletheore.adapters.claude_code", "ClaudeCodeAdapter"),
         ("aletheore.adapters.codex_cli", "CodexCliAdapter"),
         ("aletheore.adapters.cursor_agent", "CursorAgentAdapter"),
