@@ -291,6 +291,34 @@ def test_http_client_calls_with_identifier_second_argument_are_not_reported_as_r
             'localHelper.get("/local-import", handleLocal);\n'
         ),
         "unbound.js": 'appRouter.get("/unbound-items", listItems);\n',
+        "factories_and_members.ts": (
+            'import { create, create as makeKy } from "axios";\n'
+            'const createReq = require("axios").create;\n'
+            'const { create: createGot } = require("got");\n'
+            'const { extend } = require("ky");\n'
+            'const directApi = require("axios").create({ baseURL: "/v2" });\n'
+            'const a1 = create();\n'
+            'const a2 = makeKy();\n'
+            'const a3 = createReq();\n'
+            'const a4 = createGot();\n'
+            'const a5 = extend({});\n'
+            'let reassignedApi;\n'
+            'reassignedApi = axios.create({ baseURL: "/v3" });\n'
+            'let reassignedDirect;\n'
+            'reassignedDirect = require("axios").create();\n'
+            'a1.get("/f/a1", handler);\n'
+            'a2.post("/f/a2", data);\n'
+            'a3.put("/f/a3", payload);\n'
+            'a4.patch("/f/a4", body);\n'
+            'a5.delete("/f/a5", opts);\n'
+            'directApi.get("/f/direct", cfg);\n'
+            'reassignedApi.post("/f/reassigned", data);\n'
+            'reassignedDirect.get("/f/reassigned-direct", cfg);\n'
+            'this.axios.get("/member/this-axios", handler);\n'
+            'foo.axios.post("/member/foo-axios", data);\n'
+            'axios.instance.get("/member/axios-instance", cfg);\n'
+            'this.services.ky.post("/member/nested", payload);\n'
+        ),
     })
     assert got == {
         ("GET", "/items"),

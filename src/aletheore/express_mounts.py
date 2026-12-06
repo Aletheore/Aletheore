@@ -497,10 +497,82 @@ def _require_target(source: bytes, value: Node | None) -> tuple[str | None, str 
     return spec, member
 
 
+def _is_http_client_receiver(node: Node | None, source: bytes, clients: set[str]) -> bool:
+    """True when `node` is a known HTTP client identifier or member access on/to one."""
+    node = _unwrap_js_expression(node)
+    while node is not None and node.type == "member_expression":
+        if _text(source, node.child_by_field_name("property")) in clients:
+            return True
+        node = _unwrap_js_expression(node.child_by_field_name("object"))
+    return node is not None and node.type == "identifier" and _text(source, node) in clients
+
+
 def _collect_http_clients(root: Node, source: bytes) -> set[str]:
     """Local identifiers bound to known HTTP client packages or factory calls on them."""
     clients = set(_HTTP_CLIENT_NAMES)
-    factory_calls: list[tuple[str, str]] = []
+    factory_fns: set[str] = set()
+    bare_factory_calls: list[tuple[str, str]] = []
+    member_factory_calls: list[tuple[str, str]] = []
+
+    def bind_require_target(target: Node | None, spec: str | None, member: str | None) -> bool:
+        if target is None or not _is_http_client_package(spec):
+            return False
+        if target.type == "identifier":
+            if member is None or member == "default" or member in _HTTP_CLIENT_NAMES:
+                clients.add(_text(source, target))
+            elif member in _HTTP_CLIENT_FACTORIES:
+                factory_fns.add(_text(source, target))
+            return True
+        if target.type == "object_pattern" and member is None:
+            for p in target.named_children:
+                if p.type == "shorthand_property_identifier_pattern":
+                    nm = _text(source, p)
+                    if nm in _HTTP_CLIENT_NAMES:
+                        clients.add(nm)
+                    elif nm in _HTTP_CLIENT_FACTORIES:
+                        factory_fns.add(nm)
+                elif p.type == "pair_pattern":
+                    key, val = p.child_by_field_name("key"), p.child_by_field_name("value")
+                    if val is not None and val.type == "identifier":
+                        key_text = _text(source, key)
+                        if key_text in ("default", *_HTTP_CLIENT_NAMES):
+                            clients.add(_text(source, val))
+                        elif key_text in _HTTP_CLIENT_FACTORIES:
+                            factory_fns.add(_text(source, val))
+            return True
+        return False
+
+    def bind_value(target: Node | None, value: Node | None) -> None:
+        if target is None or target.type != "identifier":
+            return
+        target_name = _text(source, target)
+        unwrapped = _unwrap_js_expression(value)
+        if unwrapped is None:
+            return
+        if unwrapped.type == "identifier":
+            member_factory_calls.append((target_name, _text(source, unwrapped)))
+            return
+        if unwrapped.type != "call_expression":
+            return
+        func = unwrapped.child_by_field_name("function")
+        if func is None:
+            return
+        if func.type == "identifier":
+            bare_factory_calls.append((target_name, _text(source, func)))
+            return
+        if func.type == "member_expression":
+            spec, member = _require_target(source, func)
+            if _is_http_client_package(spec) and member in _HTTP_CLIENT_FACTORIES:
+                clients.add(target_name)
+                return
+            recv = _unwrap_js_expression(func.child_by_field_name("object"))
+            method = _text(source, func.child_by_field_name("property"))
+            if method not in _HTTP_CLIENT_FACTORIES or recv is None:
+                return
+            if recv.type == "identifier":
+                member_factory_calls.append((target_name, _text(source, recv)))
+            elif recv.type == "member_expression" and _is_http_client_receiver(recv, source, clients):
+                clients.add(target_name)
 
     for n in _walk(root):
         if n.type == "import_statement":
@@ -533,39 +605,31 @@ def _collect_http_clients(root: Node, source: bytes) -> set[str]:
                             nm = spec_node.child_by_field_name("name")
                             alias = spec_node.child_by_field_name("alias")
                             nm_text = _text(source, nm)
+                            bound = _text(source, alias or nm)
                             if nm_text == "default" or nm_text in _HTTP_CLIENT_NAMES:
-                                clients.add(_text(source, alias or nm))
+                                clients.add(bound)
+                            elif nm_text in _HTTP_CLIENT_FACTORIES:
+                                factory_fns.add(bound)
         elif n.type == "variable_declarator":
             name, value = n.child_by_field_name("name"), n.child_by_field_name("value")
-            if name is None:
-                continue
             spec, member = _require_target(source, value)
-            if _is_http_client_package(spec):
-                if name.type == "identifier" and (member is None or member == "default" or member in _HTTP_CLIENT_NAMES):
-                    clients.add(_text(source, name))
-                elif name.type == "object_pattern" and member is None:
-                    for p in name.named_children:
-                        if p.type == "shorthand_property_identifier_pattern" and _text(source, p) in _HTTP_CLIENT_NAMES:
-                            clients.add(_text(source, p))
-                        elif p.type == "pair_pattern":
-                            key, val = p.child_by_field_name("key"), p.child_by_field_name("value")
-                            if val is not None and val.type == "identifier" and _text(source, key) in ("default", *_HTTP_CLIENT_NAMES):
-                                clients.add(_text(source, val))
-                continue
-            unwrapped = _unwrap_js_expression(value)
-            if name.type == "identifier" and unwrapped is not None and unwrapped.type == "call_expression":
-                func = unwrapped.child_by_field_name("function")
-                if func is not None and func.type == "member_expression":
-                    recv = _unwrap_js_expression(func.child_by_field_name("object"))
-                    method = _text(source, func.child_by_field_name("property"))
-                    if recv is not None and recv.type == "identifier" and method in _HTTP_CLIENT_FACTORIES:
-                        factory_calls.append((_text(source, name), _text(source, recv)))
+            if not bind_require_target(name, spec, member):
+                bind_value(name, value)
+        elif n.type == "assignment_expression":
+            left, right = n.child_by_field_name("left"), n.child_by_field_name("right")
+            spec, member = _require_target(source, right)
+            if not bind_require_target(left, spec, member):
+                bind_value(left, right)
 
-    # Propagate chained instances (e.g. `const api = axios.create(...)` or `api.create(...)`) regardless of declaration order.
+    for target_name, fn_name in bare_factory_calls:
+        if fn_name in factory_fns:
+            clients.add(target_name)
+
+    # Propagate derived instances (e.g. `const api = axios.create(...)`, `let a; a = api.extend(...)`).
     changed = True
     while changed:
         changed = False
-        for target_name, recv_name in factory_calls:
+        for target_name, recv_name in member_factory_calls:
             if recv_name in clients and target_name not in clients:
                 clients.add(target_name)
                 changed = True
@@ -715,15 +779,7 @@ def extract_routes(
                     _text(source, obj) if obj is not None and obj.type == "identifier" else None
                 )
                 is_known_router = client_receiver is not None and receiver_node(rel_path, client_receiver) is not None
-                is_http_client = (
-                    (client_receiver is not None and client_receiver in http_clients)
-                    or (
-                        obj is not None
-                        and obj.type == "member_expression"
-                        and _text(source, obj.child_by_field_name("property")) == "$http"
-                    )
-                )
-                if not is_known_router and (not _is_handler(handler_node) or is_http_client):
+                if not is_known_router and (not _is_handler(handler_node) or _is_http_client_receiver(obj, source, http_clients)):
                     continue
                 emit("ANY" if method_name == "all" else method_name.upper(), path, handler_node, line, receiver_name)
             elif method_name == "use":
