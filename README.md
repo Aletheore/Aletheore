@@ -324,15 +324,19 @@ steps:
       fail-on-new-layer-violations: true
       post-pr-comment: false
   - name: Read the JSON diff
+    if: ${{ !cancelled() }}
     env:
       DIFF_JSON: ${{ steps.evidence.outputs.diff-json }}
-    run: printf '%s\n' "$DIFF_JSON" | jq .
+    run: |
+      test -n "$DIFF_JSON" || exit 1
+      printf '%s\n' "$DIFF_JSON" | jq -e .
 ```
 
 `fail-on-new-vulnerabilities` makes the step fail on a new dependency vulnerability.
 `fail-on-new-layer-violations` makes it fail on a new layer-convention violation.
 Set `post-pr-comment` to `false` to skip posting the diff as a PR comment.
-To compare other Git refs, set `base-ref` and `head-ref`. Set `full` to `true` for the raw diff.
+To compare other Git refs, set `base-ref` and `head-ref`.
+Set `full` to `true` to return the raw changes in the same `diff-json` output. Both formats are JSON.
 
 </details>
 
