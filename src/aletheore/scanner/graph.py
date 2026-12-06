@@ -51,6 +51,7 @@ LANGUAGE_BY_EXTENSION = {
     ".js": ("javascript", JS_LANGUAGE),
     ".jsx": ("javascript", JS_LANGUAGE),
     ".ts": ("typescript", TS_LANGUAGE),
+    ".svelte": ("typescript", TS_LANGUAGE),
     ".tsx": ("typescript", TSX_LANGUAGE),
     ".mjs": ("javascript", JS_LANGUAGE),
     ".cjs": ("javascript", JS_LANGUAGE),
@@ -5018,7 +5019,7 @@ def _resolve_python_from_import(
     return _resolve_python_module(repo_path, module_name, from_file, source_roots)
 
 
-JS_FAMILY_EXTENSIONS = (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts")
+JS_FAMILY_EXTENSIONS = (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts", ".svelte")
 
 
 def _load_js_workspaces(repo_path: Path) -> dict[str, str]:
@@ -5813,10 +5814,27 @@ def _csharp_blank_header_directives(source: bytes) -> bytes:
 def _read_and_parse(path: Path, parser: Parser, ts_language: Language) -> tuple[bytes, Tree]:
     parser.language = ts_language
     source = path.read_bytes()
+
     if path.suffix == ".cs":
         source = _csharp_blank_header_directives(source)
-    return source, parser.parse(source)
+    elif path.suffix == ".svelte":
+        # Keep script code at its original byte offsets and line numbers.
+        # A literal </script> ends a Svelte script block even inside a JS string.
+        # Escape the slash in string literals to avoid closing the block.
+        masked = bytearray(re.sub(rb"[^\r\n]+", lambda m: b" " * len(m[0]), source))
+        blocks = re.finditer(
+            rb"<!--.*?-->|<style\b[^>]*>.*?</style\s*>|"
+            rb"""<script\b(?:[^>"']|"[^"]*"|'[^']*')*>(.*?)</script\s*>""",
+            source,
+            re.IGNORECASE | re.DOTALL,
+        )
+        for block in blocks:
+            if block[1] is not None:
+                start, end = block.span(1)
+                masked[start:end] = source[start:end]
+        source = bytes(masked)
 
+    return source, parser.parse(source)
 
 def _parse_and_extract_one(
     path: Path,

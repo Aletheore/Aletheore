@@ -204,6 +204,68 @@ def _parse_pip_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     return pins
 
 
+_PYPI_SIMPLE_INDEXES = frozenset({"https://pypi.org/simple", "https://pypi.python.org/simple"})
+
+
+def _is_pypi_lock_source(source) -> bool:
+    if not isinstance(source, dict):
+        return False
+    registry = source.get("registry")
+    if isinstance(registry, str):
+        return registry.rstrip("/").lower() in _PYPI_SIMPLE_INDEXES
+    # poetry.lock writes PyPI added as a named source as
+    # { type = "legacy", url = "https://pypi.org/simple" }, with no registry key.
+    url = source.get("url")
+    if isinstance(url, str):
+        return url.rstrip("/").lower() in _PYPI_SIMPLE_INDEXES
+    return False
+
+
+def _parse_python_lock_pins(lock_file: Path) -> list[tuple[str, str, str]]:
+    # poetry.lock and uv.lock are both TOML with repeated [[package]] tables.
+    try:
+        data = tomllib.loads(lock_file.read_text(encoding="utf-8", errors="ignore"))
+    except tomllib.TOMLDecodeError:
+        return []
+    packages = data.get("package", [])
+    if not isinstance(packages, list):
+        return []
+    pins = []
+    for pkg in packages:
+        if not isinstance(pkg, dict):
+            continue
+        name, version = pkg.get("name"), pkg.get("version")
+        if not isinstance(name, str) or not isinstance(version, str) or not name or not version:
+            continue
+        # Only PyPI packages may be queried as PyPI. poetry.lock omits the
+        # source table for PyPI and writes one (type = "git", "directory",
+        # "legacy", ...) for anything else; uv.lock writes
+        # source = { registry = "https://pypi.org/simple" } for PyPI and
+        # { git, path, directory, url, virtual, editable } or another registry
+        # otherwise (including the project itself). A git package or private
+        # fork looked up on PyPI by name would report advisories that do not apply.
+        source = pkg.get("source")
+        if source is not None and not _is_pypi_lock_source(source):
+            continue
+        pins.append((name.lower().replace("_", "-"), version, "PyPI"))
+    return pins
+
+
+def _parse_python_pins(repo_path: Path) -> list[tuple[str, str, str]]:
+    # Lockfile preferred for vulnerability scanning: it carries the resolved
+    # transitive tree, where requirements.txt/pyproject.toml of a Poetry or uv
+    # project only declare ranges. _parse_pip_pins stays declared-only since
+    # dead-code's unused-dependency check needs direct dependencies alone (see
+    # _parse_npm_direct_pins).
+    for lock_name in ("poetry.lock", "uv.lock"):
+        lock_file = repo_path / lock_name
+        if lock_file.exists():
+            pins = _parse_python_lock_pins(lock_file)
+            if pins:
+                return pins
+    return _parse_pip_pins(repo_path)
+
+
 def _parse_npm_direct_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     # package.json only, deliberately never package-lock.json: this is used
     # for checks that ask "is a *declared* dependency unused", where a lock
@@ -258,7 +320,117 @@ def _parse_npm_pins(repo_path: Path) -> list[tuple[str, str, str]]:
         if pins:
             return pins
 
+    # A pnpm or Yarn project has no package-lock.json; its own lockfile holds
+    # the same resolved tree, so read that before falling back to ranges.
+    for lockfile, parse in (("pnpm-lock.yaml", _parse_pnpm_lock_pins), ("yarn.lock", _parse_yarn_lock_pins)):
+        lock_path = repo_path / lockfile
+        if lock_path.exists():
+            try:
+                pins = parse(lock_path)
+            except OSError:
+                # A directory by that name or an unreadable file: same as none.
+                pins = []
+            if pins:
+                return pins
+
     return _parse_npm_direct_pins(repo_path)
+
+
+# A resolved registry version. Keys that point elsewhere (file:, link:,
+# git or tarball URLs, workspace:) carry no version OSV could look up.
+_NPM_LOCK_VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z.+-]*$")
+_PNPM_V5_KEY_RE = re.compile(r"^((?:@[^/@]+/)?[^/@]+)/([0-9][^/_]*)(?:_.*)?$")
+
+
+def _split_npm_lock_spec(spec: str) -> tuple[str, str]:
+    """("@scope/name", "1.2.3") from "@scope/name@1.2.3": the separator is the
+    first "@" after the leading one a scoped name starts with."""
+    at = spec.find("@", 1)
+    if at < 0:
+        return spec, ""
+    return spec[:at], spec[at + 1:]
+
+
+def _parse_pnpm_lock_pins(lock_path: Path) -> list[tuple[str, str, str]]:
+    # Line-based on purpose: only the keys of the top-level "packages:" map
+    # are needed, and a malformed file then yields nothing instead of raising.
+    pins: list[tuple[str, str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    in_packages = False
+    for line in lock_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+        if line and not line[0].isspace():
+            in_packages = line.rstrip() == "packages:"
+            continue
+        if not in_packages or not line.startswith("  ") or line[2:3].isspace():
+            continue
+        key = line.strip()
+        if not key.endswith(":"):
+            continue
+        # "/name@1.2.3" (lockfile v6), "name@1.2.3" (v9), quoted when scoped,
+        # with an optional peer suffix: "name@1.2.3(react@18.2.0)".
+        spec = key[:-1].strip("'\"").lstrip("/").split("(", 1)[0]
+        # Lockfile v5: "/name/1.2.3" or "/@scope/name/1.2.3_peer@1.0.0".
+        v5 = _PNPM_V5_KEY_RE.match(spec)
+        name, version = v5.groups() if v5 else _split_npm_lock_spec(spec)
+        if name and _NPM_LOCK_VERSION_RE.match(version) and (name, version) not in seen:
+            seen.add((name, version))
+            pins.append((name, version, "npm"))
+    return pins
+
+
+def _parse_yarn_lock_pins(lock_path: Path) -> list[tuple[str, str, str]]:
+    # Yarn v1 blocks: `name@range, name@other-range:` then `  version "1.2.3"`.
+    # Yarn 2+ writes `"name@npm:range":` and `  version: 1.2.3`; both are read.
+    pins: list[tuple[str, str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    name = version = ""
+
+    def flush() -> None:
+        if name and _NPM_LOCK_VERSION_RE.match(version) and (name, version) not in seen:
+            seen.add((name, version))
+            pins.append((name, version, "npm"))
+
+    for line in lock_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+        if not line.strip() or line.startswith("#"):
+            continue
+        if not line[0].isspace():
+            flush()
+            header = line.rstrip()
+            name = version = ""
+            if header.endswith(":"):
+                spec = header[:-1].split(",", 1)[0].strip().strip("'\"")
+                name, source = _split_npm_lock_spec(spec)
+                if source.startswith("npm:"):
+                    # An alias, "alias@npm:real@^1.0.0", resolves to "real".
+                    # A bare word is an alias ("alias@npm:real") or a dist-tag
+                    # ("name@npm:next"): keep the header's name unless the
+                    # block's resolution line below says otherwise.
+                    real, real_range = _split_npm_lock_spec(source[4:])
+                    if real_range:
+                        name = real
+                elif not source or ":" in source or "/" in source:
+                    # workspace:, file:, link:, patch:, a git or tarball URL,
+                    # or "user/repo": not a registry package, whatever version
+                    # its own package.json gave it.
+                    name = ""
+            continue
+        if not name:
+            continue
+        # Exactly two spaces: a dependency that is itself called "version"
+        # sits one level deeper, under "dependencies:".
+        match = re.match(r"^ {2}version:?\s+\"?([^\"\s]+)\"?\s*$", line)
+        if match:
+            version = match.group(1)
+            continue
+        # The package the block really resolved to: Yarn 2+ writes
+        # `resolution: "real@npm:1.2.3"`, Yarn v1 the registry tarball URL.
+        match = re.match(r"^ {2}resolution:\s+\"?([^\"\s]+)@npm:", line) or re.match(
+            r"^ {2}resolved\s+\"?[^\"\s]*?/((?:@[^/\"\s]+(?:/|%2[fF]))?[^/\"\s]+)/-/", line
+        )
+        if match:
+            name = re.sub(r"%2[fF]", "/", match.group(1))
+    flush()
+    return pins
 
 
 def _walk_npm_v1_dependencies(tree) -> list[tuple[str, str, str]]:
@@ -883,7 +1055,7 @@ def _parse_gradle_pins(repo_path: Path) -> list[tuple[str, str, str]]:
 
 def _pin_parsers():
     return (
-        _parse_pip_pins, _parse_npm_pins, _parse_go_pins, _parse_cargo_pins, _parse_maven_pins,
+        _parse_python_pins, _parse_npm_pins, _parse_go_pins, _parse_cargo_pins, _parse_maven_pins,
         _parse_gemfile_lock_pins, _parse_composer_pins, _parse_nuget_pins, _parse_gradle_pins,
         _parse_swift_package_resolved_pins,
     )

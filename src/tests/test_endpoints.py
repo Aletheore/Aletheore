@@ -150,6 +150,74 @@ def test_extract_fastapi_verb_decorator_labeled_ambiguous():
     ]
 
 
+def test_map_api_endpoints_labels_sanic_routes(tmp_path):
+    (tmp_path / "app.py").write_text(
+        'from sanic import Sanic\n'
+        'app = Sanic("x")\n'
+        '@app.get("/items")\n'
+        'async def items(request): ...\n'
+        '@app.route("/users/<id:int>", methods=["POST"])\n'
+        'async def user(request, id): ...\n',
+        encoding="utf-8",
+    )
+    entries = map_api_endpoints(tmp_path)["endpoints"]
+    assert {(e["method"], e["path"], e["framework"]) for e in entries} == {
+        ("GET", "/items", "sanic"),
+        ("POST", "/users/<id:int>", "sanic"),
+    }
+
+
+def test_map_api_endpoints_labels_quart_routes(tmp_path):
+    (tmp_path / "app.py").write_text(
+        'from quart import Quart\n'
+        'app = Quart(__name__)\n'
+        '@app.get("/items")\n'
+        'async def items(): ...\n'
+        '@app.route("/users", methods=["POST", "PUT"])\n'
+        'async def user(): ...\n',
+        encoding="utf-8",
+    )
+    entries = map_api_endpoints(tmp_path)["endpoints"]
+    assert {(e["method"], e["path"], e["framework"]) for e in entries} == {
+        ("GET", "/items", "quart"),
+        ("POST", "/users", "quart"),
+        ("PUT", "/users", "quart"),
+    }
+
+
+def test_flask_style_routes_do_not_infer_framework_from_comments_or_strings():
+    root, source = parse_python(
+        '# from sanic import Sanic\n'
+        'example = "from quart import Quart"\n'
+        '@app.get("/items")\n'
+        'def items(): ...\n'
+    )
+    entries = _extract_flask_fastapi_routes(root, source, "app.py")
+    assert entries[0]["framework"] == "flask_or_fastapi"
+
+
+def test_extract_sanic_routes_with_module_alias():
+    root, source = parse_python(
+        'import sanic as framework\n'
+        'app = framework.Sanic("x")\n'
+        '@app.get("/items")\n'
+        'async def items(request): ...\n'
+    )
+    entries = _extract_flask_fastapi_routes(root, source, "app.py")
+    assert entries[0]["framework"] == "sanic"
+
+
+def test_flask_style_routes_keep_existing_label_when_imports_are_ambiguous():
+    root, source = parse_python(
+        'from quart import Quart\n'
+        'import flask\n'
+        '@app.get("/items")\n'
+        'def items(): ...\n'
+    )
+    entries = _extract_flask_fastapi_routes(root, source, "app.py")
+    assert entries[0]["framework"] == "flask_or_fastapi"
+
+
 def test_extract_fastapi_composes_router_and_include_prefixes():
     # include_router(...) prefixes are supplied via external_router_mount_prefixes
     # here, not written inline - _extract_flask_fastapi_routes no longer collects
