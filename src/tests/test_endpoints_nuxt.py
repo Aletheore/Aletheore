@@ -148,3 +148,22 @@ def test_package_json_is_checked_once_per_scan_and_skipped_without_export(tmp_pa
     }
     assert _routes(tmp_path, files) == [("GET", "/api/a"), ("POST", "/api/b")]
     assert calls == 1
+
+
+def test_optional_double_bracket_segments(tmp_path):
+    files = {
+        "server/routes/[[...slug]].ts": "export default defineEventHandler(() => ({}))\n",
+        "server/routes/[[id]].ts": "export default defineEventHandler(() => ({}))\n",
+        "server/routes/[[id]]/posts.ts": "export default defineEventHandler(() => ({}))\n",
+        "server/api/opt/[[...]].ts": "export default defineEventHandler(() => ({}))\n",
+        "server/api/items/[[user-id]].get.ts": "export default defineEventHandler(() => ({}))\n",
+        "server/api/literal/[[foo.bar]].get.ts": "export default defineEventHandler(() => ({}))\n",
+    }
+    assert _routes(tmp_path, files) == [
+        ("ANY", "/api/opt/{...?}"),
+        ("ANY", "/{...slug?}"),
+        ("ANY", "/{id?}"),
+        ("ANY", "/{id?}/posts"),
+        ("GET", "/api/items/{user-id?}"),
+        ("GET", "/api/literal/[[foo.bar]]"),
+    ]
