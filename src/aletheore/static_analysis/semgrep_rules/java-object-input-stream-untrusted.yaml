@@ -31,14 +31,51 @@ rules:
           - pattern: (org.springframework.web.multipart.MultipartFile $FILE).getInputStream()
           - pattern: (MultipartFile $FILE).getBytes()
           - pattern: (org.springframework.web.multipart.MultipartFile $FILE).getBytes()
+          - pattern: (FileItem $ITEM).getInputStream()
+          - pattern: (ContainerRequestContext $CTX).getEntityStream()
+          - pattern: (HttpEntity $ENTITY).getContent()
+          - pattern: (URLConnection $CONN).getInputStream()
+          - pattern: (java.net.URLConnection $CONN).getInputStream()
+          - pattern: (HttpURLConnection $CONN).getInputStream()
+          - pattern: (java.net.HttpURLConnection $CONN).getInputStream()
           - pattern: (Socket $SOCK).getInputStream()
           - pattern: (java.net.Socket $SOCK).getInputStream()
+    pattern-propagators:
+      - pattern: $TO = new ObjectInputStream($FROM)
+        from: $FROM
+        to: $TO
+      - pattern: $TO = new java.io.ObjectInputStream($FROM)
+        from: $FROM
+        to: $TO
+      - pattern: $TO = new ByteArrayInputStream($FROM)
+        from: $FROM
+        to: $TO
+      - pattern: $TO = new java.io.ByteArrayInputStream($FROM)
+        from: $FROM
+        to: $TO
     pattern-sinks:
-      - pattern-either:
-          - pattern: (ObjectInputStream $OIS).readObject(...)
-          - pattern: (java.io.ObjectInputStream $OIS).readObject(...)
-          - pattern: new ObjectInputStream($STREAM).readObject(...)
-          - pattern: new java.io.ObjectInputStream($STREAM).readObject(...)
+      - patterns:
+          - pattern-either:
+              - pattern: (ObjectInputStream $OIS).readObject(...)
+              - pattern: (java.io.ObjectInputStream $OIS).readObject(...)
+              - pattern: (ObjectInputStream $OIS).readUnshared(...)
+              - pattern: (java.io.ObjectInputStream $OIS).readUnshared(...)
+          - focus-metavariable: $OIS
+      - patterns:
+          - pattern-either:
+              - pattern: $OIS.readObject(...)
+              - pattern: $OIS.readUnshared(...)
+          - pattern-inside: |
+              var $OIS = new ObjectInputStream(...);
+              ...
+          - focus-metavariable: $OIS
+      - patterns:
+          - pattern-either:
+              - pattern: new ObjectInputStream($STREAM).readObject(...)
+              - pattern: new java.io.ObjectInputStream($STREAM).readObject(...)
+              - pattern: new ObjectInputStream($STREAM).readUnshared(...)
+              - pattern: new java.io.ObjectInputStream($STREAM).readUnshared(...)
+          - focus-metavariable: $STREAM
     paths:
       exclude:
         - "**/*Test.java"
