@@ -1,0 +1,66 @@
+rules:
+  - id: csharp-binaryformatter-deserialize
+    languages: [csharp]
+    severity: ERROR
+    metadata:
+      category: security
+      cwe:
+        "CWE-502: Deserialization of Untrusted Data"
+      confidence: LOW
+      references:
+        - https://learn.microsoft.com/en-us/dotnet/standard/serialization/binaryformatter-security-guide
+        - https://owasp.org/www-community/vulnerabilities/Deserialization_of_untrusted_data
+    message: >
+      BinaryFormatter.Deserialize is insecure and cannot be made safe against
+      untrusted input: deserializing attacker-controlled data can execute
+      arbitrary code. Prefer System.Text.Json or another safe serializer.
+    # Known gaps: a formatter received by a constructor parameter, and one that is
+    # reassigned or shadowed before use, are not tracked (no dataflow in this rule).
+    pattern-either:
+      - pattern: new BinaryFormatter(...).Deserialize(...)
+      - pattern: new System.Runtime.Serialization.Formatters.Binary.BinaryFormatter(...).Deserialize(...)
+      - patterns:
+          - pattern: $FMT.Deserialize(...)
+          - pattern-inside:
+              pattern-either:
+                - pattern: |
+                    var $FMT = new BinaryFormatter(...);
+                    ...
+                - pattern: |
+                    var $FMT = new System.Runtime.Serialization.Formatters.Binary.BinaryFormatter(...);
+                    ...
+                - pattern: |
+                    BinaryFormatter $FMT = new BinaryFormatter(...);
+                    ...
+                - pattern: |
+                    System.Runtime.Serialization.Formatters.Binary.BinaryFormatter $FMT = new System.Runtime.Serialization.Formatters.Binary.BinaryFormatter(...);
+                    ...
+                - pattern: |
+                    $TYPE $FMT = new BinaryFormatter(...);
+                    ...
+                - pattern: |
+                    $TYPE $FMT = new System.Runtime.Serialization.Formatters.Binary.BinaryFormatter(...);
+                    ...
+                - pattern: |
+                    $FMT = new BinaryFormatter(...);
+                    ...
+                - pattern: |
+                    $FMT = new System.Runtime.Serialization.Formatters.Binary.BinaryFormatter(...);
+                    ...
+                - patterns:
+                    - pattern-either:
+                        - pattern: |
+                            $RET $METHOD(..., $T $FMT, ...) {
+                              ...
+                            }
+                        - pattern: |
+                            $RET $METHOD(..., $T $FMT, ...) => ...;
+                        - pattern: |
+                            $RET $METHOD(..., $T $FMT = ..., ...) {
+                              ...
+                            }
+                        - pattern: |
+                            $RET $METHOD(..., $T $FMT = ..., ...) => ...;
+                    - metavariable-regex:
+                        metavariable: $T
+                        regex: ^((ref|in|out)\s+)?(System\.Runtime\.Serialization\.Formatters\.Binary\.)?BinaryFormatter\??$

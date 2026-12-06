@@ -251,16 +251,46 @@ def _parse_python_lock_pins(lock_file: Path) -> list[tuple[str, str, str]]:
     return pins
 
 
+def _parse_pipfile_lock_pins(lock_file: Path) -> list[tuple[str, str, str]]:
+    """Read pinned packages from Pipenv's Pipfile.lock (`default` and `develop`)."""
+    try:
+        data = json.loads(lock_file.read_text(encoding="utf-8", errors="ignore"))
+    except json.JSONDecodeError:
+        return []
+    if not isinstance(data, dict):
+        return []
+    pins: list[tuple[str, str, str]] = []
+    for section in ("default", "develop"):
+        packages = data.get(section)
+        if not isinstance(packages, dict):
+            continue
+        for name, details in packages.items():
+            if not isinstance(name, str) or not name or not isinstance(details, dict):
+                continue
+            version = details.get("version")
+            if not isinstance(version, str):
+                continue
+            cleaned = version.removeprefix("==").strip()
+            if not cleaned:
+                continue
+            pins.append((name.lower().replace("_", "-"), cleaned, "PyPI"))
+    return pins
+
+
 def _parse_python_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     # Lockfile preferred for vulnerability scanning: it carries the resolved
-    # transitive tree, where requirements.txt/pyproject.toml of a Poetry or uv
-    # project only declare ranges. _parse_pip_pins stays declared-only since
-    # dead-code's unused-dependency check needs direct dependencies alone (see
-    # _parse_npm_direct_pins).
-    for lock_name in ("poetry.lock", "uv.lock"):
+    # transitive tree, where requirements.txt/pyproject.toml of a Poetry, uv,
+    # or Pipenv project only declare ranges. _parse_pip_pins stays declared-only
+    # since dead-code's unused-dependency check needs direct dependencies alone
+    # (see _parse_npm_direct_pins).
+    for lock_name, parse in (
+        ("poetry.lock", _parse_python_lock_pins),
+        ("uv.lock", _parse_python_lock_pins),
+        ("Pipfile.lock", _parse_pipfile_lock_pins),
+    ):
         lock_file = repo_path / lock_name
         if lock_file.exists():
-            pins = _parse_python_lock_pins(lock_file)
+            pins = parse(lock_file)
             if pins:
                 return pins
     return _parse_pip_pins(repo_path)
@@ -320,9 +350,13 @@ def _parse_npm_pins(repo_path: Path) -> list[tuple[str, str, str]]:
         if pins:
             return pins
 
-    # A pnpm or Yarn project has no package-lock.json; its own lockfile holds
-    # the same resolved tree, so read that before falling back to ranges.
-    for lockfile, parse in (("pnpm-lock.yaml", _parse_pnpm_lock_pins), ("yarn.lock", _parse_yarn_lock_pins)):
+    # A pnpm, Yarn, or Bun project has no package-lock.json; its own lockfile
+    # holds the same resolved tree, so read that before falling back to ranges.
+    for lockfile, parse in (
+        ("pnpm-lock.yaml", _parse_pnpm_lock_pins),
+        ("yarn.lock", _parse_yarn_lock_pins),
+        ("bun.lock", _parse_bun_lock_pins),
+    ):
         lock_path = repo_path / lockfile
         if lock_path.exists():
             try:
@@ -430,6 +464,40 @@ def _parse_yarn_lock_pins(lock_path: Path) -> list[tuple[str, str, str]]:
         if match:
             name = re.sub(r"%2[fF]", "/", match.group(1))
     flush()
+    return pins
+
+
+_JSONC_COMMENT_RE = re.compile(r'"(?:\\.|[^"\\])*"|//[^\n]*|/\*.*?\*/', re.DOTALL)
+_JSONC_TRAILING_COMMA_RE = re.compile(r'"(?:\\.|[^"\\])*"|,\s*([}\]])')
+
+
+def _parse_bun_lock_pins(lock_path: Path) -> list[tuple[str, str, str]]:
+    """Parse Bun 1.2+ text lockfile (`bun.lock`, JSONC with comments and trailing commas)."""
+    text = lock_path.read_text(encoding="utf-8", errors="ignore")
+    no_comments = _JSONC_COMMENT_RE.sub(
+        lambda m: m.group(0) if m.group(0).startswith('"') else "", text
+    )
+    clean_json = _JSONC_TRAILING_COMMA_RE.sub(
+        lambda m: m.group(1) if m.group(1) is not None else m.group(0), no_comments
+    )
+    try:
+        data = json.loads(clean_json)
+    except json.JSONDecodeError:
+        return []
+    if not isinstance(data, dict):
+        return []
+    packages = data.get("packages")
+    if not isinstance(packages, dict):
+        return []
+    pins: list[tuple[str, str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for details in packages.values():
+        if not isinstance(details, list) or not details or not isinstance(details[0], str):
+            continue
+        name, version = _split_npm_lock_spec(details[0])
+        if name and _NPM_LOCK_VERSION_RE.match(version) and (name, version) not in seen:
+            seen.add((name, version))
+            pins.append((name, version, "npm"))
     return pins
 
 
@@ -1031,12 +1099,50 @@ def _gradle_included_subprojects(repo_path: Path) -> list[str]:
     return subprojects
 
 
+def _parse_gradle_lockfile(lock_file: Path) -> list[tuple[str, str, str]]:
+    """Parse Gradle's `gradle.lockfile` (or `gradle/dependency-locks/*.lockfile`).
+
+    Each non-comment line has the form `group:artifact:version=config1,config2`.
+    Comment lines (`#`), the `empty=` sentinel, and malformed lines are skipped.
+    """
+    pins: list[tuple[str, str, str]] = []
+    for raw in lock_file.read_text(encoding="utf-8", errors="ignore").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or line.startswith("empty=") or "=" not in line:
+            continue
+        coord, _ = line.split("=", 1)
+        parts = coord.strip().split(":")
+        if len(parts) != 3:
+            continue
+        group, artifact, version = (p.strip() for p in parts)
+        if not group or not artifact or not version:
+            continue
+        pins.append((f"{group}:{artifact}", version, "Maven"))
+    return pins
+
+
 def _parse_gradle_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     catalog = _parse_gradle_version_catalog(repo_path)
     build_dirs = [repo_path] + [repo_path / sub for sub in _gradle_included_subprojects(repo_path)]
     pins: list[tuple[str, str, str]] = []
     seen: set[tuple[str, str, str]] = set()
     for build_dir in build_dirs:
+        lockfiles: list[Path] = []
+        root_lockfile = build_dir / "gradle.lockfile"
+        if root_lockfile.is_file():
+            lockfiles.append(root_lockfile)
+        dep_locks_dir = build_dir / "gradle" / "dependency-locks"
+        if dep_locks_dir.is_dir():
+            lockfiles.extend(sorted(p for p in dep_locks_dir.glob("*.lockfile") if p.is_file()))
+        lock_pins: list[tuple[str, str, str]] = []
+        for lockfile in lockfiles:
+            lock_pins.extend(_parse_gradle_lockfile(lockfile))
+        if lock_pins:
+            for pin in lock_pins:
+                if pin not in seen:
+                    seen.add(pin)
+                    pins.append(pin)
+            continue
         for filename, is_kts in (("build.gradle.kts", True), ("build.gradle", False)):
             build_file = build_dir / filename
             if not build_file.exists():
