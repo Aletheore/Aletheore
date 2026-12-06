@@ -88,11 +88,12 @@ than guess. What's still `unsupported`, and why each one specifically:
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from tree_sitter import Node, Parser
 
-from aletheore.scanner.graph import PY_LANGUAGE, RUBY_LANGUAGE
+from aletheore.scanner.graph import PHP_LANGUAGE, PY_LANGUAGE, RUBY_LANGUAGE
 
 _DJANGO_SNIFF_MARKERS = (b"django.db", b"migrations.Migration")
 
@@ -2043,4 +2044,801 @@ def extract_rails_migrations(
                 continue
             sources.append(rel_path)
             events.extend(rails_events_from_source(source, rel_path))
+    return events, sources
+
+
+# ---------------------------------------------------------------------------
+# Laravel (PHP)
+# ---------------------------------------------------------------------------
+
+_LARAVEL_ID_TYPES: dict[str, tuple[str, str]] = {
+    "id": ("id", "BIGINT"),
+    "increments": ("id", "INTEGER"),
+    "bigIncrements": ("id", "BIGINT"),
+    "smallIncrements": ("id", "SMALLINT"),
+    "tinyIncrements": ("id", "TINYINT"),
+    "mediumIncrements": ("id", "INTEGER"),
+}
+
+_LARAVEL_COLUMN_TYPES: dict[str, str] = {
+    "string": "VARCHAR",
+    "char": "CHAR",
+    "text": "TEXT",
+    "tinyText": "TEXT",
+    "mediumText": "TEXT",
+    "longText": "TEXT",
+    "integer": "INTEGER",
+    "tinyInteger": "TINYINT",
+    "smallInteger": "SMALLINT",
+    "mediumInteger": "INTEGER",
+    "bigInteger": "BIGINT",
+    "unsignedInteger": "INTEGER",
+    "unsignedTinyInteger": "TINYINT",
+    "unsignedSmallInteger": "SMALLINT",
+    "unsignedMediumInteger": "INTEGER",
+    "unsignedBigInteger": "BIGINT",
+    "float": "FLOAT",
+    "double": "DOUBLE",
+    "decimal": "DECIMAL",
+    "unsignedDecimal": "DECIMAL",
+    "boolean": "BOOLEAN",
+    "date": "DATE",
+    "dateTime": "DATETIME",
+    "dateTimeTz": "DATETIME",
+    "timestamp": "TIMESTAMP",
+    "timestampTz": "TIMESTAMP",
+    "time": "TIME",
+    "timeTz": "TIME",
+    "year": "INTEGER",
+    "json": "JSON",
+    "jsonb": "JSONB",
+    "binary": "BINARY",
+    "enum": "VARCHAR",
+    "set": "VARCHAR",
+    "ipAddress": "VARCHAR",
+    "macAddress": "VARCHAR",
+    "uuid": "UUID",
+    "ulid": "CHAR",
+    "foreignId": "BIGINT",
+    "foreignUuid": "UUID",
+    "foreignUlid": "CHAR",
+}
+
+_LARAVEL_ON_DELETE_SHORTCUTS: dict[str, str] = {
+    "cascadeOnDelete": "CASCADE",
+    "nullOnDelete": "SET NULL",
+    "restrictOnDelete": "RESTRICT",
+    "noActionOnDelete": "NO ACTION",
+}
+
+_LARAVEL_NOOP_MODIFIERS = frozenset({
+    "after", "autoIncrement", "charset", "collation", "comment",
+    "first", "from", "invisible", "storedAs", "unsigned", "useCurrentOnUpdate",
+    "virtualAs",
+})
+
+
+def _php_parser() -> Parser:
+    parser = Parser()
+    parser.language = PHP_LANGUAGE
+    return parser
+
+
+def _php_text(node: Node, source: bytes) -> str:
+    return source[node.start_byte : node.end_byte].decode(errors="replace")
+
+
+def _php_string_text(node: Node | None, source: bytes) -> str | None:
+    """Extract literal text from a non-interpolated PHP string node."""
+    if node is None:
+        return None
+    if node.type == "string":
+        parts = [_php_text(c, source) for c in node.children if c.type == "string_content"]
+        return "".join(parts)
+    if node.type == "encapsed_string":
+        parts: list[str] = []
+        for child in node.children:
+            if child.type == "string_content":
+                parts.append(_php_text(child, source))
+            elif child.is_named:
+                return None
+        return "".join(parts)
+    return None
+
+
+def _php_string_list(node: Node | None, source: bytes) -> list[str] | None:
+    if node is None:
+        return None
+    single = _php_string_text(node, source)
+    if single is not None:
+        return [single]
+    if node.type != "array_creation_expression":
+        return None
+    items: list[str] = []
+    for elem in node.children:
+        if elem.type != "array_element_initializer":
+            continue
+        named = [c for c in elem.children if c.is_named]
+        if len(named) != 1:
+            return None
+        text = _php_string_text(named[0], source)
+        if text is None:
+            return None
+        items.append(text)
+    return items
+
+
+def _php_scalar_default(node: Node | None, source: bytes) -> str | None:
+    if node is None:
+        return None
+    if node.type == "null" or _php_text(node, source).lower() == "null":
+        return None
+    return _php_text(node, source)
+
+
+def _php_call_args(call: Node) -> list[Node]:
+    args_node = call.child_by_field_name("arguments")
+    if args_node is None:
+        return []
+    result: list[Node] = []
+    for child in args_node.children:
+        if child.type != "argument":
+            continue
+        named = [c for c in child.children if c.is_named]
+        if named:
+            result.append(named[-1])
+    return result
+
+
+def _php_class_to_fk_column(node: Node, source: bytes) -> str | None:
+    """Convert `User::class` or `App\\Models\\BlogPost::class` -> `user_id` / `blog_post_id`."""
+    if node.type != "class_constant_access_expression":
+        return None
+    named = [c for c in node.children if c.is_named]
+    if len(named) < 2 or _php_text(named[-1], source) != "class":
+        return None
+    raw_name = _php_text(named[0], source).rsplit("\\", 1)[-1]
+    if not raw_name:
+        return None
+    snake = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", raw_name).lower()
+    return f"{snake}_id"
+
+
+def _php_member_chain(expr: Node, target_var: str, source: bytes) -> list[tuple[str, list[Node], Node]] | None:
+    """Unwind `$table->col(...)->modifier(...)` into [(method, args, node), ...]."""
+    chain: list[tuple[str, list[Node], Node]] = []
+    cur: Node | None = expr
+    while cur is not None and cur.type == "member_call_expression":
+        name_node = cur.child_by_field_name("name")
+        obj_node = cur.child_by_field_name("object")
+        if name_node is None or obj_node is None:
+            return None
+        chain.append((_php_text(name_node, source), _php_call_args(cur), cur))
+        cur = obj_node
+    if cur is None or cur.type != "variable_name" or _php_text(cur, source) != target_var:
+        return None
+    chain.reverse()
+    return chain
+
+
+def _php_schema_call(expr: Node, source: bytes) -> tuple[str, list[Node], Node] | None:
+    """Match `Schema::method(...)` or `Schema::connection(...)->method(...)`."""
+    call = expr
+    if call.type == "member_call_expression":
+        obj = call.child_by_field_name("object")
+        name = call.child_by_field_name("name")
+        if obj is None or name is None or obj.type != "scoped_call_expression":
+            return None
+        inner = _php_schema_call(obj, source)
+        if inner is None or inner[0] != "connection":
+            return None
+        return _php_text(name, source), _php_call_args(call), call
+    if call.type != "scoped_call_expression":
+        return None
+    scope = call.child_by_field_name("scope")
+    name = call.child_by_field_name("name")
+    if scope is None or name is None:
+        return None
+    scope_name = _php_text(scope, source).lstrip("\\").rsplit("\\", 1)[-1]
+    if scope_name != "Schema":
+        return None
+    return _php_text(name, source), _php_call_args(call), call
+
+
+def _laravel_fk_target_from_col(col_name: str, args: list[Node], source: bytes) -> tuple[str, str]:
+    """Resolve `(to_table, to_column)` for `->constrained(...)`."""
+    explicit_table = _php_string_text(args[0], source) if len(args) >= 1 else None
+    explicit_col = _php_string_text(args[1], source) if len(args) >= 2 else None
+    to_col = explicit_col or "id"
+    if explicit_table:
+        return explicit_table, to_col
+    stem = col_name
+    for suffix in ("_id", "_uuid", "_ulid"):
+        if stem.endswith(suffix) and len(stem) > len(suffix):
+            stem = stem[: -len(suffix)]
+            break
+    return _pluralize(stem), to_col
+
+
+def _laravel_blueprint_param(closure: Node, source: bytes) -> tuple[str, Node] | None:
+    if closure.type not in ("anonymous_function", "arrow_function"):
+        return None
+    params = closure.child_by_field_name("parameters")
+    body = closure.child_by_field_name("body")
+    if body is None:
+        return None
+    var_name = "$table"
+    if params is not None:
+        for param in params.children:
+            if param.type in ("simple_parameter", "variadic_parameter"):
+                name_node = param.child_by_field_name("name")
+                if name_node is not None:
+                    var_name = _php_text(name_node, source)
+                    break
+    return var_name, body
+
+
+def _laravel_apply_modifiers(
+    col: dict,
+    modifiers: list[tuple[str, list[Node], Node]],
+    table: str,
+    rel_path: str,
+    line: int,
+    source: bytes,
+) -> tuple[dict | None, list[dict], bool]:
+    """Apply chained modifiers (`nullable`, `unique`, `default`, `constrained`, ...) to a column."""
+    relation: dict | None = None
+    extra_events: list[dict] = []
+    ref_table: str | None = None
+    ref_col: str = "id"
+    on_delete: str | None = None
+    has_change = False
+
+    for mod_name, mod_args, _ in modifiers:
+        if mod_name == "nullable":
+            flag = _php_text(mod_args[0], source).lower() if mod_args else "true"
+            col["nullable"] = flag != "false"
+        elif mod_name == "unique":
+            col["unique"] = True
+        elif mod_name == "primary":
+            col["primary_key"] = True
+            col["nullable"] = False
+        elif mod_name == "default":
+            if mod_args:
+                col["default"] = _php_scalar_default(mod_args[0], source)
+        elif mod_name == "useCurrent":
+            col["default"] = "CURRENT_TIMESTAMP"
+        elif mod_name == "index":
+            idx_name = _php_string_text(mod_args[0], source) if mod_args else None
+            extra_events.append(
+                {
+                    "kind": "create_index",
+                    "table": table,
+                    "name": idx_name or f"{table}_{col['name']}_index",
+                    "columns": [col["name"]],
+                    "unique": False,
+                    "file": rel_path,
+                    "line": line,
+                }
+            )
+        elif mod_name == "constrained":
+            ref_table, ref_col = _laravel_fk_target_from_col(col["name"], mod_args, source)
+        elif mod_name == "references":
+            if mod_args:
+                ref_col = _php_string_text(mod_args[0], source) or "id"
+        elif mod_name == "on":
+            if mod_args:
+                ref_table = _php_string_text(mod_args[0], source)
+        elif mod_name == "onDelete":
+            if mod_args:
+                action = _php_string_text(mod_args[0], source)
+                if action:
+                    on_delete = action.upper()
+        elif mod_name in _LARAVEL_ON_DELETE_SHORTCUTS:
+            on_delete = _LARAVEL_ON_DELETE_SHORTCUTS[mod_name]
+        elif mod_name == "change":
+            has_change = True
+        elif mod_name in _LARAVEL_NOOP_MODIFIERS:
+            continue
+
+    if ref_table:
+        relation = {
+            "from_column": col["name"],
+            "to_table": ref_table,
+            "to_column": ref_col,
+            "on_delete": on_delete,
+            "file": rel_path,
+            "line": line,
+        }
+
+    return relation, extra_events, has_change
+
+
+def _laravel_blueprint_statement(
+    stmt: Node,
+    table: str,
+    param_var: str,
+    source: bytes,
+    rel_path: str,
+    is_create: bool,
+) -> tuple[list[dict], list[dict], list[dict], list[str]]:
+    """Parse one `$table->...` statement inside `Schema::create` or `Schema::table`.
+
+    Returns `(columns, relations, events, primary_cols)`.
+    """
+    if stmt.type != "expression_statement":
+        return [], [], [], []
+    expr = next((c for c in stmt.children if c.is_named), None)
+    if expr is None or expr.type != "member_call_expression":
+        return [], [], [], []
+    chain = _php_member_chain(expr, param_var, source)
+    if not chain:
+        return [], [], [], []
+
+    method, args, call_node = chain[0]
+    modifiers = chain[1:]
+    line = call_node.start_point.row + 1
+    columns: list[dict] = []
+    relations: list[dict] = []
+    events: list[dict] = []
+    primary_cols: list[str] = []
+
+    if method in _LARAVEL_ID_TYPES:
+        default_name, sql_type = _LARAVEL_ID_TYPES[method]
+        col_name = (_php_string_text(args[0], source) if args else None) or default_name
+        col = {
+            "name": col_name,
+            "type": sql_type,
+            "primary_key": True,
+            "nullable": False,
+            "unique": False,
+            "default": None,
+            "file": rel_path,
+            "line": line,
+        }
+        rel, extra, has_change = _laravel_apply_modifiers(col, modifiers, table, rel_path, line, source)
+        if not is_create and has_change:
+            events.append({"kind": "unsupported", "file": rel_path, "line": line, "statement": _php_text(expr, source)})
+            return columns, relations, events, primary_cols
+        columns.append(col)
+        if rel:
+            relations.append(rel)
+        events.extend(extra)
+        return columns, relations, events, primary_cols
+
+    if method in ("timestamps", "timestampsTz", "nullableTimestamps"):
+        for col_name in ("created_at", "updated_at"):
+            columns.append(
+                {
+                    "name": col_name,
+                    "type": "TIMESTAMP",
+                    "primary_key": False,
+                    "nullable": True,
+                    "unique": False,
+                    "default": None,
+                    "file": rel_path,
+                    "line": line,
+                }
+            )
+        return columns, relations, events, primary_cols
+
+    if method in ("softDeletes", "softDeletesTz", "softDeletesDatetime"):
+        col_name = (_php_string_text(args[0], source) if args else None) or "deleted_at"
+        sql_type = "DATETIME" if method == "softDeletesDatetime" else "TIMESTAMP"
+        columns.append(
+            {
+                "name": col_name,
+                "type": sql_type,
+                "primary_key": False,
+                "nullable": True,
+                "unique": False,
+                "default": None,
+                "file": rel_path,
+                "line": line,
+            }
+        )
+        return columns, relations, events, primary_cols
+
+    if method == "rememberToken":
+        columns.append(
+            {
+                "name": "remember_token",
+                "type": "VARCHAR",
+                "primary_key": False,
+                "nullable": True,
+                "unique": False,
+                "default": None,
+                "file": rel_path,
+                "line": line,
+            }
+        )
+        return columns, relations, events, primary_cols
+
+    if method in ("morphs", "nullableMorphs", "uuidMorphs", "nullableUuidMorphs", "ulidMorphs", "nullableUlidMorphs"):
+        prefix = _php_string_text(args[0], source) if args else None
+        if prefix:
+            nullable = method.startswith("nullable")
+            id_type = "UUID" if "Uuid" in method else ("CHAR" if "Ulid" in method else "BIGINT")
+            columns.append(
+                {
+                    "name": f"{prefix}_type",
+                    "type": "VARCHAR",
+                    "primary_key": False,
+                    "nullable": nullable,
+                    "unique": False,
+                    "default": None,
+                    "file": rel_path,
+                    "line": line,
+                }
+            )
+            columns.append(
+                {
+                    "name": f"{prefix}_id",
+                    "type": id_type,
+                    "primary_key": False,
+                    "nullable": nullable,
+                    "unique": False,
+                    "default": None,
+                    "file": rel_path,
+                    "line": line,
+                }
+            )
+            return columns, relations, events, primary_cols
+
+    if method in _LARAVEL_COLUMN_TYPES or method == "foreignIdFor":
+        if method == "foreignIdFor":
+            explicit_col = _php_string_text(args[1], source) if len(args) >= 2 else None
+            col_name = explicit_col or (_php_class_to_fk_column(args[0], source) if args else None)
+            sql_type = "BIGINT"
+        else:
+            col_name = _php_string_text(args[0], source) if args else ("uuid" if method == "uuid" else ("ulid" if method == "ulid" else None))
+            sql_type = _LARAVEL_COLUMN_TYPES[method]
+
+        if not col_name:
+            events.append({"kind": "unsupported", "file": rel_path, "line": line, "statement": _php_text(expr, source)})
+            return columns, relations, events, primary_cols
+
+        col = {
+            "name": col_name,
+            "type": sql_type,
+            "primary_key": False,
+            "nullable": False,
+            "unique": False,
+            "default": None,
+            "file": rel_path,
+            "line": line,
+        }
+        rel, extra, has_change = _laravel_apply_modifiers(col, modifiers, table, rel_path, line, source)
+        if not is_create and has_change:
+            events.append({"kind": "unsupported", "file": rel_path, "line": line, "statement": _php_text(expr, source)})
+            return columns, relations, events, primary_cols
+        columns.append(col)
+        if rel:
+            relations.append(rel)
+        events.extend(extra)
+        return columns, relations, events, primary_cols
+
+    if method == "foreign":
+        fk_cols = _php_string_list(args[0], source) if args else None
+        ref_cols: list[str] | None = None
+        ref_table: str | None = None
+        on_delete: str | None = None
+        for mod_name, mod_args, _ in modifiers:
+            if mod_name == "references" and mod_args:
+                ref_cols = _php_string_list(mod_args[0], source)
+            elif mod_name == "on" and mod_args:
+                ref_table = _php_string_text(mod_args[0], source)
+            elif mod_name == "onDelete" and mod_args:
+                act = _php_string_text(mod_args[0], source)
+                if act:
+                    on_delete = act.upper()
+            elif mod_name in _LARAVEL_ON_DELETE_SHORTCUTS:
+                on_delete = _LARAVEL_ON_DELETE_SHORTCUTS[mod_name]
+        if fk_cols and ref_table:
+            targets = ref_cols or ["id"] * len(fk_cols)
+            for idx_pos, from_col in enumerate(fk_cols):
+                to_col = targets[idx_pos] if idx_pos < len(targets) else targets[0]
+                relations.append(
+                    {
+                        "from_column": from_col,
+                        "to_table": ref_table,
+                        "to_column": to_col,
+                        "on_delete": on_delete,
+                        "file": rel_path,
+                        "line": line,
+                    }
+                )
+        else:
+            events.append({"kind": "unsupported", "file": rel_path, "line": line, "statement": _php_text(expr, source)})
+        return columns, relations, events, primary_cols
+
+    if method in ("index", "unique"):
+        cols = _php_string_list(args[0], source) if args else None
+        explicit_name = _php_string_text(args[1], source) if len(args) >= 2 else None
+        if cols:
+            idx_name = explicit_name or f"{table}_{'_'.join(cols)}_{method}"
+            events.append(
+                {
+                    "kind": "create_index",
+                    "table": table,
+                    "name": idx_name,
+                    "columns": cols,
+                    "unique": method == "unique",
+                    "file": rel_path,
+                    "line": line,
+                }
+            )
+        else:
+            events.append({"kind": "unsupported", "file": rel_path, "line": line, "statement": _php_text(expr, source)})
+        return columns, relations, events, primary_cols
+
+    if method == "primary":
+        cols = _php_string_list(args[0], source) if args else None
+        if cols:
+            primary_cols.extend(cols)
+        else:
+            events.append({"kind": "unsupported", "file": rel_path, "line": line, "statement": _php_text(expr, source)})
+        return columns, relations, events, primary_cols
+
+    if method == "dropColumn":
+        names: list[str] = []
+        ok = bool(args)
+        for arg in args:
+            parsed = _php_string_list(arg, source)
+            if not parsed:
+                ok = False
+                break
+            names.extend(parsed)
+        if ok and names:
+            for col_name in names:
+                events.append(
+                    {"kind": "remove_column", "table": table, "name": col_name, "file": rel_path, "line": line}
+                )
+        else:
+            events.append({"kind": "unsupported", "file": rel_path, "line": line, "statement": _php_text(expr, source)})
+        return columns, relations, events, primary_cols
+
+    if method == "renameColumn":
+        old_name = _php_string_text(args[0], source) if len(args) >= 1 else None
+        new_name = _php_string_text(args[1], source) if len(args) >= 2 else None
+        if old_name and new_name:
+            events.append(
+                {
+                    "kind": "rename_column",
+                    "table": table,
+                    "old_name": old_name,
+                    "new_name": new_name,
+                    "file": rel_path,
+                    "line": line,
+                }
+            )
+        else:
+            events.append({"kind": "unsupported", "file": rel_path, "line": line, "statement": _php_text(expr, source)})
+        return columns, relations, events, primary_cols
+
+    if method in ("dropIndex", "dropUnique"):
+        suffix = "unique" if method == "dropUnique" else "index"
+        explicit = _php_string_text(args[0], source) if args else None
+        idx_name = explicit
+        if idx_name is None and args:
+            cols = _php_string_list(args[0], source)
+            if cols:
+                idx_name = f"{table}_{'_'.join(cols)}_{suffix}"
+        if idx_name:
+            events.append(
+                {"kind": "remove_index", "table": table, "name": idx_name, "file": rel_path, "line": line}
+            )
+        else:
+            events.append({"kind": "unsupported", "file": rel_path, "line": line, "statement": _php_text(expr, source)})
+        return columns, relations, events, primary_cols
+
+    events.append({"kind": "unsupported", "file": rel_path, "line": line, "statement": _php_text(expr, source)})
+    return columns, relations, events, primary_cols
+
+
+def _laravel_create_events(
+    table: str, closure: Node, call_line: int, source: bytes, rel_path: str
+) -> list[dict]:
+    parsed = _laravel_blueprint_param(closure, source)
+    if parsed is None:
+        return [
+            {
+                "kind": "create_table",
+                "table": table,
+                "file": rel_path,
+                "line": call_line,
+                "columns": [],
+                "relations": [],
+            }
+        ]
+    param_var, body = parsed
+    columns: list[dict] = []
+    relations: list[dict] = []
+    trailing_events: list[dict] = []
+    pk_names: set[str] = set()
+
+    for stmt in body.children:
+        cols, rels, evs, pks = _laravel_blueprint_statement(stmt, table, param_var, source, rel_path, is_create=True)
+        columns.extend(cols)
+        relations.extend(rels)
+        trailing_events.extend(evs)
+        pk_names.update(pks)
+
+    if pk_names:
+        for col in columns:
+            if col["name"] in pk_names:
+                col["primary_key"] = True
+                col["nullable"] = False
+
+    return [
+        {
+            "kind": "create_table",
+            "table": table,
+            "file": rel_path,
+            "line": call_line,
+            "columns": columns,
+            "relations": relations,
+        },
+        *trailing_events,
+    ]
+
+
+def _laravel_table_events(
+    table: str, closure: Node, source: bytes, rel_path: str
+) -> list[dict]:
+    parsed = _laravel_blueprint_param(closure, source)
+    if parsed is None:
+        return []
+    param_var, body = parsed
+    events: list[dict] = []
+
+    for stmt in body.children:
+        cols, rels, evs, _ = _laravel_blueprint_statement(stmt, table, param_var, source, rel_path, is_create=False)
+        rel_by_col = {r["from_column"]: r for r in rels}
+        for col in cols:
+            rel = rel_by_col.pop(col["name"], None)
+            events.append(
+                {
+                    "kind": "add_column",
+                    "table": table,
+                    "file": rel_path,
+                    "line": col["line"],
+                    "column": col,
+                    "relation": rel,
+                }
+            )
+        for rel in rel_by_col.values():
+            events.append(
+                {
+                    "kind": "add_relation",
+                    "table": table,
+                    "file": rel_path,
+                    "line": rel["line"],
+                    "relation": rel,
+                }
+            )
+        events.extend(evs)
+
+    return events
+
+
+def _laravel_walk_node(node: Node, source: bytes, rel_path: str, events: list[dict]) -> None:
+    if node.type == "method_declaration":
+        name_node = node.child_by_field_name("name")
+        if name_node is not None and _php_text(name_node, source).lower() == "down":
+            return
+
+    if node.type == "expression_statement":
+        expr = next((c for c in node.children if c.is_named), None)
+        if expr is not None:
+            schema_call = _php_schema_call(expr, source)
+            if schema_call is not None:
+                op_name, args, call_node = schema_call
+                line = call_node.start_point.row + 1
+                if op_name == "create" and len(args) >= 2:
+                    table = _php_string_text(args[0], source)
+                    if table:
+                        events.extend(_laravel_create_events(table, args[1], line, source, rel_path))
+                        return
+                elif op_name == "table" and len(args) >= 2:
+                    table = _php_string_text(args[0], source)
+                    if table:
+                        events.extend(_laravel_table_events(table, args[1], source, rel_path))
+                        return
+                elif op_name in ("drop", "dropIfExists") and args:
+                    table = _php_string_text(args[0], source)
+                    if table:
+                        events.append({"kind": "remove_table", "table": table, "file": rel_path, "line": line})
+                        return
+                elif op_name == "rename" and len(args) >= 2:
+                    old_table = _php_string_text(args[0], source)
+                    new_table = _php_string_text(args[1], source)
+                    if old_table and new_table:
+                        events.append(
+                            {
+                                "kind": "rename_table",
+                                "old_table": old_table,
+                                "new_table": new_table,
+                                "file": rel_path,
+                                "line": line,
+                            }
+                        )
+                        return
+                elif op_name == "dropColumns" and len(args) >= 2:
+                    table = _php_string_text(args[0], source)
+                    cols = _php_string_list(args[1], source)
+                    if table and cols:
+                        for col_name in cols:
+                            events.append(
+                                {"kind": "remove_column", "table": table, "name": col_name, "file": rel_path, "line": line}
+                            )
+                        return
+                events.append({"kind": "unsupported", "file": rel_path, "line": line, "statement": _php_text(expr, source)})
+                return
+
+            if expr.type == "scoped_call_expression":
+                scope = expr.child_by_field_name("scope")
+                name = expr.child_by_field_name("name")
+                if scope is not None and name is not None:
+                    scope_name = _php_text(scope, source).lstrip("\\").rsplit("\\", 1)[-1]
+                    if scope_name == "DB" and _php_text(name, source) in ("statement", "unprepared"):
+                        events.append(
+                            {
+                                "kind": "unsupported",
+                                "file": rel_path,
+                                "line": expr.start_point.row + 1,
+                                "statement": _php_text(expr, source),
+                            }
+                        )
+                        return
+
+    for child in node.children:
+        if child.is_named:
+            _laravel_walk_node(child, source, rel_path, events)
+
+
+def laravel_events_from_source(source: bytes, rel_path: str) -> list[dict]:
+    """Extract schema events from a single Laravel PHP migration source."""
+    tree = _php_parser().parse(source)
+    events: list[dict] = []
+    _laravel_walk_node(tree.root_node, source, rel_path, events)
+    return events
+
+
+def extract_laravel_migrations(
+    repo_path: Path, migration_directories: list[str]
+) -> tuple[list[dict], list[str]]:
+    """Extract schema events and source file paths from Laravel PHP migrations."""
+    repo_root = repo_path.resolve()
+    events: list[dict] = []
+    sources: list[str] = []
+    seen_files: set[str] = set()
+
+    for rel_dir in migration_directories:
+        dir_path = repo_path / rel_dir
+        if dir_path.is_symlink() or not dir_path.is_dir():
+            continue
+        try:
+            if not dir_path.resolve().is_relative_to(repo_root):
+                continue
+        except OSError:
+            continue
+        for php_file in sorted(dir_path.rglob("*.php")):
+            if php_file.is_symlink() or not php_file.is_file():
+                continue
+            try:
+                if not php_file.resolve().is_relative_to(repo_root):
+                    continue
+                source = php_file.read_bytes()
+            except OSError:
+                continue
+            rel_path = php_file.relative_to(repo_path).as_posix()
+            if rel_path in seen_files:
+                continue
+            seen_files.add(rel_path)
+            file_events = laravel_events_from_source(source, rel_path)
+            if file_events:
+                sources.append(rel_path)
+                events.extend(file_events)
+
     return events, sources
