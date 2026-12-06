@@ -58,3 +58,30 @@ unserialize(file('trusted-cache.txt')[0]);
 unserialize($obj->file_get_contents('php://input'));
 // ok: php-unserialize-user-input
 unserialize(Custom\file_get_contents('php://input'));
+
+// ruleid: php-unserialize-user-input
+unserialize(file_get_contents('PHP://INPUT'));
+// ruleid: php-unserialize-user-input
+unserialize(file_get_contents("Php://Input", false));
+// ok: php-unserialize-user-input
+unserialize(file('php://input'));
+// ok: php-unserialize-user-input
+\Unserialize(\FiLe('PHP://INPUT'));
+// ruleid: php-unserialize-user-input
+unserialize(\FiLe('PHP://INPUT')[0]);
+$lines = file('php://input');
+// ruleid: php-unserialize-user-input
+unserialize($lines[0]);
+// ruleid: php-unserialize-user-input
+unserialize(implode('', $lines));
+// ok: php-unserialize-user-input
+unserialize(file_get_contents('php://output'));
+// ruleid: php-unserialize-user-input
+unserialize(file('php://input')[0] . trim($suffix));
+// ok: php-unserialize-user-input
+unserialize(file('php://input', FILE_IGNORE_NEW_LINES), ['allowed_classes' => true]);
+$input = 'php://input';
+// ruleid: php-unserialize-user-input
+unserialize(file_get_contents($input));
+// ruleid: php-unserialize-user-input
+unserialize(file_get_contents('php://' . 'input'));

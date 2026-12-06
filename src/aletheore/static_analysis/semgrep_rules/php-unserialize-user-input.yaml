@@ -21,10 +21,32 @@ rules:
           - pattern: $_REQUEST
           - pattern: $_COOKIE
           - patterns:
-              - pattern: $READ('php://input', ...)
+              - pattern-either:
+                  # Keep the literal pattern for constant propagation.
+                  - pattern: $READ('php://input', ...)
+                  - patterns:
+                      - pattern: $READ($STREAM, ...)
+                      - metavariable-regex:
+                          metavariable: $STREAM
+                          regex: >-
+                            (?i)^(['"])php://input\1$
               - metavariable-regex:
                   metavariable: $READ
                   regex: '(?i)^\\?(file_get_contents|file)$'
+    # file() returns an array, but elements or a joined string remain tainted.
+    # Exclude only the direct array argument to unserialize().
+    pattern-sanitizers:
+      - patterns:
+          - pattern: $FUNC($DATA, ...)
+          - pattern: $FUNC($READ(...), ...)
+          - metavariable-regex:
+              metavariable: $FUNC
+              regex: '(?i)^\\?unserialize$'
+          - metavariable-regex:
+              metavariable: $READ
+              regex: '(?i)^\\?file$'
+          - focus-metavariable: $DATA
+        exact: true
     pattern-sinks:
       - patterns:
           - pattern: $FUNC($DATA, ...)
