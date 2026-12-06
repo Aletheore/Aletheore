@@ -20,32 +20,60 @@ rules:
           - patterns:
               - pattern-either:
                   - pattern-inside: |
-                      const { ..., exec, ... } = require('child_process')
+                      const { ..., $F, ... } = require('child_process')
                       ...
                   - pattern-inside: |
-                      const { ..., execSync, ... } = require('child_process')
+                      import { ..., $F, ... } from 'child_process'
                       ...
                   - pattern-inside: |
-                      import { ..., exec, ... } from 'child_process'
+                      const { ..., $F, ... } = require('node:child_process')
                       ...
                   - pattern-inside: |
-                      import { ..., execSync, ... } from 'child_process'
+                      import { ..., $F, ... } from 'node:child_process'
                       ...
-                  - pattern-inside: |
-                      const { ..., exec, ... } = require('node:child_process')
-                      ...
-                  - pattern-inside: |
-                      const { ..., execSync, ... } = require('node:child_process')
-                      ...
-                  - pattern-inside: |
-                      import { ..., exec, ... } from 'node:child_process'
-                      ...
-                  - pattern-inside: |
-                      import { ..., execSync, ... } from 'node:child_process'
-                      ...
+              - pattern: $F($CMD, ...)
+              - metavariable-regex:
+                  metavariable: $F
+                  regex: ^(exec|execSync)$
+          - patterns:
               - pattern-either:
-                  - pattern: exec($CMD, ...)
-                  - pattern: execSync($CMD, ...)
+                  - pattern-inside: |
+                      const { ..., exec: $F, ... } = require('child_process')
+                      ...
+                  - pattern-inside: |
+                      const { ..., execSync: $F, ... } = require('child_process')
+                      ...
+                  - pattern-inside: |
+                      const $F = require('child_process').exec
+                      ...
+                  - pattern-inside: |
+                      const $F = require('child_process').execSync
+                      ...
+                  - pattern-inside: |
+                      import { ..., exec as $F, ... } from 'child_process'
+                      ...
+                  - pattern-inside: |
+                      import { ..., execSync as $F, ... } from 'child_process'
+                      ...
+                  - pattern-inside: |
+                      const { ..., exec: $F, ... } = require('node:child_process')
+                      ...
+                  - pattern-inside: |
+                      const { ..., execSync: $F, ... } = require('node:child_process')
+                      ...
+                  - pattern-inside: |
+                      const $F = require('node:child_process').exec
+                      ...
+                  - pattern-inside: |
+                      const $F = require('node:child_process').execSync
+                      ...
+                  - pattern-inside: |
+                      import { ..., exec as $F, ... } from 'node:child_process'
+                      ...
+                  - pattern-inside: |
+                      import { ..., execSync as $F, ... } from 'node:child_process'
+                      ...
+              - pattern: $F($CMD, ...)
           - patterns:
               - pattern-either:
                   - pattern-inside: |

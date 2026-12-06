@@ -43,3 +43,21 @@ function unrelatedExecMethod(req) {
   // ok: js-child-process-exec-template
   return db.exec("SELECT " + req.query.col);
 }
+
+function unsafeRenamedImport(req) {
+  const { exec: run } = require("child_process");
+  // ruleid: js-child-process-exec-template
+  return run("ls " + req.query.dir);
+}
+
+function unsafeMemberAssignment(req) {
+  const runShell = require("child_process").exec;
+  // ruleid: js-child-process-exec-template
+  return runShell(`ls ${req.query.dir}`);
+}
+
+function unsafeLetBinding(req) {
+  let { execSync: sh } = require("node:child_process");
+  // ruleid: js-child-process-exec-template
+  return sh("ls " + req.body.dir);
+}
