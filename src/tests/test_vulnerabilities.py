@@ -1691,14 +1691,27 @@ def test_parse_yarn_lock_pins_reads_an_alias_without_a_range_under_its_real_name
         "__metadata:\n  version: 8\n\n"
         '"pad-alias@npm:left-pad":\n  version: 1.3.0\n  resolution: "left-pad@npm:1.3.0"\n\n'
         '"scoped-alias@npm:@babel/core":\n  version: 7.24.0\n  resolution: "@babel/core@npm:7.24.0"\n\n'
-        '"react@npm:next":\n  version: 19.0.0\n  resolution: "react@npm:19.0.0"\n\n'
-        '"bare-alias@npm:is-odd":\n  version: 3.0.1\n'
+        '"react@npm:next":\n  version: 19.0.0\n  resolution: "react@npm:19.0.0"\n'
     )
     assert sorted(_parse_yarn_lock_pins(berry)) == [
         ("@babel/core", "7.24.0", "npm"),
-        ("is-odd", "3.0.1", "npm"),
         ("left-pad", "1.3.0", "npm"),
         ("react", "19.0.0", "npm"),
+    ]
+
+    # Without a resolution line nothing tells an alias from a dist-tag, so
+    # the header's own name is kept: "foo@npm:next" is "foo", never "next".
+    bare = tmp_path / "bare.lock"
+    bare.write_text(
+        "__metadata:\n  version: 8\n\n"
+        '"foo@npm:next":\n  version: 2.0.0\n\n'
+        '"@scope/foo@npm:latest":\n  version: 1.0.0\n\n'
+        '"bare-alias@npm:is-odd":\n  version: 3.0.1\n'
+    )
+    assert sorted(_parse_yarn_lock_pins(bare)) == [
+        ("@scope/foo", "1.0.0", "npm"),
+        ("bare-alias", "3.0.1", "npm"),
+        ("foo", "2.0.0", "npm"),
     ]
 
     v1 = tmp_path / "v1.lock"

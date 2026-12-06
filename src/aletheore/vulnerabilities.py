@@ -340,9 +340,6 @@ def _parse_npm_pins(repo_path: Path) -> list[tuple[str, str, str]]:
 # git or tarball URLs, workspace:) carry no version OSV could look up.
 _NPM_LOCK_VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z.+-]*$")
 _PNPM_V5_KEY_RE = re.compile(r"^((?:@[^/@]+/)?[^/@]+)/([0-9][^/_]*)(?:_.*)?$")
-# "real" in "alias@npm:real": a package name, not a range such as "^1.0.0",
-# "1.x", "*" or ">=1 <2".
-_YARN_BARE_ALIAS_RE = re.compile(r"^(?:@[a-z0-9~][a-z0-9._~-]*/)?[a-z][a-z0-9._~-]*$")
 
 
 def _split_npm_lock_spec(spec: str) -> tuple[str, str]:
@@ -404,12 +401,12 @@ def _parse_yarn_lock_pins(lock_path: Path) -> list[tuple[str, str, str]]:
                 spec = header[:-1].split(",", 1)[0].strip().strip("'\"")
                 name, source = _split_npm_lock_spec(spec)
                 if source.startswith("npm:"):
-                    # An alias, "alias@npm:real@^1.0.0" or "alias@npm:real",
-                    # resolves to "real". A bare word may also be a dist-tag
-                    # ("name@npm:next"); the block's resolution line settles
-                    # that below.
+                    # An alias, "alias@npm:real@^1.0.0", resolves to "real".
+                    # A bare word is an alias ("alias@npm:real") or a dist-tag
+                    # ("name@npm:next"): keep the header's name unless the
+                    # block's resolution line below says otherwise.
                     real, real_range = _split_npm_lock_spec(source[4:])
-                    if real_range or _YARN_BARE_ALIAS_RE.match(real):
+                    if real_range:
                         name = real
                 elif not source or ":" in source or "/" in source:
                     # workspace:, file:, link:, patch:, a git or tarball URL,
