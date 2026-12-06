@@ -240,3 +240,139 @@ def test_route_with_handler_on_unknown_receiver_is_still_found(tmp_path):
         "c.js": "const server = makeServer();\nserver.get('/ping', handler);\nserver.post('/x', async (req, res) => {});\n",
     })
     assert {("GET", "/ping"), ("POST", "/x")} <= got
+
+
+def test_http_client_calls_with_identifier_second_argument_are_not_reported_as_routes(tmp_path):
+    got = _routes(tmp_path, {
+        "client.js": (
+            'import axios from "axios";\n'
+            'axios.post("/api/items", data);\n'
+            'axios.get("/api/items", config);\n'
+            'got.post("/hooks/a", payload);\n'
+            'ky.put("/hooks/b", opts);\n'
+            'superagent.patch("/hooks/c", body);\n'
+            'request.delete("/hooks/d", opts);\n'
+            '$http.get("/hooks/e", config);\n'
+            'this.$http.post("/hooks/f", data);\n'
+        ),
+        "aliased.ts": (
+            'import type { AxiosInstance } from "axios";\n'
+            'import httpClient from "axios";\n'
+            'import * as gotNs from "got";\n'
+            'import { default as kyClient, ky as k } from "ky";\n'
+            'import sa = require("superagent");\n'
+            'const reqClient = require("request");\n'
+            'const defaultClient = require("axios").default;\n'
+            'const { got } = require("got");\n'
+            'const { ky: kyAlias } = require("ky");\n'
+            'const api: AxiosInstance = httpClient.create({ baseURL: "/v1" });\n'
+            'const api2 = api.extend({ timeout: 1000 });\n'
+            'httpClient.post("/aliased/a", data);\n'
+            'gotNs.get("/aliased/b", config);\n'
+            'kyClient.post("/aliased/c", body);\n'
+            'k.patch("/aliased/d", opts);\n'
+            'sa.put("/aliased/e", payload);\n'
+            'reqClient.delete("/aliased/f", opts);\n'
+            'defaultClient.post("/aliased/default", data);\n'
+            'got.get("/aliased/got", opts);\n'
+            'kyAlias.get("/aliased/ky", opts);\n'
+            'api.post("/aliased/h", data);\n'
+            'api2.get("/aliased/i", config);\n'
+            'httpClient.get("/aliased/chain", cfg).catch(logErr);\n'
+        ),
+        "local/axios.js": 'export default { get: () => {} };\n',
+        "routes.js": (
+            'import { Router } from "express";\n'
+            'import localHelper from "./local/axios";\n'
+            'const router = Router();\n'
+            'router.get("/items", listItems);\n'
+            'const request = Router();\n'
+            'request.post("/real-router-named-request", createItem);\n'
+            'localHelper.get("/local-import", handleLocal);\n'
+        ),
+        "unbound.js": 'appRouter.get("/unbound-items", listItems);\n',
+        "factories_and_members.ts": (
+            'import { create, create as makeKy } from "axios";\n'
+            'const createReq = require("axios").create;\n'
+            'const { create: createGot } = require("got");\n'
+            'const { extend } = require("ky");\n'
+            'const directApi = require("axios").create({ baseURL: "/v2" });\n'
+            'const a1 = create();\n'
+            'const a2 = makeKy();\n'
+            'const a3 = createReq();\n'
+            'const a4 = createGot();\n'
+            'const a5 = extend({});\n'
+            'let reassignedApi;\n'
+            'reassignedApi = axios.create({ baseURL: "/v3" });\n'
+            'let reassignedDirect;\n'
+            'reassignedDirect = require("axios").create();\n'
+            'a1.get("/f/a1", handler);\n'
+            'a2.post("/f/a2", data);\n'
+            'a3.put("/f/a3", payload);\n'
+            'a4.patch("/f/a4", body);\n'
+            'a5.delete("/f/a5", opts);\n'
+            'directApi.get("/f/direct", cfg);\n'
+            'reassignedApi.post("/f/reassigned", data);\n'
+            'reassignedDirect.get("/f/reassigned-direct", cfg);\n'
+            'axios.instance.get("/member/axios-instance", cfg);\n'
+            'const delayedDerived = lateClient.something.create();\n'
+            'const lateClient = axios.create();\n'
+            'const standbyHttp = this.$http.something.create();\n'
+            'delayedDerived.get("/f/delayed-derived", cfg);\n'
+            'standbyHttp.post("/f/standby-http", data);\n'
+            'const makeFromAxios = axios.create;\n'
+            'const makeAlias = makeFromAxios;\n'
+            'const viaAlias1 = makeFromAxios();\n'
+            'const viaAlias2 = makeAlias();\n'
+            'viaAlias1.get("/f/alias1", handler);\n'
+            'viaAlias2.post("/f/alias2", data);\n'
+            'const chainedClient = axios.create().extend({ timeout: 500 });\n'
+            'const requireCalled = require("axios")();\n'
+            'const requireDefaultCreate = require("axios").default.create();\n'
+            'const makeFromDefault = require("axios").default.create;\n'
+            'const fromDefaultFactory = makeFromDefault();\n'
+            'const dataFromCall = axios.get("/f/fetch-data");\n'
+            'dataFromCall.get("/real-route-after-fetch", handler);\n'
+            'chainedClient.get("/f/chained", cfg);\n'
+            'requireCalled.post("/f/req-called", data);\n'
+            'requireDefaultCreate.put("/f/req-default-create", payload);\n'
+            'fromDefaultFactory.delete("/f/from-default-factory", opts);\n'
+            'class ApiService {\n'
+            '  constructor() {\n'
+            '    this.api = axios.create();\n'
+            '    this.$http = require("axios");\n'
+            '  }\n'
+            '  call() {\n'
+            '    this.api.get("/f/this-api", data);\n'
+            '    this.$http.delete("/f/this-http-assigned", opts);\n'
+            '  }\n'
+            '}\n'
+            'exports.api = axios.create();\n'
+            'exports.api.post("/f/exports-api", payload);\n'
+        ),
+        "member_routes.ts": (
+            'import axios from "./local/axios";\n'
+            'class Handler {\n'
+            '  handle(ctx, obj, router) {\n'
+            '    this.request.get("/real-this-request", handler);\n'
+            '    ctx.axios.post("/real-ctx-axios", data);\n'
+            '    router.$http.get("/real-router-dollar-http", handler);\n'
+            '    axios.get("/real-shadowed-local-axios", handler);\n'
+            '    const req = obj.request.create();\n'
+            '    req.get("/real-obj-request-create", handler);\n'
+            '  }\n'
+            '}\n'
+        ),
+    })
+    assert got == {
+        ("GET", "/items"),
+        ("POST", "/real-router-named-request"),
+        ("GET", "/local-import"),
+        ("GET", "/unbound-items"),
+        ("GET", "/real-this-request"),
+        ("POST", "/real-ctx-axios"),
+        ("GET", "/real-router-dollar-http"),
+        ("GET", "/real-shadowed-local-axios"),
+        ("GET", "/real-route-after-fetch"),
+        ("GET", "/real-obj-request-create"),
+    }
