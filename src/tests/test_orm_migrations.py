@@ -1854,7 +1854,7 @@ return new class extends Migration {
     assert cols["email"]["unique"] is True
     assert cols["email"]["nullable"] is False
     assert cols["name"]["nullable"] is True
-    assert cols["name"]["default"] == "'anon'"
+    assert cols["name"]["default"] == "anon"
     assert cols["age"]["type"] == "INTEGER"
     assert cols["age"]["default"] == "0"
     assert cols["active"]["type"] == "BOOLEAN"
@@ -2080,3 +2080,57 @@ return new class extends Illuminate\\Database\\Migrations\\Migration {
     assert cols["nick"]["primary_key"] is True
     assert cols["nick"]["nullable"] is False
     assert cols["code"]["primary_key"] is False
+
+
+def test_laravel_defaults_fk_names_on_update_and_named_unique(tmp_path):
+    repo = write_files(
+        tmp_path,
+        {
+            "database/migrations/2026_01_01_000001_create_keys.php": """<?php
+use Illuminate\\Database\\Schema\\Blueprint;
+use Illuminate\\Support\\Facades\\Schema;
+
+return new class extends Illuminate\\Database\\Migrations\\Migration {
+    public function up(): void
+    {
+        Schema::create('widgets', function (Blueprint $table) {
+            $table->id();
+            $table->string('status')->default('active');
+            $table->integer('score')->default(5);
+            $table->string('slug')->unique('widgets_slug_unique_idx');
+            $table->foreignIdFor(APIKey::class)->constrained()->cascadeOnUpdate()->cascadeOnDelete();
+            $table->string('body')->fullText();
+        });
+    }
+};
+""",
+        },
+    )
+    schema = extract_schema(repo, ["database/migrations"])
+    widgets = next(t for t in schema["tables"] if t["name"] == "widgets")
+    cols = {c["name"]: c for c in widgets["columns"]}
+    assert cols["status"]["default"] == "active"
+    assert cols["score"]["default"] == "5"
+    assert "a_p_i_key_id" in cols
+    relation = next(r for r in schema["relations"] if r["from_column"] == "a_p_i_key_id")
+    assert relation["to_table"] == "a_p_i_keys"
+    assert relation["on_update"] == "CASCADE"
+    assert relation["on_delete"] == "CASCADE"
+    assert any(i["name"] == "widgets_slug_unique_idx" and i["unique"] for i in schema["indexes"])
+    assert any(u.get("statement") == "->fullText()" for u in schema["unsupported"])
+
+
+def test_laravel_migration_directory_given_as_an_absolute_path_does_not_crash(tmp_path):
+    repo = write_files(
+        tmp_path,
+        {
+            "database/migrations/2026_01_01_000001_create_a.php": """<?php
+use Illuminate\\Support\\Facades\\Schema;
+return new class extends Illuminate\\Database\\Migrations\\Migration {
+    public function up(): void { Schema::create('a', function ($table) { $table->id(); }); }
+};
+""",
+        },
+    )
+    schema = extract_schema(repo, [str(repo / "database" / "migrations")])
+    assert any(t["name"] == "a" for t in schema["tables"])

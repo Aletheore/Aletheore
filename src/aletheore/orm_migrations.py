@@ -1443,6 +1443,8 @@ _IRREGULAR_SUFFIXES = (("y", "ies"), ("s", "ses"), ("x", "xes"), ("ch", "ches"),
 def _pluralize(word: str) -> str:
     """A regular-noun heuristic, not a real inflector - see module docstring."""
     lower = word.lower()
+    if lower.endswith(("ay", "ey", "iy", "oy", "uy")):
+        return lower + "s"
     for suffix, replacement in _IRREGULAR_SUFFIXES:
         if lower.endswith(suffix) and suffix != "s":
             return lower[: -len(suffix)] + replacement
@@ -2111,6 +2113,13 @@ _LARAVEL_ON_DELETE_SHORTCUTS: dict[str, str] = {
     "noActionOnDelete": "NO ACTION",
 }
 
+_LARAVEL_ON_UPDATE_SHORTCUTS: dict[str, str] = {
+    "cascadeOnUpdate": "CASCADE",
+    "nullOnUpdate": "SET NULL",
+    "restrictOnUpdate": "RESTRICT",
+    "noActionOnUpdate": "NO ACTION",
+}
+
 _LARAVEL_NOOP_MODIFIERS = frozenset({
     "after", "autoIncrement", "charset", "collation", "comment",
     "first", "from", "invisible", "storedAs", "unsigned", "useCurrentOnUpdate",
@@ -2173,6 +2182,9 @@ def _php_scalar_default(node: Node | None, source: bytes) -> str | None:
         return None
     if node.type == "null" or _php_text(node, source).lower() == "null":
         return None
+    text = _php_string_text(node, source)
+    if text is not None and node.type in ("string", "encapsed_string"):
+        return text
     return _php_text(node, source)
 
 
@@ -2200,7 +2212,8 @@ def _php_class_to_fk_column(node: Node, source: bytes) -> str | None:
     raw_name = _php_text(named[0], source).rsplit("\\", 1)[-1]
     if not raw_name:
         return None
-    snake = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", raw_name).lower()
+    # Laravel's Str::snake puts an underscore before every capital, so APIKey is a_p_i_key.
+    snake = re.sub(r"(.)(?=[A-Z])", r"\1_", raw_name).lower()
     return f"{snake}_id"
 
 
@@ -2292,6 +2305,7 @@ def _laravel_apply_modifiers(
     ref_table: str | None = None
     ref_col: str = "id"
     on_delete: str | None = None
+    on_update: str | None = None
     has_change = False
 
     for mod_name, mod_args, _ in modifiers:
@@ -2300,6 +2314,19 @@ def _laravel_apply_modifiers(
             col["nullable"] = flag != "false"
         elif mod_name == "unique":
             col["unique"] = True
+            unique_name = _php_string_text(mod_args[0], source) if mod_args else None
+            if unique_name:
+                extra_events.append(
+                    {
+                        "kind": "create_index",
+                        "table": table,
+                        "name": unique_name,
+                        "columns": [col["name"]],
+                        "unique": True,
+                        "file": rel_path,
+                        "line": line,
+                    }
+                )
         elif mod_name == "primary":
             col["primary_key"] = True
             col["nullable"] = False
@@ -2334,12 +2361,23 @@ def _laravel_apply_modifiers(
                 action = _php_string_text(mod_args[0], source)
                 if action:
                     on_delete = action.upper()
+        elif mod_name == "onUpdate":
+            if mod_args:
+                action = _php_string_text(mod_args[0], source)
+                if action:
+                    on_update = action.upper()
         elif mod_name in _LARAVEL_ON_DELETE_SHORTCUTS:
             on_delete = _LARAVEL_ON_DELETE_SHORTCUTS[mod_name]
+        elif mod_name in _LARAVEL_ON_UPDATE_SHORTCUTS:
+            on_update = _LARAVEL_ON_UPDATE_SHORTCUTS[mod_name]
         elif mod_name == "change":
             has_change = True
         elif mod_name in _LARAVEL_NOOP_MODIFIERS:
             continue
+        else:
+            extra_events.append(
+                {"kind": "unsupported", "file": rel_path, "line": line, "statement": f"->{mod_name}()"}
+            )
 
     if ref_table:
         relation = {
@@ -2350,6 +2388,8 @@ def _laravel_apply_modifiers(
             "file": rel_path,
             "line": line,
         }
+        if on_update:
+            relation["on_update"] = on_update
 
     return relation, extra_events, has_change
 
@@ -2855,7 +2895,10 @@ def extract_laravel_migrations(
                 source = php_file.read_bytes()
             except OSError:
                 continue
-            rel_path = php_file.relative_to(repo_path).as_posix()
+            try:
+                rel_path = php_file.resolve().relative_to(repo_root).as_posix()
+            except ValueError:
+                continue
             if rel_path in seen_files:
                 continue
             seen_files.add(rel_path)
