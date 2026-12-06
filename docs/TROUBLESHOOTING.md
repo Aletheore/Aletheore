@@ -30,7 +30,7 @@ rather than installing it.
 | `gemini-cli` | `gemini` |
 | `mistral-vibe` | `mistral-vibe` |
 | `grok-build` | `grok` |
-| `ollama` | `ollama` and a running local model server |
+| `ollama` | Reachable local Ollama server with the model installed |
 | `anthropic` | `ANTHROPIC_API_KEY` |
 | `openai` | `OPENAI_API_KEY` |
 | `mistral` | `MISTRAL_API_KEY` |
@@ -39,27 +39,46 @@ rather than installing it.
 | `deepseek` | `DEEPSEEK_API_KEY` |
 
 For example, run `aletheore audit --agent claude` after setting up Claude
-Code. If you only need the evidence, run `aletheore scan`, which does not
+Code. For the CLI versions of Gemini and Grok, use
+`aletheore audit --agent gemini-cli` and `aletheore audit --agent grok-build`,
+respectively. The names `gemini` and `grok` select API adapters instead.
+
+For a local Ollama installation, run `ollama list` to check the server and
+available models. If the server is not running, start the Ollama application
+or run `ollama serve` in a separate terminal. If the default audit model is
+missing, run `ollama pull llama3.1:8b`. Then run
+`aletheore audit --agent ollama`.
+
+If you only need the evidence, run `aletheore scan`, which does not
 require an agent. An audit that reaches this error also leaves the evidence
 available in `.aletheore/air.json`.
 
 ## Requested agent is unavailable
 
-**Message:**
+**Example messages:**
 
 ```text
 error: requested adapter 'claude' is not available on PATH
+error: requested adapter 'openai' is not available on PATH
 ```
 
 **Why:** the selected adapter cannot be used. For a CLI adapter, its command
 may not be installed or may be missing from your shell's PATH. For an API
-adapter, its credentials may be missing.
+adapter, its credentials may be missing even though the current error
+mentions PATH. For Ollama, the local server may be unreachable.
 
-**Fix:** verify the CLI is available with `claude --version` (or
-`Get-Command claude` in PowerShell), install it if needed, and open a new
-terminal after changing PATH. For an API adapter, configure the corresponding
-key from the table above. Use the agent name from that table, not necessarily
-the executable name.
+**Fix:** choose the check for the requested adapter:
+
+- CLI: look up its executable in the table and check that command. For
+  example, for `gemini-cli`, run `gemini --version` or
+  `Get-Command gemini` in PowerShell. Install the selected CLI if needed and
+  open a new terminal after changing PATH.
+- API: configure the corresponding key from the table; installing another
+  CLI will not fix a missing API credential.
+- Ollama: follow the server and model checks in the preceding section.
+
+Use the agent name from the table with `--agent`, not necessarily the
+executable name.
 
 ## Incorrect project path
 
@@ -112,17 +131,19 @@ The same scan also produces this message when running
 No API endpoints are mapped in .aletheore/air.json, so there is nothing to check. Run `aletheore scan` on a repo that defines HTTP routes first.
 ```
 
-**Why:** this is not a scan error. The scanner could not find supported
-route definitions. An unsupported source language can also produce an empty
-module dependency graph. For example, a directory containing only a Fortran
+**Why:** this is not a scan error. Endpoint mapping may have been disabled,
+or the scanner could not find supported route definitions. When mapping is
+disabled, the endpoint query reports `checked: false` with a skipped reason.
+An unsupported source language can also produce an empty module dependency graph. For example, a directory containing only a Fortran
 source file produced empty `languages`, `modules` and `endpoints` lists
 in the evidence.
 
 **Fix:** check that you scanned the correct project, that its source files
 are not excluded, and that the language and framework are covered by
 Aletheore's [CLI documentation](../src/README.md). If endpoint mapping was
-disabled, run `aletheore scan --map-endpoints` and query again. For unsupported
-languages or route shapes, report a minimal example in the
+disabled, scanning again without changing that setting may leave it disabled.
+Run `aletheore scan --map-endpoints` and query or run healthcheck again. For
+unsupported languages or route shapes, report a minimal example in the
 [issue tracker](https://github.com/Aletheore/Aletheore/issues). An empty
 list does not prove that a project has no endpoints.
 
@@ -137,7 +158,9 @@ error: /tmp/project/.aletheore/air.json was written with evidence schema '0.0.0'
 **Why:** the existing evidence was written using a schema that the current
 CLI cannot read.
 
-**Fix:** run `aletheore scan` from the same project, then rerun the query.
-Keep the older snapshot separately if you need it for historical comparisons.
+**Fix:** if you need the old snapshot for historical comparisons, copy
+`.aletheore/air.json` to a separate location **before** running another scan,
+which overwrites that file. Then run `aletheore scan` from the same project
+and rerun the query.
 Do not edit the version field manually; a different version can have a
 different evidence structure.
