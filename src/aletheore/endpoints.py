@@ -1184,15 +1184,6 @@ def _js_resolve_relative(repo_path: Path, from_file: Path, spec: str) -> str | N
     return None
 
 
-def _unwrap_js_expression(node: Node | None) -> Node | None:
-    """Parentheses, `as` / `satisfies` casts and `!` don't change the value a call chain starts from."""
-    while node is not None and node.type in (
-        "parenthesized_expression", "as_expression", "satisfies_expression", "non_null_expression",
-    ):
-        node = node.named_children[0] if node.named_children else None
-    return node
-
-
 def _chain_binding_name(call: Node, source: bytes) -> str | None:
     """`const api = new Hono().get('/a').post('/b')` -> `api`, for either call. None when the chain isn't assigned."""
     node: Node | None = call
@@ -1228,11 +1219,11 @@ def _js_call_receiver(call: Node, source: bytes) -> str | None:
     """
     func = call.child_by_field_name("function")
     node = func.child_by_field_name("object") if func is not None and func.type == "member_expression" else None
-    node = _unwrap_js_expression(node)
+    node = _em._unwrap_js_expression(node)
     while node is not None and node.type == "call_expression":  # child links only, so this cannot cycle
         inner = node.child_by_field_name("function")
         node = inner.child_by_field_name("object") if inner is not None and inner.type == "member_expression" else None
-        node = _unwrap_js_expression(node)
+        node = _em._unwrap_js_expression(node)
     if node is not None and node.type == "identifier":
         return source[node.start_byte : node.end_byte].decode()
     if node is not None and node.type == "new_expression":
@@ -1255,7 +1246,7 @@ def _hono_chain_base_path(value: Node | None, source: bytes) -> str | None:
     same instance. Anything that does not end at `new Hono()` / `new OpenAPIHono()` -> None.
     """
     base = ""
-    node = _unwrap_js_expression(value)
+    node = _em._unwrap_js_expression(value)
     while node is not None and node.type == "call_expression":  # child links only, so this cannot cycle
         func = node.child_by_field_name("function")
         if func is None or func.type != "member_expression":
@@ -1268,7 +1259,7 @@ def _hono_chain_base_path(value: Node | None, source: bytes) -> str | None:
             base = "/" + literal.strip("/") + base if literal and literal.strip("/") else base
         elif name not in _HONO_CHAIN_PASSTHROUGH:
             return None
-        node = _unwrap_js_expression(func.child_by_field_name("object"))
+        node = _em._unwrap_js_expression(func.child_by_field_name("object"))
     if node is not None and node.type == "new_expression":
         ctor = node.child_by_field_name("constructor")
         if ctor is not None and source[ctor.start_byte : ctor.end_byte].decode() in ("Hono", "OpenAPIHono"):
