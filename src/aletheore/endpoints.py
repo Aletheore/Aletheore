@@ -1184,35 +1184,82 @@ def _js_resolve_relative(repo_path: Path, from_file: Path, spec: str) -> str | N
     return None
 
 
+def _chain_binding_name(call: Node, source: bytes) -> str | None:
+    """`const api = new Hono().get('/a').post('/b')` -> `api`, for either call. None when the chain isn't assigned."""
+    node: Node | None = call
+    parent = node.parent
+    while parent is not None:
+        if (
+            parent.type == "member_expression"
+            and parent.child_by_field_name("object") == node
+            and parent.parent is not None
+            and parent.parent.type == "call_expression"
+        ):
+            node = parent.parent
+            parent = node.parent
+            continue
+        if parent.type in ("parenthesized_expression", "as_expression", "satisfies_expression", "non_null_expression"):
+            node = parent
+            parent = node.parent
+            continue
+        break
+    if parent is None or parent.type != "variable_declarator":
+        return None
+    name = parent.child_by_field_name("name")
+    if name is None or name.type != "identifier":
+        return None
+    return source[name.start_byte : name.end_byte].decode()
+
+
 def _js_call_receiver(call: Node, source: bytes) -> str | None:
-    """The variable a (possibly chained) method call starts from: `app.get(..).post(..)` -> `app`."""
+    """The variable a (possibly chained) method call starts from: `app.get(..).post(..)` -> `app`.
+
+    A chain rooted at a constructor has no identifier there (`const api = new Hono().get(..).post(..)`); the variable
+    it is assigned to is the receiver, so a Hono `basePath` or `route()` mount still applies to every call in it.
+    """
     func = call.child_by_field_name("function")
     node = func.child_by_field_name("object") if func is not None and func.type == "member_expression" else None
-    while node is not None and node.type == "call_expression":
+    node = _em._unwrap_js_expression(node)
+    while node is not None and node.type == "call_expression":  # child links only, so this cannot cycle
         inner = node.child_by_field_name("function")
         node = inner.child_by_field_name("object") if inner is not None and inner.type == "member_expression" else None
-    return source[node.start_byte : node.end_byte].decode() if node is not None and node.type == "identifier" else None
+        node = _em._unwrap_js_expression(node)
+    if node is not None and node.type == "identifier":
+        return source[node.start_byte : node.end_byte].decode()
+    if node is not None and node.type == "new_expression":
+        return _chain_binding_name(call, source)
+    return None
 
 
 def _js_string_arg(node: Node | None, source: bytes) -> str | None:
     return _js_string_literal_text(node, source) if node is not None and node.type == "string" else None
 
 
+# Methods that return the same Hono app. Walking past them reaches `new Hono()` / `basePath()` on a chained constructor.
+_HONO_CHAIN_PASSTHROUGH = _EXPRESS_ROUTE_METHODS | {"head", "options", "use", "on", "route"}
+
+
 def _hono_chain_base_path(value: Node | None, source: bytes) -> str | None:
-    """`new Hono()` -> ""; `new Hono().basePath('/v1')` -> "/v1"; anything else -> None (not a Hono instance)."""
+    """`new Hono()` -> ""; `new Hono().basePath('/v1')` -> "/v1".
+
+    Route calls chained off that constructor (`new Hono().get('/a').post('/b')`, including after `basePath`) are the
+    same instance. Anything that does not end at `new Hono()` / `new OpenAPIHono()` -> None.
+    """
     base = ""
-    node = value
-    while node is not None and node.type == "call_expression":
+    node = _em._unwrap_js_expression(value)
+    while node is not None and node.type == "call_expression":  # child links only, so this cannot cycle
         func = node.child_by_field_name("function")
         if func is None or func.type != "member_expression":
             return None
         prop = func.child_by_field_name("property")
-        if prop is None or source[prop.start_byte : prop.end_byte].decode() != "basePath":
+        name = source[prop.start_byte : prop.end_byte].decode() if prop is not None else ""
+        if name == "basePath":
+            args = node.child_by_field_name("arguments")
+            literal = _js_string_arg(args.named_children[0] if args is not None and args.named_children else None, source)
+            base = "/" + literal.strip("/") + base if literal and literal.strip("/") else base
+        elif name not in _HONO_CHAIN_PASSTHROUGH:
             return None
-        args = node.child_by_field_name("arguments")
-        literal = _js_string_arg(args.named_children[0] if args is not None and args.named_children else None, source)
-        base = "/" + literal.strip("/") + base if literal and literal.strip("/") else base
-        node = func.child_by_field_name("object")
+        node = _em._unwrap_js_expression(func.child_by_field_name("object"))
     if node is not None and node.type == "new_expression":
         ctor = node.child_by_field_name("constructor")
         if ctor is not None and source[ctor.start_byte : ctor.end_byte].decode() in ("Hono", "OpenAPIHono"):
@@ -1357,10 +1404,13 @@ def _extract_express_family_routes(
     entries = (base_extract or _extract_express_routes)(root, source, rel_path)
     koa = _koa_router_prefixes(root, source) if re.search(rb"""['"](?:@koa/router|koa-router|koa-tree-router|@koa/[\w-]*router)['"]""", source) else {}
     hono = {key[1]: prefixes for key, prefixes in (hono_prefixes or {}).items() if key[0] == rel_path}
-    if not entries or not (koa or hono):
+    # A constructor chain with basePath may not be bound to a const/let (`api = new Hono().basePath(...)`,
+    # `export default ...`, a return, an argument). Those never land in `hono`, so still walk when basePath is present.
+    if not entries or not (koa or hono or b"basePath" in source):
         return entries
     verbs = {"get", "post", "put", "delete", "patch", "head", "options", "all", "use", "route"}
     receivers: dict[int, list[str | None]] = {}
+    chain_bases: dict[int, list[str | None]] = {}  # basePath on the call's own `new Hono()` / `new OpenAPIHono()` chain
     for call in _walk_tree(root):
         if call.type != "call_expression":
             continue
@@ -1368,6 +1418,7 @@ def _extract_express_family_routes(
         prop = func.child_by_field_name("property") if func is not None and func.type == "member_expression" else None
         if prop is not None and source[prop.start_byte : prop.end_byte].decode() in verbs:
             receivers.setdefault(call.start_point[0] + 1, []).append(_js_call_receiver(call, source))  # source order
+            chain_bases.setdefault(call.start_point[0] + 1, []).append(_hono_chain_base_path(call, source))
     taken: dict[int, int] = {}
     adjusted: list[dict] = []
     for entry in entries:
@@ -1375,11 +1426,16 @@ def _extract_express_family_routes(
         index = taken.get(entry["line"], 0)  # several routes on one line take their receivers in source order
         taken[entry["line"]] = index + 1
         receiver = on_line[index] if index < len(on_line) else None
+        on_bases = chain_bases.get(entry["line"], [])
+        chain_base = on_bases[index] if index < len(on_bases) else None
         if receiver in koa:
             adjusted.append({**entry, "path": koa[receiver] + entry["path"] if entry["path"] != "/" else koa[receiver]})
         elif receiver in hono and hono[receiver] != [""]:
             for prefix in hono[receiver]:
                 adjusted.append({**entry, "path": (prefix + entry["path"]) if entry["path"] != "/" else (prefix or "/")})
+        elif chain_base:
+            # named-instance prefixes above already cover const/let; this is the unbound constructor-chain case
+            adjusted.append({**entry, "path": (chain_base + entry["path"]) if entry["path"] != "/" else (chain_base or "/")})
         else:
             adjusted.append(entry)
     return adjusted
