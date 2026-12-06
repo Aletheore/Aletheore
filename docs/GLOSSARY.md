@@ -47,7 +47,7 @@ in alphabetical order. Each entry links to the file or section that explains it 
   [`AIR-SCHEMA.md`](AIR-SCHEMA.md).
 - **Hallbook** — the bundled catalog of coding-agent skills, searched with
   `aletheore hallbook search`. Each skill has its own instructions and license. See the tools
-  table in the [`README.md`](../README.md).
+  table under [What you can use](../README.md#what-you-can-use) in the README.
 - **Index** — `aletheore index`: builds a local vector index of the repository's code chunks from
   an existing scan, for semantic search. It never runs as part of `scan`. See
   [`aletheore index`](../src/README.md#aletheore-index-path).
