@@ -91,3 +91,26 @@ def test_vue_preserves_function_line_number(tmp_path):
     lines = {fn["name"]: fn["start_line"] for fn in card["symbols"]["functions"]}
 
     assert lines["greet"] == 6
+
+
+def test_vue_script_lang_jsx_and_tsx_keep_imports_that_follow_jsx(tmp_path):
+    # With the plain TypeScript grammar, JSX before an import hides that import.
+    (tmp_path / "helper.js").write_text("export const g = 1;\n")
+    (tmp_path / "B.js").write_text("export const b = 2;\n")
+    (tmp_path / "Jsx.vue").write_text(
+        '<script lang="jsx">\n'
+        "export default { render() { return <p>{1}</p>; } };\n"
+        "import { g } from './helper';\n"
+        "</script>\n"
+    )
+    (tmp_path / "Tsx.vue").write_text(
+        '<script setup lang="tsx">\n'
+        "const view = () => <div>{1}</div>;\n"
+        "import { b } from './B';\n"
+        "</script>\n"
+    )
+
+    by_path = _by_path(tmp_path)
+
+    assert "helper.js" in by_path["Jsx.vue"]["imports"]
+    assert "B.js" in by_path["Tsx.vue"]["imports"]

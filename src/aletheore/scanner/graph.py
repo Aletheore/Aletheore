@@ -5834,6 +5834,12 @@ def _read_and_parse(path: Path, parser: Parser, ts_language: Language) -> tuple[
             if block[1] is not None:
                 start, end = block.span(1)
                 masked[start:end] = source[start:end]
+                # <script lang="tsx"> / lang="jsx" holds JSX; the plain TypeScript grammar
+                # would mis-parse it and can drop imports that follow the JSX.
+                if path.suffix == ".vue" and re.search(
+                    rb"""\blang\s*=\s*["']?(?:tsx|jsx)\b""", source[block.start() : start], re.IGNORECASE
+                ):
+                    parser.language = TSX_LANGUAGE
         source = bytes(masked)
 
     return source, parser.parse(source)
