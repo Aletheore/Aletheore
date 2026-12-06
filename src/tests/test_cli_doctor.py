@@ -48,7 +48,7 @@ def test_doctor_json_shape(only_installed):
     assert report["python"]["found"] is True
     assert report["git"] == {"name": "git", "found": True, "path": os.path.abspath("/fake/bin/git")}
     assert [a["name"] for a in report["agents"]] == [
-        "claude", "opencode", "codex", "mistral-vibe", "grok-build", "amp-cli", "gemini-cli",
+        "claude", "opencode", "codex", "mistral-vibe", "grok-build", "amp-cli", "goose", "gemini-cli",
     ]
     scanners = {s["name"]: s for s in report["scanners"]}
     assert scanners["semgrep"] == {"name": "semgrep", "found": True, "path": os.path.abspath("/fake/bin/semgrep")}

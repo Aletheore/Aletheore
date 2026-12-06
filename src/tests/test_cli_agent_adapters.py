@@ -8,6 +8,7 @@ from aletheore.adapters.amp_cli import AmpCliAdapter
 from aletheore.adapters.base import AdapterInvocationError
 from aletheore.adapters.codex_cli import CodexCliAdapter
 from aletheore.adapters.gemini_cli import GeminiCliAdapter
+from aletheore.adapters.goose import GooseAdapter
 from aletheore.adapters.grok_build import GrokBuildAdapter
 from aletheore.adapters.mistral_vibe import MistralVibeAdapter
 
@@ -30,6 +31,7 @@ from aletheore.adapters.mistral_vibe import MistralVibeAdapter
         ),
         (GrokBuildAdapter, "grok-build", "grok", ["grok", "-p", "do the audit"]),
         (AmpCliAdapter, "amp-cli", "amp", ["amp", "-x", "do the audit"]),
+        (GooseAdapter, "goose", "goose", ["goose", "run", "-t", "do the audit"]),
     ],
 )
 def test_cli_adapter_contract(adapter_cls, name, binary, expected_command):
@@ -79,6 +81,7 @@ def test_cli_adapter_contract(adapter_cls, name, binary, expected_command):
         (MistralVibeAdapter, "mistral-vibe"),
         (GrokBuildAdapter, "grok"),
         (AmpCliAdapter, "amp"),
+        (GooseAdapter, "goose"),
     ],
 )
 def test_cli_adapter_invoke_resolves_which_to_an_absolute_path(adapter_cls, binary):
@@ -107,6 +110,7 @@ def test_cli_adapter_invoke_resolves_which_to_an_absolute_path(adapter_cls, bina
         ("aletheore.adapters.claude_code", "ClaudeCodeAdapter"),
         ("aletheore.adapters.codex_cli", "CodexCliAdapter"),
         ("aletheore.adapters.gemini_cli", "GeminiCliAdapter"),
+        ("aletheore.adapters.goose", "GooseAdapter"),
         ("aletheore.adapters.grok_build", "GrokBuildAdapter"),
         ("aletheore.adapters.mistral_vibe", "MistralVibeAdapter"),
         ("aletheore.adapters.opencode", "OpenCodeAdapter"),

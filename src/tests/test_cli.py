@@ -1433,6 +1433,7 @@ def test_known_adapters_includes_every_provider():
         "grok-build",
         "grok",
         "amp-cli",
+        "goose",
         "ollama",
         "deepseek",
     }
