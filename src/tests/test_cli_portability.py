@@ -130,7 +130,7 @@ def test_audit_runner_resolves_binary_and_validates_exit_status(monkeypatch, tmp
 
 @pytest.mark.parametrize("name,cls", [("claude_code", "ClaudeCodeAdapter"), ("codex_cli", "CodexCliAdapter"),
     ("gemini_cli", "GeminiCliAdapter"), ("grok_build", "GrokBuildAdapter"),
-    ("mistral_vibe", "MistralVibeAdapter"), ("opencode", "OpenCodeAdapter")])
+    ("mistral_vibe", "MistralVibeAdapter"), ("opencode", "OpenCodeAdapter"), ("amp_cli", "AmpCliAdapter")])
 def test_agent_start_errors_are_adapter_errors(monkeypatch, name, cls):
     module = importlib.import_module(f"aletheore.adapters.{name}")
     monkeypatch.setattr(module.shutil, "which", lambda _: sys.executable)

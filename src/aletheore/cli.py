@@ -31,6 +31,7 @@ from aletheore._lazy import lazy_module
 from aletheore.cli_presentation import AletheoreGroup, SILENT_ROUTES
 from aletheore.hook_config import python_hook
 from aletheore.ui import markup as _markup
+from aletheore.adapters.amp_cli import AmpCliAdapter
 from aletheore.adapters.anthropic_native import AnthropicAdapter
 from aletheore.adapters.claude_code import AdapterInvocationError, ClaudeCodeAdapter
 from aletheore.adapters.codex_cli import CodexCliAdapter
@@ -121,6 +122,7 @@ KNOWN_ADAPTERS = [
         model="grok-4-latest",
     ),
     GrokBuildAdapter(),
+    AmpCliAdapter(),
     OpenAICompatibleAdapter(
         name="ollama",
         base_url="http://localhost:11434/v1",
