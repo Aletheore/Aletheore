@@ -13,7 +13,9 @@ rules:
       include/require with a path built from request data allows local or remote
       file inclusion. Map user input to a fixed allow-list of files instead of
       passing it to the include path.
-      This is a structural check: it matches the request superglobal inside the
+      This is a structural check: it matches a request superglobal ($_GET, $_POST,
+      $_REQUEST, $_COOKIE, or the request-controlled $_SERVER keys REQUEST_URI,
+      QUERY_STRING, PATH_INFO, PATH_TRANSLATED and HTTP_*) inside the
       include expression, directly or through string concatenation. A value
       copied into a local variable first is not reported - a taint-mode rule
       would catch that, and is a planned follow-up.
@@ -30,3 +32,8 @@ rules:
             - pattern: $_POST
             - pattern: $_REQUEST
             - pattern: $_COOKIE
+            - patterns:
+                - pattern: $_SERVER[$KEY]
+                - metavariable-regex:
+                    metavariable: $KEY
+                    regex: ^['"](REQUEST_URI|QUERY_STRING|PATH_INFO|PATH_TRANSLATED|HTTP_[A-Z0-9_]+)['"]$
