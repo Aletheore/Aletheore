@@ -13,6 +13,7 @@ from pathlib import Path
 KIND = sys.argv[1] if len(sys.argv) > 1 else ""
 if KIND not in ("claude", "codex"):
     sys.exit("usage: claude_codex_control_test.py claude|codex")
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # an agent's answer is not always in the console's own encoding (cp949, cp932, cp1252)
 WIN = os.name == "nt"
 SRC = Path(os.environ.get("COUNCIL_SRC") or Path(__file__).resolve().parents[2] / "src")
 PORT = int(os.environ.get("TEST_PORT", "8765"))
@@ -21,7 +22,8 @@ TOOLS = ["list_rooms", "room_status", "start_room", "make_invite", "list_join_re
 PROMPT = ('Using only the council-control tools: start a new interactive room titled agent-test in this repo, make a one-time '
           'invitation for it, list who is waiting to join, define an area named docs with globs ["docs/**"] owned by tester with '
           f'agent tester-{KIND}, then show room status. Never print the invitation link. Tell me one line per tool what it answered, '
-          'and whether you can approve a joiner. Do not run any shell commands or read files; use only the council-control tools.')
+          'and whether you can approve a joiner. Do not run any shell commands or read files; use only the council-control tools. '
+          'Answer in English.')  # the last check looks for English words, and a tester's own instruction file may ask for another language
 LINK = re.compile(r"https?://\S*/j/\S+")
 
 results = []
@@ -79,7 +81,7 @@ try:
     check("test server up and test user registered", reg.returncode == 0, reg.stdout + reg.stderr)
 
     print(f"running {KIND} (up to 5 minutes)...", flush=True)
-    run = subprocess.run(argv, cwd=repo, env={k: v for k, v in os.environ.items()}, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=300)
+    run = subprocess.run(argv, cwd=repo, env={k: v for k, v in os.environ.items()}, capture_output=True, text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=300)
     out = run.stdout or ""
     events = []
     for line in out.splitlines():
