@@ -990,6 +990,72 @@ def test_parse_pipfile_lock_invalid_json_returns_empty(tmp_path):
     assert _parse_python_pins(repo) == []
 
 
+def test_parse_pipfile_lock_pins_skips_non_pypi_entries(tmp_path):
+    from aletheore.vulnerabilities import _parse_pipfile_lock_pins, _parse_python_pins
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "Pipfile.lock").write_text(
+        json.dumps(
+            {
+                "_meta": {
+                    "sources": [
+                        {"name": "pypi", "url": "https://pypi.org/simple", "verify_ssl": True},
+                        {"name": "private", "url": "https://pypi.example.com/simple", "verify_ssl": True},
+                    ]
+                },
+                "default": {
+                    "requests": {"index": "pypi", "version": "==2.32.3"},
+                    "internal-lib": {"index": "private", "version": "==1.0.0"},
+                    "unknown-index": {"index": "missing", "version": "==9.9.9"},
+                    "versioned-git": {
+                        "git": "https://github.com/example/versioned-git.git",
+                        "ref": "abc",
+                        "version": "==1.2.3",
+                    },
+                    "local-lib": {"path": ".", "editable": True, "version": "==0.0.1"},
+                    "vendored": {"file": "https://example.com/vendored.tar.gz", "version": "==1.2.3"},
+                    "mercurial-lib": {"hg": "https://example.com/hg", "version": "==0.1.0"},
+                },
+                "develop": {
+                    "pytest": {"version": "==8.3.4"},
+                    "svn-lib": {"svn": "svn://example.com/svn", "version": "==1.0.0"},
+                    "bzr-lib": {"bzr": "bzr+https://example.com/bzr", "version": "==1.0.0"},
+                },
+            }
+        )
+    )
+
+    expected = [
+        ("requests", "2.32.3", "PyPI"),
+        ("pytest", "8.3.4", "PyPI"),
+    ]
+    assert _parse_pipfile_lock_pins(repo / "Pipfile.lock") == expected
+    assert _parse_python_pins(repo) == expected
+
+
+def test_parse_pipfile_lock_with_no_pypi_pins_falls_back_to_requirements(tmp_path):
+    from aletheore.vulnerabilities import _parse_pipfile_lock_pins, _parse_python_pins
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "requirements.txt").write_text("requests==2.32.3\n")
+    (repo / "Pipfile.lock").write_text(
+        json.dumps(
+            {
+                "_meta": {
+                    "sources": [{"name": "private", "url": "https://pypi.example.com/simple"}],
+                },
+                "default": {"internal-lib": {"version": "==1.0.0"}},
+                "develop": {},
+            }
+        )
+    )
+
+    assert _parse_pipfile_lock_pins(repo / "Pipfile.lock") == []
+    assert _parse_python_pins(repo) == [("requests", "2.32.3", "PyPI")]
+
+
 def test_parse_npm_pins_prefers_package_lock_resolved_versions(tmp_path):
     from aletheore.vulnerabilities import _parse_npm_pins
 

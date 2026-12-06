@@ -251,6 +251,44 @@ def _parse_python_lock_pins(lock_file: Path) -> list[tuple[str, str, str]]:
     return pins
 
 
+# Direct references and VCS checkouts. Pipenv usually omits `version` for these,
+# but a lock can set one anyway. They are not PyPI packages.
+_PIPFILE_NON_INDEX_KEYS = frozenset({"git", "path", "file", "hg", "svn", "bzr"})
+
+
+def _pipfile_lock_sources(data: dict) -> list[dict]:
+    meta = data.get("_meta")
+    if not isinstance(meta, dict):
+        return []
+    sources = meta.get("sources")
+    if not isinstance(sources, list):
+        return []
+    return [source for source in sources if isinstance(source, dict)]
+
+
+def _pipfile_lock_entry_is_pypi(details: dict, sources: list[dict]) -> bool:
+    """True when this lock entry was resolved from PyPI.
+
+    `index` names a source in `_meta.sources`. An entry with no index uses
+    the first source. A lock with no sources is the default PyPI index.
+    A private or unknown index looked up on PyPI by name would report
+    advisories that do not apply, same as a non-PyPI source in poetry.lock.
+    """
+    if any(key in details for key in _PIPFILE_NON_INDEX_KEYS):
+        return False
+    index = details.get("index")
+    if index is None:
+        if not sources:
+            return True
+        return _is_pypi_lock_source(sources[0])
+    if not isinstance(index, str):
+        return False
+    for source in sources:
+        if source.get("name") == index:
+            return _is_pypi_lock_source(source)
+    return False
+
+
 def _parse_pipfile_lock_pins(lock_file: Path) -> list[tuple[str, str, str]]:
     """Read pinned packages from Pipenv's Pipfile.lock (`default` and `develop`)."""
     try:
@@ -259,6 +297,7 @@ def _parse_pipfile_lock_pins(lock_file: Path) -> list[tuple[str, str, str]]:
         return []
     if not isinstance(data, dict):
         return []
+    sources = _pipfile_lock_sources(data)
     pins: list[tuple[str, str, str]] = []
     for section in ("default", "develop"):
         packages = data.get(section)
@@ -266,6 +305,8 @@ def _parse_pipfile_lock_pins(lock_file: Path) -> list[tuple[str, str, str]]:
             continue
         for name, details in packages.items():
             if not isinstance(name, str) or not name or not isinstance(details, dict):
+                continue
+            if not _pipfile_lock_entry_is_pypi(details, sources):
                 continue
             version = details.get("version")
             if not isinstance(version, str):
