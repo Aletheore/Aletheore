@@ -3,7 +3,9 @@ from pathlib import Path
 from aletheore.orm_migrations import (
     extract_alembic_migrations,
     extract_django_migrations,
+    extract_laravel_migrations,
     extract_rails_migrations,
+    laravel_events_from_source,
 )
 from aletheore.schema_map import extract_schema
 
@@ -1796,3 +1798,339 @@ class Migration(migrations.Migration):
     item = next(t for t in result["tables"] if t["name"] == "app_item")
     assert [c["name"] for c in item["columns"]] == ["id", "description"]
     assert result["unsupported"] == []
+
+
+# ---------------------------------------------------------------------------
+# Laravel
+# ---------------------------------------------------------------------------
+
+
+def test_laravel_create_table_blueprint_columns_modifiers_and_fk(tmp_path):
+    repo = write_files(
+        tmp_path,
+        {
+            "database/migrations/2026_01_01_000001_create_users_table.php": """<?php
+use Illuminate\\Database\\Migrations\\Migration;
+use Illuminate\\Database\\Schema\\Blueprint;
+use Illuminate\\Support\\Facades\\Schema;
+
+return new class extends Migration {
+    public function up(): void
+    {
+        Schema::create('users', function (Blueprint $table) {
+            $table->id();
+            $table->string('email', 255)->unique();
+            $table->string('name')->nullable()->default('anon');
+            $table->integer('age')->default(0);
+            $table->boolean('active')->default(true);
+            $table->foreignId('org_id')->constrained('orgs')->cascadeOnDelete();
+            $table->foreignId('team_id')->constrained();
+            $table->timestamps();
+            $table->index(['email', 'org_id'], 'idx_users_email_org');
+        });
+    }
+
+    public function down(): void
+    {
+        Schema::dropIfExists('users');
+    }
+};
+"""
+        },
+    )
+
+    events, sources = extract_laravel_migrations(repo, ["database/migrations"])
+    assert sources == ["database/migrations/2026_01_01_000001_create_users_table.php"]
+    # down() is skipped: no remove_table event emitted
+    assert [e["kind"] for e in events] == ["create_table", "create_index"]
+
+    create = events[0]
+    assert create["table"] == "users"
+    cols = {c["name"]: c for c in create["columns"]}
+    assert cols["id"]["type"] == "BIGINT"
+    assert cols["id"]["primary_key"] is True
+    assert cols["id"]["nullable"] is False
+    assert cols["email"]["type"] == "VARCHAR"
+    assert cols["email"]["unique"] is True
+    assert cols["email"]["nullable"] is False
+    assert cols["name"]["nullable"] is True
+    assert cols["name"]["default"] == "anon"
+    assert cols["age"]["type"] == "INTEGER"
+    assert cols["age"]["default"] == "0"
+    assert cols["active"]["type"] == "BOOLEAN"
+    assert cols["created_at"]["nullable"] is True
+    assert cols["updated_at"]["nullable"] is True
+
+    rels = {r["from_column"]: r for r in create["relations"]}
+    assert rels["org_id"]["to_table"] == "orgs"
+    assert rels["org_id"]["to_column"] == "id"
+    assert rels["org_id"]["on_delete"] == "CASCADE"
+    assert rels["team_id"]["to_table"] == "teams"
+    assert rels["team_id"]["to_column"] == "id"
+
+    idx = events[1]
+    assert idx["table"] == "users"
+    assert idx["name"] == "idx_users_email_org"
+    assert idx["columns"] == ["email", "org_id"]
+    assert idx["unique"] is False
+
+
+def test_laravel_table_alterations_and_extract_schema_end_to_end(tmp_path):
+    repo = write_files(
+        tmp_path,
+        {
+            "database/migrations/2026_01_01_000001_create_orgs_and_posts.php": """<?php
+use Illuminate\\Database\\Migrations\\Migration;
+use Illuminate\\Database\\Schema\\Blueprint;
+use Illuminate\\Support\\Facades\\Schema;
+
+class CreateOrgsAndPosts extends Migration
+{
+    public function up()
+    {
+        Schema::create('orgs', function (Blueprint $table) {
+            $table->id();
+            $table->string('slug')->unique();
+        });
+
+        Schema::create('posts', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('author_id');
+            $table->text('body');
+            $table->string('legacy_tag');
+            $table->string('old_title');
+            $table->softDeletes();
+            $table->foreign('author_id')->references('id')->on('orgs')->nullOnDelete();
+        });
+    }
+
+    public function down()
+    {
+        Schema::dropIfExists('posts');
+        Schema::dropIfExists('orgs');
+    }
+}
+""",
+            "database/migrations/2026_01_02_000002_alter_posts_table.php": """<?php
+use Illuminate\\Database\\Migrations\\Migration;
+use Illuminate\\Database\\Schema\\Blueprint;
+use Illuminate\\Support\\Facades\\Schema;
+
+return new class extends Migration {
+    public function up(): void
+    {
+        Schema::table('posts', function (Blueprint $table) {
+            $table->integer('views')->default(0);
+            $table->renameColumn('old_title', 'title');
+            $table->dropColumn('legacy_tag');
+            $table->unique('body');
+        });
+    }
+};
+""",
+        },
+    )
+
+    result = extract_schema(repo, ["database/migrations"])
+    assert result["dialect"] == ["laravel"]
+    assert result["unsupported"] == []
+    tables = {t["name"]: t for t in result["tables"]}
+    assert set(tables) == {"orgs", "posts"}
+
+    post_cols = {c["name"]: c for c in tables["posts"]["columns"]}
+    assert "legacy_tag" not in post_cols
+    assert "old_title" not in post_cols
+    assert "title" in post_cols
+    assert post_cols["views"]["type"] == "INTEGER"
+    assert post_cols["deleted_at"]["nullable"] is True
+
+    assert any(
+        r["from_table"] == "posts"
+        and r["from_column"] == "author_id"
+        and r["to_table"] == "orgs"
+        and r["to_column"] == "id"
+        for r in result["relations"]
+    )
+
+
+def test_laravel_rename_drop_and_unsupported_statements(tmp_path):
+    source = b"""<?php
+use Illuminate\\Database\\Migrations\\Migration;
+use Illuminate\\Database\\Schema\\Blueprint;
+use Illuminate\\Support\\Facades\\DB;
+use Illuminate\\Support\\Facades\\Schema;
+
+return new class extends Migration {
+    public function up(): void
+    {
+        Schema::rename('old_items', 'items');
+        Schema::drop('obsolete_logs');
+        DB::statement('CREATE VIEW active_users AS SELECT * FROM users');
+    }
+};
+"""
+    events = laravel_events_from_source(source, "database/migrations/001.php")
+    assert [e["kind"] for e in events] == ["rename_table", "remove_table", "unsupported"]
+    assert events[0]["old_table"] == "old_items"
+    assert events[0]["new_table"] == "items"
+    assert events[1]["table"] == "obsolete_logs"
+    assert "DB::statement" in events[2]["statement"]
+
+
+def test_laravel_foreign_id_for_morphs_uuid_connection_and_drop_index(tmp_path):
+    source = b"""<?php
+use App\\Models\\BlogPost;
+use Illuminate\\Database\\Migrations\\Migration;
+use Illuminate\\Database\\Schema\\Blueprint;
+use Illuminate\\Support\\Facades\\Schema;
+
+return new class extends Migration {
+    public function up(): void
+    {
+        Schema::connection('pgsql')->create('comments', function (Blueprint $table) {
+            $table->uuid('id')->primary();
+            $table->foreignIdFor(BlogPost::class)->constrained('blog_posts')->nullOnDelete();
+            $table->foreignId('category_id')->constrained()->restrictOnDelete();
+            $table->morphs('commentable');
+            $table->rememberToken();
+        });
+
+        Schema::table('comments', function (Blueprint $table) {
+            $table->dropIndex(['category_id']);
+        });
+
+        Schema::dropColumns('comments', ['remember_token']);
+    }
+};
+"""
+    events = laravel_events_from_source(source, "database/migrations/002_comments.php")
+    assert [e["kind"] for e in events] == ["create_table", "remove_index", "remove_column"]
+
+    create = events[0]
+    assert create["table"] == "comments"
+    cols = {c["name"]: c for c in create["columns"]}
+    assert cols["id"]["type"] == "UUID"
+    assert cols["id"]["primary_key"] is True
+    assert cols["blog_post_id"]["type"] == "BIGINT"
+    assert cols["category_id"]["type"] == "BIGINT"
+    assert cols["commentable_type"]["type"] == "VARCHAR"
+    assert cols["commentable_id"]["type"] == "BIGINT"
+    assert cols["remember_token"]["nullable"] is True
+
+    rels = {r["from_column"]: r for r in create["relations"]}
+    assert rels["blog_post_id"]["to_table"] == "blog_posts"
+    assert rels["blog_post_id"]["on_delete"] == "SET NULL"
+    assert rels["category_id"]["to_table"] == "categories"
+    assert rels["category_id"]["on_delete"] == "RESTRICT"
+
+    assert events[1]["name"] == "comments_category_id_index"
+    assert events[2]["table"] == "comments"
+    assert events[2]["name"] == "remember_token"
+
+
+def test_laravel_arrow_function_blueprint_keeps_its_columns(tmp_path):
+    repo = write_files(
+        tmp_path,
+        {
+            "database/migrations/2026_01_01_000001_create_tags.php": """<?php
+use Illuminate\\Database\\Schema\\Blueprint;
+use Illuminate\\Support\\Facades\\Schema;
+
+return new class extends Illuminate\\Database\\Migrations\\Migration {
+    public function up(): void
+    {
+        Schema::create('tags', fn (Blueprint $table) => $table->id());
+    }
+};
+""",
+        },
+    )
+    schema = extract_schema(repo, ["database/migrations"])
+    tags = next(t for t in schema["tables"] if t["name"] == "tags")
+    assert [c["name"] for c in tags["columns"]] == ["id"]
+    assert tags["columns"][0]["primary_key"] is True
+
+
+def test_laravel_schema_table_primary_marks_the_column(tmp_path):
+    repo = write_files(
+        tmp_path,
+        {
+            "database/migrations/2026_01_01_000001_create_things.php": """<?php
+use Illuminate\\Database\\Schema\\Blueprint;
+use Illuminate\\Support\\Facades\\Schema;
+
+return new class extends Illuminate\\Database\\Migrations\\Migration {
+    public function up(): void
+    {
+        Schema::create('things', function (Blueprint $table) {
+            $table->string('code');
+        });
+        Schema::table('things', function (Blueprint $table) {
+            $table->string('nick');
+            $table->primary(['nick']);
+        });
+    }
+};
+""",
+        },
+    )
+    schema = extract_schema(repo, ["database/migrations"])
+    things = next(t for t in schema["tables"] if t["name"] == "things")
+    cols = {c["name"]: c for c in things["columns"]}
+    assert cols["nick"]["primary_key"] is True
+    assert cols["nick"]["nullable"] is False
+    assert cols["code"]["primary_key"] is False
+
+
+def test_laravel_defaults_fk_names_on_update_and_named_unique(tmp_path):
+    repo = write_files(
+        tmp_path,
+        {
+            "database/migrations/2026_01_01_000001_create_keys.php": """<?php
+use Illuminate\\Database\\Schema\\Blueprint;
+use Illuminate\\Support\\Facades\\Schema;
+
+return new class extends Illuminate\\Database\\Migrations\\Migration {
+    public function up(): void
+    {
+        Schema::create('widgets', function (Blueprint $table) {
+            $table->id();
+            $table->string('status')->default('active');
+            $table->integer('score')->default(5);
+            $table->string('slug')->unique('widgets_slug_unique_idx');
+            $table->foreignIdFor(APIKey::class)->constrained()->cascadeOnUpdate()->cascadeOnDelete();
+            $table->string('body')->fullText();
+        });
+    }
+};
+""",
+        },
+    )
+    schema = extract_schema(repo, ["database/migrations"])
+    widgets = next(t for t in schema["tables"] if t["name"] == "widgets")
+    cols = {c["name"]: c for c in widgets["columns"]}
+    assert cols["status"]["default"] == "active"
+    assert cols["score"]["default"] == "5"
+    assert "a_p_i_key_id" in cols
+    relation = next(r for r in schema["relations"] if r["from_column"] == "a_p_i_key_id")
+    assert relation["to_table"] == "a_p_i_keys"
+    assert relation["on_update"] == "CASCADE"
+    assert relation["on_delete"] == "CASCADE"
+    assert any(i["name"] == "widgets_slug_unique_idx" and i["unique"] for i in schema["indexes"])
+    assert any(u.get("statement") == "->fullText()" for u in schema["unsupported"])
+
+
+def test_laravel_migration_directory_given_as_an_absolute_path_does_not_crash(tmp_path):
+    repo = write_files(
+        tmp_path,
+        {
+            "database/migrations/2026_01_01_000001_create_a.php": """<?php
+use Illuminate\\Support\\Facades\\Schema;
+return new class extends Illuminate\\Database\\Migrations\\Migration {
+    public function up(): void { Schema::create('a', function ($table) { $table->id(); }); }
+};
+""",
+        },
+    )
+    schema = extract_schema(repo, [str(repo / "database" / "migrations")])
+    assert any(t["name"] == "a" for t in schema["tables"])

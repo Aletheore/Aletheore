@@ -11,11 +11,11 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 - Fixed: `query endpoints` no longer reports a method call on a non-router constructor (`new Map().get("/key")`, `new Headers().get(...)`) as an Express route; `new Hono()`, `new Elysia()` and `new Router()` chains still count.
 - Added: `query endpoints` maps SvelteKit `+server.ts` / `+server.js` routes (framework `sveltekit`).
 - Added: the vulnerability check reads `pnpm-lock.yaml` and `yarn.lock`, so a pnpm or Yarn project is checked on its full resolved tree instead of the ranges in `package.json`.
-- Fixed: a Shield time budget could hand a git call a timeout a hair above the budget (float rounding in `(start + seconds) - now`); the time left is now capped at the budget length.
 - Fixed: `CC0-1.0` and `Public Domain` licenses are now categorized as permissive instead of unknown; `UNLICENSED` and `SEE LICENSE IN ...` stay unknown.
 
 ## 0.15.0 - 2026-12-04
 
+- Fixed: a Shield time budget could hand a git call a timeout a hair above the budget (float rounding in `(start + seconds) - now`); the time left is now capped at the budget length.
 - **Changed: Council area globs.** `*` and `?` in an area glob now stay inside one folder; only `**` crosses folders. An area written `src/*` used to accept `src/a/b.py` by accident and now rejects it. Write `src/**` to include the folders below it.
 - Fixed: one very deeply nested source file no longer drops the call graph or aborts a scan; Council workers re-claim cut-off tasks, ignore the repository's own Claude settings in read-only runs, and block symlinks that leave the repository; Shield hooks end lock waits and file-replace retries before their hard stop; Council debate turns survive a lost connection, failed room calls refund quota, and BLOCKED tasks discard half-written edits.
 - Added: Council can now wake a sleeping Claude Code or Codex session. `council worker --resume claude=SESSION_ID` (run in the folder the session was started in) makes an @mention continue that saved conversation, read-only, instead of starting a blank run; an agent that cannot resume fails the wake loudly. No open terminal or running `council wait` is needed. Agents can set it up themselves: `council wake-me --room R --me NAME --agent ID` reads the session id from the agent's environment, records it and starts a worker.

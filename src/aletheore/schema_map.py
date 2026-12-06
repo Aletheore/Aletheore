@@ -89,6 +89,7 @@ from aletheore.scanner.detect import IGNORED_DIRS
 from aletheore.orm_migrations import (
     extract_alembic_migrations,
     extract_django_migrations,
+    extract_laravel_migrations,
     extract_rails_migrations,
 )
 
@@ -1178,6 +1179,7 @@ def extract_schema(repo_path: Path, migration_directories: list[str]) -> dict:
         (extract_django_migrations, "django"),
         (extract_rails_migrations, "rails"),
         (extract_alembic_migrations, "alembic"),
+        (extract_laravel_migrations, "laravel"),
     ):
         orm_events, orm_sources = extractor(repo_path, migration_directories)
         if orm_sources:
