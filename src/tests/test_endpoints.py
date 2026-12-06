@@ -217,6 +217,88 @@ def test_flask_style_routes_keep_existing_label_when_imports_are_ambiguous():
     entries = _extract_flask_fastapi_routes(root, source, "app.py")
     assert entries[0]["framework"] == "flask_or_fastapi"
 
+def test_extract_sanic_blueprint_routes():
+    root, source = parse_python(
+        'from sanic import Sanic, Blueprint\n'
+        'app = Sanic("x")\n'
+        'bp = Blueprint("b", url_prefix="/v1")\n'
+        '@bp.get("/items")\n'
+        'async def items(request): ...\n'
+        '@bp.route("/users", methods=["POST"])\n'
+        'async def users(request): ...\n'
+    )
+    entries = _extract_flask_fastapi_routes(
+        root,
+        source,
+        "app.py",
+        flask_blueprint_prefixes={("app.py", "bp"): ["/v1"]},
+    )
+    assert {(e["method"], e["path"], e["framework"]) for e in entries} == {
+        ("GET", "/v1/items", "sanic"),
+        ("POST", "/v1/users", "sanic"),
+    }
+
+
+def test_extract_quart_blueprint_routes():
+    root, source = parse_python(
+        'from quart import Quart, Blueprint\n'
+        'app = Quart(__name__)\n'
+        'bp = Blueprint("b", __name__, url_prefix="/v1")\n'
+        '@bp.get("/items")\n'
+        'async def items(): ...\n'
+        '@bp.route("/users", methods=["POST"])\n'
+        'async def users(): ...\n'
+    )
+    entries = _extract_flask_fastapi_routes(
+        root,
+        source,
+        "app.py",
+        flask_blueprint_prefixes={("app.py", "bp"): ["/v1"]},
+    )
+    assert {(e["method"], e["path"], e["framework"]) for e in entries} == {
+        ("GET", "/v1/items", "quart"),
+        ("POST", "/v1/users", "quart"),
+    }
+
+
+def test_extract_flask_blueprint_keeps_framework():
+    root, source = parse_python(
+        'from flask import Flask, Blueprint\n'
+        'app = Flask(__name__)\n'
+        'bp = Blueprint("b", __name__, url_prefix="/v1")\n'
+        '@bp.get("/items")\n'
+        'def items(): ...\n'
+        '@bp.route("/users", methods=["POST"])\n'
+        'def users(): ...\n'
+    )
+    entries = _extract_flask_fastapi_routes(
+        root,
+        source,
+        "app.py",
+        flask_blueprint_prefixes={("app.py", "bp"): ["/v1"]},
+    )
+    assert {(e["method"], e["path"], e["framework"]) for e in entries} == {
+        ("GET", "/v1/items", "flask"),
+        ("POST", "/v1/users", "flask"),
+    }
+
+
+def test_blueprint_routes_keep_flask_when_imports_are_ambiguous():
+    root, source = parse_python(
+        'from quart import Quart, Blueprint\n'
+        'import flask\n'
+        'bp = Blueprint("b", __name__, url_prefix="/v1")\n'
+        '@bp.get("/items")\n'
+        'def items(): ...\n'
+    )
+    entries = _extract_flask_fastapi_routes(
+        root,
+        source,
+        "app.py",
+        flask_blueprint_prefixes={("app.py", "bp"): ["/v1"]},
+    )
+    assert entries[0]["framework"] == "flask"
+
 
 def test_extract_fastapi_composes_router_and_include_prefixes():
     # include_router(...) prefixes are supplied via external_router_mount_prefixes
