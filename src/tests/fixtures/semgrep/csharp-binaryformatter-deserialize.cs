@@ -20,12 +20,6 @@ namespace Demo
             return new System.Runtime.Serialization.Formatters.Binary.BinaryFormatter().Deserialize(stream);
         }
 
-        public object StaticStyleCall(Stream stream)
-        {
-            // ruleid: csharp-binaryformatter-deserialize
-            return BinaryFormatter.Deserialize(stream);
-        }
-
         public object VarLocalVariable(Stream stream)
         {
             var formatter = new BinaryFormatter();
@@ -56,6 +50,24 @@ namespace Demo
 
         // ruleid: csharp-binaryformatter-deserialize
         public object ParameterFormatterExpr(BinaryFormatter formatter, Stream stream) => formatter.Deserialize(stream);
+
+        public object NullableParameter(BinaryFormatter? formatter, Stream stream)
+        {
+            // ruleid: csharp-binaryformatter-deserialize
+            return formatter.Deserialize(stream);
+        }
+
+        public object RefParameter(ref BinaryFormatter formatter, Stream stream)
+        {
+            // ruleid: csharp-binaryformatter-deserialize
+            return formatter.Deserialize(stream);
+        }
+
+        public object DefaultParameter(Stream stream, BinaryFormatter formatter = null)
+        {
+            // ruleid: csharp-binaryformatter-deserialize
+            return formatter.Deserialize(stream);
+        }
 
         public void SafeSerialize(Stream stream, object payload)
         {

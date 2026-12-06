@@ -14,11 +14,11 @@ rules:
       BinaryFormatter.Deserialize is insecure and cannot be made safe against
       untrusted input: deserializing attacker-controlled data can execute
       arbitrary code. Prefer System.Text.Json or another safe serializer.
+    # Known gaps: a formatter received by a constructor parameter, and one that is
+    # reassigned or shadowed before use, are not tracked (no dataflow in this rule).
     pattern-either:
       - pattern: new BinaryFormatter(...).Deserialize(...)
       - pattern: new System.Runtime.Serialization.Formatters.Binary.BinaryFormatter(...).Deserialize(...)
-      - pattern: BinaryFormatter.Deserialize(...)
-      - pattern: System.Runtime.Serialization.Formatters.Binary.BinaryFormatter.Deserialize(...)
       - patterns:
           - pattern: $FMT.Deserialize(...)
           - pattern-inside:
@@ -52,10 +52,70 @@ rules:
                       ...
                     }
                 - pattern: |
+                    $RET $METHOD(..., BinaryFormatter $FMT, ...) => ...;
+                - pattern: |
+                    $RET $METHOD(..., BinaryFormatter? $FMT, ...) {
+                      ...
+                    }
+                - pattern: |
+                    $RET $METHOD(..., BinaryFormatter? $FMT, ...) => ...;
+                - pattern: |
+                    $RET $METHOD(..., ref BinaryFormatter $FMT, ...) {
+                      ...
+                    }
+                - pattern: |
+                    $RET $METHOD(..., ref BinaryFormatter $FMT, ...) => ...;
+                - pattern: |
+                    $RET $METHOD(..., in BinaryFormatter $FMT, ...) {
+                      ...
+                    }
+                - pattern: |
+                    $RET $METHOD(..., in BinaryFormatter $FMT, ...) => ...;
+                - pattern: |
+                    $RET $METHOD(..., out BinaryFormatter $FMT, ...) {
+                      ...
+                    }
+                - pattern: |
+                    $RET $METHOD(..., out BinaryFormatter $FMT, ...) => ...;
+                - pattern: |
+                    $RET $METHOD(..., BinaryFormatter $FMT = ..., ...) {
+                      ...
+                    }
+                - pattern: |
+                    $RET $METHOD(..., BinaryFormatter $FMT = ..., ...) => ...;
+                - pattern: |
                     $RET $METHOD(..., System.Runtime.Serialization.Formatters.Binary.BinaryFormatter $FMT, ...) {
                       ...
                     }
                 - pattern: |
-                    $RET $METHOD(..., BinaryFormatter $FMT, ...) => ...;
-                - pattern: |
                     $RET $METHOD(..., System.Runtime.Serialization.Formatters.Binary.BinaryFormatter $FMT, ...) => ...;
+                - pattern: |
+                    $RET $METHOD(..., System.Runtime.Serialization.Formatters.Binary.BinaryFormatter? $FMT, ...) {
+                      ...
+                    }
+                - pattern: |
+                    $RET $METHOD(..., System.Runtime.Serialization.Formatters.Binary.BinaryFormatter? $FMT, ...) => ...;
+                - pattern: |
+                    $RET $METHOD(..., ref System.Runtime.Serialization.Formatters.Binary.BinaryFormatter $FMT, ...) {
+                      ...
+                    }
+                - pattern: |
+                    $RET $METHOD(..., ref System.Runtime.Serialization.Formatters.Binary.BinaryFormatter $FMT, ...) => ...;
+                - pattern: |
+                    $RET $METHOD(..., in System.Runtime.Serialization.Formatters.Binary.BinaryFormatter $FMT, ...) {
+                      ...
+                    }
+                - pattern: |
+                    $RET $METHOD(..., in System.Runtime.Serialization.Formatters.Binary.BinaryFormatter $FMT, ...) => ...;
+                - pattern: |
+                    $RET $METHOD(..., out System.Runtime.Serialization.Formatters.Binary.BinaryFormatter $FMT, ...) {
+                      ...
+                    }
+                - pattern: |
+                    $RET $METHOD(..., out System.Runtime.Serialization.Formatters.Binary.BinaryFormatter $FMT, ...) => ...;
+                - pattern: |
+                    $RET $METHOD(..., System.Runtime.Serialization.Formatters.Binary.BinaryFormatter $FMT = ..., ...) {
+                      ...
+                    }
+                - pattern: |
+                    $RET $METHOD(..., System.Runtime.Serialization.Formatters.Binary.BinaryFormatter $FMT = ..., ...) => ...;
