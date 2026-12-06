@@ -9,6 +9,7 @@ from aletheore.adapters.base import AdapterInvocationError
 from aletheore.adapters.codex_cli import CodexCliAdapter
 from aletheore.adapters.cursor_agent import CursorAgentAdapter
 from aletheore.adapters.gemini_cli import GeminiCliAdapter
+from aletheore.adapters.goose import GooseAdapter
 from aletheore.adapters.grok_build import GrokBuildAdapter
 from aletheore.adapters.mistral_vibe import MistralVibeAdapter
 
@@ -32,6 +33,7 @@ from aletheore.adapters.mistral_vibe import MistralVibeAdapter
         (GrokBuildAdapter, "grok-build", "grok", ["grok", "-p", "do the audit"]),
         (AmpCliAdapter, "amp-cli", "amp", ["amp", "-x", "do the audit"]),
         (CursorAgentAdapter, "cursor-agent", "cursor-agent", ["cursor-agent", "-p", "do the audit"]),
+        (GooseAdapter, "goose", "goose", ["goose", "run", "-t", "do the audit"]),
     ],
 )
 def test_cli_adapter_contract(adapter_cls, name, binary, expected_command):
@@ -86,6 +88,7 @@ def test_cli_adapter_contract(adapter_cls, name, binary, expected_command):
         (GrokBuildAdapter, "grok"),
         (AmpCliAdapter, "amp"),
         (CursorAgentAdapter, "cursor-agent"),
+        (GooseAdapter, "goose"),
     ],
 )
 def test_cli_adapter_invoke_resolves_which_to_an_absolute_path(adapter_cls, binary):
@@ -115,6 +118,7 @@ def test_cli_adapter_invoke_resolves_which_to_an_absolute_path(adapter_cls, bina
         ("aletheore.adapters.codex_cli", "CodexCliAdapter"),
         ("aletheore.adapters.cursor_agent", "CursorAgentAdapter"),
         ("aletheore.adapters.gemini_cli", "GeminiCliAdapter"),
+        ("aletheore.adapters.goose", "GooseAdapter"),
         ("aletheore.adapters.grok_build", "GrokBuildAdapter"),
         ("aletheore.adapters.mistral_vibe", "MistralVibeAdapter"),
         ("aletheore.adapters.opencode", "OpenCodeAdapter"),

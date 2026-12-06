@@ -1434,6 +1434,7 @@ def test_known_adapters_includes_every_provider():
         "grok",
         "amp-cli",
         "cursor-agent",
+        "goose",
         "ollama",
         "deepseek",
     }
