@@ -87,6 +87,13 @@ LANGUAGE_BY_EXTENSION = {
 # were ever "unparseable source").
 KNOWN_SOURCE_EXTENSIONS_WITHOUT_GRAMMAR = {
     ".m", ".mm", ".scala",
+    # Languages the scanner has no grammar for (issue #1370). Without these a
+    # Dart, Elixir, Lua or Zig repository is scanned as if most of it did not
+    # exist, and `unparseable_files` stays empty, so nothing tells the user the
+    # coverage was partial. Only programming languages belong here - a data or
+    # doc extension would make the coverage gap list meaningless.
+    ".dart", ".ex", ".exs", ".lua", ".zig",
+    ".hs", ".clj", ".cljs", ".cljc", ".erl", ".jl",
 }
 
 MAX_SOURCE_FILE_BYTES = 2 * 1024 * 1024
