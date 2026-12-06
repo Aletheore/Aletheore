@@ -32,7 +32,8 @@ You don't need to open an issue first. To send a PR:
 
 - **Bug reports and feature proposals** via [GitHub
   Issues](https://github.com/Aletheore/Aletheore/issues) — the issue
-  templates cover bug reports, documentation gaps, and proposals.
+  templates cover bug reports, wrong findings (false positives and misses),
+  documentation gaps, and proposals.
 - **Security reports** — see [SECURITY.md](SECURITY.md), not a public issue.
 - **Questions and discussion** via [GitHub
   Discussions](https://github.com/Aletheore/Aletheore/discussions).
