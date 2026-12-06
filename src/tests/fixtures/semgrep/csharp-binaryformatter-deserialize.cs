@@ -1,0 +1,63 @@
+// Fixture for csharp-binaryformatter-deserialize. Lines marked `// ruleid:` must
+// be reported; `// ok:` lines must stay silent.
+
+using System.IO;
+using System.Runtime.Serialization.Formatters.Binary;
+
+namespace Demo
+{
+    public class DeserializerExamples
+    {
+        public object DirectNew(Stream stream)
+        {
+            // ruleid: csharp-binaryformatter-deserialize
+            return new BinaryFormatter().Deserialize(stream);
+        }
+
+        public object FullyQualifiedNew(Stream stream)
+        {
+            // ruleid: csharp-binaryformatter-deserialize
+            return new System.Runtime.Serialization.Formatters.Binary.BinaryFormatter().Deserialize(stream);
+        }
+
+        public object StaticStyleCall(Stream stream)
+        {
+            // ruleid: csharp-binaryformatter-deserialize
+            return BinaryFormatter.Deserialize(stream);
+        }
+
+        public object VarLocalVariable(Stream stream)
+        {
+            var formatter = new BinaryFormatter();
+            // ruleid: csharp-binaryformatter-deserialize
+            return formatter.Deserialize(stream);
+        }
+
+        public object TypedLocalVariable(Stream stream)
+        {
+            BinaryFormatter typedFormatter = new BinaryFormatter();
+            // ruleid: csharp-binaryformatter-deserialize
+            return typedFormatter.Deserialize(stream);
+        }
+
+        public void SafeSerialize(Stream stream, object payload)
+        {
+            // ok: csharp-binaryformatter-deserialize
+            new BinaryFormatter().Serialize(stream, payload);
+
+            var formatter = new BinaryFormatter();
+            // ok: csharp-binaryformatter-deserialize
+            formatter.Serialize(stream, payload);
+        }
+
+        public object SafeCustomNamespace(Stream stream)
+        {
+            // ok: csharp-binaryformatter-deserialize
+            new Custom.Safe.BinaryFormatter().Deserialize(stream);
+
+            var custom = new Custom.Safe.BinaryFormatter();
+            // ok: csharp-binaryformatter-deserialize
+            return custom.Deserialize(stream);
+        }
+    }
+}

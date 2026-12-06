@@ -1,0 +1,43 @@
+rules:
+  - id: csharp-binaryformatter-deserialize
+    languages: [csharp]
+    severity: ERROR
+    metadata:
+      category: security
+      cwe:
+        "CWE-502: Deserialization of Untrusted Data"
+      confidence: LOW
+      references:
+        - https://learn.microsoft.com/en-us/dotnet/standard/serialization/binaryformatter-security-guide
+        - https://owasp.org/www-community/vulnerabilities/Deserialization_of_untrusted_data
+    message: >
+      BinaryFormatter.Deserialize is insecure and cannot be made safe against
+      untrusted input: deserializing attacker-controlled data can execute
+      arbitrary code. Prefer System.Text.Json or another safe serializer.
+    pattern-either:
+      - pattern: new BinaryFormatter(...).Deserialize(...)
+      - pattern: new System.Runtime.Serialization.Formatters.Binary.BinaryFormatter(...).Deserialize(...)
+      - pattern: BinaryFormatter.Deserialize(...)
+      - pattern: System.Runtime.Serialization.Formatters.Binary.BinaryFormatter.Deserialize(...)
+      - patterns:
+          - pattern: $FMT.Deserialize(...)
+          - pattern-inside:
+              pattern-either:
+                - pattern: |
+                    var $FMT = new BinaryFormatter(...);
+                    ...
+                - pattern: |
+                    var $FMT = new System.Runtime.Serialization.Formatters.Binary.BinaryFormatter(...);
+                    ...
+                - pattern: |
+                    BinaryFormatter $FMT = new BinaryFormatter(...);
+                    ...
+                - pattern: |
+                    System.Runtime.Serialization.Formatters.Binary.BinaryFormatter $FMT = new System.Runtime.Serialization.Formatters.Binary.BinaryFormatter(...);
+                    ...
+                - pattern: |
+                    $TYPE $FMT = new BinaryFormatter(...);
+                    ...
+                - pattern: |
+                    $TYPE $FMT = new System.Runtime.Serialization.Formatters.Binary.BinaryFormatter(...);
+                    ...
