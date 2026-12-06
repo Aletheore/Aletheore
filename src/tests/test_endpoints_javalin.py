@@ -132,3 +132,45 @@ fun main() {
         ("GET", "/api/items", "<lambda>"),
         ("POST", "/api/things", "ThingController::create"),
     ]
+
+
+def test_javalin_kotlin_receiver_qualified_blocks_and_templates(tmp_path):
+    code = """import io.javalin.Javalin
+import io.javalin.apibuilder.ApiBuilder
+fun main() {
+    Javalin.create { config ->
+        config.router.apiBuilder {
+            ApiBuilder.path("/api") {
+                get("/users/${id}") { ctx -> ctx.result("x") }
+                get("/teams/$teamId") { ctx -> ctx.result("x") }
+            }
+        }
+    }
+}
+"""
+    assert sorted(_routes(tmp_path, {"App.kt": code})) == [
+        ("GET", "/api/teams/{teamId}", "<lambda>"),
+        ("GET", "/api/users/{id}", "<lambda>"),
+    ]
+
+
+def test_javalin_path_prefixes_join_with_single_slashes(tmp_path):
+    code = """import io.javalin.Javalin;
+import static io.javalin.apibuilder.ApiBuilder.*;
+class App {
+    void run(Javalin app) {
+        app.routes(() -> {
+            path("/api/", () -> {
+                get("/users", ctx -> ctx.result("x"));
+                path("/", () -> {
+                    get("items", ctx -> ctx.result("y"));
+                });
+            });
+        });
+    }
+}
+"""
+    assert sorted((m, p) for m, p, _ in _routes(tmp_path, {"App.java": code})) == [
+        ("GET", "/api/items"),
+        ("GET", "/api/users"),
+    ]

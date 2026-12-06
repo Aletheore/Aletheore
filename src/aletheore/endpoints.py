@@ -3021,7 +3021,19 @@ _JAVALIN_NON_HANDLER_TYPES = {
 _JAVALIN_ROUTE_BLOCKS = {"path", "apiBuilder", "routes"}
 
 
-def _java_path_prefix(node: Node, source: bytes) -> str:
+def _javalin_join_path(prefixes: list[str], path: str) -> str:
+    """Join enclosing path() prefixes and a route path with exactly one slash between segments."""
+    if not prefixes:
+        return path
+    joined = ""
+    for part in [*prefixes, path]:
+        segment = part.strip("/")
+        if segment:
+            joined += "/" + segment
+    return joined or "/"
+
+
+def _java_path_prefix(node: Node, source: bytes) -> list[str]:
     """The `path("/api", () -> { ... })` prefixes enclosing `node`, outermost first."""
     prefixes: list[str] = []
     parent = node.parent
@@ -3038,7 +3050,7 @@ def _java_path_prefix(node: Node, source: bytes) -> str:
             ):
                 prefixes.append(_java_string_literal_text(args.named_children[0], source))
         parent = parent.parent
-    return "".join(p for p in reversed(prefixes))
+    return list(reversed(prefixes))
 
 
 def _extract_javalin_java_routes(root: Node, source: bytes, rel_path: str) -> list[dict]:
@@ -3057,12 +3069,13 @@ def _extract_javalin_java_routes(root: Node, source: bytes, rel_path: str) -> li
         if len(named) < 2 or named[0].type != "string_literal" or named[1].type in _JAVALIN_NON_HANDLER_TYPES:
             continue
         path = _java_string_literal_text(named[0], source)
-        if not path.startswith("/"):
+        prefixes = _java_path_prefix(n, source)
+        if not prefixes and not path.startswith("/"):
             continue
         entries.append(
             {
                 "method": verb.upper(),
-                "path": _java_path_prefix(n, source) + path,
+                "path": _javalin_join_path(prefixes, path),
                 "framework": "javalin",
                 "file": rel_path,
                 "line": n.start_point[0] + 1,
@@ -3081,8 +3094,14 @@ def _kotlin_first_string_arg(args: Node | None, source: bytes) -> str | None:
     str_lit = next((c for c in val_args[0].children if c.type == "string_literal"), None)
     if str_lit is None:
         return None
-    content = next((c for c in str_lit.children if c.type in ("string_fragment", "string_content")), None)
-    return source[content.start_byte : content.end_byte].decode() if content is not None else ""
+    raw = source[str_lit.start_byte : str_lit.end_byte].decode()
+    if raw.startswith('"""') and raw.endswith('"""') and len(raw) >= 6:
+        raw = raw[3:-3]
+    elif raw.startswith('"') and raw.endswith('"') and len(raw) >= 2:
+        raw = raw[1:-1]
+    # Kotlin templates ("/users/${id}", "/users/$id") become Javalin-style path parameters.
+    raw = re.sub(r"\$\{([^}]*)\}", r"{\1}", raw)
+    return re.sub(r"\$([A-Za-z_]\w*)", r"{\1}", raw)
 
 
 def _kotlin_callee(call: Node) -> Node:
@@ -3093,12 +3112,15 @@ def _kotlin_callee(call: Node) -> Node:
 
 def _kotlin_simple_call_name(call: Node, source: bytes) -> str | None:
     ident = call.children[0] if call.children else None
+    if ident is not None and ident.type == "navigation_expression":
+        # `apiBuilder.path(...)` / `app.routes { }`: the called name is the last identifier.
+        ident = next((c for c in reversed(ident.children) if c.type == "identifier"), None)
     if ident is None or ident.type != "identifier":
         return None
     return source[ident.start_byte : ident.end_byte].decode()
 
 
-def _kotlin_path_prefix(node: Node, source: bytes) -> tuple[str, bool]:
+def _kotlin_path_prefix(node: Node, source: bytes) -> tuple[list[str], bool]:
     """The `path("/api") { ... }` prefixes enclosing `node` (outermost first), and whether it is in an ApiBuilder block."""
     prefixes: list[str] = []
     in_block = False
@@ -3114,7 +3136,7 @@ def _kotlin_path_prefix(node: Node, source: bytes) -> tuple[str, bool]:
                     if text is not None:
                         prefixes.append(text)
         parent = parent.parent
-    return "".join(reversed(prefixes)), in_block
+    return list(reversed(prefixes)), in_block
 
 
 def _extract_javalin_kotlin_routes(root: Node, source: bytes, rel_path: str) -> list[dict]:
@@ -3126,7 +3148,6 @@ def _extract_javalin_kotlin_routes(root: Node, source: bytes, rel_path: str) -> 
         args = next((c for c in n.children if c.type == "value_arguments"), None)
         if args is None:
             continue
-        prefix = ""
         if nav is not None:
             ident = next((c for c in reversed(nav.children) if c.type == "identifier"), None)
         else:
@@ -3144,7 +3165,7 @@ def _extract_javalin_kotlin_routes(root: Node, source: bytes, rel_path: str) -> 
         if not val_args:
             continue
         path = _kotlin_first_string_arg(args, source)
-        if path is None or not path.startswith("/"):
+        if path is None or (not prefix and not path.startswith("/")):
             continue
         if len(val_args) >= 2 and any(c.type in _JAVALIN_NON_HANDLER_TYPES for c in val_args[1].children):
             continue
@@ -3157,7 +3178,7 @@ def _extract_javalin_kotlin_routes(root: Node, source: bytes, rel_path: str) -> 
         entries.append(
             {
                 "method": verb.upper(),
-                "path": prefix + path,
+                "path": _javalin_join_path(prefix, path),
                 "framework": "javalin",
                 "file": rel_path,
                 "line": n.start_point[0] + 1,
