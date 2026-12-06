@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import struct
 import subprocess  # nosec B404 - no shell: argument lists only
 from dataclasses import dataclass
@@ -134,7 +135,9 @@ def _restrict_windows(path: Path) -> None:
     # computer's name (user "sam" on a PC named "SAM") makes icacls grant the computer, and the owner can then no longer read their own key.
     # whoami prints "domain\user","S-1-5-..."; the name may not be ASCII, the SID always is.
     who = subprocess.run(["whoami", "/user", "/fo", "csv", "/nh"], check=True, capture_output=True).stdout  # nosec B603, B607 - argument list, no shell, no user-controlled program; found on PATH on purpose
-    sid = who.strip().rsplit(b",", 1)[-1].strip(b'"').decode("ascii")
+    sid = who.strip().rsplit(b",", 1)[-1].strip(b'" ').decode("ascii", "replace")
+    if not re.fullmatch(r"S-1-[0-9-]+", sid):
+        raise OSError(f"could not read this account's SID from whoami: {who!r}")
     subprocess.run(["icacls", str(path), "/inheritance:r", "/grant:r", f"*{sid}:F"], check=True, capture_output=True)  # nosec B603, B607 - argument list, no shell, no user-controlled program; found on PATH on purpose
 
 
@@ -148,7 +151,11 @@ def _write_private(path: Path, data: bytes, exclusive: bool = True) -> None:
         path.unlink(missing_ok=True)
         raise
     if os.name == "nt":
-        _restrict_windows(path)
+        try:
+            _restrict_windows(path)
+        except BaseException:  # a key that could not be made private is not kept: the next run would load it as if it were
+            path.unlink(missing_ok=True)
+            raise
     else:
         os.chmod(path, 0o600)
 

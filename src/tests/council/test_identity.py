@@ -60,7 +60,8 @@ def test_keystore_file_is_private(tmp_path):
         assert stat.S_IMODE((tmp_path / "keys").stat().st_mode) == 0o700
 
 
-def test_windows_acl_is_granted_to_the_process_account_by_its_sid(tmp_path, monkeypatch):
+@pytest.mark.parametrize("answer", ['"SAM\\sám","S-1-5-21-1-2-3-1001"\r\n', '"SAM\\sám", "S-1-5-21-1-2-3-1001" \r\n'])
+def test_windows_acl_is_granted_to_the_process_account_by_its_sid(tmp_path, monkeypatch, answer):
     # A name can be read as something else: for a user "sam" on a PC named "SAM", icacls takes a bare "sam" to be the computer, and the
     # owner was locked out of the key file they had just made. The SID of the account the process runs as cannot be misread, and it does
     # not depend on USERNAME or USERDOMAIN being set, or being right, in the environment.
@@ -68,13 +69,39 @@ def test_windows_acl_is_granted_to_the_process_account_by_its_sid(tmp_path, monk
 
     def run(argv, **kw):
         calls.append(argv)
-        return identity.subprocess.CompletedProcess(argv, 0, stdout='"SAM\\sám","S-1-5-21-1-2-3-1001"\r\n'.encode("cp1252"))
+        return identity.subprocess.CompletedProcess(argv, 0, stdout=answer.encode("cp1252"))
 
     monkeypatch.delenv("USERNAME", raising=False)
     monkeypatch.delenv("USERDOMAIN", raising=False)
     monkeypatch.setattr(identity.subprocess, "run", run)
     identity._restrict_windows(tmp_path / "device.key")  # noqa: SLF001 (the grant is what the test is about)
     assert calls[-1] == ["icacls", str(tmp_path / "device.key"), "/inheritance:r", "/grant:r", "*S-1-5-21-1-2-3-1001:F"]
+
+
+@pytest.mark.parametrize("answer", [b"", b'"SAM\\sam"\r\n', b'"SAM\\sam","not a sid"\r\n', b"ERROR: something went wrong\r\n"])
+def test_windows_acl_is_not_granted_from_an_answer_that_has_no_sid(tmp_path, monkeypatch, answer):
+    calls = []
+
+    def run(argv, **kw):
+        calls.append(argv[0])
+        return identity.subprocess.CompletedProcess(argv, 0, stdout=answer)
+
+    monkeypatch.setattr(identity.subprocess, "run", run)
+    with pytest.raises(OSError, match="SID"):
+        identity._restrict_windows(tmp_path / "device.key")  # noqa: SLF001
+    assert calls == ["whoami"]  # icacls is never run with something that is not a SID
+
+
+@pytest.mark.skipif(os.name != "nt", reason="the access list is set this way only on Windows")
+def test_a_key_that_cannot_be_made_private_is_not_left_on_disk(tmp_path, monkeypatch):
+    # If the access list cannot be set, the file would keep what it inherits from its folder, and the next run would load it as a private key.
+    def refuse(path):
+        raise OSError("icacls is not available")
+
+    monkeypatch.setattr(identity, "_restrict_windows", refuse)
+    with pytest.raises(OSError):
+        Keystore(tmp_path / "keys").load_or_create("device")
+    assert list((tmp_path / "keys").glob("*.key")) == []
 
 
 def test_corrupt_key_file_is_reported_not_replaced(tmp_path):
