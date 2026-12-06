@@ -1,7 +1,11 @@
+import java.io.BufferedInputStream;
 import java.io.ByteArrayInputStream;
 import java.io.FileInputStream;
+import java.io.InputStream;
 import java.io.ObjectInputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.Part;
 
@@ -28,6 +32,31 @@ class ObjectInputStreamExamples {
         java.io.ObjectInputStream ois = new java.io.ObjectInputStream(upload.getInputStream());
         // ruleid: java-object-input-stream-untrusted
         return ois.readObject();
+    }
+
+    Object streamVariableRequest(HttpServletRequest request) throws Exception {
+        InputStream in = request.getInputStream();
+        // ruleid: java-object-input-stream-untrusted
+        return new ObjectInputStream(in).readObject();
+    }
+
+    Object wrappedBufferedRequest(HttpServletRequest request) throws Exception {
+        // ruleid: java-object-input-stream-untrusted
+        return new ObjectInputStream(new BufferedInputStream(request.getInputStream())).readObject();
+    }
+
+    Object assignedLocalRequest(HttpServletRequest request) throws Exception {
+        ObjectInputStream ois;
+        ois = new ObjectInputStream(request.getInputStream());
+        // ruleid: java-object-input-stream-untrusted
+        return ois.readObject();
+    }
+
+    Object safeZipEntry(ZipFile zipFile, ZipEntry entry) throws Exception {
+        try (ObjectInputStream ois = new ObjectInputStream(zipFile.getInputStream(entry))) {
+            // ok: java-object-input-stream-untrusted
+            return ois.readObject();
+        }
     }
 
     Object safeFixedFile() throws Exception {
