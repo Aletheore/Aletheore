@@ -1747,7 +1747,7 @@ def test_parse_pnpm_lock_pins_reads_an_aliased_dependency_under_its_real_name(tm
     assert _parse_pnpm_lock_pins(lock) == [("left-pad", "1.3.0", "npm")]
 
 
-@pytest.mark.parametrize("lockfile", ["pnpm-lock.yaml", "yarn.lock"])
+@pytest.mark.parametrize("lockfile", ["pnpm-lock.yaml", "yarn.lock", "bun.lock"])
 def test_parse_npm_pins_falls_back_to_package_json_when_the_lockfile_cannot_be_read(tmp_path, lockfile):
     from aletheore.vulnerabilities import _parse_npm_pins
 
@@ -1770,7 +1770,7 @@ def test_parse_npm_pins_prefers_package_lock_over_pnpm_and_yarn_lockfiles(tmp_pa
     assert _parse_npm_pins(tmp_path) == [("left-pad", "1.2.0", "npm")]
 
 
-@pytest.mark.parametrize("lockfile", ["pnpm-lock.yaml", "yarn.lock"])
+@pytest.mark.parametrize("lockfile", ["pnpm-lock.yaml", "yarn.lock", "bun.lock"])
 @pytest.mark.parametrize(
     "content",
     ["", "packages:\n  - [unclosed\n", "{{{ not a lockfile", "packages:\n\n  @:\n  /:\n  '':\n", "\x00\xff\x00"],
@@ -1792,7 +1792,7 @@ def test_parse_npm_pins_falls_back_to_package_json_when_the_lockfile_has_no_pins
     assert _parse_npm_pins(tmp_path) == [("left-pad", "1.3.0", "npm")]
 
 
-@pytest.mark.parametrize("lockfile", ["pnpm-lock.yaml", "yarn.lock"])
+@pytest.mark.parametrize("lockfile", ["pnpm-lock.yaml", "yarn.lock", "bun.lock"])
 def test_a_directory_with_only_a_pnpm_or_yarn_lockfile_is_a_manifest_directory(tmp_path, lockfile):
     from aletheore.manifests import clear_manifest_cache, discover_manifests
 
@@ -1801,6 +1801,47 @@ def test_a_directory_with_only_a_pnpm_or_yarn_lockfile_is_a_manifest_directory(t
     clear_manifest_cache()
 
     assert discover_manifests(tmp_path, [])["files"] == {"web": [lockfile]}
+
+
+def test_parse_bun_lock_reads_jsonc_and_scoped_packages(tmp_path):
+    from aletheore.vulnerabilities import _parse_bun_lock_pins, _parse_npm_pins, collect_pins
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "bun.lock").write_text(
+        '{\n'
+        '  // Bun 1.2 text lockfile\n'
+        '  "lockfileVersion": 1,\n'
+        '  "packages": {\n'
+        '    "left-pad": ["left-pad@1.3.0", "https://registry.npmjs.org/left-pad/-/left-pad-1.3.0.tgz", {}, "sha512-abc"],\n'
+        '    "@scope/pkg": ["@scope/pkg@1.0.0", "", {}, "sha512-def"],\n'
+        '    "local-pkg": ["local-pkg@workspace:packages/local"], /* trailing comma */\n'
+        '  },\n'
+        '}\n'
+    )
+
+    expected = [
+        ("left-pad", "1.3.0", "npm"),
+        ("@scope/pkg", "1.0.0", "npm"),
+    ]
+    assert _parse_bun_lock_pins(repo / "bun.lock") == expected
+    assert _parse_npm_pins(repo) == expected
+    pins, _, _ = collect_pins(repo)
+    assert pins == expected
+
+
+def test_parse_bun_lock_prefers_lockfile_and_handles_malformed_and_lockb(tmp_path):
+    from aletheore.vulnerabilities import _parse_bun_lock_pins, _parse_npm_pins
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "package.json").write_text(json.dumps({"dependencies": {"left-pad": "^1.0.0"}}))
+    (repo / "bun.lock").write_text("{not valid jsonc")
+
+    assert _parse_bun_lock_pins(repo / "bun.lock") == []
+    # Falls back to package.json when bun.lock is malformed, and ignores binary bun.lockb.
+    (repo / "bun.lockb").write_bytes(b"\x00\x01\x02binary-bun-lockb")
+    assert _parse_npm_pins(repo) == [("left-pad", "1.0.0", "npm")]
 
 
 def test_parse_maven_pins_resolves_property_defined_via_another_property(tmp_path):

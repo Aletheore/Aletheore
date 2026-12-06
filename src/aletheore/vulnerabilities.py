@@ -320,9 +320,13 @@ def _parse_npm_pins(repo_path: Path) -> list[tuple[str, str, str]]:
         if pins:
             return pins
 
-    # A pnpm or Yarn project has no package-lock.json; its own lockfile holds
-    # the same resolved tree, so read that before falling back to ranges.
-    for lockfile, parse in (("pnpm-lock.yaml", _parse_pnpm_lock_pins), ("yarn.lock", _parse_yarn_lock_pins)):
+    # A pnpm, Yarn, or Bun project has no package-lock.json; its own lockfile
+    # holds the same resolved tree, so read that before falling back to ranges.
+    for lockfile, parse in (
+        ("pnpm-lock.yaml", _parse_pnpm_lock_pins),
+        ("yarn.lock", _parse_yarn_lock_pins),
+        ("bun.lock", _parse_bun_lock_pins),
+    ):
         lock_path = repo_path / lockfile
         if lock_path.exists():
             try:
@@ -430,6 +434,40 @@ def _parse_yarn_lock_pins(lock_path: Path) -> list[tuple[str, str, str]]:
         if match:
             name = re.sub(r"%2[fF]", "/", match.group(1))
     flush()
+    return pins
+
+
+_JSONC_COMMENT_RE = re.compile(r'"(?:\\.|[^"\\])*"|//[^\n]*|/\*.*?\*/', re.DOTALL)
+_JSONC_TRAILING_COMMA_RE = re.compile(r'"(?:\\.|[^"\\])*"|,\s*([}\]])')
+
+
+def _parse_bun_lock_pins(lock_path: Path) -> list[tuple[str, str, str]]:
+    """Parse Bun 1.2+ text lockfile (`bun.lock`, JSONC with comments and trailing commas)."""
+    text = lock_path.read_text(encoding="utf-8", errors="ignore")
+    no_comments = _JSONC_COMMENT_RE.sub(
+        lambda m: m.group(0) if m.group(0).startswith('"') else "", text
+    )
+    clean_json = _JSONC_TRAILING_COMMA_RE.sub(
+        lambda m: m.group(1) if m.group(1) is not None else m.group(0), no_comments
+    )
+    try:
+        data = json.loads(clean_json)
+    except json.JSONDecodeError:
+        return []
+    if not isinstance(data, dict):
+        return []
+    packages = data.get("packages")
+    if not isinstance(packages, dict):
+        return []
+    pins: list[tuple[str, str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for details in packages.values():
+        if not isinstance(details, list) or not details or not isinstance(details[0], str):
+            continue
+        name, version = _split_npm_lock_spec(details[0])
+        if name and _NPM_LOCK_VERSION_RE.match(version) and (name, version) not in seen:
+            seen.add((name, version))
+            pins.append((name, version, "npm"))
     return pins
 
 
