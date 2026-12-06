@@ -14,6 +14,9 @@ rules:
       Marshal.load/restore on data that came from a request, cookie or file can
       revive arbitrary Ruby objects whose initialization runs code. Prefer JSON,
       or sign the payload and verify the signature before loading it.
+      This is a structural check: it matches the source expression inline, so
+      `data = params[:x]; Marshal.load(data)` through a local variable is not
+      reported - a taint-mode rule would catch that, and is a planned follow-up.
     patterns:
       - pattern-either:
           - pattern: Marshal.load($ARG, ...)
@@ -43,3 +46,11 @@ rules:
                 - pattern: open(...).read
                 - pattern: $STDIN.read
                 - pattern: $STDIN.read(...)
+                # Process-level sources an attacker can also control.
+                - pattern: ENV[...]
+                - pattern: ENV.fetch(...)
+                - pattern: ARGV[...]
+                - pattern: ARGV.first
+                - pattern: STDIN.gets
+                - pattern: STDIN.read(...)
+                - pattern: $STDIN.gets

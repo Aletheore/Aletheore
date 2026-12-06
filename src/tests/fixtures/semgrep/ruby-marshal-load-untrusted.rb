@@ -67,3 +67,18 @@ def load_a_binary_file
   # ruleid: ruby-marshal-load-untrusted
   Marshal.load(File.binread("imported.bin"))
 end
+def load_from_the_environment
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.load(ENV['PAYLOAD'])
+end
+
+def load_from_argv
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.load(ARGV[0])
+end
+
+def load_from_stdin_gets
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.load(STDIN.gets)
+end
+
