@@ -4063,14 +4063,16 @@ def _extract_slim_routes(source: bytes, rel_path: str) -> list[dict]:
     return entries
 
 
+# A PHP options array such as `['filter' => ['auth', 'admin']]`: one level of nested brackets is allowed.
+_PHP_OPTIONS_ARRAY = r"\[(?:[^\[\]]|\[[^\]]*\])*\]"
 _CODEIGNITER_VERB_ROUTE = re.compile(
-    r"""\$routes->(get|post|put|patch|delete|options|head|add)\(\s*(['"])([^'"]*)\2\s*,\s*([^;)]+?)\s*(?:,\s*\[[^\]]*\])?\s*\)"""
+    r"""\$routes->(get|post|put|patch|delete|options|head|add)\(\s*(['"])([^'"]*)\2\s*,\s*([^;)]+?)\s*(?:,\s*""" + _PHP_OPTIONS_ARRAY + r""")?\s*\)"""
 )
 _CODEIGNITER_MATCH_ROUTE = re.compile(
-    r"""\$routes->match\(\s*\[([^\]]+)\]\s*,\s*(['"])([^'"]*)\2\s*,\s*([^;)]+?)\s*(?:,\s*\[[^\]]*\])?\s*\)"""
+    r"""\$routes->match\(\s*\[([^\]]+)\]\s*,\s*(['"])([^'"]*)\2\s*,\s*([^;)]+?)\s*(?:,\s*""" + _PHP_OPTIONS_ARRAY + r""")?\s*\)"""
 )
 _CODEIGNITER_GROUP = re.compile(
-    r"""\$routes->group\(\s*(['"])([^'"]*)\1\s*,\s*(?:\[[^\]]*\]\s*,\s*)?function\b[^{]*\{"""
+    r"""\$routes->group\(\s*(['"])([^'"]*)\1\s*,\s*(?:""" + _PHP_OPTIONS_ARRAY + r"""\s*,\s*)?function\b[^{]*\{"""
 )
 
 
@@ -4117,14 +4119,37 @@ def _codeigniter_blank_comments(text: str) -> str:
     return "".join(out)
 
 
+def _php_string_spans(text: str) -> list[tuple[int, int]]:
+    """`(start, end)` index pairs of the single- and double-quoted string literals in `text` (comments already blanked)."""
+    spans: list[tuple[int, int]] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        if text[i] in "'\"":
+            quote = text[i]
+            start = i
+            i += 1
+            while i < n and text[i] != quote:
+                i += 2 if text[i] == "\\" else 1
+            spans.append((start, min(i, n - 1)))
+        i += 1
+    return spans
+
+
 def _extract_codeigniter_routes(source: bytes, rel_path: str) -> list[dict]:
     """CodeIgniter 4 routes in `Routes.php`: `$routes->get('items', 'Items::index')`, `add`, `match(['get', 'post'], ...)`,
     and nested `$routes->group('api', function ($routes) { ... })`. Paths have no leading slash in CI4, so `/` is prepended."""
     text = _codeigniter_blank_comments(source.decode(errors="replace"))
+    string_spans = _php_string_spans(text)
+
+    def in_string(pos: int) -> bool:
+        return any(start <= pos <= end for start, end in string_spans)
+
     groups = [
         (start, end, m.group(2))
         for m in _CODEIGNITER_GROUP.finditer(text)
-        if (start := m.end() - 1) < (end := _php_brace_end(text, start))
+        if not in_string(m.start())
+        and (start := m.end() - 1) < (end := _php_brace_end(text, start))
     ]
     entries: list[dict] = []
 
@@ -4132,6 +4157,8 @@ def _extract_codeigniter_routes(source: bytes, rel_path: str) -> list[dict]:
         return "/".join(g[2].strip("/") for g in sorted(groups) if g[0] < pos < g[1] and g[2].strip("/"))
 
     for match in _CODEIGNITER_VERB_ROUTE.finditer(text):
+        if in_string(match.start()):
+            continue
         verb, path, handler_raw = match.group(1), match.group(3), match.group(4)
         entries.append(
             {
@@ -4147,6 +4174,8 @@ def _extract_codeigniter_routes(source: bytes, rel_path: str) -> list[dict]:
         )
 
     for match in _CODEIGNITER_MATCH_ROUTE.finditer(text):
+        if in_string(match.start()):
+            continue
         methods_raw, path, handler_raw = match.group(1), match.group(3), match.group(4)
         full_path = _codeigniter_join_path(group_prefix(match.start()), path)
         line = text.count("\n", 0, match.start()) + 1

@@ -62,3 +62,39 @@ def test_commented_out_routes_and_options_are_handled(tmp_path):
 $routes->get("items", "Items::index", ["as" => "items_list", "origin" => "https://example.com"]);
 """
     assert _routes(tmp_path, code) == [("GET", "/items", "Items::index")]
+
+
+def test_route_shaped_text_inside_strings_is_not_a_route(tmp_path):
+    code = """<?php
+$doc = "example: $routes->get('fake', 'Fake::index')";
+$other = '$routes->post("also-fake", "Fake::two")';
+$routes->get('real', 'Home::index');
+"""
+    assert _routes(tmp_path, code) == [("GET", "/real", "Home::index")]
+
+
+def test_group_with_nested_options_array_keeps_its_prefix(tmp_path):
+    code = """<?php
+$routes->group('api', ['filter' => ['auth', 'admin']], function ($routes) {
+    $routes->get('users', 'Users::index', ['as' => 'users']);
+});
+$routes->get('after', 'After::index');
+"""
+    assert _routes(tmp_path, code) == [
+        ("GET", "/after", "After::index"),
+        ("GET", "/api/users", "Users::index"),
+    ]
+
+
+def test_braces_inside_strings_do_not_change_a_groups_extent(tmp_path):
+    code = """<?php
+$routes->group('api', function ($routes) {
+    $msg = "a } brace and a { brace";
+    $routes->get('users', 'Users::index');
+});
+$routes->get('after', 'After::index');
+"""
+    assert _routes(tmp_path, code) == [
+        ("GET", "/after", "After::index"),
+        ("GET", "/api/users", "Users::index"),
+    ]
