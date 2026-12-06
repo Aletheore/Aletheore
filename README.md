@@ -410,6 +410,7 @@ and sample; they do not guarantee the same result on your code.
 
 - [Report a bug or request a feature](https://github.com/Aletheore/Aletheore/issues).
 - Read [CONTRIBUTING.md](CONTRIBUTING.md) to work on the project.
+- See the [CLI troubleshooting guide](docs/TROUBLESHOOTING.md) for common errors.
 - Use [SECURITY.md](SECURITY.md) for vulnerability reports.
 - [Sponsor development](https://github.com/sponsors/ArihantK15).
 
