@@ -1,0 +1,84 @@
+# Fixture for ruby-marshal-load-untrusted. Lines marked `# ruleid:` must be
+# reported; `# ok:` lines must stay silent.
+
+def load_from_params
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.load(params[:payload])
+end
+
+def restore_from_request
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.restore(request.body.read)
+end
+
+def load_from_cookies
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.load(cookies[:remember])
+end
+
+def load_from_a_file
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.load(File.read("/tmp/import.bin"))
+end
+
+def load_a_literal
+  # ok: ruby-marshal-load-untrusted
+  Marshal.load("\x04\bI\"\x06foo")
+end
+
+def load_our_own_dump
+  payload = { user: "ana" }
+  # ok: ruby-marshal-load-untrusted
+  Marshal.load(Marshal.dump(payload))
+end
+
+def load_a_constant
+  CACHED = Marshal.dump({ ok: true })
+  # ok: ruby-marshal-load-untrusted
+  Marshal.load(CACHED)
+end
+
+def load_through_the_top_level_constant
+  # ruleid: ruby-marshal-load-untrusted
+  ::Marshal.load(params[:qualified])
+end
+
+def load_from_io_read
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.load(IO.read("/tmp/import.bin"))
+end
+
+def load_from_a_file_new_read
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.load(File.new("/tmp/import.bin").read)
+end
+
+def load_from_stdin
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.load($stdin.read)
+end
+
+def load_with_a_block
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.load(params[:payload]) { |obj| obj }
+end
+
+def load_a_binary_file
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.load(File.binread("imported.bin"))
+end
+def load_from_the_environment
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.load(ENV['PAYLOAD'])
+end
+
+def load_from_argv
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.load(ARGV[0])
+end
+
+def load_from_stdin_gets
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.load(STDIN.gets)
+end
+

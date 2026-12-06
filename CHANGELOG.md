@@ -10,6 +10,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 - Fixed: `query endpoints` no longer reports a method call on a non-router constructor (`new Map().get("/key")`, `new Headers().get(...)`) as an Express route; `new Hono()`, `new Elysia()` and `new Router()` chains still count.
 - Added: `query endpoints` maps SvelteKit `+server.ts` / `+server.js` routes (framework `sveltekit`).
 - Fixed: a Shield time budget could hand a git call a timeout a hair above the budget (float rounding in `(start + seconds) - now`); the time left is now capped at the budget length.
+- Fixed: `CC0-1.0` and `Public Domain` licenses are now categorized as permissive instead of unknown; `UNLICENSED` and `SEE LICENSE IN ...` stay unknown.
 
 ## 0.15.0 - 2026-12-04
 
