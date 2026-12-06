@@ -463,6 +463,13 @@ def resolve(all_facts: list[dict]):
     return final, unresolved, resolved_sites, receiver_node
 
 
+_NON_HANDLER_TYPES = frozenset({"object", "string", "template_string", "number", "true", "false", "null", "undefined"})
+
+
+def _is_handler(node):
+    return node is not None and node.type not in _NON_HANDLER_TYPES
+
+
 _ROUTER_CLASSES = frozenset({"Hono", "OpenAPIHono", "Elysia", "Router", "KoaRouter", "FastifyRouter"})
 
 
@@ -600,6 +607,8 @@ def extract_routes(
                 continue
             handler_node = named[1] if len(named) > 1 else None
             if method_name in _VERBS:
+                if (receiver_name is None or receiver_node(rel_path, receiver_name) is None) and not _is_handler(handler_node):
+                    continue
                 emit("ANY" if method_name == "all" else method_name.upper(), path, handler_node, line, receiver_name)
             elif method_name == "use":
                 if (rel_path, n.start_byte) in resolved_sites:

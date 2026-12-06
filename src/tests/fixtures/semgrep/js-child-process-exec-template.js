@@ -1,7 +1,9 @@
-// Fixture for js-child-process-exec-template. Lines marked `// ruleid:` must be
-// reported; `// ok:` lines must stay silent.
+// Fixture for js-child-process-exec-template: annotated lines are expected to be
+// reported or to stay silent as marked below.
 
 const { exec, execSync, execFile, spawn } = require("child_process");
+const cp = require("child_process");
+const db = openDatabase();
 
 function unsafeTemplateQuery(req, res) {
   // ruleid: js-child-process-exec-template
@@ -30,4 +32,14 @@ function safeSpawn(req) {
 function safeConstantExec() {
   // ok: js-child-process-exec-template
   exec("ls -la");
+}
+
+function unsafeNamespaceCall(req) {
+  // ruleid: js-child-process-exec-template
+  return cp.exec(`ls ${req.query.dir}`);
+}
+
+function unrelatedExecMethod(req) {
+  // ok: js-child-process-exec-template
+  return db.exec("SELECT " + req.query.col);
 }

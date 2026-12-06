@@ -1,7 +1,7 @@
 rules:
   - id: js-child-process-exec-template
     languages: [javascript]
-    severity: ERROR
+    severity: WARNING
     metadata:
       category: security
       cwe:
@@ -20,26 +20,53 @@ rules:
           - patterns:
               - pattern-either:
                   - pattern-inside: |
-                      require('child_process')
+                      const { ..., exec, ... } = require('child_process')
                       ...
                   - pattern-inside: |
-                      require('node:child_process')
+                      const { ..., execSync, ... } = require('child_process')
                       ...
                   - pattern-inside: |
-                      import $X from 'child_process'
+                      import { ..., exec, ... } from 'child_process'
                       ...
                   - pattern-inside: |
-                      import { ... } from 'child_process'
+                      import { ..., execSync, ... } from 'child_process'
                       ...
                   - pattern-inside: |
-                      import $X from 'node:child_process'
+                      const { ..., exec, ... } = require('node:child_process')
                       ...
                   - pattern-inside: |
-                      import { ... } from 'node:child_process'
+                      const { ..., execSync, ... } = require('node:child_process')
+                      ...
+                  - pattern-inside: |
+                      import { ..., exec, ... } from 'node:child_process'
+                      ...
+                  - pattern-inside: |
+                      import { ..., execSync, ... } from 'node:child_process'
                       ...
               - pattern-either:
                   - pattern: exec($CMD, ...)
                   - pattern: execSync($CMD, ...)
+          - patterns:
+              - pattern-either:
+                  - pattern-inside: |
+                      const $CP = require('child_process')
+                      ...
+                  - pattern-inside: |
+                      import * as $CP from 'child_process'
+                      ...
+                  - pattern-inside: |
+                      import $CP from 'child_process'
+                      ...
+                  - pattern-inside: |
+                      const $CP = require('node:child_process')
+                      ...
+                  - pattern-inside: |
+                      import * as $CP from 'node:child_process'
+                      ...
+                  - pattern-inside: |
+                      import $CP from 'node:child_process'
+                      ...
+              - pattern-either:
                   - pattern: $CP.exec($CMD, ...)
                   - pattern: $CP.execSync($CMD, ...)
           - pattern: require('child_process').exec($CMD, ...)

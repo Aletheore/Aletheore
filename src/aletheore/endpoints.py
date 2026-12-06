@@ -2999,6 +2999,202 @@ def _extract_jaxrs_routes(
     return entries
 
 
+_JAVALIN_VERBS = {"get", "post", "put", "delete", "patch", "head", "options"}
+
+
+def _javalin_handler_label(node: Node | None, source: bytes) -> str:
+    if node is None:
+        return "<lambda>"
+    if node.type in ("lambda_expression", "lambda_literal", "annotated_lambda"):
+        return "<lambda>"
+    text = source[node.start_byte : node.end_byte].decode().strip()
+    return text or "<lambda>"
+
+
+# A route's second argument is a handler. A string or number there means a `Map.get("/k", "default")`-style call.
+_JAVALIN_NON_HANDLER_TYPES = {
+    "string_literal", "character_literal", "decimal_integer_literal", "hex_integer_literal",
+    "decimal_floating_point_literal", "true", "false", "null_literal", "integer_literal", "real_literal",
+    "boolean_literal", "character_literal", "line_string_literal", "multi_line_string_literal",
+}
+# Receiver-less verbs (`get("/x") { ... }`) are Javalin's ApiBuilder, used inside these blocks.
+_JAVALIN_ROUTE_BLOCKS = {"path", "apiBuilder", "routes"}
+
+
+def _javalin_join_path(prefixes: list[str], path: str) -> str:
+    """Join enclosing path() prefixes and a route path with exactly one slash between segments."""
+    if not prefixes:
+        return path
+    joined = ""
+    for part in [*prefixes, path]:
+        segment = part.strip("/")
+        if segment:
+            joined += "/" + segment
+    return joined or "/"
+
+
+def _java_path_prefix(node: Node, source: bytes) -> list[str]:
+    """The `path("/api", () -> { ... })` prefixes enclosing `node`, outermost first."""
+    prefixes: list[str] = []
+    parent = node.parent
+    while parent is not None:
+        if parent.type == "method_invocation":
+            name_node = parent.child_by_field_name("name")
+            args = parent.child_by_field_name("arguments")
+            if (
+                name_node is not None
+                and source[name_node.start_byte : name_node.end_byte] == b"path"
+                and args is not None
+                and args.named_children
+                and args.named_children[0].type == "string_literal"
+            ):
+                prefixes.append(_java_string_literal_text(args.named_children[0], source))
+        parent = parent.parent
+    return list(reversed(prefixes))
+
+
+def _extract_javalin_java_routes(root: Node, source: bytes, rel_path: str) -> list[dict]:
+    entries: list[dict] = []
+    for n in _walk_tree(root):
+        if n.type != "method_invocation":
+            continue
+        name_node = n.child_by_field_name("name")
+        args = n.child_by_field_name("arguments")
+        if name_node is None or args is None:
+            continue
+        verb = source[name_node.start_byte : name_node.end_byte].decode()
+        if verb not in _JAVALIN_VERBS:
+            continue
+        named = args.named_children
+        if len(named) < 2 or named[0].type != "string_literal" or named[1].type in _JAVALIN_NON_HANDLER_TYPES:
+            continue
+        path = _java_string_literal_text(named[0], source)
+        prefixes = _java_path_prefix(n, source)
+        if not prefixes and not path.startswith("/"):
+            continue
+        entries.append(
+            {
+                "method": verb.upper(),
+                "path": _javalin_join_path(prefixes, path),
+                "framework": "javalin",
+                "file": rel_path,
+                "line": n.start_point[0] + 1,
+                "handler": _javalin_handler_label(named[1], source),
+                "unresolved": False,
+                "note": None,
+            }
+        )
+    return entries
+
+
+def _kotlin_first_string_arg(args: Node | None, source: bytes) -> str | None:
+    val_args = [c for c in args.children if c.type == "value_argument"] if args is not None else []
+    if not val_args:
+        return None
+    str_lit = next((c for c in val_args[0].children if c.type == "string_literal"), None)
+    if str_lit is None:
+        return None
+    raw = source[str_lit.start_byte : str_lit.end_byte].decode()
+    if raw.startswith('"""') and raw.endswith('"""') and len(raw) >= 6:
+        raw = raw[3:-3]
+    elif raw.startswith('"') and raw.endswith('"') and len(raw) >= 2:
+        raw = raw[1:-1]
+    # Kotlin templates ("/users/${id}", "/users/$id") become Javalin-style path parameters.
+    raw = re.sub(r"\$\{([^}]*)\}", r"{\1}", raw)
+    return re.sub(r"\$([A-Za-z_]\w*)", r"{\1}", raw)
+
+
+def _kotlin_callee(call: Node) -> Node:
+    """`path("/api") { ... }` is a call whose first child is the call `path("/api")`; that inner call is the callee."""
+    first = call.children[0] if call.children else None
+    return first if first is not None and first.type == "call_expression" else call
+
+
+def _kotlin_simple_call_name(call: Node, source: bytes) -> str | None:
+    ident = call.children[0] if call.children else None
+    if ident is not None and ident.type == "navigation_expression":
+        # `apiBuilder.path(...)` / `app.routes { }`: the called name is the last identifier.
+        ident = next((c for c in reversed(ident.children) if c.type == "identifier"), None)
+    if ident is None or ident.type != "identifier":
+        return None
+    return source[ident.start_byte : ident.end_byte].decode()
+
+
+def _kotlin_path_prefix(node: Node, source: bytes) -> tuple[list[str], bool]:
+    """The `path("/api") { ... }` prefixes enclosing `node` (outermost first), and whether it is in an ApiBuilder block."""
+    prefixes: list[str] = []
+    in_block = False
+    parent = node.parent
+    while parent is not None:
+        if parent.type == "call_expression":
+            callee = _kotlin_callee(parent)
+            name = _kotlin_simple_call_name(callee, source)
+            if name in _JAVALIN_ROUTE_BLOCKS:
+                in_block = True
+                if name == "path":
+                    text = _kotlin_first_string_arg(next((c for c in callee.children if c.type == "value_arguments"), None), source)
+                    if text is not None:
+                        prefixes.append(text)
+        parent = parent.parent
+    return list(reversed(prefixes)), in_block
+
+
+def _extract_javalin_kotlin_routes(root: Node, source: bytes, rel_path: str) -> list[dict]:
+    entries: list[dict] = []
+    for n in _walk_tree(root):
+        if n.type != "call_expression":
+            continue
+        nav = next((c for c in n.children if c.type == "navigation_expression"), None)
+        args = next((c for c in n.children if c.type == "value_arguments"), None)
+        if args is None:
+            continue
+        if nav is not None:
+            ident = next((c for c in reversed(nav.children) if c.type == "identifier"), None)
+        else:
+            # A receiver-less `get("/x") { ... }` is ApiBuilder, and only counts inside a path/apiBuilder block.
+            ident = n.children[0] if n.children and n.children[0].type == "identifier" else None
+        if ident is None:
+            continue
+        verb = source[ident.start_byte : ident.end_byte].decode()
+        if verb not in _JAVALIN_VERBS:
+            continue
+        prefix, in_block = _kotlin_path_prefix(n, source)
+        if nav is None and not in_block:
+            continue
+        val_args = [c for c in args.children if c.type == "value_argument"]
+        if not val_args:
+            continue
+        path = _kotlin_first_string_arg(args, source)
+        if path is None or (not prefix and not path.startswith("/")):
+            continue
+        if len(val_args) >= 2 and any(c.type in _JAVALIN_NON_HANDLER_TYPES for c in val_args[1].children):
+            continue
+        trailing_lambda = next((c for c in n.children if c.type == "annotated_lambda"), None)
+        if trailing_lambda is None and n.parent is not None and n.parent.type == "call_expression":
+            trailing_lambda = next((c for c in n.parent.children if c.type == "annotated_lambda"), None)
+        if len(val_args) < 2 and trailing_lambda is None:
+            continue
+        handler_node = trailing_lambda if trailing_lambda is not None else val_args[1]
+        entries.append(
+            {
+                "method": verb.upper(),
+                "path": _javalin_join_path(prefix, path),
+                "framework": "javalin",
+                "file": rel_path,
+                "line": n.start_point[0] + 1,
+                "handler": _javalin_handler_label(handler_node, source),
+                "unresolved": False,
+                "note": None,
+            }
+        )
+    return entries
+
+
+def _extract_javalin_routes(root: Node, source: bytes, rel_path: str, is_kotlin: bool = False) -> list[dict]:
+    """Javalin routes in Java (`app.get("/items", handler)`) or Kotlin (`app.get("/items") { ctx -> ... }`)."""
+    return _extract_javalin_kotlin_routes(root, source, rel_path) if is_kotlin else _extract_javalin_java_routes(root, source, rel_path)
+
+
 _KOTLIN_STRING = re.compile(r'"((?:[^"\\]|\\.)*)"')
 _KOTLIN_SPRING_CONTROLLERS = {"RestController", "Controller"}
 
@@ -4291,6 +4487,173 @@ def _extract_slim_routes(source: bytes, rel_path: str) -> list[dict]:
     return entries
 
 
+_CODEIGNITER_CALL = re.compile(r"\$routes->(get|post|put|patch|delete|options|head|add|match|group)\(")
+_PHP_QUOTED = re.compile(r"'([^']*)'" + r'|"([^"]*)"')
+
+
+def _codeigniter_join_path(prefix: str, path: str) -> str:
+    parts = [p.strip("/") for p in (prefix, path) if p and p.strip("/")]
+    return "/" + "/".join(parts) if parts else "/"
+
+
+def _codeigniter_blank_comments(text: str) -> str:
+    """Blank PHP `//`, `#` (outside `#[` attributes), and `/* ... */` comments while preserving string literals and newlines."""
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    quote = ""
+    while i < n:
+        ch = text[i]
+        if quote:
+            out.append(ch)
+            if ch == "\\" and i + 1 < n:
+                out.append(text[i + 1])
+                i += 2
+                continue
+            if ch == quote:
+                quote = ""
+            i += 1
+        elif ch in ("'", '"'):
+            quote = ch
+            out.append(ch)
+            i += 1
+        elif text.startswith("//", i) or (ch == "#" and not text.startswith("#[", i)):
+            while i < n and text[i] != "\n":
+                out.append(" ")
+                i += 1
+        elif text.startswith("/*", i):
+            while i < n and not text.startswith("*/", i):
+                out.append("\n" if text[i] == "\n" else " ")
+                i += 1
+            if i < n:
+                out.extend((" ", " "))
+                i += 2
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out)
+
+
+def _php_string_spans(text: str) -> list[tuple[int, int]]:
+    """`(start, end)` index pairs of the single- and double-quoted string literals in `text` (comments already blanked)."""
+    spans: list[tuple[int, int]] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        if text[i] in "'\"":
+            quote = text[i]
+            start = i
+            i += 1
+            while i < n and text[i] != quote:
+                i += 2 if text[i] == "\\" else 1
+            spans.append((start, min(i, n - 1)))
+        i += 1
+    return spans
+
+
+def _php_call_end(text: str, open_index: int) -> int:
+    """Index of the `)` closing the `(` at `open_index`, counting brackets and skipping strings; -1 if unbalanced."""
+    depth = 0
+    quote = ""
+    i = open_index
+    while i < len(text):
+        char = text[i]
+        if quote:
+            if char == "\\":
+                i += 2
+                continue
+            if char == quote:
+                quote = ""
+        elif char in "'\"":
+            quote = char
+        elif char in "([{":
+            depth += 1
+        elif char in ")]}":
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return -1
+
+
+def _php_literal(argument: str) -> str | None:
+    match = _PHP_QUOTED.fullmatch(argument.strip())
+    return None if match is None else (match.group(1) if match.group(1) is not None else match.group(2))
+
+
+def _extract_codeigniter_routes(source: bytes, rel_path: str) -> list[dict]:
+    """CodeIgniter 4 routes in `Routes.php`: `$routes->get('items', 'Items::index')`, `add`, `match(['get', 'post'], ...)`,
+    and nested `$routes->group('api', [options], function ($routes) { ... })`. Paths have no leading slash in CI4,
+    so `/` is prepended. Calls are read by balanced brackets, so options of any shape (nested arrays, a variable)
+    do not hide a route or a group prefix; text inside string literals is never a route."""
+    text = _codeigniter_blank_comments(source.decode(errors="replace"))
+    string_spans = _php_string_spans(text)
+
+    def in_string(pos: int) -> bool:
+        return any(start <= pos <= end for start, end in string_spans)
+
+    calls: list[tuple[re.Match, list[str]]] = []
+    groups: list[tuple[int, int, str]] = []
+    for match in _CODEIGNITER_CALL.finditer(text):
+        if in_string(match.start()):
+            continue
+        open_index = match.end() - 1
+        close_index = _php_call_end(text, open_index)
+        if close_index < 0:
+            continue
+        args = _php_split_arguments(text[open_index + 1 : close_index])
+        if match.group(1) != "group":
+            calls.append((match, args))
+            continue
+        prefix = _php_literal(args[0]) if args else None
+        closure = re.match(r"(?:static\s+)?(function|fn)\b", args[-1]) if len(args) >= 2 else None
+        if prefix is None or closure is None:
+            continue
+        closure_at = text.rfind(args[-1], open_index, close_index)
+        if closure.group(1) == "fn":
+            # `fn ($routes) => $routes->get(...)`: the body runs from `=>` to the end of the call.
+            start, end = text.find("=>", closure_at, close_index), close_index
+        else:
+            start = text.find("{", closure_at, close_index)
+            end = _php_brace_end(text, start) if start >= 0 else -1
+        if 0 <= start < end:
+            groups.append((start, end, prefix))
+    entries: list[dict] = []
+
+    def group_prefix(pos: int) -> str:
+        return "/".join(g[2].strip("/") for g in sorted(groups) if g[0] < pos < g[1] and g[2].strip("/"))
+
+    for match, args in calls:
+        kind = match.group(1)
+        offset = 1 if kind == "match" else 0
+        if len(args) < offset + 2:
+            continue
+        path = _php_literal(args[offset])
+        if path is None:
+            continue
+        if kind == "match":
+            methods = [m.upper() for m in re.findall(r"""['"]([A-Za-z]+)['"]""", args[0])]
+        else:
+            methods = ["ANY" if kind == "add" else kind.upper()]
+        full_path = _codeigniter_join_path(group_prefix(match.start()), path)
+        line = text.count("\n", 0, match.start()) + 1
+        handler = _slim_handler_label(args[offset + 1])
+        for method in methods:
+            entries.append(
+                {
+                    "method": method,
+                    "path": full_path,
+                    "framework": "codeigniter",
+                    "file": rel_path,
+                    "line": line,
+                    "handler": handler,
+                    "unresolved": False,
+                    "note": None,
+                }
+            )
+    return entries
+
+
 def _slim_handler_label(raw: str | None) -> str:
     if not raw:
         return "unknown"
@@ -5343,6 +5706,8 @@ def map_api_endpoints(
                 )
             if b"io.micronaut" in source:
                 endpoints.extend(_extract_micronaut_routes(source, rel_path))
+            if b"io.javalin" in source:
+                endpoints.extend(_extract_javalin_routes(tree.root_node, source, rel_path))
         elif suffix == ".swift":
             source = read_bytes_or_none(path)
             if source is None:
@@ -5378,6 +5743,8 @@ def map_api_endpoints(
                 endpoints.extend(_extract_symfony_routes(source, rel_path))
             if b"Slim\\" in source or b"Slim/" in source:
                 endpoints.extend(_extract_slim_routes(source, rel_path))
+            if path.name == "Routes.php" or b"CodeIgniter" in source:
+                endpoints.extend(_extract_codeigniter_routes(source, rel_path))
         elif suffix == ".cs":
             source = read_bytes_or_none(path)
             if source is None:
@@ -5394,6 +5761,8 @@ def map_api_endpoints(
             if b"io.micronaut" in source:
                 endpoints.extend(_extract_micronaut_routes(source, rel_path))
             endpoints.extend(_extract_kotlin_spring_routes(tree.root_node, source, rel_path))
+            if b"io.javalin" in source:
+                endpoints.extend(_extract_javalin_routes(tree.root_node, source, rel_path, is_kotlin=True))
 
     if any(e.get("framework") == "django" for e in endpoints):
         py_trees = []
