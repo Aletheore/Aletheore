@@ -66,3 +66,69 @@ public class App {
     assert _routes(tmp_path, {"Other.java": non_javalin, "App.java": javalin_with_map_get}) == [
         ("GET", "/health", "<lambda>"),
     ]
+
+
+def test_javalin_java_path_blocks_prefix_their_routes(tmp_path):
+    code = """import io.javalin.Javalin;
+import static io.javalin.apibuilder.ApiBuilder.*;
+public class App {
+  public static void main(String[] a) {
+    Javalin.create(config -> config.router.apiBuilder(() -> {
+      path("/api", () -> {
+        get("/users", ctx -> ctx.result("x"));
+        path("/v1", () -> {
+          post("/items", ItemController::create);
+        });
+      });
+    }));
+  }
+}
+"""
+    assert _routes(tmp_path, {"App.java": code}) == [
+        ("GET", "/api/users", "<lambda>"),
+        ("POST", "/api/v1/items", "ItemController::create"),
+    ]
+
+
+def test_javalin_map_get_with_a_literal_second_argument_is_not_a_route(tmp_path):
+    java = """import io.javalin.Javalin;
+public class App {
+  void run() {
+    Javalin app = Javalin.create();
+    app.get("/real", ctx -> ctx.result("ok"));
+    String d = cfg.get("/fake", "default");
+    int n = cfg.get("/num", 5);
+  }
+}
+"""
+    kotlin = """import io.javalin.Javalin
+fun main() {
+    val app = Javalin.create()
+    app.get("/real") { ctx -> ctx.result("ok") }
+    val v = cfg.get("/fake", "default")
+}
+"""
+    assert _routes(tmp_path, {"App.java": java, "App.kt": kotlin}) == [
+        ("GET", "/real", "<lambda>"),
+        ("GET", "/real", "<lambda>"),
+    ]
+
+
+def test_javalin_kotlin_path_blocks_prefix_receiverless_routes(tmp_path):
+    code = """import io.javalin.Javalin
+import io.javalin.apibuilder.ApiBuilder.*
+fun main() {
+    Javalin.create { config ->
+        config.router.apiBuilder {
+            path("/api") {
+                get("/items") { ctx -> ctx.result("x") }
+                post("/things", ThingController::create)
+            }
+        }
+    }
+}
+"""
+    assert _routes(tmp_path, {"App.kt": code}) == [
+        ("GET", "/api/items", "<lambda>"),
+        ("POST", "/api/things", "ThingController::create"),
+    ]

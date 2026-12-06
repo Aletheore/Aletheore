@@ -3011,6 +3011,36 @@ def _javalin_handler_label(node: Node | None, source: bytes) -> str:
     return text or "<lambda>"
 
 
+# A route's second argument is a handler. A string or number there means a `Map.get("/k", "default")`-style call.
+_JAVALIN_NON_HANDLER_TYPES = {
+    "string_literal", "character_literal", "decimal_integer_literal", "hex_integer_literal",
+    "decimal_floating_point_literal", "true", "false", "null_literal", "integer_literal", "real_literal",
+    "boolean_literal", "character_literal", "line_string_literal", "multi_line_string_literal",
+}
+# Receiver-less verbs (`get("/x") { ... }`) are Javalin's ApiBuilder, used inside these blocks.
+_JAVALIN_ROUTE_BLOCKS = {"path", "apiBuilder", "routes"}
+
+
+def _java_path_prefix(node: Node, source: bytes) -> str:
+    """The `path("/api", () -> { ... })` prefixes enclosing `node`, outermost first."""
+    prefixes: list[str] = []
+    parent = node.parent
+    while parent is not None:
+        if parent.type == "method_invocation":
+            name_node = parent.child_by_field_name("name")
+            args = parent.child_by_field_name("arguments")
+            if (
+                name_node is not None
+                and source[name_node.start_byte : name_node.end_byte] == b"path"
+                and args is not None
+                and args.named_children
+                and args.named_children[0].type == "string_literal"
+            ):
+                prefixes.append(_java_string_literal_text(args.named_children[0], source))
+        parent = parent.parent
+    return "".join(p for p in reversed(prefixes))
+
+
 def _extract_javalin_java_routes(root: Node, source: bytes, rel_path: str) -> list[dict]:
     entries: list[dict] = []
     for n in _walk_tree(root):
@@ -3024,7 +3054,7 @@ def _extract_javalin_java_routes(root: Node, source: bytes, rel_path: str) -> li
         if verb not in _JAVALIN_VERBS:
             continue
         named = args.named_children
-        if len(named) < 2 or named[0].type != "string_literal":
+        if len(named) < 2 or named[0].type != "string_literal" or named[1].type in _JAVALIN_NON_HANDLER_TYPES:
             continue
         path = _java_string_literal_text(named[0], source)
         if not path.startswith("/"):
@@ -3032,7 +3062,7 @@ def _extract_javalin_java_routes(root: Node, source: bytes, rel_path: str) -> li
         entries.append(
             {
                 "method": verb.upper(),
-                "path": path,
+                "path": _java_path_prefix(n, source) + path,
                 "framework": "javalin",
                 "file": rel_path,
                 "line": n.start_point[0] + 1,
@@ -3044,6 +3074,49 @@ def _extract_javalin_java_routes(root: Node, source: bytes, rel_path: str) -> li
     return entries
 
 
+def _kotlin_first_string_arg(args: Node | None, source: bytes) -> str | None:
+    val_args = [c for c in args.children if c.type == "value_argument"] if args is not None else []
+    if not val_args:
+        return None
+    str_lit = next((c for c in val_args[0].children if c.type == "string_literal"), None)
+    if str_lit is None:
+        return None
+    content = next((c for c in str_lit.children if c.type in ("string_fragment", "string_content")), None)
+    return source[content.start_byte : content.end_byte].decode() if content is not None else ""
+
+
+def _kotlin_callee(call: Node) -> Node:
+    """`path("/api") { ... }` is a call whose first child is the call `path("/api")`; that inner call is the callee."""
+    first = call.children[0] if call.children else None
+    return first if first is not None and first.type == "call_expression" else call
+
+
+def _kotlin_simple_call_name(call: Node, source: bytes) -> str | None:
+    ident = call.children[0] if call.children else None
+    if ident is None or ident.type != "identifier":
+        return None
+    return source[ident.start_byte : ident.end_byte].decode()
+
+
+def _kotlin_path_prefix(node: Node, source: bytes) -> tuple[str, bool]:
+    """The `path("/api") { ... }` prefixes enclosing `node` (outermost first), and whether it is in an ApiBuilder block."""
+    prefixes: list[str] = []
+    in_block = False
+    parent = node.parent
+    while parent is not None:
+        if parent.type == "call_expression":
+            callee = _kotlin_callee(parent)
+            name = _kotlin_simple_call_name(callee, source)
+            if name in _JAVALIN_ROUTE_BLOCKS:
+                in_block = True
+                if name == "path":
+                    text = _kotlin_first_string_arg(next((c for c in callee.children if c.type == "value_arguments"), None), source)
+                    if text is not None:
+                        prefixes.append(text)
+        parent = parent.parent
+    return "".join(reversed(prefixes)), in_block
+
+
 def _extract_javalin_kotlin_routes(root: Node, source: bytes, rel_path: str) -> list[dict]:
     entries: list[dict] = []
     for n in _walk_tree(root):
@@ -3051,23 +3124,29 @@ def _extract_javalin_kotlin_routes(root: Node, source: bytes, rel_path: str) -> 
             continue
         nav = next((c for c in n.children if c.type == "navigation_expression"), None)
         args = next((c for c in n.children if c.type == "value_arguments"), None)
-        if nav is None or args is None:
+        if args is None:
             continue
-        ident = next((c for c in reversed(nav.children) if c.type == "identifier"), None)
+        prefix = ""
+        if nav is not None:
+            ident = next((c for c in reversed(nav.children) if c.type == "identifier"), None)
+        else:
+            # A receiver-less `get("/x") { ... }` is ApiBuilder, and only counts inside a path/apiBuilder block.
+            ident = n.children[0] if n.children and n.children[0].type == "identifier" else None
         if ident is None:
             continue
         verb = source[ident.start_byte : ident.end_byte].decode()
         if verb not in _JAVALIN_VERBS:
             continue
+        prefix, in_block = _kotlin_path_prefix(n, source)
+        if nav is None and not in_block:
+            continue
         val_args = [c for c in args.children if c.type == "value_argument"]
         if not val_args:
             continue
-        str_lit = next((c for c in val_args[0].children if c.type == "string_literal"), None)
-        if str_lit is None:
+        path = _kotlin_first_string_arg(args, source)
+        if path is None or not path.startswith("/"):
             continue
-        content = next((c for c in str_lit.children if c.type in ("string_fragment", "string_content")), None)
-        path = source[content.start_byte : content.end_byte].decode() if content is not None else ""
-        if not path.startswith("/"):
+        if len(val_args) >= 2 and any(c.type in _JAVALIN_NON_HANDLER_TYPES for c in val_args[1].children):
             continue
         trailing_lambda = next((c for c in n.children if c.type == "annotated_lambda"), None)
         if trailing_lambda is None and n.parent is not None and n.parent.type == "call_expression":
@@ -3078,7 +3157,7 @@ def _extract_javalin_kotlin_routes(root: Node, source: bytes, rel_path: str) -> 
         entries.append(
             {
                 "method": verb.upper(),
-                "path": path,
+                "path": prefix + path,
                 "framework": "javalin",
                 "file": rel_path,
                 "line": n.start_point[0] + 1,
