@@ -1,5 +1,7 @@
 # Docs
 
+- `GLOSSARY.md` — what the terms used across the docs mean (AIR, evidence, scan versus audit,
+  blast radius, Hallbook and more), each linking to where it is explained in depth.
 - `AIR-SCHEMA.md` — the AIR evidence contract, its versioning, and the rules for changing it.
   Read this before touching anything `scan_repository` emits.
 - `JAVA-COMMAND-INJECTION-RULE.md` — what the bundled
