@@ -5,6 +5,8 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Fixed: Sanic and Quart blueprint routes keep their framework labels instead of being reported
+  as Flask routes (#1431).
 - Added: `query endpoints` maps Nuxt `server/api/` and `server/routes/` handlers (framework `nuxt`).
 - Added: secret scanning now reports npm publish tokens (`npm_token`) and PyPI publish tokens (`pypi_token`, TestPyPI's included). These usually appear with no credential name beside them (an `.npmrc` `_authToken` value, a pip index URL, a CI log, a shell command), which the name-based generic pattern cannot catch.
 - Added: `aletheore doctor` reports which agent CLIs and optional scanners Aletheore can find, with install hints for missing scanners and `--json` output. It only locates executables and always exits 0.
