@@ -69,6 +69,27 @@ namespace Demo
             return formatter.Deserialize(stream);
         }
 
+        public object InParameter(in BinaryFormatter formatter, Stream stream)
+        {
+            // ruleid: csharp-binaryformatter-deserialize
+            return formatter.Deserialize(stream);
+        }
+
+        public object QualifiedParameter(System.Runtime.Serialization.Formatters.Binary.BinaryFormatter formatter, Stream stream)
+        {
+            // ruleid: csharp-binaryformatter-deserialize
+            return formatter.Deserialize(stream);
+        }
+
+        // ruleid: csharp-binaryformatter-deserialize
+        public object QualifiedExprParameter(System.Runtime.Serialization.Formatters.Binary.BinaryFormatter formatter, Stream stream) => formatter.Deserialize(stream);
+
+        public object UnrelatedParameter(Custom.Safe.BinaryFormatter formatter, Stream stream)
+        {
+            // ok: csharp-binaryformatter-deserialize
+            return formatter.Deserialize(stream);
+        }
+
         public void SafeSerialize(Stream stream, object payload)
         {
             // ok: csharp-binaryformatter-deserialize

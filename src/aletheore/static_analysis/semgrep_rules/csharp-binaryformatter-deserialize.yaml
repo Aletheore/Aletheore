@@ -47,75 +47,20 @@ rules:
                 - pattern: |
                     $FMT = new System.Runtime.Serialization.Formatters.Binary.BinaryFormatter(...);
                     ...
-                - pattern: |
-                    $RET $METHOD(..., BinaryFormatter $FMT, ...) {
-                      ...
-                    }
-                - pattern: |
-                    $RET $METHOD(..., BinaryFormatter $FMT, ...) => ...;
-                - pattern: |
-                    $RET $METHOD(..., BinaryFormatter? $FMT, ...) {
-                      ...
-                    }
-                - pattern: |
-                    $RET $METHOD(..., BinaryFormatter? $FMT, ...) => ...;
-                - pattern: |
-                    $RET $METHOD(..., ref BinaryFormatter $FMT, ...) {
-                      ...
-                    }
-                - pattern: |
-                    $RET $METHOD(..., ref BinaryFormatter $FMT, ...) => ...;
-                - pattern: |
-                    $RET $METHOD(..., in BinaryFormatter $FMT, ...) {
-                      ...
-                    }
-                - pattern: |
-                    $RET $METHOD(..., in BinaryFormatter $FMT, ...) => ...;
-                - pattern: |
-                    $RET $METHOD(..., out BinaryFormatter $FMT, ...) {
-                      ...
-                    }
-                - pattern: |
-                    $RET $METHOD(..., out BinaryFormatter $FMT, ...) => ...;
-                - pattern: |
-                    $RET $METHOD(..., BinaryFormatter $FMT = ..., ...) {
-                      ...
-                    }
-                - pattern: |
-                    $RET $METHOD(..., BinaryFormatter $FMT = ..., ...) => ...;
-                - pattern: |
-                    $RET $METHOD(..., System.Runtime.Serialization.Formatters.Binary.BinaryFormatter $FMT, ...) {
-                      ...
-                    }
-                - pattern: |
-                    $RET $METHOD(..., System.Runtime.Serialization.Formatters.Binary.BinaryFormatter $FMT, ...) => ...;
-                - pattern: |
-                    $RET $METHOD(..., System.Runtime.Serialization.Formatters.Binary.BinaryFormatter? $FMT, ...) {
-                      ...
-                    }
-                - pattern: |
-                    $RET $METHOD(..., System.Runtime.Serialization.Formatters.Binary.BinaryFormatter? $FMT, ...) => ...;
-                - pattern: |
-                    $RET $METHOD(..., ref System.Runtime.Serialization.Formatters.Binary.BinaryFormatter $FMT, ...) {
-                      ...
-                    }
-                - pattern: |
-                    $RET $METHOD(..., ref System.Runtime.Serialization.Formatters.Binary.BinaryFormatter $FMT, ...) => ...;
-                - pattern: |
-                    $RET $METHOD(..., in System.Runtime.Serialization.Formatters.Binary.BinaryFormatter $FMT, ...) {
-                      ...
-                    }
-                - pattern: |
-                    $RET $METHOD(..., in System.Runtime.Serialization.Formatters.Binary.BinaryFormatter $FMT, ...) => ...;
-                - pattern: |
-                    $RET $METHOD(..., out System.Runtime.Serialization.Formatters.Binary.BinaryFormatter $FMT, ...) {
-                      ...
-                    }
-                - pattern: |
-                    $RET $METHOD(..., out System.Runtime.Serialization.Formatters.Binary.BinaryFormatter $FMT, ...) => ...;
-                - pattern: |
-                    $RET $METHOD(..., System.Runtime.Serialization.Formatters.Binary.BinaryFormatter $FMT = ..., ...) {
-                      ...
-                    }
-                - pattern: |
-                    $RET $METHOD(..., System.Runtime.Serialization.Formatters.Binary.BinaryFormatter $FMT = ..., ...) => ...;
+                - patterns:
+                    - pattern-either:
+                        - pattern: |
+                            $RET $METHOD(..., $T $FMT, ...) {
+                              ...
+                            }
+                        - pattern: |
+                            $RET $METHOD(..., $T $FMT, ...) => ...;
+                        - pattern: |
+                            $RET $METHOD(..., $T $FMT = ..., ...) {
+                              ...
+                            }
+                        - pattern: |
+                            $RET $METHOD(..., $T $FMT = ..., ...) => ...;
+                    - metavariable-regex:
+                        metavariable: $T
+                        regex: ^((ref|in|out)\s+)?(System\.Runtime\.Serialization\.Formatters\.Binary\.)?BinaryFormatter\??$
