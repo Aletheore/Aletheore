@@ -480,21 +480,23 @@ def _is_http_client_package(spec: str | None) -> bool:
 
 
 def _require_target(source: bytes, value: Node | None) -> tuple[str | None, str | None]:
-    """Return `(module_spec, member_name)` for `require('pkg')` or `require('pkg').member`, else `(None, None)`."""
-    required = _unwrap_js_expression(value)
-    member = None
-    if required is not None and required.type == "member_expression":
-        member = _text(source, required.child_by_field_name("property"))
-        required = _unwrap_js_expression(required.child_by_field_name("object"))
-    if required is None or required.type != "call_expression":
+    """Return `(module_spec, member_name)` for `require('pkg')`, `require('pkg').member`, or `require('pkg').default.member`."""
+    base, props = _member_parts(source, value)
+    if base is None or base.type != "call_expression":
         return None, None
-    func = _unwrap_js_expression(required.child_by_field_name("function"))
+    func = _unwrap_js_expression(base.child_by_field_name("function"))
     if func is None or _text(source, func) != "require":
         return None, None
-    arguments = required.child_by_field_name("arguments")
+    arguments = base.child_by_field_name("arguments")
     args = arguments.named_children if arguments is not None else []
     spec = _string(source, args[0]) if args else None
-    return spec, member
+    if not props:
+        return spec, None
+    if len(props) == 1:
+        return spec, props[0]
+    if len(props) == 2 and props[0] == "default":
+        return spec, props[1]
+    return None, None
 
 
 def _member_parts(source: bytes, node: Node | None) -> tuple[Node | None, list[str]]:
@@ -532,7 +534,7 @@ def _is_http_client_expr(
     factory_fns: set[str] | None = None,
     explicit_clients: set[str] | None = None,
 ) -> bool:
-    """True when `node` evaluates to a known HTTP client module or instance (without matching arbitrary `.request`/`.axios`)."""
+    """True when `node` evaluates to a known HTTP client module or instance (not response calls or arbitrary `.request`/`.$http`)."""
     node = _unwrap_js_expression(node)
     if node is None:
         return False
@@ -545,7 +547,7 @@ def _is_http_client_expr(
         if prop in _HTTP_CLIENT_FACTORIES:
             return False
         base, props = _member_parts(source, node)
-        if "$http" in props:
+        if base is not None and base.type == "this" and props and props[0] == "$http":
             return True
         if base is not None and base.type in ("identifier", "this") and props:
             prefix = _text(source, base)
@@ -567,14 +569,14 @@ def _is_http_client_expr(
         if _is_factory_expr(func, source, clients, factory_fns or set(), explicit_clients):
             return True
         req_spec, req_member = _require_target(source, func)
-        if _is_http_client_package(req_spec) and req_member is None:
+        if _is_http_client_package(req_spec) and (req_member is None or req_member == "default"):
             return True
         if func.type == "identifier":
             fn_name = _text(source, func)
             return fn_name in (_HTTP_CLIENT_NAMES - {"request"}) or (
                 explicit_clients is not None and fn_name in explicit_clients
             )
-        return _is_http_client_expr(func, source, clients, factory_fns, explicit_clients)
+        return False
     return False
 
 
@@ -609,24 +611,26 @@ def _is_http_client_receiver(node: Node | None, source: bytes, clients: set[str]
 
 def _collect_http_clients(root: Node, source: bytes) -> set[str]:
     """Local/member bindings evaluated to known HTTP client packages or factory calls on them."""
-    clients = set(_HTTP_CLIENT_NAMES)
     explicit_clients: set[str] = set()
+    shadowed_names: set[str] = set()
+    local_vars_with_init: set[str] = set()
     factory_fns: set[str] = set()
     bindings: list[tuple[str, Node]] = []
 
-    def add_client(key: str) -> None:
-        clients.add(key)
-        explicit_clients.add(key)
-
     def bind_require_target(target: Node | None, spec: str | None, member: str | None) -> bool:
-        if target is None or not _is_http_client_package(spec):
+        if target is None:
+            return False
+        if not _is_http_client_package(spec):
+            # Track local non-HTTP require bindings so they don't inherit seeded client names (e.g. `const axios = require('./axios')`).
+            if spec is not None and target.type == "identifier":
+                shadowed_names.add(_text(source, target))
             return False
         if target.type == "object_pattern" and member is None:
             for p in target.named_children:
                 if p.type == "shorthand_property_identifier_pattern":
                     nm = _text(source, p)
                     if nm in _HTTP_CLIENT_NAMES:
-                        add_client(nm)
+                        explicit_clients.add(nm)
                     elif nm in _HTTP_CLIENT_FACTORIES:
                         factory_fns.add(nm)
                 elif p.type == "pair_pattern":
@@ -634,7 +638,7 @@ def _collect_http_clients(root: Node, source: bytes) -> set[str]:
                     if val is not None and val.type == "identifier":
                         key_text = _text(source, key)
                         if key_text in ("default", *_HTTP_CLIENT_NAMES):
-                            add_client(_text(source, val))
+                            explicit_clients.add(_text(source, val))
                         elif key_text in _HTTP_CLIENT_FACTORIES:
                             factory_fns.add(_text(source, val))
             return True
@@ -642,7 +646,7 @@ def _collect_http_clients(root: Node, source: bytes) -> set[str]:
         if key is None:
             return False
         if member is None or member == "default" or member in _HTTP_CLIENT_NAMES:
-            add_client(key)
+            explicit_clients.add(key)
         elif member in _HTTP_CLIENT_FACTORIES:
             factory_fns.add(key)
         return True
@@ -665,22 +669,24 @@ def _collect_http_clients(root: Node, source: bytes) -> set[str]:
             if require_clause is not None:
                 ident = next((c for c in require_clause.children if c.type == "identifier"), None)
                 spec_node = next((c for c in require_clause.children if c.type in ("string", "template_string")), None)
-                if ident is not None and _is_http_client_package(_string(source, spec_node)):
-                    add_client(_text(source, ident))
+                if ident is not None:
+                    if _is_http_client_package(_string(source, spec_node)):
+                        explicit_clients.add(_text(source, ident))
+                    else:
+                        shadowed_names.add(_text(source, ident))
                 continue
             spec = _string(source, n.child_by_field_name("source"))
-            if not _is_http_client_package(spec):
-                continue
+            is_client_pkg = _is_http_client_package(spec)
             for c in n.children:
                 if c.type != "import_clause":
                     continue
                 for part in c.children:
                     if part.type == "identifier":
-                        add_client(_text(source, part))
+                        (explicit_clients.add if is_client_pkg else shadowed_names.add)(_text(source, part))
                     elif part.type == "namespace_import":
                         ident = next((x for x in part.children if x.type == "identifier"), None)
                         if ident is not None:
-                            add_client(_text(source, ident))
+                            (explicit_clients.add if is_client_pkg else shadowed_names.add)(_text(source, ident))
                     elif part.type == "named_imports":
                         for spec_node in part.named_children:
                             if spec_node.type != "import_specifier":
@@ -689,14 +695,25 @@ def _collect_http_clients(root: Node, source: bytes) -> set[str]:
                             alias = spec_node.child_by_field_name("alias")
                             nm_text = _text(source, nm)
                             bound = _text(source, alias or nm)
-                            if nm_text == "default" or nm_text in _HTTP_CLIENT_NAMES:
-                                add_client(bound)
+                            if not is_client_pkg:
+                                shadowed_names.add(bound)
+                            elif nm_text == "default" or nm_text in _HTTP_CLIENT_NAMES:
+                                explicit_clients.add(bound)
                             elif nm_text in _HTTP_CLIENT_FACTORIES:
                                 factory_fns.add(bound)
+        elif n.type in ("function_declaration", "class_declaration"):
+            name_node = n.child_by_field_name("name")
+            if name_node is not None and name_node.type == "identifier":
+                shadowed_names.add(_text(source, name_node))
         elif n.type == "variable_declarator":
-            record_binding(n.child_by_field_name("name"), n.child_by_field_name("value"))
+            name, value = n.child_by_field_name("name"), n.child_by_field_name("value")
+            if name is not None and name.type == "identifier" and value is not None:
+                local_vars_with_init.add(_text(source, name))
+            record_binding(name, value)
         elif n.type == "assignment_expression":
             record_binding(n.child_by_field_name("left"), n.child_by_field_name("right"))
+
+    clients = (set(_HTTP_CLIENT_NAMES) - shadowed_names) | explicit_clients
 
     # Fixed-point propagation across derived clients, member assignments, and factory function aliases.
     changed = True
@@ -704,13 +721,14 @@ def _collect_http_clients(root: Node, source: bytes) -> set[str]:
         changed = False
         for key, expr in bindings:
             if key not in clients and _is_http_client_expr(expr, source, clients, factory_fns, explicit_clients):
-                add_client(key)
+                clients.add(key)
+                explicit_clients.add(key)
                 changed = True
             elif key not in factory_fns and _is_factory_expr(expr, source, clients, factory_fns, explicit_clients):
                 factory_fns.add(key)
                 changed = True
 
-    return clients
+    return clients - (local_vars_with_init - explicit_clients)
 
 
 _ROUTER_CLASSES = frozenset({"Hono", "OpenAPIHono", "Elysia", "Router", "KoaRouter", "FastifyRouter"})

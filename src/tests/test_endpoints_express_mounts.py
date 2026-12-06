@@ -329,9 +329,14 @@ def test_http_client_calls_with_identifier_second_argument_are_not_reported_as_r
             'const chainedClient = axios.create().extend({ timeout: 500 });\n'
             'const requireCalled = require("axios")();\n'
             'const requireDefaultCreate = require("axios").default.create();\n'
+            'const makeFromDefault = require("axios").default.create;\n'
+            'const fromDefaultFactory = makeFromDefault();\n'
+            'const dataFromCall = axios.get("/f/fetch-data");\n'
+            'dataFromCall.get("/real-route-after-fetch", handler);\n'
             'chainedClient.get("/f/chained", cfg);\n'
             'requireCalled.post("/f/req-called", data);\n'
             'requireDefaultCreate.put("/f/req-default-create", payload);\n'
+            'fromDefaultFactory.delete("/f/from-default-factory", opts);\n'
             'class ApiService {\n'
             '  constructor() {\n'
             '    this.api = axios.create();\n'
@@ -346,10 +351,13 @@ def test_http_client_calls_with_identifier_second_argument_are_not_reported_as_r
             'exports.api.post("/f/exports-api", payload);\n'
         ),
         "member_routes.ts": (
+            'import axios from "./local/axios";\n'
             'class Handler {\n'
-            '  handle(ctx, obj) {\n'
+            '  handle(ctx, obj, router) {\n'
             '    this.request.get("/real-this-request", handler);\n'
             '    ctx.axios.post("/real-ctx-axios", data);\n'
+            '    router.$http.get("/real-router-dollar-http", handler);\n'
+            '    axios.get("/real-shadowed-local-axios", handler);\n'
             '    const req = obj.request.create();\n'
             '    req.get("/real-obj-request-create", handler);\n'
             '  }\n'
@@ -363,5 +371,8 @@ def test_http_client_calls_with_identifier_second_argument_are_not_reported_as_r
         ("GET", "/unbound-items"),
         ("GET", "/real-this-request"),
         ("POST", "/real-ctx-axios"),
+        ("GET", "/real-router-dollar-http"),
+        ("GET", "/real-shadowed-local-axios"),
+        ("GET", "/real-route-after-fetch"),
         ("GET", "/real-obj-request-create"),
     }
