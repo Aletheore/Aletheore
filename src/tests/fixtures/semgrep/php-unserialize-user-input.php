@@ -88,3 +88,11 @@ unserialize(file_get_contents('php://' . 'input'));
 $array_lines = file('php://input');
 // ok: php-unserialize-user-input
 unserialize($array_lines);
+$reassigned = file('php://input');
+$reassigned = $_GET['payload'];
+// ruleid: php-unserialize-user-input
+unserialize($reassigned);
+$appended = file('php://input');
+$appended .= $_GET['payload'];
+// ruleid: php-unserialize-user-input
+unserialize($appended);

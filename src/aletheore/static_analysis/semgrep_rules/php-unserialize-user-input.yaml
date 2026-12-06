@@ -65,4 +65,18 @@ rules:
                 - metavariable-regex:
                     metavariable: $READ
                     regex: '(?i)^\\?file$'
+                # Reassigned or appended to before the call: the value is no
+                # longer just the file() array, so keep reporting it.
+                - pattern-not: |
+                    $LINES = $READ(...);
+                    ...
+                    $LINES = $OTHER;
+                    ...
+                    $FUNC($LINES, ...);
+                - pattern-not: |
+                    $LINES = $READ(...);
+                    ...
+                    $LINES .= $OTHER;
+                    ...
+                    $FUNC($LINES, ...);
           - focus-metavariable: $DATA
