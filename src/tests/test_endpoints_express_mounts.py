@@ -240,3 +240,61 @@ def test_route_with_handler_on_unknown_receiver_is_still_found(tmp_path):
         "c.js": "const server = makeServer();\nserver.get('/ping', handler);\nserver.post('/x', async (req, res) => {});\n",
     })
     assert {("GET", "/ping"), ("POST", "/x")} <= got
+
+
+def test_http_client_calls_with_identifier_second_argument_are_not_reported_as_routes(tmp_path):
+    got = _routes(tmp_path, {
+        "client.js": (
+            'import axios from "axios";\n'
+            'axios.post("/api/items", data);\n'
+            'axios.get("/api/items", config);\n'
+            'got.post("/hooks/a", payload);\n'
+            'ky.put("/hooks/b", opts);\n'
+            'superagent.patch("/hooks/c", body);\n'
+            'request.delete("/hooks/d", opts);\n'
+            '$http.get("/hooks/e", config);\n'
+            'this.$http.post("/hooks/f", data);\n'
+        ),
+        "aliased.ts": (
+            'import type { AxiosInstance } from "axios";\n'
+            'import httpClient from "axios";\n'
+            'import * as gotNs from "got";\n'
+            'import { default as kyClient, ky as k } from "ky";\n'
+            'import sa = require("superagent");\n'
+            'const reqClient = require("request");\n'
+            'const defaultClient = require("axios").default;\n'
+            'const { got } = require("got");\n'
+            'const { ky: kyAlias } = require("ky");\n'
+            'const api: AxiosInstance = httpClient.create({ baseURL: "/v1" });\n'
+            'const api2 = api.extend({ timeout: 1000 });\n'
+            'httpClient.post("/aliased/a", data);\n'
+            'gotNs.get("/aliased/b", config);\n'
+            'kyClient.post("/aliased/c", body);\n'
+            'k.patch("/aliased/d", opts);\n'
+            'sa.put("/aliased/e", payload);\n'
+            'reqClient.delete("/aliased/f", opts);\n'
+            'defaultClient.post("/aliased/default", data);\n'
+            'got.get("/aliased/got", opts);\n'
+            'kyAlias.get("/aliased/ky", opts);\n'
+            'api.post("/aliased/h", data);\n'
+            'api2.get("/aliased/i", config);\n'
+            'httpClient.get("/aliased/chain", cfg).catch(logErr);\n'
+        ),
+        "local/axios.js": 'export default { get: () => {} };\n',
+        "routes.js": (
+            'import { Router } from "express";\n'
+            'import localHelper from "./local/axios";\n'
+            'const router = Router();\n'
+            'router.get("/items", listItems);\n'
+            'const request = Router();\n'
+            'request.post("/real-router-named-request", createItem);\n'
+            'localHelper.get("/local-import", handleLocal);\n'
+        ),
+        "unbound.js": 'appRouter.get("/unbound-items", listItems);\n',
+    })
+    assert got == {
+        ("GET", "/items"),
+        ("POST", "/real-router-named-request"),
+        ("GET", "/local-import"),
+        ("GET", "/unbound-items"),
+    }

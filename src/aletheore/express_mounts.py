@@ -464,10 +464,113 @@ def resolve(all_facts: list[dict]):
 
 
 _NON_HANDLER_TYPES = frozenset({"object", "string", "template_string", "number", "true", "false", "null", "undefined"})
+_HTTP_CLIENT_NAMES = frozenset({"axios", "got", "ky", "superagent", "request", "$http"})
+_HTTP_CLIENT_PACKAGES = frozenset({"axios", "got", "ky", "superagent", "request"})
+_HTTP_CLIENT_FACTORIES = frozenset({"create", "extend", "agent"})
 
 
 def _is_handler(node):
     return node is not None and node.type not in _NON_HANDLER_TYPES
+
+
+def _is_http_client_package(spec: str | None) -> bool:
+    if not spec or spec.startswith((".", "/")):
+        return False
+    return spec.split("/", 1)[0] in _HTTP_CLIENT_PACKAGES
+
+
+def _require_target(source: bytes, value: Node | None) -> tuple[str | None, str | None]:
+    """Return `(module_spec, member_name)` for `require('pkg')` or `require('pkg').member`, else `(None, None)`."""
+    required = value
+    member = None
+    if value is not None and value.type == "member_expression":
+        required = value.child_by_field_name("object")
+        member = _text(source, value.child_by_field_name("property"))
+    if required is None or required.type != "call_expression":
+        return None, None
+    func = required.child_by_field_name("function")
+    if func is None or _text(source, func) != "require":
+        return None, None
+    arguments = required.child_by_field_name("arguments")
+    args = arguments.named_children if arguments is not None else []
+    spec = _string(source, args[0]) if args else None
+    return spec, member
+
+
+def _collect_http_clients(root: Node, source: bytes) -> set[str]:
+    """Local identifiers bound to known HTTP client packages or factory calls on them."""
+    clients = set(_HTTP_CLIENT_NAMES)
+    factory_calls: list[tuple[str, str]] = []
+
+    for n in _walk(root):
+        if n.type == "import_statement":
+            if any(c.type == "type" for c in n.children):
+                continue
+            require_clause = next((c for c in n.children if c.type == "import_require_clause"), None)
+            if require_clause is not None:
+                ident = next((c for c in require_clause.children if c.type == "identifier"), None)
+                spec_node = next((c for c in require_clause.children if c.type in ("string", "template_string")), None)
+                if ident is not None and _is_http_client_package(_string(source, spec_node)):
+                    clients.add(_text(source, ident))
+                continue
+            spec = _string(source, n.child_by_field_name("source"))
+            if not _is_http_client_package(spec):
+                continue
+            for c in n.children:
+                if c.type != "import_clause":
+                    continue
+                for part in c.children:
+                    if part.type == "identifier":
+                        clients.add(_text(source, part))
+                    elif part.type == "namespace_import":
+                        ident = next((x for x in part.children if x.type == "identifier"), None)
+                        if ident is not None:
+                            clients.add(_text(source, ident))
+                    elif part.type == "named_imports":
+                        for spec_node in part.named_children:
+                            if spec_node.type != "import_specifier":
+                                continue
+                            nm = spec_node.child_by_field_name("name")
+                            alias = spec_node.child_by_field_name("alias")
+                            nm_text = _text(source, nm)
+                            if nm_text == "default" or nm_text in _HTTP_CLIENT_NAMES:
+                                clients.add(_text(source, alias or nm))
+        elif n.type == "variable_declarator":
+            name, value = n.child_by_field_name("name"), n.child_by_field_name("value")
+            if name is None:
+                continue
+            spec, member = _require_target(source, value)
+            if _is_http_client_package(spec):
+                if name.type == "identifier" and (member is None or member == "default" or member in _HTTP_CLIENT_NAMES):
+                    clients.add(_text(source, name))
+                elif name.type == "object_pattern" and member is None:
+                    for p in name.named_children:
+                        if p.type == "shorthand_property_identifier_pattern" and _text(source, p) in _HTTP_CLIENT_NAMES:
+                            clients.add(_text(source, p))
+                        elif p.type == "pair_pattern":
+                            key, val = p.child_by_field_name("key"), p.child_by_field_name("value")
+                            if val is not None and val.type == "identifier" and _text(source, key) in ("default", *_HTTP_CLIENT_NAMES):
+                                clients.add(_text(source, val))
+                continue
+            unwrapped = _unwrap_js_expression(value)
+            if name.type == "identifier" and unwrapped is not None and unwrapped.type == "call_expression":
+                func = unwrapped.child_by_field_name("function")
+                if func is not None and func.type == "member_expression":
+                    recv = _unwrap_js_expression(func.child_by_field_name("object"))
+                    method = _text(source, func.child_by_field_name("property"))
+                    if recv is not None and recv.type == "identifier" and method in _HTTP_CLIENT_FACTORIES:
+                        factory_calls.append((_text(source, name), _text(source, recv)))
+
+    # Propagate chained instances (e.g. `const api = axios.create(...)` or `api.create(...)`) regardless of declaration order.
+    changed = True
+    while changed:
+        changed = False
+        for target_name, recv_name in factory_calls:
+            if recv_name in clients and target_name not in clients:
+                clients.add(target_name)
+                changed = True
+
+    return clients
 
 
 _ROUTER_CLASSES = frozenset({"Hono", "OpenAPIHono", "Elysia", "Router", "KoaRouter", "FastifyRouter"})
@@ -523,6 +626,7 @@ def extract_routes(
     """Route entries of one file with mounted prefixes applied, `route()` chains expanded and resolved `use` mounts
     left out. `helpers` = (looks_like_express_path, express_handler_label, js_string_literal_text)."""
     looks_like_path, handler_label, string_text = helpers
+    http_clients = _collect_http_clients(root, source)
     entries: list[dict] = []
 
     def emit(method, path, handler_node, line, receiver_name):
@@ -607,7 +711,19 @@ def extract_routes(
                 continue
             handler_node = named[1] if len(named) > 1 else None
             if method_name in _VERBS:
-                if (receiver_name is None or receiver_node(rel_path, receiver_name) is None) and not _is_handler(handler_node):
+                client_receiver = receiver_name or (
+                    _text(source, obj) if obj is not None and obj.type == "identifier" else None
+                )
+                is_known_router = client_receiver is not None and receiver_node(rel_path, client_receiver) is not None
+                is_http_client = (
+                    (client_receiver is not None and client_receiver in http_clients)
+                    or (
+                        obj is not None
+                        and obj.type == "member_expression"
+                        and _text(source, obj.child_by_field_name("property")) == "$http"
+                    )
+                )
+                if not is_known_router and (not _is_handler(handler_node) or is_http_client):
                     continue
                 emit("ANY" if method_name == "all" else method_name.upper(), path, handler_node, line, receiver_name)
             elif method_name == "use":
