@@ -277,6 +277,43 @@ def test_build_module_graph_records_unparseable_files(tmp_path):
     assert unparseable == [{"path": "helper.scala", "reason": "no grammar registered for .scala"}]
 
 
+def test_build_module_graph_records_every_ungrammared_language(tmp_path):
+    """Issue #1370: these languages are source, just not parseable here.
+
+    Only `.m`, `.mm` and `.scala` were reported, so a Dart or Elixir repo was
+    scanned as if those files did not exist and `unparseable_files` stayed
+    empty. Each extension is checked individually so a later edit to the set
+    cannot drop one silently.
+    """
+    extensions = [
+        ".m", ".mm", ".scala", ".dart", ".ex", ".exs", ".lua", ".zig",
+        ".hs", ".clj", ".cljs", ".cljc", ".erl", ".jl",
+    ]
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    for index, suffix in enumerate(extensions):
+        (repo / f"file{index}{suffix}").write_text("placeholder source\n")
+    modules, _, unparseable = build_module_graph(repo)
+    reported = {entry["path"] for entry in unparseable}
+    for index, suffix in enumerate(extensions):
+        assert f"file{index}{suffix}" in reported, suffix
+    assert len(unparseable) == len(extensions)
+    assert modules == []
+    for entry in unparseable:
+        assert entry["reason"].startswith("no grammar registered for ")
+
+
+def test_build_module_graph_does_not_report_data_or_docs_as_source(tmp_path):
+    """The counterpart: a .json or .md file is not an unparseable *language*."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    for name in ("package.json", "README.md", "data.csv", "notes.txt"):
+        (repo / name).write_text("x\n")
+    modules, _, unparseable = build_module_graph(repo)
+    assert modules == []
+    assert unparseable == []
+
+
 def test_build_module_graph_extracts_javascript_imports(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()

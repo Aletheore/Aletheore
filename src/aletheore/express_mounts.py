@@ -478,6 +478,37 @@ def _is_router_constructor(new_node: Node, source: bytes) -> bool:
     return _text(source, ctor) in _ROUTER_CLASSES
 
 
+def _unwrap_js_expression(node: Node | None) -> Node | None:
+    """Parentheses, `as` / `satisfies` casts and `!` don't change the value a call chain starts from."""
+    while node is not None and node.type in (
+        "parenthesized_expression", "as_expression", "satisfies_expression", "non_null_expression",
+    ):
+        node = node.named_children[0] if node.named_children else None
+    return node
+
+
+def _rooted_at_new(node: Node | None, source: bytes) -> bool:
+    """True when `node` is `new Ctor()` or calls that return that value (`new Hono().basePath('/v1')`).
+
+    Route verbs are not stepped through: the caller already walked those. An identifier on the other side
+    (`helper.lookup().get('/a')`) is not a constructor, so that chain stays ignored.
+    """
+    while node is not None:  # child links only, so this cannot cycle
+        node = _unwrap_js_expression(node)
+        if node is None or node.type == "new_expression":
+            # only a known router class roots a route chain: `new Map().get('/a').post('/b')` is not a router
+            return node is not None and _is_router_constructor(node, source)
+        if node.type != "call_expression":
+            return False
+        func = node.child_by_field_name("function")
+        if func is None or func.type != "member_expression":
+            return False
+        if _text(source, func.child_by_field_name("property")) in _VERBS:
+            return False
+        node = func.child_by_field_name("object")
+    return False
+
+
 def extract_routes(
     root: Node, source: bytes, rel_path: str, prefixes: dict, unresolved_nodes: set, resolved_sites: set,
     receiver_node, helpers,
@@ -552,13 +583,15 @@ def extract_routes(
                 # `router.get('/a', hA).post('/b', hB)`: a chain of verb calls rooted at a router; the outer verb is an
                 # ordinary route on that router (the inner ones are visited when the walk reaches them)
                 receiver_name = _text(source, cursor)
-            else:
+            elif not _rooted_at_new(cursor, source):
+                # `new Hono().get('/a').post('/b')` and `new Elysia()...` fall through and emit this one verb; the
+                # inner calls are emitted when the walk reaches them, so the chain is not counted twice. Any other
+                # root (a plain call) is not a router and stays ignored.
                 continue
         if method_name == "route" and named and named[0].type == "string":
             # the chain's first link: handled from the outermost verb call above
             continue
-        while obj is not None and obj.type == "parenthesized_expression" and obj.named_children:
-            obj = obj.named_children[0]  # `(new Map()).get('/key')`
+        obj = _unwrap_js_expression(obj)  # `(new Map()).get('/key')`
         if obj is not None and obj.type == "new_expression" and not _is_router_constructor(obj, source):
             continue  # `new Map().get('/key')`: an ordinary call on an instance of a non-router class
         if named and named[0].type == "string":
