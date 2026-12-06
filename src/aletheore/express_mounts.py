@@ -20,6 +20,7 @@ from tree_sitter import Node
 UNKNOWN = "\0unknown"
 _VERBS = ("get", "post", "put", "delete", "patch", "all")
 _ROUTER_FACTORY_NAMES = ("Router", "express.Router")
+_HANDLER_TYPES = frozenset({"arrow_function", "function_expression", "function", "identifier", "member_expression"})
 
 
 def _text(source: bytes, node: Node | None) -> str:
@@ -548,6 +549,9 @@ def extract_routes(
                 continue
             handler_node = named[1] if len(named) > 1 else None
             if method_name in _VERBS:
+                known_router = receiver_node(rel_path, receiver_name) is not None if receiver_name else False
+                if not known_router and (len(named) < 2 or named[-1].type not in _HANDLER_TYPES):
+                    continue
                 emit("ANY" if method_name == "all" else method_name.upper(), path, handler_node, line, receiver_name)
             elif method_name == "use":
                 if (rel_path, n.start_byte) in resolved_sites:

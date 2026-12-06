@@ -217,3 +217,35 @@ def test_module_that_only_mentions_export_and_from_is_not_collected(tmp_path):
 
     assert not _JS_REEXPORT.search(b"module.exports = helper; const x = require('y'); // export and from")
     assert _JS_REEXPORT.search(b"export { a as b } from './x'") and _JS_REEXPORT.search(b"export * from './x'")
+
+
+def test_non_router_get_calls_without_handler_are_ignored(tmp_path):
+    got = _routes(tmp_path, {
+        "a.js": (
+            'import axios from "axios";\n'
+            'async function load() { return axios.get("/api/users"); }\n'
+            'const cache = new Map();\n'
+            'cache.get("/key");\n'
+            'const params = new URLSearchParams(location.search);\n'
+            'params.get("/name");\n'
+            'axios.get("/api/items", { headers: { Accept: "application/json" } });\n'
+            'axios.post("/api/items", payload, { headers: { "Content-Type": "application/json" } });\n'
+        ),
+        "b.js": (
+            'const express = require("express");\n'
+            'const app = express();\n'
+            'app.get("/real", (req, res) => res.send("ok"));\n'
+        ),
+    })
+    assert got == {("GET", "/real")}
+
+
+def test_untracked_receiver_with_handler_is_still_extracted(tmp_path):
+    got = _routes(tmp_path, {
+        "routes.js": (
+            'app.get("/real", handler);\n'
+            'app.post("/items", function(req, res) { res.end(); });\n'
+            'app.put("/items/:id", auth, controller.update);\n'
+        ),
+    })
+    assert got == {("GET", "/real"), ("POST", "/items"), ("PUT", "/items/:id")}
