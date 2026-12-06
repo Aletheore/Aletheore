@@ -98,3 +98,36 @@ $routes->get('after', 'After::index');
         ("GET", "/after", "After::index"),
         ("GET", "/api/users", "Users::index"),
     ]
+
+
+def test_group_options_of_any_shape_keep_the_prefix(tmp_path):
+    code = """<?php
+$opts = ['filter' => 'auth'];
+$routes->group('a', $opts, function ($routes) {
+    $routes->get('one', 'C::one');
+});
+$routes->group('b', ['filter' => ['x' => ['y']]], function ($routes) {
+    $routes->get('two', 'C::two');
+});
+$routes->group('c', ['filter' => 'a]b'], function ($routes) {
+    $routes->get('three', 'C::three');
+});
+"""
+    assert _routes(tmp_path, code) == [
+        ("GET", "/a/one", "C::one"),
+        ("GET", "/b/two", "C::two"),
+        ("GET", "/c/three", "C::three"),
+    ]
+
+
+def test_route_options_as_a_variable_do_not_change_the_handler(tmp_path):
+    code = """<?php
+$opts = ['as' => 'four'];
+$routes->get('four', 'C::four', $opts);
+$routes->match(['get', 'post'], 'five', 'C::five', ['filter' => ['a', 'b']]);
+"""
+    assert _routes(tmp_path, code) == [
+        ("GET", "/five", "C::five"),
+        ("GET", "/four", "C::four"),
+        ("POST", "/five", "C::five"),
+    ]

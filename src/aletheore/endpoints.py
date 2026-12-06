@@ -4063,17 +4063,8 @@ def _extract_slim_routes(source: bytes, rel_path: str) -> list[dict]:
     return entries
 
 
-# A PHP options array such as `['filter' => ['auth', 'admin']]`: one level of nested brackets is allowed.
-_PHP_OPTIONS_ARRAY = r"\[(?:[^\[\]]|\[[^\]]*\])*\]"
-_CODEIGNITER_VERB_ROUTE = re.compile(
-    r"""\$routes->(get|post|put|patch|delete|options|head|add)\(\s*(['"])([^'"]*)\2\s*,\s*([^;)]+?)\s*(?:,\s*""" + _PHP_OPTIONS_ARRAY + r""")?\s*\)"""
-)
-_CODEIGNITER_MATCH_ROUTE = re.compile(
-    r"""\$routes->match\(\s*\[([^\]]+)\]\s*,\s*(['"])([^'"]*)\2\s*,\s*([^;)]+?)\s*(?:,\s*""" + _PHP_OPTIONS_ARRAY + r""")?\s*\)"""
-)
-_CODEIGNITER_GROUP = re.compile(
-    r"""\$routes->group\(\s*(['"])([^'"]*)\1\s*,\s*(?:""" + _PHP_OPTIONS_ARRAY + r"""\s*,\s*)?function\b[^{]*\{"""
-)
+_CODEIGNITER_CALL = re.compile(r"\$routes->(get|post|put|patch|delete|options|head|add|match|group)\(")
+_PHP_QUOTED = re.compile(r"'([^']*)'" + r'|"([^"]*)"')
 
 
 def _codeigniter_join_path(prefix: str, path: str) -> str:
@@ -4136,54 +4127,91 @@ def _php_string_spans(text: str) -> list[tuple[int, int]]:
     return spans
 
 
+def _php_call_end(text: str, open_index: int) -> int:
+    """Index of the `)` closing the `(` at `open_index`, counting brackets and skipping strings; -1 if unbalanced."""
+    depth = 0
+    quote = ""
+    i = open_index
+    while i < len(text):
+        char = text[i]
+        if quote:
+            if char == "\\":
+                i += 2
+                continue
+            if char == quote:
+                quote = ""
+        elif char in "'\"":
+            quote = char
+        elif char in "([{":
+            depth += 1
+        elif char in ")]}":
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return -1
+
+
+def _php_literal(argument: str) -> str | None:
+    match = _PHP_QUOTED.fullmatch(argument.strip())
+    return None if match is None else (match.group(1) if match.group(1) is not None else match.group(2))
+
+
 def _extract_codeigniter_routes(source: bytes, rel_path: str) -> list[dict]:
     """CodeIgniter 4 routes in `Routes.php`: `$routes->get('items', 'Items::index')`, `add`, `match(['get', 'post'], ...)`,
-    and nested `$routes->group('api', function ($routes) { ... })`. Paths have no leading slash in CI4, so `/` is prepended."""
+    and nested `$routes->group('api', [options], function ($routes) { ... })`. Paths have no leading slash in CI4,
+    so `/` is prepended. Calls are read by balanced brackets, so options of any shape (nested arrays, a variable)
+    do not hide a route or a group prefix; text inside string literals is never a route."""
     text = _codeigniter_blank_comments(source.decode(errors="replace"))
     string_spans = _php_string_spans(text)
 
     def in_string(pos: int) -> bool:
         return any(start <= pos <= end for start, end in string_spans)
 
-    groups = [
-        (start, end, m.group(2))
-        for m in _CODEIGNITER_GROUP.finditer(text)
-        if not in_string(m.start())
-        and (start := m.end() - 1) < (end := _php_brace_end(text, start))
-    ]
+    calls: list[tuple[re.Match, list[str]]] = []
+    groups: list[tuple[int, int, str]] = []
+    for match in _CODEIGNITER_CALL.finditer(text):
+        if in_string(match.start()):
+            continue
+        open_index = match.end() - 1
+        close_index = _php_call_end(text, open_index)
+        if close_index < 0:
+            continue
+        args = _php_split_arguments(text[open_index + 1 : close_index])
+        if match.group(1) != "group":
+            calls.append((match, args))
+            continue
+        prefix = _php_literal(args[0]) if args else None
+        if prefix is None or len(args) < 2 or not re.match(r"function\b", args[-1]):
+            continue
+        closure_at = text.rfind(args[-1], open_index, close_index)
+        start = text.find("{", closure_at, close_index)
+        if start >= 0 and start < (end := _php_brace_end(text, start)):
+            groups.append((start, end, prefix))
     entries: list[dict] = []
 
     def group_prefix(pos: int) -> str:
         return "/".join(g[2].strip("/") for g in sorted(groups) if g[0] < pos < g[1] and g[2].strip("/"))
 
-    for match in _CODEIGNITER_VERB_ROUTE.finditer(text):
-        if in_string(match.start()):
+    for match, args in calls:
+        kind = match.group(1)
+        offset = 1 if kind == "match" else 0
+        if len(args) < offset + 2:
             continue
-        verb, path, handler_raw = match.group(1), match.group(3), match.group(4)
-        entries.append(
-            {
-                "method": "ANY" if verb == "add" else verb.upper(),
-                "path": _codeigniter_join_path(group_prefix(match.start()), path),
-                "framework": "codeigniter",
-                "file": rel_path,
-                "line": text.count("\n", 0, match.start()) + 1,
-                "handler": _slim_handler_label(handler_raw),
-                "unresolved": False,
-                "note": None,
-            }
-        )
-
-    for match in _CODEIGNITER_MATCH_ROUTE.finditer(text):
-        if in_string(match.start()):
+        path = _php_literal(args[offset])
+        if path is None:
             continue
-        methods_raw, path, handler_raw = match.group(1), match.group(3), match.group(4)
+        if kind == "match":
+            methods = [m.upper() for m in re.findall(r"""['"]([A-Za-z]+)['"]""", args[0])]
+        else:
+            methods = ["ANY" if kind == "add" else kind.upper()]
         full_path = _codeigniter_join_path(group_prefix(match.start()), path)
         line = text.count("\n", 0, match.start()) + 1
-        handler = _slim_handler_label(handler_raw)
-        for m in re.findall(r"""['"]([A-Za-z]+)['"]""", methods_raw):
+        handler = _slim_handler_label(args[offset + 1])
+        for method in methods:
             entries.append(
                 {
-                    "method": m.upper(),
+                    "method": method,
                     "path": full_path,
                     "framework": "codeigniter",
                     "file": rel_path,
