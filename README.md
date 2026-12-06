@@ -37,6 +37,7 @@
 <p align="center">
   <a href="#quickstart">Run locally</a> ·
   <a href="https://www.aletheore.com/#walkthrough">Watch the walkthrough</a> ·
+  <a href="docs/GLOSSARY.md">Glossary</a> ·
   <a href="#see-the-evidence">Explore the evidence</a>
 </p>
 
