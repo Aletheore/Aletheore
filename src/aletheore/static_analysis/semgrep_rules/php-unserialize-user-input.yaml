@@ -54,4 +54,15 @@ rules:
               metavariable: $FUNC
               regex: '(?i)^\\?unserialize$'
           - pattern-not: $FUNC($DATA, ['allowed_classes' => false])
+          # A variable holding the file() array, passed on directly, is the
+          # same array case as unserialize(file(...)) above.
+          - pattern-not-inside:
+              patterns:
+                - pattern: |
+                    $LINES = $READ(...);
+                    ...
+                    $FUNC($LINES, ...);
+                - metavariable-regex:
+                    metavariable: $READ
+                    regex: '(?i)^\\?file$'
           - focus-metavariable: $DATA

@@ -85,3 +85,6 @@ $input = 'php://input';
 unserialize(file_get_contents($input));
 // ruleid: php-unserialize-user-input
 unserialize(file_get_contents('php://' . 'input'));
+$array_lines = file('php://input');
+// ok: php-unserialize-user-input
+unserialize($array_lines);
