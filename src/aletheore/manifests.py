@@ -22,7 +22,7 @@ from aletheore.scanner.detect import IGNORED_DIRS, _nested_git_roots, git_visibl
 MANIFEST_FILENAMES = frozenset(
     {
         "package.json", "package-lock.json",
-        "requirements.txt", "pyproject.toml",
+        "requirements.txt", "pyproject.toml", "poetry.lock", "uv.lock",
         "go.mod",
         "Cargo.toml", "Cargo.lock",
         "pom.xml",

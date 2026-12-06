@@ -39,6 +39,19 @@ def test_categorize_license_recognizes_permissive_spdx_identifiers_missing_from_
     assert categorize_license("WTFPL") == "permissive"  # truncate-utf8-bytes
 
 
+def test_categorize_license_recognizes_public_domain_dedications_as_permissive():
+    assert categorize_license("CC0-1.0") == "permissive"
+    assert categorize_license("Public Domain") == "permissive"
+    assert categorize_license("Public-Domain") == "permissive"
+    assert categorize_license("PublicDomain") == "permissive"
+
+
+def test_categorize_license_keeps_no_grant_markers_unknown():
+    # "no license grant" and "look at the file" are not public domain.
+    assert categorize_license("UNLICENSED") == "unknown"
+    assert categorize_license("SEE LICENSE IN LICENSE.txt") == "unknown"
+
+
 def test_categorize_license_recognizes_strong_copyleft():
     assert categorize_license("GPL v3") == "copyleft-strong"
     assert categorize_license("GNU General Public License v2") == "copyleft-strong"

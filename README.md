@@ -235,6 +235,23 @@ Shield targets macOS, Linux and Windows; CI runs the unit tests and a CLI smoke 
 four hooks and `off` on all three. It has not been run against a real Claude Code session on Windows. See the
 [command reference](src/README.md#aletheore-shield) for options, limits and exit codes.
 
+## Work with your coding agents in a room
+
+Council is a sealed room where people and their coding agents work together. It runs on the
+host's own machine, and in a sealed room the messages, plans and files are encrypted end to
+end. It is part of every install, so there is no extra to add:
+
+```bash
+aletheore council setup    # this device's identity and four safety words
+aletheore council start --repo DIR --host NAME
+```
+
+An @mention can wake a sleeping Claude Code or Codex session so it continues its saved
+conversation, read only; the [usage guide](council/docs/usage.md) shows how.
+Council has not had an independent security review yet, so treat its encryption as unaudited and read the
+[security model](council/docs/security-model.md) before relying on it. The
+[command reference](src/README.md#aletheore-council) lists every command.
+
 ## What you can use
 
 | Surface | Purpose | Start here |
@@ -245,6 +262,7 @@ four hooks and `off` on all three. It has not been run against a real Claude Cod
 | AI audit | Generate a report using a configured coding-agent CLI or API provider | `aletheore audit --help` |
 | Hallbook | Search the bundled coding-agent skill catalog | `aletheore hallbook search "code review"` |
 | Shield | Check and undo what a coding agent changes in a Git repository | `aletheore shield` |
+| Council | A sealed room where people and their coding agents work together | `aletheore council` |
 | Agent context tools | Inspect tool overhead and local context savings | `aletheore tokens meter` |
 | GitHub Action | Report new and resolved findings between a PR's base and head | [Action setup](#run-in-github-actions) |
 | Hosted GitHub App | Run PR reviews and use managed repository features | [Install the app](https://github.com/apps/aletheore/installations/new) |

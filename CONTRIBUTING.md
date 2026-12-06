@@ -13,6 +13,20 @@ You don't need to open an issue first. To send a PR:
 2. Sign off every commit (`git commit -s`) to certify the
    [Developer Certificate of Origin](https://developercertificate.org/). That is
    the only paperwork needed.
+3. Read the Aletheore review. Within a few minutes of opening the PR, the
+   `aletheore` bot posts a review summary and inline comments. Go through every
+   inline comment before you ask for a human review:
+   - If the finding is real, fix it and push. The bot marks a comment as no
+     longer detected once the code changes.
+   - If it is a false positive, reply `/dismiss` in that comment's own thread
+     (not as a separate top-level PR comment), with a short reason after it,
+     for example `/dismiss this path is only reached in tests`. Aletheore
+     won't raise that finding again on this repo, so only dismiss when you are
+     sure it is wrong; if you are unsure, say so in the thread and we will
+     look.
+
+   A PR with unaddressed bot findings usually gets sent back for them first,
+   so doing this up front saves a round trip.
 
 ## Running the tests
 

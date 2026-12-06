@@ -10,10 +10,11 @@ INVOCATION_TIMEOUT_SECONDS = 600
 
 class MistralVibeAdapter(AgentAdapter):
     name = "mistral-vibe"
+    executable = "mistral-vibe"
     requires_consent = False
 
     def is_available(self) -> bool:
-        return shutil.which("mistral-vibe") is not None
+        return shutil.which(self.executable) is not None
 
     def invoke(self, instruction: str, cwd: str) -> str:
         # Resolved to an absolute path, not the bare "mistral-vibe" name: cwd
