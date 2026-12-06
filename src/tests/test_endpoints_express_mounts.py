@@ -314,10 +314,46 @@ def test_http_client_calls_with_identifier_second_argument_are_not_reported_as_r
             'directApi.get("/f/direct", cfg);\n'
             'reassignedApi.post("/f/reassigned", data);\n'
             'reassignedDirect.get("/f/reassigned-direct", cfg);\n'
-            'this.axios.get("/member/this-axios", handler);\n'
-            'foo.axios.post("/member/foo-axios", data);\n'
             'axios.instance.get("/member/axios-instance", cfg);\n'
-            'this.services.ky.post("/member/nested", payload);\n'
+            'const delayedDerived = lateClient.something.create();\n'
+            'const lateClient = axios.create();\n'
+            'const standbyHttp = this.$http.something.create();\n'
+            'delayedDerived.get("/f/delayed-derived", cfg);\n'
+            'standbyHttp.post("/f/standby-http", data);\n'
+            'const makeFromAxios = axios.create;\n'
+            'const makeAlias = makeFromAxios;\n'
+            'const viaAlias1 = makeFromAxios();\n'
+            'const viaAlias2 = makeAlias();\n'
+            'viaAlias1.get("/f/alias1", handler);\n'
+            'viaAlias2.post("/f/alias2", data);\n'
+            'const chainedClient = axios.create().extend({ timeout: 500 });\n'
+            'const requireCalled = require("axios")();\n'
+            'const requireDefaultCreate = require("axios").default.create();\n'
+            'chainedClient.get("/f/chained", cfg);\n'
+            'requireCalled.post("/f/req-called", data);\n'
+            'requireDefaultCreate.put("/f/req-default-create", payload);\n'
+            'class ApiService {\n'
+            '  constructor() {\n'
+            '    this.api = axios.create();\n'
+            '    this.$http = require("axios");\n'
+            '  }\n'
+            '  call() {\n'
+            '    this.api.get("/f/this-api", data);\n'
+            '    this.$http.delete("/f/this-http-assigned", opts);\n'
+            '  }\n'
+            '}\n'
+            'exports.api = axios.create();\n'
+            'exports.api.post("/f/exports-api", payload);\n'
+        ),
+        "member_routes.ts": (
+            'class Handler {\n'
+            '  handle(ctx, obj) {\n'
+            '    this.request.get("/real-this-request", handler);\n'
+            '    ctx.axios.post("/real-ctx-axios", data);\n'
+            '    const req = obj.request.create();\n'
+            '    req.get("/real-obj-request-create", handler);\n'
+            '  }\n'
+            '}\n'
         ),
     })
     assert got == {
@@ -325,4 +361,7 @@ def test_http_client_calls_with_identifier_second_argument_are_not_reported_as_r
         ("POST", "/real-router-named-request"),
         ("GET", "/local-import"),
         ("GET", "/unbound-items"),
+        ("GET", "/real-this-request"),
+        ("POST", "/real-ctx-axios"),
+        ("GET", "/real-obj-request-create"),
     }
