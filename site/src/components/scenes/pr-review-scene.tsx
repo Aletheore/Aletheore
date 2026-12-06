@@ -26,7 +26,7 @@ function Diff({ scan }: { scan?: boolean }) {
 }
 
 function Stage({ step }: { step: number }) {
-  const id = prSteps[step].id;
+  const id = prSteps[Math.min(Math.max(step, 0), prSteps.length - 1)].id;
   return (
     <Card key={id} className="pr-stage">
       <div className="flex items-center gap-2 border-b border-line px-4 py-2.5 font-display text-[11.5px] text-muted">

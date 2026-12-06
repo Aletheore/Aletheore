@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ChevronDown, Menu } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -14,6 +14,16 @@ export function Header() {
   const [followOpen, setFollowOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const moreRef = useRef<HTMLDivElement>(null);
+  const moreButton = useRef<HTMLButtonElement>(null);
+  const lastPointer = useRef("");
+
+  useEffect(() => {
+    if (!moreOpen) return;
+    const close = (e: PointerEvent) => { if (!moreRef.current?.contains(e.target as Node)) setMoreOpen(false); };
+    document.addEventListener("pointerdown", close);
+    return () => document.removeEventListener("pointerdown", close);
+  }, [moreOpen]);
 
   useEffect(() => {
     const update = () => setScrolled(window.scrollY > 40);
@@ -36,16 +46,17 @@ export function Header() {
             <Link key={l.href} href={l.href} prefetch={prefetchFor(l.href)} className="text-muted hover:text-ink">{l.label}</Link>
           ))}
           <div
+            ref={moreRef}
             className="relative"
             onPointerEnter={(e) => { if (e.pointerType === "mouse") setMoreOpen(true); }}
-            onPointerLeave={(e) => { if (e.pointerType === "mouse") setMoreOpen(false); }}
+            onPointerLeave={(e) => { if (e.pointerType === "mouse" && !e.currentTarget.contains(document.activeElement)) setMoreOpen(false); }}
             onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setMoreOpen(false); }}
-            onKeyDown={(e) => { if (e.key === "Escape") setMoreOpen(false); }}
+            onKeyDown={(e) => { if (e.key === "Escape") { setMoreOpen(false); moreButton.current?.focus(); } }}
           >
-            <button onClick={(e) => { const mouse = (e.nativeEvent as PointerEvent).pointerType === "mouse"; setMoreOpen(mouse ? true : (o) => !o); }} className="inline-flex items-center gap-1 text-muted hover:text-ink" aria-haspopup="true" aria-expanded={moreOpen}>
+            <button ref={moreButton} onPointerDown={(e) => { lastPointer.current = e.pointerType; }} onClick={() => { const mouse = lastPointer.current === "mouse"; lastPointer.current = ""; setMoreOpen(mouse ? true : (o) => !o); }} className="inline-flex items-center gap-1 text-muted hover:text-ink" aria-haspopup="true" aria-expanded={moreOpen}>
               More <ChevronDown className={cn("size-3.5 transition-transform", moreOpen && "rotate-180")} aria-hidden="true" />
             </button>
-            <div className={cn("absolute right-0 top-full z-50 pt-3 transition-opacity", moreOpen ? "visible opacity-100" : "invisible opacity-0")}>
+            <div className={cn("absolute right-0 top-full z-50 pt-3 transition-[opacity,visibility] duration-150", moreOpen ? "visible opacity-100" : "invisible opacity-0")}>
               <div className="flex min-w-[170px] flex-col border border-line bg-paper p-1.5 shadow-[0_12px_34px_rgba(0,0,0,0.5)]">
                 {moreLinks.map((l) =>
                   l.external ? (

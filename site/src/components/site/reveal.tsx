@@ -12,6 +12,7 @@ export function Reveal({ children, className, delay = 0 }: { children: React.Rea
   useEffect(() => {
     const el = ref.current;
     if (!el || reduced) return;
+    if (typeof IntersectionObserver === "undefined") { const raf = requestAnimationFrame(() => setSeen(true)); return () => cancelAnimationFrame(raf); }
     const io = new IntersectionObserver(([e]) => { if (e.isIntersecting) { setSeen(true); io.disconnect(); } }, { threshold: 0.15 });
     io.observe(el);
     return () => io.disconnect();
