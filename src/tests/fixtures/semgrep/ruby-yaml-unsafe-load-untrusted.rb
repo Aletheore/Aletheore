@@ -90,3 +90,18 @@ def unsafe_load_a_constant
   # ok: ruby-yaml-unsafe-load-untrusted
   YAML.unsafe_load(DEFAULTS)
 end
+
+def unsafe_load_from_request_params
+  # ruleid: ruby-yaml-unsafe-load-untrusted
+  YAML.unsafe_load(request.params[:config])
+end
+
+def unsafe_load_from_request_get
+  # ruleid: ruby-yaml-unsafe-load-untrusted
+  YAML.unsafe_load(request.GET["config"])
+end
+
+def plain_load_from_request_post
+  # ruleid: ruby-yaml-load-untrusted
+  YAML.load(request.POST["config"])
+end
