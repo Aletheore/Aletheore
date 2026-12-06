@@ -4487,6 +4487,173 @@ def _extract_slim_routes(source: bytes, rel_path: str) -> list[dict]:
     return entries
 
 
+_CODEIGNITER_CALL = re.compile(r"\$routes->(get|post|put|patch|delete|options|head|add|match|group)\(")
+_PHP_QUOTED = re.compile(r"'([^']*)'" + r'|"([^"]*)"')
+
+
+def _codeigniter_join_path(prefix: str, path: str) -> str:
+    parts = [p.strip("/") for p in (prefix, path) if p and p.strip("/")]
+    return "/" + "/".join(parts) if parts else "/"
+
+
+def _codeigniter_blank_comments(text: str) -> str:
+    """Blank PHP `//`, `#` (outside `#[` attributes), and `/* ... */` comments while preserving string literals and newlines."""
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    quote = ""
+    while i < n:
+        ch = text[i]
+        if quote:
+            out.append(ch)
+            if ch == "\\" and i + 1 < n:
+                out.append(text[i + 1])
+                i += 2
+                continue
+            if ch == quote:
+                quote = ""
+            i += 1
+        elif ch in ("'", '"'):
+            quote = ch
+            out.append(ch)
+            i += 1
+        elif text.startswith("//", i) or (ch == "#" and not text.startswith("#[", i)):
+            while i < n and text[i] != "\n":
+                out.append(" ")
+                i += 1
+        elif text.startswith("/*", i):
+            while i < n and not text.startswith("*/", i):
+                out.append("\n" if text[i] == "\n" else " ")
+                i += 1
+            if i < n:
+                out.extend((" ", " "))
+                i += 2
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out)
+
+
+def _php_string_spans(text: str) -> list[tuple[int, int]]:
+    """`(start, end)` index pairs of the single- and double-quoted string literals in `text` (comments already blanked)."""
+    spans: list[tuple[int, int]] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        if text[i] in "'\"":
+            quote = text[i]
+            start = i
+            i += 1
+            while i < n and text[i] != quote:
+                i += 2 if text[i] == "\\" else 1
+            spans.append((start, min(i, n - 1)))
+        i += 1
+    return spans
+
+
+def _php_call_end(text: str, open_index: int) -> int:
+    """Index of the `)` closing the `(` at `open_index`, counting brackets and skipping strings; -1 if unbalanced."""
+    depth = 0
+    quote = ""
+    i = open_index
+    while i < len(text):
+        char = text[i]
+        if quote:
+            if char == "\\":
+                i += 2
+                continue
+            if char == quote:
+                quote = ""
+        elif char in "'\"":
+            quote = char
+        elif char in "([{":
+            depth += 1
+        elif char in ")]}":
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return -1
+
+
+def _php_literal(argument: str) -> str | None:
+    match = _PHP_QUOTED.fullmatch(argument.strip())
+    return None if match is None else (match.group(1) if match.group(1) is not None else match.group(2))
+
+
+def _extract_codeigniter_routes(source: bytes, rel_path: str) -> list[dict]:
+    """CodeIgniter 4 routes in `Routes.php`: `$routes->get('items', 'Items::index')`, `add`, `match(['get', 'post'], ...)`,
+    and nested `$routes->group('api', [options], function ($routes) { ... })`. Paths have no leading slash in CI4,
+    so `/` is prepended. Calls are read by balanced brackets, so options of any shape (nested arrays, a variable)
+    do not hide a route or a group prefix; text inside string literals is never a route."""
+    text = _codeigniter_blank_comments(source.decode(errors="replace"))
+    string_spans = _php_string_spans(text)
+
+    def in_string(pos: int) -> bool:
+        return any(start <= pos <= end for start, end in string_spans)
+
+    calls: list[tuple[re.Match, list[str]]] = []
+    groups: list[tuple[int, int, str]] = []
+    for match in _CODEIGNITER_CALL.finditer(text):
+        if in_string(match.start()):
+            continue
+        open_index = match.end() - 1
+        close_index = _php_call_end(text, open_index)
+        if close_index < 0:
+            continue
+        args = _php_split_arguments(text[open_index + 1 : close_index])
+        if match.group(1) != "group":
+            calls.append((match, args))
+            continue
+        prefix = _php_literal(args[0]) if args else None
+        closure = re.match(r"(?:static\s+)?(function|fn)\b", args[-1]) if len(args) >= 2 else None
+        if prefix is None or closure is None:
+            continue
+        closure_at = text.rfind(args[-1], open_index, close_index)
+        if closure.group(1) == "fn":
+            # `fn ($routes) => $routes->get(...)`: the body runs from `=>` to the end of the call.
+            start, end = text.find("=>", closure_at, close_index), close_index
+        else:
+            start = text.find("{", closure_at, close_index)
+            end = _php_brace_end(text, start) if start >= 0 else -1
+        if 0 <= start < end:
+            groups.append((start, end, prefix))
+    entries: list[dict] = []
+
+    def group_prefix(pos: int) -> str:
+        return "/".join(g[2].strip("/") for g in sorted(groups) if g[0] < pos < g[1] and g[2].strip("/"))
+
+    for match, args in calls:
+        kind = match.group(1)
+        offset = 1 if kind == "match" else 0
+        if len(args) < offset + 2:
+            continue
+        path = _php_literal(args[offset])
+        if path is None:
+            continue
+        if kind == "match":
+            methods = [m.upper() for m in re.findall(r"""['"]([A-Za-z]+)['"]""", args[0])]
+        else:
+            methods = ["ANY" if kind == "add" else kind.upper()]
+        full_path = _codeigniter_join_path(group_prefix(match.start()), path)
+        line = text.count("\n", 0, match.start()) + 1
+        handler = _slim_handler_label(args[offset + 1])
+        for method in methods:
+            entries.append(
+                {
+                    "method": method,
+                    "path": full_path,
+                    "framework": "codeigniter",
+                    "file": rel_path,
+                    "line": line,
+                    "handler": handler,
+                    "unresolved": False,
+                    "note": None,
+                }
+            )
+    return entries
+
+
 def _slim_handler_label(raw: str | None) -> str:
     if not raw:
         return "unknown"
@@ -5576,6 +5743,8 @@ def map_api_endpoints(
                 endpoints.extend(_extract_symfony_routes(source, rel_path))
             if b"Slim\\" in source or b"Slim/" in source:
                 endpoints.extend(_extract_slim_routes(source, rel_path))
+            if path.name == "Routes.php" or b"CodeIgniter" in source:
+                endpoints.extend(_extract_codeigniter_routes(source, rel_path))
         elif suffix == ".cs":
             source = read_bytes_or_none(path)
             if source is None:
