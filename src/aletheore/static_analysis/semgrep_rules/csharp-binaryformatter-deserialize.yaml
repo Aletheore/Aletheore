@@ -41,3 +41,9 @@ rules:
                 - pattern: |
                     $TYPE $FMT = new System.Runtime.Serialization.Formatters.Binary.BinaryFormatter(...);
                     ...
+                - pattern: |
+                    $FMT = new BinaryFormatter(...);
+                    ...
+                - pattern: |
+                    $FMT = new System.Runtime.Serialization.Formatters.Binary.BinaryFormatter(...);
+                    ...

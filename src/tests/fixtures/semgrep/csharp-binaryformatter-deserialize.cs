@@ -40,6 +40,14 @@ namespace Demo
             return typedFormatter.Deserialize(stream);
         }
 
+        public object AssignedLocalVariable(Stream stream)
+        {
+            BinaryFormatter assigned;
+            assigned = new BinaryFormatter();
+            // ruleid: csharp-binaryformatter-deserialize
+            return assigned.Deserialize(stream);
+        }
+
         public void SafeSerialize(Stream stream, object payload)
         {
             // ok: csharp-binaryformatter-deserialize
