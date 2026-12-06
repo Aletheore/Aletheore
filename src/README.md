@@ -428,6 +428,14 @@ Clears the locally saved managed-audit token. Safe to run even if not currently 
 Prints the installed version, whether a newer one is available on PyPI, and - if a
 managed-audit token is saved - who it's logged in as and which plan that installation is on.
 
+### `aletheore doctor`
+
+Reports what Aletheore can find on this machine: the Python version, git, each agent CLI
+(`claude`, `opencode`, `codex`, `mistral-vibe`, `grok-build`, `gemini-cli`) and each optional scanner
+(Semgrep, gosec, Bandit, Trivy, PMD, Bearer, Joern, SonarScanner), with the resolved path of what was
+found and an install hint for each missing scanner. It only locates executables: nothing is run, no
+network calls are made, and the exit code is always 0. `--json` prints the same report as JSON.
+
 ### Crash reporting
 
 If the CLI itself crashes with an unhandled exception, it sends a crash report so bugs that only show up
