@@ -5812,6 +5812,8 @@ def _read_and_parse(path: Path, parser: Parser, ts_language: Language) -> tuple[
         source = _csharp_blank_header_directives(source)
     elif path.suffix == ".svelte":
         # Keep script code at its original byte offsets and line numbers.
+        # A literal </script> ends a Svelte script block even inside a JS string.
+        # Escape the slash in string literals to avoid closing the block.
         masked = bytearray(re.sub(rb"[^\r\n]+", lambda m: b" " * len(m[0]), source))
         blocks = re.finditer(
             rb"<!--.*?-->|<style\b[^>]*>.*?</style\s*>|"

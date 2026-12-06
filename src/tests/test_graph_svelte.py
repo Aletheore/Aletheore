@@ -40,3 +40,19 @@ def test_svelte_preserves_function_line_number(tmp_path):
     lines = {fn["name"]: fn["start_line"] for fn in card["symbols"]["functions"]}
 
     assert lines["greet"] == 4
+
+
+def test_svelte_import_after_escaped_script_end(tmp_path):
+    (tmp_path / "helper.ts").write_text("export const label = 'Hello';\n")
+    (tmp_path / "Card.svelte").write_text(
+        "<script>\n"
+        "const closingTag = '<\\/script>';\n"
+        "import { label } from './helper';\n"
+        "</script>\n"
+        "<p>{label}</p>\n"
+    )
+
+    modules, _, _ = build_module_graph(tmp_path)
+    card = next(module for module in modules if module["path"] == "Card.svelte")
+
+    assert "helper.ts" in card["imports"]
