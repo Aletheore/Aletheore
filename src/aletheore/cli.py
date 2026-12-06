@@ -35,6 +35,7 @@ from aletheore.adapters.amp_cli import AmpCliAdapter
 from aletheore.adapters.anthropic_native import AnthropicAdapter
 from aletheore.adapters.claude_code import AdapterInvocationError, ClaudeCodeAdapter
 from aletheore.adapters.codex_cli import CodexCliAdapter
+from aletheore.adapters.cursor_agent import CursorAgentAdapter
 from aletheore.adapters.gemini_cli import GeminiCliAdapter
 from aletheore.adapters.grok_build import GrokBuildAdapter
 from aletheore.adapters.mistral_vibe import MistralVibeAdapter
@@ -123,6 +124,7 @@ KNOWN_ADAPTERS = [
     ),
     GrokBuildAdapter(),
     AmpCliAdapter(),
+    CursorAgentAdapter(),
     OpenAICompatibleAdapter(
         name="ollama",
         base_url="http://localhost:11434/v1",
