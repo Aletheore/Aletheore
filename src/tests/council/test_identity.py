@@ -60,15 +60,21 @@ def test_keystore_file_is_private(tmp_path):
         assert stat.S_IMODE((tmp_path / "keys").stat().st_mode) == 0o700
 
 
-def test_windows_acl_names_the_account_with_its_domain(tmp_path, monkeypatch):
-    # A user whose name is also the computer's name (user "sam" on a PC named "SAM"): icacls reads a bare "sam" as the computer, so the
-    # grant must say SAM\sam or the owner is locked out of the key file they just made.
+def test_windows_acl_is_granted_to_the_process_account_by_its_sid(tmp_path, monkeypatch):
+    # A name can be read as something else: for a user "sam" on a PC named "SAM", icacls takes a bare "sam" to be the computer, and the
+    # owner was locked out of the key file they had just made. The SID of the account the process runs as cannot be misread, and it does
+    # not depend on USERNAME or USERDOMAIN being set, or being right, in the environment.
     calls = []
-    monkeypatch.setenv("USERNAME", "sam")
-    monkeypatch.setenv("USERDOMAIN", "SAM")
-    monkeypatch.setattr(identity.subprocess, "run", lambda argv, **kw: calls.append(argv))
+
+    def run(argv, **kw):
+        calls.append(argv)
+        return identity.subprocess.CompletedProcess(argv, 0, stdout='"SAM\\sám","S-1-5-21-1-2-3-1001"\r\n'.encode("cp1252"))
+
+    monkeypatch.delenv("USERNAME", raising=False)
+    monkeypatch.delenv("USERDOMAIN", raising=False)
+    monkeypatch.setattr(identity.subprocess, "run", run)
     identity._restrict_windows(tmp_path / "device.key")  # noqa: SLF001 (the grant is what the test is about)
-    assert calls == [["icacls", str(tmp_path / "device.key"), "/inheritance:r", "/grant:r", "SAM\\sam:F"]]
+    assert calls[-1] == ["icacls", str(tmp_path / "device.key"), "/inheritance:r", "/grant:r", "*S-1-5-21-1-2-3-1001:F"]
 
 
 def test_corrupt_key_file_is_reported_not_replaced(tmp_path):

@@ -130,12 +130,12 @@ def _check_name(name: str) -> str:
 
 
 def _restrict_windows(path: Path) -> None:
-    # The account is named with its domain. A bare name that is also the computer's name (user "sam" on a PC named "SAM") makes icacls
-    # grant the computer instead of the user, and the owner can then no longer read their own key.
-    user = os.environ.get("USERNAME", "")
-    domain = os.environ.get("USERDOMAIN", "")
-    account = f"{domain}\\{user}" if domain else user
-    subprocess.run(["icacls", str(path), "/inheritance:r", "/grant:r", f"{account}:F"], check=True, capture_output=True)  # nosec B603, B607 - argument list, no shell, no user-controlled program; found on PATH on purpose
+    # The grant goes to the account this process runs as, by its SID. A name can be read as something else: a user name that is also the
+    # computer's name (user "sam" on a PC named "SAM") makes icacls grant the computer, and the owner can then no longer read their own key.
+    # whoami prints "domain\user","S-1-5-..."; the name may not be ASCII, the SID always is.
+    who = subprocess.run(["whoami", "/user", "/fo", "csv", "/nh"], check=True, capture_output=True).stdout  # nosec B603, B607 - argument list, no shell, no user-controlled program; found on PATH on purpose
+    sid = who.strip().rsplit(b",", 1)[-1].strip(b'"').decode("ascii")
+    subprocess.run(["icacls", str(path), "/inheritance:r", "/grant:r", f"*{sid}:F"], check=True, capture_output=True)  # nosec B603, B607 - argument list, no shell, no user-controlled program; found on PATH on purpose
 
 
 def _write_private(path: Path, data: bytes, exclusive: bool = True) -> None:
