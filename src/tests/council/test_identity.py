@@ -104,6 +104,15 @@ def test_a_key_that_cannot_be_made_private_is_not_left_on_disk(tmp_path, monkeyp
     assert list((tmp_path / "keys").glob("*.key")) == []
 
 
+@pytest.mark.skipif(os.name != "nt", reason="the access list is set this way only on Windows")
+def test_the_key_is_written_only_after_its_file_is_made_private(tmp_path, monkeypatch):
+    seen = []
+    monkeypatch.setattr(identity, "_restrict_windows", lambda path: seen.append(path.read_bytes()))
+    Keystore(tmp_path / "keys").load_or_create("device")
+    assert seen == [b""]  # the file was still empty when its access was set
+    assert next((tmp_path / "keys").glob("*.key")).read_bytes() != b""
+
+
 def test_corrupt_key_file_is_reported_not_replaced(tmp_path):
     ks = Keystore(tmp_path)
     ks.load_or_create("device")

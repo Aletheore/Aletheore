@@ -146,17 +146,13 @@ def _write_private(path: Path, data: bytes, exclusive: bool = True) -> None:
     fd = os.open(path, flags, 0o600)
     try:
         with os.fdopen(fd, "wb") as f:
+            if os.name == "nt":
+                _restrict_windows(path)  # while the file is still empty: the key is never on disk with the access its folder hands down
             f.write(data)
-    except BaseException:
+    except BaseException:  # this also covers a file that could not be made private: it is not kept, or the next run would load it as if it were
         path.unlink(missing_ok=True)
         raise
-    if os.name == "nt":
-        try:
-            _restrict_windows(path)
-        except BaseException:  # a key that could not be made private is not kept: the next run would load it as if it were
-            path.unlink(missing_ok=True)
-            raise
-    else:
+    if os.name != "nt":
         os.chmod(path, 0o600)
 
 
