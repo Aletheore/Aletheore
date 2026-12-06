@@ -1,0 +1,58 @@
+rules:
+  - id: java-object-input-stream-untrusted
+    languages: [java]
+    severity: ERROR
+    metadata:
+      category: security
+      cwe:
+        "CWE-502: Deserialization of Untrusted Data"
+      confidence: LOW
+      references:
+        - https://cheatsheetseries.owasp.org/cheatsheets/Deserialization_Cheat_Sheet.html
+        - https://owasp.org/www-community/vulnerabilities/Deserialization_of_untrusted_data
+    message: >
+      ObjectInputStream.readObject() on data from an HTTP request or multipart
+      upload can instantiate arbitrary Java gadget chains and lead to remote
+      code execution. Prefer JSON or another data-only format, or configure an
+      ObjectInputFilter allowlist before deserializing. This is a structural
+      check: it matches inline request/upload stream sources and local
+      ObjectInputStream bindings, so deeper dataflow across helper methods is
+      not tracked.
+    patterns:
+      - pattern-either:
+          - pattern: new ObjectInputStream($STREAM).readObject()
+          - pattern: new java.io.ObjectInputStream($STREAM).readObject()
+          - patterns:
+              - pattern-inside: |
+                  $TYPE $OIS = new ObjectInputStream($STREAM);
+                  ...
+              - pattern: $OIS.readObject()
+          - patterns:
+              - pattern-inside: |
+                  $TYPE $OIS = new java.io.ObjectInputStream($STREAM);
+                  ...
+              - pattern: $OIS.readObject()
+          - patterns:
+              - pattern-inside: |
+                  try ($TYPE $OIS = new ObjectInputStream($STREAM)) {
+                    ...
+                  }
+              - pattern: $OIS.readObject()
+          - patterns:
+              - pattern-inside: |
+                  try ($TYPE $OIS = new java.io.ObjectInputStream($STREAM)) {
+                    ...
+                  }
+              - pattern: $OIS.readObject()
+      - metavariable-pattern:
+          metavariable: $STREAM
+          patterns:
+            - pattern-either:
+                - pattern: $SOURCE.getInputStream()
+    paths:
+      exclude:
+        - "**/*Test.java"
+        - "**/*Tests.java"
+        - "**/Test*.java"
+        - "**/test/**"
+        - "**/tests/**"
