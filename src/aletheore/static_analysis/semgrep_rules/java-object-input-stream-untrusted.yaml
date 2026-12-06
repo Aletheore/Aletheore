@@ -1,7 +1,7 @@
 rules:
   - id: java-object-input-stream-untrusted
     languages: [java]
-    severity: ERROR
+    severity: WARNING
     metadata:
       category: security
       cwe:
@@ -11,44 +11,34 @@ rules:
         - https://cheatsheetseries.owasp.org/cheatsheets/Deserialization_Cheat_Sheet.html
         - https://owasp.org/www-community/vulnerabilities/Deserialization_of_untrusted_data
     message: >
-      ObjectInputStream.readObject() on data from an HTTP request or multipart
-      upload can instantiate arbitrary Java gadget chains and lead to remote
-      code execution. Prefer JSON or another data-only format, or configure an
-      ObjectInputFilter allowlist before deserializing. This is a structural
-      check: it matches inline request/upload stream sources and local
-      ObjectInputStream bindings, so deeper dataflow across helper methods is
-      not tracked.
-    patterns:
+      ObjectInputStream.readObject() on data from an HTTP request, multipart
+      upload, or socket can instantiate arbitrary Java gadget chains and lead to
+      remote code execution. Prefer JSON or another data-only format, or
+      configure an ObjectInputFilter allowlist before deserializing.
+    mode: taint
+    pattern-sources:
       - pattern-either:
-          - pattern: new ObjectInputStream($STREAM).readObject()
-          - pattern: new java.io.ObjectInputStream($STREAM).readObject()
-          - patterns:
-              - pattern-inside: |
-                  $TYPE $OIS = new ObjectInputStream($STREAM);
-                  ...
-              - pattern: $OIS.readObject()
-          - patterns:
-              - pattern-inside: |
-                  $TYPE $OIS = new java.io.ObjectInputStream($STREAM);
-                  ...
-              - pattern: $OIS.readObject()
-          - patterns:
-              - pattern-inside: |
-                  try ($TYPE $OIS = new ObjectInputStream($STREAM)) {
-                    ...
-                  }
-              - pattern: $OIS.readObject()
-          - patterns:
-              - pattern-inside: |
-                  try ($TYPE $OIS = new java.io.ObjectInputStream($STREAM)) {
-                    ...
-                  }
-              - pattern: $OIS.readObject()
-      - metavariable-pattern:
-          metavariable: $STREAM
-          patterns:
-            - pattern-either:
-                - pattern: $SOURCE.getInputStream()
+          - pattern: (HttpServletRequest $REQ).getInputStream()
+          - pattern: (javax.servlet.http.HttpServletRequest $REQ).getInputStream()
+          - pattern: (jakarta.servlet.http.HttpServletRequest $REQ).getInputStream()
+          - pattern: (ServletRequest $REQ).getInputStream()
+          - pattern: (javax.servlet.ServletRequest $REQ).getInputStream()
+          - pattern: (jakarta.servlet.ServletRequest $REQ).getInputStream()
+          - pattern: (Part $PART).getInputStream()
+          - pattern: (javax.servlet.http.Part $PART).getInputStream()
+          - pattern: (jakarta.servlet.http.Part $PART).getInputStream()
+          - pattern: (MultipartFile $FILE).getInputStream()
+          - pattern: (org.springframework.web.multipart.MultipartFile $FILE).getInputStream()
+          - pattern: (MultipartFile $FILE).getBytes()
+          - pattern: (org.springframework.web.multipart.MultipartFile $FILE).getBytes()
+          - pattern: (Socket $SOCK).getInputStream()
+          - pattern: (java.net.Socket $SOCK).getInputStream()
+    pattern-sinks:
+      - pattern-either:
+          - pattern: (ObjectInputStream $OIS).readObject(...)
+          - pattern: (java.io.ObjectInputStream $OIS).readObject(...)
+          - pattern: new ObjectInputStream($STREAM).readObject(...)
+          - pattern: new java.io.ObjectInputStream($STREAM).readObject(...)
     paths:
       exclude:
         - "**/*Test.java"
