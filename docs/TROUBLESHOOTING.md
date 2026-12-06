@@ -45,8 +45,11 @@ respectively. The names `gemini` and `grok` select API adapters instead.
 
 For a local Ollama installation, run `ollama list` to check the server and
 available models. If the server is not running, start the Ollama application
-or run `ollama serve` in a separate terminal. If the default audit model is
-missing, run `ollama pull llama3.1:8b`. Then run
+or run `ollama serve` in a separate terminal. If the audit model is missing,
+check the Ollama entry in `KNOWN_ADAPTERS` in
+[`aletheore/cli.py`](../src/aletheore/cli.py) for your installed version.
+For this version, the default is `llama3.1:8b`, so run
+`ollama pull llama3.1:8b`. Then run
 `aletheore audit --agent ollama`.
 
 If you only need the evidence, run `aletheore scan`, which does not
