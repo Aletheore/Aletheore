@@ -1,3 +1,4 @@
+import json
 import re
 from pathlib import Path
 
@@ -1089,6 +1090,88 @@ def _extract_sveltekit_routes(rel_path: str, source: bytes, repo_path: Path) -> 
             "note": None,
         }
         for method, line in sorted(found.items())
+    ]
+
+
+_NUXT_SERVER = re.compile(r"^((?:[^/]+/)*?)server/(api|routes)/([^/]+(?:/[^/]+)*)\.(?:ts|js|mts|mjs|cts|cjs)$")
+_NUXT_HTTP_METHODS = {m.lower() for m in _HTTP_METHODS}
+
+
+def _nuxt_segment(segment: str) -> str:
+    """One segment of a Nuxt server route -> its URL segment (`[id]`, `[[id]]`, `[...slug]`, `[[...slug]]`, `[...]`
+    -> `{id}`, `{id?}`, `{...slug}`, `{...slug?}`, `{...}`)."""
+    segment = re.sub(r"\[\[(\.\.\.(?:[A-Za-z0-9_-]+)?|[A-Za-z0-9_-]+)\]\]", r"{\1?}", segment)
+    return re.sub(r"(?<!\[)\[(\.\.\.(?:[A-Za-z0-9_-]+)?|[A-Za-z0-9_-]+)\](?!\])", r"{\1}", segment)
+
+
+def _is_nuxt_project(folder: Path) -> bool:
+    """`server/api/` and `server/routes/` are Nuxt server routes only where the folder holding `server/` has a
+    package.json that depends on `nuxt`."""
+    try:
+        package_json = folder / "package.json"
+        if not package_json.is_file():
+            return False
+        data = json.loads(package_json.read_text(encoding="utf-8", errors="ignore"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(data, dict):
+        return False
+    return any(
+        isinstance(data.get(section), dict) and "nuxt" in data[section]
+        for section in ("dependencies", "devDependencies", "peerDependencies", "optionalDependencies")
+    )
+
+
+def _extract_nuxt_routes(
+    rel_path: str,
+    source: bytes,
+    repo_path: Path,
+    nuxt_project_cache: dict[Path, bool] | None = None,
+) -> list[dict]:
+    """Nuxt server endpoints: `server/api/**` (prefixed with `/api`) and `server/routes/**` (root-mapped) exporting a
+    default handler; an optional `.<method>` filename suffix pins the HTTP verb, no suffix answers `ANY`, and a trailing
+    `index` segment is dropped."""
+    if rel_path.endswith((".d.ts", ".d.mts", ".d.cts")):
+        return []
+    route = _NUXT_SERVER.search(rel_path)
+    if route is None:
+        return []
+    text = _strip_js_comments(source.decode(errors="replace"))
+    default_export = re.search(r"\bexport\s+default\b|\bexport\s*\{[^}]*\bas\s+default\b", text)
+    if default_export is None:
+        return []
+    folder = (repo_path / route.group(1)).resolve()
+    if nuxt_project_cache is not None and folder in nuxt_project_cache:
+        is_nuxt = nuxt_project_cache[folder]
+    else:
+        is_nuxt = _is_nuxt_project(folder)
+        if nuxt_project_cache is not None:
+            nuxt_project_cache[folder] = is_nuxt
+    if not is_nuxt:
+        return []
+    kind = route.group(2)
+    parts = route.group(3).split("/")
+    base, dot, suffix_ext = parts[-1].rpartition(".")
+    if dot and base and suffix_ext in _NUXT_HTTP_METHODS:
+        method = suffix_ext.upper()
+        parts[-1] = base
+    else:
+        method = "ANY"
+    if parts[-1] == "index":
+        parts = parts[:-1]
+    url_segments = ["api", *parts] if kind == "api" else parts
+    url = "/" + "/".join(_nuxt_segment(seg) for seg in url_segments if seg)
+    return [
+        {
+            "method": method,
+            "path": url,
+            "framework": "nuxt",
+            "file": rel_path,
+            "line": text.count("\n", 0, default_export.start()) + 1,
+            "handler": "default",
+            "unresolved": False,
+            "note": None,
+        }
     ]
 
 
@@ -5101,6 +5184,7 @@ def map_api_endpoints(
 
     # an Express router's paths depend on `use(...)` mounts in other files, so its file is never reused from cache
     cross_file_mount_defining_files |= {file for file, _name in express_prefixes}
+    nuxt_project_cache: dict[Path, bool] = {}
 
     for path in source_paths:
         rel_path = _rel(repo_path, path)
@@ -5109,8 +5193,9 @@ def map_api_endpoints(
             unchanged_endpoints is not None
             and rel_path in unchanged_endpoints
             and rel_path not in cross_file_mount_defining_files
-            # a SvelteKit route also depends on package.json, which the file's own hash does not cover
+            # a SvelteKit or Nuxt route also depends on package.json, which the file's own hash does not cover
             and not _SVELTEKIT_SERVER.search(rel_path)
+            and not _NUXT_SERVER.search(rel_path)
         ):
             endpoints.extend(unchanged_endpoints[rel_path])
             continue
@@ -5164,6 +5249,7 @@ def map_api_endpoints(
             endpoints.extend(_extract_express_family_routes(tree.root_node, source, rel_path, hono_prefixes, express_extract))
             endpoints.extend(_extract_nextjs_routes(rel_path, source, repo_path))
             endpoints.extend(_extract_sveltekit_routes(rel_path, source, repo_path))
+            endpoints.extend(_extract_nuxt_routes(rel_path, source, repo_path, nuxt_project_cache))
             endpoints.extend(_extract_js_route_objects(tree.root_node, source, rel_path))
         elif suffix == ".ts":
             source = read_bytes_or_none(path)
@@ -5173,6 +5259,7 @@ def map_api_endpoints(
             endpoints.extend(_extract_express_family_routes(tree.root_node, source, rel_path, hono_prefixes, express_extract))
             endpoints.extend(_extract_nextjs_routes(rel_path, source, repo_path))
             endpoints.extend(_extract_sveltekit_routes(rel_path, source, repo_path))
+            endpoints.extend(_extract_nuxt_routes(rel_path, source, repo_path, nuxt_project_cache))
             endpoints.extend(_extract_js_route_objects(tree.root_node, source, rel_path))
             if b"@Controller" in source:
                 endpoints.extend(_extract_nestjs_routes(tree.root_node, source, rel_path, nest_global_prefix))
@@ -5184,6 +5271,11 @@ def map_api_endpoints(
             endpoints.extend(_extract_express_family_routes(tree.root_node, source, rel_path, hono_prefixes, express_extract))
             endpoints.extend(_extract_nextjs_routes(rel_path, source, repo_path))
             endpoints.extend(_extract_js_route_objects(tree.root_node, source, rel_path))
+        elif suffix in (".mjs", ".cjs", ".mts", ".cts") and _NUXT_SERVER.search(rel_path):
+            source = read_bytes_or_none(path)
+            if source is None:
+                continue
+            endpoints.extend(_extract_nuxt_routes(rel_path, source, repo_path, nuxt_project_cache))
         elif suffix == ".go":
             source = read_bytes_or_none(path)
             if source is None:
