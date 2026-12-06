@@ -73,6 +73,13 @@ export const changelogEntries: ChangelogEntry[] = [
   },
   {
     date: "2026-11-14",
+    title: "New prices: Flash is $15 a month with $8 of AI credit, and AIR is $40 a month with $24",
+    tags: ["feature"],
+    body: "Flash is now $15 a month and includes $8 of AI credit each month, about 280 PR reviews. AIR is now $40 a month, or $400 a year, with up to 3 team seats and $24 of AI credit a month shared across PR reviews, AIRview, Docs and managed audits; each additional team member is $6.99 a month. Credit is spent as reviews and builds run, with no fixed review limit, and $1 buys 1 credit on every plan. Subscribers on the earlier $10 Flash and $29.99 AIR prices stay on them.",
+    link: { label: "See pricing", href: "/pricing" },
+  },
+  {
+    date: "2026-11-14",
     title: "Aletheore 0.13.0: Shield, Council, a smaller MCP tool set, and two fixes",
     tags: ["feature", "fix"],
     body: "Aletheore 0.13.0 is on PyPI (pip install --upgrade aletheore). It adds aletheore shield, a local safety net for AI-written changes: it reports new or suspicious dependencies and affected files, keeps checkpoints you can restore, and never blocks a commit or an agent turn. It adds Council, a sealed room for people and their coding agents, as the optional extra pip install 'aletheore[council]'. The full MCP profile's tool definitions are about 24% smaller; clients that still send the old paging arguments to an evidence tool keep working. Hooks no longer import modules from the repository they run in. Council commands that fail now exit non-zero, and query evidence-for-dependency resolves package names such as flask.",
