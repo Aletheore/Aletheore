@@ -29,6 +29,7 @@ MANIFEST_FILENAMES = frozenset(
         "Gemfile", "Gemfile.lock",
         "composer.json", "composer.lock",
         "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts",
+        "gradle.lockfile",
         "Package.resolved",
         "Directory.Packages.props", "packages.lock.json",
     }
