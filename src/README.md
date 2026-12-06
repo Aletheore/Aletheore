@@ -321,7 +321,7 @@ and shouldn't be: a CI gate needs to be fast and pass/fail on concrete facts, an
 already driving an MCP session can reason over the evidence itself without spawning a nested
 agent process.
 
-There are twelve distinct `--agent` values:
+There are fourteen distinct `--agent` values:
 
 | Provider family | CLI adapter | API/local adapter |
 | --- | --- | --- |
@@ -330,13 +330,15 @@ There are twelve distinct `--agent` values:
 | Google | `gemini-cli` | `gemini` |
 | Mistral | `mistral-vibe` | `mistral` |
 | xAI | `grok-build` | `grok` |
+| Sourcegraph | `amp-cli` | none |
 | Provider-agnostic/local | `opencode` | `ollama` |
+| DeepSeek | none | `deepseek` |
 
 CLI adapters require that the vendor's own CLI is installed and already authenticated. They
 run as local subprocesses in the repository working directory, and Aletheore does not add its
 own consent prompt because the vendor CLI owns its own auth, permissions, and network behavior.
 
-API-key adapters (`anthropic`, `openai`, `gemini`, `mistral`, `grok`) show a fresh per-run
+API-key adapters (`anthropic`, `openai`, `gemini`, `mistral`, `grok`, `deepseek`) show a fresh per-run
 consent prompt before the provider call. That prompt names the provider and explains that only
 already-computed repository evidence is sent, not raw source code. Declining exits cleanly
 after writing evidence. `ollama` is local and key-free, so it does not show that API consent
@@ -368,7 +370,7 @@ flag, so trying a different tag than the built-in `llama3.1:8b` requires editing
 `KNOWN_ADAPTERS` in `aletheore/cli.py` if you're running from source. For local-model use
 today, the practical recommendation is: use `ollama` for quick/free experimentation with the
 understanding that it may fail, and rely on an API-key provider or a CLI-based agent (`claude`,
-`codex`, `gemini-cli`, `mistral-vibe`, `grok-build`, `opencode`) for a run you actually need to
+`codex`, `gemini-cli`, `mistral-vibe`, `grok-build`, `amp-cli`, `opencode`) for a run you actually need to
 complete.
 
 API/local adapters are deliberately bounded: they receive no raw repository files and no
@@ -426,6 +428,14 @@ Clears the locally saved managed-audit token. Safe to run even if not currently 
 
 Prints the installed version, whether a newer one is available on PyPI, and - if a
 managed-audit token is saved - who it's logged in as and which plan that installation is on.
+
+### `aletheore doctor`
+
+Reports what Aletheore can find on this machine: the Python version, git, each agent CLI
+(`claude`, `opencode`, `codex`, `mistral-vibe`, `grok-build`, `gemini-cli`) and each optional scanner
+(Semgrep, gosec, Bandit, Trivy, PMD, Bearer, Joern, SonarScanner), with the resolved path of what was
+found and an install hint for each missing scanner. It only locates executables: nothing is run, no
+network calls are made, and the exit code is always 0. `--json` prints the same report as JSON.
 
 ### Crash reporting
 

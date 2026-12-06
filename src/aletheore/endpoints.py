@@ -1,3 +1,4 @@
+import json
 import re
 from pathlib import Path
 
@@ -629,6 +630,32 @@ def _extract_flask_fastapi_routes(
 ) -> list[dict]:
     entries: list[dict] = []
 
+    # Sanic and Quart use the same decorator shapes. Infer a file-wide
+    # framework only when imports identify one unambiguous framework;
+    # do not mistake comments, strings or relative imports for evidence.
+    imported_frameworks: set[str] = set()
+    if b"sanic" in source or b"quart" in source:
+        for node in _walk_tree(root):
+            if node.type == "import_from_statement":
+                module = node.child_by_field_name("module_name")
+                modules = [module] if module is not None else []
+            elif node.type == "import_statement":
+                modules = node.children_by_field_name("name")
+            else:
+                continue
+            for module in modules:
+                if module.type == "aliased_import":
+                    module = module.child_by_field_name("name")
+                if module is not None and module.type == "dotted_name":
+                    name = source[module.start_byte:module.end_byte].decode().split(".")[0]
+                    if name in {"flask", "fastapi", "sanic", "quart"}:
+                        imported_frameworks.add(name)
+    alternate_framework = (
+        next(iter(imported_frameworks))
+        if imported_frameworks in ({"sanic"}, {"quart"})
+        else None
+    )
+
     def literal(node: Node | None) -> str | None:
         if node is None or node.type != "string":
             return None
@@ -810,7 +837,7 @@ def _extract_flask_fastapi_routes(
                                 {
                                     "method": method,
                                     "path": entry_path,
-                                    "framework": "flask",
+                                    "framework": "flask" if is_blueprint else alternate_framework or "flask",
                                     "file": rel_path,
                                     "line": line,
                                     "handler": handler,
@@ -824,7 +851,7 @@ def _extract_flask_fastapi_routes(
                             {
                                 "method": attribute_name.upper(),
                                 "path": entry_path,
-                                "framework": "flask" if is_blueprint else "flask_or_fastapi",
+                                "framework": "flask" if is_blueprint else alternate_framework or "flask_or_fastapi",
                                 "file": rel_path,
                                 "line": line,
                                 "handler": handler,
@@ -978,6 +1005,18 @@ def _strip_js_comments(text: str) -> str:
     return re.sub(r"//[^\n]*|/\*.*?\*/", lambda m: re.sub(r"[^\n]", " ", m.group(0)), text, flags=re.S)
 
 
+def _js_http_exports(text: str) -> dict[str, int]:
+    """The HTTP methods a module exports (a function, a const, or `export { GET }`) -> the line of the export."""
+    found: dict[str, int] = {}
+    for match in _NEXT_HTTP_EXPORT.finditer(text):
+        found.setdefault(match.group(1) or match.group(2), text.count("\n", 0, match.start()) + 1)
+    for match in _NEXT_EXPORT_LIST.finditer(text):
+        for name in (item.split(" as ")[-1].strip() for item in match.group(1).split(",")):
+            if name in ("GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"):
+                found.setdefault(name, text.count("\n", 0, match.start()) + 1)
+    return found
+
+
 def _extract_nextjs_routes(rel_path: str, source: bytes, repo_path: Path | None = None) -> list[dict]:
     """Next.js file-system API routes. App router: `app/**/route.ts` (or under `src/`) exporting `GET`, `POST`, ... (a
     function, a const, or `export { GET }`); route groups `(group)` and slots `@slot` are not part of the URL and `[id]` /
@@ -1010,14 +1049,7 @@ def _extract_nextjs_routes(rel_path: str, source: bytes, repo_path: Path | None 
 
     if app:
         folders = [f for f in app.group(2).split("/") if f]
-        found: dict[str, int] = {}
-        for match in _NEXT_HTTP_EXPORT.finditer(text):
-            found.setdefault(match.group(1) or match.group(2), text.count("\n", 0, match.start()) + 1)
-        for match in _NEXT_EXPORT_LIST.finditer(text):
-            for name in (item.split(" as ")[-1].strip() for item in match.group(1).split(",")):
-                if name in ("GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"):
-                    found.setdefault(name, text.count("\n", 0, match.start()) + 1)
-        for method, line in sorted(found.items()):
+        for method, line in sorted(_js_http_exports(text).items()):
             emit(method, folders, line)
         return entries
     default_export = re.search(r"export\s+default\b", text)
@@ -1027,6 +1059,146 @@ def _extract_nextjs_routes(rel_path: str, source: bytes, repo_path: Path | None 
             segments = segments[:-1]
         emit("ANY", segments, text.count("\n", 0, default_export.start()) + 1)
     return entries
+
+
+_SVELTEKIT_SERVER = re.compile(r"^((?:[^/]+/)*?)src/routes/((?:[^/]+/)*)\+server\.(?:ts|js)$")
+
+
+def _sveltekit_segment(segment: str) -> str | None:
+    """One folder name of a SvelteKit route -> its URL segment; None for a `(group)`. `[id]`, `[...rest]` and
+    `[[lang]]` become `{id}`, `{...rest}` and `{lang?}`; a matcher (`[id=integer]`) is dropped from the name."""
+    if segment.startswith("(") and segment.endswith(")"):
+        return None
+    segment = re.sub(r"\[\[(\w+)(?:=\w+)?\]\]", r"{\1?}", segment)
+    return re.sub(r"\[(\.\.\.)?(\w+)(?:=\w+)?\]", r"{\1\2}", segment)
+
+
+def _is_sveltekit_project(folder: Path) -> bool:
+    """`src/routes/` is a SvelteKit router only where the folder holding `src/` has a package.json that depends on
+    `@sveltejs/kit`."""
+    try:
+        package_json = folder / "package.json"
+        return package_json.is_file() and bool(
+            re.search(r'"@sveltejs/kit"\s*:', package_json.read_text(encoding="utf-8", errors="ignore"))
+        )
+    except OSError:
+        return False
+
+
+def _extract_sveltekit_routes(rel_path: str, source: bytes, repo_path: Path) -> list[dict]:
+    """SvelteKit endpoints: `src/routes/**/+server.ts` (or `.js`) exporting `GET`, `POST`, ... or `fallback` (any
+    method). A configured `kit.paths.base` or custom routes folder is not applied."""
+    route = _SVELTEKIT_SERVER.search(rel_path)
+    if route is None or not _is_sveltekit_project((repo_path / route.group(1)).resolve()):
+        return []
+    text = _strip_js_comments(source.decode(errors="replace"))
+    found = _js_http_exports(text)
+    fallback = re.search(r"export\s+(?:(?:async\s+)?function|const|let|var)\s+fallback\b", text)
+    if fallback is None:
+        fallback = next(
+            (m for m in _NEXT_EXPORT_LIST.finditer(text)
+             if "fallback" in (item.split(" as ")[-1].strip() for item in m.group(1).split(","))),
+            None,
+        )
+    if fallback:
+        found["ANY"] = text.count("\n", 0, fallback.start()) + 1
+    segments = (_sveltekit_segment(f) for f in route.group(2).split("/") if f)
+    url = "/" + "/".join(seg for seg in segments if seg)
+    return [
+        {
+            "method": method,
+            "path": url,
+            "framework": "sveltekit",
+            "file": rel_path,
+            "line": line,
+            "handler": method if method != "ANY" else "fallback",
+            "unresolved": False,
+            "note": None,
+        }
+        for method, line in sorted(found.items())
+    ]
+
+
+_NUXT_SERVER = re.compile(r"^((?:[^/]+/)*?)server/(api|routes)/([^/]+(?:/[^/]+)*)\.(?:ts|js|mts|mjs|cts|cjs)$")
+_NUXT_HTTP_METHODS = {m.lower() for m in _HTTP_METHODS}
+
+
+def _nuxt_segment(segment: str) -> str:
+    """One segment of a Nuxt server route -> its URL segment (`[id]`, `[[id]]`, `[...slug]`, `[[...slug]]`, `[...]`
+    -> `{id}`, `{id?}`, `{...slug}`, `{...slug?}`, `{...}`)."""
+    segment = re.sub(r"\[\[(\.\.\.(?:[A-Za-z0-9_-]+)?|[A-Za-z0-9_-]+)\]\]", r"{\1?}", segment)
+    return re.sub(r"(?<!\[)\[(\.\.\.(?:[A-Za-z0-9_-]+)?|[A-Za-z0-9_-]+)\](?!\])", r"{\1}", segment)
+
+
+def _is_nuxt_project(folder: Path) -> bool:
+    """`server/api/` and `server/routes/` are Nuxt server routes only where the folder holding `server/` has a
+    package.json that depends on `nuxt`."""
+    try:
+        package_json = folder / "package.json"
+        if not package_json.is_file():
+            return False
+        data = json.loads(package_json.read_text(encoding="utf-8", errors="ignore"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(data, dict):
+        return False
+    return any(
+        isinstance(data.get(section), dict) and "nuxt" in data[section]
+        for section in ("dependencies", "devDependencies", "peerDependencies", "optionalDependencies")
+    )
+
+
+def _extract_nuxt_routes(
+    rel_path: str,
+    source: bytes,
+    repo_path: Path,
+    nuxt_project_cache: dict[Path, bool] | None = None,
+) -> list[dict]:
+    """Nuxt server endpoints: `server/api/**` (prefixed with `/api`) and `server/routes/**` (root-mapped) exporting a
+    default handler; an optional `.<method>` filename suffix pins the HTTP verb, no suffix answers `ANY`, and a trailing
+    `index` segment is dropped."""
+    if rel_path.endswith((".d.ts", ".d.mts", ".d.cts")):
+        return []
+    route = _NUXT_SERVER.search(rel_path)
+    if route is None:
+        return []
+    text = _strip_js_comments(source.decode(errors="replace"))
+    default_export = re.search(r"\bexport\s+default\b|\bexport\s*\{[^}]*\bas\s+default\b", text)
+    if default_export is None:
+        return []
+    folder = (repo_path / route.group(1)).resolve()
+    if nuxt_project_cache is not None and folder in nuxt_project_cache:
+        is_nuxt = nuxt_project_cache[folder]
+    else:
+        is_nuxt = _is_nuxt_project(folder)
+        if nuxt_project_cache is not None:
+            nuxt_project_cache[folder] = is_nuxt
+    if not is_nuxt:
+        return []
+    kind = route.group(2)
+    parts = route.group(3).split("/")
+    base, dot, suffix_ext = parts[-1].rpartition(".")
+    if dot and base and suffix_ext in _NUXT_HTTP_METHODS:
+        method = suffix_ext.upper()
+        parts[-1] = base
+    else:
+        method = "ANY"
+    if parts[-1] == "index":
+        parts = parts[:-1]
+    url_segments = ["api", *parts] if kind == "api" else parts
+    url = "/" + "/".join(_nuxt_segment(seg) for seg in url_segments if seg)
+    return [
+        {
+            "method": method,
+            "path": url,
+            "framework": "nuxt",
+            "file": rel_path,
+            "line": text.count("\n", 0, default_export.start()) + 1,
+            "handler": "default",
+            "unresolved": False,
+            "note": None,
+        }
+    ]
 
 
 def _js_object_pairs(obj: Node, source: bytes) -> dict[str, Node]:
@@ -1121,35 +1293,82 @@ def _js_resolve_relative(repo_path: Path, from_file: Path, spec: str) -> str | N
     return None
 
 
+def _chain_binding_name(call: Node, source: bytes) -> str | None:
+    """`const api = new Hono().get('/a').post('/b')` -> `api`, for either call. None when the chain isn't assigned."""
+    node: Node | None = call
+    parent = node.parent
+    while parent is not None:
+        if (
+            parent.type == "member_expression"
+            and parent.child_by_field_name("object") == node
+            and parent.parent is not None
+            and parent.parent.type == "call_expression"
+        ):
+            node = parent.parent
+            parent = node.parent
+            continue
+        if parent.type in ("parenthesized_expression", "as_expression", "satisfies_expression", "non_null_expression"):
+            node = parent
+            parent = node.parent
+            continue
+        break
+    if parent is None or parent.type != "variable_declarator":
+        return None
+    name = parent.child_by_field_name("name")
+    if name is None or name.type != "identifier":
+        return None
+    return source[name.start_byte : name.end_byte].decode()
+
+
 def _js_call_receiver(call: Node, source: bytes) -> str | None:
-    """The variable a (possibly chained) method call starts from: `app.get(..).post(..)` -> `app`."""
+    """The variable a (possibly chained) method call starts from: `app.get(..).post(..)` -> `app`.
+
+    A chain rooted at a constructor has no identifier there (`const api = new Hono().get(..).post(..)`); the variable
+    it is assigned to is the receiver, so a Hono `basePath` or `route()` mount still applies to every call in it.
+    """
     func = call.child_by_field_name("function")
     node = func.child_by_field_name("object") if func is not None and func.type == "member_expression" else None
-    while node is not None and node.type == "call_expression":
+    node = _em._unwrap_js_expression(node)
+    while node is not None and node.type == "call_expression":  # child links only, so this cannot cycle
         inner = node.child_by_field_name("function")
         node = inner.child_by_field_name("object") if inner is not None and inner.type == "member_expression" else None
-    return source[node.start_byte : node.end_byte].decode() if node is not None and node.type == "identifier" else None
+        node = _em._unwrap_js_expression(node)
+    if node is not None and node.type == "identifier":
+        return source[node.start_byte : node.end_byte].decode()
+    if node is not None and node.type == "new_expression":
+        return _chain_binding_name(call, source)
+    return None
 
 
 def _js_string_arg(node: Node | None, source: bytes) -> str | None:
     return _js_string_literal_text(node, source) if node is not None and node.type == "string" else None
 
 
+# Methods that return the same Hono app. Walking past them reaches `new Hono()` / `basePath()` on a chained constructor.
+_HONO_CHAIN_PASSTHROUGH = _EXPRESS_ROUTE_METHODS | {"head", "options", "use", "on", "route"}
+
+
 def _hono_chain_base_path(value: Node | None, source: bytes) -> str | None:
-    """`new Hono()` -> ""; `new Hono().basePath('/v1')` -> "/v1"; anything else -> None (not a Hono instance)."""
+    """`new Hono()` -> ""; `new Hono().basePath('/v1')` -> "/v1".
+
+    Route calls chained off that constructor (`new Hono().get('/a').post('/b')`, including after `basePath`) are the
+    same instance. Anything that does not end at `new Hono()` / `new OpenAPIHono()` -> None.
+    """
     base = ""
-    node = value
-    while node is not None and node.type == "call_expression":
+    node = _em._unwrap_js_expression(value)
+    while node is not None and node.type == "call_expression":  # child links only, so this cannot cycle
         func = node.child_by_field_name("function")
         if func is None or func.type != "member_expression":
             return None
         prop = func.child_by_field_name("property")
-        if prop is None or source[prop.start_byte : prop.end_byte].decode() != "basePath":
+        name = source[prop.start_byte : prop.end_byte].decode() if prop is not None else ""
+        if name == "basePath":
+            args = node.child_by_field_name("arguments")
+            literal = _js_string_arg(args.named_children[0] if args is not None and args.named_children else None, source)
+            base = "/" + literal.strip("/") + base if literal and literal.strip("/") else base
+        elif name not in _HONO_CHAIN_PASSTHROUGH:
             return None
-        args = node.child_by_field_name("arguments")
-        literal = _js_string_arg(args.named_children[0] if args is not None and args.named_children else None, source)
-        base = "/" + literal.strip("/") + base if literal and literal.strip("/") else base
-        node = func.child_by_field_name("object")
+        node = _em._unwrap_js_expression(func.child_by_field_name("object"))
     if node is not None and node.type == "new_expression":
         ctor = node.child_by_field_name("constructor")
         if ctor is not None and source[ctor.start_byte : ctor.end_byte].decode() in ("Hono", "OpenAPIHono"):
@@ -1294,10 +1513,13 @@ def _extract_express_family_routes(
     entries = (base_extract or _extract_express_routes)(root, source, rel_path)
     koa = _koa_router_prefixes(root, source) if re.search(rb"""['"](?:@koa/router|koa-router|koa-tree-router|@koa/[\w-]*router)['"]""", source) else {}
     hono = {key[1]: prefixes for key, prefixes in (hono_prefixes or {}).items() if key[0] == rel_path}
-    if not entries or not (koa or hono):
+    # A constructor chain with basePath may not be bound to a const/let (`api = new Hono().basePath(...)`,
+    # `export default ...`, a return, an argument). Those never land in `hono`, so still walk when basePath is present.
+    if not entries or not (koa or hono or b"basePath" in source):
         return entries
     verbs = {"get", "post", "put", "delete", "patch", "head", "options", "all", "use", "route"}
     receivers: dict[int, list[str | None]] = {}
+    chain_bases: dict[int, list[str | None]] = {}  # basePath on the call's own `new Hono()` / `new OpenAPIHono()` chain
     for call in _walk_tree(root):
         if call.type != "call_expression":
             continue
@@ -1305,6 +1527,7 @@ def _extract_express_family_routes(
         prop = func.child_by_field_name("property") if func is not None and func.type == "member_expression" else None
         if prop is not None and source[prop.start_byte : prop.end_byte].decode() in verbs:
             receivers.setdefault(call.start_point[0] + 1, []).append(_js_call_receiver(call, source))  # source order
+            chain_bases.setdefault(call.start_point[0] + 1, []).append(_hono_chain_base_path(call, source))
     taken: dict[int, int] = {}
     adjusted: list[dict] = []
     for entry in entries:
@@ -1312,11 +1535,16 @@ def _extract_express_family_routes(
         index = taken.get(entry["line"], 0)  # several routes on one line take their receivers in source order
         taken[entry["line"]] = index + 1
         receiver = on_line[index] if index < len(on_line) else None
+        on_bases = chain_bases.get(entry["line"], [])
+        chain_base = on_bases[index] if index < len(on_bases) else None
         if receiver in koa:
             adjusted.append({**entry, "path": koa[receiver] + entry["path"] if entry["path"] != "/" else koa[receiver]})
         elif receiver in hono and hono[receiver] != [""]:
             for prefix in hono[receiver]:
                 adjusted.append({**entry, "path": (prefix + entry["path"]) if entry["path"] != "/" else (prefix or "/")})
+        elif chain_base:
+            # named-instance prefixes above already cover const/let; this is the unbound constructor-chain case
+            adjusted.append({**entry, "path": (chain_base + entry["path"]) if entry["path"] != "/" else (chain_base or "/")})
         else:
             adjusted.append(entry)
     return adjusted
@@ -5078,6 +5306,7 @@ def map_api_endpoints(
 
     # an Express router's paths depend on `use(...)` mounts in other files, so its file is never reused from cache
     cross_file_mount_defining_files |= {file for file, _name in express_prefixes}
+    nuxt_project_cache: dict[Path, bool] = {}
 
     for path in source_paths:
         rel_path = _rel(repo_path, path)
@@ -5086,6 +5315,9 @@ def map_api_endpoints(
             unchanged_endpoints is not None
             and rel_path in unchanged_endpoints
             and rel_path not in cross_file_mount_defining_files
+            # a SvelteKit or Nuxt route also depends on package.json, which the file's own hash does not cover
+            and not _SVELTEKIT_SERVER.search(rel_path)
+            and not _NUXT_SERVER.search(rel_path)
         ):
             endpoints.extend(unchanged_endpoints[rel_path])
             continue
@@ -5138,6 +5370,8 @@ def map_api_endpoints(
             tree = parsers["js"].parse(source)
             endpoints.extend(_extract_express_family_routes(tree.root_node, source, rel_path, hono_prefixes, express_extract))
             endpoints.extend(_extract_nextjs_routes(rel_path, source, repo_path))
+            endpoints.extend(_extract_sveltekit_routes(rel_path, source, repo_path))
+            endpoints.extend(_extract_nuxt_routes(rel_path, source, repo_path, nuxt_project_cache))
             endpoints.extend(_extract_js_route_objects(tree.root_node, source, rel_path))
         elif suffix == ".ts":
             source = read_bytes_or_none(path)
@@ -5146,6 +5380,8 @@ def map_api_endpoints(
             tree = parsers["ts"].parse(source)
             endpoints.extend(_extract_express_family_routes(tree.root_node, source, rel_path, hono_prefixes, express_extract))
             endpoints.extend(_extract_nextjs_routes(rel_path, source, repo_path))
+            endpoints.extend(_extract_sveltekit_routes(rel_path, source, repo_path))
+            endpoints.extend(_extract_nuxt_routes(rel_path, source, repo_path, nuxt_project_cache))
             endpoints.extend(_extract_js_route_objects(tree.root_node, source, rel_path))
             if b"@Controller" in source:
                 endpoints.extend(_extract_nestjs_routes(tree.root_node, source, rel_path, nest_global_prefix))
@@ -5157,6 +5393,11 @@ def map_api_endpoints(
             endpoints.extend(_extract_express_family_routes(tree.root_node, source, rel_path, hono_prefixes, express_extract))
             endpoints.extend(_extract_nextjs_routes(rel_path, source, repo_path))
             endpoints.extend(_extract_js_route_objects(tree.root_node, source, rel_path))
+        elif suffix in (".mjs", ".cjs", ".mts", ".cts") and _NUXT_SERVER.search(rel_path):
+            source = read_bytes_or_none(path)
+            if source is None:
+                continue
+            endpoints.extend(_extract_nuxt_routes(rel_path, source, repo_path, nuxt_project_cache))
         elif suffix == ".go":
             source = read_bytes_or_none(path)
             if source is None:

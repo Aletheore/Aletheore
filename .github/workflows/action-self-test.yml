@@ -10,6 +10,14 @@ name: Action self-test
 on:
   pull_request:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # Only a pull request run is superseded by a newer one. A run on master is
+  # never cancelled by a later push, but GitHub still keeps a single queued run
+  # per group, so rapid pushes can drop a queued run before it starts - this
+  # block stops the cancellation, not that queue limit.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
@@ -20,6 +28,7 @@ env:
 jobs:
   self-test:
     runs-on: ubuntu-latest
+    timeout-minutes: 8
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7

@@ -1378,16 +1378,18 @@ def test_scan_command_nudges_free_tier_users_toward_the_github_app(tmp_path):
     assert "github.com/apps/aletheore/installations/new" in result.output
 
 
-def test_scan_command_nudge_stays_honest_about_the_rate_limit(tmp_path):
-    # The install CTA itself shouldn't lead with the hedge (that undercuts
-    # the ask), but the rate-limit disclosure must still be there somewhere -
-    # softer placement isn't license to drop it.
+def test_scan_command_nudge_states_the_current_free_review_allowance(tmp_path):
+    # Keep the nudge aligned with the README's current allowance and shared
+    # global budget rather than the old generic rate-limit wording.
     (tmp_path / "main.py").write_text("x = 1\n")
 
     result = runner.invoke(app, ["scan", str(tmp_path)])
 
     assert result.exit_code == 0
-    assert "rate-limited" in result.output
+    output = " ".join(result.output.split())
+    assert "20 free AI PR reviews a month per installation" in output
+    assert "shared global monthly budget" in output
+    assert "rate-limited" not in output
 
 
 def test_scan_command_does_not_nudge_after_a_git_analysis_error(tmp_path):
@@ -1430,6 +1432,7 @@ def test_known_adapters_includes_every_provider():
         "mistral",
         "grok-build",
         "grok",
+        "amp-cli",
         "ollama",
         "deepseek",
     }

@@ -465,13 +465,96 @@ def test_detect_database_finds_generic_migrations_directory(tmp_path):
     repo = tmp_path / "repo"
     migrations = repo / "migrations"
     migrations.mkdir(parents=True)
-    (migrations / "001_initial.sql").write_text("CREATE TABLE x (id INT);\n")
-    (migrations / "002_add_column.sql").write_text("ALTER TABLE x ADD y INT;\n")
+    for extension in (".py", ".sql", ".js", ".ts", ".rb"):
+        (migrations / f"001_initial{extension}").write_text("migration\n")
     (migrations / "README.md").write_text("not a migration\n")
 
     result = detect_database(repo)
 
-    assert result["migration_directories"] == [{"path": "migrations", "file_count": 2}]
+    assert result["migration_directories"] == [{"path": "migrations", "file_count": 5}]
+
+
+def test_detect_database_finds_case_insensitive_dotnet_migrations_directory(tmp_path):
+    repo = tmp_path / "repo"
+    migrations = repo / "Migrations"
+    migrations.mkdir(parents=True)
+    (migrations / "20240101_Init.cs").write_text("public class Init {}\n")
+    result = detect_database(repo)
+    assert result["migration_directories"] == [
+        {"path": "Migrations", "file_count": 1}
+    ]
+
+def test_detect_database_counts_php_migrations(tmp_path):
+    repo = tmp_path / "repo"
+    migrations = repo / "database" / "migrations"
+    migrations.mkdir(parents=True)
+    (migrations / "2024_01_01_create_users_table.php").write_text("<?php\n")
+    result = detect_database(repo)
+    assert result["migration_directories"] == [
+        {"path": "database/migrations", "file_count": 1}
+    ]
+
+
+def test_detect_database_counts_uppercase_php_and_cs_migrations(tmp_path):
+    repo = tmp_path / "repo"
+    migrations = repo / "MIGRATIONS"
+    migrations.mkdir(parents=True)
+    (migrations / "2024_01_01_create_users_table.PHP").write_text("<?php\n")
+    (migrations / "20240101_Init.CS").write_text("public class Init {}\n")
+
+    result = detect_database(repo)
+
+    assert result["migration_directories"] == [
+        {"path": "MIGRATIONS", "file_count": 2}
+    ]
+
+
+def test_detect_drizzle_migrations_and_extract_schema_with_config(tmp_path):
+    from aletheore.schema_map import extract_schema
+    repo = tmp_path / "repo"
+    drizzle = repo / "drizzle"
+    drizzle.mkdir(parents=True)
+    (repo / "drizzle.config.ts").write_text("export default {};\n")
+    (drizzle / "0000_init.sql").write_text(
+        'CREATE TABLE "users" ("id" serial PRIMARY KEY NOT NULL, "email" text NOT NULL);'
+    )
+    dirs = detect_database(repo)["migration_directories"]
+    assert dirs == [{"path": "drizzle", "file_count": 1}]
+    schema = extract_schema(repo, [item["path"] for item in dirs])
+    assert [table["name"] for table in schema["tables"]] == ["users"]
+    assert [column["name"] for column in schema["tables"][0]["columns"]] == ["id", "email"]
+
+
+def test_detect_drizzle_migrations_with_dependency_in_nested_project(tmp_path):
+    repo = tmp_path / "repo"
+    project = repo / "packages" / "app"
+    drizzle = project / "drizzle"
+    drizzle.mkdir(parents=True)
+    (project / "package.json").write_text(json.dumps({"devDependencies": {"drizzle-kit": "^1.0"}}))
+    (drizzle / "0000_init.sql").write_text("CREATE TABLE users (id INT);")
+    assert detect_database(repo)["migration_directories"] == [
+        {"path": "packages/app/drizzle", "file_count": 1}
+    ]
+
+
+def test_detect_drizzle_migrations_with_orm_dependency_and_relative_repo_path(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    drizzle = repo / "drizzle"
+    drizzle.mkdir(parents=True)
+    (repo / "package.json").write_text(json.dumps({"dependencies": {"drizzle-orm": "^1.0"}}))
+    (drizzle / "0000_init.sql").write_text("CREATE TABLE users (id INT);")
+    monkeypatch.chdir(tmp_path)
+    assert detect_database(Path("repo"))["migration_directories"] == [
+        {"path": "drizzle", "file_count": 1}
+    ]
+
+
+def test_ignore_unrelated_drizzle_directory_without_marker(tmp_path):
+    repo = tmp_path / "repo"
+    drizzle = repo / "drizzle"
+    drizzle.mkdir(parents=True)
+    (drizzle / "0000_init.sql").write_text("CREATE TABLE users (id INT);")
+    assert detect_database(repo)["migration_directories"] == []
 
 
 def test_detect_database_finds_flyway_style_singular_migration_directory(tmp_path):
