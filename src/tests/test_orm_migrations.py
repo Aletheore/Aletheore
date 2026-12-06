@@ -2026,3 +2026,57 @@ return new class extends Migration {
     assert events[1]["name"] == "comments_category_id_index"
     assert events[2]["table"] == "comments"
     assert events[2]["name"] == "remember_token"
+
+
+def test_laravel_arrow_function_blueprint_keeps_its_columns(tmp_path):
+    repo = write_files(
+        tmp_path,
+        {
+            "database/migrations/2026_01_01_000001_create_tags.php": """<?php
+use Illuminate\\Database\\Schema\\Blueprint;
+use Illuminate\\Support\\Facades\\Schema;
+
+return new class extends Illuminate\\Database\\Migrations\\Migration {
+    public function up(): void
+    {
+        Schema::create('tags', fn (Blueprint $table) => $table->id());
+    }
+};
+""",
+        },
+    )
+    schema = extract_schema(repo, ["database/migrations"])
+    tags = next(t for t in schema["tables"] if t["name"] == "tags")
+    assert [c["name"] for c in tags["columns"]] == ["id"]
+    assert tags["columns"][0]["primary_key"] is True
+
+
+def test_laravel_schema_table_primary_marks_the_column(tmp_path):
+    repo = write_files(
+        tmp_path,
+        {
+            "database/migrations/2026_01_01_000001_create_things.php": """<?php
+use Illuminate\\Database\\Schema\\Blueprint;
+use Illuminate\\Support\\Facades\\Schema;
+
+return new class extends Illuminate\\Database\\Migrations\\Migration {
+    public function up(): void
+    {
+        Schema::create('things', function (Blueprint $table) {
+            $table->string('code');
+        });
+        Schema::table('things', function (Blueprint $table) {
+            $table->string('nick');
+            $table->primary(['nick']);
+        });
+    }
+};
+""",
+        },
+    )
+    schema = extract_schema(repo, ["database/migrations"])
+    things = next(t for t in schema["tables"] if t["name"] == "things")
+    cols = {c["name"]: c for c in things["columns"]}
+    assert cols["nick"]["primary_key"] is True
+    assert cols["nick"]["nullable"] is False
+    assert cols["code"]["primary_key"] is False

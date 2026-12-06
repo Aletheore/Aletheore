@@ -2366,9 +2366,11 @@ def _laravel_blueprint_statement(
 
     Returns `(columns, relations, events, primary_cols)`.
     """
-    if stmt.type != "expression_statement":
-        return [], [], [], []
-    expr = next((c for c in stmt.children if c.is_named), None)
+    if stmt.type == "expression_statement":
+        expr = next((c for c in stmt.children if c.is_named), None)
+    else:
+        # An arrow function's body is the bare expression, not a statement.
+        expr = stmt
     if expr is None or expr.type != "member_call_expression":
         return [], [], [], []
     chain = _php_member_chain(expr, param_var, source)
@@ -2636,6 +2638,13 @@ def _laravel_blueprint_statement(
     return columns, relations, events, primary_cols
 
 
+def _laravel_body_statements(closure: Node, body: Node) -> list[Node]:
+    # `fn ($table) => $table->id()` has a single expression for its body.
+    if closure.type == "arrow_function":
+        return [body]
+    return list(body.children)
+
+
 def _laravel_create_events(
     table: str, closure: Node, call_line: int, source: bytes, rel_path: str
 ) -> list[dict]:
@@ -2657,7 +2666,7 @@ def _laravel_create_events(
     trailing_events: list[dict] = []
     pk_names: set[str] = set()
 
-    for stmt in body.children:
+    for stmt in _laravel_body_statements(closure, body):
         cols, rels, evs, pks = _laravel_blueprint_statement(stmt, table, param_var, source, rel_path, is_create=True)
         columns.extend(cols)
         relations.extend(rels)
@@ -2691,9 +2700,21 @@ def _laravel_table_events(
         return []
     param_var, body = parsed
     events: list[dict] = []
+    pk_events: list[dict] = []
 
-    for stmt in body.children:
-        cols, rels, evs, _ = _laravel_blueprint_statement(stmt, table, param_var, source, rel_path, is_create=False)
+    for stmt in _laravel_body_statements(closure, body):
+        cols, rels, evs, pks = _laravel_blueprint_statement(stmt, table, param_var, source, rel_path, is_create=False)
+        for pk_name in pks:
+            pk_events.append(
+                {
+                    "kind": "alter_column",
+                    "table": table,
+                    "name": pk_name,
+                    "changes": {"primary_key": True, "nullable": False},
+                    "file": rel_path,
+                    "line": stmt.start_point.row + 1,
+                }
+            )
         rel_by_col = {r["from_column"]: r for r in rels}
         for col in cols:
             rel = rel_by_col.pop(col["name"], None)
@@ -2719,6 +2740,8 @@ def _laravel_table_events(
             )
         events.extend(evs)
 
+    # After the whole closure, so a column added in it can be made primary.
+    events.extend(pk_events)
     return events
 
 
