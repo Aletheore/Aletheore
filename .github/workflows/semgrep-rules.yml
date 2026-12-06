@@ -62,6 +62,21 @@ jobs:
         run: python -m pip install --require-hashes -r requirements-semgrep.lock.txt
       - name: Exercise the bundled rule with the real engine
         run: python src/tests/semgrep_rules/test_ruby_marshal_load_untrusted.py
+  ruby-yaml-unsafe-load-untrusted:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.14"
+      # Separate from Aletheore's environment: Semgrep has its own SDK pins.
+      - name: Install pinned scanner
+        run: python -m pip install --require-hashes -r requirements-semgrep.lock.txt
+      - name: Exercise the bundled rule with the real engine
+        run: python src/tests/semgrep_rules/test_ruby_yaml_unsafe_load_untrusted.py
   php-unserialize-user-input:
     runs-on: ubuntu-latest
     timeout-minutes: 10
