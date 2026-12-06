@@ -1031,12 +1031,50 @@ def _gradle_included_subprojects(repo_path: Path) -> list[str]:
     return subprojects
 
 
+def _parse_gradle_lockfile(lock_file: Path) -> list[tuple[str, str, str]]:
+    """Parse Gradle's `gradle.lockfile` (or `gradle/dependency-locks/*.lockfile`).
+
+    Each non-comment line has the form `group:artifact:version=config1,config2`.
+    Comment lines (`#`), the `empty=` sentinel, and malformed lines are skipped.
+    """
+    pins: list[tuple[str, str, str]] = []
+    for raw in lock_file.read_text(encoding="utf-8", errors="ignore").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or line.startswith("empty=") or "=" not in line:
+            continue
+        coord, _ = line.split("=", 1)
+        parts = coord.strip().split(":")
+        if len(parts) != 3:
+            continue
+        group, artifact, version = (p.strip() for p in parts)
+        if not group or not artifact or not version:
+            continue
+        pins.append((f"{group}:{artifact}", version, "Maven"))
+    return pins
+
+
 def _parse_gradle_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     catalog = _parse_gradle_version_catalog(repo_path)
     build_dirs = [repo_path] + [repo_path / sub for sub in _gradle_included_subprojects(repo_path)]
     pins: list[tuple[str, str, str]] = []
     seen: set[tuple[str, str, str]] = set()
     for build_dir in build_dirs:
+        lockfiles: list[Path] = []
+        root_lockfile = build_dir / "gradle.lockfile"
+        if root_lockfile.is_file():
+            lockfiles.append(root_lockfile)
+        dep_locks_dir = build_dir / "gradle" / "dependency-locks"
+        if dep_locks_dir.is_dir():
+            lockfiles.extend(sorted(p for p in dep_locks_dir.glob("*.lockfile") if p.is_file()))
+        lock_pins: list[tuple[str, str, str]] = []
+        for lockfile in lockfiles:
+            lock_pins.extend(_parse_gradle_lockfile(lockfile))
+        if lock_pins:
+            for pin in lock_pins:
+                if pin not in seen:
+                    seen.add(pin)
+                    pins.append(pin)
+            continue
         for filename, is_kts in (("build.gradle.kts", True), ("build.gradle", False)):
             build_file = build_dir / filename
             if not build_file.exists():

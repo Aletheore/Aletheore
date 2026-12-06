@@ -1420,6 +1420,54 @@ def test_check_vulnerabilities_includes_gradle_pins(tmp_path, monkeypatch):
     assert ("com.example:foo", "1.0.0", "Maven") in captured["pins"]
 
 
+def test_parse_gradle_lockfile_reads_pins_and_skips_comments_and_empty(tmp_path):
+    from aletheore.vulnerabilities import _parse_gradle_pins, collect_pins
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "gradle.lockfile").write_text(
+        "# This is a Gradle generated file for dependency locking.\n"
+        "# Manual edits can break the build and are not advised.\n"
+        "com.google.guava:guava:32.1.3-jre=compileClasspath,runtimeClasspath\n"
+        "org.slf4j:slf4j-api:2.0.12=compileClasspath\n"
+        "malformed-line-without-equals\n"
+        "only:two=compileClasspath\n"
+        "empty=testCompileClasspath\n"
+    )
+
+    expected = [
+        ("com.google.guava:guava", "32.1.3-jre", "Maven"),
+        ("org.slf4j:slf4j-api", "2.0.12", "Maven"),
+    ]
+    assert _parse_gradle_pins(repo) == expected
+    pins, _, _ = collect_pins(repo)
+    assert pins == expected
+
+
+def test_parse_gradle_lockfile_deduplicates_across_modules_and_dependency_locks(tmp_path):
+    from aletheore.vulnerabilities import _parse_gradle_pins
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "settings.gradle.kts").write_text('include(":app")\n')
+    (repo / "gradle" / "dependency-locks").mkdir(parents=True)
+    (repo / "gradle" / "dependency-locks" / "compileClasspath.lockfile").write_text(
+        "com.google.guava:guava:32.1.3-jre=compileClasspath\n"
+        "empty=\n"
+    )
+    (repo / "app").mkdir()
+    (repo / "app" / "gradle.lockfile").write_text(
+        "com.google.guava:guava:32.1.3-jre=runtimeClasspath\n"
+        "com.squareup.okhttp3:okhttp:4.12.0=runtimeClasspath\n"
+        "empty=testRuntimeClasspath\n"
+    )
+
+    assert _parse_gradle_pins(repo) == [
+        ("com.google.guava:guava", "32.1.3-jre", "Maven"),
+        ("com.squareup.okhttp3:okhttp", "4.12.0", "Maven"),
+    ]
+
+
 def test_parse_npm_pins_extracts_real_name_for_nested_nonhoisted_dependency(tmp_path):
     from aletheore.vulnerabilities import _parse_npm_pins
 
