@@ -73,6 +73,23 @@ def test_two_routes_on_one_line_each_get_their_own_receiver(tmp_path):
     assert _routes(tmp_path, {"i.ts": code}) == [("GET", "/a"), ("GET", "/api/v1/b")]
 
 
+def test_constructor_calls_that_are_not_routers_are_not_routes(tmp_path):
+    code = """const m = new Map().get("/key")
+const v = new URLSearchParams(location.search).get("/name")
+const h = new Headers({ a: "b" }).get("/content-type")
+const p = (new Map()).get("/paren")
+"""
+    assert _routes(tmp_path, {"fp.ts": code}) == []
+
+
+def test_hono_and_elysia_new_expressions_still_yield_routes(tmp_path):
+    code = """import { Hono } from 'hono'
+new Hono().get("/a", (c) => c.text('a'))
+new Elysia().get("/b", () => 'b')
+"""
+    assert _routes(tmp_path, {"app.ts": code}) == [("GET", "/a"), ("GET", "/b")]
+
+
 def test_hono_routes_chained_off_the_constructor_are_all_reported(tmp_path):
     # https://github.com/Aletheore/Aletheore/issues/1355 — only the first call was kept
     code = """import { Hono } from "hono"

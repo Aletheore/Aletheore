@@ -463,6 +463,21 @@ def resolve(all_facts: list[dict]):
     return final, unresolved, resolved_sites, receiver_node
 
 
+_ROUTER_CLASSES = frozenset({"Hono", "OpenAPIHono", "Elysia", "Router", "KoaRouter", "FastifyRouter"})
+
+
+def _is_router_constructor(new_node: Node, source: bytes) -> bool:
+    """True when `new X(...)` builds a known router class (`Hono`, `Elysia`, `Router`, also as `express.Router`)."""
+    ctor = new_node.child_by_field_name("constructor")
+    if ctor is None:
+        return False
+    if ctor.type == "member_expression":
+        ctor = ctor.child_by_field_name("property")
+        if ctor is None:
+            return False
+    return _text(source, ctor) in _ROUTER_CLASSES
+
+
 def _unwrap_js_expression(node: Node | None) -> Node | None:
     """Parentheses, `as` / `satisfies` casts and `!` don't change the value a call chain starts from."""
     while node is not None and node.type in (
@@ -481,7 +496,8 @@ def _rooted_at_new(node: Node | None, source: bytes) -> bool:
     while node is not None:  # child links only, so this cannot cycle
         node = _unwrap_js_expression(node)
         if node is None or node.type == "new_expression":
-            return node is not None
+            # only a known router class roots a route chain: `new Map().get('/a').post('/b')` is not a router
+            return node is not None and _is_router_constructor(node, source)
         if node.type != "call_expression":
             return False
         func = node.child_by_field_name("function")
@@ -575,6 +591,9 @@ def extract_routes(
         if method_name == "route" and named and named[0].type == "string":
             # the chain's first link: handled from the outermost verb call above
             continue
+        obj = _unwrap_js_expression(obj)  # `(new Map()).get('/key')`
+        if obj is not None and obj.type == "new_expression" and not _is_router_constructor(obj, source):
+            continue  # `new Map().get('/key')`: an ordinary call on an instance of a non-router class
         if named and named[0].type == "string":
             path = string_text(named[0], source)
             if not looks_like_path(path):
