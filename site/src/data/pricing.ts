@@ -119,7 +119,7 @@ export const footnotes = [
   {
     mark: "*",
     title: "Free AI Reviews:",
-    body: "Every GitHub App installation gets free AI reviews on up to 20 pull requests a month, using the same lighter review as Flash Lite below: it surfaces more findings with more noise, so expect some that are minor or wrong. Each pull request counts once per month however many times you push to it, so pushes to a reviewed pull request are not limited by the 20; the count resets on the 1st (UTC). Free reviews share a global monthly budget and can pause for everyone if it runs out, and access may be adjusted if that changes.",
+    body: "Every GitHub App installation gets free AI reviews on up to 20 pull requests a month, using the same lighter review as Flash Lite below: broader coverage, so some findings will be minor (reply /dismiss to drop any). Each pull request counts once per month however many times you push to it, so pushes to a reviewed pull request are not limited by the 20; the count resets on the 1st (UTC). Free reviews share a global monthly budget and can pause for everyone if it runs out, and access may be adjusted if that changes.",
   },
   {
     mark: "**",

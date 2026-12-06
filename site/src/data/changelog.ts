@@ -47,7 +47,7 @@ export const changelogEntries: ChangelogEntry[] = [
     date: "2026-11-26",
     title: "20 free AI reviews on pull requests a month, on every GitHub install",
     tags: ["feature"],
-    body: "Every GitHub App installation now gets free AI reviews on up to 20 pull requests a month, reviewed like Flash Lite: more findings, with more noise, so expect some that are minor or wrong. A pull request counts once per month however many times you push to it, and the count resets on the 1st (UTC). After the 20th, the next new pull request gets one short note instead of a review. Free reviews share a global monthly budget and can pause for everyone if it runs out. This replaces the earlier free review.",
+    body: "Every GitHub App installation now gets free AI reviews on up to 20 pull requests a month, reviewed like Flash Lite: broader coverage, so some findings will be minor (reply /dismiss to drop any). A pull request counts once per month however many times you push to it, and the count resets on the 1st (UTC). After the 20th, the next new pull request gets one short note instead of a review. Free reviews share a global monthly budget and can pause for everyone if it runs out. This replaces the earlier free review.",
     link: { label: "See plans", href: "/pricing" },
   },
   {
@@ -61,7 +61,7 @@ export const changelogEntries: ChangelogEntry[] = [
     date: "2026-11-21",
     title: "Aletheore Flash Lite: a $6 plan for small teams, and one-pass reviews on every paid plan",
     tags: ["feature"],
-    body: "Aletheore Flash Lite is a new monthly plan at $6, with $3 of AI credit each month (about 750 PR reviews). It reviews every push to an open pull request like Flash does, with a lighter review that costs far less per review: it surfaces more findings with more noise, so Flash remains the choice for fewer, cleaner findings. It has the same credit page, review history and credit top-ups as Flash, and no AIRview or managed dashboard. Reviews on every paid plan now run as a single pass over the whole change instead of file by file, and a review's header names the plan it ran for.",
+    body: "Aletheore Flash Lite is a new monthly plan at $6, with $3 of AI credit each month (about 750 PR reviews). It reviews every push to an open pull request like Flash does, with a lighter review that costs far less per review: it casts a wider net, so some findings will be minor, and Flash remains the choice for a tighter, higher-confidence review. It has the same credit page, review history and credit top-ups as Flash, and no AIRview or managed dashboard. Reviews on every paid plan now run as a single pass over the whole change instead of file by file, and a review's header names the plan it ran for.",
     link: { label: "See the plans", href: "/pricing" },
   },
   {
