@@ -9,16 +9,17 @@ INVOCATION_TIMEOUT_SECONDS = 600
 
 
 class AmpCliAdapter(AgentAdapter):
-    name = "amp_cli"
+    name = "amp-cli"
+    executable = "amp"
     requires_consent = False
 
     def is_available(self) -> bool:
-        return shutil.which("amp") is not None
+        return shutil.which(self.executable) is not None
 
     def invoke(self, instruction: str, cwd: str) -> str:
         # Absolute path only: cwd is the untrusted repository being analyzed, so
         # a bare "amp" could resolve to an executable planted inside it.
-        amp_path = shutil.which("amp")
+        amp_path = shutil.which(self.executable)
         if not amp_path:
             # Never fall back to the bare name: it would be re-resolved against PATH inside the untrusted cwd.
             raise AdapterInvocationError("amp is not installed or not on PATH")

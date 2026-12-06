@@ -29,7 +29,7 @@ from aletheore.adapters.mistral_vibe import MistralVibeAdapter
             ["mistral-vibe", "--prompt", "do the audit", "--auto-approve", "--output", "text"],
         ),
         (GrokBuildAdapter, "grok-build", "grok", ["grok", "-p", "do the audit"]),
-        (AmpCliAdapter, "amp_cli", "amp", ["amp", "-x", "do the audit"]),
+        (AmpCliAdapter, "amp-cli", "amp", ["amp", "-x", "do the audit"]),
     ],
 )
 def test_cli_adapter_contract(adapter_cls, name, binary, expected_command):
