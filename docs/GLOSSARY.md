@@ -4,7 +4,8 @@ This glossary explains key terms used in Aletheore's documentation and tooling. 
 links to relevant documentation for more detail.
 
 - **Adapter** — An integration that lets Aletheore use a reasoning provider through a CLI or
-  API/local interface. See [Provider adapters](../src/README.md#aletheore-audit-path).
+  API/local interface. See
+  [Audit path and provider adapters](../src/README.md#aletheore-audit-path).
 - **Agent** — A coding assistant that can query Aletheore's repository evidence through its MCP
   server. See [Coding Agent Integration](../README.md#give-your-coding-agent-repository-evidence).
 - **AIR** — Aletheore's versioned public contract for repository evidence, produced by
@@ -29,7 +30,7 @@ links to relevant documentation for more detail.
   [Dashboard command](../src/README.md#aletheore-dashboard-path).
 - **Dead code** — Code identified as unreferenced by repository analysis, subject to detected entry
   points and configured exceptions. See
-  [Query examples](../src/README.md#aletheore-query-kind-target).
+  [Query kind and target reference](../src/README.md#aletheore-query-kind-target).
 - **Diff** — Compares two `air.json` files and reports changes such as secrets, API endpoints, layer
   violations, vulnerabilities, and architecture deltas. See
   [Diff command](../src/README.md#aletheore-diff-oldjson-newjson).
