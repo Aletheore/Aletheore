@@ -52,6 +52,7 @@ LANGUAGE_BY_EXTENSION = {
     ".jsx": ("javascript", JS_LANGUAGE),
     ".ts": ("typescript", TS_LANGUAGE),
     ".svelte": ("typescript", TS_LANGUAGE),
+    ".vue": ("typescript", TS_LANGUAGE),
     ".tsx": ("typescript", TSX_LANGUAGE),
     ".mjs": ("javascript", JS_LANGUAGE),
     ".cjs": ("javascript", JS_LANGUAGE),
@@ -5019,7 +5020,7 @@ def _resolve_python_from_import(
     return _resolve_python_module(repo_path, module_name, from_file, source_roots)
 
 
-JS_FAMILY_EXTENSIONS = (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts", ".svelte")
+JS_FAMILY_EXTENSIONS = (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts", ".svelte", ".vue")
 
 
 def _load_js_workspaces(repo_path: Path) -> dict[str, str]:
@@ -5817,9 +5818,10 @@ def _read_and_parse(path: Path, parser: Parser, ts_language: Language) -> tuple[
 
     if path.suffix == ".cs":
         source = _csharp_blank_header_directives(source)
-    elif path.suffix == ".svelte":
-        # Keep script code at its original byte offsets and line numbers.
-        # A literal </script> ends a Svelte script block even inside a JS string.
+    elif path.suffix in (".svelte", ".vue"):
+        # Svelte and Vue single-file components: parse only the <script> blocks (a Vue SFC may
+        # have both <script> and <script setup>) and keep their code at its original byte offsets
+        # and line numbers. A literal </script> ends a script block even inside a JS string.
         # Escape the slash in string literals to avoid closing the block.
         masked = bytearray(re.sub(rb"[^\r\n]+", lambda m: b" " * len(m[0]), source))
         blocks = re.finditer(
