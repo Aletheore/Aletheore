@@ -20,12 +20,16 @@ rules:
           - pattern: $_POST
           - pattern: $_REQUEST
           - pattern: $_COOKIE
-          - pattern: file_get_contents('php://input')
+          - patterns:
+              - pattern: $READ('php://input', ...)
+              - metavariable-regex:
+                  metavariable: $READ
+                  regex: '(?i)^\\?(file_get_contents|file)$'
     pattern-sinks:
       - patterns:
-          - pattern-either:
-              - pattern: unserialize($DATA, ...)
-              - pattern: \unserialize($DATA, ...)
-          - pattern-not: unserialize($DATA, ['allowed_classes' => false])
-          - pattern-not: \unserialize($DATA, ['allowed_classes' => false])
+          - pattern: $FUNC($DATA, ...)
+          - metavariable-regex:
+              metavariable: $FUNC
+              regex: '(?i)^\\?unserialize$'
+          - pattern-not: $FUNC($DATA, ['allowed_classes' => false])
           - focus-metavariable: $DATA
