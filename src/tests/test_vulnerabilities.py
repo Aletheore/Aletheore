@@ -948,6 +948,48 @@ def test_parse_pip_pins_ignores_lockfiles(tmp_path):
     assert _parse_pip_pins(repo) == [("requests", "2.32.3", "PyPI")]
 
 
+def test_parse_pipfile_lock_pins_reads_default_and_develop(tmp_path):
+    from aletheore.vulnerabilities import _parse_pipfile_lock_pins, _parse_python_pins, collect_pins
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "Pipfile.lock").write_text(
+        json.dumps(
+            {
+                "_meta": {"hash": {"sha256": "abc"}},
+                "default": {
+                    "requests": {"version": "==2.32.3", "hashes": []},
+                    "my_git_pkg": {"git": "https://github.com/org/repo.git", "ref": "main"},
+                },
+                "develop": {
+                    "pytest": {"version": "==8.3.4"},
+                    "local_pkg": {"path": ".", "editable": True},
+                },
+            }
+        )
+    )
+
+    expected = [
+        ("requests", "2.32.3", "PyPI"),
+        ("pytest", "8.3.4", "PyPI"),
+    ]
+    assert _parse_pipfile_lock_pins(repo / "Pipfile.lock") == expected
+    assert _parse_python_pins(repo) == expected
+    pins, _, _ = collect_pins(repo)
+    assert pins == expected
+
+
+def test_parse_pipfile_lock_invalid_json_returns_empty(tmp_path):
+    from aletheore.vulnerabilities import _parse_pipfile_lock_pins, _parse_python_pins
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "Pipfile.lock").write_text("{not valid json")
+
+    assert _parse_pipfile_lock_pins(repo / "Pipfile.lock") == []
+    assert _parse_python_pins(repo) == []
+
+
 def test_parse_npm_pins_prefers_package_lock_resolved_versions(tmp_path):
     from aletheore.vulnerabilities import _parse_npm_pins
 

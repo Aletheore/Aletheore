@@ -217,3 +217,26 @@ def test_module_that_only_mentions_export_and_from_is_not_collected(tmp_path):
 
     assert not _JS_REEXPORT.search(b"module.exports = helper; const x = require('y'); // export and from")
     assert _JS_REEXPORT.search(b"export { a as b } from './x'") and _JS_REEXPORT.search(b"export * from './x'")
+
+
+def test_client_calls_and_maps_are_not_reported_as_routes(tmp_path):
+    got = _routes(tmp_path, {
+        "a.js": (
+            'import axios from "axios";\n'
+            'async function load() { return axios.get("/api/users"); }\n'
+            'const cache = new Map();\n'
+            'cache.get("/key");\n'
+            'const params = new URLSearchParams(location.search);\n'
+            'params.get("/name");\n'
+            'axios.get("/api/q", { params: {} });\n'
+        ),
+        "b.js": 'const express = require("express");\nconst app = express();\napp.get("/real", (req, res) => res.send("ok"));\n',
+    })
+    assert got == {("GET", "/real")}
+
+
+def test_route_with_handler_on_unknown_receiver_is_still_found(tmp_path):
+    got = _routes(tmp_path, {
+        "c.js": "const server = makeServer();\nserver.get('/ping', handler);\nserver.post('/x', async (req, res) => {});\n",
+    })
+    assert {("GET", "/ping"), ("POST", "/x")} <= got

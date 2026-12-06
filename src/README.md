@@ -321,7 +321,7 @@ and shouldn't be: a CI gate needs to be fast and pass/fail on concrete facts, an
 already driving an MCP session can reason over the evidence itself without spawning a nested
 agent process.
 
-There are fourteen distinct `--agent` values:
+There are fifteen distinct `--agent` values:
 
 | Provider family | CLI adapter | API/local adapter |
 | --- | --- | --- |
@@ -331,6 +331,7 @@ There are fourteen distinct `--agent` values:
 | Mistral | `mistral-vibe` | `mistral` |
 | xAI | `grok-build` | `grok` |
 | Sourcegraph | `amp-cli` | none |
+| Cursor | `cursor-agent` | none |
 | Provider-agnostic/local | `opencode` | `ollama` |
 | DeepSeek | none | `deepseek` |
 
@@ -370,7 +371,7 @@ flag, so trying a different tag than the built-in `llama3.1:8b` requires editing
 `KNOWN_ADAPTERS` in `aletheore/cli.py` if you're running from source. For local-model use
 today, the practical recommendation is: use `ollama` for quick/free experimentation with the
 understanding that it may fail, and rely on an API-key provider or a CLI-based agent (`claude`,
-`codex`, `gemini-cli`, `mistral-vibe`, `grok-build`, `amp-cli`, `opencode`) for a run you actually need to
+`codex`, `gemini-cli`, `mistral-vibe`, `grok-build`, `amp-cli`, `opencode`, `cursor-agent`) for a run you actually need to
 complete.
 
 API/local adapters are deliberately bounded: they receive no raw repository files and no
