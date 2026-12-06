@@ -1,0 +1,31 @@
+rules:
+  - id: php-unserialize-user-input
+    languages: [php]
+    severity: ERROR
+    metadata:
+      category: security
+      cwe: "CWE-502: Deserialization of Untrusted Data"
+      confidence: MEDIUM
+      references:
+        - https://www.php.net/manual/en/function.unserialize.php
+        - https://owasp.org/www-community/vulnerabilities/Deserialization_of_untrusted_data
+    message: >-
+      Unserializing request data can instantiate attacker-controlled PHP objects.
+      Prefer JSON for untrusted payloads; disabling allowed classes prevents object
+      instantiation, but does not make arbitrary untrusted serialized data safe.
+    mode: taint
+    pattern-sources:
+      - pattern-either:
+          - pattern: $_GET
+          - pattern: $_POST
+          - pattern: $_REQUEST
+          - pattern: $_COOKIE
+          - pattern: file_get_contents('php://input')
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: unserialize($DATA, ...)
+              - pattern: \unserialize($DATA, ...)
+          - pattern-not: unserialize($DATA, ['allowed_classes' => false])
+          - pattern-not: \unserialize($DATA, ['allowed_classes' => false])
+          - focus-metavariable: $DATA
