@@ -895,3 +895,113 @@ def test_hallbook_info_json_unknown_skill_exits_without_json():
     assert result.output.startswith("error:")
     assert "Did you mean: debugging/systematic-debugging" in result.output
     assert "{" not in result.output
+
+
+def test_hallbook_list_json_prints_skill_meta_fields_and_preserves_text_output(tmp_path, monkeypatch):
+    import json
+    from typer.testing import CliRunner
+    from aletheore.cli import app
+
+    fake = [
+        skill_hub.SkillMeta(
+            skill_id="debugging/example",
+            category="debugging",
+            title="[bold]Check — edge[/bold]",
+            description="Trace flaky cases",
+            shelf="quality",
+            license="MIT",
+            requires=["pytest"],
+            quality=4,
+            alternates=["debugging/alt"],
+        ),
+        skill_hub.SkillMeta(
+            skill_id="custom/mine",
+            category="custom",
+            title="mine",
+            description="",
+        ),
+    ]
+    monkeypatch.setattr(skill_hub, "list_skills", lambda category=None: fake if category is None else [m for m in fake if m.category == category])
+    monkeypatch.setattr(skill_hub, "check_category", lambda category: category)
+    runner = CliRunner()
+
+    text_res = runner.invoke(app, ["hallbook", "list"])
+    assert text_res.exit_code == 0
+    assert text_res.stdout.splitlines() == [
+        "debugging/example  [bold]Check — edge[/bold]",
+        "custom/mine  mine",
+    ]
+
+    json_res = runner.invoke(app, ["hallbook", "list", "--json"])
+    assert json_res.exit_code == 0
+    assert json.loads(json_res.stdout) == [
+        {
+            "skill_id": "debugging/example",
+            "title": "[bold]Check — edge[/bold]",
+            "category": "debugging",
+            "shelf": "quality",
+            "description": "Trace flaky cases",
+            "license": "MIT",
+            "quality": 4,
+        },
+        {
+            "skill_id": "custom/mine",
+            "title": "mine",
+            "category": "custom",
+            "shelf": "",
+            "description": "",
+            "license": "",
+            "quality": 0,
+        },
+    ]
+
+    filtered = runner.invoke(app, ["hallbook", "list", "--category", "debugging", "--json"])
+    assert filtered.exit_code == 0
+    parsed = json.loads(filtered.stdout)
+    assert [row["skill_id"] for row in parsed] == ["debugging/example"]
+
+
+def test_hallbook_list_json_rejects_unknown_category(tmp_path, monkeypatch):
+    from typer.testing import CliRunner
+    from aletheore.cli import app
+
+    monkeypatch.setattr(skill_hub, "custom_skills_dir", lambda: tmp_path / "none")
+    result = CliRunner().invoke(app, ["hallbook", "list", "--category", "no-such-category", "--json"])
+    assert result.exit_code != 0
+
+
+def test_hallbook_categories_json_matches_list_overview_and_preserves_text_output(tmp_path, monkeypatch):
+    import json
+    from typer.testing import CliRunner
+    from aletheore.cli import app
+
+    monkeypatch.setattr(skill_hub, "custom_skills_dir", lambda: tmp_path)
+    skill_hub.add_custom_skill("custom-one", "x")
+    runner = CliRunner()
+
+    text_res = runner.invoke(app, ["hallbook", "categories"])
+    assert text_res.exit_code == 0
+    assert "Quality (" in text_res.stdout
+    assert "Your skills (1)" in text_res.stdout
+
+    json_res = runner.invoke(app, ["hallbook", "categories", "--json"])
+    assert json_res.exit_code == 0
+    assert json.loads(json_res.stdout) == skill_hub.list_overview()
+
+
+def test_hallbook_list_and_categories_json_empty_results(monkeypatch):
+    import json
+    from typer.testing import CliRunner
+    from aletheore.cli import app
+
+    monkeypatch.setattr(skill_hub, "list_skills", lambda category=None: [])
+    monkeypatch.setattr(skill_hub, "list_overview", lambda: [])
+    runner = CliRunner()
+
+    list_res = runner.invoke(app, ["hallbook", "list", "--json"])
+    assert list_res.exit_code == 0
+    assert json.loads(list_res.stdout) == []
+
+    cats_res = runner.invoke(app, ["hallbook", "categories", "--json"])
+    assert cats_res.exit_code == 0
+    assert json.loads(cats_res.stdout) == []
