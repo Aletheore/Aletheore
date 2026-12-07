@@ -31,10 +31,13 @@ from aletheore._lazy import lazy_module
 from aletheore.cli_presentation import AletheoreGroup, SILENT_ROUTES
 from aletheore.hook_config import python_hook
 from aletheore.ui import markup as _markup
+from aletheore.adapters.amp_cli import AmpCliAdapter
 from aletheore.adapters.anthropic_native import AnthropicAdapter
 from aletheore.adapters.claude_code import AdapterInvocationError, ClaudeCodeAdapter
 from aletheore.adapters.codex_cli import CodexCliAdapter
+from aletheore.adapters.cursor_agent import CursorAgentAdapter
 from aletheore.adapters.gemini_cli import GeminiCliAdapter
+from aletheore.adapters.goose import GooseAdapter
 from aletheore.adapters.grok_build import GrokBuildAdapter
 from aletheore.adapters.mistral_vibe import MistralVibeAdapter
 from aletheore.adapters.openai_compatible import OpenAICompatibleAdapter
@@ -121,6 +124,9 @@ KNOWN_ADAPTERS = [
         model="grok-4-latest",
     ),
     GrokBuildAdapter(),
+    AmpCliAdapter(),
+    CursorAgentAdapter(),
+    GooseAdapter(),
     OpenAICompatibleAdapter(
         name="ollama",
         base_url="http://localhost:11434/v1",
@@ -3783,13 +3789,30 @@ def _skill_not_found(skill_id: str) -> None:
 @skill_hub_app.command("list", help="list curated and custom skills")
 def skill_hub_list(
     category: Optional[str] = typer.Option(None, "--category", help="filter to one category"),
+    as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON"),
 ) -> None:
     # typer.echo, not console.print: titles come from skill frontmatter (or a
     # custom skill's file name) and must not be parsed as Rich markup.
     _check_category_or_exit(category)
+    metas = skill_hub.list_skills(category)
+    if as_json:
+        payload = [
+            {
+                "skill_id": meta.skill_id,
+                "title": meta.title,
+                "category": meta.category,
+                "shelf": meta.shelf,
+                "description": meta.description,
+                "license": meta.license,
+                "quality": meta.quality,
+            }
+            for meta in metas
+        ]
+        typer.echo(json.dumps(payload, ensure_ascii=False))
+        return
     # A pipe gets every line whole; a terminal gets lines cut to its width so none wraps.
     width = _plain_width() if sys.stdout.isatty() else None
-    for meta in skill_hub.list_skills(category):
+    for meta in metas:
         line = f"{meta.skill_id}  {meta.title}"
         typer.echo(line if width is None else _skill_line(meta, width))
 
@@ -3809,8 +3832,14 @@ def skill_hub_get(skill_id: str) -> None:
 
 
 @skill_hub_app.command("categories", help="show the shelves and categories, with skill counts")
-def skill_hub_categories() -> None:
-    for shelf in skill_hub.list_overview():
+def skill_hub_categories(
+    as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON"),
+) -> None:
+    overview = skill_hub.list_overview()
+    if as_json:
+        typer.echo(json.dumps(overview, ensure_ascii=False))
+        return
+    for shelf in overview:
         typer.echo(f"{shelf['title']} ({shelf['skills']})")
         for entry in shelf["categories"]:
             typer.echo(f"  {entry['category']}  {entry['skills']}")
@@ -3821,6 +3850,7 @@ def skill_hub_search(
     query: list[str] = typer.Argument(..., help="words describing the task"),
     category: Optional[str] = typer.Option(None, "--category", help="only search this category"),
     limit: int = typer.Option(10, "--limit", min=1, max=50, help="maximum results"),
+    as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON"),
 ) -> None:
     _check_category_or_exit(category)
     text = " ".join(query).strip()
@@ -3830,6 +3860,24 @@ def skill_hub_search(
     if capped != text:
         typer.echo(f"Note: the query was cut to its first {len(capped)} characters.", err=True)
     results = skill_hub.search_skills(capped, category=category, limit=limit)
+    if as_json:
+        # Ranking order, untruncated. The cut-query note above already went to stderr,
+        # so stdout is only the JSON array ("[]" when nothing matched).
+        payload = [
+            {
+                "skill_id": meta.skill_id,
+                "title": meta.title,
+                "category": meta.category,
+                "description": meta.description,
+                "shelf": meta.shelf,
+                "license": meta.license,
+                "quality": meta.quality,
+                "alternates": list(meta.alternates),
+            }
+            for meta in results
+        ]
+        typer.echo(json.dumps(payload, ensure_ascii=False))
+        return
     if not results:
         typer.echo("No skills matched. Try fewer or different words, or run 'aletheore hallbook categories'.")
         return
@@ -3981,7 +4029,14 @@ def skill_hub_info(
         None, help="a skill id such as debugging/systematic-debugging, or its bare name if that is unambiguous"
     ),
     licence: bool = typer.Option(False, "--licence", "--license", help="print the skill's full licence text"),
+    as_json: bool = typer.Option(
+        False,
+        "--json",
+        help="print machine-readable JSON (cannot be combined with --licence)",
+    ),
 ) -> None:
+    if as_json and licence:
+        _hallbook_error("--json cannot be combined with --licence")
     width = _plain_width()
     if skill is not None:
         skill = skill.strip()
@@ -3990,6 +4045,9 @@ def skill_hub_info(
     if skill is None:
         if licence:
             _hallbook_error("--licence needs a skill: aletheore hallbook info SKILL --licence")
+        if as_json:
+            typer.echo(json.dumps(skill_hub.catalogue_summary(), ensure_ascii=False))
+            return
         _print_catalogue_summary(width)
         return
     skill_id, suggestions = skill_hub.resolve_skill_id(skill)
@@ -4018,6 +4076,9 @@ def skill_hub_info(
         info = skill_hub.skill_info(skill_id)
     except skill_hub.SkillNotFoundError:
         _skill_not_found(skill_id)
+    if as_json:
+        typer.echo(json.dumps(info, ensure_ascii=False))
+        return
     _print_skill_info(info, width)
 
 

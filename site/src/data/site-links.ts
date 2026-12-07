@@ -3,7 +3,7 @@ import { COUNCIL_LAUNCHED, HALLBOOK_LAUNCHED } from "./launch";
 export type SiteLink = { label: string; href: string; external?: boolean };
 
 export const internalPaths = [
-  "/", "/pricing", "/developers", "/hallbook", "/council", "/benchmarks", "/dogfooding", "/status", "/changelog", "/privacy", "/terms", "/refund", "/security",
+  "/", "/pricing", "/pr-reviews", "/developers", "/hallbook", "/council", "/benchmarks", "/dogfooding", "/status", "/changelog", "/privacy", "/terms", "/refund", "/security",
 ] as const;
 
 /** Pages that exist in this app. Links to the rest are not prefetched (they would 404) until they ship. */
@@ -14,18 +14,25 @@ export const getStartedHref = "https://app.aletheore.com/";
 
 export const installGitHubAppHref = "https://github.com/apps/aletheore/installations/new";
 
-export const navLinks: SiteLink[] = [
-  { label: "Pricing", href: "/pricing" },
+/** Top-level bar: a few links only. Everything else sits under "More" so the header stays clean. */
+export const primaryLinks: SiteLink[] = [
+  { label: "PR Reviews", href: "/pr-reviews" },
   { label: "Developers", href: "/developers" },
+  { label: "Pricing", href: "/pricing" },
+  { label: "Changelog", href: "/changelog" },
+];
+
+export const moreLinks: SiteLink[] = [
+  { label: "Benchmarks", href: "/benchmarks" },
+  { label: "Proof", href: "/dogfooding" },
   // Only linked once Hallbook has shipped (see data/launch.ts); the page itself stays reachable by URL, noindex.
   ...(HALLBOOK_LAUNCHED ? [{ label: "Hallbook", href: "/hallbook" }] : []),
   // Council has its own site; this page introduces it. Only linked once launched (see data/launch.ts).
   ...(COUNCIL_LAUNCHED ? [{ label: "Council", href: "/council" }] : []),
-  { label: "Benchmarks", href: "/benchmarks" },
-  { label: "Proof", href: "/dogfooding" },
-  { label: "Changelog", href: "/changelog" },
   { label: "GitHub", href: "https://github.com/Aletheore/Aletheore", external: true },
 ];
+
+export const navLinks: SiteLink[] = [...primaryLinks, ...moreLinks];
 
 export const followOptions = [
   { id: "linkedin", name: "LinkedIn", note: "Product updates and launch notes", href: "https://www.linkedin.com/company/aletheore" },
@@ -39,6 +46,7 @@ export const footerColumns: { title: string; links: SiteLink[] }[] = [
     title: "Product",
     links: [
       { label: "Pricing", href: "/pricing" },
+      { label: "PR Reviews", href: "/pr-reviews" },
       { label: "Developers", href: "/developers" },
       { label: "Benchmarks", href: "/benchmarks" },
       // A plain followed link to Council's own site, on every page.

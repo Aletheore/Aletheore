@@ -136,6 +136,22 @@ def test_no_colour_keeps_every_meaning_in_words_and_symbols():
     assert "unreachable" in plain and "◌" in plain
 
 
+def test_a_room_with_messages_opens_with_no_colour(tmp_path, monkeypatch):
+    # With NO_COLOR a person's colour is Rich's "default". Textual does not take that name for a border, and the first message stopped the app.
+    from aletheore.council import tui
+
+    monkeypatch.setattr(tui, "_DEPTH", "none")
+    s = make(tmp_path)
+
+    async def go():
+        app = CouncilApp(s, "r1", "hosty", poll_s=0.05)
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause(0.3)
+            assert len(app.query(tui.MessageView)) > 0
+
+    asyncio.run(go())
+
+
 @pytest.mark.parametrize("size,name", [((100, 30), "main_100x30"), ((80, 24), "main_80x24")])
 def test_reference_exports_of_the_main_screen(tmp_path, monkeypatch, size, name):
     """A saved text copy of the screen. An unplanned layout change shows up as a diff here; UPDATE_REFERENCE=1 re-saves it."""

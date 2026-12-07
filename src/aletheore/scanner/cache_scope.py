@@ -21,7 +21,7 @@ LANGUAGE_BY_SUFFIX = {
     ".py": "python",
     ".js": "javascript", ".jsx": "javascript", ".mjs": "javascript", ".cjs": "javascript",
       ".ts": "typescript", ".tsx": "typescript", ".mts": "typescript", ".cts": "typescript",
-    ".svelte": "typescript",
+    ".svelte": "typescript", ".vue": "typescript",
     ".go": "go",
     ".rs": "rust",
     ".java": "java",

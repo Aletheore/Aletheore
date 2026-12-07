@@ -263,8 +263,9 @@ just a CLI. Set `SONARQUBE_HOST_URL` (and, for anything but a fully anonymous lo
 own name. With no `SONARQUBE_HOST_URL` set, it's silently skipped like any other unconfigured
 check - no server, no cost, no error.
 
-Static API endpoint mapping records `repository.api_endpoints` for Flask, FastAPI-style
-decorators, Django `urlpatterns`, Express route calls, Go (`net/http`/`gorilla/mux` and Gin),
+Static API endpoint mapping records `repository.api_endpoints` for Flask, Sanic and Quart
+decorators (including blueprints), FastAPI-style decorators, Django `urlpatterns`, Express
+route calls, Go (`net/http`/`gorilla/mux` and Gin),
 Rust (Axum), Java (Spring Boot), Ruby (Rails), PHP (Laravel), and C# (both attribute-routed
 Controllers and Minimal API). It is intentionally source-derived: literal route declarations
 are recorded with method, path, framework, file, line, handler, whether the entry is an
@@ -287,6 +288,15 @@ Extracted module symbols include exact 1-indexed line bounds (`name`, `start_lin
 for top-level functions/classes across every supported parser language. Those bounds power the
 semantic code index below.
 
+**Exit codes.** `scan` exits 0 when it wrote the evidence and history snapshot, and when
+`--explain-network` printed the network plan without scanning. It exits 1 when it could not run
+or could not finish: the path does not exist or is not a directory, `.aletheore` is not writable,
+the history snapshot cannot be saved, or the scan itself failed. It exits 2 when the invocation
+is wrong rather than the repository: the positional PATH and `--path` name different folders, the
+path is invalid, a broad non-project folder is used without `--yes` when there is no terminal to
+ask, or git analysis ran out of resources (the same code the hosted scan worker uses to tell an
+out-of-memory history walk apart from an ordinary failure).
+
 ### `aletheore index [path]`
 
 Builds a local LanceDB vector index over the repository's code chunks from an existing scan.
@@ -306,6 +316,11 @@ ollama pull hf.co/ggml-org/jina-embeddings-v2-base-code-Q8_0-GGUF
 aletheore index .
 ```
 
+**Exit codes.** `index` exits 0 when the index was built. It exits 1 when the path does not
+exist or is not a directory, when there is no prior scan to index (no `.aletheore/air.json`), or
+when building the index failed. It exits 2 when the positional PATH and `--path` name different
+folders, or the path is invalid - the same path checks `scan` runs before it touches anything.
+
 ### `aletheore audit [path]`
 
 Runs a scan, then uses a selected reasoning provider to write a full grounded report to
@@ -321,7 +336,7 @@ and shouldn't be: a CI gate needs to be fast and pass/fail on concrete facts, an
 already driving an MCP session can reason over the evidence itself without spawning a nested
 agent process.
 
-There are twelve distinct `--agent` values:
+There are sixteen distinct `--agent` values:
 
 | Provider family | CLI adapter | API/local adapter |
 | --- | --- | --- |
@@ -330,13 +345,17 @@ There are twelve distinct `--agent` values:
 | Google | `gemini-cli` | `gemini` |
 | Mistral | `mistral-vibe` | `mistral` |
 | xAI | `grok-build` | `grok` |
+| Sourcegraph | `amp-cli` | none |
+| Cursor | `cursor-agent` | none |
+| Block | `goose` | none |
 | Provider-agnostic/local | `opencode` | `ollama` |
+| DeepSeek | none | `deepseek` |
 
 CLI adapters require that the vendor's own CLI is installed and already authenticated. They
 run as local subprocesses in the repository working directory, and Aletheore does not add its
 own consent prompt because the vendor CLI owns its own auth, permissions, and network behavior.
 
-API-key adapters (`anthropic`, `openai`, `gemini`, `mistral`, `grok`) show a fresh per-run
+API-key adapters (`anthropic`, `openai`, `gemini`, `mistral`, `grok`, `deepseek`) show a fresh per-run
 consent prompt before the provider call. That prompt names the provider and explains that only
 already-computed repository evidence is sent, not raw source code. Declining exits cleanly
 after writing evidence. `ollama` is local and key-free, so it does not show that API consent
@@ -368,7 +387,7 @@ flag, so trying a different tag than the built-in `llama3.1:8b` requires editing
 `KNOWN_ADAPTERS` in `aletheore/cli.py` if you're running from source. For local-model use
 today, the practical recommendation is: use `ollama` for quick/free experimentation with the
 understanding that it may fail, and rely on an API-key provider or a CLI-based agent (`claude`,
-`codex`, `gemini-cli`, `mistral-vibe`, `grok-build`, `opencode`) for a run you actually need to
+`codex`, `gemini-cli`, `mistral-vibe`, `grok-build`, `amp-cli`, `opencode`, `cursor-agent`, `goose`) for a run you actually need to
 complete.
 
 API/local adapters are deliberately bounded: they receive no raw repository files and no
@@ -391,6 +410,15 @@ aletheore audit . --agent codex
 aletheore audit . --agent openai
 aletheore audit . --agent ollama
 ```
+
+**Exit codes.** `audit` exits 0 when the report was written, and also 0 when you decline the
+consent prompt for a remote API provider (nothing was sent, but nothing went wrong). It exits 1
+when the path does not exist or is not a directory, the scan phase failed, no usable agent or
+managed-audit token was available, or the report could not be written; declining a broad-folder
+prompt on a terminal is also 1. It exits 2 for a bad invocation: an unknown `--agent`, a
+non-interactive broad folder without `--yes`, or a positional PATH and `--path` naming different
+folders, plus the scan phase's own exit-2 cases (an invalid path, or a git analysis that ran out
+of resources) carried through unchanged.
 
 #### `--managed`: BYOK vs. Aletheore's own key
 
