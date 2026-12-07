@@ -118,6 +118,22 @@ def load_from_bare_gets
   Marshal.load(gets)
 end
 
+def load_a_local_holding_trusted_data
+  # ok: ruby-marshal-load-untrusted
+  gets = File.read("trusted.bin")
+  Marshal.load(gets)
+end
+
+def takes_a_named_readline(readline)
+  # ok: ruby-marshal-load-untrusted
+  Marshal.load(readline)
+end
+
+def takes_a_named_gets(gets)
+  # ok: ruby-marshal-load-untrusted
+  Marshal.load(gets)
+end
+
 def load_from_bare_gets_with_argument
   # ruleid: ruby-marshal-load-untrusted
   Marshal.load(gets(nil))
