@@ -2046,3 +2046,30 @@ def test_parse_composer_pins_json_fallback_includes_require_dev(tmp_path):
     )
     names = {name for name, _, _ in _parse_composer_pins(tmp_path)}
     assert names == {"a/prod", "a/dev"}
+
+
+def test_parse_mix_lock_pins_extracts_hex_and_skips_git_path_and_duplicates(tmp_path):
+    from aletheore.vulnerabilities import collect_pins
+
+    (tmp_path / "mix.lock").write_text(
+        '%{\n'
+        '  "jason": {:hex, :jason, "1.4.1", "af1504", [:mix], [], "hexpm", "fbb01e"},\n'
+        '  "plug_alias": {:hex, :plug, "1.15.3", "deadbeef", [:mix], [{:mime, "~> 2.0", [hex: :mime]}], "hexpm", "cafebabe"},\n'
+        '  "dup_jason": {:hex, :jason, "1.4.1", "af1504", [:mix], [], "hexpm", "fbb01e"},\n'
+        '  "git_dep": {:git, "https://github.com/org/repo.git", "abc123", [branch: "main"]},\n'
+        '  "path_dep": {:path, "../local_dep", []},\n'
+        '}\n'
+    )
+
+    pins, _, _ = collect_pins(tmp_path)
+    assert pins == [
+        ("jason", "1.4.1", "Hex"),
+        ("plug", "1.15.3", "Hex"),
+    ]
+
+
+def test_parse_mix_lock_pins_malformed_returns_empty(tmp_path):
+    from aletheore.vulnerabilities import _parse_mix_lock_pins
+
+    (tmp_path / "mix.lock").write_text("not an elixir lockfile {{{ invalid")
+    assert _parse_mix_lock_pins(tmp_path) == []
