@@ -1,0 +1,29 @@
+rules:
+  - id: swift-unarchive-object-insecure
+    languages: [swift]
+    severity: ERROR
+    metadata:
+      category: security
+      cwe:
+        "CWE-502: Deserialization of Untrusted Data"
+      confidence: HIGH
+      references:
+        - https://developer.apple.com/documentation/foundation/nskeyedunarchiver/1413894-unarchiveobject
+        - https://developer.apple.com/documentation/foundation/nskeyedunarchiver/1410953-unarchiveobject
+    message: >
+      NSKeyedUnarchiver.unarchiveObject(with:) and unarchiveObject(withFile:)
+      decode arbitrary classes without NSSecureCoding, allowing object
+      substitution attacks on untrusted archives. Use
+      NSKeyedUnarchiver.unarchivedObject(ofClass:from:) or
+      unarchivedObject(ofClasses:from:) instead.
+    pattern-either:
+      - pattern: "NSKeyedUnarchiver.unarchiveObject(with: $DATA)"
+      - pattern: "NSKeyedUnarchiver.unarchiveObject(withFile: $PATH)"
+      - pattern: "Foundation.NSKeyedUnarchiver.unarchiveObject(with: $DATA)"
+      - pattern: "Foundation.NSKeyedUnarchiver.unarchiveObject(withFile: $PATH)"
+    paths:
+      exclude:
+        - "**/test/**"
+        - "**/tests/**"
+        - "**/*Test.swift"
+        - "**/*Tests.swift"
