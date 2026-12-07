@@ -2077,3 +2077,22 @@ def test_parse_mix_lock_pins_malformed_returns_empty(tmp_path):
 
     (tmp_path / "mix.lock").write_text("not an elixir lockfile {{{ invalid")
     assert _parse_mix_lock_pins(tmp_path) == []
+
+
+def test_parse_mix_lock_pins_skips_private_registry_packages(tmp_path):
+    from aletheore.vulnerabilities import _parse_mix_lock_pins
+
+    (tmp_path / "mix.lock").write_text(
+        '%{\n'
+        '  "jason": {:hex, :jason, "1.4.1", "af1504", [:mix], [], "hexpm", "fbb01e"},\n'
+        '  "priv": {:hex, :priv_pkg, "0.0.1", "aa", [:mix], [], "hexpm:myorg", "bb"},\n'
+        '  "other": {:hex, :plug, "0.1.0", "aa", [:mix], [{:mime, "~> 2.0", [hex: :mime, repo: "hexpm"]}], "myorg", "bb"},\n'
+        '  "old": {:hex, :cowboy, "2.9.0", "aa", [:make], []},\n'
+        '  "after": {:hex, :ecto, "3.11.0", "aa", [:mix], [], "hexpm", "bb"},\n'
+        '}\n'
+    )
+    assert _parse_mix_lock_pins(tmp_path) == [
+        ("jason", "1.4.1", "Hex"),
+        ("cowboy", "2.9.0", "Hex"),
+        ("ecto", "3.11.0", "Hex"),
+    ]

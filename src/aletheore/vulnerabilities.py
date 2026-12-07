@@ -1203,6 +1203,8 @@ def _parse_gradle_pins(repo_path: Path) -> list[tuple[str, str, str]]:
 _MIX_LOCK_HEX_RE = re.compile(
     r'"(?:[^"\\]|\\.)+"\s*:\s*\{\s*:hex\s*,\s*(?::"([^"]+)"|:([A-Za-z0-9_@]+))\s*,\s*"([^"]+)"'
 )
+# The last two strings of an entry: the repository, then the outer checksum.
+_MIX_LOCK_REPO_RE = re.compile(r',\s*"([^"]*)"\s*,\s*"[^"]*"\s*\}')
 
 
 def _parse_mix_lock_pins(repo_path: Path) -> list[tuple[str, str, str]]:
@@ -1220,7 +1222,15 @@ def _parse_mix_lock_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     content = lock_file.read_text(encoding="utf-8", errors="ignore")
     pins: list[tuple[str, str, str]] = []
     seen: set[tuple[str, str, str]] = set()
-    for match in _MIX_LOCK_HEX_RE.finditer(content):
+    matches = list(_MIX_LOCK_HEX_RE.finditer(content))
+    for index, match in enumerate(matches):
+        # The repository is the second-to-last field of the entry. Anything but
+        # "hexpm" is a private registry, which OSV's public Hex data must not be
+        # asked about. Older lockfiles have no repository field and are public.
+        window_end = matches[index + 1].start() if index + 1 < len(matches) else len(content)
+        repo = _MIX_LOCK_REPO_RE.search(content, match.end(), window_end)
+        if repo is not None and repo.group(1) != "hexpm":
+            continue
         name = (match.group(1) or match.group(2) or "").strip()
         version = match.group(3).strip()
         if not name or not version:
