@@ -44,13 +44,29 @@ rules:
                 - pattern: IO.binread(...)
                 - pattern: File.binread(...)
                 - pattern: open(...).read
-                - pattern: $STDIN.read
-                - pattern: $STDIN.read(...)
+                - pattern: $stdin.read
+                - pattern: $stdin.read(...)
                 # Process-level sources an attacker can also control.
                 - pattern: ENV[...]
                 - pattern: ENV.fetch(...)
                 - pattern: ARGV[...]
                 - pattern: ARGV.first
                 - pattern: STDIN.gets
+                - pattern: STDIN.read
                 - pattern: STDIN.read(...)
-                - pattern: $STDIN.gets
+                - pattern: $stdin.gets
+                # ARGF falls back to stdin when no files are supplied.
+                - pattern: ARGF.read
+                - pattern: ARGF.read(...)
+                - pattern: ARGF.gets
+                - pattern: ARGF.gets(...)
+
+                # Bare gets/readline read from standard input through ARGF.
+                - pattern: gets
+                - pattern: gets(...)
+                - pattern: readline
+                - pattern: readline(...)
+
+                # stdin gets calls with arguments.
+                - pattern: $stdin.gets(...)
+                - pattern: STDIN.gets(...)
