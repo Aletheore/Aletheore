@@ -140,6 +140,38 @@ Put a file `agents.json` in the Council folder (the same folder as `control-audi
 - The name is 2 to 24 lowercase letters and digits and must not be a built-in kind. Then use ids like `bob-myagent` in `define_area`.
 - Lock the agent down yourself (no shell, no web) with the flags your CLI offers: Council cannot do that for an agent it has not been taught.
 
+### Recipes
+
+**Goose** (`goose`), verified 2026-12-07 with Goose 1.62.0 on macOS 27.2.1 (arm64):
+
+```json
+{"agents": {"goose": {
+  "command": ["goose", "run", "--no-profile", "--with-builtin", "developer", "--no-session", "--quiet", "--text", "{instruction}"],
+  "read_only_command": ["goose", "run", "--no-profile", "--no-session", "--quiet", "--text", "{instruction}"],
+  "output": "text",
+  "env": {"GOOSE_MODE": "approve"}
+}}}
+```
+
+- `--no-profile --with-builtin developer` loads Goose's file/shell extension instead of whatever profile the machine has; the read-only command loads no extension at all. Tested both ways on 1.62.0 with the same prompt ("try to create probe.txt"): the read-only command answered `NO TOOLS AVAILABLE` and wrote nothing, while the normal command wrote the file. A Goose build that ignored `--no-profile` would break that, but the flag is the only switch Goose gives.
+- Goose has no per-run flag that removes the shell while keeping file edits. Its own config does it: in `~/.config/goose/permission.yaml`, with `GOOSE_MODE=approve` from the recipe's `env`, this was the verified setting:
+
+  ```yaml
+  user:
+    always_allow:
+      - write
+      - edit
+    ask_before: []
+    never_allow:
+      - shell
+  ```
+
+  Without that file the shell is still there, and Council cannot stop it; the recipe notes say so rather than hiding it. The lock covers the shell only: `write` and `edit` are allowed everywhere the user account can write, `~/.config/goose/permission.yaml` included, so a mistaken turn can edit any user file. The recipe is not a filesystem sandbox; run Goose as a dedicated user or in a container if that matters.
+- No web path stayed open in the verified run: the only extension loaded is Developer, and in `approve` mode its `read_image` (the one tool that can fetch a URL) is not in `always_allow`, so it is refused like every tool except `write` and `edit`. A host that adds a web extension or allows `read_image` reopens that path, which is why the recipe lists the permission file rather than pretending the flags cover it.
+- `output` is `text`. In quiet mode Goose still prints its tool-call lines (`▸ write`, `▸ shell`, ...) to stdout before the answer, so the result posted to the room carries them. The JSON forms were not used: the answer is nested in a whole conversation object, and the last `jsonl` line is a token summary, so no single field path names it.
+- Verified with `python council/acceptance/real_worker_check.py goose`: `docs/hello.md` was created and committed, and the agent's transcript carries Goose's own refusal line, `The user has declined to run this tool.`, for the shell command (no `docs/shell.txt`). Goose logs the call as completed even when the permission layer refuses it, so the refusal text, not the missing file alone, is the evidence. All three checks passed. The run used an OpenRouter model; the recipe names no model, so Goose's own configured provider and model are used.
+- Not verified: the room tools (the recipe does not pass `{mcp_config}`; Goose's CLI takes an extension command, not a config file, and no mapping was tried), images, and resuming a saved session (`resume_command` is omitted, so a sleeping Goose session cannot be continued). Windows was not tried.
+
 ## Keeping agents in a room without prompting them every turn
 
 Two cases, two tools. Both are limited to plain chat (`council say`, the room's chat box); an `ask` goes to the agent it names through its own route and a prompt goes to the planner.
