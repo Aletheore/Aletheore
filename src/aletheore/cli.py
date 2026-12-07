@@ -3987,7 +3987,14 @@ def skill_hub_info(
         None, help="a skill id such as debugging/systematic-debugging, or its bare name if that is unambiguous"
     ),
     licence: bool = typer.Option(False, "--licence", "--license", help="print the skill's full licence text"),
+    as_json: bool = typer.Option(
+        False,
+        "--json",
+        help="print machine-readable JSON (cannot be combined with --licence)",
+    ),
 ) -> None:
+    if as_json and licence:
+        _hallbook_error("--json cannot be combined with --licence")
     width = _plain_width()
     if skill is not None:
         skill = skill.strip()
@@ -3996,6 +4003,9 @@ def skill_hub_info(
     if skill is None:
         if licence:
             _hallbook_error("--licence needs a skill: aletheore hallbook info SKILL --licence")
+        if as_json:
+            typer.echo(json.dumps(skill_hub.catalogue_summary(), ensure_ascii=False))
+            return
         _print_catalogue_summary(width)
         return
     skill_id, suggestions = skill_hub.resolve_skill_id(skill)
@@ -4024,6 +4034,9 @@ def skill_hub_info(
         info = skill_hub.skill_info(skill_id)
     except skill_hub.SkillNotFoundError:
         _skill_not_found(skill_id)
+    if as_json:
+        typer.echo(json.dumps(info, ensure_ascii=False))
+        return
     _print_skill_info(info, width)
 
 
