@@ -1005,3 +1005,115 @@ def test_hallbook_list_and_categories_json_empty_results(monkeypatch):
     cats_res = runner.invoke(app, ["hallbook", "categories", "--json"])
     assert cats_res.exit_code == 0
     assert json.loads(cats_res.stdout) == []
+
+
+def _search_fakes():
+    return [
+        skill_hub.SkillMeta(
+            skill_id="testing/flaky",
+            category="testing",
+            title="[bold]Flaky — tests[/bold]",
+            description="Use when a test passes and fails on the same code. " * 6,
+            shelf="quality",
+            license="MIT",
+            requires=["pytest"],
+            quality=5,
+            alternates=["testing/flaky-alt"],
+        ),
+        skill_hub.SkillMeta(skill_id="custom/mine", category="custom", title="mine", description=""),
+    ]
+
+
+def test_hallbook_search_json_prints_results_in_order_and_keeps_text_output(monkeypatch):
+    import json
+    from typer.testing import CliRunner
+    from aletheore.cli import app
+
+    monkeypatch.setattr(skill_hub, "search_skills", lambda *a, **k: _search_fakes())
+    runner = CliRunner()
+
+    text_res = runner.invoke(app, ["hallbook", "search", "flaky", "test"])
+    assert text_res.exit_code == 0
+    assert text_res.stdout.splitlines()[0].startswith("testing/flaky  [bold]Flaky")
+
+    json_res = runner.invoke(app, ["hallbook", "search", "flaky", "test", "--json"])
+    assert json_res.exit_code == 0
+    assert json.loads(json_res.stdout) == [
+        {
+            "skill_id": "testing/flaky",
+            "title": "[bold]Flaky — tests[/bold]",
+            "category": "testing",
+            "description": "Use when a test passes and fails on the same code. " * 6,
+            "shelf": "quality",
+            "license": "MIT",
+            "quality": 5,
+            "alternates": ["testing/flaky-alt"],
+        },
+        {
+            "skill_id": "custom/mine",
+            "title": "mine",
+            "category": "custom",
+            "description": "",
+            "shelf": "",
+            "license": "",
+            "quality": 0,
+            "alternates": [],
+        },
+    ]
+    # The text mode output is not affected by the flag existing.
+    assert runner.invoke(app, ["hallbook", "search", "flaky", "test"]).stdout == text_res.stdout
+
+
+def test_hallbook_search_json_matches_the_real_ranking():
+    import json
+    from typer.testing import CliRunner
+    from aletheore.cli import app
+
+    result = CliRunner().invoke(app, ["hallbook", "search", "flaky", "test", "--limit", "5", "--json"])
+    assert result.exit_code == 0
+    ids = [row["skill_id"] for row in json.loads(result.stdout)]
+    assert ids == [meta.skill_id for meta in skill_hub.search_skills("flaky test", limit=5)]
+    assert ids and all(set(row) >= {"skill_id", "title", "alternates"} for row in json.loads(result.stdout))
+
+
+def test_hallbook_search_json_with_no_match_prints_an_empty_array():
+    import json
+    from typer.testing import CliRunner
+    from aletheore.cli import app
+
+    result = CliRunner().invoke(app, ["hallbook", "search", "zzzzqqqq", "--json"])
+    assert result.exit_code == 0
+    assert json.loads(result.stdout) == []
+    assert "No skills matched" not in result.output
+
+
+def test_hallbook_search_json_sends_the_cut_query_note_to_stderr(monkeypatch):
+    import json
+    from typer.testing import CliRunner
+    from aletheore.cli import app
+
+    seen = []
+    monkeypatch.setattr(skill_hub, "search_skills", lambda query, **k: seen.append(query) or [])
+    long_query = ["flaky"] * (skill_hub.MAX_QUERY_CHARS // 3)
+    result = CliRunner().invoke(app, ["hallbook", "search", *long_query, "--json"])
+    assert result.exit_code == 0
+    assert json.loads(result.stdout) == []
+    assert "query was cut" in result.stderr
+    assert len(seen[0]) <= skill_hub.MAX_QUERY_CHARS
+
+
+@pytest.mark.parametrize(
+    "args, message",
+    [
+        (["a"], "at least 2 characters"),
+        (["flaky", "test", "--category", "no-such-category"], "unknown category 'no-such-category'"),
+    ],
+)
+def test_hallbook_search_json_keeps_the_argument_errors(args, message):
+    from typer.testing import CliRunner
+    from aletheore.cli import app
+
+    result = CliRunner().invoke(app, ["hallbook", "search", *args, "--json"])
+    assert result.exit_code == 1
+    assert message in result.output
+    assert not result.stdout.lstrip().startswith("[")

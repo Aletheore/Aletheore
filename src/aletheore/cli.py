@@ -3850,6 +3850,7 @@ def skill_hub_search(
     query: list[str] = typer.Argument(..., help="words describing the task"),
     category: Optional[str] = typer.Option(None, "--category", help="only search this category"),
     limit: int = typer.Option(10, "--limit", min=1, max=50, help="maximum results"),
+    as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON"),
 ) -> None:
     _check_category_or_exit(category)
     text = " ".join(query).strip()
@@ -3859,6 +3860,24 @@ def skill_hub_search(
     if capped != text:
         typer.echo(f"Note: the query was cut to its first {len(capped)} characters.", err=True)
     results = skill_hub.search_skills(capped, category=category, limit=limit)
+    if as_json:
+        # Ranking order, untruncated. The cut-query note above already went to stderr,
+        # so stdout is only the JSON array ("[]" when nothing matched).
+        payload = [
+            {
+                "skill_id": meta.skill_id,
+                "title": meta.title,
+                "category": meta.category,
+                "description": meta.description,
+                "shelf": meta.shelf,
+                "license": meta.license,
+                "quality": meta.quality,
+                "alternates": list(meta.alternates),
+            }
+            for meta in results
+        ]
+        typer.echo(json.dumps(payload, ensure_ascii=False))
+        return
     if not results:
         typer.echo("No skills matched. Try fewer or different words, or run 'aletheore hallbook categories'.")
         return
