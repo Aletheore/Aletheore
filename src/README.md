@@ -263,8 +263,9 @@ just a CLI. Set `SONARQUBE_HOST_URL` (and, for anything but a fully anonymous lo
 own name. With no `SONARQUBE_HOST_URL` set, it's silently skipped like any other unconfigured
 check - no server, no cost, no error.
 
-Static API endpoint mapping records `repository.api_endpoints` for Flask, FastAPI-style
-decorators, Django `urlpatterns`, Express route calls, Go (`net/http`/`gorilla/mux` and Gin),
+Static API endpoint mapping records `repository.api_endpoints` for Flask, Sanic and Quart
+decorators (including blueprints), FastAPI-style decorators, Django `urlpatterns`, Express
+route calls, Go (`net/http`/`gorilla/mux` and Gin),
 Rust (Axum), Java (Spring Boot), Ruby (Rails), PHP (Laravel), and C# (both attribute-routed
 Controllers and Minimal API). It is intentionally source-derived: literal route declarations
 are recorded with method, path, framework, file, line, handler, whether the entry is an
