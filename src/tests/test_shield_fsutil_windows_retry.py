@@ -17,11 +17,18 @@ def test_replace_keeps_trying_within_its_budget_when_the_target_is_busy(tmp_path
             raise PermissionError(13, "in use")
         return real(src, dst)
 
+    # No real waiting: the waits are recorded and the clock cannot run out. A loaded runner oversleeps, and the real
+    # 2 s budget was then spent before the 13th try (#1480).
+    budget = fsutil._REPLACE_BUDGET_S
+    waits = []
     monkeypatch.setattr(fsutil, "_RETRY_REPLACE", True)
+    monkeypatch.setattr(fsutil, "_REPLACE_BUDGET_S", 3600.0)
+    monkeypatch.setattr(fsutil.time, "sleep", waits.append)
     monkeypatch.setattr(fsutil.os, "replace", busy_then_free)
     fsutil._replace(str(source), target)
     assert target.read_text(encoding="utf-8") == "new"
     assert calls["n"] == 13
+    assert len(waits) == 12 and sum(waits) < budget, "twelve busy tries must fit in the real budget"
 
 
 def test_replace_gives_up_once_the_budget_is_spent(tmp_path, monkeypatch):
