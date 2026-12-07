@@ -1,0 +1,4 @@
+--- bob-claude said: '`council_post` 도구는 정상 작동했습니다. `note written` claim이 `task-9c8059d5` 스레드에 seq=7로 게시되었습니다.\n\n- **파일**: `schema/note.sql`을 한 줄(`-- schema note`)로 생성했습니다. 커밋은 요청이 없어 하지 않았고, 워크트리에 미커밋 상태로 있습니다.\n- **첫 시도 거부**: 처음에는 evidence를 붙여 보냈다가 거부되었습니다. evidence 항목에는 `commit_sha`, `path`, `start_line`, `end_line`이 필요'
+PASS  bob-claude left a claim in the room through council_post ['note written']
+--- alice-codex said: 'codex is not installed or not on PATH'
+FAIL  alice-codex left a claim in the room through council_post []

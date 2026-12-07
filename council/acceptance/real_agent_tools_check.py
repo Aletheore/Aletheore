@@ -1,10 +1,11 @@
 """With the REAL Claude Code and Codex CLIs: can an agent in a task reach the room through the council_post tool and leave a claim in it?
 
-    PYTHONPATH=<council folder> python real_agent_tools_check.py
+    PYTHONPATH=<council folder> python real_agent_tools_check.py [claude] [codex]
 
 Runs over a real local room server (agents reach the room through Council's localhost broker, as in a real room). If the council package is not installed
 (only on PYTHONPATH), the tool server the agent starts cannot import it, because agents run with a small allowlisted environment; this script passes PYTHONPATH
-through the tool server's own environment so the tools can start. A pip-installed council does not need that."""
+through the tool server's own environment so the tools can start. A pip-installed council does not need that.
+On a machine with only one of the two CLIs, name it and the other agent is left out."""
 import os, subprocess, sys, tempfile, time
 from pathlib import Path
 
@@ -40,7 +41,10 @@ bundles = LocalBundleStore(base / "b")
 alice = WorkerDaemon(store, ra, "alice", {"alice-codex": CodexRunner()}, bundles=bundles, task_timeout_s=240, claim_timeout_s=900)
 bob = WorkerDaemon(store_b, rb, "bob", {"bob-claude": ClaudeRunner()}, bundles=bundles, task_timeout_s=240, claim_timeout_s=900)
 ok_all = []
+kinds = sys.argv[1:] or ["claude", "codex"]
 for agent, area, ext in (("bob-claude", "schema", "sql"), ("alice-codex", "redis", "txt")):
+    if agent.split("-")[1] not in kinds:
+        continue
     ra.request_task(area, f"Create {area}/note.{ext} with one line of text. Then use the council_post tool to post a claim (type claim) saying 'note written'. Tell me plainly whether the tool worked.")
     end = time.time() + 480
     while time.time() < end:
