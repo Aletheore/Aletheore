@@ -547,7 +547,14 @@ def _is_http_client_expr(
         if prop in _HTTP_CLIENT_FACTORIES:
             return False
         base, props = _member_parts(source, node)
-        if base is not None and base.type == "this" and props and props[0] == "$http":
+        # A client reached through a member chain ending in `.$http` is a Vue 2
+        # style component alias: `this.$http`, `vm.$http`, `self.$http`,
+        # `this.foo.$http`, `context.$http` (issue #1472). A chain rooted at a
+        # router-named receiver (`router.$http`) stays a router — the existing
+        # member_routes fixture reports it.
+        if base is not None and base.type in ("identifier", "this") and props and props[-1] == "$http":
+            if base.type == "identifier" and "router" in _text(source, base).lower():
+                return False
             return True
         if base is not None and base.type in ("identifier", "this") and props:
             prefix = _text(source, base)
