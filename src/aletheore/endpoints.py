@@ -837,7 +837,7 @@ def _extract_flask_fastapi_routes(
                                 {
                                     "method": method,
                                     "path": entry_path,
-                                    "framework": "flask" if is_blueprint else alternate_framework or "flask",
+                                    "framework": alternate_framework or "flask",
                                     "file": rel_path,
                                     "line": line,
                                     "handler": handler,
@@ -851,7 +851,7 @@ def _extract_flask_fastapi_routes(
                             {
                                 "method": attribute_name.upper(),
                                 "path": entry_path,
-                                "framework": "flask" if is_blueprint else alternate_framework or "flask_or_fastapi",
+                                "framework": alternate_framework or ("flask" if is_blueprint else "flask_or_fastapi"),
                                 "file": rel_path,
                                 "line": line,
                                 "handler": handler,
