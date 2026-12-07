@@ -17,9 +17,9 @@ def unsafe_load_from_cookies
   YAML.unsafe_load(cookies[:prefs])
 end
 
-def unsafe_load_from_a_file
+def unsafe_load_from_a_file_at_a_request_path
   # ruleid: ruby-yaml-unsafe-load-untrusted
-  YAML.unsafe_load(File.read("/tmp/import.yml"))
+  YAML.unsafe_load(File.read(params[:path]))
 end
 
 def unsafe_load_through_the_top_level_constant
@@ -47,9 +47,9 @@ def plain_load_from_params
   YAML.load(params[:config])
 end
 
-def plain_psych_load_from_a_file
+def plain_psych_load_from_a_file_at_an_env_path
   # ruleid: ruby-yaml-load-untrusted
-  Psych.load(File.read("/tmp/import.yml"))
+  Psych.load(File.read(ENV["IMPORT_PATH"]))
 end
 
 def plain_load_from_request
@@ -104,4 +104,45 @@ end
 def plain_load_from_request_post
   # ruleid: ruby-yaml-load-untrusted
   YAML.load(request.POST["config"])
+end
+
+def unsafe_load_file_from_params
+  # ruleid: ruby-yaml-unsafe-load-untrusted
+  YAML.unsafe_load_file(params[:p])
+end
+
+def psych_unsafe_load_file_from_argv
+  # ruleid: ruby-yaml-unsafe-load-untrusted
+  ::Psych.unsafe_load_file(ARGV[0])
+end
+
+def unsafe_load_from_an_interpolated_path
+  # ruleid: ruby-yaml-unsafe-load-untrusted
+  YAML.unsafe_load(File.read("uploads/#{params[:name]}.yml"))
+end
+
+def unsafe_load_a_bundled_config
+  # ok: ruby-yaml-unsafe-load-untrusted
+  YAML.unsafe_load(File.read("config.yml"))
+end
+
+def unsafe_load_a_bundled_config_opened
+  # ok: ruby-yaml-unsafe-load-untrusted
+  YAML.unsafe_load(File.open("config/settings.yml").read)
+end
+
+def plain_load_a_bundled_config
+  # ok: ruby-yaml-load-untrusted
+  YAML.load(IO.read("config.yml"))
+end
+
+def unsafe_load_file_a_literal_path
+  # ok: ruby-yaml-unsafe-load-untrusted
+  YAML.unsafe_load_file("config.yml")
+end
+
+def unsafe_load_from_some_other_reader
+  # Not a source in the list: only the request, files, STDIN, ENV and ARGV are.
+  # ok: ruby-yaml-unsafe-load-untrusted
+  YAML.unsafe_load(template.read)
 end
