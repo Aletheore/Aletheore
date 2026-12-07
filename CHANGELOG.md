@@ -5,6 +5,8 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Fixed: Sanic and Quart blueprint routes keep their framework labels instead of being reported
+  as Flask routes (#1431).
 - Fixed: Vue single-file components (`.vue`) are now part of the module graph. A `.vue` file's `<script>` and `<script setup>` blocks are parsed, so `import App from './App.vue'` is an edge and the modules a component imports are no longer reported as unreachable.
 - Added: `query endpoints` maps Nuxt `server/api/` and `server/routes/` handlers (framework `nuxt`).
 - Added: secret scanning now reports npm publish tokens (`npm_token`) and PyPI publish tokens (`pypi_token`, TestPyPI's included). These usually appear with no credential name beside them (an `.npmrc` `_authToken` value, a pip index URL, a CI log, a shell command), which the name-based generic pattern cannot catch.
