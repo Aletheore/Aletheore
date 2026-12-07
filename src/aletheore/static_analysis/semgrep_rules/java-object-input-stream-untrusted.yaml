@@ -60,6 +60,10 @@ rules:
               - pattern: (java.io.ObjectInputStream $OIS).readObject(...)
               - pattern: (ObjectInputStream $OIS).readUnshared(...)
               - pattern: (java.io.ObjectInputStream $OIS).readUnshared(...)
+          - pattern-not: new ObjectInputStream(...).readObject(...)
+          - pattern-not: new java.io.ObjectInputStream(...).readObject(...)
+          - pattern-not: new ObjectInputStream(...).readUnshared(...)
+          - pattern-not: new java.io.ObjectInputStream(...).readUnshared(...)
           - focus-metavariable: $OIS
       - patterns:
           - pattern-either:
