@@ -1,0 +1,79 @@
+rules:
+  - id: go-responsewriter-reflected-xss
+    languages: [go]
+    severity: WARNING
+    metadata:
+      category: security
+      cwe: "CWE-79: Improper Neutralization of Input During Web Page Generation ('Cross-site Scripting')"
+      # LOW: writing to a ResponseWriter is also how plain text and JSON are
+      # sent, and the rule cannot see a Content-Type set in another function
+      # or by middleware. It follows a value inside one function only, so a
+      # request value returned by a helper is not reported.
+      confidence: LOW
+      references:
+        - https://pkg.go.dev/html/template
+        - https://pkg.go.dev/net/http#DetectContentType
+        - https://owasp.org/www-community/attacks/xss/
+    message: >-
+      Request data is written to an http.ResponseWriter without escaping. When
+      no Content-Type is set, net/http chooses one from the first bytes of the
+      body, so a response that begins with markup (the handler's own, or markup
+      the caller sent) is served as text/html and the value can run as script
+      in the browser. Render the value with html/template, pass it through
+      html.EscapeString, or set a Content-Type that is not markup (text/plain,
+      application/json) before writing.
+    mode: taint
+    pattern-sources:
+      - pattern-either:
+          - pattern: '($R : *http.Request).FormValue(...)'
+          - pattern: '($R : *http.Request).PostFormValue(...)'
+          # The url.Values itself, so `q := r.URL.Query(); q.Get("x")` and
+          # `r.URL.Query()["x"]` are covered with `r.URL.Query().Get("x")`.
+          - pattern: '($R : *http.Request).URL.Query()'
+          - pattern: '($R : *http.Request).Header.Get(...)'
+          # Route parameters: net/http (Go 1.22), gorilla/mux and chi.
+          - pattern: '($R : *http.Request).PathValue(...)'
+          - pattern: mux.Vars(...)
+          - pattern: chi.URLParam(...)
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: html.EscapeString(...)
+          - pattern: template.HTMLEscapeString(...)
+          - pattern: template.HTMLEscaper(...)
+          # Percent-encoding leaves no character that can open a tag.
+          - pattern: url.QueryEscape(...)
+          - pattern: url.PathEscape(...)
+          # A length, a parsed number or a boolean cannot carry markup.
+          - pattern: len(...)
+          - pattern: strconv.Atoi(...)
+          - pattern: strconv.ParseInt(...)
+          - pattern: strconv.ParseUint(...)
+          - pattern: strconv.ParseFloat(...)
+          - pattern: strconv.ParseBool(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: 'fmt.Fprintf(($W : http.ResponseWriter), ...)'
+              - pattern: 'fmt.Fprint(($W : http.ResponseWriter), ...)'
+              - pattern: 'fmt.Fprintln(($W : http.ResponseWriter), ...)'
+              - pattern: 'io.WriteString(($W : http.ResponseWriter), ...)'
+              - pattern: '($W : http.ResponseWriter).Write(...)'
+          # A literal Content-Type that is not markup, set on the same writer
+          # earlier in the same block: the browser will not render the body.
+          # text/html, XHTML, SVG and XML types stay reported, and so does a
+          # Content-Type held in a variable.
+          - pattern-not-inside:
+              patterns:
+                - pattern-either:
+                    - pattern: |
+                        $W.Header().Set("$NAME", "$TYPE")
+                        ...
+                    - pattern: |
+                        $W.Header().Add("$NAME", "$TYPE")
+                        ...
+                - metavariable-regex:
+                    metavariable: $NAME
+                    regex: '(?i)^content-type$'
+                - metavariable-regex:
+                    metavariable: $TYPE
+                    regex: '(?i)^(?!.*(html|xml|svg)).+$'
