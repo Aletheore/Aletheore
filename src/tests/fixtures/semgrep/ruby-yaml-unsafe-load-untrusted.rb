@@ -1,6 +1,7 @@
 # Fixture for ruby-yaml-unsafe-load-untrusted and ruby-yaml-load-untrusted.
-# Lines marked `# ruleid:` must be reported by that rule; `# ok:` lines must
-# stay silent for every rule in the file.
+# A line under a "ruleid" annotation must be reported by that rule; a line
+# under an "ok" annotation must stay silent for it. (The annotation words are
+# kept out of this header so `semgrep --test` does not read it as one.)
 
 def unsafe_load_from_params
   # ruleid: ruby-yaml-unsafe-load-untrusted
@@ -145,4 +146,56 @@ def unsafe_load_from_some_other_reader
   # Not a source in the list: only the request, files, STDIN, ENV and ARGV are.
   # ok: ruby-yaml-unsafe-load-untrusted
   YAML.unsafe_load(template.read)
+end
+
+def unsafe_load_through_a_local_variable
+  data = params[:x]
+  # ruleid: ruby-yaml-unsafe-load-untrusted
+  YAML.unsafe_load(data)
+end
+
+def unsafe_load_through_two_variables
+  body = request.body.read
+  config = body
+  # ruleid: ruby-yaml-unsafe-load-untrusted
+  Psych.unsafe_load(config, filename: "upload.yml")
+end
+
+def unsafe_load_file_through_a_variable_path
+  path = File.join("uploads", params[:name])
+  # ruleid: ruby-yaml-unsafe-load-untrusted
+  YAML.unsafe_load_file(path)
+end
+
+def unsafe_load_a_variable_read_from_a_variable_path
+  path = ENV.fetch("IMPORT_PATH")
+  text = File.read(path)
+  # ruleid: ruby-yaml-unsafe-load-untrusted
+  YAML.unsafe_load(text)
+end
+
+def plain_load_through_a_local_variable
+  raw = cookies[:prefs]
+  # ruleid: ruby-yaml-load-untrusted
+  YAML.load(raw)
+end
+
+def unsafe_load_a_variable_holding_a_bundled_config
+  text = File.read("config.yml")
+  # ok: ruby-yaml-unsafe-load-untrusted
+  YAML.unsafe_load(text)
+end
+
+def unsafe_load_a_variable_overwritten_with_a_literal
+  data = params[:x]
+  data = "--- :ok\n"
+  # ok: ruby-yaml-unsafe-load-untrusted
+  YAML.unsafe_load(data)
+end
+
+def safe_load_through_a_local_variable
+  data = params[:x]
+  # ok: ruby-yaml-unsafe-load-untrusted
+  # ok: ruby-yaml-load-untrusted
+  YAML.safe_load(data)
 end
