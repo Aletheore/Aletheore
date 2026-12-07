@@ -201,6 +201,27 @@ def test_hook_main_sets_and_the_budget_shrinks(monkeypatch):
         fsutil.set_hook_deadline(None)
 
 
+@pytest.mark.parametrize("worker_raises", [False, True])
+def test_the_hook_deadline_ends_with_the_hook(monkeypatch, worker_raises):
+    """#1428: a hook run in this process must not cut later lock waits and replace retries down to nothing."""
+    import io
+
+    from aletheore.shield import fsutil, hooks
+
+    monkeypatch.setattr(fsutil, "_hook_deadline", None)  # put back afterwards, whatever this test leaves
+    during = []
+
+    def work(event, args, stdin):
+        during.append(fsutil.bounded_budget(60.0))
+        if worker_raises:
+            raise RuntimeError("worker failed")
+
+    monkeypatch.setattr(hooks, "_work", work)
+    assert hooks.main(["post-edit"], stdout=io.StringIO(), stderr=io.StringIO()) == 0
+    assert during and 0.0 < during[0] <= hooks.POST_EDIT_STOP_S, "the deadline did not apply while the hook ran"
+    assert fsutil.bounded_budget(60.0) == 60.0, "the finished hook's deadline still limits this process"
+
+
 def test_a_git_tracked_build_dir_beside_a_manifest_is_kept_as_source():
     from aletheore.scanner.detect import is_ignored_dir_name, visible_key
 
