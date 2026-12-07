@@ -80,9 +80,14 @@ rules:
                     metavariable: $TYPE
                     regex: '(?i)^(?!.*(html|xml|svg)).+$'
                 # The header was set too late: the response had started.
-                - pattern-not-inside: |
-                    fmt.$PRINT($W, ...)
-                    ...
+                - pattern-not-inside:
+                    patterns:
+                      - pattern: |
+                          fmt.$PRINT($W, ...)
+                          ...
+                      - metavariable-regex:
+                          metavariable: $PRINT
+                          regex: '^Fprint(f|ln)?$'
                 - pattern-not-inside: |
                     io.WriteString($W, ...)
                     ...
@@ -93,27 +98,19 @@ rules:
                     $W.WriteHeader(...)
                     ...
                 # The type was set again afterwards, to markup or to a value
-                # the rule cannot read: the last one set is the one sent.
+                # the rule cannot read: the last one set is the one sent. The
+                # second `...` also finds a statement nested in a later branch,
+                # switch or loop.
                 - pattern-not:
                     patterns:
-                      - pattern-either:
-                          - pattern: |
-                              $W.Header().$SET("$NAME", "$TYPE")
-                              ...
-                              $W.Header().$AGAIN("$NAME2", $LATER)
-                              ...
-                          - pattern: |
-                              $W.Header().$SET("$NAME", "$TYPE")
-                              ...
-                              if $COND {
-                                ...
-                                $W.Header().$AGAIN("$NAME2", $LATER)
-                                ...
-                              }
-                              ...
+                      - pattern: |
+                          $W.Header().$SET("$NAME", "$TYPE")
+                          ...
+                          $W.Header().$AGAIN("$NAME2", $LATER)
+                          ...
                       - metavariable-regex:
                           metavariable: $NAME2
                           regex: '(?i)^content-type$'
                       - metavariable-regex:
                           metavariable: $LATER
-                          regex: '(?i)^([^"`]|.*(html|xml|svg))'
+                          regex: '(?i)^((?!("[^"]*"|`[^`]*`)$).+|.*(html|xml|svg))'

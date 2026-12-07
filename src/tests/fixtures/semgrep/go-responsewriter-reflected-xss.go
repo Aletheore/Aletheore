@@ -116,6 +116,46 @@ func contentTypeSetAgainFromVariable(w http.ResponseWriter, r *http.Request, con
 	fmt.Fprint(w, r.FormValue("name"))
 }
 
+func contentTypeSetAgainInElse(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/plain")
+	if r.Method == "POST" {
+		w.Header().Set("Cache-Control", "no-store")
+	} else {
+		w.Header().Set("Content-Type", "text/html")
+	}
+	// ruleid: go-responsewriter-reflected-xss
+	fmt.Fprint(w, r.FormValue("name"))
+}
+
+func contentTypeSetAgainInSwitch(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/plain")
+	switch r.Method {
+	case "POST":
+		w.Header().Set("Content-Type", "text/html")
+	}
+	// ruleid: go-responsewriter-reflected-xss
+	fmt.Fprint(w, r.FormValue("name"))
+}
+
+func contentTypeSetAgainInLoop(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/plain")
+	for _, accepted := range r.Header["Accept"] {
+		if accepted == "text/html" {
+			w.Header().Set("Content-Type", "text/html")
+		}
+	}
+	// ruleid: go-responsewriter-reflected-xss
+	fmt.Fprint(w, r.FormValue("name"))
+}
+
+// A type built from parts is one the rule cannot read.
+func contentTypeSetAgainFromParts(w http.ResponseWriter, r *http.Request, subtype string) {
+	w.Header().Set("Content-Type", "text/plain")
+	w.Header().Set("Content-Type", "text/"+subtype)
+	// ruleid: go-responsewriter-reflected-xss
+	fmt.Fprint(w, r.FormValue("name"))
+}
+
 // Once the response has started, a header changes nothing.
 func contentTypeAfterFirstWrite(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprint(w, "<h1>Results</h1>")
@@ -237,6 +277,39 @@ func plainTextThenMore(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
 	fmt.Fprint(w, "name: ")
+	// ok: go-responsewriter-reflected-xss
+	fmt.Fprint(w, r.FormValue("name"))
+}
+
+// Set again to another type that is not markup.
+func plainTextThenCsv(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/plain")
+	if r.URL.Query().Get("format") == "csv" {
+		w.Header().Set("Content-Type", "text/csv")
+	}
+	// ok: go-responsewriter-reflected-xss
+	fmt.Fprint(w, r.FormValue("name"))
+}
+
+// A write in a branch that returns has not started this response.
+func earlyReturnsThenPlainText(w http.ResponseWriter, r *http.Request) {
+	if r.Method != "GET" {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	if r.URL.Query().Get("dry") != "" {
+		fmt.Fprint(w, "nothing to do")
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain")
+	// ok: go-responsewriter-reflected-xss
+	fmt.Fprint(w, r.FormValue("name"))
+}
+
+// Printing the writer is not a write to it.
+func printedWriterThenPlainText(w http.ResponseWriter, r *http.Request) {
+	fmt.Println(w)
+	w.Header().Set("Content-Type", "text/plain")
 	// ok: go-responsewriter-reflected-xss
 	fmt.Fprint(w, r.FormValue("name"))
 }
