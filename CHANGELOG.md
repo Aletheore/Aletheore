@@ -5,6 +5,8 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+## 0.16.0 - 2026-12-07
+
 - Fixed: Sanic and Quart blueprint routes keep their framework labels instead of being reported
   as Flask routes (#1431).
 - Fixed: Vue single-file components (`.vue`) are now part of the module graph. A `.vue` file's `<script>` and `<script setup>` blocks are parsed, so `import App from './App.vue'` is an edge and the modules a component imports are no longer reported as unreachable.
