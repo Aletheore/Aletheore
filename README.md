@@ -454,6 +454,16 @@ The hosted application is maintained separately from this public repository.
 
 </details>
 
+## Contributors
+
+Thank you to everyone who has sent a fix, a rule, an adapter, a doc or a bug report. The project is built in the open, and these people are part of it.
+
+<a href="https://github.com/Aletheore/Aletheore/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=Aletheore/Aletheore" alt="Contributors to Aletheore">
+</a>
+
+Want to join them? Start with [CONTRIBUTING.md](CONTRIBUTING.md) and the issues labeled [good first issue](https://github.com/Aletheore/Aletheore/labels/good%20first%20issue).
+
 ## Licensing
 
 
