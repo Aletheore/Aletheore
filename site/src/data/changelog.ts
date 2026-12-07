@@ -30,6 +30,13 @@ export type ChangelogEntry = {
  */
 export const changelogEntries: ChangelogEntry[] = [
   {
+    date: "2026-12-07",
+    title: "Aletheore 0.16.0: more endpoints and lockfiles understood, and a doctor command",
+    tags: ["feature"],
+    body: "Aletheore 0.16.0 is on PyPI (pip install --upgrade aletheore). New: aletheore doctor shows which agent CLIs and optional scanners it can find, with install hints. Endpoint mapping now covers Nuxt server routes and SvelteKit +server files, and stops mistaking new Map().get() for an Express route. The vulnerability check reads pnpm-lock.yaml and yarn.lock, so pnpm and Yarn projects are checked on their full resolved tree. Secret scanning now catches npm and PyPI publish tokens. Fixes: Sanic and Quart blueprint routes keep their own framework label, Vue single-file components join the module graph, and CC0-1.0 and Public Domain licenses count as permissive.",
+    link: { label: "Full changelog", href: "https://github.com/Aletheore/Aletheore/blob/master/CHANGELOG.md" },
+  },
+  {
     date: "2026-12-04",
     title: "Reviews now run through OpenRouter, with an optional zero-retention mode",
     tags: ["feature"],
