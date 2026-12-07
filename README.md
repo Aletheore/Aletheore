@@ -166,6 +166,10 @@ For clients you configure manually, the server command is `aletheore mcp .`.
 Optional AI answering, semantic indexing, and external tools have their own setup and
 network requirements. See the [MCP guide](src/README.md#aletheore-mcp-path).
 
+The environment variable `ALETHEORE_MCP_ALLOW` limits what the server may do. A value replaces
+the default (`write,network`) instead of adding to it, and uploading evidence needs
+`write,network,external`. See [Tool permissions](src/README.md#tool-permissions) for the values.
+
 ## Check and undo what an agent changes
 
 Shield is a local safety net for AI-written changes in a Git repository. It makes no
