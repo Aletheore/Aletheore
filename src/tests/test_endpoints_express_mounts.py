@@ -376,3 +376,30 @@ def test_http_client_calls_with_identifier_second_argument_are_not_reported_as_r
         ("GET", "/real-route-after-fetch"),
         ("GET", "/real-obj-request-create"),
     }
+
+
+def test_dollar_http_member_chains_are_clients_not_routes(tmp_path):
+    """Issue #1472: `.$http` chains rooted at a component alias are HTTP
+    clients, so calls on them are not routes. `this.$http` (the old rule),
+    bare aliases (`vm.$http`, `self.$http`), longer chains
+    (`this.foo.$http`) and `context.$http` all stay quiet; a chain rooted at
+    a router-named receiver still reports, as does a real `router.get`."""
+    quiet = _routes(tmp_path, {
+        "vm-calls.js": (
+            "function handler(req, res) {}\n"
+            "vm.$http.get('/api/vm', handler);\n"
+            "self.$http.get('/api/self', handler);\n"
+            "this.foo.$http.get('/api/nested', handler);\n"
+            "context.$http.post('/api/context', data);\n"
+        ),
+    })
+    for path in ("/api/vm", "/api/self", "/api/nested", "/api/context"):
+        assert path not in quiet, f"{path} leaked as a route"
+
+    reported = _routes(tmp_path, {
+        "router-calls.js": (
+            "function handler(req, res) {}\n"
+            "router.$http.get('/api/router-named', handler);\n"
+        ),
+    })
+    assert ("ANY", "/api/router-named") in reported or ("GET", "/api/router-named") in reported
