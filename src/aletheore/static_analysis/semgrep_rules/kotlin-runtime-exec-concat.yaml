@@ -1,0 +1,41 @@
+rules:
+  - id: kotlin-runtime-exec-concat
+    languages: [kotlin]
+    severity: WARNING
+    metadata:
+      category: security
+      cwe: "CWE-78: Improper Neutralization of Special Elements used in an OS Command ('OS Command Injection')"
+      confidence: LOW
+      references:
+        - https://owasp.org/www-community/attacks/Command_Injection
+    message: >
+      Review this shell command. If a variable controls the command string, shell
+      metacharacters may allow command injection. Prefer a fixed executable and
+      separately validated arguments. This structural check does not prove input
+      provenance or allowlist safety.
+    pattern-either:
+      - patterns:
+          - pattern-either:
+              - pattern: Runtime.getRuntime().exec($COMMAND, ...)
+              - pattern: java.lang.Runtime.getRuntime().exec($COMMAND, ...)
+          - metavariable-pattern:
+              metavariable: $COMMAND
+              pattern-either:
+                - pattern: $LEFT + $RIGHT
+                - pattern-regex: '"(?:[^"\\]|\\.)*(?:\$\w+|\$\{[^}]+\})(?:[^"\\]|\\.)*"'
+      - patterns:
+          - pattern-either:
+              - pattern: ProcessBuilder("sh", "-c", $SHELL_COMMAND, ...)
+              - pattern: java.lang.ProcessBuilder("sh", "-c", $SHELL_COMMAND, ...)
+          - metavariable-pattern:
+              metavariable: $SHELL_COMMAND
+              patterns:
+                - pattern: $VALUE
+                - pattern-not: '"..."'
+    paths:
+      exclude:
+        - "**/*Test.kt"
+        - "**/*Tests.kt"
+        - "**/Test*.kt"
+        - "**/test/**"
+        - "**/tests/**"

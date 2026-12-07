@@ -82,3 +82,58 @@ def load_from_stdin_gets
   Marshal.load(STDIN.gets)
 end
 
+def load_from_template_read
+  template = File.open("template.bin")
+  # ok: ruby-marshal-load-untrusted
+  Marshal.load(template.read)
+end
+
+def load_from_stdin_read_with_length
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.load(STDIN.read(1024))
+end
+
+def load_from_stdin_read
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.load(STDIN.read)
+end
+
+def load_from_stdin_gets_global
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.load($stdin.gets)
+end
+
+def load_from_argf_read
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.load(ARGF.read)
+end
+
+def load_from_argf_gets
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.load(ARGF.gets)
+end
+
+def load_from_bare_gets
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.load(gets)
+end
+
+def load_from_bare_gets_with_argument
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.load(gets(nil))
+end
+
+def load_from_bare_readline
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.load(readline)
+end
+
+def load_from_stdin_gets_with_argument
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.load($stdin.gets("\n"))
+end
+
+def load_from_stdin_gets_with_options
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.load(STDIN.gets(chomp: true))
+end
