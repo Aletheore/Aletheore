@@ -193,3 +193,16 @@ def test_meter_breakdown_absent_when_nothing_recorded(tmp_path: Path):
     console.print(render_meter(summarize(tmp_path), tmp_path, guard_configured=False,
                                profile_status="not active", width=80, height=24))
     assert "Where savings came from" not in output.getvalue()
+
+
+def test_meter_without_minus_with_equals_the_saved_figure_for_small_values(tmp_path: Path):
+    from aletheore.meter_ui import _comparison_rows
+    from aletheore.token_meter import summarize
+
+    (tmp_path / ".aletheore").mkdir()
+    moment = datetime(2026, 10, 28, 8, tzinfo=timezone.utc)
+    assert record_mcp_trim(tmp_path, 2, 1, occurred_at=moment)  # per-side rounding gives 1 and 1, but 1 token is saved
+
+    totals = summarize(tmp_path).all_time
+    ((_, naive, actual),) = _comparison_rows(totals)
+    assert naive - actual == totals.mcp_tokens_estimated

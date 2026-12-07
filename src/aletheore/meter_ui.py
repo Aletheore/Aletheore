@@ -34,11 +34,10 @@ def _comparison_rows(totals) -> list[tuple[str, int, int]]:
     if totals.read_denials:
         rows.append(("Rereads", totals.read_tokens_estimated, 0))
     if totals.mcp_trims:
-        rows.append((
-            "MCP output",
-            math.ceil(totals.mcp_original_chars / MCP_CHARS_PER_TOKEN),
-            math.ceil(totals.mcp_delivered_chars / MCP_CHARS_PER_TOKEN),
-        ))
+        # Delivered tokens are measured; the naive figure is delivered plus the saving
+        # shown above, so "without" minus "with" is exactly the saved figure.
+        actual = math.ceil(totals.mcp_delivered_chars / MCP_CHARS_PER_TOKEN)
+        rows.append(("MCP output", actual + totals.mcp_tokens_estimated, actual))
     return rows
 
 
