@@ -8,9 +8,9 @@ import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 from pathlib import Path
-
 from xml.etree import ElementTree
 
+import yaml
 from tree_sitter import Node
 from aletheore.user_paths import user_home
 
@@ -733,6 +733,46 @@ def _parse_swift_package_resolved_pins(repo_path: Path) -> list[tuple[str, str, 
     return pins
 
 
+def _parse_pubspec_lock_pins(repo_path: Path) -> list[tuple[str, str, str]]:
+    """Read registry package pins from a Dart or Flutter ``pubspec.lock``."""
+    lock_file = repo_path / "pubspec.lock"
+    if not lock_file.exists():
+        return []
+    try:
+        data = yaml.safe_load(lock_file.read_text(encoding="utf-8", errors="ignore"))
+    except yaml.YAMLError:
+        return []
+    packages = data.get("packages") if isinstance(data, dict) else None
+    if not isinstance(packages, dict):
+        return []
+
+    pins: list[tuple[str, str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for name, package in packages.items():
+        if not isinstance(name, str) or not name or not isinstance(package, dict):
+            continue
+        source = package.get("source")
+        version = package.get("version")
+        description = package.get("description")
+        registry_url = description.get("url") if isinstance(description, dict) else None
+        if (
+            not isinstance(source, str)
+            or source in {"sdk", "path", "git"}
+            or not isinstance(version, str)
+            or not version.strip()
+            or (registry_url is not None and registry_url != "https://pub.dev")
+        ):
+            continue
+        key = (name, version)
+        if key in seen:
+            continue
+        seen.add(key)
+        # OSV Schema calls Dart's package ecosystem "Pub" and uses the
+        # package name (not the manifest's directory or source URL).
+        pins.append((name, version, "Pub"))
+    return pins
+
+
 def _parse_maven_pom(pom: Path, seen: set[Path]) -> list[tuple[str, str, str]]:
     if not pom.exists():
         return []
@@ -1246,7 +1286,7 @@ def _pin_parsers():
     return (
         _parse_python_pins, _parse_npm_pins, _parse_go_pins, _parse_cargo_pins, _parse_maven_pins,
         _parse_gemfile_lock_pins, _parse_composer_pins, _parse_nuget_pins, _parse_gradle_pins,
-        _parse_swift_package_resolved_pins, _parse_mix_lock_pins,
+        _parse_swift_package_resolved_pins, _parse_mix_lock_pins, _parse_pubspec_lock_pins,
     )
 
 
