@@ -10,6 +10,11 @@ func loadUnsafeFromFile(_ path: String) -> Any? {
     return NSKeyedUnarchiver.unarchiveObject(withFile: path)
 }
 
+func loadUnsafeQualified(_ data: Data) -> Any? {
+    // ruleid: swift-unarchive-object-insecure
+    return Foundation.NSKeyedUnarchiver.unarchiveObject(with: data)
+}
+
 func loadSafeSecureCoding(_ data: Data) throws -> NSString? {
     // ok: swift-unarchive-object-insecure
     return try NSKeyedUnarchiver.unarchivedObject(ofClass: NSString.self, from: data)

@@ -19,6 +19,8 @@ rules:
     pattern-either:
       - pattern: "NSKeyedUnarchiver.unarchiveObject(with: $DATA)"
       - pattern: "NSKeyedUnarchiver.unarchiveObject(withFile: $PATH)"
+      - pattern: "Foundation.NSKeyedUnarchiver.unarchiveObject(with: $DATA)"
+      - pattern: "Foundation.NSKeyedUnarchiver.unarchiveObject(withFile: $PATH)"
     paths:
       exclude:
         - "**/test/**"
