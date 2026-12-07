@@ -2054,6 +2054,9 @@ def test_parse_mix_lock_pins_extracts_hex_and_skips_git_path_and_duplicates(tmp_
     (tmp_path / "mix.lock").write_text(
         '%{\n'
         '  "jason": {:hex, :jason, "1.4.1", "af1504", [:mix], [], "hexpm", "fbb01e"},\n'
+        '  "phoenix":\n'
+        '    {:hex, :phoenix,\n'
+        '     "1.7.14", "012345", [:mix], [], "hexpm", "6789ab"},\n'
         '  "plug_alias": {:hex, :plug, "1.15.3", "deadbeef", [:mix], [{:mime, "~> 2.0", [hex: :mime]}], "hexpm", "cafebabe"},\n'
         '  "dup_jason": {:hex, :jason, "1.4.1", "af1504", [:mix], [], "hexpm", "fbb01e"},\n'
         '  "git_dep": {:git, "https://github.com/org/repo.git", "abc123", [branch: "main"]},\n'
@@ -2064,6 +2067,7 @@ def test_parse_mix_lock_pins_extracts_hex_and_skips_git_path_and_duplicates(tmp_
     pins, _, _ = collect_pins(tmp_path)
     assert pins == [
         ("jason", "1.4.1", "Hex"),
+        ("phoenix", "1.7.14", "Hex"),
         ("plug", "1.15.3", "Hex"),
     ]
 

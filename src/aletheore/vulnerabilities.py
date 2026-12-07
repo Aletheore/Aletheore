@@ -1201,7 +1201,7 @@ def _parse_gradle_pins(repo_path: Path) -> list[tuple[str, str, str]]:
 
 
 _MIX_LOCK_HEX_RE = re.compile(
-    r'^\s*"[^"]+"\s*:\s*\{:hex,\s*(?::"([^"]+)"|:([A-Za-z0-9_@]+))\s*,\s*"([^"]+)"'
+    r'"(?:[^"\\]|\\.)+"\s*:\s*\{\s*:hex\s*,\s*(?::"([^"]+)"|:([A-Za-z0-9_@]+))\s*,\s*"([^"]+)"'
 )
 
 
@@ -1211,18 +1211,16 @@ def _parse_mix_lock_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     OSV.dev's ecosystem name for Elixir/Hex packages is `"Hex"`, confirmed
     against the live OSV API (`https://api.osv.dev/v1/query` with
     `{"package": {"name": "plug", "ecosystem": "Hex"}, "version": "1.0.0"}`).
-    Non-Hex entries (`{:git, ...}`, `{:path, ...}`) and malformed lines are
-    skipped.
+    Handles both single-line and multi-line formatted entries; non-Hex entries
+    (`{:git, ...}`, `{:path, ...}`) and malformed files are skipped.
     """
     lock_file = repo_path / "mix.lock"
     if not lock_file.exists():
         return []
+    content = lock_file.read_text(encoding="utf-8", errors="ignore")
     pins: list[tuple[str, str, str]] = []
     seen: set[tuple[str, str, str]] = set()
-    for raw in lock_file.read_text(encoding="utf-8", errors="ignore").splitlines():
-        match = _MIX_LOCK_HEX_RE.match(raw)
-        if not match:
-            continue
+    for match in _MIX_LOCK_HEX_RE.finditer(content):
         name = (match.group(1) or match.group(2) or "").strip()
         version = match.group(3).strip()
         if not name or not version:
