@@ -21,6 +21,7 @@ rules:
     #   "echo \$HOME"      an escaped dollar
     #   "echo ${'$'}HOME"  the idiom for a literal dollar
     #   """echo fixed"""   a raw string
+    # Parentheses around a literal or around the chain do not change that.
     # Known limits: `ProcessBuilder().command("sh", "-c", x)` is not reported,
     # nor is a command built into a `var` or handed in from another function.
     pattern-either:
@@ -49,10 +50,10 @@ rules:
                           - pattern: $LEFT + $RIGHT
                           - metavariable-regex:
                               metavariable: $LEFT
-                              regex: '^\s*(?:"""(?:[^$]|\$\{\x27\$\x27\}|\$(?![A-Za-z_{]))*?"""|"(?:[^"\\$]|\\.|\$\{\x27\$\x27\}|\$(?![A-Za-z_{]))*")(?:\s*\+\s*(?:"""(?:[^$]|\$\{\x27\$\x27\}|\$(?![A-Za-z_{]))*?"""|"(?:[^"\\$]|\\.|\$\{\x27\$\x27\}|\$(?![A-Za-z_{]))*"))*\s*\z'
+                              regex: '^[\s(]*(?:"""(?:[^$]|\$\{\x27\$\x27\}|\$(?![A-Za-z_{]))*?"""|"(?:[^"\\$]|\\.|\$\{\x27\$\x27\}|\$(?![A-Za-z_{]))*")[\s)]*(?:\+[\s(]*(?:"""(?:[^$]|\$\{\x27\$\x27\}|\$(?![A-Za-z_{]))*?"""|"(?:[^"\\$]|\\.|\$\{\x27\$\x27\}|\$(?![A-Za-z_{]))*")[\s)]*)*\z'
                           - metavariable-regex:
                               metavariable: $RIGHT
-                              regex: '^\s*(?:"""(?:[^$]|\$\{\x27\$\x27\}|\$(?![A-Za-z_{]))*?"""|"(?:[^"\\$]|\\.|\$\{\x27\$\x27\}|\$(?![A-Za-z_{]))*")(?:\s*\+\s*(?:"""(?:[^$]|\$\{\x27\$\x27\}|\$(?![A-Za-z_{]))*?"""|"(?:[^"\\$]|\\.|\$\{\x27\$\x27\}|\$(?![A-Za-z_{]))*"))*\s*\z'
+                              regex: '^[\s(]*(?:"""(?:[^$]|\$\{\x27\$\x27\}|\$(?![A-Za-z_{]))*?"""|"(?:[^"\\$]|\\.|\$\{\x27\$\x27\}|\$(?![A-Za-z_{]))*")[\s)]*(?:\+[\s(]*(?:"""(?:[^$]|\$\{\x27\$\x27\}|\$(?![A-Za-z_{]))*?"""|"(?:[^"\\$]|\\.|\$\{\x27\$\x27\}|\$(?![A-Za-z_{]))*")[\s)]*)*\z'
                 - pattern-regex: '"(?:[^"\\]|\\.)*(?:\$[A-Za-z_]\w*|\$\{(?!\x27\$\x27\})[^}]+\})(?:[^"\\]|\\.)*"'
       # 2. exec() of a `val` that was built that way. A `val` cannot be
       #    assigned again, so no data flow is needed; a `var` is not followed.
@@ -79,7 +80,7 @@ rules:
           - &is-not-fixed
             metavariable-regex:
               metavariable: $SHELL_COMMAND
-              regex: '^(?!\s*(?:"""(?:[^$]|\$\{\x27\$\x27\}|\$(?![A-Za-z_{]))*?"""|"(?:[^"\\$]|\\.|\$\{\x27\$\x27\}|\$(?![A-Za-z_{]))*")(?:\s*\+\s*(?:"""(?:[^$]|\$\{\x27\$\x27\}|\$(?![A-Za-z_{]))*?"""|"(?:[^"\\$]|\\.|\$\{\x27\$\x27\}|\$(?![A-Za-z_{]))*"))*\s*\z)[\s\S]'
+              regex: '^(?![\s(]*(?:"""(?:[^$]|\$\{\x27\$\x27\}|\$(?![A-Za-z_{]))*?"""|"(?:[^"\\$]|\\.|\$\{\x27\$\x27\}|\$(?![A-Za-z_{]))*")[\s)]*(?:\+[\s(]*(?:"""(?:[^$]|\$\{\x27\$\x27\}|\$(?![A-Za-z_{]))*?"""|"(?:[^"\\$]|\\.|\$\{\x27\$\x27\}|\$(?![A-Za-z_{]))*")[\s)]*)*\z)[\s\S]'
       - patterns:
           - pattern-either: *exec-call
           - metavariable-pattern:

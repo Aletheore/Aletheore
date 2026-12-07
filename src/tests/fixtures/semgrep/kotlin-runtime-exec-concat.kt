@@ -71,6 +71,21 @@ fun safeShellProcessBuilderLiteralConcat() {
     ProcessBuilder("sh", "-c", "echo " + "fixed").start()
 }
 
+fun safeRuntimeParenthesizedLiterals() {
+    // ok: kotlin-runtime-exec-concat
+    Runtime.getRuntime().exec(("ls ") + ("-la"))
+}
+
+fun safeShellProcessBuilderParenthesizedLiterals() {
+    // ok: kotlin-runtime-exec-concat
+    ProcessBuilder("sh", "-c", ("echo ") + ("fixed")).start()
+}
+
+fun safeShellProcessBuilderParenthesizedChain() {
+    // ok: kotlin-runtime-exec-concat
+    ProcessBuilder("sh", "-c", ("echo " + "fixed") + " again").start()
+}
+
 fun safeShellProcessBuilderDollarBeforeDigit() {
     // ok: kotlin-runtime-exec-concat
     ProcessBuilder("sh", "-c", "echo a$5b").start()
@@ -231,6 +246,11 @@ fun unsafeLiteralsThenVariable(input: String) {
 fun unsafeLiteralDollarThenTemplate(input: String) {
     // ruleid: kotlin-runtime-exec-concat
     Runtime.getRuntime().exec("echo ${'$'}HOME and $input")
+}
+
+fun unsafeShellProcessBuilderParenthesizedVariable(input: String) {
+    // ruleid: kotlin-runtime-exec-concat
+    ProcessBuilder("sh", "-c", ("echo ") + (input)).start()
 }
 
 fun unsafeShellProcessBuilderConcatOverTwoLines(input: String) {
