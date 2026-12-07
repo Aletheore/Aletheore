@@ -92,6 +92,56 @@ func contentTypeAfterWrite(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/plain")
 }
 
+// The last Content-Type set is the one sent.
+func contentTypeSetAgain(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/plain")
+	w.Header().Set("Content-Type", "text/html")
+	// ruleid: go-responsewriter-reflected-xss
+	fmt.Fprint(w, r.FormValue("name"))
+}
+
+func contentTypeSetAgainInBranch(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	if r.URL.Query().Get("format") == "html" {
+		w.Header().Set("Content-Type", "text/html")
+	}
+	// ruleid: go-responsewriter-reflected-xss
+	fmt.Fprint(w, r.FormValue("name"))
+}
+
+func contentTypeSetAgainFromVariable(w http.ResponseWriter, r *http.Request, contentType string) {
+	w.Header().Set("Content-Type", "text/plain")
+	w.Header().Set("Content-Type", contentType)
+	// ruleid: go-responsewriter-reflected-xss
+	fmt.Fprint(w, r.FormValue("name"))
+}
+
+// Once the response has started, a header changes nothing.
+func contentTypeAfterFirstWrite(w http.ResponseWriter, r *http.Request) {
+	fmt.Fprint(w, "<h1>Results</h1>")
+	w.Header().Set("Content-Type", "text/plain")
+	// ruleid: go-responsewriter-reflected-xss
+	fmt.Fprint(w, r.FormValue("name"))
+}
+
+func contentTypeAfterWriteHeader(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusOK)
+	w.Header().Set("Content-Type", "text/plain")
+	// ruleid: go-responsewriter-reflected-xss
+	fmt.Fprint(w, r.FormValue("name"))
+}
+
+// The maps behind FormValue and PostFormValue.
+func formMaps(w http.ResponseWriter, r *http.Request) {
+	r.ParseForm()
+	// ruleid: go-responsewriter-reflected-xss
+	fmt.Fprint(w, r.Form.Get("name"))
+	// ruleid: go-responsewriter-reflected-xss
+	fmt.Fprint(w, r.PostForm.Get("name"))
+	// ruleid: go-responsewriter-reflected-xss
+	fmt.Fprint(w, r.Form["name"][0])
+}
+
 // Another header says nothing about the body.
 func unrelatedHeader(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
@@ -171,6 +221,24 @@ func plainTextThenBranch(w http.ResponseWriter, r *http.Request) {
 		// ok: go-responsewriter-reflected-xss
 		fmt.Fprintln(w, r.FormValue("name"))
 	}
+}
+
+// Markup first, then a type that is not markup: the last one set is sent.
+func markupThenPlainText(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/html")
+	w.Header().Set("Content-Type", "text/plain")
+	// ok: go-responsewriter-reflected-xss
+	fmt.Fprint(w, r.FormValue("name"))
+}
+
+// Other headers, the status line and earlier writes after the type is set.
+func plainTextThenMore(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/plain")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	fmt.Fprint(w, "name: ")
+	// ok: go-responsewriter-reflected-xss
+	fmt.Fprint(w, r.FormValue("name"))
 }
 
 func length(w http.ResponseWriter, r *http.Request) {

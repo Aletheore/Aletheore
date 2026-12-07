@@ -27,6 +27,9 @@ rules:
       - pattern-either:
           - pattern: '($R : *http.Request).FormValue(...)'
           - pattern: '($R : *http.Request).PostFormValue(...)'
+          # The maps behind them, filled by ParseForm.
+          - pattern: '($R : *http.Request).Form'
+          - pattern: '($R : *http.Request).PostForm'
           # The url.Values itself, so `q := r.URL.Query(); q.Get("x")` and
           # `r.URL.Query()["x"]` are covered with `r.URL.Query().Get("x")`.
           - pattern: '($R : *http.Request).URL.Query()'
@@ -64,16 +67,53 @@ rules:
           # Content-Type held in a variable.
           - pattern-not-inside:
               patterns:
-                - pattern-either:
-                    - pattern: |
-                        $W.Header().Set("$NAME", "$TYPE")
-                        ...
-                    - pattern: |
-                        $W.Header().Add("$NAME", "$TYPE")
-                        ...
+                - pattern: |
+                    $W.Header().$SET("$NAME", "$TYPE")
+                    ...
+                - metavariable-regex:
+                    metavariable: $SET
+                    regex: '^(Set|Add)$'
                 - metavariable-regex:
                     metavariable: $NAME
                     regex: '(?i)^content-type$'
                 - metavariable-regex:
                     metavariable: $TYPE
                     regex: '(?i)^(?!.*(html|xml|svg)).+$'
+                # The header was set too late: the response had started.
+                - pattern-not-inside: |
+                    fmt.$PRINT($W, ...)
+                    ...
+                - pattern-not-inside: |
+                    io.WriteString($W, ...)
+                    ...
+                - pattern-not-inside: |
+                    $W.Write(...)
+                    ...
+                - pattern-not-inside: |
+                    $W.WriteHeader(...)
+                    ...
+                # The type was set again afterwards, to markup or to a value
+                # the rule cannot read: the last one set is the one sent.
+                - pattern-not:
+                    patterns:
+                      - pattern-either:
+                          - pattern: |
+                              $W.Header().$SET("$NAME", "$TYPE")
+                              ...
+                              $W.Header().$AGAIN("$NAME2", $LATER)
+                              ...
+                          - pattern: |
+                              $W.Header().$SET("$NAME", "$TYPE")
+                              ...
+                              if $COND {
+                                ...
+                                $W.Header().$AGAIN("$NAME2", $LATER)
+                                ...
+                              }
+                              ...
+                      - metavariable-regex:
+                          metavariable: $NAME2
+                          regex: '(?i)^content-type$'
+                      - metavariable-regex:
+                          metavariable: $LATER
+                          regex: '(?i)^([^"`]|.*(html|xml|svg))'
