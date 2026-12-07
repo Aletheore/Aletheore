@@ -987,3 +987,21 @@ def test_hallbook_categories_json_matches_list_overview_and_preserves_text_outpu
     json_res = runner.invoke(app, ["hallbook", "categories", "--json"])
     assert json_res.exit_code == 0
     assert json.loads(json_res.stdout) == skill_hub.list_overview()
+
+
+def test_hallbook_list_and_categories_json_empty_results(monkeypatch):
+    import json
+    from typer.testing import CliRunner
+    from aletheore.cli import app
+
+    monkeypatch.setattr(skill_hub, "list_skills", lambda category=None: [])
+    monkeypatch.setattr(skill_hub, "list_overview", lambda: [])
+    runner = CliRunner()
+
+    list_res = runner.invoke(app, ["hallbook", "list", "--json"])
+    assert list_res.exit_code == 0
+    assert json.loads(list_res.stdout) == []
+
+    cats_res = runner.invoke(app, ["hallbook", "categories", "--json"])
+    assert cats_res.exit_code == 0
+    assert json.loads(cats_res.stdout) == []
