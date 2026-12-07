@@ -199,16 +199,20 @@ def test_a_user_defined_cli_can_report_json_with_a_field_path_and_failures_surfa
     assert not res.ok and "boom" in res.final_text
 
 
+def _documented_recipe(name):
+    """The agents.json recipe printed under "Recipes" in council/docs/usage.md."""
+    import re
+    doc = (Path(__file__).resolve().parents[3] / "council" / "docs" / "usage.md").read_text(encoding="utf-8")
+    section = doc.split(f"**{name.capitalize()}** (`{name}`)", 1)[1]
+    block = re.search(r"```json\n(.*?)\n```", section, re.S).group(1)
+    return json.loads(block)["agents"]
+
+
 @posix_only
 def test_the_documented_goose_recipe_builds_its_headless_commands(bin_dir, wt, mcp_config, tmp_path):
-    # The recipe printed under "Recipes" in council/docs/usage.md. Keep the two in step: the
-    # read-only command drops every extension, and the normal one loads only Developer.
-    write_agents(tmp_path, {"goose": {
-        "command": ["goose", "run", "--no-profile", "--with-builtin", "developer", "--no-session", "--quiet", "--text", "{instruction}"],
-        "read_only_command": ["goose", "run", "--no-profile", "--no-session", "--quiet", "--text", "{instruction}"],
-        "output": "text",
-        "env": {"GOOSE_MODE": "approve"},
-    }})
+    # The recipe is read from council/docs/usage.md itself, so the docs and the adapter cannot drift apart.
+    agents = _documented_recipe("goose")
+    write_agents(tmp_path, agents)
     fake_agent(bin_dir, "goose", "print('  answer from goose  ')")
     res = adapter_runner("goose").run("do the thing", wt, mcp_config, {}, timeout_s=20)
     assert res.ok and res.final_text == "answer from goose"
