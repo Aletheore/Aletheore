@@ -1200,11 +1200,53 @@ def _parse_gradle_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     return pins
 
 
+_MIX_LOCK_HEX_RE = re.compile(
+    r'"(?:[^"\\]|\\.)+"\s*:\s*\{\s*:hex\s*,\s*(?::"([^"]+)"|:([A-Za-z0-9_@]+))\s*,\s*"([^"]+)"'
+)
+# The last two strings of an entry: the repository, then the outer checksum.
+_MIX_LOCK_REPO_RE = re.compile(r',\s*"([^"]*)"\s*,\s*"[^"]*"\s*\}')
+
+
+def _parse_mix_lock_pins(repo_path: Path) -> list[tuple[str, str, str]]:
+    """Parse Elixir's `mix.lock` for Hex package pins.
+
+    OSV.dev's ecosystem name for Elixir/Hex packages is `"Hex"`, confirmed
+    against the live OSV API (`https://api.osv.dev/v1/query` with
+    `{"package": {"name": "plug", "ecosystem": "Hex"}, "version": "1.0.0"}`).
+    Handles both single-line and multi-line formatted entries; non-Hex entries
+    (`{:git, ...}`, `{:path, ...}`) and malformed files are skipped.
+    """
+    lock_file = repo_path / "mix.lock"
+    if not lock_file.exists():
+        return []
+    content = lock_file.read_text(encoding="utf-8", errors="ignore")
+    pins: list[tuple[str, str, str]] = []
+    seen: set[tuple[str, str, str]] = set()
+    matches = list(_MIX_LOCK_HEX_RE.finditer(content))
+    for index, match in enumerate(matches):
+        # The repository is the second-to-last field of the entry. Anything but
+        # "hexpm" is a private registry, which OSV's public Hex data must not be
+        # asked about. Older lockfiles have no repository field and are public.
+        window_end = matches[index + 1].start() if index + 1 < len(matches) else len(content)
+        repo = _MIX_LOCK_REPO_RE.search(content, match.end(), window_end)
+        if repo is not None and repo.group(1) != "hexpm":
+            continue
+        name = (match.group(1) or match.group(2) or "").strip()
+        version = match.group(3).strip()
+        if not name or not version:
+            continue
+        pin = (name, version, "Hex")
+        if pin not in seen:
+            seen.add(pin)
+            pins.append(pin)
+    return pins
+
+
 def _pin_parsers():
     return (
         _parse_python_pins, _parse_npm_pins, _parse_go_pins, _parse_cargo_pins, _parse_maven_pins,
         _parse_gemfile_lock_pins, _parse_composer_pins, _parse_nuget_pins, _parse_gradle_pins,
-        _parse_swift_package_resolved_pins,
+        _parse_swift_package_resolved_pins, _parse_mix_lock_pins,
     )
 
 

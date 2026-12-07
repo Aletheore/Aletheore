@@ -2046,3 +2046,53 @@ def test_parse_composer_pins_json_fallback_includes_require_dev(tmp_path):
     )
     names = {name for name, _, _ in _parse_composer_pins(tmp_path)}
     assert names == {"a/prod", "a/dev"}
+
+
+def test_parse_mix_lock_pins_extracts_hex_and_skips_git_path_and_duplicates(tmp_path):
+    from aletheore.vulnerabilities import collect_pins
+
+    (tmp_path / "mix.lock").write_text(
+        '%{\n'
+        '  "jason": {:hex, :jason, "1.4.1", "af1504", [:mix], [], "hexpm", "fbb01e"},\n'
+        '  "phoenix":\n'
+        '    {:hex, :phoenix,\n'
+        '     "1.7.14", "012345", [:mix], [], "hexpm", "6789ab"},\n'
+        '  "plug_alias": {:hex, :plug, "1.15.3", "deadbeef", [:mix], [{:mime, "~> 2.0", [hex: :mime]}], "hexpm", "cafebabe"},\n'
+        '  "dup_jason": {:hex, :jason, "1.4.1", "af1504", [:mix], [], "hexpm", "fbb01e"},\n'
+        '  "git_dep": {:git, "https://github.com/org/repo.git", "abc123", [branch: "main"]},\n'
+        '  "path_dep": {:path, "../local_dep", []},\n'
+        '}\n'
+    )
+
+    pins, _, _ = collect_pins(tmp_path)
+    assert pins == [
+        ("jason", "1.4.1", "Hex"),
+        ("phoenix", "1.7.14", "Hex"),
+        ("plug", "1.15.3", "Hex"),
+    ]
+
+
+def test_parse_mix_lock_pins_malformed_returns_empty(tmp_path):
+    from aletheore.vulnerabilities import _parse_mix_lock_pins
+
+    (tmp_path / "mix.lock").write_text("not an elixir lockfile {{{ invalid")
+    assert _parse_mix_lock_pins(tmp_path) == []
+
+
+def test_parse_mix_lock_pins_skips_private_registry_packages(tmp_path):
+    from aletheore.vulnerabilities import _parse_mix_lock_pins
+
+    (tmp_path / "mix.lock").write_text(
+        '%{\n'
+        '  "jason": {:hex, :jason, "1.4.1", "af1504", [:mix], [], "hexpm", "fbb01e"},\n'
+        '  "priv": {:hex, :priv_pkg, "0.0.1", "aa", [:mix], [], "hexpm:myorg", "bb"},\n'
+        '  "other": {:hex, :plug, "0.1.0", "aa", [:mix], [{:mime, "~> 2.0", [hex: :mime, repo: "hexpm"]}], "myorg", "bb"},\n'
+        '  "old": {:hex, :cowboy, "2.9.0", "aa", [:make], []},\n'
+        '  "after": {:hex, :ecto, "3.11.0", "aa", [:mix], [], "hexpm", "bb"},\n'
+        '}\n'
+    )
+    assert _parse_mix_lock_pins(tmp_path) == [
+        ("jason", "1.4.1", "Hex"),
+        ("cowboy", "2.9.0", "Hex"),
+        ("ecto", "3.11.0", "Hex"),
+    ]

@@ -32,6 +32,7 @@ MANIFEST_FILENAMES = frozenset(
         "gradle.lockfile",
         "Package.resolved",
         "Directory.Packages.props", "packages.lock.json",
+        "mix.lock",
     }
 )
 MANIFEST_SUFFIXES = (".csproj", ".gemspec")
