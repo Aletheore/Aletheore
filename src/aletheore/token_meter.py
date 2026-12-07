@@ -36,6 +36,8 @@ class PeriodTotals:
     mcp_trims: int = 0
     mcp_omitted_chars_measured: int = 0
     mcp_tokens_estimated: int = 0
+    mcp_original_chars: int = 0
+    mcp_delivered_chars: int = 0
 
 
 @dataclass(frozen=True)
@@ -225,7 +227,9 @@ def _sum_events(events: list[MeterEvent]) -> PeriodTotals:
     read = [event for event in events if event.source == "read_guard"]
     mcp = [event for event in events if event.source == "mcp_budget"]
     read_bytes = sum(event.size_bytes for event in read)
-    omitted = sum(event.original_chars - event.delivered_chars for event in mcp)
+    original = sum(event.original_chars for event in mcp)
+    delivered = sum(event.delivered_chars for event in mcp)
+    omitted = original - delivered
     return PeriodTotals(
         read_denials=len(read),
         read_bytes=read_bytes,
@@ -233,6 +237,8 @@ def _sum_events(events: list[MeterEvent]) -> PeriodTotals:
         mcp_trims=len(mcp),
         mcp_omitted_chars_measured=omitted,
         mcp_tokens_estimated=_estimate_tokens(omitted, MCP_CHARS_PER_TOKEN),
+        mcp_original_chars=original,
+        mcp_delivered_chars=delivered,
     )
 
 

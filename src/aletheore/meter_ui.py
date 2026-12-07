@@ -1,5 +1,6 @@
 """The savings meter in Aletheore's monochrome terminal style."""
 
+import math
 from pathlib import Path
 
 from rich.console import Console, Group
@@ -8,6 +9,59 @@ from rich.table import Table
 from rich.text import Text
 
 from aletheore import ui
+from aletheore.token_meter import MCP_CHARS_PER_TOKEN
+
+_MAX_BAR_WIDTH = 24
+_MIN_BAR_WIDTH = 6
+
+
+def _bar_width(terminal_width: int) -> int:
+    """Leave room for labels, numbers and the panel border."""
+    return max(_MIN_BAR_WIDTH, min(_MAX_BAR_WIDTH, terminal_width - 36))
+
+
+def _bar(value: int, scale: int, size: int = _MAX_BAR_WIDTH) -> str:
+    """Block bar; any non-zero value shows at least one block."""
+    if scale <= 0 or value <= 0:
+        return "·" * size
+    filled = max(1, round(size * value / scale))
+    return "█" * filled + "·" * (size - filled)
+
+
+def _comparison_rows(totals) -> list[tuple[str, int, int]]:
+    """(label, naive tokens, actual tokens) for each source with measured savings."""
+    rows = []
+    if totals.read_denials:
+        rows.append(("Rereads", totals.read_tokens_estimated, 0))
+    if totals.mcp_trims:
+        rows.append((
+            "MCP output",
+            math.ceil(totals.mcp_original_chars / MCP_CHARS_PER_TOKEN),
+            math.ceil(totals.mcp_delivered_chars / MCP_CHARS_PER_TOKEN),
+        ))
+    return rows
+
+
+def _breakdown_lines(totals, width: int) -> list[Text]:
+    """Where the saving came from, and naive vs actual per source (estimated tokens)."""
+    size = _bar_width(width)
+    rows = _comparison_rows(totals)
+    saved = totals.read_tokens_estimated + totals.mcp_tokens_estimated
+    if not rows or not saved:
+        return []
+    lines = [Text("\nWhere savings came from · all time", style="bold")]
+    for label, saved_tokens in (
+        ("Denied rereads", totals.read_tokens_estimated),
+        ("Trimmed MCP", totals.mcp_tokens_estimated),
+    ):
+        if saved_tokens:
+            lines.append(Text(f"{label:<15}{_bar(saved_tokens, saved, size)} ~{saved_tokens:,} ({round(100 * saved_tokens / saved)}%)"))
+    scale = max(naive for _, naive, _ in rows)
+    lines.append(Text("\nWithout vs with Aletheore · all time", style="bold"))
+    for label, naive, actual in rows:
+        lines.append(Text(f"{label:<12}without  {_bar(naive, scale, size)} ~{naive:,}"))
+        lines.append(Text(f"{'':<12}with     {_bar(actual, scale, size)} ~{actual:,}"))
+    return lines
 
 
 def render_meter(summary, project: Path, *, guard_configured: bool, profile_status: str, width: int, height: int,
@@ -38,6 +92,8 @@ def render_meter(summary, project: Path, *, guard_configured: bool, profile_stat
         content.append(Text("\nObserved · all time", style="bold"))
         content.append(Text(f"{totals.read_denials:,} rereads denied · {totals.read_bytes:,} file bytes"))
         content.append(Text(f"{totals.mcp_trims:,} MCP trims · {totals.mcp_omitted_chars_measured:,} characters omitted"))
+
+    content.extend(_breakdown_lines(totals, width))
 
     content.append(Text("\nRead guard  " + ("On · registered for Claude Code" if guard_configured else "Off · read savings unmeasured")))
     content.append(Text(f"Lean profile  {profile_status} · savings unmeasured"))
