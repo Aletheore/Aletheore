@@ -157,3 +157,52 @@ def test_meter_reports_profile_configured_without_claiming_savings(tmp_path: Pat
     result = runner.invoke(tokens_app, ["meter", "--path", str(tmp_path), "--plain"])
     assert result.exit_code == 0, result.output
     assert "Lean profile: active; token savings unmeasured" in result.output
+
+
+@pytest.mark.parametrize("width", [40, 80, 140])
+def test_meter_breakdown_shows_sources_and_without_vs_with(tmp_path: Path, width):
+    from aletheore.meter_ui import render_meter
+    from aletheore.token_meter import summarize
+
+    (tmp_path / ".aletheore").mkdir()
+    moment = datetime(2026, 10, 28, 8, tzinfo=timezone.utc)
+    assert record_read_guard(tmp_path, 4000, occurred_at=moment)  # ~1,000 tokens
+    assert record_mcp_trim(tmp_path, 3000, 1000, occurred_at=moment)  # 2,000 chars omitted -> ~500
+
+    output = io.StringIO()
+    console = Console(file=output, width=width, height=45, color_system=None)
+    console.print(render_meter(summarize(tmp_path), tmp_path, guard_configured=True,
+                               profile_status="not active", width=width, height=45))
+    text = output.getvalue()
+    assert all(cell_len(line) <= width for line in text.splitlines())
+    assert "Where savings came from" in text
+    assert "Denied rereads" in text and "~1,000 (67%)" in text
+    assert "Trimmed MCP" in text and "~500 (33%)" in text
+    assert "Without vs with Aletheore" in text
+    assert "without" in text and "with " in text
+    assert "~750" in text  # MCP naive: 3000 chars / 4
+    assert "~250" in text  # MCP actual: 1000 chars / 4
+
+
+def test_meter_breakdown_absent_when_nothing_recorded(tmp_path: Path):
+    from aletheore.meter_ui import render_meter
+    from aletheore.token_meter import summarize
+
+    output = io.StringIO()
+    console = Console(file=output, width=80, height=24, color_system=None)
+    console.print(render_meter(summarize(tmp_path), tmp_path, guard_configured=False,
+                               profile_status="not active", width=80, height=24))
+    assert "Where savings came from" not in output.getvalue()
+
+
+def test_meter_without_minus_with_equals_the_saved_figure_for_small_values(tmp_path: Path):
+    from aletheore.meter_ui import _comparison_rows
+    from aletheore.token_meter import summarize
+
+    (tmp_path / ".aletheore").mkdir()
+    moment = datetime(2026, 10, 28, 8, tzinfo=timezone.utc)
+    assert record_mcp_trim(tmp_path, 2, 1, occurred_at=moment)  # per-side rounding gives 1 and 1, but 1 token is saved
+
+    totals = summarize(tmp_path).all_time
+    ((_, naive, actual),) = _comparison_rows(totals)
+    assert naive - actual == totals.mcp_tokens_estimated
