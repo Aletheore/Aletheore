@@ -1,0 +1,39 @@
+rules:
+  - id: php-include-user-input
+    languages: [php]
+    severity: ERROR
+    metadata:
+      category: security
+      cwe: "CWE-98: Improper Control of Filename for Include/Require Statement in PHP Program ('PHP Remote File Inclusion')"
+      confidence: LOW
+      references:
+        - https://www.php.net/manual/en/function.include.php
+        - https://owasp.org/www-project-web-security-testing-guide/latest/4-Web_Application_Security_Testing/07-Input_Validation_Testing/11.1-Testing_for_Local_File_Inclusion
+    message: >-
+      include/require with a path built from request data allows local or remote
+      file inclusion. Map user input to a fixed allow-list of files instead of
+      passing it to the include path.
+      This is a structural check: it matches a request superglobal ($_GET, $_POST,
+      $_REQUEST, $_COOKIE, or the request-controlled $_SERVER keys REQUEST_URI,
+      QUERY_STRING, PATH_INFO, PATH_TRANSLATED and HTTP_*) inside the
+      include expression, directly or through string concatenation. A value
+      copied into a local variable first is not reported - a taint-mode rule
+      would catch that, and is a planned follow-up.
+    patterns:
+      - pattern-either:
+          - pattern: include $PATH;
+          - pattern: include_once $PATH;
+          - pattern: require $PATH;
+          - pattern: require_once $PATH;
+      - metavariable-pattern:
+          metavariable: $PATH
+          pattern-either:
+            - pattern: $_GET
+            - pattern: $_POST
+            - pattern: $_REQUEST
+            - pattern: $_COOKIE
+            - patterns:
+                - pattern: $_SERVER[$KEY]
+                - metavariable-regex:
+                    metavariable: $KEY
+                    regex: ^['"](REQUEST_URI|QUERY_STRING|PATH_INFO|PATH_TRANSLATED|HTTP_[A-Z0-9_]+)['"]$

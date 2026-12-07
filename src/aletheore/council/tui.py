@@ -58,6 +58,11 @@ def color_for(name: str) -> str:
     return theme.person_color(name, _DEPTH)
 
 
+def _edge(color: str) -> str:
+    """A colour for a Textual border. With NO_COLOR every colour is Rich's "default", a name Textual does not take: it says "ansi_default"."""
+    return "ansi_default" if color == "default" else color
+
+
 class MessageView(Static, can_focus=True):
     """One message. Long ones are collapsed; enter or click toggles."""
 
@@ -66,7 +71,7 @@ class MessageView(Static, can_focus=True):
         self.item, self.show_author, self.expanded = item, show_author, False
         self.verdict_status, self.highlight = "", ""
         color = color_for(item.author if item.kind not in ("verdict", "plan") else item.kind)
-        self.styles.border_left = ("heavy", color)
+        self.styles.border_left = ("heavy", _edge(color))
         self.refresh_edge()
         self.add_class("message")
         self.draw()
@@ -74,7 +79,7 @@ class MessageView(Static, can_focus=True):
     def refresh_edge(self) -> None:
         if self.item.kind in ("plan", "verdict"):
             waiting = tui_cards.status_style(self.item.kind, self.verdict_status or "pending").endswith(WARN)
-            self.styles.border_left = ("heavy", WARN if waiting else (GOOD if self.verdict_status != "rejected" else BAD))
+            self.styles.border_left = ("heavy", _edge(WARN if waiting else (GOOD if self.verdict_status != "rejected" else BAD)))
 
     def on_resize(self) -> None:
         if self.item.kind in ("plan", "verdict"):
@@ -1147,7 +1152,7 @@ class CouncilApp(App):
         if self._run_card is None or not self._run_card.is_attached:
             self._run_card = RunCard()
             stream.mount(self._run_card, before=0)
-        self._run_card.styles.border_left = ("heavy", WARN if not tl.finished else MUTED)
+        self._run_card.styles.border_left = ("heavy", _edge(WARN if not tl.finished else MUTED))
         self._run_card.update(tui_run.run_card_text(tl, max(20, (stream.size.width or 60) - 6), self._is_host()))
 
     def action_stop_run(self) -> None:

@@ -626,6 +626,10 @@ def main(argv: list[str] | None = None, stdin=None, stdout=None, stderr=None) ->
         _deliver(output, stdout or sys.stdout, stderr or sys.stderr)
     except BaseException:
         _debug(stderr)
+    finally:
+        # The deadline is this run's. Left set, it cuts every later lock wait and replace retry in the same process
+        # to nothing once it has passed, so writers that find a lock busy skip their write (#1428).
+        fsutil.set_hook_deadline(None)
     return 0
 
 
