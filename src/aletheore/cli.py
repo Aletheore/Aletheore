@@ -3789,13 +3789,30 @@ def _skill_not_found(skill_id: str) -> None:
 @skill_hub_app.command("list", help="list curated and custom skills")
 def skill_hub_list(
     category: Optional[str] = typer.Option(None, "--category", help="filter to one category"),
+    as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON"),
 ) -> None:
     # typer.echo, not console.print: titles come from skill frontmatter (or a
     # custom skill's file name) and must not be parsed as Rich markup.
     _check_category_or_exit(category)
+    metas = skill_hub.list_skills(category)
+    if as_json:
+        payload = [
+            {
+                "skill_id": meta.skill_id,
+                "title": meta.title,
+                "category": meta.category,
+                "shelf": meta.shelf,
+                "description": meta.description,
+                "license": meta.license,
+                "quality": meta.quality,
+            }
+            for meta in metas
+        ]
+        typer.echo(json.dumps(payload, ensure_ascii=False))
+        return
     # A pipe gets every line whole; a terminal gets lines cut to its width so none wraps.
     width = _plain_width() if sys.stdout.isatty() else None
-    for meta in skill_hub.list_skills(category):
+    for meta in metas:
         line = f"{meta.skill_id}  {meta.title}"
         typer.echo(line if width is None else _skill_line(meta, width))
 
@@ -3815,8 +3832,14 @@ def skill_hub_get(skill_id: str) -> None:
 
 
 @skill_hub_app.command("categories", help="show the shelves and categories, with skill counts")
-def skill_hub_categories() -> None:
-    for shelf in skill_hub.list_overview():
+def skill_hub_categories(
+    as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON"),
+) -> None:
+    overview = skill_hub.list_overview()
+    if as_json:
+        typer.echo(json.dumps(overview, ensure_ascii=False))
+        return
+    for shelf in overview:
         typer.echo(f"{shelf['title']} ({shelf['skills']})")
         for entry in shelf["categories"]:
             typer.echo(f"  {entry['category']}  {entry['skills']}")
