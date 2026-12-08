@@ -5825,8 +5825,8 @@ def _read_and_parse(path: Path, parser: Parser, ts_language: Language) -> tuple[
         # Escape the slash in string literals to avoid closing the block.
         masked = bytearray(re.sub(rb"[^\r\n]+", lambda m: b" " * len(m[0]), source))
         blocks = re.finditer(
-            rb"<!--.*?-->|<style\b[^>]*>.*?</style\s*>|"
-            rb"""<script\b(?:[^>"']|"[^"]*"|'[^']*')*>(.*?)</script\s*>""",
+            rb"<!--.*?-->|<style\b[^>]*>.*?</style\b[^>]*>|"
+            rb"""<script\b(?:[^>"']|"[^"]*"|'[^']*')*>(.*?)</script\b[^>]*>""",
             source,
             re.IGNORECASE | re.DOTALL,
         )
