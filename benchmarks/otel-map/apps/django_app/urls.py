@@ -10,6 +10,7 @@ api_patterns = [
 urlpatterns = [
     path("", views.index),
     path("health", views.health),
+    path("users/me", views.me),
     path("users/<int:user_id>", views.get_user),
     path("users/<str:user_id>/posts/<str:post_id>", views.user_post),
     path("files/<path:name>", views.get_file),

@@ -1,0 +1,98 @@
+import pytest
+
+from aletheore.trace_evidence.routes import matches, parse_template, path_segments, specificity
+
+
+def _m(template: str, path: str) -> bool:
+    return matches(parse_template(template), path_segments(path))
+
+
+@pytest.mark.parametrize(
+    "template, path",
+    [
+        ("/users/<int:user_id>", "/users/7"),  # Flask
+        ("/users/:id", "/users/7"),  # Express, Gin, Rails, Echo
+        ("/users/{id}", "/users/7"),  # Spring, FastAPI, OpenAPI
+        ("users/{id:int}", "/users/7"),  # ASP.NET (no leading slash)
+        ("users/<int:user_id>", "/users/7"),  # Django
+        ("/users/[id]", "/users/7"),  # Next.js
+        ("/files/<path:name>", "/files/a/b/c.txt"),  # Flask/Django catch-all
+        ("/files/*", "/files/a/b/c.txt"),  # Express
+        ("/files/*name", "/files/a/b"),  # Gin, Rails
+        ("/files/{*name}", "/files/a/b"),  # Spring
+        ("/files/{**name}", "/files/a/b"),  # ASP.NET
+        ("/files/{name:path}", "/files/a/b"),  # FastAPI
+        ("/files/:name(.*)", "/files/a/b"),  # koa-router, path-to-regexp
+        ("/files/[...slug]", "/files/a/b"),  # Next.js
+        ("/files/*", "/files"),  # a catch-all matches nothing too
+        ("/api/v1/items/", "/api/v1/items"),  # trailing slash is not significant
+        ("/Users/{id}", "/users/7"),  # case-insensitive (ASP.NET)
+        ("/reports/(?P<year>[0-9]{4})/", "/reports/2024/"),  # Django re_path
+        ("^reports/(?P<year>[0-9]{4})/$", "/reports/2024"),
+        ("/items/file-{id}.txt", "/items/file-9.txt"),  # parameter inside a segment
+        ("/", "/"),
+        ("", "/"),
+    ],
+)
+def test_template_matches_concrete_path(template, path):
+    assert _m(template, path)
+
+
+@pytest.mark.parametrize(
+    "template, path",
+    [
+        ("/users/{id}", "/users"),
+        ("/users/{id}", "/users/7/posts"),
+        ("/users/{id}", "/accounts/7"),
+        ("/users/<int:id>", "/users/abc"),
+        ("users/{id:int}", "/users/abc"),
+        ("/users/:id(\\d+)", "/users/abc"),
+        ("/items/file-{id}.txt", "/items/other-9.txt"),
+        ("/", "/orders"),
+        ("/files/*/meta", "/files"),
+    ],
+)
+def test_template_rejects_other_paths(template, path):
+    assert not _m(template, path)
+
+
+def test_catch_all_only_counts_at_the_end():
+    # `*` in the middle is an ordinary single-segment wildcard, not a rest-of-path.
+    assert _m("/a/*/c", "/a/b/c")
+    assert not _m("/a/*/c", "/a/b/x/c")
+
+
+@pytest.mark.parametrize(
+    "a, b",
+    [
+        ("/users/<int:user_id>", "/users/{id}"),
+        ("/users/:id", "users/{id:int}"),
+        ("/files/<path:name>", "/files/*"),
+        ("/files/{*name}", "/files/{**rest}"),
+    ],
+)
+def test_equivalent_templates_share_a_key(a, b):
+    assert parse_template(a).key == parse_template(b).key
+
+
+def test_different_shapes_do_not_share_a_key():
+    assert parse_template("/users/{id}").key != parse_template("/users/me").key
+    assert parse_template("/users/{id}").key != parse_template("/users/{id}/posts").key
+    assert parse_template("/files/*").key != parse_template("/files/{id}").key
+
+
+def test_literal_beats_parameter_beats_catch_all():
+    assert specificity(parse_template("/users/me")) > specificity(parse_template("/users/{id}"))
+    assert specificity(parse_template("/users/{id}")) > specificity(parse_template("/users/*"))
+
+
+def test_query_string_is_dropped_from_concrete_paths():
+    assert path_segments("/users/7?verbose=1") == ("users", "7")
+
+
+def test_optional_parameter_marker_does_not_truncate_the_template():
+    assert _m("/users/:id?/posts", "/users/7/posts")
+
+
+def test_non_string_template_is_none():
+    assert parse_template(None) is None

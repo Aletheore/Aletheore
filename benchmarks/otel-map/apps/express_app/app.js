@@ -13,6 +13,7 @@ function stamp(route, handler) {
 
 function index(req, res) { res.json({ ok: true }); }
 function health(req, res) { res.json({ ok: true }); }
+function me(req, res) { res.json({ me: true }); }
 function getUser(req, res) { res.json({ id: req.params.id }); }
 function userPost(req, res) { res.json({ user: req.params.uid, post: req.params.pid }); }
 function createOrder(req, res) { res.status(201).json({ created: true }); }
@@ -22,6 +23,7 @@ function getFile(req, res) { res.json({ name: req.params[0] }); }
 
 app.get("/", stamp("/", "index"), index);
 app.get("/health", stamp("/health", "health"), health);
+app.get("/users/me", stamp("/users/me", "me"), me);
 app.get("/users/:id", stamp("/users/:id", "getUser"), getUser);
 app.get("/users/:uid/posts/:pid", stamp("/users/:uid/posts/:pid", "userPost"), userPost);
 app.delete("/users/:uid/posts/:pid", stamp("/users/:uid/posts/:pid", "userPost"), userPost);

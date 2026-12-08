@@ -21,10 +21,20 @@
  },
  {
   "method": "GET",
-  "path": "/users/<int:user_id>",
+  "path": "/users/me",
   "framework": "flask",
   "file": "app.py",
   "line": 27,
+  "handler": "me",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/users/<int:user_id>",
+  "framework": "flask",
+  "file": "app.py",
+  "line": 32,
   "handler": "get_user",
   "unresolved": false,
   "note": null
@@ -34,7 +44,7 @@
   "path": "/users/<user_id>/posts/<post_id>",
   "framework": "flask",
   "file": "app.py",
-  "line": 32,
+  "line": 37,
   "handler": "user_post",
   "unresolved": false,
   "note": null
@@ -44,7 +54,7 @@
   "path": "/users/<user_id>/posts/<post_id>",
   "framework": "flask",
   "file": "app.py",
-  "line": 32,
+  "line": 37,
   "handler": "user_post",
   "unresolved": false,
   "note": null
@@ -54,7 +64,7 @@
   "path": "/files/<path:name>",
   "framework": "flask",
   "file": "app.py",
-  "line": 37,
+  "line": 42,
   "handler": "get_file",
   "unresolved": false,
   "note": null
@@ -64,7 +74,7 @@
   "path": "/orders",
   "framework": "flask_or_fastapi",
   "file": "app.py",
-  "line": 42,
+  "line": 47,
   "handler": "create_order",
   "unresolved": false,
   "note": null
@@ -74,7 +84,7 @@
   "path": "/api/v1/items",
   "framework": "flask",
   "file": "app.py",
-  "line": 47,
+  "line": 52,
   "handler": "list_items",
   "unresolved": false,
   "note": null
@@ -84,7 +94,7 @@
   "path": "/api/v1/items/<int:item_id>",
   "framework": "flask",
   "file": "app.py",
-  "line": 52,
+  "line": 57,
   "handler": "get_item",
   "unresolved": false,
   "note": null

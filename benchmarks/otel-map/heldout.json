@@ -1,0 +1,2 @@
+{"apps": [],
+ "note": "No held-out app remains unread. Held-out set 1 (fastapi_app, fastify_app, echo_app) and set 2 (koa_app, sinatra_app) were each scored once before their misses were read; the recorded output is in heldout-first-run.txt and heldout-final-run.txt, and RESULTS.md explains what reading the misses found. Add a new app to this list before changing the mapper again, and score it once before reading its misses."}

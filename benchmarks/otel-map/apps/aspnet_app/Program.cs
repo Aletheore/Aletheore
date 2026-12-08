@@ -48,6 +48,9 @@ static class Handlers
 [ApiController]
 public class UsersController : ControllerBase
 {
+    [HttpGet("users/me")]
+    public IActionResult Me() => Ok(new { me = true });
+
     [HttpGet("users/{id:int}")]
     public IActionResult GetUser(int id) => Ok(new { id });
 

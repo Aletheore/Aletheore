@@ -4,7 +4,7 @@
   "path": "/",
   "framework": "express",
   "file": "app.js",
-  "line": 23,
+  "line": 24,
   "handler": "<inline handler>",
   "unresolved": false,
   "note": null
@@ -14,7 +14,17 @@
   "path": "/health",
   "framework": "express",
   "file": "app.js",
-  "line": 24,
+  "line": 25,
+  "handler": "<inline handler>",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/users/me",
+  "framework": "express",
+  "file": "app.js",
+  "line": 26,
   "handler": "<inline handler>",
   "unresolved": false,
   "note": null
@@ -24,7 +34,7 @@
   "path": "/users/:id",
   "framework": "express",
   "file": "app.js",
-  "line": 25,
+  "line": 27,
   "handler": "<inline handler>",
   "unresolved": false,
   "note": null
@@ -34,7 +44,7 @@
   "path": "/users/:uid/posts/:pid",
   "framework": "express",
   "file": "app.js",
-  "line": 26,
+  "line": 28,
   "handler": "<inline handler>",
   "unresolved": false,
   "note": null
@@ -44,7 +54,7 @@
   "path": "/users/:uid/posts/:pid",
   "framework": "express",
   "file": "app.js",
-  "line": 27,
+  "line": 29,
   "handler": "<inline handler>",
   "unresolved": false,
   "note": null
@@ -54,7 +64,7 @@
   "path": "/files/*",
   "framework": "express",
   "file": "app.js",
-  "line": 28,
+  "line": 30,
   "handler": "<inline handler>",
   "unresolved": false,
   "note": null
@@ -64,7 +74,7 @@
   "path": "/orders",
   "framework": "express",
   "file": "app.js",
-  "line": 29,
+  "line": 31,
   "handler": "<inline handler>",
   "unresolved": false,
   "note": null
@@ -74,7 +84,7 @@
   "path": "/api/v1/items",
   "framework": "express",
   "file": "app.js",
-  "line": 32,
+  "line": 34,
   "handler": "<inline handler>",
   "unresolved": false,
   "note": null
@@ -84,7 +94,7 @@
   "path": "/api/v1/items/:id",
   "framework": "express",
   "file": "app.js",
-  "line": 33,
+  "line": 35,
   "handler": "<inline handler>",
   "unresolved": false,
   "note": null

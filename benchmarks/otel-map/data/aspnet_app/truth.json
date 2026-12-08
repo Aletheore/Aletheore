@@ -1,6 +1,6 @@
 [
  {
-  "trace_id": "f92c422154fc412ca0b2c127d735cacc",
+  "trace_id": "55ac72ca68fe43e8961402dc054da191",
   "method": "GET",
   "path": "/",
   "status": 200,
@@ -9,7 +9,7 @@
   "file": "Program.cs"
  },
  {
-  "trace_id": "f76ae97fae12425b905626ca4726dc86",
+  "trace_id": "c2a56b9bec954f4db929bd33effb7d1f",
   "method": "GET",
   "path": "/health",
   "status": 200,
@@ -18,7 +18,34 @@
   "file": "Program.cs"
  },
  {
-  "trace_id": "1292d644ba9542ac946f08edc760346b",
+  "trace_id": "cb600a837bc64722910d2c30f2932da6",
+  "method": "HEAD",
+  "path": "/health",
+  "status": 405,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "8424e0f79d6c4e0ebf01c53375fe9de8",
+  "method": "GET",
+  "path": "/health/",
+  "status": 200,
+  "route": "/health",
+  "handler": "Health",
+  "file": "Program.cs"
+ },
+ {
+  "trace_id": "ec93c6f11e6848f1bc8d710915746b5d",
+  "method": "GET",
+  "path": "/users/1",
+  "status": 200,
+  "route": "/users/{id:int}",
+  "handler": "GetUser",
+  "file": "Program.cs"
+ },
+ {
+  "trace_id": "43ccd77500c54677982f8c4a5e8b506d",
   "method": "GET",
   "path": "/users/7",
   "status": 200,
@@ -27,7 +54,7 @@
   "file": "Program.cs"
  },
  {
-  "trace_id": "30240c540dae4851b80f5d07d3f2f2a5",
+  "trace_id": "3f6f8e20e84c4f6eac3337245a203b01",
   "method": "GET",
   "path": "/users/42",
   "status": 200,
@@ -36,7 +63,52 @@
   "file": "Program.cs"
  },
  {
-  "trace_id": "4a1fec7d570e457584b72c52a35f5308",
+  "trace_id": "17d159f84e21487b9d7625bbbb8bb1f0",
+  "method": "GET",
+  "path": "/users/1001",
+  "status": 200,
+  "route": "/users/{id:int}",
+  "handler": "GetUser",
+  "file": "Program.cs"
+ },
+ {
+  "trace_id": "92ac3901916c426aa290a658b484d99a",
+  "method": "GET",
+  "path": "/users/99999",
+  "status": 200,
+  "route": "/users/{id:int}",
+  "handler": "GetUser",
+  "file": "Program.cs"
+ },
+ {
+  "trace_id": "31ac5819e01844b1874f4755b54c18c1",
+  "method": "GET",
+  "path": "/users/3?verbose=1&x=a%2Fb",
+  "status": 200,
+  "route": "/users/{id:int}",
+  "handler": "GetUser",
+  "file": "Program.cs"
+ },
+ {
+  "trace_id": "4bea0cfe9baf4595af1a8ffcb5c2b365",
+  "method": "GET",
+  "path": "/users/8?verbose=1&x=a%2Fb",
+  "status": 200,
+  "route": "/users/{id:int}",
+  "handler": "GetUser",
+  "file": "Program.cs"
+ },
+ {
+  "trace_id": "f82d5beae6224a488411dea2cfd18201",
+  "method": "GET",
+  "path": "/users/me",
+  "status": 200,
+  "route": "/users/me",
+  "handler": "Me",
+  "file": "Program.cs"
+ },
+ {
+  "trace_id": "47028750f6b14bc3a690a5021b8036cd",
   "method": "GET",
   "path": "/users/abc",
   "status": 404,
@@ -45,7 +117,25 @@
   "file": null
  },
  {
-  "trace_id": "4cbe950bc95e44799b82bcbd42a81d77",
+  "trace_id": "27786dd116b246278ccc122a56e59bf7",
+  "method": "GET",
+  "path": "/users/7.5",
+  "status": 404,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "5a1a63c3549d412a8f9ecb1676b45ca5",
+  "method": "GET",
+  "path": "/users/-4",
+  "status": 200,
+  "route": "/users/{id:int}",
+  "handler": "GetUser",
+  "file": "Program.cs"
+ },
+ {
+  "trace_id": "23080b5cb9254a91bf04ad0927c4f752",
   "method": "GET",
   "path": "/users/3/posts/9",
   "status": 200,
@@ -54,7 +144,34 @@
   "file": "Program.cs"
  },
  {
-  "trace_id": "89bb80f2851443d4ba2f02d90b2a31c2",
+  "trace_id": "34f1136a071a4d7a84d3e73dbe995db3",
+  "method": "GET",
+  "path": "/users/10/posts/20",
+  "status": 200,
+  "route": "/users/{uid}/posts/{pid}",
+  "handler": "UserPost",
+  "file": "Program.cs"
+ },
+ {
+  "trace_id": "072f285bc17549cba1ba2331229e4638",
+  "method": "GET",
+  "path": "/users/ann/posts/post-1",
+  "status": 200,
+  "route": "/users/{uid}/posts/{pid}",
+  "handler": "UserPost",
+  "file": "Program.cs"
+ },
+ {
+  "trace_id": "dd05c1d1e24644eea48815224e968070",
+  "method": "GET",
+  "path": "/users/5/posts/6",
+  "status": 200,
+  "route": "/users/{uid}/posts/{pid}",
+  "handler": "UserPost",
+  "file": "Program.cs"
+ },
+ {
+  "trace_id": "308b59f02d5441a98ca4d4df89ce4e55",
   "method": "DELETE",
   "path": "/users/3/posts/9",
   "status": 200,
@@ -63,7 +180,34 @@
   "file": "Program.cs"
  },
  {
-  "trace_id": "7f64dd7dd5894fb8821ed67242e82e86",
+  "trace_id": "1789f2a7f3a14570a0fd301ffe33f38a",
+  "method": "DELETE",
+  "path": "/users/4/posts/4",
+  "status": 200,
+  "route": "/users/{uid}/posts/{pid}",
+  "handler": "UserPost",
+  "file": "Program.cs"
+ },
+ {
+  "trace_id": "1727dc2b17ec4613b77e33ac0d4aa83b",
+  "method": "PUT",
+  "path": "/users/3/posts/9",
+  "status": 405,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "751d69c297e94e2aa6aa8e7c68ae4f83",
+  "method": "GET",
+  "path": "/files/a.txt",
+  "status": 200,
+  "route": "/files/{**name}",
+  "handler": "GetFile",
+  "file": "Program.cs"
+ },
+ {
+  "trace_id": "ce4b4709d4bb4c9c95ba66acc713da04",
   "method": "GET",
   "path": "/files/a/b/c.txt",
   "status": 200,
@@ -72,7 +216,34 @@
   "file": "Program.cs"
  },
  {
-  "trace_id": "3ce901cbb77749d690b0489c7fefd4c8",
+  "trace_id": "b2c3f8b1761d491daf618013c07a8b0c",
+  "method": "GET",
+  "path": "/files/docs/readme.md",
+  "status": 200,
+  "route": "/files/{**name}",
+  "handler": "GetFile",
+  "file": "Program.cs"
+ },
+ {
+  "trace_id": "680fd329cef74b9ca927231bb978a2c3",
+  "method": "GET",
+  "path": "/files/x",
+  "status": 200,
+  "route": "/files/{**name}",
+  "handler": "GetFile",
+  "file": "Program.cs"
+ },
+ {
+  "trace_id": "de9d390ad28349a3bd55356208a51833",
+  "method": "GET",
+  "path": "/files/",
+  "status": 400,
+  "route": "/files/{**name}",
+  "handler": "GetFile",
+  "file": "Program.cs"
+ },
+ {
+  "trace_id": "814f890ed24040c2a460e2c7928c81fc",
   "method": "POST",
   "path": "/orders",
   "status": 201,
@@ -81,7 +252,16 @@
   "file": "Program.cs"
  },
  {
-  "trace_id": "afb15ac8064b49e5ab0428d6a3064aa5",
+  "trace_id": "e66795be03044a8bb34f6699426695a8",
+  "method": "POST",
+  "path": "/orders",
+  "status": 201,
+  "route": "/orders",
+  "handler": "CreateOrder",
+  "file": "Program.cs"
+ },
+ {
+  "trace_id": "2b9943b2dc8f409cbf5e429dd0d2ca38",
   "method": "GET",
   "path": "/orders",
   "status": 405,
@@ -90,7 +270,25 @@
   "file": null
  },
  {
-  "trace_id": "a75ecd798c734e54946da5478dc7dcdf",
+  "trace_id": "6582397ba9e44bd3b14b3f5e013e1240",
+  "method": "DELETE",
+  "path": "/orders",
+  "status": 405,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "0721082e02ab46258ff53e9338dd2934",
+  "method": "PUT",
+  "path": "/orders",
+  "status": 405,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "d24c675e27dc4c4cbf353f6f995d93a8",
   "method": "GET",
   "path": "/api/v1/items",
   "status": 200,
@@ -99,7 +297,25 @@
   "file": "Program.cs"
  },
  {
-  "trace_id": "2466bc67593746e7b3f882b32d92398c",
+  "trace_id": "023a731485b241d1b48091b3932d0d9d",
+  "method": "GET",
+  "path": "/api/v1/items/",
+  "status": 200,
+  "route": "/api/v1/Items",
+  "handler": "ListItems",
+  "file": "Program.cs"
+ },
+ {
+  "trace_id": "6ff5786b16204e19be3fa0962f4a8b5d",
+  "method": "GET",
+  "path": "/api/v1/items/1",
+  "status": 200,
+  "route": "/api/v1/Items/{id:int}",
+  "handler": "GetItem",
+  "file": "Program.cs"
+ },
+ {
+  "trace_id": "80b4f436213447ed94531221b52a2c03",
   "method": "GET",
   "path": "/api/v1/items/5",
   "status": 200,
@@ -108,10 +324,235 @@
   "file": "Program.cs"
  },
  {
-  "trace_id": "2c2154ea766e42b792c2a039c3c411eb",
+  "trace_id": "54928d43e80e46cdb46547fec0d86512",
+  "method": "GET",
+  "path": "/api/v1/items/500",
+  "status": 200,
+  "route": "/api/v1/Items/{id:int}",
+  "handler": "GetItem",
+  "file": "Program.cs"
+ },
+ {
+  "trace_id": "07b568702f074545a32349e57cfd5d6a",
+  "method": "GET",
+  "path": "/api/v1/items/x",
+  "status": 404,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "b607273c151d474492f91c11d568dc46",
+  "method": "POST",
+  "path": "/api/v1/items",
+  "status": 405,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "aae778264a234678a71bc4363d2a3875",
+  "method": "GET",
+  "path": "/api/v1/nope",
+  "status": 404,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "ca2682a3d7554f7eba4ee8d424e543a2",
+  "method": "GET",
+  "path": "/api/v2/items",
+  "status": 404,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "93c811466dc54b39ad87d86aeddc2712",
   "method": "GET",
   "path": "/nope",
   "status": 404,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "78a8e84c01c346eabc7d942e59c8a418",
+  "method": "GET",
+  "path": "/nope/deeper/path",
+  "status": 404,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "648bbbd3c78f427883f86a05b6414999",
+  "method": "GET",
+  "path": "/users",
+  "status": 404,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "4b8ca94054064f169cdfedd139689fb7",
+  "method": "GET",
+  "path": "/favicon.ico",
+  "status": 404,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "0f8cf7dfc6f14be3b4c94e50de7fb8b6",
+  "method": "GET",
+  "path": "/robots.txt",
+  "status": 404,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "b42d7650f888413ea4b344bc54f883d8",
+  "method": "GET",
+  "path": "/health",
+  "status": 200,
+  "route": "/health",
+  "handler": "Health",
+  "file": "Program.cs"
+ },
+ {
+  "trace_id": "c81910dd3fed4b538b252f9395394204",
+  "method": "HEAD",
+  "path": "/health",
+  "status": 405,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "d6aecfd2d43d4c6c9d6730ae5744023a",
+  "method": "GET",
+  "path": "/users/7",
+  "status": 200,
+  "route": "/users/{id:int}",
+  "handler": "GetUser",
+  "file": "Program.cs"
+ },
+ {
+  "trace_id": "cd544b782f734d1baee48dc700a7218e",
+  "method": "GET",
+  "path": "/users/3/posts/9",
+  "status": 200,
+  "route": "/users/{uid}/posts/{pid}",
+  "handler": "UserPost",
+  "file": "Program.cs"
+ },
+ {
+  "trace_id": "dafdc249f1544a0dbe14325e6ca67876",
+  "method": "DELETE",
+  "path": "/users/3/posts/9",
+  "status": 200,
+  "route": "/users/{uid}/posts/{pid}",
+  "handler": "UserPost",
+  "file": "Program.cs"
+ },
+ {
+  "trace_id": "0a5541144e2843b4b97989fbbe03a1dc",
+  "method": "PUT",
+  "path": "/users/3/posts/9",
+  "status": 405,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "b79d54bae4d94b3084d1894160a4c7b4",
+  "method": "GET",
+  "path": "/api/v1/items",
+  "status": 200,
+  "route": "/api/v1/Items",
+  "handler": "ListItems",
+  "file": "Program.cs"
+ },
+ {
+  "trace_id": "ca4352a3414d44e6989a57b3312b8ae8",
+  "method": "POST",
+  "path": "/api/v1/items",
+  "status": 405,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "0ec4683ca47a4182a8d4d1ec29eee9df",
+  "method": "GET",
+  "path": "/health",
+  "status": 200,
+  "route": "/health",
+  "handler": "Health",
+  "file": "Program.cs"
+ },
+ {
+  "trace_id": "4e9807b0049e4e4b8195b7080edef4c2",
+  "method": "HEAD",
+  "path": "/health",
+  "status": 405,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "5f79226aee7d4198acd907b288023fb2",
+  "method": "GET",
+  "path": "/users/7",
+  "status": 200,
+  "route": "/users/{id:int}",
+  "handler": "GetUser",
+  "file": "Program.cs"
+ },
+ {
+  "trace_id": "33e33df2419846b4b8582c2a30820a24",
+  "method": "GET",
+  "path": "/users/3/posts/9",
+  "status": 200,
+  "route": "/users/{uid}/posts/{pid}",
+  "handler": "UserPost",
+  "file": "Program.cs"
+ },
+ {
+  "trace_id": "ea93ac89bba34075b88a7867d3c04cba",
+  "method": "DELETE",
+  "path": "/users/3/posts/9",
+  "status": 200,
+  "route": "/users/{uid}/posts/{pid}",
+  "handler": "UserPost",
+  "file": "Program.cs"
+ },
+ {
+  "trace_id": "576c66a0f6044a53be1664bbd7696266",
+  "method": "PUT",
+  "path": "/users/3/posts/9",
+  "status": 405,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "4d5744d19e5c4212bb9ff544564964cf",
+  "method": "GET",
+  "path": "/api/v1/items",
+  "status": 200,
+  "route": "/api/v1/Items",
+  "handler": "ListItems",
+  "file": "Program.cs"
+ },
+ {
+  "trace_id": "5b41cf5832fa480f87b19f8f29903939",
+  "method": "POST",
+  "path": "/api/v1/items",
+  "status": 405,
   "route": null,
   "handler": null,
   "file": null

@@ -29,6 +29,9 @@ class RootController {
 
 @RestController
 class UserController {
+    @GetMapping("/users/me")
+    public Map<String, Object> me() { return Map.of("me", true); }
+
     @GetMapping("/users/{id}")
     public Map<String, Object> getUser(@PathVariable int id) { return Map.of("id", id); }
 

@@ -1,0 +1,192 @@
+from aletheore.trace_evidence.mapper import (
+    SymbolIndex,
+    build_observations,
+    index_endpoints,
+    map_endpoint,
+    map_spans,
+    route_emitters,
+)
+from aletheore.trace_evidence.otlp import Span
+
+
+def _ev(endpoints, modules=()):
+    return {"repository": {"api_endpoints": {"endpoints": list(endpoints)}, "modules": list(modules)}}
+
+
+def _ep(method, path, handler="h", file="app.py", line=1):
+    return {"method": method, "path": path, "handler": handler, "file": file, "line": line}
+
+
+def _span(method="GET", route="", path="", status=200, service="svc", scope="lib", server=True, **code):
+    return Span(method=method, route=route, path=path, status=status, service=service, scope=scope,
+                is_server=server, start_ns=10, end_ns=20, **code)
+
+
+ENDPOINTS = [
+    _ep("GET", "/users/me", "me"),
+    _ep("GET", "/users/<int:id>", "get_user"),
+    _ep("POST", "/users", "create"),
+    _ep("GET", "/files/<path:name>", "get_file"),
+    _ep("GET", "/", "index"),
+]
+
+
+def _map(span, endpoints=ENDPOINTS, emits=False):
+    return map_endpoint(span, index_endpoints(_ev(endpoints)), emits)
+
+
+def test_route_in_another_syntax_maps_as_template():
+    m = _map(_span(route="/users/{id}", path="/users/7"))
+    assert (m.status, m.confidence, m.endpoint.data["handler"]) == ("mapped", "template", "get_user")
+
+
+def test_identical_route_is_exact_up_to_slash_and_case():
+    m = _map(_span(route="users/<int:id>", path="/users/7"))
+    assert (m.status, m.confidence) == ("mapped", "exact")
+
+
+def test_static_route_beats_parameter_route_by_route_attribute_and_by_path():
+    assert _map(_span(route="/users/me", path="/users/me")).endpoint.data["handler"] == "me"
+    # No route attribute (HTTP-only instrumentation): the more specific endpoint wins.
+    m = _map(_span(path="/users/me"))
+    assert (m.status, m.confidence, m.endpoint.data["handler"]) == ("mapped", "path_inferred", "me")
+    assert _map(_span(path="/users/7")).endpoint.data["handler"] == "get_user"
+
+
+def test_route_that_cannot_match_the_path_is_distrusted_and_the_path_not_guessed_when_it_fits_nothing():
+    # Express stamps http.route "/" on requests that matched no route.
+    m = _map(_span(route="/", path="/orders", method="GET"))
+    assert (m.status, m.reason) == ("unmapped", "route_contradicts_path")
+
+
+def test_distrusted_route_falls_back_to_a_path_that_does_fit():
+    m = _map(_span(route="/error", path="/users/7"))
+    assert (m.status, m.confidence, m.endpoint.data["handler"]) == ("mapped", "path_inferred", "get_user")
+
+
+def test_named_route_missing_from_evidence_is_never_guessed_from_the_path():
+    # Spring stamps "/**" on unmatched requests; a path that merely fits an endpoint must not map.
+    m = _map(_span(route="/**", path="/users/7"))
+    assert (m.status, m.reason) == ("unmapped", "no_matching_endpoint")
+
+
+def test_405_means_no_handler_ran():
+    m = _map(_span(method="HEAD", route="/", path="/", status=405))
+    assert (m.status, m.reason) == ("unmapped", "method_not_allowed")
+
+
+def test_head_is_served_by_get():
+    assert _map(_span(method="HEAD", route="/", path="/")).endpoint.data["handler"] == "index"
+
+
+def test_method_mismatch_is_reported_for_a_path_that_exists_under_other_methods():
+    m = _map(_span(method="DELETE", path="/users"))
+    assert (m.status, m.reason) == ("unmapped", "method_mismatch")
+
+
+def test_any_method_endpoint_serves_every_method():
+    m = _map(_span(method="PATCH", route="/h", path="/h"), [_ep("ANY", "/h", "any")])
+    assert m.status == "mapped"
+
+
+def test_no_route_or_path_is_unmapped_with_reason():
+    m = _map(_span(method="GET"))
+    assert (m.status, m.reason) == ("unmapped", "no_route_or_path")
+
+
+def test_service_that_emits_routes_does_not_get_path_inference_for_routeless_spans():
+    # A 404 under a Flask-style service has no route; the path must not be matched to an endpoint.
+    assert _map(_span(path="/users/abc"), emits=True).reason == "no_route_matched"
+    spans = [_span(route="/users/{id}", path="/users/7"), _span(path="/users/abc"), _span(path="/users/9", service="other")]
+    results = map_spans(spans, index_endpoints(_ev(ENDPOINTS)))
+    assert [r.status for r in results] == ["mapped", "unmapped", "mapped"]
+    assert results[1].reason == "no_route_matched"
+    assert route_emitters(spans) == {("svc", "lib")}
+
+
+def test_integer_parameter_rejects_a_non_integer_path():
+    assert _map(_span(path="/users/abc")).status == "unmapped"
+
+
+def test_same_shape_in_two_files_is_ambiguous_not_chosen():
+    eps = [_ep("GET", "/ping", "a", file="a.py"), _ep("GET", "/ping", "b", file="b.py")]
+    m = _map(_span(route="/ping", path="/ping"), eps)
+    assert m.status == "ambiguous" and len(m.candidates) == 2
+
+
+def test_non_server_spans_are_ignored_by_map_spans():
+    assert map_spans([_span(server=False)], index_endpoints(_ev(ENDPOINTS))) == [None]
+
+
+# ------------------------------------------------------------ symbols
+
+MODULES = [
+    {"path": "app/users_controller.rb", "symbols": {"functions": [{"name": "show", "start_line": 3}, {"name": "index", "start_line": 8}],
+                                                    "classes": [{"name": "UsersController"}]}},
+    {"path": "app/pages_controller.rb", "symbols": {"functions": [{"name": "show", "start_line": 3}], "classes": [{"name": "PagesController"}]}},
+    {"path": "app.py", "symbols": {"functions": [{"name": "get_user", "start_line": 10}, {"name": "dup", "start_line": 20}], "classes": []}},
+    {"path": "other.py", "symbols": {"functions": [{"name": "dup", "start_line": 5}], "classes": []}},
+]
+
+
+def test_handler_resolves_in_the_endpoint_file_then_by_controller_class():
+    idx = SymbolIndex(_ev([], MODULES))
+    assert idx.handler_of(_ep("GET", "/u", "get_user", file="app.py"))["line"] == 10
+    row = idx.handler_of(_ep("GET", "/u/:id", "users#show", file="config/routes.rb"))
+    assert (row["file"], row["name"]) == ("app/users_controller.rb", "show")
+    assert idx.handler_of(_ep("GET", "/x", "<inline handler>")) is None
+    assert idx.handler_of(_ep("GET", "/x", "unknown")) is None
+
+
+def test_ambiguous_handler_name_resolves_to_nothing():
+    idx = SymbolIndex(_ev([], MODULES))
+    assert idx.handler_of(_ep("GET", "/x", "dup", file="elsewhere.py")) is None
+
+
+def test_code_attributes_resolve_by_file_or_by_class():
+    idx = SymbolIndex(_ev([], MODULES))
+    by_file = idx.from_code_attributes(_span(code_function="get_user", code_filepath="/srv/app/app.py"))
+    assert by_file["file"] == "app.py"
+    by_class = idx.from_code_attributes(_span(code_function="show", code_namespace="Api::UsersController"))
+    assert by_class["file"] == "app/users_controller.rb"
+    assert idx.from_code_attributes(_span(code_function="show")) is None  # nothing says which show
+    assert idx.from_code_attributes(_span(code_function="dup", code_filepath="missing.py")) is None
+
+
+# ------------------------------------------------------------ aggregation
+
+
+def test_build_observations_counts_everything_and_keeps_unmapped_visible():
+    evidence = _ev(ENDPOINTS, MODULES)
+    spans = [
+        _span(route="/users/{id}", path="/users/7", status=200, code_function="get_user", code_filepath="app.py"),
+        _span(route="/users/{id}", path="/users/8", status=500),
+        _span(route="/", path="/orders", status=404),
+        _span(route="/ping", path="/ping", method="GET"),
+        _span(server=False, code_function="show", code_namespace="UsersController"),
+    ]
+    obs = build_observations(evidence, spans)
+    assert obs["spans"] == {"total": 5, "http_server": 4, "mapped": 2, "ambiguous": 0, "unmapped": 2}
+    (ep,) = obs["endpoints"]
+    assert (ep["path"], ep["spans"], ep["status_codes"]) == ("/users/<int:id>", 2, {"200": 1, "500": 1})
+    assert obs["unmapped_reasons"] == {"no_matching_endpoint": 1, "route_contradicts_path": 1}
+    assert {(s["file"], s["name"]): s["via"] for s in obs["symbols"]} == {
+        ("app.py", "get_user"): ["code_attributes", "endpoint_handler"],
+        ("app/users_controller.rb", "show"): ["code_attributes"],
+    }
+    assert obs["window"] == {"start_unix_nano": 10, "end_unix_nano": 20}
+
+
+def test_ambiguous_spans_are_listed_with_candidates():
+    eps = [_ep("GET", "/ping", "a", file="a.py"), _ep("GET", "/ping", "b", file="b.py")]
+    obs = build_observations(_ev(eps), [_span(route="/ping", path="/ping")] * 3)
+    assert obs["spans"]["ambiguous"] == 3
+    assert obs["ambiguous"][0]["spans"] == 3 and len(obs["ambiguous"][0]["candidates"]) == 2
+    assert obs["endpoints"] == []
+
+
+def test_unmapped_examples_are_capped():
+    spans = [_span(route=f"/nope{i}", path=f"/nope{i}") for i in range(60)]
+    obs = build_observations(_ev(ENDPOINTS), spans)
+    assert obs["unmapped_reasons"]["no_matching_endpoint"] == 60
+    assert len(obs["unmapped_examples"]) == 25

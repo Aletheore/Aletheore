@@ -7,3 +7,6 @@ apps/spring_app/target/
 apps/*/vendor/
 apps/rails_app/vendor/
 apps/rails_app/.bundle/
+apps/echo_app/echo_app
+apps/sinatra_app/vendor/
+apps/sinatra_app/.bundle/

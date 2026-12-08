@@ -1,0 +1,313 @@
+"""Maps spans onto the scanner's endpoints and symbols, and says why when it cannot.
+
+Per HTTP server span the outcome is one of:
+  mapped     the evidence names one endpoint. `confidence` says how:
+               exact          the span's http.route is the endpoint's path (up to a leading slash and case)
+               template       the same route written in another framework's syntax (`<int:id>` vs `{id}`)
+               path_inferred  no usable route: the concrete path matched exactly one endpoint, or the most
+                              specific of several
+  ambiguous  more than one endpoint fits equally well; `candidates` lists them and none is chosen
+  unmapped   `reason` says why:
+               no_route_or_path        the span carries neither http.route nor a path
+               route_contradicts_path  http.route cannot match the span's own path (some frameworks stamp a
+                                       fallback route on unmatched requests); the path was tried instead
+               method_not_allowed      the response was 405: the framework refused the method before any handler ran
+               method_mismatch         endpoints exist for the path, but not for this method
+               no_route_matched        the instrumentation sets http.route on this service's other requests, so a
+                                       span without one reached no route (404/405); its path is not guessed
+               no_matching_endpoint    nothing in the evidence has this route or path (the scanner may not
+                                       see it, or the request hit no route)
+"""
+from __future__ import annotations
+
+import re
+from collections import Counter
+from dataclasses import dataclass, field
+
+from .otlp import Span
+from .routes import Shape, matches, parse_template, path_segments, specificity
+
+_ANY_METHODS = {"", "ANY", "ALL", "*"}
+_MAX_EXAMPLES = 25
+
+
+def _method_ok(endpoint_method: str, span_method: str) -> bool:
+    em = (endpoint_method or "").upper()
+    if em in _ANY_METHODS or em == span_method:
+        return True
+    return span_method == "HEAD" and em == "GET"
+
+
+def _slashless(path: str) -> str:
+    return "/" + "/".join(p for p in (path or "").split("/") if p).lower()
+
+
+@dataclass
+class Endpoint:
+    index: int
+    data: dict
+    shape: Shape | None
+
+
+def index_endpoints(evidence: dict) -> list[Endpoint]:
+    raw = ((evidence.get("repository") or {}).get("api_endpoints") or {}).get("endpoints") or []
+    return [Endpoint(i, e, parse_template(e.get("path") or "")) for i, e in enumerate(raw)]
+
+
+@dataclass
+class Mapping:
+    status: str  # mapped | ambiguous | unmapped
+    confidence: str = ""
+    reason: str = ""
+    endpoint: Endpoint | None = None
+    candidates: list[Endpoint] = field(default_factory=list)
+    note: str = ""
+
+
+def _pick(cands: list[Endpoint], confidence: str, note: str = "") -> Mapping:
+    if len(cands) == 1:
+        return Mapping("mapped", confidence, endpoint=cands[0], note=note)
+    return Mapping("ambiguous", confidence, "multiple_candidates", candidates=cands, note=note)
+
+
+def map_endpoint(span: Span, endpoints: list[Endpoint], emits_routes: bool = False) -> Mapping:
+    """`emits_routes`: this span's service and instrumentation set `http.route` on other server spans, so a span
+    without one reached no route (a 404 or 405) and its path must not be matched to an endpoint."""
+    if span.status == 405:
+        # Some frameworks stamp the route they partially matched on a 405; no handler ran.
+        return Mapping("unmapped", reason="method_not_allowed")
+    path = path_segments(span.path) if span.path else None
+    route = span.route.strip()
+    note = ""
+    if route:
+        rshape = parse_template(route)
+        if rshape is not None and path is not None and not matches(rshape, path):
+            note, route, rshape = "route_contradicts_path", "", None
+    else:
+        rshape = None
+    if route and rshape is not None:
+        same = [e for e in endpoints if e.shape is not None and e.shape.key == rshape.key and _method_ok(e.data.get("method", ""), span.method)]
+        if same:
+            exact = [e for e in same if _slashless(e.data.get("path", "")) == _slashless(route)]
+            return _pick(exact or same, "exact" if exact else "template")
+        # The instrumentation named a route the evidence does not have: report that, never guess from the path.
+        return Mapping("unmapped", reason="no_matching_endpoint")
+    if path is None:
+        return Mapping("unmapped", reason="no_route_or_path" if not route else "no_matching_endpoint")
+    if emits_routes and not route and not note:
+        return Mapping("unmapped", reason="no_route_matched")
+    fits = [e for e in endpoints if e.shape is not None and matches(e.shape, path)]
+    ok = [e for e in fits if _method_ok(e.data.get("method", ""), span.method)]
+    if not ok:
+        if fits:
+            return Mapping("unmapped", reason="method_mismatch", note=note)
+        reason = "route_contradicts_path" if note else "no_matching_endpoint"
+        return Mapping("unmapped", reason=reason, note=note)
+    best = max(specificity(e.shape) for e in ok)
+    top = [e for e in ok if specificity(e.shape) == best]
+    return _pick(top, "path_inferred", note)
+
+
+# ---------------------------------------------------------------- symbols
+
+
+def _functions(evidence: dict):
+    for module in (evidence.get("repository") or {}).get("modules") or []:
+        symbols = module.get("symbols") or {}
+        for fn in symbols.get("functions") or []:
+            yield module, fn
+    return
+
+
+def _class_names(module: dict) -> set[str]:
+    return {c.get("name") for c in (module.get("symbols") or {}).get("classes") or []}
+
+
+def _last(name: str) -> str:
+    return re.split(r"[#.:]+", name or "")[-1]
+
+
+def _camel(word: str) -> str:
+    return "".join(p.capitalize() for p in word.split("_"))
+
+
+class SymbolIndex:
+    """Function definitions by name, to resolve handler names and `code.*` attributes."""
+
+    def __init__(self, evidence: dict):
+        self.by_name: dict[str, list[tuple[dict, dict]]] = {}
+        for module, fn in _functions(evidence):
+            self.by_name.setdefault(fn.get("name") or "", []).append((module, fn))
+
+    def _row(self, module: dict, fn: dict) -> dict:
+        return {"file": module.get("path"), "name": fn.get("name"), "line": fn.get("start_line")}
+
+    def handler_of(self, endpoint: dict) -> dict | None:
+        """The function an endpoint's handler names: in the endpoint's own file first, then (Rails
+        `users#show`) in the file defining the matching controller class."""
+        handler = endpoint.get("handler") or ""
+        if not handler or handler.startswith("<") or handler == "unknown":
+            return None
+        name = _last(handler)
+        cands = self.by_name.get(name, [])
+        here = [c for c in cands if c[0].get("path") == endpoint.get("file")]
+        if len(here) == 1:
+            return self._row(*here[0])
+        if "#" in handler:
+            controller = handler.split("#")[0].split("/")[-1]
+            wanted = _camel(controller) + "Controller"
+            in_class = [c for c in cands if wanted in _class_names(c[0])]
+            if len(in_class) == 1:
+                return self._row(*in_class[0])
+        if not here and len(cands) == 1:
+            return self._row(*cands[0])
+        return None
+
+    def from_code_attributes(self, span: Span) -> dict | None:
+        """`code.filepath` + `code.function`, or `code.namespace` (a class) + `code.function`."""
+        name = _last(span.code_function)
+        if not name:
+            return None
+        cands = self.by_name.get(name, [])
+        if span.code_filepath:
+            tail = span.code_filepath.replace("\\", "/")
+            cands = [c for c in cands if tail.endswith(c[0].get("path") or "\0") or (c[0].get("path") or "").endswith(tail)]
+        elif span.code_namespace:
+            klass = _last(span.code_namespace)
+            cands = [c for c in cands if klass in _class_names(c[0])]
+        else:
+            return None
+        return self._row(*cands[0]) if len(cands) == 1 else None
+
+
+# ---------------------------------------------------------------- aggregation
+
+
+@dataclass
+class _Seen:
+    spans: int = 0
+    statuses: Counter = field(default_factory=Counter)
+    confidence: Counter = field(default_factory=Counter)
+    services: set = field(default_factory=set)
+    first: int | None = None
+    last: int | None = None
+
+    def add(self, span: Span, confidence: str = "") -> None:
+        self.spans += 1
+        if span.status is not None:
+            self.statuses[str(span.status)] += 1
+        if confidence:
+            self.confidence[confidence] += 1
+        if span.service:
+            self.services.add(span.service)
+        for t in (span.start_ns, span.end_ns):
+            if t is not None:
+                self.first = t if self.first is None else min(self.first, t)
+                self.last = t if self.last is None else max(self.last, t)
+
+    def row(self) -> dict:
+        return {
+            "spans": self.spans,
+            "status_codes": dict(sorted(self.statuses.items())),
+            "confidence": dict(sorted(self.confidence.items())),
+            "services": sorted(self.services),
+            "first_seen_unix_nano": self.first,
+            "last_seen_unix_nano": self.last,
+        }
+
+
+def route_emitters(spans: list[Span]) -> set[tuple[str, str]]:
+    """(service, instrumentation scope) pairs that set `http.route` on at least one HTTP server span."""
+    return {(s.service, s.scope) for s in spans if s.is_http_server and s.route.strip()}
+
+
+def map_spans(spans: list[Span], endpoints: list[Endpoint]) -> list[Mapping | None]:
+    """One mapping per span, in order; None for spans that are not HTTP server spans."""
+    emitters = route_emitters(spans)
+    return [map_endpoint(s, endpoints, (s.service, s.scope) in emitters) if s.is_http_server else None for s in spans]
+
+
+def build_observations(evidence: dict, spans) -> dict:
+    """Maps every span and aggregates: per endpoint, per symbol, and the reasons spans stayed unmapped."""
+    spans = list(spans)
+    endpoints = index_endpoints(evidence)
+    symbols = SymbolIndex(evidence)
+    total = http_server = 0
+    status_counts: Counter = Counter()
+    confidence_counts: Counter = Counter()
+    reasons: Counter = Counter()
+    examples: dict[tuple, dict] = {}
+    ep_seen: dict[int, _Seen] = {}
+    sym_seen: dict[tuple, tuple[_Seen, dict, set]] = {}
+    ambiguous: dict[tuple, dict] = {}
+    services: set[str] = set()
+    low = high = None
+    handler_cache: dict[int, dict | None] = {}
+
+    def note_symbol(row: dict | None, span: Span, via: str) -> None:
+        if row is None:
+            return
+        key = (row["file"], row["name"])
+        seen, _, vias = sym_seen.setdefault(key, (_Seen(), row, set()))
+        seen.add(span)
+        vias.add(via)
+
+    for span, mapping in zip(spans, map_spans(spans, endpoints)):
+        total += 1
+        if span.service:
+            services.add(span.service)
+        for t in (span.start_ns, span.end_ns):
+            if t is not None:
+                low = t if low is None else min(low, t)
+                high = t if high is None else max(high, t)
+        code_symbol = symbols.from_code_attributes(span)
+        if not span.is_http_server:
+            note_symbol(code_symbol, span, "code_attributes")
+            continue
+        http_server += 1
+        status_counts[mapping.status] += 1
+        if mapping.status == "mapped":
+            ep = mapping.endpoint
+            confidence_counts[mapping.confidence] += 1
+            ep_seen.setdefault(ep.index, _Seen()).add(span, mapping.confidence)
+            if ep.index not in handler_cache:
+                handler_cache[ep.index] = symbols.handler_of(ep.data)
+            note_symbol(handler_cache[ep.index], span, "endpoint_handler")
+            note_symbol(code_symbol, span, "code_attributes")
+        elif mapping.status == "ambiguous":
+            key = (span.method, span.route or span.path, tuple(c.index for c in mapping.candidates))
+            row = ambiguous.setdefault(key, {
+                "method": span.method, "route": span.route, "path": span.path, "spans": 0,
+                "candidates": [{"method": c.data.get("method"), "path": c.data.get("path"), "file": c.data.get("file"),
+                                "line": c.data.get("line")} for c in mapping.candidates]})
+            row["spans"] += 1
+            note_symbol(code_symbol, span, "code_attributes")
+        else:
+            reasons[mapping.reason] += 1
+            key = (span.method, span.route or span.path, mapping.reason)
+            row = examples.get(key)
+            if row is None and len(examples) < _MAX_EXAMPLES:
+                row = examples[key] = {"method": span.method, "route": span.route, "path": span.path,
+                                       "reason": mapping.reason, "spans": 0}
+            if row is not None:
+                row["spans"] += 1
+            note_symbol(code_symbol, span, "code_attributes")
+
+    ep_rows = []
+    for index, seen in sorted(ep_seen.items()):
+        e = endpoints[index].data
+        ep_rows.append({"method": e.get("method"), "path": e.get("path"), "file": e.get("file"), "line": e.get("line"),
+                        "handler": e.get("handler"), **seen.row()})
+    sym_rows = [{"file": row["file"], "name": row["name"], "line": row["line"], "via": sorted(vias), **seen.row()}
+                for _, (seen, row, vias) in sorted(sym_seen.items(), key=lambda kv: (str(kv[0][0]), str(kv[0][1])))]
+    return {
+        "spans": {"total": total, "http_server": http_server, **{k: status_counts.get(k, 0) for k in ("mapped", "ambiguous", "unmapped")}},
+        "mapped_confidence": dict(sorted(confidence_counts.items())),
+        "unmapped_reasons": dict(sorted(reasons.items())),
+        "unmapped_examples": sorted(examples.values(), key=lambda r: (-r["spans"], r["reason"], r["path"] or r["route"])),
+        "ambiguous": sorted(ambiguous.values(), key=lambda r: -r["spans"]),
+        "services": sorted(services),
+        "window": {"start_unix_nano": low, "end_unix_nano": high},
+        "endpoints": ep_rows,
+        "symbols": sym_rows,
+    }

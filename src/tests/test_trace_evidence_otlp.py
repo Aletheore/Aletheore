@@ -1,0 +1,112 @@
+import json
+
+from aletheore.trace_evidence.otlp import ReadReport, flatten_attributes, read_spans
+
+
+def _export(spans, service="svc", scope="lib"):
+    return {"resourceSpans": [{
+        "resource": {"attributes": [{"key": "service.name", "value": {"stringValue": service}}]},
+        "scopeSpans": [{"scope": {"name": scope}, "spans": spans}],
+    }]}
+
+
+def _span(attrs, kind=2, name="GET /x", start="100", end="200"):
+    return {"name": name, "kind": kind, "startTimeUnixNano": start, "endTimeUnixNano": end,
+            "attributes": [{"key": k, "value": v} for k, v in attrs.items()]}
+
+
+S = lambda v: {"stringValue": v}  # noqa: E731
+I = lambda v: {"intValue": str(v)}  # noqa: E741,E731
+
+
+def test_typed_attribute_values_flatten():
+    attrs = flatten_attributes([
+        {"key": "a", "value": {"stringValue": "x"}}, {"key": "b", "value": {"intValue": "5"}},
+        {"key": "c", "value": {"doubleValue": 1.5}}, {"key": "d", "value": {"boolValue": True}},
+        {"key": "e", "value": {"arrayValue": {"values": [{"stringValue": "p"}, {"intValue": "2"}]}}},
+        {"key": "f", "value": {"intValue": "not-a-number"}}, {"value": {"stringValue": "no key"}},
+    ])
+    assert attrs == {"a": "x", "b": 5, "c": 1.5, "d": True, "e": ["p", 2], "f": None}
+
+
+def test_stable_semconv_server_span(tmp_path):
+    f = tmp_path / "t.json"
+    f.write_text(json.dumps(_export([_span({
+        "http.request.method": S("get"), "http.route": S("/users/{id}"), "url.path": S("/users/7"),
+        "http.response.status_code": I(200)})])))
+    (span,) = read_spans([f])
+    assert (span.method, span.route, span.path, span.status, span.is_http_server) == ("GET", "/users/{id}", "/users/7", 200, True)
+    assert (span.service, span.scope, span.start_ns, span.end_ns) == ("svc", "lib", 100, 200)
+
+
+def test_old_semconv_server_span_uses_target_without_query(tmp_path):
+    f = tmp_path / "t.json"
+    f.write_text(json.dumps(_export([_span({
+        "http.method": S("POST"), "http.target": S("/orders?x=1"), "http.status_code": I(201)}, kind="SPAN_KIND_SERVER")])))
+    (span,) = read_spans([f])
+    assert (span.method, span.path, span.status, span.is_server) == ("POST", "/orders", 201, True)
+
+
+def test_path_falls_back_to_full_url(tmp_path):
+    f = tmp_path / "t.json"
+    f.write_text(json.dumps(_export([_span({"http.method": S("GET"), "http.url": S("http://h:80/a/b?q=1")})])))
+    (span,) = read_spans([f])
+    assert span.path == "/a/b"
+
+
+def test_non_server_and_non_http_spans_are_not_http_server(tmp_path):
+    f = tmp_path / "t.json"
+    f.write_text(json.dumps(_export([
+        _span({"http.method": S("GET")}, kind=3),  # CLIENT
+        _span({"rpc.system": S("grpc")}, kind=2),  # server, no HTTP method
+        _span({"http.method": S("_OTHER")}, kind=2),
+    ])))
+    spans = list(read_spans([f]))
+    assert [s.is_http_server for s in spans] == [False, False, False]
+
+
+def test_code_attributes_including_qualified_function_name(tmp_path):
+    f = tmp_path / "t.json"
+    f.write_text(json.dumps(_export([
+        _span({"code.function": S("show"), "code.namespace": S("UsersController")}, kind=1),
+        _span({"code.function.name": S("app.users.get_user"), "code.file.path": S("app/users.py")}, kind=1),
+    ])))
+    a, b = read_spans([f])
+    assert (a.code_function, a.code_namespace) == ("show", "UsersController")
+    assert (b.code_function, b.code_namespace, b.code_filepath) == ("get_user", "app.users", "app/users.py")
+
+
+def test_ndjson_pretty_document_and_directory(tmp_path):
+    one = _export([_span({"http.method": S("GET"), "http.route": S("/a")})])
+    (tmp_path / "lines.jsonl").write_text(json.dumps(one) + "\n\n" + json.dumps(one) + "\n")
+    (tmp_path / "pretty.json").write_text(json.dumps(one, indent=2))
+    (tmp_path / "ignored.txt").write_text("not read")
+    report = ReadReport()
+    spans = list(read_spans([tmp_path], report))
+    assert len(spans) == 3
+    assert (report.files, report.exports, report.spans) == (2, 3, 3)
+
+
+def test_bad_lines_are_counted_not_fatal(tmp_path):
+    good = json.dumps(_export([_span({"http.method": S("GET")})]))
+    f = tmp_path / "t.jsonl"
+    f.write_text(good + "\n{not json\n[1, 2]\n" + good + "\n")
+    report = ReadReport()
+    assert len(list(read_spans([f], report))) == 2
+    assert report.skipped_lines == 2
+
+
+def test_file_that_is_not_otlp_is_reported(tmp_path):
+    (tmp_path / "metrics.json").write_text(json.dumps({"resourceMetrics": []}))
+    (tmp_path / "garbage.json").write_text("this is not json at all")
+    report = ReadReport()
+    assert list(read_spans([tmp_path], report)) == []
+    assert len(report.not_otlp_json) == 1 and len(report.unreadable_files) == 1
+
+
+def test_snake_case_keys_are_accepted(tmp_path):
+    f = tmp_path / "t.json"
+    f.write_text(json.dumps({"resource_spans": [{"scope_spans": [{"spans": [
+        {"name": "x", "kind": 2, "attributes": [{"key": "http.method", "value": {"string_value": "GET"}}]}]}]}]}))
+    (span,) = read_spans([f])
+    assert span.method == "GET" and span.is_http_server

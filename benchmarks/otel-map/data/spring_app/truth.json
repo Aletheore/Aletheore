@@ -1,6 +1,6 @@
 [
  {
-  "trace_id": "642b543788454f46a5ce5219f5e9d714",
+  "trace_id": "6480598ccc75445286b75cc0f1fad2b1",
   "method": "GET",
   "path": "/",
   "status": 200,
@@ -9,7 +9,7 @@
   "file": "src/main/java/demo/App.java"
  },
  {
-  "trace_id": "21989a7d6c364f239f7e05ea0fa1442d",
+  "trace_id": "a856a10699d0496292228a9d44f2cb22",
   "method": "GET",
   "path": "/health",
   "status": 200,
@@ -18,7 +18,34 @@
   "file": "src/main/java/demo/App.java"
  },
  {
-  "trace_id": "7048041b994047518d34f530a5932cc0",
+  "trace_id": "b30610ae34cd4444b95ea20aac9f6781",
+  "method": "HEAD",
+  "path": "/health",
+  "status": 200,
+  "route": "/health",
+  "handler": "health",
+  "file": "src/main/java/demo/App.java"
+ },
+ {
+  "trace_id": "c49c1ccb692443aba4ff70f602b2bb01",
+  "method": "GET",
+  "path": "/health/",
+  "status": 404,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "fb1dd37ee87f4ba38122e96c51c7b58e",
+  "method": "GET",
+  "path": "/users/1",
+  "status": 200,
+  "route": "/users/{id}",
+  "handler": "getUser",
+  "file": "src/main/java/demo/App.java"
+ },
+ {
+  "trace_id": "877218c24025461f949658c472843e75",
   "method": "GET",
   "path": "/users/7",
   "status": 200,
@@ -27,7 +54,7 @@
   "file": "src/main/java/demo/App.java"
  },
  {
-  "trace_id": "98c75ac9cd8343de82aa357456c4839f",
+  "trace_id": "1f256ff9e39e47af906966c81b2a0eaa",
   "method": "GET",
   "path": "/users/42",
   "status": 200,
@@ -36,7 +63,52 @@
   "file": "src/main/java/demo/App.java"
  },
  {
-  "trace_id": "e8770e44c4ef4b11bcf5ecae585ab9d9",
+  "trace_id": "dc77abbd347a4b13af1639c83333e74f",
+  "method": "GET",
+  "path": "/users/1001",
+  "status": 200,
+  "route": "/users/{id}",
+  "handler": "getUser",
+  "file": "src/main/java/demo/App.java"
+ },
+ {
+  "trace_id": "538730a2b2ad4a7eb682c7db763ea57d",
+  "method": "GET",
+  "path": "/users/99999",
+  "status": 200,
+  "route": "/users/{id}",
+  "handler": "getUser",
+  "file": "src/main/java/demo/App.java"
+ },
+ {
+  "trace_id": "58f0f8f1d80c4acfa2dfc67583bdd79f",
+  "method": "GET",
+  "path": "/users/3?verbose=1&x=a%2Fb",
+  "status": 200,
+  "route": "/users/{id}",
+  "handler": "getUser",
+  "file": "src/main/java/demo/App.java"
+ },
+ {
+  "trace_id": "b070f0a3182b4a4ba076068431a39e80",
+  "method": "GET",
+  "path": "/users/8?verbose=1&x=a%2Fb",
+  "status": 200,
+  "route": "/users/{id}",
+  "handler": "getUser",
+  "file": "src/main/java/demo/App.java"
+ },
+ {
+  "trace_id": "6bfd838b0dbc4274bd3e448807b59da7",
+  "method": "GET",
+  "path": "/users/me",
+  "status": 200,
+  "route": "/users/me",
+  "handler": "me",
+  "file": "src/main/java/demo/App.java"
+ },
+ {
+  "trace_id": "dffcc541140b4ae0bc5b83334923476b",
   "method": "GET",
   "path": "/users/abc",
   "status": 400,
@@ -45,7 +117,25 @@
   "file": "src/main/java/demo/App.java"
  },
  {
-  "trace_id": "b96e6ccef7fe42639231ab7165348fbc",
+  "trace_id": "e4af73f33f6a48ceaca03bc88327b0f0",
+  "method": "GET",
+  "path": "/users/7.5",
+  "status": 400,
+  "route": "/users/{id}",
+  "handler": "getUser",
+  "file": "src/main/java/demo/App.java"
+ },
+ {
+  "trace_id": "b256ca87ec3644e7bbdb112548e17a19",
+  "method": "GET",
+  "path": "/users/-4",
+  "status": 200,
+  "route": "/users/{id}",
+  "handler": "getUser",
+  "file": "src/main/java/demo/App.java"
+ },
+ {
+  "trace_id": "9e7226c0ed324314ac58860ac945d616",
   "method": "GET",
   "path": "/users/3/posts/9",
   "status": 200,
@@ -54,7 +144,34 @@
   "file": "src/main/java/demo/App.java"
  },
  {
-  "trace_id": "062245a2ebbc4898bf0a795b26f6dcb0",
+  "trace_id": "66089b88e71340df930b6892f979db3d",
+  "method": "GET",
+  "path": "/users/10/posts/20",
+  "status": 200,
+  "route": "/users/{uid}/posts/{pid}",
+  "handler": "userPost",
+  "file": "src/main/java/demo/App.java"
+ },
+ {
+  "trace_id": "b28de4e473aa4302bb2f1d72aa0f6cee",
+  "method": "GET",
+  "path": "/users/ann/posts/post-1",
+  "status": 200,
+  "route": "/users/{uid}/posts/{pid}",
+  "handler": "userPost",
+  "file": "src/main/java/demo/App.java"
+ },
+ {
+  "trace_id": "25834186a4564c709ca539f599d59bcd",
+  "method": "GET",
+  "path": "/users/5/posts/6",
+  "status": 200,
+  "route": "/users/{uid}/posts/{pid}",
+  "handler": "userPost",
+  "file": "src/main/java/demo/App.java"
+ },
+ {
+  "trace_id": "fd83db8551c74be5999fd1520f439f3a",
   "method": "DELETE",
   "path": "/users/3/posts/9",
   "status": 200,
@@ -63,7 +180,34 @@
   "file": "src/main/java/demo/App.java"
  },
  {
-  "trace_id": "0cb5435d07724d619223f6ec5ebca9b1",
+  "trace_id": "d5562dcf0ba840fe9147a35119cf4afd",
+  "method": "DELETE",
+  "path": "/users/4/posts/4",
+  "status": 200,
+  "route": "/users/{uid}/posts/{pid}",
+  "handler": "userPost",
+  "file": "src/main/java/demo/App.java"
+ },
+ {
+  "trace_id": "225a1ca1879f4e3d9d43aa891090d30a",
+  "method": "PUT",
+  "path": "/users/3/posts/9",
+  "status": 405,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "7d315535d1e1413d95012304ea1df53b",
+  "method": "GET",
+  "path": "/files/a.txt",
+  "status": 200,
+  "route": "/files/{*name}",
+  "handler": "getFile",
+  "file": "src/main/java/demo/App.java"
+ },
+ {
+  "trace_id": "801fddd5d1204e669fa0f1e0a67133a0",
   "method": "GET",
   "path": "/files/a/b/c.txt",
   "status": 200,
@@ -72,7 +216,34 @@
   "file": "src/main/java/demo/App.java"
  },
  {
-  "trace_id": "39eb22f47f5e4353b5e05756009b2ecf",
+  "trace_id": "fa33401961ae4e4eba5a86c60186b43f",
+  "method": "GET",
+  "path": "/files/docs/readme.md",
+  "status": 200,
+  "route": "/files/{*name}",
+  "handler": "getFile",
+  "file": "src/main/java/demo/App.java"
+ },
+ {
+  "trace_id": "c720c2f8799d4fb7b7a8b9dce634bc94",
+  "method": "GET",
+  "path": "/files/x",
+  "status": 200,
+  "route": "/files/{*name}",
+  "handler": "getFile",
+  "file": "src/main/java/demo/App.java"
+ },
+ {
+  "trace_id": "50a3b20e761f4ab69d90de51f8bc166b",
+  "method": "GET",
+  "path": "/files/",
+  "status": 200,
+  "route": "/files/{*name}",
+  "handler": "getFile",
+  "file": "src/main/java/demo/App.java"
+ },
+ {
+  "trace_id": "d9817af5c8294e9cb03f6a6822bdb748",
   "method": "POST",
   "path": "/orders",
   "status": 201,
@@ -81,7 +252,16 @@
   "file": "src/main/java/demo/App.java"
  },
  {
-  "trace_id": "6b90317521384ec7b63124a01042852e",
+  "trace_id": "8602f8e34eeb4f8fbb1553228b55d949",
+  "method": "POST",
+  "path": "/orders",
+  "status": 201,
+  "route": "/orders",
+  "handler": "createOrder",
+  "file": "src/main/java/demo/App.java"
+ },
+ {
+  "trace_id": "35db8d4cf889463b9fda5ec0f3bc3861",
   "method": "GET",
   "path": "/orders",
   "status": 405,
@@ -90,7 +270,25 @@
   "file": null
  },
  {
-  "trace_id": "79d65c65586349d0b5bcc5f13228a485",
+  "trace_id": "fe701bad8b104fccbd6d9098cdfc2c21",
+  "method": "DELETE",
+  "path": "/orders",
+  "status": 405,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "fabc434be1cd401f9265882a3775abe7",
+  "method": "PUT",
+  "path": "/orders",
+  "status": 405,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "d955aaf0ea904e329d862956c32c3d1d",
   "method": "GET",
   "path": "/api/v1/items",
   "status": 200,
@@ -99,7 +297,25 @@
   "file": "src/main/java/demo/App.java"
  },
  {
-  "trace_id": "23d05242f68841b6b55642bc73760926",
+  "trace_id": "0f1c2bfc81884ba282d53bec9926c817",
+  "method": "GET",
+  "path": "/api/v1/items/",
+  "status": 404,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "5b308f4a36ec45b6bf919a34fae2695b",
+  "method": "GET",
+  "path": "/api/v1/items/1",
+  "status": 200,
+  "route": "/api/v1/items/{id}",
+  "handler": "getItem",
+  "file": "src/main/java/demo/App.java"
+ },
+ {
+  "trace_id": "9fe0c828aa624d23bc8707af77f7c2f1",
   "method": "GET",
   "path": "/api/v1/items/5",
   "status": 200,
@@ -108,10 +324,235 @@
   "file": "src/main/java/demo/App.java"
  },
  {
-  "trace_id": "63601c95281d4c9b8103539913015335",
+  "trace_id": "16be48dd40b8429c9316bf3b122030ae",
+  "method": "GET",
+  "path": "/api/v1/items/500",
+  "status": 200,
+  "route": "/api/v1/items/{id}",
+  "handler": "getItem",
+  "file": "src/main/java/demo/App.java"
+ },
+ {
+  "trace_id": "c5afb92436c2451d89e31a5246387b11",
+  "method": "GET",
+  "path": "/api/v1/items/x",
+  "status": 400,
+  "route": "/api/v1/items/{id}",
+  "handler": "getItem",
+  "file": "src/main/java/demo/App.java"
+ },
+ {
+  "trace_id": "2305aa2bbf75400dba25ed73209b5ad7",
+  "method": "POST",
+  "path": "/api/v1/items",
+  "status": 405,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "7da494bd743d4f1b91ff041a1de6eb72",
+  "method": "GET",
+  "path": "/api/v1/nope",
+  "status": 404,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "d112d01e64c447b6b4e034f29dd56d78",
+  "method": "GET",
+  "path": "/api/v2/items",
+  "status": 404,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "95f4ec4934b74f28aacfc5122507007e",
   "method": "GET",
   "path": "/nope",
   "status": 404,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "4705555280644a61b15a2f363c83aaeb",
+  "method": "GET",
+  "path": "/nope/deeper/path",
+  "status": 404,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "3d5619962e0140729a569b050b137d98",
+  "method": "GET",
+  "path": "/users",
+  "status": 404,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "f47e3b88d0284e2ca5ee25e9467eeb4a",
+  "method": "GET",
+  "path": "/favicon.ico",
+  "status": 404,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "56a7e226f5ae4bd6a6e6617346dae49e",
+  "method": "GET",
+  "path": "/robots.txt",
+  "status": 404,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "ebceff4e61f944f39808aa506aacbc6f",
+  "method": "GET",
+  "path": "/health",
+  "status": 200,
+  "route": "/health",
+  "handler": "health",
+  "file": "src/main/java/demo/App.java"
+ },
+ {
+  "trace_id": "08cf32fab9824b0a8bd206bde23edb08",
+  "method": "HEAD",
+  "path": "/health",
+  "status": 200,
+  "route": "/health",
+  "handler": "health",
+  "file": "src/main/java/demo/App.java"
+ },
+ {
+  "trace_id": "aed836758e8c4351801b784e38c11adf",
+  "method": "GET",
+  "path": "/users/7",
+  "status": 200,
+  "route": "/users/{id}",
+  "handler": "getUser",
+  "file": "src/main/java/demo/App.java"
+ },
+ {
+  "trace_id": "6cf939bdd70346ffa660458dc5ae3296",
+  "method": "GET",
+  "path": "/users/3/posts/9",
+  "status": 200,
+  "route": "/users/{uid}/posts/{pid}",
+  "handler": "userPost",
+  "file": "src/main/java/demo/App.java"
+ },
+ {
+  "trace_id": "8cb03fa6531c4d7ba63e3e75bab1471e",
+  "method": "DELETE",
+  "path": "/users/3/posts/9",
+  "status": 200,
+  "route": "/users/{uid}/posts/{pid}",
+  "handler": "userPost",
+  "file": "src/main/java/demo/App.java"
+ },
+ {
+  "trace_id": "76ffdce872624d8591f572f19e6f2573",
+  "method": "PUT",
+  "path": "/users/3/posts/9",
+  "status": 405,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "d343f2c1d8d14f4681be5489ce21db4d",
+  "method": "GET",
+  "path": "/api/v1/items",
+  "status": 200,
+  "route": "/api/v1/items",
+  "handler": "listItems",
+  "file": "src/main/java/demo/App.java"
+ },
+ {
+  "trace_id": "8907d98cfc2246a185686b5dbbaa2b4a",
+  "method": "POST",
+  "path": "/api/v1/items",
+  "status": 405,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "ab46e2062c114433972a5e6921ea5a8d",
+  "method": "GET",
+  "path": "/health",
+  "status": 200,
+  "route": "/health",
+  "handler": "health",
+  "file": "src/main/java/demo/App.java"
+ },
+ {
+  "trace_id": "e959f29daf6e4101b46b2bca3e821094",
+  "method": "HEAD",
+  "path": "/health",
+  "status": 200,
+  "route": "/health",
+  "handler": "health",
+  "file": "src/main/java/demo/App.java"
+ },
+ {
+  "trace_id": "948726a52a4f42ba9fc0925db0bfb8b4",
+  "method": "GET",
+  "path": "/users/7",
+  "status": 200,
+  "route": "/users/{id}",
+  "handler": "getUser",
+  "file": "src/main/java/demo/App.java"
+ },
+ {
+  "trace_id": "1b44c4003d8b40d181357275cfd6daae",
+  "method": "GET",
+  "path": "/users/3/posts/9",
+  "status": 200,
+  "route": "/users/{uid}/posts/{pid}",
+  "handler": "userPost",
+  "file": "src/main/java/demo/App.java"
+ },
+ {
+  "trace_id": "e37472e77ec042319a6078478a503c55",
+  "method": "DELETE",
+  "path": "/users/3/posts/9",
+  "status": 200,
+  "route": "/users/{uid}/posts/{pid}",
+  "handler": "userPost",
+  "file": "src/main/java/demo/App.java"
+ },
+ {
+  "trace_id": "4e64e1c15efa412897273c77950a5fac",
+  "method": "PUT",
+  "path": "/users/3/posts/9",
+  "status": 405,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "2b668071c42d41b891328ff98b55b59b",
+  "method": "GET",
+  "path": "/api/v1/items",
+  "status": 200,
+  "route": "/api/v1/items",
+  "handler": "listItems",
+  "file": "src/main/java/demo/App.java"
+ },
+ {
+  "trace_id": "8b020eeff379419fbd07bb63f774241a",
+  "method": "POST",
+  "path": "/api/v1/items",
+  "status": 405,
   "route": null,
   "handler": null,
   "file": null

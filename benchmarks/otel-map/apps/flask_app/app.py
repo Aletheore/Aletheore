@@ -24,6 +24,11 @@ def health():
     return jsonify(ok=True)
 
 
+@app.route("/users/me")
+def me():
+    return jsonify(me=True)
+
+
 @app.route("/users/<int:user_id>")
 def get_user(user_id):
     return jsonify(id=user_id)

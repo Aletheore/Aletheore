@@ -1,0 +1,134 @@
+"""`aletheore query observed`: was this endpoint or symbol reached by the ingested traces?"""
+from __future__ import annotations
+
+from .mapper import _method_ok, _slashless
+from .routes import matches, parse_template, path_segments
+
+_LIMIT = 100
+NOTE = (
+    "Observed means at least one mapped span in the ingested traces reached it. Not observed means the ingested "
+    "traffic did not: it is not evidence the code is dead. Spans the evidence could not place are in "
+    "`unmapped_reasons`."
+)
+
+
+class ObservedTargetError(Exception):
+    pass
+
+
+def _key(method, path, file) -> tuple:
+    return ((method or "").upper(), _slashless(path or ""), file or "")
+
+
+def _stored_endpoints(stored: dict) -> dict:
+    return {_key(e["method"], e["path"], e["file"]): e for e in stored.get("endpoints", [])}
+
+
+def _endpoint_row(endpoint: dict, hit: dict | None) -> dict:
+    row = {k: endpoint.get(k) for k in ("method", "path", "file", "line", "handler")}
+    row["observed"] = hit is not None
+    row["spans"] = hit["spans"] if hit else 0
+    if hit:
+        for k in ("status_codes", "confidence", "services", "first_seen_unix_nano", "last_seen_unix_nano"):
+            row[k] = hit.get(k)
+    return row
+
+
+def _header(stored: dict) -> dict:
+    return {
+        "traces_ingested": True,
+        "ingested_at": stored.get("ingested_at"),
+        "sources": stored.get("sources"),
+        "spans": stored.get("spans"),
+        "window": stored.get("window"),
+        "format": stored.get("format"),
+        "note": NOTE,
+    }
+
+
+def _stale(stored: dict, evidence_endpoints: list[dict]) -> list[dict]:
+    current = {_key(e.get("method"), e.get("path"), e.get("file")) for e in evidence_endpoints}
+    return [{k: e.get(k) for k in ("method", "path", "file")} for e in stored.get("endpoints", [])
+            if _key(e["method"], e["path"], e["file"]) not in current]
+
+
+def _evidence_endpoints(evidence: dict) -> list[dict]:
+    return ((evidence.get("repository") or {}).get("api_endpoints") or {}).get("endpoints") or []
+
+
+_METHODS = {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "ANY"}
+
+
+def _split_target(target: str) -> tuple[str, str]:
+    """('GET', '/users/{id}') for 'GET /users/{id}'; ('', text) otherwise."""
+    parts = target.strip().split(None, 1)
+    if len(parts) == 2 and parts[0].upper() in _METHODS:
+        return parts[0].upper(), parts[1]
+    return "", target.strip()
+
+
+def find_observed(stored: dict | None, evidence: dict, target: str | None) -> dict:
+    """Raises ObservedTargetError when the target names nothing in the evidence or the traces."""
+    if stored is None:
+        return {
+            "traces_ingested": False,
+            "message": "no traces ingested for this repository; run `aletheore ingest-traces FILE_OR_DIR` with OTLP JSON trace files",
+        }
+    endpoints = _evidence_endpoints(evidence)
+    by_key = _stored_endpoints(stored)
+    stale = _stale(stored, endpoints)
+    if not target or not target.strip():
+        rows = [_endpoint_row(e, by_key.get(_key(e.get("method"), e.get("path"), e.get("file")))) for e in endpoints]
+        seen = sorted((r for r in rows if r["observed"]), key=lambda r: -r["spans"])
+        unseen = [r for r in rows if not r["observed"]]
+        return {
+            **_header(stored),
+            "unmapped_reasons": stored.get("unmapped_reasons"),
+            "unmapped_examples": stored.get("unmapped_examples", [])[:10],
+            "ambiguous": stored.get("ambiguous", [])[:10],
+            "endpoints_observed": len(seen),
+            "endpoints_not_observed": len(unseen),
+            "observed_endpoints": seen[:_LIMIT],
+            "not_observed_endpoints": unseen[:_LIMIT],
+            "observed_symbols": stored.get("symbols", [])[:_LIMIT],
+            "stale_in_traces": stale[:_LIMIT],
+            "truncated": len(seen) > _LIMIT or len(unseen) > _LIMIT or len(stored.get("symbols", [])) > _LIMIT,
+        }
+    method, text = _split_target(target)
+    if text.startswith("/") or method:
+        wanted_shape = parse_template(text)
+        concrete = path_segments(text)
+        found = []
+        for e in endpoints:
+            if method and not _method_ok(e.get("method", ""), method):
+                continue
+            shape = parse_template(e.get("path") or "")
+            if shape is None:
+                continue
+            same_text = _slashless(e.get("path") or "") == _slashless(text)
+            if same_text or (wanted_shape is not None and shape.key == wanted_shape.key) or matches(shape, concrete):
+                found.append(e)
+        if not found:
+            raise ObservedTargetError(
+                f"no endpoint in the evidence matches {target!r}; `aletheore query endpoints` lists them")
+        return {**_header(stored), "target": target, "kind": "endpoint",
+                "matches": [_endpoint_row(e, by_key.get(_key(e.get("method"), e.get("path"), e.get("file")))) for e in found[:_LIMIT]]}
+    file, sep, name = text.rpartition(":")
+    if not sep:
+        file, name = "", text
+    hits = [s for s in stored.get("symbols", []) if s["name"] == name and (not file or s["file"] == file)]
+    defined = []
+    for module in (evidence.get("repository") or {}).get("modules") or []:
+        if file and module.get("path") != file:
+            continue
+        for fn in (module.get("symbols") or {}).get("functions") or []:
+            if fn.get("name") == name:
+                defined.append({"file": module.get("path"), "name": name, "line": fn.get("start_line")})
+    if not hits and not defined:
+        raise ObservedTargetError(f"no function named {name!r} in the evidence; use FILE:NAME or a name from `aletheore query symbols FILE`")
+    seen = {(h["file"], h["name"]): h for h in hits}
+    rows = []
+    for d in defined or [{"file": h["file"], "name": h["name"], "line": h["line"]} for h in hits]:
+        h = seen.get((d["file"], d["name"]))
+        rows.append({**d, "observed": h is not None, "spans": h["spans"] if h else 0, **({"via": h["via"]} if h else {})})
+    return {**_header(stored), "target": target, "kind": "symbol", "matches": rows[:_LIMIT]}

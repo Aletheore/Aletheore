@@ -21,10 +21,20 @@
  },
  {
   "method": "ANY",
-  "path": "users/<int:user_id>",
+  "path": "users/me",
   "framework": "django",
   "file": "urls.py",
   "line": 13,
+  "handler": "views.me",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "ANY",
+  "path": "users/<int:user_id>",
+  "framework": "django",
+  "file": "urls.py",
+  "line": 14,
   "handler": "views.get_user",
   "unresolved": false,
   "note": null
@@ -34,7 +44,7 @@
   "path": "users/<str:user_id>/posts/<str:post_id>",
   "framework": "django",
   "file": "urls.py",
-  "line": 14,
+  "line": 15,
   "handler": "views.user_post",
   "unresolved": false,
   "note": null
@@ -44,7 +54,7 @@
   "path": "files/<path:name>",
   "framework": "django",
   "file": "urls.py",
-  "line": 15,
+  "line": 16,
   "handler": "views.get_file",
   "unresolved": false,
   "note": null
@@ -54,7 +64,7 @@
   "path": "orders",
   "framework": "django",
   "file": "urls.py",
-  "line": 16,
+  "line": 17,
   "handler": "views.create_order",
   "unresolved": false,
   "note": null
@@ -64,7 +74,7 @@
   "path": "api/v1/",
   "framework": "django",
   "file": "urls.py",
-  "line": 17,
+  "line": 18,
   "handler": "include(api_patterns)",
   "unresolved": false,
   "note": null
@@ -74,7 +84,7 @@
   "path": "reports/<year>/",
   "framework": "django",
   "file": "urls.py",
-  "line": 18,
+  "line": 19,
   "handler": "views.legacy_report",
   "unresolved": false,
   "note": null

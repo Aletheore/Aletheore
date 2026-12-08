@@ -31,10 +31,20 @@
  },
  {
   "method": "GET",
-  "path": "/users/{id}",
+  "path": "/users/me",
   "framework": "spring_boot",
   "file": "src/main/java/demo/App.java",
   "line": 32,
+  "handler": "me",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/users/{id}",
+  "framework": "spring_boot",
+  "file": "src/main/java/demo/App.java",
+  "line": 35,
   "handler": "getUser",
   "unresolved": false,
   "note": null
@@ -44,7 +54,7 @@
   "path": "/users/{uid}/posts/{pid}",
   "framework": "spring_boot",
   "file": "src/main/java/demo/App.java",
-  "line": 35,
+  "line": 38,
   "handler": "userPost",
   "unresolved": false,
   "note": null
@@ -54,7 +64,7 @@
   "path": "/users/{uid}/posts/{pid}",
   "framework": "spring_boot",
   "file": "src/main/java/demo/App.java",
-  "line": 35,
+  "line": 38,
   "handler": "userPost",
   "unresolved": false,
   "note": null
@@ -64,7 +74,7 @@
   "path": "/files/{*name}",
   "framework": "spring_boot",
   "file": "src/main/java/demo/App.java",
-  "line": 40,
+  "line": 43,
   "handler": "getFile",
   "unresolved": false,
   "note": null
@@ -74,7 +84,7 @@
   "path": "/api/v1/items",
   "framework": "spring_boot",
   "file": "src/main/java/demo/App.java",
-  "line": 47,
+  "line": 50,
   "handler": "listItems",
   "unresolved": false,
   "note": null
@@ -84,7 +94,7 @@
   "path": "/api/v1/items/{id}",
   "framework": "spring_boot",
   "file": "src/main/java/demo/App.java",
-  "line": 50,
+  "line": 53,
   "handler": "getItem",
   "unresolved": false,
   "note": null

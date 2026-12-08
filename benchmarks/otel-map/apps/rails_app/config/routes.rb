@@ -1,6 +1,7 @@
 Rails.application.routes.draw do
   root to: "pages#index"
   get "/health", to: "pages#health"
+  get "/users/me", to: "users#me"
   get "/users/:id", to: "users#show", constraints: { id: /\d+/ }
   match "/users/:uid/posts/:pid", to: "users#post", via: [:get, :delete]
   get "/files/*name", to: "pages#file"

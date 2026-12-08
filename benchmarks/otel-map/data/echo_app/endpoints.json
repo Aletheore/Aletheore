@@ -1,0 +1,22 @@
+[
+ {
+  "method": "GET",
+  "path": "/api/v1/items",
+  "framework": "echo",
+  "file": "main.go",
+  "line": 74,
+  "handler": "listItems",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/items/:id",
+  "framework": "echo",
+  "file": "main.go",
+  "line": 76,
+  "handler": "getItem",
+  "unresolved": false,
+  "note": null
+ }
+]

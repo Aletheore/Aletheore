@@ -1,0 +1,1 @@
+{"port": 5115, "cmd": ["bundle", "exec", "puma", "config.ru", "-b", "tcp://127.0.0.1:{port}", "-q"], "setup": [["sh", "-c", "bundle config set --local path vendor/bundle && bundle install --quiet"]]}

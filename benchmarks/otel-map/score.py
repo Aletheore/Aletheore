@@ -29,14 +29,14 @@ def norm_route(route: str | None) -> str | None:
     (ASP.NET routes carry neither a leading slash nor fixed casing)."""
     if route is None:
         return None
-    route = re.sub(r"\(\?P<\w+>(?:[^()]|\([^()]*\))*\)", "{}", route).strip("^$")  # Django re_path groups
+    route = re.sub(r"\(\?P<\w+>(?:[^()]|\([^()]*\))*\)", "{}", route).replace("^", "").replace("$", "")  # Django re_path groups
     r = re.sub(r"<[^>]*>|\{[^}]*\}|:[A-Za-z_]\w*|\*[A-Za-z_]\w*|\*+", "{}", route)
     return "/" + r.strip("/").lower() if r.strip("/") else "/"
 
 
 def base_name(handler: str | None) -> str:
     """users#show, Users.show, main.getUser and getUser all name the same handler."""
-    return re.split(r"[#.:]", handler or "")[-1].lower()
+    return re.split(r"[#.: ]", handler or "")[-1].lower()  # "bound index" (Fastify) is index
 
 
 def flatten(attrs: list[dict]) -> dict:
@@ -51,6 +51,8 @@ def load_spans(path: Path) -> dict[str, list[dict]]:
                 for sp in ss.get("spans", []):
                     attrs = flatten(sp.get("attributes", []))
                     attrs["_name"] = sp.get("name")
+                    attrs["_service"] = flatten(rs.get("resource", {}).get("attributes", [])).get("service.name", "")
+                    attrs["_scope"] = (ss.get("scope") or {}).get("name", "")
                     attrs["_kind"] = sp.get("kind")
                     by_trace.setdefault(sp["traceId"], []).append(attrs)
     return by_trace
@@ -67,17 +69,26 @@ def score_app(app: str, mapper) -> dict:
     endpoints = json.loads((data / "endpoints.json").read_text())
     traces = load_spans(data / "traces.jsonl")
     tally = dict(requests=len(truth), no_span=0, correct=0, wrong=0, missed=0, correct_unmapped=0,
-                 handler_graded=0, handler_correct=0, handler_unavailable=0)
+                 handler_graded=0, handler_correct=0, handler_unavailable=0,
+                 missed_scanner_gap=0, missed_mapper_gap=0)
     details = []
-    for t in truth:
-        span = server_span(traces.get(t["trace_id"], []))
+    chosen = [server_span(traces.get(t["trace_id"], [])) for t in truth]
+    # The mapper sees every HTTP server span of the app at once (it learns per service whether the
+    # instrumentation emits routes), not just the graded ones.
+    everything = [s for spans in traces.values() for s in spans if s["_kind"] in (2, "SPAN_KIND_SERVER")]
+    results = dict(zip(map(id, everything), mapper.map_spans(everything, endpoints)))
+    for t, span in zip(truth, chosen):
         if span is None:
             tally["no_span"] += 1
             details.append((t, "no_span", None))
             continue
-        res = mapper.map_span(span, endpoints)
+        res = results[id(span)]
         want = (t["method"].upper(), norm_route(t["route"])) if t["route"] else None
         if res["status"] != "mapped":
+            if want is not None:
+                listed = any(norm_route(e.get("path")) == want[1] and (e.get("method") or "").upper() in (want[0], "ANY", "GET" if want[0] == "HEAD" else want[0])
+                             for e in endpoints)
+                tally["missed_mapper_gap" if listed else "missed_scanner_gap"] += 1
             if want is None:
                 tally["correct_unmapped"] += 1
                 tally["correct"] += 1
@@ -89,11 +100,14 @@ def score_app(app: str, mapper) -> dict:
             ep = res["endpoint"] or {}
             got_method = (ep.get("method") or "").upper()
             got = (got_method, norm_route(ep.get("path")))
-            if want is not None and got[1] == want[1] and got_method in (want[0], "ANY"):
+            served_by = {want[0], "GET"} if want and want[0] == "HEAD" else {want[0] if want else ""}  # HEAD is served by GET
+            if want is not None and got[1] == want[1] and (got_method in served_by or got_method == "ANY"):
                 tally["correct"] += 1
                 verdict = "correct"
                 h = res.get("handler")
-                if not h or h.startswith("<") or h == "unknown":
+                if not t["handler"]:
+                    pass  # the framework gave no handler name to grade against (anonymous blocks, wrapped handlers)
+                elif not h or h.startswith("<") or h == "unknown":
                     tally["handler_unavailable"] += 1
                 else:
                     tally["handler_graded"] += 1
@@ -109,12 +123,18 @@ def score_app(app: str, mapper) -> dict:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--mapper", required=True)
-    ap.add_argument("--verbose", action="store_true")
+    ap.add_argument("--verbose", action="store_true", help="list every wrong or missed request (refused for held-out apps)")
+    ap.add_argument("--set", choices=["all", "dev", "heldout"], default="all")
     ap.add_argument("apps", nargs="*")
     args = ap.parse_args()
     sys.path.insert(0, str(HERE))
     mapper = importlib.import_module(f"mappers.{args.mapper}")
+    held = set(json.loads((HERE / "heldout.json").read_text())["apps"]) if (HERE / "heldout.json").exists() else set()
     apps = args.apps or sorted(p.name for p in (HERE / "data").iterdir() if (p / "truth.json").exists())
+    if args.set == "dev":
+        apps = [a for a in apps if a not in held]
+    elif args.set == "heldout":
+        apps = [a for a in apps if a in held]
     print(f"mapper: {args.mapper}")
     for app in apps:
         r = score_app(app, mapper)
@@ -123,7 +143,9 @@ def main() -> None:
         print(f"{app:16s} requests={t['requests']} correct={t['correct']} wrong={t['wrong']} missed={t['missed']} "
               f"no_span={t['no_span']} | wrong/mapped={wrong_pct:.1f}% | handler {t['handler_correct']}/{t['handler_graded']}"
               f" (+{t['handler_unavailable']} unavailable)")
-        if args.verbose:
+        if args.verbose and app in held:
+            print("   (held-out app: misses are not listed; they are read only after the numbers are recorded)")
+        elif args.verbose:
             for req, verdict, res in r["details"]:
                 if verdict not in ("correct", "correct_unmapped"):
                     print(f"   {verdict:8s} {req['method']} {req['path']}  truth={req['route']}  got={(res or {}).get('endpoint') and res['endpoint']['path']}")

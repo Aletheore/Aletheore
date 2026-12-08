@@ -38,6 +38,7 @@ class PagesController < ApplicationController
 end
 
 class UsersController < ApplicationController
+  def me = render(json: { me: true })
   def show = render(json: { id: params[:id] })
   def post = render(json: { user: params[:uid], post: params[:pid] })
 end

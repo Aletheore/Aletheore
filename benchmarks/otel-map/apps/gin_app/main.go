@@ -21,6 +21,7 @@ import (
 
 func index(c *gin.Context)       { c.JSON(200, gin.H{"ok": true}) }
 func health(c *gin.Context)      { c.JSON(200, gin.H{"ok": true}) }
+func me(c *gin.Context)         { c.JSON(200, gin.H{"me": true}) }
 func getUser(c *gin.Context)     { c.JSON(200, gin.H{"id": c.Param("id")}) }
 func userPost(c *gin.Context)    { c.JSON(200, gin.H{"user": c.Param("id"), "post": c.Param("pid")}) }
 func getFile(c *gin.Context)     { c.JSON(200, gin.H{"name": c.Param("name")}) }
@@ -56,6 +57,7 @@ func main() {
 	r.Use(otelgin.Middleware("otel-map-gin"), stamp)
 	r.GET("/", index)
 	r.GET("/health", health)
+	r.GET("/users/me", me)
 	r.GET("/users/:id", getUser)
 	r.GET("/users/:id/posts/:pid", userPost)
 	r.DELETE("/users/:id/posts/:pid", userPost)

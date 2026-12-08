@@ -35,12 +35,20 @@ def wait_port(port: int, timeout: float = 90) -> None:
     raise RuntimeError(f"port {port} never opened")
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None  # ground truth is the first response, not wherever a redirect leads
+
+
+_opener = urllib.request.build_opener(_NoRedirect)
+
+
 def send(base: str, method: str, path: str, trace_id: str) -> tuple[int, dict]:
     req = urllib.request.Request(base + path, method=method, data=b"{}" if method in ("POST", "PUT", "PATCH") else None)
     req.add_header("traceparent", f"00-{trace_id}-{uuid.uuid4().hex[:16]}-01")
     req.add_header("Content-Type", "application/json")
     try:
-        resp = urllib.request.urlopen(req, timeout=10)
+        resp = _opener.open(req, timeout=10)
     except urllib.error.HTTPError as exc:
         resp = exc
     return resp.status, {k.lower(): v for k, v in resp.headers.items()}

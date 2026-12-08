@@ -9,6 +9,10 @@ def health(request):
     return JsonResponse({"ok": True})
 
 
+def me(request):
+    return JsonResponse({"me": True})
+
+
 def get_user(request, user_id):
     return JsonResponse({"id": user_id})
 

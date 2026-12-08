@@ -12,3 +12,7 @@ def map_span(span: dict, endpoints: list[dict]) -> dict:
         return {"status": "unmapped", "reason": "no_exact_match"}
     index = int(res["evidence_path"].rsplit("[", 1)[1].rstrip("]"))
     return {"status": "mapped", "endpoint": endpoints[index], "handler": res.get("symbol")}
+
+
+def map_spans(spans: list[dict], endpoints: list[dict]) -> list[dict]:
+    return [map_span(s, endpoints) for s in spans]

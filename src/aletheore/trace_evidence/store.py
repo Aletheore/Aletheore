@@ -1,0 +1,76 @@
+"""Where ingested trace observations live: `<repo>/.aletheore/otel-traces.json`.
+
+One file per repository, replaced by each `ingest-traces` run (observations are a view of the files named in
+that run, not an accumulating log), so what `query observed` reports always has a stated source.
+"""
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+
+from aletheore.evidence import _atomic_write_text
+
+from .mapper import build_observations
+from .otlp import ReadReport, read_spans
+
+SCHEMA_VERSION = 1
+FILE_NAME = "otel-traces.json"
+
+FORMAT = {
+    "read": "OTLP JSON traces (file exporter, one export per line or one document); HTTP server spans; old and stable HTTP attribute names",
+    "not_read": "OTLP protobuf, Jaeger, Zipkin; metrics and logs; non-HTTP server spans (gRPC, messaging)",
+}
+
+
+class TraceStoreError(Exception):
+    pass
+
+
+def store_path(repo: Path) -> Path:
+    return Path(repo) / ".aletheore" / FILE_NAME
+
+
+def ingest(repo: Path, evidence: dict, sources: list[Path]) -> dict:
+    """Read, map and store. Returns the stored document. Raises TraceStoreError when nothing usable was read."""
+    report = ReadReport()
+    observations = build_observations(evidence, read_spans(sources, report))
+    if report.spans == 0:
+        detail = []
+        if report.not_otlp_json:
+            detail.append(f"{len(report.not_otlp_json)} file(s) held no `resourceSpans` (not OTLP JSON traces)")
+        if report.unreadable_files:
+            detail.append(f"{len(report.unreadable_files)} file(s) could not be parsed as JSON")
+        if report.files == 0:
+            detail.append("no .json, .jsonl or .ndjson files found")
+        raise TraceStoreError("no spans read: " + ("; ".join(detail) or "the files held no spans"))
+    doc = {
+        "schema_version": SCHEMA_VERSION,
+        "ingested_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "sources": [str(p) for p in sources],
+        "format": FORMAT,
+        "read": {
+            "files": report.files, "exports": report.exports, "spans": report.spans,
+            "skipped_lines": report.skipped_lines,
+            "not_otlp_json": report.not_otlp_json, "unreadable_files": report.unreadable_files,
+        },
+        **observations,
+    }
+    path = store_path(repo)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _atomic_write_text(path, json.dumps(doc, indent=1) + "\n")
+    return doc
+
+
+def load(repo: Path) -> dict | None:
+    """The stored observations, or None when nothing has been ingested. A file this version cannot read is an error."""
+    path = store_path(repo)
+    if not path.exists():
+        return None
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise TraceStoreError(f"{path} is unreadable ({exc}); re-run `aletheore ingest-traces`") from exc
+    if not isinstance(doc, dict) or doc.get("schema_version") != SCHEMA_VERSION:
+        raise TraceStoreError(f"{path} was written by a different version; re-run `aletheore ingest-traces`")
+    return doc

@@ -4,7 +4,7 @@
   "path": "/",
   "framework": "gin",
   "file": "main.go",
-  "line": 57,
+  "line": 58,
   "handler": "index",
   "unresolved": false,
   "note": null
@@ -14,8 +14,18 @@
   "path": "/health",
   "framework": "gin",
   "file": "main.go",
-  "line": 58,
+  "line": 59,
   "handler": "health",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/users/me",
+  "framework": "gin",
+  "file": "main.go",
+  "line": 60,
+  "handler": "me",
   "unresolved": false,
   "note": null
  },
@@ -24,7 +34,7 @@
   "path": "/users/:id",
   "framework": "gin",
   "file": "main.go",
-  "line": 59,
+  "line": 61,
   "handler": "getUser",
   "unresolved": false,
   "note": null
@@ -34,7 +44,7 @@
   "path": "/users/:id/posts/:pid",
   "framework": "gin",
   "file": "main.go",
-  "line": 60,
+  "line": 62,
   "handler": "userPost",
   "unresolved": false,
   "note": null
@@ -44,7 +54,7 @@
   "path": "/users/:id/posts/:pid",
   "framework": "gin",
   "file": "main.go",
-  "line": 61,
+  "line": 63,
   "handler": "userPost",
   "unresolved": false,
   "note": null
@@ -54,7 +64,7 @@
   "path": "/files/*name",
   "framework": "gin",
   "file": "main.go",
-  "line": 62,
+  "line": 64,
   "handler": "getFile",
   "unresolved": false,
   "note": null
@@ -64,7 +74,7 @@
   "path": "/orders",
   "framework": "gin",
   "file": "main.go",
-  "line": 63,
+  "line": 65,
   "handler": "createOrder",
   "unresolved": false,
   "note": null
@@ -74,7 +84,7 @@
   "path": "/api/v1/items",
   "framework": "gin",
   "file": "main.go",
-  "line": 65,
+  "line": 67,
   "handler": "listItems",
   "unresolved": false,
   "note": null
@@ -84,7 +94,7 @@
   "path": "/api/v1/items/:id",
   "framework": "gin",
   "file": "main.go",
-  "line": 66,
+  "line": 68,
   "handler": "getItem",
   "unresolved": false,
   "note": null
