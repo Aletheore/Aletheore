@@ -100,12 +100,15 @@ def path_segments(path: str) -> tuple[str, ...]:
     return tuple(p for p in (path or "").split("?", 1)[0].split("/") if p != "")
 
 
-def matches(shape: Shape, path: tuple[str, ...]) -> bool:
+def matches(shape: Shape, path: tuple[str, ...], strict_rest: bool = False) -> bool:
+    """Whether a concrete path fits the template. A trailing catch-all matches nothing at all in some frameworks
+    (Gin `*name`, Spring `{*name}`, Express 4 `*`) and needs at least one segment in others (Express 5 and Koa 3
+    `*name`); `strict_rest` takes the second reading, for callers that cannot know which one applies."""
     segs = shape.segments
     for i, seg in enumerate(segs):
         kind = seg[0]
         if kind == "rest":
-            return True
+            return not strict_rest or len(path) > i
         if i >= len(path):
             return False
         value = path[i]

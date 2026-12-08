@@ -19,7 +19,7 @@ function userPost(req, res) { res.json({ user: req.params.uid, post: req.params.
 function createOrder(req, res) { res.status(201).json({ created: true }); }
 function listItems(req, res) { res.json({ items: [] }); }
 function getItem(req, res) { res.json({ id: req.params.id }); }
-function getFile(req, res) { res.json({ name: req.params[0] }); }
+function getFile(req, res) { res.json({ name: req.params.name }); }
 
 app.get("/", stamp("/", "index"), index);
 app.get("/health", stamp("/health", "health"), health);
@@ -27,7 +27,7 @@ app.get("/users/me", stamp("/users/me", "me"), me);
 app.get("/users/:id", stamp("/users/:id", "getUser"), getUser);
 app.get("/users/:uid/posts/:pid", stamp("/users/:uid/posts/:pid", "userPost"), userPost);
 app.delete("/users/:uid/posts/:pid", stamp("/users/:uid/posts/:pid", "userPost"), userPost);
-app.get("/files/*", stamp("/files/*", "getFile"), getFile);
+app.get("/files/*name", stamp("/files/*name", "getFile"), getFile);
 app.post("/orders", stamp("/orders", "createOrder"), createOrder);
 
 const router = express.Router();

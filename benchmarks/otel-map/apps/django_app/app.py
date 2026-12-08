@@ -1,4 +1,5 @@
 import os
+import secrets
 import sys
 
 import django
@@ -7,7 +8,7 @@ from django.core.management import execute_from_command_line
 
 if not settings.configured:
     settings.configure(
-        DEBUG=False, ALLOWED_HOSTS=["*"], ROOT_URLCONF="urls", SECRET_KEY="x",
+        DEBUG=False, ALLOWED_HOSTS=["*"], ROOT_URLCONF="urls", SECRET_KEY=secrets.token_hex(16),
         MIDDLEWARE=["app.TruthMiddleware"],
     )
 

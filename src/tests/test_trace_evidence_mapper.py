@@ -205,3 +205,11 @@ def test_code_filepath_must_match_on_a_directory_boundary():
     idx = SymbolIndex(_ev([], modules))
     assert idx.from_code_attributes(_span(code_function="index", code_filepath="/srv/legacy_views.py")) is None
     assert idx.from_code_attributes(_span(code_function="index", code_filepath="/srv/app/views.py"))["file"] == "views.py"
+
+
+def test_path_inference_does_not_guess_whether_an_empty_catch_all_matches():
+    assert _map(_span(path="/files/")).status == "unmapped"  # Express 5: 404; Gin: served. The span does not say.
+    assert _map(_span(path="/files/a/b")).endpoint.data["handler"] == "get_file"
+    # With a route attribute the framework did say, so the empty catch-all is believed.
+    m = _map(_span(route="/files/<path:name>", path="/files/"))
+    assert (m.status, m.confidence, m.endpoint.data["handler"]) == ("mapped", "exact", "get_file")

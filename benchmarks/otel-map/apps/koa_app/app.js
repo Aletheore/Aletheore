@@ -32,7 +32,7 @@ router.get("/users/me", me);
 router.get("/users/:id", getUser);
 router.get("/users/:uid/posts/:pid", userPost);
 router.delete("/users/:uid/posts/:pid", userPost);
-router.get("/files/:name(.*)", getFile);
+router.get("/files/*name", getFile);
 router.post("/orders", createOrder);
 const api = new Router({ prefix: "/api/v1" });
 api.get("/items", listItems);

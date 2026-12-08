@@ -25,17 +25,17 @@ spans and the endpoint list the scanner extracted from the app's source, and is 
 | C# / ASP.NET Core | 62 | 40 | 0 | 0.0% | 0 | 0 |
 | Python / Django | 65 | 55 | 16 | 29.1% | 9 | 1 |
 | Go / Echo | 62 | 7 | 0 | 0.0% | 34 | 0 |
-| Node / Express | 62 | 50 | 7 | 14.0% | 0 | 3 |
-| Node / Express, HTTP instrumentation only | 62 | 10 | 0 | 0.0% | 0 | 36 |
+| Node / Express | 62 | 42 | 0 | 0.0% | 0 | 3 |
+| Node / Express, HTTP instrumentation only | 62 | 10 | 0 | 0.0% | 0 | 35 |
 | Python / FastAPI | 62 | 31 | 0 | 0.0% | 10 | 0 |
 | Node / Fastify | 62 | 34 | 0 | 0.0% | 8 | 3 |
 | Python / Flask | 62 | 36 | 0 | 0.0% | 0 | 3 |
 | Go / Gin | 62 | 41 | 0 | 0.0% | 0 | 0 |
-| Node / Koa | 62 | 39 | 0 | 0.0% | 0 | 7 |
+| Node / Koa | 62 | 38 | 0 | 0.0% | 0 | 7 |
 | Ruby / Rails | 62 | 30 | 0 | 0.0% | 10 | 3 |
 | Ruby / Sinatra | 62 | 41 | 0 | 0.0% | 0 | 3 |
 | Java / Spring Boot (agent) | 62 | 41 | 0 | 0.0% | 0 | 3 |
-| **All** | **809** | **455** | **23** | **5.1%** | **71** | **62** |
+| **All** | **809** | **446** | **16** | **3.6%** | **71** | **61** |
 
 **`aletheore.trace_evidence` mapper**
 
@@ -44,20 +44,20 @@ spans and the endpoint list the scanner extracted from the app's source, and is 
 | C# / ASP.NET Core | 62 | 40 | 0 | 0.0% | 0 | 0 |
 | Python / Django | 65 | 39 | 0 | 0.0% | 9 | 1 |
 | Go / Echo | 62 | 7 | 0 | 0.0% | 34 | 0 |
-| Node / Express | 62 | 46 | 0 | 0.0% | 0 | 0 |
-| Node / Express, HTTP instrumentation only | 62 | 46 | 0 | 0.0% | 0 | 0 |
+| Node / Express | 62 | 45 | 0 | 0.0% | 0 | 0 |
+| Node / Express, HTTP instrumentation only | 62 | 45 | 0 | 0.0% | 0 | 0 |
 | Python / FastAPI | 62 | 31 | 0 | 0.0% | 10 | 0 |
 | Node / Fastify | 62 | 37 | 0 | 0.0% | 8 | 0 |
 | Python / Flask | 62 | 39 | 0 | 0.0% | 0 | 0 |
 | Go / Gin | 62 | 41 | 0 | 0.0% | 0 | 0 |
-| Node / Koa | 62 | 42 | 0 | 0.0% | 0 | 4 |
+| Node / Koa | 62 | 41 | 0 | 0.0% | 0 | 4 |
 | Ruby / Rails | 62 | 33 | 0 | 0.0% | 10 | 0 |
 | Ruby / Sinatra | 62 | 44 | 0 | 0.0% | 0 | 0 |
 | Java / Spring Boot (agent) | 62 | 44 | 0 | 0.0% | 0 | 0 |
-| **All** | **809** | **489** | **0** | **0.0%** | **71** | **5** |
+| **All** | **809** | **486** | **0** | **0.0%** | **71** | **5** |
 
-The required outcome is under 2% wrong among mapped spans. Baseline: 5.1% (23 of 455).
-Mapper: 0.0% (0 of 489).
+The required outcome is under 2% wrong among mapped spans. Baseline: 3.6% (16 of 446).
+Mapper: 0.0% (0 of 486).
 Of the mapper's 76 misses, 71 are routes the scanner never listed.
 Handler names agree on 306 of 306 graded correct mappings (graded only where the framework names a handler and the scanner reports one).
 
@@ -73,6 +73,13 @@ This benchmark was built in three passes and the order matters for how far to tr
 3. **Second held-out set** (Koa, Sinatra) was written after those fixes and scored once before any miss was read:
    0 wrong. Reading the misses afterwards found a mapper gap (path-to-regexp parameters with an inline regex, `:name(.*)`) and a scorer error (apps whose
    framework gives no handler name were graded on handlers); both are fixed, and those two apps are now development apps too. The first-run output is kept in `heldout-final-run.txt`.
+
+4. **Dependency upgrade** (2026-12-08). CI's vulnerability check flagged the sample apps' pinned versions, so every app was moved to current
+   releases (Express 5, Koa 3 with `@koa/router` 15, Fastify 5.12, ASP.NET OpenTelemetry 1.21, the Java agent 2.34) and every data set was regenerated, with the
+   mapper unchanged. That found one more wrong mapping: Express 5's `/files/*name` needs at least one segment (`/files/` is a 404), while Gin, Spring
+   and Express 4 serve it, and the mapper had assumed the second reading when a span carried no route. Path inference now requires a catch-all to
+   catch something; a framework-reported route is still believed as given. The JS OpenTelemetry packages are pinned to the 0.223 family because the
+   newest SDK and instrumentation releases currently declare incompatible `@opentelemetry/api` peer ranges.
 
 No held-out app remains unread, so the figures in the table above are development-set figures. The honest claim is the first-run
 numbers: 3 wrong on the first held-out set (before fixes), 0 wrong on the second (before fixes). Fresh held-out apps should be added before

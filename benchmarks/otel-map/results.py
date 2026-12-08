@@ -98,6 +98,13 @@ This benchmark was built in three passes and the order matters for how far to tr
    0 wrong. Reading the misses afterwards found a mapper gap (path-to-regexp parameters with an inline regex, `:name(.*)`) and a scorer error (apps whose
    framework gives no handler name were graded on handlers); both are fixed, and those two apps are now development apps too. The first-run output is kept in `heldout-final-run.txt`.
 
+4. **Dependency upgrade** (2026-12-08). CI's vulnerability check flagged the sample apps' pinned versions, so every app was moved to current
+   releases (Express 5, Koa 3 with `@koa/router` 15, Fastify 5.12, ASP.NET OpenTelemetry 1.21, the Java agent 2.34) and every data set was regenerated, with the
+   mapper unchanged. That found one more wrong mapping: Express 5's `/files/*name` needs at least one segment (`/files/` is a 404), while Gin, Spring
+   and Express 4 serve it, and the mapper had assumed the second reading when a span carried no route. Path inference now requires a catch-all to
+   catch something; a framework-reported route is still believed as given. The JS OpenTelemetry packages are pinned to the 0.223 family because the
+   newest SDK and instrumentation releases currently declare incompatible `@opentelemetry/api` peer ranges.
+
 No held-out app remains unread, so the figures in the table above are development-set figures. The honest claim is the first-run
 numbers: 3 wrong on the first held-out set (before fixes), 0 wrong on the second (before fixes). Fresh held-out apps should be added before
 the mapper changes materially.

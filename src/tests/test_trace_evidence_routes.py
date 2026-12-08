@@ -96,3 +96,10 @@ def test_optional_parameter_marker_does_not_truncate_the_template():
 
 def test_non_string_template_is_none():
     assert parse_template(None) is None
+
+
+def test_strict_rest_requires_something_for_the_catch_all_to_catch():
+    shape = parse_template("/files/*name")
+    assert matches(shape, path_segments("/files"))  # Gin, Spring and Express 4 serve this
+    assert not matches(shape, path_segments("/files/"), strict_rest=True)  # Express 5 and Koa 3 do not
+    assert matches(shape, path_segments("/files/a"), strict_rest=True)

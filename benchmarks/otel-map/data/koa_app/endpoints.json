@@ -61,7 +61,7 @@
  },
  {
   "method": "GET",
-  "path": "/files/:name(.*)",
+  "path": "/files/*name",
   "framework": "express",
   "file": "app.js",
   "line": 35,

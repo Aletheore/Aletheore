@@ -96,7 +96,9 @@ def map_endpoint(span: Span, endpoints: list[Endpoint], emits_routes: bool = Fal
         return Mapping("unmapped", reason="no_route_or_path" if not route else "no_matching_endpoint")
     if emits_routes and not route and not note:
         return Mapping("unmapped", reason="no_route_matched")
-    fits = [e for e in endpoints if e.shape is not None and matches(e.shape, path)]
+    # The framework did not say which route matched, so a catch-all must have something to catch: whether
+    # `/files/` reaches `/files/*name` depends on the framework and version.
+    fits = [e for e in endpoints if e.shape is not None and matches(e.shape, path, strict_rest=True)]
     ok = [e for e in fits if _method_ok(e.data.get("method", ""), span.method)]
     if not ok:
         if fits:

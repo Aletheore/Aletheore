@@ -1,6 +1,6 @@
 [
  {
-  "trace_id": "978ebe1bb1444900add618dde33899bc",
+  "trace_id": "3d85084a854d4319a972ce4975f65220",
   "method": "GET",
   "path": "/",
   "status": 200,
@@ -9,7 +9,7 @@
   "file": "app.rb"
  },
  {
-  "trace_id": "7a04ab5286b54599a8230ec52a40d951",
+  "trace_id": "5a46d05f94f64f5ba6f408fc0360cf32",
   "method": "GET",
   "path": "/health",
   "status": 200,
@@ -18,7 +18,7 @@
   "file": "app.rb"
  },
  {
-  "trace_id": "606b50c1dfe140e6bdaeda83097a4828",
+  "trace_id": "deef61e8c1de4704a14d5d1474d285f1",
   "method": "HEAD",
   "path": "/health",
   "status": 200,
@@ -27,7 +27,7 @@
   "file": "app.rb"
  },
  {
-  "trace_id": "d4983824a3674119a77e631dec8709b8",
+  "trace_id": "f860e72734a246a9a6eb9da08431212e",
   "method": "GET",
   "path": "/health/",
   "status": 404,
@@ -36,7 +36,7 @@
   "file": null
  },
  {
-  "trace_id": "db72b73057a84cfd983d577e8b46fee5",
+  "trace_id": "f36eb79c5f8b42cdbd7bdf5a409b48a2",
   "method": "GET",
   "path": "/users/1",
   "status": 200,
@@ -45,7 +45,7 @@
   "file": "app.rb"
  },
  {
-  "trace_id": "1dfce2edd2d942e38191f25bdc314d79",
+  "trace_id": "1480517752e743439f575bda0ee0d51e",
   "method": "GET",
   "path": "/users/7",
   "status": 200,
@@ -54,7 +54,7 @@
   "file": "app.rb"
  },
  {
-  "trace_id": "dfcd555bc0634d3fa7e6cbe292d5803e",
+  "trace_id": "559792e010bc439396e2b77306186c5a",
   "method": "GET",
   "path": "/users/42",
   "status": 200,
@@ -63,7 +63,7 @@
   "file": "app.rb"
  },
  {
-  "trace_id": "9daa374287f743c99b82b7ed2358c36c",
+  "trace_id": "d4a2bb2b8da6434e8c6864ebfdf3309d",
   "method": "GET",
   "path": "/users/1001",
   "status": 200,
@@ -72,7 +72,7 @@
   "file": "app.rb"
  },
  {
-  "trace_id": "7f9db29fbe7b4d3f8f3926acca71267d",
+  "trace_id": "19bb828d783a41bb9c4e29572ae0620c",
   "method": "GET",
   "path": "/users/99999",
   "status": 200,
@@ -81,7 +81,7 @@
   "file": "app.rb"
  },
  {
-  "trace_id": "28a393242cb14d0d8893413f30cd4ad2",
+  "trace_id": "3ff83eabc8434d6a8ec63255e5791a14",
   "method": "GET",
   "path": "/users/3?verbose=1&x=a%2Fb",
   "status": 200,
@@ -90,7 +90,7 @@
   "file": "app.rb"
  },
  {
-  "trace_id": "f4a4dcac1a6847208e270a5e8a6c9adf",
+  "trace_id": "e0622d36e77a4c099371cc55302d02b2",
   "method": "GET",
   "path": "/users/8?verbose=1&x=a%2Fb",
   "status": 200,
@@ -99,7 +99,7 @@
   "file": "app.rb"
  },
  {
-  "trace_id": "2ead3b18333348a1b7a07122737de297",
+  "trace_id": "47c5bdfa193d490faf20706bf788406b",
   "method": "GET",
   "path": "/users/me",
   "status": 200,
@@ -108,7 +108,7 @@
   "file": "app.rb"
  },
  {
-  "trace_id": "9e9308e77dd8442c948f6d01540049bc",
+  "trace_id": "b798af933aa24e2e86bd1ba6c34d2e4b",
   "method": "GET",
   "path": "/users/abc",
   "status": 200,
@@ -117,7 +117,7 @@
   "file": "app.rb"
  },
  {
-  "trace_id": "bd4e0dfdccff4288a92c197f1b749d2f",
+  "trace_id": "5d24141d6b8b41c090838be4d474c43b",
   "method": "GET",
   "path": "/users/7.5",
   "status": 200,
@@ -126,7 +126,7 @@
   "file": "app.rb"
  },
  {
-  "trace_id": "435fe319e5234272bd8fb60e65dca009",
+  "trace_id": "9b6c7c881a624fae8083a5c9b40657bb",
   "method": "GET",
   "path": "/users/-4",
   "status": 200,
@@ -135,7 +135,7 @@
   "file": "app.rb"
  },
  {
-  "trace_id": "fba60db251604feebac85662f8528cc3",
+  "trace_id": "02ba246dca7f445fb3dc3c01712a1980",
   "method": "GET",
   "path": "/users/3/posts/9",
   "status": 200,
@@ -144,7 +144,7 @@
   "file": "app.rb"
  },
  {
-  "trace_id": "dff055f27cfd470c89c84e37d67f3ddf",
+  "trace_id": "650a8ceae2a14f399fc75c15ae851403",
   "method": "GET",
   "path": "/users/10/posts/20",
   "status": 200,
@@ -153,7 +153,7 @@
   "file": "app.rb"
  },
  {
-  "trace_id": "a17b8586b58c4ec0a200b05d49a34878",
+  "trace_id": "509432832a964f89ab0c12456c966eb7",
   "method": "GET",
   "path": "/users/ann/posts/post-1",
   "status": 200,
@@ -162,7 +162,7 @@
   "file": "app.rb"
  },
  {
-  "trace_id": "ed9d0ecede35471da8dd24664d972fe2",
+  "trace_id": "664851724dd74803a7b9ae8a8e198dc5",
   "method": "GET",
   "path": "/users/5/posts/6",
   "status": 200,
@@ -171,7 +171,7 @@
   "file": "app.rb"
  },
  {
-  "trace_id": "26bff0db5a9d43d4b5cc13acd70f4271",
+  "trace_id": "5b2a5914d2bb468b96e17de704f0457c",
   "method": "DELETE",
   "path": "/users/3/posts/9",
   "status": 200,
@@ -180,7 +180,7 @@
   "file": "app.rb"
  },
  {
-  "trace_id": "1e6d27e85e664a228daf7efe966b63ed",
+  "trace_id": "6336f36064fd4bf1ad438a174cef1186",
   "method": "DELETE",
   "path": "/users/4/posts/4",
   "status": 200,
@@ -189,7 +189,7 @@
   "file": "app.rb"
  },
  {
-  "trace_id": "35576838ddaf4e179e18832d96f164b2",
+  "trace_id": "dd4b0ae621e34951844340c6a0599525",
   "method": "PUT",
   "path": "/users/3/posts/9",
   "status": 404,
@@ -198,7 +198,7 @@
   "file": null
  },
  {
-  "trace_id": "66a5588d1344452db603529fcc93ca13",
+  "trace_id": "e757872f0edd4fa19835586ae9f3a9eb",
   "method": "GET",
   "path": "/files/a.txt",
   "status": 200,
@@ -207,7 +207,7 @@
   "file": "app.rb"
  },
  {
-  "trace_id": "fa644ef1ac5a425e997a866c26eb9a01",
+  "trace_id": "ac1e81f2cb9b483b99cbb6f4b0596084",
   "method": "GET",
   "path": "/files/a/b/c.txt",
   "status": 200,
@@ -216,7 +216,7 @@
   "file": "app.rb"
  },
  {
-  "trace_id": "7928d7e425dd48c18e82bcc5b6917b9f",
+  "trace_id": "c983d55725c14a3e9455efc735bb1ffb",
   "method": "GET",
   "path": "/files/docs/readme.md",
   "status": 200,
@@ -225,7 +225,7 @@
   "file": "app.rb"
  },
  {
-  "trace_id": "ea0fc5d1bcfc4995be384052f5d7b4b0",
+  "trace_id": "0ac7408265a24067925804fed4476a1b",
   "method": "GET",
   "path": "/files/x",
   "status": 200,
@@ -234,7 +234,7 @@
   "file": "app.rb"
  },
  {
-  "trace_id": "7bf9e9d699ab483ba846567b9d5db042",
+  "trace_id": "f513f3a83b6c4cf9bf7d197ec0a84d88",
   "method": "GET",
   "path": "/files/",
   "status": 200,
@@ -243,7 +243,7 @@
   "file": "app.rb"
  },
  {
-  "trace_id": "b6353f59ec8147ee84b22329de3393b3",
+  "trace_id": "6feb4616d1404435b827f6e9d8b003fc",
   "method": "POST",
   "path": "/orders",
   "status": 201,
@@ -252,7 +252,7 @@
   "file": "app.rb"
  },
  {
-  "trace_id": "f6620a749bca461084e2973c31ffe79d",
+  "trace_id": "2396aeaa83ee420bbbcc8810e556c8c5",
   "method": "POST",
   "path": "/orders",
   "status": 201,
@@ -261,7 +261,7 @@
   "file": "app.rb"
  },
  {
-  "trace_id": "76d6f023a87441238a1c26294a1ce141",
+  "trace_id": "d02e7e265f654949b62309c44a7c43b3",
   "method": "GET",
   "path": "/orders",
   "status": 404,
@@ -270,7 +270,7 @@
   "file": null
  },
  {
-  "trace_id": "dbf14be35fb7469b87e88a2696830463",
+  "trace_id": "9a2b52c630524c9c9898c28c4b684857",
   "method": "DELETE",
   "path": "/orders",
   "status": 404,
@@ -279,7 +279,7 @@
   "file": null
  },
  {
-  "trace_id": "41a9b2fc9b5a42f8bbfd9117a428ab52",
+  "trace_id": "eaf4c6a4edd54accbb94da15e9f8135a",
   "method": "PUT",
   "path": "/orders",
   "status": 404,
@@ -288,7 +288,7 @@
   "file": null
  },
  {
-  "trace_id": "cf18172c121a4b1ab629200a25cc0c97",
+  "trace_id": "4b8ccb81213940d7b014fe20c1db9cd1",
   "method": "GET",
   "path": "/api/v1/items",
   "status": 200,
@@ -297,7 +297,7 @@
   "file": "app.rb"
  },
  {
-  "trace_id": "2ea927cfb9cd46bba67134dabe175c2d",
+  "trace_id": "21bde1d5eda44d99b5d514a95e633a16",
   "method": "GET",
   "path": "/api/v1/items/",
   "status": 404,
@@ -306,7 +306,7 @@
   "file": null
  },
  {
-  "trace_id": "5e738bd3d7564e40a68aba7da8931ddf",
+  "trace_id": "7b3bb9981b864747a143260a52a94c5f",
   "method": "GET",
   "path": "/api/v1/items/1",
   "status": 200,
@@ -315,7 +315,7 @@
   "file": "app.rb"
  },
  {
-  "trace_id": "054047372b714d1f9ac2776d651db974",
+  "trace_id": "26f43757c0f04ed2a7edcf33829cd8a7",
   "method": "GET",
   "path": "/api/v1/items/5",
   "status": 200,
@@ -324,7 +324,7 @@
   "file": "app.rb"
  },
  {
-  "trace_id": "6fa544c9d74d41699d7e08c0877d0c2f",
+  "trace_id": "a81fa4f8f780477886a086d864ecf38a",
   "method": "GET",
   "path": "/api/v1/items/500",
   "status": 200,
@@ -333,7 +333,7 @@
   "file": "app.rb"
  },
  {
-  "trace_id": "2d08cf3668c141c1b62b71f8eb858dc8",
+  "trace_id": "388fce84fd094c0b967a859cbad1cad8",
   "method": "GET",
   "path": "/api/v1/items/x",
   "status": 200,
@@ -342,7 +342,7 @@
   "file": "app.rb"
  },
  {
-  "trace_id": "04215f57de0845e29b96ae6fdc7d0480",
+  "trace_id": "42e17a2b8c16462f911b84090608421d",
   "method": "POST",
   "path": "/api/v1/items",
   "status": 404,
@@ -351,7 +351,7 @@
   "file": null
  },
  {
-  "trace_id": "14dd3c898812410aab1df4daf3259092",
+  "trace_id": "9791d2dd7b6345eb9ea4b4ad6dfe9ebc",
   "method": "GET",
   "path": "/api/v1/nope",
   "status": 404,
@@ -360,7 +360,7 @@
   "file": null
  },
  {
-  "trace_id": "85540ffc56834560b3b58c63a245851a",
+  "trace_id": "793a4b2398564fdb98475125b1fad0ec",
   "method": "GET",
   "path": "/api/v2/items",
   "status": 404,
@@ -369,7 +369,7 @@
   "file": null
  },
  {
-  "trace_id": "2394d84dc70b4949affd2ed06258a0f3",
+  "trace_id": "f7c2f70350a64b249bfabcdd9385a62b",
   "method": "GET",
   "path": "/nope",
   "status": 404,
@@ -378,7 +378,7 @@
   "file": null
  },
  {
-  "trace_id": "dea89dee96324f7e919bc4f90ecb9844",
+  "trace_id": "5a1dd5206ed84b7ab820703778b99e94",
   "method": "GET",
   "path": "/nope/deeper/path",
   "status": 404,
@@ -387,7 +387,7 @@
   "file": null
  },
  {
-  "trace_id": "c0cdf09804bf4daba5f91773dbfee959",
+  "trace_id": "f03dc5ec96ea43c6b5a61b334d1b87c1",
   "method": "GET",
   "path": "/users",
   "status": 404,
@@ -396,7 +396,7 @@
   "file": null
  },
  {
-  "trace_id": "4d8ad841ec744797850257b5aa9c4e6b",
+  "trace_id": "f48f455c5175469b825ce13f68e9f53b",
   "method": "GET",
   "path": "/favicon.ico",
   "status": 404,
@@ -405,7 +405,7 @@
   "file": null
  },
  {
-  "trace_id": "65a4498fcded4d7f89ab2a023ee55f88",
+  "trace_id": "b0469964faa04e619820e1c0c7fbf2cf",
   "method": "GET",
   "path": "/robots.txt",
   "status": 404,
@@ -414,7 +414,7 @@
   "file": null
  },
  {
-  "trace_id": "899fa85e544d492cbdf1111192d93110",
+  "trace_id": "a4627397457c40ecad772be1f8d05ab7",
   "method": "GET",
   "path": "/health",
   "status": 200,
@@ -423,7 +423,7 @@
   "file": "app.rb"
  },
  {
-  "trace_id": "f9855da2998a498b8c9fc9461fd8127b",
+  "trace_id": "9ca2f94c639345bfa07b663faa76ddf2",
   "method": "HEAD",
   "path": "/health",
   "status": 200,
@@ -432,7 +432,7 @@
   "file": "app.rb"
  },
  {
-  "trace_id": "131f2866e9a946e9a1c201ecbbe28d70",
+  "trace_id": "5bcc7b04a8734e06b58879916254eee9",
   "method": "GET",
   "path": "/users/7",
   "status": 200,
@@ -441,7 +441,7 @@
   "file": "app.rb"
  },
  {
-  "trace_id": "b0456a39047e4c2e9d5d92029dacc91f",
+  "trace_id": "40b2d768e4ca462b84ec66d52e53cf4c",
   "method": "GET",
   "path": "/users/3/posts/9",
   "status": 200,
@@ -450,7 +450,7 @@
   "file": "app.rb"
  },
  {
-  "trace_id": "37dee482a56f41b9a44816cdb39bb0f6",
+  "trace_id": "39eb264d574541c4ba546c70f736ebbc",
   "method": "DELETE",
   "path": "/users/3/posts/9",
   "status": 200,
@@ -459,7 +459,7 @@
   "file": "app.rb"
  },
  {
-  "trace_id": "0bae6c201aaf487eb33bf2340382e2a5",
+  "trace_id": "11597f295e0b454f856993fbced63e35",
   "method": "PUT",
   "path": "/users/3/posts/9",
   "status": 404,
@@ -468,7 +468,7 @@
   "file": null
  },
  {
-  "trace_id": "797813cd69a343579e2b448e025ae3c0",
+  "trace_id": "c21bdd92408c4ebb99dbd39289e3203e",
   "method": "GET",
   "path": "/api/v1/items",
   "status": 200,
@@ -477,7 +477,7 @@
   "file": "app.rb"
  },
  {
-  "trace_id": "609a56640ff24f4dade806b9898f64f7",
+  "trace_id": "5f22d51d3c984e5b9b2517034e15ebb6",
   "method": "POST",
   "path": "/api/v1/items",
   "status": 404,
@@ -486,7 +486,7 @@
   "file": null
  },
  {
-  "trace_id": "10c18b522e2c4cc2bd132c5f68ba1fc1",
+  "trace_id": "47725238d037492c9866335f526f8200",
   "method": "GET",
   "path": "/health",
   "status": 200,
@@ -495,7 +495,7 @@
   "file": "app.rb"
  },
  {
-  "trace_id": "0b689a840a724f46bffdeb04af8d9c56",
+  "trace_id": "af08fd78e4494b54923499cbab8e71e9",
   "method": "HEAD",
   "path": "/health",
   "status": 200,
@@ -504,7 +504,7 @@
   "file": "app.rb"
  },
  {
-  "trace_id": "92d6167eff3c4af69d15432dc6b9e89d",
+  "trace_id": "0eac51cd755e4f2493f75d1263e32d93",
   "method": "GET",
   "path": "/users/7",
   "status": 200,
@@ -513,7 +513,7 @@
   "file": "app.rb"
  },
  {
-  "trace_id": "a63caa78f3874519a307c546421f4198",
+  "trace_id": "55ecc1d1b394413f92845a269f9578fc",
   "method": "GET",
   "path": "/users/3/posts/9",
   "status": 200,
@@ -522,7 +522,7 @@
   "file": "app.rb"
  },
  {
-  "trace_id": "a03568c652af473593b9be9a8a549182",
+  "trace_id": "0d80a76760d146329400da07c31ea4c2",
   "method": "DELETE",
   "path": "/users/3/posts/9",
   "status": 200,
@@ -531,7 +531,7 @@
   "file": "app.rb"
  },
  {
-  "trace_id": "da725af0b2c242809d2b2d20f6041f37",
+  "trace_id": "35ebf5286ee142058901d2e74739ef80",
   "method": "PUT",
   "path": "/users/3/posts/9",
   "status": 404,
@@ -540,7 +540,7 @@
   "file": null
  },
  {
-  "trace_id": "02634ef9e9cb4f63a1fbbb9a75b3e360",
+  "trace_id": "c1b317c41b764bc19dacae653b616908",
   "method": "GET",
   "path": "/api/v1/items",
   "status": 200,
@@ -549,7 +549,7 @@
   "file": "app.rb"
  },
  {
-  "trace_id": "642f68ac58944a8ca61dd0a9f97e0f7d",
+  "trace_id": "665cb79a8c064ed9b97dfcf4ce50ec66",
   "method": "POST",
   "path": "/api/v1/items",
   "status": 404,

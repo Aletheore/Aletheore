@@ -10,7 +10,7 @@ import json
 import os
 import signal
 import socket
-import subprocess
+import subprocess  # nosec B404 - runs the sample apps' own build and start commands
 import sys
 import time
 import urllib.error
@@ -66,13 +66,13 @@ def run_app(name: str) -> None:
     traces = out_dir / "traces.jsonl"
     traces.write_text("")
     for cmd in cfg.get("setup", []):
-        subprocess.run(cmd, cwd=app_dir, check=True)
+        subprocess.run(cmd, cwd=app_dir, check=True)  # nosec B603 - cmd is from the committed apps/*/app.json
     server = collector.serve(COLLECTOR_PORT, str(traces))
     collector_url = f"http://127.0.0.1:{COLLECTOR_PORT}"
     env = dict(os.environ, OTEL_COLLECTOR=collector_url)
     env.update({k: v.replace("{collector}", collector_url) for k, v in cfg.get("env", {}).items()})
     cmd = [c.replace("{python}", sys.executable).replace("{port}", str(cfg["port"])) for c in cfg["cmd"]]
-    proc = subprocess.Popen(cmd, cwd=app_dir, env=env)
+    proc = subprocess.Popen(cmd, cwd=app_dir, env=env)  # nosec B603 - cmd is from the committed apps/*/app.json
     truth = []
     try:
         wait_port(cfg["port"])
