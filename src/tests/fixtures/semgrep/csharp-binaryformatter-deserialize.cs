@@ -475,9 +475,190 @@ namespace Demo
 
         public object Load(Stream stream)
         {
-            // A property use is not tied to its declaration in this grammar.
-            // ok: csharp-binaryformatter-deserialize
+            // ruleid: csharp-binaryformatter-deserialize
             return Formatter.Deserialize(stream);
         }
+    }
+
+    // The three shapes from #1477: a property, a field with an initializer,
+    // and a field declared together with another.
+    public class ConstructorSettableProperty
+    {
+        public BinaryFormatter Formatter { get; set; }
+
+        public ConstructorSettableProperty(BinaryFormatter formatter) { Formatter = formatter; }
+
+        // ruleid: csharp-binaryformatter-deserialize
+        public object Go(Stream stream) => Formatter.Deserialize(stream);
+    }
+
+    public class ConstructorInitializedField
+    {
+        private BinaryFormatter _formatter = null;
+
+        public ConstructorInitializedField(BinaryFormatter formatter) { _formatter = formatter; }
+
+        // ruleid: csharp-binaryformatter-deserialize
+        public object Go(Stream stream) => _formatter.Deserialize(stream);
+    }
+
+    public class ConstructorSecondDeclarator
+    {
+        private BinaryFormatter _first, _second;
+
+        public ConstructorSecondDeclarator(BinaryFormatter formatter) { _second = formatter; }
+
+        // ruleid: csharp-binaryformatter-deserialize
+        public object Go(Stream stream) => _second.Deserialize(stream);
+    }
+
+    public class ConstructorThirdDeclarator
+    {
+        private BinaryFormatter _first, _second = null, _third;
+
+        public ConstructorThirdDeclarator(BinaryFormatter formatter) { _third = formatter; }
+
+        // ruleid: csharp-binaryformatter-deserialize
+        public object Go(Stream stream) => _third.Deserialize(stream);
+    }
+
+    public class ConstructorThisProperty
+    {
+        public BinaryFormatter Formatter { get; private set; }
+
+        public ConstructorThisProperty(BinaryFormatter formatter) { this.Formatter = formatter; }
+
+        public object Go(Stream stream)
+        {
+            // ruleid: csharp-binaryformatter-deserialize
+            return this.Formatter.Deserialize(stream);
+        }
+    }
+
+    public struct ConstructorStructProperty
+    {
+        public BinaryFormatter Formatter { get; }
+
+        public ConstructorStructProperty(BinaryFormatter formatter) { Formatter = formatter; }
+
+        // ruleid: csharp-binaryformatter-deserialize
+        public object Go(Stream stream) => Formatter.Deserialize(stream);
+    }
+
+    public class ConstructorNullableProperty
+    {
+        public BinaryFormatter? Formatter { get; set; }
+
+        public ConstructorNullableProperty(BinaryFormatter formatter) { Formatter = formatter; }
+
+        // ruleid: csharp-binaryformatter-deserialize
+        public object Go(Stream stream) => Formatter.Deserialize(stream);
+    }
+
+    public class ConstructorNullableField
+    {
+        private BinaryFormatter? _formatter;
+
+        public ConstructorNullableField(BinaryFormatter formatter) { _formatter = formatter; }
+
+        // ruleid: csharp-binaryformatter-deserialize
+        public object Go(Stream stream) => _formatter.Deserialize(stream);
+    }
+
+    public class ConstructorQualifiedInitializedField
+    {
+        private System.Runtime.Serialization.Formatters.Binary.BinaryFormatter? _formatter = null;
+
+        public ConstructorQualifiedInitializedField(BinaryFormatter formatter) { _formatter = formatter; }
+
+        // ruleid: csharp-binaryformatter-deserialize
+        public object Go(Stream stream) => _formatter.Deserialize(stream);
+    }
+
+    // A field declared below its use, as before.
+    public class ConstructorFieldDeclaredLast
+    {
+        public ConstructorFieldDeclaredLast(BinaryFormatter formatter) { _formatter = formatter; }
+
+        // ruleid: csharp-binaryformatter-deserialize
+        public object Go(Stream stream) => _formatter.Deserialize(stream);
+
+        private BinaryFormatter _formatter;
+    }
+
+    // The same shapes declared as another type of that name stay silent.
+    public class ConstructorSafeSettableProperty
+    {
+        public Custom.Safe.BinaryFormatter Formatter { get; set; }
+
+        public ConstructorSafeSettableProperty(BinaryFormatter formatter) { Formatter = formatter; }
+
+        // ok: csharp-binaryformatter-deserialize
+        public object Go(Stream stream) => Formatter.Deserialize(stream);
+    }
+
+    public class ConstructorSafeInitializedField
+    {
+        private Custom.Safe.BinaryFormatter _formatter = null;
+
+        public ConstructorSafeInitializedField(BinaryFormatter formatter) { _formatter = formatter; }
+
+        // ok: csharp-binaryformatter-deserialize
+        public object Go(Stream stream) => _formatter.Deserialize(stream);
+    }
+
+    public class ConstructorSafeSecondDeclarator
+    {
+        private Custom.Safe.BinaryFormatter _first, _second;
+
+        public ConstructorSafeSecondDeclarator(BinaryFormatter formatter) { _second = formatter; }
+
+        // ok: csharp-binaryformatter-deserialize
+        public object Go(Stream stream) => _second.Deserialize(stream);
+    }
+
+    public class ConstructorObjectProperty
+    {
+        public object Box { get; set; }
+
+        public ConstructorObjectProperty(BinaryFormatter formatter) { Box = formatter; }
+
+        // ok: csharp-binaryformatter-deserialize
+        public object Go(Stream stream) => Box.Deserialize(stream);
+    }
+
+    // Each use is judged by its own declaration.
+    public class ConstructorMixedFields
+    {
+        private BinaryFormatter _real, _spare;
+        private Custom.Safe.BinaryFormatter _safe = null;
+
+        public ConstructorMixedFields(BinaryFormatter formatter)
+        {
+            _real = formatter;
+            _safe = formatter;
+        }
+
+        // ruleid: csharp-binaryformatter-deserialize
+        public object Real(Stream stream) => _real.Deserialize(stream);
+
+        // ok: csharp-binaryformatter-deserialize
+        public object Safe(Stream stream) => _safe.Deserialize(stream);
+    }
+
+    // The BinaryFormatter property of this name is in another class.
+    public class HoldsTheRealOne
+    {
+        public BinaryFormatter Formatter { get; set; }
+    }
+
+    public class ConstructorSameNamePropertyElsewhere
+    {
+        public Custom.Safe.BinaryFormatter Formatter { get; set; }
+
+        public ConstructorSameNamePropertyElsewhere(BinaryFormatter formatter) { Formatter = formatter; }
+
+        // ok: csharp-binaryformatter-deserialize
+        public object Go(Stream stream) => Formatter.Deserialize(stream);
     }
 }

@@ -100,4 +100,10 @@ rules:
               - pattern: Psych.load($ARG, ...)
               - pattern: ::YAML.load($ARG, ...)
               - pattern: ::Psych.load($ARG, ...)
+              # load_file takes a path rather than YAML content, but on older
+              # Psych versions it has the same unsafe deserialization behaviour.
+              - pattern: YAML.load_file($ARG, ...)
+              - pattern: Psych.load_file($ARG, ...)
+              - pattern: ::YAML.load_file($ARG, ...)
+              - pattern: ::Psych.load_file($ARG, ...)
           - focus-metavariable: $ARG

@@ -114,3 +114,18 @@ def test_vue_script_lang_jsx_and_tsx_keep_imports_that_follow_jsx(tmp_path):
 
     assert "helper.js" in by_path["Jsx.vue"]["imports"]
     assert "B.js" in by_path["Tsx.vue"]["imports"]
+
+
+def test_vue_script_and_style_end_tags_may_carry_attributes(tmp_path):
+    # HTML accepts `</script foo>` and `</style bar>` as end tags, so the block still ends there and the
+    # imports inside it are kept.
+    (tmp_path / "helper.js").write_text("export function greet() { return 'hi'; }\n")
+    (tmp_path / "Odd.vue").write_text(
+        "<script>\n"
+        "import { greet } from './helper.js';\n"
+        "export default { data: () => ({ msg: greet() }) };\n"
+        "</script foo>\n"
+        "<style>p { color: red; }</style bar>\n"
+    )
+
+    assert "helper.js" in _by_path(tmp_path)["Odd.vue"]["imports"]

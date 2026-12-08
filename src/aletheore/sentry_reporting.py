@@ -162,7 +162,14 @@ def init_cli_sentry() -> None:
         dsn=_CLI_SENTRY_DSN,
         environment="production",
         release=f"aletheore-cli@{importlib.metadata.version('aletheore')}",
-        send_default_pii=False,
+        data_collection={
+            "user_info": False,
+            "cookies": {"mode": "off"},
+            "http_headers": {"request": {"mode": "off"}},
+            "http_bodies": [],
+            "url_query_params": {"mode": "off"},
+            "stack_frame_variables": False,
+        },
         before_send=_scrub_event,
         traces_sample_rate=0,
         # Auto-enabling integrations import ~100 optional framework adapters (django, flask, celery, ...) one by

@@ -31,6 +31,7 @@ MANIFEST_FILENAMES = frozenset(
         "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts",
         "gradle.lockfile",
         "Package.resolved",
+        "pubspec.lock",
         "Directory.Packages.props", "packages.lock.json",
         "mix.lock",
     }
@@ -49,6 +50,7 @@ _ECOSYSTEM_BY_MANIFEST = {
     "package.json": "npm", "requirements.txt": "PyPI", "pyproject.toml": "PyPI",
     "go.mod": "Go", "Cargo.toml": "crates.io", "pom.xml": "Maven", "Gemfile": "RubyGems",
     "composer.json": "Packagist", "build.gradle": "Maven", "build.gradle.kts": "Maven",
+    "pubspec.lock": "Pub",
 }
 
 # Directories whose manifests are never the project's own dependencies, on top

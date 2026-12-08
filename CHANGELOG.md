@@ -5,6 +5,13 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+## 0.17.0 - 2026-12-08
+
+- Added: the vulnerability check reads `pubspec.lock`, so Dart and Flutter projects are checked on their resolved packages. Only packages from the public pub.dev registry are looked up; `sdk`, `path`, `git` and private-registry packages are skipped.
+- Added: `aletheore council` has a verified `agents.json` recipe for Goose (`council/docs/usage.md`, "Recipes"), with what it does and does not lock down.
+- Changed: crash reporting now requires `sentry-sdk` 3.x. The CLI keeps personal data out of reports with the new `data_collection` settings (user info, cookies, request headers and bodies, query strings and stack-frame variables all off), the 3.x equivalent of `send_default_pii=False`.
+- Fixed: Semgrep rules report more of what they should and less of what they should not. Rust `sh -c` / `cmd /C` (builder calls around the flag, mixed `arg` and `args`, `-lc`, `/bin/sh`, builders kept in a variable), Kotlin `Runtime.exec` and `ProcessBuilder` (two false positives gone, array, `bash` and aliased forms added), Ruby `Marshal.load` (a local or parameter named `gets` or `readline` is no longer a stdin read), Ruby `YAML.load_file`, C# `BinaryFormatter` (properties, initialized fields, later declarators) and Java `ObjectInputStream` (a stream with an `ObjectInputFilter` set is not reported, unless the filter is cleared to null).
+
 ## 0.16.0 - 2026-12-07
 
 - Fixed: Sanic and Quart blueprint routes keep their framework labels instead of being reported

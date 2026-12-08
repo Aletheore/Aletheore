@@ -53,6 +53,37 @@ rules:
       - pattern: $TO = new java.io.ByteArrayInputStream($FROM)
         from: $FROM
         to: $TO
+    pattern-sanitizers:
+      # A filter set on the stream cleans the stream for the reads that follow it;
+      # `by-side-effect` is what lets the clean-up reach the variable. A filter set
+      # after the read, one set to null (which removes it), one cleared to null
+      # before a read, or one set on another stream does not clean this one.
+      # Known limit: if a stream is read safely, cleared to null, and then read
+      # again in the same scope without re-setting a filter, the second read is
+      # missed because the earlier sanitizer remains active.
+      - by-side-effect: true
+        patterns:
+          - pattern: $OIS.setObjectInputFilter(...)
+          - pattern-not: $OIS.setObjectInputFilter(null)
+          - pattern-not-inside:
+              patterns:
+                - pattern: |
+                    $OIS.setObjectInputFilter(...);
+                    ...
+                    $OIS.setObjectInputFilter(null);
+                - pattern-not: |
+                    $OIS.setObjectInputFilter(...);
+                    ...
+                    $OIS.readObject(...);
+                    ...
+                    $OIS.setObjectInputFilter(null);
+                - pattern-not: |
+                    $OIS.setObjectInputFilter(...);
+                    ...
+                    $OIS.readUnshared(...);
+                    ...
+                    $OIS.setObjectInputFilter(null);
+          - focus-metavariable: $OIS
     pattern-sinks:
       - patterns:
           - pattern-either:

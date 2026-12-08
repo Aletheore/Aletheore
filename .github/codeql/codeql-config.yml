@@ -1,0 +1,5 @@
+name: Aletheore CodeQL config
+# The Semgrep rule fixtures are deliberately vulnerable samples that the bundled rules must detect.
+# CodeQL reports each of them as a real finding, so they are left out of the scan.
+paths-ignore:
+  - src/tests/fixtures

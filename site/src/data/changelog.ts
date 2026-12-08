@@ -30,6 +30,13 @@ export type ChangelogEntry = {
  */
 export const changelogEntries: ChangelogEntry[] = [
   {
+    date: "2026-12-08",
+    title: "Aletheore 0.17.0: Dart and Flutter lockfiles checked, a Goose recipe for Council, and sharper Semgrep rules",
+    tags: ["feature"],
+    body: "Aletheore 0.17.0 is on PyPI (pip install --upgrade aletheore). The vulnerability check now reads pubspec.lock, so Dart and Flutter projects are checked on their resolved packages (public pub.dev packages only). Council has a verified agents.json recipe for Goose. Crash reporting moves to sentry-sdk 3.x with the same promise: no personal data in reports. The bundled Semgrep rules for Rust and Kotlin shell commands, Ruby Marshal and YAML loading, C# BinaryFormatter and Java ObjectInputStream find more real cases and report fewer false ones.",
+    link: { label: "Full changelog", href: "https://github.com/Aletheore/Aletheore/blob/master/CHANGELOG.md" },
+  },
+  {
     date: "2026-12-07",
     title: "Aletheore 0.16.0: more endpoints and lockfiles understood, and a doctor command",
     tags: ["feature"],
