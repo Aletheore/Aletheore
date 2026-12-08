@@ -330,6 +330,20 @@ pub fn unsafe_builder_comments_in_the_chain(user_cmd: &str) {
         .arg(user_cmd);
     let _ = command.status();
 }
+pub fn unsafe_char_literal_in_a_call(user_cmd: &str) {
+    // ruleid: rust-command-shell-c-nonliteral
+    let _ = Command::new("sh").env("A", '(').arg("-c").arg(user_cmd).status();
+}
+
+pub fn unsafe_comment_in_the_arguments_of_a_call(user_cmd: &str) {
+    // ruleid: rust-command-shell-c-nonliteral
+    let _ = Command::new("sh").env("A", /* ) */ "b").arg("-c").arg(user_cmd).status();
+}
+
+pub fn unsafe_nested_block_comment(user_cmd: &str) {
+    // ruleid: rust-command-shell-c-nonliteral
+    let _ = Command::new("sh") /* outer /* inner */ still */ .arg("-c").arg(user_cmd).status();
+}
 // The same with a fixed command, another program, or a flag of the wrong shell.
 pub fn safe_call_between_literal() {
     // ok: rust-command-shell-c-nonliteral
@@ -374,6 +388,15 @@ pub fn safe_cmd_flag_on_sh(user_arg: &str) {
     let _ = Command::new("sh").arg("/C").arg(user_arg).status();
 }
 
+pub fn safe_cmd_flag_on_sh_args(user_arg: &str) {
+    // ok: rust-command-shell-c-nonliteral
+    let _ = Command::new("sh").args(["/C", user_arg]).status();
+}
+
+pub fn safe_sh_flag_on_cmd_args(user_arg: &str) {
+    // ok: rust-command-shell-c-nonliteral
+    let _ = Command::new("cmd").args(["-c", user_arg]).status();
+}
 pub fn safe_sh_flag_on_cmd(user_arg: &str) {
     // ok: rust-command-shell-c-nonliteral
     let _ = Command::new("cmd").arg("-c").arg(user_arg).status();
