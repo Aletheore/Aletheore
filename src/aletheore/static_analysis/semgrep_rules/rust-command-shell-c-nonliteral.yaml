@@ -32,13 +32,14 @@ rules:
     # `p` is an argument list in parentheses, with nested parentheses, string
     # and char literals, and comments; `call` is a builder call other than
     # `arg` and `args`; `sh` and `cmd` are the constructor; `sh_flag` and
-    # `cmd_flag` pass the flag.
-    # Known limits: a builder handed to another function is not followed; with
-    # the builder in a variable, the two-statement form must have the flag and
-    # the command next to each other, both with `.arg`; the shell and the flag
-    # must be plain string literals (`r"sh"` is not recognised); a raw string
-    # holding a double quote in the argument list of a builder call is not
-    # allowed for.
+    # `cmd_flag` pass the flag. YAML cannot share part of a string, so each
+    # regex repeats the definitions it needs; keep the copies the same.
+    # Known limits: a builder handed to another function is not followed;
+    # `.args(&vec![..])` is not recognised; with the builder in a variable,
+    # the two-statement form must have the flag and the command next to each
+    # other, both with `.arg`; the shell and the flag must be plain string
+    # literals (`r"sh"` is not recognised); a raw string holding a double
+    # quote in the argument list of a builder call is not allowed for.
     patterns:
       - pattern-either:
           # A chain on the constructor. CHAIN is everything before the call
@@ -58,12 +59,12 @@ rules:
                       (?<w> (?: \s | //[^\n]* | (?&bc) )* )
                       (?<p> \( (?: [^()"'/] | "(?:[^"\\]|\\.)*" | '(?:[^'\\]|\\.)' | ' | //[^\n]* | (?&bc) | / | (?&p) )* \) )
                       (?<call> (?&w) \. (?&w) (?!args?\b) [A-Za-z_]\w* \s* (?&p) )
-                      (?<sh> (?:[A-Za-z_]\w*::)* Command::new \s*\(\s* "(?:(?:/usr)?/bin/)?(?:ba)?sh" \s*\) )
-                      (?<cmd> (?:[A-Za-z_]\w*::)* Command::new \s*\(\s* "cmd" \s*\) )
-                      (?<sh_flag> (?&w) \. (?&w) (?: arg \s*\(\s* "-[A-Za-z]*c" \s*\)
-                                                   | args \s*\(\s* (?:&|vec!)? \[\s* "-[A-Za-z]*c" \s*,?\s* \] \s*\) ) )
-                      (?<cmd_flag> (?&w) \. (?&w) (?: arg \s*\(\s* "/[Cc]" \s*\)
-                                                    | args \s*\(\s* (?:&|vec!)? \[\s* "/[Cc]" \s*,?\s* \] \s*\) ) )
+                      (?<sh> (?:[A-Za-z_]\w*::)* Command::new (?&w)\((?&w) "(?:(?:/usr)?/bin/)?(?:ba)?sh" (?&w)\) )
+                      (?<cmd> (?:[A-Za-z_]\w*::)* Command::new (?&w)\((?&w) "cmd" (?&w)\) )
+                      (?<sh_flag> (?&w) \. (?&w) (?: arg (?&w)\((?&w) "-[A-Za-z]*c" (?&w)\)
+                                                   | args (?&w)\((?&w) (?:&|vec!)? \[(?&w) "-[A-Za-z]*c" (?&w) ,? (?&w) \] (?&w)\) ) )
+                      (?<cmd_flag> (?&w) \. (?&w) (?: arg (?&w)\((?&w) "/[Cc]" (?&w)\)
+                                                    | args (?&w)\((?&w) (?:&|vec!)? \[(?&w) "/[Cc]" (?&w) ,? (?&w) \] (?&w)\) ) )
                     )
                     ^ (?: (?&sh) (?&call)* (?&sh_flag) | (?&cmd) (?&call)* (?&cmd_flag) ) (?&call)* \z
           # sh or bash: the flag and the command in one `args` call on the
@@ -82,7 +83,7 @@ rules:
                       (?<w> (?: \s | //[^\n]* | (?&bc) )* )
                       (?<p> \( (?: [^()"'/] | "(?:[^"\\]|\\.)*" | '(?:[^'\\]|\\.)' | ' | //[^\n]* | (?&bc) | / | (?&p) )* \) )
                       (?<call> (?&w) \. (?&w) (?!args?\b) [A-Za-z_]\w* \s* (?&p) )
-                      (?<sh> (?:[A-Za-z_]\w*::)* Command::new \s*\(\s* "(?:(?:/usr)?/bin/)?(?:ba)?sh" \s*\) )
+                      (?<sh> (?:[A-Za-z_]\w*::)* Command::new (?&w)\((?&w) "(?:(?:/usr)?/bin/)?(?:ba)?sh" (?&w)\) )
                     )
                     ^ (?&sh) (?&call)* \z
               - metavariable-regex:
@@ -100,7 +101,7 @@ rules:
                       (?<w> (?: \s | //[^\n]* | (?&bc) )* )
                       (?<p> \( (?: [^()"'/] | "(?:[^"\\]|\\.)*" | '(?:[^'\\]|\\.)' | ' | //[^\n]* | (?&bc) | / | (?&p) )* \) )
                       (?<call> (?&w) \. (?&w) (?!args?\b) [A-Za-z_]\w* \s* (?&p) )
-                      (?<cmd> (?:[A-Za-z_]\w*::)* Command::new \s*\(\s* "cmd" \s*\) )
+                      (?<cmd> (?:[A-Za-z_]\w*::)* Command::new (?&w)\((?&w) "cmd" (?&w)\) )
                     )
                     ^ (?&cmd) (?&call)* \z
               - metavariable-regex:
@@ -124,8 +125,8 @@ rules:
                       (?<w> (?: \s | //[^\n]* | (?&bc) )* )
                       (?<p> \( (?: [^()"'/] | "(?:[^"\\]|\\.)*" | '(?:[^'\\]|\\.)' | ' | //[^\n]* | (?&bc) | / | (?&p) )* \) )
                       (?<call> (?&w) \. (?&w) (?!args?\b) [A-Za-z_]\w* \s* (?&p) )
-                      (?<sh_flag> (?&w) \. (?&w) (?: arg \s*\(\s* "-[A-Za-z]*c" \s*\)
-                                                   | args \s*\(\s* (?:&|vec!)? \[\s* "-[A-Za-z]*c" \s*,?\s* \] \s*\) ) )
+                      (?<sh_flag> (?&w) \. (?&w) (?: arg (?&w)\((?&w) "-[A-Za-z]*c" (?&w)\)
+                                                   | args (?&w)\((?&w) (?:&|vec!)? \[(?&w) "-[A-Za-z]*c" (?&w) ,? (?&w) \] (?&w)\) ) )
                     )
                     ^ [A-Za-z_]\w* (?&call)* (?&sh_flag) (?&call)* \z
               # The chain starts at the variable declared above.
@@ -167,8 +168,8 @@ rules:
                       (?<w> (?: \s | //[^\n]* | (?&bc) )* )
                       (?<p> \( (?: [^()"'/] | "(?:[^"\\]|\\.)*" | '(?:[^'\\]|\\.)' | ' | //[^\n]* | (?&bc) | / | (?&p) )* \) )
                       (?<call> (?&w) \. (?&w) (?!args?\b) [A-Za-z_]\w* \s* (?&p) )
-                      (?<cmd_flag> (?&w) \. (?&w) (?: arg \s*\(\s* "/[Cc]" \s*\)
-                                                    | args \s*\(\s* (?:&|vec!)? \[\s* "/[Cc]" \s*,?\s* \] \s*\) ) )
+                      (?<cmd_flag> (?&w) \. (?&w) (?: arg (?&w)\((?&w) "/[Cc]" (?&w)\)
+                                                    | args (?&w)\((?&w) (?:&|vec!)? \[(?&w) "/[Cc]" (?&w) ,? (?&w) \] (?&w)\) ) )
                     )
                     ^ [A-Za-z_]\w* (?&call)* (?&cmd_flag) (?&call)* \z
               - metavariable-pattern:

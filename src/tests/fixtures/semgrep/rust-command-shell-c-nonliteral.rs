@@ -344,6 +344,17 @@ pub fn unsafe_nested_block_comment(user_cmd: &str) {
     // ruleid: rust-command-shell-c-nonliteral
     let _ = Command::new("sh") /* outer /* inner */ still */ .arg("-c").arg(user_cmd).status();
 }
+pub fn unsafe_comments_inside_the_parentheses(user_cmd: &str) {
+    // ruleid: rust-command-shell-c-nonliteral
+    let _ = Command::new(/* shell */ "sh").arg(/* flag */ "-c").arg(user_cmd).status();
+}
+
+pub fn unsafe_builder_comment_inside_the_parentheses(user_cmd: &str) {
+    let mut command = Command::new("sh");
+    // ruleid: rust-command-shell-c-nonliteral
+    command.arg("-c" /* flag */).arg(user_cmd);
+    let _ = command.status();
+}
 // The same with a fixed command, another program, or a flag of the wrong shell.
 pub fn safe_call_between_literal() {
     // ok: rust-command-shell-c-nonliteral
