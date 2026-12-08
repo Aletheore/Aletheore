@@ -1,0 +1,104 @@
+"""A small OTLP/HTTP trace receiver, so an exporter can be pointed at Aletheore instead of collecting files first.
+
+Accepts `POST /v1/traces` as OTLP JSON or binary protobuf (optionally gzip-compressed) and keeps the spans in memory until
+the caller asks for them. It binds to the loopback interface unless told otherwise, has no authentication, and is a
+development tool: it is not a collector (no batching to a backend, no retries, no TLS). The span buffer is capped; spans past
+the cap are refused with 429 and counted, never silently dropped.
+"""
+from __future__ import annotations
+
+import gzip
+import json
+import threading
+import zlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from .otlp import Span, _spans_of_export
+from .protobuf import decode_export
+
+MAX_BODY_BYTES = 16 * 1024 * 1024
+MAX_SPANS = 250_000
+
+
+class Buffer:
+    """Thread-safe span buffer with a cap."""
+
+    def __init__(self, max_spans: int = MAX_SPANS):
+        self.max_spans = max_spans
+        self.spans: list[Span] = []
+        self.exports = 0
+        self.dropped = 0
+        self.rejected_requests = 0
+        self._lock = threading.Lock()
+
+    def add(self, spans: list[Span]) -> bool:
+        with self._lock:
+            if len(self.spans) + len(spans) > self.max_spans:
+                self.dropped += len(spans)
+                return False
+            self.spans.extend(spans)
+            self.exports += 1
+            return True
+
+    def snapshot(self) -> tuple[list[Span], int, int]:
+        with self._lock:
+            return list(self.spans), self.exports, self.dropped
+
+
+def _read_body(handler: BaseHTTPRequestHandler) -> bytes:
+    length = int(handler.headers.get("Content-Length") or 0)
+    if length > MAX_BODY_BYTES:
+        raise OverflowError("request body too large")
+    body = handler.rfile.read(length)
+    encoding = (handler.headers.get("Content-Encoding") or "").lower()
+    if encoding in ("gzip", "x-gzip"):
+        decoder = zlib.decompressobj(16 + zlib.MAX_WBITS)
+        body = decoder.decompress(body, MAX_BODY_BYTES + 1)
+        if len(body) > MAX_BODY_BYTES or decoder.unconsumed_tail:
+            raise OverflowError("decompressed body too large")
+    elif encoding not in ("", "identity"):
+        raise ValueError(f"unsupported Content-Encoding {encoding!r}")
+    return body
+
+
+def make_server(host: str, port: int, buffer: Buffer) -> ThreadingHTTPServer:
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):  # quiet: the CLI prints its own summary
+            return
+
+        def _reply(self, code: int, body: bytes = b"", content_type: str = "application/json") -> None:
+            self.send_response(code)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_POST(self):  # noqa: N802 - http.server API
+            if self.path.split("?", 1)[0] != "/v1/traces":
+                return self._reply(404, b'{"error":"only POST /v1/traces is served"}')
+            content_type = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+            is_protobuf = content_type in ("application/x-protobuf", "application/protobuf")
+            if content_type != "application/json" and not is_protobuf:
+                return self._reply(415, b'{"error":"send application/json or application/x-protobuf"}')
+            try:
+                body = _read_body(self)
+                doc = decode_export(body) if is_protobuf else json.loads(body)
+                if not isinstance(doc, dict):
+                    raise ValueError("not an OTLP export")
+                spans = list(_spans_of_export(doc))
+            except OverflowError as exc:
+                buffer.rejected_requests += 1
+                return self._reply(413, json.dumps({"error": str(exc)}).encode())
+            except (ValueError, zlib.error, OSError) as exc:
+                buffer.rejected_requests += 1
+                return self._reply(400, json.dumps({"error": f"unreadable OTLP trace export: {exc}"}).encode())
+            if not buffer.add(spans):
+                return self._reply(429, b'{"error":"span buffer is full; restart the receiver or ingest files instead"}')
+            # An empty ExportTraceServiceResponse is zero bytes in protobuf and `{}` in JSON.
+            if is_protobuf:
+                return self._reply(200, b"", "application/x-protobuf")
+            return self._reply(200, b"{}")
+
+    server = ThreadingHTTPServer((host, port), Handler)
+    server.daemon_threads = True
+    return server

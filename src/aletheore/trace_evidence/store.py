@@ -31,6 +31,21 @@ def store_path(repo: Path) -> Path:
     return Path(repo) / ".aletheore" / FILE_NAME
 
 
+def _write(repo: Path, observations: dict, sources: list[str], read: dict) -> dict:
+    doc = {
+        "schema_version": SCHEMA_VERSION,
+        "ingested_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "sources": sources,  # names only: this file may be shared, absolute paths would leak home directories
+        "format": FORMAT,
+        "read": read,
+        **observations,
+    }
+    path = store_path(repo)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _atomic_write_text(path, json.dumps(doc, indent=1) + "\n")
+    return doc
+
+
 def ingest(repo: Path, evidence: dict, sources: list[Path]) -> dict:
     """Read, map and store. Returns the stored document. Raises TraceStoreError when nothing usable was read."""
     report = ReadReport()
@@ -44,23 +59,22 @@ def ingest(repo: Path, evidence: dict, sources: list[Path]) -> dict:
         if report.files == 0:
             detail.append("no .json, .jsonl, .ndjson, .pb or .binpb files found")
         raise TraceStoreError("no spans read: " + ("; ".join(detail) or "the files held no spans"))
-    doc = {
-        "schema_version": SCHEMA_VERSION,
-        "ingested_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "sources": [p.name for p in sources],  # names only: this file may be shared, absolute paths would leak home directories
-        "format": FORMAT,
-        "read": {
-            "files": report.files, "exports": report.exports, "spans": report.spans,
-            "skipped_lines": report.skipped_lines,
-            "not_otlp_json": [Path(f).name for f in report.not_otlp_json],
-            "unreadable_files": [Path(f).name for f in report.unreadable_files],
-        },
-        **observations,
+    read = {
+        "files": report.files, "exports": report.exports, "spans": report.spans,
+        "skipped_lines": report.skipped_lines,
+        "not_otlp_json": [Path(f).name for f in report.not_otlp_json],
+        "unreadable_files": [Path(f).name for f in report.unreadable_files],
     }
-    path = store_path(repo)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    _atomic_write_text(path, json.dumps(doc, indent=1) + "\n")
-    return doc
+    return _write(repo, observations, [p.name for p in sources], read)
+
+
+def ingest_spans(repo: Path, evidence: dict, spans: list, exports: int, dropped: int = 0) -> dict:
+    """Map and store spans that were received live rather than read from files."""
+    if not spans:
+        raise TraceStoreError("no spans received")
+    read = {"files": 0, "exports": exports, "spans": len(spans), "skipped_lines": 0, "not_otlp_json": [], "unreadable_files": [],
+            "received_live": True, "dropped_over_cap": dropped}
+    return _write(repo, build_observations(evidence, spans), ["live OTLP receiver"], read)
 
 
 def load(repo: Path) -> dict | None:

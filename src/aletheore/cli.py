@@ -3297,14 +3297,41 @@ def cycles(
     ),
 )
 def ingest_traces(
-    traces: list[str] = typer.Argument(..., help="OTLP trace file(s) or director(ies) of .json/.jsonl/.ndjson (JSON) or .pb/.binpb (protobuf) files"),
+    traces: list[str] = typer.Argument(None, help="OTLP trace file(s) or director(ies) of .json/.jsonl/.ndjson (JSON) or .pb/.binpb (protobuf) files"),
     path_option: Optional[str] = typer.Option(
         None, "--path", help="repository the traces came from, default the current directory (needs a prior `aletheore scan`)"
     ),
+    listen: Optional[int] = typer.Option(
+        None, "--listen", help="instead of files, receive OTLP/HTTP traces on this port (0 picks a free one) until ctrl-c"
+    ),
+    host: str = typer.Option("127.0.0.1", "--host", help="with --listen: interface to bind (no authentication; keep it loopback)"),
+    flush_seconds: float = typer.Option(10.0, "--flush-seconds", help="with --listen: how often to save what has arrived"),
 ) -> None:
     from aletheore.trace_evidence.store import TraceStoreError, ingest
 
     repo = Path(_resolve_path(".", path_option)).resolve()
+    if listen is not None:
+        if traces:
+            print("error: give trace files or --listen, not both", file=sys.stderr)
+            raise typer.Exit(code=1)
+        from aletheore.trace_evidence import live
+
+        evidence = _load_evidence_or_exit(repo)
+        try:
+            doc = live.run(repo, evidence, host, listen, flush_seconds)
+        except TraceStoreError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            raise typer.Exit(code=1)
+        except OSError as exc:
+            print(f"error: could not listen on {host}:{listen}: {exc}", file=sys.stderr)
+            raise typer.Exit(code=1)
+        spans = doc["spans"]
+        print(f"saved {doc['read']['spans']} spans: {spans['http_server']} HTTP server spans, {spans['mapped']} mapped, {spans['unmapped']} unmapped")
+        print("ask with: aletheore query observed [TARGET]")
+        return
+    if not traces:
+        print("error: give OTLP trace files or directories, or --listen PORT", file=sys.stderr)
+        raise typer.Exit(code=1)
     sources = [Path(t).expanduser().resolve() for t in traces]
     missing = [str(p) for p in sources if not p.exists()]
     if missing:

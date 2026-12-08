@@ -870,7 +870,7 @@ from. Ask with `aletheore query observed`.
 
 ```bash
 aletheore scan .
-aletheore ingest-traces traces.jsonl            # a file, or a directory of .json/.jsonl/.ndjson/.pb files
+aletheore ingest-traces traces.jsonl            # a file, or a directory of .json/.jsonl/.ndjson/.pb files; or --listen PORT
 aletheore query observed                        # observed and not-observed endpoints, unmapped reasons, symbols
 aletheore query observed "GET /users/7"         # a template ("GET /users/{id}") or a concrete path
 aletheore query observed handle_login           # a function by name, or FILE:NAME
@@ -879,6 +879,12 @@ aletheore query observed handle_login           # a function by name, or FILE:NA
 What it reads: OTLP JSON, as written by the OpenTelemetry file exporter (one export per line, or one document), and binary OTLP protobuf (one export per `.pb` or `.binpb` file, for example what a collector or exporter wrote with `protobuf` encoding); HTTP
 server spans, with either the older (`http.method`, `http.target`) or the stable (`http.request.method`, `url.path`)
 attribute names. What it does not read: Jaeger, Zipkin, length-delimited protobuf streams, metrics, logs, and non-HTTP server spans. A malformed protobuf file is reported as unreadable, never partly read.
+
+Instead of files, `aletheore ingest-traces --listen 4318` receives OTLP/HTTP traces (`POST /v1/traces`, JSON or protobuf, gzip accepted)
+and saves them every few seconds and on exit (ctrl-c or `kill`); point an exporter at it with
+`OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318`. It binds to the loopback interface and has no authentication, so keep it there: `--host` can
+widen it and says so. It is a development tool, not a collector: no TLS, no retries, and the span buffer is capped at 250,000 spans (further
+requests get a 429 and the count of refused spans is printed), so for long captures write files with a collector's file exporter and ingest those.
 
 With traces ingested, `aletheore query evidence-for-endpoint "GET /users/7"` also carries an `observed_traffic` block (spans, status codes) for that endpoint, and so does the `aletheore_find_evidence_for_endpoint` MCP tool.
 
