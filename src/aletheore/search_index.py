@@ -14,8 +14,6 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-import lancedb
-from lancedb.index import FTS
 from tokenizers import Tokenizer
 
 from aletheore._lazy import lazy_module
@@ -27,6 +25,9 @@ from aletheore.credentials import (
 )
 
 httpx = lazy_module("httpx")
+# Importing lancedb costs about 0.85 s (plus pyarrow), so it loads on first use:
+# a command or MCP server start that never searches or builds an index skips it.
+lancedb = lazy_module("lancedb")
 logger = logging.getLogger(__name__)
 
 FALLBACK_CHUNK_MAX_LINES = 200
@@ -1757,6 +1758,8 @@ def _write_keyword_index(index_path: Path, chunks: list[dict]) -> None:
     table = db.create_table(FTS_TABLE_NAME, data=rows, mode="overwrite")
     # Same best-effort contract as the full table's index below: without it
     # this table still exists, it just cannot answer a keyword query.
+    from lancedb.index import FTS
+
     try:
         table.create_index("text", config=FTS(), replace=True)
     except Exception as exc:  # noqa: BLE001 - any backend failure degrades, never fails the build
@@ -1903,6 +1906,8 @@ def build_index(
     #
     # Best-effort: an index that fails to build costs the exact-identifier
     # half of search, not the search itself (see _fts_candidates).
+    from lancedb.index import FTS
+
     try:
         table.create_index("text", config=FTS(), replace=True)
     except Exception:  # noqa: BLE001 - any backend failure degrades, never fails the build
