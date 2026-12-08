@@ -20,6 +20,7 @@
     "docs/**/*.md"
   ],
   "words": [
+    "pubspec",
     "Actix",
     "Micronaut",
     "Litestar",
