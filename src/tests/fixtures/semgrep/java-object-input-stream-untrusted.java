@@ -69,6 +69,41 @@ class ObjectInputStreamExamples {
         return ois.readObject();
     }
 
+    Object clearedFilterRequest(HttpServletRequest request) throws Exception {
+        ObjectInputStream ois = new ObjectInputStream(request.getInputStream());
+        ois.setObjectInputFilter(ObjectInputFilter.Config.createFilter("com.example.*;!*"));
+        ois.setObjectInputFilter(null);
+        // ruleid: java-object-input-stream-untrusted
+        return ois.readObject();
+    }
+
+    Object clearedFilterWithCastRequest(HttpServletRequest request) throws Exception {
+        ObjectInputStream ois = new ObjectInputStream(request.getInputStream());
+        ois.setObjectInputFilter(ObjectInputFilter.Config.createFilter("com.example.*;!*"));
+        ois.setObjectInputFilter((ObjectInputFilter) null);
+        // ruleid: java-object-input-stream-untrusted
+        return ois.readObject();
+    }
+
+    Object clearedFilterWithNullVarRequest(HttpServletRequest request) throws Exception {
+        ObjectInputStream ois = new ObjectInputStream(request.getInputStream());
+        ObjectInputFilter emptyFilter = null;
+        ois.setObjectInputFilter(ObjectInputFilter.Config.createFilter("com.example.*;!*"));
+        ois.setObjectInputFilter(emptyFilter);
+        // ruleid: java-object-input-stream-untrusted
+        return ois.readObject();
+    }
+
+    Object clearedFilterInBranchRequest(HttpServletRequest request, boolean drop) throws Exception {
+        ObjectInputStream ois = new ObjectInputStream(request.getInputStream());
+        ois.setObjectInputFilter(ObjectInputFilter.Config.createFilter("com.example.*;!*"));
+        if (drop) {
+            ois.setObjectInputFilter(null);
+        }
+        // ruleid: java-object-input-stream-untrusted
+        return ois.readObject();
+    }
+
     Object filterOnAnotherStreamRequest(HttpServletRequest request) throws Exception {
         ObjectInputStream filtered = new ObjectInputStream(request.getInputStream());
         ObjectInputStream other = new ObjectInputStream(request.getInputStream());
@@ -84,6 +119,33 @@ class ObjectInputStreamExamples {
         return ois.readObject();
     }
 
+    Object readBeforeCleanupNullRequest(HttpServletRequest request) throws Exception {
+        ObjectInputStream ois = new ObjectInputStream(request.getInputStream());
+        ois.setObjectInputFilter(ObjectInputFilter.Config.createFilter("com.example.*;!*"));
+        // ok: java-object-input-stream-untrusted
+        Object result = ois.readObject();
+        ois.setObjectInputFilter(null);
+        return result;
+    }
+
+    Object refilteredAfterNullRequest(HttpServletRequest request) throws Exception {
+        ObjectInputStream ois = new ObjectInputStream(request.getInputStream());
+        ois.setObjectInputFilter(ObjectInputFilter.Config.createFilter("com.example.*;!*"));
+        ois.setObjectInputFilter(null);
+        ois.setObjectInputFilter(ObjectInputFilter.Config.createFilter("com.example.*;!*"));
+        // ok: java-object-input-stream-untrusted
+        return ois.readObject();
+    }
+
+    Object otherStreamClearedRequest(HttpServletRequest request) throws Exception {
+        ObjectInputStream ois = new ObjectInputStream(request.getInputStream());
+        ObjectInputStream other = new ObjectInputStream(request.getInputStream());
+        ois.setObjectInputFilter(ObjectInputFilter.Config.createFilter("com.example.*;!*"));
+        other.setObjectInputFilter(null);
+        // ok: java-object-input-stream-untrusted
+        return ois.readObject();
+    }
+
     Object safeZipEntry(ZipFile zipFile, ZipEntry entry) throws Exception {
         try (ObjectInputStream ois = new ObjectInputStream(zipFile.getInputStream(entry))) {
             // ok: java-object-input-stream-untrusted
@@ -93,6 +155,15 @@ class ObjectInputStreamExamples {
 
     Object safeFixedFile() throws Exception {
         try (ObjectInputStream ois = new ObjectInputStream(new FileInputStream("config.ser"))) {
+            // ok: java-object-input-stream-untrusted
+            return ois.readObject();
+        }
+    }
+
+    Object safeFixedFileClearedFilter() throws Exception {
+        try (ObjectInputStream ois = new ObjectInputStream(new FileInputStream("config.ser"))) {
+            ois.setObjectInputFilter(ObjectInputFilter.Config.createFilter("com.example.*;!*"));
+            ois.setObjectInputFilter(null);
             // ok: java-object-input-stream-untrusted
             return ois.readObject();
         }
