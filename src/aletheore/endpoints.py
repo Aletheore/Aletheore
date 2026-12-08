@@ -555,7 +555,16 @@ def _tornado_pattern_to_path(pattern: str) -> str:
     """A Tornado route is a regular expression: `/items/(\\d+)$` -> `/items/{param}`, `(?P<id>[^/]+)` -> `{id}`."""
     path = pattern.lstrip("^").rstrip("$")
     path = re.sub(r"\(\?P<(\w+)>(?:[^()]|\([^()]*\))*\)", r"{\1}", path)
-    return re.sub(r"\((?:[^()]|\([^()]*\))*\)", "{param}", path)
+
+    def group(match: re.Match) -> str:
+        body = match.group(0)[1:-1]
+        if body in (r"\d+", "[0-9]+", r"\d*"):
+            return r"{param:\d+}"  # digits only: `/users/abc` is not this route
+        if body in (".*", ".+"):
+            return "{param:.*}"
+        return "{param}"
+
+    return re.sub(r"\((?:[^()]|\([^()]*\))*\)", group, path)
 
 
 def _extract_tornado_routes(root: Node, source: bytes, rel_path: str) -> list[dict]:

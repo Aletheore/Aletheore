@@ -10,3 +10,6 @@ apps/rails_app/.bundle/
 apps/echo_app/echo_app
 apps/sinatra_app/vendor/
 apps/sinatra_app/.bundle/
+apps/next_app/.next/
+apps/next_app/next-env.d.ts
+apps/laravel_app/.env

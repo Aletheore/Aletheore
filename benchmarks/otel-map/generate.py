@@ -86,6 +86,7 @@ def run_app(name: str) -> None:
                 "route": headers.get("x-truth-route"), "handler": headers.get("x-truth-handler"),
                 "file": headers.get("x-truth-file"),
             })
+        time.sleep(cfg.get("settle", 0))  # apps that exit on SIGINT without flushing need their batch interval to pass first
     finally:
         proc.send_signal(signal.SIGINT)
         try:

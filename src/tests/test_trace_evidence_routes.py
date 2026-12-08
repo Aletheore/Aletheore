@@ -112,3 +112,16 @@ def test_named_regex_parameters_are_parameters_not_literal_patterns():
     assert parse_template(r"/v/{ver:[0-9]+}/x").segments[1] == ("param", "int")
     assert parse_template(r"/a/{k:[a-z]+}").segments[1] == ("param", "")
     assert parse_template("/users/{id:int}").segments[1] == ("param", "int")  # typed form is unchanged
+
+
+def test_next_style_catch_alls_from_the_scanner_are_catch_alls():
+    assert parse_template("/files/{...name}").segments == (("lit", "files"), ("rest",))
+    assert parse_template("/files/{...name?}").segments == (("lit", "files"), ("rest",))
+    assert parse_template("/files/[...name]").key == parse_template("/files/{...name}").key  # the span's spelling and the scanner's
+
+
+def test_strict_int_accepts_digits_only_because_frameworks_disagree_about_a_minus_sign():
+    shape = parse_template("/users/{id:int}")
+    assert matches(shape, path_segments("/users/-4"))  # ASP.NET serves it, so a framework-reported route is believed
+    assert not matches(shape, path_segments("/users/-4"), strict_int=True)  # Flask, Tornado `(\\d+)` and the rest do not
+    assert matches(shape, path_segments("/users/4"), strict_int=True)

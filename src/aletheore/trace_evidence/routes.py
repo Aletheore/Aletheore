@@ -54,7 +54,7 @@ def _segment(seg: str) -> Segment:
     if seg in ("*", "**", "(.*)", ".*", "{*}", "{**}"):
         return ("rest",)
     # catch-alls: {*name} {**name} {name...} *name <path:name> [...name] [[...name]] :name*
-    if re.fullmatch(r"\{\*{1,2}[^}]*\}|\{[^}]*\.\.\.\}|\*\w+|<path:\w+>|\[\[?\.\.\.\w+\]?\]|:\w+\*|\{[^{}:]+:path\}", seg):
+    if re.fullmatch(r"\{\*{1,2}[^}]*\}|\{[^}]*\.\.\.\}|\{\.\.\.\w+\??\}|\*\w+|<path:\w+>|\[\[?\.\.\.\w+\]?\]|:\w+\*|\{[^{}:]+:path\}", seg):
         return ("rest",)
     if re.fullmatch(r"\{[^{}]*\}|<[^<>]*>|:\w+\??|\[\w+\]|\$\w+", seg):
         return ("param", _param_type(seg))
@@ -109,10 +109,11 @@ def path_segments(path: str) -> tuple[str, ...]:
     return tuple(p for p in (path or "").split("?", 1)[0].split("/") if p != "")
 
 
-def matches(shape: Shape, path: tuple[str, ...], strict_rest: bool = False) -> bool:
+def matches(shape: Shape, path: tuple[str, ...], strict_rest: bool = False, strict_int: bool = False) -> bool:
     """Whether a concrete path fits the template. A trailing catch-all matches nothing at all in some frameworks
     (Gin `*name`, Spring `{*name}`, Express 4 `*`) and needs at least one segment in others (Express 5 and Koa 3
-    `*name`); `strict_rest` takes the second reading, for callers that cannot know which one applies."""
+    `*name`); `strict_rest` takes the second reading, for callers that cannot know which one applies. Likewise `strict_int`: ASP.NET
+    `{id:int}` accepts `-4`, Flask `<int:id>` and a regex `\\d+` do not, so a caller that cannot know accepts digits only."""
     segs = shape.segments
     for i, seg in enumerate(segs):
         kind = seg[0]
@@ -123,7 +124,7 @@ def matches(shape: Shape, path: tuple[str, ...], strict_rest: bool = False) -> b
         value = path[i]
         if kind == "lit" and value.lower() != seg[1]:
             return False
-        if kind == "param" and seg[1] == "int" and not re.fullmatch(r"-?\d+", value):
+        if kind == "param" and seg[1] == "int" and not re.fullmatch(r"\d+" if strict_int else r"-?\d+", value):
             return False
         if kind == "pat" and not re.fullmatch(seg[1], value, re.IGNORECASE):
             return False

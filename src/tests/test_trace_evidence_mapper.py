@@ -236,3 +236,11 @@ def test_a_trailing_slash_the_route_does_not_declare_is_not_inferred_from_the_pa
     assert (served.status, served.confidence) == ("mapped", "path_inferred")
     slash_declared = _map(_span(path="/items/"), [_ep("GET", "/items/", "x")])
     assert slash_declared.status == "mapped"
+
+
+def test_a_negative_number_is_not_inferred_onto_an_integer_parameter_from_the_path_alone():
+    eps = [_ep("GET", "/users/<int:id>", "get_user")]
+    assert _map(_span(path="/users/-4"), eps).status == "unmapped"
+    assert _map(_span(path="/users/4"), eps).status == "mapped"
+    # when the framework names the route it is believed, even for `-4` (ASP.NET accepts a signed int)
+    assert _map(_span(route="/users/{id:int}", path="/users/-4"), eps).status == "mapped"

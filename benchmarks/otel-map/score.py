@@ -30,6 +30,8 @@ def norm_route(route: str | None) -> str | None:
     if route is None:
         return None
     route = re.sub(r"\(\?P<\w+>(?:[^()]|\([^()]*\))*\)", "{}", route).replace("^", "").replace("$", "")  # Django re_path groups
+    route = re.sub(r"\((?:[^()]|\([^()]*\))*\)", "{}", route)  # Tornado regex groups: (\d+), ([^/]+), (.*)
+    route = re.sub(r"\[\[?\.\.\.\w+\]?\]|\[\w+\]", "{}", route)  # Next.js file routes: [id], [...name], [[...name]]
     r = re.sub(r"<[^>]*>|\{[^}]*\}|:[A-Za-z_]\w*|\*[A-Za-z_]\w*|\*+", "{}", route)
     return "/" + r.strip("/").lower() if r.strip("/") else "/"
 

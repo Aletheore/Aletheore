@@ -5,11 +5,11 @@ Scores `aletheore.trace_evidence`, which maps OpenTelemetry HTTP server spans on
 
 ## How the truth is built
 
-Sixteen small applications (plus one variant) run under real OpenTelemetry instrumentation and are driven with a scripted request list
+Nineteen small applications (plus one variant) run under real OpenTelemetry instrumentation and are driven with a scripted request list
 (`apps/*/requests.json`). Each app reports, in response headers, the route pattern and handler its **own framework** dispatched to
 (`X-Truth-Route`, `X-Truth-Handler`): Flask's `url_rule`, Express's route string, Gin's `FullPath()`, ASP.NET's `RouteEndpoint`,
 Spring MVC's best-matching pattern, Rails' `route_uri_pattern`, Django's `resolver_match`, FastAPI's `scope["route"]`,
-Fastify's `routeOptions`, koa-router's `_matchedRoute`, Echo's `Path()`, Sinatra's `sinatra.route`, Laravel's `$request->route()`, Starlette's `Route.handle`, aiohttp's `match_info`, Nest's interceptor `req.route`. The driver sends each request with a
+Fastify's `routeOptions`, koa-router's `_matchedRoute`, Echo's `Path()`, Sinatra's `sinatra.route`, Laravel's `$request->route()`, Falcon's `req.uri_template`, Tornado's matched rule (a handler built from it), Next.js's route file, Starlette's `Route.handle`, aiohttp's `match_info`, Nest's interceptor `req.route`. The driver sends each request with a
 fresh W3C `traceparent` and records the headers beside the trace id, so every request has a span and a truth that share no code with
 the mapper. Spans are exported to `collector.py` over OTLP/HTTP and stored as OTLP JSON lines.
 
@@ -26,6 +26,9 @@ the mapper. Spans are exported to `collector.py` over OTLP/HTTP and stored as OT
 | `starlette_app` | `opentelemetry-instrumentation-starlette` |
 | `aiohttp_app` | `opentelemetry-instrumentation-aiohttp-server` |
 | `nest_app` | `@opentelemetry/instrumentation-http` + `-nestjs-core` |
+| `falcon_app` | `opentelemetry-instrumentation-falcon` |
+| `tornado_app` | `opentelemetry-instrumentation-tornado` |
+| `next_app` | Next.js's own server spans (`next start`), exported through a registered provider |
 | `laravel_app` | `open-telemetry/opentelemetry-auto-laravel` with the `opentelemetry` PHP extension |
 | `rails_app`, `sinatra_app` | `opentelemetry-instrumentation-rack`, `-action_pack` / `-sinatra` |
 
