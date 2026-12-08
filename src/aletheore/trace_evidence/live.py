@@ -25,6 +25,8 @@ def run(
 ) -> dict | None:
     """Serve until `stop` is set (Ctrl-C in the CLI). Writes the store every `flush_seconds` when new spans arrived and once
     more on the way out. Returns the last stored document, or None when nothing was received."""
+    if flush_seconds <= 0:
+        raise ValueError("flush_seconds must be greater than zero")
     stop = stop or threading.Event()
     buffer = Buffer(max_spans) if max_spans else Buffer()
     server = make_server(host, port, buffer)
@@ -38,7 +40,7 @@ def run(
     say(f"listening for OTLP/HTTP traces on http://{host}:{bound}/v1/traces (JSON or protobuf)")
     say(f"point an exporter at it: OTEL_EXPORTER_OTLP_ENDPOINT=http://{host}:{bound}  ctrl-c to stop and save")
     doc: dict | None = None
-    written = 0
+    written = saved_dropped = 0
     previous_term = None
     if threading.current_thread() is threading.main_thread():
         # `kill` (a service manager stopping the process) saves what arrived, like ctrl-c does
@@ -46,9 +48,9 @@ def run(
     try:
         while not stop.wait(flush_seconds):
             spans, exports, dropped = buffer.snapshot()
-            if len(spans) != written:
+            if len(spans) != written or dropped != saved_dropped:
                 doc = ingest_spans(repo, evidence, spans, exports, dropped)
-                written = len(spans)
+                written, saved_dropped = len(spans), dropped
                 say(f"  saved {written} spans so far")
     except KeyboardInterrupt:
         pass
@@ -58,7 +60,7 @@ def run(
         server.shutdown()
         server.server_close()
     spans, exports, dropped = buffer.snapshot()
-    if spans and len(spans) != written:
+    if spans and (len(spans) != written or dropped != saved_dropped):
         doc = ingest_spans(repo, evidence, spans, exports, dropped)
     if dropped:
         say(f"warning: {dropped} span(s) were refused because the buffer was full")

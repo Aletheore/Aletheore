@@ -3311,6 +3311,9 @@ def ingest_traces(
 
     repo = Path(_resolve_path(".", path_option)).resolve()
     if listen is not None:
+        if flush_seconds <= 0:
+            print("error: --flush-seconds must be greater than zero", file=sys.stderr)
+            raise typer.Exit(code=1)
         if traces:
             print("error: give trace files or --listen, not both", file=sys.stderr)
             raise typer.Exit(code=1)

@@ -1,6 +1,7 @@
 """The live OTLP/HTTP receiver: real sockets on an ephemeral loopback port."""
 import gzip
 import json
+import sys
 import threading
 import urllib.error
 import urllib.request
@@ -143,6 +144,7 @@ def test_cli_flag_combinations(tmp_path):
     assert neither.exit_code == 1 and "--listen" in neither.output
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="os.kill(SIGTERM) hard-terminates a Windows process; ctrl-c is the way to stop it there")
 def test_sigterm_saves_what_arrived_like_ctrl_c(tmp_path):
     """A service manager stops a process with SIGTERM: the spans received so far must still be written."""
     import os
@@ -167,3 +169,88 @@ def test_sigterm_saves_what_arrived_like_ctrl_c(tmp_path):
     assert doc["read"]["spans"] == 1
     assert [(e["method"], e["path"]) for e in load(repo)["endpoints"]] == [("GET", "/health")]
     assert signal.getsignal(signal.SIGTERM) is not None  # the previous handler was restored
+
+
+def _raw(port, request: bytes, timeout=3):
+    import socket
+
+    with socket.create_connection(("127.0.0.1", port), timeout=timeout) as s:
+        s.sendall(request)
+        s.settimeout(timeout)
+        return s.recv(4096).split(b"\r\n", 1)[0]
+
+
+def test_a_negative_or_garbage_content_length_is_a_400_not_a_hang(served):
+    url, buffer = served
+    port = int(url.split(":")[2].split("/")[0])
+    head = b"POST /v1/traces HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\n"
+    assert b"400" in _raw(port, head + b"Content-Length: -1\r\n\r\n")
+    assert b"400" in _raw(port, head + b"Content-Length: abc\r\n\r\n")
+    assert buffer.spans == []
+
+
+def test_a_chunked_body_is_read(served):
+    url, buffer = served
+    port = int(url.split(":")[2].split("/")[0])
+    body = json.dumps(_json_export()).encode()
+    half = len(body) // 2
+    chunks = b"".join(b"%x\r\n%s\r\n" % (len(c), c) for c in (body[:half], body[half:])) + b"0\r\n\r\n"
+    head = b"POST /v1/traces HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n"
+    assert b"200" in _raw(port, head + chunks)
+    assert len(buffer.spans) == 1
+    assert b"400" in _raw(port, head + b"zz\r\n")  # an invalid chunk size
+
+
+def test_a_body_that_parses_but_is_not_an_export_gets_a_400_not_a_dropped_connection(served):
+    url, buffer = served
+    assert _post(url, b"[" * 100000 + b"]" * 100000, "application/json")[0] == 400  # RecursionError in the JSON parser
+    assert _post(url, json.dumps({"resourceSpans": [{"scopeSpans": [{"spans": ["not a span", {"attributes": 5}]}]}]}).encode(), "application/json")[0] in (200, 400)
+    assert _post(url, json.dumps({"resourceSpans": 7}).encode(), "application/json")[0] in (200, 400)
+    assert _post(url, json.dumps(_json_export()).encode(), "application/json")[0] == 200  # still serving
+
+
+def test_the_receiver_binds_ipv6_loopback():
+    import socket
+
+    if not socket.has_ipv6:
+        pytest.skip("no IPv6")
+    try:
+        server = make_server("::1", 0, Buffer())
+    except OSError:
+        pytest.skip("IPv6 loopback unavailable here")
+    server.server_close()
+    assert server.address_family == socket.AF_INET6
+
+
+def test_a_flush_interval_of_zero_is_refused(tmp_path):
+    repo = _scanned_repo(tmp_path)
+    from aletheore.cli import _load_evidence_or_exit
+
+    with pytest.raises(ValueError):
+        live.run(repo, _load_evidence_or_exit(repo), "127.0.0.1", 0, flush_seconds=0, stop=threading.Event(), say=lambda _m: None)
+    out = CliRunner().invoke(app, ["ingest-traces", "--listen", "0", "--flush-seconds", "0", "--path", str(repo)])
+    assert out.exit_code == 1 and "greater than zero" in out.output
+
+
+def test_refusals_after_the_last_save_still_reach_the_stored_count(tmp_path):
+    from aletheore.cli import _load_evidence_or_exit
+
+    repo = _scanned_repo(tmp_path)
+    evidence = _load_evidence_or_exit(repo)
+    stop, ports, result = threading.Event(), [], {}
+
+    def go():
+        result["doc"] = live.run(repo, evidence, "127.0.0.1", 0, flush_seconds=0.05, stop=stop, say=lambda _m: None,
+                                 on_ready=ports.append, max_spans=1)
+
+    t = threading.Thread(target=go)
+    t.start()
+    while not ports:
+        threading.Event().wait(0.02)
+    url = f"http://127.0.0.1:{ports[0]}/v1/traces"
+    assert _post(url, json.dumps(_json_export()).encode(), "application/json")[0] == 200
+    threading.Event().wait(0.3)  # the first span is saved
+    assert _post(url, json.dumps(_json_export()).encode(), "application/json")[0] == 429
+    stop.set()
+    t.join(10)
+    assert load(repo)["read"]["dropped_over_cap"] == 1

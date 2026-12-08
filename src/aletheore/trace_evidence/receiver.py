@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import socket
 import threading
 import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -45,11 +46,41 @@ class Buffer:
             return list(self.spans), self.exports, self.dropped
 
 
+def _read_chunked(handler: BaseHTTPRequestHandler) -> bytes:
+    """A `Transfer-Encoding: chunked` body (the Node exporter sends one), with the same size cap."""
+    out = bytearray()
+    while True:
+        size_line = handler.rfile.readline(64).split(b";", 1)[0].strip()
+        try:
+            size = int(size_line, 16)
+        except ValueError as exc:
+            raise ValueError("invalid chunk size") from exc
+        if size < 0:
+            raise ValueError("invalid chunk size")
+        if size == 0:
+            while handler.rfile.readline(64).strip():  # optional trailers, up to the blank line
+                pass
+            return bytes(out)
+        if len(out) + size > MAX_BODY_BYTES:
+            raise OverflowError("request body too large")
+        out += handler.rfile.read(size)
+        handler.rfile.readline(4)  # the CRLF after the chunk
+
+
 def _read_body(handler: BaseHTTPRequestHandler) -> bytes:
-    length = int(handler.headers.get("Content-Length") or 0)
-    if length > MAX_BODY_BYTES:
-        raise OverflowError("request body too large")
-    body = handler.rfile.read(length)
+    if "chunked" in (handler.headers.get("Transfer-Encoding") or "").lower():
+        body = _read_chunked(handler)
+    else:
+        raw = handler.headers.get("Content-Length")
+        try:
+            length = int(raw) if raw is not None else 0
+        except ValueError as exc:
+            raise ValueError("invalid Content-Length") from exc
+        if length < 0:
+            raise ValueError("invalid Content-Length")  # read(-1) would wait for the connection to close
+        if length > MAX_BODY_BYTES:
+            raise OverflowError("request body too large")
+        body = handler.rfile.read(length)
     encoding = (handler.headers.get("Content-Encoding") or "").lower()
     if encoding in ("gzip", "x-gzip"):
         decoder = zlib.decompressobj(16 + zlib.MAX_WBITS)
@@ -89,7 +120,7 @@ def make_server(host: str, port: int, buffer: Buffer) -> ThreadingHTTPServer:
             except OverflowError as exc:
                 buffer.rejected_requests += 1
                 return self._reply(413, json.dumps({"error": str(exc)}).encode())
-            except (ValueError, zlib.error, OSError) as exc:
+            except Exception as exc:  # noqa: BLE001 - whatever a hostile or malformed body raises (RecursionError, TypeError...) is a 400
                 buffer.rejected_requests += 1
                 return self._reply(400, json.dumps({"error": f"unreadable OTLP trace export: {exc}"}).encode())
             if not buffer.add(spans):
@@ -99,6 +130,8 @@ def make_server(host: str, port: int, buffer: Buffer) -> ThreadingHTTPServer:
                 return self._reply(200, b"", "application/x-protobuf")
             return self._reply(200, b"{}")
 
-    server = ThreadingHTTPServer((host, port), Handler)
-    server.daemon_threads = True
-    return server
+    class Server(ThreadingHTTPServer):
+        address_family = socket.AF_INET6 if ":" in host else socket.AF_INET
+        daemon_threads = True
+
+    return Server((host, port), Handler)
