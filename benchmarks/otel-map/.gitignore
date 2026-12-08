@@ -13,3 +13,5 @@ apps/sinatra_app/.bundle/
 apps/next_app/.next/
 apps/next_app/next-env.d.ts
 apps/laravel_app/.env
+apps/actix_app/target/
+apps/fiber_app/fiber_app

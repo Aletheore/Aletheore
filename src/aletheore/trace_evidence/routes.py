@@ -39,8 +39,15 @@ _INT_BODIES = ("\\d+", "[0-9]+", "\\d*")
 _NAMED_REGEX = re.compile(r"\{\w+:([^{}]*[\\\[\]()*+?.^$|][^{}]*)\}")  # aiohttp/Echo-style `{id:\d+}`, `{name:.*}`
 
 
+_HONO_PARAM = re.compile(r":\w+\{(.+)\}\??")  # Hono `:id{[0-9]+}`, `:path{.+}`
+
+
 def _segment(seg: str) -> Segment:
     seg = _unwrap(seg)
+    hono = _HONO_PARAM.fullmatch(seg)
+    if hono:
+        body = hono.group(1)
+        return ("rest",) if body in _REST_BODIES else ("param", "int" if body in _INT_BODIES else "")
     named = _NAMED_REGEX.fullmatch(seg)
     if named:
         body = named.group(1)
@@ -96,7 +103,7 @@ def parse_template(template: str) -> Shape | None:
     segments = []
     parts = [p for p in text.split("/") if p != ""]
     for i, part in enumerate(parts):
-        if not re.fullmatch(r":\w+\(.*\)[?*+]?", part) and not _NAMED_REGEX.fullmatch(part):  # these keep their own regex; others may be re_path remnants
+        if not re.fullmatch(r":\w+\(.*\)[?*+]?", part) and not _NAMED_REGEX.fullmatch(part) and not _HONO_PARAM.fullmatch(part):  # these keep their own regex; others may be re_path remnants
             part = part.replace("[^/]+", "{}").replace("[^/]*", "{}").replace("\\d+", "{}")
         seg = _segment(part)
         if seg[0] == "rest" and i != len(parts) - 1:

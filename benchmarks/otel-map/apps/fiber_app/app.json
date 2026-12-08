@@ -1,0 +1,1 @@
+{"port": 5128, "cmd": ["./fiber_app", "{port}"], "setup": [["go", "build", "-o", "fiber_app", "."]]}

@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from .otlp import Span
 from .routes import Shape, matches, parse_template, path_segments, specificity
@@ -256,8 +256,26 @@ def route_emitters(spans: list[Span]) -> set[tuple[str, str]]:
     return {(s.service, s.scope) for s in spans if s.is_http_server and s.route.strip()}
 
 
+def _is_root_catch_all(shape: Shape | None) -> bool:
+    return shape is not None and tuple(shape.segments) == (("rest",),)
+
+
+def uninformative_scopes(spans: list[Span], endpoints: list[Endpoint]) -> set[tuple[str, str]]:
+    """(service, scope) pairs whose every reported `http.route` is a bare root catch-all (`/*`) that no listed endpoint
+    declares. That is the route of a middleware or the instrumentation's own span (`@hono/otel` starts its span before
+    routing), not the outcome of dispatch, so it says nothing about which handler ran."""
+    routes: dict[tuple[str, str], set[str]] = {}
+    for s in spans:
+        if s.is_http_server and s.route.strip():
+            routes.setdefault((s.service, s.scope), set()).add(s.route.strip())
+    declared = any(_is_root_catch_all(e.shape) for e in endpoints)
+    return {key for key, seen in routes.items() if not declared and all(_is_root_catch_all(parse_template(r)) for r in seen)}
+
+
 def map_spans(spans: list[Span], endpoints: list[Endpoint]) -> list[Mapping | None]:
     """One mapping per span, in order; None for spans that are not HTTP server spans."""
+    quiet = uninformative_scopes(spans, endpoints)
+    spans = [replace(s, route="") if (s.service, s.scope) in quiet and s.is_http_server else s for s in spans]
     emitters = route_emitters(spans)
     return [map_endpoint(s, endpoints, (s.service, s.scope) in emitters) if s.is_http_server else None for s in spans]
 

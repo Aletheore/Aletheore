@@ -125,3 +125,11 @@ def test_strict_int_accepts_digits_only_because_frameworks_disagree_about_a_minu
     assert matches(shape, path_segments("/users/-4"))  # ASP.NET serves it, so a framework-reported route is believed
     assert not matches(shape, path_segments("/users/-4"), strict_int=True)  # Flask, Tornado `(\\d+)` and the rest do not
     assert matches(shape, path_segments("/users/4"), strict_int=True)
+
+
+def test_hono_regex_parameters_keep_their_constraint():
+    digits = parse_template("/users/:id{[0-9]+}")
+    assert digits.segments == (("lit", "users"), ("param", "int"))
+    assert matches(digits, path_segments("/users/12")) and not matches(digits, path_segments("/users/abc"))
+    assert parse_template("/files/:path{.+}").segments == (("lit", "files"), ("rest",))
+    assert parse_template("/api/:id{\\d+}/x").segments[1] == ("param", "int")

@@ -244,3 +244,29 @@ def test_a_negative_number_is_not_inferred_onto_an_integer_parameter_from_the_pa
     assert _map(_span(path="/users/4"), eps).status == "mapped"
     # when the framework names the route it is believed, even for `-4` (ASP.NET accepts a signed int)
     assert _map(_span(route="/users/{id:int}", path="/users/-4"), eps).status == "mapped"
+
+
+def test_a_scope_that_only_ever_reports_a_root_catch_all_is_not_taken_at_its_word():
+    # @hono/otel starts its span before routing, so every span says http.route=/*, whatever handler ran.
+    eps = [_ep("GET", "/health", "health"), _ep("GET", "/users/<int:id>", "get_user")]
+    spans = [_span(route="/*", path="/health"), _span(route="/*", path="/users/7"), _span(route="/*", path="/nope")]
+    for s in spans:
+        s.service, s.scope = "svc", "hono"
+    got = map_spans(spans, index_endpoints(_ev(eps)))
+    assert [m.status for m in got] == ["mapped", "mapped", "unmapped"]  # the path decides, strictly
+    assert got[0].confidence == "path_inferred"
+
+
+def test_a_declared_catch_all_route_is_still_believed():
+    eps = [_ep("GET", "/*", "not_found"), _ep("GET", "/health", "health")]
+    spans = [_span(route="/*", path="/anything")]
+    spans[0].service, spans[0].scope = "svc", "hono"
+    assert map_spans(spans, index_endpoints(_ev(eps)))[0].endpoint.data["handler"] == "not_found"
+
+
+def test_a_scope_that_also_reports_real_routes_keeps_its_catch_all_spans_as_they_were():
+    eps = [_ep("GET", "/health", "health")]
+    spans = [_span(route="/health", path="/health"), _span(route="/*", path="/health")]
+    for s in spans:
+        s.service, s.scope = "svc", "lib"
+    assert [m.status for m in map_spans(spans, index_endpoints(_ev(eps)))] == ["mapped", "unmapped"]  # `/*` names no endpoint, and is not ignored here

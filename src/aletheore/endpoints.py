@@ -2730,6 +2730,17 @@ def _actix_route_method(node: Node, source: bytes) -> tuple[str | None, str]:
     return method, handler
 
 
+def _actix_guard_methods(calls: list[tuple[str, Node]], source: bytes) -> list[str]:
+    """HTTP methods named by `.guard(guard::Get())` / `guard::Any(guard::Get()).or(guard::Post())` on a resource."""
+    methods: list[str] = []
+    for field, args in calls:
+        if field == "guard" and "Not(" not in _actix_text(args, source):  # `guard::Not(guard::Get())` is everything but GET
+            for found in re.findall(r"\b(Get|Post|Put|Delete|Patch|Head|Options)\s*\(\s*\)", _actix_text(args, source)):
+                if found.upper() not in methods:
+                    methods.append(found.upper())
+    return methods
+
+
 def _actix_join(prefix: str, path: str) -> str:
     joined = (prefix.rstrip("/") + "/" + path.lstrip("/")) if path else prefix
     return joined or "/"
@@ -2793,7 +2804,9 @@ def _extract_actix_routes(root: Node, source: bytes, rel_path: str) -> list[dict
                 method, handler = _actix_route_method(named[0], source)
                 emit(method, resource, handler, named[0])
             elif field == "to" and resource is not None and named:
-                emit(None, resource, _actix_text(named[0], source), named[0])
+                guarded = _actix_guard_methods(calls, source)
+                for method in guarded or [None]:  # `.guard(guard::Get()).to(h)` serves GET only
+                    emit(method, resource, _actix_text(named[0], source), named[0])
             elif field in ("service", "configure") and named:
                 for arg in named:
                     if arg.type == "call_expression":
