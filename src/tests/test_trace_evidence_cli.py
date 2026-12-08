@@ -171,3 +171,15 @@ def test_two_endpoints_with_the_same_method_path_and_file_are_told_apart_by_line
     shifted = {"repository": {"api_endpoints": {"endpoints": [{"method": "GET", "path": "/items", "file": "r.py", "line": 14}]}, "modules": []}}
     (row,) = find_observed(stored, shifted, "GET /items")["matches"]
     assert row["observed"] and row["spans"] == 4
+
+
+def test_endpoint_code_evidence_carries_observed_traffic_only_once_traces_are_ingested(repo, tmp_path):
+    before = runner.invoke(app, ["query", "evidence-for-endpoint", "GET /health", "--path", str(repo)])
+    assert before.exit_code == 0, before.output
+    assert "observed_traffic" not in before.output
+    traces = _traces(tmp_path / "t.jsonl", [_server_span("GET", "/health", "/health"), _server_span("GET", "/health", "/health", 500)])
+    assert runner.invoke(app, ["ingest-traces", str(traces), "--path", str(repo)]).exit_code == 0
+    after = runner.invoke(app, ["query", "evidence-for-endpoint", "GET /health", "--path", str(repo)])
+    assert after.exit_code == 0, after.output
+    traffic = json.loads(after.output)["observed_traffic"]
+    assert (traffic["observed"], traffic["spans"], traffic["status_codes"]) == (True, 2, {"200": 1, "500": 1})

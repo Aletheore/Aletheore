@@ -103,3 +103,12 @@ def test_strict_rest_requires_something_for_the_catch_all_to_catch():
     assert matches(shape, path_segments("/files"))  # Gin, Spring and Express 4 serve this
     assert not matches(shape, path_segments("/files/"), strict_rest=True)  # Express 5 and Koa 3 do not
     assert matches(shape, path_segments("/files/a"), strict_rest=True)
+
+
+def test_named_regex_parameters_are_parameters_not_literal_patterns():
+    # aiohttp / Echo style `{name:regex}`
+    assert parse_template(r"/users/{user_id:\d+}").segments == (("lit", "users"), ("param", "int"))
+    assert parse_template("/files/{name:.*}").segments == (("lit", "files"), ("rest",))
+    assert parse_template(r"/v/{ver:[0-9]+}/x").segments[1] == ("param", "int")
+    assert parse_template(r"/a/{k:[a-z]+}").segments[1] == ("param", "")
+    assert parse_template("/users/{id:int}").segments[1] == ("param", "int")  # typed form is unchanged

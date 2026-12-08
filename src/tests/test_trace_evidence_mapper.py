@@ -213,3 +213,26 @@ def test_path_inference_does_not_guess_whether_an_empty_catch_all_matches():
     # With a route attribute the framework did say, so the empty catch-all is believed.
     m = _map(_span(route="/files/<path:name>", path="/files/"))
     assert (m.status, m.confidence, m.endpoint.data["handler"]) == ("mapped", "exact", "get_file")
+
+
+def test_a_route_printed_without_its_regex_still_names_the_endpoint_that_has_one():
+    # aiohttp prints `/files/{name}` for a route declared `/files/{name:.*}`
+    eps = [_ep("GET", "/files/{name:.*}", "get_file"), _ep("GET", "/health", "health")]
+    m = _map(_span(route="/files/{name}", path="/files/a/b"), eps)
+    assert (m.status, m.confidence, m.endpoint.data["handler"]) == ("mapped", "template", "get_file")
+
+
+def test_the_relaxed_route_match_is_not_used_when_two_endpoints_fit():
+    eps = [_ep("GET", "/files/{name:.*}", "a", line=1), _ep("GET", "/files/*rest", "b", line=2)]
+    assert _map(_span(route="/files/{name}", path="/files/a"), eps).status == "ambiguous"
+
+
+def test_a_trailing_slash_the_route_does_not_declare_is_not_inferred_from_the_path():
+    # Starlette answers `/items/` for a route declared `/items` with a redirect; the span's route is only a mount prefix
+    eps = [_ep("GET", "/api/v1/items", "list_items")]
+    redirect = _map(_span(route="/api/v1", path="/api/v1/items/", status=307), eps)
+    assert redirect.status == "unmapped"
+    served = _map(_span(route="/api/v1", path="/api/v1/items", status=200), eps)
+    assert (served.status, served.confidence) == ("mapped", "path_inferred")
+    slash_declared = _map(_span(path="/items/"), [_ep("GET", "/items/", "x")])
+    assert slash_declared.status == "mapped"

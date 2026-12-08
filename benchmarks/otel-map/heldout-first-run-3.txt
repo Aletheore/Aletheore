@@ -1,0 +1,10 @@
+Held-out set 3 first run, before any miss was read (2026-12-08)
+commit: c53143a2 (working tree, mapper unchanged since set 2)
+mapper: baseline
+aiohttp_app      requests=62 correct=39 wrong=0 missed=23 no_span=0 | wrong/mapped=0.0% | handler 17/17 (+0 unavailable)
+nest_app         requests=62 correct=27 wrong=0 missed=35 no_span=0 | wrong/mapped=0.0% | handler 10/10 (+0 unavailable)
+starlette_app    requests=62 correct=53 wrong=0 missed=9 no_span=0 | wrong/mapped=0.0% | handler 31/31 (+0 unavailable)
+mapper: trace_evidence
+aiohttp_app      requests=62 correct=44 wrong=0 missed=18 no_span=0 | wrong/mapped=0.0% | handler 22/22 (+0 unavailable)
+nest_app         requests=62 correct=62 wrong=0 missed=0 no_span=0 | wrong/mapped=0.0% | handler 45/45 (+0 unavailable)
+starlette_app    requests=62 correct=61 wrong=1 missed=0 no_span=0 | wrong/mapped=2.4% | handler 40/40 (+0 unavailable)

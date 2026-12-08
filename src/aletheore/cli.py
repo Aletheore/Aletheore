@@ -1268,6 +1268,17 @@ def _query(
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
+    if kind == "evidence-for-endpoint" and isinstance(result, dict):
+        from aletheore.trace_evidence.query import traffic_for_endpoint
+        from aletheore.trace_evidence.store import TraceStoreError, load as load_traces
+
+        try:
+            traffic = traffic_for_endpoint(load_traces(repo), evidence, result.get("evidence_path"))
+        except TraceStoreError:
+            traffic = None  # an unreadable trace file must not break the code-evidence answer
+        if traffic is not None:
+            result["observed_traffic"] = traffic
+
     if kind.startswith("evidence-for-"):
         from aletheore.query import evidence_target_not_found_message
 
@@ -2323,7 +2334,7 @@ _COMMAND_PROMPTS = {
     "usages": ["Symbol to find usages of"],
     "dependents": ["File to find dependents of"],
     "tests-for": ["File to find candidate tests for"],
-    "ingest-traces": ["OTLP JSON trace file or directory (run `aletheore scan` first)"],
+    "ingest-traces": ["OTLP trace file (JSON or protobuf) or directory (run `aletheore scan` first)"],
 }
 _COMMAND_HELP = ("mcp", "council")
 
@@ -3286,13 +3297,13 @@ def cycles(
 @app.command(
     name="ingest-traces",
     help=(
-        "read OpenTelemetry OTLP JSON trace files, map their HTTP spans onto the scanned endpoints and symbols, "
+        "read OpenTelemetry OTLP trace files (JSON or protobuf), map their HTTP spans onto the scanned endpoints and symbols, "
         "and store what real traffic reached; then ask with `aletheore query observed`, "
         "e.g. aletheore ingest-traces traces.jsonl"
     ),
 )
 def ingest_traces(
-    traces: list[str] = typer.Argument(..., help="OTLP JSON trace file(s) or director(ies) of .json/.jsonl/.ndjson files"),
+    traces: list[str] = typer.Argument(..., help="OTLP trace file(s) or director(ies) of .json/.jsonl/.ndjson (JSON) or .pb/.binpb (protobuf) files"),
     path_option: Optional[str] = typer.Option(
         None, "--path", help="repository the traces came from, default the current directory (needs a prior `aletheore scan`)"
     ),
@@ -3322,7 +3333,7 @@ def ingest_traces(
     if doc["read"]["skipped_lines"]:
         print(f"  skipped {doc['read']['skipped_lines']} line(s) that were not valid JSON")
     for name in doc["read"]["not_otlp_json"]:
-        print(f"  not OTLP JSON traces: {name}")
+        print(f"  not OTLP traces: {name}")
     for name in doc["read"]["unreadable_files"]:
         print(f"  could not read: {name}")
     print("ask with: aletheore query observed [TARGET]")

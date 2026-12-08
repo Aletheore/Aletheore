@@ -1,6 +1,8 @@
 """`aletheore query observed`: was this endpoint or symbol reached by the ingested traces?"""
 from __future__ import annotations
 
+import re
+
 from .mapper import _method_ok, _slashless
 from .routes import matches, parse_template, path_segments
 
@@ -160,3 +162,22 @@ def find_observed(stored: dict | None, evidence: dict, target: str | None) -> di
         h = seen.get((d["file"], d["name"]))
         rows.append({**d, "observed": h is not None, "spans": h["spans"] if h else 0, **({"via": h["via"]} if h else {})})
     return {**_header(stored), "target": target, "kind": "symbol", "matches": rows[:_LIMIT]}
+
+
+def traffic_for_endpoint(stored: dict | None, evidence: dict, evidence_path: str | None) -> dict | None:
+    """What ingested traffic did to the endpoint at `repository.api_endpoints.endpoints[N]`, for the code-evidence
+    answer about that endpoint. None when no traces were ingested or the path names no endpoint."""
+    if stored is None or not evidence_path:
+        return None
+    m = re.fullmatch(r"repository\.api_endpoints\.endpoints\[(\d+)\]", evidence_path)
+    endpoints = _evidence_endpoints(evidence)
+    if not m or int(m.group(1)) >= len(endpoints):
+        return None
+    row = _endpoint_row(endpoints[int(m.group(1))], _Lookup(stored, endpoints).hit(endpoints[int(m.group(1))]))
+    return {
+        "observed": row["observed"],
+        "spans": row["spans"],
+        "status_codes": row.get("status_codes", {}),
+        "ingested_at": stored.get("ingested_at"),
+        "note": "Not observed means the ingested traffic did not reach it; it is not evidence the code is unused.",
+    }

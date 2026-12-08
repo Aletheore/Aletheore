@@ -18,8 +18,8 @@ SCHEMA_VERSION = 1
 FILE_NAME = "otel-traces.json"
 
 FORMAT = {
-    "read": "OTLP JSON traces (file exporter, one export per line or one document); HTTP server spans; old and stable HTTP attribute names",
-    "not_read": "OTLP protobuf, Jaeger, Zipkin; metrics and logs; non-HTTP server spans (gRPC, messaging)",
+    "read": "OTLP traces as JSON (file exporter, one export per line or one document) or binary protobuf (one export per .pb/.binpb file); HTTP server spans; old and stable HTTP attribute names",
+    "not_read": "Jaeger, Zipkin, length-delimited protobuf streams; metrics and logs; non-HTTP server spans (gRPC, messaging)",
 }
 
 
@@ -38,11 +38,11 @@ def ingest(repo: Path, evidence: dict, sources: list[Path]) -> dict:
     if report.spans == 0:
         detail = []
         if report.not_otlp_json:
-            detail.append(f"{len(report.not_otlp_json)} file(s) held no `resourceSpans` (not OTLP JSON traces)")
+            detail.append(f"{len(report.not_otlp_json)} file(s) held no `resourceSpans` (not OTLP traces)")
         if report.unreadable_files:
             detail.append(f"{len(report.unreadable_files)} file(s) could not be parsed as JSON")
         if report.files == 0:
-            detail.append("no .json, .jsonl or .ndjson files found")
+            detail.append("no .json, .jsonl, .ndjson, .pb or .binpb files found")
         raise TraceStoreError("no spans read: " + ("; ".join(detail) or "the files held no spans"))
     doc = {
         "schema_version": SCHEMA_VERSION,

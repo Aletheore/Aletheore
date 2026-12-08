@@ -7,8 +7,11 @@ from pathlib import Path
 from typing import Iterator
 from urllib.parse import urlsplit
 
+from .protobuf import decode_export
+
 _SERVER_KINDS = {2, "2", "SPAN_KIND_SERVER", "SERVER"}
-_SUFFIXES = {".json", ".jsonl", ".ndjson"}
+_SUFFIXES = {".json", ".jsonl", ".ndjson", ".pb", ".binpb"}
+_PROTOBUF_SUFFIXES = {".pb", ".binpb"}
 
 
 @dataclass
@@ -135,7 +138,14 @@ def _spans_of_export(doc: dict) -> Iterator[Span]:
 
 
 def _documents(path: Path, report: ReadReport) -> Iterator[dict]:
-    """One export per line when the file is NDJSON, otherwise the whole file as one document."""
+    """One export per line when the file is NDJSON, otherwise the whole file as one document. A `.pb` or `.binpb` file
+    is one binary protobuf export."""
+    if path.suffix.lower() in _PROTOBUF_SUFFIXES:
+        try:
+            yield decode_export(path.read_bytes())
+        except ValueError:
+            report.unreadable_files.append(str(path))
+        return
     with path.open(encoding="utf-8-sig", errors="replace") as fh:
         first = fh.readline()
         while first and not first.strip():  # a leading blank line does not make the file one document

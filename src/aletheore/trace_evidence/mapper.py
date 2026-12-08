@@ -70,6 +70,22 @@ def _pick(cands: list[Endpoint], confidence: str, note: str = "") -> Mapping:
     return Mapping("ambiguous", confidence, "multiple_candidates", candidates=cands, note=note)
 
 
+def _relaxed_key(shape) -> tuple:
+    """The shape's key with a trailing catch-all read as one parameter."""
+    key = shape.key
+    return key[:-1] + (("param",),) if key and key[-1] == ("rest",) else key
+
+
+def _relaxed(endpoints: list[Endpoint], rshape, span: Span) -> list[Endpoint]:
+    """Endpoints whose shape equals the route's once a trailing catch-all is read as one parameter."""
+    return [e for e in endpoints if e.shape is not None and _relaxed_key(e.shape) == rshape.key and _method_ok(e.data.get("method", ""), span.method)]
+
+
+def _slash_agrees(request_path: str, declared: str) -> bool:
+    asked = (request_path or "").split("?", 1)[0]
+    return len(asked) <= 1 or len(declared or "") <= 1 or asked.endswith("/") == declared.endswith("/")
+
+
 def map_endpoint(span: Span, endpoints: list[Endpoint], emits_routes: bool = False) -> Mapping:
     """`emits_routes`: this span's service and instrumentation set `http.route` on other server spans, so a span
     without one reached no route (a 404 or 405) and its path must not be matched to an endpoint."""
@@ -82,6 +98,11 @@ def map_endpoint(span: Span, endpoints: list[Endpoint], emits_routes: bool = Fal
     if route:
         rshape = parse_template(route)
         if rshape is not None and path is not None and not matches(rshape, path):
+            # An instrumentation that prints a route without its regex constraints (aiohttp `/files/{name}` for
+            # `/files/{name:.*}`) reads as a contradiction for a multi-segment path; the endpoint it names still fits.
+            relaxed = [e for e in _relaxed(endpoints, rshape, span) if e.shape is not None and matches(e.shape, path)]
+            if relaxed:
+                return _pick(relaxed, "template")
             note, route, rshape = "route_contradicts_path", "", None
     else:
         rshape = None
@@ -90,6 +111,9 @@ def map_endpoint(span: Span, endpoints: list[Endpoint], emits_routes: bool = Fal
         if same:
             exact = [e for e in same if _slashless(e.data.get("path", "")) == _slashless(route)]
             return _pick(exact or same, "exact" if exact else "template")
+        relaxed = _relaxed(endpoints, rshape, span)
+        if relaxed:
+            return _pick(relaxed, "template")
         # The instrumentation named a route the evidence does not have: report that, never guess from the path.
         return Mapping("unmapped", reason="no_matching_endpoint")
     if path is None:
@@ -100,6 +124,9 @@ def map_endpoint(span: Span, endpoints: list[Endpoint], emits_routes: bool = Fal
     # `/files/` reaches `/files/*name` depends on the framework and version.
     fits = [e for e in endpoints if e.shape is not None and matches(e.shape, path, strict_rest=True)]
     ok = [e for e in fits if _method_ok(e.data.get("method", ""), span.method)]
+    # `/items/` for a route declared `/items` (or the reverse) is a redirect or a 404 in many frameworks and
+    # served in others; the path alone cannot say which, so only an agreeing trailing slash is inferred.
+    ok = [e for e in ok if _slash_agrees(span.path, e.data.get("path", ""))]
     if not ok:
         if fits:
             return Mapping("unmapped", reason="method_mismatch", note=note)

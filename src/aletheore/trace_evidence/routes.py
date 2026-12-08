@@ -34,8 +34,17 @@ def _param_type(seg: str) -> str:
     return "int" if declared.split("(")[0].lower() in _INT_TYPES else ""
 
 
+_REST_BODIES = (".*", ".+", "[^]*", "[\\s\\S]*", "[\\s\\S]+")
+_INT_BODIES = ("\\d+", "[0-9]+", "\\d*")
+_NAMED_REGEX = re.compile(r"\{\w+:([^{}]*[\\\[\]()*+?.^$|][^{}]*)\}")  # aiohttp/Echo-style `{id:\d+}`, `{name:.*}`
+
+
 def _segment(seg: str) -> Segment:
     seg = _unwrap(seg)
+    named = _NAMED_REGEX.fullmatch(seg)
+    if named:
+        body = named.group(1)
+        return ("rest",) if body in _REST_BODIES else ("param", "int" if body in _INT_BODIES else "")
     inline = re.fullmatch(r":\w+\((.*)\)[?*+]?", seg)  # path-to-regexp: :name(.*) or :id(\d+)
     if inline:
         body = inline.group(1)
@@ -87,7 +96,7 @@ def parse_template(template: str) -> Shape | None:
     segments = []
     parts = [p for p in text.split("/") if p != ""]
     for i, part in enumerate(parts):
-        if not re.fullmatch(r":\w+\(.*\)[?*+]?", part):  # `:id(\d+)` keeps its own regex; others may be re_path remnants
+        if not re.fullmatch(r":\w+\(.*\)[?*+]?", part) and not _NAMED_REGEX.fullmatch(part):  # these keep their own regex; others may be re_path remnants
             part = part.replace("[^/]+", "{}").replace("[^/]*", "{}").replace("\\d+", "{}")
         seg = _segment(part)
         if seg[0] == "rest" and i != len(parts) - 1:

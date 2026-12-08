@@ -5,11 +5,11 @@ Scores `aletheore.trace_evidence`, which maps OpenTelemetry HTTP server spans on
 
 ## How the truth is built
 
-Twelve small applications (plus one variant) run under real OpenTelemetry instrumentation and are driven with a scripted request list
+Fifteen small applications (plus one variant) run under real OpenTelemetry instrumentation and are driven with a scripted request list
 (`apps/*/requests.json`). Each app reports, in response headers, the route pattern and handler its **own framework** dispatched to
 (`X-Truth-Route`, `X-Truth-Handler`): Flask's `url_rule`, Express's route string, Gin's `FullPath()`, ASP.NET's `RouteEndpoint`,
 Spring MVC's best-matching pattern, Rails' `route_uri_pattern`, Django's `resolver_match`, FastAPI's `scope["route"]`,
-Fastify's `routeOptions`, koa-router's `_matchedRoute`, Echo's `Path()`, Sinatra's `sinatra.route`. The driver sends each request with a
+Fastify's `routeOptions`, koa-router's `_matchedRoute`, Echo's `Path()`, Sinatra's `sinatra.route`, Starlette's `Route.handle`, aiohttp's `match_info`, Nest's interceptor `req.route`. The driver sends each request with a
 fresh W3C `traceparent` and records the headers beside the trace id, so every request has a span and a truth that share no code with
 the mapper. Spans are exported to `collector.py` over OTLP/HTTP and stored as OTLP JSON lines.
 
@@ -23,6 +23,9 @@ the mapper. Spans are exported to `collector.py` over OTLP/HTTP and stored as OT
 | `gin_app`, `echo_app` | `otelgin`, `otelecho` |
 | `spring_app` | the OpenTelemetry Java agent, unmodified |
 | `aspnet_app` | `OpenTelemetry.Instrumentation.AspNetCore` |
+| `starlette_app` | `opentelemetry-instrumentation-starlette` |
+| `aiohttp_app` | `opentelemetry-instrumentation-aiohttp-server` |
+| `nest_app` | `@opentelemetry/instrumentation-http` + `-nestjs-core` |
 | `rails_app`, `sinatra_app` | `opentelemetry-instrumentation-rack`, `-action_pack` / `-sinatra` |
 
 PHP/Laravel is not covered: its auto-instrumentation needs a native extension that is not a plain package install.
@@ -52,3 +55,5 @@ python scan_endpoints.py                         # rewrites data/<app>/endpoints
 
 `generate.py` runs each app's `setup` commands (`npm install`, `go build`, `mvn package`, `dotnet build`, `bundle install`) itself.
 `src/tests/test_otel_map_benchmark.py` re-scores the committed data in CI, so a mapper regression fails without running any app.
+
+Known upstream limit: `@opentelemetry/instrumentation-fastify` is deprecated in favour of `@fastify/otel`, but `@fastify/otel` 1.0.2 needs `@opentelemetry/api` 1.10 while the current `sdk-trace-node` needs a version below 1.10, so npm cannot install them together. Switch when the ranges agree.

@@ -129,3 +129,45 @@ def test_ndjson_with_leading_blank_lines_and_a_bom_is_still_ndjson(tmp_path):
     report = ReadReport()
     assert len(list(read_spans([f], report))) == 2
     assert report.unreadable_files == []
+
+
+# --- binary protobuf -------------------------------------------------------------------------------------------
+
+from pathlib import Path as _P
+
+from aletheore.trace_evidence.protobuf import decode_export
+
+_FIXTURE = _P(__file__).parent / "data" / "otlp_traces.pb"  # written by the real opentelemetry-proto encoder
+
+
+def test_a_protobuf_export_written_by_the_real_encoder_reads_like_json():
+    report = ReadReport()
+    spans = list(read_spans([_FIXTURE], report))
+    server, db = spans
+    assert (server.method, server.route, server.path, server.status) == ("GET", "/users/{id}", "/users/7", 200)
+    assert (server.service, server.scope, server.is_server) == ("orders", "demo.http", True)
+    assert (server.code_function, server.code_filepath) == ("get_user", "app.py")
+    assert (server.start_ns, server.end_ns) == (1_700_000_000_000_000_000, 1_700_000_000_050_000_000)
+    assert not db.is_http_server
+    assert (report.exports, report.spans, report.unreadable_files) == (1, 2, [])
+
+
+def test_protobuf_attribute_types_decode():
+    doc = decode_export(_FIXTURE.read_bytes())
+    attrs = flatten_attributes(doc["resourceSpans"][0]["scopeSpans"][0]["spans"][0]["attributes"])
+    assert attrs["ratio"] == 0.5 and attrs["flag"] is True and attrs["neg"] == -5 and attrs["http.response.status_code"] == 200
+
+
+def test_malformed_protobuf_is_unreadable_not_guessed(tmp_path):
+    good = _FIXTURE.read_bytes()
+    for name, data in {"truncated.pb": good[:-7], "garbage.pb": b"\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff", "empty.pb": b"", "other.binpb": b"\x08\x01"}.items():
+        f = tmp_path / name
+        f.write_bytes(data)
+        report = ReadReport()
+        assert list(read_spans([f], report)) == [], name
+        assert report.unreadable_files == [str(f)], name
+
+
+def test_a_directory_picks_up_protobuf_files(tmp_path):
+    (tmp_path / "a.pb").write_bytes(_FIXTURE.read_bytes())
+    assert len(list(read_spans([tmp_path]))) == 2

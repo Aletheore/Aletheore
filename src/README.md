@@ -870,15 +870,17 @@ from. Ask with `aletheore query observed`.
 
 ```bash
 aletheore scan .
-aletheore ingest-traces traces.jsonl            # a file, or a directory of .json/.jsonl/.ndjson files
+aletheore ingest-traces traces.jsonl            # a file, or a directory of .json/.jsonl/.ndjson/.pb files
 aletheore query observed                        # observed and not-observed endpoints, unmapped reasons, symbols
 aletheore query observed "GET /users/7"         # a template ("GET /users/{id}") or a concrete path
 aletheore query observed handle_login           # a function by name, or FILE:NAME
 ```
 
-What it reads: OTLP JSON, as written by the OpenTelemetry file exporter (one export per line, or one document); HTTP
+What it reads: OTLP JSON, as written by the OpenTelemetry file exporter (one export per line, or one document), and binary OTLP protobuf (one export per `.pb` or `.binpb` file, for example what a collector or exporter wrote with `protobuf` encoding); HTTP
 server spans, with either the older (`http.method`, `http.target`) or the stable (`http.request.method`, `url.path`)
-attribute names. What it does not read: OTLP protobuf, Jaeger, Zipkin, metrics, logs, and non-HTTP server spans.
+attribute names. What it does not read: Jaeger, Zipkin, length-delimited protobuf streams, metrics, logs, and non-HTTP server spans. A malformed protobuf file is reported as unreadable, never partly read.
+
+With traces ingested, `aletheore query evidence-for-endpoint "GET /users/7"` also carries an `observed_traffic` block (spans, status codes) for that endpoint.
 
 Each span is mapped onto the scanned endpoint list by `http.route` (compared across frameworks: `<int:id>`, `:id`, `{id}`
 and `{id:int}` are the same route) or, when a service's instrumentation never sets a route, by its concrete path. A span
