@@ -1,6 +1,6 @@
 # Fixture for ruby-yaml-unsafe-load-untrusted and ruby-yaml-load-untrusted.
-# Lines marked `# ruleid:` must be reported by that rule; `# ok:` lines must
-# stay silent for every rule in the file.
+# Expected findings are labeled with comments; negative examples stay silent
+# for every rule in the file.
 
 def unsafe_load_from_params
   # ruleid: ruby-yaml-unsafe-load-untrusted
@@ -55,6 +55,31 @@ end
 def plain_load_from_request
   # ruleid: ruby-yaml-load-untrusted
   ::YAML.load(request.raw_post)
+end
+
+def plain_load_file_from_params
+  # ruleid: ruby-yaml-load-untrusted
+  YAML.load_file(params[:path])
+end
+
+def plain_psych_load_file_from_request
+  # ruleid: ruby-yaml-load-untrusted
+  Psych.load_file(request.path)
+end
+
+def plain_load_file_through_the_top_level_constant
+  # ruleid: ruby-yaml-load-untrusted
+  ::YAML.load_file(params[:qualified_path])
+end
+
+def plain_psych_load_file_through_the_top_level_constant
+  # ruleid: ruby-yaml-load-untrusted
+  ::Psych.load_file(request.path)
+end
+
+def plain_load_file_a_literal_path
+  # ok: ruby-yaml-load-untrusted
+  YAML.load_file("config.yml")
 end
 
 def safe_load_from_params
