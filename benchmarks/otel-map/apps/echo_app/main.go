@@ -7,6 +7,7 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/labstack/echo/v4"
 	"go.opentelemetry.io/contrib/instrumentation/github.com/labstack/echo/otelecho"
@@ -18,12 +19,14 @@ import (
 	semconv "go.opentelemetry.io/otel/semconv/v1.26.0"
 )
 
-func index(c echo.Context) error    { return c.JSON(200, map[string]any{"ok": true}) }
-func health(c echo.Context) error   { return c.JSON(200, map[string]any{"ok": true}) }
-func me(c echo.Context) error       { return c.JSON(200, map[string]any{"me": true}) }
-func getUser(c echo.Context) error  { return c.JSON(200, map[string]any{"id": c.Param("id")}) }
-func userPost(c echo.Context) error { return c.JSON(200, map[string]any{"user": c.Param("uid"), "post": c.Param("pid")}) }
-func getFile(c echo.Context) error  { return c.JSON(200, map[string]any{"name": c.Param("*")}) }
+func index(c echo.Context) error   { return c.JSON(200, map[string]any{"ok": true}) }
+func health(c echo.Context) error  { return c.JSON(200, map[string]any{"ok": true}) }
+func me(c echo.Context) error      { return c.JSON(200, map[string]any{"me": true}) }
+func getUser(c echo.Context) error { return c.JSON(200, map[string]any{"id": c.Param("id")}) }
+func userPost(c echo.Context) error {
+	return c.JSON(200, map[string]any{"user": c.Param("uid"), "post": c.Param("pid")})
+}
+func getFile(c echo.Context) error { return c.JSON(200, map[string]any{"name": c.Param("*")}) }
 func createOrder(c echo.Context) error {
 	return c.JSON(201, map[string]any{"created": true})
 }
@@ -82,8 +85,10 @@ func main() {
 		sig := make(chan os.Signal, 1)
 		signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
 		<-sig
-		_ = srv.Shutdown(ctx)
-		_ = tp.Shutdown(ctx)
+		down, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(down)
+		_ = tp.Shutdown(down)
 		close(done)
 	}()
 	_ = srv.ListenAndServe()

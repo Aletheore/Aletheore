@@ -21,7 +21,7 @@ class Truth implements WebMvcConfigurer {
                     Object pattern = req.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE);
                     res.setHeader("X-Truth-Route", String.valueOf(pattern));
                     res.setHeader("X-Truth-Handler", hm.getMethod().getName());
-                    res.setHeader("X-Truth-File", "src/main/java/demo/");
+                    res.setHeader("X-Truth-File", "src/main/java/demo/" + hm.getBeanType().getSimpleName() + ".java");
                 }
                 return true;
             }

@@ -1,6 +1,6 @@
 [
  {
-  "trace_id": "96fed92f357a479d8160c89908cfd2c1",
+  "trace_id": "13ae7722e8e044b18c40131191786c97",
   "method": "GET",
   "path": "/",
   "status": 200,
@@ -9,7 +9,7 @@
   "file": "main.go"
  },
  {
-  "trace_id": "70f415a4e4434a4ab0b368a4613b67e0",
+  "trace_id": "835ccb3bad6f4a8daf4fd0b4f4a0da56",
   "method": "GET",
   "path": "/health",
   "status": 200,
@@ -18,7 +18,7 @@
   "file": "main.go"
  },
  {
-  "trace_id": "1600af20e26041f5897c396c5f7494fc",
+  "trace_id": "770c8a1e7f3444408cc1ac9f06811f7f",
   "method": "HEAD",
   "path": "/health",
   "status": 404,
@@ -27,7 +27,7 @@
   "file": null
  },
  {
-  "trace_id": "c2dec0c18f4044b3a973a977c12fb8d0",
+  "trace_id": "e2664b306c7d4aa38e89745617558754",
   "method": "GET",
   "path": "/health/",
   "status": 301,
@@ -36,7 +36,7 @@
   "file": null
  },
  {
-  "trace_id": "69f12ffa03fa4068bdb0fc901e48c709",
+  "trace_id": "cc79f3c1c6e646e58072c1fdd9a5bf2e",
   "method": "GET",
   "path": "/users/1",
   "status": 200,
@@ -45,7 +45,7 @@
   "file": "main.go"
  },
  {
-  "trace_id": "2f8546d077834d6194f073e5c2209a6c",
+  "trace_id": "bd08a8ca7dd544e0a6b6615c68ce09f8",
   "method": "GET",
   "path": "/users/7",
   "status": 200,
@@ -54,7 +54,7 @@
   "file": "main.go"
  },
  {
-  "trace_id": "534a92d9eab54660bb83ed312fc5e406",
+  "trace_id": "fbc19f0a5fcb45f89aa656f953f807c2",
   "method": "GET",
   "path": "/users/42",
   "status": 200,
@@ -63,7 +63,7 @@
   "file": "main.go"
  },
  {
-  "trace_id": "6ba8f8aff41b488e9ae893984d9668a3",
+  "trace_id": "603f4cf71b18417283073bd1d385559d",
   "method": "GET",
   "path": "/users/1001",
   "status": 200,
@@ -72,7 +72,7 @@
   "file": "main.go"
  },
  {
-  "trace_id": "321a3c21d6544bccaec39be2f3b619f3",
+  "trace_id": "7a6ba7c1865b4f8a979a6ec6b12f2461",
   "method": "GET",
   "path": "/users/99999",
   "status": 200,
@@ -81,7 +81,7 @@
   "file": "main.go"
  },
  {
-  "trace_id": "714ad18b866848e5a11947736797c1df",
+  "trace_id": "8f020ef6aa444487ba18132604c5ed98",
   "method": "GET",
   "path": "/users/3?verbose=1&x=a%2Fb",
   "status": 200,
@@ -90,7 +90,7 @@
   "file": "main.go"
  },
  {
-  "trace_id": "c61f7b6f70874bf4ad0997ed2ca0c6c5",
+  "trace_id": "4facd7e636ed41bcb7e457b7b3e22966",
   "method": "GET",
   "path": "/users/8?verbose=1&x=a%2Fb",
   "status": 200,
@@ -99,7 +99,7 @@
   "file": "main.go"
  },
  {
-  "trace_id": "aac2aa7f611a4a13b621702ff1d6a1d0",
+  "trace_id": "6b786d5ab48247f8b479704fe032933f",
   "method": "GET",
   "path": "/users/me",
   "status": 200,
@@ -108,7 +108,7 @@
   "file": "main.go"
  },
  {
-  "trace_id": "2c89da7b69154ab4955700a5ec7b60f1",
+  "trace_id": "bfdbf1dc35fb44549c2f7e7a3430995d",
   "method": "GET",
   "path": "/users/abc",
   "status": 200,
@@ -117,7 +117,7 @@
   "file": "main.go"
  },
  {
-  "trace_id": "fd234f1969544c4e9a6856a7f5b1642c",
+  "trace_id": "c59f7eb17c6243c38a6ca2ef77084595",
   "method": "GET",
   "path": "/users/7.5",
   "status": 200,
@@ -126,7 +126,7 @@
   "file": "main.go"
  },
  {
-  "trace_id": "03ec62751a994fa687b026de2c26dc60",
+  "trace_id": "8320626f4cfd4e789ece9c87c44a986d",
   "method": "GET",
   "path": "/users/-4",
   "status": 200,
@@ -135,7 +135,7 @@
   "file": "main.go"
  },
  {
-  "trace_id": "fc7c39f544284a07b8d3ea07d271faf9",
+  "trace_id": "3c408c4ef41143d591833eb65d111fac",
   "method": "GET",
   "path": "/users/3/posts/9",
   "status": 200,
@@ -144,7 +144,7 @@
   "file": "main.go"
  },
  {
-  "trace_id": "136d0db60d0f49d68750b1b2d0333c16",
+  "trace_id": "feb5963458b741a0946d530d651f50b9",
   "method": "GET",
   "path": "/users/10/posts/20",
   "status": 200,
@@ -153,7 +153,7 @@
   "file": "main.go"
  },
  {
-  "trace_id": "c3dd4c765154443c971aa70b300aaaae",
+  "trace_id": "38caaa213cb548fd91ef3d94e06ecfd6",
   "method": "GET",
   "path": "/users/ann/posts/post-1",
   "status": 200,
@@ -162,7 +162,7 @@
   "file": "main.go"
  },
  {
-  "trace_id": "ce0bec62d68344bc914ac3dace5526d3",
+  "trace_id": "89a9f593e79a4d0ebe1fcef4d92f133d",
   "method": "GET",
   "path": "/users/5/posts/6",
   "status": 200,
@@ -171,7 +171,7 @@
   "file": "main.go"
  },
  {
-  "trace_id": "efa006330d25499d9ad1a485eb00064c",
+  "trace_id": "373910dfe8be4333ad0a04a9de48abb1",
   "method": "DELETE",
   "path": "/users/3/posts/9",
   "status": 200,
@@ -180,7 +180,7 @@
   "file": "main.go"
  },
  {
-  "trace_id": "9c3e7a4aee6f41fd9107da5f3d72e0a4",
+  "trace_id": "e79ced77f2b042b0aa1cfa89ddbe75e1",
   "method": "DELETE",
   "path": "/users/4/posts/4",
   "status": 200,
@@ -189,7 +189,7 @@
   "file": "main.go"
  },
  {
-  "trace_id": "8d9c2bfc264d44c09b6dee29813ce1b8",
+  "trace_id": "c51de3b39fa4451dbbf51fba08e77206",
   "method": "PUT",
   "path": "/users/3/posts/9",
   "status": 404,
@@ -198,7 +198,7 @@
   "file": null
  },
  {
-  "trace_id": "7cc0eb50eaf546f991db8f2a15ff470a",
+  "trace_id": "10b9190cf6804633a1a5c5377fc64698",
   "method": "GET",
   "path": "/files/a.txt",
   "status": 200,
@@ -207,7 +207,7 @@
   "file": "main.go"
  },
  {
-  "trace_id": "67acfd86ac78412bb5cdb73f2f16eec9",
+  "trace_id": "07fa84215ac441edbaceb6b07575fcd0",
   "method": "GET",
   "path": "/files/a/b/c.txt",
   "status": 200,
@@ -216,7 +216,7 @@
   "file": "main.go"
  },
  {
-  "trace_id": "e2765b6524364f2c8ec3b00ea2594ab0",
+  "trace_id": "ab1467d6e6294220a2665cbd17d30381",
   "method": "GET",
   "path": "/files/docs/readme.md",
   "status": 200,
@@ -225,7 +225,7 @@
   "file": "main.go"
  },
  {
-  "trace_id": "fa0626863c2743be8bba07428022567d",
+  "trace_id": "0933e137e9b34b3fa81fab044e359efb",
   "method": "GET",
   "path": "/files/x",
   "status": 200,
@@ -234,7 +234,7 @@
   "file": "main.go"
  },
  {
-  "trace_id": "c6b1a3c95cc545dfa8e5006cdf4ee8fc",
+  "trace_id": "f9f5bfe618924230b19d61c4fef7c789",
   "method": "GET",
   "path": "/files/",
   "status": 200,
@@ -243,7 +243,7 @@
   "file": "main.go"
  },
  {
-  "trace_id": "cf0d4cbc7d04426c8fd8d06d04b055e7",
+  "trace_id": "2a62c940fcba4e37bbc270d1a5381ab7",
   "method": "POST",
   "path": "/orders",
   "status": 201,
@@ -252,7 +252,7 @@
   "file": "main.go"
  },
  {
-  "trace_id": "09c5ac2914484c539141f847eec42a77",
+  "trace_id": "8504b66191f343118abf713dfba65224",
   "method": "POST",
   "path": "/orders",
   "status": 201,
@@ -261,7 +261,7 @@
   "file": "main.go"
  },
  {
-  "trace_id": "93d32cdba68d4ab985ac1e32aa8b2e5b",
+  "trace_id": "b66fa2713bf44a948a5b9d9e91c6cb88",
   "method": "GET",
   "path": "/orders",
   "status": 404,
@@ -270,7 +270,7 @@
   "file": null
  },
  {
-  "trace_id": "bcd8aa6be55e49adbec87b5dff2944ef",
+  "trace_id": "fc98d334daf842858711f54025342274",
   "method": "DELETE",
   "path": "/orders",
   "status": 404,
@@ -279,7 +279,7 @@
   "file": null
  },
  {
-  "trace_id": "91ec3f25685447c69b6dd7561b856b49",
+  "trace_id": "1f150e1601974cc49411bbab7beb8bef",
   "method": "PUT",
   "path": "/orders",
   "status": 404,
@@ -288,7 +288,7 @@
   "file": null
  },
  {
-  "trace_id": "1f7aad065164464fa44e301b69d2ad54",
+  "trace_id": "3a133a8e6aea4371a4ae44964447e62b",
   "method": "GET",
   "path": "/api/v1/items",
   "status": 200,
@@ -297,7 +297,7 @@
   "file": "main.go"
  },
  {
-  "trace_id": "69117970c7fc4ce087a26856dcc3b47d",
+  "trace_id": "a74d63e9f4f9479d9f3a496cf79b27ed",
   "method": "GET",
   "path": "/api/v1/items/",
   "status": 301,
@@ -306,7 +306,7 @@
   "file": null
  },
  {
-  "trace_id": "caaf2d39e9c340e7ab6e1634af5192d5",
+  "trace_id": "91f0d01fad434342b8bdd99f29ebb86d",
   "method": "GET",
   "path": "/api/v1/items/1",
   "status": 200,
@@ -315,7 +315,7 @@
   "file": "main.go"
  },
  {
-  "trace_id": "e3d0422faf504e9bade02630ec08cbfe",
+  "trace_id": "e3a39395245e43339f5b6f23c96e4169",
   "method": "GET",
   "path": "/api/v1/items/5",
   "status": 200,
@@ -324,7 +324,7 @@
   "file": "main.go"
  },
  {
-  "trace_id": "c8082b22b9f541649b71ab953aa89d02",
+  "trace_id": "b8be0111d45348ae8bae8e87e0889240",
   "method": "GET",
   "path": "/api/v1/items/500",
   "status": 200,
@@ -333,7 +333,7 @@
   "file": "main.go"
  },
  {
-  "trace_id": "96543dc547c545ccb9e6ab4bc7d76d93",
+  "trace_id": "e21599c8d2484bf3aa00785e6bf6663a",
   "method": "GET",
   "path": "/api/v1/items/x",
   "status": 200,
@@ -342,7 +342,7 @@
   "file": "main.go"
  },
  {
-  "trace_id": "281dd00011bf47f396042eb6d94a6561",
+  "trace_id": "a0712a7a633b4ce080be916f48bc2f4a",
   "method": "POST",
   "path": "/api/v1/items",
   "status": 404,
@@ -351,7 +351,7 @@
   "file": null
  },
  {
-  "trace_id": "140ae167361346e7a21e6f30175830e8",
+  "trace_id": "a4e8394e776a409cad14a9c86aa1d2f6",
   "method": "GET",
   "path": "/api/v1/nope",
   "status": 404,
@@ -360,7 +360,7 @@
   "file": null
  },
  {
-  "trace_id": "d9942b469a6c4bd6b7c1408270cc85ee",
+  "trace_id": "7cd4904546c246639b72ff584afe6a72",
   "method": "GET",
   "path": "/api/v2/items",
   "status": 404,
@@ -369,7 +369,7 @@
   "file": null
  },
  {
-  "trace_id": "71c60f1378974d1598dc36ac797c4af3",
+  "trace_id": "a7dfa9c782ba45018531e7420e06d008",
   "method": "GET",
   "path": "/nope",
   "status": 404,
@@ -378,7 +378,7 @@
   "file": null
  },
  {
-  "trace_id": "73eee6161b75466381457a0cabb09da8",
+  "trace_id": "5e19386deb8a40218129450a560ce038",
   "method": "GET",
   "path": "/nope/deeper/path",
   "status": 404,
@@ -387,7 +387,7 @@
   "file": null
  },
  {
-  "trace_id": "d7edc7749eef4de2a08759fa34967b5b",
+  "trace_id": "cdfa2b8ac7fa4c97b8c6ae05c1402fbd",
   "method": "GET",
   "path": "/users",
   "status": 404,
@@ -396,7 +396,7 @@
   "file": null
  },
  {
-  "trace_id": "af0a38cb675949c9aac3132c79528d31",
+  "trace_id": "f1f01a82156e4243922c4a5991acf3a8",
   "method": "GET",
   "path": "/favicon.ico",
   "status": 404,
@@ -405,7 +405,7 @@
   "file": null
  },
  {
-  "trace_id": "9514c26d82dc40908133126f60864bfa",
+  "trace_id": "6c83d9520dbf4674b06a8d4b29854157",
   "method": "GET",
   "path": "/robots.txt",
   "status": 404,
@@ -414,7 +414,7 @@
   "file": null
  },
  {
-  "trace_id": "ede624f17b1942d1b43e020fcfa82682",
+  "trace_id": "6cce4f33a0734dc6872c3182f95b1a2b",
   "method": "GET",
   "path": "/health",
   "status": 200,
@@ -423,7 +423,7 @@
   "file": "main.go"
  },
  {
-  "trace_id": "0427d314b02749dfa67678a6bb809357",
+  "trace_id": "8fca6b7e88b04359bdc20023f98c60c3",
   "method": "HEAD",
   "path": "/health",
   "status": 404,
@@ -432,7 +432,7 @@
   "file": null
  },
  {
-  "trace_id": "b517e015b0f74b068caa516dadeeb5e6",
+  "trace_id": "5c2885fa2cb2445bb2e54c6c40a67430",
   "method": "GET",
   "path": "/users/7",
   "status": 200,
@@ -441,7 +441,7 @@
   "file": "main.go"
  },
  {
-  "trace_id": "d81e7cd9f5a140d1958d326390f235f7",
+  "trace_id": "78f5e229add340a2a4b7a43540d1d6ae",
   "method": "GET",
   "path": "/users/3/posts/9",
   "status": 200,
@@ -450,7 +450,7 @@
   "file": "main.go"
  },
  {
-  "trace_id": "365424de3edf4ce6987902b989e5f30a",
+  "trace_id": "d3c924e9b61646448a5f06db158724e4",
   "method": "DELETE",
   "path": "/users/3/posts/9",
   "status": 200,
@@ -459,7 +459,7 @@
   "file": "main.go"
  },
  {
-  "trace_id": "a0263dc086bb4966ab9ade85a7b43438",
+  "trace_id": "609f0c5de21340e39c4c88f850059f3a",
   "method": "PUT",
   "path": "/users/3/posts/9",
   "status": 404,
@@ -468,7 +468,7 @@
   "file": null
  },
  {
-  "trace_id": "7c619008ccf14926b60e72c6f34dac04",
+  "trace_id": "33b5fee4847244f78db9a04e1624c72d",
   "method": "GET",
   "path": "/api/v1/items",
   "status": 200,
@@ -477,7 +477,7 @@
   "file": "main.go"
  },
  {
-  "trace_id": "06c097d9bcd84512b2b5992bd64a0510",
+  "trace_id": "86f553afe70649d2babbea1a2dbc0568",
   "method": "POST",
   "path": "/api/v1/items",
   "status": 404,
@@ -486,7 +486,7 @@
   "file": null
  },
  {
-  "trace_id": "e37666096d3844afa664e50dc800fd5d",
+  "trace_id": "704652dfe0a745fe8d3e934007ca06d8",
   "method": "GET",
   "path": "/health",
   "status": 200,
@@ -495,7 +495,7 @@
   "file": "main.go"
  },
  {
-  "trace_id": "f10859c800ba42feac2a0d22618b4948",
+  "trace_id": "7c3645bd05ed4b71b49781f854b52bb7",
   "method": "HEAD",
   "path": "/health",
   "status": 404,
@@ -504,7 +504,7 @@
   "file": null
  },
  {
-  "trace_id": "54bc665e22154bebbb545e8e50463dbb",
+  "trace_id": "ad37f05244af45e0bfe3ab06c4ab0899",
   "method": "GET",
   "path": "/users/7",
   "status": 200,
@@ -513,7 +513,7 @@
   "file": "main.go"
  },
  {
-  "trace_id": "1ac597953d124371bd25d2b3c67838ce",
+  "trace_id": "1a6f4644933841578bcee805fafee447",
   "method": "GET",
   "path": "/users/3/posts/9",
   "status": 200,
@@ -522,7 +522,7 @@
   "file": "main.go"
  },
  {
-  "trace_id": "481300b71f36477baf7a784aac152937",
+  "trace_id": "abc0745d23014265906165d8291549d5",
   "method": "DELETE",
   "path": "/users/3/posts/9",
   "status": 200,
@@ -531,7 +531,7 @@
   "file": "main.go"
  },
  {
-  "trace_id": "1839a572d6b74adba78588e7191f9468",
+  "trace_id": "92e47f1e1a9c4ffa82e6362c51a82393",
   "method": "PUT",
   "path": "/users/3/posts/9",
   "status": 404,
@@ -540,7 +540,7 @@
   "file": null
  },
  {
-  "trace_id": "d11101250131445abf09c1cb3a643959",
+  "trace_id": "08b6a0339cc34d10b448a41cd07f009d",
   "method": "GET",
   "path": "/api/v1/items",
   "status": 200,
@@ -549,7 +549,7 @@
   "file": "main.go"
  },
  {
-  "trace_id": "319a8d47cac6405d87f3fd59d499193b",
+  "trace_id": "fca071593a7844cb8822113ffbe5cbf9",
   "method": "POST",
   "path": "/api/v1/items",
   "status": 404,

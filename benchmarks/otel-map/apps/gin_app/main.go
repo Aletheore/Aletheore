@@ -8,12 +8,13 @@ import (
 	"runtime"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"go.opentelemetry.io/contrib/instrumentation/github.com/gin-gonic/gin/otelgin"
 	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
+	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	semconv "go.opentelemetry.io/otel/semconv/v1.26.0"
@@ -21,7 +22,7 @@ import (
 
 func index(c *gin.Context)       { c.JSON(200, gin.H{"ok": true}) }
 func health(c *gin.Context)      { c.JSON(200, gin.H{"ok": true}) }
-func me(c *gin.Context)         { c.JSON(200, gin.H{"me": true}) }
+func me(c *gin.Context)          { c.JSON(200, gin.H{"me": true}) }
 func getUser(c *gin.Context)     { c.JSON(200, gin.H{"id": c.Param("id")}) }
 func userPost(c *gin.Context)    { c.JSON(200, gin.H{"user": c.Param("id"), "post": c.Param("pid")}) }
 func getFile(c *gin.Context)     { c.JSON(200, gin.H{"name": c.Param("name")}) }
@@ -73,8 +74,10 @@ func main() {
 		sig := make(chan os.Signal, 1)
 		signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
 		<-sig
-		_ = srv.Shutdown(ctx)
-		_ = tp.Shutdown(ctx)
+		down, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(down)
+		_ = tp.Shutdown(down)
 		close(done)
 	}()
 	_ = srv.ListenAndServe()

@@ -4,7 +4,7 @@
   "path": "/api/v1/items",
   "framework": "echo",
   "file": "main.go",
-  "line": 74,
+  "line": 77,
   "handler": "listItems",
   "unresolved": false,
   "note": null
@@ -14,7 +14,7 @@
   "path": "/api/v1/items/:id",
   "framework": "echo",
   "file": "main.go",
-  "line": 76,
+  "line": 79,
   "handler": "getItem",
   "unresolved": false,
   "note": null
