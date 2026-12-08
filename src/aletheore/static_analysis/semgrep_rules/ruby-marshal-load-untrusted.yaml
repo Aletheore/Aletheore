@@ -92,6 +92,9 @@ rules:
                   gets = $VALUE
                   ...
               - pattern-not-inside: |
+                  gets ||= $VALUE
+                  ...
+              - pattern-not-inside: |
                   def $M(gets)
                     ...
                   end
@@ -101,6 +104,22 @@ rules:
                   end
               - pattern-not-inside: |
                   def $M(gets, ...)
+                    ...
+                  end
+              - pattern-not-inside: |
+                  def $M(*gets)
+                    ...
+                  end
+              - pattern-not-inside: |
+                  def $M(..., *gets)
+                    ...
+                  end
+              - pattern-not-inside: |
+                  def $M(*gets, ...)
+                    ...
+                  end
+              - pattern-not-inside: |
+                  def $M(..., *gets, ...)
                     ...
                   end
           - patterns:
@@ -113,6 +132,9 @@ rules:
                   readline = $VALUE
                   ...
               - pattern-not-inside: |
+                  readline ||= $VALUE
+                  ...
+              - pattern-not-inside: |
                   def $M(readline)
                     ...
                   end
@@ -122,5 +144,21 @@ rules:
                   end
               - pattern-not-inside: |
                   def $M(readline, ...)
+                    ...
+                  end
+              - pattern-not-inside: |
+                  def $M(*readline)
+                    ...
+                  end
+              - pattern-not-inside: |
+                  def $M(..., *readline)
+                    ...
+                  end
+              - pattern-not-inside: |
+                  def $M(*readline, ...)
+                    ...
+                  end
+              - pattern-not-inside: |
+                  def $M(..., *readline, ...)
                     ...
                   end
