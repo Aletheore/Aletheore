@@ -2,6 +2,7 @@ import java.io.BufferedInputStream;
 import java.io.ByteArrayInputStream;
 import java.io.FileInputStream;
 import java.io.InputStream;
+import java.io.ObjectInputFilter;
 import java.io.ObjectInputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.zip.ZipEntry;
@@ -49,6 +50,21 @@ class ObjectInputStreamExamples {
         ObjectInputStream ois;
         ois = new ObjectInputStream(request.getInputStream());
         // ruleid: java-object-input-stream-untrusted
+        return ois.readObject();
+    }
+
+    Object filterAfterReadRequest(HttpServletRequest request) throws Exception {
+        ObjectInputStream ois = new ObjectInputStream(request.getInputStream());
+        // ruleid: java-object-input-stream-untrusted
+        Object result = ois.readObject();
+        ois.setObjectInputFilter(ObjectInputFilter.Config.createFilter("com.example.*;!*"));
+        return result;
+    }
+
+    Object filteredRequest(HttpServletRequest request) throws Exception {
+        ObjectInputStream ois = new ObjectInputStream(request.getInputStream());
+        ois.setObjectInputFilter(ObjectInputFilter.Config.createFilter("com.example.*;!*"));
+        // ok: java-object-input-stream-untrusted
         return ois.readObject();
     }
 

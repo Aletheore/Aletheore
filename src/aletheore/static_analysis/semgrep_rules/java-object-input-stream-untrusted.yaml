@@ -53,6 +53,10 @@ rules:
       - pattern: $TO = new java.io.ByteArrayInputStream($FROM)
         from: $FROM
         to: $TO
+    pattern-sanitizers:
+      - patterns:
+          - pattern: $OIS.setObjectInputFilter(...)
+          - focus-metavariable: $OIS
     pattern-sinks:
       - patterns:
           - pattern-either:
