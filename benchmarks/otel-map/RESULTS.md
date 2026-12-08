@@ -22,7 +22,7 @@ spans and the endpoint list the scanner extracted from the app's source, and is 
 
 | App | Requests | Mapped | Wrong | Wrong / mapped | Missed: scanner has no such endpoint | Missed: endpoint listed |
 |---|---|---|---|---|---|---|
-| Python / aiohttp | 62 | 17 | 0 | 0.0% | 6 | 17 |
+| Python / aiohttp | 62 | 20 | 0 | 0.0% | 0 | 20 |
 | C# / ASP.NET Core | 62 | 40 | 0 | 0.0% | 0 | 0 |
 | Python / Django | 65 | 55 | 16 | 29.1% | 9 | 1 |
 | Go / Echo | 62 | 7 | 0 | 0.0% | 34 | 0 |
@@ -38,13 +38,13 @@ spans and the endpoint list the scanner extracted from the app's source, and is 
 | Ruby / Sinatra | 62 | 41 | 0 | 0.0% | 0 | 3 |
 | Java / Spring Boot (agent) | 62 | 41 | 0 | 0.0% | 0 | 3 |
 | Python / Starlette | 62 | 31 | 0 | 0.0% | 0 | 9 |
-| **All** | **995** | **504** | **16** | **3.2%** | **77** | **122** |
+| **All** | **995** | **507** | **16** | **3.2%** | **71** | **125** |
 
 **`aletheore.trace_evidence` mapper**
 
 | App | Requests | Mapped | Wrong | Wrong / mapped | Missed: scanner has no such endpoint | Missed: endpoint listed |
 |---|---|---|---|---|---|---|
-| Python / aiohttp | 62 | 34 | 0 | 0.0% | 6 | 0 |
+| Python / aiohttp | 62 | 40 | 0 | 0.0% | 0 | 0 |
 | C# / ASP.NET Core | 62 | 40 | 0 | 0.0% | 0 | 0 |
 | Python / Django | 65 | 39 | 0 | 0.0% | 9 | 1 |
 | Go / Echo | 62 | 7 | 0 | 0.0% | 34 | 0 |
@@ -60,12 +60,12 @@ spans and the endpoint list the scanner extracted from the app's source, and is 
 | Ruby / Sinatra | 62 | 44 | 0 | 0.0% | 0 | 0 |
 | Java / Spring Boot (agent) | 62 | 44 | 0 | 0.0% | 0 | 0 |
 | Python / Starlette | 62 | 40 | 0 | 0.0% | 0 | 0 |
-| **All** | **995** | **601** | **0** | **0.0%** | **77** | **9** |
+| **All** | **995** | **607** | **0** | **0.0%** | **71** | **9** |
 
-The required outcome is under 2% wrong among mapped spans. Baseline: 3.2% (16 of 504).
-Mapper: 0.0% (0 of 601).
-Of the mapper's 86 misses, 77 are routes the scanner never listed.
-Handler names agree on 423 of 423 graded correct mappings (graded only where the framework names a handler and the scanner reports one).
+The required outcome is under 2% wrong among mapped spans. Baseline: 3.2% (16 of 507).
+Mapper: 0.0% (0 of 607).
+Of the mapper's 80 misses, 71 are routes the scanner never listed.
+Handler names agree on 392 of 429 graded correct mappings (graded only where the framework names a handler and the scanner reports one).
 
 ## Held-out protocol
 
@@ -94,8 +94,9 @@ This benchmark was built in three passes and the order matters for how far to tr
    slash agrees with the endpoint's declared path. That costs 4 requests on the Express-based apps (`/health/` and `/api/v1/items/`, which Express
    serves but the path alone cannot prove). Reading the misses also found that aiohttp prints routes without their regex constraints
    (`/files/{name}` for `/files/{name:.*}`) and that `{name:\d+}` was parsed as a literal pattern; a route that differs from exactly the endpoint's
-   catch-all by being a parameter now maps to that endpoint (confidence `template`, ambiguous when two fit). The remaining aiohttp misses are the scanner
-   not applying `add_subapp("/api/v1", sub)` prefixes. NestJS was 62 of 62. The first-run output is kept in `heldout-first-run-3.txt`.
+   catch-all by being a parameter now maps to that endpoint (confidence `template`, ambiguous when two fit). The remaining aiohttp misses were the scanner
+   not applying `add_subapp("/api/v1", sub)` prefixes; the scanner now follows `RouteTableDef`, `add_routes` and `add_subapp` within a file
+   (aiohttp is 62 of 62 now, a development-set figure). NestJS was 62 of 62. The first-run output is kept in `heldout-first-run-3.txt`.
 
 No held-out app remains unread, so the figures in the table above are development-set figures. The honest claim is the first-run
 numbers: 3 wrong on the first held-out set, 0 on the second and 1 on the third (each before fixes). Fresh held-out apps should be added before

@@ -1268,16 +1268,10 @@ def _query(
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
-    if kind == "evidence-for-endpoint" and isinstance(result, dict):
-        from aletheore.trace_evidence.query import traffic_for_endpoint
-        from aletheore.trace_evidence.store import TraceStoreError, load as load_traces
+    if kind == "evidence-for-endpoint":
+        from aletheore.trace_evidence.query import attach_observed_traffic
 
-        try:
-            traffic = traffic_for_endpoint(load_traces(repo), evidence, result.get("evidence_path"))
-        except TraceStoreError:
-            traffic = None  # an unreadable trace file must not break the code-evidence answer
-        if traffic is not None:
-            result["observed_traffic"] = traffic
+        attach_observed_traffic(result, evidence, repo)
 
     if kind.startswith("evidence-for-"):
         from aletheore.query import evidence_target_not_found_message

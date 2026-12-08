@@ -1,33 +1,33 @@
 [
  {
-  "trace_id": "f1f7fe81993d4bfd81377553a50de44f",
+  "trace_id": "60052e52281b4273adf3f8a899c39d29",
   "method": "GET",
   "path": "/",
   "status": 200,
   "route": "/",
-  "handler": "bound index",
+  "handler": "bound handlerWrapped",
   "file": "app.js"
  },
  {
-  "trace_id": "3d59b1ce1d374770bd7e35103e20a59d",
+  "trace_id": "b63e9d1a0f484343a6d79ba7c5a1806d",
   "method": "GET",
   "path": "/health",
   "status": 200,
   "route": "/health",
-  "handler": "bound health",
+  "handler": "bound handlerWrapped",
   "file": "app.js"
  },
  {
-  "trace_id": "caeba5b5f021415c941468f140fc3a91",
+  "trace_id": "a4636d7b21f3409eaa18399adaaddea0",
   "method": "HEAD",
   "path": "/health",
   "status": 200,
   "route": "/health",
-  "handler": "bound health",
+  "handler": "bound handlerWrapped",
   "file": "app.js"
  },
  {
-  "trace_id": "3fb8f155460c42a39deb10df3878b457",
+  "trace_id": "66522ca582df4d668478746667109834",
   "method": "GET",
   "path": "/health/",
   "status": 404,
@@ -36,160 +36,160 @@
   "file": null
  },
  {
-  "trace_id": "b05ba1d0fd56442ea8b84b5950a8ba92",
+  "trace_id": "36371495146b465fbfcbf63ac724a42c",
   "method": "GET",
   "path": "/users/1",
   "status": 200,
   "route": "/users/:id",
-  "handler": "bound getUser",
+  "handler": "bound handlerWrapped",
   "file": "app.js"
  },
  {
-  "trace_id": "25a08d3303f342fb8a6ce80f5852ca93",
+  "trace_id": "a6feb6e0c5db45598932f24e2f490da6",
   "method": "GET",
   "path": "/users/7",
   "status": 200,
   "route": "/users/:id",
-  "handler": "bound getUser",
+  "handler": "bound handlerWrapped",
   "file": "app.js"
  },
  {
-  "trace_id": "3ec11c6bafc946b485f4c38e8773e09e",
+  "trace_id": "7fa63668f3a8401998089739ac98a62e",
   "method": "GET",
   "path": "/users/42",
   "status": 200,
   "route": "/users/:id",
-  "handler": "bound getUser",
+  "handler": "bound handlerWrapped",
   "file": "app.js"
  },
  {
-  "trace_id": "3b11e31acd9a40bca94b4686d0a5a1d0",
+  "trace_id": "4d24e1aad7ce4b1fbba5893b22e22b02",
   "method": "GET",
   "path": "/users/1001",
   "status": 200,
   "route": "/users/:id",
-  "handler": "bound getUser",
+  "handler": "bound handlerWrapped",
   "file": "app.js"
  },
  {
-  "trace_id": "97d1a5c9fd4f4812b9e1299c56d9aa78",
+  "trace_id": "70d777f9ba6a4ff8a3d96cdfc56b3dbf",
   "method": "GET",
   "path": "/users/99999",
   "status": 200,
   "route": "/users/:id",
-  "handler": "bound getUser",
+  "handler": "bound handlerWrapped",
   "file": "app.js"
  },
  {
-  "trace_id": "d9f39d7c9fd2434fa8e9d6b6fd8e58ca",
+  "trace_id": "ebd8a0d9292943249d30bc64dd3cf138",
   "method": "GET",
   "path": "/users/3?verbose=1&x=a%2Fb",
   "status": 200,
   "route": "/users/:id",
-  "handler": "bound getUser",
+  "handler": "bound handlerWrapped",
   "file": "app.js"
  },
  {
-  "trace_id": "94071291a48248bb98bcb2c39adf4924",
+  "trace_id": "1f561cc682074ae1b1a4210ca05733d9",
   "method": "GET",
   "path": "/users/8?verbose=1&x=a%2Fb",
   "status": 200,
   "route": "/users/:id",
-  "handler": "bound getUser",
+  "handler": "bound handlerWrapped",
   "file": "app.js"
  },
  {
-  "trace_id": "43cecb7138da4859baaf4074fd47f955",
+  "trace_id": "8f0f51949d8d4a039adc36a56b182b77",
   "method": "GET",
   "path": "/users/me",
   "status": 200,
   "route": "/users/me",
-  "handler": "bound me",
+  "handler": "bound handlerWrapped",
   "file": "app.js"
  },
  {
-  "trace_id": "f1631275fbcf430392d43fa81d2c8a85",
+  "trace_id": "184423269f37420098dd8676b5ecbd60",
   "method": "GET",
   "path": "/users/abc",
   "status": 200,
   "route": "/users/:id",
-  "handler": "bound getUser",
+  "handler": "bound handlerWrapped",
   "file": "app.js"
  },
  {
-  "trace_id": "d0c175812e9f453d9ed215929ce52846",
+  "trace_id": "5ac0abd6da954997b9c633f72e0870d2",
   "method": "GET",
   "path": "/users/7.5",
   "status": 200,
   "route": "/users/:id",
-  "handler": "bound getUser",
+  "handler": "bound handlerWrapped",
   "file": "app.js"
  },
  {
-  "trace_id": "0dc8631d97164bf59eee34745d0c1a78",
+  "trace_id": "2d936f6d2efa4f8bbeec6203b5c81f77",
   "method": "GET",
   "path": "/users/-4",
   "status": 200,
   "route": "/users/:id",
-  "handler": "bound getUser",
+  "handler": "bound handlerWrapped",
   "file": "app.js"
  },
  {
-  "trace_id": "c65dadf04d0644e889e38051631095c2",
+  "trace_id": "c01f8e2e47244035bb35cabc2e2ee9b4",
   "method": "GET",
   "path": "/users/3/posts/9",
   "status": 200,
   "route": "/users/:uid/posts/:pid",
-  "handler": "bound userPost",
+  "handler": "bound handlerWrapped",
   "file": "app.js"
  },
  {
-  "trace_id": "b48511222c904c3ba91f97c829400f51",
+  "trace_id": "f3692f53b85045b5a9aac3b77e15f546",
   "method": "GET",
   "path": "/users/10/posts/20",
   "status": 200,
   "route": "/users/:uid/posts/:pid",
-  "handler": "bound userPost",
+  "handler": "bound handlerWrapped",
   "file": "app.js"
  },
  {
-  "trace_id": "81c97d4bfa58480dab369e239ab327fa",
+  "trace_id": "ed3b98b727bc434781a1da713e1e0b62",
   "method": "GET",
   "path": "/users/ann/posts/post-1",
   "status": 200,
   "route": "/users/:uid/posts/:pid",
-  "handler": "bound userPost",
+  "handler": "bound handlerWrapped",
   "file": "app.js"
  },
  {
-  "trace_id": "54f9fee78c6d436b851a2979b380ab5b",
+  "trace_id": "94a90e470ccf44dea3dfa9fcd41245cf",
   "method": "GET",
   "path": "/users/5/posts/6",
   "status": 200,
   "route": "/users/:uid/posts/:pid",
-  "handler": "bound userPost",
+  "handler": "bound handlerWrapped",
   "file": "app.js"
  },
  {
-  "trace_id": "2c5cf3967d1744e3bdb816a4ef6d64f0",
+  "trace_id": "1df614a5c4ce4a1d854505107c947c13",
   "method": "DELETE",
   "path": "/users/3/posts/9",
   "status": 400,
   "route": "/users/:uid/posts/:pid",
-  "handler": "bound userPost",
+  "handler": "bound handlerWrapped",
   "file": "app.js"
  },
  {
-  "trace_id": "ccee3944e24a461e89c3a11f09bef955",
+  "trace_id": "ffb965d7fe7d4b1a8b0c51d5ab5ee68a",
   "method": "DELETE",
   "path": "/users/4/posts/4",
   "status": 400,
   "route": "/users/:uid/posts/:pid",
-  "handler": "bound userPost",
+  "handler": "bound handlerWrapped",
   "file": "app.js"
  },
  {
-  "trace_id": "2339c19c24514260a4170bbfc27c5182",
+  "trace_id": "9a9246aa2603409ba574c80fd9b31f55",
   "method": "PUT",
   "path": "/users/3/posts/9",
   "status": 404,
@@ -198,70 +198,70 @@
   "file": null
  },
  {
-  "trace_id": "de3aec4751a047d0a8009c360788020b",
+  "trace_id": "a442ac4d788140c6a59ef0e2146c057b",
   "method": "GET",
   "path": "/files/a.txt",
   "status": 200,
   "route": "/files/*",
-  "handler": "bound getFile",
+  "handler": "bound handlerWrapped",
   "file": "app.js"
  },
  {
-  "trace_id": "f3372a6225b44493afddf01ef18d575e",
+  "trace_id": "36233089c6f0490d94230ebdff823c04",
   "method": "GET",
   "path": "/files/a/b/c.txt",
   "status": 200,
   "route": "/files/*",
-  "handler": "bound getFile",
+  "handler": "bound handlerWrapped",
   "file": "app.js"
  },
  {
-  "trace_id": "c4193744ecbd450584a9f503100f0c13",
+  "trace_id": "9aebda5a87ec49e78a566a3341fe31e2",
   "method": "GET",
   "path": "/files/docs/readme.md",
   "status": 200,
   "route": "/files/*",
-  "handler": "bound getFile",
+  "handler": "bound handlerWrapped",
   "file": "app.js"
  },
  {
-  "trace_id": "973e56ac46c848fea3f7a20ad505fd0d",
+  "trace_id": "8d538aa8caa0404e9c7041490497c5ab",
   "method": "GET",
   "path": "/files/x",
   "status": 200,
   "route": "/files/*",
-  "handler": "bound getFile",
+  "handler": "bound handlerWrapped",
   "file": "app.js"
  },
  {
-  "trace_id": "e4fcbf9597c64a5a81284723982a1498",
+  "trace_id": "1ae5d8ed6085430ea6dccc6b557d688c",
   "method": "GET",
   "path": "/files/",
   "status": 200,
   "route": "/files/*",
-  "handler": "bound getFile",
+  "handler": "bound handlerWrapped",
   "file": "app.js"
  },
  {
-  "trace_id": "a78873528a51423890a634c56d994563",
+  "trace_id": "6d3dbe4362684a84b1dabf523c889e2d",
   "method": "POST",
   "path": "/orders",
   "status": 201,
   "route": "/orders",
-  "handler": "bound createOrder",
+  "handler": "bound handlerWrapped",
   "file": "app.js"
  },
  {
-  "trace_id": "7c02f1d4353347ae96bcaa878fca3b1a",
+  "trace_id": "55d051ca116949008c0899b7bfdd9112",
   "method": "POST",
   "path": "/orders",
   "status": 201,
   "route": "/orders",
-  "handler": "bound createOrder",
+  "handler": "bound handlerWrapped",
   "file": "app.js"
  },
  {
-  "trace_id": "db2c32506bc442359f7e7b78218ba558",
+  "trace_id": "cf6cee65f2534add8f84c41f816aa784",
   "method": "GET",
   "path": "/orders",
   "status": 404,
@@ -270,7 +270,7 @@
   "file": null
  },
  {
-  "trace_id": "9aa38f9a4cbd417e87ce5a8015b6b1d9",
+  "trace_id": "b50efbd59b0b4a36ade1bc3dc399c21a",
   "method": "DELETE",
   "path": "/orders",
   "status": 400,
@@ -279,7 +279,7 @@
   "file": null
  },
  {
-  "trace_id": "e63435db85bc40188a8548504e9fc132",
+  "trace_id": "529dc246a2974f078926cbf607c2ea74",
   "method": "PUT",
   "path": "/orders",
   "status": 404,
@@ -288,61 +288,61 @@
   "file": null
  },
  {
-  "trace_id": "c64376e44ed84957957272bfc2545780",
+  "trace_id": "0110d47b0fb1408ea297381a3e15a20e",
   "method": "GET",
   "path": "/api/v1/items",
   "status": 200,
   "route": "/api/v1/items",
-  "handler": "bound listItems",
+  "handler": "bound handlerWrapped",
   "file": "app.js"
  },
  {
-  "trace_id": "b3f2aa96b07c4d178719824373a23830",
+  "trace_id": "17bf93a3124c4f91b0f044d986ec72d7",
   "method": "GET",
   "path": "/api/v1/items/",
   "status": 200,
   "route": "/api/v1/items/:id",
-  "handler": "bound getItem",
+  "handler": "bound handlerWrapped",
   "file": "app.js"
  },
  {
-  "trace_id": "2b804dd72a514f72ad06e7d9e66449fc",
+  "trace_id": "45af37fa51624ac38cd32d7a60b0945c",
   "method": "GET",
   "path": "/api/v1/items/1",
   "status": 200,
   "route": "/api/v1/items/:id",
-  "handler": "bound getItem",
+  "handler": "bound handlerWrapped",
   "file": "app.js"
  },
  {
-  "trace_id": "37bf0d5796df4b8596451c14a34a7a23",
+  "trace_id": "29cd784568a7409b83f9c06948ccee8d",
   "method": "GET",
   "path": "/api/v1/items/5",
   "status": 200,
   "route": "/api/v1/items/:id",
-  "handler": "bound getItem",
+  "handler": "bound handlerWrapped",
   "file": "app.js"
  },
  {
-  "trace_id": "b9150e4d8a7b4f68ba557dee05c8f371",
+  "trace_id": "ba55eba264e543839049407df8d46468",
   "method": "GET",
   "path": "/api/v1/items/500",
   "status": 200,
   "route": "/api/v1/items/:id",
-  "handler": "bound getItem",
+  "handler": "bound handlerWrapped",
   "file": "app.js"
  },
  {
-  "trace_id": "173e76f733ca4663b685699b73438168",
+  "trace_id": "dfa900b8dfab42aab8602610cd71082a",
   "method": "GET",
   "path": "/api/v1/items/x",
   "status": 200,
   "route": "/api/v1/items/:id",
-  "handler": "bound getItem",
+  "handler": "bound handlerWrapped",
   "file": "app.js"
  },
  {
-  "trace_id": "43147541448741f4a50442962be4a93a",
+  "trace_id": "6b16866903e046d6ac591353fa0ade9c",
   "method": "POST",
   "path": "/api/v1/items",
   "status": 404,
@@ -351,7 +351,7 @@
   "file": null
  },
  {
-  "trace_id": "6762059154ca4e368cc43a62213181c4",
+  "trace_id": "3095729516ca4200aa02a6f80e2512a5",
   "method": "GET",
   "path": "/api/v1/nope",
   "status": 404,
@@ -360,7 +360,7 @@
   "file": null
  },
  {
-  "trace_id": "1cfd63ee0d544b9c885c40b50c5b6f97",
+  "trace_id": "29397251f0614b00a2d50a383201078e",
   "method": "GET",
   "path": "/api/v2/items",
   "status": 404,
@@ -369,7 +369,7 @@
   "file": null
  },
  {
-  "trace_id": "a69283252bd94f8892e7fe2bf1a0a93b",
+  "trace_id": "e9e355dda8394ae4af473bc9f3fcb808",
   "method": "GET",
   "path": "/nope",
   "status": 404,
@@ -378,7 +378,7 @@
   "file": null
  },
  {
-  "trace_id": "46c4caffdd974903b51661ef54b675e8",
+  "trace_id": "13320458f3e744b1846b55780a241945",
   "method": "GET",
   "path": "/nope/deeper/path",
   "status": 404,
@@ -387,7 +387,7 @@
   "file": null
  },
  {
-  "trace_id": "e13d64fbbf91417e9609cca778a13641",
+  "trace_id": "444e0a4049fd480b89706865fc32078e",
   "method": "GET",
   "path": "/users",
   "status": 404,
@@ -396,7 +396,7 @@
   "file": null
  },
  {
-  "trace_id": "e035dc96baf1471c8de27854caf008fc",
+  "trace_id": "585de76a4af0466fa3fca31558a6cbab",
   "method": "GET",
   "path": "/favicon.ico",
   "status": 404,
@@ -405,7 +405,7 @@
   "file": null
  },
  {
-  "trace_id": "fe9fbcd23a314a02a55743ccac2797db",
+  "trace_id": "41dcccc2ef7a4f0290b9fad83eca4d9c",
   "method": "GET",
   "path": "/robots.txt",
   "status": 404,
@@ -414,52 +414,52 @@
   "file": null
  },
  {
-  "trace_id": "206a0b9a69764234b1ad3e870bab1209",
+  "trace_id": "fc905aa897f94e26bed59d236be22ad9",
   "method": "GET",
   "path": "/health",
   "status": 200,
   "route": "/health",
-  "handler": "bound health",
+  "handler": "bound handlerWrapped",
   "file": "app.js"
  },
  {
-  "trace_id": "5ed4a19fe557409ab2a8d7c551a9bcd1",
+  "trace_id": "5b81793aab354dd19d88f7495cb70ea4",
   "method": "HEAD",
   "path": "/health",
   "status": 200,
   "route": "/health",
-  "handler": "bound health",
+  "handler": "bound handlerWrapped",
   "file": "app.js"
  },
  {
-  "trace_id": "5294e59867e34ffd85ad2245d70419a1",
+  "trace_id": "395d9fec07c84a38b21238465358fd8b",
   "method": "GET",
   "path": "/users/7",
   "status": 200,
   "route": "/users/:id",
-  "handler": "bound getUser",
+  "handler": "bound handlerWrapped",
   "file": "app.js"
  },
  {
-  "trace_id": "a1950a5fedda489aa90360de4a195900",
+  "trace_id": "02234ea1cb5849d0a3020f6221724ba4",
   "method": "GET",
   "path": "/users/3/posts/9",
   "status": 200,
   "route": "/users/:uid/posts/:pid",
-  "handler": "bound userPost",
+  "handler": "bound handlerWrapped",
   "file": "app.js"
  },
  {
-  "trace_id": "ca0d24136c1244f88be3cc0a87da3bae",
+  "trace_id": "9fcd2e4d413644b084cffeedad5d0490",
   "method": "DELETE",
   "path": "/users/3/posts/9",
   "status": 400,
   "route": "/users/:uid/posts/:pid",
-  "handler": "bound userPost",
+  "handler": "bound handlerWrapped",
   "file": "app.js"
  },
  {
-  "trace_id": "4628049a27664a459a0fa9922cbfe6da",
+  "trace_id": "ac3b921ee5a74dbabb795ad7264d6f45",
   "method": "PUT",
   "path": "/users/3/posts/9",
   "status": 404,
@@ -468,16 +468,16 @@
   "file": null
  },
  {
-  "trace_id": "aea0da310bbf424d96ca3e666823c9bb",
+  "trace_id": "a1a215dc58bb46799dc52be4eac381de",
   "method": "GET",
   "path": "/api/v1/items",
   "status": 200,
   "route": "/api/v1/items",
-  "handler": "bound listItems",
+  "handler": "bound handlerWrapped",
   "file": "app.js"
  },
  {
-  "trace_id": "2b239cadc90f4d8597c93b37ece8a767",
+  "trace_id": "1b8a7f06c52c40d7bbbff30172d43853",
   "method": "POST",
   "path": "/api/v1/items",
   "status": 404,
@@ -486,52 +486,52 @@
   "file": null
  },
  {
-  "trace_id": "5e9329d0d90a46abbf71a0ae0de7b7df",
+  "trace_id": "ea0b6dfa01d4468f95f998d0478882ed",
   "method": "GET",
   "path": "/health",
   "status": 200,
   "route": "/health",
-  "handler": "bound health",
+  "handler": "bound handlerWrapped",
   "file": "app.js"
  },
  {
-  "trace_id": "16e33d2a706f416a9b30d1b7ce668726",
+  "trace_id": "534a6712b408440789fb61c11da970d6",
   "method": "HEAD",
   "path": "/health",
   "status": 200,
   "route": "/health",
-  "handler": "bound health",
+  "handler": "bound handlerWrapped",
   "file": "app.js"
  },
  {
-  "trace_id": "b3be4ee43b8841718cd6c62ac46d0adf",
+  "trace_id": "4c30c7435759462da9a38bfb88de00d9",
   "method": "GET",
   "path": "/users/7",
   "status": 200,
   "route": "/users/:id",
-  "handler": "bound getUser",
+  "handler": "bound handlerWrapped",
   "file": "app.js"
  },
  {
-  "trace_id": "061d07ded04a4a349fe9d5dc7b5f8991",
+  "trace_id": "3a70753d267246f2b81b37447a18f851",
   "method": "GET",
   "path": "/users/3/posts/9",
   "status": 200,
   "route": "/users/:uid/posts/:pid",
-  "handler": "bound userPost",
+  "handler": "bound handlerWrapped",
   "file": "app.js"
  },
  {
-  "trace_id": "d2e865db24e148618d24c655b8e4646a",
+  "trace_id": "390d31a38c7442ad8a6377d54d0ed0ac",
   "method": "DELETE",
   "path": "/users/3/posts/9",
   "status": 400,
   "route": "/users/:uid/posts/:pid",
-  "handler": "bound userPost",
+  "handler": "bound handlerWrapped",
   "file": "app.js"
  },
  {
-  "trace_id": "4862c2fd94ca4da39e1e811828702164",
+  "trace_id": "2c8ce3c850394b2eaf5dc5be521fb73b",
   "method": "PUT",
   "path": "/users/3/posts/9",
   "status": 404,
@@ -540,16 +540,16 @@
   "file": null
  },
  {
-  "trace_id": "6548bd8747a74330907c8be43106f30f",
+  "trace_id": "9aa47ebd65154e658b7270d1bbe69ba3",
   "method": "GET",
   "path": "/api/v1/items",
   "status": 200,
   "route": "/api/v1/items",
-  "handler": "bound listItems",
+  "handler": "bound handlerWrapped",
   "file": "app.js"
  },
  {
-  "trace_id": "f3fcddc489834515b9621de9585d0fd4",
+  "trace_id": "85c2fa311f59458eb76d8aff985a5782",
   "method": "POST",
   "path": "/api/v1/items",
   "status": 404,

@@ -284,6 +284,88 @@ def _py_literal(node: Node | None, source: bytes) -> str | None:
     return _string_literal_text(node, source)
 
 
+def _extract_aiohttp_route_tables(root: Node, source: bytes, rel_path: str) -> list[dict]:
+    """aiohttp `RouteTableDef` routes (`routes = web.RouteTableDef()`, `@routes.get("/x")`, `routes.get("/x")(handler)` is not
+    read), and the prefix their application is mounted under: `sub.add_routes(routes)` then `app.add_subapp("/api", sub)`
+    gives `/api/x`. Only variables resolved inside this one file are followed; a prefix that comes from another module is
+    not guessed. Also the prefix for `web.get(...)` entries inside `sub.add_routes([...])` (see `aiohttp_prefix_for`)."""
+    tables: set[str] = set()
+    parent: dict[str, tuple[str, str]] = {}
+    mounted_on: dict[str, str] = {}
+
+    def text(node: Node | None) -> str:
+        return source[node.start_byte : node.end_byte].decode() if node is not None else ""
+
+    def receiver(call: Node) -> str:
+        func = call.child_by_field_name("function")
+        obj = func.child_by_field_name("object") if func is not None and func.type == "attribute" else None
+        return text(obj) if obj is not None and obj.type == "identifier" else ""
+
+    for node in _walk_tree(root):
+        if node.type == "assignment":
+            left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
+            if left is not None and left.type == "identifier" and right is not None and right.type == "call" and _py_call_name(right, source)[0] == "RouteTableDef":
+                tables.add(text(left))
+        elif node.type == "call":
+            name, _ = _py_call_name(node, source)
+            owner = receiver(node)
+            if not owner:
+                continue
+            positional, _kw = _py_arguments(node, source)
+            if name == "add_subapp" and len(positional) >= 2 and positional[1].type == "identifier":
+                prefix = _py_literal(positional[0], source)
+                if prefix is not None:
+                    parent[text(positional[1])] = (owner, prefix)
+            elif name == "add_routes" and positional and positional[0].type == "identifier":
+                mounted_on[text(positional[0])] = owner
+
+    def prefix_of(app: str, seen: tuple[str, ...] = ()) -> str:
+        if app not in parent or app in seen:
+            return ""
+        above, prefix = parent[app]
+        return prefix_of(above, seen + (app,)) + "/" + prefix.strip("/") if prefix.strip("/") else prefix_of(above, seen + (app,))
+
+    entries: list[dict] = []
+    for decorated in _walk_tree(root):
+        if decorated.type != "decorated_definition":
+            continue
+        fn = decorated.child_by_field_name("definition")
+        if fn is None or fn.type != "function_definition":
+            continue
+        handler = text(fn.child_by_field_name("name"))
+        for decorator in (c for c in decorated.children if c.type == "decorator"):
+            call = next((c for c in decorator.named_children if c.type == "call"), None)
+            if call is None or receiver(call) not in tables:
+                continue
+            name, _ = _py_call_name(call, source)
+            positional, keyword = _py_arguments(call, source)
+            if name in _PY_ROUTE_VERBS:
+                method, path_node = name.upper(), positional[0] if positional else keyword.get("path")
+            elif name == "route" and len(positional) >= 2:
+                verb = _py_literal(positional[0], source)
+                method, path_node = ("ANY" if verb == "*" else (verb or "").upper()), positional[1]
+            else:
+                continue
+            path = _py_literal(path_node, source)
+            if not method or path is None:
+                continue
+            prefix = prefix_of(mounted_on.get(receiver(call), ""))
+            full = (prefix.rstrip("/") + "/" + path.lstrip("/")).rstrip("/") if prefix else path
+            entries.append(
+                {
+                    "method": method,
+                    "path": full or "/",
+                    "framework": "aiohttp",
+                    "file": rel_path,
+                    "line": decorator.start_point[0] + 1,
+                    "handler": handler,
+                    "unresolved": False,
+                    "note": None,
+                }
+            )
+    return entries
+
+
 def _extract_starlette_aiohttp_routes(root: Node, source: bytes, rel_path: str, framework: str) -> list[dict]:
     """Starlette: `Route("/x", endpoint, methods=[..])` and `WebSocketRoute`, with `Mount("/p", routes=[..])` prefixes,
     plus `app.add_route("/x", h, methods=[..])`. aiohttp: `web.get("/x", h)` (and post, put, ...), `web.route("GET", "/x", h)`,
@@ -5619,6 +5701,14 @@ def map_api_endpoints(
             if b"starlette" in source:
                 endpoints.extend(_extract_starlette_aiohttp_routes(tree.root_node, source, rel_path, "starlette"))
             if b"aiohttp" in source:
+                table_routes = _extract_aiohttp_route_tables(tree.root_node, source, rel_path)
+                if table_routes:  # the Flask/FastAPI matcher also sees `@routes.get(...)`, without the sub-app prefix
+                    taken = {(e["line"], e["method"]) for e in table_routes}
+                    endpoints[:] = [
+                        e for e in endpoints
+                        if not (e["file"] == rel_path and str(e.get("framework", "")).startswith("flask") and (e["line"], e["method"]) in taken)
+                    ]
+                    endpoints.extend(table_routes)
                 endpoints.extend(_extract_starlette_aiohttp_routes(tree.root_node, source, rel_path, "aiohttp"))
             if b"bottle" in source:
                 endpoints.extend(_extract_python_decorator_routes(tree.root_node, source, rel_path, "bottle"))

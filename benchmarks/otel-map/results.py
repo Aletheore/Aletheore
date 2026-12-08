@@ -114,8 +114,9 @@ This benchmark was built in three passes and the order matters for how far to tr
    slash agrees with the endpoint's declared path. That costs 4 requests on the Express-based apps (`/health/` and `/api/v1/items/`, which Express
    serves but the path alone cannot prove). Reading the misses also found that aiohttp prints routes without their regex constraints
    (`/files/{{name}}` for `/files/{{name:.*}}`) and that `{{name:\\d+}}` was parsed as a literal pattern; a route that differs from exactly the endpoint's
-   catch-all by being a parameter now maps to that endpoint (confidence `template`, ambiguous when two fit). The remaining aiohttp misses are the scanner
-   not applying `add_subapp("/api/v1", sub)` prefixes. NestJS was 62 of 62. The first-run output is kept in `heldout-first-run-3.txt`.
+   catch-all by being a parameter now maps to that endpoint (confidence `template`, ambiguous when two fit). The remaining aiohttp misses were the scanner
+   not applying `add_subapp("/api/v1", sub)` prefixes; the scanner now follows `RouteTableDef`, `add_routes` and `add_subapp` within a file
+   (aiohttp is 62 of 62 now, a development-set figure). NestJS was 62 of 62. The first-run output is kept in `heldout-first-run-3.txt`.
 
 No held-out app remains unread, so the figures in the table above are development-set figures. The honest claim is the first-run
 numbers: 3 wrong on the first held-out set, 0 on the second and 1 on the third (each before fixes). Fresh held-out apps should be added before

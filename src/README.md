@@ -880,7 +880,7 @@ What it reads: OTLP JSON, as written by the OpenTelemetry file exporter (one exp
 server spans, with either the older (`http.method`, `http.target`) or the stable (`http.request.method`, `url.path`)
 attribute names. What it does not read: Jaeger, Zipkin, length-delimited protobuf streams, metrics, logs, and non-HTTP server spans. A malformed protobuf file is reported as unreadable, never partly read.
 
-With traces ingested, `aletheore query evidence-for-endpoint "GET /users/7"` also carries an `observed_traffic` block (spans, status codes) for that endpoint.
+With traces ingested, `aletheore query evidence-for-endpoint "GET /users/7"` also carries an `observed_traffic` block (spans, status codes) for that endpoint, and so does the `aletheore_find_evidence_for_endpoint` MCP tool.
 
 Each span is mapped onto the scanned endpoint list by `http.route` (compared across frameworks: `<int:id>`, `:id`, `{id}`
 and `{id:int}` are the same route) or, when a service's instrumentation never sets a route, by its concrete path. A span

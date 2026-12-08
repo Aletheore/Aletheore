@@ -181,3 +181,18 @@ def traffic_for_endpoint(stored: dict | None, evidence: dict, evidence_path: str
         "ingested_at": stored.get("ingested_at"),
         "note": "Not observed means the ingested traffic did not reach it; it is not evidence the code is unused.",
     }
+
+
+def attach_observed_traffic(result, evidence: dict, repo) -> None:
+    """Add `observed_traffic` to a code-evidence answer about an endpoint when traces were ingested for `repo`.
+    Nothing changes without ingested traces, and an unreadable trace file never breaks the evidence answer."""
+    from .store import TraceStoreError, load
+
+    if not isinstance(result, dict):
+        return
+    try:
+        traffic = traffic_for_endpoint(load(repo), evidence, result.get("evidence_path"))
+    except TraceStoreError:
+        return
+    if traffic is not None:
+        result["observed_traffic"] = traffic

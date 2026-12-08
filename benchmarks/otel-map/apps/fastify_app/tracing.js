@@ -2,7 +2,7 @@ const { NodeTracerProvider, BatchSpanProcessor } = require("@opentelemetry/sdk-t
 const { OTLPTraceExporter } = require("@opentelemetry/exporter-trace-otlp-http");
 const { registerInstrumentations } = require("@opentelemetry/instrumentation");
 const { HttpInstrumentation } = require("@opentelemetry/instrumentation-http");
-const { FastifyInstrumentation } = require("@opentelemetry/instrumentation-fastify");
+const { FastifyOtelInstrumentation } = require("@fastify/otel");
 const { resourceFromAttributes } = require("@opentelemetry/resources");
 
 const provider = new NodeTracerProvider({
@@ -11,7 +11,7 @@ const provider = new NodeTracerProvider({
 });
 provider.register();
 const instrumentations = [new HttpInstrumentation()];
-instrumentations.push(new FastifyInstrumentation());
+instrumentations.push(new FastifyOtelInstrumentation({ registerOnInitialization: true }));
 registerInstrumentations({ instrumentations });
 process.on("otel-flush", () => provider.shutdown().then(() => process.exit(0)));
 module.exports = provider;

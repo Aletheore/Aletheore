@@ -1614,7 +1614,11 @@ def _register_code_evidence_tools(mcp_instance: MCPServer, repo_path: Path) -> N
         path: the route path exactly as it appears in evidence (e.g.
         "/users/{id}"), not combined with the method into one string."""
         evidence = read_evidence(repo_path)
-        return _toon_result(find_code_evidence_for_endpoint(evidence, f"{method} {path}", repo_path))
+        result = find_code_evidence_for_endpoint(evidence, f"{method} {path}", repo_path)
+        from aletheore.trace_evidence.query import attach_observed_traffic
+
+        attach_observed_traffic(result, evidence, repo_path)
+        return _toon_result(result)
 
     @mcp_instance.tool(name="aletheore_find_evidence_for_symbol", annotations=READ_ONLY_ANNOTATIONS)
     @_guard_evidence_read_errors

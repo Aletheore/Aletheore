@@ -2,7 +2,7 @@
  {
   "method": "GET",
   "path": "/",
-  "framework": "flask_or_fastapi",
+  "framework": "aiohttp",
   "file": "app.py",
   "line": 20,
   "handler": "index",
@@ -12,7 +12,7 @@
  {
   "method": "GET",
   "path": "/health",
-  "framework": "flask_or_fastapi",
+  "framework": "aiohttp",
   "file": "app.py",
   "line": 25,
   "handler": "health",
@@ -22,7 +22,7 @@
  {
   "method": "GET",
   "path": "/users/me",
-  "framework": "flask_or_fastapi",
+  "framework": "aiohttp",
   "file": "app.py",
   "line": 30,
   "handler": "me",
@@ -32,7 +32,7 @@
  {
   "method": "GET",
   "path": "/users/{user_id:\\d+}",
-  "framework": "flask_or_fastapi",
+  "framework": "aiohttp",
   "file": "app.py",
   "line": 35,
   "handler": "get_user",
@@ -42,7 +42,7 @@
  {
   "method": "GET",
   "path": "/users/{uid}/posts/{pid}",
-  "framework": "flask_or_fastapi",
+  "framework": "aiohttp",
   "file": "app.py",
   "line": 40,
   "handler": "user_post",
@@ -52,7 +52,7 @@
  {
   "method": "DELETE",
   "path": "/users/{uid}/posts/{pid}",
-  "framework": "flask_or_fastapi",
+  "framework": "aiohttp",
   "file": "app.py",
   "line": 41,
   "handler": "user_post",
@@ -62,7 +62,7 @@
  {
   "method": "GET",
   "path": "/files/{name:.*}",
-  "framework": "flask_or_fastapi",
+  "framework": "aiohttp",
   "file": "app.py",
   "line": 46,
   "handler": "get_file",
@@ -72,7 +72,7 @@
  {
   "method": "POST",
   "path": "/orders",
-  "framework": "flask_or_fastapi",
+  "framework": "aiohttp",
   "file": "app.py",
   "line": 51,
   "handler": "create_order",
@@ -81,8 +81,8 @@
  },
  {
   "method": "GET",
-  "path": "/items",
-  "framework": "flask_or_fastapi",
+  "path": "/api/v1/items",
+  "framework": "aiohttp",
   "file": "app.py",
   "line": 59,
   "handler": "list_items",
@@ -91,8 +91,8 @@
  },
  {
   "method": "GET",
-  "path": "/items/{item_id:\\d+}",
-  "framework": "flask_or_fastapi",
+  "path": "/api/v1/items/{item_id:\\d+}",
+  "framework": "aiohttp",
   "file": "app.py",
   "line": 64,
   "handler": "get_item",

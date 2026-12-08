@@ -19,7 +19,7 @@ the mapper. Spans are exported to `collector.py` over OTLP/HTTP and stored as OT
 | `django_app` | `opentelemetry-instrumentation-django` |
 | `fastapi_app` | `opentelemetry-instrumentation-fastapi` |
 | `express_app`, `express_http_only` | `@opentelemetry/instrumentation-http` + `-express`; the variant has the HTTP instrumentation only (no `http.route`) |
-| `fastify_app`, `koa_app` | `@opentelemetry/instrumentation-http` + `-fastify` / `-koa` |
+| `fastify_app`, `koa_app` | `@opentelemetry/instrumentation-http` + `@fastify/otel` / `-koa` |
 | `gin_app`, `echo_app` | `otelgin`, `otelecho` |
 | `spring_app` | the OpenTelemetry Java agent, unmodified |
 | `aspnet_app` | `OpenTelemetry.Instrumentation.AspNetCore` |
@@ -56,4 +56,4 @@ python scan_endpoints.py                         # rewrites data/<app>/endpoints
 `generate.py` runs each app's `setup` commands (`npm install`, `go build`, `mvn package`, `dotnet build`, `bundle install`) itself.
 `src/tests/test_otel_map_benchmark.py` re-scores the committed data in CI, so a mapper regression fails without running any app.
 
-Known upstream limit: `@opentelemetry/instrumentation-fastify` is deprecated in favour of `@fastify/otel`, but `@fastify/otel` 1.0.2 needs `@opentelemetry/api` 1.10 while the current `sdk-trace-node` needs a version below 1.10, so npm cannot install them together. Switch when the ranges agree.
+Fastify uses `@fastify/otel` (the maintained package), with `@opentelemetry/api` pinned to 1.10.0 through npm `overrides`: `@fastify/otel` 1.0.2 needs API 1.10 while `@opentelemetry/sdk-trace-node` 2.12 still declares `<1.10`, and the other apps stay on the 0.223 family for the same reason. Revisit when the SDK's peer range catches up.
