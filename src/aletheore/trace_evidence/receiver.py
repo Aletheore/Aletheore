@@ -46,11 +46,16 @@ class Buffer:
             return list(self.spans), self.exports, self.dropped
 
 
+MAX_TRAILER_LINES = 100
+MAX_LINE = 1024
+READ_TIMEOUT_SECONDS = 30  # a client that stalls mid-body must not hold a handler thread forever
+
+
 def _read_chunked(handler: BaseHTTPRequestHandler) -> bytes:
     """A `Transfer-Encoding: chunked` body (the Node exporter sends one), with the same size cap."""
     out = bytearray()
     while True:
-        size_line = handler.rfile.readline(64).split(b";", 1)[0].strip()
+        size_line = handler.rfile.readline(MAX_LINE).split(b";", 1)[0].strip()
         try:
             size = int(size_line, 16)
         except ValueError as exc:
@@ -58,13 +63,19 @@ def _read_chunked(handler: BaseHTTPRequestHandler) -> bytes:
         if size < 0:
             raise ValueError("invalid chunk size")
         if size == 0:
-            while handler.rfile.readline(64).strip():  # optional trailers, up to the blank line
-                pass
-            return bytes(out)
+            for _ in range(MAX_TRAILER_LINES):  # optional trailers, up to the blank line
+                line = handler.rfile.readline(MAX_LINE)
+                if not line:
+                    raise ValueError("chunked body ended before its final blank line")
+                if not line.strip():
+                    return bytes(out)
+            raise ValueError("too many chunked trailer lines")
         if len(out) + size > MAX_BODY_BYTES:
             raise OverflowError("request body too large")
-        out += handler.rfile.read(size)
-        handler.rfile.readline(4)  # the CRLF after the chunk
+        chunk = handler.rfile.read(size)
+        if len(chunk) != size or handler.rfile.readline(4) != b"\r\n":
+            raise ValueError("truncated or malformed chunk")
+        out += chunk
 
 
 def _read_body(handler: BaseHTTPRequestHandler) -> bytes:
@@ -81,6 +92,8 @@ def _read_body(handler: BaseHTTPRequestHandler) -> bytes:
         if length > MAX_BODY_BYTES:
             raise OverflowError("request body too large")
         body = handler.rfile.read(length)
+        if len(body) != length:
+            raise ValueError("request body shorter than its Content-Length")
     encoding = (handler.headers.get("Content-Encoding") or "").lower()
     if encoding in ("gzip", "x-gzip"):
         decoder = zlib.decompressobj(16 + zlib.MAX_WBITS)
@@ -92,8 +105,18 @@ def _read_body(handler: BaseHTTPRequestHandler) -> bytes:
     return body
 
 
+def _family(host: str, port: int) -> int:
+    """The address family the host name (or literal) resolves to, so an IPv6-only name or `localhost` binds as it should."""
+    try:
+        return socket.getaddrinfo(host, port, type=socket.SOCK_STREAM, flags=socket.AI_PASSIVE)[0][0]
+    except socket.gaierror:
+        return socket.AF_INET6 if ":" in host else socket.AF_INET
+
+
 def make_server(host: str, port: int, buffer: Buffer) -> ThreadingHTTPServer:
     class Handler(BaseHTTPRequestHandler):
+        timeout = READ_TIMEOUT_SECONDS
+
         def log_message(self, *args):  # quiet: the CLI prints its own summary
             return
 
@@ -131,7 +154,7 @@ def make_server(host: str, port: int, buffer: Buffer) -> ThreadingHTTPServer:
             return self._reply(200, b"{}")
 
     class Server(ThreadingHTTPServer):
-        address_family = socket.AF_INET6 if ":" in host else socket.AF_INET
+        address_family = _family(host, port)
         daemon_threads = True
 
     return Server((host, port), Handler)

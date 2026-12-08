@@ -171,11 +171,16 @@ def test_sigterm_saves_what_arrived_like_ctrl_c(tmp_path):
     assert signal.getsignal(signal.SIGTERM) is not None  # the previous handler was restored
 
 
-def _raw(port, request: bytes, timeout=3):
+def _raw(port, request: bytes, timeout=3, half_close=False):
     import socket
 
     with socket.create_connection(("127.0.0.1", port), timeout=timeout) as s:
-        s.sendall(request)
+        try:
+            s.sendall(request)
+            if half_close:
+                s.shutdown(socket.SHUT_WR)  # the client is done sending: a body that is still short is truncated
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # the server already answered and hung up
         s.settimeout(timeout)
         return s.recv(4096).split(b"\r\n", 1)[0]
 
@@ -254,3 +259,40 @@ def test_refusals_after_the_last_save_still_reach_the_stored_count(tmp_path):
     stop.set()
     t.join(10)
     assert load(repo)["read"]["dropped_over_cap"] == 1
+
+
+def test_endless_chunk_trailers_are_a_400_not_a_stuck_thread(served):
+    url, buffer = served
+    port = int(url.split(":")[2].split("/")[0])
+    head = b"POST /v1/traces HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n"
+    assert b"400" in _raw(port, head + b"0\r\n" + b"X-Trailer: 1\r\n" * 500, half_close=True)
+    assert b"400" in _raw(port, head + b"0\r\nX-Trailer: 1\r\n", half_close=True)  # connection ends before the blank line
+    assert buffer.spans == []
+
+
+def test_truncated_bodies_and_a_missing_chunk_crlf_are_rejected(served):
+    url, buffer = served
+    port = int(url.split(":")[2].split("/")[0])
+    body = json.dumps(_json_export()).encode()
+    head = b"POST /v1/traces HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\n"
+    assert b"400" in _raw(port, head + b"Content-Length: %d\r\n\r\n" % (len(body) + 50) + body, half_close=True)  # fewer bytes than promised
+    chunked = head + b"Transfer-Encoding: chunked\r\n\r\n"
+    assert b"400" in _raw(port, chunked + b"%x\r\n%sXX0\r\n\r\n" % (len(body), body), half_close=True)  # no CRLF after the chunk
+    assert b"400" in _raw(port, chunked + b"%x\r\n%s" % (len(body) + 10, body), half_close=True)  # chunk cut short
+    assert buffer.spans == []
+
+
+def test_the_address_family_follows_what_the_host_resolves_to(monkeypatch):
+    import socket
+
+    from aletheore.trace_evidence import receiver
+
+    monkeypatch.setattr(receiver.socket, "getaddrinfo", lambda *a, **k: [(socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("::1", 0, 0, 0))])
+    assert receiver._family("ipv6-only.example", 4318) == socket.AF_INET6  # no colon in the name, still IPv6
+
+    def fail(*a, **k):
+        raise socket.gaierror("no such host")
+
+    monkeypatch.setattr(receiver.socket, "getaddrinfo", fail)
+    assert receiver._family("::1", 4318) == socket.AF_INET6
+    assert receiver._family("nowhere.invalid", 4318) == socket.AF_INET
