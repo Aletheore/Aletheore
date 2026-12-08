@@ -134,6 +134,23 @@ def takes_a_named_gets(gets)
   Marshal.load(gets)
 end
 
+def load_from_or_assigned_local
+  # ok: ruby-marshal-load-untrusted
+  gets ||= File.read("trusted.bin")
+  Marshal.load(gets)
+end
+
+def takes_splat_gets(*gets)
+  # ok: ruby-marshal-load-untrusted
+  Marshal.load(gets)
+end
+
+def load_before_assigning_gets
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.load(gets)
+  gets = "later"
+end
+
 def load_from_bare_gets_with_argument
   # ruleid: ruby-marshal-load-untrusted
   Marshal.load(gets(nil))
