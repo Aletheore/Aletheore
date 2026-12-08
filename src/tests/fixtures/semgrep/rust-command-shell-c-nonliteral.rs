@@ -192,3 +192,20 @@ pub fn safe_cmd_literal() {
     // ok: rust-command-shell-c-nonliteral
     let _ = Command::new("cmd").args(["/C", "dir"]).status();
 }
+
+// The command is the argument right after the flag. What follows a literal
+// command is a positional parameter of that script ($0), not a command, so
+// the rule does not look past the next argument.
+pub fn safe_literal_command_with_a_positional_argument(name: &str) {
+    // ok: rust-command-shell-c-nonliteral
+    let _ = Command::new("sh").arg("-c").arg("echo \"$0\"").arg(name).status();
+}
+
+pub fn safe_builder_literal_command_with_a_positional_argument(name: &str) {
+    let mut command = Command::new("sh");
+    // ok: rust-command-shell-c-nonliteral
+    command.arg("-c");
+    command.arg("echo \"$0\"");
+    command.arg(name);
+    let _ = command.status();
+}
