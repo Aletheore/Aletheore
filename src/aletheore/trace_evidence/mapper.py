@@ -131,6 +131,12 @@ def _camel(word: str) -> str:
     return "".join(p.capitalize() for p in word.split("_"))
 
 
+def _same_file(span_path: str, repo_path: str) -> bool:
+    """One path ends with the other on a directory boundary (`views.py` is not `legacy_views.py`)."""
+    a, b = span_path.strip("/"), repo_path.strip("/")
+    return bool(a and b) and (a == b or a.endswith("/" + b) or b.endswith("/" + a))
+
+
 class SymbolIndex:
     """Function definitions by name, to resolve handler names and `code.*` attributes."""
 
@@ -171,7 +177,7 @@ class SymbolIndex:
         cands = self.by_name.get(name, [])
         if span.code_filepath:
             tail = span.code_filepath.replace("\\", "/")
-            cands = [c for c in cands if tail.endswith(c[0].get("path") or "\0") or (c[0].get("path") or "").endswith(tail)]
+            cands = [c for c in cands if _same_file(tail, c[0].get("path") or "")]
         elif span.code_namespace:
             klass = _last(span.code_namespace)
             cands = [c for c in cands if klass in _class_names(c[0])]
@@ -244,12 +250,15 @@ def build_observations(evidence: dict, spans) -> dict:
     low = high = None
     handler_cache: dict[int, dict | None] = {}
 
-    def note_symbol(row: dict | None, span: Span, via: str) -> None:
+    def note_symbol(row: dict | None, span: Span, via: str, counted: set) -> None:
+        """One span counts once per symbol even when both its endpoint handler and its code.* attributes name it."""
         if row is None:
             return
         key = (row["file"], row["name"])
         seen, _, vias = sym_seen.setdefault(key, (_Seen(), row, set()))
-        seen.add(span)
+        if key not in counted:
+            counted.add(key)
+            seen.add(span)
         vias.add(via)
 
     for span, mapping in zip(spans, map_spans(spans, endpoints)):
@@ -261,8 +270,9 @@ def build_observations(evidence: dict, spans) -> dict:
                 low = t if low is None else min(low, t)
                 high = t if high is None else max(high, t)
         code_symbol = symbols.from_code_attributes(span)
+        counted: set = set()
         if not span.is_http_server:
-            note_symbol(code_symbol, span, "code_attributes")
+            note_symbol(code_symbol, span, "code_attributes", counted)
             continue
         http_server += 1
         status_counts[mapping.status] += 1
@@ -272,8 +282,8 @@ def build_observations(evidence: dict, spans) -> dict:
             ep_seen.setdefault(ep.index, _Seen()).add(span, mapping.confidence)
             if ep.index not in handler_cache:
                 handler_cache[ep.index] = symbols.handler_of(ep.data)
-            note_symbol(handler_cache[ep.index], span, "endpoint_handler")
-            note_symbol(code_symbol, span, "code_attributes")
+            note_symbol(handler_cache[ep.index], span, "endpoint_handler", counted)
+            note_symbol(code_symbol, span, "code_attributes", counted)
         elif mapping.status == "ambiguous":
             key = (span.method, span.route or span.path, tuple(c.index for c in mapping.candidates))
             row = ambiguous.setdefault(key, {
@@ -281,7 +291,7 @@ def build_observations(evidence: dict, spans) -> dict:
                 "candidates": [{"method": c.data.get("method"), "path": c.data.get("path"), "file": c.data.get("file"),
                                 "line": c.data.get("line")} for c in mapping.candidates]})
             row["spans"] += 1
-            note_symbol(code_symbol, span, "code_attributes")
+            note_symbol(code_symbol, span, "code_attributes", counted)
         else:
             reasons[mapping.reason] += 1
             key = (span.method, span.route or span.path, mapping.reason)
@@ -291,7 +301,7 @@ def build_observations(evidence: dict, spans) -> dict:
                                        "reason": mapping.reason, "spans": 0}
             if row is not None:
                 row["spans"] += 1
-            note_symbol(code_symbol, span, "code_attributes")
+            note_symbol(code_symbol, span, "code_attributes", counted)
 
     ep_rows = []
     for index, seen in sorted(ep_seen.items()):

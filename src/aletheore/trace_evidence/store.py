@@ -52,7 +52,8 @@ def ingest(repo: Path, evidence: dict, sources: list[Path]) -> dict:
         "read": {
             "files": report.files, "exports": report.exports, "spans": report.spans,
             "skipped_lines": report.skipped_lines,
-            "not_otlp_json": report.not_otlp_json, "unreadable_files": report.unreadable_files,
+            "not_otlp_json": [Path(f).name for f in report.not_otlp_json],
+            "unreadable_files": [Path(f).name for f in report.unreadable_files],
         },
         **observations,
     }

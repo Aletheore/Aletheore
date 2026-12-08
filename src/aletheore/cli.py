@@ -3323,6 +3323,8 @@ def ingest_traces(
         print(f"  skipped {doc['read']['skipped_lines']} line(s) that were not valid JSON")
     for name in doc["read"]["not_otlp_json"]:
         print(f"  not OTLP JSON traces: {name}")
+    for name in doc["read"]["unreadable_files"]:
+        print(f"  could not read: {name}")
     print("ask with: aletheore query observed [TARGET]")
 
 

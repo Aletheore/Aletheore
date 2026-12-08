@@ -142,3 +142,32 @@ def test_corrupt_store_is_an_error_not_a_traceback(repo):
     (repo / ".aletheore" / "otel-traces.json").write_text("{broken")
     out = runner.invoke(app, ["query", "observed", "--path", str(repo)])
     assert out.exit_code == 1 and "unreadable" in out.output
+
+
+def test_unreadable_files_are_reported_and_stored_by_name_only(repo, tmp_path):
+    good = _traces(tmp_path / "good.jsonl", [_server_span("GET", "/health", "/health")])
+    broken = tmp_path / "broken.json"
+    broken.write_text("{ this is not json")
+    out = runner.invoke(app, ["ingest-traces", str(tmp_path), "--path", str(repo)])
+    assert out.exit_code == 0, out.output
+    assert "could not read: broken.json" in out.output
+    stored_text = (repo / ".aletheore" / "otel-traces.json").read_text()
+    stored = json.loads(stored_text)
+    assert stored["sources"] == [tmp_path.name]  # the directory's name, not its absolute path
+    assert stored["read"]["unreadable_files"] == ["broken.json"]
+    assert str(tmp_path) not in stored_text
+
+
+def test_two_endpoints_with_the_same_method_path_and_file_are_told_apart_by_line(tmp_path):
+    from aletheore.trace_evidence.query import find_observed
+
+    stored = {"endpoints": [{"method": "GET", "path": "/items", "file": "r.py", "line": 10, "spans": 4}], "symbols": [], "spans": {}}
+    evidence = {"repository": {"api_endpoints": {"endpoints": [
+        {"method": "GET", "path": "/items", "file": "r.py", "line": 10, "handler": "a"},
+        {"method": "GET", "path": "/items", "file": "r.py", "line": 20, "handler": "b"}]}, "modules": []}}
+    rows = find_observed(stored, evidence, "GET /items")["matches"]
+    assert [(r["line"], r["observed"], r["spans"]) for r in rows] == [(10, True, 4), (20, False, 0)]
+    # a lone endpoint whose line shifted after an edit keeps its observation
+    shifted = {"repository": {"api_endpoints": {"endpoints": [{"method": "GET", "path": "/items", "file": "r.py", "line": 14}]}, "modules": []}}
+    (row,) = find_observed(stored, shifted, "GET /items")["matches"]
+    assert row["observed"] and row["spans"] == 4

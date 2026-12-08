@@ -21,7 +21,35 @@ def _key(method, path, file) -> tuple:
 
 
 def _stored_endpoints(stored: dict) -> dict:
-    return {_key(e["method"], e["path"], e["file"]): e for e in stored.get("endpoints", [])}
+    out: dict[tuple, list[dict]] = {}
+    for e in stored.get("endpoints", []):
+        out.setdefault(_key(e["method"], e["path"], e["file"]), []).append(e)
+    return out
+
+
+class _Lookup:
+    """Which stored observation belongs to an endpoint in the current evidence.
+
+    Joined on (method, path, file) so a scan that shifts line numbers does not orphan every observation in a file.
+    Only when several current endpoints share that key (a router mounted twice, `re_path` variants) is the line used
+    to tell them apart; one that matches no stored line is reported as not observed, never given a neighbour's counts.
+    """
+
+    def __init__(self, stored: dict, endpoints: list[dict]):
+        self.by_key = _stored_endpoints(stored)
+        self.sharing: dict[tuple, int] = {}
+        for e in endpoints:
+            k = _key(e.get("method"), e.get("path"), e.get("file"))
+            self.sharing[k] = self.sharing.get(k, 0) + 1
+
+    def hit(self, endpoint: dict) -> dict | None:
+        k = _key(endpoint.get("method"), endpoint.get("path"), endpoint.get("file"))
+        rows = self.by_key.get(k) or []
+        if not rows:
+            return None
+        if self.sharing.get(k, 1) > 1:
+            return next((r for r in rows if r.get("line") == endpoint.get("line")), None)
+        return next((r for r in rows if r.get("line") == endpoint.get("line")), rows[0])
 
 
 def _endpoint_row(endpoint: dict, hit: dict | None) -> dict:
@@ -75,10 +103,10 @@ def find_observed(stored: dict | None, evidence: dict, target: str | None) -> di
             "message": "no traces ingested for this repository; run `aletheore ingest-traces FILE_OR_DIR` with OTLP JSON trace files",
         }
     endpoints = _evidence_endpoints(evidence)
-    by_key = _stored_endpoints(stored)
+    lookup = _Lookup(stored, endpoints)
     stale = _stale(stored, endpoints)
     if not target or not target.strip():
-        rows = [_endpoint_row(e, by_key.get(_key(e.get("method"), e.get("path"), e.get("file")))) for e in endpoints]
+        rows = [_endpoint_row(e, lookup.hit(e)) for e in endpoints]
         seen = sorted((r for r in rows if r["observed"]), key=lambda r: -r["spans"])
         unseen = [r for r in rows if not r["observed"]]
         return {
@@ -112,7 +140,7 @@ def find_observed(stored: dict | None, evidence: dict, target: str | None) -> di
             raise ObservedTargetError(
                 f"no endpoint in the evidence matches {target!r}; `aletheore query endpoints` lists them")
         return {**_header(stored), "target": target, "kind": "endpoint",
-                "matches": [_endpoint_row(e, by_key.get(_key(e.get("method"), e.get("path"), e.get("file")))) for e in found[:_LIMIT]]}
+                "matches": [_endpoint_row(e, lookup.hit(e)) for e in found[:_LIMIT]]}
     file, sep, name = text.rpartition(":")
     if not sep:
         file, name = "", text

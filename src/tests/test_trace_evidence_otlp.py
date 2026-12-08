@@ -110,3 +110,22 @@ def test_snake_case_keys_are_accepted(tmp_path):
         {"name": "x", "kind": 2, "attributes": [{"key": "http.method", "value": {"string_value": "GET"}}]}]}]}]}))
     (span,) = read_spans([f])
     assert span.method == "GET" and span.is_http_server
+
+
+def test_one_malformed_url_does_not_stop_the_ingest(tmp_path):
+    f = tmp_path / "t.json"
+    f.write_text(json.dumps(_export([
+        _span({"http.method": S("GET"), "http.url": S("http://[::1")}),
+        _span({"http.method": S("GET"), "http.route": S("/ok"), "url.path": S("/ok")}),
+    ])))
+    bad, good = read_spans([f])
+    assert bad.path == "" and good.path == "/ok"
+
+
+def test_ndjson_with_leading_blank_lines_and_a_bom_is_still_ndjson(tmp_path):
+    export = json.dumps(_export([_span({"http.method": S("GET")})]))
+    f = tmp_path / "t.jsonl"
+    f.write_text("﻿\n\n" + export + "\n" + export + "\n", encoding="utf-8")
+    report = ReadReport()
+    assert len(list(read_spans([f], report))) == 2
+    assert report.unreadable_files == []

@@ -190,3 +190,18 @@ def test_unmapped_examples_are_capped():
     obs = build_observations(_ev(ENDPOINTS), spans)
     assert obs["unmapped_reasons"]["no_matching_endpoint"] == 60
     assert len(obs["unmapped_examples"]) == 25
+
+
+def test_a_span_counts_once_per_symbol_even_when_handler_and_code_attributes_name_it():
+    modules = [{"path": "app.py", "symbols": {"functions": [{"name": "get_user", "start_line": 3}], "classes": []}}]
+    evidence = _ev([_ep("GET", "/users/<int:id>", "get_user", file="app.py")], modules)
+    spans = [_span(route="/users/{id}", path="/users/7", status=200, code_function="get_user", code_filepath="app.py")]
+    (sym,) = build_observations(evidence, spans)["symbols"]
+    assert (sym["spans"], sym["status_codes"], sym["via"]) == (1, {"200": 1}, ["code_attributes", "endpoint_handler"])
+
+
+def test_code_filepath_must_match_on_a_directory_boundary():
+    modules = [{"path": "views.py", "symbols": {"functions": [{"name": "index", "start_line": 1}], "classes": []}}]
+    idx = SymbolIndex(_ev([], modules))
+    assert idx.from_code_attributes(_span(code_function="index", code_filepath="/srv/legacy_views.py")) is None
+    assert idx.from_code_attributes(_span(code_function="index", code_filepath="/srv/app/views.py"))["file"] == "views.py"

@@ -90,7 +90,10 @@ def _path_of(attrs: dict) -> str:
     for key in ("url.full", "http.url"):
         value = attrs.get(key)
         if isinstance(value, str) and value:
-            return urlsplit(value).path
+            try:
+                return urlsplit(value).path
+            except ValueError:  # e.g. "http://[::1": one bad span must not stop the ingest
+                return ""
     return ""
 
 
@@ -133,8 +136,10 @@ def _spans_of_export(doc: dict) -> Iterator[Span]:
 
 def _documents(path: Path, report: ReadReport) -> Iterator[dict]:
     """One export per line when the file is NDJSON, otherwise the whole file as one document."""
-    with path.open(encoding="utf-8", errors="replace") as fh:
+    with path.open(encoding="utf-8-sig", errors="replace") as fh:
         first = fh.readline()
+        while first and not first.strip():  # a leading blank line does not make the file one document
+            first = fh.readline()
         try:
             doc = json.loads(first) if first.strip() else None
         except ValueError:
