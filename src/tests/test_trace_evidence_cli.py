@@ -57,7 +57,9 @@ def test_ingest_then_query_each_target_kind(repo, tmp_path):
     out = runner.invoke(app, ["ingest-traces", str(traces), "--path", str(repo)])
     assert out.exit_code == 0, out.output
     assert "4 HTTP server spans" in out.output and "3 mapped" in out.output and "no_route_matched" in out.output
-    assert (repo / ".aletheore" / "otel-traces.json").exists()
+    stored_text = (repo / ".aletheore" / "otel-traces.json").read_text()
+    assert json.loads(stored_text)["sources"] == ["t.jsonl"]
+    assert str(tmp_path) not in stored_text  # no absolute paths in a file that may be shared
 
     # endpoint, written as a concrete path
     out = runner.invoke(app, ["query", "observed", "GET /users/7", "--path", str(repo)])

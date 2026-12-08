@@ -2323,6 +2323,7 @@ _COMMAND_PROMPTS = {
     "usages": ["Symbol to find usages of"],
     "dependents": ["File to find dependents of"],
     "tests-for": ["File to find candidate tests for"],
+    "ingest-traces": ["OTLP JSON trace file or directory (run `aletheore scan` first)"],
 }
 _COMMAND_HELP = ("mcp", "council")
 

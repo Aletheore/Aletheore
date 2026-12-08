@@ -47,7 +47,7 @@ def ingest(repo: Path, evidence: dict, sources: list[Path]) -> dict:
     doc = {
         "schema_version": SCHEMA_VERSION,
         "ingested_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "sources": [str(p) for p in sources],
+        "sources": [p.name for p in sources],  # names only: this file may be shared, absolute paths would leak home directories
         "format": FORMAT,
         "read": {
             "files": report.files, "exports": report.exports, "spans": report.spans,
