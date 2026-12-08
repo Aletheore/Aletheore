@@ -2469,7 +2469,10 @@ def test_server_instructions_tell_agents_to_search_hallbook_before_specialist_ta
 
 # Measured on master: 35,459 characters over 46 tools. The paging sentence moved into the server instructions (33,821)
 # and the four paging arguments moved off 18 tools onto one aletheore_page tool (26,979, 47 tools).
-FULL_PROFILE_DEFINITION_CHAR_BUDGET = 27_500
+# The router's semantic-search fallback then lengthened the aletheore_ask / aletheore_search_codebase /
+# aletheore_answer descriptions on purpose (search-tool use rose from 0 of 144 runs to 3 of 24), which
+# brought the total to 27,501; the budget stays tight, now at 27,600.
+FULL_PROFILE_DEFINITION_CHAR_BUDGET = 27_600
 
 
 async def _full_profile_tools(tmp_path):
