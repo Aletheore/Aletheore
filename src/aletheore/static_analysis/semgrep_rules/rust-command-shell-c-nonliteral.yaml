@@ -23,9 +23,10 @@ rules:
     # The flag is `-c` or a group of flags ending in `c` (`-lc`, `-ic`) for a
     # shell, `/C` or `/c` for cmd, passed as a plain or raw string literal with
     # `.arg` or inside `.args([..])`, `.args(&[..])`, `.args(vec![..])`, or
-    # `.args(&vec![..])`. Additional option flags around `-c` in `.args`
-    # (`["-e", "-c"]`, `["-c", "-e"]`, `["-c", "--"]`, or `["/Q", "/C"]` for
-    # cmd) still leave the next argument as the command.
+    # `.args(&vec![..])`. Additional option flags before `-c` in `.args`
+    # (`["-e", "-c"]`, or `["/Q", "/C"]` for cmd) still leave the next argument
+    # as the command; any argument after `-c` is treated as the command string
+    # itself (so `.args(["-c", "-e"]).arg(name)` passes `name` as `$0`).
     # The command is the first argument after the flag. Builder calls other
     # than `arg` and `args` may come before or after the flag (`.env(..)`,
     # `.stdin(..)`). Another `arg` after the flag is the command itself, so
@@ -71,12 +72,11 @@ rules:
                       (?<cmd> (?:[A-Za-z_]\w*::)* Command::new (?&w)\((?&w) (?&cmd_lit) (?&w)\) )
                       (?<sh_f> "-[A-Za-z]*c" | r(?<shf_h>\#*)"-[A-Za-z]*c"\k<shf_h> )
                       (?<sh_pre> "-[A-Za-z]+" | r(?<shp_h>\#*)"-[A-Za-z]+"\k<shp_h> )
-                      (?<sh_post> "-[A-Za-z]+" | "--" | r(?<shq_h>\#*)"(?:-[A-Za-z]+|--)"\k<shq_h> )
                       (?<cmd_f> "/[Cc]" | r(?<cmdf_h>\#*)"/[Cc]"\k<cmdf_h> )
-                      (?<cmd_pre> "(?!/[Cc]")/[A-Za-z][^"]*" | r(?<cmdp_h>\#*)"(?!/[Cc]")/[A-Za-z][^"]*"\k<cmdp_h> )
+                      (?<cmd_pre> "(?!/[Cc]")/[A-Za-z](?:[^"\\]|\\.)*" | r"(?!/[Cc]")/[A-Za-z][^"]*" | r(?<cmdp_h>\#+)"(?!/[Cc]")/[A-Za-z][\s\S]*?"\k<cmdp_h> )
                       (?<vec_or_ref> (?: (?:&(?&w))? vec!(?&w) | &(?&w) )? )
                       (?<sh_flag> (?&w) \. (?&w) (?: arg (?&w)\((?&w) (?&sh_f) (?&w)\)
-                                                   | args (?&w)\((?&w) (?&vec_or_ref) \[(?&w) (?: (?&sh_pre) (?&w) , (?&w) )* (?&sh_f) (?: (?&w) , (?&w) (?&sh_post) )* (?&w) ,? (?&w) \] (?&w)\) ) )
+                                                   | args (?&w)\((?&w) (?&vec_or_ref) \[(?&w) (?: (?&sh_pre) (?&w) , (?&w) )* (?&sh_f) (?&w) ,? (?&w) \] (?&w)\) ) )
                       (?<cmd_flag> (?&w) \. (?&w) (?: arg (?&w)\((?&w) (?&cmd_f) (?&w)\)
                                                     | args (?&w)\((?&w) (?&vec_or_ref) \[(?&w) (?: (?&cmd_pre) (?&w) , (?&w) )* (?&cmd_f) (?&w) ,? (?&w) \] (?&w)\) ) )
                     )
@@ -98,15 +98,6 @@ rules:
                       - metavariable-regex:
                           metavariable: $OPT
                           regex: '^(?:"-[A-Za-z]+"|r(#*)"-[A-Za-z]+"\1)\z'
-                  - patterns:
-                      - pattern-either:
-                          - pattern: $RECV.args([$FLAG, $OPT, $CMD, ...])
-                          - pattern: $RECV.args(&[$FLAG, $OPT, $CMD, ...])
-                          - pattern: $RECV.args(vec![$FLAG, $OPT, $CMD, ...])
-                          - pattern: $RECV.args(&vec![$FLAG, $OPT, $CMD, ...])
-                      - metavariable-regex:
-                          metavariable: $OPT
-                          regex: '^(?:"(?:-[A-Za-z]+|--)"|r(#*)"(?:-[A-Za-z]+|--)"\1)\z'
               - metavariable-regex:
                   metavariable: $RECV
                   regex: |-
@@ -138,7 +129,7 @@ rules:
                           - pattern: $RECV.args(&vec![$OPT, $FLAG, $CMD, ...])
                       - metavariable-regex:
                           metavariable: $OPT
-                          regex: '^(?:"(?!/[Cc]")/[A-Za-z][^"]*"|r(#*)"(?!/[Cc]")/[A-Za-z][^"]*"\1)\z'
+                          regex: '^(?:"(?!/[Cc]")/[A-Za-z](?:[^"\\]|\\.)*"|r"(?!/[Cc]")/[A-Za-z][^"]*"|r(#+)"(?!/[Cc]")/[A-Za-z][\s\S]*?"\1)\z'
               - metavariable-regex:
                   metavariable: $RECV
                   regex: |-
@@ -175,10 +166,9 @@ rules:
                       (?<call> (?&w) \. (?&w) (?!args?\b) [A-Za-z_]\w* \s* (?&p) )
                       (?<sh_f> "-[A-Za-z]*c" | r(?<shf_h>\#*)"-[A-Za-z]*c"\k<shf_h> )
                       (?<sh_pre> "-[A-Za-z]+" | r(?<shp_h>\#*)"-[A-Za-z]+"\k<shp_h> )
-                      (?<sh_post> "-[A-Za-z]+" | "--" | r(?<shq_h>\#*)"(?:-[A-Za-z]+|--)"\k<shq_h> )
                       (?<vec_or_ref> (?: (?:&(?&w))? vec!(?&w) | &(?&w) )? )
                       (?<sh_flag> (?&w) \. (?&w) (?: arg (?&w)\((?&w) (?&sh_f) (?&w)\)
-                                                   | args (?&w)\((?&w) (?&vec_or_ref) \[(?&w) (?: (?&sh_pre) (?&w) , (?&w) )* (?&sh_f) (?: (?&w) , (?&w) (?&sh_post) )* (?&w) ,? (?&w) \] (?&w)\) ) )
+                                                   | args (?&w)\((?&w) (?&vec_or_ref) \[(?&w) (?: (?&sh_pre) (?&w) , (?&w) )* (?&sh_f) (?&w) ,? (?&w) \] (?&w)\) ) )
                     )
                     ^ [A-Za-z_]\w* (?&call)* (?&sh_flag) (?&call)* \z
               # The chain starts at the variable declared above.
@@ -190,33 +180,75 @@ rules:
           - patterns:
               - pattern-either: &flag-and-command
                   - pattern-either: *flag-and-command-call
-                  - pattern: |
-                      $RECV.arg($FLAG);
-                      $RECV.arg($CMD);
-                  - pattern: |
-                      $RECV.arg($FLAG);
-                      $RECV.args([$CMD, ...]);
-                  - pattern: |
-                      $RECV.arg($FLAG);
-                      $RECV.args(&[$CMD, ...]);
-                  - pattern: |
-                      $RECV.arg($FLAG);
-                      $RECV.args(vec![$CMD, ...]);
-                  - pattern: |
-                      $RECV.arg($FLAG);
-                      $RECV.args(&vec![$CMD, ...]);
-                  - pattern: |
-                      $RECV.args([$FLAG]);
-                      $RECV.arg($CMD);
-                  - pattern: |
-                      $RECV.args(&[$FLAG]);
-                      $RECV.arg($CMD);
-                  - pattern: |
-                      $RECV.args(vec![$FLAG]);
-                      $RECV.arg($CMD);
-                  - pattern: |
-                      $RECV.args(&vec![$FLAG]);
-                      $RECV.arg($CMD);
+                  - pattern-either: &two-stmt-flag-and-command
+                      - pattern: |
+                          $RECV.arg($FLAG);
+                          $RECV.arg($CMD);
+                      - pattern: |
+                          $RECV.arg($FLAG);
+                          $RECV.args([$CMD, ...]);
+                      - pattern: |
+                          $RECV.arg($FLAG);
+                          $RECV.args(&[$CMD, ...]);
+                      - pattern: |
+                          $RECV.arg($FLAG);
+                          $RECV.args(vec![$CMD, ...]);
+                      - pattern: |
+                          $RECV.arg($FLAG);
+                          $RECV.args(&vec![$CMD, ...]);
+                      - pattern: |
+                          $RECV.args([$FLAG]);
+                          $RECV.arg($CMD);
+                      - pattern: |
+                          $RECV.args(&[$FLAG]);
+                          $RECV.arg($CMD);
+                      - pattern: |
+                          $RECV.args(vec![$FLAG]);
+                          $RECV.arg($CMD);
+                      - pattern: |
+                          $RECV.args(&vec![$FLAG]);
+                          $RECV.arg($CMD);
+                      - pattern: |
+                          $RECV.args([$FLAG]);
+                          $RECV.args([$CMD, ...]);
+                      - pattern: |
+                          $RECV.args(&[$FLAG]);
+                          $RECV.args(&[$CMD, ...]);
+                      - pattern: |
+                          $RECV.args(vec![$FLAG]);
+                          $RECV.args(vec![$CMD, ...]);
+                      - pattern: |
+                          $RECV.args(&vec![$FLAG]);
+                          $RECV.args(&vec![$CMD, ...]);
+                  - patterns:
+                      - pattern-either: &two-stmt-pre-flag-and-command
+                          - pattern: |
+                              $RECV.args([$OPT, $FLAG]);
+                              $RECV.arg($CMD);
+                          - pattern: |
+                              $RECV.args(&[$OPT, $FLAG]);
+                              $RECV.arg($CMD);
+                          - pattern: |
+                              $RECV.args(vec![$OPT, $FLAG]);
+                              $RECV.arg($CMD);
+                          - pattern: |
+                              $RECV.args(&vec![$OPT, $FLAG]);
+                              $RECV.arg($CMD);
+                          - pattern: |
+                              $RECV.args([$OPT, $FLAG]);
+                              $RECV.args([$CMD, ...]);
+                          - pattern: |
+                              $RECV.args(&[$OPT, $FLAG]);
+                              $RECV.args(&[$CMD, ...]);
+                          - pattern: |
+                              $RECV.args(vec![$OPT, $FLAG]);
+                              $RECV.args(vec![$CMD, ...]);
+                          - pattern: |
+                              $RECV.args(&vec![$OPT, $FLAG]);
+                              $RECV.args(&vec![$CMD, ...]);
+                      - metavariable-regex:
+                          metavariable: $OPT
+                          regex: '^(?:"-[A-Za-z]+"|r(#*)"-[A-Za-z]+"\1)\z'
               - pattern-inside: |
                   let mut $RECV = $NEW;
                   ...
@@ -245,7 +277,7 @@ rules:
                       (?<p> \( (?: [^()"'/] | \b[bc]?r(?<p_h>\#*)"[\s\S]*?"\k<p_h> | "(?:[^"\\]|\\.)*" | '(?:[^'\\]|\\.)' | ' | //[^\n]* | (?&bc) | / | (?&p) )* \) )
                       (?<call> (?&w) \. (?&w) (?!args?\b) [A-Za-z_]\w* \s* (?&p) )
                       (?<cmd_f> "/[Cc]" | r(?<cmdf_h>\#*)"/[Cc]"\k<cmdf_h> )
-                      (?<cmd_pre> "(?!/[Cc]")/[A-Za-z][^"]*" | r(?<cmdp_h>\#*)"(?!/[Cc]")/[A-Za-z][^"]*"\k<cmdp_h> )
+                      (?<cmd_pre> "(?!/[Cc]")/[A-Za-z](?:[^"\\]|\\.)*" | r"(?!/[Cc]")/[A-Za-z][^"]*" | r(?<cmdp_h>\#+)"(?!/[Cc]")/[A-Za-z][\s\S]*?"\k<cmdp_h> )
                       (?<vec_or_ref> (?: (?:&(?&w))? vec!(?&w) | &(?&w) )? )
                       (?<cmd_flag> (?&w) \. (?&w) (?: arg (?&w)\((?&w) (?&cmd_f) (?&w)\)
                                                     | args (?&w)\((?&w) (?&vec_or_ref) \[(?&w) (?: (?&cmd_pre) (?&w) , (?&w) )* (?&cmd_f) (?&w) ,? (?&w) \] (?&w)\) ) )
@@ -257,33 +289,12 @@ rules:
           - patterns:
               - pattern-either:
                   - pattern-either: *cmd-flag-and-command-call
-                  - pattern: |
-                      $RECV.arg($FLAG);
-                      $RECV.arg($CMD);
-                  - pattern: |
-                      $RECV.arg($FLAG);
-                      $RECV.args([$CMD, ...]);
-                  - pattern: |
-                      $RECV.arg($FLAG);
-                      $RECV.args(&[$CMD, ...]);
-                  - pattern: |
-                      $RECV.arg($FLAG);
-                      $RECV.args(vec![$CMD, ...]);
-                  - pattern: |
-                      $RECV.arg($FLAG);
-                      $RECV.args(&vec![$CMD, ...]);
-                  - pattern: |
-                      $RECV.args([$FLAG]);
-                      $RECV.arg($CMD);
-                  - pattern: |
-                      $RECV.args(&[$FLAG]);
-                      $RECV.arg($CMD);
-                  - pattern: |
-                      $RECV.args(vec![$FLAG]);
-                      $RECV.arg($CMD);
-                  - pattern: |
-                      $RECV.args(&vec![$FLAG]);
-                      $RECV.arg($CMD);
+                  - pattern-either: *two-stmt-flag-and-command
+                  - patterns:
+                      - pattern-either: *two-stmt-pre-flag-and-command
+                      - metavariable-regex:
+                          metavariable: $OPT
+                          regex: '^(?:"(?!/[Cc]")/[A-Za-z](?:[^"\\]|\\.)*"|r"(?!/[Cc]")/[A-Za-z][^"]*"|r(#+)"(?!/[Cc]")/[A-Za-z][\s\S]*?"\1)\z'
               - pattern-inside: |
                   let mut $RECV = $NEW;
                   ...
