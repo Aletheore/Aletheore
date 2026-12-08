@@ -122,8 +122,11 @@ def candidate_tests(evidence: dict, target: str, repo_path: Path | None = None) 
     return _split_confidence(*_test_signals(modules, by_path, target))
 
 
-def tests_for_report(evidence: dict, repo_path: Path, target: str, *, summary_only: bool = False) -> str:
-    """Report candidate tests; summary_only omits the detailed coverage appendix."""
+def tests_for_data(evidence: dict, repo_path: Path, target: str) -> dict:
+    """Structured answer for `tests-for`: the two confidence tiers, the signal counts and the coverage facts.
+
+    tests_for_report() renders this dict and `--json` prints it, so the two cannot disagree about a fact.
+    """
     modules = evidence["repository"]["modules"]
     by_path = {m["path"]: m for m in modules if m.get("path")}
     target = resolve_target(target, by_path, repo_path)
@@ -133,12 +136,30 @@ def tests_for_report(evidence: dict, repo_path: Path, target: str, *, summary_on
         raise TestsForError(f"{target!r} is not a module in the scan{hint}")
 
     via_imports_direct, via_imports_transitive, via_naming = _test_signals(modules, by_path, target)
-    stem = PurePosixPath(target).stem
     high_confidence, lower_confidence = _split_confidence(via_imports_direct, via_imports_transitive, via_naming)
     both = sorted({*high_confidence, *lower_confidence})
+    return {
+        "target": target,
+        "likely": high_confidence,
+        "transitive_only": lower_confidence,
+        "all": both,
+        "signals": {"direct_imports": len(via_imports_direct), "naming": len(via_naming)},
+        "coverage": {
+            "changed_since_scan": _files_changed_since_scan(repo_path, [target, *both], evidence.get("scanned_at")),
+        },
+        "not_covered": ignored_test_patterns(repo_path),
+    }
 
-    scan_time = evidence.get("scanned_at")
-    changed = _files_changed_since_scan(repo_path, [target, *both], scan_time)
+
+def tests_for_report(evidence: dict, repo_path: Path, target: str, *, summary_only: bool = False) -> str:
+    """Report candidate tests; summary_only omits the detailed coverage appendix."""
+    data = tests_for_data(evidence, repo_path, target)
+    target = data["target"]
+    stem = PurePosixPath(target).stem
+    high_confidence = data["likely"]
+    lower_confidence = data["transitive_only"]
+
+    changed = data["coverage"]["changed_since_scan"]
     if changed is None:
         fresh = "freshness unknown (the evidence has no readable scan time), so re-scan if the code changed"
     elif not changed:
@@ -148,7 +169,7 @@ def tests_for_report(evidence: dict, repo_path: Path, target: str, *, summary_on
         who = "the file asked about and " if target in changed else ""
         fresh = f"STALE: {who}{len(changed)} file(s) changed after the scan{extra}; re-scan before relying on this"
 
-    blind = ignored_test_patterns(repo_path)
+    blind = data["not_covered"]
     blind_note = (
         f"Tests under {', '.join(blind)} are excluded by ignored_paths in .aletheore.json, so they were never scanned "
         "and this answer cannot see them; remove those entries and re-scan to include them."
@@ -156,7 +177,7 @@ def tests_for_report(evidence: dict, repo_path: Path, target: str, *, summary_on
         else ""
     )
 
-    if not both:
+    if not data["all"]:
         none_found = f"No test file imports {target} (directly or transitively) or matches its naming convention."
         if blind:
             none_found += " That does not mean it is untested: " + blind_note
@@ -188,7 +209,7 @@ def tests_for_report(evidence: dict, repo_path: Path, target: str, *, summary_on
         return "\n".join(lines)
     lines.append("")
     lines.append(
-        f"Coverage: {len(via_imports_direct)} found via direct import, {len(via_naming)} via filename convention "
+        f"Coverage: {data['signals']['direct_imports']} found via direct import, {data['signals']['naming']} via filename convention "
         f"(test_{stem}, {stem}_test, {stem}.test, {stem}.spec), {len(lower_confidence)} more reachable only "
         "transitively (shown separately above - a transitive import, often through a package's own __init__.py, "
         "does not prove the file's code actually runs). Not tracked: tests that reach this file only through a "
