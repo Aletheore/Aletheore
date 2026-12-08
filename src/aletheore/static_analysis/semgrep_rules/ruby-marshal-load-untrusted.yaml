@@ -11,154 +11,149 @@ rules:
         - https://ruby-doc.org/core/Marshal.html
         - https://owasp.org/www-community/vulnerabilities/Deserialization_of_untrusted_data
     message: >
-      Marshal.load/restore on data that came from a request, cookie or file can
-      revive arbitrary Ruby objects whose initialization runs code. Prefer JSON,
-      or sign the payload and verify the signature before loading it.
-      This is a structural check: it matches the source expression inline, so
-      `data = params[:x]; Marshal.load(data)` through a local variable is not
-      reported - a taint-mode rule would catch that, and is a planned follow-up.
-    patterns:
+      Marshal.load/restore on data that came from a request, cookie or a file at
+      a non-literal path can revive arbitrary Ruby objects whose initialization
+      runs code. Prefer JSON, or sign the payload and verify the signature before
+      loading it.
+      This is a taint-mode rule, so a value that reaches the call through local
+      variables (`data = params[:x]; Marshal.load(data)`) is reported too.
+    mode: taint
+    pattern-sources:
       - pattern-either:
-          - pattern: Marshal.load($ARG, ...)
-          - pattern: Marshal.restore($ARG, ...)
-          # The top-level-qualified spelling runs the same code.
-          - pattern: ::Marshal.load($ARG, ...)
-          - pattern: ::Marshal.restore($ARG, ...)
-      - pattern-either:
-          # Named and qualified request, cookie, file, and process sources.
-          - patterns:
-              - pattern-either:
-                  - pattern: Marshal.load($ARG, ...)
-                  - pattern: Marshal.restore($ARG, ...)
-                  - pattern: ::Marshal.load($ARG, ...)
-                  - pattern: ::Marshal.restore($ARG, ...)
-              - metavariable-pattern:
-                  metavariable: $ARG
-                  patterns:
-                    - pattern-either:
-                        - pattern: params
-                        - pattern: params[...]
-                        - pattern: params.$FIELD
-                        - pattern: request
-                        - pattern: request.$FIELD
-                        - pattern: request.$FIELD(...)
-                        - pattern: cookies
-                        - pattern: cookies[...]
-                        - pattern: cookies.$FIELD
-                        - pattern: File.read(...)
-                        - pattern: File.new(...).read
-                        - pattern: File.open(...).read
-                        - pattern: IO.read(...)
-                        - pattern: IO.binread(...)
-                        - pattern: File.binread(...)
-                        - pattern: open(...).read
-                        - pattern: $stdin.read
-                        - pattern: $stdin.read(...)
-                        # Process-level sources an attacker can also control.
-                        - pattern: ENV[...]
-                        - pattern: ENV.fetch(...)
-                        - pattern: ARGV[...]
-                        - pattern: ARGV.first
-                        - pattern: STDIN.gets
-                        - pattern: STDIN.read
-                        - pattern: STDIN.read(...)
-                        - pattern: $stdin.gets
-                        # ARGF falls back to stdin when no files are supplied.
-                        - pattern: ARGF.read
-                        - pattern: ARGF.read(...)
-                        - pattern: ARGF.gets
-                        - pattern: ARGF.gets(...)
-                        # stdin gets calls with arguments.
-                        - pattern: $stdin.gets(...)
-                        - pattern: STDIN.gets(...)
-                        # Bare gets/readline calls with arguments: with parens
-                        # this is a method call even when a local shares the name.
-                        - pattern: gets(...)
-                        - pattern: readline(...)
-
-          # Bare gets/readline read from standard input through ARGF. Semgrep
-          # matches a local variable or a parameter with that name too, so a
-          # scope that assigns or declares the name stays trusted (#1526). The
-          # bare-name match lives up here, where pattern-not-inside sees the
-          # scope around the call; a parenthesized gets(...) is a method call
-          # either way, so it stays in the branch above.
-          - patterns:
-              - pattern-either:
-                  - pattern: Marshal.load(gets, ...)
-                  - pattern: Marshal.restore(gets, ...)
-                  - pattern: ::Marshal.load(gets, ...)
-                  - pattern: ::Marshal.restore(gets, ...)
-              - pattern-not-inside: |
-                  gets = $VALUE
-                  ...
-              - pattern-not-inside: |
-                  gets ||= $VALUE
-                  ...
-              - pattern-not-inside: |
-                  def $M(gets)
-                    ...
-                  end
-              - pattern-not-inside: |
-                  def $M(..., gets)
-                    ...
-                  end
-              - pattern-not-inside: |
-                  def $M(gets, ...)
-                    ...
-                  end
-              - pattern-not-inside: |
-                  def $M(*gets)
-                    ...
-                  end
-              - pattern-not-inside: |
-                  def $M(..., *gets)
-                    ...
-                  end
-              - pattern-not-inside: |
-                  def $M(*gets, ...)
-                    ...
-                  end
-              - pattern-not-inside: |
-                  def $M(..., *gets, ...)
-                    ...
-                  end
-          - patterns:
-              - pattern-either:
-                  - pattern: Marshal.load(readline, ...)
-                  - pattern: Marshal.restore(readline, ...)
-                  - pattern: ::Marshal.load(readline, ...)
-                  - pattern: ::Marshal.restore(readline, ...)
-              - pattern-not-inside: |
-                  readline = $VALUE
-                  ...
-              - pattern-not-inside: |
-                  readline ||= $VALUE
-                  ...
-              - pattern-not-inside: |
-                  def $M(readline)
-                    ...
-                  end
-              - pattern-not-inside: |
-                  def $M(..., readline)
-                    ...
-                  end
-              - pattern-not-inside: |
-                  def $M(readline, ...)
-                    ...
-                  end
-              - pattern-not-inside: |
-                  def $M(*readline)
-                    ...
-                  end
-              - pattern-not-inside: |
-                  def $M(..., *readline)
-                    ...
-                  end
-              - pattern-not-inside: |
-                  def $M(*readline, ...)
-                    ...
-                  end
-              - pattern-not-inside: |
-                  def $M(..., *readline, ...)
-                    ...
-                  end
+          - pattern: params
+          - pattern: params[...]
+          - pattern: params.fetch(...)
+          - pattern: params.require(...)
+          - pattern: request
+          - pattern: request.headers[...]
+          - pattern: cookies
+          # `$stdin` in lower case: an upper-case `$STDIN` is a Semgrep
+          # metavariable and would match any `x.read`.
+          - pattern: $stdin.read
+          - pattern: $stdin.read(...)
+          - pattern: $stdin.gets
+          - pattern: $stdin.gets(...)
+          # Process-level sources an attacker can also control.
+          - pattern: ENV[...]
+          - pattern: ENV.fetch(...)
+          - pattern: ARGV
+          - pattern: ARGV[...]
+          - pattern: ARGV.first
+          - pattern: STDIN.gets
+          - pattern: STDIN.gets(...)
+          - pattern: STDIN.read
+          - pattern: STDIN.read(...)
+          # ARGF falls back to stdin when no files are supplied.
+          - pattern: ARGF.read
+          - pattern: ARGF.read(...)
+          - pattern: ARGF.gets
+          - pattern: ARGF.gets(...)
+          # Bare gets/readline calls with arguments: with parens
+          # this is a method call even when a local shares the name.
+          - pattern: gets(...)
+          - pattern: readline(...)
+      # A file read is a source unless its path is a literal: a bundled config
+      # is the app's own file, not attacker input. A path built from anything
+      # else stays a source.
+      - patterns:
+          - pattern-either:
+              - pattern: File.read(...)
+              - pattern: File.binread(...)
+              - pattern: IO.read(...)
+              - pattern: IO.binread(...)
+              - pattern: File.new(...).read
+              - pattern: File.open(...).read
+              - pattern: open(...).read
+          - pattern-not: File.read("...", ...)
+          - pattern-not: File.binread("...", ...)
+          - pattern-not: IO.read("...", ...)
+          - pattern-not: IO.binread("...", ...)
+          - pattern-not: File.new("...", ...).read
+          - pattern-not: File.open("...", ...).read
+          - pattern-not: open("...", ...).read
+      # Bare gets/readline read from standard input through ARGF. Semgrep
+      # matches a local variable or a parameter with that name too, so a
+      # scope that assigns or declares the name stays trusted (#1526).
+      - patterns:
+          - pattern: gets
+          - pattern-not-inside: |
+              gets = $VALUE
+              ...
+          - pattern-not-inside: |
+              gets ||= $VALUE
+              ...
+          - pattern-not-inside: |
+              def $M(gets)
+                ...
+              end
+          - pattern-not-inside: |
+              def $M(..., gets)
+                ...
+              end
+          - pattern-not-inside: |
+              def $M(gets, ...)
+                ...
+              end
+          - pattern-not-inside: |
+              def $M(*gets)
+                ...
+              end
+          - pattern-not-inside: |
+              def $M(..., *gets)
+                ...
+              end
+          - pattern-not-inside: |
+              def $M(*gets, ...)
+                ...
+              end
+          - pattern-not-inside: |
+              def $M(..., *gets, ...)
+                ...
+              end
+      - patterns:
+          - pattern: readline
+          - pattern-not-inside: |
+              readline = $VALUE
+              ...
+          - pattern-not-inside: |
+              readline ||= $VALUE
+              ...
+          - pattern-not-inside: |
+              def $M(readline)
+                ...
+              end
+          - pattern-not-inside: |
+              def $M(..., readline)
+                ...
+              end
+          - pattern-not-inside: |
+              def $M(readline, ...)
+                ...
+              end
+          - pattern-not-inside: |
+              def $M(*readline)
+                ...
+              end
+          - pattern-not-inside: |
+              def $M(..., *readline)
+                ...
+              end
+          - pattern-not-inside: |
+              def $M(*readline, ...)
+                ...
+              end
+          - pattern-not-inside: |
+              def $M(..., *readline, ...)
+                ...
+              end
+    pattern-sinks:
+      # Only the first argument is the data; options such as `freeze:` are not.
+      # Focusing it keeps one finding per call.
+      - patterns:
+          - pattern-either:
+              - pattern: Marshal.load($ARG, ...)
+              - pattern: Marshal.restore($ARG, ...)
+              # The top-level-qualified spelling runs the same code.
+              - pattern: ::Marshal.load($ARG, ...)
+              - pattern: ::Marshal.restore($ARG, ...)
+          - focus-metavariable: $ARG
