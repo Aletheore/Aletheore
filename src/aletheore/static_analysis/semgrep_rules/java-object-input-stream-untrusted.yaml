@@ -56,12 +56,19 @@ rules:
     pattern-sanitizers:
       # A filter set on the stream cleans the stream for the reads that follow it;
       # `by-side-effect` is what lets the clean-up reach the variable. A filter set
-      # after the read, one set to null (which removes it), or one set on another
-      # stream does not clean this one.
+      # after the read, one set to null (which removes it), one cleared to null
+      # before the read, or one set on another stream does not clean this one.
+      # Known limit: if a read happens between setting a filter and clearing it to
+      # null in the same scope, that earlier read is also reported because the
+      # earlier sanitizer is suppressed.
       - by-side-effect: true
         patterns:
           - pattern: $OIS.setObjectInputFilter(...)
           - pattern-not: $OIS.setObjectInputFilter(null)
+          - pattern-not-inside: |
+              $OIS.setObjectInputFilter(...);
+              ...
+              $OIS.setObjectInputFilter(null);
           - focus-metavariable: $OIS
     pattern-sinks:
       - patterns:
