@@ -61,6 +61,19 @@ class T(EnvIsolated):
         b = B.references(r, "pkg/defs.py", 1, "absent_name_zz")
         self.assertEqual(b["status"], "error")
 
+    def test_c_synthetic_compile_db_is_written_outside_the_repo(self):
+        r = Path(self.tmp) / "crepo"; (r / "include").mkdir(parents=True); (r / "src").mkdir()
+        (r / "include" / "a.h").write_text("int f(void);\n"); (r / "src" / "a.c").write_text('#include "a.h"\nint f(void){return 1;}\n')
+        os.environ["ALETHEORE_LSP_CACHE"] = str(Path(self.tmp) / "cache")
+        d = B._synth_compile_db("c", r)
+        self.assertIsNotNone(d)
+        self.assertFalse(str(d).startswith(str(r)))  # never inside the repo
+        entries = __import__("json").loads((Path(d) / "compile_commands.json").read_text())
+        self.assertEqual(len(entries), 1)
+        self.assertTrue(any(a.startswith("-I") and a.endswith("include") for a in entries[0]["arguments"]), entries[0]["arguments"])
+        (r / "compile_commands.json").write_text("[]")
+        self.assertIsNone(B._synth_compile_db("c", r))  # the repo's own database wins
+
     def test_tests_included_on_request(self):
         a = run(make_repo(self.tmp), include_tests=True)
         self.assertIn("tests/test_x.py", a["verified"])

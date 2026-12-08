@@ -244,10 +244,47 @@ def resolve_server(key: str, root: Path) -> tuple[list[str] | None, dict, str]:
             slns = sorted(p.name for p in root.iterdir() if p.suffix in (".sln", ".slnx")) if root.is_dir() else []
             slns = [s for s in slns if s.endswith(".sln")] or slns
             if slns: argv += ["-s", slns[0]]
+    if key in ("c", "cpp") and base.startswith("clangd") and not any(a.startswith("--compile-commands-dir") for a in argv):
+        cdb = _synth_compile_db(key, root)
+        if cdb: argv += [f"--compile-commands-dir={cdb}"]
     if key == "typescript":
         ts = _find_tsserver(root, argv[0])
         if ts: env["_ALETHEORE_TSSERVER"] = ts
     return argv, env, ""
+
+
+_CDB_SRC = {"c": (".c",), "cpp": (".cc", ".cpp", ".cxx", ".c++", ".cp")}
+_CDB_HDR = (".h", ".hh", ".hpp", ".hxx", ".inc", ".inl", ".ipp")
+
+
+def _synth_compile_db(key: str, root: Path) -> str | None:
+    """clangd without a compile database parses every file alone with no -I paths, so includes such as "zlib.h"
+    from a subdirectory fail and cross-file references are lost. When the repo has no compile_commands.json,
+    write a synthetic one OUTSIDE the repo (cache dir): one entry per source file with -I for the root and every
+    directory that holds headers. Nothing is executed and nothing is written into the repo."""
+    try:
+        for c in ("compile_commands.json", "build/compile_commands.json", "out/compile_commands.json"):
+            if (root / c).is_file(): return None
+        if (root / ".clangd").is_file() or (root / "compile_flags.txt").is_file(): return None
+        srcs, hdr_dirs = [], set()
+        for f in iter_source_files(root, _CDB_SRC[key] + _CDB_HDR):
+            if f.endswith(_CDB_HDR): hdr_dirs.add(os.path.dirname(f))
+            elif f.endswith(_CDB_SRC[key]): srcs.append(f)
+        if not srcs: return None
+        incs = ["."] + sorted(d for d in hdr_dirs if d)[:80]
+        rr = real(root)
+        flags = (["-std=c++17", "-x", "c++"] if key == "cpp" else ["-x", "c"])
+        entries = []
+        for f in srcs[:MAX_OPEN_ALL]:
+            args = ["clang"] + flags + [f"-I{os.path.join(rr, i)}" for i in incs] + ["-c", os.path.join(rr, f)]
+            entries.append({"directory": rr, "file": os.path.join(rr, f), "arguments": args})
+        cache = os.environ.get("ALETHEORE_LSP_CACHE") or os.path.join(tempfile.gettempdir(), "aletheore-lsp")
+        d = os.path.join(cache, "cdb-" + hashlib.sha1(rr.encode()).hexdigest()[:12])
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "compile_commands.json"), "w") as fh: json.dump(entries, fh)
+        return d
+    except OSError:
+        return None
 
 
 def _find_tsserver(root: Path, exe: str) -> str | None:
@@ -440,7 +477,19 @@ class Session:
             self.client.request("initialize", init, timeout=float(os.environ.get("ALETHEORE_LSP_INIT", 240)))
             self.client.notify("initialized", {})
         except LspError as e:
-            self.close(); return f"{self.key} server failed to start: {e}"
+            self.close(); return f"{self.key} server failed to start: {e}" + self._start_hint()
+        return ""
+
+    def _start_hint(self) -> str:
+        """A pinned SDK/toolchain that is not installed is the most common reason a server dies in initialize."""
+        try:
+            gj = self.root / "global.json"
+            if self.key == "csharp" and gj.is_file():
+                want = (json.loads(gj.read_text(encoding="utf-8", errors="replace")).get("sdk") or {}).get("version")
+                if want: return f" (global.json pins .NET SDK {want}; check `dotnet --list-sdks` that a matching SDK is installed, or run `dotnet restore`)"
+            if self.key == "csharp": return " (run `dotnet restore` on the solution first: csharp-ls needs restored packages)"
+            if self.key in ("kotlin", "java"): return " (large Gradle/Maven projects can need ALETHEORE_LSP_INIT=900 and network access for dependencies)"
+        except (OSError, ValueError): pass
         return ""
 
     def close(self) -> None:

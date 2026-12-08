@@ -1,0 +1,51 @@
+name: LSP real servers
+
+# Runs the language-server bridge against REAL servers on all three platforms. The normal test
+# suite uses a fake server; this is where Windows .cmd shims, drive-letter URIs and process
+# cleanup meet a real server. Not a required check.
+on:
+  pull_request:
+    paths:
+      - "src/aletheore/lsp_bridge.py"
+      - "src/tests/test_lsp_real_servers.py"
+      - ".github/workflows/lsp-real-servers.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  ALETHEORE_CRASH_REPORTING: "0"
+
+jobs:
+  real-servers:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+
+      - name: Install language servers
+        run: npm install -g pyright typescript typescript-language-server
+
+      - name: Install
+        working-directory: src
+        run: pip install -e ".[dev]"
+
+      - name: Run real-server tests
+        working-directory: src
+        run: pytest tests/test_lsp_real_servers.py -v -rs
