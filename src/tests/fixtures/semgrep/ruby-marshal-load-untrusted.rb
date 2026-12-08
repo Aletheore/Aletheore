@@ -153,3 +153,30 @@ def load_from_stdin_gets_with_options
   # ruleid: ruby-marshal-load-untrusted
   Marshal.load(STDIN.gets(chomp: true))
 end
+
+def load_a_local_assigned_with_or_equals
+  gets ||= File.read("x")
+  # ok: ruby-marshal-load-untrusted
+  Marshal.load(gets)
+end
+
+def takes_a_splat_gets(*gets)
+  # ok: ruby-marshal-load-untrusted
+  Marshal.load(gets)
+end
+
+def takes_a_trailing_splat_gets(prefix, *gets)
+  # ok: ruby-marshal-load-untrusted
+  Marshal.load(gets)
+end
+
+def takes_a_splat_readline(*readline)
+  # ok: ruby-marshal-load-untrusted
+  Marshal.load(readline)
+end
+
+def load_gets_before_later_assignment
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.load(gets)
+  gets = "x"
+end
