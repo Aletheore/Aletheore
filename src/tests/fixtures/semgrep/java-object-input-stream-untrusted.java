@@ -61,6 +61,22 @@ class ObjectInputStreamExamples {
         return result;
     }
 
+    Object nullFilterRequest(HttpServletRequest request) throws Exception {
+        ObjectInputStream ois = new ObjectInputStream(request.getInputStream());
+        // Null removes the filter, so the stream is not protected.
+        ois.setObjectInputFilter(null);
+        // ruleid: java-object-input-stream-untrusted
+        return ois.readObject();
+    }
+
+    Object filterOnAnotherStreamRequest(HttpServletRequest request) throws Exception {
+        ObjectInputStream filtered = new ObjectInputStream(request.getInputStream());
+        ObjectInputStream other = new ObjectInputStream(request.getInputStream());
+        filtered.setObjectInputFilter(ObjectInputFilter.Config.createFilter("com.example.*;!*"));
+        // ruleid: java-object-input-stream-untrusted
+        return other.readObject();
+    }
+
     Object filteredRequest(HttpServletRequest request) throws Exception {
         ObjectInputStream ois = new ObjectInputStream(request.getInputStream());
         ois.setObjectInputFilter(ObjectInputFilter.Config.createFilter("com.example.*;!*"));

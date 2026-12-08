@@ -54,8 +54,14 @@ rules:
         from: $FROM
         to: $TO
     pattern-sanitizers:
-      - patterns:
+      # A filter set on the stream cleans the stream for the reads that follow it;
+      # `by-side-effect` is what lets the clean-up reach the variable. A filter set
+      # after the read, one set to null (which removes it), or one set on another
+      # stream does not clean this one.
+      - by-side-effect: true
+        patterns:
           - pattern: $OIS.setObjectInputFilter(...)
+          - pattern-not: $OIS.setObjectInputFilter(null)
           - focus-metavariable: $OIS
     pattern-sinks:
       - patterns:
