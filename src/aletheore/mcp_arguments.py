@@ -109,6 +109,12 @@ ARGUMENT_DESCRIPTIONS: dict[str, dict[str, str]] = {
         "regex": "True to treat pattern as a regular expression instead of literal text.",
         "path_glob": "Optional glob that limits the search to matching repo-relative paths, e.g. 'src/*.py'.",
     },
+    "aletheore_lsp_references": {
+        "file": "Repo-relative path of the file that declares the symbol, e.g. src/app.py.",
+        "line": "1-based line of the declaration (the line that holds the symbol's name).",
+        "symbol": "The declared name alone, e.g. my_function (not path::name).",
+        "include_tests": "True to also count test, example and docs files as callers (default false).",
+    },
     "aletheore_ast_pattern": {
         "language": "Language of the files to search: python, javascript, typescript, go, rust, java, kotlin, ruby, php, c, cpp, csharp or swift.",
         "query": "Tree-sitter S-expression query with at least one @capture naming what to return.",

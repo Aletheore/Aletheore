@@ -5,6 +5,12 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Added `aletheore_lsp_references`, an opt-in MCP tool that asks a live language server who references one
+  declaration. It exists only when the operator grants the new `exec` effect (`ALETHEORE_MCP_ALLOW=...,exec`), only in
+  the full profile, and its results never enter `air.json`, Shield or benchmark scoring. It covers the thirteen
+  languages the scanner supports, needs the language server installed, and reports a missing one instead of failing.
+  Java, Kotlin and C# servers run the repository's own build and also need `ALETHEORE_LSP_TRUST=1`. See
+  [`src/README.md`](src/README.md#language-server-references-exec) for measured accuracy and limits.
 - Added `aletheore shield`, a local safety net for AI-written changes in a Git repository.
   After one confirmation it registers Claude Code hooks and a Git pre-commit hook that report
   new or suspicious dependencies, affected files and candidate tests, signature changes and new
