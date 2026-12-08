@@ -1131,3 +1131,86 @@ def test_sql_events_from_text_mysql_dialect_parses_change_column():
         "ALTER TABLE users CHANGE COLUMN legacy_id id BIGINT;", "x.sql", dialect="mysql"
     )
     assert any(e["kind"] == "rename_column" for e in events)
+
+
+def test_extract_schema_restores_module_dialect_after_use(tmp_path):
+    import aletheore.schema_map as schema_map
+
+    (tmp_path / "prisma").mkdir()
+    (tmp_path / "prisma" / "schema.prisma").write_text(
+        'datasource db {\n  provider = "mysql"\n  url = env("DATABASE_URL")\n}\n'
+    )
+    repo = write_migrations(tmp_path, {"001.sql": "CREATE TABLE users (id INT PRIMARY KEY);"})
+
+    schema_map._SQL_DIALECT = "sqlite"
+    try:
+        result = extract_schema(repo, ["migrations"])
+        assert result["dialect"] == ["mysql"]
+        assert schema_map._SQL_DIALECT == "sqlite"
+    finally:
+        schema_map._SQL_DIALECT = schema_map._DEFAULT_SQL_DIALECT
+
+
+def test_extract_schema_uses_repo_dialect_for_orm_raw_sql(tmp_path):
+    (tmp_path / "alembic.ini").write_text(
+        "[alembic]\nsqlalchemy.url = mysql+pymysql://user:pass@localhost/dbname\n"
+    )
+    (tmp_path / "alembic" / "versions").mkdir(parents=True)
+    (tmp_path / "alembic" / "versions" / "001_init.py").write_text(
+        "from alembic import op\n\n"
+        "revision = '001'\n"
+        "down_revision = None\n\n"
+        "def upgrade():\n"
+        "    op.execute('CREATE TABLE users (id BIGINT PRIMARY KEY, legacy_id BIGINT);')\n"
+        "    op.execute('ALTER TABLE users CHANGE COLUMN legacy_id id_v2 BIGINT;')\n"
+    )
+
+    result = extract_schema(tmp_path, ["alembic/versions"])
+
+    assert result["unsupported"] == []
+    assert [c["name"] for c in result["tables"][0]["columns"]] == ["id", "id_v2"]
+
+
+def test_extract_schema_sql_dialect_does_not_leak_into_orm_raw_sql(tmp_path):
+    (tmp_path / "alembic.ini").write_text(
+        "[alembic]\nsqlalchemy.url = postgresql://user:pass@localhost/dbname\n"
+    )
+    (tmp_path / "migrations" / "mysql").mkdir(parents=True)
+    (tmp_path / "migrations" / "mysql" / "001_seed.sql").write_text(
+        "CREATE TABLE logs (id INT PRIMARY KEY);"
+    )
+    (tmp_path / "alembic" / "versions").mkdir(parents=True)
+    (tmp_path / "alembic" / "versions" / "002_orm.py").write_text(
+        "from alembic import op\n\n"
+        "revision = '002'\n"
+        "down_revision = None\n\n"
+        "def upgrade():\n"
+        "    op.execute('CREATE TABLE orgs (id INT PRIMARY KEY);')\n"
+        "    op.execute('CREATE TABLE users (id INT PRIMARY KEY, org_id INT REFERENCES orgs(id));')\n"
+        "    op.execute('ALTER TABLE users DROP CONSTRAINT users_org_id_fkey;')\n"
+    )
+
+    result = extract_schema(tmp_path, ["migrations", "alembic/versions"])
+
+    assert result["unsupported"] == []
+    assert result["relations"] == []
+
+
+def test_extract_schema_orm_raw_sql_prefers_path_dialect_over_repo_default(tmp_path):
+    (tmp_path / "alembic.ini").write_text(
+        "[alembic]\nsqlalchemy.url = postgresql://user:pass@localhost/dbname\n"
+    )
+    (tmp_path / "mysql" / "versions").mkdir(parents=True)
+    (tmp_path / "mysql" / "versions" / "001_init.py").write_text(
+        "from alembic import op\n\n"
+        "revision = '001'\n"
+        "down_revision = None\n\n"
+        "def upgrade():\n"
+        "    op.execute('CREATE TABLE items (id BIGINT PRIMARY KEY, old_name VARCHAR(50));')\n"
+        "    op.execute('ALTER TABLE items CHANGE COLUMN old_name new_name VARCHAR(50);')\n"
+    )
+
+    result = extract_schema(tmp_path, ["mysql/versions"])
+
+    assert result["unsupported"] == []
+    assert [c["name"] for c in result["tables"][0]["columns"]] == ["id", "new_name"]
