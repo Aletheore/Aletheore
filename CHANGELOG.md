@@ -5,6 +5,8 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Added: `--json` on `dependents`, `tests-for` and `usages`. Each prints the structured answer the text report renders from (`dependents_data`, `tests_for_data`, `usages_data`), so a caller no longer re-parses prose: file and package lists with the counts the footer states, the two `tests-for` confidence tiers with the signal counts, and the definition and hit lists with the truncation count. The text output is unchanged and both modes are covered in `src/tests/test_cli_json.py` (#1542).
+
 ## 0.17.0 - 2026-12-08
 
 - Added: the vulnerability check reads `pubspec.lock`, so Dart and Flutter projects are checked on their resolved packages. Only packages from the public pub.dev registry are looked up; `sdk`, `path`, `git` and private-registry packages are skipped.

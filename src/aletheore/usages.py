@@ -144,13 +144,17 @@ def _files_changed_since_scan(repo_path: Path, paths: list[str], scanned_at: obj
     return changed
 
 
-def usages_report(
+def usages_data(
     evidence: dict,
     repo_path: Path,
     symbol: str,
     exclude: list[str] | None = None,
     under: list[str] | None = None,
-) -> str:
+) -> dict:
+    """Structured answer for `usages`: the definitions, the hits, the counts the footer states, and the coverage facts.
+
+    usages_report() renders this dict and `--json` prints it, so the two cannot disagree about a fact.
+    """
     known = _known_symbol_names(evidence)
     if symbol not in known:
         close = difflib.get_close_matches(symbol, sorted(known), n=3)
@@ -182,14 +186,40 @@ def usages_report(
         h for h in non_def_hits if not any(_matches(h[0], e) for e in exclude) and (not under or h[0].startswith(tuple(under)))
     ]
     filtered.sort(key=lambda h: (h[0], h[1]))
-    dropped_by_filter = len(non_def_hits) - len(filtered)
-
     shown = filtered[:USAGES_MAX_HITS]
     truncated = len(filtered) - len(shown)
 
     all_paths = sorted({p for p, _l, _t in filtered} | {p for p, _k, _s, _e in defs})
-    scan_time = evidence.get("scanned_at")
-    changed = _files_changed_since_scan(repo_path, all_paths, scan_time)
+    return {
+        "symbol": symbol,
+        "definitions": [{"path": path, "line": start, "kind": kind} for path, kind, start, _end in defs],
+        "usages": [{"path": path, "line": lineno, "text": text.strip()} for path, lineno, text in shown],
+        "total": len(filtered),
+        "left_out": len(non_def_hits) - len(filtered),
+        "truncated": truncated,
+        "search": "git-grep" if used_git else "evidence",
+        "coverage": {
+            "changed_since_scan": _files_changed_since_scan(repo_path, all_paths, evidence.get("scanned_at")),
+        },
+    }
+
+
+def usages_report(
+    evidence: dict,
+    repo_path: Path,
+    symbol: str,
+    exclude: list[str] | None = None,
+    under: list[str] | None = None,
+) -> str:
+    data = usages_data(evidence, repo_path, symbol, exclude, under)
+    symbol = data["symbol"]
+    defs = data["definitions"]
+    shown = data["usages"]
+    filtered_count = data["total"]
+    dropped_by_filter = data["left_out"]
+    truncated = data["truncated"]
+
+    changed = data["coverage"]["changed_since_scan"]
     if changed is None:
         fresh = "freshness unknown (the evidence has no readable scan time), so re-scan if the code changed"
     elif not changed:
@@ -198,19 +228,21 @@ def usages_report(
         extra = f", {', '.join(changed[:3])}{', ...' if len(changed) > 3 else ''}"
         fresh = f"STALE: {len(changed)} file(s) changed after the scan{extra}; re-scan before relying on this"
 
-    # `symbol` passed the `known` check above using the same classes/functions lists `_symbol_definitions` reads,
-    # so at least one definition always exists here.
-    lines: list[str] = [f"Defined ({len(defs)}):", *[f"{path}:{start} ({kind})" for path, kind, start, _end in defs], ""]
+    lines: list[str] = [
+        f"Defined ({len(defs)}):",
+        *[f"{d['path']}:{d['line']} ({d['kind']})" for d in defs],
+        "",
+    ]
 
     excl = f" ({dropped_by_filter} more left out by --exclude/--under)" if dropped_by_filter else ""
     trunc = f" (showing first {len(shown)})" if truncated else ""
-    lines.append(f"Used {len(filtered)} time(s) outside its own definition{excl}{trunc}:")
-    lines += [f"{path}:{lineno}: {text.strip()}" for path, lineno, text in shown]
+    lines.append(f"Used {filtered_count} time(s) outside its own definition{excl}{trunc}:")
+    lines += [f"{u['path']}:{u['line']}: {u['text']}" for u in shown]
     if truncated:
         lines.append(f"... {truncated} more not shown; narrow with --exclude/--under")
     lines.append("")
 
-    search_method = "git grep (whole tree)" if used_git else "evidence-scanned files only (not a git checkout)"
+    search_method = "git grep (whole tree)" if data["search"] == "git-grep" else "evidence-scanned files only (not a git checkout)"
     lines.append(
         f"Coverage: literal whole-word text match via {search_method}, not semantic - this includes the same "
         "text inside comments, strings and docstrings, and any unrelated symbol that happens to share this exact "
