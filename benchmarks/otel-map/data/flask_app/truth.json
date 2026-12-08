@@ -1,0 +1,119 @@
+[
+ {
+  "trace_id": "12575b4d81864b08a8a067acfcc60df1",
+  "method": "GET",
+  "path": "/",
+  "status": 200,
+  "route": "/",
+  "handler": "index",
+  "file": "app.py"
+ },
+ {
+  "trace_id": "24414172418e43b7ae8529ee0aea15a2",
+  "method": "GET",
+  "path": "/health",
+  "status": 200,
+  "route": "/health",
+  "handler": "health",
+  "file": "app.py"
+ },
+ {
+  "trace_id": "bc307171e67043178526eb0aa924936a",
+  "method": "GET",
+  "path": "/users/7",
+  "status": 200,
+  "route": "/users/<int:user_id>",
+  "handler": "get_user",
+  "file": "app.py"
+ },
+ {
+  "trace_id": "d557ff4eb9c345e2b8d647800eba5b88",
+  "method": "GET",
+  "path": "/users/42",
+  "status": 200,
+  "route": "/users/<int:user_id>",
+  "handler": "get_user",
+  "file": "app.py"
+ },
+ {
+  "trace_id": "cc38486a7e98493c8d154e7c13d82f08",
+  "method": "GET",
+  "path": "/users/abc",
+  "status": 404,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "6f24056340e14bb6b1693522e9ad72c4",
+  "method": "GET",
+  "path": "/users/3/posts/9",
+  "status": 200,
+  "route": "/users/<user_id>/posts/<post_id>",
+  "handler": "user_post",
+  "file": "app.py"
+ },
+ {
+  "trace_id": "60856eb051cd4c849a6108bc099a682a",
+  "method": "DELETE",
+  "path": "/users/3/posts/9",
+  "status": 200,
+  "route": "/users/<user_id>/posts/<post_id>",
+  "handler": "user_post",
+  "file": "app.py"
+ },
+ {
+  "trace_id": "5c5ffcb359f6444abbcd6826f78d2a49",
+  "method": "GET",
+  "path": "/files/a/b/c.txt",
+  "status": 200,
+  "route": "/files/<path:name>",
+  "handler": "get_file",
+  "file": "app.py"
+ },
+ {
+  "trace_id": "69d615f486e74ee8a835d16525f98d13",
+  "method": "POST",
+  "path": "/orders",
+  "status": 201,
+  "route": "/orders",
+  "handler": "create_order",
+  "file": "app.py"
+ },
+ {
+  "trace_id": "0e30358026d648e6994696e4498c36b3",
+  "method": "GET",
+  "path": "/orders",
+  "status": 405,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "2c48df1651f94790ad25010ed605090c",
+  "method": "GET",
+  "path": "/api/v1/items",
+  "status": 200,
+  "route": "/api/v1/items",
+  "handler": "list_items",
+  "file": "app.py"
+ },
+ {
+  "trace_id": "31962e966fcb41d3a9f5cb6d70996668",
+  "method": "GET",
+  "path": "/api/v1/items/5",
+  "status": 200,
+  "route": "/api/v1/items/<int:item_id>",
+  "handler": "get_item",
+  "file": "app.py"
+ },
+ {
+  "trace_id": "b68cfbcfc8e84ed480d7dd006603ce12",
+  "method": "GET",
+  "path": "/nope",
+  "status": 404,
+  "route": null,
+  "handler": null,
+  "file": null
+ }
+]
