@@ -18,9 +18,14 @@ rules:
     # The shell is recognised by the text of the constructor call, so that one
     # regex covers `Command`, `process::Command`, `std::process::Command` and
     # any other path ending in `Command` (`tokio::process::Command`), with
-    # `sh` or `bash`, bare or under `/bin/` or `/usr/bin/`, or `cmd`.
+    # `sh` or `bash`, bare or under `/bin/` or `/usr/bin/`, or `cmd`, as plain
+    # or raw string literals (`r"sh"`, `r#"sh"#`).
     # The flag is `-c` or a group of flags ending in `c` (`-lc`, `-ic`) for a
-    # shell, `/C` or `/c` for cmd, passed with `.arg` or alone in `.args`.
+    # shell, `/C` or `/c` for cmd, passed as a plain or raw string literal with
+    # `.arg` or inside `.args([..])`, `.args(&[..])`, `.args(vec![..])`, or
+    # `.args(&vec![..])`. Additional option flags around `-c` in `.args`
+    # (`["-e", "-c"]`, `["-c", "-e"]`, `["-c", "--"]`, or `["/Q", "/C"]` before
+    # `/C` for cmd) still leave the next argument as the command.
     # The command is the first argument after the flag. Builder calls other
     # than `arg` and `args` may come before or after the flag (`.env(..)`,
     # `.stdin(..)`). Another `arg` after the flag is the command itself, so
@@ -30,16 +35,16 @@ rules:
     # them are not matched. Each defines the pieces it uses first: `bc` is a
     # block comment, nested ones included; `w` is white space and comments;
     # `p` is an argument list in parentheses, with nested parentheses, string
-    # and char literals, and comments; `call` is a builder call other than
-    # `arg` and `args`; `sh` and `cmd` are the constructor; `sh_flag` and
-    # `cmd_flag` pass the flag. YAML cannot share part of a string, so each
-    # regex repeats the definitions it needs; keep the copies the same.
-    # Known limits: a builder handed to another function is not followed;
-    # `.args(&vec![..])` is not recognised; with the builder in a variable,
-    # the two-statement form must have the flag and the command next to each
-    # other, both with `.arg`; the shell and the flag must be plain string
-    # literals (`r"sh"` is not recognised); a raw string holding a double
-    # quote in the argument list of a builder call is not allowed for.
+    # (including raw strings), and char literals, and comments; `call` is a
+    # builder call other than `arg` and `args`; `sh` and `cmd` are the
+    # constructor; `sh_flag` and `cmd_flag` pass the flag. YAML cannot share
+    # part of a string, so each regex repeats the definitions it needs; keep
+    # the copies the same.
+    # Known limits: a builder handed to another function is not followed; with
+    # the builder in a variable, the two-statement form requires the flag and
+    # the command statements to be adjacent (a statement in between would need
+    # taint tracking to avoid false positives on literal scripts followed by a
+    # positional `$0` argument).
     patterns:
       - pattern-either:
           # A chain on the constructor. CHAIN is everything before the call
@@ -50,6 +55,7 @@ rules:
                   - pattern: $CHAIN.args([$CMD, ...])
                   - pattern: $CHAIN.args(&[$CMD, ...])
                   - pattern: $CHAIN.args(vec![$CMD, ...])
+                  - pattern: $CHAIN.args(&vec![$CMD, ...])
               - metavariable-regex:
                   metavariable: $CHAIN
                   regex: |-
@@ -57,14 +63,22 @@ rules:
                     (?(DEFINE)
                       (?<bc> /\* (?: [^*/] | \*(?!/) | /(?!\*) | (?&bc) )* \*/ )
                       (?<w> (?: \s | //[^\n]* | (?&bc) )* )
-                      (?<p> \( (?: [^()"'/] | "(?:[^"\\]|\\.)*" | '(?:[^'\\]|\\.)' | ' | //[^\n]* | (?&bc) | / | (?&p) )* \) )
+                      (?<p> \( (?: [^()"'/] | \b[bc]?r(?<p_h>\#*)"[\s\S]*?"\k<p_h> | "(?:[^"\\]|\\.)*" | '(?:[^'\\]|\\.)' | ' | //[^\n]* | (?&bc) | / | (?&p) )* \) )
                       (?<call> (?&w) \. (?&w) (?!args?\b) [A-Za-z_]\w* \s* (?&p) )
-                      (?<sh> (?:[A-Za-z_]\w*::)* Command::new (?&w)\((?&w) "(?:(?:/usr)?/bin/)?(?:ba)?sh" (?&w)\) )
-                      (?<cmd> (?:[A-Za-z_]\w*::)* Command::new (?&w)\((?&w) "cmd" (?&w)\) )
-                      (?<sh_flag> (?&w) \. (?&w) (?: arg (?&w)\((?&w) "-[A-Za-z]*c" (?&w)\)
-                                                   | args (?&w)\((?&w) (?:&|vec!)? \[(?&w) "-[A-Za-z]*c" (?&w) ,? (?&w) \] (?&w)\) ) )
-                      (?<cmd_flag> (?&w) \. (?&w) (?: arg (?&w)\((?&w) "/[Cc]" (?&w)\)
-                                                    | args (?&w)\((?&w) (?:&|vec!)? \[(?&w) "/[Cc]" (?&w) ,? (?&w) \] (?&w)\) ) )
+                      (?<sh_lit> "(?:(?:/usr)?/bin/)?(?:ba)?sh" | r(?<sh_h>\#*)"(?:(?:/usr)?/bin/)?(?:ba)?sh"\k<sh_h> )
+                      (?<cmd_lit> "cmd" | r(?<cmd_h>\#*)"cmd"\k<cmd_h> )
+                      (?<sh> (?:[A-Za-z_]\w*::)* Command::new (?&w)\((?&w) (?&sh_lit) (?&w)\) )
+                      (?<cmd> (?:[A-Za-z_]\w*::)* Command::new (?&w)\((?&w) (?&cmd_lit) (?&w)\) )
+                      (?<sh_f> "-[A-Za-z]*c" | r(?<shf_h>\#*)"-[A-Za-z]*c"\k<shf_h> )
+                      (?<sh_pre> "-[A-Za-z]+" | r(?<shp_h>\#*)"-[A-Za-z]+"\k<shp_h> )
+                      (?<sh_post> "-[A-Za-z]+" | "--" | r(?<shq_h>\#*)"(?:-[A-Za-z]+|--)"\k<shq_h> )
+                      (?<cmd_f> "/[Cc]" | r(?<cmdf_h>\#*)"/[Cc]"\k<cmdf_h> )
+                      (?<cmd_pre> "(?!/[Cc]")/[A-Za-z](?:[^"\\]|\\.)*" | r"(?!/[Cc]")/[A-Za-z][^"]*" | r(?<cmdp_h>\#+)"(?!/[Cc]")/[A-Za-z][\s\S]*?"\k<cmdp_h> )
+                      (?<vec_or_ref> (?: (?:&(?&w))? vec!(?&w) | &(?&w) )? )
+                      (?<sh_flag> (?&w) \. (?&w) (?: arg (?&w)\((?&w) (?&sh_f) (?&w)\)
+                                                   | args (?&w)\((?&w) (?&vec_or_ref) \[(?&w) (?: (?&sh_pre) (?&w) , (?&w) )* (?&sh_f) (?: (?&w) , (?&w) (?&sh_post) )* (?&w) ,? (?&w) \] (?&w)\) ) )
+                      (?<cmd_flag> (?&w) \. (?&w) (?: arg (?&w)\((?&w) (?&cmd_f) (?&w)\)
+                                                    | args (?&w)\((?&w) (?&vec_or_ref) \[(?&w) (?: (?&cmd_pre) (?&w) , (?&w) )* (?&cmd_f) (?&w) ,? (?&w) \] (?&w)\) ) )
                     )
                     ^ (?: (?&sh) (?&call)* (?&sh_flag) | (?&cmd) (?&call)* (?&cmd_flag) ) (?&call)* \z
           # sh or bash: the flag and the command in one `args` call on the
@@ -74,6 +88,25 @@ rules:
                   - pattern: $RECV.args([$FLAG, $CMD, ...])
                   - pattern: $RECV.args(&[$FLAG, $CMD, ...])
                   - pattern: $RECV.args(vec![$FLAG, $CMD, ...])
+                  - pattern: $RECV.args(&vec![$FLAG, $CMD, ...])
+                  - patterns:
+                      - pattern-either:
+                          - pattern: $RECV.args([$OPT, $FLAG, $CMD, ...])
+                          - pattern: $RECV.args(&[$OPT, $FLAG, $CMD, ...])
+                          - pattern: $RECV.args(vec![$OPT, $FLAG, $CMD, ...])
+                          - pattern: $RECV.args(&vec![$OPT, $FLAG, $CMD, ...])
+                      - metavariable-regex:
+                          metavariable: $OPT
+                          regex: '^(?:"-[A-Za-z]+"|r(#*)"-[A-Za-z]+"\1)\z'
+                  - patterns:
+                      - pattern-either:
+                          - pattern: $RECV.args([$FLAG, $OPT, $CMD, ...])
+                          - pattern: $RECV.args(&[$FLAG, $OPT, $CMD, ...])
+                          - pattern: $RECV.args(vec![$FLAG, $OPT, $CMD, ...])
+                          - pattern: $RECV.args(&vec![$FLAG, $OPT, $CMD, ...])
+                      - metavariable-regex:
+                          metavariable: $OPT
+                          regex: '^(?:"(?:-[A-Za-z]+|--)"|r(#*)"(?:-[A-Za-z]+|--)"\1)\z'
               - metavariable-regex:
                   metavariable: $RECV
                   regex: |-
@@ -81,17 +114,31 @@ rules:
                     (?(DEFINE)
                       (?<bc> /\* (?: [^*/] | \*(?!/) | /(?!\*) | (?&bc) )* \*/ )
                       (?<w> (?: \s | //[^\n]* | (?&bc) )* )
-                      (?<p> \( (?: [^()"'/] | "(?:[^"\\]|\\.)*" | '(?:[^'\\]|\\.)' | ' | //[^\n]* | (?&bc) | / | (?&p) )* \) )
+                      (?<p> \( (?: [^()"'/] | \b[bc]?r(?<p_h>\#*)"[\s\S]*?"\k<p_h> | "(?:[^"\\]|\\.)*" | '(?:[^'\\]|\\.)' | ' | //[^\n]* | (?&bc) | / | (?&p) )* \) )
                       (?<call> (?&w) \. (?&w) (?!args?\b) [A-Za-z_]\w* \s* (?&p) )
-                      (?<sh> (?:[A-Za-z_]\w*::)* Command::new (?&w)\((?&w) "(?:(?:/usr)?/bin/)?(?:ba)?sh" (?&w)\) )
+                      (?<sh_lit> "(?:(?:/usr)?/bin/)?(?:ba)?sh" | r(?<sh_h>\#*)"(?:(?:/usr)?/bin/)?(?:ba)?sh"\k<sh_h> )
+                      (?<sh> (?:[A-Za-z_]\w*::)* Command::new (?&w)\((?&w) (?&sh_lit) (?&w)\) )
                     )
                     ^ (?&sh) (?&call)* \z
               - metavariable-regex:
                   metavariable: $FLAG
-                  regex: '^"-[A-Za-z]*c"$'
+                  regex: '^(?:"-[A-Za-z]*c"|r(#*)"-[A-Za-z]*c"\1)\z'
           # cmd: the same.
           - patterns:
-              - pattern-either: *flag-and-command-call
+              - pattern-either: &cmd-flag-and-command-call
+                  - pattern: $RECV.args([$FLAG, $CMD, ...])
+                  - pattern: $RECV.args(&[$FLAG, $CMD, ...])
+                  - pattern: $RECV.args(vec![$FLAG, $CMD, ...])
+                  - pattern: $RECV.args(&vec![$FLAG, $CMD, ...])
+                  - patterns:
+                      - pattern-either:
+                          - pattern: $RECV.args([$OPT, $FLAG, $CMD, ...])
+                          - pattern: $RECV.args(&[$OPT, $FLAG, $CMD, ...])
+                          - pattern: $RECV.args(vec![$OPT, $FLAG, $CMD, ...])
+                          - pattern: $RECV.args(&vec![$OPT, $FLAG, $CMD, ...])
+                      - metavariable-regex:
+                          metavariable: $OPT
+                          regex: '^(?:"(?!/[Cc]")/[A-Za-z](?:[^"\\]|\\.)*"|r"(?!/[Cc]")/[A-Za-z][^"]*"|r(#+)"(?!/[Cc]")/[A-Za-z][\s\S]*?"\1)\z'
               - metavariable-regex:
                   metavariable: $RECV
                   regex: |-
@@ -99,14 +146,15 @@ rules:
                     (?(DEFINE)
                       (?<bc> /\* (?: [^*/] | \*(?!/) | /(?!\*) | (?&bc) )* \*/ )
                       (?<w> (?: \s | //[^\n]* | (?&bc) )* )
-                      (?<p> \( (?: [^()"'/] | "(?:[^"\\]|\\.)*" | '(?:[^'\\]|\\.)' | ' | //[^\n]* | (?&bc) | / | (?&p) )* \) )
+                      (?<p> \( (?: [^()"'/] | \b[bc]?r(?<p_h>\#*)"[\s\S]*?"\k<p_h> | "(?:[^"\\]|\\.)*" | '(?:[^'\\]|\\.)' | ' | //[^\n]* | (?&bc) | / | (?&p) )* \) )
                       (?<call> (?&w) \. (?&w) (?!args?\b) [A-Za-z_]\w* \s* (?&p) )
-                      (?<cmd> (?:[A-Za-z_]\w*::)* Command::new (?&w)\((?&w) "cmd" (?&w)\) )
+                      (?<cmd_lit> "cmd" | r(?<cmd_h>\#*)"cmd"\k<cmd_h> )
+                      (?<cmd> (?:[A-Za-z_]\w*::)* Command::new (?&w)\((?&w) (?&cmd_lit) (?&w)\) )
                     )
                     ^ (?&cmd) (?&call)* \z
               - metavariable-regex:
                   metavariable: $FLAG
-                  regex: '^"/[Cc]"$'
+                  regex: '^(?:"/[Cc]"|r(#*)"/[Cc]"\1)\z'
           # sh or bash kept in a variable, a chain that starts at the variable.
           - patterns:
               - pattern-either: *command-call
@@ -115,7 +163,7 @@ rules:
                   ...
               - metavariable-regex:
                   metavariable: $NEW
-                  regex: '^(?:[A-Za-z_]\w*::)*Command::new\s*\(\s*"(?:(?:/usr)?/bin/)?(?:ba)?sh"\s*\)$'
+                  regex: '^(?:[A-Za-z_]\w*::)*Command::new\s*\(\s*(?:"(?:(?:/usr)?/bin/)?(?:ba)?sh"|r(#*)"(?:(?:/usr)?/bin/)?(?:ba)?sh"\1)\s*\)$'
               - metavariable-regex:
                   metavariable: $CHAIN
                   regex: |-
@@ -123,10 +171,14 @@ rules:
                     (?(DEFINE)
                       (?<bc> /\* (?: [^*/] | \*(?!/) | /(?!\*) | (?&bc) )* \*/ )
                       (?<w> (?: \s | //[^\n]* | (?&bc) )* )
-                      (?<p> \( (?: [^()"'/] | "(?:[^"\\]|\\.)*" | '(?:[^'\\]|\\.)' | ' | //[^\n]* | (?&bc) | / | (?&p) )* \) )
+                      (?<p> \( (?: [^()"'/] | \b[bc]?r(?<p_h>\#*)"[\s\S]*?"\k<p_h> | "(?:[^"\\]|\\.)*" | '(?:[^'\\]|\\.)' | ' | //[^\n]* | (?&bc) | / | (?&p) )* \) )
                       (?<call> (?&w) \. (?&w) (?!args?\b) [A-Za-z_]\w* \s* (?&p) )
-                      (?<sh_flag> (?&w) \. (?&w) (?: arg (?&w)\((?&w) "-[A-Za-z]*c" (?&w)\)
-                                                   | args (?&w)\((?&w) (?:&|vec!)? \[(?&w) "-[A-Za-z]*c" (?&w) ,? (?&w) \] (?&w)\) ) )
+                      (?<sh_f> "-[A-Za-z]*c" | r(?<shf_h>\#*)"-[A-Za-z]*c"\k<shf_h> )
+                      (?<sh_pre> "-[A-Za-z]+" | r(?<shp_h>\#*)"-[A-Za-z]+"\k<shp_h> )
+                      (?<sh_post> "-[A-Za-z]+" | "--" | r(?<shq_h>\#*)"(?:-[A-Za-z]+|--)"\k<shq_h> )
+                      (?<vec_or_ref> (?: (?:&(?&w))? vec!(?&w) | &(?&w) )? )
+                      (?<sh_flag> (?&w) \. (?&w) (?: arg (?&w)\((?&w) (?&sh_f) (?&w)\)
+                                                   | args (?&w)\((?&w) (?&vec_or_ref) \[(?&w) (?: (?&sh_pre) (?&w) , (?&w) )* (?&sh_f) (?: (?&w) , (?&w) (?&sh_post) )* (?&w) ,? (?&w) \] (?&w)\) ) )
                     )
                     ^ [A-Za-z_]\w* (?&call)* (?&sh_flag) (?&call)* \z
               # The chain starts at the variable declared above.
@@ -134,22 +186,70 @@ rules:
                   metavariable: $CHAIN
                   pattern: $RECV.$METHOD(...)
           # sh or bash kept in a variable, the flag and the command in one
-          # `args` call or as two statements next to each other.
+          # `args` call or as two adjacent statements.
           - patterns:
-              - pattern-either: &flag-and-command
-                  - pattern-either: *flag-and-command-call
-                  - pattern: |
-                      $RECV.arg($FLAG);
-                      $RECV.arg($CMD);
+              - pattern-either:
+                  - patterns:
+                      - pattern-either: *flag-and-command-call
+                      - metavariable-regex:
+                          metavariable: $FLAG
+                          regex: '^(?:"-[A-Za-z]*c"|r(#*)"-[A-Za-z]*c"\1)\z'
+                  - patterns:
+                      - pattern-either:
+                          - pattern: |
+                              $RECV.arg($FLAG);
+                              $RECV.arg($CMD);
+                          - pattern: |
+                              $RECV.arg($FLAG);
+                              $RECV.args([$CMD, ...]);
+                          - pattern: |
+                              $RECV.arg($FLAG);
+                              $RECV.args(&[$CMD, ...]);
+                          - pattern: |
+                              $RECV.arg($FLAG);
+                              $RECV.args(vec![$CMD, ...]);
+                          - pattern: |
+                              $RECV.arg($FLAG);
+                              $RECV.args(&vec![$CMD, ...]);
+                      - metavariable-regex:
+                          metavariable: $FLAG
+                          regex: '^(?:"-[A-Za-z]*c"|r(#*)"-[A-Za-z]*c"\1)\z'
+                  - patterns:
+                      - pattern-either: &two-stmt-args-flag-and-command
+                          - pattern: |
+                              $RECV.args($FLAGS);
+                              $RECV.arg($CMD);
+                          - pattern: |
+                              $RECV.args($FLAGS);
+                              $RECV.args([$CMD, ...]);
+                          - pattern: |
+                              $RECV.args($FLAGS);
+                              $RECV.args(&[$CMD, ...]);
+                          - pattern: |
+                              $RECV.args($FLAGS);
+                              $RECV.args(vec![$CMD, ...]);
+                          - pattern: |
+                              $RECV.args($FLAGS);
+                              $RECV.args(&vec![$CMD, ...]);
+                      - metavariable-regex:
+                          metavariable: $FLAGS
+                          regex: |-
+                            (?x)
+                            (?(DEFINE)
+                              (?<bc> /\* (?: [^*/] | \*(?!/) | /(?!\*) | (?&bc) )* \*/ )
+                              (?<w> (?: \s | //[^\n]* | (?&bc) )* )
+                              (?<sh_f> "-[A-Za-z]*c" | r(?<shf_h>\#*)"-[A-Za-z]*c"\k<shf_h> )
+                              (?<sh_pre> "-[A-Za-z]+" | r(?<shp_h>\#*)"-[A-Za-z]+"\k<shp_h> )
+                              (?<sh_post> "-[A-Za-z]+" | "--" | r(?<shq_h>\#*)"(?:-[A-Za-z]+|--)"\k<shq_h> )
+                              (?<vec_or_ref> (?: (?:&(?&w))? vec!(?&w) | &(?&w) )? )
+                            )
+                            ^ (?&vec_or_ref) \[(?&w) (?: (?&sh_pre) (?&w) , (?&w) )* (?&sh_f) (?: (?&w) , (?&w) (?&sh_post) )* (?&w) ,? (?&w) \] \z
               - pattern-inside: |
                   let mut $RECV = $NEW;
                   ...
               - metavariable-regex:
                   metavariable: $NEW
-                  regex: '^(?:[A-Za-z_]\w*::)*Command::new\s*\(\s*"(?:(?:/usr)?/bin/)?(?:ba)?sh"\s*\)$'
-              - metavariable-regex:
-                  metavariable: $FLAG
-                  regex: '^"-[A-Za-z]*c"$'
+                  regex: '^(?:[A-Za-z_]\w*::)*Command::new\s*\(\s*(?:"(?:(?:/usr)?/bin/)?(?:ba)?sh"|r(#*)"(?:(?:/usr)?/bin/)?(?:ba)?sh"\1)\s*\)$'
           # cmd kept in a variable, the same two ways.
           - patterns:
               - pattern-either: *command-call
@@ -158,7 +258,7 @@ rules:
                   ...
               - metavariable-regex:
                   metavariable: $NEW
-                  regex: '^(?:[A-Za-z_]\w*::)*Command::new\s*\(\s*"cmd"\s*\)$'
+                  regex: '^(?:[A-Za-z_]\w*::)*Command::new\s*\(\s*(?:"cmd"|r(#*)"cmd"\1)\s*\)$'
               - metavariable-regex:
                   metavariable: $CHAIN
                   regex: |-
@@ -166,26 +266,65 @@ rules:
                     (?(DEFINE)
                       (?<bc> /\* (?: [^*/] | \*(?!/) | /(?!\*) | (?&bc) )* \*/ )
                       (?<w> (?: \s | //[^\n]* | (?&bc) )* )
-                      (?<p> \( (?: [^()"'/] | "(?:[^"\\]|\\.)*" | '(?:[^'\\]|\\.)' | ' | //[^\n]* | (?&bc) | / | (?&p) )* \) )
+                      (?<p> \( (?: [^()"'/] | \b[bc]?r(?<p_h>\#*)"[\s\S]*?"\k<p_h> | "(?:[^"\\]|\\.)*" | '(?:[^'\\]|\\.)' | ' | //[^\n]* | (?&bc) | / | (?&p) )* \) )
                       (?<call> (?&w) \. (?&w) (?!args?\b) [A-Za-z_]\w* \s* (?&p) )
-                      (?<cmd_flag> (?&w) \. (?&w) (?: arg (?&w)\((?&w) "/[Cc]" (?&w)\)
-                                                    | args (?&w)\((?&w) (?:&|vec!)? \[(?&w) "/[Cc]" (?&w) ,? (?&w) \] (?&w)\) ) )
+                      (?<cmd_f> "/[Cc]" | r(?<cmdf_h>\#*)"/[Cc]"\k<cmdf_h> )
+                      (?<cmd_pre> "(?!/[Cc]")/[A-Za-z](?:[^"\\]|\\.)*" | r"(?!/[Cc]")/[A-Za-z][^"]*" | r(?<cmdp_h>\#+)"(?!/[Cc]")/[A-Za-z][\s\S]*?"\k<cmdp_h> )
+                      (?<vec_or_ref> (?: (?:&(?&w))? vec!(?&w) | &(?&w) )? )
+                      (?<cmd_flag> (?&w) \. (?&w) (?: arg (?&w)\((?&w) (?&cmd_f) (?&w)\)
+                                                    | args (?&w)\((?&w) (?&vec_or_ref) \[(?&w) (?: (?&cmd_pre) (?&w) , (?&w) )* (?&cmd_f) (?&w) ,? (?&w) \] (?&w)\) ) )
                     )
                     ^ [A-Za-z_]\w* (?&call)* (?&cmd_flag) (?&call)* \z
               - metavariable-pattern:
                   metavariable: $CHAIN
                   pattern: $RECV.$METHOD(...)
           - patterns:
-              - pattern-either: *flag-and-command
+              - pattern-either:
+                  - patterns:
+                      - pattern-either: *cmd-flag-and-command-call
+                      - metavariable-regex:
+                          metavariable: $FLAG
+                          regex: '^(?:"/[Cc]"|r(#*)"/[Cc]"\1)\z'
+                  - patterns:
+                      - pattern-either:
+                          - pattern: |
+                              $RECV.arg($FLAG);
+                              $RECV.arg($CMD);
+                          - pattern: |
+                              $RECV.arg($FLAG);
+                              $RECV.args([$CMD, ...]);
+                          - pattern: |
+                              $RECV.arg($FLAG);
+                              $RECV.args(&[$CMD, ...]);
+                          - pattern: |
+                              $RECV.arg($FLAG);
+                              $RECV.args(vec![$CMD, ...]);
+                          - pattern: |
+                              $RECV.arg($FLAG);
+                              $RECV.args(&vec![$CMD, ...]);
+                      - metavariable-regex:
+                          metavariable: $FLAG
+                          regex: '^(?:"/[Cc]"|r(#*)"/[Cc]"\1)\z'
+                  - patterns:
+                      - pattern-either: *two-stmt-args-flag-and-command
+                      - metavariable-regex:
+                          metavariable: $FLAGS
+                          regex: |-
+                            (?x)
+                            (?(DEFINE)
+                              (?<bc> /\* (?: [^*/] | \*(?!/) | /(?!\*) | (?&bc) )* \*/ )
+                              (?<w> (?: \s | //[^\n]* | (?&bc) )* )
+                              (?<cmd_f> "/[Cc]" | r(?<cmdf_h>\#*)"/[Cc]"\k<cmdf_h> )
+                              (?<cmd_pre> "(?!/[Cc]")/[A-Za-z](?:[^"\\]|\\.)*" | r"(?!/[Cc]")/[A-Za-z][^"]*" | r(?<cmdp_h>\#+)"(?!/[Cc]")/[A-Za-z][\s\S]*?"\k<cmdp_h> )
+                              (?<vec_or_ref> (?: (?:&(?&w))? vec!(?&w) | &(?&w) )? )
+                            )
+                            ^ (?&vec_or_ref) \[(?&w) (?: (?&cmd_pre) (?&w) , (?&w) )* (?&cmd_f) (?&w) ,? (?&w) \] \z
               - pattern-inside: |
                   let mut $RECV = $NEW;
                   ...
               - metavariable-regex:
                   metavariable: $NEW
-                  regex: '^(?:[A-Za-z_]\w*::)*Command::new\s*\(\s*"cmd"\s*\)$'
-              - metavariable-regex:
-                  metavariable: $FLAG
-                  regex: '^"/[Cc]"$'
+                  regex: '^(?:[A-Za-z_]\w*::)*Command::new\s*\(\s*(?:"cmd"|r(#*)"cmd"\1)\s*\)$'
       # The command is anything but a string literal (a raw string is one).
       - metavariable-regex:
           metavariable: $CMD

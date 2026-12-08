@@ -427,3 +427,215 @@ pub fn safe_another_builder_next_to_a_shell(user_dir: &str) {
     list.arg("-c").env("A", "1").arg(user_dir);
     let _ = (shell.status(), list.status());
 }
+
+// Raw strings, &vec!, extra option flags in args, and separate statements (#1560).
+pub fn unsafe_raw_string_shell(user_cmd: &str) {
+    // ruleid: rust-command-shell-c-nonliteral
+    let _ = Command::new(r"sh").arg("-c").arg(user_cmd).status();
+}
+
+pub fn unsafe_raw_string_shell_hashes(user_cmd: &str) {
+    // ruleid: rust-command-shell-c-nonliteral
+    let _ = Command::new(r#"bash"#).arg("-c").arg(user_cmd).status();
+}
+
+pub fn unsafe_raw_string_flag(user_cmd: &str) {
+    // ruleid: rust-command-shell-c-nonliteral
+    let _ = Command::new("sh").arg(r"-c").arg(user_cmd).status();
+}
+
+pub fn unsafe_raw_string_flag_hashes(user_cmd: &str) {
+    // ruleid: rust-command-shell-c-nonliteral
+    let _ = Command::new("cmd").arg(r#"/C"#).arg(user_cmd).status();
+}
+
+pub fn unsafe_args_vec_ref(user_cmd: &str) {
+    // ruleid: rust-command-shell-c-nonliteral
+    let _ = Command::new("sh").args(&vec!["-c", user_cmd]).status();
+}
+
+pub fn unsafe_flag_args_vec_ref_then_arg(user_cmd: &str) {
+    // ruleid: rust-command-shell-c-nonliteral
+    let _ = Command::new("sh").args(&vec!["-c"]).arg(user_cmd).status();
+}
+
+pub fn unsafe_arg_then_args_vec_ref(user_cmd: &str) {
+    // ruleid: rust-command-shell-c-nonliteral
+    let _ = Command::new("sh").arg("-c").args(&vec![user_cmd]).status();
+}
+
+pub fn unsafe_extra_flag_before_c_then_arg(user_cmd: &str) {
+    // ruleid: rust-command-shell-c-nonliteral
+    let _ = Command::new("sh").args(["-e", "-c"]).arg(user_cmd).status();
+}
+
+pub fn unsafe_extra_flag_after_c_then_arg(user_cmd: &str) {
+    // ruleid: rust-command-shell-c-nonliteral
+    let _ = Command::new("sh").args(["-c", "-e"]).arg(user_cmd).status();
+}
+
+pub fn unsafe_end_of_options_after_c_then_arg(user_cmd: &str) {
+    // ruleid: rust-command-shell-c-nonliteral
+    let _ = Command::new("sh").args(["-c", "--"]).arg(user_cmd).status();
+}
+
+pub fn unsafe_extra_flag_before_c_in_one_args(user_cmd: &str) {
+    // ruleid: rust-command-shell-c-nonliteral
+    let _ = Command::new("sh").args(["-e", "-c", user_cmd]).status();
+}
+
+pub fn unsafe_extra_flag_after_c_in_one_args(user_cmd: &str) {
+    // ruleid: rust-command-shell-c-nonliteral
+    let _ = Command::new("sh").args(["-c", "-e", user_cmd]).status();
+}
+
+pub fn unsafe_cmd_extra_flag_before_c(user_cmd: &str) {
+    // ruleid: rust-command-shell-c-nonliteral
+    let _ = Command::new("cmd").args(["/Q", "/C"]).arg(user_cmd).status();
+}
+
+pub fn unsafe_cmd_raw_preflag_with_quote_then_arg(user_cmd: &str) {
+    // ruleid: rust-command-shell-c-nonliteral
+    let _ = Command::new("cmd").args([r#"/Q"x"#, "/C"]).arg(user_cmd).status();
+}
+
+pub fn unsafe_cmd_raw_preflag_with_quote_in_one_args(user_cmd: &str) {
+    // ruleid: rust-command-shell-c-nonliteral
+    let _ = Command::new("cmd").args([r#"/Q"x"#, "/C", user_cmd]).status();
+}
+
+pub fn unsafe_cmd_raw_preflag_trailing_quote(user_cmd: &str) {
+    // ruleid: rust-command-shell-c-nonliteral
+    let _ = Command::new("cmd").args([r#"/Q""#, "/C", user_cmd]).status();
+}
+
+pub fn unsafe_builder_two_statements_args(user_cmd: &str) {
+    let mut command = Command::new("sh");
+    // ruleid: rust-command-shell-c-nonliteral
+    command.arg("-c");
+    command.args([user_cmd]);
+    let _ = command.status();
+}
+
+pub fn unsafe_builder_two_statements_args_then_arg(user_cmd: &str) {
+    let mut command = Command::new("sh");
+    // ruleid: rust-command-shell-c-nonliteral
+    command.args(["-c"]);
+    command.arg(user_cmd);
+    let _ = command.status();
+}
+
+pub fn unsafe_builder_two_statements_extra_flag_args_then_arg(user_cmd: &str) {
+    let mut command = Command::new("sh");
+    // ruleid: rust-command-shell-c-nonliteral
+    command.args(["-e", "-c"]);
+    command.arg(user_cmd);
+    let _ = command.status();
+}
+
+pub fn unsafe_builder_two_statements_extra_flag_args_then_args(user_cmd: &str) {
+    let mut command = Command::new("sh");
+    // ruleid: rust-command-shell-c-nonliteral
+    command.args(["-e", "-c"]);
+    command.args([user_cmd]);
+    let _ = command.status();
+}
+
+pub fn unsafe_builder_two_statements_multiple_pre_flags(user_cmd: &str) {
+    let mut command = Command::new("sh");
+    // ruleid: rust-command-shell-c-nonliteral
+    command.args(["-e", "-x", "-c"]);
+    command.arg(user_cmd);
+    let _ = command.status();
+}
+
+pub fn unsafe_builder_two_statements_mixed_args_wrappers(user_cmd: &str) {
+    let mut command = Command::new("sh");
+    // ruleid: rust-command-shell-c-nonliteral
+    command.args(&vec!["-c"]);
+    command.args([user_cmd]);
+    let _ = command.status();
+}
+
+pub fn unsafe_builder_two_statements_post_c_flag_args_then_arg(user_cmd: &str) {
+    let mut command = Command::new("sh");
+    // ruleid: rust-command-shell-c-nonliteral
+    command.args(["-c", "-e"]);
+    command.arg(user_cmd);
+    let _ = command.status();
+}
+
+pub fn unsafe_builder_two_statements_post_c_end_of_options_then_args(user_cmd: &str) {
+    let mut command = Command::new("sh");
+    // ruleid: rust-command-shell-c-nonliteral
+    command.args(["-c", "--"]);
+    command.args([user_cmd]);
+    let _ = command.status();
+}
+
+pub fn unsafe_builder_three_statements_extra_flag(user_cmd: &str) {
+    let mut command = Command::new("sh");
+    command.arg("-e");
+    // ruleid: rust-command-shell-c-nonliteral
+    command.arg("-c");
+    command.arg(user_cmd);
+    let _ = command.status();
+}
+
+pub fn unsafe_cmd_builder_two_statements_extra_flag_args_then_arg(user_cmd: &str) {
+    let mut command = Command::new("cmd");
+    // ruleid: rust-command-shell-c-nonliteral
+    command.args(["/Q", "/C"]);
+    command.arg(user_cmd);
+    let _ = command.status();
+}
+
+pub fn unsafe_builder_raw_strings(user_cmd: &str) {
+    let mut command = Command::new(r"sh");
+    // ruleid: rust-command-shell-c-nonliteral
+    command.arg(r"-c").arg(user_cmd);
+    let _ = command.status();
+}
+
+pub fn unsafe_raw_string_with_quote_in_intermediate_call(user_cmd: &str) {
+    // ruleid: rust-command-shell-c-nonliteral
+    let _ = Command::new("sh").env("A", r#"a"b"#).arg("-c").arg(user_cmd).status();
+}
+
+pub fn safe_raw_string_literal_command() {
+    // ok: rust-command-shell-c-nonliteral
+    let _ = Command::new(r"sh").arg(r"-c").arg(r#"echo "hi""#).status();
+}
+
+pub fn safe_raw_string_other_program(user_arg: &str) {
+    // ok: rust-command-shell-c-nonliteral
+    let _ = Command::new(r"ls").arg(r"-c").arg(user_arg).status();
+}
+
+pub fn safe_args_script_before_c(user_arg: &str) {
+    // ok: rust-command-shell-c-nonliteral
+    let _ = Command::new("sh").args(["script.sh", "-c"]).arg(user_arg).status();
+}
+
+pub fn safe_args_end_of_options_before_c(user_arg: &str) {
+    // ok: rust-command-shell-c-nonliteral
+    let _ = Command::new("sh").args(["--", "-c"]).arg(user_arg).status();
+}
+
+pub fn safe_args_literal_command_then_positional(name: &str) {
+    // ok: rust-command-shell-c-nonliteral
+    let _ = Command::new("sh").args(["-c", "echo \"$0\""]).arg(name).status();
+}
+
+pub fn safe_args_vec_ref_literal() {
+    // ok: rust-command-shell-c-nonliteral
+    let _ = Command::new("sh").args(&vec!["-c", "echo hi"]).status();
+}
+
+pub fn safe_builder_args_script_before_c(user_arg: &str) {
+    let mut command = Command::new("sh");
+    // ok: rust-command-shell-c-nonliteral
+    command.args(["script.sh", "-c"]);
+    command.arg(user_arg);
+    let _ = command.status();
+}
