@@ -379,6 +379,54 @@ def test_parse_swift_package_resolved_pins_empty_when_no_manifest(tmp_path):
     assert _parse_swift_package_resolved_pins(repo) == []
 
 
+def test_parse_pubspec_lock_pins_skips_non_registry_and_collects_once(tmp_path):
+    from aletheore.vulnerabilities import _parse_pubspec_lock_pins, collect_pins
+
+    (tmp_path / "pubspec.lock").write_text(
+        """packages:
+  collection:
+    dependency: transitive
+    source: hosted
+    version: "1.19.1"
+  private_package:
+    dependency: transitive
+    description:
+      name: private_package
+      url: "https://pub.mycorp.example"
+    source: hosted
+    version: "2.0.0"
+  flutter:
+    dependency: direct main
+    source: sdk
+    version: "0.0.0"
+  local_package:
+    dependency: transitive
+    source: path
+    version: "1.0.0"
+  git_package:
+    dependency: transitive
+    source: git
+    version: "2.0.0"
+sdks:
+  dart: ">=3.0.0 <4.0.0"
+""",
+        encoding="utf-8",
+    )
+
+    expected = [("collection", "1.19.1", "Pub")]
+    assert _parse_pubspec_lock_pins(tmp_path) == expected
+    assert collect_pins(tmp_path)[0] == expected
+
+
+@pytest.mark.parametrize("content", ["", "packages:\n  collection: [unterminated\n"])
+def test_parse_pubspec_lock_pins_returns_nothing_for_malformed_yaml(tmp_path, content):
+    from aletheore.vulnerabilities import _parse_pubspec_lock_pins
+
+    (tmp_path / "pubspec.lock").write_text(content, encoding="utf-8")
+
+    assert _parse_pubspec_lock_pins(tmp_path) == []
+
+
 def test_parse_cargo_pins_empty_when_no_cargo_lock(tmp_path):
     from aletheore.vulnerabilities import _parse_cargo_pins
 
@@ -1948,15 +1996,23 @@ def test_parse_npm_pins_falls_back_to_package_json_when_the_lockfile_has_no_pins
     assert _parse_npm_pins(tmp_path) == [("left-pad", "1.3.0", "npm")]
 
 
-@pytest.mark.parametrize("lockfile", ["pnpm-lock.yaml", "yarn.lock", "bun.lock"])
-def test_a_directory_with_only_a_pnpm_or_yarn_lockfile_is_a_manifest_directory(tmp_path, lockfile):
-    from aletheore.manifests import clear_manifest_cache, discover_manifests
+@pytest.mark.parametrize(
+    "lockfile", ["pnpm-lock.yaml", "yarn.lock", "bun.lock", "pubspec.lock"]
+)
+def test_a_directory_with_only_a_lockfile_is_a_manifest_directory(tmp_path, lockfile):
+    from aletheore.manifests import (
+        clear_manifest_cache,
+        discover_manifests,
+        manifest_ecosystems,
+    )
 
     (tmp_path / "web").mkdir()
     (tmp_path / "web" / lockfile).write_text("")
     clear_manifest_cache()
 
     assert discover_manifests(tmp_path, [])["files"] == {"web": [lockfile]}
+    if lockfile == "pubspec.lock":
+        assert manifest_ecosystems([lockfile]) == ["Pub"]
 
 
 def test_parse_bun_lock_reads_jsonc_and_scoped_packages(tmp_path):
