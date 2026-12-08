@@ -74,10 +74,13 @@ func main() {
 		sig := make(chan os.Signal, 1)
 		signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
 		<-sig
-		down, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = srv.Shutdown(down)
-		_ = tp.Shutdown(down)
+		// Separate budgets: a slow server shutdown must not leave the tracer flush with an expired context.
+		downSrv, cancelSrv := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = srv.Shutdown(downSrv)
+		cancelSrv()
+		downTrace, cancelTrace := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = tp.Shutdown(downTrace)
+		cancelTrace()
 		close(done)
 	}()
 	_ = srv.ListenAndServe()
