@@ -5,11 +5,11 @@ Scores `aletheore.trace_evidence`, which maps OpenTelemetry HTTP server spans on
 
 ## How the truth is built
 
-Fifteen small applications (plus one variant) run under real OpenTelemetry instrumentation and are driven with a scripted request list
+Sixteen small applications (plus one variant) run under real OpenTelemetry instrumentation and are driven with a scripted request list
 (`apps/*/requests.json`). Each app reports, in response headers, the route pattern and handler its **own framework** dispatched to
 (`X-Truth-Route`, `X-Truth-Handler`): Flask's `url_rule`, Express's route string, Gin's `FullPath()`, ASP.NET's `RouteEndpoint`,
 Spring MVC's best-matching pattern, Rails' `route_uri_pattern`, Django's `resolver_match`, FastAPI's `scope["route"]`,
-Fastify's `routeOptions`, koa-router's `_matchedRoute`, Echo's `Path()`, Sinatra's `sinatra.route`, Starlette's `Route.handle`, aiohttp's `match_info`, Nest's interceptor `req.route`. The driver sends each request with a
+Fastify's `routeOptions`, koa-router's `_matchedRoute`, Echo's `Path()`, Sinatra's `sinatra.route`, Laravel's `$request->route()`, Starlette's `Route.handle`, aiohttp's `match_info`, Nest's interceptor `req.route`. The driver sends each request with a
 fresh W3C `traceparent` and records the headers beside the trace id, so every request has a span and a truth that share no code with
 the mapper. Spans are exported to `collector.py` over OTLP/HTTP and stored as OTLP JSON lines.
 
@@ -26,9 +26,13 @@ the mapper. Spans are exported to `collector.py` over OTLP/HTTP and stored as OT
 | `starlette_app` | `opentelemetry-instrumentation-starlette` |
 | `aiohttp_app` | `opentelemetry-instrumentation-aiohttp-server` |
 | `nest_app` | `@opentelemetry/instrumentation-http` + `-nestjs-core` |
+| `laravel_app` | `open-telemetry/opentelemetry-auto-laravel` with the `opentelemetry` PHP extension |
 | `rails_app`, `sinatra_app` | `opentelemetry-instrumentation-rack`, `-action_pack` / `-sinatra` |
 
-PHP/Laravel is not covered: its auto-instrumentation needs a native extension that is not a plain package install.
+Laravel needs the native `opentelemetry` PHP extension, which is not a plain package install. Either `pecl install opentelemetry`, or build it
+without touching your PHP config: `pecl download opentelemetry`, unpack, `phpize && ./configure && make`, then put
+`extension=/path/to/modules/opentelemetry.so` in a file in a directory you name with `PHP_INI_SCAN_DIR=":/that/dir"` when you run `generate.py laravel_app`.
+`composer install` needs `tbachert/spi` in `allow-plugins` (it is in the app's `composer.json`) or the instrumentation silently does nothing.
 
 ## Scoring
 

@@ -4744,6 +4744,32 @@ def _slim_handler_label(raw: str | None) -> str:
     return raw.strip("'\"")
 
 
+_LARAVEL_CATCH_ALL_REGEXES = {".*", ".+", "[^/]*", "[\\s\\S]*", "[\\s\\S]+"}
+
+
+def _laravel_catch_all_parameters(route_call: Node, source: bytes) -> set[str]:
+    """Parameters a route chain turns into catch-alls: `Route::get('/files/{name}', ...)->where('name', '.*')` or
+    `->where(['name' => '.*'])` make `{name}` match slashes. Only those regexes are read; others change nothing."""
+    names: set[str] = set()
+    cursor = route_call
+    while cursor.parent is not None and cursor.parent.type == "member_call_expression" and cursor.parent.child_by_field_name("object") == cursor:
+        cursor = cursor.parent
+        method = cursor.child_by_field_name("name")
+        if method is None or source[method.start_byte : method.end_byte].decode() != "where":
+            continue
+        args = cursor.child_by_field_name("arguments")
+        values = [_php_argument_value(a) for a in args.named_children] if args is not None else []
+        if len(values) >= 2 and values[0] is not None and values[0].type == "string" and values[1] is not None and values[1].type == "string":
+            if _php_string_content(values[1], source) in _LARAVEL_CATCH_ALL_REGEXES:
+                names.add(_php_string_content(values[0], source))
+        elif values and values[0] is not None and values[0].type == "array_creation_expression":
+            for el in values[0].named_children:
+                kids = [c for c in el.children if c.type == "string"]
+                if el.type == "array_element_initializer" and len(kids) == 2 and _php_string_content(kids[1], source) in _LARAVEL_CATCH_ALL_REGEXES:
+                    names.add(_php_string_content(kids[0], source))
+    return names
+
+
 def _extract_laravel_routes(root: Node, source: bytes, rel_path: str) -> list[dict]:
     entries: list[dict] = []
     # routes/api.php is mounted under /api by Laravel's default routing (RouteServiceProvider / bootstrap/app.php)
@@ -4777,6 +4803,8 @@ def _extract_laravel_routes(root: Node, source: bytes, rel_path: str) -> list[di
         line = n.start_point[0] + 1
 
         def add(method: str | None, path: str, handler: str, unresolved: bool = False) -> None:
+            for name_ in _laravel_catch_all_parameters(n, source):
+                path = re.sub(r"\{" + re.escape(name_) + r"\}", "{" + name_ + ":.*}", path)
             composed, note = compose(n, path)
             entries.append({"method": method, "path": composed, "framework": "laravel", "file": rel_path, "line": line,
                             "handler": handler, "unresolved": unresolved, "note": note})

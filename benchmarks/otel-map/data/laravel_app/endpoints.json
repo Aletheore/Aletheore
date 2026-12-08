@@ -1,0 +1,102 @@
+[
+ {
+  "method": "GET",
+  "path": "/",
+  "framework": "laravel",
+  "file": "routes/web.php",
+  "line": 8,
+  "handler": "index",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/health",
+  "framework": "laravel",
+  "file": "routes/web.php",
+  "line": 9,
+  "handler": "health",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/users/me",
+  "framework": "laravel",
+  "file": "routes/web.php",
+  "line": 10,
+  "handler": "me",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/users/{id}",
+  "framework": "laravel",
+  "file": "routes/web.php",
+  "line": 11,
+  "handler": "show",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/users/{uid}/posts/{pid}",
+  "framework": "laravel",
+  "file": "routes/web.php",
+  "line": 12,
+  "handler": "post",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "DELETE",
+  "path": "/users/{uid}/posts/{pid}",
+  "framework": "laravel",
+  "file": "routes/web.php",
+  "line": 13,
+  "handler": "deletePost",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/files/{name:.*}",
+  "framework": "laravel",
+  "file": "routes/web.php",
+  "line": 14,
+  "handler": "file",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "POST",
+  "path": "/orders",
+  "framework": "laravel",
+  "file": "routes/web.php",
+  "line": 15,
+  "handler": "order",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/items",
+  "framework": "laravel",
+  "file": "routes/web.php",
+  "line": 18,
+  "handler": "index",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/items/{id}",
+  "framework": "laravel",
+  "file": "routes/web.php",
+  "line": 19,
+  "handler": "show",
+  "unresolved": false,
+  "note": null
+ }
+]

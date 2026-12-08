@@ -2438,3 +2438,22 @@ def test_gin_function_name_declared_in_two_packages_is_not_resolved(tmp_path):
         "b/b.go": 'package b\nimport "github.com/gin-gonic/gin"\nfunc Register(g *gin.RouterGroup) {\n\tg.GET("/two", h)\n}\n',
     })
     assert ("GET", "/api/one") not in got and ("GET", "/api/two") not in got
+
+
+def test_laravel_where_catch_all_constraints_mark_the_parameter(tmp_path=None):
+    root, source = parse_php(
+        "<?php\n"
+        "Route::get('/files/{name}', [F::class, 'show'])->where('name', '.*');\n"
+        "Route::get('/docs/{path}/raw', [F::class, 'raw'])->where(['path' => '.+']);\n"
+        "Route::get('/users/{id}', [U::class, 'show'])->where('id', '[0-9]+');\n"
+        "Route::get('/tags/{a}/{b}', [T::class, 'show'])->where('a', '.*')->name('tags');\n"
+        "Route::get('/plain/{x}', [P::class, 'show']);\n"
+    )
+    paths = [e["path"] for e in _extract_laravel_routes(root, source, "routes/web.php")]
+    assert paths == [
+        "/files/{name:.*}",
+        "/docs/{path:.*}/raw",
+        "/users/{id}",  # a digits-only constraint is not a catch-all, so the path is unchanged
+        "/tags/{a:.*}/{b}",
+        "/plain/{x}",
+    ]

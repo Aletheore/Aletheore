@@ -1,0 +1,6 @@
+Held-out set 4 first run, before any miss was read (2026-12-08)
+commit: 096a56f4 (working tree)
+mapper: baseline
+laravel_app      requests=62 correct=59 wrong=0 missed=3 no_span=0 | wrong/mapped=0.0% | handler 38/38 (+0 unavailable)
+mapper: trace_evidence
+laravel_app      requests=62 correct=60 wrong=0 missed=2 no_span=0 | wrong/mapped=0.0% | handler 39/39 (+0 unavailable)
