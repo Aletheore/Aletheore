@@ -15,24 +15,67 @@ rules:
       via `Command::new(...)` allows OS command injection when the string
       incorporates untrusted input. Invoke the target executable directly with
       `Command::new("program")` and pass each argument separately with `.arg(...)`.
+    # The shell is recognised by the text of the constructor call, so that one
+    # regex covers `Command`, `process::Command`, `std::process::Command` and
+    # any other path ending in `Command` (`tokio::process::Command`), with
+    # `sh` or `bash`, bare or under `/bin/` or `/usr/bin/`.
+    # The flag is `-c` or a group of flags ending in `c` (`-lc`, `-ic`).
+    # Known limits: a call between `new` and the flag
+    # (`Command::new("sh").env(..).arg("-c")`) is not followed, nor is a
+    # builder handed to another function.
     patterns:
       - pattern-either:
-          - pattern: Command::new("sh").arg("-c").arg($CMD)
-          - pattern: Command::new("bash").arg("-c").arg($CMD)
-          - pattern: Command::new("cmd").arg("/C").arg($CMD)
-          - pattern: Command::new("cmd").arg("/c").arg($CMD)
-          - pattern: std::process::Command::new("sh").arg("-c").arg($CMD)
-          - pattern: std::process::Command::new("bash").arg("-c").arg($CMD)
-          - pattern: std::process::Command::new("cmd").arg("/C").arg($CMD)
-          - pattern: std::process::Command::new("cmd").arg("/c").arg($CMD)
-      - pattern-not: Command::new("sh").arg("-c").arg("...")
-      - pattern-not: Command::new("bash").arg("-c").arg("...")
-      - pattern-not: Command::new("cmd").arg("/C").arg("...")
-      - pattern-not: Command::new("cmd").arg("/c").arg("...")
-      - pattern-not: std::process::Command::new("sh").arg("-c").arg("...")
-      - pattern-not: std::process::Command::new("bash").arg("-c").arg("...")
-      - pattern-not: std::process::Command::new("cmd").arg("/C").arg("...")
-      - pattern-not: std::process::Command::new("cmd").arg("/c").arg("...")
+          # sh or bash, called on the constructor.
+          - patterns:
+              - pattern-either: &shell-call
+                  - pattern: $RECV.arg($FLAG).arg($CMD)
+                  - pattern: $RECV.args([$FLAG, $CMD, ...])
+                  - pattern: $RECV.args(&[$FLAG, $CMD, ...])
+                  - pattern: $RECV.args(vec![$FLAG, $CMD, ...])
+                  # The flag and the command as two statements.
+                  - pattern: |
+                      $RECV.arg($FLAG);
+                      $RECV.arg($CMD);
+              - metavariable-regex:
+                  metavariable: $RECV
+                  regex: '^(?:[A-Za-z_][A-Za-z0-9_]*::)*Command::new\(\s*"(?:(?:/usr)?/bin/)?(?:ba)?sh"\s*\)$'
+              - &sh-flag
+                metavariable-regex:
+                  metavariable: $FLAG
+                  regex: '^"-[A-Za-z]*c"$'
+          # sh or bash, with the builder kept in a variable.
+          - patterns:
+              - pattern-either: *shell-call
+              - pattern-inside: |
+                  let mut $RECV = $NEW;
+                  ...
+              - metavariable-regex:
+                  metavariable: $NEW
+                  regex: '^(?:[A-Za-z_][A-Za-z0-9_]*::)*Command::new\(\s*"(?:(?:/usr)?/bin/)?(?:ba)?sh"\s*\)$'
+              - *sh-flag
+          # cmd /C, the same two ways.
+          - patterns:
+              - pattern-either: *shell-call
+              - metavariable-regex:
+                  metavariable: $RECV
+                  regex: '^(?:[A-Za-z_][A-Za-z0-9_]*::)*Command::new\(\s*"cmd"\s*\)$'
+              - &cmd-flag
+                metavariable-regex:
+                  metavariable: $FLAG
+                  regex: '^"/[Cc]"$'
+          - patterns:
+              - pattern-either: *shell-call
+              - pattern-inside: |
+                  let mut $RECV = $NEW;
+                  ...
+              - metavariable-regex:
+                  metavariable: $NEW
+                  regex: '^(?:[A-Za-z_][A-Za-z0-9_]*::)*Command::new\(\s*"cmd"\s*\)$'
+              - *cmd-flag
+      # The command is anything but a string literal (a raw string is one).
+      - metavariable-regex:
+          metavariable: $CMD
+          regex: '^(?!(?:"(?:[^"\\]|\\.)*"|r(#*)"[\s\S]*?"\1)\z)[\s\S]'
     paths:
       exclude:
         - "**/test/**"
