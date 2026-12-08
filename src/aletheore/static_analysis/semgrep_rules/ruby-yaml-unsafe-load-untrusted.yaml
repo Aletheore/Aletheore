@@ -16,64 +16,61 @@ rules:
       path) can build arbitrary Ruby objects, which can lead to code
       execution. Use YAML.safe_load (with an explicit permitted_classes list if
       needed), or parse JSON instead.
-      This is a structural check: it matches the source expression inline, so
-      `data = params[:x]; YAML.unsafe_load(data)` through a local variable is not
-      reported - a taint-mode rule would catch that, and is a planned follow-up.
-    patterns:
+      This is a taint-mode rule, so a value that reaches the call through local
+      variables (`data = params[:x]; YAML.unsafe_load(data)`) is reported too.
+    mode: taint
+    pattern-sources: &untrusted-sources
       - pattern-either:
-          - pattern: YAML.unsafe_load($ARG, ...)
-          - pattern: Psych.unsafe_load($ARG, ...)
-          # The top-level-qualified spelling runs the same code.
-          - pattern: ::YAML.unsafe_load($ARG, ...)
-          - pattern: ::Psych.unsafe_load($ARG, ...)
-          # The *_file variants take a path; one taken from the request lets the
-          # caller choose which file gets deserialized.
-          - pattern: YAML.unsafe_load_file($ARG, ...)
-          - pattern: Psych.unsafe_load_file($ARG, ...)
-          - pattern: ::YAML.unsafe_load_file($ARG, ...)
-          - pattern: ::Psych.unsafe_load_file($ARG, ...)
-      - metavariable-pattern: &untrusted-source
-          metavariable: $ARG
-          patterns:
-            - pattern-either:
-                - pattern: params
-                - pattern: params[...]
-                - pattern: params.$FIELD
-                - pattern: request
-                - pattern: request.$FIELD
-                - pattern: request.$FIELD(...)
-                - pattern: cookies
-                - pattern: cookies[...]
-                - pattern: cookies.$FIELD
-                - pattern: File.read(...)
-                - pattern: File.new(...).read
-                - pattern: File.open(...).read
-                - pattern: IO.read(...)
-                - pattern: IO.binread(...)
-                - pattern: File.binread(...)
-                - pattern: open(...).read
-                # `$stdin` in lower case: an upper-case `$STDIN` is a Semgrep
-                # metavariable and would match any `x.read`.
-                - pattern: $stdin.read
-                - pattern: $stdin.read(...)
-                # Process-level sources an attacker can also control.
-                - pattern: ENV[...]
-                - pattern: ENV.fetch(...)
-                - pattern: ARGV[...]
-                - pattern: ARGV.first
-                - pattern: STDIN.gets
-                - pattern: STDIN.read(...)
-                - pattern: $stdin.gets
-            # A file read from a literal path is the app's own file (a bundled
-            # config), not attacker input. A path built from anything else stays
-            # reported.
-            - pattern-not: File.read("...", ...)
-            - pattern-not: File.binread("...", ...)
-            - pattern-not: IO.read("...", ...)
-            - pattern-not: IO.binread("...", ...)
-            - pattern-not: File.new("...", ...).read
-            - pattern-not: File.open("...", ...).read
-            - pattern-not: open("...", ...).read
+          - pattern: params
+          - pattern: request
+          - pattern: cookies
+          # `$stdin` in lower case: an upper-case `$STDIN` is a Semgrep
+          # metavariable and would match any `x.read`.
+          - pattern: $stdin.read
+          - pattern: $stdin.read(...)
+          - pattern: $stdin.gets
+          # Process-level sources an attacker can also control.
+          - pattern: ENV[...]
+          - pattern: ENV.fetch(...)
+          - pattern: ARGV
+          - pattern: STDIN.gets
+          - pattern: STDIN.read(...)
+      # A file read is a source unless its path is a literal: a bundled config
+      # is the app's own file, not attacker input. A path built from anything
+      # else stays a source.
+      - patterns:
+          - pattern-either:
+              - pattern: File.read(...)
+              - pattern: File.binread(...)
+              - pattern: IO.read(...)
+              - pattern: IO.binread(...)
+              - pattern: File.new(...).read
+              - pattern: File.open(...).read
+              - pattern: open(...).read
+          - pattern-not: File.read("...", ...)
+          - pattern-not: File.binread("...", ...)
+          - pattern-not: IO.read("...", ...)
+          - pattern-not: IO.binread("...", ...)
+          - pattern-not: File.new("...", ...).read
+          - pattern-not: File.open("...", ...).read
+          - pattern-not: open("...", ...).read
+    pattern-sinks:
+      # Only the first argument is the data; keyword options such as
+      # `filename:` are not. Focusing it keeps one finding per call.
+      - patterns:
+          - pattern-either:
+              - pattern: YAML.unsafe_load($ARG, ...)
+              - pattern: Psych.unsafe_load($ARG, ...)
+              # The top-level-qualified spelling runs the same code.
+              - pattern: ::YAML.unsafe_load($ARG, ...)
+              - pattern: ::Psych.unsafe_load($ARG, ...)
+              # The *_file variants take a path; one taken from the request lets
+              # the caller choose which file gets deserialized.
+              - pattern: YAML.unsafe_load_file($ARG, ...)
+              - pattern: Psych.unsafe_load_file($ARG, ...)
+              - pattern: ::YAML.unsafe_load_file($ARG, ...)
+              - pattern: ::Psych.unsafe_load_file($ARG, ...)
+          - focus-metavariable: $ARG
 
   # Plain YAML.load is safe by default from Ruby 3.1 (Psych 4), where it
   # behaves like safe_load. Apps on older Ruby/Psych still get the unsafe
@@ -94,16 +91,19 @@ rules:
       Before Psych 4 (bundled with Ruby 3.1) YAML.load is the same as
       unsafe_load and can build arbitrary Ruby objects. If this app can run on
       an older Ruby or pins Psych < 4, use YAML.safe_load instead.
-    patterns:
-      - pattern-either:
-          - pattern: YAML.load($ARG, ...)
-          - pattern: Psych.load($ARG, ...)
-          - pattern: ::YAML.load($ARG, ...)
-          - pattern: ::Psych.load($ARG, ...)
-          # load_file takes a path rather than YAML content, but on older
-          # Psych versions it has the same unsafe deserialization behaviour.
-          - pattern: YAML.load_file($ARG, ...)
-          - pattern: Psych.load_file($ARG, ...)
-          - pattern: ::YAML.load_file($ARG, ...)
-          - pattern: ::Psych.load_file($ARG, ...)
-      - metavariable-pattern: *untrusted-source
+    mode: taint
+    pattern-sources: *untrusted-sources
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: YAML.load($ARG, ...)
+              - pattern: Psych.load($ARG, ...)
+              - pattern: ::YAML.load($ARG, ...)
+              - pattern: ::Psych.load($ARG, ...)
+              # load_file takes a path rather than YAML content, but on older
+              # Psych versions it has the same unsafe deserialization behaviour.
+              - pattern: YAML.load_file($ARG, ...)
+              - pattern: Psych.load_file($ARG, ...)
+              - pattern: ::YAML.load_file($ARG, ...)
+              - pattern: ::Psych.load_file($ARG, ...)
+          - focus-metavariable: $ARG
