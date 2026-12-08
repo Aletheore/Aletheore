@@ -1,0 +1,119 @@
+[
+ {
+  "trace_id": "2770d44f846a4c25b0e1a57d0faa76a4",
+  "method": "GET",
+  "path": "/",
+  "status": 200,
+  "route": "/",
+  "handler": "index",
+  "file": "main.go"
+ },
+ {
+  "trace_id": "e8a7f9a4f0744a05aa10ceb75c37af81",
+  "method": "GET",
+  "path": "/health",
+  "status": 200,
+  "route": "/health",
+  "handler": "health",
+  "file": "main.go"
+ },
+ {
+  "trace_id": "4a55f4264bb342859761d6317d7b9be6",
+  "method": "GET",
+  "path": "/users/7",
+  "status": 200,
+  "route": "/users/:id",
+  "handler": "getUser",
+  "file": "main.go"
+ },
+ {
+  "trace_id": "73e98ca6c59f42ee8acd61bf757a39e2",
+  "method": "GET",
+  "path": "/users/42",
+  "status": 200,
+  "route": "/users/:id",
+  "handler": "getUser",
+  "file": "main.go"
+ },
+ {
+  "trace_id": "1eb963365b434a348ddd946c4fef8a4a",
+  "method": "GET",
+  "path": "/users/abc",
+  "status": 200,
+  "route": "/users/:id",
+  "handler": "getUser",
+  "file": "main.go"
+ },
+ {
+  "trace_id": "49f15b5af7484d8ab5e9e9b1c10fa169",
+  "method": "GET",
+  "path": "/users/3/posts/9",
+  "status": 200,
+  "route": "/users/:id/posts/:pid",
+  "handler": "userPost",
+  "file": "main.go"
+ },
+ {
+  "trace_id": "aa0bd157d1854b8f92eae8de00e2aca4",
+  "method": "DELETE",
+  "path": "/users/3/posts/9",
+  "status": 200,
+  "route": "/users/:id/posts/:pid",
+  "handler": "userPost",
+  "file": "main.go"
+ },
+ {
+  "trace_id": "ccfb3ed95be74a448c68ac87acbac75c",
+  "method": "GET",
+  "path": "/files/a/b/c.txt",
+  "status": 200,
+  "route": "/files/*name",
+  "handler": "getFile",
+  "file": "main.go"
+ },
+ {
+  "trace_id": "8d08182fc3a743ab91507072302989dd",
+  "method": "POST",
+  "path": "/orders",
+  "status": 201,
+  "route": "/orders",
+  "handler": "createOrder",
+  "file": "main.go"
+ },
+ {
+  "trace_id": "3e650eb62b444496b3696cc7341ab611",
+  "method": "GET",
+  "path": "/orders",
+  "status": 404,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "7e97c484a2dc4a8d9fbbf5964a783ffa",
+  "method": "GET",
+  "path": "/api/v1/items",
+  "status": 200,
+  "route": "/api/v1/items",
+  "handler": "listItems",
+  "file": "main.go"
+ },
+ {
+  "trace_id": "2315fe5658db4b55b905ec705d860f0e",
+  "method": "GET",
+  "path": "/api/v1/items/5",
+  "status": 200,
+  "route": "/api/v1/items/:id",
+  "handler": "getItem",
+  "file": "main.go"
+ },
+ {
+  "trace_id": "83fe0748ea4749f4ae07af84522d061d",
+  "method": "GET",
+  "path": "/nope",
+  "status": 404,
+  "route": null,
+  "handler": null,
+  "file": null
+ }
+]

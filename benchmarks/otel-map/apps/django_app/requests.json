@@ -1,0 +1,1 @@
+[["GET", "/"], ["GET", "/health"], ["GET", "/users/7"], ["GET", "/users/42"], ["GET", "/users/abc"], ["GET", "/users/3/posts/9"], ["DELETE", "/users/3/posts/9"], ["GET", "/files/a/b/c.txt"], ["POST", "/orders"], ["GET", "/orders"], ["GET", "/api/v1/items"], ["GET", "/api/v1/items/5"], ["GET", "/nope"], ["GET", "/reports/2024/"]]

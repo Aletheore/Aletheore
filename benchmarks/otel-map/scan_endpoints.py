@@ -10,11 +10,13 @@ from pathlib import Path
 from aletheore.endpoints import map_api_endpoints
 
 HERE = Path(__file__).parent
-for app_dir in sorted((HERE / "apps").iterdir()):
-    if not (app_dir / "app.json").exists():
+for entry in sorted((HERE / "apps").iterdir()):
+    if not (entry / "app.json").exists():
         continue
-    result = map_api_endpoints(app_dir, ignored_paths=["node_modules", "target", "bin", "obj", "vendor"])
-    out = HERE / "data" / app_dir.name / "endpoints.json"
+    cfg = json.loads((entry / "app.json").read_text())
+    source = HERE / "apps" / cfg["base"] if "base" in cfg else entry  # a variant shares its base app's source
+    result = map_api_endpoints(source, ignored_paths=["node_modules", "target", "bin", "obj", "vendor"])
+    out = HERE / "data" / entry.name / "endpoints.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(result["endpoints"], indent=1) + "\n")
-    print(app_dir.name, len(result["endpoints"]), "endpoints", file=sys.stderr)
+    print(entry.name, len(result["endpoints"]), "endpoints", file=sys.stderr)

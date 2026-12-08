@@ -1,0 +1,119 @@
+[
+ {
+  "trace_id": "f92c422154fc412ca0b2c127d735cacc",
+  "method": "GET",
+  "path": "/",
+  "status": 200,
+  "route": "/",
+  "handler": "Index",
+  "file": "Program.cs"
+ },
+ {
+  "trace_id": "f76ae97fae12425b905626ca4726dc86",
+  "method": "GET",
+  "path": "/health",
+  "status": 200,
+  "route": "/health",
+  "handler": "Health",
+  "file": "Program.cs"
+ },
+ {
+  "trace_id": "1292d644ba9542ac946f08edc760346b",
+  "method": "GET",
+  "path": "/users/7",
+  "status": 200,
+  "route": "/users/{id:int}",
+  "handler": "GetUser",
+  "file": "Program.cs"
+ },
+ {
+  "trace_id": "30240c540dae4851b80f5d07d3f2f2a5",
+  "method": "GET",
+  "path": "/users/42",
+  "status": 200,
+  "route": "/users/{id:int}",
+  "handler": "GetUser",
+  "file": "Program.cs"
+ },
+ {
+  "trace_id": "4a1fec7d570e457584b72c52a35f5308",
+  "method": "GET",
+  "path": "/users/abc",
+  "status": 404,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "4cbe950bc95e44799b82bcbd42a81d77",
+  "method": "GET",
+  "path": "/users/3/posts/9",
+  "status": 200,
+  "route": "/users/{uid}/posts/{pid}",
+  "handler": "UserPost",
+  "file": "Program.cs"
+ },
+ {
+  "trace_id": "89bb80f2851443d4ba2f02d90b2a31c2",
+  "method": "DELETE",
+  "path": "/users/3/posts/9",
+  "status": 200,
+  "route": "/users/{uid}/posts/{pid}",
+  "handler": "UserPost",
+  "file": "Program.cs"
+ },
+ {
+  "trace_id": "7f64dd7dd5894fb8821ed67242e82e86",
+  "method": "GET",
+  "path": "/files/a/b/c.txt",
+  "status": 200,
+  "route": "/files/{**name}",
+  "handler": "GetFile",
+  "file": "Program.cs"
+ },
+ {
+  "trace_id": "3ce901cbb77749d690b0489c7fefd4c8",
+  "method": "POST",
+  "path": "/orders",
+  "status": 201,
+  "route": "/orders",
+  "handler": "CreateOrder",
+  "file": "Program.cs"
+ },
+ {
+  "trace_id": "afb15ac8064b49e5ab0428d6a3064aa5",
+  "method": "GET",
+  "path": "/orders",
+  "status": 405,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "a75ecd798c734e54946da5478dc7dcdf",
+  "method": "GET",
+  "path": "/api/v1/items",
+  "status": 200,
+  "route": "/api/v1/Items",
+  "handler": "ListItems",
+  "file": "Program.cs"
+ },
+ {
+  "trace_id": "2466bc67593746e7b3f882b32d92398c",
+  "method": "GET",
+  "path": "/api/v1/items/5",
+  "status": 200,
+  "route": "/api/v1/Items/{id:int}",
+  "handler": "GetItem",
+  "file": "Program.cs"
+ },
+ {
+  "trace_id": "2c2154ea766e42b792c2a039c3c411eb",
+  "method": "GET",
+  "path": "/nope",
+  "status": 404,
+  "route": null,
+  "handler": null,
+  "file": null
+ }
+]

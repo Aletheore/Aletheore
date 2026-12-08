@@ -49,6 +49,10 @@ def send(base: str, method: str, path: str, trace_id: str) -> tuple[int, dict]:
 def run_app(name: str) -> None:
     app_dir = HERE / "apps" / name
     cfg = json.loads((app_dir / "app.json").read_text())
+    if "base" in cfg:  # a variant: same app, different instrumentation/config
+        base = json.loads((HERE / "apps" / cfg["base"] / "app.json").read_text())
+        app_dir = HERE / "apps" / cfg["base"]
+        cfg = {**base, **{k: v for k, v in cfg.items() if k != "base"}}
     out_dir = HERE / "data" / name
     out_dir.mkdir(parents=True, exist_ok=True)
     traces = out_dir / "traces.jsonl"
@@ -56,7 +60,9 @@ def run_app(name: str) -> None:
     for cmd in cfg.get("setup", []):
         subprocess.run(cmd, cwd=app_dir, check=True)
     server = collector.serve(COLLECTOR_PORT, str(traces))
-    env = dict(os.environ, OTEL_COLLECTOR=f"http://127.0.0.1:{COLLECTOR_PORT}")
+    collector_url = f"http://127.0.0.1:{COLLECTOR_PORT}"
+    env = dict(os.environ, OTEL_COLLECTOR=collector_url)
+    env.update({k: v.replace("{collector}", collector_url) for k, v in cfg.get("env", {}).items()})
     cmd = [c.replace("{python}", sys.executable).replace("{port}", str(cfg["port"])) for c in cfg["cmd"]]
     proc = subprocess.Popen(cmd, cwd=app_dir, env=env)
     truth = []
@@ -80,6 +86,7 @@ def run_app(name: str) -> None:
             proc.kill()
         time.sleep(1)
         server.shutdown()
+        server.server_close()
     (out_dir / "truth.json").write_text(json.dumps(truth, indent=1) + "\n")
     print(f"{name}: {len(truth)} requests, {sum(1 for _ in traces.open())} exports")
 

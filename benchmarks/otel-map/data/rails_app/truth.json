@@ -1,0 +1,119 @@
+[
+ {
+  "trace_id": "81ef928e9ffb4b45aaf406e83b2dbaf7",
+  "method": "GET",
+  "path": "/",
+  "status": 200,
+  "route": "/",
+  "handler": "index",
+  "file": "config.ru"
+ },
+ {
+  "trace_id": "7016697f6acf467aa834287c56b6fda0",
+  "method": "GET",
+  "path": "/health",
+  "status": 200,
+  "route": "/health",
+  "handler": "health",
+  "file": "config.ru"
+ },
+ {
+  "trace_id": "1357a0b9b7ef4b87993f118cc58e5504",
+  "method": "GET",
+  "path": "/users/7",
+  "status": 200,
+  "route": "/users/:id",
+  "handler": "show",
+  "file": "config.ru"
+ },
+ {
+  "trace_id": "64ca0bace5d940ec992deb5591db7b8b",
+  "method": "GET",
+  "path": "/users/42",
+  "status": 200,
+  "route": "/users/:id",
+  "handler": "show",
+  "file": "config.ru"
+ },
+ {
+  "trace_id": "083abe6a933a4b1c9a31946d50a69494",
+  "method": "GET",
+  "path": "/users/abc",
+  "status": 404,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "fa443b892c074ffd8677268592d1f2f1",
+  "method": "GET",
+  "path": "/users/3/posts/9",
+  "status": 200,
+  "route": "/users/:uid/posts/:pid",
+  "handler": "post",
+  "file": "config.ru"
+ },
+ {
+  "trace_id": "f0f4cee7ae7f49c7add7ab9320fe7063",
+  "method": "DELETE",
+  "path": "/users/3/posts/9",
+  "status": 200,
+  "route": "/users/:uid/posts/:pid",
+  "handler": "post",
+  "file": "config.ru"
+ },
+ {
+  "trace_id": "7ec01ca1e6204575bd1da1cff5db3678",
+  "method": "GET",
+  "path": "/files/a/b/c.txt",
+  "status": 200,
+  "route": "/files/*name",
+  "handler": "file",
+  "file": "config.ru"
+ },
+ {
+  "trace_id": "be4f6809acef4c6b87812f546e50184a",
+  "method": "POST",
+  "path": "/orders",
+  "status": 201,
+  "route": "/orders",
+  "handler": "create",
+  "file": "config.ru"
+ },
+ {
+  "trace_id": "94f98e4bf458483d81c92882e581b79c",
+  "method": "GET",
+  "path": "/orders",
+  "status": 404,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "a1e101ff430b4f3e9645aadf62570c3a",
+  "method": "GET",
+  "path": "/api/v1/items",
+  "status": 200,
+  "route": "/api/v1/items",
+  "handler": "index",
+  "file": "config.ru"
+ },
+ {
+  "trace_id": "a59d5e3a36034043b323c81c087c25e9",
+  "method": "GET",
+  "path": "/api/v1/items/5",
+  "status": 200,
+  "route": "/api/v1/items/:id",
+  "handler": "show",
+  "file": "config.ru"
+ },
+ {
+  "trace_id": "3b673a191e124331892c0885b930232c",
+  "method": "GET",
+  "path": "/nope",
+  "status": 404,
+  "route": null,
+  "handler": null,
+  "file": null
+ }
+]

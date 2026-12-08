@@ -25,10 +25,18 @@ HERE = Path(__file__).parent
 
 
 def norm_route(route: str | None) -> str | None:
+    """Scorer-private route comparison: parameters become {}, leading slash and case ignored
+    (ASP.NET routes carry neither a leading slash nor fixed casing)."""
     if route is None:
         return None
-    r = re.sub(r"<[^>]*>|\{[^}]*\}|:[A-Za-z_]\w*|\*", "{}", route)
-    return r.rstrip("/") or "/"
+    route = re.sub(r"\(\?P<\w+>(?:[^()]|\([^()]*\))*\)", "{}", route).strip("^$")  # Django re_path groups
+    r = re.sub(r"<[^>]*>|\{[^}]*\}|:[A-Za-z_]\w*|\*[A-Za-z_]\w*|\*+", "{}", route)
+    return "/" + r.strip("/").lower() if r.strip("/") else "/"
+
+
+def base_name(handler: str | None) -> str:
+    """users#show, Users.show, main.getUser and getUser all name the same handler."""
+    return re.split(r"[#.:]", handler or "")[-1].lower()
 
 
 def flatten(attrs: list[dict]) -> dict:
@@ -79,16 +87,17 @@ def score_app(app: str, mapper) -> dict:
                 verdict = "missed"
         else:
             ep = res["endpoint"] or {}
-            got = ((ep.get("method") or "").upper(), norm_route(ep.get("path")))
-            if want is not None and got == want:
+            got_method = (ep.get("method") or "").upper()
+            got = (got_method, norm_route(ep.get("path")))
+            if want is not None and got[1] == want[1] and got_method in (want[0], "ANY"):
                 tally["correct"] += 1
                 verdict = "correct"
                 h = res.get("handler")
-                if not h or h.startswith("<"):
+                if not h or h.startswith("<") or h == "unknown":
                     tally["handler_unavailable"] += 1
                 else:
                     tally["handler_graded"] += 1
-                    tally["handler_correct"] += h == t["handler"]
+                    tally["handler_correct"] += base_name(h) == base_name(t["handler"])
             else:
                 tally["wrong"] += 1
                 verdict = "wrong"

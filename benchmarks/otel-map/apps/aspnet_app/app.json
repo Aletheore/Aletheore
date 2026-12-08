@@ -1,0 +1,1 @@
+{"port": 5104, "cmd": ["dotnet", "bin/Release/net10.0/aspnet_app.dll", "{port}"], "setup": [["dotnet", "build", "-c", "Release", "--nologo", "-v", "q"]]}

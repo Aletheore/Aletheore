@@ -10,6 +10,5 @@ def map_span(span: dict, endpoints: list[dict]) -> dict:
     res = resolve_endpoint(evidence, method, path)
     if not res.get("file"):
         return {"status": "unmapped", "reason": "no_exact_match"}
-    ep = next((e for e in endpoints if e.get("file") == res["file"] and e.get("line") == res.get("line")
-               and (e.get("method") or "").upper() in (method.upper(), "ANY")), None)
-    return {"status": "mapped", "endpoint": ep, "handler": res.get("symbol")}
+    index = int(res["evidence_path"].rsplit("[", 1)[1].rstrip("]"))
+    return {"status": "mapped", "endpoint": endpoints[index], "handler": res.get("symbol")}

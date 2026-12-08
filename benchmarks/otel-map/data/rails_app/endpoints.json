@@ -1,0 +1,72 @@
+[
+ {
+  "method": "GET",
+  "path": "/",
+  "framework": "rails",
+  "file": "config/routes.rb",
+  "line": 2,
+  "handler": "pages#index",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/health",
+  "framework": "rails",
+  "file": "config/routes.rb",
+  "line": 3,
+  "handler": "pages#health",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/users/:id",
+  "framework": "rails",
+  "file": "config/routes.rb",
+  "line": 4,
+  "handler": "users#show",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/files/*name",
+  "framework": "rails",
+  "file": "config/routes.rb",
+  "line": 6,
+  "handler": "pages#file",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "POST",
+  "path": "/orders",
+  "framework": "rails",
+  "file": "config/routes.rb",
+  "line": 7,
+  "handler": "orders#create",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "api/v1/items",
+  "framework": "rails",
+  "file": "config/routes.rb",
+  "line": 10,
+  "handler": "api/v1/items#index",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "api/v1/items/:id",
+  "framework": "rails",
+  "file": "config/routes.rb",
+  "line": 10,
+  "handler": "api/v1/items#show",
+  "unresolved": false,
+  "note": null
+ }
+]
