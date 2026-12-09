@@ -359,3 +359,11 @@ GET     /items/$id<[0-9]+>       controllers.Items.show(id: Long)
 """)
     got = sorted((e["method"], e["path"]) for e in map_api_endpoints(tmp_path)["endpoints"])
     assert got == [("DELETE", "/files/{path}"), ("GET", "/"), ("GET", "/articles/{slug}"), ("GET", "/items/{id}"), ("POST", "/articles")]
+
+
+def test_a_source_file_with_invalid_utf8_does_not_crash_the_scan(tmp_path):
+    (tmp_path / "package.json").write_text('{"dependencies": {"express": "^4"}}')
+    (tmp_path / "app.js").write_bytes(b"const app = require('express')();\napp.get('/ok', h);\napp.get('/caf\xa0\xe9', h);\n")
+    (tmp_path / "Main.java").write_bytes(b'import static spark.Spark.*;\nclass M { void f() { get("/j\xa0", (q, r) -> 1); get("/fine", (q, r) -> 2); } }\n')
+    paths = {e["path"] for e in map_api_endpoints(tmp_path)["endpoints"]}
+    assert "/ok" in paths and "/fine" in paths

@@ -31,6 +31,9 @@ Rule fields
     unresolved_if
                regex (bytes) over the file: when it matches (a base path, nesting the rule does not follow) every endpoint from
                the rule is marked unresolved with a note, never listed as certain
+    nest       {"calls": [...], "style": "receiver_path" | "arg_path"} for chain / pathverb rules: inline nested routers compose their
+               prefixes (Salvo `.push(Router::with_path("v1")..)`: the receiver chain's path; Poem `.nest("/api", route)`: the first argument)
+    root_calls constructor names that stand for "no path" (`Router::new()`) in a chain rule
     kind       ... "infix": Kotlin `"/path" bind Method.GET to handler` (path_op, handler_op, group_call, verb_owner, verbs);
                "decorators": TypeScript classes whose methods carry verb decorators (class = class decorators that give a prefix, empty
                when the framework has none; verbs = decorator name -> HTTP method); "filesystem": the file's path is the route
@@ -115,10 +118,10 @@ RULES += [
         "verbs": {**_LOWER_VERBS, "route": "ANY"}, "group": None, "slash": True, "handler": 9,
     },
     {   # Jooby: get("/x", ctx -> ..) in the application's initializer or constructor
-        "framework": "jooby", "language": "java", "gate": [b"io.jooby"], "receiver": r"", "verbs": _LOWER_VERBS,
+        "framework": "jooby", "language": "java", "gate": [b"io.jooby", b"org.jooby"], "receiver": r"", "verbs": _LOWER_VERBS,
         "group": {"names": ["path"], "prefix": {"arg": 0}}, "slash": True, "handler": 1,
     },
-    {   "framework": "jooby", "language": "kotlin", "gate": [b"io.jooby"], "receiver": r"", "verbs": _LOWER_VERBS,
+    {   "framework": "jooby", "language": "kotlin", "gate": [b"io.jooby", b"org.jooby"], "receiver": r"", "verbs": _LOWER_VERBS,
         "group": {"names": ["path"], "prefix": {"arg": 0}}, "slash": True, "handler": 1,
     },
     {   # Ratpack: chain.get("x", ctx -> ..).post("y", ..); chain.prefix("api", chain -> { .. })
@@ -137,15 +140,18 @@ RULES += [
     },
     {   # Tide: app.at("/x").get(h).delete(h2)
         "framework": "tide", "language": "rust", "kind": "chain", "gate": [b"tide"], "receiver": r"\w+", "path_calls": ["at"],
-        "verbs": {**_LOWER_VERBS, "all": "ANY"}, "unresolved_if": rb"\.nest\(|=\s*\w+\.at\(",
+        "verbs": {**_LOWER_VERBS, "all": "ANY"}, "nest": {"calls": ["nest"], "style": "receiver_path"},
+        "unresolved_if": rb"\.nest\(\s*[A-Za-z_]\w*\s*\)|=\s*\w+\.at\(",
     },
     {   # Salvo: Router::with_path("x").get(h)
         "framework": "salvo", "language": "rust", "kind": "chain", "gate": [b"salvo"], "receiver": r"Router", "path_calls": ["with_path"],
-        "verbs": _LOWER_VERBS, "unresolved_if": rb"\.push\(",
+        "verbs": _LOWER_VERBS, "root_calls": ["new"], "nest": {"calls": ["push"], "style": "receiver_path"},
+        "unresolved_if": rb"\.push\(\s*[A-Za-z_]\w*\s*\)",
     },
     {   # Poem: Route::new().at("/x", get(h).post(h2))
         "framework": "poem", "language": "rust", "kind": "pathverb", "gate": [b"poem"], "receiver": r"Route(::new\(\))?", "path_calls": ["at"],
-        "verbs": _LOWER_VERBS, "unresolved_if": rb"\.nest\(",
+        "verbs": _LOWER_VERBS, "nest": {"calls": ["nest"], "style": "arg_path"},
+        "unresolved_if": rb"\.nest\(\s*\"[^\"]*\"\s*,\s*[A-Za-z_]\w*\s*\)",
     },
     {   # Flight: Flight::route('GET /users/@id', h); a bare path serves every verb
         "framework": "flight", "language": "php", "params": "at", "gate": [b"Flight"], "receiver": r"Flight", "verbs": {"route": None},
@@ -837,6 +843,42 @@ def _entry(rule: Rule, method: str, path: str, rel_path: str, node: Node, handle
     }, rule, source)
 
 
+def _find_path_call(node: Node | None, call_of: Callable, string_of: Callable, source: bytes, path_calls: set[str]) -> str | None:
+    """The path string of the first path call found walking down a receiver chain from `node` (through any calls in between)."""
+    depth = 0
+    while node is not None and depth < 16:
+        call = call_of(node, source)
+        if call is None:
+            return None
+        if call[1] in path_calls and call[2]:
+            return string_of(call[2][0], source)
+        node, depth = _receiver_node(node), depth + 1
+    return None
+
+
+def _nest_prefixes(node: Node, call_of: Callable, string_of: Callable, source: bytes, rule: Rule, path_calls: set[str]) -> list[str]:
+    """Prefixes from enclosing nest calls written inline (`.push(Router::with_path("v1").get(h))`, `.nest("/api", Route::new()..)`),
+    outermost first. `receiver_path` style: the nest call's own receiver chain holds the path; `arg_path` style: its first argument."""
+    spec = rule.get("nest")
+    if not spec:
+        return []
+    found: list[str] = []
+    child, parent = node, node.parent
+    while parent is not None:
+        call = call_of(parent, source)
+        if call is not None and call[1] in spec["calls"]:
+            receiver = _receiver_node(parent)
+            if receiver is None or receiver.id != child.id:  # we came up through an argument, not down the receiver chain
+                if spec["style"] == "arg_path":
+                    value = string_of(call[2][0], source) if call[2] else None
+                else:
+                    value = _find_path_call(receiver, call_of, string_of, source, path_calls)
+                if value and value.strip("/"):
+                    found.append(value.strip("/"))
+        child, parent = parent, parent.parent
+    return list(reversed(found))
+
+
 def _extract_chains(root: Node, source: bytes, rel_path: str, language: str, rules: list[Rule], kind: str) -> list[dict]:
     """`chain` rules: a path call followed by verb calls on its result (`app.at("/x").get(h).post(h2)`); `pathverb` rules: a path
     call whose second argument is a chain of verb functions (`.at("/x", get(h).post(h2))`)."""
@@ -854,24 +896,28 @@ def _extract_chains(root: Node, source: bytes, rel_path: str, language: str, rul
                 continue
             receiver, name, args = call
             if kind == "chain" and name in verbs:
-                current, found = _receiver_node(node), None
-                while current is not None:
+                current, found, depth, bare = _receiver_node(node), None, 0, False
+                while current is not None and depth < 16:
                     inner = call_of(current, source)
                     if inner is None:
                         break
                     if inner[1] in path_calls and inner[2] and string_of(inner[2][0], source) is not None:
                         found = inner
                         break
-                    if inner[1] not in verbs:
+                    if inner[1] in rule.get("root_calls", []) and pattern.fullmatch(inner[0]):  # `Router::new().get(h)`: no path of its own
+                        found, bare = inner, True
                         break
-                    current = _receiver_node(current)
+                    current, depth = _receiver_node(current), depth + 1  # `.hoop(auth)`, other verbs: keep walking down
                 if found is None or not pattern.fullmatch(found[0]):
                     continue
                 handler = handler_of(args[0], source) if args else "unknown"
-                entries.append(_entry(rule, verbs[name], string_of(found[2][0], source) or "/", rel_path, node, handler, source))
+                own = "" if bare else (string_of(found[2][0], source) or "")
+                prefixes = _nest_prefixes(current if current is not None else node, call_of, string_of, source, rule, path_calls)
+                segments = [p for p in (*prefixes, own.strip("/")) if p and p.strip("/")]
+                entries.append(_entry(rule, verbs[name], "/" + "/".join(p.strip("/") for p in segments), rel_path, node, handler, source))
             elif kind == "pathverb" and name in path_calls and len(args) >= 2:
                 path = string_of(args[0], source)
-                root_text = _chain_root(node, call_of, source, path_calls)
+                root_text = _chain_root(node, call_of, source, path_calls | set((rule.get("nest") or {}).get("calls", [])))
                 if path is None or root_text is None or not pattern.fullmatch(root_text):
                     continue
                 spine = args[1]
@@ -889,7 +935,9 @@ def _extract_chains(root: Node, source: bytes, rel_path: str, language: str, rul
                     if verb in verbs:
                         inner_args = spine.child_by_field_name("arguments")
                         handler = handler_of(inner_args.named_children[0], source) if inner_args is not None and inner_args.named_children else "unknown"
-                        entries.append(_entry(rule, verbs[verb], path, rel_path, node, handler, source))
+                        prefixes = _nest_prefixes(node, call_of, string_of, source, rule, path_calls)
+                        full = "/" + "/".join(p.strip("/") for p in (*prefixes, path) if p and p.strip("/"))
+                        entries.append(_entry(rule, verbs[verb], full, rel_path, node, handler, source))
                     spine = spine_next
     return entries
 

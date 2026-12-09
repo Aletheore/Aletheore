@@ -72,9 +72,10 @@ def test_a_nancy_module_with_a_base_path_is_flagged_not_trusted(tmp_path):
     assert entry["unresolved"] is True and entry["note"]
 
 
-def test_salvo_nested_routers_are_flagged_not_trusted(tmp_path):
+def test_salvo_inline_nested_routers_compose_and_are_not_flagged(tmp_path):
     (tmp_path / "main.rs").write_text('use salvo::prelude::*;\nfn r() { Router::with_path("api").push(Router::with_path("x").get(h)); }\n')
-    assert all(e["unresolved"] for e in map_api_endpoints(tmp_path)["endpoints"])
+    eps = map_api_endpoints(tmp_path)["endpoints"]
+    assert [(e["path"], e["unresolved"]) for e in eps] == [("/api/x", False)]
 
 
 def test_iris_party_variables_compose_and_nest(tmp_path):
@@ -254,3 +255,107 @@ class R { val r = Router.from {
 def test_a_scala_file_without_either_router_is_ignored(tmp_path):
     (tmp_path / "X.scala").write_text('object X { def f(x: Any) = x match { case GET -> Root / "a" => 1 } }\n')
     assert map_api_endpoints(tmp_path)["endpoints"] == []
+
+
+def test_fatfree_ini_routes_and_maps(tmp_path):
+    (tmp_path / "app").mkdir()
+    (tmp_path / "app" / "routes.ini").write_text("""[globals]
+DEBUG=3
+[routes]
+GET /=Home->index
+GET|POST /users/@id=Users->show, 3600
+GET @blog: /blog/@slug:[a-z]+=Blog->read ; comment
+; GET /commented=No->no
+[maps]
+/api/items/@id=ItemsRest
+""")
+    got = sorted((e["method"], e["path"]) for e in map_api_endpoints(tmp_path)["endpoints"])
+    assert got == [("ANY", "/api/items/{id}"), ("GET", "/"), ("GET", "/blog/{slug}"), ("GET", "/users/{id}"), ("POST", "/users/{id}")]
+
+
+def test_an_ini_file_without_route_sections_is_ignored(tmp_path):
+    (tmp_path / "config.ini").write_text("[database]\nGET /x=y\n")
+    assert map_api_endpoints(tmp_path)["endpoints"] == []
+
+
+def test_salvo_inline_push_nesting_composes_and_hoop_is_crossed(tmp_path):
+    (tmp_path / "main.rs").write_text('''use salvo::prelude::*;
+fn router() -> Router {
+    Router::new()
+        .push(Router::with_path("api").hoop(auth).push(Router::with_path("users/<id>").hoop(log).get(show).delete(remove)))
+        .push(Router::new().get(home))
+}
+''')
+    eps = map_api_endpoints(tmp_path)["endpoints"]
+    assert sorted((e["method"], e["path"]) for e in eps) == [("DELETE", "/api/users/<id>"), ("GET", "/"), ("GET", "/api/users/<id>")]
+    assert not any(e["unresolved"] for e in eps)
+
+
+def test_salvo_pushing_a_variable_is_flagged(tmp_path):
+    (tmp_path / "main.rs").write_text('use salvo::prelude::*;\nfn r() { let users = Router::with_path("users").get(h); Router::with_path("api").push(users); }\n')
+    assert all(e["unresolved"] for e in map_api_endpoints(tmp_path)["endpoints"])
+
+
+def test_poem_inline_nest_composes_the_prefix(tmp_path):
+    (tmp_path / "main.rs").write_text('use poem::{get, post, Route};\nfn app() { Route::new().nest("/api", Route::new().nest("/v1", Route::new().at("/items", get(list).post(make)))).at("/health", get(h)); }\n')
+    eps = map_api_endpoints(tmp_path)["endpoints"]
+    assert sorted((e["method"], e["path"]) for e in eps) == [("GET", "/api/v1/items"), ("GET", "/health"), ("POST", "/api/v1/items")]
+    assert not any(e["unresolved"] for e in eps)
+
+
+def test_ratpack_groovy_handlers_prefix_path_and_bymethod(tmp_path):
+    (tmp_path / "ratpack.groovy").write_text('''import static ratpack.groovy.Groovy.ratpack
+ratpack {
+  handlers {
+    get { render "home" }
+    get("books/:isbn") { render "b" }
+    // post("nope") { }
+    prefix("api") {
+      get(":id") { render "a" }
+      post { render "make" }
+      prefix("v2") { delete("x") { } }
+    }
+    path("multi") {
+      byMethod {
+        get { render "g" }
+        put { render "p" }
+      }
+    }
+    all { render "fallback" }
+  }
+}
+''')
+    got = sorted((e["method"], e["path"]) for e in map_api_endpoints(tmp_path)["endpoints"])
+    assert got == [("DELETE", "/api/v2/x"), ("GET", "/"), ("GET", "/api/{id}".replace("{id}", ":id")), ("GET", "/books/:isbn"),
+                   ("GET", "/multi"), ("POST", "/api"), ("PUT", "/multi")]
+
+
+def test_a_groovy_file_without_handlers_is_ignored(tmp_path):
+    (tmp_path / "x.groovy").write_text('def m = [:]\nm.get("k") { it }\nget("x") { 1 }\n')
+    assert map_api_endpoints(tmp_path)["endpoints"] == []
+
+
+def test_dart_shelf_router_calls_annotations_and_mounts(tmp_path):
+    (tmp_path / "server.dart").write_text('''import 'package:shelf_router/shelf_router.dart';
+final router = Router();
+void main() {
+  router.get('/users/<id>', getUser);
+  router.post("/users", make);
+  // router.delete('/nope', x);
+  router.all('/any', h);
+  router.get('/user/<userId|[0-9]+>', u);
+}
+class Service {
+  @Route.get('/hello')
+  Response hello(Request r) => Response.ok('x');
+}
+''')
+    eps = map_api_endpoints(tmp_path)["endpoints"]
+    assert sorted((e["method"], e["path"]) for e in eps) == [("ANY", "/any"), ("GET", "/hello"), ("GET", "/user/{userId}"), ("GET", "/users/{id}"), ("POST", "/users")]
+    assert not any(e["unresolved"] for e in eps)
+
+
+def test_dart_files_that_mount_another_router_say_so(tmp_path):
+    (tmp_path / "s.dart").write_text("import 'package:shelf_router/shelf_router.dart';\nvoid f() { router.mount('/api/', api.router); router.get('/x', h); }\n")
+    (entry,) = map_api_endpoints(tmp_path)["endpoints"]
+    assert entry["unresolved"] and entry["note"]
