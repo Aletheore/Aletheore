@@ -152,12 +152,17 @@ export function findingsForFile<T extends Finding>(
     if (root && sameStart(candidate, `${root}/`)) {
       candidate = candidate.slice(root.length + 1);
     }
-    return candidate.length > 0 && candidate === wanted;
+    return candidate.length > 0 && samePath(candidate, wanted);
   });
 }
 
 function normalize(value: string): string {
   return value.replace(/\\/g, '/').replace(/^\.\//, '').trim();
+}
+
+/** Path equality that ignores case on Windows, where paths are case-insensitive. */
+function samePath(a: string, b: string): boolean {
+  return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
 }
 
 /** Prefix test that ignores case on Windows, where paths are case-insensitive. */

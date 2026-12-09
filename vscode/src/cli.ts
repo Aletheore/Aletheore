@@ -56,8 +56,11 @@ export function runJson<T>(executable: Executable, args: string[], options: RunO
     let stdout = '';
     let stderr = '';
     const timer = setTimeout(() => {
-      killTree(child);
-      reject(new AletheoreCliError(`aletheore ${args[0]} timed out after ${timeoutMs} ms`));
+      // Reject once the stop has been sent (POSIX) or taskkill has finished
+      // (Windows), so the caller does not move on while the tree still runs.
+      void killTree(child).finally(() =>
+        reject(new AletheoreCliError(`aletheore ${args[0]} timed out after ${timeoutMs} ms`)),
+      );
     }, timeoutMs);
 
     child.stdout.on('data', (chunk: Buffer) => {
@@ -98,8 +101,11 @@ export function runText(executable: Executable, args: string[], options: RunOpti
     let stdout = '';
     let stderr = '';
     const timer = setTimeout(() => {
-      killTree(child);
-      reject(new AletheoreCliError(`aletheore ${args[0]} timed out after ${timeoutMs} ms`));
+      // Reject once the stop has been sent (POSIX) or taskkill has finished
+      // (Windows), so the caller does not move on while the tree still runs.
+      void killTree(child).finally(() =>
+        reject(new AletheoreCliError(`aletheore ${args[0]} timed out after ${timeoutMs} ms`)),
+      );
     }, timeoutMs);
     child.stdout.on('data', (chunk: Buffer) => {
       stdout += chunk.toString('utf8');
@@ -146,32 +152,54 @@ function spawnTree(executable: Executable, args: string[], cwd: string): ChildPr
 const KILL_GRACE_MS = 5_000;
 
 /**
- * Stops the CLI and every process it started. POSIX: SIGTERM to the whole
- * group, then SIGKILL if it is still running after the grace period. Windows:
- * `taskkill /T /F` walks the tree.
+ * Stops the CLI and every process it started.
+ *
+ * POSIX: SIGTERM to the whole process group, then SIGKILL to the group after
+ * the grace period. The escalation is not cancelled when the CLI itself exits:
+ * a scanner it started may ignore SIGTERM and outlive it, and a group that is
+ * already gone just answers ESRCH. Any other failure to signal the group
+ * (EPERM) falls back to signalling the CLI process directly.
+ *
+ * Windows: `taskkill /T /F` walks the tree; the promise settles when taskkill
+ * has exited, and a failed taskkill falls back to `child.kill()`.
  */
-export function killTree(child: ChildProcess): void {
+export function killTree(child: ChildProcess, graceMs: number = KILL_GRACE_MS): Promise<void> {
   const pid = child.pid;
   if (pid === undefined) {
-    return;
+    return Promise.resolve();
   }
   if (process.platform === 'win32') {
-    spawn('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }).on('error', () => {
-      child.kill();
+    return new Promise<void>((resolve) => {
+      const killer = spawn('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+      killer.on('error', () => {
+        child.kill();
+        resolve();
+      });
+      killer.on('exit', (code) => {
+        if (code !== 0) {
+          child.kill();
+        }
+        resolve();
+      });
     });
-    return;
   }
-  const signalGroup = (signal: NodeJS.Signals): void => {
+  const signalGroup = (signal: NodeJS.Signals): boolean => {
     try {
       process.kill(-pid, signal);
-    } catch {
-      // Group already gone (ESRCH): nothing left to stop.
+      return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ESRCH') {
+        return false; // the whole group is already gone
+      }
+      child.kill(signal);
+      return true;
     }
   };
-  signalGroup('SIGTERM');
-  const escalate = setTimeout(() => signalGroup('SIGKILL'), KILL_GRACE_MS);
-  escalate.unref();
-  child.once('exit', () => clearTimeout(escalate));
+  if (signalGroup('SIGTERM')) {
+    const escalate = setTimeout(() => signalGroup('SIGKILL'), graceMs);
+    escalate.unref();
+  }
+  return Promise.resolve();
 }
 
 function firstLine(text: string): string {

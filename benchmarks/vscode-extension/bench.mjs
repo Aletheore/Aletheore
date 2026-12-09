@@ -128,8 +128,39 @@ function edgeKey(edge) {
   return `${edge.from}|${edge.caller}|${edge.to}|${edge.callee}`;
 }
 
-function secretKey(finding) {
-  return `${finding?.path}|${finding?.line}|${finding?.secret_type ?? finding?.rule_id ?? finding?.type}`;
+/**
+ * Identity of one secret finding. The path is made repository-relative (an
+ * absolute path under the repository is stripped, `./` and backslashes are
+ * normalised) and the line is compared as a number, so the same finding
+ * reported in two spellings gets the same key.
+ */
+function secretKey(finding, repoRoot) {
+  let file = String(finding?.path ?? '').replace(/\\/g, '/').replace(/^\.\//, '').trim();
+  const root = String(repoRoot ?? '').replace(/\\/g, '/').replace(/\/+$/, '');
+  if (root && file.startsWith(`${root}/`)) {
+    file = file.slice(root.length + 1);
+  }
+  const line = Number(finding?.line);
+  const kind = finding?.secret_type ?? finding?.rule_id ?? finding?.type ?? '';
+  return `${file}|${Number.isFinite(line) ? line : ''}|${kind}`;
+}
+
+/** Keys in `a` that `b` does not cover, counting duplicates (multiset difference). */
+function missingFrom(a, b) {
+  const left = new Map();
+  for (const key of b) {
+    left.set(key, (left.get(key) || 0) + 1);
+  }
+  const missing = [];
+  for (const key of a) {
+    const count = left.get(key) || 0;
+    if (count > 0) {
+      left.set(key, count - 1);
+    } else {
+      missing.push(key);
+    }
+  }
+  return missing;
 }
 
 function sameList(a, b) {
@@ -317,14 +348,15 @@ async function main() {
     compare: async (mcp) => {
       const cli = parseLoose(await runText(executable, ['query', 'secrets', file], { cwd: repo }));
       const list = Array.isArray(cli) ? cli : cli.findings || [];
-      // Compared by identity, not by count: two answers with the same number
-      // of findings but different findings must not pass as equal.
-      const mcpSet = new Set((mcp || []).map(secretKey));
-      const cliSet = new Set(list.map(secretKey));
+      // Compared by identity and multiplicity: a different finding, or the
+      // same finding a different number of times, is not equal.
+      const mcpKeys = (mcp || []).map((finding) => secretKey(finding, repo));
+      const cliKeys = list.map((finding) => secretKey(finding, repo));
+      const mcpOnly = missingFrom(mcpKeys, cliKeys);
       return {
-        equal: sameList([...mcpSet], [...cliSet]),
-        subset: [...mcpSet].every((key) => cliSet.has(key)),
-        mcpOnly: [...mcpSet].filter((key) => !cliSet.has(key)),
+        equal: sameList(mcpKeys, cliKeys),
+        subset: mcpOnly.length === 0,
+        mcpOnly,
         value: list,
       };
     },

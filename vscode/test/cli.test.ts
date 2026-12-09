@@ -1,0 +1,58 @@
+/**
+ * A timed-out CLI must not leave scanners behind. The test builds the case the
+ * stop has to survive: the CLI exits on SIGTERM, but a process it started
+ * ignores SIGTERM and would outlive it without the SIGKILL to the group.
+ */
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import { test } from 'node:test';
+import { killTree } from '../src/cli';
+
+/**
+ * Running and not a zombie. Once its parent has exited, a killed grandchild
+ * waits to be reaped by init; in a container whose init does not reap, it stays
+ * a zombie (state Z) and `kill(pid, 0)` would still report it alive.
+ */
+function alive(pid: number): boolean {
+  try {
+    const state = execFileSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' }).trim();
+    return state.length > 0 && !state.startsWith('Z');
+  } catch {
+    return false; // ps exits non-zero when the pid is gone
+  }
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+test('killTree stops a grandchild that ignores SIGTERM after the CLI has exited', { skip: process.platform === 'win32' }, async () => {
+  // The grandchild ignores SIGTERM and prints its pid; the leader exits on
+  // SIGTERM (the default) as soon as it has relayed that pid.
+  const grandchild = "process.on('SIGTERM', () => {}); console.log(process.pid); setInterval(() => {}, 1000);";
+  const leader = `
+    const { spawn } = require('node:child_process');
+    const child = spawn(process.execPath, ['-e', ${JSON.stringify(grandchild)}], { stdio: ['ignore', 'pipe', 'ignore'] });
+    child.stdout.on('data', (chunk) => process.stdout.write(chunk));
+    setInterval(() => {}, 1000);
+  `;
+  const cli = spawn(process.execPath, ['-e', leader], { stdio: ['ignore', 'pipe', 'ignore'], detached: true });
+  const grandchildPid = await new Promise<number>((resolve, reject) => {
+    cli.stdout.once('data', (chunk: Buffer) => resolve(Number(chunk.toString().trim())));
+    cli.once('error', reject);
+  });
+  assert.ok(alive(grandchildPid), 'grandchild should be running before the stop');
+
+  const leaderExited = new Promise<void>((resolve) => cli.once('exit', () => resolve()));
+  await killTree(cli, 200);
+  await leaderExited;
+  await sleep(100);
+  assert.ok(alive(grandchildPid), 'the grandchild ignores SIGTERM, so it is still running within the grace period');
+
+  await sleep(400);
+  assert.equal(alive(grandchildPid), false, 'SIGKILL to the group stops it after the leader has exited');
+});
+
+test('killTree on a process that already exited resolves without throwing', { skip: process.platform === 'win32' }, async () => {
+  const cli = spawn(process.execPath, ['-e', ''], { stdio: 'ignore', detached: true });
+  await new Promise<void>((resolve) => cli.once('exit', () => resolve()));
+  await killTree(cli, 50);
+});

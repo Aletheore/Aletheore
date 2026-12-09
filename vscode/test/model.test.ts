@@ -92,6 +92,24 @@ test('absolute finding paths under the repository root are matched', () => {
   );
 });
 
+test('on Windows, an absolute finding path matches the file whatever its case', () => {
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+  Object.defineProperty(process, 'platform', { value: 'win32' });
+  try {
+    const findings = [
+      { path: 'C:\\Work\\Repo\\SRC\\A.PY', line: 3 },
+      { path: 'src\\b.py', line: 4 },
+    ];
+    assert.deepEqual(
+      model.findingsForFile(findings, 'src/a.py', 'c:\\work\\repo').map((f) => f.line),
+      [3],
+    );
+  } finally {
+    Object.defineProperty(process, 'platform', platform as PropertyDescriptor);
+  }
+  assert.deepEqual(model.findingsForFile([{ path: 'SRC/A.PY', line: 3 }], 'src/a.py'), []);
+});
+
 test('line numbers that are missing, non-numeric or out of range fall back to the first line', () => {
   assert.equal(model.toZeroBasedLine(10), 9);
   assert.equal(model.toZeroBasedLine('7'), 6);
