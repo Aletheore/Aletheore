@@ -321,3 +321,22 @@ def load_splat_block_parameter_named_readline(items)
   # ok: ruby-marshal-load-untrusted
   items.each { |x, *readline| Marshal.load(readline) }
 end
+def load_lambda_parameter_named_gets_with_a_default
+  # ok: ruby-marshal-load-untrusted
+  f = ->(gets = nil) { Marshal.load(gets) }
+end
+
+def load_lambda_do_block_parameter_named_gets
+  # ok: ruby-marshal-load-untrusted
+  f = lambda do |gets| Marshal.load(gets) end
+end
+
+def load_proc_parameter_named_readline
+  # ok: ruby-marshal-load-untrusted
+  f = proc { |readline| Marshal.load(readline) }
+end
+
+def load_do_lambda_parameter_named_gets_with_a_default
+  # ok: ruby-marshal-load-untrusted
+  f = ->(x, gets = 1) do Marshal.load(gets) end
+end
