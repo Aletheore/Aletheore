@@ -214,7 +214,7 @@ call lines) and **Tapak** (typed combinators, `get (s "users" / int)`; 429 route
 `'urlManager' => ['rules' => ['GET users/<id>' => 'user/view']]` string pairs, now read (snippet only: Luya's own repository ships no application
 rules). Simplify.Web now has a real check too: 29 of 29 in SimplifyNet/Simplify.Web. Still not read, with the reason found in source: **Yancy**
 builds its routes from variables (`$app->routes->get($route)`), **Nitrogen** and **Grapevine** ship only convention or a README example
-(Grapevine's reader matches its documented attribute form, unchecked on an application).
+(Grapevine: its repository has only a README example, but the older Grapevine 4 spelling, named arguments such as `[RestRoute(HttpMethod = HttpMethod.GET, PathInfo = "/stuff")]`, is read and checked on grapevine-legacy: 18 of 20, with the 6 regular-expression `PathInfo` values listed as written and unresolved. The first version of that reader cut the attribute at a `]` inside a regex string and added a `/` to patterns; both fixed).
 
 **OpenAPI/Swagger contracts** (`contract_routes.py`, which also covers Connexion's spec-first apps) are read as endpoints labelled `openapi`, with a
 note that they come from the contract. They are excluded from this benchmark on purpose: several corpus repositories ship the RealWorld spec, so

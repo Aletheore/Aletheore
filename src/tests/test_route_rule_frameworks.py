@@ -919,3 +919,15 @@ let routes =
 ''')
     got = sorted((e["method"], e["path"]) for e in map_api_endpoints(tmp_path)["endpoints"] if e["framework"] == "tapak")
     assert got == [("GET", "/baseline/{param}"), ("POST", "/users/{param}/items")]
+
+
+def test_grapevine_four_named_argument_routes(tmp_path):
+    (tmp_path / "R.cs").write_text('''using Grapevine;
+public class R {
+    [RestRoute(HttpMethod = HttpMethod.GET, PathInfo = "/stuff")] public void A() {}
+    [RestRoute(HttpMethod = HttpMethod.POST, PathInfo = "/stuff/[0-9]+")] public void B() {}
+    [RestRoute(HttpMethod = HttpMethod.ALL, PathInfo = "^.*$")] public void C() {}
+}
+''')
+    got = sorted((e["method"], e["path"], e["unresolved"]) for e in map_api_endpoints(tmp_path)["endpoints"] if e["framework"] == "grapevine")
+    assert got == [("ANY", "^.*$", True), ("GET", "/stuff", False), ("POST", "/stuff/[0-9]+", True)]

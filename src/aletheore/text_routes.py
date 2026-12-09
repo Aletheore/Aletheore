@@ -429,8 +429,24 @@ def extract_dotnet_attribute_routes(text: str, rel_path: str) -> list[dict]:
         for m in re.finditer(r'\[Action\(\s*"([^"]*)"(?:[^\]]*?Method\s*=\s*"(\w+)")?', clean):
             entries.append(_entry_at("zkweb", (m.group(2) or "ANY").upper(), m.group(1), rel_path, clean, m.start()))
     if "RestRoute" in clean:
+        # Grapevine 4 spells it with named arguments: [RestRoute(HttpMethod = HttpMethod.GET, PathInfo = "/stuff")]; PathInfo is a regular
+        # expression there, so a pattern with regex syntax is listed as written and unresolved.
+        for m in re.finditer(r"\[RestRoute\(", clean):
+            end = _balanced(clean, m.end() - 1, "(", ")")  # string-aware: a `]` inside "/stuff/[0-9]+" does not end the attribute
+            args = clean[m.end() : end - 1]
+            path = re.search(r'PathInfo\s*=\s*"((?:[^"\\]|\\.)*)"', args)
+            if path is None or "=" not in args:
+                continue
+            verb = re.search(r"HttpMethod\s*=\s*HttpMethod\.(\w+)", args)
+            method = (verb.group(1).upper() if verb else "ANY")
+            regexy = bool(re.search(r"[\^$\[\]()*+?\\|]", path.group(1)))
+            entry = _entry_at("grapevine", "ANY" if method == "ALL" else method, path.group(1), rel_path, clean, m.start(),
+                              note="PathInfo is a regular expression, listed as written" if regexy else None, unresolved=regexy)
+            if regexy:
+                entry["path"] = path.group(1)  # a pattern is not a path: no leading slash is invented
+            entries.append(entry)
         base = re.search(r'\[RestResource\([^\]]*?BasePath\s*=\s*"([^"]*)"', clean)
-        for m in re.finditer(r'\[RestRoute\(\s*(?:(?:HttpMethod\.)?"?(\w+)"?\s*,\s*)?"([^"]*)"', clean):
+        for m in re.finditer(r'\[RestRoute\(\s*(?:(?:HttpMethod\.)?"?(\w+)"?\s*,\s*)?"([^"]*)"\s*\)', clean):
             path = "/" + "/".join(x.strip("/") for x in ((base.group(1) if base else ""), m.group(2)) if x and x.strip("/"))
             entries.append(_entry_at("grapevine", (m.group(1) or "ANY").upper(), path, rel_path, clean, m.start()))
     if "Simplify.Web" in clean:
