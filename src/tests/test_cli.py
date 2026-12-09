@@ -1612,7 +1612,7 @@ def test_audit_warns_in_output_when_a_citation_cannot_be_verified(tmp_path):
 
     assert result.exit_code == 0
     assert "could not be verified" in result.output
-    report_text = (repo / ".aletheore" / "audit-report.md").read_text()
+    report_text = (repo / ".aletheore" / "audit-report.md").read_text(encoding="utf-8")
     assert "`ghost.py:1`" in report_text
 
 
