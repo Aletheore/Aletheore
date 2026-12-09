@@ -552,19 +552,22 @@ def _extract_python_decorator_routes(root: Node, source: bytes, rel_path: str, f
 
 
 def _tornado_pattern_to_path(pattern: str) -> str:
-    """A Tornado route is a regular expression: `/items/(\\d+)$` -> `/items/{param}`, `(?P<id>[^/]+)` -> `{id}`."""
+    """A Tornado route is a regular expression: `/items/(\\d+)$` -> `/items/{param:\\d+}`, `(?P<id>[^/]+)` -> `{id}`.
+    Only constraints that can be stated exactly are kept (digits only, a catch-all); any other body becomes a plain parameter."""
     path = pattern.lstrip("^").rstrip("$")
-    path = re.sub(r"\(\?P<(\w+)>(?:[^()]|\([^()]*\))*\)", r"{\1}", path)
+
+    def constraint(body: str) -> str:
+        if body in (r"\d+", "[0-9]+"):
+            return r"\d+"  # `\d*` also allows empty, so it is not the same constraint and stays a plain parameter
+        if body in (".*", ".+"):
+            return body  # kept as written: `.+` needs at least one character
+        return ""
 
     def group(match: re.Match) -> str:
-        body = match.group(0)[1:-1]
-        if body in (r"\d+", "[0-9]+", r"\d*"):
-            return r"{param:\d+}"  # digits only: `/users/abc` is not this route
-        if body in (".*", ".+"):
-            return "{param:.*}"
-        return "{param}"
+        name, body = match.group("name") or "param", constraint(match.group("body"))
+        return "{" + name + (":" + body if body else "") + "}"
 
-    return re.sub(r"\((?:[^()]|\([^()]*\))*\)", group, path)
+    return re.sub(r"\((?:\?P<(?P<name>\w+)>)?(?P<body>(?:[^()]|\([^()]*\))*)\)", group, path)
 
 
 def _extract_tornado_routes(root: Node, source: bytes, rel_path: str) -> list[dict]:

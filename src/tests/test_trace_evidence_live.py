@@ -296,3 +296,13 @@ def test_the_address_family_follows_what_the_host_resolves_to(monkeypatch):
     monkeypatch.setattr(receiver.socket, "getaddrinfo", fail)
     assert receiver._family("::1", 4318) == socket.AF_INET6
     assert receiver._family("nowhere.invalid", 4318) == socket.AF_INET
+
+
+def test_a_name_resolving_to_both_families_binds_ipv4(monkeypatch):
+    import socket
+
+    from aletheore.trace_evidence import receiver
+
+    both = [(socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("::1", 0, 0, 0)), (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 0))]
+    monkeypatch.setattr(receiver.socket, "getaddrinfo", lambda *a, **k: both)
+    assert receiver._family("localhost", 4318) == socket.AF_INET

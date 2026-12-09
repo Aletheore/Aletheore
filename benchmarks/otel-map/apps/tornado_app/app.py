@@ -28,7 +28,7 @@ class Base(tornado.web.RequestHandler):
         implemented = getattr(type(self), verb, None) is not getattr(tornado.web.RequestHandler, verb, None)
         if implemented:  # an unimplemented verb is answered 405 by Tornado itself
             self.set_header("X-Truth-Route", self.pattern)
-            self.set_header("X-Truth-Handler", verb)
+            self.set_header("X-Truth-Handler", type(self).__name__)  # the scanner names a Tornado route by its handler class
             self.set_header("X-Truth-File", "app.py")
 
 

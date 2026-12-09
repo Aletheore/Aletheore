@@ -108,7 +108,10 @@ def _read_body(handler: BaseHTTPRequestHandler) -> bytes:
 def _family(host: str, port: int) -> int:
     """The address family the host name (or literal) resolves to, so an IPv6-only name or `localhost` binds as it should."""
     try:
-        return socket.getaddrinfo(host, port, type=socket.SOCK_STREAM, flags=socket.AI_PASSIVE)[0][0]
+        families = [info[0] for info in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM, flags=socket.AI_PASSIVE)]
+        # A name that resolves to both (`localhost`) binds IPv4: that is what exporters configured with 127.0.0.1 or a
+        # bare `localhost` URL reach first. Pass `::1` explicitly for IPv6.
+        return socket.AF_INET if socket.AF_INET in families else families[0]
     except socket.gaierror:
         return socket.AF_INET6 if ":" in host else socket.AF_INET
 

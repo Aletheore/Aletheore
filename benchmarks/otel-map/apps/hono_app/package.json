@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "type": "module",
   "dependencies": {
-    "@hono/node-server": "latest",
+    "@hono/node-server": "2.1.11",
     "@hono/otel": "1.4.1",
     "@opentelemetry/api": "1.9.1",
     "@opentelemetry/exporter-trace-otlp-http": "0.223.2",

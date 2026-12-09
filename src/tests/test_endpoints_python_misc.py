@@ -140,3 +140,16 @@ app = tornado.web.Application([
     assert [p for _, p in _routes(tmp_path, code, "tornado")] == [
         "/a/{param:\\d+}", "/b/{param:\\d+}/c/{param}", "/f/{param:.*}", "/g/{name}", "/h/{param}",
     ]
+
+
+def test_tornado_named_groups_keep_constraints_and_empty_allowing_bodies_are_not_tightened(tmp_path):
+    code = r"""import tornado.web
+class H(tornado.web.RequestHandler):
+    def get(self, *a): pass
+app = tornado.web.Application([
+    (r"/a/(?P<id>\d+)", H), (r"/b/(?P<rest>.*)", H), (r"/c/(.+)", H), (r"/d/(\d*)", H), (r"/e/(?P<slug>[a-z]+)", H),
+])
+"""
+    assert [p for _, p in _routes(tmp_path, code, "tornado")] == [
+        "/a/{id:\\d+}", "/b/{rest:.*}", "/c/{param:.+}", "/d/{param}", "/e/{slug}",
+    ]

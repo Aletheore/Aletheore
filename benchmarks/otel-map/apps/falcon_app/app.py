@@ -22,7 +22,7 @@ class Truth:
     def process_response(self, req, resp, resource, req_succeeded):
         if resource is not None and req.uri_template and not resp.status.startswith("405"):
             resp.set_header("X-Truth-Route", req.uri_template)
-            resp.set_header("X-Truth-Handler", "on_" + req.method.lower().replace("head", "get"))
+            resp.set_header("X-Truth-Handler", type(resource).__name__)  # the scanner names a Falcon route by its resource class
             resp.set_header("X-Truth-File", "app.py")
 
 
