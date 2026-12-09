@@ -34,6 +34,17 @@ T=[("davellanedam_phalcon-micro-rest-api-skeleton","","phalcon",r"\$\w+->(?:get|
    ("perwendel_spark","","spark",r"^\s*(?:Spark\.)?(?:get|post|put|delete|patch)\(\s*\"/[^\"]*\"",(".java",)),
    ("jooby-project_jooby","","jooby",r"^\s*(?:get|post|put|delete|patch)\(\s*\"/[^\"]*\"",(".java",".kt")),
    ("balderdashy_sails-docs","","sails",r"['\"](?:GET|POST|PUT|DELETE|PATCH)\s+/[^'\"]*['\"]\s*:",(".js",".md"))]
+T+=[("FastEndpoints_FastEndpoints","","fastendpoints",r"^\s*(?:Get|Post|Put|Delete|Patch)\(\"/[^\"]*\"",(".cs",)),
+   ("gotham-rs_gotham","","gotham",r"\broute\.(?:get|post|put|delete|patch)\(\"/[^\"]*\"",(".rs",)),
+   ("iron_router","","iron",r"\brouter\.(?:get|post|put|delete|patch)\(\"/[^\"]*\"",(".rs",)),
+   ("beego_beego-example","","beego",r"(?:beego|web)\.(?:Get|Post|Put|Delete|Router)\(\"/[^\"]*\"",(".go",)),
+   ("loopbackio_loopback-next","","loopback",r"^\s*@(?:get|post|put|patch|del)\(\s*['\"]/[^'\"]*['\"]",(".ts",)),
+   ("lukeautry_tsoa","","tsoa",r"^\s*@(?:Get|Post|Put|Patch|Delete)\(",(".ts",)),
+   ("typestack_routing-controllers","","routing-controllers",r"^\s*@(?:Get|Post|Put|Patch|Delete)\(",(".ts",)),
+   ("elixir-plug_plug","","plug",r"^\s*(?:get|post|put|patch|delete)\s+\"/",(".ex",".exs")),
+   ("spring-projects_spring-framework","spring-webflux/src","spring_functional",r"\.(?:GET|POST|PUT|DELETE|PATCH)\(\"/[^\"]*\"",(".java",".kt")),
+   ("withastro_astro","packages/astro/test/fixtures","astro",r"^export\s+(?:const|async function|function)\s+(?:GET|POST|PUT|PATCH|DELETE)\b",(".ts",".js",".mjs")),
+   ("remix-run_indie-stack","","remix",r"^export\s+(?:async\s+)?function\s+(?:loader|action)\b",(".ts",".tsx"))]
 only=set(sys.argv[1:])
 for d,sub,fw,rx,suf in T:
     if only and fw not in only: continue

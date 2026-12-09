@@ -27,8 +27,8 @@ SNIPPETS = {
     'tide': ('main.rs', 'use tide::Request;\n#[async_std::main]\nasync fn main() {\n    let mut app = tide::new();\n    app.at("/orders/shoes").post(order_shoes);\n    app.at("/items/:id").get(item).delete(remove);\n}\n', [('POST', '/orders/shoes'), ('GET', '/items/:id'), ('DELETE', '/items/:id')]),
     'salvo': ('main.rs', 'use salvo::prelude::*;\n#[tokio::main]\nasync fn main() {\n    let router = Router::with_path("hello").get(hello);\n    let router2 = Router::with_path("users/<id>").post(create);\n}\n', [('GET', '/hello'), ('POST', '/users/<id>')]),
     'poem': ('main.rs', 'use poem::{get, post, Route};\nfn app() { let app = Route::new().at("/hello/:name", get(hello)).at("/items", post(create).get(list)); }\n', [('GET', '/hello/:name'), ('POST', '/items'), ('GET', '/items')]),
-    'flight': ('index.php', "<?php\nrequire 'flight/Flight.php';\nFlight::route('/', function(){ echo 'hi'; });\nFlight::route('GET /users/@id', function($id){});\nFlight::route('POST /users', function(){});\n", [('GET', '/users/@id'), ('POST', '/users')]),
-    'fatfree': ('index.php', "<?php\n$f3 = Base::instance();\n$f3->route('GET /brew', 'Brew->get');\n$f3->route('POST /brew/@count', function($f3){});\n", [('GET', '/brew'), ('POST', '/brew/@count')]),
+    'flight': ('index.php', "<?php\nrequire 'flight/Flight.php';\nFlight::route('/', function(){ echo 'hi'; });\nFlight::route('GET /users/@id', function($id){});\nFlight::route('POST /users', function(){});\n", [('GET', '/users/{id}'), ('POST', '/users')]),
+    'fatfree': ('index.php', "<?php\n$f3 = Base::instance();\n$f3->route('GET /brew', 'Brew->get');\n$f3->route('POST /brew/@count', function($f3){});\n", [('GET', '/brew'), ('POST', '/brew/{count}')]),
     'phalcon': ('index.php', "<?php\nuse Phalcon\\Mvc\\Micro;\n$app = new Micro();\n$app->get('/api/robots', function () {});\n$app->post('/api/robots', function () {});\n", [('GET', '/api/robots'), ('POST', '/api/robots')]),
     'hummingbird': ('App.swift', 'import Hummingbird\nfunc build() {\n    let router = Router()\n    router.get("hello") { _, _ in "Hello" }\n    router.post("items") { request, _ in "x" }\n}\n', [('GET', '/hello'), ('POST', '/items')]),
     'kitura': ('main.swift', 'import Kitura\nlet router = Router()\nrouter.get("/hello") { request, response, next in response.send("x"); next() }\nrouter.post("/items") { request, response, next in next() }\n', [('GET', '/hello'), ('POST', '/items')]),
@@ -114,3 +114,108 @@ def test_phalcon_collection_prefixes_apply_to_their_own_variable_only(tmp_path):
         "<?php\nuse Phalcon\\Mvc\\Micro\\Collection;\n$users = new Collection();\n$users->setHandler('U', true);\n$users->setPrefix('/users');\n"
         "$users->get('/{id}', 'show');\n$users->post('/', 'make');\n$other = new Collection();\n$other->get('/health', 'h');\n")
     assert sorted((e["method"], e["path"]) for e in map_api_endpoints(tmp_path)["endpoints"]) == [("GET", "/health"), ("GET", "/users/{id}"), ("POST", "/users")]
+
+
+# ---- second batch (same protocol) ----
+SNIPPETS2 = {
+    'plug': ('router.ex', 'defmodule MyRouter do\n  use Plug.Router\n  plug :match\n  plug :dispatch\n  get "/hello" do\n    send_resp(conn, 200, "world")\n  end\n  post "/items/:id" do\n    send_resp(conn, 201, "ok")\n  end\n  match _ do\n    send_resp(conn, 404, "oops")\n  end\nend\n', [('GET', '/hello'), ('POST', '/items/:id')]),
+    'spring_functional': ('Routes.java', 'import org.springframework.web.servlet.function.RouterFunctions;\nclass Routes { Object r() { return RouterFunctions.route().GET("/person/{id}", h::get).POST("/person", h::create).build(); } }\n', [('GET', '/person/{id}'), ('POST', '/person')]),
+    'fastendpoints': ('E.cs', 'using FastEndpoints;\npublic class MyEndpoint : EndpointWithoutRequest {\n  public override void Configure() {\n    Get("/hello/world");\n    AllowAnonymous();\n  }\n}\npublic class P : Endpoint<R> { public override void Configure() { Post("/items"); } }\n', [('GET', '/hello/world'), ('POST', '/items')]),
+    'gotham': ('main.rs', 'use gotham::router::builder::*;\nfn router() -> Router {\n    build_simple_router(|route| {\n        route.get("/products").to(index);\n        route.post("/products/:id").to(create);\n    })\n}\n', [('GET', '/products'), ('POST', '/products/:id')]),
+    'iron': ('main.rs', 'extern crate router;\nuse router::Router;\nfn main() {\n    let mut router = Router::new();\n    router.get("/", handler, "index");\n    router.post("/set", set_handler, "set");\n}\n', [('GET', '/'), ('POST', '/set')]),
+    'leaf': ('index.php', "<?php\nrequire __DIR__ . '/vendor/autoload.php';\napp()->get('/', function () { echo 'x'; });\napp()->post('/users', function () {});\n", [('GET', '/'), ('POST', '/users')]),
+    'masonite': ('routes/web.py', 'from masonite.routes import Route\nROUTES = [\n    Route.get("/", "WelcomeController@show"),\n    Route.post("/login", "AuthController@store"),\n]\n', [('GET', '/'), ('POST', '/login')]),
+    'beego': ('main.go', 'package main\nimport beego "github.com/beego/beego/v2/server/web"\nfunc main() {\n\tbeego.Get("/", func(ctx *context.Context) {})\n\tbeego.Post("/items", create)\n}\n', [('GET', '/'), ('POST', '/items')]),
+    'astro': ('src/pages/api/items.ts', 'import type { APIRoute } from "astro";\nexport const GET: APIRoute = async () => new Response("x");\nexport const POST: APIRoute = async () => new Response("y");\n', [('GET', '/api/items'), ('POST', '/api/items')]),
+    'remix': ('app/routes/api.users.$id.tsx', 'import { json } from "@remix-run/node";\nexport async function loader() { return json({}); }\nexport async function action() { return json({}); }\n', [('GET', '/api/users/:id'), ('POST', '/api/users/:id')]),
+    'loopback': ('src/controllers/p.controller.ts', 'import {get, post} from "@loopback/rest";\nexport class PingController {\n  @get("/ping")\n  ping() { return 1; }\n  @post("/items")\n  make() { return 2; }\n}\n', [('GET', '/ping'), ('POST', '/items')]),
+    'routing_controllers': ('src/UserController.ts', 'import {JsonController, Get, Post} from "routing-controllers";\n@JsonController("/users")\nexport class UserController {\n  @Get("/:id")\n  one() { return 1; }\n  @Post("/")\n  make() { return 2; }\n}\n', [('GET', '/users/:id'), ('POST', '/users/')]),
+    'tsoa': ('src/c.ts', 'import { Controller, Get, Post, Route } from "tsoa";\n@Route("users")\nexport class UsersController extends Controller {\n  @Get("{userId}")\n  public async get() { return 1; }\n  @Post()\n  public async create() { return 2; }\n}\n', [('GET', '/users/{userId}'), ('POST', '/users')]),
+}
+COVERED2 = {"restify"}
+
+
+@pytest.mark.parametrize("name", sorted(SNIPPETS2))
+def test_second_batch_every_documented_route_is_found(tmp_path, name):
+    rel, content, expected = SNIPPETS2[name]
+    path = tmp_path / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content)
+    got = {(e["method"], e["path"]) for e in map_api_endpoints(tmp_path)["endpoints"]}
+    want = {(m, p) for m, p in expected}
+    if name == "routing_controllers":
+        want = {("GET", "/users/:id"), ("POST", "/users")}  # the trailing slash of `@Post("/")` is not part of the path
+    if name == "tsoa":
+        want = {("GET", "/users/{userId}"), ("POST", "/users")}
+    if name == "remix":
+        want = {(m, "/api/users/{id}") for m in ("GET", "POST", "PUT", "PATCH", "DELETE")}
+    assert want <= got, (name, sorted(want - got))
+
+
+def test_remix_pages_with_a_default_export_are_not_api_routes(tmp_path):
+    (tmp_path / "app" / "routes").mkdir(parents=True)
+    (tmp_path / "app" / "routes" / "dashboard.tsx").write_text(
+        'import { json } from "@remix-run/node";\nexport async function loader() { return json({}); }\nexport default function Page() { return null; }\n')
+    assert map_api_endpoints(tmp_path)["endpoints"] == []
+
+
+def test_astro_files_outside_src_pages_are_not_endpoints(tmp_path):
+    (tmp_path / "lib").mkdir()
+    (tmp_path / "lib" / "util.ts").write_text('export const GET = 1;\n')
+    assert map_api_endpoints(tmp_path)["endpoints"] == []
+
+
+def test_http4k_nested_binds_compose_prefixes(tmp_path):
+    (tmp_path / "R.kt").write_text("""import org.http4k.routing.bind
+import org.http4k.routing.routes
+import org.http4k.core.Method
+val app = routes(
+    "/healthcheck" bind Method.GET to { 1 },
+    "/api/users" bind routes(
+        "/login" bind Method.POST to login(),
+        "/" bind routes(Method.POST to register(), Method.PUT to update())
+    )
+)
+""")
+    got = sorted((e["method"], e["path"]) for e in map_api_endpoints(tmp_path)["endpoints"])
+    assert got == [("GET", "/healthcheck"), ("POST", "/api/users"), ("POST", "/api/users/login"), ("PUT", "/api/users")]
+
+
+def test_masonite_older_route_groups_and_at_parameters(tmp_path):
+    (tmp_path / "web.py").write_text("""from masonite.routes import RouteGroup, Get, Post
+ROUTES = [
+    RouteGroup([
+        Get('/articles/@slug', 'A@show'),
+        RouteGroup([Post('', 'C@make'), Get('follow', 'C@f')], prefix='/comments'),
+    ], prefix='/api'),
+]
+""")
+    assert sorted((e["method"], e["path"]) for e in map_api_endpoints(tmp_path)["endpoints"]) == [
+        ("GET", "/api/articles/{slug}"), ("GET", "/api/comments/follow"), ("POST", "/api/comments")]
+
+
+def test_plug_router_verbs_and_match_via(tmp_path):
+    (tmp_path / "r.ex").write_text('defmodule R do\n  use Plug.Router\n  get "/a" do\n    1\n  end\n  # post "/no" do\n  match "/m", via: [:get, :put] do\n    2\n  end\n  match _ do\n    3\n  end\nend\n')
+    assert sorted((e["method"], e["path"]) for e in map_api_endpoints(tmp_path)["endpoints"]) == [("GET", "/a"), ("GET", "/m"), ("PUT", "/m")]
+
+
+def test_routing_controllers_routes_are_listed_once_under_their_own_label(tmp_path):
+    (tmp_path / "package.json").write_text('{"dependencies": {"routing-controllers": "^0.10"}}')
+    (tmp_path / "C.ts").write_text(
+        'import {Controller, Get} from "routing-controllers";\n@Controller("/users")\nexport class C {\n  @Get("/:id")\n  one() { return 1; }\n}\n')
+    eps = map_api_endpoints(tmp_path)["endpoints"]
+    assert [(e["framework"], e["method"], e["path"]) for e in eps] == [("routing-controllers", "GET", "/users/:id")]
+
+
+def test_spring_predicate_routes_and_fastendpoints_without_the_namespace_text(tmp_path):
+    (tmp_path / "S.java").write_text(
+        'import static org.springframework.web.reactive.function.server.RequestPredicates.*;\nclass S { Object r() { return route(GET("/string"), h::s); } }\n')
+    (tmp_path / "E.cs").write_text('public class E : Endpoint<Req, Res> { public override void Configure() { Get("/x/{id}"); } }\n')
+    assert sorted((e["framework"], e["path"]) for e in map_api_endpoints(tmp_path)["endpoints"]) == [("fastendpoints", "/x/{id}"), ("spring_functional", "/string")]
+
+
+def test_a_chained_route_reports_its_own_line_not_the_start_of_the_chain(tmp_path):
+    (tmp_path / "R.java").write_text(
+        'import org.springframework.web.servlet.function.RouterFunctions;\nclass R { Object r() { return RouterFunctions.route()\n'
+        '    .GET("/a", h::a)\n    .POST("/b", h::b)\n    .build(); } }\n')
+    assert sorted((e["path"], e["line"]) for e in map_api_endpoints(tmp_path)["endpoints"]) == [("/a", 3), ("/b", 4)]

@@ -4887,6 +4887,29 @@ def _extract_play_routes(text: str, rel_path: str) -> list[dict]:
     return entries
 
 
+_PLUG_VERB_ROUTE = re.compile(r'^\s*(get|post|put|patch|delete|head|options)\s*\(?\s*"([^"]+)"')
+_PLUG_MATCH_ROUTE = re.compile(r'^\s*match\s*\(?\s*"([^"]+)"\s*,\s*via:\s*(:\w+|\[[^\]]*\])')
+
+
+def _extract_plug_routes(text: str, rel_path: str) -> list[dict]:
+    """Plug.Router: `get "/hello" do ... end`, `post "/items/:id" do`, and `match "/x", via: [:get, :post]`; `forward` and the
+    catch-all `match _` are not routes this reads. Comments are ignored."""
+    entries: list[dict] = []
+    for number, raw in enumerate(text.splitlines(), 1):
+        line = raw.split("#", 1)[0]
+        verb = _PLUG_VERB_ROUTE.match(line)
+        if verb:
+            entries.append({"method": verb.group(1).upper(), "path": verb.group(2), "framework": "plug", "file": rel_path, "line": number,
+                            "handler": "do-block", "unresolved": False, "note": None})
+            continue
+        match = _PLUG_MATCH_ROUTE.match(line)
+        if match:
+            for method in re.findall(r":(\w+)", match.group(2)):
+                entries.append({"method": method.upper(), "path": match.group(1), "framework": "plug", "file": rel_path, "line": number,
+                                "handler": "do-block", "unresolved": False, "note": None})
+    return entries
+
+
 def _extract_phoenix_routes(text: str, rel_path: str) -> list[dict]:
     """Phoenix router DSL: `scope "/api" do ... end` (nested), `get "/x", Controller, :action` (also post/put/patch/delete/
     head/options, with or without parentheses), `resources "/x", Controller, only: [...] / except: [...]` with nested
@@ -6170,7 +6193,7 @@ def map_api_endpoints(
             endpoints.extend(_extract_sveltekit_routes(rel_path, source, repo_path))
             endpoints.extend(_extract_nuxt_routes(rel_path, source, repo_path, nuxt_project_cache))
             endpoints.extend(_extract_js_route_objects(tree.root_node, source, rel_path, hapi_repo))
-            if b"@Controller" in source:
+            if b"@Controller" in source and b"routing-controllers" not in source:  # the routing-controllers rule reads those
                 endpoints.extend(_extract_nestjs_routes(tree.root_node, source, rel_path, nest_global_prefix))
         elif suffix == ".tsx":
             source = read_bytes_or_none(path)
@@ -6295,6 +6318,8 @@ def map_api_endpoints(
                 continue
             if b"Phoenix.Router" in source or re.search(rb",\s*:router\b", source):
                 endpoints.extend(_extract_phoenix_routes(source.decode(errors="replace"), rel_path))
+            elif b"Plug.Router" in source:
+                endpoints.extend(_extract_plug_routes(source.decode(errors="replace"), rel_path))
         elif suffix == ".kt":
             source = read_bytes_or_none(path)
             if source is None:

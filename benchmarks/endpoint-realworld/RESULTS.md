@@ -5,8 +5,8 @@ the share of the spec's 19 routes found with the `/api` base dropped.
 
 | | first runs (pre-fix) | now |
 |---|---|---|
-| mean loose recall | 0.41 on the added 23; first 27 in `first-run.txt` | **0.781** |
-| implementations at 19/19 loose | 8 of 22 (added set) | **29 of 43** |
+| mean loose recall | 0.41 on the added 23; first 27 in `first-run.txt` | **0.827** |
+| implementations at 19/19 loose | 8 of 22 (added set) | **31 of 43** |
 
 Fixed from what the real repositories showed (each has a regression test in `src/tests/test_endpoints_coverage_gaps.py`):
 Hapi (route objects; the scan also crashed on a non-object `dependencies` in `package.json`), Phoenix, Symfony (docblock `@Route`,
@@ -84,6 +84,35 @@ Phalcon apps mostly register routes on `Collection` objects with `setPrefix`, no
 project: Vert.x and Jooby in Kotlin, and Revel (snippet only). Not covered: Fat-Free's `routes.ini`, Ratpack's Groovy DSL (no Groovy grammar),
 Salvo, Tide and Poem routers composed through `nest` and `push` (flagged unresolved, not followed). After the rules were added the 43-repository
 benchmark was rerun: every listed count and score is identical, so none of the new rules reports a route the existing extractors already did.
+
+### Second batch
+Thirteen more frameworks, same protocol. Only Restify was already found. Twelve found nothing and now have rules, with three new rule kinds:
+http4k (`infix`: `"/p" bind Method.GET to h` nested in `routes(...)`), Loopback, routing-controllers and tsoa (`decorators`), Astro and Remix
+(`filesystem`: the file path is the route), plus call-shape rules for Spring functional routes (builder and predicate forms), FastEndpoints, Gotham,
+Iron, Leaf, Masonite (2/3 and 4 styles), Beego, and a line-based Plug.Router reader.
+
+On the benchmark corpus: **http4k 0 to 19/19** and **Masonite 0 to 19/19** (precision 1.0); nothing else moved.
+
+Real-project check (`rules_evidence.py`), rule against a grep of the declarations in the same project:
+
+| Framework | Real project | Rule found | grep | Notes |
+|---|---|---|---|---|
+| FastEndpoints | FastEndpoints test harness | 162 | 158 | first run found 99: files use global usings and never name the namespace, so the gate was widened |
+| Gotham | gotham-rs/gotham | 80 | 86 | |
+| Iron | iron/router | 16 | 17 | |
+| Beego | beego/beego-example | 42 | 42 | listed as ANY with a note: the controller decides the verb |
+| Loopback | loopback-next | 585 | 578 | first run 398: the decorators were also imported from `@loopback/openapi-v3` |
+| tsoa | lukeautry/tsoa | 460 | 449 | |
+| routing-controllers | typestack/routing-controllers | 54 | 250 | its own tests import relatively, not by package name; the NestJS reader still fires on those |
+| Plug | elixir-plug/plug | 56 | 51 | |
+| Spring functional | spring-framework webflux | 55 | 51 | the first run missed the predicate form; 10 flagged (`nest`) |
+| Astro | astro test fixtures | 74 | 75 | |
+| Remix | remix-run/indie-stack | 6 | n/a | loader and action only; a Remix action is listed as the four non-GET verbs, with a note |
+
+Real code found: routing-controllers and NestJS both match `@Controller`, so routes were listed twice (the NestJS reader now skips a file that imports
+`routing-controllers`); chained routes all reported the line where the chain begins (each now reports its own path's line); Flight, Fat-Free and
+Masonite write parameters as `@id`, which the trace route parser does not read (those rules now list `{id}`).
+Not checked on a real project: Leaf (its repository could not be found), Vert.x and Jooby in Kotlin, Revel.
 
 ## Open: `gonethttp`
 A full `aletheore scan` of `raeperd/realworld.go` does not finish in 25 minutes. Its `vendor/` directory has 1651 Go files and the module-graph
