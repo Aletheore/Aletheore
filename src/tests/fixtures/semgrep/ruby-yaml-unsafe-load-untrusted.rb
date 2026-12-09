@@ -258,13 +258,6 @@ def unsafe_load_a_file_opened_in_binary_mode_in_a_brace_block
   }
 end
 
-def plain_load_a_file_opened_with_kernel_open_in_a_block
-  open(params[:path]) do |file|
-    # ruleid: ruby-yaml-load-untrusted
-    YAML.load(file.read)
-  end
-end
-
 def unsafe_load_a_bundled_config_opened_in_a_block
   File.open("config.yml") do |fh|
     # ok: ruby-yaml-unsafe-load-untrusted
@@ -307,23 +300,41 @@ def unsafe_load_a_block_with_two_parameters
   end
 end
 
-def unsafe_load_a_numbered_block_parameter
-  File.open(params[:f]) do
-    # ruleid: ruby-yaml-unsafe-load-untrusted
-    YAML.unsafe_load(_1.read)
+def plain_load_a_file_opened_with_kernel_open_in_a_block
+  Kernel.open(params[:path]) do |file|
+    # ruleid: ruby-yaml-load-untrusted
+    YAML.load(file.read)
   end
 end
 
-def unsafe_load_the_it_block_parameter
-  File.open(params[:f]) do
+def unsafe_load_a_file_opened_with_file_double_colon_open
+  File::open(params[:f]) { |fh|
     # ruleid: ruby-yaml-unsafe-load-untrusted
-    YAML.unsafe_load(it.read)
+    YAML.unsafe_load(fh.read)
+  }
+end
+
+def unsafe_load_an_outer_request_file_inside_a_bundled_file_block
+  File.open(params[:f]) do |fh|
+    File.open("config.yml") do |cfg|
+      # ruleid: ruby-yaml-unsafe-load-untrusted
+      YAML.unsafe_load(fh.read)
+    end
   end
 end
 
-def unsafe_load_a_bundled_config_with_a_numbered_parameter
-  Kernel.open("config.yml") do
+def unsafe_load_the_bundled_file_inside_a_request_file_block
+  File.open(params[:f]) do |fh|
+    File.open("config.yml") do |cfg|
+      # ok: ruby-yaml-unsafe-load-untrusted
+      YAML.unsafe_load(cfg.read)
+    end
+  end
+end
+
+def unsafe_load_from_uri_open
+  URI.open(url) do |io|
     # ok: ruby-yaml-unsafe-load-untrusted
-    YAML.unsafe_load(_1.read)
+    YAML.unsafe_load(io.read)
   end
 end

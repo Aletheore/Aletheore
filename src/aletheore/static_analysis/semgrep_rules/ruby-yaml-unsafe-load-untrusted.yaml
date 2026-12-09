@@ -56,8 +56,11 @@ rules:
           - pattern-not: open("...", ...).read
       # The same file opened with a block: the block's first parameter is the
       # open file, so `File.open(params[:f]) { |fh| YAML.unsafe_load(fh.read) }`
-      # is reported. A plain literal path stays the app's own file; an
-      # interpolated one ("#{params[:f]}") is still reported.
+      # is reported. The path of that same call must not be a plain literal; an
+      # interpolated one ("uploads/#{params[:f]}") is not a plain literal and
+      # is reported (see the fixture). Implicit `_1`/`it` parameters and a bare
+      # `open(...)` (which also matches URI.open and other `.open` methods) are
+      # not covered.
       - patterns:
           - pattern-either:
               - pattern-inside: |
@@ -68,6 +71,14 @@ rules:
                   ::File.open($PATH, ...) { |$FH, ...| ... }
               - pattern-inside: |
                   ::File.open($PATH, ...) do |$FH, ...| ... end
+              - pattern-inside: |
+                  File::open($PATH, ...) { |$FH, ...| ... }
+              - pattern-inside: |
+                  File::open($PATH, ...) do |$FH, ...| ... end
+              - pattern-inside: |
+                  ::File::open($PATH, ...) { |$FH, ...| ... }
+              - pattern-inside: |
+                  ::File::open($PATH, ...) do |$FH, ...| ... end
               - pattern-inside: |
                   Kernel.open($PATH, ...) { |$FH, ...| ... }
               - pattern-inside: |
@@ -84,102 +95,11 @@ rules:
                   ::IO.open($PATH, ...) { |$FH, ...| ... }
               - pattern-inside: |
                   ::IO.open($PATH, ...) do |$FH, ...| ... end
-              - pattern-inside: |
-                  open($PATH, ...) { |$FH, ...| ... }
-              - pattern-inside: |
-                  open($PATH, ...) do |$FH, ...| ... end
           - pattern: $FH
-          - pattern-not-inside: |
-                  File.open("...", ...) { |$FH, ...| ... }
-          - pattern-not-inside: |
-                  File.open("...", ...) do |$FH, ...| ... end
-          - pattern-not-inside: |
-                  ::File.open("...", ...) { |$FH, ...| ... }
-          - pattern-not-inside: |
-                  ::File.open("...", ...) do |$FH, ...| ... end
-          - pattern-not-inside: |
-                  Kernel.open("...", ...) { |$FH, ...| ... }
-          - pattern-not-inside: |
-                  Kernel.open("...", ...) do |$FH, ...| ... end
-          - pattern-not-inside: |
-                  ::Kernel.open("...", ...) { |$FH, ...| ... }
-          - pattern-not-inside: |
-                  ::Kernel.open("...", ...) do |$FH, ...| ... end
-          - pattern-not-inside: |
-                  IO.open("...", ...) { |$FH, ...| ... }
-          - pattern-not-inside: |
-                  IO.open("...", ...) do |$FH, ...| ... end
-          - pattern-not-inside: |
-                  ::IO.open("...", ...) { |$FH, ...| ... }
-          - pattern-not-inside: |
-                  ::IO.open("...", ...) do |$FH, ...| ... end
-          - pattern-not-inside: |
-                  open("...", ...) { |$FH, ...| ... }
-          - pattern-not-inside: |
-                  open("...", ...) do |$FH, ...| ... end
-      # The same with Ruby's implicit block parameters (`_1`, and `it` from
-      # Ruby 3.4).
-      - patterns:
-          - pattern-either:
-              - pattern-inside: |
-                  File.open($PATH, ...) { ... }
-              - pattern-inside: |
-                  File.open($PATH, ...) do ... end
-              - pattern-inside: |
-                  ::File.open($PATH, ...) { ... }
-              - pattern-inside: |
-                  ::File.open($PATH, ...) do ... end
-              - pattern-inside: |
-                  Kernel.open($PATH, ...) { ... }
-              - pattern-inside: |
-                  Kernel.open($PATH, ...) do ... end
-              - pattern-inside: |
-                  ::Kernel.open($PATH, ...) { ... }
-              - pattern-inside: |
-                  ::Kernel.open($PATH, ...) do ... end
-              - pattern-inside: |
-                  IO.open($PATH, ...) { ... }
-              - pattern-inside: |
-                  IO.open($PATH, ...) do ... end
-              - pattern-inside: |
-                  ::IO.open($PATH, ...) { ... }
-              - pattern-inside: |
-                  ::IO.open($PATH, ...) do ... end
-              - pattern-inside: |
-                  open($PATH, ...) { ... }
-              - pattern-inside: |
-                  open($PATH, ...) do ... end
-          - pattern-either:
-              - pattern: _1
-              - pattern: it
-          - pattern-not-inside: |
-                  File.open("...", ...) { ... }
-          - pattern-not-inside: |
-                  File.open("...", ...) do ... end
-          - pattern-not-inside: |
-                  ::File.open("...", ...) { ... }
-          - pattern-not-inside: |
-                  ::File.open("...", ...) do ... end
-          - pattern-not-inside: |
-                  Kernel.open("...", ...) { ... }
-          - pattern-not-inside: |
-                  Kernel.open("...", ...) do ... end
-          - pattern-not-inside: |
-                  ::Kernel.open("...", ...) { ... }
-          - pattern-not-inside: |
-                  ::Kernel.open("...", ...) do ... end
-          - pattern-not-inside: |
-                  IO.open("...", ...) { ... }
-          - pattern-not-inside: |
-                  IO.open("...", ...) do ... end
-          - pattern-not-inside: |
-                  ::IO.open("...", ...) { ... }
-          - pattern-not-inside: |
-                  ::IO.open("...", ...) do ... end
-          - pattern-not-inside: |
-                  open("...", ...) { ... }
-          - pattern-not-inside: |
-                  open("...", ...) do ... end
+          # Not a plain string literal. A `#` keeps an interpolated string in.
+          - metavariable-regex:
+              metavariable: $PATH
+              regex: ^(?!"[^"#]*"$|'[^']*'$)
     pattern-sinks:
       # Only the first argument is the data; keyword options such as
       # `filename:` are not. Focusing it keeps one finding per call.
