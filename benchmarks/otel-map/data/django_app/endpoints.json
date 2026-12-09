@@ -71,11 +71,21 @@
  },
  {
   "method": "ANY",
-  "path": "api/v1/",
+  "path": "api/v1/items",
   "framework": "django",
   "file": "urls.py",
-  "line": 18,
-  "handler": "include(api_patterns)",
+  "line": 6,
+  "handler": "views.list_items",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "ANY",
+  "path": "api/v1/items/<int:item_id>",
+  "framework": "django",
+  "file": "urls.py",
+  "line": 7,
+  "handler": "views.get_item",
   "unresolved": false,
   "note": null
  },

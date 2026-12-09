@@ -784,6 +784,72 @@ def _rooted_at_new(node: Node | None, source: bytes) -> bool:
     return False
 
 
+_FUNCTION_NODES = ("arrow_function", "function_expression", "function", "function_declaration", "generator_function")
+
+
+def _plugin_param(source: bytes, function_node: Node) -> str | None:
+    params = function_node.child_by_field_name("parameters") or function_node.child_by_field_name("parameter")
+    if params is None:
+        return None
+    first = params if params.type == "identifier" else next(iter(params.named_children), None)
+    return _text(source, first) if first is not None and first.type == "identifier" else None
+
+
+def _fastify_plugins(root: Node, source: bytes, string_text) -> dict[int, tuple[str, str, str | None]]:
+    """Fastify `parent.register(plugin, { prefix: "/x" })` with a plugin function written inline or declared in this file:
+    function start byte -> (the plugin's own instance parameter, its prefix, the receiver the plugin is registered on)."""
+    named_functions: dict[str, Node] = {}
+    calls: list[Node] = []
+    for n in _walk(root):
+        if n.type == "function_declaration":
+            nm = n.child_by_field_name("name")
+            if nm is not None:
+                named_functions[_text(source, nm)] = n
+        elif n.type == "variable_declarator":
+            nm, value = n.child_by_field_name("name"), n.child_by_field_name("value")
+            if nm is not None and nm.type == "identifier" and value is not None and value.type in _FUNCTION_NODES:
+                named_functions[_text(source, nm)] = value
+        elif n.type == "call_expression":
+            calls.append(n)
+    plugins: dict[int, tuple[str, str, str | None]] = {}
+    for call in calls:
+        func, args = call.child_by_field_name("function"), call.child_by_field_name("arguments")
+        if func is None or func.type != "member_expression" or args is None or _text(source, func.child_by_field_name("property")) != "register":
+            continue
+        named = args.named_children
+        if len(named) < 2 or named[1].type != "object":
+            continue
+        plugin = named[0]
+        if plugin.type == "identifier":
+            plugin = named_functions.get(_text(source, plugin))
+        if plugin is None or plugin.type not in _FUNCTION_NODES:
+            continue
+        prefix = None
+        for pair in named[1].named_children:
+            if pair.type == "pair" and _text(source, pair.child_by_field_name("key")).strip("'\"") == "prefix":
+                value = pair.child_by_field_name("value")
+                prefix = string_text(value, source) if value is not None and value.type == "string" else None
+        param = _plugin_param(source, plugin)
+        owner = func.child_by_field_name("object")
+        if prefix is not None and param:
+            plugins[plugin.start_byte] = (param, prefix, _text(source, owner) if owner is not None and owner.type == "identifier" else None)
+    return plugins
+
+
+def _plugin_prefix(node: Node, receiver: str | None, plugins: dict[int, tuple[str, str, str | None]]) -> str:
+    """The prefix Fastify plugins add to a route written on `receiver` at `node`: each enclosing registered plugin whose own
+    instance is the receiver contributes its prefix, outermost first, and its parent instance becomes the next receiver."""
+    prefix = ""
+    cursor = node.parent
+    while cursor is not None and receiver is not None:
+        entry = plugins.get(cursor.start_byte) if cursor.type in _FUNCTION_NODES else None
+        if entry is not None and entry[0] == receiver:
+            prefix = join_path(entry[1], prefix) if prefix else entry[1]
+            receiver = entry[2]
+        cursor = cursor.parent
+    return prefix
+
+
 def extract_routes(
     root: Node, source: bytes, rel_path: str, prefixes: dict, unresolved_nodes: set, resolved_sites: set,
     receiver_node, helpers,
@@ -792,11 +858,15 @@ def extract_routes(
     left out. `helpers` = (looks_like_express_path, express_handler_label, js_string_literal_text)."""
     looks_like_path, handler_label, string_text = helpers
     http_clients = _collect_http_clients(root, source)
+    plugins = _fastify_plugins(root, source, string_text)
     entries: list[dict] = []
 
-    def emit(method, path, handler_node, line, receiver_name):
+    def emit(method, path, handler_node, line, receiver_name, at=None):
         node = receiver_node(rel_path, receiver_name) if receiver_name else None
         bases = prefixes.get(node, [""]) if node is not None else [""]
+        plugin_base = _plugin_prefix(at, receiver_name, plugins) if plugins and at is not None else ""
+        if plugin_base:
+            bases = [join_path(b, plugin_base) if b else plugin_base for b in bases]
         is_unresolved = node in unresolved_nodes if node is not None else False
         for base in bases:
             entries.append({
@@ -853,7 +923,7 @@ def extract_routes(
                 if parent is not None and parent.type == "member_expression" and parent.parent is not None and parent.parent.type == "call_expression":
                     continue
                 for verb, handler in zip(reversed(verbs), reversed(handlers)):
-                    emit("ANY" if verb == "all" else verb.upper(), route_path, handler, line, root_name)
+                    emit("ANY" if verb == "all" else verb.upper(), route_path, handler, line, root_name, n)
                 continue
             if cursor is not None and cursor.type == "identifier":
                 # `router.get('/a', hA).post('/b', hB)`: a chain of verb calls rooted at a router; the outer verb is an
@@ -882,7 +952,7 @@ def extract_routes(
                 is_known_router = client_receiver is not None and receiver_node(rel_path, client_receiver) is not None
                 if not is_known_router and (not _is_handler(handler_node) or _is_http_client_receiver(obj, source, http_clients)):
                     continue
-                emit("ANY" if method_name == "all" else method_name.upper(), path, handler_node, line, receiver_name)
+                emit("ANY" if method_name == "all" else method_name.upper(), path, handler_node, line, receiver_name, n)
             elif method_name == "use":
                 if (rel_path, n.start_byte) in resolved_sites:
                     continue

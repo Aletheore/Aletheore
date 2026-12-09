@@ -907,7 +907,7 @@ def _extract_flask_fastapi_routes(
                 paths = [compose(mp) for mp in mount_prefixes] if mount_prefixes else [compose(None)]
                 line = decorator.start_point[0] + 1
 
-                if attribute_name == "route":
+                if attribute_name in ("route", "api_route"):  # `api_route` is FastAPI's `route`
                     methods = ["GET"]
                     for arg in args.named_children:
                         if arg.type != "keyword_argument":
@@ -931,7 +931,7 @@ def _extract_flask_fastapi_routes(
                                 {
                                     "method": method,
                                     "path": entry_path,
-                                    "framework": alternate_framework or "flask",
+                                    "framework": alternate_framework or ("flask_or_fastapi" if attribute_name == "api_route" else "flask"),
                                     "file": rel_path,
                                     "line": line,
                                     "handler": handler,
@@ -958,6 +958,50 @@ def _extract_flask_fastapi_routes(
 
 def _extract_django_routes(root: Node, source: bytes, rel_path: str) -> list[dict]:
     entries: list[dict] = []
+    # Plain lists of path() calls other than `urlpatterns` (`api_patterns = [...]`), so `include(api_patterns)` in the
+    # same file can be followed.
+    named_lists: dict[str, Node] = {}
+    for n in _walk_tree(root):
+        if n.type == "assignment":
+            left, right = n.child_by_field_name("left"), n.child_by_field_name("right")
+            if left is not None and left.type == "identifier" and right is not None and right.type == "list":
+                name = source[left.start_byte : left.end_byte].decode()
+                if name != "urlpatterns":
+                    named_lists[name] = right
+
+    def included_list(call: Node) -> Node | None:
+        """The list node a `path("x/", include(<list>))` call includes, when it is in this file."""
+        func = call.child_by_field_name("function")
+        args = call.child_by_field_name("arguments")
+        if func is None or args is None or func.type != "identifier" or source[func.start_byte : func.end_byte].decode() not in _DJANGO_ROUTE_FUNCS:
+            return None
+        positional = [a for a in args.named_children if a.type != "keyword_argument"]
+        if len(positional) < 2 or positional[1].type != "call":
+            return None
+        inner = positional[1]
+        inner_func, inner_args = inner.child_by_field_name("function"), inner.child_by_field_name("arguments")
+        if inner_func is None or inner_args is None or source[inner_func.start_byte : inner_func.end_byte].decode() != "include" or not inner_args.named_children:
+            return None
+        target = inner_args.named_children[0]
+        if target.type == "list":
+            return target
+        if target.type == "identifier":
+            return named_lists.get(source[target.start_byte : target.end_byte].decode())
+        return None
+
+    def expand(items: list[Node], prefix: str, depth: int) -> None:
+        for item in items:
+            nested = included_list(item) if depth < 5 else None
+            if nested is not None:
+                args = item.child_by_field_name("arguments")
+                first = next((a for a in args.named_children if a.type != "keyword_argument"), None)
+                if first is not None and first.type == "string":
+                    expand(list(nested.named_children), prefix + _string_literal_text(first, source), depth + 1)
+                    continue
+            entry = _django_call_to_entry(item, source, rel_path)
+            if entry is not None:
+                entry = dict(entry, path=prefix + entry["path"]) if prefix else entry
+                entries.append(entry)
 
     for n in _walk_tree(root):
         # "urlpatterns += [...]" (splitting the list across an initial
@@ -978,10 +1022,7 @@ def _extract_django_routes(root: Node, source: bytes, rel_path: str) -> list[dic
                 and source[left.start_byte : left.end_byte].decode() == "urlpatterns"
             )
             if is_urlpatterns and right is not None and right.type == "list":
-                for item in right.named_children:
-                    entry = _django_call_to_entry(item, source, rel_path)
-                    if entry is not None:
-                        entries.append(entry)
+                expand(list(right.named_children), "", 0)
     return entries
 
 
@@ -4112,6 +4153,16 @@ def _rails_member_collection_scope(call_node: Node, source: bytes) -> str | None
     return None
 
 
+def _rails_match_verbs(args: Node | None, source: bytes) -> list[str]:
+    """`match "/x", to: "c#a", via: [:get, :delete]` -> GET, DELETE; `via: :all` or no `via` -> ANY."""
+    via = _rails_option_node(args, source, "via")
+    if via is None:
+        return ["ANY"]
+    text = source[via.start_byte : via.end_byte].decode()
+    verbs = [v.upper() for v in re.findall(r"[:'\"](get|post|put|patch|delete|head|options)\b", text)]
+    return verbs or ["ANY"]
+
+
 def _extract_rails_routes(root: Node, source: bytes, rel_path: str) -> list[dict]:
     entries: list[dict] = []
 
@@ -4155,25 +4206,29 @@ def _extract_rails_routes(root: Node, source: bytes, rel_path: str) -> list[dict
                                 "note": None,
                             }
                         )
-                elif method_name in _RAILS_ROUTE_METHODS or method_name == "root":
+                elif method_name in _RAILS_ROUTE_METHODS or method_name in ("root", "match"):
                     path, to_value = _rails_path_and_to(
                         args, source, is_root=(method_name == "root")
                     )
                     if to_value is not None and path is not None:
                         module_prefix = _rails_enclosing_module_prefix(n, source)
                         url_prefix = _rails_enclosing_url_prefix(n, source)
-                        entries.append(
-                            {
-                                "method": "GET" if method_name == "root" else method_name.upper(),
-                                "path": _apply_rails_url_prefix(path, url_prefix),
-                                "framework": "rails",
-                                "file": rel_path,
-                                "line": n.start_point[0] + 1,
-                                "handler": _apply_rails_module_prefix(to_value, module_prefix),
-                                "unresolved": False,
-                                "note": None,
-                            }
-                        )
+                        verbs = _rails_match_verbs(args, source) if method_name == "match" else [
+                            "GET" if method_name == "root" else method_name.upper()
+                        ]
+                        for verb in verbs:
+                            entries.append(
+                                {
+                                    "method": verb,
+                                    "path": _apply_rails_url_prefix(path, url_prefix),
+                                    "framework": "rails",
+                                    "file": rel_path,
+                                    "line": n.start_point[0] + 1,
+                                    "handler": _apply_rails_module_prefix(to_value, module_prefix),
+                                    "unresolved": False,
+                                    "note": None,
+                                }
+                            )
                 elif method_name in ("resources", "resource") and args is not None and _rails_resource_of(n, source) is not None \
                         and _rails_resource_of(n, source)["actions"] is not None \
                         and _rails_resource_base([*_rails_enclosing_resources(n, source), n], source) is not None:

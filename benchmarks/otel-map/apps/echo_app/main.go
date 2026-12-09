@@ -48,16 +48,26 @@ func main() {
 	e.HideBanner = true
 	e.Use(otelecho.Middleware("otel-map-echo"))
 
+	e.GET("/", index)
+	e.GET("/health", health)
+	e.GET("/users/me", me)
+	e.GET("/users/:id", getUser)
+	e.GET("/users/:uid/posts/:pid", userPost)
+	e.DELETE("/users/:uid/posts/:pid", userPost)
+	e.GET("/files/*", getFile)
+	e.POST("/orders", createOrder)
+	g := e.Group("/api/v1")
+	g.GET("/items", listItems)
+	g.GET("/items/:id", getItem)
+
+	// Ground truth from Echo's own router: the path pattern it matched, and the handler name Echo recorded for that route.
 	handlers := map[string]string{}
-	register := func(method, path string, h echo.HandlerFunc, name string) {
-		e.Add(method, path, h)
-		handlers[method+" "+path] = name
+	for _, r := range e.Routes() {
+		handlers[r.Method+" "+r.Path] = r.Name[strings.LastIndex(r.Name, ".")+1:]
 	}
-	// Ground truth from Echo's own router: the path pattern it matched and the handler registered for it.
 	e.Use(func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c echo.Context) error {
-			key := c.Request().Method + " " + c.Path()
-			if name, ok := handlers[key]; ok {
+			if name, ok := handlers[c.Request().Method+" "+c.Path()]; ok {
 				c.Response().Header().Set("X-Truth-Route", c.Path())
 				c.Response().Header().Set("X-Truth-Handler", name)
 				c.Response().Header().Set("X-Truth-File", "main.go")
@@ -65,19 +75,6 @@ func main() {
 			return next(c)
 		}
 	})
-	register("GET", "/", index, "index")
-	register("GET", "/health", health, "health")
-	register("GET", "/users/me", me, "me")
-	register("GET", "/users/:id", getUser, "getUser")
-	register("GET", "/users/:uid/posts/:pid", userPost, "userPost")
-	register("DELETE", "/users/:uid/posts/:pid", userPost, "userPost")
-	register("GET", "/files/*", getFile, "getFile")
-	register("POST", "/orders", createOrder, "createOrder")
-	g := e.Group("/api/v1")
-	g.GET("/items", listItems)
-	handlers["GET /api/v1/items"] = "listItems"
-	g.GET("/items/:id", getItem)
-	handlers["GET /api/v1/items/:id"] = "getItem"
 
 	srv := &http.Server{Addr: "127.0.0.1:" + os.Args[1], Handler: e}
 	done := make(chan struct{})

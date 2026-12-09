@@ -25,13 +25,13 @@ spans and the endpoint list the scanner extracted from the app's source, and is 
 | Rust / Actix Web | 62 | 41 | 0 | 0.0% | 0 | 0 |
 | Python / aiohttp | 62 | 20 | 0 | 0.0% | 0 | 20 |
 | C# / ASP.NET Core | 62 | 40 | 0 | 0.0% | 0 | 0 |
-| Python / Django | 65 | 55 | 16 | 29.1% | 9 | 1 |
-| Go / Echo | 62 | 7 | 0 | 0.0% | 34 | 0 |
+| Python / Django | 65 | 64 | 16 | 25.0% | 0 | 1 |
+| Go / Echo | 62 | 41 | 0 | 0.0% | 0 | 0 |
 | Node / Express | 62 | 42 | 0 | 0.0% | 0 | 3 |
 | Node / Express, HTTP instrumentation only | 62 | 10 | 0 | 0.0% | 0 | 35 |
 | Python / Falcon | 62 | 37 | 0 | 0.0% | 0 | 0 |
-| Python / FastAPI | 62 | 31 | 0 | 0.0% | 10 | 0 |
-| Node / Fastify | 62 | 34 | 0 | 0.0% | 8 | 3 |
+| Python / FastAPI | 62 | 41 | 0 | 0.0% | 0 | 0 |
+| Node / Fastify | 62 | 42 | 0 | 0.0% | 0 | 3 |
 | Go / Fiber | 62 | 51 | 8 | 15.7% | 0 | 3 |
 | Python / Flask | 62 | 36 | 0 | 0.0% | 0 | 3 |
 | Go / Gin | 62 | 41 | 0 | 0.0% | 0 | 0 |
@@ -40,12 +40,12 @@ spans and the endpoint list the scanner extracted from the app's source, and is 
 | PHP / Laravel | 62 | 34 | 0 | 0.0% | 0 | 7 |
 | Node / NestJS | 62 | 10 | 0 | 0.0% | 0 | 35 |
 | Node / Next.js (App Router) | 62 | 10 | 0 | 0.0% | 0 | 33 |
-| Ruby / Rails | 62 | 30 | 0 | 0.0% | 10 | 3 |
+| Ruby / Rails | 62 | 40 | 0 | 0.0% | 0 | 3 |
 | Ruby / Sinatra | 62 | 41 | 0 | 0.0% | 0 | 3 |
 | Java / Spring Boot (agent) | 62 | 41 | 0 | 0.0% | 0 | 3 |
 | Python / Starlette | 62 | 31 | 0 | 0.0% | 0 | 9 |
 | Python / Tornado | 62 | 10 | 0 | 0.0% | 0 | 27 |
-| **All** | **1429** | **690** | **24** | **3.5%** | **71** | **235** |
+| **All** | **1429** | **761** | **24** | **3.2%** | **0** | **235** |
 
 **`aletheore.trace_evidence` mapper**
 
@@ -54,13 +54,13 @@ spans and the endpoint list the scanner extracted from the app's source, and is 
 | Rust / Actix Web | 62 | 41 | 0 | 0.0% | 0 | 0 |
 | Python / aiohttp | 62 | 40 | 0 | 0.0% | 0 | 0 |
 | C# / ASP.NET Core | 62 | 40 | 0 | 0.0% | 0 | 0 |
-| Python / Django | 65 | 39 | 0 | 0.0% | 9 | 1 |
-| Go / Echo | 62 | 7 | 0 | 0.0% | 34 | 0 |
+| Python / Django | 65 | 48 | 0 | 0.0% | 0 | 1 |
+| Go / Echo | 62 | 41 | 0 | 0.0% | 0 | 0 |
 | Node / Express | 62 | 45 | 0 | 0.0% | 0 | 0 |
 | Node / Express, HTTP instrumentation only | 62 | 43 | 0 | 0.0% | 0 | 2 |
 | Python / Falcon | 62 | 37 | 0 | 0.0% | 0 | 0 |
-| Python / FastAPI | 62 | 31 | 0 | 0.0% | 10 | 0 |
-| Node / Fastify | 62 | 37 | 0 | 0.0% | 8 | 0 |
+| Python / FastAPI | 62 | 41 | 0 | 0.0% | 0 | 0 |
+| Node / Fastify | 62 | 44 | 0 | 0.0% | 0 | 1 |
 | Go / Fiber | 62 | 46 | 0 | 0.0% | 0 | 0 |
 | Python / Flask | 62 | 39 | 0 | 0.0% | 0 | 0 |
 | Go / Gin | 62 | 41 | 0 | 0.0% | 0 | 0 |
@@ -69,17 +69,17 @@ spans and the endpoint list the scanner extracted from the app's source, and is 
 | PHP / Laravel | 62 | 41 | 0 | 0.0% | 0 | 0 |
 | Node / NestJS | 62 | 43 | 0 | 0.0% | 0 | 2 |
 | Node / Next.js (App Router) | 62 | 43 | 0 | 0.0% | 0 | 0 |
-| Ruby / Rails | 62 | 33 | 0 | 0.0% | 10 | 0 |
+| Ruby / Rails | 62 | 43 | 0 | 0.0% | 0 | 0 |
 | Ruby / Sinatra | 62 | 44 | 0 | 0.0% | 0 | 0 |
 | Java / Spring Boot (agent) | 62 | 44 | 0 | 0.0% | 0 | 0 |
 | Python / Starlette | 62 | 40 | 0 | 0.0% | 0 | 0 |
 | Python / Tornado | 62 | 36 | 0 | 0.0% | 0 | 1 |
-| **All** | **1429** | **890** | **0** | **0.0%** | **71** | **11** |
+| **All** | **1429** | **960** | **0** | **0.0%** | **0** | **12** |
 
-The required outcome is under 2% wrong among mapped spans. Baseline: 3.5% (24 of 690).
-Mapper: 0.0% (0 of 890).
-Of the mapper's 82 misses, 71 are routes the scanner never listed.
-Handler names agree on 671 of 712 graded correct mappings (graded only where the framework names a handler and the scanner reports one).
+The required outcome is under 2% wrong among mapped spans. Baseline: 3.2% (24 of 761).
+Mapper: 0.0% (0 of 960).
+Of the mapper's 12 misses, 0 are routes the scanner never listed.
+Handler names agree on 734 of 782 graded correct mappings (graded only where the framework names a handler and the scanner reports one).
 
 ## Held-out protocol
 
@@ -138,6 +138,16 @@ This benchmark was built in three passes and the order matters for how far to tr
    understated Hono; the adapter now calls the product's own `_path_of`. (e) *Oracle*: my Actix harness called a 404 from a `Path<u64>` extractor "no
    route" although Actix had matched the resource; a handler's own not-found looks the same from outside, so a matched pattern now counts (3 rows).
    The first-run output is kept in `heldout-first-run-6.txt`.
+
+9. **Scanner coverage pass** (2026-12-09). The first runs showed 71 requests the mapper left unmapped because the scanner never listed their route,
+   in five apps. Reading the sources found four constructs real apps use and one artifact of my own sample app. Fixed in the scanner, each with a
+   regression test: FastAPI `@app.api_route(path, methods=[...])`; Rails `match "/x", to:, via: [:get, :delete]` (also `via: :post`, `:all`, none);
+   Django `include(<list defined in the same file>)` and inline `include([...])`, to a depth of five; Fastify `register(plugin, { prefix })` for an
+   inline or same-file plugin function, composing through nested plugins and applying only to routes written on the plugin's own instance. Plugins
+   imported from another file are not followed. The fifth was Echo: my sample app registered routes through a `register(method, path, handler)` wrapper
+   closure, which no scanner could read; it now uses `e.GET(...)` like real code, and its ground truth is taken from Echo's own route registry
+   (`e.Routes()`). These were found and fixed on development apps, so the improvement they show (scanner-gap misses 71 to 0; mapped 890 to 960, still
+   0 wrong) is not a held-out measurement; the same fixes also help the exact-matching baseline (mapped 690 to 761).
 
 No held-out app remains unread, so the figures in the table above are development-set figures. The honest claim is the first-run
 numbers: 3 wrong on the first held-out set, 0 on the second, 1 on the third, 0 on the fourth, 54 on the fifth (4 real, the rest scorer errors) and 13 on the sixth (3 were my oracle, 10 a scanner gap), plus 40 Hono requests missed (each before fixes). Fresh held-out apps should be added before

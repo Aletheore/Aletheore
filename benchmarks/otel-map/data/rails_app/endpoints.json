@@ -41,6 +41,26 @@
  },
  {
   "method": "GET",
+  "path": "/users/:uid/posts/:pid",
+  "framework": "rails",
+  "file": "config/routes.rb",
+  "line": 6,
+  "handler": "users#post",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "DELETE",
+  "path": "/users/:uid/posts/:pid",
+  "framework": "rails",
+  "file": "config/routes.rb",
+  "line": 6,
+  "handler": "users#post",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
   "path": "/files/*name",
   "framework": "rails",
   "file": "config/routes.rb",

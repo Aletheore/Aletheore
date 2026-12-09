@@ -150,6 +150,16 @@ This benchmark was built in three passes and the order matters for how far to tr
    route" although Actix had matched the resource; a handler's own not-found looks the same from outside, so a matched pattern now counts (3 rows).
    The first-run output is kept in `heldout-first-run-6.txt`.
 
+9. **Scanner coverage pass** (2026-12-09). The first runs showed 71 requests the mapper left unmapped because the scanner never listed their route,
+   in five apps. Reading the sources found four constructs real apps use and one artifact of my own sample app. Fixed in the scanner, each with a
+   regression test: FastAPI `@app.api_route(path, methods=[...])`; Rails `match "/x", to:, via: [:get, :delete]` (also `via: :post`, `:all`, none);
+   Django `include(<list defined in the same file>)` and inline `include([...])`, to a depth of five; Fastify `register(plugin, {{ prefix }})` for an
+   inline or same-file plugin function, composing through nested plugins and applying only to routes written on the plugin's own instance. Plugins
+   imported from another file are not followed. The fifth was Echo: my sample app registered routes through a `register(method, path, handler)` wrapper
+   closure, which no scanner could read; it now uses `e.GET(...)` like real code, and its ground truth is taken from Echo's own route registry
+   (`e.Routes()`). These were found and fixed on development apps, so the improvement they show (scanner-gap misses 71 to 0; mapped 890 to 960, still
+   0 wrong) is not a held-out measurement; the same fixes also help the exact-matching baseline (mapped 690 to 761).
+
 No held-out app remains unread, so the figures in the table above are development-set figures. The honest claim is the first-run
 numbers: 3 wrong on the first held-out set, 0 on the second, 1 on the third, 0 on the fourth, 54 on the fifth (4 real, the rest scorer errors) and 13 on the sixth (3 were my oracle, 10 a scanner gap), plus 40 Hono requests missed (each before fixes). Fresh held-out apps should be added before
 the mapper changes materially.

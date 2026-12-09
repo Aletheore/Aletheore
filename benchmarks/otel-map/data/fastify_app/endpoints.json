@@ -81,7 +81,7 @@
  },
  {
   "method": "GET",
-  "path": "/items",
+  "path": "/api/v1/items",
   "framework": "express",
   "file": "app.js",
   "line": 32,
@@ -91,7 +91,7 @@
  },
  {
   "method": "GET",
-  "path": "/items/:id",
+  "path": "/api/v1/items/:id",
   "framework": "express",
   "file": "app.js",
   "line": 33,

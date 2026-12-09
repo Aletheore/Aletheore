@@ -41,6 +41,26 @@
  },
  {
   "method": "GET",
+  "path": "/users/{user_id}/posts/{post_id}",
+  "framework": "flask_or_fastapi",
+  "file": "app.py",
+  "line": 37,
+  "handler": "user_post",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "DELETE",
+  "path": "/users/{user_id}/posts/{post_id}",
+  "framework": "flask_or_fastapi",
+  "file": "app.py",
+  "line": 37,
+  "handler": "user_post",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
   "path": "/files/{name:path}",
   "framework": "flask_or_fastapi",
   "file": "app.py",
