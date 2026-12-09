@@ -5,7 +5,7 @@ the share of the spec's 19 routes found with the `/api` base dropped.
 
 | | first runs (pre-fix) | now |
 |---|---|---|
-| mean loose recall | 0.41 on the added 23; first 27 in `first-run.txt` | **0.749** |
+| mean loose recall | 0.41 on the added 23; first 27 in `first-run.txt` | **0.765** |
 | implementations at 19/19 loose | 8 of 22 (added set) | **29 of 43** |
 
 Fixed from what the real repositories showed (each has a regression test in `src/tests/test_endpoints_coverage_gaps.py`):
@@ -36,6 +36,12 @@ a Moleculer rule that passed the checker unchanged (14 routes, 13 of the spec's 
 several routes the file does not spell out) and judged Yii2 "does not fit" again (keys are relative to a controller in a sibling map, prefix
 is `$this->id`). Moleculer went 0/19 to 13/19. One framework out of four, so the loop is a filter for shapes the engine already has, not a way
 to cover any framework unaided.
+
+A third kind, "classpaths" (a class lists its paths in a field and handles verbs with same-named methods), covers Drash: 0/19 to 13/19,
+precision 0.46 because the class model pairs every verb with every listed path. The 6 misses are the app's own deviation from the spec
+(`user_resource.ts` only defines `POST`; comments are deleted at `/articles/comment/:id`). The rule was written by hand first. A Haiku draft
+then matched it field for field and passed the checker, but that draft is **not independent**: the agent saw my entry while reading the
+file, so it shows the checker accepts the rule, not that Haiku could have written it unaided. Moleculer's draft (above) is the clean case.
 
 ## Open: `gonethttp`
 A full `aletheore scan` of `raeperd/realworld.go` does not finish in 25 minutes. Its `vendor/` directory has 1651 Go files and the module-graph

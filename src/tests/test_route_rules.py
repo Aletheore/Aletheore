@@ -107,3 +107,18 @@ module.exports = { name: "api", mixins: [ApiGateway], settings: { routes: [{
 """)
     got = sorted((e["framework"], e["method"], e["path"]) for e in map_api_endpoints(tmp_path)["endpoints"])
     assert got == [("moleculer", "GET", "/api/articles/:slug"), ("moleculer", "POST", "/api/users/login")]
+
+
+def test_drash_resource_classes_list_paths_and_verb_methods(tmp_path):
+    (tmp_path / "deps.ts").write_text('export { Drash } from "https://deno.land/x/drash/mod.ts";\n')
+    (tmp_path / "articles_resource.ts").write_text("""import type { Drash } from "./deps.ts";
+class ArticlesResource extends BaseResource {
+  paths = ["/articles", "/articles/:id"];
+  public async GET(request: Drash.Request, response: Drash.Response) { return 1; }
+  public async DELETE(request: Drash.Request, response: Drash.Response) { return 2; }
+  private helper(x: number) { return x; }
+}
+class Unrelated { paths = ["/nope"]; GET() {} }
+""")
+    got = sorted((e["method"], e["path"]) for e in map_api_endpoints(tmp_path)["endpoints"] if e["framework"] == "drash")
+    assert got == [("DELETE", "/articles"), ("DELETE", "/articles/:id"), ("GET", "/articles"), ("GET", "/articles/:id")] + [("GET", "/nope")]

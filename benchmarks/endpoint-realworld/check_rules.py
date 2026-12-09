@@ -19,30 +19,30 @@ sys.path.insert(0, str(HERE))
 from tree_sitter import Parser  # noqa: E402
 
 from aletheore.route_rules import extract_with_rules  # noqa: E402
-from aletheore.scanner.graph import JS_LANGUAGE, PHP_LANGUAGE  # noqa: E402
+from aletheore.scanner.graph import JS_LANGUAGE, PHP_LANGUAGE, TS_LANGUAGE  # noqa: E402
 from score import SPEC, loose, norm  # noqa: E402
 
-LANGS = {"php": (PHP_LANGUAGE, {".php"}), "js": (JS_LANGUAGE, {".js", ".mjs", ".cjs"})}
+LANGS = {"php": [(PHP_LANGUAGE, {".php"})], "js": [(JS_LANGUAGE, {".js", ".mjs", ".cjs"}), (TS_LANGUAGE, {".ts"})]}
 CORPUS = Path.home() / "dev" / "endpoint-realworld-corpus"
 
 
 def run(name: str, rule: dict) -> dict:
-    language, suffixes = LANGS[rule["language"]]
     rule = {**rule, "gate": [g.encode() if isinstance(g, str) else g for g in rule["gate"]]}
-    parser = Parser()
-    parser.language = language
     found, off_line = [], []
-    for path in sorted((CORPUS / name).rglob("*")):
-        if path.suffix not in suffixes or any(p in ("vendor", "node_modules", ".git") for p in path.parts):
-            continue
-        data = path.read_bytes()
-        rel = path.relative_to(CORPUS / name).as_posix()
-        for e in extract_with_rules(parser.parse(data).root_node, data, rel, rule["language"], [rule]):
-            found.append(e)
-            line = data.decode(errors="replace").splitlines()[e["line"] - 1]
-            tail = e["path"].strip("/").split("/")[-1]
-            if tail and tail not in line:
-                off_line.append((e["method"], e["path"], rel, e["line"]))
+    for language, suffixes in LANGS[rule["language"]]:
+        parser = Parser()
+        parser.language = language
+        for path in sorted((CORPUS / name).rglob("*")):
+            if path.suffix not in suffixes or any(p in ("vendor", "node_modules", ".git") for p in path.parts):
+                continue
+            data = path.read_bytes()
+            rel = path.relative_to(CORPUS / name).as_posix()
+            for e in extract_with_rules(parser.parse(data).root_node, data, rel, rule["language"], [rule]):
+                found.append(e)
+                line = data.decode(errors="replace").splitlines()[e["line"] - 1]
+                tail = e["path"].strip("/").split("/")[-1]
+                if tail and tail not in line and "classpaths" != rule.get("kind"):
+                    off_line.append((e["method"], e["path"], rel, e["line"]))
     return {"found": found, "off_line": off_line}
 
 

@@ -17,6 +17,10 @@ Rule fields
                container (names of the keys whose map holds the routes), key (regex with group 1 = verb(s) separated by commas
                or empty, group 2 = path, matched against the whole key), base (optional {"sibling": "path"}: a string value
                stored beside the container under that key is the path prefix).
+    kind       ... "classpaths": a class that lists its URL paths in a field and handles a verb with a method of that name
+               (Drash: `paths = ["/a", "/a/:id"]` and `GET() {}`); fields are paths_prop (the field name) and methods (the verb
+               method names). The class serves each of its verbs on every path it lists, which can name a route the app does not
+               really answer, so each endpoint carries a note saying so.
     dirs       optional: the file must sit under a directory of one of these names (`routes`), for receivers that are common
                variable names outside route files
     slash      True when a route path must start with "/" (so `$config->get('name')` is not read as a route)
@@ -50,6 +54,10 @@ RULES: list[Rule] = [
         "framework": "moleculer", "language": "js", "kind": "keypair", "gate": [b"moleculer-web"], "container": ["aliases"],
         "key": r"((?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)(?:,(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS))*)\s+(/.*)",
         "base": {"sibling": "path"},
+    },
+    {   # Drash (Deno): `class ArticlesResource extends Drash.Resource { paths = ["/articles", "/articles/:id"]; GET() {} }`
+        "framework": "drash", "language": "js", "kind": "classpaths", "gate": [b"Drash"], "paths_prop": "paths",
+        "methods": ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"],
     },
     {   # Lumen / Laravel written on a router variable: $router->get('x', 'C@m'); $router->group(['prefix' => 'api'], fn)
         "framework": "laravel", "language": "php", "gate": [b"$router->"], "dirs": ["routes"], "receiver": r"\$(router|app)",
@@ -190,6 +198,39 @@ def _extract_keypairs(root: Node, source: bytes, rel_path: str, language: str, r
     return entries
 
 
+def _extract_classpaths(root: Node, source: bytes, rel_path: str, rules: list[Rule]) -> list[dict]:
+    from aletheore.endpoints import _walk_tree
+
+    entries: list[dict] = []
+    for rule in rules:
+        verbs = set(rule["methods"])
+        for cls in _walk_tree(root):
+            if cls.type not in ("class_declaration", "class"):
+                continue
+            body = next((c for c in cls.children if c.type == "class_body"), None)
+            if body is None:
+                continue
+            paths: list[str] = []
+            handled: list[tuple[str, Node]] = []
+            for member in body.named_children:
+                name_node = member.child_by_field_name("name") or member.child_by_field_name("property")
+                name = _text(name_node, source) if name_node is not None else ""
+                if member.type in ("public_field_definition", "field_definition") and name == rule["paths_prop"]:
+                    value = member.child_by_field_name("value")
+                    if value is not None and value.type == "array":
+                        paths += [t for t in (_js_string(c, source) for c in value.named_children) if t]
+                elif member.type == "method_definition" and name in verbs:
+                    handled.append((name, member))
+            for verb, member in handled:
+                for path in paths:
+                    entries.append({
+                        "method": verb, "path": path, "framework": rule["framework"], "file": rel_path,
+                        "line": member.start_point[0] + 1, "handler": f"{verb}()", "unresolved": False,
+                        "note": "the resource class handles this verb for every path it lists",
+                    })
+    return entries
+
+
 def extract_with_rules(root: Node, source: bytes, rel_path: str, language: str, rules: list[Rule] | None = None) -> list[dict]:
     """Endpoints every applicable rule finds in one parsed file."""
     from aletheore.endpoints import _walk_tree  # imported here: endpoints imports this module
@@ -201,8 +242,11 @@ def extract_with_rules(root: Node, source: bytes, rel_path: str, language: str, 
         if r["language"] == language and any(g in source for g in r["gate"]) and (not r.get("dirs") or parts & set(r["dirs"]))
     ]
     keypair_rules = [r for r in active if r.get("kind") == "keypair"]
+    classpath_rules = [r for r in active if r.get("kind") == "classpaths"]
     active = [r for r in active if r.get("kind", "call") == "call"]
     keypair_entries = _extract_keypairs(root, source, rel_path, language, keypair_rules) if keypair_rules else []
+    if classpath_rules:
+        keypair_entries = keypair_entries + _extract_classpaths(root, source, rel_path, classpath_rules)
     if not active:
         return keypair_entries
     compiled = [(r, re.compile(r["receiver"])) for r in active]
