@@ -1,0 +1,84 @@
+{
+  "name": "aletheore-vscode",
+  "displayName": "Aletheore",
+  "description": "Dependents, tests, callers and scan findings for the open file, from Aletheore's own evidence.",
+  "version": "0.0.1",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "publisher": "aletheore",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "aletheore.showDependents",
+        "title": "Aletheore: Show Dependents of This File"
+      },
+      {
+        "command": "aletheore.showTests",
+        "title": "Aletheore: Show Tests for This File"
+      },
+      {
+        "command": "aletheore.showCallers",
+        "title": "Aletheore: Show Callers of Symbol Under Cursor"
+      },
+      {
+        "command": "aletheore.showCallees",
+        "title": "Aletheore: Show Callees of Symbol Under Cursor"
+      },
+      {
+        "command": "aletheore.refreshFindings",
+        "title": "Aletheore: Refresh Findings for This File"
+      },
+      {
+        "command": "aletheore.scan",
+        "title": "Aletheore: Scan This Repository"
+      }
+    ],
+    "configuration": {
+      "title": "Aletheore",
+      "properties": {
+        "aletheore.executablePath": {
+          "type": "string",
+          "default": "",
+          "description": "Path to the aletheore executable. Empty means: look on PATH, then try the workspace's .venv."
+        },
+        "aletheore.scanOnOpen": {
+          "type": "boolean",
+          "default": false,
+          "description": "Run `aletheore scan` automatically when a file is opened and no scan exists. Off by default: a scan can take tens of seconds on a large repository."
+        },
+        "aletheore.findingsOnSave": {
+          "type": "boolean",
+          "default": true,
+          "description": "Refresh the Problems panel entries for the active file after it is saved."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc -p . --noEmit",
+    "build": "node esbuild.mjs",
+    "compile": "tsc -p . && node esbuild.mjs",
+    "watch": "tsc -p . --watch",
+    "test": "npm run compile && node --test out/test/",
+    "vscode:prepublish": "npm run compile"
+  },
+  "dependencies": {
+    "@toon-format/toon": "4.4.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.14.0",
+    "@types/vscode": "^1.85.0",
+    "esbuild": "^0.24.0",
+    "typescript": "^5.6.0"
+  }
+}

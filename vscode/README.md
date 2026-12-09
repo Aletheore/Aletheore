@@ -1,0 +1,50 @@
+# Aletheore for VS Code
+
+See what the open file affects without leaving the editor. The extension is a
+thin client over the tools Aletheore already ships; it reimplements none of the
+analysis.
+
+| Feature | Command | Transport |
+| --- | --- | --- |
+| Dependents of this file | `Aletheore: Show Dependents of This File` | MCP `aletheore_imported_by` |
+| Tests for this file | `Aletheore: Show Tests for This File` | CLI `aletheore tests-for --json` |
+| Callers of the symbol under the cursor | `Aletheore: Show Callers of Symbol Under Cursor` | MCP `aletheore_calls` |
+| Callees of the symbol under the cursor | `Aletheore: Show Callees of Symbol Under Cursor` | MCP `aletheore_calls` |
+| Findings for this file | `Aletheore: Refresh Findings for This File` (also on save) | MCP `aletheore_static_analysis` + `aletheore_secrets` |
+
+Why MCP for four of the five: the server returns structured answers (path
+lists, call edges with `from`/`to`/`confidence`, findings with severity and
+line), so nothing parses the CLI's human-readable text. `tests-for` has no MCP
+tool yet, and its `--json` output is the same data the text report renders from.
+
+MCP results are TOON-encoded; the extension decodes them with the format's
+reference implementation (`@toon-format/toon`) instead of a local parser.
+
+## Requirements
+
+- `aletheore` on `PATH`, in the workspace's `.venv`, or set
+  `aletheore.executablePath`. Missing CLI: the extension shows the install
+  command and a link, never a stack trace.
+- A scan of the repository. The extension never scans on open unless
+  `aletheore.scanOnOpen` is enabled; without a scan it says so and offers the
+  scan command.
+
+## Settings
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `aletheore.executablePath` | `""` | Explicit path to the `aletheore` executable. |
+| `aletheore.scanOnOpen` | `false` | Scan automatically when a file is opened and no scan exists. |
+| `aletheore.findingsOnSave` | `true` | Refresh the Problems entries for the saved file. |
+
+## Development
+
+```sh
+cd vscode
+npm install
+npm run compile
+npm test        # unit tests (node:test), no display needed
+```
+
+The benchmark that measures this extension lives in
+`benchmarks/vscode-extension/`; its results are in that folder's `RESULTS.md`.

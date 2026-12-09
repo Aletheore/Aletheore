@@ -1,0 +1,206 @@
+/**
+ * Pure payload -> display mapping. Nothing here imports `vscode`, so every
+ * branch is testable with plain node:test and the extension file stays a thin
+ * shell around these functions.
+ *
+ * Shapes are the ones the server and CLI actually return (captured on
+ * aletheore 0.15.0):
+ *   aletheore_imported_by   -> string[]
+ *   aletheore_calls         -> { target?, callers: CallEdge[], callees: CallEdge[], note? }
+ *   aletheore_static_analysis -> { checked, tools_run, tools_skipped, findings: Finding[] }
+ *   aletheore_secrets       -> SecretFinding[] (per file)
+ *   tests-for --json        -> { target, likely[], transitive_only[], all[], signals, coverage, not_covered[] }
+ */
+import * as path from 'node:path';
+
+export interface CallEdge {
+  from?: string;
+  caller?: string;
+  to?: string;
+  callee?: string;
+  confidence?: string;
+}
+
+export interface CallsPayload {
+  target?: string;
+  callers?: CallEdge[];
+  callees?: CallEdge[];
+  note?: string;
+}
+
+export interface Finding {
+  tool?: string;
+  rule_id?: string;
+  severity?: string;
+  type?: string;
+  path?: string;
+  line?: number;
+  message?: string;
+}
+
+export interface SkippedTool {
+  tool?: string;
+  reason?: string;
+}
+
+export interface StaticAnalysisPayload {
+  checked?: boolean;
+  tools_run?: string[];
+  tools_skipped?: SkippedTool[];
+  findings?: Finding[];
+}
+
+export interface SecretFinding extends Finding {
+  secret_type?: string;
+  match?: string;
+}
+
+export interface TestsForPayload {
+  target: string;
+  likely?: string[];
+  transitive_only?: string[];
+  all?: string[];
+  signals?: { direct_imports?: number; naming?: number };
+  coverage?: { changed_since_scan?: string[] };
+  not_covered?: string[];
+}
+
+export interface DiagnosticEntry {
+  line: number;
+  column: number;
+  severity: 'error' | 'warning' | 'info';
+  message: string;
+  source: string;
+}
+
+/** Repository-relative path for an absolute file, with forward slashes. */
+export function toRepoPath(filePath: string, repoPath: string): string {
+  return path.relative(repoPath, filePath).split(path.sep).join('/');
+}
+
+/** A label that stays readable in a quick pick without the repository prefix. */
+export function shortLabel(file: string): string {
+  return file.replace(/^\.\//, '');
+}
+
+export function formatDependents(dependents: string[] | undefined): string[] {
+  const rows = (dependents || []).filter((item) => typeof item === 'string' && item.length > 0);
+  if (rows.length === 0) {
+    return ['No module in the scan imports this file.'];
+  }
+  return rows.map(shortLabel);
+}
+
+function edgeLine(edge: CallEdge, direction: 'caller' | 'callee'): string {
+  const name = direction === 'caller' ? edge.caller : edge.callee;
+  const site = direction === 'caller' ? edge.from : edge.to;
+  const confidence = edge.confidence ? ` [${edge.confidence}]` : '';
+  return `${name || '(anonymous)'} — ${site || '(unknown site)'}${confidence}`;
+}
+
+export function formatCalls(payload: CallsPayload | undefined, direction: 'callers' | 'callees'): string[] {
+  const edges = (direction === 'callers' ? payload?.callers : payload?.callees) || [];
+  const header = payload?.target ? `${direction} of ${payload.target}` : direction;
+  if (edges.length === 0) {
+    return [`${header}: none resolved.`];
+  }
+  return [header, ...edges.map((edge) => edgeLine(edge, direction === 'callers' ? 'caller' : 'callee'))];
+}
+
+export function formatTestsFor(payload: TestsForPayload): string[] {
+  const lines: string[] = [`Tests for ${payload.target}`];
+  const likely = payload.likely || [];
+  const transitive = payload.transitive_only || [];
+  lines.push(`Likely: ${likely.length ? likely.join(', ') : 'none'}`);
+  if (transitive.length > 0) {
+    lines.push(`Transitive only: ${transitive.join(', ')}`);
+  }
+  const direct = payload.signals?.direct_imports ?? 0;
+  const naming = payload.signals?.naming ?? 0;
+  lines.push(`Signals: ${direct} direct import(s), ${naming} naming match(es)`);
+  const changed = payload.coverage?.changed_since_scan || [];
+  if (changed.length > 0) {
+    lines.push(`Changed since the scan: ${changed.join(', ')}`);
+  }
+  if ((payload.not_covered || []).length > 0) {
+    lines.push(`Not covered by the scan: ${(payload.not_covered || []).join(', ')}`);
+  }
+  return lines;
+}
+
+/** Findings whose `path` is this file, comparing repository-relative paths. */
+export function findingsForFile<T extends Finding>(findings: T[] | undefined, repoPathOfFile: string): T[] {
+  const wanted = normalize(repoPathOfFile);
+  return (findings || []).filter((finding) => {
+    const candidate = normalize(finding.path || '');
+    return candidate.length > 0 && candidate === wanted;
+  });
+}
+
+function normalize(value: string): string {
+  return value.replace(/\\/g, '/').replace(/^\.\//, '').trim();
+}
+
+export function severityOf(severity: string | undefined): DiagnosticEntry['severity'] {
+  switch ((severity || '').toLowerCase()) {
+    case 'critical':
+    case 'high':
+    case 'error':
+      return 'error';
+    case 'low':
+    case 'info':
+    case 'note':
+      return 'info';
+    default:
+      return 'warning';
+  }
+}
+
+/**
+ * Static-analysis and secret findings for one file, in the shape the Problems
+ * panel needs. Line 1 of the file becomes line 0 here: VS Code diagnostics are
+ * zero-based, Aletheore's are one-based.
+ */
+export function diagnosticsFor(
+  staticAnalysis: StaticAnalysisPayload | undefined,
+  secrets: SecretFinding[] | undefined,
+  repoPathOfFile: string,
+): DiagnosticEntry[] {
+  const entries: DiagnosticEntry[] = [];
+  for (const finding of findingsForFile(staticAnalysis?.findings, repoPathOfFile)) {
+    entries.push({
+      line: Math.max(0, (finding.line ?? 1) - 1),
+      column: 0,
+      severity: severityOf(finding.severity),
+      message: finding.message || finding.rule_id || 'Aletheore finding',
+      source: `aletheore (${finding.tool || 'static analysis'})`,
+    });
+  }
+  for (const finding of findingsForFile(secrets, repoPathOfFile)) {
+    entries.push({
+      line: Math.max(0, (finding.line ?? 1) - 1),
+      column: 0,
+      severity: 'error',
+      message: `Possible secret: ${finding.secret_type || finding.rule_id || finding.message || 'match'}`,
+      source: 'aletheore (secrets)',
+    });
+  }
+  return entries;
+}
+
+/** What the Problems panel should say when a scanner never ran. */
+export function skippedToolsNote(payload: StaticAnalysisPayload | undefined): string | undefined {
+  const skipped = (payload?.tools_skipped || []).map((item) => item.tool).filter(Boolean);
+  if (!payload?.checked || skipped.length === 0) {
+    return undefined;
+  }
+  return `Aletheore: ${skipped.join(', ')} did not run in this scan, so absence of findings is not proof of safety.`;
+}
+
+export const NO_SCAN_MESSAGE =
+  'No Aletheore scan for this repository yet. Run "Aletheore: Scan This Repository" (a scan of a large repository takes tens of seconds).';
+
+export function missingCliMessage(command: string): string {
+  return `The aletheore CLI was not found (${command}). Install it with "pip install aletheore" `
+    + '(https://pypi.org/project/aletheore/), or set "aletheore.executablePath".';
+}
