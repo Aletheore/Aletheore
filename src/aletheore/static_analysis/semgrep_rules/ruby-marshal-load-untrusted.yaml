@@ -71,6 +71,20 @@ rules:
           - pattern-not: File.new("...", ...).read
           - pattern-not: File.open("...", ...).read
           - pattern-not: open("...", ...).read
+      # A file opened from a non-literal path inside a block: the block
+      # parameter is the opened file, so it and what is read from it are
+      # sources. A literal path stays trusted, as above (#1581).
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  File.open(...) { |$FH, ...| ... }
+              - pattern-inside: |
+                  open(...) { |$FH, ...| ... }
+          - pattern-not-inside: |
+              File.open("...", ...) { |$FH, ...| ... }
+          - pattern-not-inside: |
+              open("...", ...) { |$FH, ...| ... }
+          - pattern: $FH
       # Bare gets/readline read from standard input through ARGF. Semgrep
       # matches a local variable or a parameter with that name too, so a
       # scope that assigns or declares the name stays trusted (#1526).
