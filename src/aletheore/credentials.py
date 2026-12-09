@@ -244,30 +244,45 @@ def _restrict_windows_acl(path: Path) -> None:
     # council/identity.py. A name can be read as something else: a user name
     # that is also the computer's name (user "sam" on a PC named "SAM") makes
     # icacls grant the computer, and the owner can then no longer read their
-    # own credentials. whoami also reports the account actually running this
-    # process, which the user-settable USERNAME env var need not.
+    # own credentials.
     # Bandit B607: pass the paths shutil.which just resolved, not bare names -
     # same pattern as search_index.py's ollama/sh resolution.
-    whoami = shutil.which("whoami")
     icacls = shutil.which("icacls")
-    if not whoami or not icacls:
+    if not icacls:
         return
-    with contextlib.suppress(Exception):
-        who = subprocess.run(
-            [whoami, "/user", "/fo", "csv", "/nh"],
-            capture_output=True,
-            timeout=10,
-            check=True,
-        ).stdout
-        # whoami prints "domain\user","S-1-5-..."; the name may not be ASCII, the SID always is.
-        sid = who.strip().rsplit(b",", 1)[-1].strip(b'" ').decode("ascii", "replace")
-        if re.fullmatch(r"S-1-[0-9-]+", sid):
-            subprocess.run(
-                [icacls, str(path), "/inheritance:r", "/grant:r", f"*{sid}:F"],
+    principal = None
+    # Windows' own whoami: an earlier one on PATH (Git for Windows ships one) does not know /user.
+    system32 = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32")
+    if whoami := shutil.which("whoami", path=system32):
+        with contextlib.suppress(Exception):
+            who = subprocess.run(
+                [whoami, "/user", "/fo", "csv", "/nh"],
                 capture_output=True,
                 timeout=10,
-                check=False,
-            )
+                check=True,
+            ).stdout
+            # whoami prints "domain\user","S-1-5-..."; the name may not be ASCII, the SID always is.
+            sid = who.strip().rsplit(b",", 1)[-1].strip(b'" ').decode("ascii", "replace")
+            if re.fullmatch(r"S-1-[0-9-]+", sid):
+                principal = f"*{sid}"
+    if principal is None:
+        # No SID: fall back to the account name. os.getlogin() asks Windows
+        # for the account actually running this process; USERNAME is an
+        # arbitrary, user-settable env var that can be wrong, spoofed, or
+        # empty (e.g. in a scheduled task).
+        try:
+            principal = os.getlogin()
+        except OSError:
+            principal = os.environ.get("USERNAME")
+        if not principal:
+            return
+    with contextlib.suppress(Exception):
+        subprocess.run(
+            [icacls, str(path), "/inheritance:r", "/grant:r", f"{principal}:F"],
+            capture_output=True,
+            timeout=10,
+            check=False,
+        )
 
 
 def _save_key(provider_name: str, key: str, credentials_path: Path) -> None:
