@@ -1,0 +1,82 @@
+rules:
+  - id: php-unserialize-user-input
+    languages: [php]
+    severity: ERROR
+    metadata:
+      category: security
+      cwe: "CWE-502: Deserialization of Untrusted Data"
+      confidence: MEDIUM
+      references:
+        - https://www.php.net/manual/en/function.unserialize.php
+        - https://owasp.org/www-community/vulnerabilities/Deserialization_of_untrusted_data
+    message: >-
+      Unserializing request data can instantiate attacker-controlled PHP objects.
+      Prefer JSON for untrusted payloads; disabling allowed classes prevents object
+      instantiation, but does not make arbitrary untrusted serialized data safe.
+    mode: taint
+    pattern-sources:
+      - pattern-either:
+          - pattern: $_GET
+          - pattern: $_POST
+          - pattern: $_REQUEST
+          - pattern: $_COOKIE
+          - patterns:
+              - pattern-either:
+                  # Keep the literal pattern for constant propagation.
+                  - pattern: $READ('php://input', ...)
+                  - patterns:
+                      - pattern: $READ($STREAM, ...)
+                      - metavariable-regex:
+                          metavariable: $STREAM
+                          regex: >-
+                            (?i)^(['"])php://input\1$
+              - metavariable-regex:
+                  metavariable: $READ
+                  regex: '(?i)^\\?(file_get_contents|file)$'
+    # file() returns an array, but elements or a joined string remain tainted.
+    # Exclude only the direct array argument to unserialize().
+    pattern-sanitizers:
+      - patterns:
+          - pattern: $FUNC($DATA, ...)
+          - pattern: $FUNC($READ(...), ...)
+          - metavariable-regex:
+              metavariable: $FUNC
+              regex: '(?i)^\\?unserialize$'
+          - metavariable-regex:
+              metavariable: $READ
+              regex: '(?i)^\\?file$'
+          - focus-metavariable: $DATA
+        exact: true
+    pattern-sinks:
+      - patterns:
+          - pattern: $FUNC($DATA, ...)
+          - metavariable-regex:
+              metavariable: $FUNC
+              regex: '(?i)^\\?unserialize$'
+          - pattern-not: $FUNC($DATA, ['allowed_classes' => false])
+          # A variable holding the file() array, passed on directly, is the
+          # same array case as unserialize(file(...)) above.
+          - pattern-not-inside:
+              patterns:
+                - pattern: |
+                    $LINES = $READ(...);
+                    ...
+                    $FUNC($LINES, ...);
+                - metavariable-regex:
+                    metavariable: $READ
+                    regex: '(?i)^\\?file$'
+                # Reassigned or appended to before the call: the value is no
+                # longer just the file() array, so keep reporting it.
+                - pattern-not: |
+                    $LINES = $READ(...);
+                    ...
+                    $LINES = $OTHER;
+                    ...
+                    $FUNC($LINES, ...);
+                - pattern-not: |
+                    $LINES = $READ(...);
+                    ...
+                    $LINES .= $OTHER;
+                    ...
+                    $FUNC($LINES, ...);
+          - focus-metavariable: $DATA

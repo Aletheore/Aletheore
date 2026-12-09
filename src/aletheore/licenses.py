@@ -77,6 +77,10 @@ _WEAK_COPYLEFT_MARKERS = (
 _PERMISSIVE_MARKERS = (
     "mit", "bsd", "apache", "isc", "unlicense", "0bsd", "zlib", "boost",
     "python software foundation", "psf", "python-2.0", "wtfpl", "blueoak",
+    # Public-domain dedications grant everything a permissive license does.
+    # "UNLICENSED" and "SEE LICENSE IN ..." contain neither marker, so they
+    # still come back "unknown".
+    "cc0", "public domain", "public-domain", "publicdomain",
     # Found via ast-pattern/dead-code/licenses overnight benchmark pass,
     # real-repo stress test: neither the 2-clause nor 3-clause BSD license
     # BODY text contains the literal word "bsd" anywhere - it's a purely

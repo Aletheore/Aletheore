@@ -1,0 +1,49 @@
+from pathlib import Path
+
+from aletheore.call_edges import build_call_graph
+
+
+def _graph(tmp_path: Path, files: dict[str, str]):
+    for rel, text in files.items():
+        path = tmp_path / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    return build_call_graph(tmp_path, ["swift"])
+
+
+def _pairs(g):
+    return {(e.caller, e.callee) for e in g.edges}
+
+
+def test_methods_free_functions_and_typed_receivers_resolve(tmp_path):
+    g = _graph(tmp_path, {
+        "A.swift": (
+            "func helper(_ x: Int) -> Int {\n    return x\n}\n\nstruct Other {\n    func go() {}\n}\n\n"
+            "struct Svc {\n    var other: Other\n    func inner() {}\n    func run(_ o: Other) {\n        helper(1)\n        inner()\n        o.go()\n        other.go()\n    }\n}\n"
+        ),
+    })
+    pairs = _pairs(g)
+    assert ("Svc.run", "helper") in pairs and ("Svc.run", "Svc.inner") in pairs and ("Svc.run", "Other.go") in pairs
+
+
+def test_argument_labels_pick_the_overload_and_ambiguity_is_left_out(tmp_path):
+    g = _graph(tmp_path, {
+        "A.swift": "struct S {\n    func put(a: Int) {}\n    func put(b: Int) {}\n    func run() {\n        put(a: 1)\n        put(b: 2)\n        put(c: 3)\n    }\n}\n",
+    })
+    assert {e.callee_line for e in g.edges if e.callee == "S.put"} == {2, 3}
+
+
+def test_constructor_calls_point_at_the_type_and_extension_members_are_found(tmp_path):
+    g = _graph(tmp_path, {
+        "A.swift": "struct K {\n    var a: Int\n}\n\nextension K {\n    func extra() {}\n}\n\nfunc make() {\n    let k = K(a: 1)\n    k.extra()\n}\n",
+    })
+    pairs = _pairs(g)
+    assert ("make", "K.init") in pairs and ("make", "K.extra") in pairs
+    assert {e.callee_line for e in g.edges if e.callee == "K.init"} == {1}
+
+
+def test_subscripts_and_local_closures_are_not_calls(tmp_path):
+    g = _graph(tmp_path, {
+        "A.swift": "struct S {\n    var attributes: [String: Int] = [:]\n    func attributes() -> Int { 1 }\n    func run(go: () -> Void) {\n        _ = attributes[\"a\"]\n        go()\n    }\n}\n",
+    })
+    assert not any(e.caller == "S.run" for e in g.edges)

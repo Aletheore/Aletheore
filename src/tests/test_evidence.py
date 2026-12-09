@@ -39,22 +39,22 @@ def run(repo: Path, *args: str):
     subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
 
 
-def test_evidence_version_is_0_9_0():
-    # Bumped 0.8.1 -> 0.9.0 alongside AIR_JSON_SCHEMA declaring the optional fields added in
-    # the scanner work (cli_version, config_warnings, unreadable_files, ...) - see
+def test_evidence_version_is_0_10_0():
+    # Bumped 0.9.0 -> 0.10.0 alongside the optional repository.call_graph section - see
     # docs/AIR-SCHEMA.md's migration rules (any schema change requires a MINOR bump). This
     # test asserts the exact pin deliberately, so it must move in lockstep with the next
     # schema change too.
-    assert EVIDENCE_VERSION == "0.9.0"
+    assert EVIDENCE_VERSION == "0.10.0"
 
 
 def test_evidence_from_the_previous_additive_minor_is_still_readable():
-    # 0.9.0 only declared optional keys, so evidence written by 0.8.x loads without a rescan.
+    # 0.10.0 only added an optional key, so evidence written by 0.9.x and 0.8.x loads without a rescan.
+    assert is_evidence_version_compatible("0.9.0") is True
     assert is_evidence_version_compatible("0.8.0") is True
     assert is_evidence_version_compatible("0.8.1") is True
     # Anything older, or from a later minor, is still refused.
     assert is_evidence_version_compatible("0.7.0") is False
-    assert is_evidence_version_compatible("0.10.0") is False
+    assert is_evidence_version_compatible("0.11.0") is False
 
 
 def test_a_0_8_evidence_file_loads_under_the_current_schema(tmp_path):

@@ -1,0 +1,64 @@
+"""Resolved symbol-level call edges.
+
+An edge says: this call site, inside this caller, invokes this exact definition. A call
+whose target cannot be pinned to one definition from the source alone is left out and
+counted as unresolved. A name-only match is never an edge, because a wrong arrow looks
+the same as a right one once it is stored.
+
+Every edge carries `confidence`:
+  - "resolved": the target follows from scoping and imports alone.
+  - "inferred": the target also needs a light type step, such as `x = Foo()` then `x.run()`.
+"""
+from __future__ import annotations
+
+import importlib
+
+from .model import CallEdge, CallGraph
+
+__all__ = ["CallEdge", "CallGraph", "build_call_graph"]
+
+
+def build_call_graph(repo_path, languages=None, csharp_defines=(), ignored_paths=None) -> CallGraph:
+    from pathlib import Path
+
+    from . import model
+
+    token = model.IGNORED_PATHS.set(ignored_paths)
+    try:
+        return _build(Path(repo_path), languages, csharp_defines)
+    finally:
+        model.IGNORED_PATHS.reset(token)
+
+
+def _build(repo_path, languages, csharp_defines) -> CallGraph:
+    from pathlib import Path
+
+    repo = Path(repo_path).resolve()
+    graph = CallGraph()
+    wanted = set(languages) if languages else {"python", "go", "typescript", "java", "csharp", "rust", "c", "cpp", "kotlin", "swift"}
+    steps = [
+        ("python", {"python"}, "python", "extract_python"),
+        ("go", {"go"}, "go", "extract_go"),
+        ("typescript", {"typescript", "javascript"}, "typescript", "extract_typescript"),
+        ("java", {"java"}, "java", "extract_java"),
+        ("csharp", {"csharp"}, "csharp", "extract_csharp"),
+        ("rust", {"rust"}, "rust", "extract_rust"),
+        ("c", {"c"}, "c", "extract_c"),
+        ("cpp", {"cpp"}, "cpp", "extract_cpp"),
+        ("kotlin", {"kotlin"}, "kotlin", "extract_kotlin"),
+        ("swift", {"swift"}, "swift", "extract_swift"),
+    ]
+    for language, triggers, module_name, function_name in steps:
+        if not wanted & triggers:
+            continue
+        # One language failing (a parser bug, a file nested too deeply) must not drop the edges of the others.
+        try:
+            module = importlib.import_module(f".{module_name}", __package__)
+            extract = getattr(module, function_name)
+            if language == "csharp":
+                extract(repo, graph, csharp_defines)
+            else:
+                extract(repo, graph)
+        except Exception:  # noqa: BLE001
+            graph.failed_languages.append(language)
+    return graph

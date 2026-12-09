@@ -10,9 +10,10 @@ INVOCATION_TIMEOUT_SECONDS = 600
 
 class OpenCodeAdapter(AgentAdapter):
     name = "opencode"
+    executable = "opencode"
 
     def is_available(self) -> bool:
-        return shutil.which("opencode") is not None
+        return shutil.which(self.executable) is not None
 
     def invoke(self, instruction: str, cwd: str) -> str:
         # Resolved to an absolute path, not the bare "opencode" name: cwd

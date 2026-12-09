@@ -37,7 +37,12 @@
 <p align="center">
   <a href="#quickstart">Run locally</a> ·
   <a href="https://www.aletheore.com/#walkthrough">Watch the walkthrough</a> ·
+  <a href="docs/GLOSSARY.md">Glossary</a> ·
   <a href="#see-the-evidence">Explore the evidence</a>
+</p>
+
+<p align="center">
+  Used by <a href="https://github.com/RustingStudio/RustingStrata">RustingStrata</a>, a pure-Rust inference engine for GGUF models.
 </p>
 
 ## See the workflow
@@ -161,6 +166,10 @@ For clients you configure manually, the server command is `aletheore mcp .`.
 Optional AI answering, semantic indexing, and external tools have their own setup and
 network requirements. See the [MCP guide](src/README.md#aletheore-mcp-path).
 
+The environment variable `ALETHEORE_MCP_ALLOW` limits what the server may do. A value replaces
+the default (`write,network`) instead of adding to it, and uploading evidence needs
+`write,network,external`. See [Tool permissions](src/README.md#tool-permissions) for the values.
+
 ## Check and undo what an agent changes
 
 Shield is a local safety net for AI-written changes in a Git repository. It makes no
@@ -231,6 +240,23 @@ Shield targets macOS, Linux and Windows; CI runs the unit tests and a CLI smoke 
 four hooks and `off` on all three. It has not been run against a real Claude Code session on Windows. See the
 [command reference](src/README.md#aletheore-shield) for options, limits and exit codes.
 
+## Work with your coding agents in a room
+
+Council is a sealed room where people and their coding agents work together. It runs on the
+host's own machine, and in a sealed room the messages, plans and files are encrypted end to
+end. It is part of every install, so there is no extra to add:
+
+```bash
+aletheore council setup    # this device's identity and four safety words
+aletheore council start --repo DIR --host NAME
+```
+
+An @mention can wake a sleeping Claude Code or Codex session so it continues its saved
+conversation, read only; the [usage guide](council/docs/usage.md) shows how.
+Council has not had an independent security review yet, so treat its encryption as unaudited and read the
+[security model](council/docs/security-model.md) before relying on it. The
+[command reference](src/README.md#aletheore-council) lists every command.
+
 ## What you can use
 
 | Surface | Purpose | Start here |
@@ -241,6 +267,7 @@ four hooks and `off` on all three. It has not been run against a real Claude Cod
 | AI audit | Generate a report using a configured coding-agent CLI or API provider | `aletheore audit --help` |
 | Hallbook | Search the bundled coding-agent skill catalog | `aletheore hallbook search "code review"` |
 | Shield | Check and undo what a coding agent changes in a Git repository | `aletheore shield` |
+| Council | A sealed room where people and their coding agents work together | `aletheore council` |
 | Agent context tools | Inspect tool overhead and local context savings | `aletheore tokens meter` |
 | GitHub Action | Report new and resolved findings between a PR's base and head | [Action setup](#run-in-github-actions) |
 | Hosted GitHub App | Run PR reviews and use managed repository features | [Install the app](https://github.com/apps/aletheore/installations/new) |
@@ -253,8 +280,9 @@ context profiles are optional and change which tools that agent can access.
 
 The hosted GitHub App adds PR reviews, managed audits, AIRview architecture pages,
 AI-marked symbol documentation, and endpoint monitoring with source context.
-Availability depends on the selected plan. Free AI reviews are globally rate-limited and
-subject to availability. See [current plans and limits](https://www.aletheore.com/pricing)
+Availability depends on the selected plan. Every installation currently gets up to 20 free
+AI PR reviews a month (each pull request counts once per month, resetting on the 1st, UTC).
+Free reviews also share a global monthly budget, so they can pause for everyone if it runs out. See [current plans and limits](https://www.aletheore.com/pricing)
 rather than relying on a price copied into this README.
 
 [Install the Aletheore GitHub App](https://github.com/apps/aletheore/installations/new)
@@ -279,7 +307,7 @@ jobs:
   evidence:
     runs-on: ubuntu-latest
     steps:
-      - uses: Aletheore/Aletheore@v0.10.2
+      - uses: Aletheore/Aletheore@v0.17.0
         with:
           fail-on-new-secrets: true
 ```
@@ -289,6 +317,31 @@ and layer-convention violations. It runs `scan` and `diff`, rather than an AI au
 The example pins an existing release; review and pin a commit SHA for your own deployment
 policy. Fork PRs can have read-only tokens: comment posting may be unavailable even when
 analysis succeeds. See [Action inputs](action.yml) and the [CLI reference](src/README.md).
+
+To use the diff in a later step, give the Action an `id` and read its `diff-json` output.
+
+```yaml
+steps:
+  - uses: Aletheore/Aletheore@v0.17.0
+    id: evidence
+    with:
+      fail-on-new-vulnerabilities: true
+      fail-on-new-layer-violations: true
+      post-pr-comment: false
+  - name: Read the JSON diff
+    if: ${{ !cancelled() }}
+    env:
+      DIFF_JSON: ${{ steps.evidence.outputs.diff-json }}
+    run: |
+      test -n "$DIFF_JSON" || exit 1
+      printf '%s\n' "$DIFF_JSON" | jq -e .
+```
+
+`fail-on-new-vulnerabilities` makes the step fail on a new dependency vulnerability.
+`fail-on-new-layer-violations` makes it fail on a new layer-convention violation.
+Set `post-pr-comment` to `false` to skip posting the diff as a PR comment.
+To compare other Git refs, set `base-ref` and `head-ref`.
+Set `full` to `true` to return the raw changes in the same `diff-json` output. Both formats are JSON.
 
 </details>
 
@@ -387,6 +440,7 @@ and sample; they do not guarantee the same result on your code.
 
 - [Report a bug or request a feature](https://github.com/Aletheore/Aletheore/issues).
 - Read [CONTRIBUTING.md](CONTRIBUTING.md) to work on the project.
+- See the [CLI troubleshooting guide](docs/TROUBLESHOOTING.md) for common errors.
 - Use [SECURITY.md](SECURITY.md) for vulnerability reports.
 - [Sponsor development](https://github.com/sponsors/ArihantK15).
 
@@ -404,6 +458,16 @@ The hosted application is maintained separately from this public repository.
 
 </details>
 
+## Contributors
+
+Thank you to everyone who has sent a fix, a rule, an adapter, a doc or a bug report. The project is built in the open, and these people are part of it.
+
+<a href="https://github.com/Aletheore/Aletheore/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=Aletheore/Aletheore" alt="Contributors to Aletheore">
+</a>
+
+Want to join them? Start with [CONTRIBUTING.md](CONTRIBUTING.md) and the issues labeled [good first issue](https://github.com/Aletheore/Aletheore/labels/good%20first%20issue).
+
 ## Licensing
 
 
@@ -418,11 +482,9 @@ for internal tooling, as long as you follow the AGPL. The part that matters most
   combination is a covered work depends on the AGPL and the facts of the distribution.
 - Running the unmodified CLI or Action on your own code does not put your code under the AGPL.
 
-If those terms don't fit, for example you want to embed Aletheore in a closed-source product
-or run a modified version as a service without publishing it, a commercial license is
-available. See [COMMERCIAL-LICENSE.md](COMMERCIAL-LICENSE.md), or email
-[arihantkaul@outlook.com](mailto:arihantkaul@outlook.com). The hosted, paid tier is
-[Aletheore AIR](https://aletheore.com).
+Aletheore is available under the AGPL only. If you want to embed it in a closed-source
+product or run a modified version as a service without publishing it, those uses are not
+permitted under these terms. The hosted, paid tier is [Aletheore AIR](https://aletheore.com).
 
 Copyright (C) 2026 Arihant Kaul. See [NOTICE](NOTICE).
 

@@ -130,7 +130,7 @@ def test_audit_runner_resolves_binary_and_validates_exit_status(monkeypatch, tmp
 
 @pytest.mark.parametrize("name,cls", [("claude_code", "ClaudeCodeAdapter"), ("codex_cli", "CodexCliAdapter"),
     ("gemini_cli", "GeminiCliAdapter"), ("grok_build", "GrokBuildAdapter"),
-    ("mistral_vibe", "MistralVibeAdapter"), ("opencode", "OpenCodeAdapter")])
+    ("mistral_vibe", "MistralVibeAdapter"), ("opencode", "OpenCodeAdapter"), ("amp_cli", "AmpCliAdapter"), ("goose", "GooseAdapter")])
 def test_agent_start_errors_are_adapter_errors(monkeypatch, name, cls):
     module = importlib.import_module(f"aletheore.adapters.{name}")
     monkeypatch.setattr(module.shutil, "which", lambda _: sys.executable)
@@ -172,7 +172,7 @@ def test_generated_hooks_use_utf8_exec_arguments(monkeypatch):
     monkeypatch.setattr(sys, "executable", executable)
     hook = python_hook("aletheore.read_guard", "pre")
     assert hook == {"type": "command", "command": executable,
-                    "args": ["-X", "utf8", "-m", "aletheore.read_guard", "pre"]}
+                    "args": ["-X", "utf8", "-P", "-m", "aletheore.read_guard", "pre"]}
 
 
 def test_windows_system_python_finds_scripts_console_entrypoint(monkeypatch, tmp_path):

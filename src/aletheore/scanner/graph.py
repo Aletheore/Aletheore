@@ -27,7 +27,9 @@ from tree_sitter import Language, Node, Parser, Tree
 
 from aletheore.safe_io import read_text_lenient
 from aletheore.repo_config import is_ignored
-from aletheore.scanner.detect import IGNORED_DIRS, _nested_git_roots, git_visible_paths, visible_key
+from aletheore.scanner.csharp_receivers import ReceiverTypes, definitely_not, normalize_type
+from aletheore.scanner.kotlin_members import MemberResolver, collect_classes, member_files
+from aletheore.scanner.detect import IGNORED_DIRS, _nested_git_roots, git_visible_paths, is_ignored_dir_name, visible_key
 
 PY_LANGUAGE = Language(tspython.language())
 JS_LANGUAGE = Language(tsjavascript.language())
@@ -49,6 +51,8 @@ LANGUAGE_BY_EXTENSION = {
     ".js": ("javascript", JS_LANGUAGE),
     ".jsx": ("javascript", JS_LANGUAGE),
     ".ts": ("typescript", TS_LANGUAGE),
+    ".svelte": ("typescript", TS_LANGUAGE),
+    ".vue": ("typescript", TS_LANGUAGE),
     ".tsx": ("typescript", TSX_LANGUAGE),
     ".mjs": ("javascript", JS_LANGUAGE),
     ".cjs": ("javascript", JS_LANGUAGE),
@@ -84,6 +88,13 @@ LANGUAGE_BY_EXTENSION = {
 # were ever "unparseable source").
 KNOWN_SOURCE_EXTENSIONS_WITHOUT_GRAMMAR = {
     ".m", ".mm", ".scala",
+    # Languages the scanner has no grammar for (issue #1370). Without these a
+    # Dart, Elixir, Lua or Zig repository is scanned as if most of it did not
+    # exist, and `unparseable_files` stays empty, so nothing tells the user the
+    # coverage was partial. Only programming languages belong here - a data or
+    # doc extension would make the coverage gap list meaningless.
+    ".dart", ".ex", ".exs", ".lua", ".zig",
+    ".hs", ".clj", ".cljs", ".cljc", ".erl", ".jl",
 }
 
 MAX_SOURCE_FILE_BYTES = 2 * 1024 * 1024
@@ -119,7 +130,7 @@ def _iter_source_files(repo_path: Path, ignored_paths: list[str] | None = None):
         dirnames[:] = [
             d
             for d in dirnames
-            if d not in IGNORED_DIRS
+            if not is_ignored_dir_name(d, rel_dir, visible[1] if visible else None, f"{rel_dir}/{d}" if rel_dir != "." else d, filenames)
             and not is_ignored(f"{rel_dir}/{d}" if rel_dir != "." else d, patterns)
             and (visible is None or visible_key(f"{rel_dir}/{d}" if rel_dir != "." else d) in visible[1])
         ]
@@ -1312,15 +1323,24 @@ def _rust_use_paths(node: Node, source: bytes) -> list[str]:
         prefix = text(prefix_node)
         names: list[str] = []
         for c in list_node.children:
-            if c.type in ("identifier", "self"):
+            if c.type in ("identifier", "self", "scoped_identifier"):
                 names.append(text(c))
             elif c.type in ("scoped_use_list", "use_as_clause", "use_wildcard"):
                 names.extend(_rust_use_paths(c, source))
         return [f"{prefix}::{name}" for name in names]
 
     if node.type == "use_list":
-        # "use {a, b};" - rare, no prefix at all.
-        return [text(c) for c in node.children if c.type in ("identifier", "self")]
+        # "use {a, b};" - no prefix at all. Entries can themselves be groups
+        # ("use { grep_matcher::{A, B}, std::io };"), aliased or wildcard, the
+        # layout rustfmt produces under `imports_layout`; recurse for those so
+        # they are not silently dropped.
+        out: list[str] = []
+        for c in node.children:
+            if c.type in ("identifier", "self", "scoped_identifier"):
+                out.append(text(c))
+            elif c.type in ("scoped_use_list", "use_as_clause", "use_wildcard"):
+                out.extend(_rust_use_paths(c, source))
+        return out
 
     # scoped_identifier, identifier, crate, self, or super used directly.
     return [text(node)]
@@ -1464,6 +1484,18 @@ def _extract_rust(node: Node, source: bytes) -> tuple[list[str], list[dict], lis
                                     else:
                                         imports.append(f"@path:{attr_path}")
                             sibling = sibling.prev_sibling
+            elif n.type == "macro_invocation":
+                # `cfg_net! { pub(crate) mod tcp; pub(crate) mod udp; }`: item-wrapping macros (conditional compilation) leave
+                # their `mod x;` declarations as raw tokens. A literal `mod name;` in the invocation's body is a module
+                # declaration; a `$name` placeholder (inside a macro_rules! body) is not, and is never matched.
+                body = next((c for c in n.children if c.type == "token_tree"), None)
+                if body is not None:
+                    from aletheore.scanner import rust_resolve
+
+                    body_text = rust_resolve.clean_source(source[body.start_byte:body.end_byte].decode(errors="ignore"))  # no comments or strings
+                    declared_in = _rust_inline_mod_names(n, source)
+                    for mod_name in dict.fromkeys(re.findall(r"(?<![\w$])mod\s+([A-Za-z_]\w*)\s*;", body_text)):
+                        imports.append(f"@imod:{'/'.join(declared_in)}|{mod_name}" if declared_in else f"self::{mod_name}")
             elif n.type in ("function_item", "function_signature_item"):
                 name_node = n.child_by_field_name("name")
                 if name_node is not None:
@@ -1522,13 +1554,73 @@ def _rust_crate_src_dir(repo_path: Path, from_file: Path) -> Path:
         root = repo_path.resolve()
     except OSError:
         return repo_path / "src"
+    from_dir = current
+    from aletheore.scanner import rust_resolve
+
     while True:
-        if (current / "Cargo.toml").exists() and (current / "src").is_dir():
-            return current / "src"
+        if (current / "Cargo.toml").exists():
+            # A crate root declared in the manifest outside src/ (`[[bin]] path = "crates/core/main.rs"`): the
+            # deepest such directory that holds this file is the crate's source directory.
+            holders = [
+                Path(d) for d in rust_resolve.manifest_root_dirs(str(current))
+                if Path(d) == from_dir or Path(d) in from_dir.parents
+            ]
+            if holders:
+                return max(holders, key=lambda d: len(d.parts))
+            if (current / "src").is_dir():
+                return current / "src"
         if current == root or current.parent == current:
             break
         current = current.parent
     return repo_path / "src"
+
+
+def _rust_test_target_dir(from_file: Path, rest: list[str]) -> Path | None:
+    """The directory a `crate::` path resolves against for a module of a Cargo test, example or bench target.
+
+    Files directly in `<crate>/tests/`, `examples/` or `benches/` are each their own crate root; a multi-file
+    target is one root (`tests/tests.rs`) that declares its siblings with `mod util;`, and those siblings then
+    write `use crate::util::..`. That root is the sibling that declares the path's first segment, so it is only
+    returned when such a declaration exists (no guessing from names alone).
+    """
+    import re
+    from aletheore.scanner import rust_resolve
+
+    directory = from_file.parent
+    if not rest:
+        return None
+    harness = ("tests", "examples", "benches")
+    # tests/foo.rs (siblings in tests/) or tests/foo/main.rs (siblings in tests/foo/)
+    if directory.name in harness and (directory.parent / "Cargo.toml").is_file():
+        pass
+    elif directory.parent.name in harness and (directory.parent.parent / "Cargo.toml").is_file():
+        pass
+    else:
+        return None
+    wanted = re.compile(rf"\bmod\s+{re.escape(rest[0])}\s*;")
+    as_module = re.compile(rf"\bmod\s+{re.escape(from_file.stem)}\s*;")
+    try:
+        own = rust_resolve.clean_source(from_file.read_text(encoding="utf-8", errors="ignore"))
+    except OSError:
+        own = ""
+    if wanted.search(own):
+        return directory  # the file is its own crate root and declares the module itself
+    try:
+        siblings = sorted(directory.glob("*.rs"))
+    except OSError:
+        return None
+    for sibling in siblings:
+        if sibling == from_file:
+            continue
+        try:
+            text = rust_resolve.clean_source(sibling.read_text(encoding="utf-8", errors="ignore"))
+        except OSError:
+            continue
+        # in a directory of independent test crates, only the root that declares both the module being named and
+        # this file as one of its own modules is this file's crate root
+        if wanted.search(text) and as_module.search(text):
+            return directory
+    return None
 
 
 def _rust_has_any_crate_root(repo_path: Path) -> bool:
@@ -1541,6 +1633,13 @@ def _rust_has_any_crate_root(repo_path: Path) -> bool:
     for cargo in repo_path.glob("*/*/Cargo.toml"):
         if (cargo.parent / "src").is_dir():
             return True
+    from aletheore.scanner import rust_resolve
+
+    # A package whose crate root the manifest puts outside src/ (`[[bin]] path = "crates/core/main.rs"`).
+    for pattern in ("Cargo.toml", "*/Cargo.toml", "*/*/Cargo.toml"):
+        for cargo in repo_path.glob(pattern):
+            if rust_resolve.manifest_root_dirs(str(cargo.parent)):
+                return True
     return False
 
 
@@ -1616,7 +1715,12 @@ def _rust_reexport_targets(
     item = segments[-1]
     if len(segments) < 2 or item in ("*", "self", "super", "crate"):
         return []
-    parent = _resolve_rust_path(repo_path, from_file, "::".join(segments[:-1]))
+    inferred_root = rust_resolve.target_crate_alias(repo_path, from_file, use_path)
+    parent = (
+        _rel(repo_path, inferred_root)
+        if len(segments) == 2 and inferred_root is not None
+        else _resolve_rust_path(repo_path, from_file, "::".join(segments[:-1]))
+    )
     if parent != target_rel:
         return []  # the last segment is itself a module, nothing to look through
     if len(segments) > 2:
@@ -1644,13 +1748,51 @@ def _rust_reexport_targets(
             continue
         if is_glob:
             glob_declared, _ = rust_resolve.module_items(str(Path(repo_path) / resolved))
-            if item not in glob_declared:
+            if item in glob_declared:
+                found.append(resolved)
+            else:
+                # `pub use clap_builder::*;` where that crate's root itself re-exports `Command` from builder/command.rs
+                nested = _rust_reexport_targets(repo_path, target_file, f"{base}::{item}", resolved, depth + 1)
+                if not nested:
+                    continue
+                found.extend(nested)  # the files that define the item, not the re-exporting crate root on the way
                 continue
-            found.append(resolved)
         else:
-            found.append(resolved)
-            found.extend(_rust_reexport_targets(repo_path, target_file, base, resolved, depth + 1))
+            deeper = _rust_reexport_targets(repo_path, target_file, base, resolved, depth + 1)
+            found.extend(deeper or [resolved])  # a module that only re-exports is not a dependency of its own
     return found
+
+
+def _rust_module_reexport_targets(repo_path: Path, from_file: Path, use_path: str) -> list[str]:
+    """`crate::de::Item` / `facade::de::Item` where `de` is no file module of that crate but the crate root
+    re-exports it (`pub use core_lib::de;`, also inside a zero-argument macro): the module file the name really
+    comes from. It is an extra dependency next to the root file the path resolves to (the facade is imported
+    through too). Only the module itself, not the submodules below it. Empty when nothing is re-exported."""
+    from aletheore.scanner import rust_resolve
+
+    segments = use_path.split("::")
+    if len(segments) < 2 or use_path.startswith("@"):
+        return []
+    head, rest = segments[0], segments[1:]
+    if head == "crate":
+        root_file = rust_resolve.crate_root_file(_rust_crate_src_dir(repo_path, from_file))
+    elif head in ("self", "super"):
+        return []
+    else:
+        root_file = rust_resolve.crate_aliases(repo_path, from_file).get(head)
+    if root_file is None or _resolve_rust_module_dir(root_file.parent, rest[0]) is not None:
+        return []  # not a crate, or `rest[0]` is a real module of that crate
+    for reexport in rust_resolve.root_reexports(repo_path, root_file):
+        if reexport.endswith("::*") or "::" not in reexport or reexport.split("::")[-1] != rest[0]:
+            continue
+        resolved = _resolve_rust_path(repo_path, root_file, reexport)
+        if resolved is None or Path(repo_path, resolved) == root_file:
+            continue
+        module_file = Path(resolved)
+        module_name = module_file.parent.name if module_file.name in ("mod.rs", "lib.rs", "main.rs") else module_file.stem
+        if module_name == rest[0]:  # a re-exported module, not a re-exported item that lives in a root file
+            return [resolved]
+    return []
 
 
 def _resolve_rust_path(repo_path: Path, from_file: Path, path: str) -> str | None:
@@ -1688,9 +1830,17 @@ def _resolve_rust_path(repo_path: Path, from_file: Path, path: str) -> str | Non
 
     if head == "crate":
         src_dir = _rust_crate_src_dir(repo_path, from_file)
+        harness_dir = _rust_test_target_dir(from_file, rest)
+        if harness_dir is not None:
+            # A file of a multi-file integration test (`tests/tests.rs` declaring `mod util;`): `crate::` is that
+            # test crate, never the library under src/.
+            target = _walk_rust_segments(harness_dir, rest)
+            if target is not None:
+                return _rel(repo_path, target)
         target = _walk_rust_segments(src_dir, rest)
-        if target is None and rest:
-            # `use crate::Item;` where Item is defined in the crate root file itself.
+        if target is None:
+            # `use crate::Item;` where Item is defined in the crate root file itself (and a bare `crate`, the
+            # prefix of that path, is the root file too).
             target = rust_resolve.crate_root_file(src_dir)
     elif head == "self":
         target = _walk_rust_segments(_rust_module_search_dir(repo_path, from_file), rest)
@@ -1710,6 +1860,11 @@ def _resolve_rust_path(repo_path: Path, from_file: Path, path: str) -> str | Non
         # Names relative to the current module (2018 uniform paths), then a workspace crate named in this
         # package's Cargo.toml (`use serde_core::de::Deserialize`).
         target = _walk_rust_segments(_rust_module_search_dir(repo_path, from_file), segments)
+        # A sibling test/example/bench file is a separate Cargo target, not an implicitly declared module.
+        # Prefer a known crate over that file unless this target declares or aliases the name locally.
+        lib_root = rust_resolve.target_crate_alias(repo_path, from_file, path) if target is not None else None
+        if lib_root is not None:
+            target = _walk_rust_segments(lib_root.parent, rest) or lib_root
         if target is None:
             aliases = rust_resolve.crate_aliases(repo_path, from_file)
             if head in aliases:
@@ -2070,7 +2225,7 @@ def _kotlin_class_file(root: Path, segments: list[str]) -> Path | None:
     )
     for candidate in sorted(directory.glob("*.kt")) + sorted(directory.glob("*.kts")):
         try:
-            if needle.search(candidate.read_text(errors="ignore")):
+            if needle.search(candidate.read_text(errors="ignore", encoding="utf-8")):
                 return candidate
         except OSError:
             continue
@@ -2089,12 +2244,9 @@ def _resolve_kotlin_import(
         return [], False
 
     if is_wildcard:
-        matching_roots = [root for root in source_roots if root.joinpath(*segments).is_dir()]
-        if not matching_roots:
-            return [], False
-        directory = matching_roots[0].joinpath(*segments)
-        files = sorted(directory.glob("*.kt")) + sorted(directory.glob("*.kts"))
-        return files, len(matching_roots) > 1
+        # `import a.b.*` makes every top-level name of a.b visible; it is not a dependency on every file there. The
+        # files whose names this file actually uses are linked by _add_kotlin_name_edges.
+        return [], False
 
     matches = [target for root in source_roots if (target := _kotlin_class_file(root, segments)) is not None]
     if matches:
@@ -2133,11 +2285,56 @@ def _java_source_root_for(file_path: Path, package: str | None) -> Path | None:
     return root
 
 
+@lru_cache(maxsize=16384)
+def _dir_names_at(path: str, stamp: int) -> frozenset[str]:
+    try:
+        return frozenset(os.listdir(path))
+    except OSError:
+        return frozenset()
+
+
+def _dir_names(directory: Path) -> frozenset[str]:
+    """The entry names of a directory, as spelled on disk. Cached per directory modification time, so an edit to the
+    directory (a file added, renamed or removed) is seen on the next call."""
+    try:
+        stamp = os.stat(directory).st_mtime_ns
+    except OSError:
+        return frozenset()
+    return _dir_names_at(str(directory), stamp)
+
+
+def _exact_case_file(root: Path, parts: list[str]) -> Path | None:
+    """`root/parts...` when that file exists spelled exactly so. A case-insensitive filesystem (macOS, Windows) answers
+    yes for `a.java` when the file is `A.java`; the resolvers must not, or the graph would differ from the one a
+    case-sensitive filesystem gives and name a path that is not any scanned file."""
+    current = root
+    for index, part in enumerate(parts):
+        if not part or "\x00" in part:
+            return None
+        if part not in _dir_names(current):
+            return None
+        current = current / part
+        if index == len(parts) - 1:
+            return current if current.is_file() else None
+    return None
+
+
+def _exact_case_dir(root: Path, parts: list[str]) -> Path | None:
+    """The directory `root/parts...`, only when it exists spelled exactly so (see _exact_case_file)."""
+    current = root
+    for part in parts:
+        if not part or "\x00" in part:
+            return None
+        if part not in _dir_names(current):
+            return None
+        current = current / part
+    return current if current.is_dir() else None
+
+
 def _java_class_file(root: Path, segments: list[str]) -> Path | None:
     if not segments:
         return None
-    candidate = root.joinpath(*segments[:-1], f"{segments[-1]}.java")
-    return candidate if candidate.is_file() else None
+    return _exact_case_file(root, [*segments[:-1], f"{segments[-1]}.java"])
 
 
 def _path_closeness(a: Path, b: Path) -> int:
@@ -2221,7 +2418,7 @@ def _resolve_java_import(
         # the same "import the whole package" fan-out Go's package-level
         # imports need.
         matching_roots = _nearest_first(
-            importer, [root for root in source_roots if root.joinpath(*segments).is_dir()], coverage
+            importer, [root for root in source_roots if _exact_case_dir(root, segments) is not None], coverage
         )
         if not matching_roots:
             # `import a.b.Outer.*;` names the nested types of a class, not a package directory.
@@ -2231,7 +2428,18 @@ def _resolve_java_import(
                 coverage,
             )
             return nested[:1], len(nested) > 1
-        return sorted(matching_roots[0].joinpath(*segments).glob("*.java")), len(matching_roots) > 1
+        # The package can live in several source roots (src/main/java and src/test/java both hold
+        # `tools.jackson.core`); a test file sees the main classes too, so an on-demand import covers all of them.
+        # Where two roots hold the same file name the nearest root's file wins and the result is flagged ambiguous.
+        by_name: dict[str, Path] = {}
+        duplicated = False
+        for root in matching_roots:
+            for java_file in sorted(root.joinpath(*segments).glob("*.java")):
+                if java_file.name in by_name:
+                    duplicated = True
+                else:
+                    by_name[java_file.name] = java_file
+        return sorted(by_name.values()), duplicated
 
     matches = _nearest_first(
         importer,
@@ -2326,7 +2534,7 @@ _JAVA_QUALIFIED_RE = re.compile(r"^[a-z_]\w*(?:\.[a-z_]\w*)*\.[A-Z]\w*")
 def _java_inline_qualified_targets(
     root: Node, source: bytes, importer: Path, package_types: dict[str, dict[str, list[Path]]],
     coverage: dict[Path, int] | None,
-) -> list[tuple[Path, bool]]:
+) -> list[tuple[Path, bool | str]]:
     """Files named by a fully qualified type written inline (`org.apache.thrift.TException e`), which needs
     no import. The dotted text must start lower-case, as packages do, and name a top-level type that a scanned
     file declares in exactly that package."""
@@ -2361,7 +2569,7 @@ def _java_same_package_targets(
     explicit_imports: set[str],
     package_types: dict[str, dict[str, list[Path]]],
     refs: tuple[set[str], set[str], set[str]] | None = None,
-) -> list[tuple[Path, bool]]:
+) -> list[tuple[Path, bool | str]]:
     """Files this one depends on without any import: Java needs none for a type of the same package.
 
     Rule (conservative, so a wrong edge stays rarer than a missing one): the file's capitalized identifiers
@@ -2894,8 +3102,77 @@ def _extract_ruby(node: Node, source: bytes) -> tuple[list[tuple[str, str]], lis
     def text(n: Node) -> str:
         return source[n.start_byte:n.end_byte].decode(errors="ignore")
 
+    # top-level `name = <path expression>` assignments with the byte offset they appear at: a use sees only the nearest
+    # assignment before it, and never one inside a method or block (a different variable with the same name)
+    env: dict[str, list[tuple[int, tuple[str, list[str]]]]] = {}
+
+    def normalise(segments: list[str]) -> list[str]:
+        out: list[str] = []
+        for seg in segments:
+            if seg in ("", "."):
+                continue
+            if seg == "..":
+                if out and out[-1] not in ("..", "<file>"):
+                    out.pop()
+                elif out and out[-1] == "<file>":
+                    out.pop()
+                else:
+                    out.append("..")
+            else:
+                out.append(seg)
+        return out
+
+    def eval_path(n: Node) -> tuple[str, list[str]] | None:
+        """A path expression as (anchor, segments): anchor "dir" is relative to the file's directory (`<file>` stands for
+        the file itself, which a later `..` removes), "lit" is a plain relative string. None when it cannot be known."""
+        if n.type == "string":
+            if any(c.type == "interpolation" for c in n.children):
+                return None
+            value = "".join(text(c) for c in n.children if c.type == "string_content")
+            return None if value.startswith("/") else ("lit", [x for x in value.split("/") if x])
+        if n.type == "identifier":
+            name = text(n)
+            if name == "__FILE__":
+                return ("dir", ["<file>"])
+            if name == "__dir__":
+                return ("dir", [])
+            earlier = [value for pos, value in env.get(name, []) if pos < n.start_byte]
+            return earlier[-1] if earlier else None
+        if n.type == "parenthesized_statements" and n.named_child_count == 1:
+            return eval_path(n.named_children[0])
+        if n.type == "call":
+            receiver, method = n.child_by_field_name("receiver"), n.child_by_field_name("method")
+            args_node = n.child_by_field_name("arguments")
+            if receiver is None or method is None or text(receiver) not in ("File", "Pathname") or args_node is None:
+                return None
+            args = [a for a in args_node.children if a.type not in ("(", ")", ",")]
+            name = text(method)
+            values = [eval_path(a) for a in args]
+            if name == "dirname" and len(values) == 1 and values[0] and values[0][0] == "dir":
+                return ("dir", normalise(values[0][1] + [".."]))
+            if name == "join" and values and all(values) and values[0][0] == "dir":
+                return ("dir", normalise([seg for v in values for seg in v[1]]))
+            if name in ("expand_path", "absolute_path", "realpath") and len(values) == 1 and values[0] and values[0][0] == "dir":
+                return ("dir", normalise(values[0][1]))
+            if name in ("expand_path", "absolute_path") and len(values) == 2 and all(values) and values[1][0] == "dir" and values[0][0] == "lit":
+                return ("dir", normalise(values[1][1] + values[0][1]))
+        return None
+
+    def collect_assignments(root: Node):
+        stack = [root]
+        while stack:
+            n = stack.pop()
+            if n.type == "assignment" and n.parent is not None and n.parent.type == "program":
+                left, right = n.child_by_field_name("left"), n.child_by_field_name("right")
+                if left is not None and right is not None and left.type == "identifier":
+                    value = eval_path(right)
+                    if value is not None and value[0] == "dir":
+                        env.setdefault(text(left), []).append((n.start_byte, value))
+            stack.extend(reversed(n.children))
+
     def walk(root: Node):
         # Iterative, not recursive - see _extract_python's walk for why.
+        collect_assignments(root)
         stack = [root]
         while stack:
             n = stack.pop()
@@ -2910,6 +3187,13 @@ def _extract_ruby(node: Node, source: bytes) -> tuple[list[tuple[str, str]], lis
                     if method_name in ("require", "require_relative", "require_all", "autoload"):
                         args_node = n.child_by_field_name("arguments")
                         if args_node is not None:
+                            first = next((a for a in args_node.children if a.type not in ("(", ")", ",")), None)
+                            if method_name in ("require", "require_relative") and first is not None and first.type != "string":
+                                value = eval_path(first)
+                                if value is not None and value[0] == "dir" and value[1] and "<file>" not in value[1]:
+                                    # `require File.join(__dir__, "x")` / `File.expand_path("../x", __FILE__)`: a path
+                                    # anchored on this file, so it resolves like require_relative
+                                    imports.append(("require_relative", "/".join(value[1])))
                             for arg in args_node.children:
                                 if arg.type == "string":
                                     for part in arg.children:
@@ -3112,18 +3396,28 @@ def _extract_php(node: Node, source: bytes) -> tuple[list[tuple[str, str]], list
     return imports, functions, types
 
 
+class _Psr4Map(dict):
+    """prefix -> its first directory (what every existing caller reads), with `.extra[prefix]` holding the further
+    directories the same prefix maps to: composer lets one prefix list several, and `autoload-dev` usually maps the
+    prefix of `autoload` again to a test directory. Keeping only the last one made the real source directory vanish."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.extra: dict[str, list[Path]] = {}
+
+
 def _load_php_psr4_map(repo_path: Path) -> dict[str, Path]:
+    mapping = _Psr4Map()
     composer_json = repo_path / "composer.json"
     if not composer_json.exists():
-        return {}
+        return mapping
     try:
         data = json.loads(read_text_lenient(composer_json))
     except json.JSONDecodeError:
-        return {}
+        return mapping
     if not isinstance(data, dict):
-        return {}
+        return mapping
 
-    mapping: dict[str, Path] = {}
     for section in ("autoload", "autoload-dev"):
         psr4 = data.get(section, {})
         if not isinstance(psr4, dict):
@@ -3131,9 +3425,17 @@ def _load_php_psr4_map(repo_path: Path) -> dict[str, Path]:
         psr4 = psr4.get("psr-4", {})
         if not isinstance(psr4, dict):
             continue
-        for prefix, rel_dir in psr4.items():
-            if isinstance(prefix, str) and isinstance(rel_dir, str):
-                mapping[prefix] = repo_path / rel_dir
+        for prefix, rel_dirs in psr4.items():
+            if not isinstance(prefix, str):
+                continue
+            for rel_dir in rel_dirs if isinstance(rel_dirs, list) else [rel_dirs]:
+                if not isinstance(rel_dir, str):
+                    continue
+                directory = repo_path / rel_dir
+                if prefix not in mapping:
+                    mapping[prefix] = directory
+                elif directory != mapping[prefix] and directory not in mapping.extra.setdefault(prefix, []):
+                    mapping.extra[prefix].append(directory)
     return mapping
 
 
@@ -3162,10 +3464,11 @@ def _resolve_php_use(psr4_map: dict[str, Path], qualified_name: str) -> tuple[Pa
         return None, False
 
     parts = remainder.split("\\")
-    candidate = psr4_map[best_prefix].joinpath(*parts[:-1], f"{parts[-1]}.php")
-    if not candidate.is_file():
-        return None, False
-    return candidate, len(matching_prefixes) > 1
+    for directory in [psr4_map[best_prefix], *getattr(psr4_map, "extra", {}).get(best_prefix, [])]:
+        candidate = directory.joinpath(*parts[:-1], f"{parts[-1]}.php")
+        if candidate.is_file():
+            return candidate, len(matching_prefixes) > 1
+    return None, False
 
 
 def _resolve_php_include(from_file: Path, spec: str) -> Path | None:
@@ -3345,10 +3648,40 @@ def _csharp_return_type(source: bytes, enclosing_node: Node) -> str | None:
     return source[node.start_byte:node.end_byte].decode(errors="ignore").strip()
 
 
-def _extract_csharp(node: Node, source: bytes) -> tuple[list[str], list[dict], list[dict]]:
+def _csharp_is_public(node: Node, source: bytes, is_type: bool = False) -> bool:
+    """Read C# accessibility, including declarations with multiple modifiers."""
+    if _is_nested_in_function(node):
+        return False
+    modifiers = {
+        source[c.start_byte:c.end_byte].decode()
+        for c in node.children
+        if c.type == "modifier"
+    }
+    if "public" in modifiers:
+        return True
+    if modifiers & {"private", "protected", "internal"}:
+        return False
+    if is_type:
+        # Top-level types default to internal; nested types default to private.
+        return False
+    parent = node.parent
+    while parent is not None:
+        if parent.type == "interface_declaration":
+            return True
+        if parent.type in ("class_declaration", "struct_declaration", "record_declaration"):
+            return False
+        parent = parent.parent
+    return False
+
+
+def _extract_csharp(
+    node: Node, source: bytes
+) -> tuple[list[str], list[dict], list[dict], list[dict], list[dict]]:
     imports: list[str] = []
     functions: list[dict] = []
     types: list[dict] = []
+    properties: list[dict] = []
+    fields: list[dict] = []
 
     def text(n: Node) -> str:
         return source[n.start_byte:n.end_byte].decode(errors="ignore")
@@ -3382,9 +3715,38 @@ def _extract_csharp(node: Node, source: bytes) -> tuple[list[str], list[dict], l
                     types.append(_symbol_entry(
                         source, name_node, n,
                         docstring=_leading_csharp_xmldoc(source, n),
-                        is_public=not _is_nested_in_function(n),
+                        is_public=_csharp_is_public(n, source, is_type=True),
                         is_pure_declaration=n.type == "interface_declaration",
                     ))
+            elif n.type == "property_declaration":
+                name_node = n.child_by_field_name("name")
+                if name_node is not None:
+                    properties.append(_symbol_entry(
+                        source, name_node, n,
+                        return_type=(
+                            text(n.child_by_field_name("type"))
+                            if n.child_by_field_name("type") is not None
+                            else None
+                        ),
+                        is_public=_csharp_is_public(n, source),
+                    ))
+            elif n.type == "field_declaration":
+                declaration = next(
+                    (c for c in n.named_children if c.type == "variable_declaration"),
+                    None,
+                )
+                if declaration is not None:
+                    field_type = declaration.child_by_field_name("type")
+                    for declarator in declaration.named_children:
+                        if declarator.type != "variable_declarator":
+                            continue
+                        name_node = declarator.child_by_field_name("name")
+                        if name_node is not None:
+                            fields.append(_symbol_entry(
+                                source, name_node, n,
+                                return_type=text(field_type) if field_type is not None else None,
+                                is_public=_csharp_is_public(n, source),
+                            ))
             elif n.type in ("method_declaration", "constructor_declaration"):
                 name_node = n.child_by_field_name("name")
                 if name_node is not None:
@@ -3392,12 +3754,12 @@ def _extract_csharp(node: Node, source: bytes) -> tuple[list[str], list[dict], l
                         source, name_node, n,
                         docstring=_leading_csharp_xmldoc(source, n),
                         return_type=_csharp_return_type(source, n),
-                        is_public=not _is_nested_in_function(n),
+                        is_public=_csharp_is_public(n, source),
                     ))
             stack.extend(reversed(n.children))
 
     walk(node)
-    return imports, functions, types
+    return imports, functions, types, properties, fields
 
 
 _CSHARP_TYPE_DECLS = (
@@ -3410,6 +3772,7 @@ _CSHARP_TYPE_DECLS = (
 # start in practice, and a wrong edge is worse than a missing one: it invents a
 # dependency the wiki will then explain.
 _CSHARP_MIN_TYPE_NAME = 4
+_CSHARP_USING_STATIC_RE = re.compile(r"\busing\s+static\b")
 
 # Bounded so one file referencing hundreds of types cannot dominate the graph or
 # the importance ranking. Ordered by first appearance, so what survives the cap
@@ -3442,6 +3805,47 @@ _CSHARP_GLOBAL_USING_RE = re.compile(r"^\s*global\s+using\s+(?!static\b)(?:\w+\s
 _CSHARP_EXTENSION_RE = re.compile(r"\b([A-Za-z_]\w*)\s*(<[^>()]*>)?\s*\(\s*this\s+[A-Za-z_]")
 
 
+_CSHARP_TYPE_BODY_DECLS = ("class_declaration", "struct_declaration", "interface_declaration", "enum_declaration",
+                           "record_declaration", "record_struct_declaration", "delegate_declaration")
+_CSHARP_COMMON_MEMBER_NAMES = frozenset({"ToString", "Equals", "GetHashCode", "Dispose", "Count", "Value", "Name", "Items", "Length", "Clear", "Add", "Remove", "Contains", "Reset", "Close", "Open", "Create", "Get", "Set"})
+
+
+def _csharp_partial_facts(type_node: Node, source: bytes) -> dict:
+    """What one part of a `partial` type declares: nested type names and member names (methods, properties, fields,
+    events). A sibling part that names one of them depends on this part."""
+    body = type_node.child_by_field_name("body")
+    nested: set[str] = set()
+    members: set[str] = set()
+    if body is not None:
+        def name_of(node: Node) -> str | None:
+            n = node.child_by_field_name("name")
+            return source[n.start_byte:n.end_byte].decode(errors="ignore") if n is not None else None
+
+        for member in body.children:
+            if member.type in _CSHARP_TYPE_BODY_DECLS:
+                got = name_of(member)
+                if got:
+                    nested.add(got)
+            elif member.type in ("method_declaration", "property_declaration", "event_declaration"):
+                got = name_of(member)
+                if got:
+                    members.add(got)
+            elif member.type in ("field_declaration", "event_field_declaration"):  # an event field's name is a declarator
+                declaration = next((c for c in member.children if c.type == "variable_declaration"), None)
+                for declarator in (declaration.children if declaration is not None else []):
+                    if declarator.type == "variable_declarator":
+                        ident = declarator.child_by_field_name("name") or next((c for c in declarator.children if c.type == "identifier"), None)
+                        if ident is not None:
+                            members.add(source[ident.start_byte:ident.end_byte].decode(errors="ignore"))
+    return {"nested": sorted(nested), "members": sorted(m for m in members if len(m) >= 5 and m not in _CSHARP_COMMON_MEMBER_NAMES)}
+
+
+_CSHARP_TYPE_KIND = {
+    "class_declaration": "class", "struct_declaration": "struct", "interface_declaration": "interface",
+    "enum_declaration": "enum", "record_declaration": "record", "record_struct_declaration": "record",
+}
+
+
 def _csharp_file_summary(root: Node, source: bytes) -> dict:
     """Namespaces this file declares, its TOP-LEVEL types (name -> namespace; nested types are reachable only
     through their outer type), whether it defines extension methods, and its `global using` namespaces."""
@@ -3451,10 +3855,58 @@ def _csharp_file_summary(root: Node, source: bytes) -> dict:
 
     namespaces: list[str] = []
     types: dict[str, str] = {}
+    members: dict[str, dict[str, str]] = {}
+    bases: dict[str, set[str]] = {}
+    partial: dict[str, dict] = {}  # top-level `partial` type name -> {ns, nested, members}
+    nested_partial: set[str] = set()  # "namespace|Outer.Inner" of every nested `partial` type declared in this file
+    arity: dict[str, set[int]] = {}  # top-level type name -> generic arities declared (`Mock` is 0, `Mock<T>` is 1)
+    ext_decls: dict[str, list[dict]] = {}  # extension method name -> [{type, recv, tp}]: containing type, receiver type, type parameters
+    type_kinds: dict[str, str] = {}  # top-level type name -> class / struct / interface / enum / record
+    method_returns: dict[str, dict[str, list[str]]] = {}  # top-level type name -> method name -> declared return types
+    members_sig: dict[str, dict[str, str]] = {}  # the same two tables, externally visible members only: what the cache fingerprint sees
+    returns_sig: dict[str, dict[str, list[str]]] = {}
+
+    def collect_extension_methods(type_node: Node, type_name: str) -> None:
+        body = type_node.child_by_field_name("body")
+        for member in (body.children if body is not None else []):
+            if member.type != "method_declaration":
+                continue
+            method_name = member.child_by_field_name("name")
+            params = member.child_by_field_name("parameters")
+            first = next((prm for prm in (params.children if params is not None else []) if prm.type == "parameter"), None)
+            if method_name is None or first is None or not any(m.type == "modifier" and text(m) == "this" for m in first.children):
+                continue
+            type_children = [child for child in first.children if child.type != "modifier"]
+            recv = type_children[0] if len(type_children) >= 2 else None
+            tparams = member.child_by_field_name("type_parameters")
+            tp_names = [
+                text(next((g for g in tp.children if g.type == "identifier"), tp))
+                for tp in (tparams.children if tparams is not None else []) if tp.type == "type_parameter"
+            ]
+            ext_decls.setdefault(text(method_name), []).append(
+                {"type": type_name, "recv": text(recv) if recv is not None else "", "tp": tp_names,
+                 "ret": text(member.child_by_field_name("returns")) if member.child_by_field_name("returns") is not None else ""}
+            )
+
+    def collect_nested_partial(type_node: Node, ns: str, path: str) -> None:
+        body = type_node.child_by_field_name("body")
+        for member in (body.children if body is not None else []):
+            if member.type not in _CSHARP_TYPE_BODY_DECLS:
+                continue
+            name_node = member.child_by_field_name("name")
+            if name_node is None:
+                continue
+            inner = f"{path}.{text(name_node)}"
+            type_kinds.setdefault(text(name_node), _CSHARP_TYPE_KIND.get(member.type, "other"))
+            if any(m.type == "modifier" and text(m) == "partial" for m in member.children):
+                nested_partial.add(f"{ns}|{inner}")
+            collect_nested_partial(member, ns, inner)
 
     def walk(children, ns: str) -> str:
         for c in children:
-            if c.type.startswith("preproc_"):
+            if c.type.startswith("preproc_") or c.type == "ERROR":
+                # (an ERROR node is what tree-sitter makes of `#if`/`#else` splitting a declaration; its children are
+                # still the declarations it saw, so descend rather than lose the file's namespace and types)
                 # `#if FLAG ... #endif` wraps whole namespaces and types (AutoMapper's Polyfill.cs is entirely
                 # inside one); every branch is indexed, as a compiler configured with that flag would see it.
                 ns = walk(c.children, ns)
@@ -3473,14 +3925,52 @@ def _csharp_file_summary(root: Node, source: bytes) -> dict:
             elif c.type in _CSHARP_TOP_TYPE_DECLS:
                 name_node = c.child_by_field_name("name")
                 if name_node is not None:
-                    types.setdefault(text(name_node), ns)
+                    type_name = text(name_node)
+                    if any(m.type == "modifier" and text(m) == "partial" for m in c.children):
+                        facts = _csharp_partial_facts(c, source)
+                        if type_name in partial:
+                            # the same type declared in several top-level blocks of one file (`#if` / `#else` branches)
+                            merged = partial[type_name]
+                            merged["nested"] = sorted(set(merged["nested"]) | set(facts["nested"]))
+                            merged["members"] = sorted(set(merged["members"]) | set(facts["members"]))
+                        else:
+                            partial[type_name] = {"ns": ns, **facts}
+                    collect_nested_partial(c, ns, type_name)
+                    collect_extension_methods(c, type_name)
+                    type_kinds.setdefault(type_name, _CSHARP_TYPE_KIND.get(c.type, "other"))
+                    type_params = next((child for child in c.children if child.type == "type_parameter_list"), None)
+                    arity.setdefault(type_name, set()).add(
+                        sum(1 for tp in (type_params.children if type_params is not None else []) if tp.type == "type_parameter")
+                    )
+                    types.setdefault(type_name, ns)
+                    members.setdefault(type_name, {}).update(_csharp_value_members(c, source))
+                    for method_name, returned in _csharp_method_returns(c, source).items():
+                        method_returns.setdefault(type_name, {}).setdefault(method_name, []).extend(returned)
+                    members_sig.setdefault(type_name, {}).update(_csharp_value_members(c, source, visible_only=True))
+                    for method_name, returned in _csharp_method_returns(c, source, visible_only=True).items():
+                        returns_sig.setdefault(type_name, {}).setdefault(method_name, []).extend(returned)
+                    bases.setdefault(type_name, set()).update(_csharp_base_names(c, source))
             elif c.type == "declaration_list":
                 walk(c.children, ns)
         return ns
 
     walk(root.children, "")
     decoded = source.decode("utf-8", "ignore")
-    ext_found = _CSHARP_EXTENSION_RE.findall(decoded) if types and "static class" in decoded else []
+    if not namespaces and types and root.has_error:
+        # `#if` branches that split a declaration make tree-sitter drop the `namespace X` node; its text is intact.
+        # Only a single block-scoped or file-scoped namespace is recovered this way, and only when the tree lost it.
+        uncommented = re.sub(r"/\*.*?\*/|//[^\n]*", " ", decoded, flags=re.S)  # a commented-out `namespace X;` is not one
+        found_ns = re.findall(r"(?m)^[ \t]*namespace\s+([A-Za-z_][\w.]*)\s*[{;]?", uncommented)
+        if len(set(found_ns)) == 1:
+            namespaces.append(found_ns[0])
+            for type_name, type_ns in list(types.items()):
+                if type_ns == "":
+                    types[type_name] = found_ns[0]
+            for facts in partial.values():
+                if facts["ns"] == "":
+                    facts["ns"] = found_ns[0]  # keep the partial index in step with the recovered namespace
+    # `public static partial class FooExtensions` is as much a static class as `public static class` is
+    ext_found = _CSHARP_EXTENSION_RE.findall(decoded) if types and re.search(r"\bstatic\s+(?:\w+\s+)*?class\b", decoded) else []
     ext_methods = sorted({name for name, _generic in ext_found})
     ext_generic = sorted({name for name, generic in ext_found if generic})
     return {
@@ -3490,6 +3980,16 @@ def _csharp_file_summary(root: Node, source: bytes) -> dict:
         "ext_generic": ext_generic,
         "ext_ns": next(iter(types.values())) if types else "",
         "global_usings": _CSHARP_GLOBAL_USING_RE.findall(decoded),
+        "members": members,
+        "method_returns": method_returns,
+        "members_sig": members_sig,
+        "returns_sig": returns_sig,
+        "bases": {name: sorted(parents) for name, parents in bases.items()},
+        "partial": partial,
+        "nested_partial": sorted(nested_partial),
+        "arity": {name: sorted(values) for name, values in arity.items()},
+        "ext_decls": ext_decls,
+        "kinds": type_kinds,
     }
 
 
@@ -3507,6 +4007,18 @@ def _csharp_code_identifiers(root: Node, source: bytes) -> list[str]:
             name_node = n.child_by_field_name("name")
             stack.extend(reversed([c for c in n.children if name_node is None or c.id != name_node.id]))
             continue
+        if n.type == "attribute":
+            # `[JsonProperty]` binds to `JsonPropertyAttribute`: the attribute's own name also counts with the suffix
+            name_node = n.child_by_field_name("name") or (n.children[0] if n.children else None)
+            if name_node is not None:
+                last = name_node
+                while last.type in ("qualified_name", "alias_qualified_name") and last.children:
+                    last = last.children[-1]
+                if last.type == "identifier":
+                    attr = source[last.start_byte:last.end_byte].decode(errors="ignore") + "Attribute"
+                    if attr not in seen:
+                        seen.add(attr)
+                        out.append(attr)
         if n.type == "identifier":
             text = source[n.start_byte:n.end_byte].decode(errors="ignore")
             if text not in seen:
@@ -3515,6 +4027,105 @@ def _csharp_code_identifiers(root: Node, source: bytes) -> list[str]:
             continue
         stack.extend(reversed(n.children))
     return out
+
+
+_CSHARP_DECLARING_NODES = {
+    "variable_declarator", "parameter", "property_declaration", "method_declaration", "local_function_statement",
+    "enum_member_declaration", "type_parameter", "catch_declaration", "single_variable_designation",
+    "declaration_pattern", "foreach_statement", "event_field_declaration", "delegate_declaration",
+}
+
+
+def _csharp_name_uses(root: Node, source: bytes) -> dict[str, dict]:
+    """How each identifier is used in the code of one file, from the grammar alone (no type information):
+
+    kinds: "call" = the called name of `x.Name(...)` (a method group, never a type), "static" = the left side of
+    `Name.Member`, "generic" = `Name<...>`, "new" = `new Name(...)`, "decl" = the type of a declaration or
+    parameter, "other" = anything else; arities: the generic arity at each use (`Mock<T>` is 1, `Mock` is 0);
+    declared: the name is also declared here as a variable, parameter, member or type parameter."""
+    uses: dict[str, dict] = {}
+
+    def entry(name: str) -> dict:
+        return uses.setdefault(name, {"kinds": set(), "arities": set(), "declared": False})
+
+    def text(n: Node) -> str:
+        return source[n.start_byte:n.end_byte].decode(errors="ignore")
+
+    def is_call_name(n: Node) -> bool:
+        parent = n.parent
+        if parent is None or parent.type != "member_access_expression":
+            return False
+        name_node = parent.child_by_field_name("name")
+        if name_node is None or name_node.id != n.id:
+            return False
+        grand = parent.parent
+        if grand is None or grand.type != "invocation_expression":
+            return False
+        func = grand.child_by_field_name("function")
+        return func is not None and func.id == parent.id
+
+    stack = [root]
+    while stack:
+        n = stack.pop()
+        if n.type == "using_directive":
+            continue
+        if n.type in ("namespace_declaration", "file_scoped_namespace_declaration"):
+            name_node = n.child_by_field_name("name")
+            stack.extend(reversed([c for c in n.children if name_node is None or c.id != name_node.id]))
+            continue
+        if n.type == "generic_name":
+            ident = next((c for c in n.children if c.type == "identifier"), None)
+            args = next((c for c in n.children if c.type == "type_argument_list"), None)
+            if ident is not None:
+                count = 0
+                if args is not None:
+                    parts = [c for c in args.children if c.type not in ("<", ">", ",")]
+                    commas = sum(1 for c in args.children if c.type == ",")
+                    count = len(parts) if parts else commas + 1  # `Mock<>` (unbound) has only commas
+                item = entry(text(ident))
+                item["arities"].add(count)
+                item["kinds"].add("call" if is_call_name(ident) or (n.parent is not None and n.parent.type == "member_access_expression" and is_call_name(n)) else "generic")
+            for c in n.children:
+                if c.type == "type_argument_list":
+                    stack.append(c)
+            continue
+        if n.type == "identifier":
+            parent = n.parent
+            name = text(n)
+            item = entry(name)
+            if parent is not None and parent.type in _CSHARP_DECLARING_NODES and (
+                (parent.child_by_field_name("name") is not None and parent.child_by_field_name("name").id == n.id)
+                or parent.type in ("type_parameter", "single_variable_designation")
+            ):
+                item["declared"] = True
+            elif is_call_name(n):
+                item["kinds"].add("call")
+                item["arities"].add(0)
+            elif parent is not None and parent.type == "invocation_expression" and (
+                parent.child_by_field_name("function") is not None and parent.child_by_field_name("function").id == n.id
+            ):
+                item["kinds"].add("plain_call")  # `Name(...)` with no receiver: never an extension call, never a type
+                item["arities"].add(0)
+            elif parent is not None and parent.type == "member_access_expression" and (
+                parent.child_by_field_name("expression") is not None and parent.child_by_field_name("expression").id == n.id
+            ):
+                item["kinds"].add("static")
+                item["arities"].add(0)
+            elif parent is not None and parent.type == "object_creation_expression":
+                item["kinds"].add("new")
+                item["arities"].add(0)
+            elif parent is not None and parent.type in (
+                "variable_declaration", "parameter", "typeof_expression", "cast_expression", "as_expression",
+                "is_expression", "array_type", "nullable_type", "base_list",
+            ):
+                item["kinds"].add("decl")
+                item["arities"].add(0)
+            else:
+                item["kinds"].add("other")
+                item["arities"].add(0)
+            continue
+        stack.extend(reversed(n.children))
+    return uses
 
 
 _PROJECT_XML_MAX_BYTES = 2 * 1024 * 1024
@@ -3604,9 +4215,71 @@ def _build_csharp_index(repo_path: Path, summaries: dict[Path, dict]) -> dict:
         name for name, owners in ext_generic_owners.items()
         if len(name) < _CSHARP_MIN_TYPE_NAME and len(ext_owners.get(name, ())) == 1
     }
+    nested_partial_owners: dict[str, set[Path]] = {}
+    for path, summary in summaries.items():
+        for key in summary.get("nested_partial", ()):
+            nested_partial_owners.setdefault(key, set()).add(path)
+    partial_owners: dict[tuple[str, str], set[Path]] = {}
+    for path, summary in summaries.items():
+        for type_name, facts in summary.get("partial", {}).items():
+            partial_owners.setdefault((facts["ns"], type_name), set()).add(path)
+    ext_returns: dict[str, str] = {}
+    ext_return_seen: dict[str, set[str]] = {}
+    for summary in summaries.values():
+        for method, decls in summary.get("ext_decls", {}).items():
+            for decl in decls:
+                ret = normalize_type(decl.get("ret", ""))
+                if ret and ret not in ("void", "var") and ret not in decl.get("tp", ()):
+                    ext_return_seen.setdefault(method, set()).add(ret)
+                else:
+                    ext_return_seen.setdefault(method, set()).add("")  # unknown or generic: no single type
+    for method, rets in ext_return_seen.items():
+        if len(rets) == 1 and "" not in rets:
+            ext_returns[method] = next(iter(rets))
+    member_types: dict[str, dict[str, str]] = {}  # type -> property/field -> its type; "" when files disagree
+    returned_types: dict[str, dict[str, str]] = {}  # type -> method -> its return type; "" when overloads differ
+    for summary in summaries.values():
+        for type_name, table in summary.get("members", {}).items():
+            merged = member_types.setdefault(type_name, {})
+            for member, declared in table.items():
+                merged[member] = declared if merged.get(member, declared) == declared else ""
+        for type_name, table in summary.get("method_returns", {}).items():
+            merged = returned_types.setdefault(type_name, {})
+            for method, declared_list in table.items():
+                for declared in declared_list:
+                    merged[method] = declared if merged.get(method, declared) == declared else ""
+    kinds: dict[str, str] = {}
+    conflicting: set[str] = set()
+    base_names: dict[str, set[str]] = {}
+    for summary in summaries.values():
+        for type_name, kind in summary.get("kinds", {}).items():
+            if kinds.setdefault(type_name, kind) != kind:
+                conflicting.add(type_name)
+        for type_name, parents in summary.get("bases", {}).items():
+            base_names.setdefault(type_name, set()).update(parents)
+    for type_name in conflicting:
+        kinds.pop(type_name, None)  # the same simple name is a different kind of type in different files: do not guess
+    ancestor_cache: dict[str, set[str]] = {}
+
+    def ancestors(type_name: str) -> set[str]:
+        """Every base type name (transitively, by simple name) a repo type lists."""
+        if type_name in ancestor_cache:
+            return ancestor_cache[type_name]
+        ancestor_cache[type_name] = set()  # a cycle terminates here
+        found: set[str] = set()
+        for parent in base_names.get(type_name, ()):
+            found.add(parent)
+            found |= ancestors(parent)
+        ancestor_cache[type_name] = found
+        return found
+
     return {
         "files": summaries, "project_of": project_of, "visible": visible,
         "global_usings": global_usings, "ext_owners": ext_owners, "ext_short_generic": ext_short_generic,
+        "partial_owners": partial_owners,
+        "nested_partial_owners": nested_partial_owners,
+        "kinds": kinds, "ancestors": ancestors, "ext_returns": ext_returns,
+        "member_types": member_types, "returned_types": returned_types,
     }
 
 
@@ -3631,8 +4304,46 @@ def _csharp_visibility_scope(importer: Path, index: dict, usings: list[str] | No
     return {"chain": chain, "imported": imported}
 
 
+def _csharp_extension_winners(
+    chosen: list[Path], name: str, use: dict | None, receivers: ReceiverTypes, index: dict
+) -> list[Path]:
+    """Of the files declaring an extension method `name`, those a call `x.name(...)` can bind to.
+
+    The compiler picks one overload per call: those whose `this` type accepts the receiver are applicable, and an
+    overload declared on exactly the receiver's type beats the rest (`"s".Humanize()` binds `Humanize(this string)`,
+    not `Humanize<T>(this IEnumerable<T>)`). The result is the union over the calls in the file. Anything not decided by
+    the grammar (a receiver of unknown type, a name that is also a type or used outside a call) keeps every file."""
+    if use is None or use["kinds"] - {"call"}:
+        return chosen
+    recvs = receivers.calls.get(name)
+    if not recvs or any(r is None for r in recvs):
+        return chosen  # some call has a receiver we cannot type, and it could bind to any of them
+    files = index["files"]
+    decided: list[Path] = []
+    undecided: list[Path] = []
+    for owner in chosen:
+        facts = files.get(owner) or {}
+        if name in facts.get("types", {}) or not facts.get("ext_decls", {}).get(name):
+            undecided.append(owner)  # a type of that name, or overloads we did not see: leave it to the other rules
+        else:
+            decided.append(owner)
+    keep: set[Path] = set(undecided)
+    for recv in recvs:
+        applicable: list[Path] = []
+        exact: list[Path] = []
+        for owner in decided:
+            decls = files[owner]["ext_decls"][name]
+            if any(not definitely_not(recv, d["recv"], set(d.get("tp", ())), index["kinds"], index["ancestors"]) for d in decls):
+                applicable.append(owner)
+            if any(normalize_type(d["recv"]) == normalize_type(recv) for d in decls):
+                exact.append(owner)
+        keep.update(exact or applicable)
+    return [owner for owner in chosen if owner in keep]
+
+
 def _csharp_visible_owners(
-    name: str, owners: set[Path], importer: Path, index: dict, scope: dict, text: str
+    name: str, owners: set[Path], importer: Path, index: dict, scope: dict, text: str,
+    arities: set[int] | None = None,
 ) -> list[Path]:
     """The declaring files of `name` the importer can reach (see _csharp_type_reference_targets)."""
     best_rank: tuple[int, int] | None = None
@@ -3642,6 +4353,11 @@ def _csharp_visible_owners(
             continue
         owner_info = index["files"].get(owner) or {"types": {}, "ext_methods": []}
         ns = owner_info["types"].get(name)
+        if ns is not None and arities:
+            # `Mock<T>` and `Mock` are different types: a use with generic arity 1 does not name the arity-0 `Mock`
+            declared_arity = owner_info.get("arity", {}).get(name)
+            if declared_arity and not (set(declared_arity) & arities):
+                ns = None
         if ns is None and name in owner_info["ext_methods"]:
             ns = owner_info["ext_ns"]
         if ns is None:
@@ -3661,6 +4377,166 @@ def _csharp_visible_owners(
     return best
 
 
+def _csharp_simple_type_name(node: Node | None, source: bytes) -> str:
+    """`Foo`, `Foo<T>`, `A.B.Foo`, `Foo?` -> `Foo` (the last simple name); "" when it cannot be read."""
+    while node is not None:
+        if node.type == "identifier":
+            return source[node.start_byte:node.end_byte].decode(errors="ignore")
+        if node.type == "qualified_name":
+            node = node.child_by_field_name("name") or (node.children[-1] if node.children else None)
+        elif node.type in ("generic_name", "nullable_type", "array_type", "pointer_type"):
+            node = next((c for c in node.children if c.type in ("identifier", "qualified_name", "generic_name")), None)
+        else:
+            return ""
+    return ""
+
+
+def _csharp_member_visible(member: Node, type_node: Node, source: bytes) -> bool:
+    """Whether another file can observe the member: public, internal or protected, or any member of an interface.
+    A member with no modifier in a class or struct is private."""
+    if type_node.type == "interface_declaration":
+        return True
+    return any(
+        c.type == "modifier" and source[c.start_byte:c.end_byte].decode(errors="ignore") in ("public", "internal", "protected")
+        for c in member.children
+    )
+
+
+def _csharp_value_members(type_node: Node, source: bytes, visible_only: bool = False) -> dict[str, str]:
+    """Properties and fields declared directly in a type body: name -> simple name of its declared type ("" unknown).
+    Methods are left out: a call never makes a name stand for a type."""
+    body = type_node.child_by_field_name("body")
+    out: dict[str, str] = {}
+    if body is None:
+        return out
+    for member in body.children:
+        if visible_only and member.type in ("property_declaration", "field_declaration") and not _csharp_member_visible(member, type_node, source):
+            continue
+        if member.type == "property_declaration":
+            name = member.child_by_field_name("name")
+            if name is not None:
+                out[source[name.start_byte:name.end_byte].decode(errors="ignore")] = _csharp_simple_type_name(
+                    member.child_by_field_name("type"), source
+                )
+        elif member.type == "field_declaration":
+            declaration = next((c for c in member.children if c.type == "variable_declaration"), None)
+            if declaration is None:
+                continue
+            declared = _csharp_simple_type_name(declaration.child_by_field_name("type"), source)
+            for declarator in declaration.children:
+                if declarator.type != "variable_declarator":
+                    continue
+                name = declarator.child_by_field_name("name") or next(
+                    (c for c in declarator.children if c.type == "identifier"), None
+                )
+                if name is not None:
+                    out[source[name.start_byte:name.end_byte].decode(errors="ignore")] = declared
+    return out
+
+
+def _csharp_method_returns(type_node: Node, source: bytes, visible_only: bool = False) -> dict[str, list[str]]:
+    """Methods declared directly in a type body: name -> simple names of their declared return types ("" when the
+    return type is `void`, a method type parameter, or not a plain type name)."""
+    body = type_node.child_by_field_name("body")
+    out: dict[str, list[str]] = {}
+    if body is None:
+        return out
+    for member in body.children:
+        if member.type != "method_declaration" or (visible_only and not _csharp_member_visible(member, type_node, source)):
+            continue
+        name = member.child_by_field_name("name")
+        returns = member.child_by_field_name("returns")
+        if name is None or returns is None:
+            continue
+        declared = _csharp_simple_type_name(returns, source)
+        tparams = member.child_by_field_name("type_parameters")
+        generic = {
+            source[g.start_byte:g.end_byte].decode(errors="ignore")
+            for tp in (tparams.children if tparams is not None else []) if tp.type == "type_parameter"
+            for g in tp.children if g.type == "identifier"
+        }
+        if declared in generic or declared == "void":
+            declared = ""
+        out.setdefault(source[name.start_byte:name.end_byte].decode(errors="ignore"), []).append(declared)
+    return out
+
+
+def _csharp_base_names(type_node: Node, source: bytes) -> set[str]:
+    base_list = next((c for c in type_node.children if c.type == "base_list"), None)
+    if base_list is None:
+        return set()
+    names = {_csharp_simple_type_name(c, source) for c in base_list.children if c.type not in (":", ",")}
+    return {n for n in names if n}
+
+
+_CSHARP_TYPE_CONTEXT_PARENTS = frozenset({
+    "object_creation_expression", "variable_declaration", "parameter", "type_argument_list", "base_list", "attribute",
+    "cast_expression", "typeof_expression", "nullable_type", "array_type", "generic_name", "qualified_name",
+    "type_parameter_constraint", "type_constraint", "as_expression", "is_expression", "declaration_pattern",
+    "default_expression", "property_declaration", "method_declaration", "local_function_statement",
+    "delegate_declaration", "event_field_declaration", "conversion_operator_declaration", "operator_declaration",
+    "catch_declaration", "foreach_statement", "implicit_object_creation_expression", "constructor_constraint",
+    "tuple_element", "pointer_type", "ref_type", "type_pattern", "recursive_pattern", "indexer_declaration",
+})
+
+
+def _csharp_type_context_names(root: Node, source: bytes) -> set[str]:
+    """Identifiers that appear where only a type can stand (`new X()`, `X field`, `List<X>`, `: X`, `(X)e`): there a
+    member of the same name is not in play, so the name is a type reference."""
+    out: set[str] = set()
+    stack = [root]
+    while stack:
+        n = stack.pop()
+        if n.type == "identifier" and n.parent is not None and n.parent.type in _CSHARP_TYPE_CONTEXT_PARENTS:
+            parent = n.parent
+            # the declared NAME of a property/method/parameter is not a type use; its `type` child is
+            name_node = parent.child_by_field_name("name")
+            if name_node is None or name_node.id != n.id:
+                out.add(source[n.start_byte:n.end_byte].decode(errors="ignore"))
+        stack.extend(n.children)
+    return out
+
+
+def _csharp_shadowing_members(importer: Path, index: dict) -> set[str]:
+    """Names of properties/fields visible in the importer's own types and their base types (followed by simple
+    name, to a fixed depth). A simple name in an expression binds to such a member before any type. A member whose
+    declared type has the same name (`Foo Foo`) is not listed: the name may then mean the type too."""
+    summaries = index["files"]
+    info = summaries.get(importer) or {}
+    members_of = index.setdefault("members_of", {})
+    bases_of = index.setdefault("bases_of", {})
+    if not members_of and not bases_of:
+        for summary in summaries.values():
+            for type_name, found in (summary.get("members") or {}).items():
+                members_of.setdefault(type_name, []).append(found)  # one map per declaring file
+            for type_name, parents in (summary.get("bases") or {}).items():
+                bases_of.setdefault(type_name, set()).update(parents)
+        members_of.setdefault("", [])  # marks the maps as built even when empty
+    shadow: set[str] = set()
+    pending = list((info.get("types") or {}).keys())
+    visited_is_own = {name: True for name in pending}
+    visited: set[str] = set()
+    for _ in range(8):
+        next_round: list[str] = []
+        for type_name in pending:
+            if type_name in visited:
+                continue
+            visited.add(type_name)
+            declarations = members_of.get(type_name, [])
+            own = (info.get("members") or {}).get(type_name)
+            if own is not None and visited_is_own.get(type_name):
+                declarations = [own]  # the importer's own type: its own declaration, not a same-named type elsewhere
+            for member, declared_type in (declarations[0] if declarations else {}).items():
+                # a type name declared in several files (namespaces): count a member only if every declaration has it
+                if declared_type != member and all(member in other and other[member] != member for other in declarations):
+                    shadow.add(member)
+            next_round.extend(bases_of.get(type_name, ()))
+        pending = next_round
+        if not pending:
+            break
+    return shadow
+
+
 def _csharp_type_reference_targets(
     source: bytes,
     own_types: set[str],
@@ -3669,7 +4545,7 @@ def _csharp_type_reference_targets(
     index: dict | None = None,
     usings: list[str] | None = None,
     tree_root: Node | None = None,
-) -> list[tuple[Path, bool]]:
+) -> list[tuple[Path, bool | str]]:
     """Files this one depends on by *naming their types*, not by importing them.
 
     With `index` (see _build_csharp_index) the owners of a name are filtered by what the importing file can
@@ -3701,18 +4577,95 @@ def _csharp_type_reference_targets(
         names = _csharp_code_identifiers(tree_root, source)
     else:
         names = (m.group(0) for m in _IDENTIFIER_RE.finditer(text))
+    if scope is not None and tree_root is not None:
+        # The parts of one `partial` type are one type to the compiler. A part depends on a sibling part when it names
+        # a type nested in it (exact) or calls/reads a member it declares (a name-only guess, so inferred).
+        used = set(_csharp_code_identifiers(tree_root, source))
+        own_facts = index["files"].get(importer) or {}
+        for key in own_facts.get("nested_partial", ()):
+            # a nested `partial` type declared in several files is one type: this part depends on the others when it
+            # names the type beyond its own declaration
+            inner_name = key.rsplit(".", 1)[-1]
+            if len(re.findall(rf"\b{re.escape(inner_name)}\b", text)) >= 2:
+                for other in sorted(index["nested_partial_owners"].get(key, ())):
+                    if other != importer and _csharp_project_sees(index, importer, other):
+                        referenced.append((other, False))
+        for type_name, facts in own_facts.get("partial", {}).items():
+            peers = [
+                other for other in sorted(index["partial_owners"].get((facts["ns"], type_name), ()))
+                if other != importer and _csharp_project_sees(index, importer, other)
+            ]
+            if not peers:
+                continue
+            own_members = set(facts["members"]) | set(facts["nested"])
+            sibling_members: set[str] = set()
+            sibling_nested: set[str] = set()
+            for other in peers:
+                sibling_members |= set(index["files"][other]["partial"][type_name]["members"])
+                sibling_nested |= set(index["files"][other]["partial"][type_name]["nested"])
+            # Using any member of the type (declared here or in a sibling part) is a use of the whole type, which the
+            # compiler resolves to every part. A member declared in this very file counts only when it appears beyond
+            # its declaration. Names alone cannot prove a binding, so member-based links are inferred.
+            names_type = len(re.findall(rf"\b{re.escape(type_name)}\b", text)) >= 2
+            nested_used = bool(used & (sibling_nested - own_members))
+            member_used = bool(used & (sibling_members - own_members)) or any(
+                len(re.findall(rf"\b{re.escape(name)}\b", text)) >= 2 for name in facts["members"]
+            )
+            for other in peers:
+                if names_type or nested_used:
+                    referenced.append((other, False))
+                elif member_used:
+                    referenced.append((other, "inferred"))
+    uses = _csharp_name_uses(tree_root, source) if scope is not None and tree_root is not None else None
+    receivers: ReceiverTypes | None = None
+    shadowing: set[str] = set()
+    type_context: set[str] = set()
+    if scope is not None and tree_root is not None:
+        shadowing = _csharp_shadowing_members(importer, index)
+        if shadowing:
+            type_context = _csharp_type_context_names(tree_root, source)
     for name in names:
         if name in seen or name in own_types:
             continue
+        if name in shadowing and name not in type_context:
+            continue  # binds to an inherited or own member, not to the type of that name
+        use = uses.get(name) if uses is not None else None
+        if use is not None and not use["kinds"]:
+            continue  # the name is only declared in this file (a method, property or variable), never used
+        if use is not None and use["kinds"] == {"plain_call"} and not _CSHARP_USING_STATIC_RE.search(text):
+            continue  # only ever called without a receiver: binds to a method in scope, not to an extension or a type
+        short_type = False
+        short_ext = False
         if len(name) < _CSHARP_MIN_TYPE_NAME:
-            # only a unique generic extension called with explicit type arguments (see _build_csharp_index)
-            if (
+            # A short name is a type only where the grammar says so (`It.IsAny()`, `Foo<T>`, `new It()`, a declared
+            # type) and nothing in this file declares it as a variable, parameter, member or type parameter.
+            short_type = (
+                scope is not None and use is not None and len(name) >= 2 and not use["declared"]
+                and bool(use["kinds"] & {"static", "generic", "new", "decl"})
+            )
+            # or an extension method every call of which has a receiver of a known repo type that one overload is declared on
+            # exactly (an instance method of that type with the same name would win, so the edge is only inferred)
+            if not short_type and scope is not None and use is not None and use["kinds"] == {"call"} and index["ext_owners"].get(name):
+                if receivers is None and tree_root is not None:
+                    receivers = ReceiverTypes(tree_root, source, index["kinds"], index["ext_returns"], index)
+                recvs = receivers.calls.get(name) if receivers is not None else None
+                if recvs and all(r is not None for r in recvs):
+                    typed = {normalize_type(r) for r in recvs}
+                    short_ext = any(
+                        normalize_type(d["recv"]) in typed and normalize_type(d["recv"]) in index["kinds"]
+                        for owner in index["ext_owners"][name]
+                        for d in (index["files"].get(owner) or {}).get("ext_decls", {}).get(name, ())
+                    )
+            # or a unique generic extension called with explicit type arguments (see _build_csharp_index)
+            if not short_type and not short_ext and (
                 scope is None
                 or name not in index["ext_short_generic"]
                 or not re.search(r"\.\s*" + re.escape(name) + r"\s*<[^>()]*>\s*\(", text)
             ):
                 continue
-        owners = type_owners.get(name) if len(name) >= _CSHARP_MIN_TYPE_NAME else None
+        owners = type_owners.get(name) if len(name) >= _CSHARP_MIN_TYPE_NAME or short_type else None
+        if use is not None and use["kinds"] and use["kinds"] <= {"call"}:
+            owners = None  # only ever the called name of `x.Name(...)`: a method group, not a type
         if scope is not None:
             # an extension method is "owned" by the file that declares it and reached by calling it by name
             owners = (owners or set()) | index["ext_owners"].get(name, set())
@@ -3720,9 +4673,17 @@ def _csharp_type_reference_targets(
             continue
         seen.add(name)
         if scope is not None:
-            chosen = _csharp_visible_owners(name, owners, importer, index, scope, text)
+            chosen = _csharp_visible_owners(
+                name, owners, importer, index, scope, text, use["arities"] if use is not None else None
+            )
+            if receivers is None and tree_root is not None and any(
+                name in (index["files"].get(o) or {}).get("ext_decls", {}) for o in chosen
+            ):
+                receivers = ReceiverTypes(tree_root, source, index["kinds"], index["ext_returns"], index)
+            if receivers is not None:
+                chosen = _csharp_extension_winners(chosen, name, use, receivers, index)
             for owner in chosen:
-                referenced.append((owner, len(chosen) > 1))
+                referenced.append((owner, "inferred" if short_ext else len(chosen) > 1))
             if len(referenced) >= _CSHARP_MAX_TYPE_EDGES:
                 break
             continue
@@ -4059,7 +5020,7 @@ def _resolve_python_from_import(
     return _resolve_python_module(repo_path, module_name, from_file, source_roots)
 
 
-JS_FAMILY_EXTENSIONS = (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts")
+JS_FAMILY_EXTENSIONS = (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts", ".svelte", ".vue")
 
 
 def _load_js_workspaces(repo_path: Path) -> dict[str, str]:
@@ -4407,6 +5368,8 @@ def _resolve_js_import(
     js_workspaces: dict[str, str] | None = None,
     ts_aliases: list[dict] | None = None,
 ) -> str | None:
+    if "\x00" in spec:
+        return None  # not a path any filesystem can name; resolving it would raise and abort the whole scan
     if not spec.startswith("."):
         # tsconfig `paths` / `baseUrl` win over a same-named package, as in TypeScript.
         if ts_aliases and not spec.startswith("/"):
@@ -4431,12 +5394,48 @@ def _resolve_js_import(
         swaps = {".js": (".ts", ".tsx"), ".jsx": (".tsx",), ".mjs": (".mts",), ".cjs": (".cts",)}
         candidates.extend(base.with_suffix(ext) for ext in swaps.get(base.suffix, ()))
         candidates.append(base)
+        # `import './x.js'` also names x.d.ts (and .d.mts / .d.cts) when only a declaration file exists
+        declaration = {".js": ".d.ts", ".mjs": ".d.mts", ".cjs": ".d.cts"}.get(base.suffix)
+        if declaration:
+            candidates.append(Path(f"{base.with_suffix('')}{declaration}"))
     candidates.extend(Path(f"{base}{ext}") for ext in JS_FAMILY_EXTENSIONS)
+    candidates.append(Path(f"{base}.d.ts"))  # TypeScript tries the declaration file after the source extensions
+    if base.is_dir():
+        # Node: a directory import (`require('..')`, `from './lib'`) is the package.json "main" of that directory,
+        # tried before an index file
+        entry = _package_json_main(base)
+        if entry is not None:
+            swaps = {".js": (".ts", ".tsx"), ".jsx": (".tsx",), ".mjs": (".mts",), ".cjs": (".cts",)}
+            candidates.extend(entry.with_suffix(ext) for ext in swaps.get(entry.suffix, ()))  # "main": "lib/index.js" -> index.ts
+            candidates.append(entry)
+            candidates.extend(Path(f"{entry}{ext}") for ext in JS_FAMILY_EXTENSIONS)
+            candidates.extend(entry / f"index{ext}" for ext in JS_FAMILY_EXTENSIONS)  # "main": "./lib" names a directory
     candidates.extend(base / f"index{ext}" for ext in JS_FAMILY_EXTENSIONS)
+    candidates.append(base / "index.d.ts")
     for candidate in candidates:
         if candidate.is_file():
             return _rel(repo_path, candidate)
     return None
+
+
+def _package_json_main(directory: Path) -> Path | None:
+    """The file named by `main` in `directory/package.json`, or None (missing, unreadable, huge, not a string)."""
+    manifest = directory / "package.json"
+    try:
+        if not manifest.is_file() or manifest.stat().st_size > 1_000_000:
+            return None
+        data = json.loads(manifest.read_text(encoding="utf-8", errors="ignore"))
+    except (OSError, ValueError):
+        return None
+    main = data.get("main") if isinstance(data, dict) else None
+    if not isinstance(main, str) or not main.strip():
+        return None
+    entry = (directory / main).resolve()
+    try:
+        entry.relative_to(directory.resolve())  # a `main` such as "../../x" must not leave the package directory
+    except ValueError:
+        return None
+    return entry
 
 
 def _extract_module(
@@ -4487,6 +5486,8 @@ def _extract_module(
     import_confidence: dict[str, str] = {}
 
     constants: list[dict] = []
+    properties: list[dict] = []
+    fields: list[dict] = []
     if language_name != "python":
         # Python's bindings come out of _extract_python, which already has
         # the walk; every other language gets the shared pass.
@@ -4541,10 +5542,16 @@ def _extract_module(
         for target in go_resolve.same_package_targets(repo_path, path):
             if target != rel_path and target not in resolved_imports:
                 resolved_imports.append(target)
+        resolved_imports = [
+            target for target in resolved_imports
+            if not go_resolve.platforms_disjoint(repo_path, rel_path, target)
+        ]
         # Files only built under some tags/platforms are alternatives (all variants are linked): mark them.
         if go_resolve.ENABLED:
+            # An edge out of a conditional file exists only when that file is built, so it is inferred too.
+            importer_conditional = go_resolve.is_build_constrained(repo_path, rel_path)
             for target in resolved_imports:
-                if go_resolve.is_build_constrained(repo_path, target):
+                if importer_conditional or go_resolve.is_build_constrained(repo_path, target):
                     import_confidence[target] = "inferred"
     elif language_name == "rust":
         raw_imports, functions, classes = _extract_rust(tree.root_node, source)
@@ -4553,14 +5560,30 @@ def _extract_module(
 
             # Macro-declared modules and inline `crate::a::b` / `workspace_crate::a::b` paths are not `use` items.
             extra_paths = rust_resolve.extra_imports(repo_path, path, source.decode(errors="ignore"))
+            inferred_targets: set[str] = set()
+            exact_targets: set[str] = set()
             for use_path in [*raw_imports, *extra_paths]:
                 target = _resolve_rust_path(repo_path, path, use_path)
+                # The edge is only inferred when this `use` reached the library through a shadowed Cargo-target name.
+                bucket = (
+                    inferred_targets if rust_resolve.target_crate_alias(repo_path, path, use_path) is not None
+                    else exact_targets
+                )
                 if target is not None and target != rel_path:
                     resolved_imports.append(target)
+                    bucket.add(target)
                 if target is not None:
                     for defining in _rust_reexport_targets(repo_path, path, use_path, target):
                         if defining != rel_path:
                             resolved_imports.append(defining)
+                            bucket.add(defining)
+                for module_file in _rust_module_reexport_targets(repo_path, path, use_path):
+                    if module_file != rel_path:
+                        resolved_imports.append(module_file)
+                        bucket.add(module_file)
+            # Another `use` that reached the same file exactly keeps the edge exact.
+            for target in inferred_targets - exact_targets:
+                import_confidence[target] = "inferred"
     elif language_name == "java":
         raw_imports, functions, classes = _extract_java(tree.root_node, source)
         java_refs = _java_type_references(tree.root_node, source) if java_package_types else None
@@ -4673,7 +5696,7 @@ def _extract_module(
                 if target is not None and target != rel_path:
                     resolved_imports.append(target)
     elif language_name == "csharp":
-        raw_imports, functions, classes = _extract_csharp(tree.root_node, source)
+        raw_imports, functions, classes, properties, fields = _extract_csharp(tree.root_node, source)
         raw_imports.extend((csharp_implicit_usings or {}).get(path, []))
         for dotted in raw_imports:
             if csharp_index is not None:
@@ -4712,7 +5735,9 @@ def _extract_module(
             if target is not None and target != rel_path and target not in already:
                 already.add(target)
                 resolved_imports.append(target)
-                if type_ref_ambiguous:
+                if type_ref_ambiguous == "inferred":
+                    import_confidence[target] = "inferred"
+                elif type_ref_ambiguous:
                     import_confidence[target] = "ambiguous"
     elif language_name == "swift":
         raw_imports, functions, classes = _extract_swift(tree.root_node, source)
@@ -4740,6 +5765,9 @@ def _extract_module(
         "imported_by": [],
         "symbols": {"functions": functions, "classes": classes, "constants": constants},
     }
+    if properties or fields:
+        module["symbols"]["properties"] = properties
+        module["symbols"]["fields"] = fields
     if import_confidence:
         module["import_confidence"] = import_confidence
     if language_name == "python" and tree.root_node.has_error:
@@ -4751,11 +5779,70 @@ def _extract_module(
     return module
 
 
+_CSHARP_TYPE_HEADER = re.compile(rb"\b(?:class|struct|interface|record)\s+\w+")
+
+
+def _csharp_blank_header_directives(source: bytes) -> bytes:
+    """Preprocessor lines inside a type header (`partial class Reader` / `#if ASYNC` / `: IAsyncDisposable` /
+    `#endif` / `{`) make tree-sitter read the symbol after `#if` as the type's name, so the type is lost. Blank
+    those lines (same length, so offsets and line numbers hold); every branch of the header is then kept."""
+    if b"#" not in source:
+        return source
+    out = None
+    for match in _CSHARP_TYPE_HEADER.finditer(source):
+        window_end = min(len(source), match.end() + 600)
+        brace = source.find(b"{", match.end(), window_end)
+        semicolon = source.find(b";", match.end(), window_end)
+        if brace < 0 or (0 <= semicolon < brace):
+            continue
+        header = source[match.end():brace]
+        if b"#" not in header:
+            continue
+        opens = len(re.findall(rb"(?m)^\s*#\s*if", header))
+        closes = len(re.findall(rb"(?m)^\s*#\s*endif", header))
+        if opens != closes:
+            continue  # the `#endif` is past the `{`: blanking only the `#if` would leave an unmatched `#endif`
+        if out is None:
+            out = bytearray(source)
+        offset = match.end()
+        for line in header.split(b"\n"):
+            if line.lstrip().startswith(b"#"):
+                out[offset:offset + len(line)] = b" " * len(line)
+            offset += len(line) + 1
+    return bytes(out) if out is not None else source
+
+
 def _read_and_parse(path: Path, parser: Parser, ts_language: Language) -> tuple[bytes, Tree]:
     parser.language = ts_language
     source = path.read_bytes()
-    return source, parser.parse(source)
 
+    if path.suffix == ".cs":
+        source = _csharp_blank_header_directives(source)
+    elif path.suffix in (".svelte", ".vue"):
+        # Svelte and Vue single-file components: parse only the <script> blocks (a Vue SFC may
+        # have both <script> and <script setup>) and keep their code at its original byte offsets
+        # and line numbers. A literal </script> ends a script block even inside a JS string.
+        # Escape the slash in string literals to avoid closing the block.
+        masked = bytearray(re.sub(rb"[^\r\n]+", lambda m: b" " * len(m[0]), source))
+        blocks = re.finditer(
+            rb"<!--.*?-->|<style\b[^>]*>.*?</style\b[^>]*>|"
+            rb"""<script\b(?:[^>"']|"[^"]*"|'[^']*')*>(.*?)</script\b[^>]*>""",
+            source,
+            re.IGNORECASE | re.DOTALL,
+        )
+        for block in blocks:
+            if block[1] is not None:
+                start, end = block.span(1)
+                masked[start:end] = source[start:end]
+                # <script lang="tsx"> / lang="jsx" holds JSX; the plain TypeScript grammar
+                # would mis-parse it and can drop imports that follow the JSX.
+                if path.suffix == ".vue" and re.search(
+                    rb"""\blang\s*=\s*["']?(?:tsx|jsx)\b""", source[block.start() : start], re.IGNORECASE
+                ):
+                    parser.language = TSX_LANGUAGE
+        source = bytes(masked)
+
+    return source, parser.parse(source)
 
 def _parse_and_extract_one(
     path: Path,
@@ -4907,7 +5994,7 @@ def _cgroup_v2_cpu_quota(path: Path = _CGROUP_V2_CPU_MAX_PATH) -> int | None:
     unrestricted.
     """
     try:
-        raw = path.read_text().split()
+        raw = path.read_text(encoding="utf-8").split()
     except OSError:
         return None
     if len(raw) != 2 or raw[0] == "max":
@@ -4927,8 +6014,8 @@ def _cgroup_v1_cpu_quota(
     """cgroup v1 fallback (cpu.max is v2-only) - same quota/period shape,
     split across two files instead of one, quota=-1 meaning unrestricted."""
     try:
-        quota = int(quota_path.read_text().strip())
-        period = int(period_path.read_text().strip())
+        quota = int(quota_path.read_text(encoding="utf-8").strip())
+        period = int(period_path.read_text(encoding="utf-8").strip())
     except (OSError, ValueError):
         return None
     if quota <= 0 or period <= 0:
@@ -5081,9 +6168,17 @@ def _php_code_only(source: str) -> str:
     return _PHP_NOISE_RE.sub(" ", source)
 
 
+_PHP_FIRST_DECLARATION_RE = re.compile(r"(?m)^\s*(?:(?:abstract|final|readonly)\s+)*(?:class|interface|trait|enum)\s+\w")
+
+
 def _php_aliases(code: str) -> dict[str, str]:
     aliases: dict[str, str] = {}
+    # `use Exception;` in the file header imports the global class and shadows a same-namespace `Exception`. The same
+    # statement inside a class body is a trait import, so a single-segment name only counts before the first declaration.
+    first_declaration = _PHP_FIRST_DECLARATION_RE.search(code)
+    header_end = first_declaration.start() if first_declaration else len(code)
     for match in re.finditer(r"(?m)^\s*use\s+(?!function\b|const\b)([^;]+);", code):
+        in_header = match.start() < header_end
         body = match.group(1)
         if "{" in body:
             prefix, _, group = body.partition("{")
@@ -5093,7 +6188,7 @@ def _php_aliases(code: str) -> dict[str, str]:
             names = [item.strip().lstrip("\\") for item in body.split(",")]
         for name in names:
             parsed = re.match(r"([\w\\]+)(?:\s+as\s+(\w+))?$", name)
-            if parsed and "\\" in parsed.group(1):
+            if parsed and ("\\" in parsed.group(1) or in_header):
                 aliases[parsed.group(2) or parsed.group(1).split("\\")[-1]] = parsed.group(1)
     return aliases
 
@@ -5120,6 +6215,8 @@ def _add_php_implicit_edges(repo_path: Path, modules: list[dict], php_psr4_map: 
             raw = (repo_path / module["path"]).read_text(encoding="utf-8", errors="ignore")
         except OSError:
             continue
+        if raw.lstrip().startswith("<?hh"):
+            continue  # Hack, not PHP: PHP's own tokenizer reads such a file as inline text, so it references nothing
         code = _php_code_only(raw)
         ns_match = _PHP_NAMESPACE_RE.search(code)
         namespace = ns_match.group(1) if ns_match else ""
@@ -5281,12 +6378,37 @@ def _ruby_constant_facts(source: bytes, parser: Parser) -> tuple[set[str], set[t
     return defs, refs, autoloads
 
 
+_RUBY_ACRONYM_BOUNDARY = re.compile(r"([A-Z]+)([A-Z][a-z])")
+_RUBY_CAMEL_BOUNDARY = re.compile(r"([a-z\d])([A-Z])")
+
+
+def _ruby_zeitwerk_path(constant: str) -> str:
+    """Zeitwerk's file name for a constant: `Jekyll::LiquidRenderer` -> `jekyll/liquid_renderer`."""
+    parts = []
+    for part in constant.split("::"):
+        part = _RUBY_ACRONYM_BOUNDARY.sub(r"\1_\2", part)
+        parts.append(_RUBY_CAMEL_BOUNDARY.sub(r"\1_\2", part).lower())
+    return "/".join(parts)
+
+
+def _ruby_zeitwerk_owner(constant: str, owners: set[str]) -> str | None:
+    """The one file among several that define/reopen `constant` whose path is the Zeitwerk name for it.
+
+    Only an exact single match counts (the path ends with `<zeitwerk name>.rb` on a directory boundary);
+    anything else stays unresolved rather than guessed."""
+    suffix = _ruby_zeitwerk_path(constant) + ".rb"
+    matches = [p for p in owners if p == suffix or p.endswith("/" + suffix)]
+    return matches[0] if len(matches) == 1 else None
+
+
 def _add_ruby_constant_edges(repo_path: Path, modules: list[dict]) -> None:
     """Edges for constants referenced in one file and defined in exactly one other file.
 
     A reference resolves through Ruby's lexical scope chain (innermost enclosing class/module
     first, then the top level), stopping at the first level where the name is defined anywhere.
-    No edge when: that name is defined in more than one file (a reopened `module Jekyll`), is
+    When a name is defined in several files (a reopened `module Jekyll`), the edge goes to the one
+    file whose path is the Zeitwerk name for it (`Jekyll::Utils` -> `jekyll/utils.rb`), and only
+    when exactly one matches. No edge when: no single file matches, the name is
     defined in the referencing file itself, is a Ruby/stdlib constant, or is defined nowhere in
     the repo. `autoload :X, "path"` counts as a definition of X in the file it points at.
     Ancestor (inheritance) lookup is not modelled, so a constant only reachable through a
@@ -5323,7 +6445,7 @@ def _add_ruby_constant_edges(repo_path: Path, modules: list[dict]) -> None:
             continue
         own, refs = entry
         present = set(module.get("imports", []))
-        for ref, nest in refs:
+        for ref, nest in sorted(refs):  # a set: iterate in a fixed order so the import list is the same on every run
             if ref.startswith("::"):
                 candidates = [ref[2:]]
             else:
@@ -5333,12 +6455,299 @@ def _add_ruby_constant_edges(repo_path: Path, modules: list[dict]) -> None:
                     break
                 owners = definers.get(candidate)
                 if owners:
-                    if len(owners) == 1:
-                        target = next(iter(owners))
+                    target = next(iter(owners)) if len(owners) == 1 else _ruby_zeitwerk_owner(candidate, owners)
+                    if target is not None:
                         if target != module["path"] and target not in present:
                             present.add(target)
                             module.setdefault("imports", []).append(target)
                     break
+
+
+_SWIFT_DECL_KEYWORDS = frozenset({"class", "struct", "enum", "actor", "extension", "protocol", "typealias"})
+
+
+_SWIFT_TYPE_DECLARATION = re.compile(r"(?m)^[ \t]*(?:(?:public|internal|private|fileprivate|open|final|indirect)\s+)*(?:class|struct|enum|protocol|actor|typealias)\s+([A-Za-z_]\w*)")
+_SWIFT_MEMBER_MIN_LENGTH = 7  # shorter names (count, name, first, map) collide with the standard library too often
+
+
+def _swift_member_facts(root: Node, source: bytes) -> tuple[set[str], set[str]]:
+    """(function / property / enum-case names declared in the file, lowercase identifiers used in code)."""
+
+    def text(n: Node) -> str:
+        return source[n.start_byte:n.end_byte].decode(errors="ignore")
+
+    declared: set[str] = set()
+    declaration_names: set[int] = set()
+    used: set[str] = set()
+    stack = [root]
+    while stack:
+        n = stack.pop()
+        t = n.type
+        if t == "function_declaration":
+            name = next((c for c in n.children if c.type == "simple_identifier"), None)
+            if name is not None:
+                declared.add(text(name))
+                declaration_names.add(name.id)
+        elif t == "property_declaration":
+            for pattern in (c for c in n.children if c.type == "pattern"):
+                name = next((c for c in pattern.children if c.type == "simple_identifier"), None)
+                if name is not None:
+                    declared.add(text(name))
+                    declaration_names.add(name.id)
+        elif t == "enum_entry":
+            for name in (c for c in n.children if c.type == "simple_identifier"):
+                declared.add(text(name))
+                declaration_names.add(name.id)
+        elif t == "value_argument_label":
+            # `Config(dataCache: x)`: the label names a parameter of the callee, it is not a use of a member of that name
+            for name in (c for c in n.children if c.type == "simple_identifier"):
+                declaration_names.add(name.id)
+        elif t == "simple_identifier" and n.id not in declaration_names:
+            value = text(n)
+            if value[:1].islower():
+                used.add(value)
+        elif t == "import_declaration":
+            continue
+        stack.extend(n.children)
+    return declared, used
+
+
+def _swift_type_facts(root: Node, source: bytes) -> tuple[set[str], set[str], set[str], list[str]]:
+    """(top-level type names declared, every type name declared, type names referenced, imported module names).
+
+    A reference is a `type_identifier` (annotations, conformances, generics, `extension Foo`) or a capitalised
+    `simple_identifier` (`Foo()`, `Foo.shared`); the name of a declaration is not a reference to itself."""
+
+    def text(n: Node) -> str:
+        return source[n.start_byte:n.end_byte].decode(errors="ignore")
+
+    top: set[str] = set()
+    declared: set[str] = set()
+    refs: set[str] = set()
+    imports: list[str] = []
+    declaration_names: set[int] = set()
+    stack = [root]
+    while stack:
+        n = stack.pop()
+        t = n.type
+        if t in ("class_declaration", "protocol_declaration", "typealias_declaration"):
+            keyword = next((c.type for c in n.children if c.type in _SWIFT_DECL_KEYWORDS), None)
+            if keyword is not None and keyword != "extension":
+                name = next((c for c in n.children if c.type == "type_identifier"), None)
+                if name is not None:
+                    declaration_names.add(name.id)
+                    declared.add(text(name))
+                    if n.parent is not None and n.parent.type == "source_file":
+                        top.add(text(name))
+        elif t == "import_declaration":
+            ident = next((c for c in n.children if c.type == "identifier"), None)
+            if ident is not None:
+                imports.append(text(ident).split(".")[0])
+            continue
+        elif t == "type_identifier":
+            if n.id not in declaration_names:
+                refs.add(text(n))
+        elif t == "simple_identifier":
+            value = text(n)
+            if value[:1].isupper():
+                refs.add(value)
+        stack.extend(n.children)
+    return top, declared, refs, imports
+
+
+def _swift_nested_facts(root: Node, source: bytes) -> tuple[set[tuple[str, str]], set[tuple[str, str]], dict[str, set[str]]]:
+    """Nested types and how they are named: (declared as (outer, name), written qualified as (outer, name),
+    unqualified uses of a name -> the types whose body or extension the use sits in).
+
+    `extension Logger { struct MetadataProvider }` declares `Logger.MetadataProvider`, which other files write as
+    `Logger.MetadataProvider`, or as plain `MetadataProvider` inside Logger's own body. The outer type of an extension
+    is the type it extends."""
+
+    def text(n: Node) -> str:
+        return source[n.start_byte:n.end_byte].decode(errors="ignore")
+
+    declared: set[tuple[str, str]] = set()
+    qualified: set[tuple[str, str]] = set()
+    scoped: dict[str, set[str]] = {}
+
+    def walk(node: Node, chain: tuple[str, ...]) -> None:
+        kind = node.type
+        if kind in ("class_declaration", "protocol_declaration", "typealias_declaration"):
+            keyword = next((c.type for c in node.children if c.type in _SWIFT_DECL_KEYWORDS), None)
+            if keyword == "extension":
+                extended = next((c for c in node.children if c.type == "user_type"), None)
+                names = [text(c) for c in extended.children if c.type == "type_identifier"] if extended is not None else []
+                if extended is not None:
+                    for child in node.children:
+                        if child is not extended:
+                            walk(child, chain + tuple(names[-1:]))
+                    for left, right in zip(names, names[1:]):
+                        qualified.add((left, right))
+                return
+            name_node = next((c for c in node.children if c.type == "type_identifier"), None)
+            if name_node is not None:
+                name = text(name_node)
+                if chain:
+                    declared.add((chain[-1], name))
+                for child in node.children:
+                    if child is not name_node:
+                        walk(child, chain + (name,))
+                return
+        elif kind == "user_type":
+            names = [text(c) for c in node.children if c.type == "type_identifier"]
+            if len(names) >= 2:
+                for left, right in zip(names, names[1:]):
+                    qualified.add((left, right))
+                for child in node.children:
+                    if child.type != "type_identifier":
+                        walk(child, chain)
+                return
+            if names and chain:
+                scoped.setdefault(names[0], set()).update(chain)
+        elif kind == "import_declaration":
+            return
+        for child in node.children:
+            walk(child, chain)
+
+    walk(root, ())
+    return declared, qualified, scoped
+
+
+def _add_swift_type_edges(repo_path: Path, modules: list[dict], swift_target_files: dict[str, list[Path]]) -> None:
+    """Edges between Swift files that name each other's types.
+
+    Files of one module see each other's declarations with no `import`, so an import-only graph has almost no
+    edges inside a target. A file depends on the file declaring a type it names (annotation, conformance, extension,
+    initialiser, static member) when, in the file's own target, exactly one file declares a type of that name; only
+    when its own target declares none does it look at the targets it `import`s, again needing exactly one
+    declaring file. A name two files declare is left unresolved, a type the file declares itself is never an
+    edge to another file, and comments and strings are not references. Free functions and members called on
+    a value are not modelled (that needs types)."""
+    swift_modules = [m for m in modules if m.get("language") == "swift"]
+    if len(swift_modules) < 2 or not swift_target_files:
+        return
+    target_of: dict[str, str] = {}
+    for target, paths in swift_target_files.items():
+        for path in paths:
+            rel = _rel(repo_path, path)
+            if rel is not None:
+                target_of.setdefault(rel, target)
+    parser = Parser()
+    parser.language = SWIFT_LANGUAGE
+    facts: dict[str, tuple[set[str], set[str], set[str], list[str]]] = {}
+    owners: dict[str, dict[str, set[str]]] = {}
+    member_facts: dict[str, tuple[set[str], set[str]]] = {}
+    member_owners: dict[str, dict[str, set[str]]] = {}
+    nested_facts: dict[str, tuple[set[tuple[str, str]], set[tuple[str, str]], dict[str, set[str]]]] = {}
+    nested_owners: dict[str, dict[tuple[str, str], set[str]]] = {}
+    for module in swift_modules:
+        rel = module["path"]
+        target = target_of.get(rel)
+        if target is None:
+            continue
+        try:
+            file_path = repo_path / rel
+            if file_path.stat().st_size > MAX_SOURCE_FILE_BYTES:
+                continue
+            data = file_path.read_bytes()
+            tree_root = parser.parse(data).root_node
+            facts[rel] = _swift_type_facts(tree_root, data)
+            member_facts[rel] = _swift_member_facts(tree_root, data)
+            nested_facts[rel] = _swift_nested_facts(tree_root, data)
+        except OSError:
+            continue
+        for name in facts[rel][0]:
+            owners.setdefault(target, {}).setdefault(name, set()).add(rel)
+        for name in member_facts[rel][0]:
+            member_owners.setdefault(target, {}).setdefault(name, set()).add(rel)
+        for key in nested_facts[rel][0]:
+            nested_owners.setdefault(target, {}).setdefault(key, set()).add(rel)
+    # A file too large to parse never becomes a module, but it is still part of its target: its type names are read from
+    # the text so a same-named type in another file is not mistaken for the only owner of that name.
+    for rel, target in target_of.items():
+        if rel in facts:
+            continue
+        try:
+            file_path = repo_path / rel
+            if file_path.stat().st_size > MAX_SOURCE_FILE_BYTES:
+                for name in _SWIFT_TYPE_DECLARATION.findall(file_path.read_text(encoding="utf-8", errors="ignore")):
+                    owners.setdefault(target, {}).setdefault(name, set()).add(rel)
+        except OSError:
+            continue
+    for module in swift_modules:
+        rel = module["path"]
+        entry = facts.get(rel)
+        if entry is None:
+            continue
+        _top, declared, refs, imported = entry
+        target = target_of[rel]
+        # `import Nuke` made the file depend on every file of the Nuke target; the compiler only links the files
+        # whose declarations it uses, and those are what the passes below add back.
+        fanout = {
+            _rel(repo_path, path) for other in imported if other != target for path in swift_target_files.get(other, [])
+        }
+        if fanout:
+            module["imports"] = [i for i in module.get("imports", []) if i not in fanout]
+            for dropped in fanout:
+                (module.get("import_confidence") or {}).pop(dropped, None)
+        present = set(module.get("imports", []))
+        for name in sorted(refs):
+            if name in declared:
+                continue
+            found = owners.get(target, {}).get(name)
+            if found is None:
+                candidates: set[str] = set()
+                for other in imported:
+                    if other != target:
+                        candidates |= owners.get(other, {}).get(name, set())
+                found = candidates
+            if len(found) != 1:
+                continue
+            dest = next(iter(found))
+            if dest != rel and dest not in present:
+                present.add(dest)
+                module.setdefault("imports", []).append(dest)
+        # Nested types: `Outer.Name` written out, or `Name` used inside Outer's own body, resolve to the one file that
+        # declares Name inside Outer (or an extension of Outer) in this target or an imported one.
+        _decl, written, scoped_uses = nested_facts[rel]
+        wanted: set[tuple[str, str]] = set(written)
+        for name, outers in scoped_uses.items():
+            wanted.update((outer, name) for outer in outers)
+        for key in sorted(wanted):
+            found = set(nested_owners.get(target, {}).get(key, ()))
+            if not found:
+                for other in imported:
+                    if other != target:
+                        found |= nested_owners.get(other, {}).get(key, set())
+            if len(found) != 1:
+                continue
+            dest = next(iter(found))
+            if dest != rel and dest not in present:
+                present.add(dest)
+                module.setdefault("imports", []).append(dest)
+        # Methods, properties and free functions another file declares (typically in an extension): the name is all a
+        # syntax tree has, so each such edge is a guess and is marked inferred.
+        declared_members, used_members = member_facts[rel]
+        confidence = module.setdefault("import_confidence", {})
+        for name in sorted(used_members):
+            if len(name) < _SWIFT_MEMBER_MIN_LENGTH or name in declared_members:
+                continue
+            found = member_owners.get(target, {}).get(name)
+            if found is None:
+                candidates = set()
+                for other in imported:
+                    if other != target:
+                        candidates |= member_owners.get(other, {}).get(name, set())
+                found = candidates
+            if len(found) != 1:
+                continue
+            dest = next(iter(found))
+            if dest != rel and dest not in present:
+                present.add(dest)
+                module.setdefault("imports", []).append(dest)
+                confidence[dest] = "inferred"
+        if not confidence:
+            module.pop("import_confidence", None)
 
 
 def _retag_c_headers(modules: list[dict]) -> None:
@@ -5413,12 +6822,25 @@ _C_HEADER_EXTS = (".h", ".hh", ".hpp", ".hxx", ".inc")
 _C_SEARCH_DIRS = ("include", "src", "")
 
 
+# C standard, POSIX and common platform headers: a bare angle include of one of these is never the project's own file.
+_SYSTEM_HEADERS = frozenset(
+    "assert.h complex.h ctype.h errno.h fenv.h float.h inttypes.h iso646.h limits.h locale.h math.h setjmp.h signal.h "
+    "stdalign.h stdarg.h stdatomic.h stdbool.h stddef.h stdint.h stdio.h stdlib.h stdnoreturn.h string.h tgmath.h "
+    "threads.h time.h uchar.h wchar.h wctype.h unistd.h pthread.h dirent.h fcntl.h netdb.h poll.h regex.h sched.h "
+    "semaphore.h strings.h termios.h dlfcn.h glob.h grp.h pwd.h utime.h wordexp.h libgen.h fnmatch.h ftw.h iconv.h "
+    "langinfo.h monetary.h nl_types.h spawn.h syslog.h ucontext.h ulimit.h utmpx.h windows.h winsock2.h ws2tcpip.h "
+    "io.h direct.h process.h malloc.h alloca.h endian.h byteswap.h features.h execinfo.h ifaddrs.h ioctl.h "
+    "getopt.h libintl.h memory.h stdbit.h stdckdint.h sys/types.h".split()
+)
+
+
 def _add_c_include_edges(repo_path: Path, modules: list[dict]) -> None:
     """Resolve #include lines the per-file resolver (includer's directory only) cannot.
 
     Search order: the includer's directory (quoted form only), then include/, src/, the repo
-    root, then any scanned header whose path ends with the spec (only when exactly one does, or
-    one shares the longest directory prefix with the includer). Angle includes skip the
+    root, then any scanned header whose path ends with the spec. For C sources, ambiguous suffixes are left unresolved,
+    and search-root and suffix matches are marked inferred. A bare angle include (`<jansson.h>`) of a name that
+    is not a standard/POSIX header binds to the single in-repo header of that name, marked inferred. Angle includes skip the
     includer's directory and src/ (include/ and the root only), and only use the suffix fallback
     when the spec has a directory part (`<fmt/base.h>`), so `<stdio.h>`-style system headers
     never bind to a same-named file under src/. Unresolved includes are dropped.
@@ -5427,14 +6849,21 @@ def _add_c_include_edges(repo_path: Path, modules: list[dict]) -> None:
     c_modules = [m for m in modules if m.get("language") in ("c", "cpp")]
     if not c_modules:
         return
+    c_paths = {m["path"] for m in c_modules}
+    # `.h` is ambiguous between C and C++; a header counts as C only in a repository with no C++ source files.
+    has_cpp_sources = any(path.endswith((".cc", ".cpp", ".cxx", ".c++", ".hpp", ".hh", ".hxx")) for path in c_paths)
     known = {m["path"] for m in modules}
     by_base: dict[str, list[str]] = {}
     for path in known:
-        if path.endswith(_C_HEADER_EXTS):
+        # headers, and the C/C++ sources themselves: a unity build `#include "src/gmock-matchers.cc"` names a source file
+        if path.endswith(_C_HEADER_EXTS) or path in c_paths:
             by_base.setdefault(path.rsplit("/", 1)[-1], []).append(path)
 
     for module in c_modules:
         includer = module["path"]
+        c_source = (module.get("language") == "c" and includer.endswith(".c")) or (
+            includer.endswith(".h") and not has_cpp_sources
+        )
         includer_dir = includer.rsplit("/", 1)[0] if "/" in includer else ""
         try:
             source = (repo_path / includer).read_text(encoding="utf-8", errors="ignore")
@@ -5448,17 +6877,20 @@ def _add_c_include_edges(repo_path: Path, modules: list[dict]) -> None:
             # headers do not bind to a same-named file under src/.
             bases = [includer_dir, *_C_SEARCH_DIRS] if quoted else ["include", ""]
             target = None
-            for base in bases:
+            guessed = False
+            for index, base in enumerate(bases):
                 candidate = os.path.normpath(f"{base}/{spec}" if base else spec).replace(os.sep, "/")
                 if candidate in known and not candidate.startswith(".."):
                     target = candidate
+                    guessed = c_source and not (quoted and index == 0)
                     break
             if target is None and (quoted or "/" in spec):
                 suffix = os.path.normpath(spec).replace(os.sep, "/")
                 matches = [p for p in by_base.get(suffix.rsplit("/", 1)[-1], []) if p == suffix or p.endswith("/" + suffix)]
                 if len(matches) == 1:
                     target = matches[0]
-                elif len(matches) > 1:
+                    guessed = c_source
+                elif len(matches) > 1 and not c_source:
                     def shared(p: str) -> int:
                         n = 0
                         for a, b in zip(p.split("/")[:-1], includer_dir.split("/")):
@@ -5470,9 +6902,18 @@ def _add_c_include_edges(repo_path: Path, modules: list[dict]) -> None:
                     top = [p for p in matches if shared(p) == best]
                     if len(top) == 1:
                         target = top[0]
+            if target is None and not quoted and "/" not in spec and spec not in _SYSTEM_HEADERS:
+                # `#include <jansson.h>` where jansson.h is the project's own public header under src/: a bare angle
+                # include that is not a standard/POSIX header binds to the single in-repo header of that name. It
+                # depends on the build's -I flags, so the edge is marked inferred.
+                own = [h for h in by_base.get(spec, []) if h.endswith(_C_HEADER_EXTS)]  # a header, never a unity-build source
+                if len(own) == 1:
+                    target, guessed = own[0], True
             if target and target != includer and target not in present:
                 present.add(target)
                 module.setdefault("imports", []).append(target)
+                if guessed:
+                    module.setdefault("import_confidence", {})[target] = "inferred"
 
 
 # Config files that change how a language's imports resolve although they are not source files.
@@ -5549,7 +6990,8 @@ def _compute_resolution_signatures(
     - java: source roots and every package's top-level types (same-package edges, wildcard and import targets);
     - csharp: each file's namespaces, top-level types, extension methods and global usings, the namespace prefix
       map, the csproj project index and implicit usings (type-reference edges);
-    - php: each file's namespace and declared classes, and the PSR-4 map (implicit class-reference edges).
+    - php: each file's namespace and declared classes, and the PSR-4 map (implicit class-reference edges);
+    - swift: the contents of every Swift file (type-reference edges read every file's declarations).
     An edit that changes none of these leaves the fingerprint, and so every cached module, untouched."""
     import hashlib
 
@@ -5570,7 +7012,10 @@ def _compute_resolution_signatures(
         ]
     if "csharp" in paths_by_language:
         extras["csharp"] = [
-            {rel(p): [s["ns"], sorted(s["types"].items()), s["ext_methods"], s["ext_generic"], s["global_usings"]]
+            {rel(p): [s["ns"], sorted(s["types"].items()), s["ext_methods"], s["ext_generic"], s["global_usings"],
+                      sorted(s["arity"].items()), sorted(s["ext_decls"].items()), sorted(s["kinds"].items()),
+                      sorted((k, sorted(v.items())) for k, v in s["members_sig"].items()),
+                      sorted((k, sorted((m, sorted(r)) for m, r in v.items())) for k, v in s["returns_sig"].items())]
              for p, s in sorted(csharp_summaries.items(), key=lambda kv: rel(kv[0]))},
             sorted((k, rel(v)) for k, v in csharp_prefix_map.items()),
             sorted((rel(p), rel(q) if q else None) for p, q in (csharp_index or {}).get("project_of", {}).items()),
@@ -5583,12 +7028,39 @@ def _compute_resolution_signatures(
             if path.suffix != ".php":
                 continue
             try:
-                code = _php_code_only(path.read_text(encoding="utf-8", errors="ignore"))
+                text = path.read_text(encoding="utf-8", errors="ignore")
             except OSError:
                 continue
+            if text.lstrip().startswith("<?hh"):
+                continue  # Hack, not PHP (see _add_php_implicit_edges)
+            code = _php_code_only(text)
             ns_match = _PHP_NAMESPACE_RE.search(code)
             decls[rel(path)] = [ns_match.group(1) if ns_match else "", sorted({m.group(1) for m in _PHP_DECL_RE.finditer(code)})]
+        extras["php_extra_dirs"] = sorted((k, rel(v)) for k, vs in getattr(php_psr4_map, "extra", {}).items() for v in vs)
         extras["php"] = [decls, sorted((k, rel(v)) for k, v in php_psr4_map.items())]
+    if "kotlin" in paths_by_language:
+        # a Kotlin file's edges depend on the types every other Kotlin file declares: fingerprint the contents
+        kotlin_digests: dict[str, str] = {}
+        for path in all_source_paths:
+            if path.suffix not in (".kt", ".kts"):
+                continue
+            try:
+                kotlin_digests[rel(path)] = hashlib.blake2b(path.read_bytes(), digest_size=8).hexdigest()
+            except OSError:
+                continue
+        extras["kotlin"] = kotlin_digests
+    if "swift" in paths_by_language:
+        # a Swift file's edges depend on the types every other Swift file declares and on every import, so any edit
+        # to a Swift file changes them: fingerprint the contents
+        digests: dict[str, str] = {}
+        for path in all_source_paths:
+            if path.suffix != ".swift":
+                continue
+            try:
+                digests[rel(path)] = hashlib.blake2b(path.read_bytes(), digest_size=8).hexdigest()
+            except OSError:
+                continue
+        extras["swift"] = digests
     if "go" in paths_by_language:
         # same-package edges read the declarations of the sibling files, so a sibling that gains or loses one
         # changes this file's edges even though this file did not change
@@ -5773,7 +7245,7 @@ def build_module_graph(
                 oversized_paths.add(path)
                 unparseable.append({"path": _rel(repo_path, path), "reason": "file exceeds size limit"})
                 continue
-            pre_source = path.read_bytes()
+            pre_source = _csharp_blank_header_directives(path.read_bytes())
         except OSError as exc:
             # Same reasoning as the Java pre-pass above. Not added to
             # csharp_source_paths below - _load_csharp_implicit_usings only
@@ -5876,6 +7348,8 @@ def build_module_graph(
                 # four languages' imports with.
                 parser.language = ts_language
                 source = path.read_bytes()
+                if path.suffix == ".cs":
+                    source = _csharp_blank_header_directives(source)
                 tree = parser.parse(source)
             else:
                 paths_needing_parse.append(path)
@@ -5967,6 +7441,8 @@ def build_module_graph(
     _add_php_implicit_edges(repo_path, modules, php_psr4_map)
     _add_c_include_edges(repo_path, modules)
     _add_ruby_constant_edges(repo_path, modules)
+    _add_kotlin_name_edges(repo_path, modules)
+    _add_swift_type_edges(repo_path, modules, swift_target_files)
     _retag_c_headers(modules)
 
     for module in modules:
@@ -5993,3 +7469,277 @@ def build_module_graph(
     dependency_graph = {"nodes": nodes, "edges": edges}
 
     return modules, dependency_graph, unparseable
+
+
+# ---- Kotlin name references (kept at the end of the module so it never interleaves with other languages' passes)
+
+_KOTLIN_TOP_DECLARATION = re.compile(
+    r"(?m)^((?:(?:public|internal|private|protected|expect|actual|annotation|data|sealed|enum|open|abstract|inline|value|fun|"
+    r"inner|external)\s+)*)(?:class|interface|object|typealias)\s+([A-Z]\w*)"
+)
+_KOTLIN_QUALIFIED_NAME = re.compile(r"\b([a-z_]\w*(?:\.[a-z_]\w*)*)\.([A-Z]\w*)")
+
+
+def _kotlin_type_facts(root: Node, source: bytes) -> dict:
+    """package, imports [(dotted, wildcard, alias)], top-level type names, every type name declared, and the
+    capitalised identifiers used in code (comments, strings, imports and the package line are not code)."""
+
+    def text(n: Node) -> str:
+        return source[n.start_byte:n.end_byte].decode(errors="ignore")
+
+    package = ""
+    imports: list[tuple[str, bool, str | None]] = []
+    top: set[str] = set()
+    declared: set[str] = set()
+    refs: set[str] = set()
+    skip_ids: set[int] = set()
+    platform: dict[str, str] = {}        # top-level type/function name -> "expect" | "actual"
+    top_values: set[str] = set()         # top-level function and property names
+    declared_values: set[str] = set()    # every name this file declares as a function, property or parameter
+    lower_refs: set[str] = set()         # lowercase identifiers used in code
+    for child in root.children:
+        if child.type == "package_header":
+            qn = next((c for c in child.children if c.type == "qualified_identifier"), None)
+            package = text(qn) if qn is not None else ""
+        elif child.type == "import":
+            qn = next((c for c in child.children if c.type == "qualified_identifier"), None)
+            if qn is None:
+                continue
+            wildcard = any(c.type == "*" for c in child.children)
+            alias_node = next((c for c in child.children if c.type == "identifier"), None)
+            imports.append((text(qn), wildcard, text(alias_node) if alias_node is not None else None))
+    stack = [root]
+    while stack:
+        n = stack.pop()
+        t = n.type
+        if t in ("package_header", "import"):
+            continue
+        if t in ("class_declaration", "object_declaration", "type_alias"):
+            name = next((c for c in n.children if c.type == "identifier"), None)
+            if name is not None:
+                skip_ids.add(name.id)
+                declared.add(text(name))
+                if _kotlin_is_top_level(n):
+                    top.add(text(name))
+                    marker = _kotlin_platform_marker(n)
+                    if marker:
+                        platform[text(name)] = marker
+        elif t in ("function_declaration", "property_declaration"):
+            at_top = _kotlin_is_top_level(n)
+            names = []
+            if t == "function_declaration":
+                ident = next((c for c in n.children if c.type == "identifier"), None)
+                names = [ident] if ident is not None else []
+            else:
+                names = [c for v in n.children if v.type == "variable_declaration" for c in v.children if c.type == "identifier"]
+            for ident in names:
+                skip_ids.add(ident.id)
+                declared_values.add(text(ident))
+                if at_top:
+                    top_values.add(text(ident))
+                    marker = _kotlin_platform_marker(n)
+                    if marker:
+                        platform[text(ident)] = marker
+        elif t in ("parameter", "class_parameter", "variable_declaration", "type_parameter"):
+            for c in n.children:
+                if c.type == "identifier":
+                    skip_ids.add(c.id)
+                    declared_values.add(text(c))
+        elif t == "identifier" and n.id not in skip_ids:
+            value = text(n)
+            if value[:1].isupper():
+                refs.add(value)
+            elif value[:1].islower():
+                lower_refs.add(value)
+        stack.extend(n.children)
+    code = re.sub(r"/\*.*?\*/|//[^\n]*", " ", source.decode(errors="ignore"), flags=re.S)
+    # a dotted name inside a string literal ("com.example.Thing") is data, not a reference; triple-quoted first
+    code = re.sub(r'"""[\s\S]*?"""|"(?:\\.|[^"\\\n])*"', '""', code)
+    # The grammar reads `@A @B(args) public annotation class X` as an expression, so the type is never a declaration.
+    # A top-level declaration starts in column 0: modifiers, then class/interface/object/typealias, then the name.
+    for m in _KOTLIN_TOP_DECLARATION.finditer(code):
+        name = m.group(2)
+        if name not in top:
+            top.add(name)
+            declared.add(name)
+            refs.discard(name)
+            kind = re.search(r"\b(expect|actual)\b", m.group(1) or "")
+            if kind and name not in platform:
+                platform[name] = kind.group(1)
+    qualified = {(m.group(1), m.group(2)) for m in _KOTLIN_QUALIFIED_NAME.finditer(code)}
+    return {
+        "package": package, "imports": imports, "top": top, "declared": declared, "refs": refs, "qualified": qualified,
+        "platform": platform, "top_values": top_values, "declared_values": declared_values, "lower_refs": lower_refs,
+    }
+
+
+def _kotlin_is_top_level(node: Node) -> bool:
+    """A declaration directly in the file. Several annotation lines above it make tree-sitter wrap it in an
+    `annotated_expression`, which does not make it any less top-level."""
+    parent = node.parent
+    while parent is not None and parent.type == "annotated_expression":
+        parent = parent.parent
+    return parent is not None and parent.type == "source_file"
+
+
+def _kotlin_platform_marker(node: Node) -> str | None:
+    """"expect" or "actual" when the declaration carries that modifier (Kotlin Multiplatform), else None."""
+    for child in node.children:
+        if child.type == "modifiers":
+            for modifier in child.children:
+                if modifier.type == "platform_modifier":
+                    return "expect" if any(c.type == "expect" for c in modifier.children) else "actual"
+    return None
+
+
+def _add_kotlin_name_edges(repo_path: Path, modules: list[dict]) -> None:
+    """Edges between Kotlin files that name each other's types.
+
+    Kotlin needs no import for a type in the same package, a class may live in a file of any name, and a wildcard
+    import is a visibility rule, not a dependency. A file depends on the file declaring a type it names (type position,
+    constructor call, supertype, static access) when exactly one file declares a top-level type of that name in
+    the scope it can see: an explicit (or aliased) import, else its own package, else a package it imports with `*`.
+    A name two files declare is left unresolved, a type the file declares itself is never an edge to another file,
+    and comments and strings are not references. Functions and properties are not modelled (that needs types)."""
+    kotlin_modules = [m for m in modules if m.get("language") == "kotlin"]
+    if len(kotlin_modules) < 2:
+        return
+    parser = Parser()
+    parser.language = KOTLIN_LANGUAGE
+    facts: dict[str, dict] = {}
+    index: dict[tuple[str, str], set[str]] = {}
+    value_index: dict[tuple[str, str], set[str]] = {}
+    parsed: dict[str, tuple[Node, bytes]] = {}
+    kotlin_classes: dict[str, dict[str, object]] = {}
+    class_table: dict[str, object] = {}
+    for module in kotlin_modules:
+        rel = module["path"]
+        try:
+            file_path = repo_path / rel
+            if file_path.stat().st_size > MAX_SOURCE_FILE_BYTES:
+                continue
+            data = file_path.read_bytes()
+        except OSError:
+            continue
+        tree_root = parser.parse(data).root_node
+        parsed[rel] = (tree_root, data)
+        facts[rel] = _kotlin_type_facts(tree_root, data)
+        for cls in collect_classes(tree_root, data, rel):
+            kotlin_classes.setdefault(rel, {}).setdefault(cls.name, cls)
+            class_table[cls.name] = None if cls.name in class_table else cls  # the same name in two places: unresolvable
+        for name in facts[rel]["top"]:
+            index.setdefault((facts[rel]["package"], name), set()).add(rel)
+        for name in facts[rel]["top_values"]:
+            value_index.setdefault((facts[rel]["package"], name), set()).add(rel)
+
+    resolver = MemberResolver(class_table)  # type: ignore[arg-type]
+
+    def platform_owners(key: tuple[str, str], name: str, owners: set[str]) -> set[str]:
+        """Kotlin Multiplatform: a name declared `expect` in a common source set and `actual` in platform ones. A
+        reference binds to the actual declarations (the compiler checks a platform build); with no actual in the
+        repository it stays on the expect one."""
+        if len(owners) < 2:
+            return owners
+        kinds = {o: facts[o]["platform"].get(name) for o in owners}
+        if any(k is None for k in kinds.values()):
+            return owners
+        actual = {o for o, k in kinds.items() if k == "actual"}
+        return actual or owners
+
+    for module in kotlin_modules:
+        rel = module["path"]
+        entry = facts.get(rel)
+        if entry is None:
+            continue
+        explicit: dict[str, tuple[str, str]] = {}
+        wildcard_packages: list[str] = []
+        for dotted, wildcard, alias in entry["imports"]:
+            if wildcard:
+                wildcard_packages.append(dotted)
+                continue
+            parts = dotted.split(".")
+            for k in range(len(parts) - 1, 0, -1):  # the longest package prefix whose next segment is a known type
+                if (".".join(parts[:k]), parts[k]) in index:
+                    explicit[alias or parts[-1] if k == len(parts) - 1 else parts[k]] = (".".join(parts[:k]), parts[k])
+                    if alias and k != len(parts) - 1:
+                        explicit[alias] = (".".join(parts[:k]), parts[k])
+                    break
+        present = set(module.get("imports", []))
+        for pkg, name in sorted(entry["qualified"]):  # `a.b.Type` written out in full needs no import
+            owners = index.get((pkg, name), set())
+            if len(owners) == 1:
+                dest = next(iter(owners))
+                if dest != rel and dest not in present and name not in entry["declared"]:
+                    present.add(dest)
+                    module.setdefault("imports", []).append(dest)
+        for name in sorted(entry["refs"]):
+            if name in entry["declared"]:
+                continue
+            if name in explicit:
+                key = explicit[name]
+                owners = index.get(key, set())
+            else:
+                key = (entry["package"], name)
+                owners = index.get(key, set())
+                if not owners:
+                    owners = set().union(*(index.get((pkg, name), set()) for pkg in wildcard_packages)) if wildcard_packages else set()
+            owners = platform_owners(key, key[1] if name in explicit else name, owners)
+            if not owners or (len(owners) != 1 and not all(facts[o]["platform"].get(key[1] if name in explicit else name) == "actual" for o in owners)):
+                continue
+            for dest in sorted(owners):
+                if dest != rel and dest not in present:
+                    present.add(dest)
+                    module.setdefault("imports", []).append(dest)
+        # an `expect` declaration depends on the `actual` ones that complete it
+        for name, kind in sorted(entry["platform"].items()):
+            if kind != "expect":
+                continue
+            for dest in sorted((index.get((entry["package"], name), set()) | value_index.get((entry["package"], name), set())) - {rel}):
+                if facts[dest]["platform"].get(name) == "actual" and dest not in present:
+                    present.add(dest)
+                    module.setdefault("imports", []).append(dest)
+        # Members this file resolves through declared types (a property of an inherited class, `a.b.c` chains): the
+        # file that declares each one. Only the declared types in the source are followed, so these are guesses.
+        confidence = module.setdefault("import_confidence", {})
+        tree_data = parsed.get(rel)
+        if tree_data is not None:
+            try:
+                member_links = member_files(tree_data[0], tree_data[1], rel, kotlin_classes.get(rel, {}), resolver)
+            except RecursionError:  # a file nested deeper than the member walker can follow: its member links are skipped, not the scan
+                member_links = set()
+            for dest in sorted(member_links):
+                if dest not in present:
+                    present.add(dest)
+                    module.setdefault("imports", []).append(dest)
+                    confidence[dest] = "inferred"
+        # Top-level functions and properties: named by an explicit import (exact), or used unqualified from the same
+        # package / a wildcard-imported one (a guess: only a syntax tree, so a local of the same name is possible).
+        explicit_values = {}
+        for dotted, wildcard, alias in entry["imports"]:
+            if wildcard or "." not in dotted:
+                continue
+            pkg, _, last = dotted.rpartition(".")
+            if (pkg, last) in value_index:
+                explicit_values[alias or last] = (pkg, last)
+        for name in sorted(entry["lower_refs"]):
+            exact = name in explicit_values
+            # an explicit import is authoritative whatever the name's length; the length filter is for the name-only guess
+            if name in entry["declared_values"] or (len(name) < 4 and not exact):
+                continue
+            if exact:
+                owners = value_index.get(explicit_values[name], set())
+            else:
+                owners = value_index.get((entry["package"], name), set())
+                if not owners and wildcard_packages:
+                    owners = set().union(*(value_index.get((pkg, name), set()) for pkg in wildcard_packages))
+            owners = platform_owners((entry["package"], name), name, owners)
+            if not owners or (len(owners) != 1 and not all(facts[o]["platform"].get(name) == "actual" for o in owners)):
+                continue
+            for dest in sorted(owners):
+                if dest != rel and dest not in present:
+                    present.add(dest)
+                    module.setdefault("imports", []).append(dest)
+                    if not exact:
+                        confidence[dest] = "inferred"
+        if not confidence:
+            module.pop("import_confidence", None)

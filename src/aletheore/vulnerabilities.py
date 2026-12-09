@@ -8,10 +8,9 @@ import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 from pathlib import Path
-
 from xml.etree import ElementTree
 
-import certifi
+import yaml
 from tree_sitter import Node
 from aletheore.user_paths import user_home
 
@@ -44,7 +43,18 @@ _VULNERABILITY_CACHE_TTL_SECONDS = 24 * 60 * 60
 # would otherwise make every OSV.dev call fail with CERTIFICATE_VERIFY_FAILED
 # even though certifi itself is installed and correct - discovered by actually
 # running this against a real repo, not by inspection.
-_SSL_CONTEXT = ssl.create_default_context(cafile=certifi.where())
+_ssl_context: ssl.SSLContext | None = None
+
+
+def _tls_context() -> ssl.SSLContext:
+    """Built on first use, not at import: loading the certificate bundle took about 0.6 s on a Windows machine, and
+    Shield's hooks import this module without making a request."""
+    global _ssl_context
+    if _ssl_context is None:
+        import certifi
+
+        _ssl_context = ssl.create_default_context(cafile=certifi.where())
+    return _ssl_context
 
 
 def _clean_range_version(version: str) -> str | None:
@@ -194,6 +204,139 @@ def _parse_pip_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     return pins
 
 
+_PYPI_SIMPLE_INDEXES = frozenset({"https://pypi.org/simple", "https://pypi.python.org/simple"})
+
+
+def _is_pypi_lock_source(source) -> bool:
+    if not isinstance(source, dict):
+        return False
+    registry = source.get("registry")
+    if isinstance(registry, str):
+        return registry.rstrip("/").lower() in _PYPI_SIMPLE_INDEXES
+    # poetry.lock writes PyPI added as a named source as
+    # { type = "legacy", url = "https://pypi.org/simple" }, with no registry key.
+    url = source.get("url")
+    if isinstance(url, str):
+        return url.rstrip("/").lower() in _PYPI_SIMPLE_INDEXES
+    return False
+
+
+def _parse_python_lock_pins(lock_file: Path) -> list[tuple[str, str, str]]:
+    # poetry.lock and uv.lock are both TOML with repeated [[package]] tables.
+    try:
+        data = tomllib.loads(lock_file.read_text(encoding="utf-8", errors="ignore"))
+    except tomllib.TOMLDecodeError:
+        return []
+    packages = data.get("package", [])
+    if not isinstance(packages, list):
+        return []
+    pins = []
+    for pkg in packages:
+        if not isinstance(pkg, dict):
+            continue
+        name, version = pkg.get("name"), pkg.get("version")
+        if not isinstance(name, str) or not isinstance(version, str) or not name or not version:
+            continue
+        # Only PyPI packages may be queried as PyPI. poetry.lock omits the
+        # source table for PyPI and writes one (type = "git", "directory",
+        # "legacy", ...) for anything else; uv.lock writes
+        # source = { registry = "https://pypi.org/simple" } for PyPI and
+        # { git, path, directory, url, virtual, editable } or another registry
+        # otherwise (including the project itself). A git package or private
+        # fork looked up on PyPI by name would report advisories that do not apply.
+        source = pkg.get("source")
+        if source is not None and not _is_pypi_lock_source(source):
+            continue
+        pins.append((name.lower().replace("_", "-"), version, "PyPI"))
+    return pins
+
+
+# Direct references and VCS checkouts. Pipenv usually omits `version` for these,
+# but a lock can set one anyway. They are not PyPI packages.
+_PIPFILE_NON_INDEX_KEYS = frozenset({"git", "path", "file", "hg", "svn", "bzr"})
+
+
+def _pipfile_lock_sources(data: dict) -> list[dict]:
+    meta = data.get("_meta")
+    if not isinstance(meta, dict):
+        return []
+    sources = meta.get("sources")
+    if not isinstance(sources, list):
+        return []
+    return [source for source in sources if isinstance(source, dict)]
+
+
+def _pipfile_lock_entry_is_pypi(details: dict, sources: list[dict]) -> bool:
+    """True when this lock entry was resolved from PyPI.
+
+    `index` names a source in `_meta.sources`. An entry with no index uses
+    the first source. A lock with no sources is the default PyPI index.
+    A private or unknown index looked up on PyPI by name would report
+    advisories that do not apply, same as a non-PyPI source in poetry.lock.
+    """
+    if any(key in details for key in _PIPFILE_NON_INDEX_KEYS):
+        return False
+    index = details.get("index")
+    if index is None:
+        if not sources:
+            return True
+        return _is_pypi_lock_source(sources[0])
+    if not isinstance(index, str):
+        return False
+    for source in sources:
+        if source.get("name") == index:
+            return _is_pypi_lock_source(source)
+    return False
+
+
+def _parse_pipfile_lock_pins(lock_file: Path) -> list[tuple[str, str, str]]:
+    """Read pinned packages from Pipenv's Pipfile.lock (`default` and `develop`)."""
+    try:
+        data = json.loads(lock_file.read_text(encoding="utf-8", errors="ignore"))
+    except json.JSONDecodeError:
+        return []
+    if not isinstance(data, dict):
+        return []
+    sources = _pipfile_lock_sources(data)
+    pins: list[tuple[str, str, str]] = []
+    for section in ("default", "develop"):
+        packages = data.get(section)
+        if not isinstance(packages, dict):
+            continue
+        for name, details in packages.items():
+            if not isinstance(name, str) or not name or not isinstance(details, dict):
+                continue
+            if not _pipfile_lock_entry_is_pypi(details, sources):
+                continue
+            version = details.get("version")
+            if not isinstance(version, str):
+                continue
+            cleaned = version.removeprefix("==").strip()
+            if not cleaned:
+                continue
+            pins.append((name.lower().replace("_", "-"), cleaned, "PyPI"))
+    return pins
+
+
+def _parse_python_pins(repo_path: Path) -> list[tuple[str, str, str]]:
+    # Lockfile preferred for vulnerability scanning: it carries the resolved
+    # transitive tree, where requirements.txt/pyproject.toml of a Poetry, uv,
+    # or Pipenv project only declare ranges. _parse_pip_pins stays declared-only
+    # since dead-code's unused-dependency check needs direct dependencies alone
+    # (see _parse_npm_direct_pins).
+    for lock_name, parse in (
+        ("poetry.lock", _parse_python_lock_pins),
+        ("uv.lock", _parse_python_lock_pins),
+        ("Pipfile.lock", _parse_pipfile_lock_pins),
+    ):
+        lock_file = repo_path / lock_name
+        if lock_file.exists():
+            pins = parse(lock_file)
+            if pins:
+                return pins
+    return _parse_pip_pins(repo_path)
+
+
 def _parse_npm_direct_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     # package.json only, deliberately never package-lock.json: this is used
     # for checks that ask "is a *declared* dependency unused", where a lock
@@ -248,7 +391,155 @@ def _parse_npm_pins(repo_path: Path) -> list[tuple[str, str, str]]:
         if pins:
             return pins
 
+    # A pnpm, Yarn, or Bun project has no package-lock.json; its own lockfile
+    # holds the same resolved tree, so read that before falling back to ranges.
+    for lockfile, parse in (
+        ("pnpm-lock.yaml", _parse_pnpm_lock_pins),
+        ("yarn.lock", _parse_yarn_lock_pins),
+        ("bun.lock", _parse_bun_lock_pins),
+    ):
+        lock_path = repo_path / lockfile
+        if lock_path.exists():
+            try:
+                pins = parse(lock_path)
+            except OSError:
+                # A directory by that name or an unreadable file: same as none.
+                pins = []
+            if pins:
+                return pins
+
     return _parse_npm_direct_pins(repo_path)
+
+
+# A resolved registry version. Keys that point elsewhere (file:, link:,
+# git or tarball URLs, workspace:) carry no version OSV could look up.
+_NPM_LOCK_VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z.+-]*$")
+_PNPM_V5_KEY_RE = re.compile(r"^((?:@[^/@]+/)?[^/@]+)/([0-9][^/_]*)(?:_.*)?$")
+
+
+def _split_npm_lock_spec(spec: str) -> tuple[str, str]:
+    """("@scope/name", "1.2.3") from "@scope/name@1.2.3": the separator is the
+    first "@" after the leading one a scoped name starts with."""
+    at = spec.find("@", 1)
+    if at < 0:
+        return spec, ""
+    return spec[:at], spec[at + 1:]
+
+
+def _parse_pnpm_lock_pins(lock_path: Path) -> list[tuple[str, str, str]]:
+    # Line-based on purpose: only the keys of the top-level "packages:" map
+    # are needed, and a malformed file then yields nothing instead of raising.
+    pins: list[tuple[str, str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    in_packages = False
+    for line in lock_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+        if line and not line[0].isspace():
+            in_packages = line.rstrip() == "packages:"
+            continue
+        if not in_packages or not line.startswith("  ") or line[2:3].isspace():
+            continue
+        key = line.strip()
+        if not key.endswith(":"):
+            continue
+        # "/name@1.2.3" (lockfile v6), "name@1.2.3" (v9), quoted when scoped,
+        # with an optional peer suffix: "name@1.2.3(react@18.2.0)".
+        spec = key[:-1].strip("'\"").lstrip("/").split("(", 1)[0]
+        # Lockfile v5: "/name/1.2.3" or "/@scope/name/1.2.3_peer@1.0.0".
+        v5 = _PNPM_V5_KEY_RE.match(spec)
+        name, version = v5.groups() if v5 else _split_npm_lock_spec(spec)
+        if name and _NPM_LOCK_VERSION_RE.match(version) and (name, version) not in seen:
+            seen.add((name, version))
+            pins.append((name, version, "npm"))
+    return pins
+
+
+def _parse_yarn_lock_pins(lock_path: Path) -> list[tuple[str, str, str]]:
+    # Yarn v1 blocks: `name@range, name@other-range:` then `  version "1.2.3"`.
+    # Yarn 2+ writes `"name@npm:range":` and `  version: 1.2.3`; both are read.
+    pins: list[tuple[str, str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    name = version = ""
+
+    def flush() -> None:
+        if name and _NPM_LOCK_VERSION_RE.match(version) and (name, version) not in seen:
+            seen.add((name, version))
+            pins.append((name, version, "npm"))
+
+    for line in lock_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+        if not line.strip() or line.startswith("#"):
+            continue
+        if not line[0].isspace():
+            flush()
+            header = line.rstrip()
+            name = version = ""
+            if header.endswith(":"):
+                spec = header[:-1].split(",", 1)[0].strip().strip("'\"")
+                name, source = _split_npm_lock_spec(spec)
+                if source.startswith("npm:"):
+                    # An alias, "alias@npm:real@^1.0.0", resolves to "real".
+                    # A bare word is an alias ("alias@npm:real") or a dist-tag
+                    # ("name@npm:next"): keep the header's name unless the
+                    # block's resolution line below says otherwise.
+                    real, real_range = _split_npm_lock_spec(source[4:])
+                    if real_range:
+                        name = real
+                elif not source or ":" in source or "/" in source:
+                    # workspace:, file:, link:, patch:, a git or tarball URL,
+                    # or "user/repo": not a registry package, whatever version
+                    # its own package.json gave it.
+                    name = ""
+            continue
+        if not name:
+            continue
+        # Exactly two spaces: a dependency that is itself called "version"
+        # sits one level deeper, under "dependencies:".
+        match = re.match(r"^ {2}version:?\s+\"?([^\"\s]+)\"?\s*$", line)
+        if match:
+            version = match.group(1)
+            continue
+        # The package the block really resolved to: Yarn 2+ writes
+        # `resolution: "real@npm:1.2.3"`, Yarn v1 the registry tarball URL.
+        match = re.match(r"^ {2}resolution:\s+\"?([^\"\s]+)@npm:", line) or re.match(
+            r"^ {2}resolved\s+\"?[^\"\s]*?/((?:@[^/\"\s]+(?:/|%2[fF]))?[^/\"\s]+)/-/", line
+        )
+        if match:
+            name = re.sub(r"%2[fF]", "/", match.group(1))
+    flush()
+    return pins
+
+
+_JSONC_COMMENT_RE = re.compile(r'"(?:\\.|[^"\\])*"|//[^\n]*|/\*.*?\*/', re.DOTALL)
+_JSONC_TRAILING_COMMA_RE = re.compile(r'"(?:\\.|[^"\\])*"|,\s*([}\]])')
+
+
+def _parse_bun_lock_pins(lock_path: Path) -> list[tuple[str, str, str]]:
+    """Parse Bun 1.2+ text lockfile (`bun.lock`, JSONC with comments and trailing commas)."""
+    text = lock_path.read_text(encoding="utf-8", errors="ignore")
+    no_comments = _JSONC_COMMENT_RE.sub(
+        lambda m: m.group(0) if m.group(0).startswith('"') else "", text
+    )
+    clean_json = _JSONC_TRAILING_COMMA_RE.sub(
+        lambda m: m.group(1) if m.group(1) is not None else m.group(0), no_comments
+    )
+    try:
+        data = json.loads(clean_json)
+    except json.JSONDecodeError:
+        return []
+    if not isinstance(data, dict):
+        return []
+    packages = data.get("packages")
+    if not isinstance(packages, dict):
+        return []
+    pins: list[tuple[str, str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for details in packages.values():
+        if not isinstance(details, list) or not details or not isinstance(details[0], str):
+            continue
+        name, version = _split_npm_lock_spec(details[0])
+        if name and _NPM_LOCK_VERSION_RE.match(version) and (name, version) not in seen:
+            seen.add((name, version))
+            pins.append((name, version, "npm"))
+    return pins
 
 
 def _walk_npm_v1_dependencies(tree) -> list[tuple[str, str, str]]:
@@ -439,6 +730,46 @@ def _parse_swift_package_resolved_pins(repo_path: Path) -> list[tuple[str, str, 
         osv_name = _swift_package_url_to_osv_name(location)
         if osv_name:
             pins.append((osv_name, version, "SwiftURL"))
+    return pins
+
+
+def _parse_pubspec_lock_pins(repo_path: Path) -> list[tuple[str, str, str]]:
+    """Read registry package pins from a Dart or Flutter ``pubspec.lock``."""
+    lock_file = repo_path / "pubspec.lock"
+    if not lock_file.exists():
+        return []
+    try:
+        data = yaml.safe_load(lock_file.read_text(encoding="utf-8", errors="ignore"))
+    except yaml.YAMLError:
+        return []
+    packages = data.get("packages") if isinstance(data, dict) else None
+    if not isinstance(packages, dict):
+        return []
+
+    pins: list[tuple[str, str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for name, package in packages.items():
+        if not isinstance(name, str) or not name or not isinstance(package, dict):
+            continue
+        source = package.get("source")
+        version = package.get("version")
+        description = package.get("description")
+        registry_url = description.get("url") if isinstance(description, dict) else None
+        if (
+            not isinstance(source, str)
+            or source in {"sdk", "path", "git"}
+            or not isinstance(version, str)
+            or not version.strip()
+            or (registry_url is not None and registry_url != "https://pub.dev")
+        ):
+            continue
+        key = (name, version)
+        if key in seen:
+            continue
+        seen.add(key)
+        # OSV Schema calls Dart's package ecosystem "Pub" and uses the
+        # package name (not the manifest's directory or source URL).
+        pins.append((name, version, "Pub"))
     return pins
 
 
@@ -849,12 +1180,50 @@ def _gradle_included_subprojects(repo_path: Path) -> list[str]:
     return subprojects
 
 
+def _parse_gradle_lockfile(lock_file: Path) -> list[tuple[str, str, str]]:
+    """Parse Gradle's `gradle.lockfile` (or `gradle/dependency-locks/*.lockfile`).
+
+    Each non-comment line has the form `group:artifact:version=config1,config2`.
+    Comment lines (`#`), the `empty=` sentinel, and malformed lines are skipped.
+    """
+    pins: list[tuple[str, str, str]] = []
+    for raw in lock_file.read_text(encoding="utf-8", errors="ignore").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or line.startswith("empty=") or "=" not in line:
+            continue
+        coord, _ = line.split("=", 1)
+        parts = coord.strip().split(":")
+        if len(parts) != 3:
+            continue
+        group, artifact, version = (p.strip() for p in parts)
+        if not group or not artifact or not version:
+            continue
+        pins.append((f"{group}:{artifact}", version, "Maven"))
+    return pins
+
+
 def _parse_gradle_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     catalog = _parse_gradle_version_catalog(repo_path)
     build_dirs = [repo_path] + [repo_path / sub for sub in _gradle_included_subprojects(repo_path)]
     pins: list[tuple[str, str, str]] = []
     seen: set[tuple[str, str, str]] = set()
     for build_dir in build_dirs:
+        lockfiles: list[Path] = []
+        root_lockfile = build_dir / "gradle.lockfile"
+        if root_lockfile.is_file():
+            lockfiles.append(root_lockfile)
+        dep_locks_dir = build_dir / "gradle" / "dependency-locks"
+        if dep_locks_dir.is_dir():
+            lockfiles.extend(sorted(p for p in dep_locks_dir.glob("*.lockfile") if p.is_file()))
+        lock_pins: list[tuple[str, str, str]] = []
+        for lockfile in lockfiles:
+            lock_pins.extend(_parse_gradle_lockfile(lockfile))
+        if lock_pins:
+            for pin in lock_pins:
+                if pin not in seen:
+                    seen.add(pin)
+                    pins.append(pin)
+            continue
         for filename, is_kts in (("build.gradle.kts", True), ("build.gradle", False)):
             build_file = build_dir / filename
             if not build_file.exists():
@@ -871,11 +1240,53 @@ def _parse_gradle_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     return pins
 
 
+_MIX_LOCK_HEX_RE = re.compile(
+    r'"(?:[^"\\]|\\.)+"\s*:\s*\{\s*:hex\s*,\s*(?::"([^"]+)"|:([A-Za-z0-9_@]+))\s*,\s*"([^"]+)"'
+)
+# The last two strings of an entry: the repository, then the outer checksum.
+_MIX_LOCK_REPO_RE = re.compile(r',\s*"([^"]*)"\s*,\s*"[^"]*"\s*\}')
+
+
+def _parse_mix_lock_pins(repo_path: Path) -> list[tuple[str, str, str]]:
+    """Parse Elixir's `mix.lock` for Hex package pins.
+
+    OSV.dev's ecosystem name for Elixir/Hex packages is `"Hex"`, confirmed
+    against the live OSV API (`https://api.osv.dev/v1/query` with
+    `{"package": {"name": "plug", "ecosystem": "Hex"}, "version": "1.0.0"}`).
+    Handles both single-line and multi-line formatted entries; non-Hex entries
+    (`{:git, ...}`, `{:path, ...}`) and malformed files are skipped.
+    """
+    lock_file = repo_path / "mix.lock"
+    if not lock_file.exists():
+        return []
+    content = lock_file.read_text(encoding="utf-8", errors="ignore")
+    pins: list[tuple[str, str, str]] = []
+    seen: set[tuple[str, str, str]] = set()
+    matches = list(_MIX_LOCK_HEX_RE.finditer(content))
+    for index, match in enumerate(matches):
+        # The repository is the second-to-last field of the entry. Anything but
+        # "hexpm" is a private registry, which OSV's public Hex data must not be
+        # asked about. Older lockfiles have no repository field and are public.
+        window_end = matches[index + 1].start() if index + 1 < len(matches) else len(content)
+        repo = _MIX_LOCK_REPO_RE.search(content, match.end(), window_end)
+        if repo is not None and repo.group(1) != "hexpm":
+            continue
+        name = (match.group(1) or match.group(2) or "").strip()
+        version = match.group(3).strip()
+        if not name or not version:
+            continue
+        pin = (name, version, "Hex")
+        if pin not in seen:
+            seen.add(pin)
+            pins.append(pin)
+    return pins
+
+
 def _pin_parsers():
     return (
-        _parse_pip_pins, _parse_npm_pins, _parse_go_pins, _parse_cargo_pins, _parse_maven_pins,
+        _parse_python_pins, _parse_npm_pins, _parse_go_pins, _parse_cargo_pins, _parse_maven_pins,
         _parse_gemfile_lock_pins, _parse_composer_pins, _parse_nuget_pins, _parse_gradle_pins,
-        _parse_swift_package_resolved_pins,
+        _parse_swift_package_resolved_pins, _parse_mix_lock_pins, _parse_pubspec_lock_pins,
     )
 
 
@@ -955,14 +1366,16 @@ def _query_batch(pins: list[tuple[str, str, str]], timeout: int) -> list[dict]:
     request = urllib.request.Request(
         OSV_BATCH_URL, data=body, headers={"Content-Type": "application/json"}, method="POST"
     )
-    with urllib.request.urlopen(request, timeout=timeout, context=_SSL_CONTEXT) as response:
+    # B310: the URL is the fixed https OSV endpoint above, never a file: or custom scheme
+    with urllib.request.urlopen(request, timeout=timeout, context=_tls_context()) as response:  # nosec B310
         return json.loads(response.read())["results"]
 
 
 def _fetch_vuln_detail(vuln_id: str, timeout: int) -> dict:
     request = urllib.request.Request(OSV_VULN_URL_TEMPLATE.format(vuln_id=vuln_id))
     try:
-        with urllib.request.urlopen(request, timeout=timeout, context=_SSL_CONTEXT) as response:
+        # B310: the URL is built from the fixed https OSV template, never a file: or custom scheme
+        with urllib.request.urlopen(request, timeout=timeout, context=_tls_context()) as response:  # nosec B310
             return json.loads(response.read())
     except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError):
         # One advisory's detail lookup failing isn't the same as the whole

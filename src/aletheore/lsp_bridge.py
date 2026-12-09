@@ -323,8 +323,8 @@ def _prune_old_workspaces(cache: str, max_age: float = 86400.0) -> None:
                 p = os.path.join(cache, name)
                 try:
                     if now - os.path.getmtime(p) > max_age: shutil.rmtree(p, ignore_errors=True)
-                except OSError: pass
-    except OSError: pass
+                except OSError: pass  # nosec B110 - best-effort cleanup/probe, failure is expected and harmless
+    except OSError: pass  # nosec B110 - best-effort cleanup/probe, failure is expected and harmless
 
 
 def _synth_compile_db(key: str, root: Path) -> str | None:
@@ -381,10 +381,9 @@ def _find_tsserver(root: Path, exe: str) -> str | None:
 
 
 def _short_hash(s: str) -> str:
-    """Stable short name for a cache directory. Not a security use of the hash."""
-    try: h = hashlib.sha1(s.encode(), usedforsecurity=False)  # Python 3.9+
-    except TypeError: h = hashlib.sha1(s.encode())  # nosec B303 - cache directory name only
-    return h.hexdigest()[:12]
+    """Stable short name for a cache directory (not a security use)."""
+    return hashlib.sha256(s.encode()).hexdigest()[:12]
+
 
 class LspError(Exception): pass
 class LspTimeout(LspError): pass
@@ -466,7 +465,7 @@ class Client:
             if meth == "workspace/configuration": res = [None] * len((m.get("params") or {}).get("items", []))
             elif meth == "workspace/workspaceFolders": res = [{"uri": self.root_uri, "name": "root"}]
             try: self._send({"jsonrpc": "2.0", "id": m["id"], "result": res})
-            except LspError: pass
+            except LspError: pass  # nosec B110 - best-effort cleanup/probe, failure is expected and harmless
         elif "id" in m:
             with self._lock: q = self._wait.pop(m["id"], None)
             if q is not None: q.put(m)
@@ -482,7 +481,7 @@ class Client:
         except queue.Empty:
             with self._lock: self._wait.pop(i, None)
             try: self.notify("$/cancelRequest", {"id": i})
-            except LspError: pass
+            except LspError: pass  # nosec B110 - best-effort cleanup/probe, failure is expected and harmless
             raise LspTimeout(f"{method} timed out after {timeout:.0f}s")
         if m is None: raise LspError("language server exited; " + self.stderr_tail())
         if "error" in m:
@@ -507,30 +506,30 @@ class Client:
             else:
                 import signal
                 try: os.killpg(os.getpgid(pid), signal.SIGTERM)
-                except (ProcessLookupError, PermissionError): pass
+                except (ProcessLookupError, PermissionError): pass  # nosec B110 - best-effort cleanup/probe, failure is expected and harmless
                 try: self.p.wait(timeout=2)
                 except subprocess.TimeoutExpired:
                     try: os.killpg(os.getpgid(pid), signal.SIGKILL)
-                    except (ProcessLookupError, PermissionError): pass
+                    except (ProcessLookupError, PermissionError): pass  # nosec B110 - best-effort cleanup/probe, failure is expected and harmless
         except Exception:
-            pass
+            pass  # nosec B110 - best-effort cleanup, failure is expected and harmless
         try: self.p.kill()
-        except Exception: pass
+        except Exception: pass  # nosec B110 - best-effort cleanup/probe, failure is expected and harmless
 
     def close(self) -> None:
         try:
             if not self._dead.is_set():
                 try: self.request("shutdown", {}, 3); self.notify("exit", {})
-                except LspError: pass
+                except LspError: pass  # nosec B110 - best-effort cleanup/probe, failure is expected and harmless
             self.p.wait(timeout=2)
         except Exception:
-            pass
+            pass  # nosec B110 - best-effort cleanup, failure is expected and harmless
         finally:
             self._out.put(None)
             self._kill_tree()
             for s in (self.p.stdin, self.p.stdout, self.p.stderr):
                 try: s.close()
-                except Exception: pass
+                except Exception: pass  # nosec B110 - best-effort cleanup/probe, failure is expected and harmless
 
 
 # --------------------------------------------------------------------------- session
@@ -592,7 +591,7 @@ class Session:
                 need = _jdtls_required_jdk()
                 if need: return f" (jdtls reports it needs JDK {need} or newer: check `java -version` / JAVA_HOME; see the newest log in jdtls/configuration)"
             if self.key in ("kotlin", "java"): return " (large Gradle/Maven projects can need ALETHEORE_LSP_INIT=900 and network access for dependencies)"
-        except (OSError, ValueError): pass
+        except (OSError, ValueError): pass  # nosec B110 - best-effort cleanup/probe, failure is expected and harmless
         return ""
 
     def close(self) -> None:
@@ -783,7 +782,7 @@ def references(root, file: str, line: int, symbol: str, include_tests: bool = Fa
             try:
                 if sess.definition(rel, line - 1, col, 30): ready = True; break
                 if key == "kotlin" and sess.hover_ready(rel, line - 1, col, 30): ready = True; break
-            except LspTimeout: pass
+            except LspTimeout: pass  # nosec B110 - best-effort cleanup/probe, failure is expected and harmless
             if time.time() >= deadline: break
             time.sleep(2)
         if ready: sess.never_ready = False

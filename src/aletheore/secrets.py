@@ -164,6 +164,63 @@ SECRET_PATTERNS = [
     ("private_key_header", re.compile(r"-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----"), 0),
     ("slack_token", re.compile(r"xox[baprs]-[A-Za-z0-9-]{10,}"), 0),
     ("google_api_key", re.compile(r"AIza[0-9A-Za-z_-]{35}"), 0),
+    ("gitlab_token", re.compile(r"(?<![A-Za-z0-9_-])gl(?:pat|ft|so|rt|dt)-[A-Za-z0-9_-]{20}(?![A-Za-z0-9_-])"), 0),
+    ("huggingface_token", re.compile(r"(?<![A-Za-z0-9_])hf_[A-Za-z0-9]{34}(?![A-Za-z0-9_])"), 0),
+    (
+        "sendgrid_key",
+        re.compile(r"(?<![A-Za-z0-9_-])SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])"),
+        0,
+    ),
+    (
+        "digitalocean_token",
+        re.compile(r"(?<![A-Za-z0-9_])dop_v1_[A-Fa-f0-9]{64}(?![A-Za-z0-9_])"),
+        0,
+    ),
+    # Anthropic and OpenAI key shapes (issue #1362). Both use `sk-` with hyphens,
+    # so they cannot collide with Stripe's underscore-separated `sk_live_`/`sk_test_`.
+    # The legacy OpenAI form is limited to 48 alphanumerics on purpose: allowing
+    # `-` there would also swallow `sk-proj-...` and `sk-ant-...`, which have their
+    # own entries above and keep a more specific `pattern` name in the finding.
+    ("anthropic_api_key", re.compile(r"sk-ant-[A-Za-z0-9_-]{20,}"), 0),
+    ("openai_api_key", re.compile(
+        # Current keys carry a purpose segment: sk-proj-..., sk-svcacct-..., sk-admin-...
+        r"sk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])"
+        # Legacy keys are `sk-` plus exactly 48 alphanumerics. The trailing
+        # boundary is required: without it a 49+ character run matched its first
+        # 48 characters, which reported a false positive and redacted only part
+        # of the token. It rejects only alphanumerics, not `-`/`_`, so a key
+        # followed by a separator (`sk-...-backup`) is still caught and redacted
+        # while the separator stays readable.
+        r"|sk-[A-Za-z0-9]{48}(?![A-Za-z0-9])"
+    ), 0),
+    # A leaked npm or PyPI publish token is worse than most of the credentials
+    # above: whoever holds it can publish a new release of the package itself.
+    # Neither is left to generic_credential_assignment, because that pattern
+    # only fires when the name beside the value happens to look like a
+    # credential (API_KEY=, TOKEN=, ...). A publish token usually appears with
+    # no such name - an .npmrc _authToken line, a pip index URL, a CI log, a
+    # curl command, or a plain function argument (x = npm_...) - which is
+    # exactly the shape this file's own issue #1363 reproduces and the gap
+    # these two entries close.
+    #
+    # npm: `npm_` followed by 36 letters and digits is the documented shape,
+    # and 36-or-more is required rather than exactly 36 so a longer token from
+    # a future npm is still caught. The leading \b keeps a name that merely
+    # ends in "npm_" (mynpm_..., some vendored npm_ prefixed helper) from
+    # matching, and a script or variable name such as npm_install stays far
+    # too short to match at all.
+    ("npm_token", re.compile(r"\bnpm_[A-Za-z0-9]{36,}"), 0),
+    # PyPI: a publish token is "pypi-" followed by the base64url of a macaroon
+    # whose first bytes are 0x02 0x01, the host's length and the host itself, so
+    # "pypi.org" gives the familiar AgEIcHlwaS5vcmc. TestPyPI encodes
+    # test.pypi.org and starts AgENdGVzdC5weXBpLm9yZw instead - only "AgE" is
+    # shared by every index, which is why the match starts there rather than at
+    # the longer pypi.org prefix. Real tokens run well past 100 base64url
+    # characters; 20 is safely above a truncated documentation example (which
+    # conventionally ends in "...", leaving no run for this to match) and far
+    # below any real token. The uppercase "pypi-AgE" also keeps an ordinary
+    # lowercase package name such as pypi-simple-html-parser from matching.
+    ("pypi_token", re.compile(r"\bpypi-AgE[A-Za-z0-9_-]{20,}={0,2}"), 0),
     (
         "generic_credential_assignment",
         re.compile(

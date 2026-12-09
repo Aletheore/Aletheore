@@ -1,0 +1,98 @@
+rules:
+  - id: kotlin-runtime-exec-concat
+    languages: [kotlin]
+    severity: WARNING
+    metadata:
+      category: security
+      cwe: "CWE-78: Improper Neutralization of Special Elements used in an OS Command ('OS Command Injection')"
+      confidence: LOW
+      references:
+        - https://owasp.org/www-community/attacks/Command_Injection
+    message: >
+      Review this shell command. If a variable controls the command string, shell
+      metacharacters may allow command injection. Prefer a fixed executable and
+      separately validated arguments. This structural check does not prove input
+      provenance or allowlist safety.
+    # A string literal with no template in it, or several of them joined with
+    # `+`, is a fixed command. The long regexes below spell out such a chain.
+    # They come in two forms: `^CHAIN\z` (the text is fixed) and `^(?!CHAIN\z)`
+    # (it is not). These are literals with no template:
+    #   "echo a$5b"        an identifier cannot start with a digit
+    #   "echo \$HOME"      an escaped dollar
+    #   "echo ${'$'}HOME"  the idiom for a literal dollar
+    #   """echo fixed"""   a raw string
+    # Parentheses around a literal or around the chain do not change that.
+    # Known limits: `ProcessBuilder().command("sh", "-c", x)` is not reported,
+    # nor is a command built into a `var` or handed in from another function.
+    pattern-either:
+      # 1. exec() of a string built in place.
+      - patterns:
+          - pattern-either: &exec-call
+              - pattern: Runtime.getRuntime().exec($COMMAND, ...)
+              - pattern: java.lang.Runtime.getRuntime().exec($COMMAND, ...)
+              - pattern: Runtime.getRuntime().exec(command = $COMMAND, ...)
+              # A Runtime passed in as a parameter or held in a typed variable.
+              - pattern: "($RUNTIME : Runtime).exec($COMMAND, ...)"
+              # `val r = Runtime.getRuntime()` has no declared type to read.
+              - patterns:
+                  - pattern: $RUNTIME.exec($COMMAND, ...)
+                  - pattern-inside: |
+                      val $RUNTIME = Runtime.getRuntime()
+                      ...
+          - metavariable-pattern:
+              metavariable: $COMMAND
+              pattern-either: &built-string
+                - patterns:
+                    - pattern: $LEFT + $RIGHT
+                    # "ls " + "-la": both sides are fixed.
+                    - pattern-not:
+                        patterns:
+                          - pattern: $LEFT + $RIGHT
+                          - metavariable-regex:
+                              metavariable: $LEFT
+                              regex: '^[\s(]*(?:"""(?:[^$]|\$\{\x27\$\x27\}|\$(?![A-Za-z_{]))*?"""|"(?:[^"\\$]|\\.|\$\{\x27\$\x27\}|\$(?![A-Za-z_{]))*")[\s)]*(?:\+[\s(]*(?:"""(?:[^$]|\$\{\x27\$\x27\}|\$(?![A-Za-z_{]))*?"""|"(?:[^"\\$]|\\.|\$\{\x27\$\x27\}|\$(?![A-Za-z_{]))*")[\s)]*)*\z'
+                          - metavariable-regex:
+                              metavariable: $RIGHT
+                              regex: '^[\s(]*(?:"""(?:[^$]|\$\{\x27\$\x27\}|\$(?![A-Za-z_{]))*?"""|"(?:[^"\\$]|\\.|\$\{\x27\$\x27\}|\$(?![A-Za-z_{]))*")[\s)]*(?:\+[\s(]*(?:"""(?:[^$]|\$\{\x27\$\x27\}|\$(?![A-Za-z_{]))*?"""|"(?:[^"\\$]|\\.|\$\{\x27\$\x27\}|\$(?![A-Za-z_{]))*")[\s)]*)*\z'
+                - pattern-regex: '"(?:[^"\\]|\\.)*(?:\$[A-Za-z_]\w*|\$\{(?!\x27\$\x27\})[^}]+\})(?:[^"\\]|\\.)*"'
+      # 2. exec() of a `val` that was built that way. A `val` cannot be
+      #    assigned again, so no data flow is needed; a `var` is not followed.
+      - patterns:
+          - pattern-either: *exec-call
+          - pattern-inside: |
+              val $COMMAND = $BUILT
+              ...
+          - metavariable-pattern:
+              metavariable: $BUILT
+              pattern-either: *built-string
+      # 3. A shell given `-c` and a command that is not fixed, as separate
+      #    arguments or as an array or list of them.
+      - patterns:
+          - pattern-either:
+              - pattern: ProcessBuilder($SHELL, "-c", $SHELL_COMMAND, ...)
+              - pattern: java.lang.ProcessBuilder($SHELL, "-c", $SHELL_COMMAND, ...)
+              - pattern: ProcessBuilder($MAKE($SHELL, "-c", $SHELL_COMMAND, ...), ...)
+              - pattern: java.lang.ProcessBuilder($MAKE($SHELL, "-c", $SHELL_COMMAND, ...), ...)
+          - &is-a-shell
+            metavariable-regex:
+              metavariable: $SHELL
+              regex: '^"((/usr)?/bin/)?(ba)?sh"$'
+          - &is-not-fixed
+            metavariable-regex:
+              metavariable: $SHELL_COMMAND
+              regex: '^(?![\s(]*(?:"""(?:[^$]|\$\{\x27\$\x27\}|\$(?![A-Za-z_{]))*?"""|"(?:[^"\\$]|\\.|\$\{\x27\$\x27\}|\$(?![A-Za-z_{]))*")[\s)]*(?:\+[\s(]*(?:"""(?:[^$]|\$\{\x27\$\x27\}|\$(?![A-Za-z_{]))*?"""|"(?:[^"\\$]|\\.|\$\{\x27\$\x27\}|\$(?![A-Za-z_{]))*")[\s)]*)*\z)[\s\S]'
+      - patterns:
+          - pattern-either: *exec-call
+          - metavariable-pattern:
+              metavariable: $COMMAND
+              patterns:
+                - pattern: $MAKE($SHELL, "-c", $SHELL_COMMAND, ...)
+                - *is-a-shell
+                - *is-not-fixed
+    paths:
+      exclude:
+        - "**/*Test.kt"
+        - "**/*Tests.kt"
+        - "**/Test*.kt"
+        - "**/test/**"
+        - "**/tests/**"

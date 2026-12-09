@@ -943,11 +943,7 @@ def test_session_end_reports_a_receipt_that_could_not_be_built_on_stderr_and_exi
 def _slow_state_reads(monkeypatch, seconds=0.03):
     """Widen the race window, and let a waiter wait as long as it takes, so a loaded machine cannot turn a lock wait
     that runs out (which skips the write, by design) into a test failure."""
-    import functools
-
-    from aletheore.shield import locking
-
-    monkeypatch.setattr(hooks, "file_lock", functools.partial(locking.file_lock, timeout=60.0))
+    monkeypatch.setattr(hooks, "STATE_LOCK_WAIT_S", 60.0)
     real = hooks._load_state
 
     def slow(path):
@@ -977,6 +973,44 @@ def test_concurrent_state_updates_never_lose_a_key(tmp_path, monkeypatch):
     assert _state(repo) == {f"k{i}": i for i in range(4)}
     # No temporary file left; the folder's OS lock file stays (empty, released).
     assert sorted(p.name for p in path.parent.iterdir()) == [".hook-state.lock", path.name]
+
+
+def test_a_writer_waits_longer_than_a_bare_lock_for_a_busy_state_lock(tmp_path):
+    """Another hook holds the state lock for 0.5 s (a bare lock gives up after 0.25 s); this write waits and lands. The
+    hold is a fixed time, not a race, so a slow machine only adds margin."""
+    from aletheore.shield import locking
+
+    repo = _init(tmp_path / "r")
+    path = _state_file(repo)
+    path.parent.mkdir()
+    held, release = threading.Event(), threading.Event()
+
+    def holder():
+        with locking.file_lock(path.parent / ".hook-state.lock") as got:
+            assert got
+            held.set()
+            release.wait(30)
+
+    thread = threading.Thread(target=holder)
+    thread.start()
+    assert held.wait(30)
+    timer = threading.Timer(0.5, release.set)
+    timer.start()
+    try:
+        assert hooks._update_state(path, {"edited": True}) is True
+    finally:
+        release.set()
+        timer.cancel()
+        thread.join(30)
+    assert _state(repo) == {"edited": True}
+
+
+def test_the_state_lock_waits_longer_than_a_bare_lock_but_less_than_the_hard_stop():
+    from aletheore.shield import locking
+    import inspect
+
+    default = inspect.signature(locking.file_lock).parameters["timeout"].default
+    assert default < hooks.STATE_LOCK_WAIT_S < min(hooks.PRE_EDIT_STOP_S, hooks.POST_EDIT_STOP_S)
 
 
 def test_concurrent_pre_edits_prune_once(tmp_path, monkeypatch):

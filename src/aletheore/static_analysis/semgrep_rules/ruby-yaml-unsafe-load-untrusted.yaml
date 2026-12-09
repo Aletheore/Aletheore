@@ -1,0 +1,109 @@
+rules:
+  - id: ruby-yaml-unsafe-load-untrusted
+    languages: [ruby]
+    severity: ERROR
+    metadata:
+      category: security
+      cwe:
+        "CWE-502: Deserialization of Untrusted Data"
+      confidence: MEDIUM
+      references:
+        - https://docs.ruby-lang.org/en/master/Psych.html#method-c-unsafe_load
+        - https://owasp.org/www-community/vulnerabilities/Deserialization_of_untrusted_data
+    message: >
+      YAML.unsafe_load/Psych.unsafe_load on data that came from a request,
+      cookie or a file at a non-literal path (or unsafe_load_file on such a
+      path) can build arbitrary Ruby objects, which can lead to code
+      execution. Use YAML.safe_load (with an explicit permitted_classes list if
+      needed), or parse JSON instead.
+      This is a taint-mode rule, so a value that reaches the call through local
+      variables (`data = params[:x]; YAML.unsafe_load(data)`) is reported too.
+    mode: taint
+    pattern-sources: &untrusted-sources
+      - pattern-either:
+          - pattern: params
+          - pattern: request
+          - pattern: cookies
+          # `$stdin` in lower case: an upper-case `$STDIN` is a Semgrep
+          # metavariable and would match any `x.read`.
+          - pattern: $stdin.read
+          - pattern: $stdin.read(...)
+          - pattern: $stdin.gets
+          # Process-level sources an attacker can also control.
+          - pattern: ENV[...]
+          - pattern: ENV.fetch(...)
+          - pattern: ARGV
+          - pattern: STDIN.gets
+          - pattern: STDIN.read(...)
+      # A file read is a source unless its path is a literal: a bundled config
+      # is the app's own file, not attacker input. A path built from anything
+      # else stays a source.
+      - patterns:
+          - pattern-either:
+              - pattern: File.read(...)
+              - pattern: File.binread(...)
+              - pattern: IO.read(...)
+              - pattern: IO.binread(...)
+              - pattern: File.new(...).read
+              - pattern: File.open(...).read
+              - pattern: open(...).read
+          - pattern-not: File.read("...", ...)
+          - pattern-not: File.binread("...", ...)
+          - pattern-not: IO.read("...", ...)
+          - pattern-not: IO.binread("...", ...)
+          - pattern-not: File.new("...", ...).read
+          - pattern-not: File.open("...", ...).read
+          - pattern-not: open("...", ...).read
+    pattern-sinks:
+      # Only the first argument is the data; keyword options such as
+      # `filename:` are not. Focusing it keeps one finding per call.
+      - patterns:
+          - pattern-either:
+              - pattern: YAML.unsafe_load($ARG, ...)
+              - pattern: Psych.unsafe_load($ARG, ...)
+              # The top-level-qualified spelling runs the same code.
+              - pattern: ::YAML.unsafe_load($ARG, ...)
+              - pattern: ::Psych.unsafe_load($ARG, ...)
+              # The *_file variants take a path; one taken from the request lets
+              # the caller choose which file gets deserialized.
+              - pattern: YAML.unsafe_load_file($ARG, ...)
+              - pattern: Psych.unsafe_load_file($ARG, ...)
+              - pattern: ::YAML.unsafe_load_file($ARG, ...)
+              - pattern: ::Psych.unsafe_load_file($ARG, ...)
+          - focus-metavariable: $ARG
+
+  # Plain YAML.load is safe by default from Ruby 3.1 (Psych 4), where it
+  # behaves like safe_load. Apps on older Ruby/Psych still get the unsafe
+  # behaviour, so this is reported at LOW confidence.
+  - id: ruby-yaml-load-untrusted
+    languages: [ruby]
+    severity: WARNING
+    metadata:
+      category: security
+      cwe:
+        "CWE-502: Deserialization of Untrusted Data"
+      confidence: LOW
+      references:
+        - https://docs.ruby-lang.org/en/master/Psych.html#method-c-load
+        - https://owasp.org/www-community/vulnerabilities/Deserialization_of_untrusted_data
+    message: >
+      YAML.load/Psych.load on data that came from a request, cookie or file.
+      Before Psych 4 (bundled with Ruby 3.1) YAML.load is the same as
+      unsafe_load and can build arbitrary Ruby objects. If this app can run on
+      an older Ruby or pins Psych < 4, use YAML.safe_load instead.
+    mode: taint
+    pattern-sources: *untrusted-sources
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: YAML.load($ARG, ...)
+              - pattern: Psych.load($ARG, ...)
+              - pattern: ::YAML.load($ARG, ...)
+              - pattern: ::Psych.load($ARG, ...)
+              # load_file takes a path rather than YAML content, but on older
+              # Psych versions it has the same unsafe deserialization behaviour.
+              - pattern: YAML.load_file($ARG, ...)
+              - pattern: Psych.load_file($ARG, ...)
+              - pattern: ::YAML.load_file($ARG, ...)
+              - pattern: ::Psych.load_file($ARG, ...)
+          - focus-metavariable: $ARG

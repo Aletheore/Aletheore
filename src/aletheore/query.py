@@ -150,6 +150,8 @@ def find_symbol_source(
         module["symbols"]["functions"]
         + module["symbols"]["classes"]
         + module["symbols"].get("constants", [])
+        + module["symbols"].get("properties", [])
+        + module["symbols"].get("fields", [])
     )
     entry = next((symbol for symbol in symbols if symbol["name"] == symbol_name), None)
     if entry is None:
@@ -266,7 +268,7 @@ def evidence_target_not_found_message(evidence: dict, kind: str, target: str | N
         names = []
         for module in evidence["repository"]["modules"]:
             symbols = module.get("symbols", {})
-            for group in ("functions", "classes", "constants"):
+            for group in ("functions", "classes", "constants", "properties", "fields"):
                 names += [e["name"] for e in symbols.get(group, []) if e.get("name")]
         close = difflib.get_close_matches(target, list(dict.fromkeys(names)), n=3, cutoff=0.6)
         return _not_found("symbol", target, close)
@@ -422,6 +424,11 @@ def find_blast_radius(
         "transitive_dependents": transitive_dependents,
         "transitive_dependents_truncated": truncated,
     }
+    # When some direct dependents are test files, say which are not: a caller asking for "the source files that import
+    # X" gets the list directly instead of filtering the mixed one (a cheap model drops or keeps the wrong entries).
+    non_test_direct = [path for path in direct_dependents if not _BLAST_TEST_PATH.search(path)]
+    if len(non_test_direct) != len(direct_dependents):
+        result["direct_dependents_non_test"] = non_test_direct[:_BLAST_RADIUS_MAX_DIRECT]
 
     if symbol:
         call_pattern = re.compile(r"\b" + re.escape(symbol) + r"\s*\(")
@@ -478,7 +485,10 @@ def _has_symbol(module: dict, symbol_name: str) -> bool:
     symbols = module["symbols"]
     return any(
         entry["name"] == symbol_name
-        for entry in symbols["functions"] + symbols["classes"] + symbols.get("constants", [])
+        for entry in (
+            symbols["functions"] + symbols["classes"] + symbols.get("constants", [])
+            + symbols.get("properties", []) + symbols.get("fields", [])
+        )
     )
 
 

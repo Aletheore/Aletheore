@@ -4,6 +4,7 @@ import difflib
 import hashlib
 import json
 import os
+import platform
 import shutil
 import socket
 import sys
@@ -30,10 +31,13 @@ from aletheore._lazy import lazy_module
 from aletheore.cli_presentation import AletheoreGroup, SILENT_ROUTES
 from aletheore.hook_config import python_hook
 from aletheore.ui import markup as _markup
+from aletheore.adapters.amp_cli import AmpCliAdapter
 from aletheore.adapters.anthropic_native import AnthropicAdapter
 from aletheore.adapters.claude_code import AdapterInvocationError, ClaudeCodeAdapter
 from aletheore.adapters.codex_cli import CodexCliAdapter
+from aletheore.adapters.cursor_agent import CursorAgentAdapter
 from aletheore.adapters.gemini_cli import GeminiCliAdapter
+from aletheore.adapters.goose import GooseAdapter
 from aletheore.adapters.grok_build import GrokBuildAdapter
 from aletheore.adapters.mistral_vibe import MistralVibeAdapter
 from aletheore.adapters.openai_compatible import OpenAICompatibleAdapter
@@ -67,6 +71,7 @@ from aletheore.evidence import (
     scan_repository,
     write_evidence,
 )
+from aletheore.git_exec import git_executable
 from aletheore.git_intel.analyzer import GIT_ANALYSIS_RESOURCE_EXIT_CODE, GitAnalysisError
 from aletheore.healthcheck import is_healthy_status, run_healthcheck, save_healthcheck
 from aletheore.evidence_diff import real_new_secrets, vulnerability_check_skipped_in
@@ -119,6 +124,9 @@ KNOWN_ADAPTERS = [
         model="grok-4-latest",
     ),
     GrokBuildAdapter(),
+    AmpCliAdapter(),
+    CursorAgentAdapter(),
+    GooseAdapter(),
     OpenAICompatibleAdapter(
         name="ollama",
         base_url="http://localhost:11434/v1",
@@ -181,6 +189,7 @@ QUERY_KIND_GROUPS: dict[str, list[str]] = {
         "dead-code",
         "schema",
         "ast-pattern",
+        "calls",
     ],
     "Security": ["secrets", "vulnerabilities", "licenses", "static-analysis"],
     "Runtime": ["endpoints", "database", "infrastructure", "environment-variables", "error-handling"],
@@ -401,7 +410,8 @@ def _free_pr_review_nudge() -> str:
         "free tier reviews PRs with the same evidence-grounded findings this run just "
         "used. Install the GitHub App: "
         "[bold cyan]https://github.com/apps/aletheore/installations/new[/bold cyan]\n"
-        "[dim](free tier is globally rate-limited)[/dim]"
+        "[dim](up to 20 free AI PR reviews a month per installation; "
+        "shared global monthly budget; resets on the 1st, UTC)[/dim]"
     )
 
 
@@ -449,9 +459,11 @@ _COMMAND_SUMMARIES = [
     ("hook", "commands for coding-agent hooks (read guard)"),
     ("tokens", "measure and reduce the tokens a coding agent re-reads every turn"),
     ("shield", "the local safety net for AI-written changes: setup, status, undo, off, check"),
+    ("council", "a sealed room where people and their coding agents work together"),
     ("login", "authenticate and save a managed-audit API token"),
     ("logout", "clear the locally saved managed-audit and Hallbook tokens"),
     ("status", "installed version, update availability, and login state"),
+    ("doctor", "which agent CLIs and optional scanners are installed"),
 ]
 
 
@@ -469,9 +481,9 @@ _COMMAND_GROUPS = [
         "Scan and explore",
         ["scan", "demo", "index", "query", "locate", "usages", "dependents", "tests-for", "cycles", "diff", "verify", "healthcheck"],
     ),
-    ("Agents and skills", ["mcp", "mcp-install", "audit", "hallbook", "skill-hub", "hook", "tokens", "shield"]),
+    ("Agents and skills", ["mcp", "mcp-install", "audit", "hallbook", "skill-hub", "hook", "tokens", "shield", "council"]),
     ("Dashboard and watch", ["dashboard", "watch", "init"]),
-    ("Account", ["login", "logout", "status", "config"]),
+    ("Account", ["login", "logout", "status", "doctor", "config"]),
 ]
 
 
@@ -1045,6 +1057,7 @@ def _index(repo_path: str) -> int:
 
 
 _QUERY_TARGET_HINTS = {
+    "calls": "a repo-relative file path, optionally FILE:SYMBOL, e.g. src/app.py:Server.handle",
     "imports": "a repo-relative file path, e.g. src/app.py",
     "imported-by": "a repo-relative file path, e.g. src/app.py",
     "symbols": "a repo-relative file path, e.g. src/app.py",
@@ -1063,6 +1076,9 @@ def _warn_unmatched_under(evidence: dict, under: list[str]) -> None:
     from aletheore.scope_filter import normalize_under
 
     paths = [m["path"] for m in evidence.get("repository", {}).get("modules", []) if m.get("path")]
+    for raw in under:
+        if raw.strip() in ("", "/", "\\") or raw.strip().strip("./\\") == "" and raw.strip() not in (".", "./"):
+            print(f"warning: --under {raw!r} is the whole repository, so nothing is narrowed (use '.' for that on purpose)", file=sys.stderr)
     for prefix in normalize_under(under):
         if not any(p.startswith(prefix) for p in paths):
             print(f"warning: no files under {prefix.rstrip('/')} in this scan", file=sys.stderr)
@@ -1186,6 +1202,18 @@ def _query(
         return 0
 
     repo = Path(repo_path).resolve()
+    if kind == "calls":
+        if target is None:
+            print("error: query type 'calls' requires a repo-relative file path (aletheore query calls src/app.py:handle)", file=sys.stderr)
+            return 1
+        from aletheore.call_edges.query import find_calls
+
+        try:
+            stored = load_evidence(repo)
+        except Exception:  # noqa: BLE001 - no scan yet: compute on demand
+            stored = None
+        _print_query_result(find_calls(repo, target, symbol, stored))
+        return 0
     evidence = _load_evidence_or_exit(repo)
 
     if kind == "symbol-source":
@@ -2251,6 +2279,7 @@ _MAIN_MENU = [
     ("query", "Explore the evidence", "see what you can ask about the code"),
     ("audit", "Audit with an agent", "scan, then a grounded written report"),
     ("skills", "Find a Hallbook skill", "search or browse the skills your agent can use"),
+    ("council", "Council: a room for you and your agents", "sealed rooms; set up, invite, join, open"),
     ("connect", "Connect your coding agent", "Claude Code, Codex, Cursor, Antigravity, ..."),
     ("dashboard", "Open the dashboard", "a live local view"),
     ("account", "Account", "sign in, sign out, status"),
@@ -2265,7 +2294,7 @@ _MAIN_MENU = [
 _COMMAND_RUNS = {
     "demo": ["demo"],
     "scan": ["scan", "."], "audit": ["audit", "."], "query": ["query"], "dashboard": ["dashboard", "."],
-    "init": ["init", "."], "cycles": ["cycles"], "login": ["login"], "logout": ["logout"], "status": ["status"],
+    "init": ["init", "."], "cycles": ["cycles"], "login": ["login"], "logout": ["logout"], "status": ["status"], "doctor": ["doctor"],
     "index": ["index", "."], "watch": ["watch", "."],
 }
 _COMMAND_PROMPTS = {
@@ -2277,7 +2306,7 @@ _COMMAND_PROMPTS = {
     "dependents": ["File to find dependents of"],
     "tests-for": ["File to find candidate tests for"],
 }
-_COMMAND_HELP = ("mcp",)
+_COMMAND_HELP = ("mcp", "council")
 
 
 def _click_command(path: list[str]):
@@ -2291,6 +2320,38 @@ def _click_command(path: list[str]):
             return None
         command = children[part]
     return command
+
+
+def _prompt_and_run(child_path: list[str], child, remembered: dict | None = None) -> bool:
+    """Ask for the values a command needs, then run it. False when the person left a required value blank.
+
+    `remembered` holds earlier answers by parameter name; enter on a prompt reuses the remembered one."""
+    args, options = [], []
+    for parameter in child.params:
+        optional_argument = isinstance(parameter, typer.core.TyperArgument) and parameter.default is None
+        if not parameter.required and not optional_argument:
+            continue
+        suffix = " (leave blank for the default)" if not parameter.required else ""
+        previous = (remembered or {}).get(parameter.name, "")
+        if previous:
+            suffix = f" (enter for {previous})"
+        answer = _ask(f"{parameter.human_readable_name} for {' '.join(child_path)}{suffix}") or previous
+        if remembered is not None and answer:
+            remembered[parameter.name] = answer
+            if parameter.name == "host":
+                remembered.setdefault("me", answer)  # the host handle is who you are for the later steps
+        if not answer:
+            if parameter.required:
+                console.print("[dim]Command cancelled; no value was entered.[/dim]")
+                return False
+            continue
+        if isinstance(parameter, typer.core.TyperOption):
+            options.append(f"{parameter.opts[0]}={answer}")
+        else:
+            args.append(answer)
+    separator = ["--"] if any(arg.startswith("-") for arg in args) else []
+    _run_cli([*child_path, *options, *separator, *args])
+    return True
 
 
 def _command_group_flow(path: list[str], group, kwargs: dict, pause=None) -> bool:
@@ -2329,25 +2390,7 @@ def _command_group_flow(path: list[str], group, kwargs: dict, pause=None) -> boo
             _run_cli([*child_path, "--help"])
             return True
 
-        args, options = [], []
-        for parameter in child.params:
-            optional_argument = isinstance(parameter, typer.core.TyperArgument) and parameter.default is None
-            if not parameter.required and not optional_argument:
-                continue
-            suffix = " (leave blank for the default)" if not parameter.required else ""
-            answer = _ask(f"{parameter.human_readable_name} for {' '.join(child_path)}{suffix}")
-            if not answer:
-                if parameter.required:
-                    console.print("[dim]Command cancelled; no value was entered.[/dim]")
-                    break
-                continue
-            if isinstance(parameter, typer.core.TyperOption):
-                options.append(f"{parameter.opts[0]}={answer}")
-            else:
-                args.append(answer)
-        else:
-            separator = ["--"] if any(arg.startswith("-") for arg in args) else []
-            _run_cli([*child_path, *options, *separator, *args])
+        if _prompt_and_run(child_path, child):
             return True
 
 
@@ -2376,7 +2419,7 @@ def _query_flow(kwargs: dict) -> bool:
         start = [row.key for row in rows].index(picked.key)
         kind = picked.key
         required = QUERY_FUNCTIONS.get(kind, (None, False))[1] or kind in (
-            "answer", "search-codebase", "symbol-source", "ast-pattern"
+            "answer", "search-codebase", "symbol-source", "ast-pattern", "calls"
         )
         target = None
         if required or kind not in ("schema", "changes"):
@@ -2445,6 +2488,63 @@ def _skills_flow(kwargs: dict) -> None:
     SkillsBrowser(console, read_key=kwargs.get("read_key"), ask=_ask, clear=_clear_screen).run()
 
 
+_COUNCIL_MENU = [
+    ("setup", "Set up this device", "your identity and four safety words"),
+    ("start", "Start a room", "for a project folder; you are the host"),
+    ("rooms", "My rooms", "the rooms you are in"),
+    ("invite-link", "Invite someone", "a one-time link; you approve them before they get in"),
+    ("requests", "Who is waiting to join", "people who used your link"),
+    ("approve-join", "Let someone in", "after you compare the four safety words"),
+    ("join-link", "Join with a link", "ask to join someone's room"),
+    ("view", "Open a room", "the live view"),
+    ("agents", "Which agents can join", "Claude Code, Codex, OpenCode and others on this machine"),
+]
+
+_COUNCIL_AGENT_SETUP = """Council has six tools for coding agents, in an MCP server called council-control. An agent can start a room,
+make an invitation and define an area. It cannot approve anyone, reject anyone or touch keys: only you can let someone in,
+after you compare the four safety words.
+
+Claude Code:  claude mcp add council-control -- council mcp-control --me YOURNAME
+Codex:        in ~/.codex/config.toml add [mcp_servers.council-control] with command = "council"
+              and args = ["mcp-control", "--me", "YOURNAME"]
+Others:       point the agent's MCP settings at: council mcp-control --me YOURNAME"""
+
+
+def _council_flow(kwargs: dict, pause: Callable[[], None]) -> None:
+    """The Council menu: the steps a person takes, in order, each asking only for what it needs."""
+    from aletheore import ui
+
+    group = _click_command(["council"])
+    commands = getattr(group, "commands", None)
+    if not commands:
+        console.print(_COUNCIL_INSTALL_HINT.format(name="its packages"), markup=False)
+        pause()
+        return
+    rows = [ui.MenuItem(key, label, description) for key, label, description in _COUNCIL_MENU if key in commands]
+    rows += [ui.MenuItem("agent", "Let your agent set rooms up", "the council-control tools, and how to add them"),
+             ui.MenuItem("all", "All Council commands", "everything Council can do"),
+             ui.MenuItem("back", "Back")]
+    start = 0
+    remembered: dict = {}
+    while True:
+        _clear_screen()
+        header = ui.command_header("Council", width=console.width, height=console.height,
+                                   subtitle="sealed rooms for people and their coding agents")
+        picked = ui.choose(rows, console, header=header, start=start, numbers=False,
+                           footer="up/down to move, enter to choose, q to go back", **kwargs)
+        if picked is None or picked.key == "back":
+            return
+        start = [row.key for row in rows].index(picked.key)
+        if picked.key == "all":
+            _command_group_flow(["council"], group, kwargs, pause)
+            continue
+        if picked.key == "agent":
+            console.print(_COUNCIL_AGENT_SETUP, markup=False)
+        elif not _prompt_and_run(["council", picked.key], commands[picked.key], remembered):
+            continue
+        pause()
+
+
 def _meter_flow(kwargs: dict, pause: Callable[[], None]) -> None:
     """Show the branded report with project selection and explicit read-guard actions."""
     from aletheore import read_guard_setup, ui
@@ -2486,6 +2586,9 @@ def _run_command(name: str, kwargs: dict, pause=None) -> bool:
         return _connect_flow(kwargs)
     if name == "query":
         return _query_flow(kwargs)
+    if name == "council":
+        _council_flow(kwargs, _pause if pause is None else pause)
+        return False
     command = _click_command([name])
     if getattr(command, "commands", None):
         return _command_group_flow([name], command, kwargs, pause)
@@ -2565,6 +2668,9 @@ def _run_menu(read_key=None, pause=None) -> None:
             _run_cli(["audit", "."])
         elif picked.key == "skills":
             _skills_flow(kwargs)
+            continue
+        elif picked.key == "council":
+            _council_flow(kwargs, pause)
             continue
         elif picked.key == "connect":
             if not _connect_flow(kwargs):
@@ -3081,7 +3187,7 @@ def query(
             "For 'secrets' it is a file-path filter, not a keyword: there is no 'all'"
         ),
     ),
-    symbol: Optional[str] = typer.Argument(None, help="symbol name for 'symbol-source'"),
+    symbol: Optional[str] = typer.Argument(None, help="symbol name for 'symbol-source' or 'calls'"),
     repo_path: str = typer.Option(".", "--path", help="repository path"),
     full: bool = typer.Option(
         False, "--full", help="show the full raw diff instead of the curated summary (only 'changes')"
@@ -3122,15 +3228,19 @@ def dependents(
     under: list[str] = typer.Option([], "--under", help="only list files below this directory; repeatable"),
     no_tests: bool = typer.Option(False, "--no-tests", help="leave out test files (tests/ directories and test-shaped file names)"),
     packages: bool = typer.Option(False, "--packages", help="list one line per directory (package) instead of one per file"),
+    as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON instead of the text report"),
     path_option: Optional[str] = _PATH_OPTION,
 ) -> None:
-    from aletheore.dependents import DependentsError, dependents_report
+    from aletheore.dependents import DependentsError, dependents_data, dependents_report
 
     repo = Path(_resolve_path(path, path_option)).resolve()
     evidence = _load_evidence_or_exit(repo)
     _warn_unmatched_under(evidence, under)
     try:
-        print(dependents_report(evidence, repo, file, exclude, under, no_tests, packages))
+        if as_json:
+            typer.echo(json.dumps(dependents_data(evidence, repo, file, exclude, under, no_tests, packages), ensure_ascii=False))
+        else:
+            print(dependents_report(evidence, repo, file, exclude, under, no_tests, packages))
     except DependentsError as exc:
         print(f"error: {exc}", file=sys.stderr)
         raise typer.Exit(code=1)
@@ -3168,14 +3278,18 @@ def cycles(
 def tests_for(
     file: str = typer.Argument(..., help="file path exactly as it appears in the scan"),
     path: str = typer.Argument(".", help="repository path"),
+    as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON instead of the text report"),
     path_option: Optional[str] = _PATH_OPTION,
 ) -> None:
-    from aletheore.tests_for import TestsForError, tests_for_report
+    from aletheore.tests_for import TestsForError, tests_for_data, tests_for_report
 
     repo = Path(_resolve_path(path, path_option)).resolve()
     evidence = _load_evidence_or_exit(repo)
     try:
-        print(tests_for_report(evidence, repo, file))
+        if as_json:
+            typer.echo(json.dumps(tests_for_data(evidence, repo, file), ensure_ascii=False))
+        else:
+            print(tests_for_report(evidence, repo, file))
     except TestsForError as exc:
         print(f"error: {exc}", file=sys.stderr)
         raise typer.Exit(code=1)
@@ -3194,15 +3308,19 @@ def usages(
         [], "--exclude", help="leave out hits under a directory with this exact name, or in this exact file name; repeatable"
     ),
     under: list[str] = typer.Option([], "--under", help="only show hits below this directory; repeatable"),
+    as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON instead of the text report"),
     path_option: Optional[str] = _PATH_OPTION,
 ) -> None:
-    from aletheore.usages import UsagesError, usages_report
+    from aletheore.usages import UsagesError, usages_data, usages_report
 
     repo = Path(_resolve_path(path, path_option)).resolve()
     evidence = _load_evidence_or_exit(repo)
     try:
         _warn_unmatched_under(evidence, under)
-        print(usages_report(evidence, repo, symbol, exclude, under))
+        if as_json:
+            typer.echo(json.dumps(usages_data(evidence, repo, symbol, exclude, under), ensure_ascii=False))
+        else:
+            print(usages_report(evidence, repo, symbol, exclude, under))
     except UsagesError as exc:
         print(f"error: {exc}", file=sys.stderr)
         raise typer.Exit(code=1)
@@ -3495,6 +3613,86 @@ from aletheore.shield_cli import shield_app  # noqa: E402
 app.add_typer(shield_app, name="shield")
 
 
+_COUNCIL_INSTALL_HINT = "Council could not load: {name} is missing from this install. Reinstall Aletheore: pip install --upgrade --force-reinstall aletheore"
+# What a person does first, in that order; the rest of Council's commands follow in the order Council defines them.
+_COUNCIL_FIRST = ("setup", "start", "rooms", "invite-link", "requests", "approve-join", "reject-join", "join-link", "join", "view",
+                  "say", "ask", "discuss", "agents", "status")
+
+
+class _CouncilGroup(typer.core.TyperGroup):
+    """`aletheore council ...`: Council's own commands, loaded only when something asks for them.
+
+    Importing Council costs about a second, so the real command tree is built on first use. Until then (and if its packages are
+    missing from a damaged install) this group has no subcommands, which the menus and --help handle."""
+
+    _real = None
+
+    def _load(self):
+        if self._real is None:
+            from typer.main import get_command
+
+            from aletheore.council.cli import app as council_app
+
+            self._real = get_command(council_app)
+        return self._real
+
+    @property
+    def commands(self) -> dict:
+        try:
+            real = self._load().commands
+        except ModuleNotFoundError as exc:
+            if (exc.name or "").split(".")[0] == "aletheore":
+                raise  # a broken Aletheore install must show up, not look like a missing package
+            return {}  # a package is missing from this install: no subcommands, and --help still works
+        first = [name for name in _COUNCIL_FIRST if name in real]
+        return {name: real[name] for name in [*first, *(n for n in real if n not in first)]}
+
+    @commands.setter
+    def commands(self, value) -> None:  # click assigns one while building the group; the real commands come from Council
+        pass
+
+    def list_commands(self, ctx):
+        return list(self.commands)
+
+    def get_command(self, ctx, cmd_name):
+        return self.commands.get(cmd_name)
+
+    def parse_args(self, ctx, args):
+        ctx.args = list(args)  # Council's own parser handles its options, including --help
+        return []
+
+    def invoke(self, ctx):
+        try:
+            real = self._load()
+        except ModuleNotFoundError as exc:
+            if (exc.name or "").split(".")[0] == "aletheore":
+                raise
+            hint = _COUNCIL_INSTALL_HINT.format(name=exc.name)
+            if ctx.args in ([], ["--help"], ["-h"]):  # asking what it is must work even when a package is missing
+                console.print("Usage: aletheore council [OPTIONS] COMMAND [ARGS]...", markup=False)
+                console.print(hint, markup=False)
+                raise typer.Exit(code=0)
+            console.print(hint, markup=False)
+            raise typer.Exit(code=1)
+        # standalone_mode=False makes click return a command's exit code instead of exiting with it, and this group's own caller
+        # ignores the return value: without this a refused registration code or an unreachable server would exit 0.
+        code = real.main(args=list(ctx.args), prog_name="aletheore council", standalone_mode=False)
+        if isinstance(code, int) and not isinstance(code, bool) and code:
+            raise typer.Exit(code=code)
+        return code
+
+
+council_app = typer.Typer(cls=_CouncilGroup, help="a sealed room where people and their coding agents work together")
+
+
+@council_app.callback()
+def _council_callback() -> None:
+    pass
+
+
+app.add_typer(council_app, name="council", help="a sealed room where people and their coding agents work together")
+
+
 @config_app.command(
     "crash-reporting",
     help="show or change whether unhandled CLI errors are reported to Aletheore",
@@ -3603,13 +3801,30 @@ def _skill_not_found(skill_id: str) -> None:
 @skill_hub_app.command("list", help="list curated and custom skills")
 def skill_hub_list(
     category: Optional[str] = typer.Option(None, "--category", help="filter to one category"),
+    as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON"),
 ) -> None:
     # typer.echo, not console.print: titles come from skill frontmatter (or a
     # custom skill's file name) and must not be parsed as Rich markup.
     _check_category_or_exit(category)
+    metas = skill_hub.list_skills(category)
+    if as_json:
+        payload = [
+            {
+                "skill_id": meta.skill_id,
+                "title": meta.title,
+                "category": meta.category,
+                "shelf": meta.shelf,
+                "description": meta.description,
+                "license": meta.license,
+                "quality": meta.quality,
+            }
+            for meta in metas
+        ]
+        typer.echo(json.dumps(payload, ensure_ascii=False))
+        return
     # A pipe gets every line whole; a terminal gets lines cut to its width so none wraps.
     width = _plain_width() if sys.stdout.isatty() else None
-    for meta in skill_hub.list_skills(category):
+    for meta in metas:
         line = f"{meta.skill_id}  {meta.title}"
         typer.echo(line if width is None else _skill_line(meta, width))
 
@@ -3629,8 +3844,14 @@ def skill_hub_get(skill_id: str) -> None:
 
 
 @skill_hub_app.command("categories", help="show the shelves and categories, with skill counts")
-def skill_hub_categories() -> None:
-    for shelf in skill_hub.list_overview():
+def skill_hub_categories(
+    as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON"),
+) -> None:
+    overview = skill_hub.list_overview()
+    if as_json:
+        typer.echo(json.dumps(overview, ensure_ascii=False))
+        return
+    for shelf in overview:
         typer.echo(f"{shelf['title']} ({shelf['skills']})")
         for entry in shelf["categories"]:
             typer.echo(f"  {entry['category']}  {entry['skills']}")
@@ -3641,6 +3862,7 @@ def skill_hub_search(
     query: list[str] = typer.Argument(..., help="words describing the task"),
     category: Optional[str] = typer.Option(None, "--category", help="only search this category"),
     limit: int = typer.Option(10, "--limit", min=1, max=50, help="maximum results"),
+    as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON"),
 ) -> None:
     _check_category_or_exit(category)
     text = " ".join(query).strip()
@@ -3650,6 +3872,24 @@ def skill_hub_search(
     if capped != text:
         typer.echo(f"Note: the query was cut to its first {len(capped)} characters.", err=True)
     results = skill_hub.search_skills(capped, category=category, limit=limit)
+    if as_json:
+        # Ranking order, untruncated. The cut-query note above already went to stderr,
+        # so stdout is only the JSON array ("[]" when nothing matched).
+        payload = [
+            {
+                "skill_id": meta.skill_id,
+                "title": meta.title,
+                "category": meta.category,
+                "description": meta.description,
+                "shelf": meta.shelf,
+                "license": meta.license,
+                "quality": meta.quality,
+                "alternates": list(meta.alternates),
+            }
+            for meta in results
+        ]
+        typer.echo(json.dumps(payload, ensure_ascii=False))
+        return
     if not results:
         typer.echo("No skills matched. Try fewer or different words, or run 'aletheore hallbook categories'.")
         return
@@ -3801,7 +4041,14 @@ def skill_hub_info(
         None, help="a skill id such as debugging/systematic-debugging, or its bare name if that is unambiguous"
     ),
     licence: bool = typer.Option(False, "--licence", "--license", help="print the skill's full licence text"),
+    as_json: bool = typer.Option(
+        False,
+        "--json",
+        help="print machine-readable JSON (cannot be combined with --licence)",
+    ),
 ) -> None:
+    if as_json and licence:
+        _hallbook_error("--json cannot be combined with --licence")
     width = _plain_width()
     if skill is not None:
         skill = skill.strip()
@@ -3810,6 +4057,9 @@ def skill_hub_info(
     if skill is None:
         if licence:
             _hallbook_error("--licence needs a skill: aletheore hallbook info SKILL --licence")
+        if as_json:
+            typer.echo(json.dumps(skill_hub.catalogue_summary(), ensure_ascii=False))
+            return
         _print_catalogue_summary(width)
         return
     skill_id, suggestions = skill_hub.resolve_skill_id(skill)
@@ -3838,6 +4088,9 @@ def skill_hub_info(
         info = skill_hub.skill_info(skill_id)
     except skill_hub.SkillNotFoundError:
         _skill_not_found(skill_id)
+    if as_json:
+        typer.echo(json.dumps(info, ensure_ascii=False))
+        return
     _print_skill_info(info, width)
 
 
@@ -4131,6 +4384,85 @@ def logout(
         console.print("[bold green]Logged out.[/bold green] Saved tokens removed.")
     else:
         console.print("Not logged in - nothing to clear.")
+
+
+# (name, the executables its static_analysis wrapper looks up, install hint)
+_DOCTOR_SCANNERS: tuple[tuple[str, tuple[str, ...], str], ...] = (
+    ("semgrep", ("semgrep",), "pipx install semgrep"),
+    ("gosec", ("gosec",), "go install github.com/securego/gosec/v2/cmd/gosec@latest"),
+    ("bandit", ("bandit",), "pipx install bandit"),
+    ("trivy", ("trivy",), "see https://trivy.dev/docs/latest/getting-started/installation/"),
+    ("pmd", ("pmd",), "see https://docs.pmd-code.org/latest/pmd_userdocs_installation.html"),
+    ("bearer", ("bearer",), "see https://docs.bearer.com/reference/installation/"),
+    ("joern", ("joern", "gosrc2cpg"), "see https://docs.joern.io/installation/"),
+    (
+        "sonar-scanner",
+        ("sonar-scanner",),
+        "see https://docs.sonarsource.com/sonarqube-server/analyzing-source-code/scanners/sonarscanner/",
+    ),
+)
+
+
+def _doctor_item(name: str, path: str | None) -> dict:
+    return {"name": name, "found": path is not None, "path": os.path.abspath(path) if path else None}
+
+
+def _doctor_report() -> dict:
+    """Locate everything Aletheore can use. Nothing is executed and nothing touches the network."""
+    try:
+        git_path = git_executable()
+    except FileNotFoundError:
+        git_path = None
+    # Only the local CLI adapters have something to locate. The API adapters are configured by key, and
+    # ollama's is_available() makes an HTTP request, which this command must not do.
+    agents = [
+        _doctor_item(adapter.name, shutil.which(adapter.executable) if adapter.is_available() else None)
+        for adapter in KNOWN_ADAPTERS
+        if hasattr(adapter, "executable")
+    ]
+    scanners = []
+    for name, executables, hint in _DOCTOR_SCANNERS:
+        paths = [shutil.which(executable) for executable in executables]
+        item = _doctor_item(name, paths[0] if all(paths) else None)
+        if not item["found"]:
+            item["install_hint"] = hint
+        scanners.append(item)
+    return {
+        "python": {"name": "python", "found": True, "path": sys.executable, "version": platform.python_version()},
+        "git": _doctor_item("git", git_path),
+        "agents": agents,
+        "scanners": scanners,
+    }
+
+
+@app.command(help="report which agent CLIs and optional scanners are installed")
+def doctor(
+    as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON"),
+) -> None:
+    report = _doctor_report()
+    # typer.echo, not the Rich console: one line per item, never wrapped, and paths are never read as markup.
+    if as_json:
+        typer.echo(json.dumps(report, indent=2))
+        return
+
+    def _line(item: dict) -> str:
+        if item["found"]:
+            state = f"found      {item['path']}"
+        else:
+            state = "not found"
+            if "install_hint" in item:
+                state += f" - install: {item['install_hint']}"
+        return f"  {item['name']:<14} {state}"
+
+    python = report["python"]
+    typer.echo(f"Python {python['version']}  {python['path']}")
+    typer.echo(_line(report["git"]))
+    typer.echo("Agent CLIs")
+    for item in report["agents"]:
+        typer.echo(_line(item))
+    typer.echo("Optional scanners")
+    for item in report["scanners"]:
+        typer.echo(_line(item))
 
 
 @app.command(help="show installed version, update availability, and login state")

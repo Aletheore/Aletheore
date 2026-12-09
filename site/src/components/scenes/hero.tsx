@@ -22,7 +22,10 @@ export function Hero() {
           <Button asChild size="lg" variant="secondary"><a href={installGitHubAppHref} rel="noopener">Install the GitHub App</a></Button>
           <Button asChild size="lg" variant="ghost"><a href="https://github.com/Aletheore/Aletheore" rel="noopener">View on GitHub</a></Button>
         </div>
-        <a href="#walkthrough" className="mt-4 inline-block font-display text-[12px] text-ink underline underline-offset-4">
+        <p className="mt-4 text-[13.5px] text-muted">
+          Free on every GitHub install: AI reviews on up to 20 pull requests a month. Paid plans from $6.
+        </p>
+        <a href="#walkthrough" className="mt-3 inline-block font-display text-[12px] text-ink underline underline-offset-4">
           Watch the developer walkthrough →
         </a>
         <p className="mt-5 flex flex-wrap gap-x-5 font-display text-[11.5px] text-faint">
@@ -38,7 +41,7 @@ export function Hero() {
         />
         <aside
           aria-label="A real resolved path from a historical Aletheore repository scan"
-          className="crop-marks absolute bottom-2 left-0 w-[min(100%,300px)] border border-line bg-raised/95 p-4 shadow-[0_18px_40px_rgba(22,20,15,0.08)] md:-left-6"
+          className="crop-marks absolute bottom-2 left-0 w-[min(100%,300px)] border border-line bg-raised/95 p-4 shadow-[0_18px_40px_rgba(0,0,0,0.5)] md:-left-6"
         >
           <p className="eyebrow mb-2">Resolved to code</p>
           <p className="font-display text-[13px] font-semibold">{endpoint.value}</p>

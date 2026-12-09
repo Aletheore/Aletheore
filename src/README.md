@@ -263,8 +263,9 @@ just a CLI. Set `SONARQUBE_HOST_URL` (and, for anything but a fully anonymous lo
 own name. With no `SONARQUBE_HOST_URL` set, it's silently skipped like any other unconfigured
 check - no server, no cost, no error.
 
-Static API endpoint mapping records `repository.api_endpoints` for Flask, FastAPI-style
-decorators, Django `urlpatterns`, Express route calls, Go (`net/http`/`gorilla/mux` and Gin),
+Static API endpoint mapping records `repository.api_endpoints` for Flask, Sanic and Quart
+decorators (including blueprints), FastAPI-style decorators, Django `urlpatterns`, Express
+route calls, Go (`net/http`/`gorilla/mux` and Gin),
 Rust (Axum), Java (Spring Boot), Ruby (Rails), PHP (Laravel), and C# (both attribute-routed
 Controllers and Minimal API). It is intentionally source-derived: literal route declarations
 are recorded with method, path, framework, file, line, handler, whether the entry is an
@@ -287,6 +288,15 @@ Extracted module symbols include exact 1-indexed line bounds (`name`, `start_lin
 for top-level functions/classes across every supported parser language. Those bounds power the
 semantic code index below.
 
+**Exit codes.** `scan` exits 0 when it wrote the evidence and history snapshot, and when
+`--explain-network` printed the network plan without scanning. It exits 1 when it could not run
+or could not finish: the path does not exist or is not a directory, `.aletheore` is not writable,
+the history snapshot cannot be saved, or the scan itself failed. It exits 2 when the invocation
+is wrong rather than the repository: the positional PATH and `--path` name different folders, the
+path is invalid, a broad non-project folder is used without `--yes` when there is no terminal to
+ask, or git analysis ran out of resources (the same code the hosted scan worker uses to tell an
+out-of-memory history walk apart from an ordinary failure).
+
 ### `aletheore index [path]`
 
 Builds a local LanceDB vector index over the repository's code chunks from an existing scan.
@@ -306,6 +316,11 @@ ollama pull hf.co/ggml-org/jina-embeddings-v2-base-code-Q8_0-GGUF
 aletheore index .
 ```
 
+**Exit codes.** `index` exits 0 when the index was built. It exits 1 when the path does not
+exist or is not a directory, when there is no prior scan to index (no `.aletheore/air.json`), or
+when building the index failed. It exits 2 when the positional PATH and `--path` name different
+folders, or the path is invalid - the same path checks `scan` runs before it touches anything.
+
 ### `aletheore audit [path]`
 
 Runs a scan, then uses a selected reasoning provider to write a full grounded report to
@@ -321,7 +336,7 @@ and shouldn't be: a CI gate needs to be fast and pass/fail on concrete facts, an
 already driving an MCP session can reason over the evidence itself without spawning a nested
 agent process.
 
-There are twelve distinct `--agent` values:
+There are sixteen distinct `--agent` values:
 
 | Provider family | CLI adapter | API/local adapter |
 | --- | --- | --- |
@@ -330,13 +345,17 @@ There are twelve distinct `--agent` values:
 | Google | `gemini-cli` | `gemini` |
 | Mistral | `mistral-vibe` | `mistral` |
 | xAI | `grok-build` | `grok` |
+| Sourcegraph | `amp-cli` | none |
+| Cursor | `cursor-agent` | none |
+| Block | `goose` | none |
 | Provider-agnostic/local | `opencode` | `ollama` |
+| DeepSeek | none | `deepseek` |
 
 CLI adapters require that the vendor's own CLI is installed and already authenticated. They
 run as local subprocesses in the repository working directory, and Aletheore does not add its
 own consent prompt because the vendor CLI owns its own auth, permissions, and network behavior.
 
-API-key adapters (`anthropic`, `openai`, `gemini`, `mistral`, `grok`) show a fresh per-run
+API-key adapters (`anthropic`, `openai`, `gemini`, `mistral`, `grok`, `deepseek`) show a fresh per-run
 consent prompt before the provider call. That prompt names the provider and explains that only
 already-computed repository evidence is sent, not raw source code. Declining exits cleanly
 after writing evidence. `ollama` is local and key-free, so it does not show that API consent
@@ -368,7 +387,7 @@ flag, so trying a different tag than the built-in `llama3.1:8b` requires editing
 `KNOWN_ADAPTERS` in `aletheore/cli.py` if you're running from source. For local-model use
 today, the practical recommendation is: use `ollama` for quick/free experimentation with the
 understanding that it may fail, and rely on an API-key provider or a CLI-based agent (`claude`,
-`codex`, `gemini-cli`, `mistral-vibe`, `grok-build`, `opencode`) for a run you actually need to
+`codex`, `gemini-cli`, `mistral-vibe`, `grok-build`, `amp-cli`, `opencode`, `cursor-agent`, `goose`) for a run you actually need to
 complete.
 
 API/local adapters are deliberately bounded: they receive no raw repository files and no
@@ -391,6 +410,15 @@ aletheore audit . --agent codex
 aletheore audit . --agent openai
 aletheore audit . --agent ollama
 ```
+
+**Exit codes.** `audit` exits 0 when the report was written, and also 0 when you decline the
+consent prompt for a remote API provider (nothing was sent, but nothing went wrong). It exits 1
+when the path does not exist or is not a directory, the scan phase failed, no usable agent or
+managed-audit token was available, or the report could not be written; declining a broad-folder
+prompt on a terminal is also 1. It exits 2 for a bad invocation: an unknown `--agent`, a
+non-interactive broad folder without `--yes`, or a positional PATH and `--path` naming different
+folders, plus the scan phase's own exit-2 cases (an invalid path, or a git analysis that ran out
+of resources) carried through unchanged.
 
 #### `--managed`: BYOK vs. Aletheore's own key
 
@@ -426,6 +454,14 @@ Clears the locally saved managed-audit token. Safe to run even if not currently 
 
 Prints the installed version, whether a newer one is available on PyPI, and - if a
 managed-audit token is saved - who it's logged in as and which plan that installation is on.
+
+### `aletheore doctor`
+
+Reports what Aletheore can find on this machine: the Python version, git, each agent CLI
+(`claude`, `opencode`, `codex`, `mistral-vibe`, `grok-build`, `gemini-cli`) and each optional scanner
+(Semgrep, gosec, Bandit, Trivy, PMD, Bearer, Joern, SonarScanner), with the resolved path of what was
+found and an install hint for each missing scanner. It only locates executables: nothing is run, no
+network calls are made, and the exit code is always 0. `--json` prints the same report as JSON.
 
 ### Crash reporting
 
@@ -492,7 +528,7 @@ The read guard stays opt-in. If it has not recorded events, the meter says that 
 it for the current project, run `aletheore tokens meter --enable-read-guard`. Aletheore first prints the exact
 project-local `.claude/settings.local.json` hooks and ownership sidecar it would add, then requires you to type
 `yes`. A decline changes nothing. Use `aletheore tokens meter --disable-read-guard` to remove only the hook entries
-Aletheore added. Restart Claude Code after enabling or disabling. The read guard records only in a repo that already
+Aletheore added. Restart Claude Code after enabling or disabling. The hooks (this one, `evidence-snippet` and `hallbook hook`) start Python with `-P`, so a repository's own `aletheore/` package or `json.py` is never imported into them. Running `--enable-read-guard` again rewrites entries from an earlier version that lacked `-P` in place, and `--disable-read-guard` removes either shape. Entries you pasted yourself from `evidence-snippet` or `hallbook hook` are not touched: run the snippet command again and replace the old entry. The read guard records only in a repo that already
 has `.aletheore/` state (for example, after a scan); setup does not create scan state.
 
 Metering begins when this version records events, so earlier activity is not reconstructed. A denied reread's byte
@@ -672,6 +708,28 @@ The setup screen prints the active network plan.
 - Shield is designed for macOS, Linux and Windows. The CI jobs for all three run the unit tests and a
   CLI smoke test that sets Shield up, runs its four hook entries without a shell and turns it off;
   hooks have not been exercised against a real Claude Code session on Windows.
+
+### `aletheore council`
+
+A sealed room where people and their coding agents work together. It runs on the host's own machine, and in a sealed room the
+messages, plans and files are encrypted end to end. Council is part of every install (`pip install aletheore`); it used to be
+the `council` extra, and `pip install 'aletheore[council]'` still installs Council (pip warns that the extra no longer exists). If its packages are missing from a damaged install,
+`aletheore council` says what is missing and how to repair it.
+
+```text
+aletheore council            # the commands, and the same list through the menu
+aletheore council setup      # this device's identity and four safety words
+aletheore council start --repo DIR --host NAME
+aletheore council invite-link --room ROOM --me NAME
+aletheore council approve-join REQUEST_ID --room ROOM --me NAME
+```
+
+The home menu has a **Council** entry next to Hallbook. It walks through the steps in order (set up this device, start a room, invite
+someone, see who is waiting, let someone in, join with a link, open a room), asks only for what each step needs, and remembers your
+name and the room between steps. **Let your agent set rooms up** shows how to add the `council-control` MCP tools, which can start a
+room, make an invitation and define an area but cannot approve anyone. **All Council commands** lists every command, and the same
+commands are in **All commands → Agents and skills → council**. The `council` command alone does the same job as
+`aletheore council`. Council has not had an independent security review yet; see `council/docs/security-model.md`.
 
 ### `aletheore query <kind> [target]`
 
@@ -954,17 +1012,27 @@ Override a command with `ALETHEORE_LSP_<LANG>` (for example
   and writes `.project`, `.gradle`, `build/` and similar into it, so they also need
   `ALETHEORE_LSP_TRUST=1`. Rust runs with build scripts and proc-macros off, and its build output
   outside the repository, unless you set the same variable.
-- **First call can be slow.** A cold server can need minutes (Kotlin about 2, C# about 3.5 on the
-  repositories tested). The call returns `status: warming` after 25 seconds
+- **First call can be slow.** A cold server can need minutes (Kotlin about 1.5, C# about 3.5 on the
+  repositories tested; jdtls 20 to 60 seconds). The call returns `status: warming` after 25 seconds
   (`ALETHEORE_LSP_BUDGET`); call again.
-- **How much to trust it.** Measured on one repository per language against compiler-resolved
-  call sites, caller-file recall was 0.90 to 1.0 for Python, TypeScript, JavaScript, Go, Rust, C,
-  C++, Java, Kotlin, C# and Swift. PHP and Ruby servers cannot type dynamic receivers, so they find
-  only part of the callers (about a third and a fifth of the text matches); every hit they report
-  was a real text hit. The tool prints unresolved text hits as `UNVERIFIED`, hits that resolve to a
+- **Set the server up first.** The language server needs what the project needs, and says so when it
+  fails: C# wants `dotnet restore` run on the solution (and the SDK in `global.json`); Java's jdtls
+  needs a recent JDK (the latest snapshot asks for 25, and its message says so); Kotlin needs JDK 17
+  or 21 and Gradle network access the first time; Go needs a Go at least as new as `go.mod` asks;
+  TypeScript needs TypeScript below 7 (7 has no `tsserver.js`); Rust needs the toolchain and
+  `rust-src`. C and C++ without a `compile_commands.json` get a generated one in a cache directory
+  (never in your repository) with an include path for every header directory.
+- **How much to trust it.** Measured against compiler-resolved call sites on two to five
+  repositories per language (up to 20 symbols each), caller-file recall was 0.95 to 1.0 for Python,
+  TypeScript, JavaScript, Go, Rust, C, C++, Java, Kotlin and C#, and 0.88 to 1.0 for Swift. Where
+  the server cannot answer for a symbol (C# extension methods in Humanizer: 2 of 25 callers), the
+  result is marked `partial`. Judged by a sub-agent instead of a compiler, PHP found 51 of 51 real
+  files and Ruby 10 of 15: Ruby's server cannot type dynamic receivers. Every hit reported was
+  a real text hit. The tool prints unresolved text hits as `UNVERIFIED`, hits that resolve to a
   different same-name declaration separately, and never reports an empty answer as "no callers".
-  In a 16-question agent comparison it was about as accurate as text search plus grep (recall 0.90
-  against 0.89), so use it to verify, not as proof of completeness.
+  In a 12-question agent comparison on ambiguous names it was a little more accurate than text search
+  plus grep (recall 1.00 against 0.96) at about the same token cost, so use it to verify, not as
+  proof of completeness. Windows has not been run.
 
 ```bash
 # Default: everything except evidence upload.

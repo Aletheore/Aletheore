@@ -236,6 +236,38 @@
         "build_tools": {
           "type": "array"
         },
+        "call_graph": {
+          "properties": {
+            "checked": {
+              "type": "boolean"
+            },
+            "edges": {
+              "type": "array"
+            },
+            "files": {
+              "type": "array"
+            },
+            "languages": {
+              "type": "array"
+            },
+            "reason": {
+              "type": "string"
+            },
+            "stats": {
+              "type": "object"
+            },
+            "truncated": {
+              "type": "boolean"
+            },
+            "version": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "checked"
+          ],
+          "type": "object"
+        },
         "database": {
           "properties": {
             "migration_directories": {

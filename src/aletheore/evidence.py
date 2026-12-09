@@ -19,6 +19,8 @@ from aletheore.error_handling import map_error_handling
 from aletheore.evidence_resolution import find_symbol_at_location
 from aletheore.git_intel.analyzer import (
     finish_git_analysis,
+    high_risk_from_snapshot,
+    live_risk_from_snapshot,
     hotspots_from_snapshot,
     prepare_git_analysis,
     recently_updated_from_snapshot,
@@ -53,15 +55,17 @@ from aletheore.static_analysis import check_static_analysis as run_static_analys
 from aletheore.toon_encoding import ToonEncodingError, to_toon
 from aletheore.vulnerabilities import check_vulnerabilities as check_dependency_vulnerabilities
 
-EVIDENCE_VERSION = "0.9.0"
+EVIDENCE_VERSION = "0.10.0"
 
 # Earlier (major, minor) versions this build still reads, keyed by its own (major, minor).
-# A minor goes here only when the bump added optional keys and nothing else: 0.9.0 declared
+# A minor goes here only when the bump added optional keys and nothing else: 0.10.0 added the optional
+# repository.call_graph, and 0.9.0 declared
 # cli_version, config_warnings, repository.unreadable_files, the extra monorepo and
 # dependency-check fields and git.reason, all optional, and every reader treats a missing
 # one as "not recorded". Anything that removes or retypes a key must not be listed.
 _READABLE_EARLIER_MINORS: dict[tuple[int, int], frozenset[tuple[int, int]]] = {
     (0, 9): frozenset({(0, 8)}),
+    (0, 10): frozenset({(0, 9), (0, 8)}),
 }
 
 
@@ -572,6 +576,7 @@ def scan_repository(
     # scan.
     analyze_architecture: bool = True,
     check_hotspots: bool = True,
+    map_call_edges: bool = True,
     # Why a caller-supplied reason rather than a fixed literal: this section
     # is skipped for two unrelated causes - an explicit --no-map-schema, or
     # an installation without the entitlement - and a reader who sees
@@ -798,6 +803,17 @@ def scan_repository(
     except Exception:  # noqa: BLE001 - an evidence extra must never fail the scan
         error_handling_data = {"checked": False}
 
+    report("Mapping call edges")
+    if map_call_edges:
+        try:
+            from aletheore.call_edges.store import map_call_graph
+
+            call_graph_data = map_call_graph(repo_path, ignored_paths)
+        except Exception:  # noqa: BLE001 - an evidence extra must never fail the scan
+            call_graph_data = {"checked": False, "reason": "call edge extraction failed"}
+    else:
+        call_graph_data = {"checked": False, "reason": "skipped"}
+
     report("Detecting dead code")
     # api_endpoints computed just above (not re-parsed here) - dead code's
     # Rails/Laravel route-handler resolvers reuse the same extracted route
@@ -815,7 +831,9 @@ def scan_repository(
         report("Computing git hotspots")
         # From the snapshot prepare_git_analysis already synced to HEAD, rather
         # than syncing and loading the graph store twice more.
-        git_data["hotspots"] = hotspots_from_snapshot(git_prepared["_snapshot"], modules, repo_path)
+        live_risk = live_risk_from_snapshot(git_prepared["_snapshot"], repo_path)
+        git_data["hotspots"] = hotspots_from_snapshot(git_prepared["_snapshot"], modules, repo_path, live_risk)
+        git_data["high_risk_files"] = high_risk_from_snapshot(git_prepared["_snapshot"], repo_path, live_risk)
         git_data["recently_updated"] = recently_updated_from_snapshot(git_prepared["_snapshot"], repo_path)
 
     if check_vulnerabilities:
@@ -920,6 +938,7 @@ def scan_repository(
             "unreadable_files": collect_unreadable(repo_path),
             "api_endpoints": api_endpoints_data,
             "error_handling": error_handling_data,
+            "call_graph": call_graph_data,
             "dead_code": dead_code_data,
         },
         "git": git_data,

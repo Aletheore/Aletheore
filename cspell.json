@@ -20,12 +20,26 @@
     "docs/**/*.md"
   ],
   "words": [
+    "pubspec",
+    "Actix",
+    "Micronaut",
+    "Litestar",
+    "Fastify",
+    "aiohttp",
+    "pynacl",
+    "platformdirs",
+    "Sinatra",
+    "httprouter",
     "Trendshift",
     "phuryn",
     "qdrant",
     "certifi",
     "hallbook",
     "npmjs",
+    "npmrc",
+    "Elysia",
+    "xdist",
+    "testpaths",
     "hardlinked",
     "monkeypatch",
     "setattr",
@@ -82,6 +96,7 @@
     "opped",
     "Squeezy",
     "SLOS",
+    "Sanic",
     "Scorecard",
     "TOON",
     "Typer",
@@ -270,6 +285,7 @@
     "sonarsource",
     "Dproject",
     "Magaña",
-    "Mixkit"
+    "Mixkit",
+    "aletheorecouncil"
   ]
 }

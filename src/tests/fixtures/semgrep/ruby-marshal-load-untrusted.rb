@@ -1,0 +1,223 @@
+# Fixture for ruby-marshal-load-untrusted: untrusted inputs must be
+# reported, while safe or literal-path inputs must stay silent.
+
+def load_from_params
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.load(params[:payload])
+end
+
+def restore_from_request
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.restore(request.body.read)
+end
+
+def load_from_cookies
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.load(cookies[:remember])
+end
+
+def load_from_a_file
+  # ok: ruby-marshal-load-untrusted
+  Marshal.load(File.read("/tmp/import.bin"))
+end
+
+def load_a_literal
+  # ok: ruby-marshal-load-untrusted
+  Marshal.load("\x04\bI\"\x06foo")
+end
+
+def load_our_own_dump
+  payload = { user: "ana" }
+  # ok: ruby-marshal-load-untrusted
+  Marshal.load(Marshal.dump(payload))
+end
+
+def load_a_constant
+  CACHED = Marshal.dump({ ok: true })
+  # ok: ruby-marshal-load-untrusted
+  Marshal.load(CACHED)
+end
+
+def load_through_the_top_level_constant
+  # ruleid: ruby-marshal-load-untrusted
+  ::Marshal.load(params[:qualified])
+end
+
+def load_from_io_read
+  # ok: ruby-marshal-load-untrusted
+  Marshal.load(IO.read("/tmp/import.bin"))
+end
+
+def load_from_a_file_new_read
+  # ok: ruby-marshal-load-untrusted
+  Marshal.load(File.new("/tmp/import.bin").read)
+end
+
+def load_from_stdin
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.load($stdin.read)
+end
+
+def load_with_a_block
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.load(params[:payload]) { |obj| obj }
+end
+
+def load_a_binary_file
+  # ok: ruby-marshal-load-untrusted
+  Marshal.load(File.binread("imported.bin"))
+end
+def load_from_the_environment
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.load(ENV['PAYLOAD'])
+end
+
+def load_from_argv
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.load(ARGV[0])
+end
+
+def load_from_stdin_gets
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.load(STDIN.gets)
+end
+
+def load_from_template_read
+  template = File.open("template.bin")
+  # ok: ruby-marshal-load-untrusted
+  Marshal.load(template.read)
+end
+
+def load_from_stdin_read_with_length
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.load(STDIN.read(1024))
+end
+
+def load_from_stdin_read
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.load(STDIN.read)
+end
+
+def load_from_stdin_gets_global
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.load($stdin.gets)
+end
+
+def load_from_argf_read
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.load(ARGF.read)
+end
+
+def load_from_argf_gets
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.load(ARGF.gets)
+end
+
+def load_from_bare_gets
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.load(gets)
+end
+
+def load_a_local_holding_trusted_data
+  # ok: ruby-marshal-load-untrusted
+  gets = File.read("trusted.bin")
+  Marshal.load(gets)
+end
+
+def takes_a_named_readline(readline)
+  # ok: ruby-marshal-load-untrusted
+  Marshal.load(readline)
+end
+
+def takes_a_named_gets(gets)
+  # ok: ruby-marshal-load-untrusted
+  Marshal.load(gets)
+end
+
+def load_from_bare_gets_with_argument
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.load(gets(nil))
+end
+
+def load_from_bare_readline
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.load(readline)
+end
+
+def load_from_stdin_gets_with_argument
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.load($stdin.gets("\n"))
+end
+
+def load_from_stdin_gets_with_options
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.load(STDIN.gets(chomp: true))
+end
+
+def load_a_local_assigned_with_or_equals
+  gets ||= File.read("x")
+  # ok: ruby-marshal-load-untrusted
+  Marshal.load(gets)
+end
+
+def takes_a_splat_gets(*gets)
+  # ok: ruby-marshal-load-untrusted
+  Marshal.load(gets)
+end
+
+def takes_a_trailing_splat_gets(prefix, *gets)
+  # ok: ruby-marshal-load-untrusted
+  Marshal.load(gets)
+end
+
+def takes_a_splat_readline(*readline)
+  # ok: ruby-marshal-load-untrusted
+  Marshal.load(readline)
+end
+
+def load_gets_before_later_assignment
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.load(gets)
+  gets = "x"
+end
+
+def load_through_local_variable
+  data = params[:payload]
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.load(data)
+end
+
+def restore_from_dynamic_file_via_local(path)
+  raw = File.read(path)
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.restore(raw)
+end
+
+def load_base64_decoded_params
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.load(Base64.decode64(params[:x]))
+end
+
+def load_interpolated_params
+  payload = "#{params[:x]}"
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.load(payload)
+end
+
+def method_a
+  data = params[:x]
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.load(data)
+end
+
+def method_b
+  data = "safe"
+  # ok: ruby-marshal-load-untrusted
+  Marshal.load(data)
+end
+
+def load_bundled_config_file
+  raw = File.read("config.bin")
+  # ok: ruby-marshal-load-untrusted
+  Marshal.load(raw)
+end

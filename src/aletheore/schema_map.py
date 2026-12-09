@@ -89,6 +89,7 @@ from aletheore.scanner.detect import IGNORED_DIRS
 from aletheore.orm_migrations import (
     extract_alembic_migrations,
     extract_django_migrations,
+    extract_laravel_migrations,
     extract_rails_migrations,
 )
 
@@ -974,6 +975,7 @@ def _merge_schema_events(
     indexes: list[dict],
     unsupported: list[dict],
     events: list[dict],
+    default_dialect: str = _DEFAULT_SQL_DIALECT,
 ) -> None:
     """Folds a stream of pre-built schema events - from a real .sql file,
     an ORM migration (Django/Rails/Alembic - see orm_migrations.py), or a
@@ -1100,9 +1102,19 @@ def _merge_schema_events(
                      "statement": event["fallback_statement"]}
                 )
         elif kind == "raw_sql":
-            sql_events, sql_unsupported = _sql_events_from_text(event["sql"], event["file"])
+            dialect = _dialect_from_path(event["file"]) or default_dialect
+            sql_events, sql_unsupported = sql_events_from_text(
+                event["sql"], event["file"], dialect=dialect
+            )
             unsupported.extend(sql_unsupported)
-            _merge_schema_events(tables, relations, indexes, unsupported, sql_events)
+            _merge_schema_events(
+                tables,
+                relations,
+                indexes,
+                unsupported,
+                sql_events,
+                default_dialect=default_dialect,
+            )
         elif kind == "unsupported":
             unsupported.append(
                 {"file": event["file"], "line": event["line"], "statement": event["statement"]}
@@ -1116,7 +1128,6 @@ def extract_schema(repo_path: Path, migration_directories: list[str]) -> dict:
     and the statements it did not model. Never raises on malformed SQL: a
     statement that cannot be parsed is recorded and skipped.
     """
-    global _SQL_DIALECT
     repo_default_dialect = _detect_sql_dialect(repo_path)
 
     tables: dict[str, dict] = {}
@@ -1149,14 +1160,13 @@ def extract_schema(repo_path: Path, migration_directories: list[str]) -> dict:
 
         # A file's own path (e.g. migrations/mysql/...) wins over the
         # repo-wide config signal when both exist - see _dialect_from_path.
-        # Set-and-parse is locked with sql_events_from_text's own critical
-        # section (see its docstring) so a concurrent Flash Review call in
-        # the same long-lived scan-worker process can't read or overwrite
-        # _SQL_DIALECT mid-file here.
-        with _SQL_DIALECT_LOCK:
-            _SQL_DIALECT = _dialect_from_path(rel_path) or repo_default_dialect
-            file_dialect = _SQL_DIALECT
-            events, file_unsupported = _sql_events_from_text(text, rel_path)
+        # Parse through sql_events_from_text so _SQL_DIALECT is locked and
+        # restored after each file rather than leaking into ORM raw_sql or
+        # later calls.
+        file_dialect = _dialect_from_path(rel_path) or repo_default_dialect
+        events, file_unsupported = sql_events_from_text(
+            text, rel_path, dialect=file_dialect
+        )
         dialects_used.add(file_dialect)
         sources.append(rel_path)
         unsupported.extend(file_unsupported)
@@ -1178,6 +1188,7 @@ def extract_schema(repo_path: Path, migration_directories: list[str]) -> dict:
         (extract_django_migrations, "django"),
         (extract_rails_migrations, "rails"),
         (extract_alembic_migrations, "alembic"),
+        (extract_laravel_migrations, "laravel"),
     ):
         orm_events, orm_sources = extractor(repo_path, migration_directories)
         if orm_sources:
@@ -1194,7 +1205,14 @@ def extract_schema(repo_path: Path, migration_directories: list[str]) -> dict:
     # source - replay through the same call.
     events_by_file = sql_events_by_file | orm_events_by_file
     for rel_path in sorted(events_by_file):
-        _merge_schema_events(tables, relations, indexes, unsupported, events_by_file[rel_path])
+        _merge_schema_events(
+            tables,
+            relations,
+            indexes,
+            unsupported,
+            events_by_file[rel_path],
+            default_dialect=repo_default_dialect,
+        )
 
     # Sorted on every axis so identical migrations always produce identical
     # evidence. Columns keep their declaration order - that is the schema's

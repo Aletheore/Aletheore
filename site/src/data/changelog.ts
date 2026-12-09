@@ -30,6 +30,76 @@ export type ChangelogEntry = {
  */
 export const changelogEntries: ChangelogEntry[] = [
   {
+    date: "2026-12-08",
+    title: "Aletheore 0.17.0: Dart and Flutter lockfiles checked, a Goose recipe for Council, and sharper Semgrep rules",
+    tags: ["feature"],
+    body: "Aletheore 0.17.0 is on PyPI (pip install --upgrade aletheore). The vulnerability check now reads pubspec.lock, so Dart and Flutter projects are checked on their resolved packages (public pub.dev packages only). Council has a verified agents.json recipe for Goose. Crash reporting moves to sentry-sdk 3.x with the same promise: no personal data in reports. The bundled Semgrep rules for Rust and Kotlin shell commands, Ruby Marshal and YAML loading, C# BinaryFormatter and Java ObjectInputStream find more real cases and report fewer false ones.",
+    link: { label: "Full changelog", href: "https://github.com/Aletheore/Aletheore/blob/master/CHANGELOG.md" },
+  },
+  {
+    date: "2026-12-07",
+    title: "Aletheore 0.16.0: more endpoints and lockfiles understood, and a doctor command",
+    tags: ["feature"],
+    body: "Aletheore 0.16.0 is on PyPI (pip install --upgrade aletheore). New: aletheore doctor shows which agent CLIs and optional scanners it can find, with install hints. Endpoint mapping now covers Nuxt server routes and SvelteKit +server files, and stops mistaking new Map().get() for an Express route. The vulnerability check reads pnpm-lock.yaml and yarn.lock, so pnpm and Yarn projects are checked on their full resolved tree. Secret scanning now catches npm and PyPI publish tokens. Fixes: Sanic and Quart blueprint routes keep their own framework label, Vue single-file components join the module graph, and CC0-1.0 and Public Domain licenses count as permissive.",
+    link: { label: "Full changelog", href: "https://github.com/Aletheore/Aletheore/blob/master/CHANGELOG.md" },
+  },
+  {
+    date: "2026-12-04",
+    title: "Reviews now run through OpenRouter, with an optional zero-retention mode",
+    tags: ["feature"],
+    body: "Flash and AIR reviews are now written by Gemini 4 Hydrogen and Flash Lite reviews by Muse Ember, which also scores its own findings and drops the weak ones, all through OpenRouter. Every request tells OpenRouter to use only providers that do not collect or train on prompts. An installation can ask us to switch on strict zero-retention routing, which uses only zero-retention endpoints on Google Vertex; if those are unavailable the review fails instead of running anywhere else. The privacy policy names the providers and models.",
+    link: { label: "Privacy policy", href: "/privacy" },
+  },
+  {
+    date: "2026-12-04",
+    title: "Aletheore 0.15.0: Council can wake a sleeping agent session, and the CLI is AGPL-3.0 only",
+    tags: ["feature"],
+    body: "Aletheore 0.15.0 is on PyPI (pip install --upgrade aletheore). Council can now wake a sleeping Claude Code or Codex session: an @mention continues the saved conversation, read-only, with no open terminal needed. Council area globs are stricter: * and ? stay inside one folder, and only ** crosses folders. The separate commercial license is gone; the CLI source is AGPL-3.0 only. Fixes: a deeply nested source file no longer drops the call graph, tests-for explains when ignored paths hide tests, Windows backslash paths work in every --under option, and 28 more file reads and writes name UTF-8.",
+    link: { label: "Full changelog", href: "https://github.com/Aletheore/Aletheore/blob/master/CHANGELOG.md" },
+  },
+  {
+    date: "2026-11-26",
+    title: "20 free AI reviews on pull requests a month, on every GitHub install",
+    tags: ["feature"],
+    body: "Every GitHub App installation now gets free AI reviews on up to 20 pull requests a month, reviewed like Flash Lite: broader coverage, so some findings will be minor (reply /dismiss to drop any). A pull request counts once per month however many times you push to it, and the count resets on the 1st (UTC). After the 20th, the next new pull request gets one short note instead of a review. Free reviews share a global monthly budget and can pause for everyone if it runs out. This replaces the earlier free review.",
+    link: { label: "See plans", href: "/pricing" },
+  },
+  {
+    date: "2026-11-22",
+    title: "Aletheore 0.14.1: a Council shell-denial fix, and better Go, Rust and C import maps",
+    tags: ["fix"],
+    body: "Aletheore 0.14.1 is on PyPI (pip install --upgrade aletheore). A Council OpenCode worker could run shell commands despite the shell being denied, by starting a sub-agent; that is now blocked. A Council task no longer stops when an agent session has no room tools. Go, Rust and C import maps no longer link files they should not. The empty council extra is removed; pip install aletheore includes Council.",
+    link: { label: "Full changelog", href: "https://github.com/Aletheore/Aletheore/blob/master/CHANGELOG.md" },
+  },
+  {
+    date: "2026-11-21",
+    title: "Aletheore Flash Lite: a $6 plan for small teams, and one-pass reviews on every paid plan",
+    tags: ["feature"],
+    body: "Aletheore Flash Lite is a new monthly plan at $6, with $3 of AI credit each month (about 750 PR reviews). It reviews every push to an open pull request like Flash does, with a lighter review that costs far less per review: it casts a wider net, so some findings will be minor, and Flash remains the choice for a tighter, higher-confidence review. It has the same credit page, review history and credit top-ups as Flash, and no AIRview or managed dashboard. Reviews on every paid plan now run as a single pass over the whole change instead of file by file, and a review's header names the plan it ran for.",
+    link: { label: "See the plans", href: "/pricing" },
+  },
+  {
+    date: "2026-11-21",
+    title: "Aletheore 0.14.0: Council agents stay in the room, Council in every install, and much better route and import maps",
+    tags: ["feature", "fix"],
+    body: "Aletheore 0.14.0 is on PyPI (pip install --upgrade aletheore). Council is now part of every install instead of an optional extra, and its agents stay in a room without being prompted every turn: an @mention wakes an agent for a read-only turn, and agents can hand work to each other up to four hops deep by default. A Council task whose agent could not do the work now reads blocked with the reason instead of finished, and Codex on Windows can write files in a task. The scanner maps many more web-framework routes (Actix, Gin, Rails, NestJS, Django, Spring, Laravel, ASP.NET, Flask, Rocket, Micronaut, Next.js, Symfony, JAX-RS, Sinatra and others) and follows more imports in Rust, Kotlin, Swift, C#, Go, JavaScript, TypeScript, PHP and Java. A JavaScript or TypeScript import specifier with a NUL byte no longer aborts a scan.",
+    link: { label: "Full changelog", href: "https://github.com/Aletheore/Aletheore/blob/master/CHANGELOG.md" },
+  },
+  {
+    date: "2026-11-14",
+    title: "New prices: Flash is $15 a month with $8 of AI credit, and AIR is $40 a month with $24",
+    tags: ["feature"],
+    body: "Flash is now $15 a month and includes $8 of AI credit each month, about 280 PR reviews. AIR is now $40 a month, or $400 a year, with up to 3 team seats and $24 of AI credit a month shared across PR reviews, AIRview, Docs and managed audits; each additional team member is $6.99 a month. Credit is spent as reviews and builds run, with no fixed review limit, and $1 buys 1 credit on every plan. Subscribers on the earlier $10 Flash and $29.99 AIR prices stay on them.",
+    link: { label: "See pricing", href: "/pricing" },
+  },
+  {
+    date: "2026-11-14",
+    title: "Aletheore 0.13.0: Shield, Council, a smaller MCP tool set, and two fixes",
+    tags: ["feature", "fix"],
+    body: "Aletheore 0.13.0 is on PyPI (pip install --upgrade aletheore). It adds aletheore shield, a local safety net for AI-written changes: it reports new or suspicious dependencies and affected files, keeps checkpoints you can restore, and never blocks a commit or an agent turn. It adds Council, a sealed room for people and their coding agents, as the optional extra pip install 'aletheore[council]'. The full MCP profile's tool definitions are about 24% smaller; clients that still send the old paging arguments to an evidence tool keep working. Hooks no longer import modules from the repository they run in. Council commands that fail now exit non-zero, and query evidence-for-dependency resolves package names such as flask.",
+    link: { label: "Full changelog", href: "https://github.com/Aletheore/Aletheore/blob/master/CHANGELOG.md" },
+  },
+  {
     date: "2026-10-21",
     title:
       "Hardened member removal, the dashboard, account deletion, and refund handling after a security review",

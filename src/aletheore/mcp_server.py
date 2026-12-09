@@ -155,7 +155,7 @@ LEAN_INSTRUCTIONS = (
 
 ROUTER_INSTRUCTIONS = (
     "Aletheore: aletheore_ask routes a question plus optional file/directory target for imports, tests, owners, "
-    "risks or overview. On 'no clear match', continue without retrying paraphrases. "
+    "risks, overview or open-ended 'how does X work' questions. On 'no clear match', continue without retrying paraphrases. "
     "Evidence is a scan snapshot; no auto-watch. Ask the user to refresh missing/stale scans. "
     "Counts cover scanned/resolved code, not runtime completeness; tests are candidates, not coverage. "
     "Check confidence, skipped checks and truncation; narrow incomplete queries, never invent missing items. "
@@ -732,7 +732,21 @@ def _register_query_wrapper_tools(mcp_instance: MCPServer, repo_path: Path, only
             # generic query-wrapper tool gets it now, not just the no-target
             # ones - including the "requires a target" and "optional target"
             # branches below, which previously had no cap whatsoever.
-            def budgeted(result, target):
+            def budgeted(result, target, section=None, offset=0, limit=None, filter=None):  # noqa: A002
+                if section is not None or offset or limit is not None or filter is not None:
+                    # A client written before paging moved to aletheore_page: honour the four arguments it still sends
+                    # (they are not in the published schema) exactly as aletheore_page would.
+                    return _metered_budget(
+                        repo_path, result,
+                        record=False,
+                        budget_chars=query_budget_chars,
+                        section=section,
+                        offset=offset,
+                        limit=limit,
+                        filter=filter,
+                        sort_by=_QUERY_BUDGET_SORT_BY.get(kind),
+                        scope=(target or "repo-wide") if kind in optional_target_kinds else None,
+                    )
                 return _metered_budget(
                     repo_path, result,
                     budget_chars=query_budget_chars,
@@ -742,31 +756,34 @@ def _register_query_wrapper_tools(mcp_instance: MCPServer, repo_path: Path, only
 
             if requires_target:
 
-                def tool(target: str) -> str:
+                def tool(target: str, section: str | None = None, offset: int = 0, limit: int | None = None,
+                         filter: str | None = None) -> str:  # noqa: A002
                     evidence = read_evidence(repo_path)
                     try:
                         result = func(evidence, target)
                     except (ModuleNotFoundInEvidenceError, BranchNotFoundInEvidenceError) as exc:
                         return _error_result({"error": str(exc)})
-                    return budgeted(result, target)
+                    return budgeted(result, target, section, offset, limit, filter)
 
                 return tool, True
 
             if kind in optional_target_kinds:
 
-                def tool(target: str | None = None) -> str:
+                def tool(target: str | None = None, section: str | None = None, offset: int = 0,
+                         limit: int | None = None, filter: str | None = None) -> str:  # noqa: A002
                     evidence = read_evidence(repo_path)
                     try:
                         result = func(evidence, target)
                     except (ModuleNotFoundInEvidenceError, BranchNotFoundInEvidenceError) as exc:
                         return _error_result({"error": str(exc)})
-                    return budgeted(result, target)
+                    return budgeted(result, target, section, offset, limit, filter)
 
                 return tool, True
 
-            def tool() -> str:
+            def tool(section: str | None = None, offset: int = 0, limit: int | None = None,
+                     filter: str | None = None) -> str:  # noqa: A002
                 evidence = read_evidence(repo_path)
-                return budgeted(func(evidence, None), None)
+                return budgeted(func(evidence, None), None, section, offset, limit, filter)
 
             return tool, True
 
@@ -778,6 +795,7 @@ def _register_query_wrapper_tools(mcp_instance: MCPServer, repo_path: Path, only
         )
 
     _reject_unknown_arguments(mcp_instance, set(_TOOL_NAME_TO_QUERY_KIND))
+    _hide_legacy_paging_arguments(mcp_instance, set(_TOOL_NAME_TO_QUERY_KIND))
 
     pageable = {
         name: (*QUERY_FUNCTIONS[kind], kind in optional_target_kinds, kind)
@@ -812,6 +830,29 @@ def _reject_unknown_arguments(mcp_instance: MCPServer, tool_names: set[str]) -> 
             arg_model.model_rebuild(force=True)
         except Exception:  # noqa: BLE001 - same reason: skip this tool, keep the others
             logging.getLogger(__name__).warning("could not reject unknown arguments for %s", tool.name)
+
+
+_LEGACY_PAGING_ARGUMENTS = ("section", "offset", "limit", "filter")
+
+
+def _hide_legacy_paging_arguments(mcp_instance: MCPServer, tool_names: set[str]) -> None:
+    """Keep accepting section, offset, limit and filter on the evidence tools, but leave them out of the published schema.
+
+    Paging moved to aletheore_page to save about 1,900 tokens a turn in tool definitions, which rejected every client
+    still sending those arguments. They are declared on the tools so they validate and work, and removed from the schema
+    here, so an agent is not told about them (the saving stays) while an older client keeps working. Any other unknown
+    argument is still rejected (see `_reject_unknown_arguments`). Reaches the tool's public `parameters` schema."""
+    try:
+        tools = list(mcp_instance._tool_manager.list_tools())
+    except Exception:  # noqa: BLE001 - same reason as _reject_unknown_arguments
+        logging.getLogger(__name__).warning("could not hide the legacy paging arguments: FastMCP internals differ")
+        return
+    for tool in tools:
+        if tool.name not in tool_names:
+            continue
+        properties = tool.parameters.get("properties") or {}
+        for name in _LEGACY_PAGING_ARGUMENTS:
+            properties.pop(name, None)
 
 
 def _how_to_page(tool_name: str, target: str | None) -> str:
@@ -1166,22 +1207,32 @@ def _skill_summary(meta: skill_hub.SkillMeta) -> dict:
     return summary
 
 
-def _register_ask_tool(mcp_instance: MCPServer, repo_path: Path, *, only_tool: bool = False) -> None:
+def _register_ask_tool(
+    mcp_instance: MCPServer, repo_path: Path, *, only_tool: bool = False, effects: frozenset[str] = frozenset()
+) -> None:
+    # Not open-world on purpose: test_effectful_tools_are_distinguishable_from_read_only_ones reserves openWorldHint=True for gated
+    # tools. The semantic fallback only runs when the network effect is allowed and says so in its reply (`note`, `next`).
     @mcp_instance.tool(name="aletheore_ask", annotations=READ_ONLY_ANNOTATIONS)
     @_guard_evidence_read_errors
     def aletheore_ask(question: str, target: str | None = None) -> str:
-        """One entry point for code evidence. Ask a plain question and it runs the right query.
+        """Ask about this codebase in plain language and get the relevant code back with file paths and line ranges.
+        Use it first for "how does X work", "where is X handled" and "how are X and Y related" questions, before
+        grepping or reading files by hand (semantic search: needs an index from `aletheore index` and network access, else it
+        says no clear match), and for structure questions:
 
-        Handles: resolved impact if a file changes, candidate tests for a file, who owns it, what changes most or
+        resolved impact if a file changes, candidate tests for a file, who owns it, what changes most or
         together, where something is defined, secrets, vulnerabilities, dead code, layer violations, endpoints,
-        environment variables, database, infrastructure, licenses, and a repo overview. Pass `target` (a file
+        environment variables, database, infrastructure, licenses and a repo overview. Pass `target` (a file
         path as it appears in the scan) when the question is about one file. The reply says which query it ran
         (routed_to) and how sure it is (confidence). If confidence is low it names what is missing instead of
         guessing; if it says 'no clear match', carry on without it and do not rephrase the same question."""
         from aletheore import tool_router
 
         evidence = read_evidence(repo_path)
-        result = tool_router.answer(question, target, evidence, repo_path)
+        result = tool_router.answer(
+            question, target, evidence, repo_path,
+            semantic=EFFECT_NETWORK in effects, allow_hosted=EFFECT_EXTERNAL in effects,
+        )
         text = _toon_result(result)
         if len(text) > tool_router.ANSWER_MAX_CHARS:
             cut = text[: tool_router.ANSWER_MAX_CHARS]
@@ -1562,6 +1613,29 @@ def _register_symbol_source_tool(mcp_instance: MCPServer, repo_path: Path) -> No
             return _error_result({"error": str(exc)})
 
 
+def _register_calls_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
+    @mcp_instance.tool(name="aletheore_calls", annotations=READ_ONLY_ANNOTATIONS)
+    @_guard_evidence_read_errors
+    def aletheore_calls(file: str, symbol: str = "", direction: str = "both", limit: int = 50) -> str:
+        """Callers and callees of a function, method ("Class.method") or class in file; empty symbol means the whole file.
+        direction: callers, callees or both. Resolved edges only (not Ruby/PHP), so an empty list is not proof; see `note`."""
+        from aletheore.call_edges.query import find_calls
+
+        try:
+            evidence = read_evidence(repo_path)
+        except Exception:  # noqa: BLE001 - no scan yet: computed on demand
+            evidence = None
+        result = find_calls(repo_path, file, symbol or None, evidence)
+        if direction == "callers":
+            result["callees"] = []
+        elif direction == "callees":
+            result["callers"] = []
+        cap = max(1, min(int(limit), 200))
+        result["callers"] = result["callers"][:cap]
+        result["callees"] = result["callees"][:cap]
+        return _toon_result(result)
+
+
 def _register_verify_citations_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
     @mcp_instance.tool(name="aletheore_verify_citations", annotations=READ_ONLY_ANNOTATIONS)
     @_guard_evidence_read_errors
@@ -1768,8 +1842,10 @@ def _register_search_codebase_tool(
         ),
     )
     def aletheore_search_codebase(query: str, k: int = 10, language: str | None = None) -> str:
-        """Hybrid search (meaning + exact identifiers) over the repository's
-        indexed code. language: optional filter, e.g. 'python', 'typescript' -
+        """Find the code that implements a behaviour or concept from a plain-language query. Use it
+        for "how does X work" and "where is X handled" questions before grepping: it ranks code by
+        meaning and exact identifiers and returns file, symbol and line range. language: optional filter,
+        e.g. 'python', 'typescript' -
         use it on a polyglot repo when the question is about one stack, since
         an unfiltered search ranks every language's chunks against each other.
         Names must match evidence's own repository.languages values. k is
@@ -1807,7 +1883,7 @@ def _register_answer_tool(
         ),
     )
     def aletheore_answer(question: str, k: int = 5) -> str:
-        """Answer a natural-language question about this repository from the semantic index."""
+        """Answer a "how does X work" style question about this repository from the semantic index, citing the code it used."""
         try:
             return _toon_result(
                 answer_question(
@@ -2071,12 +2147,12 @@ def build_server(
     if profile == "router":
         # One tool: the point is a single definition in the agent's context. aletheore_ask routes to the same
         # queries the full profile exposes one by one.
-        _register_ask_tool(mcp_instance, repo_path, only_tool=True)
+        _register_ask_tool(mcp_instance, repo_path, only_tool=True, effects=effects)
         _compact_tool_schemas(mcp_instance)
         return mcp_instance
     if profile == "lean":
         # The router plus the direct tools agents reach for most; about a fifth of the full profile's definitions.
-        _register_ask_tool(mcp_instance, repo_path, only_tool=True)
+        _register_ask_tool(mcp_instance, repo_path, only_tool=True, effects=effects)
         _register_query_wrapper_tools(mcp_instance, repo_path, only=LEAN_TOOLS)
         _register_blast_radius_tool(mcp_instance, repo_path)
         _register_list_tool(mcp_instance, repo_path)
@@ -2093,7 +2169,7 @@ def build_server(
         _register_search_tool(mcp_instance, repo_path)
         _compact_tool_schemas(mcp_instance)
         return mcp_instance
-    _register_ask_tool(mcp_instance, repo_path)
+    _register_ask_tool(mcp_instance, repo_path, effects=effects)
     _register_locate_tool(mcp_instance, repo_path)
     _register_query_wrapper_tools(mcp_instance, repo_path)
     _register_changes_tool(mcp_instance, repo_path)
@@ -2108,6 +2184,7 @@ def build_server(
     _register_search_tool(mcp_instance, repo_path)
     _register_ast_pattern_tool(mcp_instance, repo_path)
     _register_symbol_source_tool(mcp_instance, repo_path)
+    _register_calls_tool(mcp_instance, repo_path)
     _register_verify_citations_tool(mcp_instance, repo_path)
     _register_code_evidence_tools(mcp_instance, repo_path)
 

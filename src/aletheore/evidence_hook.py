@@ -159,7 +159,7 @@ def _fill_history_from_git(repo_path: Path, index: dict) -> None:
         # An absolute git, as everywhere else git runs against a repository we did not write: a bare name is
         # re-resolved against PATH and a relative entry could let the repository shadow it.
         result = subprocess.run(  # noqa: S603  # nosec B603 - fixed argv, absolute git, no shell
-            [git_executable(), "-C", str(repo_path), "log", "--no-merges", "--name-only", "--format=%x00", f"-n{_GIT_LOG_COMMITS}"],
+            [git_executable(absolute_path_only=True), "-C", str(repo_path), "log", "--no-merges", "--name-only", "--format=%x00", f"-n{_GIT_LOG_COMMITS}"],
             capture_output=True,
             text=True, encoding="utf-8", errors="replace",
             timeout=_GIT_LOG_TIMEOUT,
@@ -212,7 +212,7 @@ def write_index(repo_path: Path) -> dict | None:
     if stamp is None:
         return None
     try:
-        evidence = json.loads((aletheore_dir / "air.json").read_text())
+        evidence = json.loads((aletheore_dir / "air.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
     if not isinstance(evidence, dict):
@@ -223,7 +223,7 @@ def write_index(repo_path: Path) -> dict | None:
     target = aletheore_dir / INDEX_NAME
     tmp = target.with_name(INDEX_NAME + f".{os.getpid()}.tmp")
     try:
-        tmp.write_text(json.dumps(index, separators=(",", ":")))
+        tmp.write_text(json.dumps(index, separators=(",", ":")), encoding="utf-8")
         os.replace(tmp, target)
     except OSError:
         try:
@@ -240,7 +240,7 @@ def load_index(repo_path: Path) -> dict | None:
     if stamp is None:
         return None
     try:
-        index = json.loads((aletheore_dir / INDEX_NAME).read_text())
+        index = json.loads((aletheore_dir / INDEX_NAME).read_text(encoding="utf-8"))
         if (
             isinstance(index, dict)
             and index.get("version") == _INDEX_VERSION
@@ -258,7 +258,7 @@ def load_index(repo_path: Path) -> dict | None:
 def _spawn_background_build(repo_path: Path) -> None:
     try:
         subprocess.Popen(  # noqa: S603  # nosec B603 - fixed argv, our own module, no shell
-            [sys.executable, "-m", "aletheore.evidence_hook", "--build-index", str(repo_path)],
+            [sys.executable, "-P", "-m", "aletheore.evidence_hook", "--build-index", str(repo_path)],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,

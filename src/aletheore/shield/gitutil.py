@@ -90,16 +90,23 @@ class Budget:
 
         self.deadline = deadline
         self.clock = clock or time.monotonic
+        # The length a `lasting` budget was given: `left()` never reports more, so float rounding in
+        # `(start + seconds) - now` (about 6e-14 when the clock sits just below a power of two) cannot hand a git call
+        # a timeout above the budget.
+        self._length = float("inf")
 
     @classmethod
     def lasting(cls, seconds: float | None, clock=None) -> "Budget":
         budget = cls(None, clock)
         if seconds is not None:
             budget.deadline = budget.clock() + seconds
+            budget._length = seconds
         return budget
 
     def left(self) -> float:
-        return float("inf") if self.deadline is None else self.deadline - self.clock()
+        if self.deadline is None:
+            return float("inf")
+        return min(self.deadline - self.clock(), self._length)
 
     def spent(self, minimum: float = 0.05) -> bool:
         """True when less than `minimum` seconds are left: a stage is not worth starting."""

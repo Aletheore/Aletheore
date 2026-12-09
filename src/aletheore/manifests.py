@@ -21,16 +21,19 @@ from aletheore.scanner.detect import IGNORED_DIRS, _nested_git_roots, git_visibl
 # them is a manifest directory), plus the two suffix families.
 MANIFEST_FILENAMES = frozenset(
     {
-        "package.json", "package-lock.json",
-        "requirements.txt", "pyproject.toml",
+        "package.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock",
+        "requirements.txt", "pyproject.toml", "poetry.lock", "uv.lock", "Pipfile.lock",
         "go.mod",
         "Cargo.toml", "Cargo.lock",
         "pom.xml",
         "Gemfile", "Gemfile.lock",
         "composer.json", "composer.lock",
         "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts",
+        "gradle.lockfile",
         "Package.resolved",
+        "pubspec.lock",
         "Directory.Packages.props", "packages.lock.json",
+        "mix.lock",
     }
 )
 MANIFEST_SUFFIXES = (".csproj", ".gemspec")
@@ -47,6 +50,7 @@ _ECOSYSTEM_BY_MANIFEST = {
     "package.json": "npm", "requirements.txt": "PyPI", "pyproject.toml": "PyPI",
     "go.mod": "Go", "Cargo.toml": "crates.io", "pom.xml": "Maven", "Gemfile": "RubyGems",
     "composer.json": "Packagist", "build.gradle": "Maven", "build.gradle.kts": "Maven",
+    "pubspec.lock": "Pub",
 }
 
 # Directories whose manifests are never the project's own dependencies, on top

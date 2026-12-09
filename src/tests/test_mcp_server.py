@@ -262,6 +262,7 @@ async def test_build_server_registers_expected_tools(tmp_path):
         "aletheore_search",
         "aletheore_ast_pattern",
         "aletheore_symbol_source",
+        "aletheore_calls",
         "aletheore_locate",
         "aletheore_verify_citations",
         "aletheore_scan",
@@ -283,7 +284,7 @@ async def test_build_server_registers_expected_tools(tmp_path):
         "aletheore_remove_custom_skill",
     }
     assert expected.issubset(names)
-    assert len(names) == 47
+    assert len(names) == 48
     assert "aletheore_answer" not in names
 
 
@@ -652,6 +653,25 @@ async def test_aletheore_overview_returns_repo_summary(tmp_path):
     assert body["module_count"] == 2
     assert "languages" in body
     assert "git" in body
+
+
+@pytest.mark.asyncio
+async def test_aletheore_calls_lists_callers_and_callees_from_the_stored_call_graph(tmp_path):
+    repo = make_repo_with_evidence(tmp_path)
+    evidence_path = repo / ".aletheore" / "air.json"
+    evidence = json.loads(evidence_path.read_text())
+    evidence["repository"]["call_graph"] = {
+        "checked": True, "version": 1, "languages": ["python"], "files": ["a.py"],
+        "edges": [[0, "bar", 7, 0, "foo", 1, 0]], "truncated": False,
+        "stats": {"call_sites": 1, "edges": 1, "external": 0, "unresolved": 0},
+    }
+    evidence_path.write_text(json.dumps(evidence))
+    server = build_server(repo)
+
+    result = await server.call_tool("aletheore_calls", {"file": "a.py", "symbol": "foo", "direction": "callers"})
+
+    text = result.content[0].text
+    assert "bar" in text and "a.py:7" in text and "source: scan" in text
 
 
 @pytest.mark.asyncio
@@ -2469,7 +2489,8 @@ def test_server_instructions_tell_agents_to_search_hallbook_before_specialist_ta
 
 # Measured on master: 35,459 characters over 46 tools. The paging sentence moved into the server instructions (33,821)
 # and the four paging arguments moved off 18 tools onto one aletheore_page tool (26,979, 47 tools).
-FULL_PROFILE_DEFINITION_CHAR_BUDGET = 27_500
+# aletheore_calls (call edges) adds one tool, 48 in all: 28,182 characters measured.
+FULL_PROFILE_DEFINITION_CHAR_BUDGET = 28_300
 
 
 async def _full_profile_tools(tmp_path):
@@ -2515,3 +2536,84 @@ async def test_tool_descriptions_do_not_carry_docstring_indentation_on_any_pytho
     _compact_tool_schemas(server)
 
     assert {t.name: t.description for t in tools} == expected
+
+
+TARGET_SWEEP_CASES: dict[str, dict] = {
+    "aletheore_ask": {"question": "What does nonexistent_symbol_xyz do?", "target": "no/such/module.py"},
+    "aletheore_ast_pattern": {"language": "python", "query": "nonexistent_ast_pattern_xyz"},
+    "aletheore_branch": {"target": "no/such/module.py"},
+    "aletheore_calls": {"file": "no/such/module.py", "symbol": "nonexistent_symbol_xyz"},
+    "aletheore_cluster": {"target": "no/such/module.py"},
+    "aletheore_find_evidence_for_dependency": {"dependency": "nonexistent-pkg-xyz"},
+    "aletheore_find_evidence_for_endpoint": {"method": "GET", "path": "/nonexistent/endpoint/xyz"},
+    "aletheore_find_evidence_for_symbol": {"symbol": "nonexistent_symbol_xyz"},
+    "aletheore_get_blast_radius": {"target": "no/such/module.py", "symbol": "nonexistent_symbol_xyz"},
+    "aletheore_get_skill": {"skill_id": "nonexistent-skill-xyz"},
+    "aletheore_get_skill_file": {"skill_id": "nonexistent-skill-xyz", "path": "SKILL.md"},
+    "aletheore_imported_by": {"target": "no/such/module.py"},
+    "aletheore_imports": {"target": "no/such/module.py"},
+    "aletheore_list": {"kind": "modules", "filter": "nonexistent_filter_xyz"},
+    "aletheore_locate": {"query": "nonexistent_symbol_xyz"},
+    "aletheore_neighborhood": {"target": "no/such/module.py"},
+    "aletheore_ownership": {"target": "no/such/module.py"},
+    "aletheore_page": {"tool": "aletheore_imports", "section": "imports", "target": "no/such/module.py"},
+    "aletheore_search": {"pattern": "nonexistent_pattern_xyz"},
+    "aletheore_search_codebase": {"query": "nonexistent_query_xyz"},
+    "aletheore_search_skills": {"query": "nonexistent_skill_xyz"},
+    "aletheore_secrets": {"target": "no/such/module.py"},
+    "aletheore_symbol_path": {
+        "source": "no/such/a.py",
+        "source_symbol": "missing_a",
+        "target": "no/such/b.py",
+        "target_symbol": "missing_b",
+    },
+    "aletheore_symbol_source": {"module": "no/such/module.py", "symbol": "nonexistent_symbol_xyz"},
+    "aletheore_symbols": {"target": "no/such/module.py"},
+    "aletheore_verify_citations": {"report_text": "See `no/such/module.py:99` for details."},
+}
+
+EXEMPT_TOOLS: dict[str, str] = {
+    "aletheore_add_custom_skill": "mutating write tool, not a target lookup",
+    "aletheore_changes": "repo-wide git diff summary without a target parameter",
+    "aletheore_database": "repo-wide database summary without a target parameter",
+    "aletheore_dead_code": "repo-wide dead code summary without a target parameter",
+    "aletheore_endpoints": "repo-wide endpoint list without a target parameter",
+    "aletheore_environment_variables": "repo-wide env var summary without a target parameter",
+    "aletheore_error_handling": "repo-wide error handling summary without a target parameter",
+    "aletheore_find_external_skills": "network skill search tool",
+    "aletheore_find_skill": "task-description matcher, not a repo target lookup",
+    "aletheore_healthcheck": "live HTTP healthcheck against a base_url (network)",
+    "aletheore_hotspots": "repo-wide hotspots summary without a target parameter",
+    "aletheore_index": "builds semantic search index for the repo",
+    "aletheore_infrastructure": "repo-wide infrastructure summary without a target parameter",
+    "aletheore_layer_violations": "repo-wide layer violations summary without a target parameter",
+    "aletheore_licenses": "repo-wide license summary without a target parameter",
+    "aletheore_list_skills": "lists installed skills by optional category",
+    "aletheore_managed_audit": "external hosted audit tool",
+    "aletheore_overview": "repo-wide overview without a target parameter",
+    "aletheore_remove_custom_skill": "mutating write tool, not a target lookup",
+    "aletheore_scan": "runs evidence scan over the whole repo",
+    "aletheore_static_analysis": "repo-wide static analysis summary without a target parameter",
+    "aletheore_vulnerabilities": "repo-wide vulnerability summary without a target parameter",
+}
+
+
+@pytest.mark.asyncio
+async def test_mcp_tool_inventory_matches_sweep_and_exempt_table(tmp_path):
+    repo = make_repo_with_evidence(tmp_path)
+    server = build_server(repo, allow=frozenset({"write", "network", "external"}))
+    registered = {t.name for t in await server.list_tools()}
+    covered = set(TARGET_SWEEP_CASES) | set(EXEMPT_TOOLS)
+    assert set(TARGET_SWEEP_CASES).isdisjoint(EXEMPT_TOOLS)
+    assert covered == registered
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tool_name,args", sorted(TARGET_SWEEP_CASES.items()))
+async def test_mcp_target_tools_return_error_or_empty_on_unknown_target(tmp_path, tool_name, args):
+    repo = make_repo_with_evidence(tmp_path)
+    server = build_server(repo, allow=frozenset({"write", "network", "external"}))
+    result = await server.call_tool(tool_name, args)
+    body = tool_result_body(result)
+    assert body is not None
+    assert "Traceback (most recent call last)" not in str(body)

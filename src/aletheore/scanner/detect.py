@@ -349,6 +349,38 @@ def git_visible_paths(repo_path: Path) -> tuple[frozenset[str], frozenset[str]] 
     return frozenset(files), frozenset(dirs)
 
 
+# Directory names that are build output in most repos but a real source package or module in others
+# (Java's org.apache.commons.io.build, a Python `pkg/build/` subpackage, Gradle's own `buildSrc` siblings).
+AMBIGUOUS_OUTPUT_DIRS = frozenset({"build", "out", "dist", "release"})
+_SOURCE_TREE_PARTS = frozenset({"src", "source", "sources"})
+
+
+# A directory that holds one of these is a project root, and a build/out/dist/release directory beside it is that project's own
+# build output, even when a `src` directory sits somewhere above (a Python project rooted at src/ leaves src/build/lib/...).
+_PROJECT_MANIFESTS = frozenset({
+    "pyproject.toml", "setup.py", "setup.cfg", "package.json", "Cargo.toml", "pom.xml", "build.gradle", "build.gradle.kts",
+    "CMakeLists.txt", "Makefile",
+})
+
+
+def is_ignored_dir_name(name: str, rel_dir: str, tracked_dirs: frozenset | None = None, rel_path: str = "", siblings=()) -> bool:
+    """True when `name` (a directory directly under `rel_dir`) is skipped as non-source.
+
+    The unambiguous names (node_modules, .git, __pycache__ ...) always are. `build`, `out`, `dist` and `release` are
+    build output unless the directory is clearly source: git tracks it, or a `src`/`source`/`sources` directory is
+    somewhere above it (build output is written next to the sources, never inside a source tree).
+    """
+    if name not in IGNORED_DIRS:
+        return False
+    if name not in AMBIGUOUS_OUTPUT_DIRS:
+        return True
+    if tracked_dirs is not None and rel_path and visible_key(rel_path) in tracked_dirs:
+        return False
+    if _PROJECT_MANIFESTS.intersection(siblings):
+        return True  # beside a project manifest it is that project's build output, whatever is above it
+    return not any(part in _SOURCE_TREE_PARTS for part in rel_dir.split("/"))
+
+
 def _iter_pruned_tree(repo_path: Path):
     """Single os.walk yielding (path, is_dir) for every file and directory
     under repo_path, pruning IGNORED_DIRS before descending.
@@ -388,7 +420,7 @@ def _iter_source_files(repo_path: Path, ignored_paths: list[str] | None = None):
         dirnames[:] = [
             d
             for d in dirnames
-            if d not in IGNORED_DIRS
+            if not is_ignored_dir_name(d, rel_dir, visible[1] if visible else None, f"{rel_dir}/{d}" if rel_dir != "." else d, filenames)
             and not is_ignored(f"{rel_dir}/{d}" if rel_dir != "." else d, patterns)
             and (visible is None or visible_key(f"{rel_dir}/{d}" if rel_dir != "." else d) in visible[1])
         ]
@@ -690,6 +722,22 @@ def _looks_like_alembic_versions_file(path: Path) -> bool:
         return False
 
 
+def _has_drizzle_marker(directory: Path, repo_path: Path) -> bool:
+    """A Drizzle output directory must have a marker in its project ancestry."""
+    while True:
+        if any(p.is_file() for p in directory.glob("drizzle.config.*")):
+            return True
+        try:
+            dependencies = _npm_dependencies(directory)
+        except (AttributeError, TypeError):
+            dependencies = {}
+        if {"drizzle-orm", "drizzle-kit"} & dependencies.keys():
+            return True
+        if directory == repo_path or directory.parent == directory:
+            return False
+        directory = directory.parent
+
+
 def _detect_migration_directories(repo_path: Path, pruned_tree=None) -> list[dict]:
     results: list[dict] = []
     # Materialized to a list (not left as a generator) even when the
@@ -700,17 +748,26 @@ def _detect_migration_directories(repo_path: Path, pruned_tree=None) -> list[dic
     for path, is_dir in pruned_tree:
         if not is_dir:
             continue
-        if path.name not in MIGRATION_DIR_NAME_MARKERS:
+        if path.name.lower() not in MIGRATION_DIR_NAME_MARKERS:
             continue
         file_count = sum(
             1
             for f in path.iterdir()
-            if f.is_file() and f.suffix in (".py", ".sql", ".js", ".ts", ".rb")
+            if f.is_file()
+            and f.suffix.lower() in (".py", ".sql", ".js", ".ts", ".rb", ".php", ".cs")
         )
         results.append(
             {"path": path.relative_to(repo_path).as_posix(), "file_count": file_count}
         )
 
+    # Drizzle Kit's default output is named "drizzle", which by itself is
+    # too generic. Require a configuration file or dependency in the same
+    # project (or an ancestor) before treating it as SQL migrations.
+    for path, is_dir in pruned_tree:
+        if not is_dir or path.name != "drizzle" or not _has_drizzle_marker(path.parent, repo_path):
+            continue
+        file_count = sum(1 for f in path.iterdir() if f.is_file() and f.suffix == ".sql")
+        results.append({"path": path.relative_to(repo_path).as_posix(), "file_count": file_count})
     # Alembic's own generator names the migrations directory "alembic" by
     # default, but real projects very commonly rename it - Apache Superset
     # (a large, well-known real repo) uses migrations/versions, not

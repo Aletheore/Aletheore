@@ -6,6 +6,14 @@ on:
     branches:
       - master
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # Only a pull request run is superseded by a newer one. A run on master is
+  # never cancelled by a later push, but GitHub still keeps a single queued run
+  # per group, so rapid pushes can drop a queued run before it starts - this
+  # block stops the cancellation, not that queue limit.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
@@ -16,6 +24,7 @@ env:
 jobs:
   pytest:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
       id-token: write # OIDC, so Codecov upload below needs no stored token
@@ -30,6 +39,8 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: src/pyproject.toml
 
       - name: Install
         working-directory: src
@@ -89,6 +100,8 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: src/pyproject.toml
 
       - name: Install
         working-directory: src
@@ -96,7 +109,9 @@ jobs:
 
       - name: Run tests
         working-directory: src
-        run: pytest
+        # Parallel workers: the suite starts many subprocesses and git calls, which are slow on
+        # Windows, so one serial process took 18 to 20 of the 30 minutes.
+        run: pytest -n auto --durations=25
 
   # macOS is the third platform the CLI and the MCP server run on. It differs from Linux in
   # ways that have mattered here: file-event backend (FSEvents, not inotify), errno numbers,
@@ -116,6 +131,8 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: src/pyproject.toml
 
       - name: Install
         working-directory: src

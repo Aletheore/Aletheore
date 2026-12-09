@@ -317,6 +317,18 @@ def test_every_git_call_ends_within_the_budget(tmp_path, git_calls):
     assert git_calls and all(timeout is not None and timeout <= 1.0 for _, timeout in git_calls)
 
 
+def test_a_budget_never_offers_more_time_than_it_was_given():
+    # A clock just below 256 s makes (start + 1.0) - start come out 1.0000000000000284: a git call got a timeout
+    # above the 1.0 s budget (seen on a Windows runner).
+    from aletheore.shield.gitutil import Budget
+
+    clock = lambda: 255.95603427188925  # noqa: E731
+    assert (clock() + 1.0) - clock() > 1.0  # the rounding this test guards against
+    budget = Budget.lasting(1.0, clock)
+    assert budget.left() <= 1.0
+    assert budget.timeout(10.0) <= 1.0
+
+
 def test_evidence_checks_are_skipped_when_the_dependency_stage_used_the_budget(tmp_path, monkeypatch):
     repo = _init(tmp_path / "r", {"a.py": "x = 1\n"})
     (repo / ".aletheore").mkdir()

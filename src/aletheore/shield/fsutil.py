@@ -29,7 +29,24 @@ import time
 from pathlib import Path
 
 STALE_TEMPORARY_S = 3600.0
-_REPLACE_TRIES = 5
+_REPLACE_BUDGET_S = 2.0
+
+# The moment the running hook is stopped, when it is a hook (None otherwise). A wait that cannot finish before then is
+# cut short and fails cleanly (the write is skipped and said again later) instead of being killed mid-wait by the hard stop.
+_hook_deadline: float | None = None
+
+
+def set_hook_deadline(moment: float | None) -> None:
+    """`time.monotonic()` value at which the current hook is stopped; None clears it."""
+    global _hook_deadline
+    _hook_deadline = moment
+
+
+def bounded_budget(budget_s: float) -> float:
+    """`budget_s`, shortened to what is left before the hook's hard stop."""
+    if _hook_deadline is None:
+        return budget_s
+    return max(0.0, min(budget_s, _hook_deadline - time.monotonic()))
 _RETRY_REPLACE = os.name == "nt"
 
 
@@ -49,16 +66,20 @@ def debug_note(what: str, error: BaseException | None = None) -> None:
 
 
 def _replace(source: str, target: Path) -> None:
-    for attempt in range(_REPLACE_TRIES):
+    deadline = time.monotonic() + bounded_budget(_REPLACE_BUDGET_S)
+    delay = 0.005
+    while True:
         try:
             os.replace(source, target)
             return
         except PermissionError:
-            # Windows: the target is open in another process (a concurrent reader or writer). It is a matter of
-            # milliseconds, so wait a little and try again; elsewhere this error is real and is raised at once.
-            if not _RETRY_REPLACE or attempt == _REPLACE_TRIES - 1:
+            # Windows: the target is open in another process or thread (a concurrent reader or writer, or a virus
+            # scanner). It is a matter of milliseconds, so keep trying within a time budget, which holds up under a
+            # loaded runner where a fixed few tries did not; elsewhere this error is real and is raised at once.
+            if not _RETRY_REPLACE or time.monotonic() >= deadline:
                 raise
-            time.sleep(0.01 * (attempt + 1))
+            time.sleep(delay)
+            delay = min(delay * 2, 0.1)
 
 
 def _existing_mode(path: Path) -> int | None:

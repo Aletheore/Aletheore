@@ -1,7 +1,65 @@
+import base64
 import json
+import random
+import secrets
+import string
+
+import pytest
 
 import aletheore.secrets as secrets_module
 from aletheore.secrets import find_secrets, load_secrets_baseline
+
+_ALNUM_ALPHABET = string.ascii_letters + string.digits
+_BASE64URL_ALPHABET = _ALNUM_ALPHABET + "-_"
+
+
+def _random_token(rng: random.Random, length: int, alphabet: str = _ALNUM_ALPHABET) -> str:
+    return "".join(rng.choice(alphabet) for _ in range(length))
+
+
+def _macaroon_header(host: str) -> str:
+    """The stable part of a PyPI publish token: base64url of the macaroon's
+    first bytes (0x02 0x01), the host's length and the host itself. Kept here
+    rather than spelled out per host so the TestPyPI case shows what differs."""
+    blob = bytes([0x02, 0x01, len(host)]) + host.encode()
+    return base64.urlsafe_b64encode(blob).decode().rstrip("=")
+
+
+
+@pytest.mark.parametrize(
+    ("pattern_name", "prefix_parts", "lengths", "alphabet", "separator"),
+    [
+        ("gitlab_token", ("gl", "pat-"), (20,), string.ascii_letters + string.digits + "_-", ""),
+        ("gitlab_token", ("gl", "ft-"), (20,), string.ascii_letters + string.digits + "_-", ""),
+        ("gitlab_token", ("gl", "so-"), (20,), string.ascii_letters + string.digits + "_-", ""),
+        ("gitlab_token", ("gl", "rt-"), (20,), string.ascii_letters + string.digits + "_-", ""),
+        ("gitlab_token", ("gl", "dt-"), (20,), string.ascii_letters + string.digits + "_-", ""),
+        ("huggingface_token", ("h", "f_"), (34,), string.ascii_letters + string.digits, ""),
+        ("sendgrid_key", ("S", "G."), (22, 43), string.ascii_letters + string.digits + "_-", "."),
+        ("digitalocean_token", ("dop", "_v1_"), (64,), string.hexdigits[:16], ""),
+    ],
+)
+def test_provider_token_detection_and_near_misses(
+    tmp_path, pattern_name, prefix_parts, lengths, alphabet, separator
+):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    parts = ["".join(secrets.choice(alphabet) for _ in range(length)) for length in lengths]
+    value = "".join(prefix_parts) + separator.join(parts)
+    (repo / "config.txt").write_text(
+        f"x = {value}\n"
+        f"https://example.org/{value}\n"
+        f"x = {value[:-1]}\n"
+        f"x = {value}A\n"
+        "hf_model = 1\n"
+        f"API_TOKEN = {value}\n"
+    )
+    findings = find_secrets(repo)["findings"]
+    assert [(f["line"], f["pattern"]) for f in findings] == [
+        (1, pattern_name), (2, pattern_name), (6, pattern_name)
+    ]
+    assert all(f["match_preview"].startswith("sha256:") for f in findings)
+    assert all(value not in f["match_preview"] for f in findings)
 
 
 def test_find_secrets_detects_aws_key(tmp_path):
@@ -18,6 +76,111 @@ def test_find_secrets_detects_aws_key(tmp_path):
     assert finding["line"] == 1
     assert finding["pattern"] == "aws_access_key_id"
     assert finding["likely_placeholder"] is False
+
+
+def test_find_secrets_detects_anthropic_api_key(tmp_path):
+    """Anthropic keys use `sk-ant-`, which has its own pattern (issue #1362)."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    # Assembled at runtime so no key-shaped literal is committed.
+    key = "-".join(("sk", "ant", "api03", "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"))
+    (repo / "config.py").write_text(f'x = "{key}"\n')
+    result = find_secrets(repo)
+    assert len(result["findings"]) == 1
+    finding = result["findings"][0]
+    assert finding["path"] == "config.py"
+    assert finding["line"] == 1
+    assert finding["pattern"] == "anthropic_api_key"
+    assert finding["likely_placeholder"] is False
+
+
+def test_find_secrets_detects_openai_project_key(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    key = "-".join(("sk", "proj", "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"))
+    (repo / "config.py").write_text(f'x = "{key}"\n')
+    result = find_secrets(repo)
+    assert len(result["findings"]) == 1
+    assert result["findings"][0]["pattern"] == "openai_api_key"
+
+
+def test_find_secrets_detects_legacy_openai_key(tmp_path):
+    """The older form is `sk-` plus 48 characters, without a `proj-` segment."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    body = "aB3dE5gH7jK9mN1pQ3sT5vX7zA9cE1gI3kM5oQ7sUdF9hJ1l"
+    assert len(body) == 48, body
+    (repo / "config.py").write_text(f'x = "{"sk"}-{body}"\n')
+    result = find_secrets(repo)
+    assert len(result["findings"]) == 1
+    assert result["findings"][0]["pattern"] == "openai_api_key"
+
+
+def test_find_secrets_detects_a_legacy_key_before_a_separator(tmp_path):
+    """A key followed by `-`/`_` is still a key (review follow-up).
+
+    The trailing boundary must reject a 49+ alphanumeric run (which would be
+    truncated), but not a separator: `sk-<48>-backup` is redacted rather than
+    leaking the whole value.
+    """
+    body = "aB3dE5gH7jK9mN1pQ3sT5vX7zA9cE1gI3kM5oQ7sUdF9hJ1l"
+    assert len(body) == 48, body
+    for index, suffix in enumerate(("-backup", "_backup")):
+        repo = tmp_path / f"case{index}"
+        repo.mkdir()
+        (repo / "config.py").write_text(f'x = "sk-{body}{suffix}"\n')
+        result = find_secrets(repo)
+        assert len(result["findings"]) == 1, (suffix, result["findings"])
+        assert result["findings"][0]["pattern"] == "openai_api_key"
+
+
+def test_find_secrets_keeps_stripe_keys_distinct_from_openai(tmp_path):
+    """Stripe's `sk_live_` must keep its own pattern; it is not an OpenAI key."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    # Stripe's separator is an underscore; assembled so the scanner sees no key.
+    key = "_".join(("sk", "live", "AbCdEfGhIjKlMnOpQrStUvWx"))
+    (repo / "config.py").write_text(f'x = "{key}"\n')
+    result = find_secrets(repo)
+    assert len(result["findings"]) == 1
+    assert result["findings"][0]["pattern"] == "stripe_key"
+
+
+def test_find_secrets_detects_openai_service_account_keys(tmp_path):
+    """Purpose segments other than `proj-` are OpenAI keys too (review finding 2)."""
+    body = "aB3dE5gH7jK9mN1pQ3sT5vX7zA9cE1gI3kM5oQ7sUdF9hJ1l"
+    for purpose in ("svcacct", "admin"):
+        repo = tmp_path / purpose
+        repo.mkdir()
+        key = "-".join(("sk", purpose, body))
+        (repo / "config.py").write_text(f'x = "{key}"\n')
+        result = find_secrets(repo)
+        assert len(result["findings"]) == 1, (purpose, result["findings"])
+        assert result["findings"][0]["pattern"] == "openai_api_key"
+
+
+def test_find_secrets_does_not_truncate_a_longer_sk_run(tmp_path):
+    """A 49+ character run is not a legacy 48-character key (review finding 1).
+
+    Without a trailing boundary the pattern matched the first 48 characters and
+    reported a false positive, redacting only part of the token.
+    """
+    body = "aB3dE5gH7jK9mN1pQ3sT5vX7zA9cE1gI3kM5oQ7sUdF9hJ1l"
+    assert len(body) == 48, body
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "config.py").write_text(f'x = "sk-{body}X"\n')
+    result = find_secrets(repo)
+    assert result["findings"] == []
+
+
+def test_find_secrets_does_not_match_a_truncated_sk_prefix(tmp_path):
+    """`sk-` with nothing after it is not a credential."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "config.py").write_text(f'x = "{"sk"}-ant-"\n')
+    result = find_secrets(repo)
+    assert result["findings"] == []
 
 
 def test_find_secrets_handles_a_relative_repo_path(tmp_path, monkeypatch):
@@ -676,6 +839,91 @@ def test_find_secrets_detects_fine_grained_github_and_sts_aws_tokens(tmp_path):
 
     patterns = {finding["pattern"] for finding in find_secrets(repo)["findings"]}
     assert patterns == {"github_token", "aws_access_key_id"}
+
+
+def test_find_secrets_detects_npm_and_pypi_publish_tokens(tmp_path):
+    # The tokens are generated here rather than written out as literals: a
+    # realistic-looking publish token in a repository is exactly what GitHub's
+    # push protection and this scanner's own history scan exist to block, and
+    # a fixed seed still keeps the test deterministic.
+    # The helper reproduces the prefix every real token carries; the familiar
+    # pypi-AgEIcHlwaS5vcmc is what it yields for pypi.org.
+    assert _macaroon_header("pypi.org") == "AgEIcHlwaS5vcmc"
+    rng = random.Random(1363)
+    npm_token = "npm_" + _random_token(rng, 36)
+    pypi_token = "pypi-" + _macaroon_header("pypi.org") + _random_token(rng, 110, _BASE64URL_ALPHABET)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    # Neither line names the value: no TOKEN=/API_KEY= beside it, so only a
+    # format-specific pattern can catch them (issue #1363's own repro).
+    (repo / "publish.sh").write_text(f"x = {npm_token}\n")
+    (repo / "index-url.txt").write_text(f"x = {pypi_token}\n")
+
+    findings = find_secrets(repo)["findings"]
+
+    assert sorted((finding["path"], finding["line"], finding["pattern"]) for finding in findings) == [
+        ("index-url.txt", 1, "pypi_token"),
+        ("publish.sh", 1, "npm_token"),
+    ]
+    # A real token is not a placeholder, and the generic assignment pattern
+    # must not report the same value a second time under its own name.
+    assert all(finding["likely_placeholder"] is False for finding in findings)
+
+
+def test_find_secrets_detects_npm_and_pypi_tokens_inside_a_url(tmp_path):
+    # Where these tokens actually leak: pasted into a registry URL or a shell
+    # command, surrounded by punctuation rather than sitting alone on a line.
+    rng = random.Random(42)
+    npm_token = "npm_" + _random_token(rng, 36)
+    pypi_token = "pypi-" + _macaroon_header("pypi.org") + _random_token(rng, 90, _BASE64URL_ALPHABET)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "notes.md").write_text(
+        f"registry={{\"_authToken\":\"{npm_token}\"}}\n"
+        f"pip install --index-url https://__token__:{pypi_token}@upload.pypi.org/legacy/\n"
+    )
+
+    patterns = [finding["pattern"] for finding in find_secrets(repo)["findings"]]
+
+    assert patterns == ["npm_token", "pypi_token"]
+
+
+def test_find_secrets_detects_a_testpypi_publish_token(tmp_path):
+    # TestPyPI tokens encode testpypi.org rather than pypi.org, so only the
+    # "AgE" start is shared with a pypi.org token - a pattern anchored on the
+    # longer pypi.org prefix misses every TestPyPI token.
+    rng = random.Random(1358)
+    token = "pypi-" + _macaroon_header("testpypi.org") + _random_token(rng, 100, _BASE64URL_ALPHABET)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "publish.sh").write_text(f"x = {token}\n")
+
+    findings = find_secrets(repo)["findings"]
+
+    assert [(finding["pattern"], finding["path"]) for finding in findings] == [("pypi_token", "publish.sh")]
+    assert findings[0]["likely_placeholder"] is False
+
+
+def test_find_secrets_ignores_npm_and_pypi_near_misses(tmp_path):
+    # Shapes that only resemble a token: npm's own script/variable names, a
+    # run one character short of npm's 36, a name that merely ends in "npm_",
+    # the bare PyPI header, a documentation example truncated with "..." (which
+    # leaves no base64url run), and an ordinary package name starting pypi-.
+    rng = random.Random(7)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "package.json").write_text(
+        json.dumps({"scripts": {"npm_install": "npm ci", "npm_run_tests": "npm test"}}) + "\n"
+    )
+    (repo / "short.js").write_text(f"x = npm_{_random_token(rng, 35)}\n")
+    (repo / "prefixed.js").write_text(f"x = mynpm_{_random_token(rng, 36)}\n")
+    (repo / "names.md").write_text(
+        "The header is pypi-AgEIcHlwaS5vcmc and the body varies.\n"
+        "For example: pypi-AgEIcHlwaS5vcmc...\n"
+        "Packages: pypi-simple-html-parser, pypi-json-api-client\n"
+    )
+
+    assert find_secrets(repo)["findings"] == []
 
 
 def test_find_secrets_ignores_ignored_dirs_and_binary_extensions(tmp_path):
