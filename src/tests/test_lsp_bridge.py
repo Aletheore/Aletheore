@@ -112,9 +112,9 @@ class T(EnvIsolated):
         d = B._synth_compile_db("cpp", r)
         entries = __import__("json").loads((Path(d) / "compile_commands.json").read_text())
         files = {e["file"] for e in entries}
-        self.assertTrue(any(f.endswith("q-inl.h") for f in files))  # headers are entries of their own
+        self.assertTrue(any(f.replace("\\", "/").endswith("q-inl.h") for f in files))  # headers are entries of their own
         args = next(e["arguments"] for e in entries if e["file"].endswith("main.cpp"))
-        self.assertTrue(any(a.startswith("-I") and a.endswith("/include") for a in args), args)  # ancestor of the header dirs
+        self.assertTrue(any(a.startswith("-I") and a.replace("\\", "/").endswith("/include") for a in args), args)  # ancestor of the header dirs
 
     def test_server_request_flood_does_not_deadlock_the_reader(self):
         r = make_repo(self.tmp)

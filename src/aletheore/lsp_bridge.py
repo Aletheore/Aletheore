@@ -215,6 +215,7 @@ def resolve_server(key: str, root: Path) -> tuple[list[str] | None, dict, str]:
     override = os.environ.get("ALETHEORE_LSP_" + key.upper())
     if override:
         argv = shlex.split(override, posix=(os.name != "nt"))
+        if os.name == "nt": argv = [a[1:-1] if len(a) > 1 and a[0] == a[-1] and a[0] in "\"'" else a for a in argv]  # non-posix split keeps quotes
         exe = shutil.which(argv[0], path=_search_path()) or (argv[0] if os.path.exists(argv[0]) else None)
         if not exe: return None, env, f"ALETHEORE_LSP_{key.upper()} points at '{argv[0]}', which was not found"
         return [exe] + argv[1:], env, ""
@@ -279,7 +280,7 @@ def _jdtls_required_jdk() -> str | None:
         conf = Path(os.path.realpath(exe)).parent.parent / "configuration"
         logs = sorted(conf.glob("*.log"), key=lambda p: p.stat().st_mtime, reverse=True)[:1]
         if not logs or time.time() - logs[0].stat().st_mtime > 300: return None
-        m = re.search(r"osgi\.ee=JavaSE\)\(version=(\d+)", logs[0].read_text(errors="replace"))
+        m = re.search(r"osgi\.ee=JavaSE\)\(version=(\d+)", logs[0].read_text(encoding="utf-8", errors="replace"))
         return m.group(1) if m else None
     except OSError:
         return None
