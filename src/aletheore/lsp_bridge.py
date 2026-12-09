@@ -36,7 +36,7 @@ import queue
 import re
 import shlex
 import shutil
-import subprocess
+import subprocess  # nosec B404 - launching the user's own language server is the purpose of this module
 import sys
 import tempfile
 import threading
@@ -229,7 +229,7 @@ def resolve_server(key: str, root: Path) -> tuple[list[str] | None, dict, str]:
         cache = os.environ.get("ALETHEORE_LSP_CACHE") or os.path.join(tempfile.gettempdir(), "aletheore-lsp")
         # One workspace per bridge process: a workspace left half-written by a killed jdtls (timeout, Ctrl-C, OOM)
         # makes the next import hang or exit, so a shared per-repo workspace is a trap. It costs one re-import (~20 s).
-        ws = os.path.join(cache, f"jdtls-{hashlib.sha1(real(root).encode()).hexdigest()[:12]}-{os.getpid()}")
+        ws = os.path.join(cache, f"jdtls-{_short_hash(real(root))}-{os.getpid()}")
         _prune_old_workspaces(cache)
         os.makedirs(ws, exist_ok=True)
         atexit.register(shutil.rmtree, ws, True)
@@ -318,7 +318,7 @@ def _synth_compile_db(key: str, root: Path) -> str | None:
             args = ["clang"] + flags + [f"-I{os.path.join(rr, i)}" for i in incs] + ["-c", os.path.join(rr, f)]
             entries.append({"directory": rr, "file": os.path.join(rr, f), "arguments": args})
         cache = os.environ.get("ALETHEORE_LSP_CACHE") or os.path.join(tempfile.gettempdir(), "aletheore-lsp")
-        d = os.path.join(cache, "cdb-" + hashlib.sha1(rr.encode()).hexdigest()[:12])
+        d = os.path.join(cache, "cdb-" + _short_hash(rr))
         os.makedirs(d, exist_ok=True)
         with open(os.path.join(d, "compile_commands.json"), "w") as fh: json.dump(entries, fh)
         return d
@@ -338,6 +338,13 @@ def _find_tsserver(root: Path, exe: str) -> str | None:
 
 # --------------------------------------------------------------------------- JSON-RPC client
 
+
+def _short_hash(s: str) -> str:
+    """Stable short name for a cache directory. Not a security use of the hash."""
+    try: h = hashlib.sha1(s.encode(), usedforsecurity=False)  # Python 3.9+
+    except TypeError: h = hashlib.sha1(s.encode())  # nosec B303 - cache directory name only
+    return h.hexdigest()[:12]
+
 class LspError(Exception): pass
 class LspTimeout(LspError): pass
 
@@ -348,7 +355,7 @@ class Client:
         kw: dict = {"creationflags": 0x08000000 | 0x00000200} if os.name == "nt" else {"start_new_session": True}  # no console window; own process group
         try:
             self.p = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                      cwd=cwd, env=env, **kw)
+                                      cwd=cwd, env=env, **kw)  # nosec B603 B607 - argv is a resolved server executable, no shell
         except OSError as e:
             raise LspError(f"cannot start {argv[0]}: {e}")
         self.argv = argv; self.root_uri = root_uri
@@ -443,7 +450,7 @@ class Client:
         pid = self.p.pid
         try:
             if os.name == "nt":
-                subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, timeout=10)
+                subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, timeout=10)  # nosec B603 B607 - fixed Windows system tool
             else:
                 import signal
                 try: os.killpg(os.getpgid(pid), signal.SIGTERM)
@@ -509,7 +516,7 @@ class Session:
             if self.key == "rust":
                 # keep cargo output out of the repo; do not run build.rs / proc-macros of an untrusted repo
                 tdir = os.path.join(os.environ.get("ALETHEORE_LSP_CACHE") or os.path.join(tempfile.gettempdir(), "aletheore-lsp"),
-                                    "rust-" + hashlib.sha1(real(self.root).encode()).hexdigest()[:12])
+                                    "rust-" + _short_hash(real(self.root)))
                 os.makedirs(tdir, exist_ok=True)
                 init["initializationOptions"] = {"checkOnSave": False, "cargo": {"targetDir": tdir, "buildScripts": {"enable": self.trust}},
                                                  "procMacro": {"enable": self.trust}}
