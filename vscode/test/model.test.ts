@@ -76,6 +76,32 @@ test('findings are matched by path, tolerating ./ and backslashes', () => {
   assert.deepEqual(model.findingsForFile(findings, 'src/c.py'), []);
 });
 
+test('absolute finding paths under the repository root are matched', () => {
+  const findings = [
+    { path: '/work/repo/src/a.py', line: 3 },
+    { path: '/elsewhere/src/a.py', line: 4 },
+    { path: 'src/a.py', line: 5 },
+  ];
+  assert.deepEqual(
+    model.findingsForFile(findings, 'src/a.py', '/work/repo').map((f) => f.line),
+    [3, 5],
+  );
+  assert.deepEqual(
+    model.findingsForFile(findings, 'src/a.py', '/work/repo/').map((f) => f.line),
+    [3, 5],
+  );
+});
+
+test('line numbers that are missing, non-numeric or out of range fall back to the first line', () => {
+  assert.equal(model.toZeroBasedLine(10), 9);
+  assert.equal(model.toZeroBasedLine('7'), 6);
+  assert.equal(model.toZeroBasedLine(undefined), 0);
+  assert.equal(model.toZeroBasedLine('x'), 0);
+  assert.equal(model.toZeroBasedLine(Number.NaN), 0);
+  assert.equal(model.toZeroBasedLine(0), 0);
+  assert.equal(model.toZeroBasedLine(-3), 0);
+});
+
 test('diagnostics are zero-based, severity-mapped, and include secrets', () => {
   const entries = model.diagnosticsFor(
     {

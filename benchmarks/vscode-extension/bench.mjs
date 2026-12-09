@@ -128,6 +128,10 @@ function edgeKey(edge) {
   return `${edge.from}|${edge.caller}|${edge.to}|${edge.callee}`;
 }
 
+function secretKey(finding) {
+  return `${finding?.path}|${finding?.line}|${finding?.secret_type ?? finding?.rule_id ?? finding?.type}`;
+}
+
 function sameList(a, b) {
   const left = [...(a || [])].sort();
   const right = [...(b || [])].sort();
@@ -313,7 +317,16 @@ async function main() {
     compare: async (mcp) => {
       const cli = parseLoose(await runText(executable, ['query', 'secrets', file], { cwd: repo }));
       const list = Array.isArray(cli) ? cli : cli.findings || [];
-      return { equal: (mcp || []).length === list.length, value: list };
+      // Compared by identity, not by count: two answers with the same number
+      // of findings but different findings must not pass as equal.
+      const mcpSet = new Set((mcp || []).map(secretKey));
+      const cliSet = new Set(list.map(secretKey));
+      return {
+        equal: sameList([...mcpSet], [...cliSet]),
+        subset: [...mcpSet].every((key) => cliSet.has(key)),
+        mcpOnly: [...mcpSet].filter((key) => !cliSet.has(key)),
+        value: list,
+      };
     },
   }));
   await measure('secrets', secretQueries, (q) => client.callTool('aletheore_secrets', { target: q.id }));

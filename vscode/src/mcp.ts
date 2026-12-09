@@ -26,6 +26,18 @@ export class McpToolError extends Error {
   }
 }
 
+/**
+ * Raised when the connection itself failed: the server exited, a request timed
+ * out, the pipe broke, or the client was disposed. Unlike a tool-level error,
+ * the client is no longer usable after one of these, so callers replace it.
+ */
+export class McpTransportError extends McpToolError {
+  constructor(message: string) {
+    super(message);
+    this.name = 'McpTransportError';
+  }
+}
+
 export interface McpClientOptions {
   /** Executable to spawn, e.g. `/repo/.venv/bin/aletheore`. */
   command: string;
@@ -77,15 +89,28 @@ export class McpClient {
   private nextId = 1;
   private ready: Promise<void> | undefined;
   private closed = false;
+  private exited = false;
 
   constructor(private readonly options: McpClientOptions) {}
 
-  /** Starts the server (once) and completes the MCP handshake. */
+  /**
+   * Starts the server (once) and completes the MCP handshake. A failed start
+   * disposes the client, so a rejected handshake is never reused: the caller
+   * builds a new client and tries again.
+   */
   async start(): Promise<void> {
     if (!this.ready) {
-      this.ready = this.launch();
+      this.ready = this.launch().catch((error: unknown) => {
+        this.dispose();
+        throw error;
+      });
     }
     return this.ready;
+  }
+
+  /** True while the server process is running and the client was not disposed. */
+  get alive(): boolean {
+    return Boolean(this.child) && !this.closed && !this.exited;
   }
 
   /** Calls a tool and returns its decoded `result` payload. */
@@ -116,7 +141,7 @@ export class McpClient {
     this.closed = true;
     for (const [, pending] of this.pending) {
       clearTimeout(pending.timer);
-      pending.reject(new McpToolError('MCP client disposed'));
+      pending.reject(new McpTransportError('MCP client disposed'));
     }
     this.pending.clear();
     this.reader?.close();
@@ -139,9 +164,17 @@ export class McpClient {
       );
     });
     child.on('exit', (code) => {
+      this.exited = true;
       if (!this.closed) {
-        this.failAll(new McpToolError(`aletheore mcp exited with code ${code ?? 'unknown'}`));
+        this.failAll(new McpTransportError(`aletheore mcp exited with code ${code ?? 'unknown'}`));
       }
+    });
+    // A write to a server that has just exited emits EPIPE on stdin. Without a
+    // listener that is an unhandled 'error' event in the extension host; with
+    // one, the pending requests are rejected and the client is replaced.
+    child.stdin.on('error', (error: NodeJS.ErrnoException) => {
+      this.exited = true;
+      this.failAll(new McpTransportError(`aletheore mcp pipe closed: ${error.code || error.message}`));
     });
     child.stderr.on('data', () => {
       // The server logs its readiness line and withheld-tool notices here; they
@@ -186,20 +219,22 @@ export class McpClient {
   }
 
   private notify(method: string, params?: unknown): void {
-    this.child?.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method, params })}\n`);
+    if (this.alive) {
+      this.child?.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method, params })}\n`);
+    }
   }
 
   private request(method: string, params: unknown): Promise<JsonRpcResponse> {
     const id = this.nextId++;
     const timeoutMs = this.options.timeoutMs ?? 120_000;
     return new Promise<JsonRpcResponse>((resolve, reject) => {
-      if (!this.child || this.closed) {
-        reject(new McpToolError('aletheore mcp is not running'));
+      if (!this.alive || !this.child) {
+        reject(new McpTransportError('aletheore mcp is not running'));
         return;
       }
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        reject(new McpToolError(`${method} timed out after ${timeoutMs} ms`));
+        reject(new McpTransportError(`${method} timed out after ${timeoutMs} ms`));
       }, timeoutMs);
       this.pending.set(id, { resolve: resolve as (value: unknown) => void, reject, timer });
       this.child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);

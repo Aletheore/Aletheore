@@ -6,7 +6,7 @@
  * here is turned into a typed error with a message the extension can show,
  * never a raw stack trace.
  */
-import { spawn } from 'node:child_process';
+import { ChildProcess, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import * as path from 'node:path';
 import { AletheoreNotFoundError } from './mcp';
@@ -52,14 +52,11 @@ export interface RunOptions {
 export function runJson<T>(executable: Executable, args: string[], options: RunOptions): Promise<T> {
   const timeoutMs = options.timeoutMs ?? 120_000;
   return new Promise<T>((resolve, reject) => {
-    const child = spawn(executable.command, [...executable.args, ...args], {
-      cwd: options.cwd,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
+    const child = spawnTree(executable, args, options.cwd);
     let stdout = '';
     let stderr = '';
     const timer = setTimeout(() => {
-      child.kill();
+      killTree(child);
       reject(new AletheoreCliError(`aletheore ${args[0]} timed out after ${timeoutMs} ms`));
     }, timeoutMs);
 
@@ -97,14 +94,11 @@ export function runJson<T>(executable: Executable, args: string[], options: RunO
 export function runText(executable: Executable, args: string[], options: RunOptions): Promise<string> {
   const timeoutMs = options.timeoutMs ?? 600_000;
   return new Promise<string>((resolve, reject) => {
-    const child = spawn(executable.command, [...executable.args, ...args], {
-      cwd: options.cwd,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
+    const child = spawnTree(executable, args, options.cwd);
     let stdout = '';
     let stderr = '';
     const timer = setTimeout(() => {
-      child.kill();
+      killTree(child);
       reject(new AletheoreCliError(`aletheore ${args[0]} timed out after ${timeoutMs} ms`));
     }, timeoutMs);
     child.stdout.on('data', (chunk: Buffer) => {
@@ -130,6 +124,54 @@ export function runText(executable: Executable, args: string[], options: RunOpti
       resolve(stdout);
     });
   });
+}
+
+/**
+ * Spawns the CLI as the leader of its own process group on POSIX, so a timeout
+ * can stop the scanners it started (semgrep, bandit, ...) along with it.
+ */
+function spawnTree(executable: Executable, args: string[], cwd: string): ChildProcess & {
+  stdout: NodeJS.ReadableStream;
+  stderr: NodeJS.ReadableStream;
+} {
+  return spawn(executable.command, [...executable.args, ...args], {
+    cwd,
+    stdio: ['ignore', 'pipe', 'pipe'],
+    detached: process.platform !== 'win32',
+    windowsHide: true,
+  }) as ChildProcess & { stdout: NodeJS.ReadableStream; stderr: NodeJS.ReadableStream };
+}
+
+/** Grace period between SIGTERM and SIGKILL for a timed-out CLI. */
+const KILL_GRACE_MS = 5_000;
+
+/**
+ * Stops the CLI and every process it started. POSIX: SIGTERM to the whole
+ * group, then SIGKILL if it is still running after the grace period. Windows:
+ * `taskkill /T /F` walks the tree.
+ */
+export function killTree(child: ChildProcess): void {
+  const pid = child.pid;
+  if (pid === undefined) {
+    return;
+  }
+  if (process.platform === 'win32') {
+    spawn('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }).on('error', () => {
+      child.kill();
+    });
+    return;
+  }
+  const signalGroup = (signal: NodeJS.Signals): void => {
+    try {
+      process.kill(-pid, signal);
+    } catch {
+      // Group already gone (ESRCH): nothing left to stop.
+    }
+  };
+  signalGroup('SIGTERM');
+  const escalate = setTimeout(() => signalGroup('SIGKILL'), KILL_GRACE_MS);
+  escalate.unref();
+  child.once('exit', () => clearTimeout(escalate));
 }
 
 function firstLine(text: string): string {

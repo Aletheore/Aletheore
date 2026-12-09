@@ -135,17 +135,49 @@ export function formatTestsFor(payload: TestsForPayload): string[] {
   return lines;
 }
 
-/** Findings whose `path` is this file, comparing repository-relative paths. */
-export function findingsForFile<T extends Finding>(findings: T[] | undefined, repoPathOfFile: string): T[] {
+/**
+ * Findings whose `path` is this file. Most scanners report repository-relative
+ * paths, but some pass through what the tool printed, which can be absolute;
+ * given the repository root, an absolute path under it is made relative first.
+ */
+export function findingsForFile<T extends Finding>(
+  findings: T[] | undefined,
+  repoPathOfFile: string,
+  repoRoot?: string,
+): T[] {
   const wanted = normalize(repoPathOfFile);
+  const root = repoRoot ? normalize(repoRoot).replace(/\/+$/, '') : '';
   return (findings || []).filter((finding) => {
-    const candidate = normalize(finding.path || '');
+    let candidate = normalize(finding.path || '');
+    if (root && sameStart(candidate, `${root}/`)) {
+      candidate = candidate.slice(root.length + 1);
+    }
     return candidate.length > 0 && candidate === wanted;
   });
 }
 
 function normalize(value: string): string {
   return value.replace(/\\/g, '/').replace(/^\.\//, '').trim();
+}
+
+/** Prefix test that ignores case on Windows, where paths are case-insensitive. */
+function sameStart(value: string, prefix: string): boolean {
+  return process.platform === 'win32'
+    ? value.toLowerCase().startsWith(prefix.toLowerCase())
+    : value.startsWith(prefix);
+}
+
+/**
+ * Aletheore lines are one-based; VS Code's are zero-based. A missing,
+ * non-numeric or non-positive line falls back to the first line rather than
+ * producing NaN, which a VS Code Range would reject.
+ */
+export function toZeroBasedLine(line: unknown): number {
+  const value = typeof line === 'string' ? Number(line) : line;
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 1) {
+    return 0;
+  }
+  return Math.floor(value) - 1;
 }
 
 export function severityOf(severity: string | undefined): DiagnosticEntry['severity'] {
@@ -172,20 +204,21 @@ export function diagnosticsFor(
   staticAnalysis: StaticAnalysisPayload | undefined,
   secrets: SecretFinding[] | undefined,
   repoPathOfFile: string,
+  repoRoot?: string,
 ): DiagnosticEntry[] {
   const entries: DiagnosticEntry[] = [];
-  for (const finding of findingsForFile(staticAnalysis?.findings, repoPathOfFile)) {
+  for (const finding of findingsForFile(staticAnalysis?.findings, repoPathOfFile, repoRoot)) {
     entries.push({
-      line: Math.max(0, (finding.line ?? 1) - 1),
+      line: toZeroBasedLine(finding.line),
       column: 0,
       severity: severityOf(finding.severity),
       message: finding.message || finding.rule_id || 'Aletheore finding',
       source: `aletheore (${finding.tool || 'static analysis'})`,
     });
   }
-  for (const finding of findingsForFile(secrets, repoPathOfFile)) {
+  for (const finding of findingsForFile(secrets, repoPathOfFile, repoRoot)) {
     entries.push({
-      line: Math.max(0, (finding.line ?? 1) - 1),
+      line: toZeroBasedLine(finding.line),
       column: 0,
       severity: 'error',
       message: `Possible secret: ${finding.secret_type || finding.rule_id || finding.message || 'match'}`,

@@ -6,7 +6,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { AletheoreCliError, resolveExecutable, runJson, runText } from './cli';
-import { AletheoreNotFoundError, McpClient, McpToolError } from './mcp';
+import { AletheoreNotFoundError, McpClient, McpToolError, McpTransportError } from './mcp';
 import * as model from './model';
 
 let output: vscode.OutputChannel;
@@ -85,12 +85,33 @@ export function activate(context: vscode.ExtensionContext): void {
 
   // The scan-on-open rule: only with the setting on, and only when no scan
   // exists yet. Without it, the first command reports "no scan yet" instead.
-  const active = activeTarget();
-  if (active && vscode.workspace.getConfiguration('aletheore').get<boolean>('scanOnOpen', false)) {
-    if (!hasScan(active.repoPath)) {
-      void scan(active).catch((error) => report(error, active));
-    }
+  // Checked for the file active at startup and for every editor opened or
+  // switched to later, so a second workspace folder is covered too.
+  maybeScanOnOpen(activeTarget());
+  context.subscriptions.push(
+    vscode.window.onDidChangeActiveTextEditor((editor) => {
+      maybeScanOnOpen(editor ? targetFor(editor.document.uri) : undefined);
+    }),
+  );
+}
+
+/** Repositories a scan-on-open was already started for in this session. */
+const scanOnOpenStarted = new Set<string>();
+
+function maybeScanOnOpen(target: Target | undefined): void {
+  if (!target || scanOnOpenStarted.has(target.repoPath)) {
+    return;
   }
+  if (!vscode.workspace.getConfiguration('aletheore').get<boolean>('scanOnOpen', false)) {
+    return;
+  }
+  if (hasScan(target.repoPath)) {
+    return;
+  }
+  // Once per repository per session: a failed scan is reported, not retried
+  // on every editor switch.
+  scanOnOpenStarted.add(target.repoPath);
+  void scan(target).catch((error) => report(error, target));
 }
 
 export function deactivate(): void {
@@ -127,15 +148,26 @@ function hasScan(repoPath: string): boolean {
 }
 
 async function mcpFor(target: Target): Promise<McpClient> {
-  if (client && clientRepo === target.repoPath) {
+  if (client && clientRepo === target.repoPath && client.alive) {
+    await client.start();
     return client;
   }
   disposeClient();
   const executable = resolveExecutable(target.repoPath, configuredExecutable());
-  client = new McpClient({ command: executable.command, args: [...executable.args, 'mcp'], repoPath: target.repoPath });
+  const fresh = new McpClient({ command: executable.command, args: [...executable.args, 'mcp'], repoPath: target.repoPath });
+  client = fresh;
   clientRepo = target.repoPath;
-  await client.start();
-  return client;
+  try {
+    await fresh.start();
+  } catch (error) {
+    // A failed start (missing CLI, handshake timeout) must not be cached: drop
+    // the client so the next command spawns a new one.
+    if (client === fresh) {
+      disposeClient();
+    }
+    throw error;
+  }
+  return fresh;
 }
 
 function disposeClient(): void {
@@ -149,13 +181,19 @@ async function tool<T>(target: Target, name: string, args: Record<string, unknow
   try {
     return await mcp.callTool<T>(name, args);
   } catch (error) {
-    if (error instanceof McpToolError) {
-      // A tool that needs evidence on a repository without a scan is not a
-      // crash: point at the scan command and keep the session usable.
-      disposeClient();
-      if (/evidence|scan/i.test(error.message)) {
-        throw new NoScanError();
+    if (error instanceof McpTransportError) {
+      // The connection broke: replace this client, but only if it is still the
+      // shared one, so a concurrent command's fresh client is left alone.
+      if (client === mcp) {
+        disposeClient();
       }
+      throw error;
+    }
+    if (error instanceof McpToolError && /evidence|scan/i.test(error.message)) {
+      // A tool that needs evidence on a repository without a scan is not a
+      // crash: point at the scan command. The server is healthy, so the shared
+      // client and any concurrent requests on it are kept.
+      throw new NoScanError();
     }
     throw error;
   }
@@ -223,11 +261,13 @@ async function refreshFindings(target: Target): Promise<void> {
       throw error;
     }
   }
-  const entries = model.diagnosticsFor(staticAnalysis, secrets, target.relPath);
+  const entries = model.diagnosticsFor(staticAnalysis, secrets, target.relPath, target.repoPath);
+  const uri = vscode.Uri.file(target.file);
+  const document = vscode.workspace.textDocuments.find((doc) => doc.uri.toString() === uri.toString());
   diagnostics.set(
-    vscode.Uri.file(target.file),
+    uri,
     entries.map((entry) => {
-      const range = new vscode.Range(entry.line, entry.column, entry.line, Number.MAX_SAFE_INTEGER);
+      const range = lineRange(document, entry.line, entry.column);
       const diagnostic = new vscode.Diagnostic(range, entry.message, toSeverity(entry.severity));
       diagnostic.source = entry.source;
       return diagnostic;
@@ -238,6 +278,20 @@ async function refreshFindings(target: Target): Promise<void> {
     output.appendLine(note);
   }
   output.appendLine(`Aletheore: ${entries.length} finding(s) for ${target.relPath}`);
+}
+
+/**
+ * The whole of one line. With the document open, the range is clamped to its
+ * real lines and ends at the line's last character; without it, the line's end
+ * is unknown and the diagnostic covers only its first character.
+ */
+function lineRange(document: vscode.TextDocument | undefined, line: number, column: number): vscode.Range {
+  if (!document || document.lineCount === 0) {
+    return new vscode.Range(line, column, line, column + 1);
+  }
+  const clamped = Math.min(Math.max(0, line), document.lineCount - 1);
+  const end = document.lineAt(clamped).range.end.character;
+  return new vscode.Range(clamped, Math.min(column, end), clamped, end);
 }
 
 function toSeverity(severity: model.DiagnosticEntry['severity']): vscode.DiagnosticSeverity {
