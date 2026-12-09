@@ -139,6 +139,35 @@ def load_another_file_inside_a_block
   end
 end
 
+def load_from_an_interpolated_path_opened_in_a_block
+  # ruleid: ruby-marshal-load-untrusted
+  File.open("#{params[:dir]}/data") { |fh| Marshal.load(fh) }
+end
+
+def load_from_the_top_level_file_constant_in_a_block
+  # ruleid: ruby-marshal-load-untrusted
+  ::File.open(params[:f]) { |fh| Marshal.load(fh.read) }
+end
+
+def load_a_top_level_file_constant_literal_path_in_a_block
+  # ok: ruby-marshal-load-untrusted
+  ::File.open("config.bin") { |fh| Marshal.load(fh) }
+end
+
+def load_a_request_file_inside_a_literal_file_block(path)
+  File.open("safe.bin") do |fh|
+    # ruleid: ruby-marshal-load-untrusted
+    File.open(path) { |fh| Marshal.load(fh) }
+  end
+end
+
+def load_a_block_parameter_that_shadows_the_file(path)
+  File.open(path) do |fh|
+    # ok: ruby-marshal-load-untrusted
+    [1].each { |fh| Marshal.load(fh) }
+  end
+end
+
 def load_from_io_read_of_a_request_path
   # ruleid: ruby-marshal-load-untrusted
   Marshal.load(IO.read(params[:f]))

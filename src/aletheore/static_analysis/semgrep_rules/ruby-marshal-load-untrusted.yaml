@@ -79,9 +79,13 @@ rules:
               - pattern-inside: |
                   File.open(...) { |$FH, ...| ... }
               - pattern-inside: |
+                  ::File.open(...) { |$FH, ...| ... }
+              - pattern-inside: |
                   open(...) { |$FH, ...| ... }
           - pattern-not-inside: |
               File.open("...", ...) { |$FH, ...| ... }
+          - pattern-not-inside: |
+              ::File.open("...", ...) { |$FH, ...| ... }
           - pattern-not-inside: |
               open("...", ...) { |$FH, ...| ... }
           - pattern: $FH
