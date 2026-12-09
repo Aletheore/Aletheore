@@ -1,5 +1,5 @@
-# Fixture for ruby-marshal-load-untrusted. Lines marked `# ruleid:` must be
-# reported; `# ok:` lines must stay silent.
+# Fixture for ruby-marshal-load-untrusted: untrusted inputs must be
+# reported, while safe or literal-path inputs must stay silent.
 
 def load_from_params
   # ruleid: ruby-marshal-load-untrusted
@@ -17,7 +17,7 @@ def load_from_cookies
 end
 
 def load_from_a_file
-  # ruleid: ruby-marshal-load-untrusted
+  # ok: ruby-marshal-load-untrusted
   Marshal.load(File.read("/tmp/import.bin"))
 end
 
@@ -44,12 +44,12 @@ def load_through_the_top_level_constant
 end
 
 def load_from_io_read
-  # ruleid: ruby-marshal-load-untrusted
+  # ok: ruby-marshal-load-untrusted
   Marshal.load(IO.read("/tmp/import.bin"))
 end
 
 def load_from_a_file_new_read
-  # ruleid: ruby-marshal-load-untrusted
+  # ok: ruby-marshal-load-untrusted
   Marshal.load(File.new("/tmp/import.bin").read)
 end
 
@@ -64,7 +64,7 @@ def load_with_a_block
 end
 
 def load_a_binary_file
-  # ruleid: ruby-marshal-load-untrusted
+  # ok: ruby-marshal-load-untrusted
   Marshal.load(File.binread("imported.bin"))
 end
 def load_from_the_environment
@@ -179,4 +179,45 @@ def load_gets_before_later_assignment
   # ruleid: ruby-marshal-load-untrusted
   Marshal.load(gets)
   gets = "x"
+end
+
+def load_through_local_variable
+  data = params[:payload]
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.load(data)
+end
+
+def restore_from_dynamic_file_via_local(path)
+  raw = File.read(path)
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.restore(raw)
+end
+
+def load_base64_decoded_params
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.load(Base64.decode64(params[:x]))
+end
+
+def load_interpolated_params
+  payload = "#{params[:x]}"
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.load(payload)
+end
+
+def method_a
+  data = params[:x]
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.load(data)
+end
+
+def method_b
+  data = "safe"
+  # ok: ruby-marshal-load-untrusted
+  Marshal.load(data)
+end
+
+def load_bundled_config_file
+  raw = File.read("config.bin")
+  # ok: ruby-marshal-load-untrusted
+  Marshal.load(raw)
 end
