@@ -7,7 +7,7 @@ from tree_sitter import Node, Parser
 from aletheore.route_rules import RULES, extract_with_rules
 from aletheore.convention_routes import extract_cakephp_routes, extract_vapor_route_table, extract_yii2_routes
 from aletheore.more_text_routes import _BY_SUFFIX as _MORE_ROUTE_SUFFIXES, extract_more_routes, yesod_routes
-from aletheore.text_routes import extract_cpp_routes, extract_dart_shelf, extract_groovy_ratpack, extract_scala_dsl_routes
+from aletheore.text_routes import extract_cpp_routes, extract_dart_shelf, extract_groovy_ratpack, extract_scala_dsl_routes, groovy_ratpack_mounts
 from aletheore.scanner.graph import (
     CSHARP_LANGUAGE,
     GO_LANGUAGE,
@@ -4919,17 +4919,37 @@ _HTTP4S_SEGMENT = re.compile(r'/\s*(?:"([^"]*)"|([A-Za-z_]\w*)(?:\(\s*(\w*)[^)]*
 _SIRD_CASE = re.compile(r'case\s+(GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS)\(\s*p"([^"]*)"')
 
 
-def _extract_scala_routes(text: str, rel_path: str) -> list[dict]:
+_HTTP4S_MOUNT = re.compile(r'Router\s*\(\s*"([^"]*)"\s*->')
+_HTTP4S_ROUTE_OBJECT = re.compile(r"\b([A-Z]\w*Routes?)\b")
+
+
+def http4s_mounts(text: str) -> dict[str, str]:
+    """object name -> mount prefix, from a file with exactly one `Router("api" -> ...)` mount: every `XRoutes` object the file combines
+    (`ArticleRoutes[F](..) <+> AuthRoutes[F](..)`) is served under that prefix. A file with several mounts is not guessed at."""
+    mounts = list(_HTTP4S_MOUNT.finditer(text))
+    if len(mounts) != 1 or "org.http4s" not in text:
+        return {}
+    prefix = mounts[0].group(1)
+    body = re.sub(r"^import .*$", "", text, flags=re.M)
+    return {name: prefix for name in _HTTP4S_ROUTE_OBJECT.findall(body)}
+
+
+def _extract_scala_routes(text: str, rel_path: str, mounts: dict[str, str] | None = None) -> list[dict]:
     """Scala routes, read from source text (the scanner has no Scala grammar): http4s `case GET -> Root / "articles" / slug =>`
     (a literal is a path segment, a variable or extractor `LongVar(id)` a `{name}` parameter) and Play's sird router
     `case GET(p"/articles/$slug")`. Where the routes are mounted (`Router("/api" -> routes)`, `Router.from`) is not followed, so
     a prefix added there is missing from the path, and each endpoint says so."""
     entries: list[dict] = []
+    owner = re.search(r"\bobject\s+(\w+)", text)
+    mount_prefix = (mounts or {}).get(owner.group(1)) if owner else None
 
     def add(method: str, path: str, framework: str, offset: int) -> None:
+        if mount_prefix is not None and framework == "http4s":
+            path = "/" + "/".join(p.strip("/") for p in (mount_prefix, path) if p.strip("/"))
         entries.append({"method": method, "path": path or "/", "framework": framework, "file": rel_path, "line": text.count("\n", 0, offset) + 1,
                         "handler": "case", "unresolved": False,
-                        "note": "the router these routes are mounted in is not followed; a prefix added there is not in this path"})
+                        "note": f"mounted under /{mount_prefix.strip('/')} by a Router elsewhere in the repository" if mount_prefix is not None and framework == "http4s"
+                        else "the router these routes are mounted in is not followed; a prefix added there is not in this path"})
 
     if "org.http4s" in text:
         for match in _HTTP4S_CASE.finditer(text):
@@ -6058,6 +6078,18 @@ def map_api_endpoints(
 
     # JAX-RS: `@ApplicationPath("/api")` sits on an Application class, apart from the resources it prefixes, so resource
     # files are read afresh each scan, never reused from the cache.
+    scala_mounts: dict[str, str] = {}
+    for path in source_paths:
+        if path.suffix == ".scala":
+            scala_source = read_bytes_or_none(path)
+            if scala_source is not None and b"Router(" in scala_source and b"org.http4s" in scala_source:
+                scala_mounts.update(http4s_mounts(scala_source.decode(errors="replace")))
+    ratpack_mounts: dict[str, str] = {}
+    for path in source_paths:
+        if path.suffix == ".groovy":
+            groovy_source = read_bytes_or_none(path)
+            if groovy_source is not None and b"prefix" in groovy_source:
+                ratpack_mounts.update(groovy_ratpack_mounts(groovy_source.decode(errors="replace")))
     vapor_repo = any(
         path.name == "Package.swift" and b"vapor" in (read_bytes_or_none(path) or b"").lower() for path in source_paths if path.suffix == ".swift"
     )
@@ -6368,7 +6400,7 @@ def map_api_endpoints(
                 endpoints.extend(extract_with_rules(parsers["php"].parse(source).root_node, source, rel_path, "php"))
             if b"UrlRule" in source:
                 endpoints.extend(extract_yii2_routes(parsers["php"].parse(source).root_node, source, rel_path))
-            if b"->resources(" in source or b"->mapAction(" in source or (b"->connect(" in source and b"Cake" in source):
+            if b"->resources(" in source or b"->mapAction(" in source or (b"->connect(" in source and b"Cake" in source) or b"CakeDC\\Api" in source:
                 endpoints.extend(extract_cakephp_routes(parsers["php"].parse(source).root_node, source, rel_path))
             if path.name == "Routes.php" or b"CodeIgniter" in source:
                 endpoints.extend(_extract_codeigniter_routes(source, rel_path))
@@ -6409,8 +6441,8 @@ def map_api_endpoints(
             source = read_bytes_or_none(path)
             if source is None:
                 continue
-            if b"handlers" in source:
-                endpoints.extend(extract_groovy_ratpack(source.decode(errors="replace"), rel_path))
+            if b"handlers" in source or b"GroovyChainAction" in source or b"Action<Chain>" in source:
+                endpoints.extend(extract_groovy_ratpack(source.decode(errors="replace"), rel_path, ratpack_mounts))
         elif suffix == ".dart":
             source = read_bytes_or_none(path)
             if source is None:
@@ -6428,7 +6460,7 @@ def map_api_endpoints(
             if source is None:
                 continue
             if b"org.http4s" in source or b"sird" in source:
-                endpoints.extend(_extract_scala_routes(source.decode(errors="replace"), rel_path))
+                endpoints.extend(_extract_scala_routes(source.decode(errors="replace"), rel_path, scala_mounts))
             if b"org.scalatra" in source or b"akka.http" in source or b"pekko.http" in source:
                 endpoints.extend(extract_scala_dsl_routes(source.decode(errors="replace"), rel_path))
         elif suffix in (".ex", ".exs"):

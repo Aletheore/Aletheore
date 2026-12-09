@@ -204,6 +204,16 @@ def extract_cakephp_routes(root: Node, source: bytes, rel_path: str) -> list[dic
             return _dasherize(literal), False
         return _dasherize(re.sub(r"(Service|Controller)$", "", stem)), True
 
+    # A CakeDC Api service that defines no loadRoutes() inherits Service::loadRoutes(), which registers
+    # `$routes->resources($this->getName(), $defaultOptions)` for the actions the service maps (read in cakedc/cakephp-api).
+    if "CakeDC\\Api" in text and "function loadRoutes" not in text and re.search(r"\bclass\s+\w+\s+extends\s+\\?[\w\\]*Service\b", text):
+        resource = _dasherize(re.sub(r"(Service|Controller)$", "", stem))
+        for action, (verbs, suffix) in _CAKE_RESOURCE_ACTIONS.items():
+            for verb in verbs:
+                entries.append({"method": verb, "path": "/" + resource + suffix, "framework": "cakephp", "file": rel_path, "line": 1,
+                                "handler": action, "unresolved": True,
+                                "note": "from CakeDC Api's inherited default loadRoutes(); the resource name is the service class name, and only "
+                                        "the actions the service maps answer"})
     for node in _walk(root):
         call = _call_parts(node, source)
         if call is None or not call[2]:
@@ -230,7 +240,9 @@ def extract_cakephp_routes(root: Node, source: bytes, rel_path: str) -> list[dic
                 continue
             method_node = _php_get(options, "method")
             methods = _php_string_list(method_node, source) or ([m] if (m := _php_string(method_node, source)) else [])
-            sub = _php_string(_php_get(options, "path"), source) or (_php_string(args[0], source) or "")
+            path_node = _php_get(options, "path")
+            sub = _php_string(path_node, source) if path_node is not None else (_php_string(args[0], source) or "")  # `'path' => ''` is the root
+            sub = sub or ""
             resource = _dasherize(re.sub(r"(Service|Controller)$", "", stem))
             path = "/" + "/".join(p.strip("/") for p in (resource, sub) if p and p.strip("/"))
             path = re.sub(r"/:(\w+)", r"/{\1}", path)

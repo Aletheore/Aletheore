@@ -70,6 +70,9 @@ T+=[("mojolicious_mojo","","mojolicious",r"^\s*(?:get|post|put|del|patch|options
    ("weavejester_compojure","","compojure",r"\(\s*(?:GET|POST|PUT|DELETE|PATCH|OPTIONS|HEAD|ANY)\s+\"/",(".clj",)),
    ("leafo_lapis","","lapis",r"\b\w+\s*:\s*(?:get|post|put|delete|patch|options|match)\s*\(\s*(?:[\"'][\w.]+[\"']\s*,\s*)?[\"']/",(".lua",".moon")),
    ("karlseguin_http.zig","","httpz",r"\b\w+\.(?:get|post|put|delete|patch|options|head|all)\(\s*\"/",(".zig",))]
+T+=[("cesanta_mongoose","","mongoose",r'mg_match\(\s*\w+\s*(?:->|\.)\s*uri\s*,\s*mg_str\(\s*"/',(".c",)),
+   ("perl-catalyst_catalyst-runtime","","catalyst",r"^\s*sub\s+\w+\s*:\s*(?:Path|Local|Global|Chained)\b",(".pm",".t")),
+   ("haskell-servant_servant","","servant",r":>\s*(?:Get|Post|Put|Delete|Patch)\b",(".hs",))]
 only=set(sys.argv[1:])
 for d,sub,fw,rx,suf in T:
     if only and fw not in only: continue

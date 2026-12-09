@@ -584,7 +584,7 @@ def test_ocaml_dream_scopes_erlang_cowboy_clojure_lua_zig_c(tmp_path):
         "w.clj": '(ns w (:require [reitit.ring :as ring]))\n(def routes ["/api" ["/users" {:get list :post make}] ["/users/:id" {:delete rm}]])\n',
         "a.lua": 'local lapis = require("lapis")\nlocal app = lapis.Application()\napp:get("/", function() return "x" end)\napp:post("create", "/items/:id", function() end)\n',
         "s.zig": 'const httpz = @import("httpz");\nfn run(server: *Server) !void {\n  var router = try server.router(.{});\n  router.get("/hello", hello, .{});\n  var api = router.group("/api", .{});\n  api.post("/users/:id", make, .{});\n}\n',
-        "m.c": '#include "mongoose.h"\nstatic void fn(struct mg_connection *c, struct mg_http_message *hm) {\n  if (mg_http_match_uri(hm, "/api/hello")) {}\n  // if (mg_http_match_uri(hm, "/no")) {}\n}\n',
+        "m.c": '#include "mongoose.h"\nstatic void fn(struct mg_connection *c, struct mg_http_message *hm) {\n  if (mg_http_match_uri(hm, "/api/hello")) {}\n  if (mg_match(hm->uri, mg_str("/api/hi"), NULL)) {} else if (mg_match(hm->uri, mg_str("/api/#"), NULL)) {} else if (mg_match(hm->uri, mg_str("/u/*/x"), NULL)) {}\n  // if (mg_http_match_uri(hm, "/no")) {}\n}\n',
     })
     assert ("dream", "GET", "/") in got and ("dream", "GET", "/api/users") in got and ("dream", "POST", "/api/users") in got
     assert ("cowboy", "ANY", "/") in got and ("cowboy", "ANY", "/users/{id}") in got
@@ -592,7 +592,9 @@ def test_ocaml_dream_scopes_erlang_cowboy_clojure_lua_zig_c(tmp_path):
     assert ("reitit", "GET", "/api/users") in got and ("reitit", "POST", "/api/users") in got and ("reitit", "DELETE", "/api/users/{id}") in got
     assert ("lapis", "GET", "/") in got and ("lapis", "POST", "/items/{id}") in got
     assert ("httpz", "GET", "/hello") in got and ("httpz", "POST", "/api/users/{id}") in got
-    assert ("mongoose", "ANY", "/api/hello") in got and not any(p == "/no" for _f, _m, p in got)
+    assert ("mongoose", "ANY", "/api/hello") in got and ("mongoose", "ANY", "/api/hi") in got
+    assert ("mongoose", "ANY", "/api/{path}") in got and ("mongoose", "ANY", "/u/{segment}/x") in got
+    assert not any(p == "/no" for _f, _m, p in got)
 
 
 def test_perl_router_receivers_only_pod_is_not_code_and_genie_pseudo_methods(tmp_path):
@@ -611,3 +613,115 @@ def test_perl_router_receivers_only_pod_is_not_code_and_genie_pseudo_methods(tmp
 def test_chained_pushes_do_not_repeat_the_prefix(tmp_path):
     (tmp_path / "main.rs").write_text('use salvo::prelude::*;\nfn r() -> Router { Router::with_path("api").push(Router::with_path("a").get(ha)).push(Router::with_path("b").get(hb)) }\n')
     assert sorted((e["method"], e["path"]) for e in map_api_endpoints(tmp_path)["endpoints"]) == [("GET", "/api/a"), ("GET", "/api/b")]
+
+
+def test_haskell_servant_alternatives_captures_nesting_aliases_and_records(tmp_path):
+    (tmp_path / "Api.hs").write_text('''{-# LANGUAGE DataKinds #-}
+module Api where
+import Servant
+
+type UserAPI =
+       "users" :> Get '[JSON] [User]
+  :<|> "users" :> Capture "id" Int :> Get '[JSON] User
+  :<|> "users" :> ReqBody '[JSON] User :> Post '[JSON] User
+
+type ItemAPI = "items" :> QueryParam "q" Text :> Get '[JSON] [Item]  -- the comment :> Get is ignored
+
+type API = "api" :> "v1" :> (UserAPI :<|> ItemAPI :<|> "health" :> Get '[PlainText] Text)
+      :<|> "legacy" :> Capture "name" Text :> Delete '[JSON] NoContent
+
+data Routes mode = Routes
+  { version :: mode :- Get '[JSON] Int
+  , bye :: mode :- "bye" :> Capture "name" Text :> Get '[JSON] Text
+  , sub :: mode :- NamedRoutes Other
+  }
+''')
+    got = sorted((e["method"], e["path"]) for e in map_api_endpoints(tmp_path)["endpoints"] if e["framework"] == "servant")
+    assert ("GET", "/users") in got and ("GET", "/users/{id}") in got and ("POST", "/users") in got        # UserAPI itself
+    assert ("GET", "/api/v1/users") in got and ("GET", "/api/v1/users/{id}") in got and ("POST", "/api/v1/users") in got
+    assert ("GET", "/api/v1/items") in got and ("GET", "/api/v1/health") in got and ("DELETE", "/legacy/{name}") in got
+    assert ("GET", "/bye/{name}") in got and ("GET", "/") in got  # a record field that is just a verb is a root route
+
+
+def test_perl_catalyst_path_local_global_methods_and_chained(tmp_path):
+    (tmp_path / "lib" / "MyApp" / "Controller").mkdir(parents=True)
+    (tmp_path / "lib" / "MyApp" / "Controller" / "Users.pm").write_text("""package MyApp::Controller::Users;
+use Moose;
+BEGIN { extends 'Catalyst::Controller' }
+sub index :Path :Args(0) { }
+sub list :Path('/people') :GET { }
+sub view :Local :POST { }
+sub item :Path('item') { }
+sub chain_start :Chained('/') :PathPart('c') :CaptureArgs(1) { }
+sub helper { 1 }
+1;
+""")
+    (tmp_path / "lib" / "MyApp" / "Controller" / "Root.pm").write_text("package MyApp::Controller::Root;\nsub ping :Global { }\nsub home :Path('/') :Args(0) { }\n")
+    eps = map_api_endpoints(tmp_path)["endpoints"]
+    got = sorted((e["method"], e["path"], e["unresolved"]) for e in eps if e["framework"] == "catalyst")
+    assert ("ANY", "/users", False) in got and ("GET", "/people", False) in got and ("POST", "/users/view", False) in got
+    assert ("ANY", "/users/item", False) in got and ("ANY", "/ping", False) in got and ("ANY", "/", False) in got
+    assert ("ANY", "/users/c", True) in got
+    assert not any(p.endswith("helper") for _m, p, _u in got)
+
+
+def test_cakedc_service_without_loadroutes_gets_the_library_default_resources(tmp_path):
+    (tmp_path / "TagsService.php").write_text("<?php\nnamespace App\\Service;\nuse CakeDC\\Api\\Service\\FallbackService;\nclass TagsService extends FallbackService {\n    protected $_actionsClassMap = ['index' => TagIndexAction::class];\n}\n")
+    (tmp_path / "OwnService.php").write_text("<?php\nuse CakeDC\\Api\\Service\\FallbackService;\nclass OwnService extends FallbackService {\n    public function loadRoutes() { }\n}\n")
+    eps = map_api_endpoints(tmp_path)["endpoints"]
+    tags = {(e["method"], e["path"]) for e in eps if e["file"] == "TagsService.php"}
+    assert ("GET", "/tags") in tags and ("GET", "/tags/{id}") in tags and ("POST", "/tags") in tags
+    assert all(e["unresolved"] and e["note"] for e in eps if e["file"] == "TagsService.php")
+    assert not [e for e in eps if e["file"] == "OwnService.php"]  # it defines its own loadRoutes: nothing is inherited
+
+
+def test_cakedc_mapaction_with_an_empty_path_is_the_resource_root(tmp_path):
+    (tmp_path / "UserService.php").write_text("<?php\nclass UserService {\n  public function initialize() { $this->mapAction('update', EditAction::class, ['method' => ['PUT', 'PATCH'], 'path' => '']); }\n}\n")
+    assert sorted((e["method"], e["path"]) for e in map_api_endpoints(tmp_path)["endpoints"]) == [("PATCH", "/user"), ("PUT", "/user")]
+
+
+def test_ratpack_handler_class_gets_the_prefix_of_the_chain_that_mounts_it(tmp_path):
+    (tmp_path / "ratpack.groovy").write_text('''import static ratpack.groovy.Groovy.ratpack
+ratpack {
+  handlers {
+    prefix("api/book") {
+      all chain(registry.get(BookRestEndpoint))
+    }
+    get("health") { render "ok" }
+  }
+}
+''')
+    (tmp_path / "BookRestEndpoint.groovy").write_text('''class BookRestEndpoint extends GroovyChainAction {
+  void execute() {
+    path(":isbn") {
+      byMethod {
+        get { render "g" }
+        delete { render "d" }
+      }
+    }
+    path("") {
+      byMethod { post { render "p" } }
+    }
+  }
+}
+''')
+    (tmp_path / "Orphan.groovy").write_text('class Orphan extends GroovyChainAction { void execute() { get("x") { render "x" } } }\n')
+    eps = map_api_endpoints(tmp_path)["endpoints"]
+    got = sorted((e["method"], e["path"], e["unresolved"]) for e in eps if e["framework"] == "ratpack")
+    assert ("GET", "/api/book/:isbn", False) in got and ("DELETE", "/api/book/:isbn", False) in got and ("POST", "/api/book", False) in got
+    assert ("GET", "/health", False) in got
+    assert ("GET", "/x", True) in got  # no chain in the repository mounts Orphan: its prefix is unknown, and it says so
+
+
+def test_http4s_routes_get_the_prefix_of_the_router_that_mounts_them(tmp_path):
+    (tmp_path / "Server.scala").write_text('''import org.http4s.server.Router
+object Server {
+  val routes = ArticleRoutes[IO](a) <+> TagRoutes[IO](t)
+  val rts = Router("api" -> logged(routes))
+}
+''')
+    (tmp_path / "TagRoutes.scala").write_text('import org.http4s.dsl.io._\nobject TagRoutes { def apply[F[_]]() = HttpRoutes.of[F] { case GET -> Root / "tags" => Ok() } }\n')
+    (tmp_path / "Other.scala").write_text('import org.http4s.dsl.io._\nobject OtherRoutes { val r = HttpRoutes.of[IO] { case GET -> Root / "other" => Ok() } }\n')
+    eps = map_api_endpoints(tmp_path)["endpoints"]
+    got = {(e["path"], bool(e["note"] and "mounted under /api" in e["note"])) for e in eps if e["framework"] == "http4s"}
+    assert ("/api/tags", True) in got and ("/other", False) in got

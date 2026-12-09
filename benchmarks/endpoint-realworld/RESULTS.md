@@ -5,8 +5,8 @@ the share of the spec's 19 routes found with the `/api` base dropped.
 
 | | first runs (pre-fix) | now |
 |---|---|---|
-| mean loose recall | 0.41 on the added 23; first 27 in `first-run.txt` | **0.923** |
-| implementations at 19/19 loose | 8 of 22 (added set) | **35 of 44** |
+| mean loose recall | 0.41 on the added 23; first 27 in `first-run.txt` | **0.928** |
+| implementations at 19/19 loose | 8 of 22 (added set) | **36 of 44** |
 
 Fixed from what the real repositories showed (each has a regression test in `src/tests/test_endpoints_coverage_gaps.py`):
 Hapi (route objects; the scan also crashed on a non-object `dependencies` in `package.json`), Phoenix, Symfony (docblock `@Route`,
@@ -166,12 +166,32 @@ Poem 1 to 0, Tide 20 to 7), and flagged when nested in several. That fix also co
 `gonethttp`'s full scan used to run past 25 minutes; the shared file walker now skips a Go `vendor/` directory that holds `modules.txt` (the marker
 `go mod vendor` writes) and the scan takes 34 seconds. `gonethttp` is in the benchmark and scores 19/19.
 
+### Closing the items named as "not read"
+- **CakePHP 15 to 19/19.** The library's inherited routes are now derived: I read `Service::loadRoutes()` in `cakedc/cakephp-api`, which registers
+  `resources($this->getName(), ...)` for services that define no `loadRoutes` of their own, and a service with `FallbackService` and no `loadRoutes`
+  gets those five resource routes (marked unresolved, with a note naming the source). One more real bug: `mapAction(.., ['path' => ''])` means the
+  resource root, and an empty path was being replaced by the action name. Precision is 0.37 because the default lists all five actions whether or not
+  the service maps them.
+- **Haskell Servant** (type-level routes): `:>` paths, `:<|>` alternatives, parenthesised prefixes, same-file type aliases and `NamedRoutes` record
+  fields. Checked on servant's own examples (greet.hs: its 3 routes plus the `bye` field; Todo.hs: all 5); 292 routes across the repository.
+- **Perl Catalyst** (`:Path`, `:Local`, `:Global`, verb attributes; `:Chained` actions are listed unresolved): 555 actions found in catalyst-runtime
+  against 631 attribute lines (the rest are controllers whose package is not named `...::Controller::...`).
+- **Ratpack handler classes mounted elsewhere:** a repository-wide pass links `prefix("api/book") { all chain(registry.get(BookRestEndpoint)) }` to
+  the class, so its `byMethod` routes get `/api/book`; the example app went from 10 to 15 routes (grep: 15). A handler class no chain in the repository
+  mounts is listed unresolved.
+- **Scala routers mounted in another file (http4s):** a file with exactly one `Router("api" -> ...)` mount gives every `XRoutes` object it combines
+  that prefix; the corpus app's strict recall went from 0 to 5 of 5.
+- **Mongoose:** counting it found the reader was written for an old API. Current Mongoose uses `mg_match(hm->uri, mg_str("/x"), NULL)`; the reader found
+  0 routes in the Mongoose repository and now finds 212 (234 `mg_match` calls, the rest not literals). reitit was checked independently: 391 routes
+  against 309 vectors with a verb key directly after the path (the reader also follows nested vectors, which the count does not).
+
 ### What is still not read
-- **Frameworks not named in this file**, and shapes inside named ones that are not written in the source: CakeDC's default `loadRoutes` (in `vendor/`),
-  Ratpack handler classes mounted elsewhere, Haskell Servant's type-level routes, Perl Catalyst attribute routes, Scala routers mounted in another file
-  (each Scala endpoint says so).
-- A small number of languages with no web-framework reader at all (Kotlin Multiplatform-only, Ada, COBOL, Fortran, Pascal, Visual Basic, shell).
-- Routes only a running service knows: those need traces (`aletheore ingest-traces`) or a route dump, not a reader.
+- **Frameworks not named in this file.** A reader exists only for what has been named and run on a real project; there is no list that makes this
+  complete, and the way to extend it is the loop used here: pin a real project, run the scanner, read what it misses.
+- Servant `NamedRoutes` records and Catalyst `:Chained` chains that live in other files; Scala (Play sird, Scalatra, Akka) mounts beyond the one-mount
+  http4s case; Ratpack mounts written other than `prefix(..) { chain(registry.get(X)) }` / `new X()`.
+- Languages with no web-framework reader: Ada, COBOL, Fortran, Pascal, Visual Basic, shell, Prolog, assembly.
+- Routes only a running service knows: those need traces (`aletheore ingest-traces`) or a route dump.
 
 ## Caveats
 The corpus pins one commit per repository and the spec is one API, so this measures routes of a typical REST backend, not every framework

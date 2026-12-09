@@ -91,6 +91,7 @@ def perl_routes(text: str, rel_path: str) -> list[dict]:
                 continue
             entries.append(_entry("mojolicious", m.group(2).upper(), m.group(3), rel_path, clean, m.start(),
                                   note="this file also groups routes (`->any('/x')`, `under`); a group prefix is not in this path" if grouped else None, unresolved=grouped))
+    entries += catalyst_routes(text, rel_path)
     if re.search(r"\bDancer2?\b", clean):
         prefix, pos = "", 0
         statements = sorted([(m.start(), "prefix", m) for m in re.finditer(r"""^\s*prefix\s+['"]([^'"]*)['"]\s*;""", clean, re.M)] +
@@ -101,6 +102,46 @@ def perl_routes(text: str, rel_path: str) -> list[dict]:
             else:
                 verb = {"del": "DELETE", "any": "ANY"}.get(m.group(1), m.group(1).upper())
                 entries.append(_entry("dancer", verb, (prefix.rstrip("/") + m.group(2)) or "/", rel_path, clean, m.start()))
+    return entries
+
+
+
+def catalyst_routes(text: str, rel_path: str) -> list[dict]:
+    """Catalyst controllers: `package MyApp::Controller::Users;` then `sub list :Path('/users') :Args(0) {..}`. The controller's namespace
+    is its package name after `Controller::`, lower-cased with `/` (`Root` is empty). `:Path('/x')` is absolute, `:Path('x')` and `:Local`
+    are relative to the namespace, `:Path` alone is the namespace itself, `:Global` is `/subname`; a `:GET`/`:POST`/`:Method('GET')`
+    attribute names the verb, otherwise it is ANY. `:Chained` actions compose across subs and are listed as unresolved."""
+    clean = _blank_line_comments(_strip_pod(text), "#")
+    package = re.search(r"^\s*package\s+[\w:]*::Controller(?:::([\w:]+))?\s*;", clean, re.M)
+    if package is None and not re.search(r"^\s*package\s+[\w:]*::Controller::", clean, re.M):
+        return []
+    namespace = "/".join(part.lower() for part in (package.group(1) or "").split("::") if part) if package else ""
+    if namespace == "root":
+        namespace = ""
+    entries: list[dict] = []
+    for m in re.finditer(r"^\s*sub\s+(\w+)\s*((?::\s*\w+(?:\([^)]*\))?\s*)+)\{?", clean, re.M):
+        name, attrs = m.group(1), m.group(2)
+        found = re.findall(r":\s*(\w+)(?:\(([^)]*)\))?", attrs)
+        kinds = {k for k, _v in found}
+        verbs = [k.upper() for k, _v in found if k.upper() in ("GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS")]
+        verbs += [v.strip("'\" ").upper() for k, v in found if k == "Method" and v]
+        path = None
+        if "Path" in kinds:
+            arg = next((v for k, v in found if k == "Path"), "").strip("'\" ")
+            path = arg if arg.startswith("/") else "/".join(p for p in (namespace, arg) if p)
+        elif "Local" in kinds:
+            path = "/".join(p for p in (namespace, name) if p)
+        elif "Global" in kinds:
+            path = name
+        chained = "Chained" in kinds
+        if path is None and not chained:
+            continue
+        if chained:
+            part = next((v for k, v in found if k == "PathPart"), name).strip("'\" ")
+            path = "/".join(p for p in (namespace, part) if p)
+        for method in (verbs or ["ANY"]):
+            entries.append(_entry("catalyst", method, path or "/", rel_path, clean, m.start(), name,
+                                  "a chained action: the real path composes with the actions it chains to, which is not followed" if chained else None, chained))
     return entries
 
 
@@ -182,6 +223,8 @@ def r_routes(text: str, rel_path: str) -> list[dict]:
 def haskell_routes(text: str, rel_path: str) -> list[dict]:
     clean = _blank_line_comments(text, "--")
     entries: list[dict] = []
+    if "Servant" in clean and ":>" in clean:
+        entries += servant_routes(text, rel_path)
     if "Web.Scotty" in clean:
         for m in re.finditer(rf'^\s*(get|post|put|delete|patch|options)\s+"(/[^"]*)"', clean, re.M):
             entries.append(_entry("scotty", m.group(1).upper(), re.sub(r"/:(\w+)", r"/{\1}", m.group(2)), rel_path, clean, m.start()))
@@ -202,6 +245,120 @@ def yesod_routes(text: str, rel_path: str) -> list[dict]:
         for verb in verbs:
             entries.append({"method": verb, "path": path, "framework": "yesod", "file": rel_path, "line": number, "handler": m.group(2),
                             "unresolved": False, "note": None if m.group(3).strip() else "no verbs listed: the handler's methods decide which answer"})
+    return entries
+
+
+
+# ---- Haskell: Servant (type-level routes) -----------------------------------------------------------------------------------
+
+_SERVANT_VERB = re.compile(r"^(Get|Post|Put|Delete|Patch)\w*\b")
+_SERVANT_NOT_ALIAS = {"Capture", "CaptureAll", "ReqBody", "QueryParam", "QueryParams", "QueryFlag", "Header", "Raw", "NamedRoutes", "Auth",
+                      "BasicAuth", "Summary", "Description", "Tags", "StreamGet", "StreamPost", "Stream", "Verb", "Vault", "RemoteHost",
+                      "HttpVersion", "IsSecure", "WithResource", "Fragment", "AuthProtect", "UVerb"}
+
+
+def _split_top(text: str, operator: str) -> list[str]:
+    """Split `text` on `operator` outside parentheses, brackets and string literals."""
+    parts, depth, start, i, n = [], 0, 0, 0, len(text)
+    while i < n:
+        ch = text[i]
+        if ch == '"':
+            i += 1
+            while i < n and text[i] != '"':
+                i += 2 if text[i] == "\\" else 1
+        elif ch in "([":
+            depth += 1
+        elif ch in ")]":
+            depth -= 1
+        elif depth == 0 and text.startswith(operator, i):
+            parts.append(text[start:i])
+            start = i + len(operator)
+            i = start - 1
+        i += 1
+    parts.append(text[start:])
+    return [p.strip() for p in parts if p.strip()]
+
+
+def _servant_expression(expr: str, prefix: list[str], aliases: dict[str, str], emit, depth: int = 0) -> None:
+    for alternative in _split_top(expr, ":<|>"):
+        segments = list(prefix)
+        for item in _split_top(alternative, ":>"):
+            item = item.strip()
+            if item.startswith("(") and item.endswith(")"):
+                _servant_expression(item[1:-1], segments, aliases, emit, depth + 1)
+                break
+            literal = re.fullmatch(r'"([^"]*)"', item)
+            if literal:
+                segments.append(literal.group(1))
+                continue
+            capture = re.match(r"Capture(?:All)?'?\s+(?:'\[[^\]]*\]\s+)?\"([^\"]*)\"", item)
+            if capture:
+                segments.append("{" + capture.group(1) + "}")
+                continue
+            verb = _SERVANT_VERB.match(item)
+            if verb:
+                emit(verb.group(1).upper(), segments)
+                break
+            name = re.match(r"^([A-Z]\w*)\s*$", item)
+            if name and name.group(1) in aliases and name.group(1) not in _SERVANT_NOT_ALIAS and depth < 6:
+                _servant_expression(aliases[name.group(1)], segments, aliases, emit, depth + 1)
+                break
+
+
+def servant_routes(text: str, rel_path: str) -> list[dict]:
+    """Servant: `type API = "users" :> Capture "id" Int :> Get '[JSON] User :<|> "users" :> Post '[JSON] User`, with `:>` joining a
+    path, `:<|>` separating alternatives, parentheses nesting a prefix over alternatives, and a type alias of the same file expanded
+    where it is used. `NamedRoutes` records are read field by field (`name :: mode :- "x" :> Get ..`); a `NamedRoutes Other` reference
+    to a record in another file is not followed."""
+    clean = _blank_line_comments(text, "--")
+    clean = re.sub(r"\{-.*?-\}", lambda m: re.sub(r"[^\n]", " ", m.group(0)), clean, flags=re.S)
+    lines = clean.split("\n")
+
+    def logical(start: int, first: str, base_indent: int) -> tuple[str, int]:
+        body = [first]
+        j = start + 1
+        while j < len(lines):
+            line = lines[j]
+            if not line.strip():
+                j += 1
+                continue
+            indent = len(line) - len(line.lstrip())
+            if indent <= base_indent or line.lstrip().startswith((",", "}")):
+                break
+            body.append(line.strip())
+            j += 1
+        return " ".join(body), j
+
+    aliases: dict[str, str] = {}
+    chunks: list[tuple[int, str]] = []  # (line number, expression)
+    i = 0
+    while i < len(lines):
+        m = re.match(r"^type\s+(\w+)(?:\s+\w+)*\s*=\s*(.*)$", lines[i])
+        if m:
+            expr, nxt = logical(i, m.group(2), 0)
+            aliases[m.group(1)] = expr
+            if ":>" in expr or _SERVANT_VERB.match(expr.strip()):
+                chunks.append((i + 1, expr))
+            i = nxt
+            continue
+        f = re.match(r"^(\s*)[,{]?\s*\w+\s*::\s*\w+\s*:-\s*(.*)$", lines[i])
+        if f and (":>" in f.group(2) or _SERVANT_VERB.match(f.group(2).strip())):
+            expr, nxt = logical(i, f.group(2), len(f.group(1)))
+            chunks.append((i + 1, expr))
+            i = max(nxt, i + 1)
+            continue
+        i += 1
+    entries: list[dict] = []
+    seen: set[tuple[str, str, int]] = set()
+    for line_number, expr in chunks:
+        def emit(method: str, segments: list[str], line_number: int = line_number) -> None:
+            path = "/" + "/".join(x.strip("/") for x in segments if x.strip("/"))
+            key = (method, path, line_number)
+            if key not in seen:
+                seen.add(key)
+                entries.append({"method": method, "path": path, "framework": "servant", "file": rel_path, "line": line_number,
+                                "handler": "type", "unresolved": False, "note": None})
+        _servant_expression(expr, [], aliases, emit)
     return entries
 
 
@@ -329,13 +486,18 @@ def zig_routes(text: str, rel_path: str) -> list[dict]:
 # ---- C: mongoose ------------------------------------------------------------------------------------------------------------------
 
 def c_routes(text: str, rel_path: str) -> list[dict]:
-    if "mg_http_match_uri" not in text:
+    """Mongoose: `mg_match(hm->uri, mg_str("/api/hi"), NULL)` (current API) and `mg_http_match_uri(hm, "/api/hi")` (older). The URI is
+    matched without a verb (the handler checks `hm->method`), so routes are ANY; `#` matches the rest of the path and `*` one segment."""
+    if "mg_http_match_uri" not in text and "mg_match" not in text:
         return []
     clean = re.sub(r"/\*.*?\*/|//[^\n]*", lambda m: re.sub(r"[^\n]", " ", m.group(0)), text, flags=re.S)
     entries: list[dict] = []
-    for m in re.finditer(r'mg_http_match_uri\(\s*\w+\s*,\s*"(/[^"]*)"\s*\)', clean):
-        entries.append(_entry("mongoose", "ANY", re.sub(r"/\*+", "/{path}", m.group(1)), rel_path, clean, m.start(),
-                              note="mongoose matches the URI only; the handler checks the method"))
+    patterns = (r'mg_http_match_uri\(\s*\w+\s*,\s*"(/[^"]*)"\s*\)',
+                r'mg_match\(\s*\w+\s*(?:->|\.)\s*uri\s*,\s*mg_str\(\s*"(/[^"]*)"\s*\)')
+    for pattern in patterns:
+        for m in re.finditer(pattern, clean):
+            path = re.sub(r"/#$", "/{path}", re.sub(r"/\*", "/{segment}", m.group(1)))
+            entries.append(_entry("mongoose", "ANY", path, rel_path, clean, m.start(), note="mongoose matches the URI only; the handler checks the method"))
     return entries
 
 

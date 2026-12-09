@@ -52,12 +52,34 @@ _GROOVY_BLOCK = re.compile(r"""\b(prefix|path)\s*\(\s*(?:"([^"]*)"|'([^']*)')\s*
 _GROOVY_ROUTE = re.compile(r"""\b(get|post|put|delete|patch|options)\b\s*(?:\(\s*(?:"([^"]*)"|'([^']*)')\s*\))?\s*\{""")
 
 
-def extract_groovy_ratpack(text: str, rel_path: str) -> list[dict]:
+_GROOVY_MOUNT = re.compile(r"""prefix\s*\(\s*(?:"([^"]*)"|'([^']*)')\s*\)\s*\{([^{}]*)\}""")
+_GROOVY_MOUNTED_CLASS = re.compile(r"registry\s*\.\s*get\s*\(\s*(\w+)(?:\.class)?\s*\)|new\s+(\w+)\s*\(")
+
+
+def groovy_ratpack_mounts(text: str) -> dict[str, str]:
+    """class name -> prefix, from `prefix("api/book") { all chain(registry.get(BookRestEndpoint)) }` or `{ insert new X() }` blocks:
+    how a Ratpack handler class written in another file is attached to the URL space."""
+    mounts: dict[str, str] = {}
+    for m in _GROOVY_MOUNT.finditer(_blank_comments(text)):
+        prefix = m.group(1) if m.group(1) is not None else m.group(2)
+        for c in _GROOVY_MOUNTED_CLASS.finditer(m.group(3)):
+            mounts.setdefault(c.group(1) or c.group(2), prefix)
+    return mounts
+
+
+def extract_groovy_ratpack(text: str, rel_path: str, mounts: dict[str, str] | None = None) -> list[dict]:
     """Ratpack `handlers { get("books/:isbn") { .. } post { .. } prefix("api") { get(":id") { .. } } path("x") { byMethod { get { .. } } } }`.
     `prefix` / `path` blocks compose their paths; a verb with no path answers at the enclosing path. Needs `handlers {` in the file."""
-    if "handlers" not in text:
+    chain_class = "GroovyChainAction" in text or "Action<Chain>" in text
+    if "handlers" not in text and not chain_class:
         return []
     clean = _blank_comments(text)
+    stem = rel_path.replace("\\", "/").rsplit("/", 1)[-1].rsplit(".", 1)[0]
+    base = ""
+    mounted = True
+    if chain_class and "handlers" not in text:
+        mounted = bool(mounts) and stem in mounts
+        base = (mounts or {}).get(stem, "")
     entries: list[dict] = []
     stack: list[tuple[int, str]] = []  # (brace depth at which the block was opened, path segment)
     depth = 0
@@ -85,9 +107,11 @@ def extract_groovy_ratpack(text: str, rel_path: str) -> list[dict]:
             route = _GROOVY_ROUTE.match(clean, i) if clean[i] in "gpdo" and (i == 0 or not (clean[i - 1].isalnum() or clean[i - 1] in "._")) else None
             if route:
                 own = route.group(2) if route.group(2) is not None else route.group(3)
-                parts = [seg.strip("/") for _d, seg in stack if seg.strip("/")] + ([own.strip("/")] if own and own.strip("/") else [])
+                parts = [base.strip("/")] * bool(base.strip("/")) + [seg.strip("/") for _d, seg in stack if seg.strip("/")] \
+                    + ([own.strip("/")] if own and own.strip("/") else [])
                 entries.append({"method": route.group(1).upper(), "path": "/" + "/".join(parts), "framework": "ratpack", "file": rel_path,
-                                "line": clean.count("\n", 0, i) + 1, "handler": "closure", "unresolved": False, "note": None})
+                                "line": clean.count("\n", 0, i) + 1, "handler": "closure", "unresolved": not mounted,
+                                "note": None if mounted else "a handler class: the chain that mounts it is not in the repository, so its prefix is unknown"})
                 depth += 1
                 i = route.end()
                 continue
