@@ -2152,3 +2152,12 @@ def test_parse_mix_lock_pins_skips_private_registry_packages(tmp_path):
         ("cowboy", "2.9.0", "Hex"),
         ("ecto", "3.11.0", "Hex"),
     ]
+
+
+def test_a_package_json_with_malformed_dependency_sections_does_not_abort(tmp_path):
+    from aletheore.vulnerabilities import _parse_npm_direct_pins
+
+    (tmp_path / "package.json").write_text('{"dependencies": "models", "devDependencies": {"left-pad": "1.3.0", "bad": 5, "ok": "^2.0.0"}}')
+    assert sorted(name for name, _, _ in _parse_npm_direct_pins(tmp_path)) == ["left-pad", "ok"]
+    (tmp_path / "package.json").write_text("[1, 2]")
+    assert _parse_npm_direct_pins(tmp_path) == []

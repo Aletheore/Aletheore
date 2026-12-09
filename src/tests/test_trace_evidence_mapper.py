@@ -270,3 +270,11 @@ def test_a_scope_that_also_reports_real_routes_keeps_its_catch_all_spans_as_they
     for s in spans:
         s.service, s.scope = "svc", "lib"
     assert [m.status for m in map_spans(spans, index_endpoints(_ev(eps)))] == ["mapped", "unmapped"]  # `/*` names no endpoint, and is not ignored here
+
+
+def test_a_request_path_is_never_inferred_onto_an_unresolved_endpoint():
+    partial = _ep("GET", "/articles", "list")
+    partial["unresolved"] = True  # real path is <runtime prefix>/articles
+    assert _map(_span(path="/articles"), [partial]).status == "unmapped"
+    # but a route the framework itself reports is believed
+    assert _map(_span(route="/articles", path="/articles"), [partial]).status == "mapped"

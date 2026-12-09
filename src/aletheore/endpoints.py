@@ -29,7 +29,7 @@ from aletheore.safe_io import read_bytes_or_none
 
 _ROUTE_VERB_METHODS = {"get", "post", "put", "delete", "patch"}
 _DJANGO_ROUTE_FUNCS = {"path", "re_path", "url"}  # url() is the pre-2.0 spelling of re_path()
-_EXPRESS_ROUTE_METHODS = {"get", "post", "put", "delete", "patch", "all"}
+_EXPRESS_ROUTE_METHODS = {"get", "post", "put", "delete", "del", "patch", "all"}
 _GO_HANDLE_FIELDS = {"HandleFunc", "Handle"}
 _HTTP_METHODS = {"GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"}
 _GIN_VERB_METHODS = {"GET", "POST", "PUT", "DELETE", "PATCH"}
@@ -1349,13 +1349,72 @@ def _js_object_pairs(obj: Node, source: bytes) -> dict[str, Node]:
     return pairs
 
 
-def _extract_js_route_objects(root: Node, source: bytes, rel_path: str) -> list[dict]:
+_HTTP_VERB_NAMES = {"GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"}
+
+
+def _repo_depends_on_hapi(repo_path: Path) -> bool:
+    """A package.json at the repository root (or one folder down) that depends on hapi."""
+    for package_json in [repo_path / "package.json", *sorted(repo_path.glob("*/package.json"))]:
+        try:
+            data = json.loads(package_json.read_text(encoding="utf-8", errors="ignore"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict) and any(
+            isinstance(data.get(section), dict) and ("hapi" in data[section] or "@hapi/hapi" in data[section])
+            for section in ("dependencies", "devDependencies", "peerDependencies")
+        ):
+            return True
+    return False
+
+
+def _extract_hapi_route_literals(root: Node, source: bytes, rel_path: str, already: set[int]) -> list[dict]:
+    """In a hapi repository a route is often a plain object (`{ method: 'GET', path: '/x', handler }`) in an array that a
+    function returns and `server.route(...)` receives elsewhere. An object counts when it has a string `path` starting with
+    `/`, an HTTP-verb `method` (or `'*'`) and a `handler`; objects `server.route({...})` already produced are skipped."""
+    entries: list[dict] = []
+    for obj in _walk_tree(root):
+        if obj.type != "object" or obj.start_byte in already:
+            continue
+        pairs = _js_object_pairs(obj, source)
+        path_node, method_node = pairs.get("path"), pairs.get("method")
+        if path_node is None or method_node is None or "handler" not in pairs or path_node.type != "string":
+            continue
+        path = _js_string_literal_text(path_node, source)
+        if not _looks_like_express_path(path):
+            continue
+        if method_node.type == "string":
+            raw = [_js_string_literal_text(method_node, source)]
+        elif method_node.type == "array":
+            raw = [_js_string_literal_text(m, source) for m in method_node.named_children if m.type == "string"]
+        else:
+            continue
+        methods = ["ANY" if m == "*" else m.upper() for m in raw]
+        if not methods or any(m != "ANY" and m not in _HTTP_VERB_NAMES for m in methods):
+            continue
+        handler = _express_handler_label(pairs.get("handler"), source)
+        for method in methods:
+            entries.append({
+                "method": method, "path": path, "framework": "hapi", "file": rel_path, "line": obj.start_point[0] + 1,
+                "handler": handler, "unresolved": False, "note": None,
+            })
+    return entries
+
+
+def _extract_js_route_objects(root: Node, source: bytes, rel_path: str, hapi_repo: bool = False) -> list[dict]:
     """The object form of a route: Fastify `fastify.route({ method: 'POST', url: '/items', handler })` and hapi
     `server.route({ method: 'GET', path: '/x', handler })` (also an array of them), `method: ['GET', 'HEAD']` allowed.
     The framework is named by what the file mentions (hapi, otherwise Fastify). The verb shorthands
     (`fastify.get('/x', h)`) are the Express matcher's."""
     entries: list[dict] = []
     lowered = source.lower()
+    if hapi_repo and b"fastify" not in lowered:
+        covered: set[int] = set()
+        for call in _walk_tree(root):  # objects handed to `.route(...)` directly, read by the matcher below
+            if call.type == "call_expression":
+                args = call.child_by_field_name("arguments")
+                for a in (args.named_children if args is not None else []):
+                    covered.update(o.start_byte for o in ([a] if a.type == "object" else a.named_children if a.type == "array" else []))
+        entries.extend(_extract_hapi_route_literals(root, source, rel_path, covered))
     if b"fastify" not in lowered and b"hapi" not in lowered:
         return entries  # an object-form `.route({...})` needs one of the two frameworks to be in play
     # hapi is named by its package (`@hapi/hapi`, `require('hapi')`), not by the word anywhere in the file
@@ -1383,11 +1442,22 @@ def _js_route_object_entries(obj: Node, call: Node, source: bytes, rel_path: str
     pairs = _js_object_pairs(obj, source)
     url_node = pairs.get("url") or pairs.get("path")
     method_node = pairs.get("method")
-    if url_node is None or method_node is None or url_node.type != "string":
+    runtime_prefix = False
+    if url_node is not None and url_node.type == "binary_expression":
+        # `options.prefix + 'articles'`: a plugin that is given its prefix when it is registered (Fastify autoload). The tail is
+        # known, the head is not: list the route with its tail and say so, rather than drop it or invent a prefix.
+        left, right = url_node.child_by_field_name("left"), url_node.child_by_field_name("right")
+        if (left is not None and right is not None and right.type == "string"
+                and source[left.start_byte : left.end_byte].decode().replace(" ", "").rsplit(".", 1)[-1] == "prefix"):
+            runtime_prefix = True
+            tail = _js_string_literal_text(right, source)
+            path = "/" + tail.lstrip("/")
+    if method_node is None or url_node is None or (url_node.type != "string" and not runtime_prefix):
         return []
-    path = _js_string_literal_text(url_node, source)
-    if not _looks_like_express_path(path):
-        return []
+    if not runtime_prefix:
+        path = _js_string_literal_text(url_node, source)
+        if not _looks_like_express_path(path):
+            return []
     if method_node.type == "string":
         methods = [_js_string_literal_text(method_node, source)]
     elif method_node.type == "array":
@@ -1403,8 +1473,8 @@ def _js_route_object_entries(obj: Node, call: Node, source: bytes, rel_path: str
             "file": rel_path,
             "line": call.start_point[0] + 1,
             "handler": handler,
-            "unresolved": False,
-            "note": None,
+            "unresolved": runtime_prefix,
+            "note": "the path starts with a prefix given when the plugin is registered; only the part after it is known" if runtime_prefix else None,
         }
         for method in methods
     ]
@@ -1709,7 +1779,7 @@ def _extract_express_routes(root: Node, source: bytes, rel_path: str) -> list[di
                                 entries.append(
                                     {
                                         "method": (
-                                            "ANY" if method_name == "all" else method_name.upper()
+                                            "ANY" if method_name == "all" else "DELETE" if method_name == "del" else method_name.upper()
                                         ),
                                         "path": path,
                                         "framework": "express",
@@ -1772,6 +1842,45 @@ def _go_handler_name(args_named: list[Node], source: bytes) -> str:
     return "unknown"
 
 
+def _go_mux_methods_path(call: Node, field_name: str, source: bytes, rel_path: str, entries: list[dict]) -> bool:
+    """gorilla/mux `router.Methods("GET").Path("/tags").Handler(h)` (or `.Path(..).Methods(..)`): a Methods call and a Path
+    call chained on one receiver. Handled at the outer of the two calls; True when a route was recorded."""
+    def chain_calls(node: Node) -> list[tuple[str, Node]]:
+        found: list[tuple[str, Node]] = []
+        while node is not None and node.type == "call_expression":
+            func = node.child_by_field_name("function")
+            if func is None or func.type != "selector_expression":
+                break
+            field = func.child_by_field_name("field")
+            found.append((source[field.start_byte : field.end_byte].decode() if field is not None else "", node))
+            node = func.child_by_field_name("operand")
+        return found
+
+    # only the OUTERMOST of a Methods/Path pair records, and only when the pair is not wrapped further by Methods/Path
+    parent = call.parent
+    if parent is not None and parent.type == "selector_expression":
+        up = parent.parent
+        if up is not None and up.type == "call_expression":
+            outer_field = parent.child_by_field_name("field")
+            if outer_field is not None and source[outer_field.start_byte : outer_field.end_byte].decode() in ("Path", "Methods"):
+                return False
+    chain = chain_calls(call)
+    methods_call = next((c for name, c in chain if name == "Methods"), None)
+    path_call = next((c for name, c in chain if name == "Path"), None)
+    if methods_call is None or path_call is None:
+        return False
+    path_args = path_call.child_by_field_name("arguments")
+    method_args = methods_call.child_by_field_name("arguments")
+    if path_args is None or method_args is None or not path_args.named_children or path_args.named_children[0].type != "interpreted_string_literal":
+        return False
+    path = _go_string_literal_text(path_args.named_children[0], source)
+    methods = [_go_string_literal_text(a, source).upper() for a in method_args.named_children if a.type == "interpreted_string_literal"]
+    for method in methods:
+        entries.append({"method": method, "path": path, "framework": "gorilla_mux", "file": rel_path, "line": call.start_point[0] + 1,
+                        "handler": "unknown", "unresolved": False, "note": None})
+    return bool(methods)
+
+
 def _extract_go_net_http_routes(root: Node, source: bytes, rel_path: str) -> list[dict]:
     entries: list[dict] = []
 
@@ -1784,7 +1893,10 @@ def _extract_go_net_http_routes(root: Node, source: bytes, rel_path: str) -> lis
                 if field is not None and operand is not None:
                     field_name = source[field.start_byte : field.end_byte].decode()
 
-                    if field_name == "Methods" and operand.type == "call_expression":
+                    if field_name in ("Path", "Methods") and _go_mux_methods_path(n, field_name, source, rel_path, entries):
+                        pass
+
+                    elif field_name == "Methods" and operand.type == "call_expression":
                         inner = operand
                         inner_func = inner.child_by_field_name("function")
                         if inner_func is not None and inner_func.type == "selector_expression":
@@ -3086,8 +3198,9 @@ _JAXRS_VERBS = {"GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"}
 _JAXRS_APPLICATION_PATH = re.compile(r'@ApplicationPath\(\s*(?:value\s*=\s*)?"([^"]*)"')
 
 
-def _jaxrs_annotations(modifiers: Node | None, source: bytes) -> list[tuple[str, str | None]]:
-    """(annotation name, first string literal in its arguments) of each annotation in a Java `modifiers` node."""
+def _jaxrs_annotations(modifiers: Node | None, source: bytes, constants: dict[str, str] | None = None) -> list[tuple[str, str | None]]:
+    """(annotation name, first string literal in its arguments) of each annotation in a Java `modifiers` node; a constant
+    (`@Path(Paths.ARTICLES)`) is replaced by its value when the repository declares exactly one string of that name."""
     found: list[tuple[str, str | None]] = []
     for ann in (c for c in (modifiers.children if modifiers is not None else []) if c.type in ("annotation", "marker_annotation")):
         name_node = ann.child_by_field_name("name")
@@ -3101,12 +3214,17 @@ def _jaxrs_annotations(modifiers: Node | None, source: bytes) -> list[tuple[str,
                 if literal is not None:
                     break
         text = _java_string_literal_text(literal, source) if literal is not None else None
+        if text is None and constants and args is not None:
+            reference = next((c for c in args.named_children if c.type in ("identifier", "field_access")), None)
+            if reference is not None:
+                text = constants.get(source[reference.start_byte : reference.end_byte].decode().split(".")[-1])
         found.append((source[name_node.start_byte : name_node.end_byte].decode().split(".")[-1], text))
     return found
 
 
 def _extract_jaxrs_routes(
-    root: Node, source: bytes, rel_path: str, application_path: str = "", ambiguous_application_path: bool = False
+    root: Node, source: bytes, rel_path: str, application_path: str = "", ambiguous_application_path: bool = False,
+    constants: dict[str, str] | None = None,
 ) -> list[dict]:
     """JAX-RS resources (javax.ws.rs / jakarta.ws.rs): a class `@Path` prefix, methods annotated `@GET` ... `@PATCH` with
     an optional `@Path`. The application-wide `@ApplicationPath`, declared on another class, is prepended when the
@@ -3115,10 +3233,10 @@ def _extract_jaxrs_routes(
     for cls in _walk_tree(root):
         if cls.type not in ("class_declaration", "interface_declaration"):
             continue
-        class_path = next((text for name, text in _jaxrs_annotations(next((c for c in cls.children if c.type == "modifiers"), None), source) if name == "Path"), None)
+        class_path = next((text for name, text in _jaxrs_annotations(next((c for c in cls.children if c.type == "modifiers"), None), source, constants) if name == "Path"), None)
         body = next((c for c in cls.children if c.type == "class_body" or c.type == "interface_body"), None)
         for method in (c for c in (body.children if body is not None else []) if c.type == "method_declaration"):
-            annotations = _jaxrs_annotations(next((c for c in method.children if c.type == "modifiers"), None), source)
+            annotations = _jaxrs_annotations(next((c for c in method.children if c.type == "modifiers"), None), source, constants)
             verbs = [name for name, _t in annotations if name in _JAXRS_VERBS]
             if not verbs:
                 continue
@@ -3144,6 +3262,103 @@ def _extract_jaxrs_routes(
                         ),
                     }
                 )
+    return entries
+
+
+_STRING_CONSTANT = re.compile(
+    r"""(?:\bconst\s+val|\bstatic\s+final\s+String|\bfinal\s+static\s+String|\bval)\s+(\w+)\s*(?::\s*String\s*)?=\s*"([^"\\\n$]*)\""""
+)
+
+
+def _string_constants(texts: list[str]) -> dict[str, str]:
+    """name -> value of string constants (`const val X = "/a"`, `static final String X = "/a"`) across a repository; a name
+    declared with two different values is dropped, because which one a reference means is not knowable here."""
+    found: dict[str, str] = {}
+    clashing: set[str] = set()
+    for text in texts:
+        for name, value in _STRING_CONSTANT.findall(text):
+            if name in found and found[name] != value:
+                clashing.add(name)
+            found.setdefault(name, value)
+    return {name: value for name, value in found.items() if name not in clashing}
+
+
+def _extract_kotlin_jaxrs_routes(
+    root: Node, source: bytes, rel_path: str, application_path: str = "", ambiguous_application_path: bool = False,
+    constants: dict[str, str] | None = None,
+) -> list[dict]:
+    """JAX-RS resources written in Kotlin: a class `@Path` prefix and functions annotated `@GET` ... `@PATCH`, optionally with
+    their own `@Path`; a path given as a constant (`@Path(ARTICLES_PATH)`) is resolved from the repository's string constants."""
+    entries: list[dict] = []
+
+    unresolved_parts: list[bool] = []
+
+    def path_of(args_text: str) -> str | None:
+        """The path an annotation gives, with `$NAME` / `${NAME}` templates and constant references resolved; None (and the
+        part marked unresolved) when one cannot be."""
+        body = args_text.strip()[1:-1] if args_text else ""
+        for index, argument in enumerate(_kotlin_split_arguments(body)):
+            named = re.match(r"(\w+)\s*=\s*(.*)$", argument, re.S)
+            if named and named.group(1) != "value":
+                continue
+            if not named and index != 0:
+                continue
+            value = (named.group(2) if named else argument).strip()
+            literal = _KOTLIN_STRING.fullmatch(value)
+            if literal:
+                text, missing = literal.group(1), False
+
+                def fill(match: re.Match) -> str:
+                    nonlocal missing
+                    name = match.group(1) or match.group(2)
+                    if constants and name in constants:
+                        return constants[name]
+                    missing = True
+                    return match.group(0)
+
+                text = re.sub(r"\$\{(\w+)\}|\$(\w+)", fill, text)
+                if missing:
+                    unresolved_parts.append(True)
+                    return text
+                return text
+            if re.fullmatch(r"[\w.]+", value):
+                resolved = (constants or {}).get(value.split(".")[-1])
+                if resolved is None:
+                    unresolved_parts.append(True)
+                return resolved
+        return None
+
+    for cls in _walk_tree(root):
+        if cls.type != "class_declaration":
+            continue
+        unresolved_parts.clear()
+        class_annotations = _kotlin_annotations(next((c for c in cls.children if c.type == "modifiers"), None), source)
+        class_path = next((path_of(args) for name, args, _n in class_annotations if name == "Path"), None)
+        class_unresolved = bool(unresolved_parts)
+        body = next((c for c in cls.children if c.type == "class_body"), None)
+        for fn in (c for c in (body.children if body is not None else []) if c.type == "function_declaration"):
+            annotations = _kotlin_annotations(next((c for c in fn.children if c.type == "modifiers"), None), source)
+            verbs = [name for name, _a, _n in annotations if name in _JAXRS_VERBS]
+            if not verbs:
+                continue
+            unresolved_parts.clear()
+            method_path = next((path_of(args) for name, args, _n in annotations if name == "Path"), None)
+            path_unresolved = class_unresolved or bool(unresolved_parts)
+            ident = next((c for c in fn.children if c.type == "identifier"), None)
+            handler = source[ident.start_byte : ident.end_byte].decode() if ident is not None else "unknown"
+            parts = [p for p in (application_path, class_path, method_path) if p and p.strip("/")]
+            path = "/" + "/".join(p.strip("/") for p in parts)
+            for verb in verbs:
+                entries.append({
+                    "method": verb, "path": path, "framework": "jaxrs", "file": rel_path, "line": fn.start_point[0] + 1,
+                    "handler": handler, "unresolved": path_unresolved,
+                    "note": (
+                        "a @Path uses a constant or template the scan could not resolve" if path_unresolved
+                        else "prefix from @ApplicationPath found elsewhere in the repository" if application_path
+                        else "the repository declares several different @ApplicationPath values: none is applied"
+                        if ambiguous_application_path else None
+                    ),
+                })
     return entries
 
 
@@ -3310,19 +3525,28 @@ def _extract_javalin_kotlin_routes(root: Node, source: bytes, rel_path: str) -> 
         if nav is None and not in_block:
             continue
         val_args = [c for c in args.children if c.type == "value_argument"]
-        if not val_args:
-            continue
-        path = _kotlin_first_string_arg(args, source)
-        if path is None or (not prefix and not path.startswith("/")):
-            continue
-        if len(val_args) >= 2 and any(c.type in _JAVALIN_NON_HANDLER_TYPES for c in val_args[1].children):
-            continue
         trailing_lambda = next((c for c in n.children if c.type == "annotated_lambda"), None)
         if trailing_lambda is None and n.parent is not None and n.parent.type == "call_expression":
             trailing_lambda = next((c for c in n.parent.children if c.type == "annotated_lambda"), None)
-        if len(val_args) < 2 and trailing_lambda is None:
+        path = _kotlin_first_string_arg(args, source) if val_args else None
+        pathless = False
+        if path is None and nav is None and in_block:
+            # ApiBuilder `get(controller::list, Role.X)` / `get { ctx -> ... }`: no path of its own, the enclosing `path(..) { }`
+            # blocks are the whole path
+            first = val_args[0] if val_args else None
+            def is_function_reference(arg: Node) -> bool:
+                return any(c.type == "callable_reference" or (c.type == "navigation_expression" and any(x.type == "::" for x in c.children))
+                           for c in arg.children)
+
+            if (first is not None and is_function_reference(first)) or (first is None and trailing_lambda is not None):
+                path, pathless = "", True
+        if path is None or (not prefix and not path.startswith("/") and not pathless):
             continue
-        handler_node = trailing_lambda if trailing_lambda is not None else val_args[1]
+        if not pathless and len(val_args) >= 2 and any(c.type in _JAVALIN_NON_HANDLER_TYPES for c in val_args[1].children):
+            continue
+        if not pathless and len(val_args) < 2 and trailing_lambda is None:
+            continue
+        handler_node = trailing_lambda if trailing_lambda is not None else val_args[0 if pathless else 1]
         entries.append(
             {
                 "method": verb.upper(),
@@ -4521,6 +4745,11 @@ _SYMFONY_ROUTE = re.compile(
     r"\s*(?:#\[[^\]]*\]\s*)*(?:(?:public|private|protected|final|abstract|static|readonly)\s+)*(class|function)\s+(\w+)",
     re.S,
 )
+_SYMFONY_DOC_ROUTE = re.compile(  # the docblock annotation form: /** @Route("/x", methods={"POST"}) */ above a class or method
+    r"/\*\*(?:(?!\*/).)*?@(?:\\?Symfony\\Component\\Routing\\Annotation\\)?Route\s*\(((?:[^()]|\([^()]*\))*)\)(?:(?!\*/).)*?\*/"
+    r"\s*(?:#\[[^\]]*\]\s*)*(?:(?:public|private|protected|final|abstract|static|readonly)\s+)*(class|function)\s+(\w+)",
+    re.S,
+)
 _SLIM_ROUTE = re.compile(
     r"\$\w+\s*->\s*(get|post|put|delete|patch|options|any)\s*\(\s*(['\"])([^'\"]*)\2"
     r"(?:\s*,\s*(['\"][\w\\\\:]+['\"]|[\w\\\\]+::class|\[[^\]]*\]|(?:static\s+)?(?:function|fn)\b))?"
@@ -4579,46 +4808,150 @@ def _php_split_arguments(body: str) -> list[str]:
 
 
 def _extract_symfony_routes(source: bytes, rel_path: str) -> list[dict]:
-    """Symfony attribute routes: `#[Route('/api')]` on a class prefixes the `#[Route('/x', methods: ['GET', 'POST'])]`
-    on its methods (any HTTP method when `methods` is absent). Routes configured in YAML or by docblock annotations
-    are not read."""
+    """Symfony routes written as attributes (`#[Route('/api')]`) or as docblock annotations (`@Route("/api")`): a class's
+    route prefixes the routes on its methods, and `methods` restricts the HTTP methods (any when absent). A class route is
+    itself the endpoint when none of the class's methods carries a route (an invokable controller). Routes configured in
+    YAML are not read."""
     text = source.decode(errors="replace")
     entries: list[dict] = []
-    class_prefixes: dict[str, str] = {}
+    class_routes: dict[str, tuple[int, str, list[str]]] = {}
+    classes_with_method_routes: set[str] = set()
     class_starts = [(m.start(), m.group(1)) for m in re.finditer(r"\bclass\s+(\w+)", text)]
-    for match in _SYMFONY_ROUTE.finditer(text):
-        args, kind, name = match.group(1), match.group(2), match.group(3)
+    found = [(m.start(), m.group(1), m.group(2), m.group(3), False) for m in _SYMFONY_ROUTE.finditer(text)]
+    found += [(m.start(), m.group(1), m.group(2), m.group(3), True) for m in _SYMFONY_DOC_ROUTE.finditer(text)]
+
+    def entry(start: int, method: str, path: str, name: str) -> dict:
+        return {"method": method, "path": path or "/", "framework": "symfony", "file": rel_path,
+                "line": text.count("\n", 0, start) + 1, "handler": name, "unresolved": False, "note": None}
+
+    for start, args, kind, name, annotation in sorted(found):
         path = ""
         for index, argument in enumerate(_php_split_arguments(args)):
-            named = re.match(r"(\w+)\s*:\s*(.*)$", argument, re.S)
+            named = re.match(r"(\w+)\s*" + (r"=" if annotation else r":") + r"\s*(.*)$", argument, re.S)
             literal = _PHP_STRING.fullmatch((named.group(2) if named else argument).strip())
-            if literal and ((named and named.group(1) == "path") or (not named and index == 0)):
+            if literal and ((named and named.group(1) in ("path", "value")) or (not named and index == 0)):
                 path = literal.group(1)
-        if kind == "class":
-            class_prefixes[name] = path
-            continue
-        enclosing = next((cname for start, cname in reversed(class_starts) if start < match.start()), None)
-        class_prefix = class_prefixes.get(enclosing or "", "")
-        methods_match = re.search(r"\bmethods\s*:\s*\[([^\]]*)\]", args)
-        methods = (
-            [m.upper() for m in _PHP_STRING.findall(methods_match.group(1))]
-            + re.findall(r"\bMETHOD_([A-Z]+)\b", methods_match.group(1))  # Request::METHOD_GET
-            if methods_match else ["ANY"]
+        methods_match = (
+            re.search(r"\bmethods\s*=\s*(?:\{([^}]*)\}|(\"[^\"]*\"|'[^']*'))", args) if annotation
+            else re.search(r"\bmethods\s*:\s*\[([^\]]*)\]", args)
         )
+        methods_text = (methods_match.group(1) or methods_match.group(2)) if methods_match else None
+        methods = (
+            [m.upper() for m in _PHP_STRING.findall(methods_text)]
+            + re.findall(r"\bMETHOD_([A-Z]+)\b", methods_text)  # Request::METHOD_GET
+            if methods_text is not None else ["ANY"]
+        )
+        if kind == "class":
+            class_routes[name] = (start, path, methods)
+            continue
+        enclosing = next((cname for cstart, cname in reversed(class_starts) if cstart < start), None)
+        class_prefix = class_routes.get(enclosing or "", (0, "", []))[1]
+        if enclosing:
+            classes_with_method_routes.add(enclosing)
         full = (class_prefix.rstrip("/") + "/" + path.lstrip("/")).rstrip("/") if class_prefix else path
-        for method in methods:
-            entries.append(
-                {
-                    "method": method,
-                    "path": full or "/",
-                    "framework": "symfony",
-                    "file": rel_path,
-                    "line": text.count("\n", 0, match.start()) + 1,
-                    "handler": name,
-                    "unresolved": False,
-                    "note": None,
-                }
-            )
+        entries.extend(entry(start, method, full, name) for method in methods)
+    for name, (start, path, methods) in class_routes.items():
+        if name in classes_with_method_routes:
+            continue
+        own = next((cstart for cstart, cname in class_starts if cname == name and cstart >= start), start)
+        following = [cstart for cstart, _cname in class_starts if cstart > own]
+        body_text = text[own : min(following) if following else len(text)]
+        if re.search(r"\bfunction\s+__invoke\b", body_text):  # an invokable controller: the class route is the endpoint
+            entries.extend(entry(start, method, path, name) for method in methods)
+    return entries
+
+
+# Phoenix `resources` action table: action -> (verbs, suffix)
+_PHX_ACTIONS = (
+    ("index", "GET", ""), ("new", "GET", "/new"), ("create", "POST", ""), ("show", "GET", "/:id"),
+    ("edit", "GET", "/:id/edit"), ("update", "PATCH", "/:id"), ("update", "PUT", "/:id"), ("delete", "DELETE", "/:id"),
+)
+_PHX_VERBS = {"get", "post", "put", "patch", "delete", "head", "options"}
+_PHX_STRING = r"""(?:"([^"]*)"|'([^']*)')"""
+
+
+_PLAY_ROUTE = re.compile(r"^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+(\S+)\s+(\S.*)$")
+
+
+def _extract_play_routes(text: str, rel_path: str) -> list[dict]:
+    """Play Framework `conf/routes`: `GET  /articles/:slug  controllers.Articles.show(slug)`, one route per line. Path
+    parameters `:id`, `*rest` and `$id<regex>` are kept in `{name}` form; `->  /prefix  sub.Routes` includes are not
+    followed (their routes live in another file with the prefix not known here), and comments are ignored."""
+    entries: list[dict] = []
+    for number, raw in enumerate(text.splitlines(), 1):
+        line = raw.split("#", 1)[0].strip()
+        match = _PLAY_ROUTE.match(line)
+        if not match:
+            continue
+        method, path, handler = match.groups()
+        path = re.sub(r"\$(\w+)<[^>]*>", r"{\1}", path)
+        path = re.sub(r"(?<=/)[:*](\w+)", r"{\1}", path)
+        entries.append({"method": method, "path": path, "framework": "play", "file": rel_path, "line": number,
+                        "handler": handler.strip(), "unresolved": False, "note": None})
+    return entries
+
+
+def _extract_phoenix_routes(text: str, rel_path: str) -> list[dict]:
+    """Phoenix router DSL: `scope "/api" do ... end` (nested), `get "/x", Controller, :action` (also post/put/patch/delete/
+    head/options, with or without parentheses), `resources "/x", Controller, only: [...] / except: [...]` with nested
+    resources under `/x/:x_id/...`, and `forward "/x", Plug`. Comments are ignored."""
+    entries: list[dict] = []
+    lines = text.splitlines()
+    # block stack: each `do` opens a frame; `end` closes it. A frame is ("scope", prefix) / ("resources", prefix, param) / ("other",)
+    stack: list[tuple] = []
+
+    def prefix_now() -> str:
+        out = ""
+        for frame in stack:
+            if frame[0] == "scope":
+                out += "/" + frame[1].strip("/") if frame[1].strip("/") else ""
+            elif frame[0] == "resources":
+                out += "/" + frame[1].strip("/") + "/:" + frame[2]
+        return out
+
+    def add(method: str, path: str, handler: str, number: int) -> None:
+        full = (prefix_now() + "/" + path.strip("/")).rstrip("/") or "/"
+        entries.append({"method": method, "path": full, "framework": "phoenix", "file": rel_path, "line": number,
+                        "handler": handler, "unresolved": False, "note": None})
+
+    for number, raw in enumerate(lines, 1):
+        line = re.sub(r"(?<!\\)#.*$", "", raw).strip()  # drop comments (a `#` inside a string is rare in a router)
+        if not line:
+            continue
+        opens = bool(re.search(r"\bdo\s*$", line)) or bool(re.search(r"\bdo\b\s*(?:#.*)?$", line))
+        closes = line == "end"
+        if closes:
+            if stack:
+                stack.pop()
+            continue
+        m = re.match(r"scope\s*\(?\s*" + _PHX_STRING, line)
+        if m and opens:
+            stack.append(("scope", m.group(1) if m.group(1) is not None else m.group(2)))
+            continue
+        m = re.match(r"(get|post|put|patch|delete|head|options)\s*\(?\s*" + _PHX_STRING + r"\s*,\s*([\w.]+)\s*,\s*:(\w+)", line)
+        if m:
+            path = m.group(2) if m.group(2) is not None else m.group(3)
+            add(m.group(1).upper(), path, f"{m.group(4)}.{m.group(5)}", number)
+            continue
+        m = re.match(r"resources\s*\(?\s*" + _PHX_STRING + r"\s*,\s*([\w.]+)(.*)$", line)
+        if m:
+            path = m.group(1) if m.group(1) is not None else m.group(2)
+            controller, rest = m.group(3), m.group(4)
+            only = re.search(r"\bonly:\s*\[([^\]]*)\]", rest)
+            exc = re.search(r"\bexcept:\s*\[([^\]]*)\]", rest)
+            listed = lambda grp: set(re.findall(r":(\w+)", grp.group(1)))
+            names = {a for a, _, _ in _PHX_ACTIONS}
+            actions = listed(only) if only else names - (listed(exc) if exc else set())
+            base = path.strip("/")
+            for action, verb, suffix in _PHX_ACTIONS:
+                if action in actions:
+                    add(verb, base + suffix, f"{controller}.{action}", number)
+            if opens:
+                singular = re.sub(r"s$", "", base.split("/")[-1]) or base
+                stack.append(("resources", base, singular + "_id"))
+            continue
+        if opens:
+            stack.append(("other",))
     return entries
 
 
@@ -4848,6 +5181,51 @@ def _laravel_catch_all_parameters(route_call: Node, source: bytes) -> set[str]:
                 if el.type == "array_element_initializer" and len(kids) == 2 and _php_string_content(kids[1], source) in _LARAVEL_CATCH_ALL_REGEXES:
                     names.add(_php_string_content(kids[0], source))
     return names
+
+
+def _extract_lumen_routes(root: Node, source: bytes, rel_path: str) -> list[dict]:
+    """Lumen / Laravel routes written on a router variable: `$router->get('/x', 'C@m')` inside
+    `$router->group(['prefix' => 'api'], function ($router) { ... })`."""
+    entries: list[dict] = []
+
+    def receiver_ok(node: Node) -> bool:
+        obj = node.child_by_field_name("object")
+        return obj is not None and source[obj.start_byte : obj.end_byte].decode() in ("$router", "$app", "$this->router", "$app->router")
+
+    def prefixes_of(node: Node) -> list[str]:
+        found: list[str] = []
+        parent = node.parent
+        while parent is not None:
+            if parent.type == "member_call_expression" and receiver_ok(parent):
+                name = parent.child_by_field_name("name")
+                if name is not None and source[name.start_byte : name.end_byte] == b"group":
+                    args = parent.child_by_field_name("arguments")
+                    first = _php_argument_value(args.named_children[0]) if args is not None and args.named_children else None
+                    option = _laravel_array_option(first, source, "prefix")
+                    if option is not None and option.type == "string":
+                        found.append(_php_string_content(option, source))
+            parent = parent.parent
+        return list(reversed(found))
+
+    for n in _walk_tree(root):
+        if n.type != "member_call_expression" or not receiver_ok(n):
+            continue
+        name = n.child_by_field_name("name")
+        method_name = source[name.start_byte : name.end_byte].decode() if name is not None else ""
+        if method_name not in _LARAVEL_ROUTE_METHODS:
+            continue
+        args = n.child_by_field_name("arguments")
+        values = [_php_argument_value(a) for a in args.named_children] if args is not None else []
+        if not values or values[0] is None or values[0].type != "string":
+            continue
+        path = _php_string_content(values[0], source)
+        parts = [p.strip("/") for p in (*prefixes_of(n), path) if p and p.strip("/")]
+        entries.append({
+            "method": "ANY" if method_name == "any" else method_name.upper(), "path": "/" + "/".join(parts), "framework": "laravel",
+            "file": rel_path, "line": n.start_point[0] + 1, "handler": _laravel_handler_label(values[1] if len(values) > 1 else None, source),
+            "unresolved": False, "note": None,
+        })
+    return entries
 
 
 def _extract_laravel_routes(root: Node, source: bytes, rel_path: str) -> list[dict]:
@@ -5605,7 +5983,12 @@ def map_api_endpoints(
     # _iter_source_files independently, two full os.walk + ignore-pattern
     # + sort passes over the same tree per scan (same fix as
     # build_module_graph's own four-call version of this).
-    source_paths = list(_iter_source_files(repo_path, ignored_paths))
+    # Go's `vendor/` holds copies of third-party modules (including whole web frameworks): their routes are not the
+    # application's, and parsing them dominates the scan time.
+    source_paths = [
+        path for path in _iter_source_files(repo_path, ignored_paths)
+        if not (path.suffix == ".go" and "vendor" in _rel(repo_path, path).replace("\\", "/").split("/")[:-1])
+    ]
     gin_registration_prefixes: dict[str, list[tuple[int, int, list[str]]]] = {}
     go_trees: list[tuple[str, Node, bytes]] = []
     for path in source_paths:
@@ -5661,16 +6044,27 @@ def map_api_endpoints(
     # JAX-RS: `@ApplicationPath("/api")` sits on an Application class, apart from the resources it prefixes, so resource
     # files are read afresh each scan, never reused from the cache.
     jaxrs_application_paths: set[str] = set()
+    jaxrs_repo = False
     for path in source_paths:
-        if path.suffix != ".java":
+        if path.suffix not in (".java", ".kt"):
             continue
         jaxrs_source = read_bytes_or_none(path)
         if jaxrs_source is None or b"ws.rs" not in jaxrs_source:
             continue
+        jaxrs_repo = True
         cross_file_mount_defining_files.add(_rel(repo_path, path))
         uncommented = re.sub(r"/\*.*?\*/|//[^\n]*", " ", jaxrs_source.decode(errors="replace"), flags=re.S)
         jaxrs_application_paths.update(_JAXRS_APPLICATION_PATH.findall(uncommented))
     jaxrs_application_path = next(iter(jaxrs_application_paths)) if len(jaxrs_application_paths) == 1 else ""
+    jaxrs_constants: dict[str, str] = {}
+    if jaxrs_repo:  # `@Path(ARTICLES_PATH)` names a constant declared in another file: gather them, for JAX-RS repositories only
+        texts = []
+        for path in source_paths:
+            if path.suffix in (".java", ".kt"):
+                data = read_bytes_or_none(path)
+                if data is not None and (b"const val" in data or b"static final" in data or b"final static" in data or b"val " in data):
+                    texts.append(data.decode(errors="replace"))
+        jaxrs_constants = _string_constants(texts)
     jaxrs_ambiguous_application_path = len(jaxrs_application_paths) > 1
 
     # Hono: `app.route('/api', sub)` mounts a sub-app that can live in another file, so every file that mentions Hono
@@ -5764,6 +6158,7 @@ def map_api_endpoints(
     # an Express router's paths depend on `use(...)` mounts in other files, so its file is never reused from cache
     cross_file_mount_defining_files |= {file for file, _name in express_prefixes}
     nuxt_project_cache: dict[Path, bool] = {}
+    hapi_repo = _repo_depends_on_hapi(repo_path)
 
     for path in source_paths:
         rel_path = _rel(repo_path, path)
@@ -5837,7 +6232,7 @@ def map_api_endpoints(
             endpoints.extend(_extract_nextjs_routes(rel_path, source, repo_path))
             endpoints.extend(_extract_sveltekit_routes(rel_path, source, repo_path))
             endpoints.extend(_extract_nuxt_routes(rel_path, source, repo_path, nuxt_project_cache))
-            endpoints.extend(_extract_js_route_objects(tree.root_node, source, rel_path))
+            endpoints.extend(_extract_js_route_objects(tree.root_node, source, rel_path, hapi_repo))
         elif suffix == ".ts":
             source = read_bytes_or_none(path)
             if source is None:
@@ -5847,7 +6242,7 @@ def map_api_endpoints(
             endpoints.extend(_extract_nextjs_routes(rel_path, source, repo_path))
             endpoints.extend(_extract_sveltekit_routes(rel_path, source, repo_path))
             endpoints.extend(_extract_nuxt_routes(rel_path, source, repo_path, nuxt_project_cache))
-            endpoints.extend(_extract_js_route_objects(tree.root_node, source, rel_path))
+            endpoints.extend(_extract_js_route_objects(tree.root_node, source, rel_path, hapi_repo))
             if b"@Controller" in source:
                 endpoints.extend(_extract_nestjs_routes(tree.root_node, source, rel_path, nest_global_prefix))
         elif suffix == ".tsx":
@@ -5857,7 +6252,7 @@ def map_api_endpoints(
             tree = parsers["tsx"].parse(source)
             endpoints.extend(_extract_express_family_routes(tree.root_node, source, rel_path, hono_prefixes, express_extract))
             endpoints.extend(_extract_nextjs_routes(rel_path, source, repo_path))
-            endpoints.extend(_extract_js_route_objects(tree.root_node, source, rel_path))
+            endpoints.extend(_extract_js_route_objects(tree.root_node, source, rel_path, hapi_repo))
         elif suffix in (".mjs", ".cjs", ".mts", ".cts") and _NUXT_SERVER.search(rel_path):
             source = read_bytes_or_none(path)
             if source is None:
@@ -5900,7 +6295,7 @@ def map_api_endpoints(
             endpoints.extend(_extract_spring_boot_routes(tree.root_node, source, rel_path))
             if b"ws.rs" in source:
                 endpoints.extend(
-                    _extract_jaxrs_routes(tree.root_node, source, rel_path, jaxrs_application_path, jaxrs_ambiguous_application_path)
+                    _extract_jaxrs_routes(tree.root_node, source, rel_path, jaxrs_application_path, jaxrs_ambiguous_application_path, jaxrs_constants)
                 )
             if b"io.micronaut" in source:
                 endpoints.extend(_extract_micronaut_routes(source, rel_path))
@@ -5933,11 +6328,13 @@ def map_api_endpoints(
                 continue
             tree = parsers["php"].parse(source)
             endpoints.extend(_extract_laravel_routes(tree.root_node, source, rel_path))
+            if b"$router->" in source or b"$app->" in source:
+                endpoints.extend(_extract_lumen_routes(tree.root_node, source, rel_path))
         elif suffix == ".php":
             source = read_bytes_or_none(path)
             if source is None:
                 continue
-            if b"Route(" in source and b"#[" in source:
+            if b"Route(" in source and (b"#[" in source or b"@Route" in source or b"@Symfony" in source):
                 endpoints.extend(_extract_symfony_routes(source, rel_path))
             if b"Slim\\" in source or b"Slim/" in source:
                 endpoints.extend(_extract_slim_routes(source, rel_path))
@@ -5950,12 +6347,26 @@ def map_api_endpoints(
             tree = parsers["cs"].parse(source)
             endpoints.extend(_extract_aspnet_attribute_routes(tree.root_node, source, rel_path))
             endpoints.extend(_extract_aspnet_minimal_routes(tree.root_node, source, rel_path))
+        elif path.name == "routes" and path.parent.name == "conf" or path.name.endswith(".routes"):
+            source = read_bytes_or_none(path)
+            if source is None:
+                continue
+            endpoints.extend(_extract_play_routes(source.decode(errors="replace"), rel_path))
+        elif suffix in (".ex", ".exs"):
+            source = read_bytes_or_none(path)
+            if source is None:
+                continue
+            if b"Phoenix.Router" in source or re.search(rb",\s*:router\b", source):
+                endpoints.extend(_extract_phoenix_routes(source.decode(errors="replace"), rel_path))
         elif suffix == ".kt":
             source = read_bytes_or_none(path)
             if source is None:
                 continue
             tree = parsers["kt"].parse(source)
             endpoints.extend(_extract_ktor_routes(tree.root_node, source, rel_path))
+            if b"ws.rs" in source:
+                endpoints.extend(_extract_kotlin_jaxrs_routes(
+                    tree.root_node, source, rel_path, jaxrs_application_path, jaxrs_ambiguous_application_path, jaxrs_constants))
             if b"io.micronaut" in source:
                 endpoints.extend(_extract_micronaut_routes(source, rel_path))
             endpoints.extend(_extract_kotlin_spring_routes(tree.root_node, source, rel_path))

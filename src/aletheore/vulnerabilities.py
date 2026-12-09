@@ -352,9 +352,18 @@ def _parse_npm_direct_pins(repo_path: Path) -> list[tuple[str, str, str]]:
         data = json.loads(package_json.read_text(encoding="utf-8", errors="ignore"))
     except json.JSONDecodeError:
         return []
-    deps = {**data.get("dependencies", {}), **data.get("devDependencies", {})}
+    if not isinstance(data, dict):
+        return []
+    # Real package.json files hold `"dependencies": "models"` and the like (the RealWorld Hapi app does): only a mapping is a
+    # dependency list, and one malformed file must not abort the whole scan.
+    deps = {}
+    for section in ("dependencies", "devDependencies"):
+        if isinstance(data.get(section), dict):
+            deps.update(data[section])
     pins = []
     for name, version in deps.items():
+        if not isinstance(name, str) or not isinstance(version, str):
+            continue
         cleaned = _clean_range_version(version)
         if cleaned:
             pins.append((name, cleaned, "npm"))

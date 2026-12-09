@@ -122,7 +122,10 @@ def map_endpoint(span: Span, endpoints: list[Endpoint], emits_routes: bool = Fal
         return Mapping("unmapped", reason="no_route_matched")
     # The framework did not say which route matched, so a catch-all must have something to catch: whether
     # `/files/` reaches `/files/*name` depends on the framework and version.
-    fits = [e for e in endpoints if e.shape is not None and matches(e.shape, path, strict_rest=True, strict_int=True)]
+    # An endpoint the scanner could only partly resolve (`unresolved`: a prefix supplied at run time, a mount under a
+    # non-literal path) has a path that is not the real one, so a request path must never be inferred onto it.
+    fits = [e for e in endpoints if e.shape is not None and not e.data.get("unresolved")
+            and matches(e.shape, path, strict_rest=True, strict_int=True)]
     ok = [e for e in fits if _method_ok(e.data.get("method", ""), span.method)]
     # `/items/` for a route declared `/items` (or the reverse) is a redirect or a 404 in many frameworks and
     # served in others; the path alone cannot say which, so only an agreeing trailing slash is inferred.

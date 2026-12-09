@@ -18,7 +18,11 @@ from typing import Callable
 from tree_sitter import Node
 
 UNKNOWN = "\0unknown"
-_VERBS = ("get", "post", "put", "delete", "patch", "all")
+_VERBS = ("get", "post", "put", "delete", "del", "patch", "all")  # `del` is koa-router's (and Restify's) spelling of delete
+
+
+def _verb(name: str) -> str:
+    return "DELETE" if name == "del" else "ANY" if name == "all" else name.upper()
 _ROUTER_FACTORY_NAMES = ("Router", "express.Router")
 
 
@@ -850,6 +854,59 @@ def _plugin_prefix(node: Node, receiver: str | None, plugins: dict[int, tuple[st
     return prefix
 
 
+def _adonis_receivers(root: Node, source: bytes) -> set[str]:
+    """Names bound by an import from an AdonisJS module (`import Route from '@ioc:Adonis/Core/Route'`,
+    `import router from '@adonisjs/core/services/router'`): their verb calls are routes whatever the handler looks like,
+    since Adonis names controllers by string (`'ArticlesController.index'`)."""
+    names: set[str] = set()
+    for n in _walk(root):
+        if n.type != "import_statement":
+            continue
+        spec = _string(source, n.child_by_field_name("source"))
+        if not spec or "adonis" not in spec.lower():
+            continue
+        for clause in (c for c in n.children if c.type == "import_clause"):
+            for part in clause.children:
+                if part.type == "identifier":
+                    names.add(_text(source, part))
+                elif part.type == "named_imports":
+                    for spec_node in part.named_children:
+                        nm, alias = spec_node.child_by_field_name("name"), spec_node.child_by_field_name("alias")
+                        if nm is not None:
+                            names.add(_text(source, alias or nm))
+    return names
+
+
+def _adonis_group_prefix(call: Node, source: bytes, receivers: set[str]) -> str:
+    """The prefix `Route.group(() => { ... }).prefix('/api')` puts on routes written inside its callback, composed through
+    nested groups (outermost first). `.prefix(...)` may sit anywhere in the chain after `group(...)`."""
+    prefixes: list[str] = []
+    cursor = call.parent
+    while cursor is not None:
+        if cursor.type in ("arrow_function", "function_expression", "function"):
+            group_call = cursor.parent.parent if cursor.parent is not None and cursor.parent.type == "arguments" else None
+            func = group_call.child_by_field_name("function") if group_call is not None and group_call.type == "call_expression" else None
+            obj = func.child_by_field_name("object") if func is not None and func.type == "member_expression" else None
+            if (func is not None and _text(source, func.child_by_field_name("property")) == "group"
+                    and obj is not None and obj.type == "identifier" and _text(source, obj) in receivers):
+                link = group_call
+                while link is not None and link.parent is not None and link.parent.type == "member_expression" \
+                        and link.parent.parent is not None and link.parent.parent.type == "call_expression":
+                    outer = link.parent.parent
+                    if _text(source, link.parent.child_by_field_name("property")) == "prefix":
+                        args = outer.child_by_field_name("arguments")
+                        first = args.named_children[0] if args is not None and args.named_children else None
+                        value = _string(source, first) if first is not None and first.type == "string" else None
+                        if value is not None:
+                            prefixes.insert(0, value)
+                    link = outer
+        cursor = cursor.parent
+    result = ""
+    for prefix in prefixes:
+        result = join_path(result, prefix) if result else prefix
+    return result
+
+
 def extract_routes(
     root: Node, source: bytes, rel_path: str, prefixes: dict, unresolved_nodes: set, resolved_sites: set,
     receiver_node, helpers,
@@ -859,12 +916,15 @@ def extract_routes(
     looks_like_path, handler_label, string_text = helpers
     http_clients = _collect_http_clients(root, source)
     plugins = _fastify_plugins(root, source, string_text)
+    adonis = _adonis_receivers(root, source)
     entries: list[dict] = []
 
     def emit(method, path, handler_node, line, receiver_name, at=None):
         node = receiver_node(rel_path, receiver_name) if receiver_name else None
         bases = prefixes.get(node, [""]) if node is not None else [""]
         plugin_base = _plugin_prefix(at, receiver_name, plugins) if plugins and at is not None else ""
+        if adonis and at is not None and receiver_name in adonis:
+            plugin_base = join_path(plugin_base, _adonis_group_prefix(at, source, adonis)) if plugin_base else _adonis_group_prefix(at, source, adonis)
         if plugin_base:
             bases = [join_path(b, plugin_base) if b else plugin_base for b in bases]
         is_unresolved = node in unresolved_nodes if node is not None else False
@@ -923,7 +983,7 @@ def extract_routes(
                 if parent is not None and parent.type == "member_expression" and parent.parent is not None and parent.parent.type == "call_expression":
                     continue
                 for verb, handler in zip(reversed(verbs), reversed(handlers)):
-                    emit("ANY" if verb == "all" else verb.upper(), route_path, handler, line, root_name, n)
+                    emit(_verb(verb), route_path, handler, line, root_name, n)
                 continue
             if cursor is not None and cursor.type == "identifier":
                 # `router.get('/a', hA).post('/b', hB)`: a chain of verb calls rooted at a router; the outer verb is an
@@ -949,10 +1009,10 @@ def extract_routes(
                 client_receiver = receiver_name or (
                     _text(source, obj) if obj is not None and obj.type == "identifier" else None
                 )
-                is_known_router = client_receiver is not None and receiver_node(rel_path, client_receiver) is not None
+                is_known_router = client_receiver is not None and (receiver_node(rel_path, client_receiver) is not None or client_receiver in adonis)
                 if not is_known_router and (not _is_handler(handler_node) or _is_http_client_receiver(obj, source, http_clients)):
                     continue
-                emit("ANY" if method_name == "all" else method_name.upper(), path, handler_node, line, receiver_name, n)
+                emit(_verb(method_name), path, handler_node, line, receiver_name, n)
             elif method_name == "use":
                 if (rel_path, n.start_byte) in resolved_sites:
                     continue
