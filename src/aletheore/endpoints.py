@@ -6,6 +6,7 @@ from tree_sitter import Node, Parser
 
 from aletheore.route_rules import RULES, extract_with_rules
 from aletheore.convention_routes import extract_cakephp_routes, extract_vapor_route_table, extract_yii2_routes
+from aletheore.more_text_routes import _BY_SUFFIX as _MORE_ROUTE_SUFFIXES, extract_more_routes, yesod_routes
 from aletheore.text_routes import extract_cpp_routes, extract_dart_shelf, extract_groovy_ratpack, extract_scala_dsl_routes
 from aletheore.scanner.graph import (
     CSHARP_LANGUAGE,
@@ -6394,6 +6395,16 @@ def map_api_endpoints(
                 continue
             if any(marker in source for marker in (b"httplib", b"CROW_ROUTE", b"ENDPOINT", b"Pistache", b"Routes::", b"drogon", b"Drogon")):
                 endpoints.extend(extract_cpp_routes(source.decode(errors="replace"), rel_path))
+        elif (path.name == "routes" and path.parent.name == "config") or suffix == ".yesodroutes":
+            source = read_bytes_or_none(path)
+            if source is None:
+                continue
+            endpoints.extend(yesod_routes(source.decode(errors="replace"), rel_path))
+        elif suffix.lower() in _MORE_ROUTE_SUFFIXES:
+            source = read_bytes_or_none(path)
+            if source is None:
+                continue
+            endpoints.extend(extract_more_routes(source.decode(errors="replace"), rel_path, suffix))
         elif suffix == ".groovy":
             source = read_bytes_or_none(path)
             if source is None:

@@ -367,3 +367,16 @@ def test_a_source_file_with_invalid_utf8_does_not_crash_the_scan(tmp_path):
     (tmp_path / "Main.java").write_bytes(b'import static spark.Spark.*;\nclass M { void f() { get("/j\xa0", (q, r) -> 1); get("/fine", (q, r) -> 2); } }\n')
     paths = {e["path"] for e in map_api_endpoints(tmp_path)["endpoints"]}
     assert "/ok" in paths and "/fine" in paths
+
+
+def test_a_go_vendor_directory_is_skipped_only_when_it_is_a_go_vendor_tree(tmp_path):
+    from aletheore.scanner.graph import _iter_source_files
+    (tmp_path / "go.mod").write_text("module x\n")
+    (tmp_path / "main.go").write_text("package main\n")
+    (tmp_path / "vendor" / "github.com" / "a").mkdir(parents=True)
+    (tmp_path / "vendor" / "modules.txt").write_text("# github.com/a v1\n")
+    (tmp_path / "vendor" / "github.com" / "a" / "a.go").write_text("package a\n")
+    assert [p.name for p in _iter_source_files(tmp_path)] == ["go.mod", "main.go"]
+    # a vendor directory with no modules.txt (not `go mod vendor` output) is the project's own and is kept
+    (tmp_path / "vendor" / "modules.txt").unlink()
+    assert "a.go" in {p.name for p in _iter_source_files(tmp_path)}

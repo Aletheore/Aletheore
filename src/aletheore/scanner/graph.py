@@ -29,7 +29,7 @@ from aletheore.safe_io import read_text_lenient
 from aletheore.repo_config import is_ignored
 from aletheore.scanner.csharp_receivers import ReceiverTypes, definitely_not, normalize_type
 from aletheore.scanner.kotlin_members import MemberResolver, collect_classes, member_files
-from aletheore.scanner.detect import IGNORED_DIRS, _nested_git_roots, git_visible_paths, is_ignored_dir_name, visible_key
+from aletheore.scanner.detect import IGNORED_DIRS, _nested_git_roots, git_visible_paths, is_go_vendor_dir, is_ignored_dir_name, visible_key
 
 PY_LANGUAGE = Language(tspython.language())
 JS_LANGUAGE = Language(tsjavascript.language())
@@ -133,6 +133,7 @@ def _iter_source_files(repo_path: Path, ignored_paths: list[str] | None = None):
             if not is_ignored_dir_name(d, rel_dir, visible[1] if visible else None, f"{rel_dir}/{d}" if rel_dir != "." else d, filenames)
             and not is_ignored(f"{rel_dir}/{d}" if rel_dir != "." else d, patterns)
             and (visible is None or visible_key(f"{rel_dir}/{d}" if rel_dir != "." else d) in visible[1])
+            and not is_go_vendor_dir(dirpath, d, filenames)
         ]
         if any(dirpath == root or dirpath.startswith(root + sep) for root in nested_git_roots):
             dirnames[:] = []

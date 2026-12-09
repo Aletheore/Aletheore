@@ -141,17 +141,16 @@ RULES += [
     {   # Tide: app.at("/x").get(h).delete(h2)
         "framework": "tide", "language": "rust", "kind": "chain", "gate": [b"tide"], "receiver": r"\w+", "path_calls": ["at"],
         "verbs": {**_LOWER_VERBS, "all": "ANY"}, "nest": {"calls": ["nest"], "style": "receiver_path"},
-        "unresolved_if": rb"\.nest\(\s*[A-Za-z_]\w*\s*\)|=\s*\w+\.at\(",
+        "unresolved_if": rb"=\s*\w+\.at\(",
     },
     {   # Salvo: Router::with_path("x").get(h)
         "framework": "salvo", "language": "rust", "kind": "chain", "gate": [b"salvo"], "receiver": r"Router", "path_calls": ["with_path"],
         "verbs": _LOWER_VERBS, "root_calls": ["new"], "nest": {"calls": ["push"], "style": "receiver_path"},
-        "unresolved_if": rb"\.push\(\s*[A-Za-z_]\w*\s*\)",
+
     },
     {   # Poem: Route::new().at("/x", get(h).post(h2))
         "framework": "poem", "language": "rust", "kind": "pathverb", "gate": [b"poem"], "receiver": r"Route(::new\(\))?", "path_calls": ["at"],
         "verbs": _LOWER_VERBS, "nest": {"calls": ["nest"], "style": "arg_path"},
-        "unresolved_if": rb"\.nest\(\s*\"[^\"]*\"\s*,\s*[A-Za-z_]\w*\s*\)",
     },
     {   # Flight: Flight::route('GET /users/@id', h); a bare path serves every verb
         "framework": "flight", "language": "php", "params": "at", "gate": [b"Flight"], "receiver": r"Flight", "verbs": {"route": None},
@@ -856,27 +855,78 @@ def _find_path_call(node: Node | None, call_of: Callable, string_of: Callable, s
     return None
 
 
-def _nest_prefixes(node: Node, call_of: Callable, string_of: Callable, source: bytes, rule: Rule, path_calls: set[str]) -> list[str]:
-    """Prefixes from enclosing nest calls written inline (`.push(Router::with_path("v1").get(h))`, `.nest("/api", Route::new()..)`),
-    outermost first. `receiver_path` style: the nest call's own receiver chain holds the path; `arg_path` style: its first argument."""
+def _nest_uses(root: Node, call_of: Callable, source: bytes, rule: Rule) -> dict[str, list[Node]]:
+    """name -> nest calls that take that name as an argument (`.push(users)`, `.nest("/api", users)`, `.push(users())`)."""
+    from aletheore.endpoints import _walk_tree
+
+    spec = rule.get("nest")
+    uses: dict[str, list[Node]] = {}
+    if not spec:
+        return uses
+    for node in _walk_tree(root):
+        call = call_of(node, source)
+        if call is None or call[1] not in spec["calls"]:
+            continue
+        for arg in call[2]:
+            if arg.type == "identifier":
+                uses.setdefault(_text(arg, source), []).append(node)
+            elif arg.type == "call_expression":
+                func = arg.child_by_field_name("function")
+                if func is not None and func.type == "identifier":
+                    uses.setdefault(_text(func, source), []).append(node)
+    return uses
+
+
+def _nest_prefixes(node: Node, call_of: Callable, string_of: Callable, source: bytes, rule: Rule, path_calls: set[str],
+                   uses: dict[str, list[Node]] | None = None) -> tuple[list[str], bool]:
+    """(prefixes outermost first, resolved). Prefixes come from enclosing nest calls written inline (`.push(Router::with_path("v1")
+    .get(h))`, `.nest("/api", Route::new()..)`) and, when the route's router is held in a `let` variable or a function that is
+    nested exactly once in the same file, from that one nest call. resolved is False when a router is nested in more than one
+    place or the nesting cannot be traced. `receiver_path` style: the nest call's receiver chain holds the path; `arg_path`: its
+    first argument."""
     spec = rule.get("nest")
     if not spec:
-        return []
+        return [], True
     found: list[str] = []
+    resolved = True
+
+    def prefix_of(nest_call: Node, call: tuple, came_from: Node) -> str | None:
+        if spec["style"] == "arg_path":
+            return string_of(call[2][0], source) if call[2] else None
+        return _find_path_call(_receiver_node(nest_call), call_of, string_of, source, path_calls)
+
     child, parent = node, node.parent
     while parent is not None:
         call = call_of(parent, source)
         if call is not None and call[1] in spec["calls"]:
-            receiver = _receiver_node(parent)
-            if receiver is None or receiver.id != child.id:  # we came up through an argument, not down the receiver chain
-                if spec["style"] == "arg_path":
-                    value = string_of(call[2][0], source) if call[2] else None
-                else:
-                    value = _find_path_call(receiver, call_of, string_of, source, path_calls)
+            arguments = parent.child_by_field_name("arguments")
+            if arguments is not None and arguments.start_byte <= child.start_byte and child.end_byte <= arguments.end_byte:
+                # we came up through an argument of the nest call (not along its receiver chain)
+                value = prefix_of(parent, call, child)
                 if value and value.strip("/"):
                     found.append(value.strip("/"))
+        binding = None
+        if parent.type == "let_declaration":
+            pattern = parent.child_by_field_name("pattern")
+            binding = _text(pattern, source) if pattern is not None and pattern.type == "identifier" else None
+        elif parent.type == "function_item":
+            name = parent.child_by_field_name("name")
+            binding = _text(name, source) if name is not None else None
+        if binding is not None and uses is not None:
+            sites = uses.get(binding, [])
+            if len(sites) == 1:  # nested in exactly one place: continue from there
+                outer_call = call_of(sites[0], source)
+                value = prefix_of(sites[0], outer_call, parent) if outer_call is not None else None
+                if value and value.strip("/"):
+                    found.append(value.strip("/"))
+                more, more_resolved = _nest_prefixes(sites[0], call_of, string_of, source, rule, path_calls, uses)
+                found.extend(reversed(more))
+                resolved = resolved and more_resolved
+            elif len(sites) > 1:
+                resolved = False
+            break
         child, parent = parent, parent.parent
-    return list(reversed(found))
+    return list(reversed(found)), resolved
 
 
 def _extract_chains(root: Node, source: bytes, rel_path: str, language: str, rules: list[Rule], kind: str) -> list[dict]:
@@ -890,6 +940,7 @@ def _extract_chains(root: Node, source: bytes, rel_path: str, language: str, rul
         pattern = re.compile(rule["receiver"])
         verbs = rule["verbs"]
         path_calls = set(rule["path_calls"])
+        uses = _nest_uses(root, call_of, source, rule)
         for node in _walk_tree(root):
             call = call_of(node, source)
             if call is None:
@@ -912,9 +963,12 @@ def _extract_chains(root: Node, source: bytes, rel_path: str, language: str, rul
                     continue
                 handler = handler_of(args[0], source) if args else "unknown"
                 own = "" if bare else (string_of(found[2][0], source) or "")
-                prefixes = _nest_prefixes(current if current is not None else node, call_of, string_of, source, rule, path_calls)
+                prefixes, resolved = _nest_prefixes(node, call_of, string_of, source, rule, path_calls, uses)
                 segments = [p for p in (*prefixes, own.strip("/")) if p and p.strip("/")]
-                entries.append(_entry(rule, verbs[name], "/" + "/".join(p.strip("/") for p in segments), rel_path, node, handler, source))
+                entry = _entry(rule, verbs[name], "/" + "/".join(p.strip("/") for p in segments), rel_path, node, handler, source)
+                if not resolved:
+                    entry["unresolved"], entry["note"] = True, "this router is nested in more than one place; its prefix cannot be told"
+                entries.append(entry)
             elif kind == "pathverb" and name in path_calls and len(args) >= 2:
                 path = string_of(args[0], source)
                 root_text = _chain_root(node, call_of, source, path_calls | set((rule.get("nest") or {}).get("calls", [])))
@@ -935,9 +989,12 @@ def _extract_chains(root: Node, source: bytes, rel_path: str, language: str, rul
                     if verb in verbs:
                         inner_args = spine.child_by_field_name("arguments")
                         handler = handler_of(inner_args.named_children[0], source) if inner_args is not None and inner_args.named_children else "unknown"
-                        prefixes = _nest_prefixes(node, call_of, string_of, source, rule, path_calls)
+                        prefixes, resolved = _nest_prefixes(node, call_of, string_of, source, rule, path_calls, uses)
                         full = "/" + "/".join(p.strip("/") for p in (*prefixes, path) if p and p.strip("/"))
-                        entries.append(_entry(rule, verbs[verb], full, rel_path, node, handler, source))
+                        entry = _entry(rule, verbs[verb], full, rel_path, node, handler, source)
+                        if not resolved:
+                            entry["unresolved"], entry["note"] = True, "this router is nested in more than one place; its prefix cannot be told"
+                        entries.append(entry)
                     spine = spine_next
     return entries
 

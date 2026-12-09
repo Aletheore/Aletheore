@@ -291,9 +291,38 @@ fn router() -> Router {
     assert not any(e["unresolved"] for e in eps)
 
 
-def test_salvo_pushing_a_variable_is_flagged(tmp_path):
-    (tmp_path / "main.rs").write_text('use salvo::prelude::*;\nfn r() { let users = Router::with_path("users").get(h); Router::with_path("api").push(users); }\n')
+def test_salvo_a_router_held_in_a_variable_or_function_is_followed_when_nested_once(tmp_path):
+    (tmp_path / "main.rs").write_text('''use salvo::prelude::*;
+fn users() -> Router { Router::with_path("users").get(list) }
+fn r() -> Router {
+    let items = Router::with_path("items").post(make);
+    Router::with_path("api").push(items).push(users())
+}
+''')
+    eps = map_api_endpoints(tmp_path)["endpoints"]
+    assert sorted((e["method"], e["path"]) for e in eps) == [("GET", "/api/users"), ("POST", "/api/items")]
+    assert not any(e["unresolved"] for e in eps)
+
+
+def test_salvo_a_router_nested_in_two_places_is_flagged(tmp_path):
+    (tmp_path / "main.rs").write_text('''use salvo::prelude::*;
+fn r() -> Router {
+    let shared = Router::with_path("shared").get(h);
+    Router::new().push(Router::with_path("a").push(shared)).push(Router::with_path("b").push(shared))
+}
+''')
     assert all(e["unresolved"] for e in map_api_endpoints(tmp_path)["endpoints"])
+
+
+def test_poem_a_route_held_in_a_variable_is_followed_when_nested_once(tmp_path):
+    (tmp_path / "main.rs").write_text('''use poem::{get, Route};
+fn app() -> Route {
+    let users = Route::new().at("/list", get(list));
+    Route::new().nest("/users", users)
+}
+''')
+    eps = map_api_endpoints(tmp_path)["endpoints"]
+    assert [(e["method"], e["path"], e["unresolved"]) for e in eps] == [("GET", "/users/list", False)]
 
 
 def test_poem_inline_nest_composes_the_prefix(tmp_path):
@@ -470,12 +499,12 @@ object A {
       post { entity(as[Item]) { i => complete("c") } }
     } ~
     pathEnd { get { complete("root") } }
-  } ~ get { path("wrapped") { complete("w") } }
+  } ~ get { path("wrapped") { complete("w") } } ~ post { pathPrefix("outer") { path("inner") { complete("o") } } }
 }
 ''')
     got = sorted((e["framework"], e["method"], e["path"]) for e in map_api_endpoints(tmp_path)["endpoints"])
     assert got == [("akka_http", "DELETE", "/api/users/{param}"), ("akka_http", "GET", "/api"), ("akka_http", "GET", "/api/items"),
-                   ("akka_http", "GET", "/api/users/{param}"), ("akka_http", "POST", "/api/items"),
+                   ("akka_http", "GET", "/api/users/{param}"), ("akka_http", "GET", "/wrapped"), ("akka_http", "POST", "/api/items"), ("akka_http", "POST", "/outer/inner"),
                    ("scalatra", "GET", "/hello/:name"), ("scalatra", "POST", "/items")]
 
 
@@ -491,3 +520,94 @@ void t() {
 }
 ''')
     assert sorted((e["method"], e["path"]) for e in map_api_endpoints(tmp_path)["endpoints"]) == [("GET", "/hi"), ("PUT", "/x")]
+
+
+# ---- readers for languages without a grammar (more_text_routes) ----
+def _scan_files(tmp_path, files):
+    for name, content in files.items():
+        target = tmp_path / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content)
+    return sorted((e["framework"], e["method"], e["path"]) for e in map_api_endpoints(tmp_path)["endpoints"])
+
+
+def test_perl_mojolicious_lite_and_dancer2(tmp_path):
+    got = _scan_files(tmp_path, {
+        "app.pl": "use Mojolicious::Lite;\nget '/' => sub { shift->render(text => 'x') };\npost '/items' => sub {};\nany ['GET', 'POST'] => '/form' => sub {};\n# get '/no' => sub {};\napp->start;\n",
+        "d.pl": "use Dancer2;\nget '/hello' => sub { 'x' };\nprefix '/api';\npost '/items' => sub {};\ndel '/items/:id' => sub {};\n",
+    })
+    assert ("mojolicious", "GET", "/") in got and ("mojolicious", "POST", "/items") in got and ("mojolicious", "ANY", "/form") in got
+    assert ("dancer", "GET", "/hello") in got and ("dancer", "POST", "/api/items") in got and ("dancer", "DELETE", "/api/items/:id") in got
+    assert not any(p == "/no" for _f, _m, p in got)
+
+
+def test_crystal_kemal_and_amber(tmp_path):
+    got = _scan_files(tmp_path, {
+        "src/app.cr": 'require "kemal"\nget "/" do |env|\n  "x"\nend\npost "/items/:id" do |env|\nend\n# get "/no" do\nKemal.run\n',
+        "src/routes.cr": 'Amber::Server.configure do\n  routes :web, "/web" do\n    get "/about", PagesController, :about\n    resources "/posts", PostController, only: [:index, :show]\n  end\nend\n',
+    })
+    assert ("kemal", "GET", "/") in got and ("kemal", "POST", "/items/:id") in got
+    assert ("amber", "GET", "/web/about") in got and ("amber", "GET", "/web/posts") in got and ("amber", "GET", "/web/posts/{id}") in got
+    assert ("amber", "DELETE", "/web/posts/{id}") not in got
+
+
+def test_nim_jester_prologue_julia_oxygen_genie(tmp_path):
+    got = _scan_files(tmp_path, {
+        "j.nim": 'import jester\nroutes:\n  get "/hello":\n    resp "x"\n  post "/items/@id":\n    resp "y"\n',
+        "p.nim": 'import prologue\nvar app = newApp()\napp.addRoute("/users", users, HttpGet)\napp.get("/ping", ping)\n',
+        "o.jl": 'using Oxygen\n@get "/greet" function(req) "x" end\n@post "/items" function(req) "y" end\n@route ["GET", "POST"] "/both" function(req) 1 end\n',
+        "g.jl": 'using Genie\nroute("/hi") do "x" end\nroute("/items/:id", method = POST) do "y" end\n',
+    })
+    assert ("jester", "GET", "/hello") in got and ("jester", "POST", "/items/{id}") in got
+    assert ("prologue", "GET", "/users") in got and ("prologue", "GET", "/ping") in got
+    assert ("oxygen", "GET", "/greet") in got and ("oxygen", "POST", "/both") in got and ("oxygen", "GET", "/both") in got
+    assert ("genie", "GET", "/hi") in got and ("genie", "POST", "/items/{id}") in got
+
+
+def test_r_plumber_annotations_and_haskell_scotty_yesod(tmp_path):
+    got = _scan_files(tmp_path, {
+        "plumber.R": "#* @get /echo\nfunction(msg) { msg }\n#* @post /items/<id:int>\nfunction(id) { id }\n#' @put /thing\nfunction() 1\n",
+        "S.hs": 'import Web.Scotty\nmain = scotty 3000 $ do\n  get "/hello/:name" $ do\n    text "x"\n  -- post "/no" $ text "n"\n  post "/items" $ text "y"\n',
+        "config/routes": "/ HomeR GET\n/users/#UserId UserR GET POST DELETE\n/files/*Texts FilesR\n",
+    })
+    assert ("plumber", "GET", "/echo") in got and ("plumber", "POST", "/items/{id}") in got and ("plumber", "PUT", "/thing") in got
+    assert ("scotty", "GET", "/hello/{name}") in got and ("scotty", "POST", "/items") in got
+    assert not any(p == "/no" for _f, _m, p in got)
+    assert ("yesod", "GET", "/") in got and ("yesod", "DELETE", "/users/{UserId}") in got and ("yesod", "ANY", "/files/{Texts}") in got
+
+
+def test_ocaml_dream_scopes_erlang_cowboy_clojure_lua_zig_c(tmp_path):
+    got = _scan_files(tmp_path, {
+        "d.ml": 'let () = Dream.run @@ Dream.router [\n  Dream.get "/" hello;\n  Dream.scope "/api" [ auth ] [\n    Dream.get "/users" list;\n    Dream.post "/users" make;\n  ];\n]\n',
+        "c.erl": '-module(app).\nstart() -> D = cowboy_router:compile([{\'_\', [{"/", hello_h, []}, {"/users/:id", user_h, []}]}]).\n',
+        "r.clj": '(ns r (:require [compojure.core :refer :all]))\n(defroutes app\n  (GET "/" [] "x")\n  (context "/api" []\n    (GET "/users/:id" [id] id)\n    (POST "/users" [] "p")))\n',
+        "w.clj": '(ns w (:require [reitit.ring :as ring]))\n(def routes ["/api" ["/users" {:get list :post make}] ["/users/:id" {:delete rm}]])\n',
+        "a.lua": 'local lapis = require("lapis")\nlocal app = lapis.Application()\napp:get("/", function() return "x" end)\napp:post("create", "/items/:id", function() end)\n',
+        "s.zig": 'const httpz = @import("httpz");\nfn run(server: *Server) !void {\n  var router = try server.router(.{});\n  router.get("/hello", hello, .{});\n  var api = router.group("/api", .{});\n  api.post("/users/:id", make, .{});\n}\n',
+        "m.c": '#include "mongoose.h"\nstatic void fn(struct mg_connection *c, struct mg_http_message *hm) {\n  if (mg_http_match_uri(hm, "/api/hello")) {}\n  // if (mg_http_match_uri(hm, "/no")) {}\n}\n',
+    })
+    assert ("dream", "GET", "/") in got and ("dream", "GET", "/api/users") in got and ("dream", "POST", "/api/users") in got
+    assert ("cowboy", "ANY", "/") in got and ("cowboy", "ANY", "/users/{id}") in got
+    assert ("compojure", "GET", "/") in got and ("compojure", "GET", "/api/users/{id}") in got and ("compojure", "POST", "/api/users") in got
+    assert ("reitit", "GET", "/api/users") in got and ("reitit", "POST", "/api/users") in got and ("reitit", "DELETE", "/api/users/{id}") in got
+    assert ("lapis", "GET", "/") in got and ("lapis", "POST", "/items/{id}") in got
+    assert ("httpz", "GET", "/hello") in got and ("httpz", "POST", "/api/users/{id}") in got
+    assert ("mongoose", "ANY", "/api/hello") in got and not any(p == "/no" for _f, _m, p in got)
+
+
+def test_perl_router_receivers_only_pod_is_not_code_and_genie_pseudo_methods(tmp_path):
+    got = _scan_files(tmp_path, {
+        "app.pl": "use Mojolicious::Lite;\nmy $r = app->routes;\nmy $api = $r->any('/api');\n$api->get('/users');\n$r->post('/login');\nmy $ua = Mojo::UserAgent->new;\n$ua->get('/remote');\n",
+        "lib/D.pm": "package D;\nuse Dancer2;\n=head1 SYNOPSIS\n\n    get '/' => sub { 'doc' };\n\n=cut\nget '/real' => sub { 'x' };\n",
+        "g.jl": 'using Genie\nroute("/ok") do 1 end\nroute("/$(channel)/x", method = ROUTER) do 2 end\nroute("/ws", method = WS) do 3 end\n',
+    })
+    paths = {(f, m, p) for f, m, p in got}
+    assert ("mojolicious", "GET", "/users") in paths and ("mojolicious", "POST", "/login") in paths
+    assert not any(p == "/remote" for _f, _m, p in got)
+    assert ("dancer", "GET", "/real") in paths and ("dancer", "GET", "/") not in paths
+    assert [p for f, m, p in got if f == "genie"] == ["/ok"]
+
+
+def test_chained_pushes_do_not_repeat_the_prefix(tmp_path):
+    (tmp_path / "main.rs").write_text('use salvo::prelude::*;\nfn r() -> Router { Router::with_path("api").push(Router::with_path("a").get(ha)).push(Router::with_path("b").get(hb)) }\n')
+    assert sorted((e["method"], e["path"]) for e in map_api_endpoints(tmp_path)["endpoints"]) == [("GET", "/api/a"), ("GET", "/api/b")]

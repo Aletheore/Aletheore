@@ -56,6 +56,20 @@ T+=[("yhirose_cpp-httplib","","cpp_httplib",r"\bsvr\w*\s*(?:\.|->)\s*(?:Get|Post
    ("revel_examples","","revel",r"^(?:GET|POST|PUT|DELETE|PATCH)\s+/",("",)),
    ("leafsphp_leaf","","leaf",r"app\(\)->(?:get|post|put|delete|patch)\(",(".php",)),
    ("n0nag0n_fatfree-devtools","","fatfree",r"^\s*(?:GET|POST|PUT|DELETE)(?:\|\w+)*\s+/",(".ini",))]
+T+=[("mojolicious_mojo","","mojolicious",r"^\s*(?:get|post|put|del|patch|options|any)\s+(?:\[[^\]]*\]\s*=>\s*)?['\"]/",(".pl",".pm",".t")),
+   ("PerlDancer_Dancer2","","dancer",r"^\s*(?:get|post|put|del|patch|options|any)\s+['\"]/",(".pl",".pm",".t")),
+   ("kemalcr_kemal","","kemal",r"^\s*(?:get|post|put|delete|patch|options|ws)\s+\(?\"/",(".cr",)),
+   ("planety_prologue","","prologue",r"\.\s*(?:get|post|put|delete|patch|options|head)\s*\(\s*\"/|\.\s*addRoute\s*\(\s*\"/",(".nim",)),
+   ("dom96_jester","","jester",r"^\s*(?:get|post|put|delete|patch|options|head)\s+\"/[^\"]*\"\s*:",(".nim",)),
+   ("OxygenFramework_Oxygen.jl","","oxygen",r"^\s*@(?:get|post|put|delete|patch|options|head)\s+\"/|^\s*@route\s+\[",(".jl",)),
+   ("GenieFramework_Genie.jl","","genie",r"\broute\s*\(\s*\"/",(".jl",)),
+   ("rstudio_plumber","","plumber",r"^#[*']\s*@(?:get|post|put|delete|patch|head|options)\s+/",(".r",)),
+   ("scotty-web_scotty","","scotty",r"^\s*(?:get|post|put|delete|patch|options)\s+\"/",(".hs",)),
+   ("aantron_dream","","dream",r"Dream\.(?:get|post|put|delete|patch|options|head|any)\s+\"/",(".ml",)),
+   ("ninenines_cowboy","","cowboy",r"\{\s*\"/[^\"]*\"\s*,\s*\w+\s*,",(".erl",)),
+   ("weavejester_compojure","","compojure",r"\(\s*(?:GET|POST|PUT|DELETE|PATCH|OPTIONS|HEAD|ANY)\s+\"/",(".clj",)),
+   ("leafo_lapis","","lapis",r"\b\w+\s*:\s*(?:get|post|put|delete|patch|options|match)\s*\(\s*(?:[\"'][\w.]+[\"']\s*,\s*)?[\"']/",(".lua",".moon")),
+   ("karlseguin_http.zig","","httpz",r"\b\w+\.(?:get|post|put|delete|patch|options|head|all)\(\s*\"/",(".zig",))]
 only=set(sys.argv[1:])
 for d,sub,fw,rx,suf in T:
     if only and fw not in only: continue

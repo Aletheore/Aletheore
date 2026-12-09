@@ -221,20 +221,41 @@ def extract_scala_dsl_routes(text: str, rel_path: str) -> list[dict]:
         for m in _SCALATRA.finditer(clean):
             entries.append({"method": m.group(1).upper(), "path": m.group(2), "framework": "scalatra", "file": rel_path,
                             "line": clean.count("\n", 0, m.start()) + 1, "handler": "block", "unresolved": False, "note": note})
+    verbs_open: list[str] = []
     if "akka.http" in clean or "pekko.http" in clean:
-        stack: list[tuple[int, str, str]] = []  # (brace depth of the block, path segment, "prefix" | "path")
+        # Each directive block is pushed as (brace depth, path segment, kind). A route is listed the moment both a verb block and a path
+        # block are open, whichever was written first (`path("x") { get {..} }` or `get { path("x") {..} }`).
+        stack: list[tuple[int, str, str]] = []
         depth, i, n = 0, 0, len(clean)
-        pending: tuple[str, str, str] | None = None  # a path directive whose block has not opened yet: (name, segment, kind)
+        pending: tuple[str, str] | None = None  # (segment, kind) waiting for its `{`
+
+        def here() -> str:
+            return "/" + "/".join(seg for _d, seg, k in stack if seg and k in ("prefix", "path"))
+
+        def emit(method: str, offset: int) -> None:
+            entries.append({"method": method, "path": here(), "framework": "akka_http", "file": rel_path,
+                            "line": clean.count("\n", 0, offset) + 1, "handler": "directive", "unresolved": False, "note": note})
+
         while i < n:
             ch = clean[i]
             if ch == "{":
                 depth += 1
                 if pending is not None:
-                    stack.append((depth, pending[1], pending[2]))
+                    segment, kind = pending
                     pending = None
+                    if kind == "verb":
+                        stack.append((depth, "", "verb"))
+                        if any(k == "path" for _d, _s, k in stack[:-1]) and stack[-2][2] == "path":
+                            emit(segment, i)  # verb written directly inside a path block
+                    else:
+                        stack.append((depth, segment, kind))
+                        if kind == "path" and verbs_open:
+                            emit(verbs_open[-1], i)  # a verb block wraps this path block
             elif ch == "}":
                 while stack and stack[-1][0] >= depth:
-                    stack.pop()
+                    entry = stack.pop()
+                    if entry[2] == "verb" and verbs_open:
+                        verbs_open.pop()
                 depth -= 1
             elif ch == '"':
                 i += 1
@@ -244,7 +265,6 @@ def extract_scala_dsl_routes(text: str, rel_path: str) -> list[dict]:
                 m = _AKKA_TOKEN.match(clean, i)
                 if m:
                     name, has_args = m.group(1), m.group(2)
-                    here = "/".join(seg for _d, seg, _k in stack if seg)
                     if name in ("pathPrefix", "path") and has_args:
                         depth_paren, j = 1, m.end()
                         while j < n and depth_paren:
@@ -252,16 +272,15 @@ def extract_scala_dsl_routes(text: str, rel_path: str) -> list[dict]:
                             j += 1
                         converted = _akka_path(clean[m.end() : j - 1])
                         if converted is not None:
-                            pending = (name, converted, "prefix" if name == "pathPrefix" else "path")
+                            pending = (converted, "prefix" if name == "pathPrefix" else "path")
                         i = j
                         continue
                     if name in ("pathEnd", "pathEndOrSingleSlash", "pathSingleSlash"):
-                        pending = (name, "", "path")
-                    elif name in ("get", "post", "put", "delete", "patch", "options", "head") and not has_args and stack and stack[-1][2] == "path":
-                        # only a verb written directly inside a `path` block is read; one that wraps the path (`get { path(..) {..} }`) is not
+                        pending = ("", "path")
+                    elif name in ("get", "post", "put", "delete", "patch", "options", "head") and not has_args:
                         tail = clean[m.end() :].lstrip()
-                        if tail.startswith("{") or tail.startswith("complete") or tail.startswith("("):
-                            entries.append({"method": name.upper(), "path": "/" + here, "framework": "akka_http", "file": rel_path,
-                                            "line": clean.count("\n", 0, i) + 1, "handler": "directive", "unresolved": False, "note": note})
+                        if tail.startswith("{"):
+                            pending = (name.upper(), "verb")
+                            verbs_open.append(name.upper())
             i += 1
     return entries

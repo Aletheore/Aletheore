@@ -1,12 +1,12 @@
 # Results: scanner endpoint recall on RealWorld implementations
 
-43 implementations scored (45 in the corpus: 2 are web UIs, left out of the mean, and `gonethttp` is excluded, see below). Loose recall is
+44 implementations scored (46 in the corpus; 2 are web UIs, left out of the mean). Loose recall is
 the share of the spec's 19 routes found with the `/api` base dropped.
 
 | | first runs (pre-fix) | now |
 |---|---|---|
-| mean loose recall | 0.41 on the added 23; first 27 in `first-run.txt` | **0.922** |
-| implementations at 19/19 loose | 8 of 22 (added set) | **34 of 43** |
+| mean loose recall | 0.41 on the added 23; first 27 in `first-run.txt` | **0.923** |
+| implementations at 19/19 loose | 8 of 22 (added set) | **35 of 44** |
 
 Fixed from what the real repositories showed (each has a regression test in `src/tests/test_endpoints_coverage_gaps.py`):
 Hapi (route objects; the scan also crashed on a non-object `dependencies` in `package.json`), Phoenix, Symfony (docblock `@Route`,
@@ -150,15 +150,28 @@ All four rules that were snippet-only are now checked on real projects: Revel 62
 and Kotlin Jooby (its older `org.jooby` package needed adding to the gate). The run that exercised Revel also found a crash: a source file with a
 non-UTF-8 byte stopped the whole endpoint scan; every extractor now decodes tolerantly, with a regression test that fails on the old code.
 
-### What is still not read
-- **Frameworks not named in this file**, and shapes inside named ones that are not written in the source: CakeDC's default `loadRoutes`, Ratpack handler
-  classes mounted elsewhere, Akka routes whose verb wraps the path, Scala routers mounted in another file (each Scala endpoint says so).
-- Languages with no framework coverage at all here: C (no web-framework convention to read), Lua, Perl, Crystal, Nim, Zig, Julia, R, Haskell, OCaml, Erlang, Clojure.
-- Routes only a running service knows: those need traces (`aletheore ingest-traces`) or a route dump, not a reader.
+### More languages, and the stall
+Perl (Mojolicious, Dancer2), Crystal (Kemal, Lucky, Amber), Nim (Jester, Prologue), Julia (Oxygen, Genie), R (plumber), Haskell (Scotty, Yesod's
+routes file), OCaml (Dream), Erlang (Cowboy), Clojure (Compojure, reitit), Lua (Lapis), Zig (httpz) and C (mongoose) are read from source text
+(`more_text_routes.py`). Each was run on a real project: Jester 52 of 52, plumber 178 of 178, Scotty 131 of 131, Compojure 59 of 59, Cowboy 279 of 280,
+Dream 181 of 186, Oxygen 191 of 193, httpz 112 of 115, Kemal 367 of 388, Dancer2 446 of 459, Lapis 20 of 21, Prologue 79 of 77 (grep over-counts, so
+read the pairs, not the totals). reitit (391 routes) and Mongoose were only spot-checked against their source lines, not counted. The first runs found
+real faults: Mojolicious `$ua->get('/x')` HTTP-client calls were read as routes (router receivers only now), Perl POD examples were read as routes,
+Dancer2 routes in `.t` test files were missed, and Genie's `ROUTER`/`WS` pseudo-methods were listed as HTTP methods.
 
-## Open: `gonethttp`
-A full `aletheore scan` of `raeperd/realworld.go` does not finish in 25 minutes. Its `vendor/` directory has 1651 Go files and the module-graph
-stage (`go_resolve._package_files`) parses all of them. Endpoint mapping alone is fixed (over 200 s to 0.2 s); the graph stage is a separate gap.
+Akka HTTP now reads a verb that wraps the path (`get { path("x") { .. } }`) as well as one inside it: 70 routes in pekko-http, up from 49. Salvo,
+Tide and Poem routers held in a variable or function are followed when nested in exactly one place in the same file (Salvo flagged routes 19 to 0,
+Poem 1 to 0, Tide 20 to 7), and flagged when nested in several. That fix also corrected a prefix that was counted twice on chained `.push(a).push(b)`.
+
+`gonethttp`'s full scan used to run past 25 minutes; the shared file walker now skips a Go `vendor/` directory that holds `modules.txt` (the marker
+`go mod vendor` writes) and the scan takes 34 seconds. `gonethttp` is in the benchmark and scores 19/19.
+
+### What is still not read
+- **Frameworks not named in this file**, and shapes inside named ones that are not written in the source: CakeDC's default `loadRoutes` (in `vendor/`),
+  Ratpack handler classes mounted elsewhere, Haskell Servant's type-level routes, Perl Catalyst attribute routes, Scala routers mounted in another file
+  (each Scala endpoint says so).
+- A small number of languages with no web-framework reader at all (Kotlin Multiplatform-only, Ada, COBOL, Fortran, Pascal, Visual Basic, shell).
+- Routes only a running service knows: those need traces (`aletheore ingest-traces`) or a route dump, not a reader.
 
 ## Caveats
 The corpus pins one commit per repository and the spec is one API, so this measures routes of a typical REST backend, not every framework
