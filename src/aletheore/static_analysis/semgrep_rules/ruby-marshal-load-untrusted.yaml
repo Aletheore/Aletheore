@@ -73,7 +73,9 @@ rules:
           - pattern-not: open("...", ...).read
       # Bare gets/readline read from standard input through ARGF. Semgrep
       # matches a local variable or a parameter with that name too, so a
-      # scope that assigns or declares the name stays trusted (#1526).
+      # scope that assigns or declares the name stays trusted (#1526). That
+      # includes a block or lambda parameter (#1580); the `{ ... }` patterns
+      # also match `do ... end`, and a block parameter with a default value.
       - patterns:
           - pattern: gets
           - pattern-not-inside: |
@@ -110,6 +112,14 @@ rules:
               def $M(..., *gets, ...)
                 ...
               end
+          - pattern-not-inside: |
+              $F { |..., gets, ...| ... }
+          - pattern-not-inside: |
+              $F { |..., *gets, ...| ... }
+          - pattern-not-inside: |
+              ->(..., gets, ...) { ... }
+          - pattern-not-inside: |
+              ->(..., *gets, ...) { ... }
       - patterns:
           - pattern: readline
           - pattern-not-inside: |
@@ -146,6 +156,14 @@ rules:
               def $M(..., *readline, ...)
                 ...
               end
+          - pattern-not-inside: |
+              $F { |..., readline, ...| ... }
+          - pattern-not-inside: |
+              $F { |..., *readline, ...| ... }
+          - pattern-not-inside: |
+              ->(..., readline, ...) { ... }
+          - pattern-not-inside: |
+              ->(..., *readline, ...) { ... }
     pattern-sinks:
       # Only the first argument is the data; options such as `freeze:` are not.
       # Focusing it keeps one finding per call.
