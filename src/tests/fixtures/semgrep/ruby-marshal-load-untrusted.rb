@@ -161,6 +161,20 @@ def load_a_request_file_inside_a_literal_file_block(path)
   end
 end
 
+def load_a_top_level_request_file_inside_a_literal_file_block
+  File.open('config.bin') do |fh|
+    # ruleid: ruby-marshal-load-untrusted
+    ::File.open(params[:f]) { |fh| Marshal.load(fh.read) }
+  end
+end
+
+def load_from_the_top_level_file_constant_in_a_do_block_with_a_mode
+  ::File.open(params[:f], "rb") do |fh|
+    # ruleid: ruby-marshal-load-untrusted
+    Marshal.load(fh.read)
+  end
+end
+
 def load_a_block_parameter_that_shadows_the_file(path)
   File.open(path) do |fh|
     # ok: ruby-marshal-load-untrusted
