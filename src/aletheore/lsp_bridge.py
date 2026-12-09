@@ -402,16 +402,28 @@ class Client:
         self.argv = argv; self.root_uri = root_uri
         self._id = 0; self._lock = threading.Lock(); self._wait: dict[int, queue.Queue] = {}
         self._dead = threading.Event(); self._err = collections.deque(maxlen=60)
+        self._out: queue.Queue = queue.Queue()
         threading.Thread(target=self._read_loop, daemon=True).start()
         threading.Thread(target=self._err_loop, daemon=True).start()
+        threading.Thread(target=self._write_loop, daemon=True).start()
 
     # -- transport
     def _send(self, msg: dict) -> None:
+        """Queue a message. Writing happens on a writer thread: if the reader thread (or a caller) wrote to the
+        server's stdin directly it could block on a full pipe while the server is blocked writing to OUR full stdout
+        pipe (we are not reading, because we are blocked): a deadlock seen with jdtls on Linux."""
+        if self._dead.is_set(): raise LspError("language server closed its input; " + self.stderr_tail())
         body = json.dumps(msg).encode("utf-8")
+        self._out.put(b"Content-Length: %d\r\n\r\n" % len(body) + body)
+
+    def _write_loop(self) -> None:
         try:
-            self.p.stdin.write(b"Content-Length: %d\r\n\r\n" % len(body) + body); self.p.stdin.flush()
+            while True:
+                data = self._out.get()
+                if data is None: return
+                self.p.stdin.write(data); self.p.stdin.flush()
         except (OSError, ValueError):
-            self._dead.set(); raise LspError("language server closed its input; " + self.stderr_tail())
+            self._dead.set()
 
     def _read_loop(self) -> None:
         out = self.p.stdout
@@ -514,6 +526,7 @@ class Client:
         except Exception:
             pass
         finally:
+            self._out.put(None)
             self._kill_tree()
             for s in (self.p.stdin, self.p.stdout, self.p.stderr):
                 try: s.close()

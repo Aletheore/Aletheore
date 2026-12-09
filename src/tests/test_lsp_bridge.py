@@ -116,6 +116,16 @@ class T(EnvIsolated):
         args = next(e["arguments"] for e in entries if e["file"].endswith("main.cpp"))
         self.assertTrue(any(a.startswith("-I") and a.endswith("/include") for a in args), args)  # ancestor of the header dirs
 
+    def test_server_request_flood_does_not_deadlock_the_reader(self):
+        r = make_repo(self.tmp)
+        os.environ["ALETHEORE_LSP_PYTHON"] = FAKE; os.environ["FAKE_MODE"] = "request_flood"; os.environ["ALETHEORE_LSP_WARM"] = "3"
+        os.environ["FAKE_DECL"] = Path(os.path.realpath(r / "pkg" / "defs.py")).as_uri() + "|0"
+        B.close_all()
+        t0 = time.time()
+        a = B.references(r, "pkg/defs.py", 1, "target_fn", budget=40)
+        self.assertLess(time.time() - t0, 35, a)
+        self.assertIn(a["status"], ("ok", "partial"), a)
+
     def test_tests_included_on_request(self):
         a = run(make_repo(self.tmp), include_tests=True)
         self.assertIn("tests/test_x.py", a["verified"])
