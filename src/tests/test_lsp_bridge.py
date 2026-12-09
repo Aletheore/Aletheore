@@ -69,8 +69,9 @@ class T(EnvIsolated):
         self.assertIsNotNone(d)
         self.assertFalse(str(d).startswith(str(r)))  # never inside the repo
         entries = __import__("json").loads((Path(d) / "compile_commands.json").read_text())
-        self.assertEqual(len(entries), 1)
-        self.assertTrue(any(a.startswith("-I") and a.endswith("include") for a in entries[0]["arguments"]), entries[0]["arguments"])
+        src = [e for e in entries if e["file"].endswith(".c")]
+        self.assertEqual(len(src), 1)
+        self.assertTrue(any(a.startswith("-I") and a.endswith("include") for a in src[0]["arguments"]), src[0]["arguments"])
         (r / "compile_commands.json").write_text("[]")
         self.assertIsNone(B._synth_compile_db("c", r))  # the repo's own database wins
 
@@ -101,6 +102,19 @@ class T(EnvIsolated):
         self.assertIn("Lib.csproj", body); self.assertNotIn("Lib.Strong", body); self.assertNotIn("Build.csproj", body)
         (r / "Only.slnx").write_text('<Solution><Project Path="Lib/Lib.csproj" /></Solution>')
         self.assertIsNone(B._filtered_solution(r, "Only.slnx"))  # nothing to drop: keep the repo's own solution
+
+    def test_cpp_compile_db_has_header_entries_and_include_ancestors(self):
+        r = Path(self.tmp) / "hdr"; (r / "include" / "lib" / "details").mkdir(parents=True)
+        (r / "include" / "lib" / "details" / "q-inl.h").write_text("#include <lib/common.h>\n")
+        (r / "include" / "lib" / "common.h").write_text("")
+        os.environ["ALETHEORE_LSP_CACHE"] = str(Path(self.tmp) / "cache2")
+        (r / "main.cpp").write_text('#include <lib/common.h>\n')
+        d = B._synth_compile_db("cpp", r)
+        entries = __import__("json").loads((Path(d) / "compile_commands.json").read_text())
+        files = {e["file"] for e in entries}
+        self.assertTrue(any(f.endswith("q-inl.h") for f in files))  # headers are entries of their own
+        args = next(e["arguments"] for e in entries if e["file"].endswith("main.cpp"))
+        self.assertTrue(any(a.startswith("-I") and a.endswith("/include") for a in args), args)  # ancestor of the header dirs
 
     def test_tests_included_on_request(self):
         a = run(make_repo(self.tmp), include_tests=True)

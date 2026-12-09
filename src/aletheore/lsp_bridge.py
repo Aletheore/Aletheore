@@ -63,7 +63,7 @@ SERVERS: dict[str, dict] = {
                  cmds=[["rust-analyzer"]], hint="rustup component add rust-analyzer"),
     "c": dict(exts=(".c", ".h"), lid="c", warm=30, open_all=False,
               cmds=[["clangd", "--background-index"]], hint="install clangd (LLVM)"),
-    "cpp": dict(exts=(".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx", ".c++"), lid="cpp", warm=30, open_all=False,
+    "cpp": dict(exts=(".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx", ".c++", ".h", ".inl", ".ipp", ".tpp"), lid="cpp", warm=30, open_all=False,
                 cmds=[["clangd", "--background-index"]], hint="install clangd (LLVM)"),
     "java": dict(exts=(".java",), lid="java", warm=180, open_all=False,
                  cmds=[["jdtls"]], hint="install Eclipse jdtls (brew install jdtls)"),
@@ -336,18 +336,28 @@ def _synth_compile_db(key: str, root: Path) -> str | None:
         for c in ("compile_commands.json", "build/compile_commands.json", "out/compile_commands.json"):
             if (root / c).is_file(): return None
         if (root / ".clangd").is_file() or (root / "compile_flags.txt").is_file(): return None
-        srcs, hdr_dirs = [], set()
+        srcs, hdr_dirs, hdrs = [], set(), []
         for f in iter_source_files(root, _CDB_SRC[key] + _CDB_HDR):
-            if f.endswith(_CDB_HDR): hdr_dirs.add(os.path.dirname(f))
+            if f.endswith(_CDB_HDR): hdr_dirs.add(os.path.dirname(f)); hdrs.append(f)
             elif f.endswith(_CDB_SRC[key]): srcs.append(f)
         if not srcs: return None
-        incs = ["."] + sorted(d for d in hdr_dirs if d)[:80]
+        # every header directory AND each of its ancestors: `#include <lib/x.h>` needs `-I include`, and include/ itself holds no header
+        allp = set()
+        for d in hdr_dirs:
+            parts = d.split("/") if d else []
+            for i in range(1, len(parts) + 1): allp.add("/".join(parts[:i]))
+        incs = ["."] + sorted(allp, key=lambda p: (p.count("/"), p))[:120]
         rr = real(root)
         flags = (["-std=c++17", "-x", "c++"] if key == "cpp" else ["-x", "c"])
         entries = []
+        incflags = [f"-I{os.path.join(rr, i)}" for i in incs]
         for f in srcs[:MAX_OPEN_ALL]:
-            args = ["clang"] + flags + [f"-I{os.path.join(rr, i)}" for i in incs] + ["-c", os.path.join(rr, f)]
-            entries.append({"directory": rr, "file": os.path.join(rr, f), "arguments": args})
+            entries.append({"directory": rr, "file": os.path.join(rr, f), "arguments": ["clang"] + flags + incflags + ["-c", os.path.join(rr, f)]})
+        # Headers that no source file includes (header-only libraries, *-inl.h) get no flags from clangd and lose
+        # their include paths: give every header an entry of its own, so the code inside it is analysed properly.
+        hflags = (["-std=c++17", "-x", "c++-header"] if key == "cpp" else ["-x", "c-header"])
+        for f in sorted(hdrs)[:MAX_OPEN_ALL]:
+            entries.append({"directory": rr, "file": os.path.join(rr, f), "arguments": ["clang"] + hflags + incflags + ["-c", os.path.join(rr, f)]})
         cache = os.environ.get("ALETHEORE_LSP_CACHE") or os.path.join(tempfile.gettempdir(), "aletheore-lsp")
         d = os.path.join(cache, "cdb-" + _short_hash(rr))
         os.makedirs(d, exist_ok=True)
