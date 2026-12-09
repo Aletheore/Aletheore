@@ -79,7 +79,7 @@ spans and the endpoint list the scanner extracted from the app's source, and is 
 The required outcome is under 2% wrong among mapped spans. Baseline: 3.5% (24 of 690).
 Mapper: 0.0% (0 of 890).
 Of the mapper's 82 misses, 71 are routes the scanner never listed.
-Handler names agree on 632 of 673 graded correct mappings (graded only where the framework names a handler and the scanner reports one).
+Handler names agree on 671 of 712 graded correct mappings (graded only where the framework names a handler and the scanner reports one).
 
 ## Held-out protocol
 

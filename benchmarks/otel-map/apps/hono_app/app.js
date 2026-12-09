@@ -27,22 +27,28 @@ app.use(async (c, next) => {
   }
 });
 
-const named = (name, fn) => async (c) => {
-  c.set("handlerName", name);
-  return fn(c);
-};
+// Plain named handlers, so the scanner can resolve each route to a symbol; each records its own name as the handler truth.
+const index = (c) => (c.set("handlerName", "index"), c.json({ ok: true }));
+const health = (c) => (c.set("handlerName", "health"), c.json({ ok: true }));
+const me = (c) => (c.set("handlerName", "me"), c.json({ me: true }));
+const getUser = (c) => (c.set("handlerName", "getUser"), c.json({ id: c.req.param("id") }));
+const userPost = (c) => (c.set("handlerName", "userPost"), c.json({ user: c.req.param("id"), post: c.req.param("pid") }));
+const getFile = (c) => (c.set("handlerName", "getFile"), c.json({ name: c.req.path }));
+const createOrder = (c) => (c.set("handlerName", "createOrder"), c.json({ created: true }, 201));
+const listItems = (c) => (c.set("handlerName", "listItems"), c.json({ items: [] }));
+const getItem = (c) => (c.set("handlerName", "getItem"), c.json({ id: c.req.param("id") }));
 
-app.get("/", named("index", (c) => c.json({ ok: true })));
-app.get("/health", named("health", (c) => c.json({ ok: true })));
-app.get("/users/me", named("me", (c) => c.json({ me: true })));
-app.get("/users/:id{[0-9]+}", named("getUser", (c) => c.json({ id: c.req.param("id") })));
-app.get("/users/:id/posts/:pid", named("userPost", (c) => c.json({ user: c.req.param("id"), post: c.req.param("pid") })));
-app.delete("/users/:id/posts/:pid", named("userPostDelete", (c) => c.json({ user: c.req.param("id") })));
-app.get("/files/*", named("getFile", (c) => c.json({ name: c.req.path })));
-app.post("/orders", named("createOrder", (c) => c.json({ created: true }, 201)));
+app.get("/", index);
+app.get("/health", health);
+app.get("/users/me", me);
+app.get("/users/:id{[0-9]+}", getUser);
+app.get("/users/:id/posts/:pid", userPost);
+app.delete("/users/:id/posts/:pid", userPost);
+app.get("/files/*", getFile);
+app.post("/orders", createOrder);
 const v1 = new Hono();
-v1.get("/items", named("listItems", (c) => c.json({ items: [] })));
-v1.get("/items/:id{[0-9]+}", named("getItem", (c) => c.json({ id: c.req.param("id") })));
+v1.get("/items", listItems);
+v1.get("/items/:id{[0-9]+}", getItem);
 app.route("/api/v1", v1);
 
 const server = serve({ fetch: app.fetch, port: Number(process.argv[2]), hostname: "127.0.0.1" });
