@@ -185,12 +185,18 @@ Poem 1 to 0, Tide 20 to 7), and flagged when nested in several. That fix also co
   0 routes in the Mongoose repository and now finds 212 (234 `mg_match` calls, the rest not literals). reitit was checked independently: 391 routes
   against 309 vectors with a verb key directly after the path (the reader also follows nested vectors, which the count does not).
 
+### Prolog, Pascal, Ada and Visual Basic
+SWI-Prolog `http_handler/3` (`root(a/b)`, `'/x'`, `methods([..])`, `prefix`): 9 of 9 on swipl-devel. Pascal/Delphi Horse (`THorse.Get`, `Group.Prefix`,
+`Route(..).Get(..)`): 198 against 210 in HashLoad/horse (the count also includes prefix lines). Ada Web Server `URI.Register`: 20 of 20 in AdaCore/aws, the
+regexp ones listed unresolved. VB.NET Web API attribute routes (`<RoutePrefix>`, `<Route>`, `<HttpGet>`): the one controller in a real VB project found
+(`/api/test`); a VB project that uses conventional routing by method name needs `WebApiConfig` and is not read.
+
 ### What is still not read
 - **Frameworks not named in this file.** A reader exists only for what has been named and run on a real project; there is no list that makes this
   complete, and the way to extend it is the loop used here: pin a real project, run the scanner, read what it misses.
 - Servant `NamedRoutes` records and Catalyst `:Chained` chains that live in other files; Scala (Play sird, Scalatra, Akka) mounts beyond the one-mount
   http4s case; Ratpack mounts written other than `prefix(..) { chain(registry.get(X)) }` / `new X()`.
-- Languages with no web-framework reader: Ada, COBOL, Fortran, Pascal, Visual Basic, shell, Prolog, assembly.
+- Languages with no web-framework reader: COBOL, Fortran, shell, assembly (no web-framework convention to read).
 - Routes only a running service knows: those need traces (`aletheore ingest-traces`) or a route dump.
 
 ## Caveats

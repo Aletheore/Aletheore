@@ -73,6 +73,10 @@ T+=[("mojolicious_mojo","","mojolicious",r"^\s*(?:get|post|put|del|patch|options
 T+=[("cesanta_mongoose","","mongoose",r'mg_match\(\s*\w+\s*(?:->|\.)\s*uri\s*,\s*mg_str\(\s*"/',(".c",)),
    ("perl-catalyst_catalyst-runtime","","catalyst",r"^\s*sub\s+\w+\s*:\s*(?:Path|Local|Global|Chained)\b",(".pm",".t")),
    ("haskell-servant_servant","","servant",r":>\s*(?:Get|Post|Put|Delete|Patch)\b",(".hs",))]
+T+=[("SWI-Prolog_swipl-devel","","swi_prolog",r"^\s*:-\s*http_handler\(",(".pl",)),
+   ("HashLoad_horse","","horse",r"THorse\s*\.\s*(?:Get|Post|Put|Delete|Patch|Head|All)\s*\(\s*'",(".pas",".dpr",".lpr")),
+   ("AdaCore_aws","","ada_aws",r"Dispatchers\s*\.\s*URI\s*\.\s*Register(?:_Regexp)?\s*\(",(".adb",)),
+   ("alexandreomiranda_VBNetWebAPI","","aspnet_vb",r"<\s*Http(?:Get|Post|Put|Delete|Patch)\b",(".vb",))]
 only=set(sys.argv[1:])
 for d,sub,fw,rx,suf in T:
     if only and fw not in only: continue

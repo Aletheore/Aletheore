@@ -725,3 +725,25 @@ object Server {
     eps = map_api_endpoints(tmp_path)["endpoints"]
     got = {(e["path"], bool(e["note"] and "mounted under /api" in e["note"])) for e in eps if e["framework"] == "http4s"}
     assert ("/api/tags", True) in got and ("/other", False) in got
+
+
+def test_prolog_pascal_ada_and_vb_readers(tmp_path):
+    got = _scan_files(tmp_path, {
+        "server.pl": ":- use_module(library(http/http_dispatch)).\n:- http_handler(root(.), home, []).\n:- http_handler(root(users/list), list, [method(get)]).\n"
+                     ":- http_handler('/items', items, [methods([get, post])]).\n:- http_handler(root(files), files, [prefix]).\n% :- http_handler(root(no), n, []).\n",
+        "App.dpr": "uses Horse;\nbegin\n  THorse.Get('/ping', Ping);\n  THorse.Post('/users/:id', Make);\n  THorse.Group.Prefix('/v1').Get('/items', Items);\n  THorse.Route('/orders').Get(List).Post(Create);\n  // THorse.Get('/no', N);\nend.\n",
+        "disp.adb": 'with AWS.Services.Dispatchers.URI;\nbegin\n   Services.Dispatchers.URI.Register\n     (H, "/disp1", CB1\'Access);\n   Services.Dispatchers.URI.Register_Default_Callback (H, CB2\'Access);\nend;\n',
+        "Controllers/UsersController.vb": 'Imports System.Web.Http\nNamespace Controllers\n    <RoutePrefix("api/users")>\n    Public Class UsersController\n        Inherits ApiController\n'
+                     '        <HttpGet>\n        <Route("")>\n        Public Function List() As IHttpActionResult\n        End Function\n'
+                     '        <HttpGet("{id}")>\n        Public Function One(id As Integer) As IHttpActionResult\n        End Function\n'
+                     '        <HttpPost>\n        <Route("make")>\n        Public Function Make() As IHttpActionResult\n        End Function\n'
+                     '        Public Function Helper() As Integer\n        End Function\n    End Class\nEnd Namespace\n',
+    })
+    assert ("swi_prolog", "ANY", "/") in got and ("swi_prolog", "GET", "/users/list") in got
+    assert ("swi_prolog", "GET", "/items") in got and ("swi_prolog", "POST", "/items") in got and ("swi_prolog", "ANY", "/files/{path}") in got
+    assert not any(p == "/no" for _f, _m, p in got)
+    assert ("horse", "GET", "/ping") in got and ("horse", "POST", "/users/{id}") in got and ("horse", "GET", "/v1/items") in got
+    assert ("horse", "GET", "/orders") in got and ("horse", "POST", "/orders") in got
+    assert ("ada_aws", "ANY", "/disp1") in got and len([x for x in got if x[0] == "ada_aws"]) == 1
+    assert ("aspnet_vb", "GET", "/api/users") in got and ("aspnet_vb", "GET", "/api/users/{id}") in got and ("aspnet_vb", "POST", "/api/users/make") in got
+    assert not any(p.endswith("helper") for _f, _m, p in got)

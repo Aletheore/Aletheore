@@ -501,14 +501,133 @@ def c_routes(text: str, rel_path: str) -> list[dict]:
     return entries
 
 
+
+# ---- Prolog: SWI-Prolog http_handler/3 --------------------------------------------------------------------------------------
+
+def prolog_routes(text: str, rel_path: str) -> list[dict]:
+    """SWI-Prolog `:- http_handler(root(users/list), Handler, [methods([get,post])])` / `http_handler('/x', ...)`. `root(a/b)` is `/a/b`,
+    `root(.)` is `/`; a `prefix` option serves everything below the path (`/x/{path}`); no method option means every method (ANY)."""
+    if "http_handler" not in text:
+        return []
+    clean = re.sub(r"/\*.*?\*/", lambda m: re.sub(r"[^\n]", " ", m.group(0)), text, flags=re.S)
+    clean = _blank_line_comments(clean, "%")
+    entries: list[dict] = []
+    for m in re.finditer(r"http_handler\(\s*(root\([^)]*\)|'[^']*'|\"[^\"]*\")\s*,", clean):
+        raw = m.group(1)
+        if raw.startswith("root("):
+            inner = raw[5:-1].strip()
+            path = "/" if inner == "." else "/" + re.sub(r"\s*/\s*", "/", inner.replace("'", ""))
+        else:
+            path = raw[1:-1]
+        end = _balanced(clean, clean.index("(", m.start()), "(", ")")
+        options = clean[m.end() : end]
+        if re.search(r"\bprefix\b", options):
+            path = path.rstrip("/") + "/{path}"
+        verbs = re.findall(r"\b(get|post|put|delete|patch|head|options)\b", (re.search(r"methods?\(\s*(\[[^\]]*\]|\w+)\s*\)", options) or [None, ""])[1])
+        for verb in (verbs or ["any"]):
+            entries.append(_entry("swi_prolog", verb.upper(), path or "/", rel_path, clean, m.start(), note=None if verbs else "no method option: every method is accepted"))
+    return entries
+
+
+# ---- Pascal / Delphi: Horse ---------------------------------------------------------------------------------------------------
+
+def pascal_routes(text: str, rel_path: str) -> list[dict]:
+    """Horse: `THorse.Get('/ping', Handler)`, `THorse.Group.Prefix('/v1').Get('/x', ..)`, `THorse.Route('/x').Get(..).Post(..)`."""
+    clean = re.sub(r"\{[^}]*\}|\(\*.*?\*\)", lambda m: re.sub(r"[^\n]", " ", m.group(0)), text, flags=re.S)
+    clean = _blank_line_comments(clean, "//")
+    if "THorse" not in clean:
+        return []
+    entries: list[dict] = []
+    for m in re.finditer(r"THorse\s*(?:\.\s*Group\s*\.\s*Prefix\s*\(\s*'([^']*)'\s*\))?\s*\.\s*(Get|Post|Put|Delete|Patch|Head|All)\s*\(\s*'([^']*)'", clean, re.I):
+        prefix = (m.group(1) or "").rstrip("/")
+        path = prefix + (m.group(3) if m.group(3).startswith("/") else "/" + m.group(3))
+        entries.append(_entry("horse", "ANY" if m.group(2).lower() == "all" else m.group(2).upper(), re.sub(r"/:(\w+)", r"/{\1}", path), rel_path, clean, m.start()))
+    for m in re.finditer(r"THorse\s*\.\s*Route\s*\(\s*'([^']*)'\s*\)((?:\s*\.\s*(?:Get|Post|Put|Delete|Patch)\s*\([^)]*\))+)", clean, re.I):
+        for verb in re.findall(r"\.\s*(Get|Post|Put|Delete|Patch)\s*\(", m.group(2), re.I):
+            entries.append(_entry("horse", verb.upper(), re.sub(r"/:(\w+)", r"/{\1}", m.group(1) if m.group(1).startswith("/") else "/" + m.group(1)), rel_path, clean, m.start()))
+    return entries
+
+
+# ---- Ada: AWS dispatchers ------------------------------------------------------------------------------------------------------
+
+def ada_routes(text: str, rel_path: str) -> list[dict]:
+    """Ada Web Server: `Services.Dispatchers.URI.Register (H, "/disp1", Callback)` (and `Register_Regexp`, listed with the regexp as its path).
+    A URI dispatcher matches the URI only, so routes are ANY."""
+    if "Dispatchers.URI" not in text:
+        return []
+    clean = _blank_line_comments(text, "--")
+    entries: list[dict] = []
+    for m in re.finditer(r"Dispatchers\s*\.\s*URI\s*\.\s*(Register|Register_Regexp)\s*\(\s*\w+\s*,\s*(?:URI\s*=>\s*)?\"([^\"]*)\"", clean):
+        regexp = m.group(1) == "Register_Regexp"
+        entries.append(_entry("ada_aws", "ANY", m.group(2) if m.group(2).startswith("/") or regexp else "/" + m.group(2), rel_path, clean, m.start(),
+                              note="registered as a regular expression, listed as written" if regexp else "AWS matches the URI only; the callback checks the method",
+                              unresolved=regexp))
+    return entries
+
+
+# ---- Visual Basic .NET: ASP.NET Web API / Core attribute routes ------------------------------------------------------------------
+
+def vb_routes(text: str, rel_path: str) -> list[dict]:
+    """Attribute routing in VB.NET: `<RoutePrefix("api/x")>` / `<Route("api/[controller]")>` before the class, `<HttpGet>`, `<HttpPost("{id}")>`,
+    `<Route("x")>`, `<AcceptVerbs("GET","POST")>` before each Function/Sub. `[controller]` is the class name without `Controller`. A method with no
+    verb and no `Route` is conventional routing (by method name), which needs WebApiConfig and is not read."""
+    if not re.search(r"<\s*(Http(Get|Post|Put|Delete|Patch)|Route|RoutePrefix|AcceptVerbs)\b", text):
+        return []
+    clean = re.sub(r"(?m)^\s*'.*$", "", text)
+    entries: list[dict] = []
+    pending: list[tuple[str, str | None, int]] = []
+    prefix, controller = "", ""
+    offset = 0
+    for line in clean.split("\n"):
+        stripped = line.strip().replace("_\r", "")
+        attrs = []
+        for name, raw in re.findall(r"<\s*(\w+)\s*(?:\(([^)]*)\))?\s*>", stripped):
+            literals = re.findall(r'"([^"]*)"', raw)
+            attrs.append((name, literals[0] if literals else None, literals))
+        for name, arg, literals in attrs:
+            pending.append((name, arg, offset))
+            if name == "AcceptVerbs":
+                pending.extend(("AcceptVerb", v, offset) for v in literals)
+        decl = re.match(r"^(?:<[^>]*>\s*)*(?:Public|Friend|Protected|Private)?\s*(?:Overrides\s+|Shared\s+|Async\s+)*(Class|Function|Sub)\s+(\w+)", stripped, re.I)
+        if decl and not (attrs and not re.search(r"\b(Class|Function|Sub)\b", re.sub(r"<[^>]*>", "", stripped), re.I)):
+            kind, name = decl.group(1).lower(), decl.group(2)
+            if kind == "class":
+                controller = re.sub(r"Controller$", "", name)
+                prefix = next((arg for n, arg, _o in pending if n in ("RoutePrefix", "Route") and arg is not None), "")
+            else:
+                verbs = [n.replace("Http", "").upper() for n, _a, _o in pending if n.startswith("Http") and n[4:].upper() in ("GET", "POST", "PUT", "DELETE", "PATCH")]
+                verbs += [a.strip().upper() for n, a, _o in pending if n == "AcceptVerb" and a]
+                routes = [arg for n, arg, _o in pending if n == "Route" and arg is not None] + \
+                         [arg for n, arg, _o in pending if n.startswith("Http") and arg]
+                if verbs or routes:
+                    for route in (routes or [""]):
+                        absolute = route.startswith("~/")
+                        parts = [p.strip("/") for p in ((""  if absolute else prefix), route[2:] if absolute else route) if p and p.strip("/")]
+                        path = "/" + "/".join(parts).replace("[controller]", controller.lower()).replace("[action]", name.lower())
+                        for verb in (verbs or ["ANY"]):
+                            entries.append({"method": verb, "path": path, "framework": "aspnet_vb", "file": rel_path,
+                                            "line": clean.count("\n", 0, offset) + 1, "handler": name, "unresolved": False, "note": None})
+            pending = []
+        elif stripped and not attrs:
+            pending = [] if not stripped.startswith("<") else pending
+        offset += len(line) + 1
+    return entries
+
+
 _BY_SUFFIX = {
     ".pl": perl_routes, ".pm": perl_routes, ".psgi": perl_routes, ".t": perl_routes, ".cr": crystal_routes, ".nim": nim_routes, ".jl": julia_routes,
     ".r": r_routes, ".hs": haskell_routes, ".ml": ocaml_routes, ".erl": erlang_routes, ".clj": clojure_routes, ".cljc": clojure_routes,
     ".cljs": clojure_routes, ".lua": lua_routes, ".zig": zig_routes, ".c": c_routes,
+    ".pas": pascal_routes, ".dpr": pascal_routes, ".pp": pascal_routes, ".lpr": pascal_routes, ".adb": ada_routes, ".ads": ada_routes, ".vb": vb_routes,
 }
 
 
 def extract_more_routes(text: str, rel_path: str, suffix: str) -> list[dict]:
     """Routes in a Perl/Crystal/Nim/Julia/R/Haskell/OCaml/Erlang/Clojure/Lua/Zig/C file, by suffix; [] for any other."""
     reader = _BY_SUFFIX.get(suffix.lower())
-    return reader(text, rel_path) if reader is not None else []
+    if reader is None:
+        return []
+    found = reader(text, rel_path)
+    if suffix.lower() == ".pl":  # `.pl` is Perl or Prolog: each reader checks for its own framework markers
+        found = found + prolog_routes(text, rel_path)
+    return found
