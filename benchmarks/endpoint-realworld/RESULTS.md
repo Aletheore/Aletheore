@@ -5,7 +5,7 @@ the share of the spec's 19 routes found with the `/api` base dropped.
 
 | | first runs (pre-fix) | now |
 |---|---|---|
-| mean loose recall | 0.41 on the added 23; first 27 in `first-run.txt` | **0.765** |
+| mean loose recall | 0.41 on the added 23; first 27 in `first-run.txt` | **0.781** |
 | implementations at 19/19 loose | 8 of 22 (added set) | **29 of 43** |
 
 Fixed from what the real repositories showed (each has a regression test in `src/tests/test_endpoints_coverage_gaps.py`):
