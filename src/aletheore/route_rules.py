@@ -278,6 +278,19 @@ RULES += [
 ]
 
 
+# Fourth batch: the frameworks the ranked sweep surfaced.
+RULES += [
+    {"framework": "alpas", "language": "kotlin", "gate": [b"dev.alpas"], "receiver": r"", "verbs": _LOWER_VERBS,
+     "group": {"names": ["group"], "prefix": {"arg": 0}}, "slash": True, "handler": 1},
+    {   # kweb: route { path("/users/{id}") { .. } } serves GET pages
+        "framework": "kweb", "language": "kotlin", "gate": [b"kweb"], "receiver": r"", "verbs": {"path": "GET"},
+        "group": None, "slash": True, "handler": 1},
+    {   # Pakyow: controller "/comments" do get "/x" do .. end end (a route given by symbol name first is not read)
+        "framework": "pakyow", "language": "ruby", "gate": [b"Pakyow"], "receiver": r"", "verbs": _LOWER_VERBS,
+        "group": {"names": ["controller", "namespace"], "prefix": {"arg": 0}}, "slash": True, "handler": 9},
+]
+
+
 def _text(node: Node, source: bytes) -> str:
     return source[node.start_byte : node.end_byte].decode(errors="replace")
 

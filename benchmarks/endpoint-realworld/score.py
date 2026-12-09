@@ -67,7 +67,10 @@ def scan(source: Path, home: Path) -> list[dict]:
         env = {**os.environ, "HOME": str(home), "PYTHONPATH": str(SRC)}
         subprocess.run([sys.executable, "-m", "aletheore.cli", "scan", str(copy), "--yes", "--no-check-vulnerabilities", "--no-check-licenses",
                         "--no-map-schema", "--no-check-static-analysis"], env=env, capture_output=True, text=True, timeout=1500)
-        return json.loads((copy / ".aletheore" / "air.json").read_text())["repository"]["api_endpoints"]["endpoints"]
+        found = json.loads((copy / ".aletheore" / "air.json").read_text())["repository"]["api_endpoints"]["endpoints"]
+        # An API contract (openapi.yaml / swagger.json) lists what a service is meant to serve, and several corpus repositories ship the
+        # RealWorld spec itself: scoring those would credit routes the application never implements. This benchmark measures reading code.
+        return [e for e in found if e.get("framework") != "openapi"]
 
 
 def main() -> int:

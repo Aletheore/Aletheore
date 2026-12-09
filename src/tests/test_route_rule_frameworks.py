@@ -800,3 +800,82 @@ public class Books {
     got = sorted((e["framework"], e["method"], e["path"]) for e in map_api_endpoints(tmp_path)["endpoints"])
     assert ("rapidoid", "GET", "/books/list") in got and ("rapidoid", "GET", "/books/{id}") in got and ("rapidoid", "POST", "/books/add") in got
     assert ("alchemy", "POST", "/hello") in got and ("alchemy", "GET", "/todos/{id}") in got
+
+
+# ---- fourth batch: the frameworks the ranked sweep surfaced ----
+SNIPPETS4 = {
+    'spock': ('Main.hs', 'import Web.Spock\nmain = runSpock 8080 $ spock cfg $ do\n  get root $ text "hi"\n  get "hello" $ text "x"\n  get ("users" <//> var) $ \\id -> text id\n  post ("users" <//> var <//> "items") $ \\id -> text id\n', [('GET', '/'), ('GET', '/hello'), ('GET', '/users/{param}'), ('POST', '/users/{param}/items')]),
+    'ihp': ('Web/Types.hs', 'module Web.Types where\ndata PostsController\n    = PostsAction\n    | NewPostAction\n    | ShowPostAction { postId :: !(Id Post) }\n    | CreatePostAction\n    | UpdatePostAction { postId :: !(Id Post) }\n    | DeletePostAction { postId :: !(Id Post) }\n    deriving (Eq, Show)\ninstance AutoRoute PostsController\n', [('GET', '/Posts'), ('GET', '/NewPost'), ('GET', '/ShowPost'), ('POST', '/CreatePost'), ('POST', '/UpdatePost'), ('DELETE', '/DeletePost')]),
+    'zotonic': ('priv/dispatch/dispatch', '[\n  {home, [], controller_template, [{template, "home.tpl"}]},\n  {article, ["article", id], controller_page, []},\n  {item, ["items", id, "edit"], controller_item, []}\n].\n', [('ANY', '/'), ('ANY', '/article/{id}'), ('ANY', '/items/{id}/edit')]),
+    'jetzig': ('src/app/views/users.zig', 'const jetzig = @import("jetzig");\npub fn index(request: *jetzig.Request) !jetzig.View { return request.render(.ok); }\npub fn get(id: []const u8, request: *jetzig.Request) !jetzig.View { return request.render(.ok); }\npub fn post(request: *jetzig.Request) !jetzig.View { return request.render(.created); }\n', [('GET', '/users'), ('GET', '/users/{id}'), ('POST', '/users')]),
+    'tokamak': ('main.zig', 'const tk = @import("tokamak");\nconst routes: []const tk.Route = &.{\n    .get("/", hello),\n    .post("/items/:id", make),\n};\n', [('GET', '/'), ('POST', '/items/{id}')]),
+    'kara': ('Home.kt', 'package kara.demo\nimport kotlin.web.*\nobject Home {\n  @Get("/")\n  class Index : Request({ })\n  @Post("/items/:id")\n  class Make : Request({ })\n}\n', [('GET', '/'), ('POST', '/items/{id}')]),
+    'xitrum': ('A.scala', 'import xitrum.Action\n@GET("articles/:id")\nclass ArticleShow extends Action { def execute() {} }\n@POST("articles")\nclass ArticleCreate extends Action { def execute() {} }\n', [('GET', '/articles/{id}'), ('POST', '/articles')]),
+    'zkweb': ('HelloController.cs', 'using ZKWeb.Web;\npublic class HelloController : IController {\n  [Action("/")] public IActionResult Index() { return null; }\n  [Action("/hello", Method = "POST")] public IActionResult Hello() { return null; }\n}\n', [('ANY', '/'), ('POST', '/hello')]),
+    'grapevine': ('Api.cs', 'using Grapevine;\n[RestResource(BasePath = "/api")]\npublic class Api {\n  [RestRoute("Get", "/test")] public void T() {}\n  [RestRoute("Post", "/items")] public void I() {}\n}\n', [('GET', '/api/test'), ('POST', '/api/items')]),
+    'simplify': ('U.cs', 'using Simplify.Web;\n[Get("/users/{id}")]\npublic class UserController : Controller { }\n[Post("/users")]\npublic class MakeController : Controller { }\n', [('GET', '/users/{id}'), ('POST', '/users')]),
+    'cutelyst': ('users.h', '#include <Cutelyst/Controller>\nclass Users : public Controller {\n  C_NAMESPACE("users")\n  C_ATTR(list, :Path :AutoArgs)\n  C_ATTR(show, :Path(\'/u\') :GET)\n  C_ATTR(make, :Local :POST)\n};\n', [('ANY', '/users'), ('GET', '/u'), ('POST', '/users/make')]),
+    'frappe': ('apps/myapp/myapp/api.py', 'import frappe\n@frappe.whitelist()\ndef get_data():\n    return 1\n@frappe.whitelist(methods=["POST"])\ndef make(x):\n    return x\n', [('ANY', '/api/method/myapp.api.get_data'), ('POST', '/api/method/myapp.api.make')]),
+    'marten': ('src/routes.cr', 'Marten.routes.draw do\n  path "/", HomeHandler, name: "home"\n  path "/articles/<id:int>", Articles::ShowHandler, name: "show"\n  path "/nested", NESTED, name: "n"\nend\n', [('ANY', '/'), ('ANY', '/articles/{id}')]),
+    'spidergazelle': ('src/controllers/w.cr', 'class Welcome < Application\n  base "/api"\n  @[AC::Route::GET("/")]\n  def index\n  end\n  @[AC::Route::POST("/items/:id")]\n  def make\n  end\nend\n', [('GET', '/api'), ('POST', '/api/items/{id}')]),
+    'coast': ('src/server.clj', '(ns server (:require [coast]))\n(def routes (coast/routes [:get "/" ::index]\n  [:post "/items/:id" ::make]))\n', [('GET', '/'), ('POST', '/items/{id}')]),
+    'kelp': ('lib/MyApp.pm', "package MyApp;\nuse Kelp::Base;\nsub build {\n  my $self = shift;\n  my $r = $self->routes;\n  $r->add('/hello', 'hello');\n  $r->add([POST => '/items/:id'], 'make');\n}\n", [('ANY', '/hello'), ('POST', '/items/{id}')]),
+    'volt': ('app/main/config/routes.rb', 'client "/about", action: "about"\nclient "/blog/{{ id }}", view: "blog/show"\nget "/api/x", controller: "x"\n', [('GET', '/about'), ('GET', '/blog/{id}'), ('GET', '/api/x')]),
+    'alpas': ('routes.kt', 'import dev.alpas.routing.*\nfun Router.addRoutes() {\n  get("/") { "x" }\n  group("/api") {\n    post("/items") { "y" }\n  }\n}\n', [('GET', '/'), ('POST', '/api/items')]),
+    'kweb': ('App.kt', 'import kweb.*\nfun main() { Kweb(port = 8080) { doc ->\n  doc.body { route {\n    path("/users/{id}") { params -> }\n    path("/") { }\n  } }\n} }\n', [('GET', '/users/{id}'), ('GET', '/')]),
+    'pakyow': ('app.rb', 'Pakyow.app :x do\n  controller "/comments" do\n    get "/recent" do\n      send "x"\n    end\n    post "/" do\n      send "y"\n    end\n  end\nend\n', [('GET', '/comments/recent'), ('POST', '/comments')]),
+    'openapi': ('openapi.yaml', 'openapi: 3.0.0\ninfo: {title: t, version: "1"}\nservers:\n  - url: https://api.example.com/v1\npaths:\n  /users:\n    get: {operationId: listUsers}\n    post: {operationId: makeUser}\n  /users/{id}:\n    delete: {operationId: rm}\n', [('GET', '/v1/users'), ('POST', '/v1/users'), ('DELETE', '/v1/users/{id}')]),
+}
+
+
+@pytest.mark.parametrize("name", sorted(SNIPPETS4))
+def test_fourth_batch_every_documented_route_is_found(tmp_path, name):
+    rel, content, expected = SNIPPETS4[name]
+    path = tmp_path / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content)
+    got = {(e["method"], e["path"]) for e in map_api_endpoints(tmp_path)["endpoints"]}
+    assert {(m, p) for m, p in expected} <= got, (name, sorted({(m, p) for m, p in expected} - got))
+
+
+def test_ihp_autoroute_routes_say_they_come_from_the_naming_convention(tmp_path):
+    rel, content, _ = SNIPPETS4["ihp"]
+    (tmp_path / "Web").mkdir()
+    (tmp_path / rel).write_text(content)
+    eps = [e for e in map_api_endpoints(tmp_path)["endpoints"] if e["framework"] == "ihp"]
+    assert eps and all(e["unresolved"] and "convention" in e["note"] for e in eps)
+
+
+def test_openapi_contract_base_path_swagger2_and_unparseable_files(tmp_path):
+    (tmp_path / "swagger.json").write_text('{"swagger": "2.0", "basePath": "/api/v2", "paths": {"/pets": {"get": {}, "post": {}}, "/pets/{id}": {"delete": {}}}}')
+    (tmp_path / "openapi.yaml").write_text("this: is: not: [valid")
+    (tmp_path / "openapi-other.json").write_text('{"info": {}}')
+    got = sorted((e["method"], e["path"]) for e in map_api_endpoints(tmp_path)["endpoints"] if e["framework"] == "openapi")
+    assert got == [("DELETE", "/api/v2/pets/{id}"), ("GET", "/api/v2/pets"), ("POST", "/api/v2/pets")]
+
+
+def test_rage_routes_are_read_by_the_rails_reader(tmp_path):
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config" / "routes.rb").write_text('Rage.routes.draw do\n  get "/users", to: "users#index"\n  namespace :api do\n    post "/items", to: "items#create"\n  end\nend\n')
+    got = {(e["method"], e["path"].lstrip("/")) for e in map_api_endpoints(tmp_path)["endpoints"]}  # the Rails reader's paths may be relative
+    assert got == {("GET", "users"), ("POST", "api/items")}
+
+
+def test_sihl_named_routes_take_the_scope_of_the_choose_that_lists_them(tmp_path):
+    (tmp_path / "routes.ml").write_text('''module Site = struct
+  let hello = Sihl.Web.get "" Handler.Page.hello
+end
+module Api = struct
+  let hello = Sihl.Web.get "" Handler.Api.hello
+  let make = Sihl.Web.post "/items" Handler.Api.make
+end
+let router =
+  Sihl.Web.(
+    choose
+      [ choose ~middlewares:[] [ Site.hello ]
+      ; choose ~scope:"/api" ~middlewares:[] [ Api.hello; Api.make ]
+      ; Sihl.Web.get "/health" Handler.health
+      ])
+''')
+    got = sorted((e["method"], e["path"]) for e in map_api_endpoints(tmp_path)["endpoints"])
+    assert got == [("GET", "/"), ("GET", "/api"), ("GET", "/health"), ("POST", "/api/items")]

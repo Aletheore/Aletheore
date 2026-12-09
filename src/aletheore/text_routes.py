@@ -397,3 +397,115 @@ def extract_alchemy_routes(text: str, rel_path: str) -> list[dict]:
         entries.append({"method": m.group(1), "path": re.sub(r"/:(\w+)", r"/{\1}", m.group(2)), "framework": "alchemy", "file": rel_path,
                         "line": clean.count("\n", 0, m.start()) + 1, "handler": "method", "unresolved": False, "note": None})
     return entries
+
+
+# ---- attribute / annotation routes: Kara, Xitrum, ZKWeb, Grapevine, Simplify.Web, Cutelyst, Frappe -----------------------------
+
+def _no_comments(text: str) -> str:
+    return re.sub(r"/\*.*?\*/|//[^\n]*", lambda m: re.sub(r"[^\n]", " ", m.group(0)), text, flags=re.S)
+
+
+def _entry_at(framework: str, method: str, path: str, rel_path: str, clean: str, offset: int, handler: str = "unknown",
+              note: str | None = None, unresolved: bool = False) -> dict:
+    return {"method": method, "path": path if path.startswith("/") else "/" + path, "framework": framework, "file": rel_path,
+            "line": clean.count("\n", 0, offset) + 1, "handler": handler, "unresolved": unresolved, "note": note}
+
+
+def extract_kara_routes(text: str, rel_path: str) -> list[dict]:
+    """Kara (Kotlin): `@Get("/")` / `@Post("/x")` / `@Route(...)` on a route class (a path `:id` is read as `{id}`)."""
+    if "kara" not in text:
+        return []
+    clean = _no_comments(text)
+    return [_entry_at("kara", m.group(1).upper(), re.sub(r":(\w+)", r"{\1}", m.group(2)), rel_path, clean, m.start())
+            for m in re.finditer(r'@(Get|Post|Put|Delete|Patch)\(\s*"(/[^"]*)"', clean)]
+
+
+def extract_dotnet_attribute_routes(text: str, rel_path: str) -> list[dict]:
+    """C# attribute routes outside ASP.NET: ZKWeb `[Action("/hello", Method = "GET")]`, Grapevine `[RestRoute("Get", "/api/x")]` under
+    `[RestResource(BasePath = "/api")]`, Simplify.Web `[Get("/users/{id}")]` on a controller class."""
+    clean = _no_comments(text)
+    entries: list[dict] = []
+    if "ZKWeb" in clean:
+        for m in re.finditer(r'\[Action\(\s*"([^"]*)"(?:[^\]]*?Method\s*=\s*"(\w+)")?', clean):
+            entries.append(_entry_at("zkweb", (m.group(2) or "ANY").upper(), m.group(1), rel_path, clean, m.start()))
+    if "RestRoute" in clean:
+        base = re.search(r'\[RestResource\([^\]]*?BasePath\s*=\s*"([^"]*)"', clean)
+        for m in re.finditer(r'\[RestRoute\(\s*(?:(?:HttpMethod\.)?"?(\w+)"?\s*,\s*)?"([^"]*)"', clean):
+            path = "/" + "/".join(x.strip("/") for x in ((base.group(1) if base else ""), m.group(2)) if x and x.strip("/"))
+            entries.append(_entry_at("grapevine", (m.group(1) or "ANY").upper(), path, rel_path, clean, m.start()))
+    if "Simplify.Web" in clean:
+        for m in re.finditer(r'\[(Get|Post|Put|Delete|Patch)\(\s*"([^"]*)"\s*\)\]', clean):
+            entries.append(_entry_at("simplify_web", m.group(1).upper(), m.group(2), rel_path, clean, m.start()))
+    return entries
+
+
+def extract_cutelyst_routes(text: str, rel_path: str) -> list[dict]:
+    """Cutelyst (C++, Catalyst's design): `C_ATTR(list, :Path('/users') :Args(0))`, `:Local`, `:Global`; the controller's namespace is its
+    `C_NAMESPACE("users")` (none: the class name, lower-cased, without `Controller`). `:Chained` actions are listed unresolved."""
+    if "C_ATTR" not in text:
+        return []
+    clean = _no_comments(text)
+    ns = re.search(r'C_NAMESPACE\(\s*"([^"]*)"\s*\)', clean)
+    cls = re.search(r"\bclass\s+(?:\w+\s+)?(\w+)\s*:\s*public\s+Controller\b", clean)
+    namespace = ns.group(1) if ns else (re.sub(r"Controller$", "", cls.group(1)).lower() if cls else "")
+    if namespace.lower() == "root":
+        namespace = ""
+    entries: list[dict] = []
+    for m in re.finditer(r"C_ATTR\(", clean):
+        end = _balanced(clean, m.end() - 1, "(", ")")
+        inner = clean[m.end() : end - 1]
+        if "," not in inner:
+            continue
+        name, attrs = (x.strip() for x in inner.split(",", 1))
+        found = re.findall(r":\s*(\w+)(?:\(([^)]*)\))?", attrs)
+        kinds = {k for k, _v in found}
+        verbs = [k.upper() for k, _v in found if k.upper() in ("GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS")]
+        path = None
+        if "Path" in kinds:
+            arg = next((v for k, v in found if k == "Path"), "").strip("'\" ")
+            path = arg if arg.startswith("/") else "/".join(p for p in (namespace, arg) if p)
+        elif "Local" in kinds:
+            path = "/".join(p for p in (namespace, name) if p)
+        elif "Global" in kinds:
+            path = name
+        chained = "Chained" in kinds
+        if chained:
+            part = next((v for k, v in found if k == "PathPart"), name).strip("'\" ")
+            path = "/".join(p for p in (namespace, part) if p)
+        if path is None:
+            continue
+        for method in (verbs or ["ANY"]):
+            entries.append(_entry_at("cutelyst", method, path or "/", rel_path, clean, m.start(), name,
+                                     "a chained action: its real path composes with the actions it chains to" if chained else None, chained))
+    return entries
+
+
+def extract_frappe_routes(text: str, rel_path: str) -> list[dict]:
+    """Frappe: a function decorated `@frappe.whitelist(...)` is served at `/api/method/<dotted module path>.<function>`. The dotted
+    module path is taken from the file's location (without a leading `apps/<app>/`), so each route says it is inferred."""
+    if "frappe.whitelist" not in text:
+        return []
+    parts = [p for p in rel_path.replace("\\", "/").rsplit(".", 1)[0].split("/") if p]
+    if len(parts) > 2 and parts[0] == "apps":
+        parts = parts[2:]
+    if parts and parts[-1] == "__init__":
+        parts = parts[:-1]
+    module = ".".join(parts)
+    clean = re.sub(r"(?m)^\s*#.*$", "", text)
+    entries: list[dict] = []
+    for m in re.finditer(r"^@frappe\.whitelist\(([^)]*)\)\s*\n(?:@[^\n]*\n)*def\s+(\w+)\s*\(", clean, re.M):
+        methods = re.search(r"methods\s*=\s*\[([^\]]*)\]", m.group(1))
+        verbs = [v.upper() for v in re.findall(r"[\"'](\w+)[\"']", methods.group(1))] if methods else []
+        for verb in (verbs or ["ANY"]):
+            entries.append(_entry_at("frappe", verb, f"/api/method/{module}.{m.group(2)}", rel_path, clean, m.start(), m.group(2),
+                                     "the module path is inferred from the file location", True))
+    return entries
+
+
+def extract_xitrum_routes(text: str, rel_path: str) -> list[dict]:
+    """Xitrum (Scala): `@GET("articles/:id")` / `@POST(..)` on an action class; `:id` is read as `{id}`."""
+    if "xitrum" not in text:
+        return []
+    clean = _no_comments(text)
+    return [_entry_at("xitrum", m.group(1), re.sub(r":(\w+)", r"{\1}", m.group(2)), rel_path, clean, m.start())
+            for m in re.finditer(r'@(GET|POST|PUT|DELETE|PATCH|OPTIONS)\(\s*"([^"]*)"', clean)]

@@ -77,6 +77,15 @@ T+=[("SWI-Prolog_swipl-devel","","swi_prolog",r"^\s*:-\s*http_handler\(",(".pl",
    ("HashLoad_horse","","horse",r"THorse\s*\.\s*(?:Get|Post|Put|Delete|Patch|Head|All)\s*\(\s*'",(".pas",".dpr",".lpr")),
    ("AdaCore_aws","","ada_aws",r"Dispatchers\s*\.\s*URI\s*\.\s*Register(?:_Regexp)?\s*\(",(".adb",)),
    ("alexandreomiranda_VBNetWebAPI","","aspnet_vb",r"<\s*Http(?:Get|Post|Put|Delete|Patch)\b",(".vb",))]
+T+=[("agrafix_Spock","","spock",r'^\s*(?:get|post|put|delete|patch)\s+(?:\(|"|root)',(".hs",)),
+   ("jetzig-framework_jetzig","","jetzig",r"^pub\s+fn\s+(?:index|get|new|edit|post|put|patch|delete)\s*\(",(".zig",)),
+   ("cztomsik_tokamak","","tokamak",r'\.\s*(?:get|post|put|delete|patch)\s*\(\s*"/',(".zig",)),
+   ("TinyMission_kara","","kara",r'@(?:Get|Post|Put|Delete)\(\s*"/',(".kt",)),
+   ("xitrum-framework_xitrum","","xitrum",r'@(?:GET|POST|PUT|DELETE|PATCH)\(\s*"',(".scala",)),
+   ("cutelyst_cutelyst","","cutelyst",r"C_ATTR\(",(".h",".cpp")),
+   ("coast-framework_coast","","coast",r'\[\s*:(?:get|post|put|delete|patch)\s+"/',(".clj",".cljc")),
+   ("Kelp-framework_Kelp","","kelp",r"(?:add_route|->\s*add)\s*\(\s*(?:\[\s*\w+\s*=>\s*)?['\"]/",(".pm",".t",".pl")),
+   ("oxidizing_sihl","","sihl",r'Sihl\.Web\.(?:get|post|put|delete|patch|options|head|all)\s+"',(".ml",))]
 only=set(sys.argv[1:])
 for d,sub,fw,rx,suf in T:
     if only and fw not in only: continue

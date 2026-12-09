@@ -201,14 +201,26 @@ against 58, Fullmoon 83 against 110, Opium 17 against 17, HappyX 122 against 126
 against 3, wfrest 104 against 103, cinatra 142 against 218, Alchemy 3 against 3 (the grep over- and under-counts both ways: read the pairs).
 Real code corrected two readers (Rapidoid and Alchemy declare routes with annotations, not the call form I had first written).
 
-Frameworks the ranking surfaced that are **not** read, by name: IHP (Haskell, routes derived from controller types), Spock (Haskell), Zotonic,
-Nitrogen (Erlang), Sihl, Tapak (OCaml), Jetzig, Tokamak (Zig), Kara, Alpas, kweb (Kotlin), Grapevine, Simplify.Web, ZKWeb (C#), Xitrum (Scala),
-Cutelyst (C++, Catalyst-style attributes), Marten, Spider-Gazelle (Crystal), Luya, Blink (PHP), Volt, Pakyow, Rage (Ruby), Kelp, Yancy (Perl), Biff,
-Coast (Clojure), Genie plugins, Criollo (Objective-C, written but unchecked on a real project), Frappe (Python, whitelisted methods), Connexion
-(OpenAPI-driven) and several below 500 stars. Several of these are UI or CMS frameworks, not route-declaring ones.
+### The named list, built
+Every framework that list named and that declares routes in source is now read, each run on a real project: Spock 122 (grep 184), Zotonic dispatch
+files 137 against 140, Jetzig file-based views 32 against 42, Tokamak 15 against 17, Kara 24 of 24, Xitrum 24 of 24, ZKWeb 16 against 27, Grapevine
+(attribute routes, README example only), Simplify.Web (snippet only), Cutelyst 322 against 377, Frappe 836 `@frappe.whitelist` routes (each marked
+inferred: the module path is taken from the file location), Marten 19 against 22, Spider-Gazelle 5 against 11, Coast 18 of 18, Kelp 194 against 240,
+Volt 84 against 58, Alpas 32 against 54, kweb 7 against 10, Pakyow 64 against 187, Sihl 8 of 8, and IHP's AutoRoute (101 routes from naming, all
+marked unresolved: the path is the constructor name, not a literal). Rage needed nothing: the Rails reader already reads `Rage.routes.draw`.
+Not built because the source holds nothing to read: Blink and Nitrogen (module-name conventions), Luya (Yii URL rules mixed with config), Tapak
+(typed routes I could not find a real example of), Yancy (schema-driven).
+
+**OpenAPI/Swagger contracts** (`contract_routes.py`, which also covers Connexion's spec-first apps) are read as endpoints labelled `openapi`, with a
+note that they come from the contract. They are excluded from this benchmark on purpose: several corpus repositories ship the RealWorld spec, so
+counting the contract credited routes the code never implemented (`gominchao` showed 17 of 19 instead of its real 6). The benchmark's numbers are
+unchanged by it.
+
+A check that did not hold up: normalising Rails paths to start with `/` (the Rage test showed `api/items`) broke fourteen existing tests, because that
+reader deliberately emits relative paths and its consumers normalise. I reverted it and left the convention alone.
 
 ### What is still not read
-- The frameworks named just above, and every framework below the top of those rankings or not on GitHub.
+- Every framework below the top of those rankings or not on GitHub, and the ones above that declare nothing in source.
 - Servant `NamedRoutes` records and Catalyst `:Chained` chains that live in other files; Scala (Play sird, Scalatra, Akka) mounts beyond the one-mount
   http4s case; Ratpack mounts written other than `prefix(..) { chain(registry.get(X)) }` / `new X()`.
 - Languages with no web-framework reader: COBOL, Fortran, shell, assembly.

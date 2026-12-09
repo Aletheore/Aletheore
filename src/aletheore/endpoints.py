@@ -5,9 +5,11 @@ from pathlib import Path
 from tree_sitter import Node, Parser
 
 from aletheore.route_rules import RULES, extract_with_rules
+from aletheore.contract_routes import extract_openapi_routes, is_contract_file
 from aletheore.convention_routes import extract_cakephp_routes, extract_vapor_route_table, extract_yii2_routes
-from aletheore.more_text_routes import _BY_SUFFIX as _MORE_ROUTE_SUFFIXES, extract_more_routes, yesod_routes
-from aletheore.text_routes import (extract_cpp_routes, extract_dart_shelf, extract_groovy_ratpack, extract_alchemy_routes, extract_nutz_routes, extract_rapidoid_routes, extract_scala_dsl_routes,
+from aletheore.more_text_routes import _BY_SUFFIX as _MORE_ROUTE_SUFFIXES, extract_more_routes, volt_routes, yesod_routes, zotonic_routes
+from aletheore.text_routes import (extract_cpp_routes, extract_dart_shelf, extract_groovy_ratpack, extract_alchemy_routes, extract_cutelyst_routes, extract_dotnet_attribute_routes, extract_frappe_routes, extract_kara_routes,
+                                   extract_nutz_routes, extract_xitrum_routes, extract_rapidoid_routes, extract_scala_dsl_routes,
                                    extract_webpy_routes, groovy_ratpack_mounts)
 from aletheore.scanner.graph import (
     CSHARP_LANGUAGE,
@@ -6234,6 +6236,8 @@ def map_api_endpoints(
             tree = parsers["py"].parse(source)
             if b"web.application" in source or b"import web" in source:
                 endpoints.extend(extract_webpy_routes(source.decode(errors="replace"), rel_path))
+            if b"frappe.whitelist" in source:
+                endpoints.extend(extract_frappe_routes(source.decode(errors="replace"), rel_path))
             endpoints.extend(extract_with_rules(tree.root_node, source, rel_path, "python"))
             def flask_key_for(name, _r=tree.root_node, _s=source, _p=path, _rel_path=rel_path):
                 # the blueprint a name in THIS file stands for: its own definition, or the one it imports
@@ -6382,12 +6386,17 @@ def map_api_endpoints(
                 continue
             tree = parsers["rb"].parse(source)
             endpoints.extend(_extract_rails_routes(tree.root_node, source, rel_path))
+            if re.search(rb"^\s*client\s+[\"']/", source, re.M):  # Volt keeps its routes in the same file name
+                endpoints.extend(volt_routes(source.decode(errors="replace"), rel_path))
         elif suffix == ".rb":
             source = read_bytes_or_none(path)
-            if source is None or (b"sinatra" not in source.lower() and b"Grape" not in source):
+            if source is None or (b"sinatra" not in source.lower() and b"Grape" not in source and b"Pakyow" not in source
+                                  and b"Volt" not in source):
                 continue
             tree = parsers["rb"].parse(source)
             endpoints.extend(extract_with_rules(tree.root_node, source, rel_path, "ruby"))
+            if b"Volt" in source:
+                endpoints.extend(volt_routes(source.decode(errors="replace"), rel_path))
             if b"Grape" in source:
                 endpoints.extend(_extract_grape_routes(tree.root_node, source, rel_path))
             if b"sinatra" in source.lower():
@@ -6417,6 +6426,8 @@ def map_api_endpoints(
             source = read_bytes_or_none(path)
             if source is None:
                 continue
+            if b"ZKWeb" in source or b"RestRoute" in source or b"Simplify.Web" in source:
+                endpoints.extend(extract_dotnet_attribute_routes(source.decode(errors="replace"), rel_path))
             tree = parsers["cs"].parse(source)
             endpoints.extend(extract_with_rules(tree.root_node, source, rel_path, "csharp"))
             endpoints.extend(_extract_aspnet_attribute_routes(tree.root_node, source, rel_path))
@@ -6436,6 +6447,18 @@ def map_api_endpoints(
                 continue
             if any(marker in source for marker in (b"httplib", b"CROW_ROUTE", b"ENDPOINT", b"Pistache", b"Routes::", b"drogon", b"Drogon", b"wfrest", b"cinatra")):
                 endpoints.extend(extract_cpp_routes(source.decode(errors="replace"), rel_path))
+            if b"C_ATTR" in source:
+                endpoints.extend(extract_cutelyst_routes(source.decode(errors="replace"), rel_path))
+        elif path.name == "dispatch" and path.parent.name == "dispatch":
+            source = read_bytes_or_none(path)
+            if source is None:
+                continue
+            endpoints.extend(zotonic_routes(source.decode(errors="replace"), rel_path))
+        elif is_contract_file(path.name):
+            source = read_bytes_or_none(path)
+            if source is None:
+                continue
+            endpoints.extend(extract_openapi_routes(source.decode(errors="replace"), rel_path))
         elif (path.name == "routes" and path.parent.name == "config") or suffix == ".yesodroutes":
             source = read_bytes_or_none(path)
             if source is None:
@@ -6470,6 +6493,8 @@ def map_api_endpoints(
                 continue
             if b"org.http4s" in source or b"sird" in source:
                 endpoints.extend(_extract_scala_routes(source.decode(errors="replace"), rel_path, scala_mounts))
+            if b"xitrum" in source:
+                endpoints.extend(extract_xitrum_routes(source.decode(errors="replace"), rel_path))
             if b"org.scalatra" in source or b"akka.http" in source or b"pekko.http" in source:
                 endpoints.extend(extract_scala_dsl_routes(source.decode(errors="replace"), rel_path))
         elif suffix in (".ex", ".exs"):
@@ -6487,6 +6512,8 @@ def map_api_endpoints(
             tree = parsers["kt"].parse(source)
             endpoints.extend(extract_with_rules(tree.root_node, source, rel_path, "kotlin"))
             endpoints.extend(_extract_ktor_routes(tree.root_node, source, rel_path))
+            if b"kara" in source and (b"@Get(" in source or b"@Post(" in source):
+                endpoints.extend(extract_kara_routes(source.decode(errors="replace"), rel_path))
             if b"ws.rs" in source:
                 endpoints.extend(_extract_kotlin_jaxrs_routes(
                     tree.root_node, source, rel_path, jaxrs_application_path, jaxrs_ambiguous_application_path, jaxrs_constants))

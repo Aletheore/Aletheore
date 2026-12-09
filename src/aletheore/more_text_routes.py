@@ -92,6 +92,9 @@ def perl_routes(text: str, rel_path: str) -> list[dict]:
             entries.append(_entry("mojolicious", m.group(2).upper(), m.group(3), rel_path, clean, m.start(),
                                   note="this file also groups routes (`->any('/x')`, `under`); a group prefix is not in this path" if grouped else None, unresolved=grouped))
     entries += catalyst_routes(text, rel_path)
+    if re.search(r"\bKelp\b", clean):
+        for m in re.finditer(r"""(?:add_route|->\s*add)\s*\(\s*(?:\[\s*(\w+)\s*=>\s*)?['"](/[^'"]*)['"]""", clean):
+            entries.append(_entry("kelp", (m.group(1) or "ANY").upper(), re.sub(r"/:(\w+)", r"/{\1}", m.group(2)), rel_path, clean, m.start()))
     if re.search(r"\bDancer2?\b", clean):
         prefix, pos = "", 0
         statements = sorted([(m.start(), "prefix", m) for m in re.finditer(r"""^\s*prefix\s+['"]([^'"]*)['"]\s*;""", clean, re.M)] +
@@ -153,6 +156,17 @@ def crystal_routes(text: str, rel_path: str) -> list[dict]:
     if re.search(r'require\s+"kemal"|Lucky|Kemal', clean):
         for m in re.finditer(rf"""^\s*(get|post|put|delete|patch|options|ws)\s+(?:\(\s*)?"(/[^"]*)"(?!\s*,\s*\w+\s*,)""", clean, re.M):
             entries.append(_entry("kemal", "GET" if m.group(1) == "ws" else m.group(1).upper(), m.group(2), rel_path, clean, m.start()))
+    if "Marten" in clean or "marten" in clean.lower():
+        for m in re.finditer(r'^\s*path\s+"(/[^"]*)"\s*,\s*([A-Z][\w:]*)(?:\s*,|\s*$)', clean, re.M):
+            if m.group(2).isupper():
+                continue  # a nested route map held in a constant: its prefix is not followed
+            entries.append(_entry("marten", "ANY", re.sub(r"<(\w+)(?::\w+)?>", r"{\1}", m.group(1)), rel_path, clean, m.start(), m.group(2),
+                                  "a Marten route binds a path to a handler; the handler decides which methods answer"))
+    if "AC::Route" in clean or "ACA::Route" in clean:
+        base = re.search(r'^\s*base\s+"(/[^"]*)"', clean, re.M)
+        for m in re.finditer(r'@\[\s*(?:AC|ACA)::Route::(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\(\s*"([^"]*)"', clean):
+            path = "/".join(x.strip("/") for x in ((base.group(1) if base else ""), m.group(2)) if x and x.strip("/"))
+            entries.append(_entry("spider_gazelle", m.group(1), re.sub(r"/:(\w+)", r"/{\1}", "/" + path), rel_path, clean, m.start()))
     if "Amber" in clean or re.search(r"^\s*routes\s+:\w+", clean, re.M):
         scope, offsets = [], []
         for m in re.finditer(r'^\s*routes\s+:(\w+)(?:\s*,\s*"([^"]*)")?\s*do', clean, re.M):
@@ -227,11 +241,65 @@ def r_routes(text: str, rel_path: str) -> list[dict]:
 
 # ---- Haskell: Scotty, Yesod --------------------------------------------------------------------------------------------------
 
+
+# ---- Haskell Spock --------------------------------------------------------------------------------------------------------
+
+def _spock_path(expr: str) -> str | None:
+    """`"users" <//> var <//> "items"` -> `users/{param}/items`; `root` -> ``; None for anything else."""
+    parts: list[str] = []
+    for piece in (x.strip() for x in expr.strip().strip("()").split("<//>")):
+        literal = re.fullmatch(r'"([^"]*)"', piece)
+        if literal:
+            parts.append(literal.group(1))
+        elif piece == "var":
+            parts.append("{param}")
+        elif piece == "root":
+            continue
+        else:
+            return None
+    return "/".join(parts)
+
+
+def spock_routes(clean: str, rel_path: str) -> list[dict]:
+    entries: list[dict] = []
+    for m in re.finditer(r'^\s*(get|post|put|delete|patch|head|options|hookRoute)\s+(\(.*?\)|"[^"]*"|root)\s*\$', clean, re.M):
+        if m.group(1) == "hookRoute":
+            continue
+        path = _spock_path(m.group(2))
+        if path is not None:
+            entries.append(_entry("spock", m.group(1).upper(), "/" + path, rel_path, clean, m.start()))
+    return entries
+
+
+# ---- Haskell IHP (AutoRoute) ------------------------------------------------------------------------------------------------
+
+def ihp_routes(clean: str, rel_path: str) -> list[dict]:
+    """IHP's AutoRoute: for `data PostsController = PostsAction | ShowPostAction { postId :: !(Id Post) } | CreatePostAction ...` with
+    `instance AutoRoute PostsController`, each constructor `XAction` is served at `/X`; `Create*`/`Update*` answer POST (Update also PATCH),
+    `Delete*` DELETE, anything else GET, and record fields are query parameters. The convention, not a literal path in the file."""
+    entries: list[dict] = []
+    for inst in re.finditer(r"instance\s+AutoRoute\s+(\w+)", clean):
+        data = re.search(rf"data\s+{re.escape(inst.group(1))}\s*=((?:[^\n]*\n(?:[ \t]+[^\n]*\n)*)?)", clean)
+        if data is None:
+            continue
+        for ctor in re.finditer(r"\b([A-Z]\w*?)Action\b", data.group(1)):
+            name = ctor.group(1)
+            verbs = ["POST"] if name.startswith("Create") else ["POST", "PATCH"] if name.startswith("Update") else ["DELETE"] if name.startswith("Delete") else ["GET"]
+            for verb in verbs:
+                entries.append(_entry("ihp", verb, "/" + name, rel_path, clean, data.start(), name + "Action",
+                                      "AutoRoute's naming convention: the path is the action name, and record fields are query parameters", True))
+    return entries
+
+
 def haskell_routes(text: str, rel_path: str) -> list[dict]:
     clean = _blank_line_comments(text, "--")
     entries: list[dict] = []
     if "Servant" in clean and ":>" in clean:
         entries += servant_routes(text, rel_path)
+    if "Web.Spock" in clean:
+        entries += spock_routes(clean, rel_path)
+    if "AutoRoute" in clean:
+        entries += ihp_routes(clean, rel_path)
     if "Web.Scotty" in clean:
         for m in re.finditer(rf'^\s*(get|post|put|delete|patch|options)\s+"(/[^"]*)"', clean, re.M):
             entries.append(_entry("scotty", m.group(1).upper(), re.sub(r"/:(\w+)", r"/{\1}", m.group(2)), rel_path, clean, m.start()))
@@ -371,8 +439,42 @@ def servant_routes(text: str, rel_path: str) -> list[dict]:
 
 # ---- OCaml: Dream -------------------------------------------------------------------------------------------------------------
 
+def _sihl_routes(clean: str, rel_path: str) -> list[dict]:
+    """Sihl: `Sihl.Web.get "/x" handler`, bound to a name (`let hello = Sihl.Web.get "" Handler.hello`) and placed by
+    `Sihl.Web.choose ~scope:"/api" [ Api.hello ]`, or written inline in the list. A route's scope is the `~scope` of the `choose` whose list
+    holds it (by name or by position); a name no scope lists keeps its own path."""
+    routes = []  # (name | None, start, verb, path)
+    for m in re.finditer(r'(?:let\s+(\w+)\s*=\s*)?Sihl\.Web\.(get|post|put|delete|patch|options|head|all)\s+"([^"]*)"', clean):
+        routes.append((m.group(1), m.start(), m.group(2), m.group(3)))
+    if not routes:
+        return []
+    scopes = []  # (list start, list end, scope)
+    for m in re.finditer(r'choose\s*((?:~\w+:(?:"[^"]*"|\[[^\]]*\]|\w+(?:\.\w+)*)\s*)*)\[', clean):
+        scope = re.search(r'~scope:"([^"]*)"', m.group(1))
+        if scope:
+            start = m.end() - 1
+            scopes.append((start, _balanced(clean, start, "[", "]"), scope.group(1)))
+    entries: list[dict] = []
+    for name, start, verb, path in routes:
+        prefixes = [sc for a, b, sc in sorted(scopes) if a < start < b]
+        if name is not None:
+            modules = [m for m in re.finditer(r"module\s+(\w+)\s*=\s*struct", clean) if m.start() < start]
+            owner = modules[-1].group(1) if modules else None  # the nearest module opened before it: `Api.hello`, not `Site.hello`
+            reference = rf"\b{re.escape(owner)}\.{re.escape(name)}(?![\w])" if owner else rf"(?<![\w.]){re.escape(name)}(?![\w])"
+            for a, b, sc in sorted(scopes):
+                if re.search(reference, clean[a:b]):
+                    prefixes.append(sc)
+        full = "/" + "/".join(p.strip("/") for p in (*prefixes, path) if p and p.strip("/"))
+        entries.append(_entry("sihl", "ANY" if verb == "all" else verb.upper(), full, rel_path, clean, start))
+    return entries
+
+
 def ocaml_routes(text: str, rel_path: str) -> list[dict]:
     clean = re.sub(r"\(\*.*?\*\)", lambda m: re.sub(r"[^\n]", " ", m.group(0)), text, flags=re.S)
+    if "Sihl" in clean:
+        sihl = _sihl_routes(clean, rel_path)
+        if sihl:
+            return sihl
     if "Opium" in clean or "App.get" in clean:
         found = [_entry("opium", "ANY" if m.group(1) == "all" else m.group(1).upper(), m.group(2), rel_path, clean, m.start())
                  for m in re.finditer(r'\bApp\.(get|post|put|delete|patch|options|head|all)\s+"(/[^"]*)"', clean)]
@@ -436,6 +538,9 @@ def clojure_routes(text: str, rel_path: str) -> list[dict]:
             entries.append(_entry("compojure", m.group(1), re.sub(r"/:(\w+)", r"/{\1}", (prefix + m.group(2)) or "/"), rel_path, clean, m.start()))
     if "reitit" in clean:
         entries += _reitit(clean, rel_path)
+    if "coast" in clean:
+        for m in re.finditer(r'\[\s*:(get|post|put|delete|patch|head|options)\s+"(/[^"]*)"', clean):
+            entries.append(_entry("coast", m.group(1).upper(), re.sub(r"/:(\w+)", r"/{\1}", m.group(2)), rel_path, clean, m.start()))
     if "pedestal" in clean:
         for m in re.finditer(r'\[\s*"(/[^"]*)"\s+:(get|post|put|delete|patch|head|options|any)\b', clean):
             entries.append(_entry("pedestal", "ANY" if m.group(2) == "any" else m.group(2).upper(), re.sub(r"/:(\w+)", r"/{\1}", m.group(1)), rel_path, clean, m.start()))
@@ -512,8 +617,56 @@ def _fullmoon(clean: str, rel_path: str) -> list[dict]:
 
 # ---- Zig: httpz ------------------------------------------------------------------------------------------------------------------
 
+
+# ---- Erlang Zotonic dispatch files -------------------------------------------------------------------------------------------
+
+def zotonic_routes(text: str, rel_path: str) -> list[dict]:
+    """Zotonic `priv/dispatch/*` files: `{name, ["users", id], controller_page, [..]}` (a string is a segment, an atom a parameter); every
+    method goes to the controller, so each route is ANY."""
+    clean = _blank_line_comments(text, "%")
+    entries: list[dict] = []
+    for m in re.finditer(r"\{\s*(\w+)\s*,\s*\[([^\]]*)\]\s*,\s*(\w+)\s*,", clean):
+        parts: list[str] = []
+        for piece in (x.strip() for x in m.group(2).split(",") if x.strip()):
+            literal = re.fullmatch(r'"([^"]*)"', piece)
+            parts.append(literal.group(1) if literal else "{" + piece.strip("'") + "}")
+        entries.append(_entry("zotonic", "ANY", "/" + "/".join(parts), rel_path, clean, m.start(), m.group(3),
+                              "a Zotonic dispatch rule: the controller decides which methods answer"))
+    return entries
+
+
+# ---- Zig: Jetzig file-based views, Tokamak ----------------------------------------------------------------------------------
+
+_JETZIG_ACTIONS = {"index": ("GET", ""), "get": ("GET", "/{id}"), "new": ("GET", "/new"), "edit": ("GET", "/{id}/edit"),
+                   "post": ("POST", ""), "put": ("PUT", "/{id}"), "patch": ("PATCH", "/{id}"), "delete": ("DELETE", "/{id}")}
+
+
+def _jetzig(clean: str, rel_path: str) -> list[dict]:
+    posix = rel_path.replace("\\", "/")
+    marker = "app/views/"
+    at = posix.find(marker)
+    if at < 0 or "jetzig" not in clean:
+        return []
+    stem = posix[at + len(marker) :].rsplit(".", 1)[0]
+    base = "" if stem == "root" else "/" + re.sub(r"/root$", "", stem)
+    entries: list[dict] = []
+    for m in re.finditer(r"^pub\s+fn\s+(index|get|new|edit|post|put|patch|delete)\s*\(", clean, re.M):
+        verb, suffix = _JETZIG_ACTIONS[m.group(1)]
+        entries.append(_entry("jetzig", verb, (base + suffix) or "/", rel_path, clean, m.start(), m.group(1),
+                              "Jetzig's file-based views: the path is the view's file path"))
+    return entries
+
+
 def zig_routes(text: str, rel_path: str) -> list[dict]:
     clean = _blank_line_comments(text, "//")
+    if "tokamak" in clean or "tk.Route" in clean:
+        found = [_entry("tokamak", m.group(1).upper(), re.sub(r"/:(\w+)", r"/{\1}", m.group(2)), rel_path, clean, m.start())
+                 for m in re.finditer(r'\.\s*(get|post|put|delete|patch|head|options)\s*\(\s*"(/[^"]*)"', clean)]
+        if found:
+            return found
+    jet = _jetzig(clean, rel_path)
+    if jet:
+        return jet
     if "httpz" not in clean:
         return []
     groups: dict[str, str] = {}
@@ -674,6 +827,18 @@ def objc_routes(text: str, rel_path: str) -> list[dict]:
     if "Criollo" in clean:
         for m in re.finditer(r'\[\s*\w+\s+(get|post|put|delete|patch|head|options):\s*@"(/[^"]*)"', clean):
             entries.append(_entry("criollo", m.group(1).upper(), m.group(2), rel_path, clean, m.start()))
+    return entries
+
+
+
+def volt_routes(text: str, rel_path: str) -> list[dict]:
+    """Volt: `client "/about", ..` (a page, GET) and `get "/api/x", ..` / `post`.. in `config/routes.rb`; `{{ id }}` is a parameter."""
+    if "Volt" not in text and not rel_path.replace("\\", "/").endswith("config/routes.rb"):
+        return []
+    clean = _blank_line_comments(text, "#")
+    entries: list[dict] = []
+    for m in re.finditer(r'^\s*(client|get|post|put|delete|patch)\s+[\'"](/[^\'"]*)[\'"]', clean, re.M):
+        entries.append(_entry("volt", "GET" if m.group(1) == "client" else m.group(1).upper(), re.sub(r"\{\{\s*(\w+)\s*\}\}", r"{\1}", m.group(2)), rel_path, clean, m.start()))
     return entries
 
 
