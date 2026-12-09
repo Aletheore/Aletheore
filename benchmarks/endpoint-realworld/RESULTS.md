@@ -43,6 +43,13 @@ precision 0.46 because the class model pairs every verb with every listed path. 
 then matched it field for field and passed the checker, but that draft is **not independent**: the agent saw my entry while reading the
 file, so it shows the checker accepts the rule, not that Haiku could have written it unaided. Moleculer's draft (above) is the clean case.
 
+Adapters now exist for every language the scanner parses except Scala (no grammar): PHP, JS/TS, Python, Go, Rust, Java, C#, Ruby, Kotlin
+and Swift. Each is tested for a plain route, a refused interpolated path, and (Kotlin) trailing lambdas and nested groups. No rule ships for
+most of them yet: the adapters are what lets a rule be written. Checked against the two Kotlin/Swift repos that score 0, neither fits the call
+shape: Vapor (`swift-vapor-layered`) registers a table of `.init(method: .post, paths: ["users", "login"], closure: ...)` entries in a loop,
+the app's own abstraction, and http4k nests infix `"/api/users" bind routes("/login" bind Method.POST to login())`. Both are still 0/19 and
+need new kinds (an app-specific table; infix `bind`), not a rule.
+
 ## Open: `gonethttp`
 A full `aletheore scan` of `raeperd/realworld.go` does not finish in 25 minutes. Its `vendor/` directory has 1651 Go files and the module-graph
 stage (`go_resolve._package_files`) parses all of them. Endpoint mapping alone is fixed (over 200 s to 0.2 s); the graph stage is a separate gap.

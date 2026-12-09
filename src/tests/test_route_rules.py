@@ -122,3 +122,42 @@ class Unrelated { paths = ["/nope"]; GET() {} }
 """)
     got = sorted((e["method"], e["path"]) for e in map_api_endpoints(tmp_path)["endpoints"] if e["framework"] == "drash")
     assert got == [("DELETE", "/articles"), ("DELETE", "/articles/:id"), ("GET", "/articles"), ("GET", "/articles/:id")] + [("GET", "/nope")]
+
+
+# ---- every language adapter: a plain route is found, an interpolated path is not --------------------------------------------
+import pytest  # noqa: E402
+
+from aletheore.scanner import graph as _graph  # noqa: E402
+
+_ADAPTER_CASES = {
+    "python": ("PY_LANGUAGE", 'app.get("/x", h)\napp.get(f"/y{z}", h)\nother.get("/no", h)\n', "g.get"),
+    "go": ("GO_LANGUAGE", 'package p\nfunc f() {\n\tapp.GET("/x", h)\n\tapp.GET("/y"+z, h)\n\tother.GET("/no", h)\n}\n', None),
+    "rust": ("RUST_LANGUAGE", 'fn f() {\n    app.get("/x", h);\n    app.get(&z, h);\n    other.get("/no", h);\n}\n', None),
+    "java": ("JAVA_LANGUAGE", 'class A { void f() {\n  app.get("/x", ctx -> 1);\n  app.get(base + "/y", h);\n  other.get("/no", h);\n} }\n', None),
+    "csharp": ("CSHARP_LANGUAGE", 'class A { void F() {\n  app.get("/x", () => 1);\n  app.get($"/y{z}", h);\n  other.get("/no", h);\n} }\n', None),
+    "ruby": ("RUBY_LANGUAGE", 'app.get("/x") { 1 }\napp.get("/y#{z}") { 2 }\nother.get("/no") { 3 }\n', None),
+    "kotlin": ("KOTLIN_LANGUAGE", 'fun f() {\n  app.get("/x") { 1 }\n  app.get("/y$z") { 2 }\n  other.get("/no") { 3 }\n}\n', None),
+    "swift": ("SWIFT_LANGUAGE", 'func f() {\n  app.get("/x") { r in 1 }\n  app.get("/y\\(z)") { r in 2 }\n  other.get("/no") { r in 3 }\n}\n', None),
+}
+
+
+@pytest.mark.parametrize("language", sorted(_ADAPTER_CASES))
+def test_each_language_adapter_finds_plain_routes_and_refuses_built_paths(language):
+    attribute, code, _ = _ADAPTER_CASES[language]
+    parser = Parser()
+    parser.language = getattr(_graph, attribute)
+    data = code.encode()
+    rule = {"framework": "t", "language": language, "gate": [b"app"], "receiver": r"app", "verbs": {"get": "GET", "GET": "GET"},
+            "group": None, "slash": True, "handler": 1}
+    out = extract_with_rules(parser.parse(data).root_node, data, "f", language, [rule])
+    assert [(e["method"], e["path"]) for e in out] == [("GET", "/x")], language
+
+
+def test_kotlin_and_swift_trailing_lambdas_count_as_the_handler_and_groups_nest():
+    kotlin = Parser()
+    kotlin.language = _graph.KOTLIN_LANGUAGE
+    code = b'fun f() {\n  app.group("/api") {\n    app.get("/users") { 1 }\n    app.post("/users", h)\n  }\n}\n'
+    rule = {"framework": "t", "language": "kotlin", "gate": [b"app"], "receiver": r"app", "verbs": {"get": "GET", "post": "POST"},
+            "group": {"names": ["group"], "prefix": {"arg": 0}}, "slash": True, "handler": 1}
+    out = extract_with_rules(kotlin.parse(code).root_node, code, "f", "kotlin", [rule])
+    assert sorted((e["method"], e["path"]) for e in out) == [("GET", "/api/users"), ("POST", "/api/users")]

@@ -230,6 +230,175 @@ def _extract_classpaths(root: Node, source: bytes, rel_path: str, rules: list[Ru
                     })
     return entries
 
+# ---- more languages ---------------------------------------------------------------------------------------------------------
+# A string literal's text, or None when it is not one plain literal (interpolation, concatenation): a path built at run time is
+# not a route the rule may list.
+_QUOTES = ('"""', "'''", '"', "'", "`")
+_NO_INTERPOLATION = {
+    "kotlin": re.compile(r"\$"), "swift": re.compile(r"\\\("), "ruby": re.compile(r"#\{"), "python": re.compile(r"^[a-zA-Z]*[fF]"),
+    "csharp": re.compile(r"^[@$]*\$"), "go": re.compile(r"$^"), "java": re.compile(r"$^"), "rust": re.compile(r"$^"),
+}
+
+
+def _quoted(language: str) -> Callable:
+    def read(node: Node | None, source: bytes) -> str | None:
+        if node is None or "string" not in node.type and "literal" not in node.type:
+            return None
+        raw = _text(node, source)
+        if _NO_INTERPOLATION[language].search(raw):
+            return None
+        raw = raw.lstrip("rRbBuU@") if language in ("python", "csharp") else raw
+        for quote in _QUOTES:
+            if raw.startswith(quote) and raw.endswith(quote) and len(raw) >= 2 * len(quote):
+                return raw[len(quote) : len(raw) - len(quote)]
+        return None
+    return read
+
+
+def _plain(node: Node | None, source: bytes) -> str:
+    if node is None:
+        return "unknown"
+    text = _text(node, source)
+    return "<lambda>" if "->" in text[:40] or "=>" in text[:40] or text.startswith(("{", "lambda", "func", "fn", "|")) else (
+        text if len(text) < 80 else "unknown")
+
+
+def _named(node: Node, *fields: str) -> Node | None:
+    for field in fields:
+        found = node.child_by_field_name(field)
+        if found is not None:
+            return found
+    return None
+
+
+def _py_call(node: Node, source: bytes):
+    if node.type != "call":
+        return None
+    func, args = node.child_by_field_name("function"), node.child_by_field_name("arguments")
+    if func is None or func.type != "attribute" or args is None:
+        return None
+    obj, attr = func.child_by_field_name("object"), func.child_by_field_name("attribute")
+    return (_text(obj, source), _text(attr, source), [a for a in args.named_children if a.type != "comment" and a.type != "keyword_argument"]) \
+        if obj is not None and attr is not None else None
+
+
+def _go_call(node: Node, source: bytes):
+    if node.type != "call_expression":
+        return None
+    func, args = node.child_by_field_name("function"), node.child_by_field_name("arguments")
+    if func is None or func.type != "selector_expression" or args is None:
+        return None
+    obj, field = func.child_by_field_name("operand"), func.child_by_field_name("field")
+    return (_text(obj, source), _text(field, source), [a for a in args.named_children if a.type != "comment"]) if obj is not None and field is not None else None
+
+
+def _rust_call(node: Node, source: bytes):
+    if node.type != "call_expression":
+        return None
+    func, args = node.child_by_field_name("function"), node.child_by_field_name("arguments")
+    if func is None or func.type != "field_expression" or args is None:
+        return None
+    obj, field = func.child_by_field_name("value"), func.child_by_field_name("field")
+    return (_text(obj, source), _text(field, source), list(args.named_children)) if obj is not None and field is not None else None
+
+
+def _java_call(node: Node, source: bytes):
+    if node.type != "method_invocation":
+        return None
+    obj, name, args = node.child_by_field_name("object"), node.child_by_field_name("name"), node.child_by_field_name("arguments")
+    if name is None or args is None:
+        return None
+    return (_text(obj, source) if obj is not None else "", _text(name, source), list(args.named_children))
+
+
+def _cs_call(node: Node, source: bytes):
+    if node.type != "invocation_expression":
+        return None
+    func, args = node.child_by_field_name("function"), node.child_by_field_name("arguments")
+    if func is None or func.type != "member_access_expression" or args is None:
+        return None
+    obj, name = func.child_by_field_name("expression"), func.child_by_field_name("name")
+    values = [a.named_children[-1] for a in args.named_children if a.type == "argument" and a.named_children]
+    return (_text(obj, source), _text(name, source), values) if obj is not None and name is not None else None
+
+
+def _rb_call(node: Node, source: bytes):
+    if node.type != "call":
+        return None
+    method, receiver, args = node.child_by_field_name("method"), node.child_by_field_name("receiver"), node.child_by_field_name("arguments")
+    if method is None or args is None:
+        return None
+    return (_text(receiver, source) if receiver is not None else "", _text(method, source),
+            [a for a in args.named_children if a.type != "pair"])
+
+
+def _kt_call(node: Node, source: bytes):
+    """Kotlin: `app.get("/x") { ... }` is a call_expression wrapping the call (callee + arguments) and the trailing lambda."""
+    if node.type != "call_expression":
+        return None
+    parent = node.parent
+    if parent is not None and parent.type == "call_expression" and parent.children and parent.children[0].id == node.id \
+            and any(c.type == "annotated_lambda" for c in parent.children):
+        return None  # the wrapping call (with the trailing lambda) reports this one
+    first = node.children[0] if node.children else None
+    lambda_node = next((c for c in node.children if c.type == "annotated_lambda"), None)
+    inner = node if first is None or first.type != "call_expression" else first
+    callee = inner.children[0] if inner.children else None
+    args = next((c for c in inner.children if c.type == "value_arguments"), None)
+    if callee is None or args is None:
+        return None
+    if callee.type == "navigation_expression":
+        parts = [c for c in callee.children if c.type == "identifier" or c.type == "navigation_expression"]
+        names = [c for c in callee.children if c.type == "identifier"]
+        if len(callee.children) < 3 or not names:
+            return None
+        receiver = _text(callee.children[0], source)
+        name = _text(callee.children[-1], source)
+    elif callee.type == "identifier":
+        receiver, name = "", _text(callee, source)
+    else:
+        return None
+    values = [v.children[-1] for v in args.named_children if v.type == "value_argument" and v.children]
+    if lambda_node is not None:
+        values.append(lambda_node)
+    return receiver, name, values
+
+
+def _swift_call(node: Node, source: bytes):
+    if node.type != "call_expression":
+        return None
+    callee = node.children[0] if node.children else None
+    suffix = next((c for c in node.children if c.type == "call_suffix"), None)
+    if callee is None or suffix is None:
+        return None
+    args = next((c for c in suffix.children if c.type == "value_arguments"), None)
+    if callee.type == "navigation_expression":
+        nav = next((c for c in callee.children if c.type == "navigation_suffix"), None)
+        if nav is None or not callee.children:
+            return None
+        receiver, name = _text(callee.children[0], source), _text(nav, source).lstrip(".")
+    elif callee.type == "simple_identifier":
+        receiver, name = "", _text(callee, source)
+    else:
+        return None
+    values = [v.children[-1] for v in (args.named_children if args is not None else []) if v.type == "value_argument" and v.children]
+    trailing = next((c for c in suffix.children if c.type == "lambda_literal"), None)
+    if trailing is not None:
+        values.append(trailing)
+    return receiver, name, values
+
+
+_ADAPTERS.update({
+    "python": (_py_call, _quoted("python"), _plain, lambda *_: None),
+    "go": (_go_call, _quoted("go"), _plain, lambda *_: None),
+    "rust": (_rust_call, _quoted("rust"), _plain, lambda *_: None),
+    "java": (_java_call, _quoted("java"), _plain, lambda *_: None),
+    "csharp": (_cs_call, _quoted("csharp"), _plain, lambda *_: None),
+    "ruby": (_rb_call, _quoted("ruby"), _plain, lambda *_: None),
+    "kotlin": (_kt_call, _quoted("kotlin"), _plain, lambda *_: None),
+    "swift": (_swift_call, _quoted("swift"), _plain, lambda *_: None),
+})
+
 
 def extract_with_rules(root: Node, source: bytes, rel_path: str, language: str, rules: list[Rule] | None = None) -> list[dict]:
     """Endpoints every applicable rule finds in one parsed file."""

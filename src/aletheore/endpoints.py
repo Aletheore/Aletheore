@@ -6105,6 +6105,7 @@ def map_api_endpoints(
             if source is None:
                 continue
             tree = parsers["py"].parse(source)
+            endpoints.extend(extract_with_rules(tree.root_node, source, rel_path, "python"))
             def flask_key_for(name, _r=tree.root_node, _s=source, _p=path, _rel_path=rel_path):
                 # the blueprint a name in THIS file stands for: its own definition, or the one it imports
                 if (_rel_path, name) in flask_prefixes:
@@ -6190,6 +6191,7 @@ def map_api_endpoints(
             if source is None:
                 continue
             tree = parsers["go"].parse(source)
+            endpoints.extend(extract_with_rules(tree.root_node, source, rel_path, "go"))
             go_frameworks = _go_web_frameworks(source)
             for go_framework in go_frameworks:
                 endpoints.extend(_extract_go_framework_routes(tree.root_node, source, rel_path, go_framework))
@@ -6206,6 +6208,7 @@ def map_api_endpoints(
             if source is None:
                 continue
             tree = parsers["rs"].parse(source)
+            endpoints.extend(extract_with_rules(tree.root_node, source, rel_path, "rust"))
             if b"actix_web" in source:
                 endpoints.extend(_extract_actix_routes(tree.root_node, source, rel_path))
             else:
@@ -6219,6 +6222,7 @@ def map_api_endpoints(
             if source is None:
                 continue
             tree = parsers["java"].parse(source)
+            endpoints.extend(extract_with_rules(tree.root_node, source, rel_path, "java"))
             endpoints.extend(_extract_spring_boot_routes(tree.root_node, source, rel_path))
             if b"ws.rs" in source:
                 endpoints.extend(
@@ -6233,6 +6237,7 @@ def map_api_endpoints(
             if source is None:
                 continue
             tree = parsers["swift"].parse(source)
+            endpoints.extend(extract_with_rules(tree.root_node, source, rel_path, "swift"))
             endpoints.extend(_extract_vapor_routes(tree.root_node, source, rel_path))
         elif suffix == ".rb" and path.name == "routes.rb":
             source = read_bytes_or_none(path)
@@ -6245,6 +6250,7 @@ def map_api_endpoints(
             if source is None or (b"sinatra" not in source.lower() and b"Grape" not in source):
                 continue
             tree = parsers["rb"].parse(source)
+            endpoints.extend(extract_with_rules(tree.root_node, source, rel_path, "ruby"))
             if b"Grape" in source:
                 endpoints.extend(_extract_grape_routes(tree.root_node, source, rel_path))
             if b"sinatra" in source.lower():
@@ -6271,6 +6277,7 @@ def map_api_endpoints(
             if source is None:
                 continue
             tree = parsers["cs"].parse(source)
+            endpoints.extend(extract_with_rules(tree.root_node, source, rel_path, "csharp"))
             endpoints.extend(_extract_aspnet_attribute_routes(tree.root_node, source, rel_path))
             endpoints.extend(_extract_aspnet_minimal_routes(tree.root_node, source, rel_path))
         elif path.name == "routes" and path.parent.name == "conf" or path.name.endswith(".routes"):
@@ -6289,6 +6296,7 @@ def map_api_endpoints(
             if source is None:
                 continue
             tree = parsers["kt"].parse(source)
+            endpoints.extend(extract_with_rules(tree.root_node, source, rel_path, "kotlin"))
             endpoints.extend(_extract_ktor_routes(tree.root_node, source, rel_path))
             if b"ws.rs" in source:
                 endpoints.extend(_extract_kotlin_jaxrs_routes(
