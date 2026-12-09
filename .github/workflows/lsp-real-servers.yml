@@ -40,7 +40,7 @@ jobs:
           node-version: "22"
 
       - name: Install language servers
-        run: npm install -g pyright typescript typescript-language-server
+        run: npm install -g pyright typescript@5 typescript-language-server
 
       - name: Install
         working-directory: src
