@@ -14,6 +14,7 @@ from aletheore.scanner.detect import (
     detect_monorepo,
     detect_policy_docs,
 )
+from tests.symlinks import symlink_or_skip
 
 
 def make_repo(tmp_path: Path) -> Path:
@@ -97,7 +98,7 @@ def test_detect_languages_does_not_follow_symlinked_directories(tmp_path):
     repo.mkdir()
     outside.mkdir()
     (outside / "leaked.py").write_text("x = 1\n")
-    (repo / "linked").symlink_to(outside, target_is_directory=True)
+    symlink_or_skip(repo / "linked", outside, target_is_directory=True)
     (repo / "main.py").write_text("x = 1\n")
 
     python_entries = [entry for entry in detect_languages(repo) if entry["name"] == "python"]
@@ -276,7 +277,7 @@ def test_detect_languages_does_not_follow_a_symlinked_file_outside_the_repo(tmp_
     repo = tmp_path / "repo"
     repo.mkdir()
     (tmp_path / "outside.py").write_text("x = 1\n")
-    (repo / "linked.py").symlink_to(tmp_path / "outside.py")
+    symlink_or_skip(repo / "linked.py", tmp_path / "outside.py")
     (repo / "main.py").write_text("x = 1\n")
 
     languages = detect_languages(repo)
@@ -289,7 +290,7 @@ def test_detect_languages_does_not_descend_into_a_symlinked_directory_outside_th
     repo.mkdir()
     (tmp_path / "outside").mkdir()
     (tmp_path / "outside" / "module.py").write_text("x = 1\n")
-    (repo / "linked_dir").symlink_to(tmp_path / "outside")
+    symlink_or_skip(repo / "linked_dir", tmp_path / "outside")
     (repo / "main.py").write_text("x = 1\n")
 
     languages = detect_languages(repo)
@@ -1024,7 +1025,7 @@ def test_iter_pruned_tree_does_not_follow_symlinked_directories(tmp_path):
     outside = tmp_path / "outside"
     outside.mkdir()
     (outside / "secret.py").write_text("x = 1\n")
-    (repo / "linked_dir").symlink_to(outside, target_is_directory=True)
+    symlink_or_skip(repo / "linked_dir", outside, target_is_directory=True)
     (repo / "main.py").write_text("x = 1\n")
 
     pruned = list(_iter_pruned_tree(repo))

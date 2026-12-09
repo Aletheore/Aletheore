@@ -8,6 +8,7 @@ import pytest
 
 import aletheore.secrets as secrets_module
 from aletheore.secrets import find_secrets, load_secrets_baseline
+from tests.symlinks import symlink_or_skip
 
 _ALNUM_ALPHABET = string.ascii_letters + string.digits
 _BASE64URL_ALPHABET = _ALNUM_ALPHABET + "-_"
@@ -973,7 +974,7 @@ def test_find_secrets_does_not_follow_a_symlinked_file_outside_the_repo(tmp_path
     repo = tmp_path / "repo"
     repo.mkdir()
     (tmp_path / "outside.py").write_text('AWS_KEY = "AKIAABCDEFGHIJKLMNOP"\n')
-    (repo / "linked.py").symlink_to(tmp_path / "outside.py")
+    symlink_or_skip(repo / "linked.py", tmp_path / "outside.py")
 
     result = find_secrets(repo)
 
@@ -990,7 +991,7 @@ def test_find_secrets_does_not_descend_into_a_symlinked_directory_outside_the_re
     repo.mkdir()
     (tmp_path / "outside").mkdir()
     (tmp_path / "outside" / "config.py").write_text('AWS_KEY = "AKIAABCDEFGHIJKLMNOP"\n')
-    (repo / "linked_dir").symlink_to(tmp_path / "outside")
+    symlink_or_skip(repo / "linked_dir", tmp_path / "outside")
 
     result = find_secrets(repo)
 
