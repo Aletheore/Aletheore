@@ -4910,6 +4910,37 @@ def _extract_plug_routes(text: str, rel_path: str) -> list[dict]:
     return entries
 
 
+_HTTP4S_CASE = re.compile(
+    r'case\s+(?:\w+\s*@\s*)?(GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS)\s*->\s*Root((?:\s*/\s*(?:"[^"]*"|[A-Za-z_]\w*(?:\([^)]*\))?))*)')
+_HTTP4S_SEGMENT = re.compile(r'/\s*(?:"([^"]*)"|([A-Za-z_]\w*)(?:\(\s*(\w*)[^)]*\))?)')
+_SIRD_CASE = re.compile(r'case\s+(GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS)\(\s*p"([^"]*)"')
+
+
+def _extract_scala_routes(text: str, rel_path: str) -> list[dict]:
+    """Scala routes, read from source text (the scanner has no Scala grammar): http4s `case GET -> Root / "articles" / slug =>`
+    (a literal is a path segment, a variable or extractor `LongVar(id)` a `{name}` parameter) and Play's sird router
+    `case GET(p"/articles/$slug")`. Where the routes are mounted (`Router("/api" -> routes)`, `Router.from`) is not followed, so
+    a prefix added there is missing from the path, and each endpoint says so."""
+    entries: list[dict] = []
+
+    def add(method: str, path: str, framework: str, offset: int) -> None:
+        entries.append({"method": method, "path": path or "/", "framework": framework, "file": rel_path, "line": text.count("\n", 0, offset) + 1,
+                        "handler": "case", "unresolved": False,
+                        "note": "the router these routes are mounted in is not followed; a prefix added there is not in this path"})
+
+    if "org.http4s" in text:
+        for match in _HTTP4S_CASE.finditer(text):
+            segments = []
+            for literal, name, extractor_arg in _HTTP4S_SEGMENT.findall(match.group(2)):
+                segments.append(literal if literal or not name else "{" + (extractor_arg or name) + "}")
+            add(match.group(1), "/" + "/".join(s for s in segments if s != ""), "http4s", match.start())
+    if "sird" in text or 'p"' in text:
+        for match in _SIRD_CASE.finditer(text):
+            path = re.sub(r"\$\{[^}]*\}", "{}", re.sub(r"\$(\w+)", r"{\1}", match.group(2)))
+            add(match.group(1), path, "play", match.start())
+    return entries
+
+
 def _extract_phoenix_routes(text: str, rel_path: str) -> list[dict]:
     """Phoenix router DSL: `scope "/api" do ... end` (nested), `get "/x", Controller, :action` (also post/put/patch/delete/
     head/options, with or without parentheses), `resources "/x", Controller, only: [...] / except: [...]` with nested
@@ -6312,6 +6343,12 @@ def map_api_endpoints(
                 for entry in found:
                     entry["framework"] = "revel"
             endpoints.extend(found)
+        elif suffix == ".scala":
+            source = read_bytes_or_none(path)
+            if source is None:
+                continue
+            if b"org.http4s" in source or b"sird" in source:
+                endpoints.extend(_extract_scala_routes(source.decode(errors="replace"), rel_path))
         elif suffix in (".ex", ".exs"):
             source = read_bytes_or_none(path)
             if source is None:

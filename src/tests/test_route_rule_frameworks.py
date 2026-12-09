@@ -219,3 +219,38 @@ def test_a_chained_route_reports_its_own_line_not_the_start_of_the_chain(tmp_pat
         'import org.springframework.web.servlet.function.RouterFunctions;\nclass R { Object r() { return RouterFunctions.route()\n'
         '    .GET("/a", h::a)\n    .POST("/b", h::b)\n    .build(); } }\n')
     assert sorted((e["path"], e["line"]) for e in map_api_endpoints(tmp_path)["endpoints"]) == [("/a", 3), ("/b", 4)]
+
+
+def test_http4s_dsl_routes_with_variables_and_extractors(tmp_path):
+    (tmp_path / "Routes.scala").write_text('''import org.http4s.dsl.io._
+object R {
+  val routes = HttpRoutes.of[IO] {
+    case GET -> Root / "tags" => Ok()
+    case req @ POST -> Root / "users" / "login" => Ok()
+    case GET -> Root / "profiles" / username => Ok()
+    case DELETE -> Root / "articles" / LongVar(id) / "comments" => Ok()
+    case GET -> Root => Ok()
+  }
+}
+''')
+    got = sorted((e["method"], e["path"]) for e in map_api_endpoints(tmp_path)["endpoints"])
+    assert got == [("DELETE", "/articles/{id}/comments"), ("GET", "/"), ("GET", "/profiles/{username}"), ("GET", "/tags"), ("POST", "/users/login")]
+    assert all(e["framework"] == "http4s" and e["note"] for e in map_api_endpoints(tmp_path)["endpoints"])
+
+
+def test_play_sird_routes_with_path_variables_and_queries(tmp_path):
+    (tmp_path / "Router.scala").write_text('''import play.api.routing.sird._
+class R { val r = Router.from {
+  case GET(p"/articles" ? q_o"limit=${long(l)}") => a
+  case GET(p"/articles/$slug") => b
+  case POST(p"/articles/$slug/comments") => c
+  case DELETE(p"/articles/$slug/comments/${long(id)}") => d
+} }
+''')
+    got = sorted((e["method"], e["path"]) for e in map_api_endpoints(tmp_path)["endpoints"])
+    assert got == [("DELETE", "/articles/{slug}/comments/{}"), ("GET", "/articles"), ("GET", "/articles/{slug}"), ("POST", "/articles/{slug}/comments")]
+
+
+def test_a_scala_file_without_either_router_is_ignored(tmp_path):
+    (tmp_path / "X.scala").write_text('object X { def f(x: Any) = x match { case GET -> Root / "a" => 1 } }\n')
+    assert map_api_endpoints(tmp_path)["endpoints"] == []

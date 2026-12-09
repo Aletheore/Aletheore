@@ -5,8 +5,8 @@ the share of the spec's 19 routes found with the `/api` base dropped.
 
 | | first runs (pre-fix) | now |
 |---|---|---|
-| mean loose recall | 0.41 on the added 23; first 27 in `first-run.txt` | **0.827** |
-| implementations at 19/19 loose | 8 of 22 (added set) | **31 of 43** |
+| mean loose recall | 0.41 on the added 23; first 27 in `first-run.txt` | **0.857** |
+| implementations at 19/19 loose | 8 of 22 (added set) | **32 of 43** |
 
 Fixed from what the real repositories showed (each has a regression test in `src/tests/test_endpoints_coverage_gaps.py`):
 Hapi (route objects; the scan also crashed on a non-object `dependencies` in `package.json`), Phoenix, Symfony (docblock `@Route`,
@@ -113,6 +113,21 @@ Real code found: routing-controllers and NestJS both match `@Controller`, so rou
 `routing-controllers`); chained routes all reported the line where the chain begins (each now reports its own path's line); Flight, Fat-Free and
 Masonite write parameters as `@id`, which the trace route parser does not read (those rules now list `{id}`).
 Not checked on a real project: Leaf (its repository could not be found), Vert.x and Jooby in Kotlin, Revel.
+
+### Scala, and what is not covered
+Scala has no grammar in the scanner, so its two router styles are read from source text: http4s `case GET -> Root / "articles" / slug =>` and Play's
+sird `case GET(p"/articles/$slug")`. Scala Play went 0 to 19/19; http4s 0 to 5, which is every route that app implements. Where a Scala router is
+mounted is not followed, and each endpoint says so.
+
+Final benchmark: mean loose recall **0.857**, 32 of 43 implementations at 19/19. Three implementations still score 0, each for a stated reason:
+- **Vapor** (`swift-vapor-layered`): routes are a table of `.init(method: .post, paths: ["users", "login"], closure: ...)` entries the app builds and
+  registers in a loop. That is the application's abstraction, not the framework's call shape; a rule for it would only describe this one app.
+- **Yii2**: routes are `UrlRule` config arrays whose keys (`'POST login'`) are relative to a controller named in a sibling map, with a prefix of
+  `$this->id`. The path is not written anywhere in one place.
+- **CakePHP**: routes are `resources()` calls (CakeDC `ApiRouter`) whose verbs and paths come from convention, not from anything in the source.
+A rule can only report what the source states, so these three would need the application to be run (traces, or a route dump), not a better rule.
+Other shapes not read: Fat-Free `routes.ini`, Ratpack's Groovy DSL (no Groovy grammar), Salvo/Tide/Poem routers composed through `push`/`nest`
+(listed, flagged unresolved), and any framework not named in this file.
 
 ## Open: `gonethttp`
 A full `aletheore scan` of `raeperd/realworld.go` does not finish in 25 minutes. Its `vendor/` directory has 1651 Go files and the module-graph
