@@ -69,7 +69,7 @@
     "build": "node esbuild.mjs",
     "compile": "tsc -p . && node esbuild.mjs",
     "watch": "tsc -p . --watch",
-    "test": "npm run compile && node --test out/test/",
+    "test": "npm run compile && node --test \"out/test/**/*.test.js\"",
     "vscode:prepublish": "npm run compile"
   },
   "dependencies": {
