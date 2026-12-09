@@ -4,6 +4,7 @@ from pathlib import Path
 
 from tree_sitter import Node, Parser
 
+from aletheore.route_rules import extract_with_rules
 from aletheore.scanner.graph import (
     CSHARP_LANGUAGE,
     GO_LANGUAGE,
@@ -4750,11 +4751,6 @@ _SYMFONY_DOC_ROUTE = re.compile(  # the docblock annotation form: /** @Route("/x
     r"\s*(?:#\[[^\]]*\]\s*)*(?:(?:public|private|protected|final|abstract|static|readonly)\s+)*(class|function)\s+(\w+)",
     re.S,
 )
-_SLIM_ROUTE = re.compile(
-    r"\$\w+\s*->\s*(get|post|put|delete|patch|options|any)\s*\(\s*(['\"])([^'\"]*)\2"
-    r"(?:\s*,\s*(['\"][\w\\\\:]+['\"]|[\w\\\\]+::class|\[[^\]]*\]|(?:static\s+)?(?:function|fn)\b))?"
-)
-_SLIM_GROUP = re.compile(r"->\s*group\s*\(\s*(['\"])([^'\"]*)\1\s*,\s*(?:static\s+)?(?:function|fn)[^{]*\{")
 _PHP_STRING = re.compile(r"""['"]([^'"]*)['"]""")
 
 
@@ -4952,33 +4948,6 @@ def _extract_phoenix_routes(text: str, rel_path: str) -> list[dict]:
             continue
         if opens:
             stack.append(("other",))
-    return entries
-
-
-def _extract_slim_routes(source: bytes, rel_path: str) -> list[dict]:
-    """Slim routes: `$app->get('/x', $handler)` (also post, put, delete, patch, options, any), inside any number of
-    `$app->group('/api', function (...) { ... })` closures whose prefixes are composed."""
-    text = source.decode(errors="replace")
-    groups = [(m.end() - 1, _php_brace_end(text, m.end() - 1), m.group(2)) for m in _SLIM_GROUP.finditer(text)]
-    entries: list[dict] = []
-    for match in _SLIM_ROUTE.finditer(text):
-        prefix = "".join("/" + g[2].strip("/") for g in sorted(groups) if g[0] < match.start() < g[1] and g[2].strip("/"))
-        path = match.group(3)
-        if path and not path.startswith(("/", "[")):
-            continue  # `$settings->get('displayErrorDetails')`: a container or config lookup, not a route
-        full = (prefix + "/" + path.lstrip("/")).rstrip("/") if prefix else path
-        entries.append(
-            {
-                "method": "ANY" if match.group(1) == "any" else match.group(1).upper(),
-                "path": full or "/",
-                "framework": "slim",
-                "file": rel_path,
-                "line": text.count("\n", 0, match.start()) + 1,
-                "handler": _slim_handler_label(match.group(4)),
-                "unresolved": False,
-                "note": None,
-            }
-        )
     return entries
 
 
@@ -5181,51 +5150,6 @@ def _laravel_catch_all_parameters(route_call: Node, source: bytes) -> set[str]:
                 if el.type == "array_element_initializer" and len(kids) == 2 and _php_string_content(kids[1], source) in _LARAVEL_CATCH_ALL_REGEXES:
                     names.add(_php_string_content(kids[0], source))
     return names
-
-
-def _extract_lumen_routes(root: Node, source: bytes, rel_path: str) -> list[dict]:
-    """Lumen / Laravel routes written on a router variable: `$router->get('/x', 'C@m')` inside
-    `$router->group(['prefix' => 'api'], function ($router) { ... })`."""
-    entries: list[dict] = []
-
-    def receiver_ok(node: Node) -> bool:
-        obj = node.child_by_field_name("object")
-        return obj is not None and source[obj.start_byte : obj.end_byte].decode() in ("$router", "$app", "$this->router", "$app->router")
-
-    def prefixes_of(node: Node) -> list[str]:
-        found: list[str] = []
-        parent = node.parent
-        while parent is not None:
-            if parent.type == "member_call_expression" and receiver_ok(parent):
-                name = parent.child_by_field_name("name")
-                if name is not None and source[name.start_byte : name.end_byte] == b"group":
-                    args = parent.child_by_field_name("arguments")
-                    first = _php_argument_value(args.named_children[0]) if args is not None and args.named_children else None
-                    option = _laravel_array_option(first, source, "prefix")
-                    if option is not None and option.type == "string":
-                        found.append(_php_string_content(option, source))
-            parent = parent.parent
-        return list(reversed(found))
-
-    for n in _walk_tree(root):
-        if n.type != "member_call_expression" or not receiver_ok(n):
-            continue
-        name = n.child_by_field_name("name")
-        method_name = source[name.start_byte : name.end_byte].decode() if name is not None else ""
-        if method_name not in _LARAVEL_ROUTE_METHODS:
-            continue
-        args = n.child_by_field_name("arguments")
-        values = [_php_argument_value(a) for a in args.named_children] if args is not None else []
-        if not values or values[0] is None or values[0].type != "string":
-            continue
-        path = _php_string_content(values[0], source)
-        parts = [p.strip("/") for p in (*prefixes_of(n), path) if p and p.strip("/")]
-        entries.append({
-            "method": "ANY" if method_name == "any" else method_name.upper(), "path": "/" + "/".join(parts), "framework": "laravel",
-            "file": rel_path, "line": n.start_point[0] + 1, "handler": _laravel_handler_label(values[1] if len(values) > 1 else None, source),
-            "unresolved": False, "note": None,
-        })
-    return entries
 
 
 def _extract_laravel_routes(root: Node, source: bytes, rel_path: str) -> list[dict]:
@@ -6328,8 +6252,7 @@ def map_api_endpoints(
                 continue
             tree = parsers["php"].parse(source)
             endpoints.extend(_extract_laravel_routes(tree.root_node, source, rel_path))
-            if b"$router->" in source or b"$app->" in source:
-                endpoints.extend(_extract_lumen_routes(tree.root_node, source, rel_path))
+            endpoints.extend(extract_with_rules(tree.root_node, source, rel_path, "php"))
         elif suffix == ".php":
             source = read_bytes_or_none(path)
             if source is None:
@@ -6337,7 +6260,7 @@ def map_api_endpoints(
             if b"Route(" in source and (b"#[" in source or b"@Route" in source or b"@Symfony" in source):
                 endpoints.extend(_extract_symfony_routes(source, rel_path))
             if b"Slim\\" in source or b"Slim/" in source:
-                endpoints.extend(_extract_slim_routes(source, rel_path))
+                endpoints.extend(extract_with_rules(parsers["php"].parse(source).root_node, source, rel_path, "php"))
             if path.name == "Routes.php" or b"CodeIgniter" in source:
                 endpoints.extend(_extract_codeigniter_routes(source, rel_path))
         elif suffix == ".cs":
