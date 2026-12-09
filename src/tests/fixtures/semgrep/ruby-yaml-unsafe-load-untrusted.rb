@@ -278,3 +278,52 @@ def unsafe_load_a_literal_inside_a_block_over_a_request_file
     YAML.unsafe_load("--- :ok\n")
   end
 end
+
+def unsafe_load_a_file_at_an_interpolated_path_in_a_block
+  File.open("uploads/#{params[:f]}.yml") { |fh|
+    # ruleid: ruby-yaml-unsafe-load-untrusted
+    YAML.unsafe_load(fh.read)
+  }
+end
+
+def unsafe_load_a_file_opened_with_kernel_open_qualified
+  Kernel.open(params[:f]) do |fh|
+    # ruleid: ruby-yaml-unsafe-load-untrusted
+    YAML.unsafe_load(fh.read)
+  end
+end
+
+def unsafe_load_a_file_opened_with_the_top_level_file_constant
+  ::File.open(params[:f]) do |fh|
+    # ruleid: ruby-yaml-unsafe-load-untrusted
+    YAML.unsafe_load(fh.read)
+  end
+end
+
+def unsafe_load_a_block_with_two_parameters
+  File.open(params[:f]) do |fh, _unused|
+    # ruleid: ruby-yaml-unsafe-load-untrusted
+    YAML.unsafe_load(fh.read)
+  end
+end
+
+def unsafe_load_a_numbered_block_parameter
+  File.open(params[:f]) do
+    # ruleid: ruby-yaml-unsafe-load-untrusted
+    YAML.unsafe_load(_1.read)
+  end
+end
+
+def unsafe_load_the_it_block_parameter
+  File.open(params[:f]) do
+    # ruleid: ruby-yaml-unsafe-load-untrusted
+    YAML.unsafe_load(it.read)
+  end
+end
+
+def unsafe_load_a_bundled_config_with_a_numbered_parameter
+  Kernel.open("config.yml") do
+    # ok: ruby-yaml-unsafe-load-untrusted
+    YAML.unsafe_load(_1.read)
+  end
+end
