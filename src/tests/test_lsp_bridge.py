@@ -74,6 +74,20 @@ class T(EnvIsolated):
         (r / "compile_commands.json").write_text("[]")
         self.assertIsNone(B._synth_compile_db("c", r))  # the repo's own database wins
 
+    def test_jdtls_log_reveals_required_jdk(self):
+        home = Path(self.tmp) / "jdtls"; (home / "bin").mkdir(parents=True); (home / "configuration").mkdir()
+        exe = home / "bin" / ("jdtls.cmd" if os.name == "nt" else "jdtls"); exe.write_text("#!/bin/sh\n"); exe.chmod(0o755)
+        (home / "configuration" / "1.log").write_text("Unresolved requirement: Require-Capability: osgi.ee; filter:=\"(&(osgi.ee=JavaSE)(version=25))\"\n")
+        os.environ["ALETHEORE_LSP_PATH"] = str(home / "bin")
+        self.assertEqual(B._jdtls_required_jdk(), "25")
+
+    def test_jdtls_workspace_is_per_process_and_old_ones_are_pruned(self):
+        cache = Path(self.tmp) / "cache"; cache.mkdir()
+        old = cache / "jdtls-deadbeef-1"; old.mkdir(); os.utime(old, (1, 1))
+        fresh = cache / "jdtls-cafe-2"; fresh.mkdir()
+        B._prune_old_workspaces(str(cache))
+        self.assertFalse(old.exists()); self.assertTrue(fresh.exists())
+
     def test_tests_included_on_request(self):
         a = run(make_repo(self.tmp), include_tests=True)
         self.assertIn("tests/test_x.py", a["verified"])

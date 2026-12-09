@@ -67,7 +67,7 @@ SERVERS: dict[str, dict] = {
                 cmds=[["clangd", "--background-index"]], hint="install clangd (LLVM)"),
     "java": dict(exts=(".java",), lid="java", warm=180, open_all=False,
                  cmds=[["jdtls"]], hint="install Eclipse jdtls (brew install jdtls)"),
-    "kotlin": dict(exts=(".kt", ".kts"), lid="kotlin", warm=240, open_all=False,
+    "kotlin": dict(exts=(".kt", ".kts"), lid="kotlin", warm=420, open_all=False,
                    cmds=[["kotlin-language-server"]], hint="install fwcd/kotlin-language-server; needs JDK 17 or 21"),
     "csharp": dict(exts=(".cs",), lid="csharp", warm=240, open_all=False,
                    cmds=[["csharp-ls"], ["OmniSharp", "-lsp"]], hint="dotnet tool install -g csharp-ls --version 0.28.0 (0.20 breaks on the .NET 10 SDK; the 0.29.0 package was missing DotnetToolSettings.xml when tested)"),
@@ -227,10 +227,17 @@ def resolve_server(key: str, root: Path) -> tuple[list[str] | None, dict, str]:
     base = os.path.basename(argv[0]).lower()
     if key == "java" and base.startswith("jdtls") and "-data" not in argv:
         cache = os.environ.get("ALETHEORE_LSP_CACHE") or os.path.join(tempfile.gettempdir(), "aletheore-lsp")
-        ws = os.path.join(cache, "jdtls-" + hashlib.sha1(real(root).encode()).hexdigest()[:12])
+        # One workspace per bridge process: a workspace left half-written by a killed jdtls (timeout, Ctrl-C, OOM)
+        # makes the next import hang or exit, so a shared per-repo workspace is a trap. It costs one re-import (~20 s).
+        ws = os.path.join(cache, f"jdtls-{hashlib.sha1(real(root).encode()).hexdigest()[:12]}-{os.getpid()}")
+        _prune_old_workspaces(cache)
         os.makedirs(ws, exist_ok=True)
+        atexit.register(shutil.rmtree, ws, True)
         argv += ["-data", ws]
     if key == "kotlin":
+        # The server imports the whole Gradle project in-process; the default heap makes multi-target projects crawl.
+        if "KOTLIN_LANGUAGE_SERVER_OPTS" not in os.environ and "JAVA_OPTS" not in os.environ:
+            env["KOTLIN_LANGUAGE_SERVER_OPTS"] = "-Xmx3g"
         jdk = _find_jdk()
         if jdk: env["JAVA_HOME"] = jdk
         else:
@@ -240,6 +247,10 @@ def resolve_server(key: str, root: Path) -> tuple[list[str] | None, dict, str]:
                                    f"{'unset' if cur is None else 'JDK ' + str(cur)}). Install one or set ALETHEORE_KOTLIN_JAVA_HOME")
     if key == "csharp":
         env["DOTNET_ROLL_FORWARD"] = "Major"
+        # Build-time checks that have nothing to do with symbol resolution but make MSBuild fail project loading:
+        # NuGet vulnerability audit promoted to errors by TreatWarningsAsErrors, and git-height versioning on shallow clones.
+        for k, v in (("NuGetAudit", "false"), ("NBGV_GitEngine", "Disabled")):
+            if k not in os.environ: env[k] = v
         if base.startswith("csharp-ls"):
             slns = sorted(p.name for p in root.iterdir() if p.suffix in (".sln", ".slnx")) if root.is_dir() else []
             slns = [s for s in slns if s.endswith(".sln")] or slns
@@ -255,6 +266,34 @@ def resolve_server(key: str, root: Path) -> tuple[list[str] | None, dict, str]:
 
 _CDB_SRC = {"c": (".c",), "cpp": (".cc", ".cpp", ".cxx", ".c++", ".cp")}
 _CDB_HDR = (".h", ".hh", ".hpp", ".hxx", ".inc", ".inl", ".ipp")
+
+
+def _jdtls_required_jdk() -> str | None:
+    """jdtls dies at startup with exit 13 and an unhelpful stderr when the JDK is too old; the reason is in
+    <jdtls>/configuration/<timestamp>.log as an unresolved osgi.ee requirement. Return the JDK major it asks for."""
+    try:
+        exe = shutil.which("jdtls", path=_search_path())
+        if not exe: return None
+        conf = Path(os.path.realpath(exe)).parent.parent / "configuration"
+        logs = sorted(conf.glob("*.log"), key=lambda p: p.stat().st_mtime, reverse=True)[:1]
+        if not logs or time.time() - logs[0].stat().st_mtime > 300: return None
+        m = re.search(r"osgi\.ee=JavaSE\)\(version=(\d+)", logs[0].read_text(errors="replace"))
+        return m.group(1) if m else None
+    except OSError:
+        return None
+
+
+def _prune_old_workspaces(cache: str, max_age: float = 86400.0) -> None:
+    """Remove jdtls workspaces from earlier, abnormally ended processes (atexit does not run on SIGKILL)."""
+    try:
+        now = time.time()
+        for name in os.listdir(cache):
+            if name.startswith("jdtls-"):
+                p = os.path.join(cache, name)
+                try:
+                    if now - os.path.getmtime(p) > max_age: shutil.rmtree(p, ignore_errors=True)
+                except OSError: pass
+    except OSError: pass
 
 
 def _synth_compile_db(key: str, root: Path) -> str | None:
@@ -474,7 +513,7 @@ class Session:
                 os.makedirs(tdir, exist_ok=True)
                 init["initializationOptions"] = {"checkOnSave": False, "cargo": {"targetDir": tdir, "buildScripts": {"enable": self.trust}},
                                                  "procMacro": {"enable": self.trust}}
-            self.client.request("initialize", init, timeout=float(os.environ.get("ALETHEORE_LSP_INIT", 240)))
+            self.client.request("initialize", init, timeout=float(os.environ.get("ALETHEORE_LSP_INIT", 600 if self.key == "kotlin" else 240)))
             self.client.notify("initialized", {})
         except LspError as e:
             self.close(); return f"{self.key} server failed to start: {e}" + self._start_hint()
@@ -488,6 +527,9 @@ class Session:
                 want = (json.loads(gj.read_text(encoding="utf-8", errors="replace")).get("sdk") or {}).get("version")
                 if want: return f" (global.json pins .NET SDK {want}; check `dotnet --list-sdks` that a matching SDK is installed, or run `dotnet restore`)"
             if self.key == "csharp": return " (run `dotnet restore` on the solution first: csharp-ls needs restored packages)"
+            if self.key == "java":
+                need = _jdtls_required_jdk()
+                if need: return f" (jdtls reports it needs JDK {need} or newer: check `java -version` / JAVA_HOME; see the newest log in jdtls/configuration)"
             if self.key in ("kotlin", "java"): return " (large Gradle/Maven projects can need ALETHEORE_LSP_INIT=900 and network access for dependencies)"
         except (OSError, ValueError): pass
         return ""
@@ -518,6 +560,13 @@ class Session:
             p = uri_path(u) if u else None
             if p and rg: out.append((p, rg["start"]["line"] + 1))
         return out
+
+    def hover_ready(self, rel: str, line0: int, col16: int, timeout: float = 30.0) -> bool:
+        """Readiness probe for servers whose `definition` is empty at a declaration site (kotlin-language-server):
+        a non-empty hover means the file is analysed."""
+        r = self.client.request("textDocument/hover", {"textDocument": {"uri": path_uri(self.root / rel)},
+                                                       "position": {"line": line0, "character": col16}}, timeout)
+        return bool(r and (r.get("contents") if isinstance(r, dict) else r))
 
     def references(self, rel: str, line0: int, col16: int, timeout: float = 120.0) -> list[tuple[str, int]]:
         r = self.client.request("textDocument/references", {"textDocument": {"uri": path_uri(self.root / rel)},
@@ -672,6 +721,7 @@ def references(root, file: str, line: int, symbol: str, include_tests: bool = Fa
         while True:
             try:
                 if sess.definition(rel, line - 1, col, 30): ready = True; break
+                if key == "kotlin" and sess.hover_ready(rel, line - 1, col, 30): ready = True; break
             except LspTimeout: pass
             if time.time() >= deadline: break
             time.sleep(2)
@@ -683,6 +733,7 @@ def references(root, file: str, line: int, symbol: str, include_tests: bool = Fa
         if not ready: out["notes"].append(f"server did not resolve the declaration within {warm:.0f}s (still loading or project not buildable)")
         tests_re = None if include_tests else is_test_path
         prim: dict[str, set[int]] = {}
+        refs_failed = False
         for attempt in range(2):
             try:
                 for p, ln in sess.references(rel, line - 1, col):
@@ -692,6 +743,13 @@ def references(root, file: str, line: int, symbol: str, include_tests: bool = Fa
                     prim.setdefault(r, set()).add(ln)
             except LspTimeout:
                 out["notes"].append("references request timed out"); break
+            except LspError as e:
+                # Some servers throw inside references for heavily used symbols (csharp-ls AggregateException).
+                # The text hits are still checked one by one with `definition` below, so keep going with that.
+                if attempt == 1 or not str(e).startswith("textDocument/references"):
+                    refs_failed = True
+                    out["notes"].append(f"references request failed ({str(e)[:120]}); using definition-verified text hits only (subset)"); break
+                time.sleep(2); continue
             if prim: break
             time.sleep(3)
         out["primary"] = {k: sorted(v) for k, v in sorted(prim.items())}
@@ -732,7 +790,8 @@ def references(root, file: str, line: int, symbol: str, include_tests: bool = Fa
         if not out["primary"] and not out["verified"]:
             out["status"] = "no_result"
             out["notes"].append("no result from the language server. This is NOT proof of no references: use text search and check the declarations listed under 'elsewhere'.")
-        elif not ready: out["status"] = "partial"
+        elif not ready or refs_failed or (cands and out["unresolved"] > len(cands) * 0.5):
+            out["status"] = "partial"
     except LspError as e:
         out["status"] = "error"; out["notes"].append(str(e))
         with _POOL_LOCK:
