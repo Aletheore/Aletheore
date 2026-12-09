@@ -50,6 +50,41 @@ shape: Vapor (`swift-vapor-layered`) registers a table of `.init(method: .post, 
 the app's own abstraction, and http4k nests infix `"/api/users" bind routes("/login" bind Method.POST to login())`. Both are still 0/19 and
 need new kinds (an app-specific table; infix `bind`), not a rule.
 
+## Rules for the frameworks the scanner missed
+26 more frameworks were tried by writing a quickstart-style snippet from each one's documentation and running the existing scanner on it.
+Ten were already found by the scanner's own extractors (Polka, h3, hyper-express, Elysia, fasthttp, Hanami, Hummingbird, Kitura, Robyn, Hug,
+Bottle) and are pinned by tests so they cannot be lost; Revel's routes file was read but labelled `play` (now `revel`). Sixteen found nothing, and
+each now has a rule in `route_rules.py`: Sails, Iris, Spark, Vert.x (Java, Kotlin), Jooby (Java, Kotlin), Ratpack, Helidon, Nancy, Tide, Salvo, Poem,
+Flight, Fat-Free, Phalcon (direct routes and collections). New engine pieces for them: chained receivers, `chain` and `pathverb` kinds, `VERB /path`
+strings, Go variable-bound groups, receiver prefixes, assignment containers, and an `unresolved_if` flag.
+
+The snippets prove a rule reads the *documented* shape, so each rule was then run on a real open-source project
+(`rules_evidence.py`, pins in `rules-evidence-pins.txt`). Routes the rule found, against a naive grep of the declarations in the same code
+(the grep over-counts doc comments and container lookups and under-counts chained calls, so read each row):
+
+| Framework | Real project | Rule found | grep | Notes |
+|---|---|---|---|---|
+| Tide | http-rs/tide | 75 | 105 | the grep counts 39 doc-comment lines; 66 real declarations, some chain several verbs |
+| Salvo | salvo-rs/salvo examples | 95 | 88 | 81 flagged unresolved (nested routers via `push`) |
+| Poem | poem-web/poem examples | 50 | 45 | |
+| Iris | kataras/iris `_examples` | 284 | 284 | |
+| Vert.x | vertx-examples | 75 | 71 | |
+| Helidon | helidon webserver | 344 | 197 | 67 flagged (`register`); extra are chained and lambda-parameter forms |
+| Nancy | NancyFx/Nancy samples | 111 | 109 | 16 flagged (module base path) |
+| Flight | flightphp/core | 83 | 83 | |
+| Fat-Free | bcosca/fatfree | 2 | 2 | its `app/routes.ini` route file is not read |
+| Phalcon | davellanedam skeleton / hartjo | 17 / 1 | 18 / 5 | the grep counts `$di->get('env')` lookups |
+| Spark | perwendel/spark | 96 | 97 | |
+| Jooby | jooby-project/jooby | 330 | 300 | |
+| Sails | cgmartin example / Wizzercn NodeWk | 7 / 6 | 13 / 6 | the 6 missing are example routes inside a block comment |
+| Ratpack | ratpack/ratpack (Java) | 12 | 15 | |
+
+Real code found two things the snippets could not: Sails apps write verbs in lowercase and use bare paths (`'get /login'`, `'/todos'`), and
+Phalcon apps mostly register routes on `Collection` objects with `setPrefix`, not `$app->get`. Both were fixed and tested. Not verified on a real
+project: Vert.x and Jooby in Kotlin, and Revel (snippet only). Not covered: Fat-Free's `routes.ini`, Ratpack's Groovy DSL (no Groovy grammar),
+Salvo, Tide and Poem routers composed through `nest` and `push` (flagged unresolved, not followed). After the rules were added the 43-repository
+benchmark was rerun: every listed count and score is identical, so none of the new rules reports a route the existing extractors already did.
+
 ## Open: `gonethttp`
 A full `aletheore scan` of `raeperd/realworld.go` does not finish in 25 minutes. Its `vendor/` directory has 1651 Go files and the module-graph
 stage (`go_resolve._package_files`) parses all of them. Endpoint mapping alone is fixed (over 200 s to 0.2 s); the graph stage is a separate gap.

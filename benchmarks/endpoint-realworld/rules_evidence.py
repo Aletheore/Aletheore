@@ -1,0 +1,51 @@
+"""Real-repository evidence for the rules added from documentation snippets (see RESULTS.md, "Rules for the frameworks the scanner missed").
+
+For each framework, scans a real open-source project (pinned in rules-evidence-pins.txt, cloned into ~/dev/rules-evidence/<name>) and
+prints how many routes the rule found next to a naive grep count of the route declarations in that code. The grep is a sanity check, not
+ground truth: it over-counts doc comments and container lookups and under-counts chained calls, so read each row, do not sum them.
+
+    python rules_evidence.py            # every row
+    python rules_evidence.py tide iris  # some
+"""
+import re, sys, time
+from pathlib import Path
+from collections import Counter
+sys.path.insert(0,str(Path(__file__).resolve().parents[2] / "src"))
+from aletheore.endpoints import map_api_endpoints
+R=Path.home()/"dev/rules-evidence"
+# (dir, subpath, framework label, naive regex counting the route declarations in source, file suffixes)
+T=[("davellanedam_phalcon-micro-rest-api-skeleton","","phalcon",r"\$\w+->(?:get|post|put|delete|patch)\(\s*['\"][^'\"]*['\"]",(".php",)),
+   ("hartjo_phalcon-restapi-rain","","phalcon",r"\$\w+->(?:get|post|put|delete|patch)\(\s*['\"][^'\"]*['\"]",(".php",)),
+   ("cgmartin_sailsjs-angularjs-bootstrap-example","","sails",r"^\s*['\"](?:(?:get|post|put|delete|patch)\s+)?/[^'\"]*['\"]\s*:",(".js",)),
+   ("Wizzercn_NodeWk","","sails",r"^\s*['\"](?:(?:get|post|put|delete|patch)\s+)?/[^'\"]*['\"]\s*:",(".js",)),
+   ("bcosca_fatfree","","fatfree",r"\$f3->route\(",(".php",)),
+   ("ratpack_ratpack","","ratpack",r"\bchain\s*\.(?:get|post|put|delete)\(",(".java",)),
+("http-rs_tide","","tide",r"\.at\(\s*\"[^\"]*\"\s*\)\s*\.(?:get|post|put|delete|patch|all)",(".rs",)),
+   ("salvo-rs_salvo","examples","salvo",r"with_path\(\s*\"[^\"]*\"\s*\)(?:\s*\.\w+\([^)]*\))*?\s*\.(?:get|post|put|delete|patch)\(",(".rs",)),
+   ("poem-web_poem","examples","poem",r"\.at\(\s*\"[^\"]*\"\s*,\s*(?:get|post|put|delete|patch)\(",(".rs",)),
+   ("kataras_iris","_examples","iris",r"\b\w+\.(?:Get|Post|Put|Delete|Patch)\(\s*\"/[^\"]*\"",(".go",)),
+   ("vert-x3_vertx-examples","","vertx",r"\b\w*[rR]outer\w*\.(?:get|post|put|delete|patch|route)\(\s*\"/[^\"]*\"",(".java",".kt")),
+   ("ratpack_example-books","","ratpack",r"\b\w*[cC]hain\w*\s*\.(?:get|post|put|delete|patch)\(",(".java",)),
+   ("helidon-io_helidon","webserver","helidon",r"\b\w*(?:[rR]ules|[rR]outing|[rR]outer|[bB]uilder)\w*\s*\.(?:get|post|put|delete|patch)\(\s*\"/[^\"]*\"",(".java",)),
+   ("NancyFx_Nancy","samples","nancy",r"^\s*(?:Get|Post|Put|Delete|Patch)\(\s*\"/[^\"]*\"",(".cs",)),
+   ("phalcon_rest-api","","phalcon",r"\$app->(?:get|post|put|delete|patch)\(\s*['\"]/[^'\"]*['\"]",(".php",)),
+   ("flightphp_core","","flight",r"Flight::route\(\s*['\"][^'\"]*['\"]",(".php",)),
+   ("bcosca_fatfree-core","","fatfree",r"\$f3->route\(\s*['\"][^'\"]*['\"]",(".php",)),
+   ("perwendel_spark","","spark",r"^\s*(?:Spark\.)?(?:get|post|put|delete|patch)\(\s*\"/[^\"]*\"",(".java",)),
+   ("jooby-project_jooby","","jooby",r"^\s*(?:get|post|put|delete|patch)\(\s*\"/[^\"]*\"",(".java",".kt")),
+   ("balderdashy_sails-docs","","sails",r"['\"](?:GET|POST|PUT|DELETE|PATCH)\s+/[^'\"]*['\"]\s*:",(".js",".md"))]
+only=set(sys.argv[1:])
+for d,sub,fw,rx,suf in T:
+    if only and fw not in only: continue
+    root=R/d/sub
+    if not root.exists(): print(f"{fw:9s} (missing {d}/{sub})"); continue
+    naive=0
+    for f in root.rglob("*"):
+        if f.suffix in suf and f.is_file() and not any(p in ("node_modules","target","vendor") for p in f.parts):
+            try: naive+=len(re.findall(rx,f.read_text(errors="ignore"),re.M))
+            except Exception: pass
+    t=time.time(); eps=map_api_endpoints(root)["endpoints"]; dt=time.time()-t
+    mine=[e for e in eps if e["framework"]==fw]
+    if fw=="sails": naive=sum(len(re.findall(rx,(R/d/"config/routes.js").read_text(errors="ignore"),re.M)) for _ in [0]) if (R/d/"config/routes.js").exists() else naive
+    c=Counter(e["framework"] for e in eps)
+    print(f"{fw:9s} rule-found={len(mine):4d} naive-grep={naive:4d} unresolved={sum(e['unresolved'] for e in mine):3d} others={dict(c.most_common(3))} {dt:.1f}s sample={[ (e['method'],e['path']) for e in mine[:3]]}")

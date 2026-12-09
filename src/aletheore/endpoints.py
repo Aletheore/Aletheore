@@ -4,7 +4,7 @@ from pathlib import Path
 
 from tree_sitter import Node, Parser
 
-from aletheore.route_rules import extract_with_rules
+from aletheore.route_rules import RULES, extract_with_rules
 from aletheore.scanner.graph import (
     CSHARP_LANGUAGE,
     GO_LANGUAGE,
@@ -6268,7 +6268,7 @@ def map_api_endpoints(
                 continue
             if b"Route(" in source and (b"#[" in source or b"@Route" in source or b"@Symfony" in source):
                 endpoints.extend(_extract_symfony_routes(source, rel_path))
-            if b"Slim\\" in source or b"Slim/" in source:
+            if any(g in source for rule in RULES if rule["language"] == "php" for g in rule["gate"]):
                 endpoints.extend(extract_with_rules(parsers["php"].parse(source).root_node, source, rel_path, "php"))
             if path.name == "Routes.php" or b"CodeIgniter" in source:
                 endpoints.extend(_extract_codeigniter_routes(source, rel_path))
@@ -6284,7 +6284,11 @@ def map_api_endpoints(
             source = read_bytes_or_none(path)
             if source is None:
                 continue
-            endpoints.extend(_extract_play_routes(source.decode(errors="replace"), rel_path))
+            found = _extract_play_routes(source.decode(errors="replace"), rel_path)
+            if path.name == "routes" and (path.parent / "app.conf").exists():  # Revel keeps the same file shape beside app.conf
+                for entry in found:
+                    entry["framework"] = "revel"
+            endpoints.extend(found)
         elif suffix in (".ex", ".exs"):
             source = read_bytes_or_none(path)
             if source is None:

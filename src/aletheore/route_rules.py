@@ -21,6 +21,20 @@ Rule fields
                (Drash: `paths = ["/a", "/a/:id"]` and `GET() {}`); fields are paths_prop (the field name) and methods (the verb
                method names). The class serves each of its verbs on every path it lists, which can name a route the app does not
                really answer, so each endpoint carries a note saying so.
+    chained    True: the receiver may be a chain of calls hanging from a matching root (`chain.get(..).post(..)`)
+    verb_in_path / bare_any
+               the verb sits in the path string (`route('GET /users')`); bare_any lists `route('/x')` as ANY
+    pathless   a verb call whose only argument is the handler is a route at the current prefix (Ratpack `chain.get(ctx -> ..)`)
+    group.bind Go only: `api := app.Party("/api")` binds the variable `api` to the prefix
+    unresolved_if
+               regex (bytes) over the file: when it matches (a base path, nesting the rule does not follow) every endpoint from
+               the rule is marked unresolved with a note, never listed as certain
+    kind       ... "chain": a path call then verb calls on its result, path_calls = the path call names (`app.at("/x").get(h)`);
+               "pathverb": a path call whose second argument is a chain of verb functions (Rust: `.at("/x", get(h).post(h2))`)
+    ignore_case / bare_any (keypair)
+               match the key's verbs in any case (`'get /x'`); a key with no verb (`'/x'`) is listed as ANY
+    receiver_prefix
+               {"set_by": "setPrefix"}: `$users->setPrefix('/users')` gives the receiver `$users` a path prefix (Phalcon collections)
     dirs       optional: the file must sit under a directory of one of these names (`routes`), for receivers that are common
                variable names outside route files
     slash      True when a route path must start with "/" (so `$config->get('name')` is not read as a route)
@@ -66,6 +80,86 @@ RULES: list[Rule] = [
 ]
 
 
+_LOWER_VERBS = {"get": "GET", "post": "POST", "put": "PUT", "delete": "DELETE", "patch": "PATCH", "head": "HEAD", "options": "OPTIONS"}
+_TITLE_VERBS = {"Get": "GET", "Post": "POST", "Put": "PUT", "Delete": "DELETE", "Patch": "PATCH", "Head": "HEAD", "Options": "OPTIONS"}
+_UPPER_VERBS = {"GET": "GET", "POST": "POST", "PUT": "PUT", "DELETE": "DELETE", "PATCH": "PATCH", "HEAD": "HEAD", "OPTIONS": "OPTIONS"}
+# Frameworks whose routes the scanner's own extractors did not find at all on a quickstart-style snippet (see
+# benchmarks/endpoint-realworld/RESULTS.md). Each has a regression test built from that snippet; none was checked on a real
+# repository unless RESULTS.md says so.
+RULES += [
+    {   # Sails: config/routes.js `module.exports.routes = { 'GET /users': 'UserController.find' }`
+        "framework": "sails", "language": "js", "kind": "keypair", "gate": [b"routes"], "dirs": ["config"], "container": ["routes"],
+        "key": r"(?:((?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)(?:,(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS))*)\s+)?(/\S*)",
+        "ignore_case": True, "bare_any": True, "base": None,
+    },
+    {   # Iris (Go): app.Get("/x", h); api := app.Party("/api"); api.Post(...)
+        "framework": "iris", "language": "go", "gate": [b"kataras/iris"], "receiver": r"\w+",
+        "verbs": {**_TITLE_VERBS, "Any": "ANY"}, "group": {"names": ["Party", "PartyFunc"], "prefix": {"arg": 0}, "bind": True},
+        "slash": True, "handler": 1,
+    },
+    {   # Spark (Java): static-imported get("/x", (req, res) -> ..), inside path("/api", () -> { .. })
+        "framework": "spark", "language": "java", "gate": [b"spark.Spark"], "receiver": r"(Spark)?", "verbs": _LOWER_VERBS,
+        "group": {"names": ["path"], "prefix": {"arg": 0}}, "slash": True, "handler": 1,
+    },
+    {   # Vert.x Web: router.get("/x").handler(..); router.route("/x") serves every verb
+        "framework": "vertx", "language": "java", "gate": [b"io.vertx"], "receiver": r"\w*[rR]outer\w*",
+        "verbs": {**_LOWER_VERBS, "route": "ANY"}, "group": None, "slash": True, "handler": 9,
+    },
+    {   "framework": "vertx", "language": "kotlin", "gate": [b"io.vertx"], "receiver": r"\w*[rR]outer\w*",
+        "verbs": {**_LOWER_VERBS, "route": "ANY"}, "group": None, "slash": True, "handler": 9,
+    },
+    {   # Jooby: get("/x", ctx -> ..) in the application's initializer or constructor
+        "framework": "jooby", "language": "java", "gate": [b"io.jooby"], "receiver": r"", "verbs": _LOWER_VERBS,
+        "group": {"names": ["path"], "prefix": {"arg": 0}}, "slash": True, "handler": 1,
+    },
+    {   "framework": "jooby", "language": "kotlin", "gate": [b"io.jooby"], "receiver": r"", "verbs": _LOWER_VERBS,
+        "group": {"names": ["path"], "prefix": {"arg": 0}}, "slash": True, "handler": 1,
+    },
+    {   # Ratpack: chain.get("x", ctx -> ..).post("y", ..); chain.prefix("api", chain -> { .. })
+        "framework": "ratpack", "language": "java", "gate": [b"ratpack."], "receiver": r"(\w*[cC]hain\w*|c|ch)", "chained": True, "pathless": True,
+        "verbs": {k: v for k, v in _LOWER_VERBS.items() if k != "head"}, "group": {"names": ["prefix"], "prefix": {"arg": 0}},
+        "slash": False, "handler": 1,
+    },
+    {   # Helidon SE: rules.get("/greet", (req, res) -> ..)
+        "framework": "helidon", "language": "java", "gate": [b"io.helidon"], "receiver": r"\w*([rR]ules|[rR]outing|[rR]outer|[bB]uilder)\w*",
+        "chained": True, "verbs": _LOWER_VERBS, "group": None, "slash": True, "handler": 1,
+        "unresolved_if": rb"\.register\(",
+    },
+    {   # Nancy: Get("/x", args => ..) in a NancyModule constructor; a module base path is flagged, not followed
+        "framework": "nancy", "language": "csharp", "gate": [b"NancyModule"], "receiver": r"", "verbs": _TITLE_VERBS,
+        "group": None, "slash": True, "handler": 1, "unresolved_if": rb"NancyModule\s*\(\s*\"|:\s*base\s*\(\s*\"",
+    },
+    {   # Tide: app.at("/x").get(h).delete(h2)
+        "framework": "tide", "language": "rust", "kind": "chain", "gate": [b"tide"], "receiver": r"\w+", "path_calls": ["at"],
+        "verbs": {**_LOWER_VERBS, "all": "ANY"}, "unresolved_if": rb"\.nest\(|=\s*\w+\.at\(",
+    },
+    {   # Salvo: Router::with_path("x").get(h)
+        "framework": "salvo", "language": "rust", "kind": "chain", "gate": [b"salvo"], "receiver": r"Router", "path_calls": ["with_path"],
+        "verbs": _LOWER_VERBS, "unresolved_if": rb"\.push\(",
+    },
+    {   # Poem: Route::new().at("/x", get(h).post(h2))
+        "framework": "poem", "language": "rust", "kind": "pathverb", "gate": [b"poem"], "receiver": r"Route(::new\(\))?", "path_calls": ["at"],
+        "verbs": _LOWER_VERBS, "unresolved_if": rb"\.nest\(",
+    },
+    {   # Flight: Flight::route('GET /users/@id', h); a bare path serves every verb
+        "framework": "flight", "language": "php", "gate": [b"Flight"], "receiver": r"Flight", "verbs": {"route": None},
+        "verb_in_path": True, "bare_any": True, "group": None, "slash": False, "handler": 1,
+    },
+    {   # Fat-Free: $f3->route('GET /brew', 'Brew->get')
+        "framework": "fatfree", "language": "php", "gate": [b"$f3"], "receiver": r"\$f3", "verbs": {"route": None},
+        "verb_in_path": True, "group": None, "slash": False, "handler": 1,
+    },
+    {   # Phalcon Micro: $app->get('/api/robots', fn); collections mounted with a prefix are flagged
+        "framework": "phalcon", "language": "php", "gate": [b"Phalcon"], "receiver": r"\$app", "verbs": _LOWER_VERBS,
+        "group": None, "slash": True, "handler": 1, "unresolved_if": rb"setPrefix|->mount\(",
+    },
+    {   # Phalcon Micro collections: $users = new Collection(); $users->setPrefix('/users'); $users->get('/{id}', 'show')
+        "framework": "phalcon", "language": "php", "gate": [b"Phalcon\\Mvc\\Micro\\Collection"], "receiver": r"\$\w+",
+        "verbs": _LOWER_VERBS, "group": None, "receiver_prefix": {"set_by": "setPrefix"}, "slash": True, "handler": 1,
+    },
+]
+
+
 def _text(node: Node, source: bytes) -> str:
     return source[node.start_byte : node.end_byte].decode(errors="replace")
 
@@ -73,9 +167,10 @@ def _text(node: Node, source: bytes) -> str:
 # ---- language adapters: each turns a syntax node into (receiver text, method name, argument nodes) or None -------------------
 
 def _php_call(node: Node, source: bytes) -> tuple[str, str, list[Node]] | None:
-    if node.type != "member_call_expression":
+    if node.type not in ("member_call_expression", "scoped_call_expression"):
         return None
-    receiver, name, args = node.child_by_field_name("object"), node.child_by_field_name("name"), node.child_by_field_name("arguments")
+    receiver = node.child_by_field_name("object") if node.type == "member_call_expression" else node.child_by_field_name("scope")
+    name, args = node.child_by_field_name("name"), node.child_by_field_name("arguments")
     if receiver is None or name is None or args is None:
         return None
     values = [a.children[0] for a in args.named_children if a.type == "argument" and a.children]
@@ -148,6 +243,9 @@ def _pair_parts(node: Node) -> tuple[Node, Node] | None:
         return (key, value) if key is not None and value is not None else None
     if node.type == "array_element_initializer" and len(node.children) >= 3:
         return node.children[0], node.children[-1]
+    if node.type == "assignment_expression":  # `module.exports.routes = { ... }`
+        left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
+        return (left, right) if left is not None and right is not None else None
     return None
 
 
@@ -160,6 +258,9 @@ def _key_text(node: Node, source: bytes) -> str | None:
         return raw[1:-1] if len(raw) >= 2 else ""
     if node.type in ("property_identifier", "identifier"):
         return _text(node, source)
+    if node.type == "member_expression":
+        prop = node.child_by_field_name("property")
+        return _text(prop, source) if prop is not None else None
     return None
 
 
@@ -168,7 +269,7 @@ def _extract_keypairs(root: Node, source: bytes, rel_path: str, language: str, r
 
     entries: list[dict] = []
     for rule in rules:
-        pattern = re.compile(rule["key"])
+        pattern = re.compile(rule["key"], re.IGNORECASE if rule.get("ignore_case") else 0)
         for node in _walk_tree(root):
             parts = _pair_parts(node)
             if parts is None or _key_text(parts[0], source) not in rule["container"]:
@@ -187,7 +288,9 @@ def _extract_keypairs(root: Node, source: bytes, rel_path: str, language: str, r
                 match = pattern.fullmatch(key) if key is not None else None
                 if match is None:
                     continue
-                verbs, path = match.group(1), match.group(2)
+                verbs, path = match.group(1) or "", match.group(2)
+                if not verbs and rule.get("bare_any"):
+                    verbs = "ANY"
                 full = "/" + "/".join(p.strip("/") for p in (base, path) if p and p.strip("/"))
                 for verb in (v.strip().upper() for v in verbs.split(",") if v.strip()):
                     entries.append({
@@ -296,7 +399,12 @@ def _rust_call(node: Node, source: bytes):
     if node.type != "call_expression":
         return None
     func, args = node.child_by_field_name("function"), node.child_by_field_name("arguments")
-    if func is None or func.type != "field_expression" or args is None:
+    if func is None or args is None:
+        return None
+    if func.type == "scoped_identifier":  # `Router::with_path("x")`
+        path, name = func.child_by_field_name("path"), func.child_by_field_name("name")
+        return (_text(path, source), _text(name, source), list(args.named_children)) if path is not None and name is not None else None
+    if func.type != "field_expression":
         return None
     obj, field = func.child_by_field_name("value"), func.child_by_field_name("field")
     return (_text(obj, source), _text(field, source), list(args.named_children)) if obj is not None and field is not None else None
@@ -315,10 +423,14 @@ def _cs_call(node: Node, source: bytes):
     if node.type != "invocation_expression":
         return None
     func, args = node.child_by_field_name("function"), node.child_by_field_name("arguments")
-    if func is None or func.type != "member_access_expression" or args is None:
+    if func is None or args is None:
+        return None
+    values = [a.named_children[-1] for a in args.named_children if a.type == "argument" and a.named_children]
+    if func.type == "identifier":  # `Get("/x", args => ...)` inside a module constructor
+        return "", _text(func, source), values
+    if func.type != "member_access_expression":
         return None
     obj, name = func.child_by_field_name("expression"), func.child_by_field_name("name")
-    values = [a.named_children[-1] for a in args.named_children if a.type == "argument" and a.named_children]
     return (_text(obj, source), _text(name, source), values) if obj is not None and name is not None else None
 
 
@@ -400,6 +512,144 @@ _ADAPTERS.update({
 })
 
 
+def _receiver_node(node: Node) -> Node | None:
+    """The syntax node a call is made on (`a.b(...)` -> `a`), for walking a chain of calls down to its root."""
+    for field in ("object", "receiver", "scope"):
+        found = node.child_by_field_name(field)
+        if found is not None:
+            return found
+    callee = node.child_by_field_name("function")
+    if callee is None and node.children:
+        callee = node.children[0]
+        if callee.type == "call_expression" and callee.children:  # Kotlin: the wrapper holds the call and its trailing lambda
+            callee = callee.children[0]
+    if callee is None:
+        return None
+    for field in ("object", "value", "operand", "expression", "path"):
+        found = callee.child_by_field_name(field)
+        if found is not None:
+            return found
+    if callee.type == "navigation_expression" and callee.children:
+        return callee.children[0]
+    return None
+
+
+def _chain_root(node: Node, call_of: Callable, source: bytes, link_names: set[str]) -> str | None:
+    """Text of the root a chain of calls (`chain.get(..).post(..)`) hangs from, walking down through calls named in
+    `link_names`; None when the chain passes through any other call."""
+    current = _receiver_node(node)
+    while current is not None:
+        call = call_of(current, source)
+        if call is None:
+            return _text(current, source)
+        if call[1] not in link_names:
+            return _text(current, source)  # a constructor-like root, e.g. `Route::new()`; the rule's receiver regex decides
+        current = _receiver_node(current)
+    return None
+
+
+_VERB_IN_PATH = re.compile(r"^([A-Za-z]+(?:[|,][A-Za-z]+)*)\s+(/\S*)")
+
+
+def _go_group_bindings(root: Node, source: bytes, call_of: Callable, string_of: Callable, rule: Rule, pattern: re.Pattern) -> dict[str, str]:
+    """Go: `api := app.Party("/api")` binds the variable `api` to a prefix (composed through earlier bindings)."""
+    from aletheore.endpoints import _walk_tree
+
+    bound: dict[str, str] = {}
+    names = set(rule["group"]["names"])
+    for node in _walk_tree(root):
+        if node.type != "short_var_declaration":
+            continue
+        left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
+        if left is None or right is None or not left.named_children or not right.named_children:
+            continue
+        call = call_of(right.named_children[0], source)
+        if call is None or call[1] not in names or not call[2]:
+            continue
+        if not (pattern.fullmatch(call[0]) or call[0] in bound):
+            continue
+        prefix = string_of(call[2][0], source)
+        if prefix is None:
+            continue
+        base = bound.get(call[0], "")
+        bound[_text(left.named_children[0], source)] = "/".join(p for p in (base.strip("/"), prefix.strip("/")) if p)
+    return bound
+
+
+def _flag(entry: dict, rule: Rule, source: bytes) -> dict:
+    """Mark an endpoint unresolved when the file shows something that changes its real path (a base path, nesting) that the
+    rule cannot follow."""
+    hint = rule.get("unresolved_if")
+    if hint is not None and re.search(hint, source):
+        entry["unresolved"] = True
+        entry["note"] = "this file also declares a base path or nesting the rule does not follow; the path may be incomplete"
+    return entry
+
+
+def _entry(rule: Rule, method: str, path: str, rel_path: str, node: Node, handler: str, source: bytes) -> dict:
+    return _flag({
+        "method": method, "path": path if path.startswith("/") else "/" + path, "framework": rule["framework"], "file": rel_path,
+        "line": node.start_point[0] + 1, "handler": handler, "unresolved": False, "note": None,
+    }, rule, source)
+
+
+def _extract_chains(root: Node, source: bytes, rel_path: str, language: str, rules: list[Rule], kind: str) -> list[dict]:
+    """`chain` rules: a path call followed by verb calls on its result (`app.at("/x").get(h).post(h2)`); `pathverb` rules: a path
+    call whose second argument is a chain of verb functions (`.at("/x", get(h).post(h2))`)."""
+    from aletheore.endpoints import _walk_tree
+
+    call_of, string_of, handler_of, _option_of = _ADAPTERS[language]
+    entries: list[dict] = []
+    for rule in rules:
+        pattern = re.compile(rule["receiver"])
+        verbs = rule["verbs"]
+        path_calls = set(rule["path_calls"])
+        for node in _walk_tree(root):
+            call = call_of(node, source)
+            if call is None:
+                continue
+            receiver, name, args = call
+            if kind == "chain" and name in verbs:
+                current, found = _receiver_node(node), None
+                while current is not None:
+                    inner = call_of(current, source)
+                    if inner is None:
+                        break
+                    if inner[1] in path_calls and inner[2] and string_of(inner[2][0], source) is not None:
+                        found = inner
+                        break
+                    if inner[1] not in verbs:
+                        break
+                    current = _receiver_node(current)
+                if found is None or not pattern.fullmatch(found[0]):
+                    continue
+                handler = handler_of(args[0], source) if args else "unknown"
+                entries.append(_entry(rule, verbs[name], string_of(found[2][0], source) or "/", rel_path, node, handler, source))
+            elif kind == "pathverb" and name in path_calls and len(args) >= 2:
+                path = string_of(args[0], source)
+                root_text = _chain_root(node, call_of, source, path_calls)
+                if path is None or root_text is None or not pattern.fullmatch(root_text):
+                    continue
+                spine = args[1]
+                while spine is not None and spine.type == "call_expression":  # `post(create).get(list)`
+                    func = spine.child_by_field_name("function")
+                    if func is None:
+                        break
+                    if func.type == "identifier":
+                        verb, spine_next = _text(func, source), None
+                    elif func.type == "field_expression":
+                        field = func.child_by_field_name("field")
+                        verb, spine_next = (_text(field, source) if field is not None else ""), func.child_by_field_name("value")
+                    else:
+                        break
+                    if verb in verbs:
+                        inner_args = spine.child_by_field_name("arguments")
+                        handler = handler_of(inner_args.named_children[0], source) if inner_args is not None and inner_args.named_children else "unknown"
+                        entries.append(_entry(rule, verbs[verb], path, rel_path, node, handler, source))
+                    spine = spine_next
+    return entries
+
+
 def extract_with_rules(root: Node, source: bytes, rel_path: str, language: str, rules: list[Rule] | None = None) -> list[dict]:
     """Endpoints every applicable rule finds in one parsed file."""
     from aletheore.endpoints import _walk_tree  # imported here: endpoints imports this module
@@ -412,27 +662,75 @@ def extract_with_rules(root: Node, source: bytes, rel_path: str, language: str, 
     ]
     keypair_rules = [r for r in active if r.get("kind") == "keypair"]
     classpath_rules = [r for r in active if r.get("kind") == "classpaths"]
+    chain_rules = [r for r in active if r.get("kind") == "chain"]
+    pathverb_rules = [r for r in active if r.get("kind") == "pathverb"]
     active = [r for r in active if r.get("kind", "call") == "call"]
-    keypair_entries = _extract_keypairs(root, source, rel_path, language, keypair_rules) if keypair_rules else []
+    pre: list[dict] = _extract_keypairs(root, source, rel_path, language, keypair_rules) if keypair_rules else []
     if classpath_rules:
-        keypair_entries = keypair_entries + _extract_classpaths(root, source, rel_path, classpath_rules)
+        pre += _extract_classpaths(root, source, rel_path, classpath_rules)
+    if chain_rules:
+        pre += _extract_chains(root, source, rel_path, language, chain_rules, "chain")
+    if pathverb_rules:
+        pre += _extract_chains(root, source, rel_path, language, pathverb_rules, "pathverb")
     if not active:
-        return keypair_entries
+        return pre
     compiled = [(r, re.compile(r["receiver"])) for r in active]
-    entries: list[dict] = list(keypair_entries)
+    bindings = {
+        id(r): _go_group_bindings(root, source, call_of, string_of, r, p)
+        for r, p in compiled if language == "go" and r.get("group") and r["group"].get("bind")
+    }
+    receiver_prefixes: dict[int, dict[str, str]] = {}
+    for rule, pattern in compiled:
+        spec = rule.get("receiver_prefix")
+        if not spec:
+            continue
+        found: dict[str, str] = {}
+        for node in _walk_tree(root):
+            call = call_of(node, source)
+            if call is not None and call[1] == spec["set_by"] and call[2] and pattern.fullmatch(call[0]):
+                value = string_of(call[2][0], source)
+                if value is not None:
+                    found[call[0]] = value
+        receiver_prefixes[id(rule)] = found
+    entries: list[dict] = list(pre)
     for node in _walk_tree(root):
         call = call_of(node, source)
         if call is None:
             continue
         receiver, name, args = call
         for rule, pattern in compiled:
-            method = rule["verbs"].get(name)
-            if method is None or not pattern.fullmatch(receiver) or not args:
+            if name not in rule["verbs"] or not args:
+                continue
+            bound = bindings.get(id(rule), {})
+            root_text = receiver
+            if rule.get("chained") and not pattern.fullmatch(receiver):
+                links = set(rule["verbs"]) | set((rule.get("group") or {}).get("names", []))
+                root_text = _chain_root(node, call_of, source, links) or receiver
+            if not (pattern.fullmatch(root_text) or receiver in bound):
                 continue
             path = string_of(args[0], source)
-            if path is None or (rule.get("slash") and not path.startswith("/")):
+            if path is None:
+                if rule.get("pathless") and len(args) == 1:  # `chain.get(ctx -> ..)`: the route answers at the current prefix
+                    path = ""
+                else:
+                    continue
+            methods: list[str] = []
+            if rule.get("verb_in_path"):
+                match = _VERB_IN_PATH.match(path)
+                if match:
+                    methods, path = [v.upper() for v in re.split(r"[|,]", match.group(1))], match.group(2)
+                elif rule.get("bare_any") and path.startswith("/"):
+                    methods = ["ANY"]
+            else:
+                methods = [rule["verbs"][name]]
+            if not methods or (rule.get("slash") and path and not path.startswith("/")):
                 continue
             prefixes: list[str] = []
+            if receiver in bound and bound[receiver]:
+                prefixes.append(bound[receiver])
+            own_prefix = receiver_prefixes.get(id(rule), {}).get(receiver)
+            if own_prefix and own_prefix.strip("/"):
+                prefixes.append(own_prefix.strip("/"))
             parent = node.parent
             while parent is not None:
                 outer = call_of(parent, source)
@@ -443,14 +741,9 @@ def extract_with_rules(root: Node, source: bytes, rel_path: str, language: str, 
                     if prefix and prefix.strip("/"):
                         prefixes.append(prefix.strip("/"))
                 parent = parent.parent
-            parts = [*reversed(prefixes), path.strip("/")]
-            full = "/" + "/".join(p for p in parts if p)
-            if len(args) > rule["handler"]:
-                handler = handler_of(args[rule["handler"]], source)
-            else:
-                handler = "unknown"
-            entries.append({
-                "method": method, "path": full, "framework": rule["framework"], "file": rel_path, "line": node.start_point[0] + 1,
-                "handler": handler, "unresolved": False, "note": None,
-            })
+            segments = [*reversed(prefixes), path.strip("/")]
+            full = "/" + "/".join(p.strip("/") for p in segments if p and p.strip("/"))
+            handler = handler_of(args[rule["handler"]], source) if len(args) > rule["handler"] else "unknown"
+            for method in methods:
+                entries.append(_entry(rule, method, full, rel_path, node, handler, source))
     return entries
