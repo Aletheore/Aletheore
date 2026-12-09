@@ -12,6 +12,11 @@ Rule fields
     verbs      method name -> HTTP method (`"any": "ANY"`)
     group      None, or {"names": [...], "prefix": {"arg": 0} | {"option": "prefix"}}: calls that wrap routes under a path prefix,
                the prefix being the first argument, or the `prefix` key of an options array in the first argument
+    kind       "call" (default) or "keypair". A keypair rule reads map entries whose KEY holds the verb and path together
+               (`"POST /users/login": "users.login"` inside an `aliases` object); its fields are
+               container (names of the keys whose map holds the routes), key (regex with group 1 = verb(s) separated by commas
+               or empty, group 2 = path, matched against the whole key), base (optional {"sibling": "path"}: a string value
+               stored beside the container under that key is the path prefix).
     dirs       optional: the file must sit under a directory of one of these names (`routes`), for receivers that are common
                variable names outside route files
     slash      True when a route path must start with "/" (so `$config->get('name')` is not read as a route)
@@ -38,6 +43,13 @@ RULES: list[Rule] = [
     {   # Mezzio (Laminas): the same call shape as Slim, added as data only: $app->get('/x', Handler::class)
         "framework": "mezzio", "language": "php", "gate": [b"Mezzio\\"], "receiver": r"\$\w+",
         "verbs": _PHP_VERBS, "group": {"names": ["group"], "prefix": {"arg": 0}}, "slash": True, "handler": 1,
+    },
+    {   # Moleculer (moleculer-web): `aliases: { "POST /users/login": "users.login" }` under a route object with `path: "/api"`.
+        # Drafted by a model, then accepted by benchmarks/endpoint-realworld/check_rules.py (14 routes, every path on its line).
+        # `REST /users` shortcuts expand to several routes the file does not spell out, so they are not listed.
+        "framework": "moleculer", "language": "js", "kind": "keypair", "gate": [b"moleculer-web"], "container": ["aliases"],
+        "key": r"((?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)(?:,(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS))*)\s+(/.*)",
+        "base": {"sibling": "path"},
     },
     {   # Lumen / Laravel written on a router variable: $router->get('x', 'C@m'); $router->group(['prefix' => 'api'], fn)
         "framework": "laravel", "language": "php", "gate": [b"$router->"], "dirs": ["routes"], "receiver": r"\$(router|app)",
@@ -121,6 +133,63 @@ _ADAPTERS: dict[str, tuple[Callable, Callable, Callable, Callable]] = {
 }
 
 
+def _pair_parts(node: Node) -> tuple[Node, Node] | None:
+    """(key node, value node) of an object property (JS) or an array element with a key (PHP), else None."""
+    if node.type == "pair":
+        key, value = node.child_by_field_name("key"), node.child_by_field_name("value")
+        return (key, value) if key is not None and value is not None else None
+    if node.type == "array_element_initializer" and len(node.children) >= 3:
+        return node.children[0], node.children[-1]
+    return None
+
+
+def _key_text(node: Node, source: bytes) -> str | None:
+    if node.type in ("string", "encapsed_string"):
+        content = next((c for c in node.children if c.type == "string_content"), None)
+        if content is not None:
+            return _text(content, source)
+        raw = _text(node, source)
+        return raw[1:-1] if len(raw) >= 2 else ""
+    if node.type in ("property_identifier", "identifier"):
+        return _text(node, source)
+    return None
+
+
+def _extract_keypairs(root: Node, source: bytes, rel_path: str, language: str, rules: list[Rule]) -> list[dict]:
+    from aletheore.endpoints import _walk_tree
+
+    entries: list[dict] = []
+    for rule in rules:
+        pattern = re.compile(rule["key"])
+        for node in _walk_tree(root):
+            parts = _pair_parts(node)
+            if parts is None or _key_text(parts[0], source) not in rule["container"]:
+                continue
+            base = ""
+            sibling = (rule.get("base") or {}).get("sibling")
+            if sibling and node.parent is not None:
+                for other in node.parent.named_children:
+                    other_parts = _pair_parts(other)
+                    if other_parts is not None and _key_text(other_parts[0], source) == sibling:
+                        value = _key_text(other_parts[1], source) if other_parts[1].type in ("string", "encapsed_string") else None
+                        base = value or ""
+            for entry in _walk_tree(parts[1]):
+                inner = _pair_parts(entry)
+                key = _key_text(inner[0], source) if inner is not None else None
+                match = pattern.fullmatch(key) if key is not None else None
+                if match is None:
+                    continue
+                verbs, path = match.group(1), match.group(2)
+                full = "/" + "/".join(p.strip("/") for p in (base, path) if p and p.strip("/"))
+                for verb in (v.strip().upper() for v in verbs.split(",") if v.strip()):
+                    entries.append({
+                        "method": verb, "path": full, "framework": rule["framework"], "file": rel_path,
+                        "line": entry.start_point[0] + 1, "handler": _text(inner[1], source)[:60].strip("'\""),
+                        "unresolved": False, "note": None,
+                    })
+    return entries
+
+
 def extract_with_rules(root: Node, source: bytes, rel_path: str, language: str, rules: list[Rule] | None = None) -> list[dict]:
     """Endpoints every applicable rule finds in one parsed file."""
     from aletheore.endpoints import _walk_tree  # imported here: endpoints imports this module
@@ -131,10 +200,13 @@ def extract_with_rules(root: Node, source: bytes, rel_path: str, language: str, 
         r for r in (RULES if rules is None else rules)
         if r["language"] == language and any(g in source for g in r["gate"]) and (not r.get("dirs") or parts & set(r["dirs"]))
     ]
+    keypair_rules = [r for r in active if r.get("kind") == "keypair"]
+    active = [r for r in active if r.get("kind", "call") == "call"]
+    keypair_entries = _extract_keypairs(root, source, rel_path, language, keypair_rules) if keypair_rules else []
     if not active:
-        return []
+        return keypair_entries
     compiled = [(r, re.compile(r["receiver"])) for r in active]
-    entries: list[dict] = []
+    entries: list[dict] = list(keypair_entries)
     for node in _walk_tree(root):
         call = call_of(node, source)
         if call is None:

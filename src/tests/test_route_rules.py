@@ -76,3 +76,34 @@ def test_rule_endpoints_reach_the_scanner(tmp_path):
     (tmp_path / "composer.json").write_text('{"require": {"slim/slim": "^4"}}')
     (tmp_path / "index.php").write_text("<?php\nuse Slim\\Factory\\AppFactory;\n$app->get('/hello', function () {});\n")
     assert [(e["framework"], e["path"]) for e in map_api_endpoints(tmp_path)["endpoints"]] == [("slim", "/hello")]
+
+
+_KEYPAIR = {"framework": "keyed", "language": "js", "kind": "keypair", "gate": [b"keyed"], "container": ["aliases"],
+            "key": r"((?:GET|POST|PUT|DELETE|PATCH)(?:,(?:GET|POST|PUT|DELETE|PATCH))*)\s+(/\S*)", "base": {"sibling": "path"}}
+
+
+def test_keypair_rule_reads_verb_and_path_from_map_keys_under_a_base():
+    out = _js("""const keyed = require('keyed');
+module.exports = { routes: [{
+  path: "/api",
+  aliases: { "POST /users/login": "users.login", "GET,PUT /user": "users.me", "REST /articles": "articles", "name": "x" },
+}, { path: "/other", note: { "GET /not-in-aliases": "no" } }] };
+""", [_KEYPAIR])
+    assert _pairs(out) == [("GET", "/api/user"), ("POST", "/api/users/login"), ("PUT", "/api/user")]
+
+
+def test_keypair_without_a_base_keeps_the_key_path():
+    out = _js("const keyed = 1;\nconst r = { aliases: { 'GET /ping': 'p' } };\n", [{**_KEYPAIR, "base": None}])
+    assert _pairs(out) == [("GET", "/ping")]
+
+
+def test_moleculer_aliases_reach_the_scanner(tmp_path):
+    (tmp_path / "package.json").write_text('{"dependencies": {"moleculer-web": "^0.10"}}')
+    (tmp_path / "api.service.js").write_text("""const ApiGateway = require("moleculer-web");
+module.exports = { name: "api", mixins: [ApiGateway], settings: { routes: [{
+  path: "/api",
+  aliases: { "POST /users/login": "users.login", "GET /articles/:slug": "articles.get", "REST /users": "users" },
+}] } };
+""")
+    got = sorted((e["framework"], e["method"], e["path"]) for e in map_api_endpoints(tmp_path)["endpoints"])
+    assert got == [("moleculer", "GET", "/api/articles/:slug"), ("moleculer", "POST", "/api/users/login")]

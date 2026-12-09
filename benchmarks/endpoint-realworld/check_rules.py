@@ -1,0 +1,70 @@
+"""Verify drafted route rules against a real repository (drafts come from a model; nothing is trusted until it passes).
+
+    python check_rules.py DRAFT.json
+
+For each framework in the draft: run the rule through the engine over the repo's files, then report
+  - routes found and how many of the RealWorld spec's 19 they cover (loose, `/api` dropped),
+  - whether every found route's path text really appears on its cited line (a rule cannot invent a route),
+  - whether the routes the drafter said to expect were found.
+A rule is ACCEPTED only when it finds at least one route, every path is on its line, and every expected route is found.
+"""
+import json
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent.parent / "src"))
+sys.path.insert(0, str(HERE))
+
+from tree_sitter import Parser  # noqa: E402
+
+from aletheore.route_rules import extract_with_rules  # noqa: E402
+from aletheore.scanner.graph import JS_LANGUAGE, PHP_LANGUAGE  # noqa: E402
+from score import SPEC, loose, norm  # noqa: E402
+
+LANGS = {"php": (PHP_LANGUAGE, {".php"}), "js": (JS_LANGUAGE, {".js", ".mjs", ".cjs"})}
+CORPUS = Path.home() / "dev" / "endpoint-realworld-corpus"
+
+
+def run(name: str, rule: dict) -> dict:
+    language, suffixes = LANGS[rule["language"]]
+    rule = {**rule, "gate": [g.encode() if isinstance(g, str) else g for g in rule["gate"]]}
+    parser = Parser()
+    parser.language = language
+    found, off_line = [], []
+    for path in sorted((CORPUS / name).rglob("*")):
+        if path.suffix not in suffixes or any(p in ("vendor", "node_modules", ".git") for p in path.parts):
+            continue
+        data = path.read_bytes()
+        rel = path.relative_to(CORPUS / name).as_posix()
+        for e in extract_with_rules(parser.parse(data).root_node, data, rel, rule["language"], [rule]):
+            found.append(e)
+            line = data.decode(errors="replace").splitlines()[e["line"] - 1]
+            tail = e["path"].strip("/").split("/")[-1]
+            if tail and tail not in line:
+                off_line.append((e["method"], e["path"], rel, e["line"]))
+    return {"found": found, "off_line": off_line}
+
+
+def main() -> int:
+    draft = json.loads(Path(sys.argv[1]).read_text())
+    want = {(m, loose(norm(p))) for m, p in SPEC}
+    for name, entry in draft.items():
+        if entry.get("verdict") != "fits" or not entry.get("rule"):
+            print(f"{name:10s} DOES NOT FIT  ({entry.get('how_declared', '')[:90]})")
+            continue
+        try:
+            result = run(name, entry["rule"])
+        except Exception as exc:  # noqa: BLE001 - a malformed rule is a result
+            print(f"{name:10s} REJECTED  rule did not run: {exc!r}")
+            continue
+        got = {(e["method"], loose(norm(e["path"]))) for e in result["found"]}
+        expected_missing = [x for x in entry.get("expected", []) if (x[0].upper(), loose(norm(x[1]))) not in got]
+        ok = bool(result["found"]) and not result["off_line"] and not expected_missing
+        print(f"{name:10s} {'ACCEPTED' if ok else 'REJECTED':9s} routes {len(result['found']):3d} | spec {len(got & want):2d}/19 | "
+              f"off-line {len(result['off_line'])} | expected-missing {len(expected_missing)}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

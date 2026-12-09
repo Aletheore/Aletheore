@@ -25,6 +25,18 @@ koa-router `del`, Django `include()`, Rails `match`, and Go `vendor/` (no longer
   scanner cannot see. Not a route miss.
 - **Precision under 1.0** is mostly extra routes the app really serves (health, `/`, docs), not wrong paths; not audited per repository.
 
+## Declarative rules and model-drafted rules
+`src/aletheore/route_rules.py` describes route-registering frameworks as data (a "call" kind: `receiver.verb('/x', h)` with groups; a
+"keypair" kind: `"POST /x": handler` map keys). `check_rules.py` verifies a drafted rule against a real repository: it must find routes, every
+path must appear on its cited line, and the routes the drafter expected must be found.
+
+A Haiku sub-agent drafted rules for the four unsupported PHP/JS/TS repositories. First pass (call kind only): it answered "does not fit" for all
+four and forced nothing, and its descriptions of how each declares routes were accurate. After the keypair kind was added, a second pass drafted
+a Moleculer rule that passed the checker unchanged (14 routes, 13 of the spec's 19; the 6 missing are `REST /users` shortcuts that expand to
+several routes the file does not spell out) and judged Yii2 "does not fit" again (keys are relative to a controller in a sibling map, prefix
+is `$this->id`). Moleculer went 0/19 to 13/19. One framework out of four, so the loop is a filter for shapes the engine already has, not a way
+to cover any framework unaided.
+
 ## Open: `gonethttp`
 A full `aletheore scan` of `raeperd/realworld.go` does not finish in 25 minutes. Its `vendor/` directory has 1651 Go files and the module-graph
 stage (`go_resolve._package_files`) parses all of them. Endpoint mapping alone is fixed (over 200 s to 0.2 s); the graph stage is a separate gap.

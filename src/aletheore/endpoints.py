@@ -6152,6 +6152,7 @@ def map_api_endpoints(
             if source is None:
                 continue
             tree = parsers["js"].parse(source)
+            endpoints.extend(extract_with_rules(tree.root_node, source, rel_path, "js"))
             endpoints.extend(_extract_express_family_routes(tree.root_node, source, rel_path, hono_prefixes, express_extract))
             endpoints.extend(_extract_nextjs_routes(rel_path, source, repo_path))
             endpoints.extend(_extract_sveltekit_routes(rel_path, source, repo_path))
