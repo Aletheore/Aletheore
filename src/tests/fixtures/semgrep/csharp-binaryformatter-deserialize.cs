@@ -2,6 +2,7 @@
 // Positive cases must match; negative cases must stay silent.
 
 using System.IO;
+using System.Runtime.Serialization;
 using System.Runtime.Serialization.Formatters.Binary;
 
 namespace Demo
@@ -660,5 +661,120 @@ namespace Demo
 
         // ok: csharp-binaryformatter-deserialize
         public object Go(Stream stream) => Formatter.Deserialize(stream);
+    }
+
+    // Formatter reached through another object (#1557).
+    public class FormatterHolder
+    {
+        public BinaryFormatter Formatter { get; set; }
+    }
+
+    public class FormatterFieldHolder
+    {
+        public BinaryFormatter Formatter;
+    }
+
+    public class NullableFormatterHolder
+    {
+        public BinaryFormatter? Formatter { get; set; }
+    }
+
+    public class QualifiedFormatterHolder
+    {
+        public System.Runtime.Serialization.Formatters.Binary.BinaryFormatter Formatter { get; set; }
+    }
+
+    public struct StructFormatterHolder
+    {
+        public BinaryFormatter Formatter { get; set; }
+    }
+
+    public class SafeFormatterHolder
+    {
+        public Custom.Safe.BinaryFormatter Formatter { get; set; }
+    }
+
+    public class ObjectFormatterHolder
+    {
+        public object Formatter { get; set; }
+    }
+
+    public class IFormatterHolder
+    {
+        public IFormatter Formatter { get; set; }
+    }
+
+    public class StringFormatterHolder
+    {
+        public string Formatter { get; set; }
+    }
+
+    public class MethodLocalFormatterHolder
+    {
+        public object Formatter { get; set; }
+
+        public void Touch()
+        {
+            BinaryFormatter local = null;
+        }
+    }
+
+    public class HolderUser
+    {
+        // ruleid: csharp-binaryformatter-deserialize
+        public object ThroughParameter(FormatterHolder obj, Stream stream) => obj.Formatter.Deserialize(stream);
+
+        public object ThroughLocalNew(Stream stream)
+        {
+            var h = new FormatterHolder();
+            // ruleid: csharp-binaryformatter-deserialize
+            return h.Formatter.Deserialize(stream);
+        }
+
+        public object ThroughInlineNew(Stream stream)
+        {
+            // ruleid: csharp-binaryformatter-deserialize
+            return new FormatterHolder().Formatter.Deserialize(stream);
+        }
+
+        // ruleid: csharp-binaryformatter-deserialize
+        public object ThroughField(FormatterFieldHolder obj, Stream stream) => obj.Formatter.Deserialize(stream);
+
+        // ruleid: csharp-binaryformatter-deserialize
+        public object ThroughNullable(NullableFormatterHolder obj, Stream stream) => obj.Formatter.Deserialize(stream);
+
+        // ruleid: csharp-binaryformatter-deserialize
+        public object ThroughQualified(QualifiedFormatterHolder obj, Stream stream) => obj.Formatter.Deserialize(stream);
+
+        // ruleid: csharp-binaryformatter-deserialize
+        public object ThroughStruct(StructFormatterHolder obj, Stream stream) => obj.Formatter.Deserialize(stream);
+
+        // ok: csharp-binaryformatter-deserialize
+        public object ThroughSafeProperty(SafeFormatterHolder obj, Stream stream) => obj.Formatter.Deserialize(stream);
+
+        public object ThroughSafeLocalNew(Stream stream)
+        {
+            var h = new SafeFormatterHolder();
+            // ok: csharp-binaryformatter-deserialize
+            return h.Formatter.Deserialize(stream);
+        }
+
+        // ok: csharp-binaryformatter-deserialize
+        public object ThroughObjectProperty(ObjectFormatterHolder obj, Stream stream) => obj.Formatter.Deserialize(stream);
+
+        // ok: csharp-binaryformatter-deserialize
+        public object ThroughIFormatterProperty(IFormatterHolder obj, Stream stream) => obj.Formatter.Deserialize(stream);
+
+        // ok: csharp-binaryformatter-deserialize
+        public object ThroughStringProperty(StringFormatterHolder obj, Stream stream) => obj.Formatter.Deserialize(stream);
+
+        // ok: csharp-binaryformatter-deserialize
+        public object ThroughMethodLocalHolder(MethodLocalFormatterHolder obj, Stream stream) => obj.Formatter.Deserialize(stream);
+
+        // ok: csharp-binaryformatter-deserialize
+        public object DirectIFormatter(IFormatter formatter, Stream stream) => formatter.Deserialize(stream);
+
+        // ok: csharp-binaryformatter-deserialize
+        public object DirectString(string value, Stream stream) => value.Deserialize(stream);
     }
 }

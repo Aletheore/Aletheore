@@ -19,187 +19,223 @@ rules:
     # a record constructor is not visited, and `ref readonly` parameters do not
     # parse. `$CTOR(...)` parses and matches nothing; the name has to be the
     # enclosing class or struct. `params BinaryFormatter[]` is an array, so an
-    # element call is not the parameter.
-    pattern-either:
-      - pattern: new BinaryFormatter(...).Deserialize(...)
-      - pattern: new System.Runtime.Serialization.Formatters.Binary.BinaryFormatter(...).Deserialize(...)
-      - patterns:
-          - pattern: $FMT.Deserialize(...)
-          - pattern-inside:
-              pattern-either:
-                - pattern: |
+    # element call is not the parameter. For a formatter reached through another
+    # object (`obj.Formatter.Deserialize(...)`), the holder type must be declared
+    # before its use in the same file, and the check inspects member declarations
+    # on that holder type (if a holder declares both a BinaryFormatter member and
+    # an unrelated member with a Deserialize method, calling Deserialize on the
+    # unrelated member would also match).
+    match:
+      any:
+        - pattern: new BinaryFormatter(...).Deserialize(...)
+        - pattern: new System.Runtime.Serialization.Formatters.Binary.BinaryFormatter(...).Deserialize(...)
+        - all:
+            - pattern: $FMT.Deserialize(...)
+            - any:
+                - inside: |
                     var $FMT = new BinaryFormatter(...);
                     ...
-                - pattern: |
+                - inside: |
                     var $FMT = new System.Runtime.Serialization.Formatters.Binary.BinaryFormatter(...);
                     ...
-                - pattern: |
+                - inside: |
                     BinaryFormatter $FMT = new BinaryFormatter(...);
                     ...
-                - pattern: |
+                - inside: |
                     System.Runtime.Serialization.Formatters.Binary.BinaryFormatter $FMT = new System.Runtime.Serialization.Formatters.Binary.BinaryFormatter(...);
                     ...
-                - pattern: |
+                - inside: |
                     $TYPE $FMT = new BinaryFormatter(...);
                     ...
-                - pattern: |
+                - inside: |
                     $TYPE $FMT = new System.Runtime.Serialization.Formatters.Binary.BinaryFormatter(...);
                     ...
-                - pattern: |
+                - inside: |
                     $FMT = new BinaryFormatter(...);
                     ...
-                - pattern: |
+                - inside: |
                     $FMT = new System.Runtime.Serialization.Formatters.Binary.BinaryFormatter(...);
                     ...
-                - patterns:
-                    - pattern-either:
-                        - pattern: |
+                - all:
+                    - any:
+                        - inside: |
                             $RET $METHOD(..., $T $FMT, ...) {
                               ...
                             }
-                        - pattern: |
+                        - inside: |
                             $RET $METHOD(..., $T $FMT, ...) => ...;
-                        - pattern: |
+                        - inside: |
                             $RET $METHOD(..., $T $FMT = ..., ...) {
                               ...
                             }
-                        - pattern: |
+                        - inside: |
                             $RET $METHOD(..., $T $FMT = ..., ...) => ...;
-                    - metavariable-regex:
-                        metavariable: $T
-                        regex: ^((ref|in|out)\s+)?(System\.Runtime\.Serialization\.Formatters\.Binary\.)?BinaryFormatter\??$
-      # Constructor parameters have no return type, so the method patterns
-      # above skip them. The constructor name has to be the enclosing class
-      # or struct. A field or property is reported only when it is declared as
-      # BinaryFormatter (see the typed patterns in the last branch).
-      - patterns:
-          - pattern: $FMT.Deserialize(...)
-          - pattern-either:
-              - pattern-inside: |
-                  class $C {
-                    ...
-                    $C(..., $T $FMT, ...) {
-                      ...
-                    }
-                    ...
-                  }
-              - pattern-inside: |
-                  struct $C {
-                    ...
-                    $C(..., $T $FMT, ...) {
-                      ...
-                    }
-                    ...
-                  }
-          - metavariable-regex:
-              metavariable: $T
-              regex: ^((ref|in|out)\s+)?(System\.Runtime\.Serialization\.Formatters\.Binary\.)?BinaryFormatter\??$
-      # `var $LOCAL = $FMT` also matches an explicitly typed local
-      # (`BinaryFormatter local = formatter`) in this grammar.
-      - patterns:
-          - pattern: $LOCAL.Deserialize(...)
-          - pattern-either:
-              - pattern-inside: |
-                  class $C {
-                    ...
-                    $C(..., $T $FMT, ...) {
-                      ...
-                      var $LOCAL = $FMT;
-                      ...
-                    }
-                    ...
-                  }
-              - pattern-inside: |
-                  struct $C {
-                    ...
-                    $C(..., $T $FMT, ...) {
-                      ...
-                      var $LOCAL = $FMT;
-                      ...
-                    }
-                    ...
-                  }
-          - metavariable-regex:
-              metavariable: $T
-              regex: ^((ref|in|out)\s+)?(System\.Runtime\.Serialization\.Formatters\.Binary\.)?BinaryFormatter\??$
-      - patterns:
-          - pattern-either:
-              - pattern: $FIELD.Deserialize(...)
-              - pattern: this.$FIELD.Deserialize(...)
-          - metavariable-regex:
-              metavariable: $FIELD
-              regex: ^[A-Za-z_][A-Za-z0-9_]*$
-          # The receiver is declared as BinaryFormatter. A typed metavariable
-          # reads the type from the declaration whatever its shape: a field,
-          # one with an initializer, one of several declarators, a property.
-          # `Custom.Safe.BinaryFormatter` is another type and stays out.
-          # The declaration pattern (`$T $F;` inside the class) matches a plain
-          # field only. It stays for a field declared below its use, which the
-          # typed patterns do not resolve. A property declared below its use is
-          # not reported.
-          - pattern-either:
-              - pattern: (BinaryFormatter $TYPED).Deserialize(...)
-              - pattern: (System.Runtime.Serialization.Formatters.Binary.BinaryFormatter $TYPED).Deserialize(...)
-              - pattern: (BinaryFormatter? $TYPED).Deserialize(...)
-              - pattern: (System.Runtime.Serialization.Formatters.Binary.BinaryFormatter? $TYPED).Deserialize(...)
-              - patterns:
-                  - pattern-either:
-                      - pattern-inside: |
-                          class $C {
-                            ...
-                            $TFIELD $FIELD;
-                            ...
-                          }
-                      - pattern-inside: |
-                          struct $C {
-                            ...
-                            $TFIELD $FIELD;
-                            ...
-                          }
-                  - metavariable-regex:
-                      metavariable: $TFIELD
+                  where:
+                    - metavariable: $T
                       regex: ^((ref|in|out)\s+)?(System\.Runtime\.Serialization\.Formatters\.Binary\.)?BinaryFormatter\??$
-          - pattern-either:
-              - pattern-inside: |
-                  class $C {
-                    ...
-                    $C(..., $T $FMT, ...) {
+        # Constructor parameters have no return type, so the method patterns
+        # above skip them. The constructor name has to be the enclosing class
+        # or struct. A field or property is reported only when it is declared as
+        # BinaryFormatter (see the typed patterns in the field/property branch).
+        - all:
+            - pattern: $FMT.Deserialize(...)
+            - any:
+                - inside: |
+                    class $C {
                       ...
-                      $FIELD = $FMT;
-                      ...
-                    }
-                    ...
-                  }
-              - pattern-inside: |
-                  class $C {
-                    ...
-                    $C(..., $T $FMT, ...) {
-                      ...
-                      this.$FIELD = $FMT;
+                      $C(..., $T $FMT, ...) {
+                        ...
+                      }
                       ...
                     }
-                    ...
-                  }
-              - pattern-inside: |
-                  struct $C {
-                    ...
-                    $C(..., $T $FMT, ...) {
+                - inside: |
+                    struct $C {
                       ...
-                      $FIELD = $FMT;
+                      $C(..., $T $FMT, ...) {
+                        ...
+                      }
                       ...
                     }
-                    ...
-                  }
-              - pattern-inside: |
-                  struct $C {
-                    ...
-                    $C(..., $T $FMT, ...) {
-                      ...
-                      this.$FIELD = $FMT;
-                      ...
-                    }
-                    ...
-                  }
-          - metavariable-regex:
-              metavariable: $T
+          where:
+            - metavariable: $T
               regex: ^((ref|in|out)\s+)?(System\.Runtime\.Serialization\.Formatters\.Binary\.)?BinaryFormatter\??$
+        # `var $LOCAL = $FMT` also matches an explicitly typed local
+        # (`BinaryFormatter local = formatter`) in this grammar.
+        - all:
+            - pattern: $LOCAL.Deserialize(...)
+            - any:
+                - inside: |
+                    class $C {
+                      ...
+                      $C(..., $T $FMT, ...) {
+                        ...
+                        var $LOCAL = $FMT;
+                        ...
+                      }
+                      ...
+                    }
+                - inside: |
+                    struct $C {
+                      ...
+                      $C(..., $T $FMT, ...) {
+                        ...
+                        var $LOCAL = $FMT;
+                        ...
+                      }
+                      ...
+                    }
+          where:
+            - metavariable: $T
+              regex: ^((ref|in|out)\s+)?(System\.Runtime\.Serialization\.Formatters\.Binary\.)?BinaryFormatter\??$
+        - all:
+            - any:
+                - pattern: $FIELD.Deserialize(...)
+                - pattern: this.$FIELD.Deserialize(...)
+            # The receiver is declared as BinaryFormatter. A typed metavariable
+            # reads the type from the declaration whatever its shape: a field,
+            # one with an initializer, one of several declarators, a property.
+            # `Custom.Safe.BinaryFormatter` is another type and stays out.
+            # The declaration pattern (`$T $F;` inside the class) matches a plain
+            # field only. It stays for a field declared below its use, which the
+            # typed patterns do not resolve. A property declared below its use is
+            # not reported.
+            - any:
+                - pattern: (BinaryFormatter $TYPED).Deserialize(...)
+                - pattern: (System.Runtime.Serialization.Formatters.Binary.BinaryFormatter $TYPED).Deserialize(...)
+                - pattern: (BinaryFormatter? $TYPED).Deserialize(...)
+                - pattern: (System.Runtime.Serialization.Formatters.Binary.BinaryFormatter? $TYPED).Deserialize(...)
+                - all:
+                    - any:
+                        - inside: |
+                            class $C {
+                              ...
+                              $TFIELD $FIELD;
+                              ...
+                            }
+                        - inside: |
+                            struct $C {
+                              ...
+                              $TFIELD $FIELD;
+                              ...
+                            }
+                  where:
+                    - metavariable: $TFIELD
+                      regex: ^((ref|in|out)\s+)?(System\.Runtime\.Serialization\.Formatters\.Binary\.)?BinaryFormatter\??$
+            - any:
+                - inside: |
+                    class $C {
+                      ...
+                      $C(..., $T $FMT, ...) {
+                        ...
+                        $FIELD = $FMT;
+                        ...
+                      }
+                      ...
+                    }
+                - inside: |
+                    class $C {
+                      ...
+                      $C(..., $T $FMT, ...) {
+                        ...
+                        this.$FIELD = $FMT;
+                        ...
+                      }
+                      ...
+                    }
+                - inside: |
+                    struct $C {
+                      ...
+                      $C(..., $T $FMT, ...) {
+                        ...
+                        $FIELD = $FMT;
+                        ...
+                      }
+                      ...
+                    }
+                - inside: |
+                    struct $C {
+                      ...
+                      $C(..., $T $FMT, ...) {
+                        ...
+                        this.$FIELD = $FMT;
+                        ...
+                      }
+                      ...
+                    }
+          where:
+            - metavariable: $FIELD
+              regex: ^[A-Za-z_][A-Za-z0-9_]*$
+            - metavariable: $T
+              regex: ^((ref|in|out)\s+)?(System\.Runtime\.Serialization\.Formatters\.Binary\.)?BinaryFormatter\??$
+        # A formatter reached through another object (`obj.Formatter.Deserialize(...)`
+        # or `var h = new Holder(); h.Formatter.Deserialize(...)`). Semgrep's C#
+        # naming pass resolves the type of `obj` / `h` to `$H`, but does not
+        # resolve the member type across classes, and C# property declarations do
+        # not match AST field patterns. Capture the enclosing scope starting at
+        # `class $H { ... }` / `struct $H { ... }` and verify that the first
+        # type body (at brace depth 1, skipping method/accessor bodies) declares
+        # a BinaryFormatter property or field.
+        - all:
+            - pattern: ($H $OBJ).$PROP.Deserialize(...)
+            - not:
+                pattern: this.$PROP.Deserialize(...)
+            - any:
+                - inside:
+                    pattern: |
+                      class $H {
+                        ...
+                      }
+                      ...
+                    as: $SCOPE
+                - inside:
+                    pattern: |
+                      struct $H {
+                        ...
+                      }
+                      ...
+                    as: $SCOPE
+          where:
+            - metavariable: $PROP
+              regex: ^[A-Za-z_][A-Za-z0-9_]*$
+            - metavariable: $SCOPE
+              regex: '\A[^{]*\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*?(?<![.\w])(?:System\.Runtime\.Serialization\.Formatters\.Binary\.)?BinaryFormatter\??\s+[A-Za-z_]\w*\s*(?:\{|;|=|=>|,)'
