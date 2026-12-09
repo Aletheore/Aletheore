@@ -469,8 +469,36 @@ def _sihl_routes(clean: str, rel_path: str) -> list[dict]:
     return entries
 
 
+_TAPAK_PIECE = r'(?:s\s+"[^"]*"|str|int|int32|int64|float|bool|uuid|rest|nil)'
+
+
+def _tapak_routes(clean: str, rel_path: str) -> list[dict]:
+    """Tapak's typed routes: `get (s "users" / int / s "items")` (`s "x"` a literal segment, `str`/`int`/`int64`/`uuid`/.. a parameter, `rest` the
+    remainder, `nil` the root) followed by `>>`. The verb functions are `get`/`post`/`put`/`delete`/`patch`/`head`/`options`."""
+    entries: list[dict] = []
+    pattern = rf"(?<![\w.])(get|post|put|delete|patch|head|options)\s*\(\s*({_TAPAK_PIECE}(?:\s*/\s*{_TAPAK_PIECE})*)\s*\)"
+    for m in re.finditer(pattern, clean):
+        parts: list[str] = []
+        for piece in re.split(r"\s*/\s*", m.group(2).strip()):
+            literal = re.fullmatch(r's\s+"([^"]*)"', piece)
+            if literal:
+                parts.append(literal.group(1))
+            elif piece == "nil":
+                continue
+            elif piece == "rest":
+                parts.append("{rest}")
+            else:
+                parts.append("{param}")
+        entries.append(_entry("tapak", m.group(1).upper(), "/" + "/".join(parts), rel_path, clean, m.start()))
+    return entries
+
+
 def ocaml_routes(text: str, rel_path: str) -> list[dict]:
     clean = re.sub(r"\(\*.*?\*\)", lambda m: re.sub(r"[^\n]", " ", m.group(0)), text, flags=re.S)
+    if "Tapak" in clean or re.search(r"\bopen\s+Tapak\b", clean):
+        found = _tapak_routes(clean, rel_path)
+        if found:
+            return found
     if "Sihl" in clean:
         sihl = _sihl_routes(clean, rel_path)
         if sihl:

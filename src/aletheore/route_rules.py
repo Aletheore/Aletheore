@@ -24,6 +24,8 @@ Rule fields
     chained    True: the receiver may be a chain of calls hanging from a matching root (`chain.get(..).post(..)`)
     verb_in_path / bare_any
                the verb sits in the path string (`route('GET /users')`); bare_any lists `route('/x')` as ANY
+    value_string (keypair)
+               only pairs whose value is a string literal (`'pattern' => 'route'`) count; `params: "angle"` reads `<id:\\d+>` as `{id}`
     params     "at": the framework writes route parameters as `@id`; they are listed as `{id}`
     note       text put on every endpoint the rule lists (what the listing does not say)
     pathless   a verb call whose only argument is the handler is a route at the current prefix (Ratpack `chain.get(ctx -> ..)`)
@@ -291,6 +293,20 @@ RULES += [
 ]
 
 
+RULES += [
+    {   # Blink (PHP): $router->get('/foo', handler); $router->group('/rethink', function (Group $group) { $group->get('/php', ..); })
+        "framework": "blink", "language": "php", "gate": [b"blink\\"], "receiver": r"\$(router|group|\w*[rR]outer\w*)",
+        "verbs": {**_LOWER_VERBS, "any": "ANY"}, "group": {"names": ["group"], "prefix": {"arg": 0}}, "slash": True, "handler": 1,
+    },
+    {   # Yii-style URL rules (Yii2, Luya): 'urlManager' => ['rules' => ['GET users/<id:\d+>' => 'user/view']]; a pair whose value is an array
+        # (a REST UrlRule, a rule with options) is not read here
+        "framework": "yii_url_rules", "language": "php", "kind": "keypair", "gate": [b"urlManager"], "container": ["rules"],
+        "key": r"(?:((?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)(?:,(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS))*)\s+)?(\S+)",
+        "bare_any": True, "value_string": True, "params": "angle", "base": None,
+    },
+]
+
+
 def _text(node: Node, source: bytes) -> str:
     return source[node.start_byte : node.end_byte].decode(errors="replace")
 
@@ -415,11 +431,17 @@ def _extract_keypairs(root: Node, source: bytes, rel_path: str, language: str, r
                         base = value or ""
             for entry in _walk_tree(parts[1]):
                 inner = _pair_parts(entry)
+                if inner is not None and rule.get("value_string") and (
+                    inner[1].type not in ("string", "encapsed_string") or entry.parent is None or entry.parent.id != parts[1].id
+                ):
+                    continue  # only direct `'pattern' => 'route'` pairs: a nested array's own keys are some other configuration
                 key = _key_text(inner[0], source) if inner is not None else None
                 match = pattern.fullmatch(key) if key is not None else None
                 if match is None:
                     continue
                 verbs, path = match.group(1) or "", match.group(2)
+                if rule.get("params") == "angle":
+                    path = re.sub(r"<(\w+)(?::[^>]*)?>", r"{\1}", path)
                 if not verbs and rule.get("bare_any"):
                     verbs = "ANY"
                 full = "/" + "/".join(p.strip("/") for p in (base, path) if p and p.strip("/"))

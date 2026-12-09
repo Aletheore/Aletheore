@@ -879,3 +879,43 @@ let router =
 ''')
     got = sorted((e["method"], e["path"]) for e in map_api_endpoints(tmp_path)["endpoints"])
     assert got == [("GET", "/"), ("GET", "/api"), ("GET", "/health"), ("POST", "/api/items")]
+
+
+def test_blink_routes_and_groups(tmp_path):
+    (tmp_path / "R.php").write_text("""<?php
+use blink\\routing\\Router;
+$router->get('/foo', 'foo_handler');
+$router->post('/foo/{arg}', 'h');
+$router->group('/rethink', function (Group $group) {
+    $group->get('/php', 'php_handler');
+});
+$container->get('/not-a-route');
+""")
+    got = sorted((e["method"], e["path"]) for e in map_api_endpoints(tmp_path)["endpoints"] if e["framework"] == "blink")
+    assert got == [("GET", "/foo"), ("GET", "/rethink/php"), ("POST", "/foo/{arg}")]
+
+
+def test_yii_url_rules_read_string_pairs_only_and_not_rest_arrays(tmp_path):
+    (tmp_path / "web.php").write_text("""<?php
+return ['components' => ['urlManager' => ['rules' => [
+    'about' => 'site/about',
+    'GET users/<id:\\d+>' => 'user/view',
+    '<controller:\\w+>/<action:\\w+>' => '<controller>/<action>',
+    ['class' => 'yii\\rest\\UrlRule', 'controller' => 'user'],
+]]]];
+""")
+    got = sorted((e["framework"], e["method"], e["path"]) for e in map_api_endpoints(tmp_path)["endpoints"] if e["framework"] == "yii_url_rules")
+    assert got == [("yii_url_rules", "ANY", "/about"), ("yii_url_rules", "ANY", "/{controller}/{action}"), ("yii_url_rules", "GET", "/users/{id}")]
+
+
+def test_tapak_typed_routes(tmp_path):
+    (tmp_path / "routes.ml").write_text('''open Tapak
+let routes =
+  [ get (s "baseline" / str) >> pure (fun r -> ok r)
+  ; post (s "users" / int / s "items") >> pure (fun i -> ok i)
+  ; get nil >> pure (ok "root")
+  ; (* get (s "no") >> x *)
+  ]
+''')
+    got = sorted((e["method"], e["path"]) for e in map_api_endpoints(tmp_path)["endpoints"] if e["framework"] == "tapak")
+    assert got == [("GET", "/baseline/{param}"), ("POST", "/users/{param}/items")]

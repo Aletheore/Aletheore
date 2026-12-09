@@ -208,8 +208,13 @@ files 137 against 140, Jetzig file-based views 32 against 42, Tokamak 15 against
 inferred: the module path is taken from the file location), Marten 19 against 22, Spider-Gazelle 5 against 11, Coast 18 of 18, Kelp 194 against 240,
 Volt 84 against 58, Alpas 32 against 54, kweb 7 against 10, Pakyow 64 against 187, Sihl 8 of 8, and IHP's AutoRoute (101 routes from naming, all
 marked unresolved: the path is the constructor name, not a literal). Rage needed nothing: the Rails reader already reads `Rage.routes.draw`.
-Not built because the source holds nothing to read: Blink and Nitrogen (module-name conventions), Luya (Yii URL rules mixed with config), Tapak
-(typed routes I could not find a real example of), Yancy (schema-driven).
+Checked again, because a claim that nothing is there deserves a second look. Two of the frameworks I had listed as having no route declarations
+did: **Blink** (`$router->get('/foo', handler)` and `$router->group('/rethink', function (Group $group) ..)`; 7 routes in its tests against 5 plain
+call lines) and **Tapak** (typed combinators, `get (s "users" / int)`; 429 routes against 461 in its own repository), and **Luya** shares Yii's
+`'urlManager' => ['rules' => ['GET users/<id>' => 'user/view']]` string pairs, now read (snippet only: Luya's own repository ships no application
+rules). Simplify.Web now has a real check too: 29 of 29 in SimplifyNet/Simplify.Web. Still not read, with the reason found in source: **Yancy**
+builds its routes from variables (`$app->routes->get($route)`), **Nitrogen** and **Grapevine** ship only convention or a README example
+(Grapevine's reader matches its documented attribute form, unchecked on an application).
 
 **OpenAPI/Swagger contracts** (`contract_routes.py`, which also covers Connexion's spec-first apps) are read as endpoints labelled `openapi`, with a
 note that they come from the contract. They are excluded from this benchmark on purpose: several corpus repositories ship the RealWorld spec, so
