@@ -79,13 +79,13 @@ test('diagnostics are zero-based, severity-mapped, and include secrets', () => {
         { path: 'src/b.py', line: 1, severity: 'critical', message: 'elsewhere' },
       ],
     },
-    [{ path: 'src/a.py', line: 30, secret_type: 'aws_access_key_id' }],
+    [{ path: 'src/a.py', line: 30, secret_type: 'high-entropy string' }],
     'src/a.py',
   );
   assert.deepEqual(entries, [
     { line: 9, column: 0, severity: 'error', message: 'command injection', source: 'aletheore (semgrep)' },
     { line: 19, column: 0, severity: 'info', message: 'style', source: 'aletheore (pmd)' },
-    { line: 29, column: 0, severity: 'error', message: 'Possible secret: aws_access_key_id', source: 'aletheore (secrets)' },
+    { line: 29, column: 0, severity: 'error', message: 'Possible secret: high-entropy string', source: 'aletheore (secrets)' },
   ]);
 });
 
