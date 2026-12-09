@@ -88,6 +88,20 @@ class T(EnvIsolated):
         B._prune_old_workspaces(str(cache))
         self.assertFalse(old.exists()); self.assertTrue(fresh.exists())
 
+    def test_csharp_solution_drops_traversal_and_source_linking_projects(self):
+        r = Path(self.tmp) / "cs"; (r / "Lib").mkdir(parents=True); (r / "Lib.Strong").mkdir()
+        (r / "Lib" / "Lib.csproj").write_text('<Project Sdk="Microsoft.NET.Sdk"></Project>')
+        (r / "Lib.Strong" / "Lib.Strong.csproj").write_text('<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><Compile Include="..\\Lib\\**\\*.cs" /></ItemGroup></Project>')
+        (r / "Build.csproj").write_text('<Project Sdk="Microsoft.Build.Traversal/2.0.24"></Project>')
+        (r / "All.slnx").write_text('<Solution><Project Path="Lib/Lib.csproj" /><Project Path="Lib.Strong/Lib.Strong.csproj" /><Project Path="Build.csproj" /></Solution>')
+        os.environ["ALETHEORE_LSP_CACHE"] = str(Path(self.tmp) / "cache")
+        out = B._filtered_solution(r, "All.slnx")
+        self.assertIsNotNone(out)
+        body = Path(out).read_text()
+        self.assertIn("Lib.csproj", body); self.assertNotIn("Lib.Strong", body); self.assertNotIn("Build.csproj", body)
+        (r / "Only.slnx").write_text('<Solution><Project Path="Lib/Lib.csproj" /></Solution>')
+        self.assertIsNone(B._filtered_solution(r, "Only.slnx"))  # nothing to drop: keep the repo's own solution
+
     def test_tests_included_on_request(self):
         a = run(make_repo(self.tmp), include_tests=True)
         self.assertIn("tests/test_x.py", a["verified"])

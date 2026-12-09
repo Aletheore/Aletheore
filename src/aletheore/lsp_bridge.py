@@ -254,7 +254,9 @@ def resolve_server(key: str, root: Path) -> tuple[list[str] | None, dict, str]:
         if base.startswith("csharp-ls"):
             slns = sorted(p.name for p in root.iterdir() if p.suffix in (".sln", ".slnx")) if root.is_dir() else []
             slns = [s for s in slns if s.endswith(".sln")] or slns
-            if slns: argv += ["-s", slns[0]]
+            if slns:
+                filt = _filtered_solution(root, slns[0])
+                argv += ["-s", filt or slns[0]]
     if key in ("c", "cpp") and base.startswith("clangd") and not any(a.startswith("--compile-commands-dir") for a in argv):
         cdb = _synth_compile_db(key, root)
         if cdb: argv += [f"--compile-commands-dir={cdb}"]
@@ -279,6 +281,35 @@ def _jdtls_required_jdk() -> str | None:
         if not logs or time.time() - logs[0].stat().st_mtime > 300: return None
         m = re.search(r"osgi\.ee=JavaSE\)\(version=(\d+)", logs[0].read_text(errors="replace"))
         return m.group(1) if m else None
+    except OSError:
+        return None
+
+
+def _filtered_solution(root: Path, sln_name: str) -> str | None:
+    """csharp-ls resolves nothing when a solution contains (a) traversal/NoTargets projects such as Dapper's Build.csproj
+    or (b) projects that re-compile another project's source files (`<Compile Include="..\\Other\\**">`, e.g. the
+    *.StrongName variants): the same file then exists as several documents and the wrong one answers. When the solution
+    has such projects, write a copy WITHOUT them (outside the repo) and return its path; otherwise None."""
+    try:
+        sln = root / sln_name
+        txt = sln.read_text(encoding="utf-8", errors="replace")
+        if sln_name.endswith(".slnx"): paths = re.findall(r'<Project\s+[^>]*Path="([^"]+\.(?:cs|vb|fs)proj)"', txt)
+        else: paths = re.findall(r'Project\("\{[^}]+\}"\)\s*=\s*"[^"]*",\s*"([^"]+\.(?:cs|vb|fs)proj)"', txt)
+        keep, dropped = [], 0
+        for rel in paths:
+            f = root / rel.replace("\\", "/")
+            try: body = f.read_text(encoding="utf-8", errors="replace")
+            except OSError: continue
+            if re.search(r'Sdk="Microsoft\.Build\.(Traversal|NoTargets)|<Compile\s+Include="\.\.[\\/]', body):
+                dropped += 1; continue
+            keep.append(str(f))
+        if not dropped or not keep: return None
+        cache = os.environ.get("ALETHEORE_LSP_CACHE") or os.path.join(tempfile.gettempdir(), "aletheore-lsp")
+        d = os.path.join(cache, "sln-" + _short_hash(real(root))); os.makedirs(d, exist_ok=True)
+        out = os.path.join(d, "filtered.slnx")
+        with open(out, "w", encoding="utf-8") as fh:
+            fh.write("<Solution>\n" + "".join(f'  <Project Path="{k}" />\n' for k in keep) + "</Solution>\n")
+        return out
     except OSError:
         return None
 
