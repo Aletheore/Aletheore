@@ -243,3 +243,38 @@ def plain_load_file_variable_overwritten_with_a_literal
   # ok: ruby-yaml-load-untrusted
   YAML.load_file(path)
 end
+
+def unsafe_load_a_file_opened_in_a_do_block
+  File.open(params[:f]) do |fh|
+    # ruleid: ruby-yaml-unsafe-load-untrusted
+    YAML.unsafe_load(fh.read)
+  end
+end
+
+def unsafe_load_a_file_opened_in_binary_mode_in_a_brace_block
+  File.open(ENV["IMPORT_PATH"], "rb") { |io|
+    # ruleid: ruby-yaml-unsafe-load-untrusted
+    Psych.unsafe_load(io)
+  }
+end
+
+def plain_load_a_file_opened_with_kernel_open_in_a_block
+  open(params[:path]) do |file|
+    # ruleid: ruby-yaml-load-untrusted
+    YAML.load(file.read)
+  end
+end
+
+def unsafe_load_a_bundled_config_opened_in_a_block
+  File.open("config.yml") do |fh|
+    # ok: ruby-yaml-unsafe-load-untrusted
+    YAML.unsafe_load(fh.read)
+  end
+end
+
+def unsafe_load_a_literal_inside_a_block_over_a_request_file
+  File.open(params[:f]) do |fh|
+    # ok: ruby-yaml-unsafe-load-untrusted
+    YAML.unsafe_load("--- :ok\n")
+  end
+end

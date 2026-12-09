@@ -54,6 +54,28 @@ rules:
           - pattern-not: File.new("...", ...).read
           - pattern-not: File.open("...", ...).read
           - pattern-not: open("...", ...).read
+      # The same file opened with a block: the block parameter is the open
+      # file, so `File.open(params[:f]) { |fh| YAML.unsafe_load(fh.read) }` is
+      # reported. A literal path stays the app's own file.
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  File.open($PATH, ...) { |$FH| ... }
+              - pattern-inside: |
+                  File.open($PATH, ...) do |$FH| ... end
+              - pattern-inside: |
+                  open($PATH, ...) { |$FH| ... }
+              - pattern-inside: |
+                  open($PATH, ...) do |$FH| ... end
+          - pattern: $FH
+          - pattern-not-inside: |
+              File.open("...", ...) { |$FH| ... }
+          - pattern-not-inside: |
+              File.open("...", ...) do |$FH| ... end
+          - pattern-not-inside: |
+              open("...", ...) { |$FH| ... }
+          - pattern-not-inside: |
+              open("...", ...) do |$FH| ... end
     pattern-sinks:
       # Only the first argument is the data; keyword options such as
       # `filename:` are not. Focusing it keeps one finding per call.
