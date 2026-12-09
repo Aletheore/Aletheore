@@ -32,6 +32,13 @@ test('call edges name the symbol and its site in both directions', () => {
     'resolve_target — src/scope_filter.py:66 [resolved]',
   ]);
   assert.deepEqual(model.formatCalls({ callers: [] }, 'callers'), ['callers: none resolved.']);
+  assert.deepEqual(
+    model.formatCalls(
+      { target: 'x.py:f', callers: [{ caller: 'a', from: 'a.py:1' }], total_callers: 71 },
+      'callers',
+    )[0],
+    'callers of x.py:f (showing 1 of 71)',
+  );
 });
 
 test('tests-for payload keeps the confidence split and the coverage caveat', () => {

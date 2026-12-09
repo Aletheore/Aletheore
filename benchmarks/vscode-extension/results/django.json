@@ -1,0 +1,83 @@
+{
+  "label": "django",
+  "repo": "/Users/underline/bench-repos/django",
+  "commit": "373cb30",
+  "aletheore": "aletheore 0.15.0",
+  "node": "v26.14.0",
+  "platform": "darwin-arm64",
+  "files": 963,
+  "generatedAt": "2026-12-09T13:54:44.886Z",
+  "features": {
+    "cold": {
+      "trials": 5,
+      "p50": 889.6,
+      "p95": 946.3,
+      "max": 946.3
+    },
+    "dependents": {
+      "queries": 40,
+      "p50": 1.8,
+      "p95": 3.8,
+      "max": 98,
+      "correctness": {
+        "checked": 40,
+        "identical": 40,
+        "mismatches": 0,
+        "capped": 0,
+        "subsetViolations": 0,
+        "examples": [],
+        "subsetExamples": []
+      }
+    },
+    "calls": {
+      "queries": 9,
+      "p50": 143.8,
+      "p95": 376.8,
+      "max": 376.8,
+      "correctness": {
+        "checked": 9,
+        "identical": 8,
+        "mismatches": 0,
+        "capped": 1,
+        "subsetViolations": 0,
+        "examples": [],
+        "subsetExamples": []
+      }
+    },
+    "secrets": {
+      "queries": 40,
+      "p50": 1.4,
+      "p95": 2.7,
+      "max": 7.8,
+      "correctness": {
+        "checked": 40,
+        "identical": 40,
+        "mismatches": 0,
+        "capped": 0,
+        "subsetViolations": 0,
+        "examples": [],
+        "subsetExamples": []
+      }
+    },
+    "staticAnalysis": {
+      "queries": 1,
+      "checked": 1,
+      "findings": 0,
+      "skipped": 8,
+      "equalToCli": true
+    },
+    "testsFor": {
+      "queries": 20,
+      "p50": 580.2,
+      "p95": 1425.9,
+      "max": 1912.1,
+      "correctness": {
+        "checked": 0,
+        "mismatches": 0,
+        "note": "the extension runs this command itself"
+      }
+    }
+  },
+  "serverRssKb": 35360,
+  "scanDirKb": 68292
+}

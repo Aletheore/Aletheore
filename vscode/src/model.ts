@@ -25,6 +25,9 @@ export interface CallsPayload {
   target?: string;
   callers?: CallEdge[];
   callees?: CallEdge[];
+  total_callers?: number;
+  total_callees?: number;
+  truncated?: boolean;
   note?: string;
 }
 
@@ -104,7 +107,11 @@ export function formatCalls(payload: CallsPayload | undefined, direction: 'calle
   if (edges.length === 0) {
     return [`${header}: none resolved.`];
   }
-  return [header, ...edges.map((edge) => edgeLine(edge, direction === 'callers' ? 'caller' : 'callee'))];
+  // The server caps an edge list but has reported `truncated: false` alongside
+  // a larger total, so the displayed count is what decides whether to warn.
+  const total = direction === 'callers' ? payload?.total_callers : payload?.total_callees;
+  const cap = typeof total === 'number' && total > edges.length ? ` (showing ${edges.length} of ${total})` : '';
+  return [`${header}${cap}`, ...edges.map((edge) => edgeLine(edge, direction === 'callers' ? 'caller' : 'callee'))];
 }
 
 export function formatTestsFor(payload: TestsForPayload): string[] {

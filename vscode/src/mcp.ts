@@ -106,6 +106,11 @@ export class McpClient {
     return decodeToolText<T>(text);
   }
 
+  /** PID of the running server, for resource sampling; undefined before start. */
+  get processId(): number | undefined {
+    return this.child?.pid;
+  }
+
   /** Kills the server process. Safe to call more than once. */
   dispose(): void {
     this.closed = true;

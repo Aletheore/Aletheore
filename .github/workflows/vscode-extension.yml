@@ -1,0 +1,53 @@
+name: VS Code extension
+
+on:
+  pull_request:
+    paths:
+      - 'vscode/**'
+      - '.github/workflows/vscode-extension.yml'
+  push:
+    branches:
+      - master
+      - main
+    paths:
+      - 'vscode/**'
+      - '.github/workflows/vscode-extension.yml'
+
+# A newer push to the same pull request supersedes the running job; a push to
+# the default branch is never cancelled by a later one.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Extension tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: vscode
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: vscode/package-lock.json
+      - name: Install
+        run: npm ci
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Unit tests
+        run: npm test
+      - name: Bundle sanity
+        run: |
+          test -s out/extension.js
+          bytes=$(wc -c < out/extension.js)
+          echo "out/extension.js: ${bytes} bytes"
+          test "${bytes}" -lt 500000
