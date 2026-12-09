@@ -359,3 +359,135 @@ def test_dart_files_that_mount_another_router_say_so(tmp_path):
     (tmp_path / "s.dart").write_text("import 'package:shelf_router/shelf_router.dart';\nvoid f() { router.mount('/api/', api.router); router.get('/x', h); }\n")
     (entry,) = map_api_endpoints(tmp_path)["endpoints"]
     assert entry["unresolved"] and entry["note"]
+
+
+def test_yii2_rest_url_rules_defaults_only_except_and_extra_patterns(tmp_path):
+    (tmp_path / "Module.php").write_text("""<?php
+use yii\\rest\\UrlRule;
+class Module {
+  function rules($app) { $app->getUrlManager()->addRules([
+    ['class' => UrlRule::class, 'prefix' => $this->id, 'controller' => ['users' => 'auth'],
+     'extraPatterns' => ['POST login' => 'login', 'OPTIONS login' => 'options'], 'only' => ['login', 'options']],
+    ['class' => UrlRule::class, 'controller' => 'article', 'except' => ['delete', 'options'],
+     'extraPatterns' => ['POST {id}/favorite' => 'favorite']],
+    ['class' => UrlRule::class, 'controller' => ['tags' => 'tag'], 'only' => ['index']],
+  ]); }
+}
+""")
+    eps = map_api_endpoints(tmp_path)["endpoints"]
+    got = sorted((e["method"], e["path"]) for e in eps)
+    assert ("POST", "/users/login") in got and ("OPTIONS", "/users/login") in got
+    assert ("GET", "/articles") in got and ("HEAD", "/articles/{id}") in got and ("POST", "/articles") in got
+    assert ("POST", "/articles/{id}/favorite") in got and ("PUT", "/articles/{id}") in got and ("PATCH", "/articles/{id}") in got
+    assert ("DELETE", "/articles/{id}") not in got  # `except`
+    assert [p for m, p in got if p.startswith("/tags")] == ["/tags", "/tags"]  # `only` => index (GET, HEAD)
+    assert all(e["unresolved"] for e in eps if e["path"].startswith("/users"))  # prefix is $this->id
+    assert not any(e["unresolved"] for e in eps if not e["path"].startswith("/users"))
+
+
+def test_a_yii_array_without_a_url_rule_class_is_ignored(tmp_path):
+    (tmp_path / "c.php").write_text("<?php\n$x = ['controller' => 'user', 'only' => ['index']]; // yii config\n")
+    assert map_api_endpoints(tmp_path)["endpoints"] == []
+
+
+def test_cakephp_resources_only_nesting_scopes_and_connect(tmp_path):
+    (tmp_path / "routes.php").write_text("""<?php
+use Cake\\Routing\\RouteBuilder;
+$routes->scope('/api', function (RouteBuilder $routes) {
+    $routes->resources('Articles', function ($routes) {
+        $routes->resources('Comments', ['only' => ['index', 'create']]);
+    });
+    $routes->resources('BlogPosts', ['only' => ['view']]);
+});
+$routes->connect('/pages/{slug}', ['controller' => 'Pages', 'action' => 'show', '_method' => 'GET']);
+$routes->connect('/health', ['controller' => 'Health']);
+""")
+    got = sorted((e["method"], e["path"]) for e in map_api_endpoints(tmp_path)["endpoints"])
+    assert ("GET", "/api/articles") in got and ("PATCH", "/api/articles/{id}") in got and ("DELETE", "/api/articles/{id}") in got
+    assert ("GET", "/api/articles/{article_id}/comments") in got and ("POST", "/api/articles/{article_id}/comments") in got
+    assert ("DELETE", "/api/articles/{article_id}/comments/{id}") not in got  # `only`
+    assert got.count(("GET", "/api/blog-posts/{id}")) == 1 and ("GET", "/api/blog-posts") not in got
+    assert ("GET", "/pages/{slug}") in got and ("ANY", "/health") in got
+
+
+def test_cakedc_service_names_come_from_the_class_file_and_are_marked(tmp_path):
+    (tmp_path / "ArticlesService.php").write_text("""<?php
+class ArticlesService {
+    public function initialize() { $this->mapAction('favorite', FavAction::class, ['method' => ['POST'], 'path' => ':id/favorite']); }
+    public function loadRoutes() { ApiRouter::scope('/', [], function ($routes) { $routes->resources($this->getName(), [], null); }); }
+}
+""")
+    eps = map_api_endpoints(tmp_path)["endpoints"]
+    got = {(e["method"], e["path"]) for e in eps}
+    assert ("POST", "/articles/{id}/favorite") in got and ("GET", "/articles/{id}") in got
+    assert all(e["unresolved"] and e["note"] for e in eps)
+
+
+def test_vapor_route_tables_in_a_vapor_package(tmp_path):
+    (tmp_path / "Package.swift").write_text('// swift-tools-version:5.5\nimport PackageDescription\nlet package = Package(dependencies: [.package(url: "https://github.com/vapor/vapor.git", from: "4.0.0")])\n')
+    (tmp_path / "Main.swift").write_text("""routing(collections: [
+    .init(method: .post, paths: ["users", "login"], closure: users.login),
+    .init(method: .get, paths: ["profiles", ":username"], closure: profiles.get, middlewares: [auth]),
+    .init(method: .get, paths: ["articles", slugVar], closure: a.get),
+    .init(method: .get, paths: [], closure: root),
+])
+""")
+    got = sorted((e["method"], e["path"]) for e in map_api_endpoints(tmp_path)["endpoints"] if e["framework"] == "vapor")
+    assert got == [("GET", "/"), ("GET", "/profiles/{username}"), ("POST", "/users/login")]
+
+
+def test_a_route_table_outside_a_vapor_package_is_ignored(tmp_path):
+    (tmp_path / "Main.swift").write_text('let x = [.init(method: .get, paths: ["a"], closure: f)]\n')
+    assert map_api_endpoints(tmp_path)["endpoints"] == []
+
+
+def test_cpp_httplib_crow_oatpp_pistache_and_drogon(tmp_path):
+    (tmp_path / "httplib_server.cc").write_text('#include "httplib.h"\nvoid f(httplib::Server& svr) {\n  svr.Get("/hi", h);\n  svr.Post("/items/:id", h);\n  // svr.Get("/no", h);\n}\n')
+    (tmp_path / "crow_app.cpp").write_text('#include "crow.h"\nint main() { crow::SimpleApp app;\n  CROW_ROUTE(app, "/")([]{ return "x"; });\n  CROW_ROUTE(app, "/users/<int>").methods("POST"_method, "PUT"_method)([](int i){ return "y"; });\n}\n')
+    (tmp_path / "oat.hpp").write_text('class C : public oatpp::web::server::api::ApiController {\n  ENDPOINT("GET", "/users/{userId}", getUser, PATH(Int32, userId)) { return 1; }\n  ENDPOINT_ASYNC("POST", "/users", Create) {}\n};\n')
+    (tmp_path / "pist.cc").write_text('#include <pistache/router.h>\nvoid s(Rest::Router& router) { Routes::Get(router, "/ready", Routes::bind(&S::ready, this)); Routes::Put(router, "/val/:name", h); }\n')
+    (tmp_path / "ctl.h").write_text('#include <drogon/HttpController.h>\nclass U : public drogon::HttpController<U> { public:\n METHOD_LIST_BEGIN\n  PATH_ADD("/users");\n  METHOD_ADD(U::list, "/", Get);\n  METHOD_ADD(U::make, "/new", Post, Put);\n  ADD_METHOD_TO(U::health, "/health", Get);\n METHOD_LIST_END\n};\n')
+    got = sorted((e["framework"], e["method"], e["path"]) for e in map_api_endpoints(tmp_path)["endpoints"])
+    assert got == [
+        ("cpp_httplib", "GET", "/hi"), ("cpp_httplib", "POST", "/items/:id"),
+        ("crow", "GET", "/"), ("crow", "POST", "/users/{int}"), ("crow", "PUT", "/users/{int}"),
+        ("drogon", "GET", "/health"), ("drogon", "GET", "/users"), ("drogon", "POST", "/users/new"), ("drogon", "PUT", "/users/new"),
+        ("oatpp", "GET", "/users/{userId}"), ("oatpp", "POST", "/users"),
+        ("pistache", "GET", "/ready"), ("pistache", "PUT", "/val/:name"),
+    ]
+
+
+def test_scalatra_and_akka_http_routes(tmp_path):
+    (tmp_path / "S.scala").write_text('import org.scalatra._\nclass S extends ScalatraServlet {\n  get("/hello/:name") { "x" }\n  post("/items") { "y" }\n  // get("/no") { }\n}\n')
+    (tmp_path / "A.scala").write_text('''import akka.http.scaladsl.server.Directives._
+object A {
+  val route = pathPrefix("api") {
+    path("users" / LongNumber) { id =>
+      get { complete("u") } ~ delete { complete("d") }
+    } ~
+    path("items") {
+      get { complete("l") }
+      post { entity(as[Item]) { i => complete("c") } }
+    } ~
+    pathEnd { get { complete("root") } }
+  } ~ get { path("wrapped") { complete("w") } }
+}
+''')
+    got = sorted((e["framework"], e["method"], e["path"]) for e in map_api_endpoints(tmp_path)["endpoints"])
+    assert got == [("akka_http", "DELETE", "/api/users/{param}"), ("akka_http", "GET", "/api"), ("akka_http", "GET", "/api/items"),
+                   ("akka_http", "GET", "/api/users/{param}"), ("akka_http", "POST", "/api/items"),
+                   ("scalatra", "GET", "/hello/:name"), ("scalatra", "POST", "/items")]
+
+
+def test_httplib_client_calls_are_not_routes(tmp_path):
+    (tmp_path / "t.cc").write_text('''#include "httplib.h"
+void t() {
+  httplib::Server svr;
+  httplib::Client cli("localhost", 8080);
+  svr.Get("/hi", [](const httplib::Request &, httplib::Response &) {});
+  auto res = cli.Get("/hi");
+  auto r2 = client.Post("/items", "x", "text/plain");
+  Server &srv2 = svr; srv2.Put("/x", h);
+}
+''')
+    assert sorted((e["method"], e["path"]) for e in map_api_endpoints(tmp_path)["endpoints"]) == [("GET", "/hi"), ("PUT", "/x")]

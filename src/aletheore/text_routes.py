@@ -121,3 +121,147 @@ def extract_dart_shelf(text: str, rel_path: str) -> list[dict]:
     for match in _DART_ANNOTATION.finditer(clean):
         add(match.group(1), match.group(2) if match.group(2) is not None else match.group(3), match.start())
     return entries
+
+
+# ---- C++ web frameworks ------------------------------------------------------------------------------------------------------
+
+_CPP_HTTPLIB = re.compile(r"""\b(\w+)\s*(?:\.|->)\s*(Get|Post|Put|Delete|Patch|Options)\s*\(\s*(?:R)?"([^"]*)"\s*[,)]""")
+_CPP_CROW = re.compile(r"""CROW_ROUTE\s*\(\s*\w+\s*,\s*"([^"]*)"\s*\)((?:\s*\.\s*methods\s*\([^)]*\))?)""")
+_CPP_CROW_METHOD = re.compile(r'"(GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS)"_method|HTTPMethod::(Get|Post|Put|Delete|Patch|Head|Options)', re.I)
+_CPP_OATPP = re.compile(r'\bENDPOINT(?:_ASYNC)?\s*\(\s*"(GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS)"\s*,\s*"([^"]*)"')
+_CPP_PISTACHE = re.compile(r'\bRoutes\s*::\s*(Get|Post|Put|Delete|Patch|Options)\s*\(\s*\w+\s*,\s*"([^"]*)"')
+_CPP_DROGON_ADD = re.compile(r'\b(?:ADD_METHOD_TO|ADD_METHOD_VIA_REGEX)\s*\(\s*[\w:]+\s*,\s*"([^"]*)"\s*,([^)]*)\)')
+_CPP_DROGON_REL = re.compile(r'\bMETHOD_ADD\s*\(\s*[\w:]+\s*,\s*"([^"]*)"\s*,([^)]*)\)')
+_CPP_DROGON_PREFIX = re.compile(r'\bPATH_ADD\s*\(\s*"([^"]*)"')
+_CPP_DROGON_VERBS = re.compile(r"\b(Get|Post|Put|Delete|Patch|Head|Options)\b")
+
+
+def extract_cpp_routes(text: str, rel_path: str) -> list[dict]:
+    """C++ web frameworks from source text: cpp-httplib `svr.Get("/x", h)`, Crow `CROW_ROUTE(app, "/x").methods("POST"_method)`
+    (GET without `.methods`), oat++ `ENDPOINT("GET", "/x/{id}", ..)`, Pistache `Routes::Get(router, "/x", ..)` and Drogon
+    `ADD_METHOD_TO(Ctl::f, "/x", Get, Post)` / `METHOD_ADD` under the class's `PATH_ADD("/prefix")`."""
+    clean = _blank_comments(text)
+    entries: list[dict] = []
+
+    def add(framework: str, method: str, path: str, offset: int, note: str | None = None) -> None:
+        entries.append({"method": method, "path": path if path.startswith("/") else "/" + path, "framework": framework, "file": rel_path,
+                        "line": clean.count("\n", 0, offset) + 1, "handler": "unknown", "unresolved": False, "note": note})
+
+    if "httplib" in clean:
+        # httplib's `Client` has `.Get("/path")` too, so only receivers that are servers count: declared as a (SSL)Server, or named
+        # like one; anything named like a client, or declared as one, never does.
+        declared_servers = set(re.findall(r"\b(?:SSL)?Server\s*[&*]?\s*(\w+)", clean))
+        declared_clients = set(re.findall(r"\b(?:SSL)?Client\s*[&*]?\s*(\w+)", clean))
+
+        def is_server(name: str) -> bool:
+            lowered = name.lower()
+            if name in declared_clients or re.search(r"cli", lowered):
+                return False
+            return name in declared_servers or bool(re.search(r"svr|srv|server", lowered))
+
+        for m in _CPP_HTTPLIB.finditer(clean):
+            if m.group(3).startswith("/") and is_server(m.group(1)):
+                add("cpp_httplib", m.group(2).upper(), m.group(3), m.start())
+    if "CROW_ROUTE" in clean:
+        for m in _CPP_CROW.finditer(clean):
+            verbs = [(a or b).upper() for a, b in _CPP_CROW_METHOD.findall(m.group(2))] or ["GET"]
+            for verb in verbs:
+                add("crow", verb, re.sub(r"<[a-z]+>", lambda x: "{" + x.group(0)[1:-1] + "}", m.group(1)), m.start())
+    if "ENDPOINT" in clean:
+        for m in _CPP_OATPP.finditer(clean):
+            add("oatpp", m.group(1), m.group(2), m.start())
+    if "Pistache" in clean or "Routes::" in clean:
+        for m in _CPP_PISTACHE.finditer(clean):
+            add("pistache", m.group(1).upper(), m.group(2), m.start())
+    if "drogon" in clean.lower():
+        prefix = next((p.group(1) for p in _CPP_DROGON_PREFIX.finditer(clean)), "")
+        for pattern, relative in ((_CPP_DROGON_ADD, False), (_CPP_DROGON_REL, True)):
+            for m in pattern.finditer(clean):
+                path = "/".join(p.strip("/") for p in ((prefix if relative else ""), m.group(1)) if p and p.strip("/"))
+                for verb in _CPP_DROGON_VERBS.findall(m.group(2)) or ["Get"]:
+                    add("drogon", verb.upper(), "/" + path, m.start(),
+                        "path parameters are written `{1}`, `{name}` or a regex by Drogon; listed as declared" if "{" in path else None)
+    return entries
+
+
+# ---- Scala: Scalatra, Akka HTTP ----------------------------------------------------------------------------------------------
+
+_SCALATRA = re.compile(r'^\s*(get|post|put|delete|patch|options|head)\s*\(\s*"([^"]*)"\s*\)\s*\{', re.M)
+_AKKA_TOKEN = re.compile(r'\b(pathPrefix|pathEndOrSingleSlash|pathEnd|pathSingleSlash|path|get|post|put|delete|patch|options|head)\b\s*(\()?')
+_AKKA_SEGMENT_TYPES = {"Segment", "IntNumber", "LongNumber", "JavaUUID", "DoubleNumber", "HexIntNumber", "HexLongNumber", "Remaining", "RemainingPath"}
+
+
+def _akka_path(expression: str) -> str | None:
+    """`"users" / LongNumber / "items"` -> `users/{param}/items`; None if a component is neither a literal nor a known matcher."""
+    parts: list[str] = []
+    for raw in re.split(r"\s*/\s*", expression.strip()):
+        raw = raw.strip()
+        if not raw:
+            continue
+        literal = re.fullmatch(r'"([^"]*)"', raw)
+        if literal:
+            parts.append(literal.group(1))
+        elif raw in _AKKA_SEGMENT_TYPES:
+            parts.append("{param}")
+        elif re.fullmatch(r"\w+\.?\w*", raw) and raw[0].isupper():
+            parts.append("{" + raw.lower() + "}")
+        else:
+            return None
+    return "/".join(parts)
+
+
+def extract_scala_dsl_routes(text: str, rel_path: str) -> list[dict]:
+    """Scalatra `get("/items/:id") { .. }` and Akka HTTP's nested directives (`pathPrefix("api") { path("users" / LongNumber) {
+    id => get { .. } } }`, with `pathEnd` / `pathSingleSlash`): prefixes compose through braces; a verb directive inside a path
+    block is a route at that path. Mounting (`mount(new X, "/api/*")`, `Route.seal`) is not followed, and each endpoint says so."""
+    clean = _blank_comments(text)
+    entries: list[dict] = []
+    note = "where this route is mounted is not followed; a prefix added there is not in this path"
+    if "org.scalatra" in clean:
+        for m in _SCALATRA.finditer(clean):
+            entries.append({"method": m.group(1).upper(), "path": m.group(2), "framework": "scalatra", "file": rel_path,
+                            "line": clean.count("\n", 0, m.start()) + 1, "handler": "block", "unresolved": False, "note": note})
+    if "akka.http" in clean or "pekko.http" in clean:
+        stack: list[tuple[int, str, str]] = []  # (brace depth of the block, path segment, "prefix" | "path")
+        depth, i, n = 0, 0, len(clean)
+        pending: tuple[str, str, str] | None = None  # a path directive whose block has not opened yet: (name, segment, kind)
+        while i < n:
+            ch = clean[i]
+            if ch == "{":
+                depth += 1
+                if pending is not None:
+                    stack.append((depth, pending[1], pending[2]))
+                    pending = None
+            elif ch == "}":
+                while stack and stack[-1][0] >= depth:
+                    stack.pop()
+                depth -= 1
+            elif ch == '"':
+                i += 1
+                while i < n and clean[i] != '"':
+                    i += 2 if clean[i] == "\\" else 1
+            elif ch.isalpha() and (i == 0 or not (clean[i - 1].isalnum() or clean[i - 1] in "._")):
+                m = _AKKA_TOKEN.match(clean, i)
+                if m:
+                    name, has_args = m.group(1), m.group(2)
+                    here = "/".join(seg for _d, seg, _k in stack if seg)
+                    if name in ("pathPrefix", "path") and has_args:
+                        depth_paren, j = 1, m.end()
+                        while j < n and depth_paren:
+                            depth_paren += (clean[j] == "(") - (clean[j] == ")")
+                            j += 1
+                        converted = _akka_path(clean[m.end() : j - 1])
+                        if converted is not None:
+                            pending = (name, converted, "prefix" if name == "pathPrefix" else "path")
+                        i = j
+                        continue
+                    if name in ("pathEnd", "pathEndOrSingleSlash", "pathSingleSlash"):
+                        pending = (name, "", "path")
+                    elif name in ("get", "post", "put", "delete", "patch", "options", "head") and not has_args and stack and stack[-1][2] == "path":
+                        # only a verb written directly inside a `path` block is read; one that wraps the path (`get { path(..) {..} }`) is not
+                        tail = clean[m.end() :].lstrip()
+                        if tail.startswith("{") or tail.startswith("complete") or tail.startswith("("):
+                            entries.append({"method": name.upper(), "path": "/" + here, "framework": "akka_http", "file": rel_path,
+                                            "line": clean.count("\n", 0, i) + 1, "handler": "directive", "unresolved": False, "note": note})
+            i += 1
+    return entries

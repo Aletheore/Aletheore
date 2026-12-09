@@ -5,7 +5,8 @@ from pathlib import Path
 from tree_sitter import Node, Parser
 
 from aletheore.route_rules import RULES, extract_with_rules
-from aletheore.text_routes import extract_dart_shelf, extract_groovy_ratpack
+from aletheore.convention_routes import extract_cakephp_routes, extract_vapor_route_table, extract_yii2_routes
+from aletheore.text_routes import extract_cpp_routes, extract_dart_shelf, extract_groovy_ratpack, extract_scala_dsl_routes
 from aletheore.scanner.graph import (
     CSHARP_LANGUAGE,
     GO_LANGUAGE,
@@ -6056,6 +6057,9 @@ def map_api_endpoints(
 
     # JAX-RS: `@ApplicationPath("/api")` sits on an Application class, apart from the resources it prefixes, so resource
     # files are read afresh each scan, never reused from the cache.
+    vapor_repo = any(
+        path.name == "Package.swift" and b"vapor" in (read_bytes_or_none(path) or b"").lower() for path in source_paths if path.suffix == ".swift"
+    )
     jaxrs_application_paths: set[str] = set()
     jaxrs_repo = False
     for path in source_paths:
@@ -6325,6 +6329,8 @@ def map_api_endpoints(
             source = read_bytes_or_none(path)
             if source is None:
                 continue
+            if vapor_repo and b"paths:" in source and b"method:" in source:
+                endpoints.extend(extract_vapor_route_table(source.decode(errors="replace"), rel_path))
             tree = parsers["swift"].parse(source)
             endpoints.extend(extract_with_rules(tree.root_node, source, rel_path, "swift"))
             endpoints.extend(_extract_vapor_routes(tree.root_node, source, rel_path))
@@ -6359,6 +6365,10 @@ def map_api_endpoints(
                 endpoints.extend(_extract_symfony_routes(source, rel_path))
             if any(g in source for rule in RULES if rule["language"] == "php" for g in rule["gate"]):
                 endpoints.extend(extract_with_rules(parsers["php"].parse(source).root_node, source, rel_path, "php"))
+            if b"UrlRule" in source:
+                endpoints.extend(extract_yii2_routes(parsers["php"].parse(source).root_node, source, rel_path))
+            if b"->resources(" in source or b"->mapAction(" in source or (b"->connect(" in source and b"Cake" in source):
+                endpoints.extend(extract_cakephp_routes(parsers["php"].parse(source).root_node, source, rel_path))
             if path.name == "Routes.php" or b"CodeIgniter" in source:
                 endpoints.extend(_extract_codeigniter_routes(source, rel_path))
         elif suffix == ".cs":
@@ -6378,6 +6388,12 @@ def map_api_endpoints(
                 for entry in found:
                     entry["framework"] = "revel"
             endpoints.extend(found)
+        elif suffix in (".cpp", ".cc", ".cxx", ".hpp", ".h", ".hh", ".hxx"):
+            source = read_bytes_or_none(path)
+            if source is None:
+                continue
+            if any(marker in source for marker in (b"httplib", b"CROW_ROUTE", b"ENDPOINT", b"Pistache", b"Routes::", b"drogon", b"Drogon")):
+                endpoints.extend(extract_cpp_routes(source.decode(errors="replace"), rel_path))
         elif suffix == ".groovy":
             source = read_bytes_or_none(path)
             if source is None:
@@ -6402,6 +6418,8 @@ def map_api_endpoints(
                 continue
             if b"org.http4s" in source or b"sird" in source:
                 endpoints.extend(_extract_scala_routes(source.decode(errors="replace"), rel_path))
+            if b"org.scalatra" in source or b"akka.http" in source or b"pekko.http" in source:
+                endpoints.extend(extract_scala_dsl_routes(source.decode(errors="replace"), rel_path))
         elif suffix in (".ex", ".exs"):
             source = read_bytes_or_none(path)
             if source is None:

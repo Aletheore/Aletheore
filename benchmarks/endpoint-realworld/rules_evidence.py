@@ -45,6 +45,17 @@ T+=[("FastEndpoints_FastEndpoints","","fastendpoints",r"^\s*(?:Get|Post|Put|Dele
    ("spring-projects_spring-framework","spring-webflux/src","spring_functional",r"\.(?:GET|POST|PUT|DELETE|PATCH)\(\"/[^\"]*\"",(".java",".kt")),
    ("withastro_astro","packages/astro/test/fixtures","astro",r"^export\s+(?:const|async function|function)\s+(?:GET|POST|PUT|PATCH|DELETE)\b",(".ts",".js",".mjs")),
    ("remix-run_indie-stack","","remix",r"^export\s+(?:async\s+)?function\s+(?:loader|action)\b",(".ts",".tsx"))]
+T+=[("yhirose_cpp-httplib","","cpp_httplib",r"\bsvr\w*\s*(?:\.|->)\s*(?:Get|Post|Put|Delete|Patch|Options)\s*\(\s*(?:R)?\"/",(".cpp",".cc",".h",".hpp")),
+   ("CrowCpp_Crow","","crow",r"CROW_ROUTE\s*\(",(".cpp",".cc",".h",".hpp")),
+   ("oatpp_example-crud","","oatpp",r"\bENDPOINT(?:_ASYNC)?\s*\(\s*\"",(".cpp",".hpp")),
+   ("drogonframework_drogon","","drogon",r"\b(?:ADD_METHOD_TO|METHOD_ADD|ADD_METHOD_VIA_REGEX)\s*\(",(".cpp",".cc",".h")),
+   ("pistacheio_pistache","","pistache",r"\bRoutes\s*::\s*(?:Get|Post|Put|Delete|Patch|Options)\s*\(",(".cpp",".cc",".h")),
+   ("scalatra_scalatra","","scalatra",r"^\s*(?:get|post|put|delete|patch|options|head)\s*\(\s*\"[^\"]*\"\s*\)\s*\{",(".scala",)),
+   ("apache_pekko-http","","akka_http",r"^\s*(?:get|post|put|delete|patch)\s*\{",(".scala",)),
+   ("dart-lang_shelf","","shelf_router",r"\b\w*[rR]outer\w*\s*\.\s*(?:get|post|put|delete|patch|head|options|all)\s*\(\s*['\"]",(".dart",)),
+   ("revel_examples","","revel",r"^(?:GET|POST|PUT|DELETE|PATCH)\s+/",("",)),
+   ("leafsphp_leaf","","leaf",r"app\(\)->(?:get|post|put|delete|patch)\(",(".php",)),
+   ("n0nag0n_fatfree-devtools","","fatfree",r"^\s*(?:GET|POST|PUT|DELETE)(?:\|\w+)*\s+/",(".ini",))]
 only=set(sys.argv[1:])
 for d,sub,fw,rx,suf in T:
     if only and fw not in only: continue
