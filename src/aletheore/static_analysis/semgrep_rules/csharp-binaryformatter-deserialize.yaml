@@ -21,10 +21,9 @@ rules:
     # enclosing class or struct. `params BinaryFormatter[]` is an array, so an
     # element call is not the parameter. For a formatter reached through another
     # object (`obj.Formatter.Deserialize(...)`), the holder type must be declared
-    # before its use in the same file, and the check inspects member declarations
-    # on that holder type (if a holder declares both a BinaryFormatter member and
-    # an unrelated member with a Deserialize method, calling Deserialize on the
-    # unrelated member would also match).
+    # before its use in the same file, and the body scan counts braces only to a
+    # fixed depth, so strings or comments containing braces in a holder class can
+    # confuse it.
     match:
       any:
         - pattern: new BinaryFormatter(...).Deserialize(...)
@@ -237,5 +236,4 @@ rules:
           where:
             - metavariable: $PROP
               regex: ^[A-Za-z_][A-Za-z0-9_]*$
-            - metavariable: $SCOPE
-              regex: '\A[^{]*\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*?(?<![.\w])(?:System\.Runtime\.Serialization\.Formatters\.Binary\.)?BinaryFormatter\??\s+[A-Za-z_]\w*\s*(?:\{|;|=|=>|,)'
+            - comparison: 're.match("^([A-Za-z_]\\w*):[^{]*\\{(?:[^{}]|\\{(?:[^{}]|\\{[^{}]*\\})*\\})*?(?<![.\\w])(?:System\\.Runtime\\.Serialization\\.Formatters\\.Binary\\.)?BinaryFormatter\\??\\s+(?:[A-Za-z_]\\w*\\s*,\\s*)*\\1\\s*(?:\\{|;|=|=>|,)", f"{$PROP}:{$SCOPE}")'

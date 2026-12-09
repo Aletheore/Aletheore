@@ -719,6 +719,18 @@ namespace Demo
         }
     }
 
+    public class SafeJsonDeserializer
+    {
+        public object Deserialize(Stream stream) => null;
+    }
+
+    public class MixedMemberHolder
+    {
+        public BinaryFormatter Formatter { get; set; }
+        public SafeJsonDeserializer Json { get; set; }
+        public SafeJsonDeserializer Other;
+    }
+
     public class HolderUser
     {
         // ruleid: csharp-binaryformatter-deserialize
@@ -770,6 +782,15 @@ namespace Demo
 
         // ok: csharp-binaryformatter-deserialize
         public object ThroughMethodLocalHolder(MethodLocalFormatterHolder obj, Stream stream) => obj.Formatter.Deserialize(stream);
+
+        // ruleid: csharp-binaryformatter-deserialize
+        public object ThroughMixedHolderFormatter(MixedMemberHolder obj, Stream stream) => obj.Formatter.Deserialize(stream);
+
+        // ok: csharp-binaryformatter-deserialize
+        public object ThroughMixedHolderJson(MixedMemberHolder obj, Stream stream) => obj.Json.Deserialize(stream);
+
+        // ok: csharp-binaryformatter-deserialize
+        public object ThroughMixedHolderOtherField(MixedMemberHolder obj, Stream stream) => obj.Other.Deserialize(stream);
 
         // ok: csharp-binaryformatter-deserialize
         public object DirectIFormatter(IFormatter formatter, Stream stream) => formatter.Deserialize(stream);
