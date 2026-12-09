@@ -34,7 +34,8 @@ Rule fields
     nest       {"calls": [...], "style": "receiver_path" | "arg_path"} for chain / pathverb rules: inline nested routers compose their
                prefixes (Salvo `.push(Router::with_path("v1")..)`: the receiver chain's path; Poem `.nest("/api", route)`: the first argument)
     root_calls constructor names that stand for "no path" (`Router::new()`) in a chain rule
-    kind       ... "infix": Kotlin `"/path" bind Method.GET to handler` (path_op, handler_op, group_call, verb_owner, verbs);
+    kind       ... "verbpath": the verb call comes first and the path call on its result (Ninja `router.GET().route("/x")`);
+               "infix": Kotlin `"/path" bind Method.GET to handler` (path_op, handler_op, group_call, verb_owner, verbs);
                "decorators": TypeScript classes whose methods carry verb decorators (class = class decorators that give a prefix, empty
                when the framework has none; verbs = decorator name -> HTTP method); "filesystem": the file's path is the route
                (root, suffixes, dots_as_slashes, index_names, methods = exported name -> verbs, no_default_export);
@@ -244,6 +245,35 @@ RULES += [
         "suffixes": [".ts", ".tsx", ".js", ".jsx"], "dots_as_slashes": True, "index_names": ["index", "route"], "no_default_export": True,
         "methods": {"loader": ["GET"], "action": ["POST", "PUT", "PATCH", "DELETE"]}, "dirs": ["routes"],
         "note": "a Remix action answers every non-GET verb; the four are listed",
+    },
+]
+
+
+# Third batch: frameworks ranked by GitHub stars per language, found by the same snippet protocol.
+RULES += [
+    {"framework": "martini", "language": "go", "gate": [b"go-martini/martini"], "receiver": r"\w+", "verbs": {**_TITLE_VERBS, "Any": "ANY"},
+     "group": None, "slash": True, "handler": 1},
+    {"framework": "macaron", "language": "go", "gate": [b"macaron"], "receiver": r"\w+", "verbs": {**_TITLE_VERBS, "Any": "ANY"},
+     "group": None, "slash": True, "handler": 1},
+    {   # Goji: mux.HandleFunc(pat.Get("/hello/:name"), h): the route is the pat.Verb(path) call itself
+        "framework": "goji", "language": "go", "gate": [b"goji.io"], "receiver": r"pat", "verbs": _TITLE_VERBS, "group": None, "slash": True, "handler": 9,
+    },
+    {   # Pippo: GET("/", ctx -> ..) in onInit()
+        "framework": "pippo", "language": "java", "gate": [b"ro.pippo"], "receiver": r"", "verbs": _UPPER_VERBS, "group": None, "slash": True, "handler": 1,
+    },
+    {   # Rapidoid: On.get("/hello").json(..)
+        "framework": "rapidoid", "language": "java", "gate": [b"org.rapidoid"], "receiver": r"On", "verbs": _LOWER_VERBS, "group": None, "slash": True, "handler": 9,
+    },
+    {   # Ninja: router.GET().route("/hello").with(..): the verb call comes first, the path call second
+        "framework": "ninja", "language": "java", "kind": "verbpath", "gate": [b"ninja.Router", b"ninja.Results"], "receiver": r"\w*[rR]outer\w*",
+        "path_calls": ["route"], "verbs": _UPPER_VERBS,
+    },
+    {   # webman: Route::get('/x', ..); Route::group('/api', function () { .. }), in config/route.php
+        "framework": "webman", "language": "php", "gate": [b"Webman", b"support\\Route"], "receiver": r"Route", "verbs": {**_LOWER_VERBS, "any": "ANY"},
+        "group": {"names": ["group"], "prefix": {"arg": 0}}, "slash": False, "handler": 1,
+    },
+    {   # Alchemy (Swift): get("/hello") { req in .. } inside an Application or Controller
+        "framework": "alchemy", "language": "swift", "gate": [b"import Alchemy"], "receiver": r"", "verbs": _LOWER_VERBS, "group": None, "slash": True, "handler": 1,
     },
 ]
 
@@ -969,6 +999,19 @@ def _extract_chains(root: Node, source: bytes, rel_path: str, language: str, rul
                 if not resolved:
                     entry["unresolved"], entry["note"] = True, "this router is nested in more than one place; its prefix cannot be told"
                 entries.append(entry)
+            elif kind == "verbpath" and name in path_calls and args:
+                path = string_of(args[0], source)
+                current, verb, depth = _receiver_node(node), None, 0
+                while current is not None and depth < 8:
+                    inner = call_of(current, source)
+                    if inner is None:
+                        break
+                    if inner[1] in verbs and not inner[2] and pattern.fullmatch(inner[0]):
+                        verb = inner[1]
+                        break
+                    current, depth = _receiver_node(current), depth + 1
+                if path is not None and verb is not None:
+                    entries.append(_entry(rule, verbs[verb], path, rel_path, node, "unknown", source))
             elif kind == "pathverb" and name in path_calls and len(args) >= 2:
                 path = string_of(args[0], source)
                 root_text = _chain_root(node, call_of, source, path_calls | set((rule.get("nest") or {}).get("calls", [])))
@@ -1016,6 +1059,7 @@ def extract_with_rules(root: Node, source: bytes, rel_path: str, language: str, 
     filesystem_rules = [r for r in active if r.get("kind") == "filesystem"]
     chain_rules = [r for r in active if r.get("kind") == "chain"]
     pathverb_rules = [r for r in active if r.get("kind") == "pathverb"]
+    verbpath_rules = [r for r in active if r.get("kind") == "verbpath"]
     active = [r for r in active if r.get("kind", "call") == "call"]
     pre: list[dict] = _extract_keypairs(root, source, rel_path, language, keypair_rules) if keypair_rules else []
     if classpath_rules:
@@ -1030,6 +1074,8 @@ def extract_with_rules(root: Node, source: bytes, rel_path: str, language: str, 
         pre += _extract_chains(root, source, rel_path, language, chain_rules, "chain")
     if pathverb_rules:
         pre += _extract_chains(root, source, rel_path, language, pathverb_rules, "pathverb")
+    if verbpath_rules:
+        pre += _extract_chains(root, source, rel_path, language, verbpath_rules, "verbpath")
     if not active:
         return pre
     compiled = [(r, re.compile(r["receiver"])) for r in active]

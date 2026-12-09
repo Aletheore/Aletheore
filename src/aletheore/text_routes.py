@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import re
 
+from aletheore.more_text_routes import _balanced, _blank_line_comments
+
 _VERBS = ("get", "post", "put", "delete", "patch", "head", "options")
 
 
@@ -186,6 +188,14 @@ def extract_cpp_routes(text: str, rel_path: str) -> list[dict]:
         for m in _CPP_HTTPLIB.finditer(clean):
             if m.group(3).startswith("/") and is_server(m.group(1)):
                 add("cpp_httplib", m.group(2).upper(), m.group(3), m.start())
+    if "wfrest" in clean:
+        for m in re.finditer(r'\b(\w+)\s*(?:\.|->)\s*(GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS)\s*\(\s*"(/[^"]*)"', clean):
+            if re.search(r"svr|srv|server|app", m.group(1).lower()):
+                add("wfrest", m.group(2), m.group(3), m.start())
+    if "cinatra" in clean:
+        for m in re.finditer(r'set_http_handler\s*<\s*([A-Z,\s]+)>\s*\(\s*"(/[^"]*)"', clean):
+            for verb in re.findall(r"[A-Z]+", m.group(1)):
+                add("cinatra", verb, m.group(2), m.start())
     if "CROW_ROUTE" in clean:
         for m in _CPP_CROW.finditer(clean):
             verbs = [(a or b).upper() for a, b in _CPP_CROW_METHOD.findall(m.group(2))] or ["GET"]
@@ -307,4 +317,83 @@ def extract_scala_dsl_routes(text: str, rel_path: str) -> list[dict]:
                             pending = (name.upper(), "verb")
                             verbs_open.append(name.upper())
             i += 1
+    return entries
+
+
+# ---- Python web.py ---------------------------------------------------------------------------------------------------------
+
+def extract_webpy_routes(text: str, rel_path: str) -> list[dict]:
+    """web.py: `urls = ("/", "index", "/users/(\\d+)", "user")` pairs a path regex with a class, and the class's `GET`/`POST`/... methods are the
+    verbs. A capture group in the path is listed as `{}`; a class not defined in the file is listed as ANY."""
+    if "web.application" not in text and "import web" not in text:
+        return []
+    clean = _blank_line_comments(text, "#")
+    m = re.search(r"\burls\s*=\s*\(", clean)
+    if m is None:
+        return []
+    body = clean[m.end() : _balanced(clean, m.end() - 1, "(", ")") - 1]
+    pairs = re.findall(r"""(["'])(.*?)\1\s*,\s*(["'])(\w[\w.]*)\3""", body)
+    entries: list[dict] = []
+    for _q1, path, _q2, klass in pairs:
+        if not path.startswith("/"):
+            continue
+        cls = re.search(rf"^class\s+{re.escape(klass.split('.')[-1])}\b[^\n]*:\s*\n((?:[ \t]+[^\n]*\n|\s*\n)*)", clean + "\n", re.M)
+        verbs = re.findall(r"^[ \t]+def\s+(GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS)\s*\(", cls.group(1), re.M) if cls else []
+        shown = re.sub(r"\([^)]*\)", "{}", path)
+        for verb in (verbs or ["ANY"]):
+            entries.append({"method": verb, "path": shown, "framework": "webpy", "file": rel_path, "line": clean.count("\n", 0, m.start()) + 1,
+                            "handler": klass, "unresolved": False, "note": None if verbs else "the class is not in this file: every method listed as ANY"})
+    return entries
+
+
+# ---- Java: Nutz ------------------------------------------------------------------------------------------------------------------
+
+def extract_nutz_routes(text: str, rel_path: str) -> list[dict]:
+    """Nutz MVC: a class-level `@At("/user")` and method-level `@At("/list")` (or a bare `@At`, meaning the method name) with an optional
+    `@GET`/`@POST`/`@PUT`/`@DELETE` annotation; no verb annotation means every method (ANY)."""
+    if "org.nutz.mvc" not in text:
+        return []
+    clean = re.sub(r"/\*.*?\*/|//[^\n]*", lambda m: re.sub(r"[^\n]", " ", m.group(0)), text, flags=re.S)
+    entries: list[dict] = []
+    class_match = re.search(r'@At\s*\(\s*(?:value\s*=\s*)?(?:\{\s*)?"([^"]*)"[^)]*\)\s*(?:@\w+(?:\([^)]*\))?\s*)*(?:public\s+)?class\s+(\w+)', clean)
+    prefix = class_match.group(1) if class_match else ""
+    for m in re.finditer(r'@At(?:\s*\(\s*(?:value\s*=\s*)?(?:\{\s*)?"([^"]*)"[^)]*\))?((?:\s*@\w+(?:\([^)]*\))?)*)\s*(?:public|protected|private)?\s+[\w<>\[\], ?]+\s+(\w+)\s*\(', clean):
+        if class_match and m.start() == class_match.start():
+            continue
+        sub = m.group(1) if m.group(1) is not None else m.group(3)
+        path = "/" + "/".join(p.strip("/") for p in (prefix, sub) if p and p.strip("/"))
+        verbs = re.findall(r"@(GET|POST|PUT|DELETE|PATCH)\b", m.group(2))
+        for verb in (verbs or ["ANY"]):
+            line = clean.count("\n", 0, m.start()) + 1
+            entries.append({"method": verb, "path": path, "framework": "nutz", "file": rel_path, "line": line, "handler": m.group(3),
+                            "unresolved": False, "note": None})
+    return entries
+
+
+def extract_rapidoid_routes(text: str, rel_path: str) -> list[dict]:
+    """Rapidoid controllers: `@Controller("/books")` on the class (optional prefix) and `@GET("/x")` / `@POST` / `@PUT` / `@DELETE` on methods;
+    a verb annotation with no path serves `/` + the method name, as Rapidoid does."""
+    if "org.rapidoid" not in text:
+        return []
+    clean = re.sub(r"/\*.*?\*/|//[^\n]*", lambda m: re.sub(r"[^\n]", " ", m.group(0)), text, flags=re.S)
+    klass = re.search(r'@Controller(?:\s*\(\s*(?:value\s*=\s*)?"([^"]*)"\s*\))?[^{]*?\bclass\s+\w+', clean, re.S)
+    prefix = (klass.group(1) or "") if klass else ""
+    entries: list[dict] = []
+    for m in re.finditer(r'@(GET|POST|PUT|DELETE|PATCH)(?:\s*\(\s*(?:value\s*=\s*)?"([^"]*)"[^)]*\))?((?:\s*@\w+(?:\([^)]*\))?)*)\s*(?:public|protected|private)?\s*(?:static\s+)?[\w<>\[\], ?]+\s+(\w+)\s*\(', clean):
+        sub = m.group(2) if m.group(2) is not None else m.group(4)
+        path = "/" + "/".join(p.strip("/") for p in (prefix, sub) if p and p.strip("/"))
+        entries.append({"method": m.group(1), "path": path, "framework": "rapidoid", "file": rel_path, "line": clean.count("\n", 0, m.start()) + 1,
+                        "handler": m.group(4), "unresolved": False, "note": None})
+    return entries
+
+
+def extract_alchemy_routes(text: str, rel_path: str) -> list[dict]:
+    """Alchemy (Swift) attribute routes: `@GET("/todos")` / `@POST("/hello")` on a method of an `Application` or `Controller`."""
+    if "import Alchemy" not in text:
+        return []
+    clean = re.sub(r"/\*.*?\*/|//[^\n]*", lambda m: re.sub(r"[^\n]", " ", m.group(0)), text, flags=re.S)
+    entries: list[dict] = []
+    for m in re.finditer(r'@(GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS)\(\s*"(/[^"]*)"[^)]*\)', clean):
+        entries.append({"method": m.group(1), "path": re.sub(r"/:(\w+)", r"/{\1}", m.group(2)), "framework": "alchemy", "file": rel_path,
+                        "line": clean.count("\n", 0, m.start()) + 1, "handler": "method", "unresolved": False, "note": None})
     return entries

@@ -179,6 +179,9 @@ def nim_routes(text: str, rel_path: str) -> list[dict]:
     if "jester" in clean.lower():
         for m in re.finditer(r'^\s*(get|post|put|delete|patch|options|head)\s+"(/[^"]*)"\s*:', clean, re.M):
             entries.append(_entry("jester", m.group(1).upper(), re.sub(r"@(\w+)", r"{\1}", m.group(2)), rel_path, clean, m.start()))
+    if "happyx" in clean.lower():
+        for m in re.finditer(r'^\s*(get|post|put|delete|patch|options|head)\s+"(/[^"]*)"\s*:', clean, re.M):
+            entries.append(_entry("happyx", m.group(1).upper(), m.group(2), rel_path, clean, m.start()))
     if "prologue" in clean.lower():
         for m in re.finditer(r'\.\s*(get|post|put|delete|patch|options|head)\s*\(\s*"(/[^"]*)"', clean):
             entries.append(_entry("prologue", m.group(1).upper(), m.group(2), rel_path, clean, m.start()))
@@ -213,6 +216,10 @@ def julia_routes(text: str, rel_path: str) -> list[dict]:
 
 def r_routes(text: str, rel_path: str) -> list[dict]:
     entries: list[dict] = []
+    if "ambiorix" in text.lower():
+        clean = _blank_line_comments(text, "#")
+        for m in re.finditer(r'\$\s*(get|post|put|delete|patch|options|head)\(\s*"(/[^"]*)"', clean):
+            entries.append(_entry("ambiorix", m.group(1).upper(), re.sub(r"/:(\w+)", r"/{\1}", m.group(2)), rel_path, clean, m.start()))
     for m in re.finditer(rf"^#[*']\s*@({_VERBS})\s+(/\S*)", text, re.M | re.I):
         entries.append(_entry("plumber", m.group(1).upper(), re.sub(r"<(\w+)(?::\w+)?>", r"{\1}", m.group(2)), rel_path, text, m.start(), note=None))
     return entries
@@ -366,6 +373,11 @@ def servant_routes(text: str, rel_path: str) -> list[dict]:
 
 def ocaml_routes(text: str, rel_path: str) -> list[dict]:
     clean = re.sub(r"\(\*.*?\*\)", lambda m: re.sub(r"[^\n]", " ", m.group(0)), text, flags=re.S)
+    if "Opium" in clean or "App.get" in clean:
+        found = [_entry("opium", "ANY" if m.group(1) == "all" else m.group(1).upper(), m.group(2), rel_path, clean, m.start())
+                 for m in re.finditer(r'\bApp\.(get|post|put|delete|patch|options|head|all)\s+"(/[^"]*)"', clean)]
+        if found:
+            return found
     if "Dream." not in clean:
         return []
     scopes: list[tuple[int, int, str]] = []
@@ -381,8 +393,26 @@ def ocaml_routes(text: str, rel_path: str) -> list[dict]:
 
 # ---- Erlang: Cowboy ------------------------------------------------------------------------------------------------------------
 
+def _nova_routes(clean: str, rel_path: str) -> list[dict]:
+    """Nova: `#{prefix => "/api", routes => [{"/users/:id", fun ctl:show/1, #{methods => [get, delete]}}]}`; the prefix is the nearest one before."""
+    entries: list[dict] = []
+    prefixes = [(m.start(), m.group(1)) for m in re.finditer(r'prefix\s*=>\s*"([^"]*)"', clean)]
+    for m in re.finditer(r'\{\s*"(/[^"]*)"\s*,\s*fun\s+[\w:]+/\d+\s*,\s*#\{([^}]*)\}', clean):
+        prefix = next((p for at, p in reversed(prefixes) if at < m.start()), "")
+        methods = re.search(r"methods\s*=>\s*\[([^\]]*)\]", m.group(2))
+        verbs = [v.upper() for v in re.findall(r"\b(get|post|put|delete|patch|head|options)\b", methods.group(1))] if methods else []
+        path = re.sub(r"/:(\w+)", r"/{\1}", (prefix.rstrip("/") + m.group(1)))
+        for verb in (verbs or ["ANY"]):
+            entries.append(_entry("nova", verb, path, rel_path, clean, m.start()))
+    return entries
+
+
 def erlang_routes(text: str, rel_path: str) -> list[dict]:
     clean = _blank_line_comments(text, "%")
+    if "methods =>" in clean and "fun " in clean:
+        nova = _nova_routes(clean, rel_path)
+        if nova:
+            return nova
     if "cowboy_router" not in clean:
         return []
     entries: list[dict] = []
@@ -406,6 +436,9 @@ def clojure_routes(text: str, rel_path: str) -> list[dict]:
             entries.append(_entry("compojure", m.group(1), re.sub(r"/:(\w+)", r"/{\1}", (prefix + m.group(2)) or "/"), rel_path, clean, m.start()))
     if "reitit" in clean:
         entries += _reitit(clean, rel_path)
+    if "pedestal" in clean:
+        for m in re.finditer(r'\[\s*"(/[^"]*)"\s+:(get|post|put|delete|patch|head|options|any)\b', clean):
+            entries.append(_entry("pedestal", "ANY" if m.group(2) == "any" else m.group(2).upper(), re.sub(r"/:(\w+)", r"/{\1}", m.group(1)), rel_path, clean, m.start()))
     return entries
 
 
@@ -457,11 +490,23 @@ def _reitit(text: str, rel_path: str) -> list[dict]:
 
 def lua_routes(text: str, rel_path: str) -> list[dict]:
     clean = _blank_line_comments(text, "--")
-    if "lapis" not in clean.lower():
+    lowered = clean.lower()
+    if "fullmoon" in lowered:
+        return _fullmoon(clean, rel_path)
+    if "lapis" not in lowered and "lor" not in lowered:
         return []
     entries: list[dict] = []
     for m in re.finditer(rf"""\b\w+\s*:\s*(get|post|put|delete|patch|options|match)\s*\(\s*(?:["'][\w.]+["']\s*,\s*)?["'](/[^"']*)["']""", clean):
-        entries.append(_entry("lapis", "ANY" if m.group(1) == "match" else m.group(1).upper(), re.sub(r"/:(\w+)", r"/{\1}", m.group(2)), rel_path, clean, m.start()))
+        entries.append(_entry("lapis" if "lapis" in lowered else "lor", "ANY" if m.group(1) == "match" else m.group(1).upper(), re.sub(r"/:(\w+)", r"/{\1}", m.group(2)), rel_path, clean, m.start()))
+    return entries
+
+
+def _fullmoon(clean: str, rel_path: str) -> list[dict]:
+    """Fullmoon: `fm.setRoute("/hello/:name", fn)` (every method) and `fm.setRoute({"/items", method = "POST"}, fn)`."""
+    entries: list[dict] = []
+    for m in re.finditer(r'setRoute\s*\(\s*(?:\{\s*)?"(/[^"]*)"((?:\s*,\s*\w+\s*=\s*(?:"[^"]*"|\w+))*)', clean):
+        method = re.search(r'method\s*=\s*"(\w+)"', m.group(2))
+        entries.append(_entry("fullmoon", method.group(1).upper() if method else "ANY", re.sub(r"/:(\w+)", r"/{\1}", m.group(1)), rel_path, clean, m.start()))
     return entries
 
 
@@ -614,11 +659,29 @@ def vb_routes(text: str, rel_path: str) -> list[dict]:
     return entries
 
 
+
+# ---- Objective-C: GCDWebServer, Criollo -------------------------------------------------------------------------------------
+
+def objc_routes(text: str, rel_path: str) -> list[dict]:
+    """GCDWebServer `[server addHandlerForMethod:@"GET" path:@"/hello" requestClass:..]` and Criollo `[server get:@"/hello" block:..]`; a
+    `addHandlerForMethod:@"GET" pathRegex:` handler is listed with the regular expression as its path, unresolved."""
+    clean = re.sub(r"/\*.*?\*/|//[^\n]*", lambda m: re.sub(r"[^\n]", " ", m.group(0)), text, flags=re.S)
+    entries: list[dict] = []
+    for m in re.finditer(r'addHandlerForMethod:\s*@"(\w+)"\s*(path|pathRegex):\s*@"([^"]*)"', clean):
+        regex = m.group(2) == "pathRegex"
+        entries.append(_entry("gcdwebserver", m.group(1).upper(), m.group(3) if m.group(3).startswith("/") or regex else "/" + m.group(3), rel_path, clean, m.start(),
+                              note="a regular expression, listed as written" if regex else None, unresolved=regex))
+    if "Criollo" in clean:
+        for m in re.finditer(r'\[\s*\w+\s+(get|post|put|delete|patch|head|options):\s*@"(/[^"]*)"', clean):
+            entries.append(_entry("criollo", m.group(1).upper(), m.group(2), rel_path, clean, m.start()))
+    return entries
+
+
 _BY_SUFFIX = {
     ".pl": perl_routes, ".pm": perl_routes, ".psgi": perl_routes, ".t": perl_routes, ".cr": crystal_routes, ".nim": nim_routes, ".jl": julia_routes,
     ".r": r_routes, ".hs": haskell_routes, ".ml": ocaml_routes, ".erl": erlang_routes, ".clj": clojure_routes, ".cljc": clojure_routes,
     ".cljs": clojure_routes, ".lua": lua_routes, ".zig": zig_routes, ".c": c_routes,
-    ".pas": pascal_routes, ".dpr": pascal_routes, ".pp": pascal_routes, ".lpr": pascal_routes, ".adb": ada_routes, ".ads": ada_routes, ".vb": vb_routes,
+    ".m": objc_routes, ".mm": objc_routes, ".pas": pascal_routes, ".dpr": pascal_routes, ".pp": pascal_routes, ".lpr": pascal_routes, ".adb": ada_routes, ".ads": ada_routes, ".vb": vb_routes,
 }
 
 

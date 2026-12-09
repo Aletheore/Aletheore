@@ -191,12 +191,27 @@ SWI-Prolog `http_handler/3` (`root(a/b)`, `'/x'`, `methods([..])`, `prefix`): 9 
 regexp ones listed unresolved. VB.NET Web API attribute routes (`<RoutePrefix>`, `<Route>`, `<HttpGet>`): the one controller in a real VB project found
 (`/api/test`); a VB project that uses conventional routing by method name needs `WebApiConfig` and is not read.
 
+### A ranked sweep (so "what is left" is a list, not a feeling)
+For each of 34 languages I queried GitHub for the most-starred web frameworks (`gh search repos "web framework" --language L --sort stars`),
+and ran the snippet protocol on the real frameworks among them. Already read: Polka, h3, tinyhttp, lambda-api, Bao.js, Vibora, BlackSheep (and
+those listed above). Twenty were gaps and are now built, each run on a real project where one exists: Martini (in-package tests only), Macaron
+107 against 105, Goji (examples in doc comments), Pippo 4 against 3, Rapidoid 36 against 40 (annotation routes), Ninja 100 against 121, Nutz 101
+against 129, webman (snippet only: its repository is the framework core, with no route file), Nova 24 against 20, Pedestal 254 against 260, Lor 77
+against 58, Fullmoon 83 against 110, Opium 17 against 17, HappyX 122 against 126, Ambiorix 101 against 132, GCDWebServer 15 against 17, web.py 8
+against 3, wfrest 104 against 103, cinatra 142 against 218, Alchemy 3 against 3 (the grep over- and under-counts both ways: read the pairs).
+Real code corrected two readers (Rapidoid and Alchemy declare routes with annotations, not the call form I had first written).
+
+Frameworks the ranking surfaced that are **not** read, by name: IHP (Haskell, routes derived from controller types), Spock (Haskell), Zotonic,
+Nitrogen (Erlang), Sihl, Tapak (OCaml), Jetzig, Tokamak (Zig), Kara, Alpas, kweb (Kotlin), Grapevine, Simplify.Web, ZKWeb (C#), Xitrum (Scala),
+Cutelyst (C++, Catalyst-style attributes), Marten, Spider-Gazelle (Crystal), Luya, Blink (PHP), Volt, Pakyow, Rage (Ruby), Kelp, Yancy (Perl), Biff,
+Coast (Clojure), Genie plugins, Criollo (Objective-C, written but unchecked on a real project), Frappe (Python, whitelisted methods), Connexion
+(OpenAPI-driven) and several below 500 stars. Several of these are UI or CMS frameworks, not route-declaring ones.
+
 ### What is still not read
-- **Frameworks not named in this file.** A reader exists only for what has been named and run on a real project; there is no list that makes this
-  complete, and the way to extend it is the loop used here: pin a real project, run the scanner, read what it misses.
+- The frameworks named just above, and every framework below the top of those rankings or not on GitHub.
 - Servant `NamedRoutes` records and Catalyst `:Chained` chains that live in other files; Scala (Play sird, Scalatra, Akka) mounts beyond the one-mount
   http4s case; Ratpack mounts written other than `prefix(..) { chain(registry.get(X)) }` / `new X()`.
-- Languages with no web-framework reader: COBOL, Fortran, shell, assembly (no web-framework convention to read).
+- Languages with no web-framework reader: COBOL, Fortran, shell, assembly.
 - Routes only a running service knows: those need traces (`aletheore ingest-traces`) or a route dump.
 
 ## Caveats

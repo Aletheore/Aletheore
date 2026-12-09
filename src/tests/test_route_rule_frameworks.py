@@ -747,3 +747,56 @@ def test_prolog_pascal_ada_and_vb_readers(tmp_path):
     assert ("ada_aws", "ANY", "/disp1") in got and len([x for x in got if x[0] == "ada_aws"]) == 1
     assert ("aspnet_vb", "GET", "/api/users") in got and ("aspnet_vb", "GET", "/api/users/{id}") in got and ("aspnet_vb", "POST", "/api/users/make") in got
     assert not any(p.endswith("helper") for _f, _m, p in got)
+
+
+# ---- third batch: frameworks ranked by GitHub stars per language ----
+SNIPPETS3 = {
+    'martini': ('main.go', 'package main\nimport "github.com/go-martini/martini"\nfunc main() {\n\tm := martini.Classic()\n\tm.Get("/", func() string { return "x" })\n\tm.Post("/items/:id", create)\n}\n', [('GET', '/'), ('POST', '/items/:id')]),
+    'macaron': ('main.go', 'package main\nimport "gopkg.in/macaron.v1"\nfunc main() {\n\tm := macaron.Classic()\n\tm.Get("/", home)\n\tm.Post("/users/:id", make)\n}\n', [('GET', '/'), ('POST', '/users/:id')]),
+    'goji': ('main.go', 'package main\nimport ("goji.io"; "goji.io/pat")\nfunc main() {\n\tmux := goji.NewMux()\n\tmux.HandleFunc(pat.Get("/hello/:name"), hello)\n\tmux.HandleFunc(pat.Post("/items"), make)\n}\n', [('GET', '/hello/:name'), ('POST', '/items')]),
+    'pippo': ('App.java', 'import ro.pippo.core.Application;\npublic class App extends Application {\n  @Override protected void onInit() {\n    GET("/", routeContext -> routeContext.send("x"));\n    POST("/items", routeContext -> routeContext.send("y"));\n  }\n}\n', [('GET', '/'), ('POST', '/items')]),
+    'rapidoid': ('Main.java', 'import org.rapidoid.setup.On;\npublic class Main { public static void main(String[] a) {\n  On.get("/hello").json(() -> "x");\n  On.post("/items").json(r -> 1);\n} }\n', [('GET', '/hello'), ('POST', '/items')]),
+    'ninja': ('Routes.java', 'import ninja.Router;\npublic class Routes implements ApplicationRoutes {\n  public void init(Router router) {\n    router.GET().route("/hello").with(ApplicationController::index);\n    router.POST().route("/items/{id}").with(ApplicationController::make);\n  }\n}\n', [('GET', '/hello'), ('POST', '/items/{id}')]),
+    'nutz': ('Mod.java', 'import org.nutz.mvc.annotation.*;\n@At("/user")\npublic class UserModule {\n  @At("/list") @GET public Object list() { return 1; }\n  @At @POST public Object add() { return 2; }\n}\n', [('GET', '/user/list'), ('POST', '/user/add')]),
+    'webman': ('config/route.php', "<?php\nuse Webman\\Route;\nRoute::get('/hello', function ($request) { return response('x'); });\nRoute::post('/items', [app\\controller\\Item::class, 'make']);\nRoute::group('/api', function () {\n    Route::get('/users', [app\\controller\\User::class, 'list']);\n});\n", [('GET', '/hello'), ('POST', '/items'), ('GET', '/api/users')]),
+    'nova': ('src/my_router.erl', '-module(my_router).\n-export([routes/1]).\nroutes(_Env) ->\n  [#{prefix => "", security => false, routes => [\n      {"/hello", fun my_controller:hello/1, #{methods => [get]}},\n      {"/items/:id", fun my_controller:item/1, #{methods => [get, delete]}}\n  ]}].\n', [('GET', '/hello'), ('GET', '/items/{id}'), ('DELETE', '/items/{id}')]),
+    'pedestal': ('src/service.clj', '(ns service (:require [io.pedestal.http.route :as route]))\n(def routes\n  #{["/todo" :post [db-interceptor create] :route-name :create]\n    ["/todo/:id" :get [db-interceptor view] :route-name :view]})\n', [('POST', '/todo'), ('GET', '/todo/{id}')]),
+    'lor': ('app.lua', 'local lor = require("lor.index")\nlocal app = lor()\napp:get("/", function(req, res, next) res:send("x") end)\napp:post("/items", function(req, res, next) end)\n', [('GET', '/'), ('POST', '/items')]),
+    'fullmoon': ('app.lua', 'local fm = require "fullmoon"\nfm.setRoute("/hello/:name", function(r) return "x" end)\nfm.setRoute({"/items", method = "POST"}, function(r) return "y" end)\n', [('ANY', '/hello/{name}'), ('POST', '/items')]),
+    'opium': ('main.ml', 'open Opium\nlet () =\n  App.empty\n  |> App.get "/hello/:name" hello\n  |> App.post "/items" make\n  |> App.run_command\n', [('GET', '/hello/:name'), ('POST', '/items')]),
+    'happyx': ('app.nim', 'import happyx\nserve "127.0.0.1", 5000:\n  get "/":\n    "x"\n  post "/items/{id}":\n    "y"\n', [('GET', '/'), ('POST', '/items/{id}')]),
+    'ambiorix': ('app.R', 'library(ambiorix)\napp <- Ambiorix$new()\napp$get("/", function(req, res) { res$send("x") })\napp$post("/items", function(req, res) { res$send("y") })\n', [('GET', '/'), ('POST', '/items')]),
+    'gcdwebserver': ('main.m', '#import <GCDWebServer/GCDWebServer.h>\nGCDWebServer* s = [[GCDWebServer alloc] init];\n[s addHandlerForMethod:@"GET" path:@"/hello" requestClass:[GCDWebServerRequest class] processBlock:^(id r) { return nil; }];\n[s addHandlerForMethod:@"POST" path:@"/items" requestClass:[GCDWebServerRequest class] processBlock:^(id r) { return nil; }];\n', [('GET', '/hello'), ('POST', '/items')]),
+    'alchemy': ('App.swift', 'import Alchemy\n@main struct App: Application {\n  func boot() {\n    get("/hello") { req in "x" }\n    post("/items") { req in "y" }\n  }\n}\n', [('GET', '/hello'), ('POST', '/items')]),
+    'webpy': ('app.py', 'import web\nurls = (\n    "/", "index",\n    "/users/(\\\\d+)", "user",\n)\nclass index:\n    def GET(self):\n        return "x"\nclass user:\n    def GET(self, id):\n        return id\n    def POST(self, id):\n        return id\n', [('GET', '/'), ('GET', '/users/{}'), ('POST', '/users/{}')]),
+    'wfrest': ('main.cc', '#include "wfrest/HttpServer.h"\nint main() {\n  wfrest::HttpServer svr;\n  svr.GET("/hello", [](const wfrest::HttpReq *req, wfrest::HttpResp *resp) {});\n  svr.POST("/items", [](const wfrest::HttpReq *req, wfrest::HttpResp *resp) {});\n}\n', [('GET', '/hello'), ('POST', '/items')]),
+    'cinatra': ('main.cpp', '#include "cinatra.hpp"\nint main() {\n  cinatra::http_server server(1);\n  server.set_http_handler<GET>("/", [](request& req, response& res) {});\n  server.set_http_handler<GET, POST>("/items", [](request& req, response& res) {});\n}\n', [('GET', '/'), ('GET', '/items'), ('POST', '/items')]),
+}
+
+
+@pytest.mark.parametrize("name", sorted(SNIPPETS3))
+def test_third_batch_every_documented_route_is_found(tmp_path, name):
+    rel, content, expected = SNIPPETS3[name]
+    path = tmp_path / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content)
+    got = {(e["method"], e["path"]) for e in map_api_endpoints(tmp_path)["endpoints"]}
+    want = {(m, p) for m, p in expected}
+    if name in ("martini", "macaron", "lambda_api", "webpy"):
+        want = {(m, p) for m, p in expected}
+    assert want <= got, (name, sorted(want - got))
+
+
+def test_rapidoid_controller_annotations_and_alchemy_attribute_routes(tmp_path):
+    (tmp_path / "Books.java").write_text("""import org.rapidoid.annotation.*;
+@Controller("/books")
+public class Books {
+    @GET public Object list() { return 1; }
+    @GET("/{id}") public Object one(String id) { return 2; }
+    @POST public Object add() { return 3; }
+}
+""")
+    (tmp_path / "App.swift").write_text('import Alchemy\n@main struct App: Application {\n    @POST("/hello")\n    func hi(email: String) -> String { "x" }\n    @GET("/todos/:id")\n    func todos() -> Int { 1 }\n}\n')
+    got = sorted((e["framework"], e["method"], e["path"]) for e in map_api_endpoints(tmp_path)["endpoints"])
+    assert ("rapidoid", "GET", "/books/list") in got and ("rapidoid", "GET", "/books/{id}") in got and ("rapidoid", "POST", "/books/add") in got
+    assert ("alchemy", "POST", "/hello") in got and ("alchemy", "GET", "/todos/{id}") in got

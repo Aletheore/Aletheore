@@ -7,7 +7,8 @@ from tree_sitter import Node, Parser
 from aletheore.route_rules import RULES, extract_with_rules
 from aletheore.convention_routes import extract_cakephp_routes, extract_vapor_route_table, extract_yii2_routes
 from aletheore.more_text_routes import _BY_SUFFIX as _MORE_ROUTE_SUFFIXES, extract_more_routes, yesod_routes
-from aletheore.text_routes import extract_cpp_routes, extract_dart_shelf, extract_groovy_ratpack, extract_scala_dsl_routes, groovy_ratpack_mounts
+from aletheore.text_routes import (extract_cpp_routes, extract_dart_shelf, extract_groovy_ratpack, extract_alchemy_routes, extract_nutz_routes, extract_rapidoid_routes, extract_scala_dsl_routes,
+                                   extract_webpy_routes, groovy_ratpack_mounts)
 from aletheore.scanner.graph import (
     CSHARP_LANGUAGE,
     GO_LANGUAGE,
@@ -6231,6 +6232,8 @@ def map_api_endpoints(
             if source is None:
                 continue
             tree = parsers["py"].parse(source)
+            if b"web.application" in source or b"import web" in source:
+                endpoints.extend(extract_webpy_routes(source.decode(errors="replace"), rel_path))
             endpoints.extend(extract_with_rules(tree.root_node, source, rel_path, "python"))
             def flask_key_for(name, _r=tree.root_node, _s=source, _p=path, _rel_path=rel_path):
                 # the blueprint a name in THIS file stands for: its own definition, or the one it imports
@@ -6358,10 +6361,16 @@ def map_api_endpoints(
                 endpoints.extend(_extract_micronaut_routes(source, rel_path))
             if b"io.javalin" in source:
                 endpoints.extend(_extract_javalin_routes(tree.root_node, source, rel_path))
+            if b"org.nutz.mvc" in source:
+                endpoints.extend(extract_nutz_routes(source.decode(errors="replace"), rel_path))
+            if b"org.rapidoid" in source:
+                endpoints.extend(extract_rapidoid_routes(source.decode(errors="replace"), rel_path))
         elif suffix == ".swift":
             source = read_bytes_or_none(path)
             if source is None:
                 continue
+            if b"import Alchemy" in source:
+                endpoints.extend(extract_alchemy_routes(source.decode(errors="replace"), rel_path))
             if vapor_repo and b"paths:" in source and b"method:" in source:
                 endpoints.extend(extract_vapor_route_table(source.decode(errors="replace"), rel_path))
             tree = parsers["swift"].parse(source)
@@ -6425,7 +6434,7 @@ def map_api_endpoints(
             source = read_bytes_or_none(path)
             if source is None:
                 continue
-            if any(marker in source for marker in (b"httplib", b"CROW_ROUTE", b"ENDPOINT", b"Pistache", b"Routes::", b"drogon", b"Drogon")):
+            if any(marker in source for marker in (b"httplib", b"CROW_ROUTE", b"ENDPOINT", b"Pistache", b"Routes::", b"drogon", b"Drogon", b"wfrest", b"cinatra")):
                 endpoints.extend(extract_cpp_routes(source.decode(errors="replace"), rel_path))
         elif (path.name == "routes" and path.parent.name == "config") or suffix == ".yesodroutes":
             source = read_bytes_or_none(path)
