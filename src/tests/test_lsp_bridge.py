@@ -210,9 +210,9 @@ class Safety(EnvIsolated):
             self.assertEqual(a["status"], "error", f); self.assertIn("inside the repository", a["notes"][0])
         link = r / "pkg" / "link.py"
         try: os.symlink(outside, link)
-        except (OSError, NotImplementedError): shutil.rmtree(d); return
+        except (OSError, NotImplementedError): shutil.rmtree(d, ignore_errors=True); return
         self.assertEqual(B.references(r, "pkg/link.py", 1, "target_fn")["status"], "error")
-        shutil.rmtree(d)
+        shutil.rmtree(d, ignore_errors=True)
 
 class Async(EnvIsolated):
     def test_slow_start_returns_warming_then_answers(self):
@@ -225,13 +225,13 @@ class Async(EnvIsolated):
         time.sleep(3.5)
         b = B.references(r, "pkg/defs.py", 1, "target_fn", budget=20)
         self.assertIn(b["status"], ("ok", "partial"), b); self.assertIn("pkg/use.py", b["primary"])
-        B.close_all(); shutil.rmtree(d)
+        B.close_all(); shutil.rmtree(d, ignore_errors=True)
 
     def test_pool_cap_and_reuse(self):
         d = tempfile.mkdtemp(prefix="lspb "); r = make_repo(d)
         os.environ["ALETHEORE_LSP_PYTHON"] = FAKE; os.environ["FAKE_MODE"] = "ok"; B.close_all()
         s1, _ = B.get_session(r, "python"); s2, _ = B.get_session(r, "python"); self.assertIs(s1, s2)
-        B.close_all(); shutil.rmtree(d)
+        B.close_all(); shutil.rmtree(d, ignore_errors=True)
 
 class Trust(EnvIsolated):
     def test_build_running_servers_need_trust(self):
@@ -239,7 +239,7 @@ class Trust(EnvIsolated):
         os.environ.pop("ALETHEORE_LSP_TRUST", None)
         a = B.references(d, "A.java", 1, "foo")
         self.assertEqual(a["status"], "needs_trust"); self.assertIn("text search", a["notes"][0])
-        shutil.rmtree(d)
+        shutil.rmtree(d, ignore_errors=True)
 
     def test_server_children_are_killed(self):
         if os.name == "nt": self.skipTest("posix process groups")
@@ -248,7 +248,7 @@ class Trust(EnvIsolated):
         s = B.Session(r, "python"); self.assertEqual(s.start(), ""); pid = s.client.p.pid; s.close()
         time.sleep(0.3)
         with self.assertRaises(ProcessLookupError): os.kill(pid, 0)
-        shutil.rmtree(d)
+        shutil.rmtree(d, ignore_errors=True)
 
 
 
