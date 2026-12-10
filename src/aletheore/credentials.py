@@ -255,7 +255,7 @@ def _restrict_windows_acl(path: Path) -> None:
     system32 = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32")
     if whoami := shutil.which("whoami", path=system32):
         with contextlib.suppress(Exception):
-            who = subprocess.run(
+            who = subprocess.run(  # nosec B603 - argument list, no shell; whoami resolved inside System32
                 [whoami, "/user", "/fo", "csv", "/nh"],
                 capture_output=True,
                 timeout=10,
@@ -277,7 +277,7 @@ def _restrict_windows_acl(path: Path) -> None:
         if not principal:
             return
     with contextlib.suppress(Exception):
-        subprocess.run(
+        subprocess.run(  # nosec B603 - argument list, no shell; icacls resolved by shutil.which
             [icacls, str(path), "/inheritance:r", "/grant:r", f"{principal}:F"],
             capture_output=True,
             timeout=10,
