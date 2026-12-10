@@ -403,3 +403,17 @@ def test_dollar_http_member_chains_are_clients_not_routes(tmp_path):
         ),
     })
     assert ("ANY", "/api/router-named") in reported or ("GET", "/api/router-named") in reported
+
+
+def test_fastify_plugin_with_a_computed_prefix_is_unresolved_not_unprefixed(tmp_path):
+    entries = _entries(tmp_path, {"app.js": (
+        "const fastify = require('fastify')();\nconst PREFIX = process.env.P;\n"
+        "fastify.register(async (app) => { app.get('/a', h); }, { prefix: PREFIX });\n"
+        "fastify.register(async (app) => { app.get('/b', h); }, opts);\n"
+        "fastify.register(async (app) => { app.get('/c', h); });\n"
+        "fastify.register(async (app) => { app.get('/d', h); }, { prefix: '/v1' });\n"
+    )})
+    by_path = {e["path"]: e for e in entries if e["method"]}
+    assert by_path["/a"]["unresolved"] and by_path["/b"]["unresolved"]
+    assert not by_path["/c"]["unresolved"]
+    assert "/v1/d" in by_path and not by_path["/v1/d"]["unresolved"]

@@ -788,6 +788,7 @@ def _rooted_at_new(node: Node | None, source: bytes) -> bool:
     return False
 
 
+_UNKNOWN_PREFIX = "\0"
 _FUNCTION_NODES = ("arrow_function", "function_expression", "function", "function_declaration", "generator_function")
 
 
@@ -821,18 +822,25 @@ def _fastify_plugins(root: Node, source: bytes, string_text) -> dict[int, tuple[
         if func is None or func.type != "member_expression" or args is None or _text(source, func.child_by_field_name("property")) != "register":
             continue
         named = args.named_children
-        if len(named) < 2 or named[1].type != "object":
+        if not named:
             continue
         plugin = named[0]
         if plugin.type == "identifier":
             plugin = named_functions.get(_text(source, plugin))
         if plugin is None or plugin.type not in _FUNCTION_NODES:
             continue
-        prefix = None
-        for pair in named[1].named_children:
-            if pair.type == "pair" and _text(source, pair.child_by_field_name("key")).strip("'\"") == "prefix":
-                value = pair.child_by_field_name("value")
-                prefix = string_text(value, source) if value is not None and value.type == "string" else None
+        # register(plugin) adds no prefix; a prefix that is a variable, or options that are not an object literal, add an
+        # unknown one: _UNKNOWN_PREFIX marks the routes behind it unresolved instead of reporting them unprefixed
+        prefix = ""
+        if len(named) >= 2 and named[1].type != "object":
+            prefix = _UNKNOWN_PREFIX
+        elif len(named) >= 2:
+            for pair in named[1].named_children:
+                if pair.type == "pair" and _text(source, pair.child_by_field_name("key")).strip("'\"") == "prefix":
+                    value = pair.child_by_field_name("value")
+                    prefix = string_text(value, source) if value is not None and value.type == "string" else _UNKNOWN_PREFIX
+                elif pair.type == "spread_element" or (pair.type == "shorthand_property_identifier" and _text(source, pair) == "prefix"):
+                    prefix = _UNKNOWN_PREFIX
         param = _plugin_param(source, plugin)
         owner = func.child_by_field_name("object")
         if prefix is not None and param:
@@ -844,14 +852,18 @@ def _plugin_prefix(node: Node, receiver: str | None, plugins: dict[int, tuple[st
     """The prefix Fastify plugins add to a route written on `receiver` at `node`: each enclosing registered plugin whose own
     instance is the receiver contributes its prefix, outermost first, and its parent instance becomes the next receiver."""
     prefix = ""
+    unknown = False
     cursor = node.parent
     while cursor is not None and receiver is not None:
         entry = plugins.get(cursor.start_byte) if cursor.type in _FUNCTION_NODES else None
         if entry is not None and entry[0] == receiver:
-            prefix = join_path(entry[1], prefix) if prefix else entry[1]
+            if entry[1] == _UNKNOWN_PREFIX:
+                unknown = True
+            else:
+                prefix = join_path(entry[1], prefix) if prefix else entry[1]
             receiver = entry[2]
         cursor = cursor.parent
-    return prefix
+    return _UNKNOWN_PREFIX + prefix if unknown else prefix
 
 
 def _adonis_receivers(root: Node, source: bytes) -> set[str]:
@@ -925,9 +937,12 @@ def extract_routes(
         plugin_base = _plugin_prefix(at, receiver_name, plugins) if plugins and at is not None else ""
         if adonis and at is not None and receiver_name in adonis:
             plugin_base = join_path(plugin_base, _adonis_group_prefix(at, source, adonis)) if plugin_base else _adonis_group_prefix(at, source, adonis)
+        unknown_plugin = plugin_base.startswith(_UNKNOWN_PREFIX)
+        if unknown_plugin:
+            plugin_base = plugin_base[1:]
         if plugin_base:
             bases = [join_path(b, plugin_base) if b else plugin_base for b in bases]
-        is_unresolved = node in unresolved_nodes if node is not None else False
+        is_unresolved = (node in unresolved_nodes if node is not None else False) or unknown_plugin
         for base in bases:
             entries.append({
                 "method": method, "path": join_path(base, path) if base else path, "framework": "express",

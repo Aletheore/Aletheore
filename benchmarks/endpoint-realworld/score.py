@@ -47,6 +47,10 @@ def corpus_entries() -> list[tuple[str, str, str, bool]]:
     rows = []
     for line in (HERE / "corpus.txt").read_text().splitlines():
         fields = line.split()
+        if fields and fields[0].startswith("#"):
+            continue
+        if fields and len(fields) < 3:
+            raise SystemExit(f"corpus.txt: expected 'name owner/repo sha [ui]', got {line!r}")
         if fields:
             rows.append((fields[0], fields[1], fields[2], "ui" not in fields[3:]))
     return rows
@@ -112,7 +116,7 @@ def main() -> int:
                 rows[name] = {"error": repr(exc)}
                 continue
             got = {((e.get("method") or "UNKNOWN").upper(), norm(e["path"])) for e in endpoints
-                   if (e.get("method") or "UNKNOWN").upper() not in ("HEAD", "OPTIONS")}
+                   if e.get("path") is not None and (e.get("method") or "UNKNOWN").upper() not in ("HEAD", "OPTIONS")}
             got_loose = {(m, loose(p)) for m, p in got}
 
             def pr(listed: set, want: set) -> tuple[float, float, int]:
