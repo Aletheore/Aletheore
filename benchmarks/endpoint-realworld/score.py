@@ -15,7 +15,7 @@ import json
 import os
 import re
 import shutil
-import subprocess
+import subprocess  # nosec B404 - runs git, rsync and the scanner with literal argument lists, never a shell
 import sys
 import tempfile
 from pathlib import Path
@@ -52,21 +52,37 @@ def corpus_entries() -> list[tuple[str, str, str, bool]]:
     return rows
 
 
+_NAME = re.compile(r"^[A-Za-z0-9_.-]+$")
+_REPO = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+_SHA = re.compile(r"^[0-9a-f]{40}$")
+
+
+def _tool(name: str) -> str:
+    """Absolute path of an external tool, so no subprocess call resolves a bare name from PATH at run time."""
+    found = shutil.which(name)
+    if found is None:
+        raise SystemExit(f"{name} is required but was not found on PATH")
+    return found
+
+
 def ensure_clone(root: Path, name: str, repo: str, sha: str) -> Path:
+    if not (_NAME.match(name) and _REPO.match(repo) and _SHA.match(sha)):
+        raise ValueError(f"refusing a corpus entry with an unexpected shape: {name!r} {repo!r} {sha!r}")
+    git = _tool("git")
     dest = root / name
     if not dest.exists():
-        subprocess.run(["git", "clone", "-q", f"https://github.com/{repo}.git", str(dest)], check=True)
-    subprocess.run(["git", "-C", str(dest), "checkout", "-q", sha], check=True)
+        subprocess.run([git, "clone", "-q", f"https://github.com/{repo}.git", str(dest)], check=True)  # nosec B603 - absolute git, validated repo slug
+    subprocess.run([git, "-C", str(dest), "checkout", "-q", sha], check=True)  # nosec B603 - absolute git, 40-hex sha validated above
     return dest
 
 
 def scan(source: Path, home: Path) -> list[dict]:
     with tempfile.TemporaryDirectory() as tmp:
         copy = Path(tmp) / "repo"
-        subprocess.run(["rsync", "-a", "--exclude", ".git", "--exclude", ".aletheore", f"{source}/", f"{copy}/"], check=True)
+        subprocess.run([_tool("rsync"), "-a", "--exclude", ".git", "--exclude", ".aletheore", f"{source}/", f"{copy}/"], check=True)  # nosec B603 - absolute rsync, literal argv
         env = {**os.environ, "HOME": str(home), "PYTHONPATH": str(SRC)}
         subprocess.run([sys.executable, "-m", "aletheore.cli", "scan", str(copy), "--yes", "--no-check-vulnerabilities", "--no-check-licenses",
-                        "--no-map-schema", "--no-check-static-analysis"], env=env, capture_output=True, text=True, timeout=1500)
+                        "--no-map-schema", "--no-check-static-analysis"], env=env, capture_output=True, text=True, timeout=1500)  # nosec B603 - this interpreter running the scanner, literal argv
         found = json.loads((copy / ".aletheore" / "air.json").read_text())["repository"]["api_endpoints"]["endpoints"]
         # An API contract (openapi.yaml / swagger.json) lists what a service is meant to serve, and several corpus repositories ship the
         # RealWorld spec itself: scoring those would credit routes the application never implements. This benchmark measures reading code.

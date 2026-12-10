@@ -94,8 +94,10 @@ for d,sub,fw,rx,suf in T:
     naive=0
     for f in root.rglob("*"):
         if f.suffix in suf and f.is_file() and not any(p in ("node_modules","target","vendor") for p in f.parts):
-            try: naive+=len(re.findall(rx,f.read_text(errors="ignore"),re.M))
-            except Exception: pass
+            try:
+                naive += len(re.findall(rx, f.read_text(errors="ignore"), re.M))
+            except (OSError, re.error):
+                continue  # an unreadable file is not part of the count
     t=time.time(); eps=map_api_endpoints(root)["endpoints"]; dt=time.time()-t
     mine=[e for e in eps if e["framework"]==fw]
     if fw=="sails": naive=sum(len(re.findall(rx,(R/d/"config/routes.js").read_text(errors="ignore"),re.M)) for _ in [0]) if (R/d/"config/routes.js").exists() else naive
