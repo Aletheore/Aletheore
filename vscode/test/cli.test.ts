@@ -5,8 +5,11 @@
  */
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
 import { test } from 'node:test';
-import { killTree } from '../src/cli';
+import { killTree, resolveExecutable, UntrustedWorkspaceError } from '../src/cli';
 
 /**
  * Running and not a zombie. Once its parent has exited, a killed grandchild
@@ -55,4 +58,45 @@ test('killTree on a process that already exited resolves without throwing', { sk
   const cli = spawn(process.execPath, ['-e', ''], { stdio: 'ignore', detached: true });
   await new Promise<void>((resolve) => cli.once('exit', () => resolve()));
   await killTree(cli, 50);
+});
+
+/** A checkout that ran `pip install -e .`: the CLI lives inside the repository. */
+function venvPath(repo: string): string {
+  return process.platform === 'win32'
+    ? path.join(repo, '.venv', 'Scripts', 'aletheore.exe')
+    : path.join(repo, '.venv', 'bin', 'aletheore');
+}
+
+function tempRepo(t: { after: (fn: () => void) => void }): string {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'aletheore-resolve-'));
+  t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
+  return repo;
+}
+
+function repoWithVenv(t: { after: (fn: () => void) => void }): string {
+  const repo = tempRepo(t);
+  fs.mkdirSync(path.dirname(venvPath(repo)), { recursive: true });
+  fs.writeFileSync(venvPath(repo), '');
+  return repo;
+}
+
+test('resolveExecutable falls back to PATH when the checkout has no .venv', (t) => {
+  assert.deepEqual(resolveExecutable(tempRepo(t)), { command: 'aletheore', args: [] });
+});
+
+test('resolveExecutable prefers the workspace .venv over PATH, and an explicit path over both', (t) => {
+  const repo = repoWithVenv(t);
+  assert.deepEqual(resolveExecutable(repo), { command: venvPath(repo), args: [] });
+  assert.deepEqual(resolveExecutable(repo, ' /opt/aletheore '), { command: '/opt/aletheore', args: [] });
+});
+
+/**
+ * The rule this PR is about: a cloned repository controls both its settings and
+ * its `.venv`, so in a workspace the user has not trusted nothing is resolved —
+ * not the configured binary, not the `.venv` it actually ships.
+ */
+test('resolveExecutable resolves nothing in a workspace the user has not trusted', (t) => {
+  const repo = repoWithVenv(t);
+  assert.throws(() => resolveExecutable(repo, '', { trusted: false }), UntrustedWorkspaceError);
+  assert.throws(() => resolveExecutable(repo, '/opt/aletheore', { trusted: false }), UntrustedWorkspaceError);
 });

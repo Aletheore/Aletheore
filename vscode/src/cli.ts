@@ -10,6 +10,7 @@ import { ChildProcess, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import * as path from 'node:path';
 import { AletheoreNotFoundError } from './mcp';
+import { UNTRUSTED_WORKSPACE_MESSAGE } from './model';
 
 export interface Executable {
   command: string;
@@ -25,11 +26,38 @@ export class AletheoreCliError extends Error {
 }
 
 /**
+ * Raised when something would have run on behalf of a workspace the user has
+ * not trusted. Both candidates would be code from that workspace: the
+ * configured binary and the checkout's own `.venv`.
+ */
+export class UntrustedWorkspaceError extends Error {
+  constructor() {
+    super(UNTRUSTED_WORKSPACE_MESSAGE);
+    this.name = 'UntrustedWorkspaceError';
+  }
+}
+
+export interface ResolveOptions {
+  /**
+   * False for a workspace the user has not trusted. The rule is applied before
+   * any path is looked at, so neither the configured binary nor the workspace
+   * `.venv` is resolved — let alone spawned.
+   */
+  trusted?: boolean;
+}
+
+/**
  * Resolution order: the configured path, the workspace virtualenv, then PATH.
  * A repository checkout that ran `pip install -e .` has `.venv/bin/aletheore`,
  * which is the common case for someone already using Aletheore from a terminal.
+ *
+ * In a workspace the user has not trusted, nothing is resolved at all: a
+ * cloned repository controls both `.vscode/settings.json` and its own `.venv`.
  */
-export function resolveExecutable(repoPath: string, configured?: string): Executable {
+export function resolveExecutable(repoPath: string, configured?: string, options: ResolveOptions = {}): Executable {
+  if (options.trusted === false) {
+    throw new UntrustedWorkspaceError();
+  }
   const explicit = (configured || '').trim();
   if (explicit) {
     return { command: explicit, args: [] };

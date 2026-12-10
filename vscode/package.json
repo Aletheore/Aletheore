@@ -15,6 +15,16 @@
   "activationEvents": [
     "onStartupFinished"
   ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Aletheore runs the aletheore CLI on the workspace, so it needs the workspace to be trusted. In a restricted workspace nothing is spawned, not even the checkout's own .venv; the commands say so and offer Manage Workspace Trust.",
+      "restrictedConfigurations": [
+        "aletheore.executablePath",
+        "aletheore.scanOnOpen"
+      ]
+    }
+  },
   "main": "./out/extension.js",
   "contributes": {
     "commands": [
@@ -49,11 +59,13 @@
         "aletheore.executablePath": {
           "type": "string",
           "default": "",
+          "scope": "machine",
           "description": "Path to the aletheore executable. Empty means: look on PATH, then try the workspace's .venv."
         },
         "aletheore.scanOnOpen": {
           "type": "boolean",
           "default": false,
+          "scope": "machine",
           "description": "Run `aletheore scan` automatically when a file is opened and no scan exists. Off by default: a scan can take tens of seconds on a large repository."
         },
         "aletheore.findingsOnSave": {

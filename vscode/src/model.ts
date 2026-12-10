@@ -245,6 +245,10 @@ export function skippedToolsNote(payload: StaticAnalysisPayload | undefined): st
 export const NO_SCAN_MESSAGE =
   'No Aletheore scan for this repository yet. Run "Aletheore: Scan This Repository" (a scan of a large repository takes tens of seconds).';
 
+/** A cloned repository may ship both settings and a `.venv`, so nothing runs until it is trusted. */
+export const UNTRUSTED_WORKSPACE_MESSAGE =
+  'This workspace is not trusted, so Aletheore did not run anything from it. Trust the workspace to use its commands.';
+
 export function missingCliMessage(command: string): string {
   return `The aletheore CLI was not found (${command}). Install it with "pip install aletheore" `
     + '(https://pypi.org/project/aletheore/), or set "aletheore.executablePath".';

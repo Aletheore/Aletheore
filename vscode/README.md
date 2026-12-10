@@ -25,6 +25,8 @@ reference implementation (`@toon-format/toon`) instead of a local parser.
 - `aletheore` on `PATH`, in the workspace's `.venv`, or set
   `aletheore.executablePath`. Missing CLI: the extension shows the install
   command and a link, never a stack trace.
+- A workspace you trust: a cloned repository can ship both settings and a
+  `.venv`, so nothing runs in a restricted workspace (see below).
 - A scan of the repository. The extension never scans on open unless
   `aletheore.scanOnOpen` is enabled; without a scan it says so and offers the
   scan command.
@@ -33,9 +35,19 @@ reference implementation (`@toon-format/toon`) instead of a local parser.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `aletheore.executablePath` | `""` | Explicit path to the `aletheore` executable. |
-| `aletheore.scanOnOpen` | `false` | Scan automatically when a file is opened and no scan exists. |
+| `aletheore.executablePath` | `""` | Explicit path to the `aletheore` executable. Machine scoped. |
+| `aletheore.scanOnOpen` | `false` | Scan automatically when a file is opened and no scan exists. Machine scoped. |
 | `aletheore.findingsOnSave` | `true` | Refresh the Problems entries for the saved file. |
+
+## Workspace trust
+
+The extension runs the `aletheore` CLI, and a repository can supply the binary
+itself (`.venv/bin/aletheore`) as well as its own `.vscode/settings.json`. So in
+a workspace you have not trusted, nothing is resolved or spawned — not the
+configured path, not the `.venv` — and every command says so and offers
+**Manage Workspace Trust**. `aletheore.executablePath` and
+`aletheore.scanOnOpen` are machine scoped, so a repository cannot set them;
+`capabilities.untrustedWorkspaces` declares the same thing to VS Code.
 
 ## Development
 

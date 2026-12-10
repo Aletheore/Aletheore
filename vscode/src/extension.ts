@@ -5,7 +5,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { AletheoreCliError, resolveExecutable, runJson, runText } from './cli';
+import { AletheoreCliError, Executable, resolveExecutable, runJson, runText, UntrustedWorkspaceError } from './cli';
 import { AletheoreNotFoundError, McpClient, McpToolError, McpTransportError } from './mcp';
 import * as model from './model';
 
@@ -48,7 +48,7 @@ export function activate(context: vscode.ExtensionContext): void {
   });
 
   register('aletheore.showTests', async (target) => {
-    const executable = resolveExecutable(target.repoPath, configuredExecutable());
+    const executable = executableFor(target);
     const payload = await runJson<model.TestsForPayload>(executable, ['tests-for', target.relPath, '--json'], {
       cwd: target.repoPath,
     });
@@ -69,6 +69,9 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.workspace.onDidSaveTextDocument(async (document) => {
       if (!vscode.workspace.getConfiguration('aletheore').get<boolean>('findingsOnSave', true)) {
         return;
+      }
+      if (!vscode.workspace.isTrusted) {
+        return; // nothing from an untrusted workspace runs, and saving must not nag
       }
       const target = targetFor(document.uri);
       if (!target) {
@@ -105,6 +108,11 @@ function maybeScanOnOpen(target: Target | undefined): void {
   if (!vscode.workspace.getConfiguration('aletheore').get<boolean>('scanOnOpen', false)) {
     return;
   }
+  if (!vscode.workspace.isTrusted) {
+    // Nothing runs in an untrusted workspace, a scan included; saying so on
+    // every editor switch would be noise.
+    return;
+  }
   if (hasScan(target.repoPath)) {
     return;
   }
@@ -120,6 +128,16 @@ export function deactivate(): void {
 
 function configuredExecutable(): string {
   return vscode.workspace.getConfiguration('aletheore').get<string>('executablePath', '');
+}
+
+/**
+ * The CLI for a target. The trust rule lives in `resolveExecutable` so the node
+ * tests cover it: in a workspace the user has not trusted, no executable is
+ * resolved at all — not the configured binary and not the repository's `.venv`,
+ * which is code from that repository.
+ */
+function executableFor(target: Target): Executable {
+  return resolveExecutable(target.repoPath, configuredExecutable(), { trusted: vscode.workspace.isTrusted });
 }
 
 function activeTarget(): Target | undefined {
@@ -153,7 +171,7 @@ async function mcpFor(target: Target): Promise<McpClient> {
     return client;
   }
   disposeClient();
-  const executable = resolveExecutable(target.repoPath, configuredExecutable());
+  const executable = executableFor(target);
   const fresh = new McpClient({ command: executable.command, args: [...executable.args, 'mcp'], repoPath: target.repoPath });
   client = fresh;
   clientRepo = target.repoPath;
@@ -306,7 +324,7 @@ function toSeverity(severity: model.DiagnosticEntry['severity']): vscode.Diagnos
 }
 
 async function scan(target: Target): Promise<void> {
-  const executable = resolveExecutable(target.repoPath, configuredExecutable());
+  const executable = executableFor(target);
   await vscode.window.withProgress(
     { location: vscode.ProgressLocation.Notification, title: 'Aletheore: scanning this repository', cancellable: false },
     async () => {
@@ -334,6 +352,13 @@ async function report(error: unknown, target: Target): Promise<void> {
       } catch (scanError) {
         await report(scanError, target);
       }
+    }
+    return;
+  }
+  if (error instanceof UntrustedWorkspaceError) {
+    const action = await vscode.window.showErrorMessage(error.message, 'Manage Workspace Trust');
+    if (action === 'Manage Workspace Trust') {
+      await vscode.commands.executeCommand('workbench.trust.manage');
     }
     return;
   }
