@@ -221,3 +221,122 @@ def load_bundled_config_file
   # ok: ruby-marshal-load-untrusted
   Marshal.load(raw)
 end
+
+def load_block_parameter_named_gets(items)
+  # ok: ruby-marshal-load-untrusted
+  items.each { |gets| Marshal.load(gets) }
+end
+
+def load_lambda_parameter_named_gets
+  # ok: ruby-marshal-load-untrusted
+  f = ->(gets) { Marshal.load(gets) }
+end
+
+# ok: ruby-marshal-load-untrusted
+def run(readline); Marshal.load(readline); end
+
+def load_block_parameter_named_readline(items)
+  # ok: ruby-marshal-load-untrusted
+  items.each { |readline| Marshal.load(readline) }
+end
+
+def load_lambda_parameter_named_readline
+  # ok: ruby-marshal-load-untrusted
+  f = ->(readline) { Marshal.load(readline) }
+end
+
+def load_do_block_parameter_named_gets(items)
+  items.each do |gets|
+    # ok: ruby-marshal-load-untrusted
+    Marshal.load(gets)
+  end
+end
+
+def load_second_block_parameter_named_gets(items)
+  # ok: ruby-marshal-load-untrusted
+  items.each_with_index { |i, gets| Marshal.load(gets) }
+end
+
+def load_first_of_two_block_parameters_named_readline(pairs)
+  # ok: ruby-marshal-load-untrusted
+  pairs.each { |readline, i| Marshal.load(readline) }
+end
+
+def load_lambda_block_parameter_named_gets
+  # ok: ruby-marshal-load-untrusted
+  f = lambda { |gets| Marshal.load(gets) }
+end
+
+def load_lambda_with_two_parameters_named_readline
+  # ok: ruby-marshal-load-untrusted
+  f = ->(x, readline) { Marshal.load(readline) }
+end
+
+def load_bare_gets_inside_a_block(items)
+  # ruleid: ruby-marshal-load-untrusted
+  items.each { |x| Marshal.load(gets) }
+end
+
+def load_bare_readline_inside_a_lambda
+  # ruleid: ruby-marshal-load-untrusted
+  f = ->(x) { Marshal.load(readline) }
+end
+
+def load_bare_gets_after_a_block_that_named_it(items)
+  items.each { |gets| puts gets }
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.load(gets)
+end
+
+def load_bare_readline_after_a_lambda_that_named_it
+  f = ->(readline) { readline }
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.load(readline)
+end
+def load_splat_block_parameter_named_gets(items)
+  # ok: ruby-marshal-load-untrusted
+  items.each { |*gets| Marshal.load(gets) }
+end
+
+def load_splat_lambda_parameter_named_readline
+  # ok: ruby-marshal-load-untrusted
+  f = ->(x, *readline) { Marshal.load(readline) }
+end
+
+def load_do_lambda_parameter_named_gets
+  # ok: ruby-marshal-load-untrusted
+  f = ->(gets) do Marshal.load(gets) end
+end
+
+def load_block_parameter_named_gets_with_a_default(items)
+  # ok: ruby-marshal-load-untrusted
+  items.each { |gets = nil| Marshal.load(gets) }
+end
+def load_splat_lambda_parameter_named_gets
+  # ok: ruby-marshal-load-untrusted
+  f = ->(*gets) { Marshal.load(gets) }
+end
+
+def load_splat_block_parameter_named_readline(items)
+  # ok: ruby-marshal-load-untrusted
+  items.each { |x, *readline| Marshal.load(readline) }
+end
+def load_lambda_parameter_named_gets_with_a_default
+  # ok: ruby-marshal-load-untrusted
+  f = ->(gets = nil) { Marshal.load(gets) }
+end
+
+def load_lambda_do_block_parameter_named_gets
+  # ok: ruby-marshal-load-untrusted
+  f = lambda do |gets| Marshal.load(gets) end
+end
+
+def load_proc_parameter_named_readline
+  # ok: ruby-marshal-load-untrusted
+  f = proc { |readline| Marshal.load(readline) }
+end
+
+def load_do_lambda_parameter_named_gets_with_a_default
+  # ok: ruby-marshal-load-untrusted
+  f = ->(x, gets = 1) do Marshal.load(gets) end
+end
