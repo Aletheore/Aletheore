@@ -4,6 +4,7 @@ import pytest
 
 from aletheore.scanner.graph import MAX_SOURCE_FILE_BYTES, _is_public_symbol, build_module_graph
 from conftest import symbol_names
+from tests.symlinks import symlink_or_skip
 
 
 def test_build_module_graph_records_oversized_source_without_parsing(tmp_path):
@@ -613,7 +614,7 @@ def test_build_module_graph_does_not_follow_a_symlinked_file_outside_the_repo(tm
     repo = tmp_path / "repo"
     repo.mkdir()
     (tmp_path / "outside.py").write_text("def outside():\n    pass\n")
-    (repo / "linked.py").symlink_to(tmp_path / "outside.py")
+    symlink_or_skip(repo / "linked.py", tmp_path / "outside.py")
     (repo / "main.py").write_text("x = 1\n")
 
     modules, _, unparseable = build_module_graph(repo)
@@ -631,7 +632,7 @@ def test_build_module_graph_does_not_descend_into_a_symlinked_directory_outside_
     repo.mkdir()
     (tmp_path / "outside").mkdir()
     (tmp_path / "outside" / "module.py").write_text("def outside():\n    pass\n")
-    (repo / "linked_dir").symlink_to(tmp_path / "outside")
+    symlink_or_skip(repo / "linked_dir", tmp_path / "outside")
     (repo / "main.py").write_text("x = 1\n")
 
     modules, _, unparseable = build_module_graph(repo)

@@ -44,6 +44,7 @@ from aletheore.report import (
     run_reasoning_phase,
     select_adapter,
 )
+from tests.symlinks import symlink_or_skip
 
 runner = CliRunner()
 
@@ -641,7 +642,7 @@ def test_write_json_mcp_client_config_refuses_a_symlinked_config_file(tmp_path):
     repo.mkdir()
     outside_target = tmp_path / "outside_secret.json"
     outside_target.write_text(json.dumps({"do_not_touch": True}))
-    (repo / ".mcp.json").symlink_to(outside_target)
+    symlink_or_skip(repo / ".mcp.json", outside_target)
     entry = {"command": "aletheore", "args": ["mcp", str(repo)]}
 
     message, security_skip = _write_json_mcp_client_config(
@@ -663,7 +664,7 @@ def test_write_json_mcp_client_config_refuses_a_symlinked_parent_directory(tmp_p
     repo.mkdir()
     outside_dir = tmp_path / "outside_dir"
     outside_dir.mkdir()
-    (repo / ".cursor").symlink_to(outside_dir)
+    symlink_or_skip(repo / ".cursor", outside_dir)
     entry = {"command": "aletheore", "args": ["mcp", str(repo)]}
 
     message, security_skip = _write_json_mcp_client_config(
@@ -728,7 +729,7 @@ def test_write_json_mcp_client_config_without_repo_path_still_follows_a_symlink(
     real_target = tmp_path / "real_claude_desktop_config.json"
     real_target.write_text("{}")
     config_path = tmp_path / "claude_desktop_config.json"
-    config_path.symlink_to(real_target)
+    symlink_or_skip(config_path, real_target)
     entry = {"command": "aletheore", "args": ["mcp", "/some/repo"]}
 
     message, security_skip = _write_json_mcp_client_config(config_path, "mcpServers", entry)
@@ -743,7 +744,7 @@ def test_mcp_install_skips_a_symlinked_config_path_end_to_end(tmp_path):
     repo.mkdir()
     outside_target = tmp_path / "outside_secret.json"
     outside_target.write_text(json.dumps({"do_not_touch": True}))
-    (repo / ".mcp.json").symlink_to(outside_target)
+    symlink_or_skip(repo / ".mcp.json", outside_target)
 
     result = runner.invoke(app, ["mcp-install", str(repo), "--target", "claude-code"])
 
@@ -765,7 +766,7 @@ def test_mcp_install_exit_code_reflects_the_security_skip_even_when_another_targ
     repo.mkdir()
     outside_target = tmp_path / "outside_secret.json"
     outside_target.write_text(json.dumps({"do_not_touch": True}))
-    (repo / ".mcp.json").symlink_to(outside_target)
+    symlink_or_skip(repo / ".mcp.json", outside_target)
 
     result = runner.invoke(app, ["mcp-install", str(repo), "--target", "claude-code", "--target", "cursor"])
 
