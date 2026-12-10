@@ -208,14 +208,45 @@ def _find_jdk(allowed=(21, 17)) -> str | None:
     return None
 
 
+def split_command(text: str) -> list[str]:
+    """Split a server override into argv. POSIX shell rules on POSIX; on Windows the CreateProcess rules, where only
+    double quotes group and a backslash is literal unless it precedes a quote (so `C:\\my dir\\x.exe` needs quoting
+    but a single quote is an ordinary character)."""
+    if os.name != "nt": return shlex.split(text)
+    return _split_windows(text)
+
+
+def _split_windows(text: str) -> list[str]:
+    out: list[str] = []; cur: list[str] = []; started = False; in_q = False; i = 0; n = len(text)
+    while i < n:
+        c = text[i]
+        if c == "\\":
+            j = i
+            while j < n and text[j] == "\\": j += 1
+            slashes = j - i
+            if j < n and text[j] == '"':
+                cur.append("\\" * (slashes // 2)); started = True
+                if slashes % 2: cur.append('"'); i = j + 1
+                else: i = j
+            else:
+                cur.append("\\" * slashes); started = True; i = j
+            continue
+        if c == '"': in_q = not in_q; started = True
+        elif c in " \t" and not in_q:
+            if started: out.append("".join(cur)); cur = []; started = False
+        else: cur.append(c); started = True
+        i += 1
+    if started: out.append("".join(cur))
+    return out
+
+
 def resolve_server(key: str, root: Path) -> tuple[list[str] | None, dict, str]:
     """Return (argv or None, extra env, note). Never raises: a missing server is a normal answer."""
     spec = SERVERS[key]
     env: dict[str, str] = {}
     override = os.environ.get("ALETHEORE_LSP_" + key.upper())
-    if override:
-        argv = shlex.split(override, posix=(os.name != "nt"))
-        if os.name == "nt": argv = [a[1:-1] if len(a) > 1 and a[0] == a[-1] and a[0] in "\"'" else a for a in argv]  # non-posix split keeps quotes
+    argv = split_command(override) if override and override.strip() else []
+    if argv:
         exe = shutil.which(argv[0], path=_search_path()) or (argv[0] if os.path.exists(argv[0]) else None)
         if not exe: return None, env, f"ALETHEORE_LSP_{key.upper()} points at '{argv[0]}', which was not found"
         return [exe] + argv[1:], env, ""
@@ -424,6 +455,8 @@ class Client:
                 self.p.stdin.write(data); self.p.stdin.flush()
         except (OSError, ValueError):
             self._dead.set()
+            with self._lock:  # requests already queued will never be answered: fail them now rather than at their timeout
+                for q in self._wait.values(): q.put(None)
 
     def _read_loop(self) -> None:
         out = self.p.stdout
@@ -526,6 +559,7 @@ class Client:
         except Exception:
             pass  # nosec B110 - best-effort cleanup, failure is expected and harmless
         finally:
+            self._dead.set()  # a _send after close() must raise, not queue to a writer that has already returned
             self._out.put(None)
             self._kill_tree()
             for s in (self.p.stdin, self.p.stdout, self.p.stderr):
@@ -542,7 +576,7 @@ class Session:
         self.trust = trust
         self.root = Path(os.path.realpath(str(root))); self.key = key; self.spec = SERVERS[key]
         self.client: Client | None = None; self.opened: dict[str, int] = {}; self.note = ""; self.ready = False
-        self.last_used = time.time(); self.never_ready = False
+        self.last_used = time.time(); self.never_ready = False; self.busy = 0  # callers currently using it; never evicted while > 0
         self.started = threading.Event(); self.err: str | None = None
 
     def start_async(self) -> None:
@@ -585,8 +619,10 @@ class Session:
         try:
             gj = self.root / "global.json"
             if self.key == "csharp" and gj.is_file():
-                want = (json.loads(gj.read_text(encoding="utf-8", errors="replace")).get("sdk") or {}).get("version")
-                if want: return f" (global.json pins .NET SDK {want}; check `dotnet --list-sdks` that a matching SDK is installed, or run `dotnet restore`)"
+                data = json.loads(gj.read_text(encoding="utf-8", errors="replace"))
+                sdk = data.get("sdk") if isinstance(data, dict) else None
+                want = sdk.get("version") if isinstance(sdk, dict) else None
+                if isinstance(want, str) and want: return f" (global.json pins .NET SDK {want}; check `dotnet --list-sdks` that a matching SDK is installed, or run `dotnet restore`)"
             if self.key == "csharp": return " (run `dotnet restore` on the solution first: csharp-ls needs restored packages)"
             if self.key == "java":
                 need = _jdtls_required_jdk()
@@ -640,26 +676,33 @@ class Session:
         return out
 
 
-_POOL: dict[tuple[str, str], Session] = {}
+_POOL: dict[tuple[str, str, bool], Session] = {}  # (root, language, trusted): a trusted session may run build scripts, so it is never handed to an untrusted caller
 _POOL_LOCK = threading.Lock()
 
 
-IDLE_TTL = float(os.environ.get("ALETHEORE_LSP_IDLE", 900))
-MAX_SERVERS = int(os.environ.get("ALETHEORE_LSP_MAX_SERVERS", 4))
+def _env_num(name: str, default, cast):
+    try: return cast(os.environ.get(name, default))
+    except (TypeError, ValueError): return default
+
+
+IDLE_TTL = _env_num("ALETHEORE_LSP_IDLE", 900, float)
+MAX_SERVERS = max(1, _env_num("ALETHEORE_LSP_MAX_SERVERS", 4, int))
 
 
 def _reap_locked() -> None:
     now = time.time()
     for k, v in list(_POOL.items()):
-        if v.started.is_set() and (now - v.last_used > IDLE_TTL or v.err or (v.client and v.client._dead.is_set())):
+        if v.busy <= 0 and v.started.is_set() and (now - v.last_used > IDLE_TTL or v.err or (v.client and v.client._dead.is_set())):
             v.close(); _POOL.pop(k, None)
     while len(_POOL) >= MAX_SERVERS:
-        k = min(_POOL, key=lambda x: _POOL[x].last_used); _POOL.pop(k).close()
+        idle = [x for x in _POOL if _POOL[x].busy <= 0]
+        if not idle: break  # everything is in use: allow the pool to exceed the cap rather than kill a live query
+        k = min(idle, key=lambda x: _POOL[x].last_used); _POOL.pop(k).close()
 
 
 def get_session(root, key: str, trust: bool = False) -> tuple[Session | None, str]:
     """Returns a session that may still be starting (check .started / .err). Never blocks on server start-up."""
-    k = (real(root), key)
+    k = (real(root), key, bool(trust))
     with _POOL_LOCK:
         s = _POOL.get(k)
         if s is not None and (not s.started.is_set() or (s.err is None and s.client and not s.client._dead.is_set())):
@@ -689,13 +732,15 @@ def iter_source_files(root: Path, exts: tuple[str, ...]):
                 yield os.path.relpath(os.path.join(base, fn), root).replace(os.sep, "/")
 
 
-def text_candidates(root: Path, key: str, defn_rel: str, defn_line: int, name: str, include_tests: bool):
+def text_candidates(root: Path, key: str, defn_rel: str, defn_line: int, name: str, include_tests: bool, deadline: float | None = None):
     word = re.compile(r"(?<![\w$])%s(?![\w$])" % re.escape(name))
     decl = re.compile(DECL_RE % re.escape(name))
     spec = SERVERS[key]
     exts = spec["exts"] + ((".h",) if key in ("c", "cpp") else ())
     cands: list[tuple[str, int, int]] = []
+    cut = False
     for rel in iter_source_files(root, exts):
+        if deadline is not None and time.time() > deadline: cut = True; break
         if not include_tests and is_test_path(rel): continue
         text = read_text(root / rel)
         if not text or name not in text: continue
@@ -705,7 +750,7 @@ def text_candidates(root: Path, key: str, defn_rel: str, defn_line: int, name: s
             if decl.search(line): continue
             for m in word.finditer(line): cands.append((rel, ln, utf16_col(line, m.start())))
         if len(cands) >= MAX_CANDIDATES * 4: break
-    return cands[:MAX_CANDIDATES], len(cands) > MAX_CANDIDATES
+    return cands[:MAX_CANDIDATES], len(cands) > MAX_CANDIDATES, cut
 
 
 # --------------------------------------------------------------------------- main query
@@ -762,9 +807,11 @@ def references(root, file: str, line: int, symbol: str, include_tests: bool = Fa
                 if v_ is sess: _POOL.pop(k_, None)
         out["status"] = "no_server"; out["notes"].append(sess.err + ". Fall back to text search."); return out
     out["server"] = os.path.basename(sess.client.argv[0])
+    with _POOL_LOCK: sess.busy += 1
     try:
-        cands, truncated = text_candidates(rootp, key, rel, line, symbol, include_tests)
+        cands, truncated, scan_cut = text_candidates(rootp, key, rel, line, symbol, include_tests, (time.time() + time_left()) if budget else None)
         out["candidates"] = len(cands)
+        if scan_cut: out["notes"].append("time budget reached while scanning for text hits; the list is incomplete"); out["status"] = "partial"
         if truncated: out["notes"].append(f"more than {MAX_CANDIDATES} text hits; only the first {MAX_CANDIDATES} were verified")
         sess.open(rel)
         if sess.spec["open_all"] and not (key == "typescript" and Path(rel).suffix.lower() in (".js", ".jsx", ".mjs", ".cjs")):
@@ -783,7 +830,8 @@ def references(root, file: str, line: int, symbol: str, include_tests: bool = Fa
             try:
                 if sess.definition(rel, line - 1, col, 30): ready = True; break
                 if key == "kotlin" and sess.hover_ready(rel, line - 1, col, 30): ready = True; break
-            except LspTimeout: pass  # nosec B110 - best-effort cleanup/probe, failure is expected and harmless
+            except LspError:  # timeout or a server error while it is still loading: keep waiting, unless it has died
+                if sess.client is None or sess.client._dead.is_set(): raise
             if time.time() >= deadline: break
             time.sleep(2)
         if ready: sess.never_ready = False
@@ -859,6 +907,7 @@ def references(root, file: str, line: int, symbol: str, include_tests: bool = Fa
             for k, v in list(_POOL.items()):
                 if v is sess: v.close(); _POOL.pop(k, None)
     finally:
+        with _POOL_LOCK: sess.busy -= 1; sess.last_used = time.time()
         out["seconds"] = round(time.time() - t0, 1)
     return out
 

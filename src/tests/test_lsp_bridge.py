@@ -343,3 +343,64 @@ async def test_call_reports_missing_server_as_text_fallback_not_a_crash(tmp_path
     server = build_server(repo, allow=frozenset({EFFECT_EXEC}))
     result = await server.call_tool(TOOL, {"file": "pkg/defs.py", "line": 1, "symbol": "target_fn"})
     assert not result.is_error and "no_server" in result.content[0].text and "text search" in result.content[0].text
+
+
+def test_windows_override_splitting_follows_createprocess_rules():
+    s = B._split_windows
+    assert s('server.exe --stdio') == ["server.exe", "--stdio"]
+    assert s('"C:\\my dir\\lsp.exe" --stdio') == ["C:\\my dir\\lsp.exe", "--stdio"]
+    assert s('lsp.exe --config="a b"') == ["lsp.exe", "--config=a b"]
+    assert s("lsp.exe 'single'") == ["lsp.exe", "'single'"]   # a single quote is an ordinary character on Windows
+    assert s('lsp.exe "a\\"b"') == ["lsp.exe", 'a"b']
+    assert s("   ") == []
+
+
+def test_blank_override_is_ignored_not_an_index_error(tmp_path, monkeypatch):
+    monkeypatch.setenv("ALETHEORE_LSP_PYTHON", "   ")
+    monkeypatch.setenv("ALETHEORE_LSP_PATH", "")
+    monkeypatch.setenv("PATH", "")
+    argv, _, note = B.resolve_server("python", tmp_path)
+    assert argv is None and "no python language server" in note
+
+
+def test_pool_keeps_trusted_and_untrusted_sessions_apart(tmp_path, monkeypatch):
+    started = []
+    monkeypatch.setattr(B.Session, "start_async", lambda self: started.append(self.trust))
+    repo = make_repo(tmp_path)
+    a, _ = B.get_session(repo, "python", False)
+    b, _ = B.get_session(repo, "python", True)
+    again, _ = B.get_session(repo, "python", False)
+    assert a is not b and a is again and started == [False, True]
+    B._POOL.clear()
+
+
+def test_busy_session_is_not_evicted_when_the_pool_is_full(tmp_path, monkeypatch):
+    monkeypatch.setattr(B.Session, "start_async", lambda self: None)
+    monkeypatch.setattr(B, "MAX_SERVERS", 1)
+    repo = make_repo(tmp_path)
+    first, _ = B.get_session(repo, "python", False)
+    first.busy = 1
+    second, _ = B.get_session(repo, "python", True)
+    assert first in B._POOL.values() and second in B._POOL.values()
+    B._POOL.clear()
+
+
+def test_invalid_numeric_env_falls_back_to_the_default(monkeypatch):
+    monkeypatch.setenv("X_NUM", "abc")
+    assert B._env_num("X_NUM", 900, float) == 900
+
+
+def test_start_hint_survives_a_global_json_with_a_non_dict_sdk(tmp_path):
+    (tmp_path / "global.json").write_text('{"sdk": "8.0"}')
+    s = B.Session(tmp_path, "csharp")
+    assert "dotnet restore" in s._start_hint()
+    (tmp_path / "global.json").write_text("[]")
+    assert "dotnet restore" in s._start_hint()
+
+
+def test_text_candidates_stops_at_its_deadline(tmp_path):
+    repo = make_repo(tmp_path)
+    cands, truncated, cut = B.text_candidates(repo, "python", "pkg/defs.py", 1, "target_fn", True, time.time() - 1)
+    assert cut and cands == []
+    cands, _, cut = B.text_candidates(repo, "python", "pkg/defs.py", 1, "target_fn", True, None)
+    assert not cut and cands
