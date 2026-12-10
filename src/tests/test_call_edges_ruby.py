@@ -95,3 +95,14 @@ def test_variable_type_needs_every_assignment_to_agree(tmp_path):
     )})
     p = {(e.caller, e.callee_file, e.callee, e.callee_line) for e in g.edges if e.callee == "go"}
     assert [c for c, *_ in p] == ["User.two"]
+
+
+def test_module_function_before_the_def_and_def_on_a_later_class(tmp_path):
+    g = _graph(tmp_path, {"a.rb": (
+        "module Util\n  module_function :helper\n  def helper; end\nend\n"
+        "module M\n  def Foo.bar; end\n  class Foo; end\nend\n"
+        "class User\n  def go\n    Util.helper\n    M::Foo.bar\n  end\nend\n"
+    )})
+    p = _pairs(g)
+    assert ("User.go", "a.rb", "helper") in p
+    assert ("User.go", "a.rb", "bar") in p

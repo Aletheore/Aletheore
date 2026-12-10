@@ -31,6 +31,7 @@ class _Cls:
     imethods: dict[str, tuple[str, int]] = field(default_factory=dict)
     smethods: dict[str, tuple[str, int]] = field(default_factory=dict)
     module_function: bool = False
+    mf_names: set = field(default_factory=set)
     ivars: dict[str, str] = field(default_factory=dict)  # @name -> constant name assigned from Const.new
 
 
@@ -108,7 +109,7 @@ def extract_ruby(repo: Path, graph: CallGraph) -> None:
                         path = _const_path(src, obj)
                         if path is None:
                             continue  # `def obj.m` on a variable: not a class method
-                        owner = ns + "::" + path if ns and ns + "::" + path in classes else path
+                        owner = ns + "::" + path if ns and ns + "::" + path in declared else path
                 cls = classes.setdefault(owner, _Cls(owner, rel))
                 if c.type == "singleton_method" or in_singleton:
                     cls.smethods.setdefault(name, (rel, line))
@@ -132,8 +133,7 @@ def extract_ruby(repo: Path, graph: CallGraph) -> None:
                         for a in args.named_children:
                             if a.type in ("simple_symbol", "string"):
                                 an = _t(src, a).lstrip(":").strip("\"'")
-                                if an in cls.imethods:
-                                    cls.smethods.setdefault(an, cls.imethods[an])
+                                cls.mf_names.add(an)  # applied after collection: `module_function :foo` often precedes `def foo`
                     if mn in ("include", "extend", "prepend"):
                         classes.setdefault(ns, _Cls(ns, rel)).mixins += [x for x in consts if x]
                         if mn == "extend" and any(x == "self" for x in [_t(src, a) for a in args.named_children]):
@@ -164,6 +164,10 @@ def extract_ruby(repo: Path, graph: CallGraph) -> None:
             pre.extend((c, pns) for c in pn.children)
     for rel, src, root in parsed:
         collect(src, rel, root, "")
+    for cls in classes.values():
+        for an in cls.mf_names:
+            if an in cls.imethods:
+                cls.smethods.setdefault(an, cls.imethods[an])
 
     by_last: dict[str, list[str]] = {}
     for q in classes:
