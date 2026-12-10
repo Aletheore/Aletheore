@@ -825,13 +825,16 @@ def references(root, file: str, line: int, symbol: str, include_tests: bool = Fa
         warm = float(os.environ.get("ALETHEORE_LSP_WARM", sess.spec["warm"]))
         if sess.never_ready: warm = min(warm, 5.0)
         deadline = time.time() + min(warm, time_left())
-        ready = False
+        ready = False; soft_errors = 0
         while True:
             try:
                 if sess.definition(rel, line - 1, col, 30): ready = True; break
                 if key == "kotlin" and sess.hover_ready(rel, line - 1, col, 30): ready = True; break
-            except LspError:  # timeout or a server error while it is still loading: keep waiting, unless it has died
+            except LspTimeout: soft_errors = 0
+            except LspError:  # a server error while it is still loading: keep waiting, unless it has died or keeps failing
                 if sess.client is None or sess.client._dead.is_set(): raise
+                soft_errors += 1
+                if soft_errors >= 3: out["notes"].append("the server keeps returning errors for the declaration probe; continuing without a readiness signal"); break
             if time.time() >= deadline: break
             time.sleep(2)
         if ready: sess.never_ready = False
