@@ -88,6 +88,110 @@ def load_from_template_read
   Marshal.load(template.read)
 end
 
+def load_from_a_file_opened_in_a_block
+  # ruleid: ruby-marshal-load-untrusted
+  File.open(params[:f]) { |fh| Marshal.load(fh.read) }
+end
+
+def load_from_a_binary_file_opened_in_a_block
+  # ruleid: ruby-marshal-load-untrusted
+  File.open(params[:f], "rb") { |fh| Marshal.load(fh.read) }
+end
+
+def load_the_file_opened_in_a_block
+  # ruleid: ruby-marshal-load-untrusted
+  File.open(params[:f]) { |fh| Marshal.load(fh) }
+end
+
+def load_from_a_file_opened_in_a_do_block
+  File.open(params[:f]) do |fh|
+    data = fh.read(1024)
+    # ruleid: ruby-marshal-load-untrusted
+    Marshal.load(data)
+  end
+end
+
+def load_from_kernel_open_in_a_block
+  # ruleid: ruby-marshal-load-untrusted
+  open(params[:f]) { |fh| Marshal.load(fh.read) }
+end
+
+def load_from_a_literal_path_opened_in_a_block
+  # ok: ruby-marshal-load-untrusted
+  File.open("config.bin") { |fh| Marshal.load(fh.read) }
+end
+
+def load_a_literal_path_file_opened_in_a_block
+  # ok: ruby-marshal-load-untrusted
+  File.open("config.bin", "rb") { |fh| Marshal.load(fh) }
+end
+
+def load_from_kernel_open_of_a_literal_path_in_a_block
+  # ok: ruby-marshal-load-untrusted
+  open("config.bin") { |fh| Marshal.load(fh.read) }
+end
+
+def load_another_file_inside_a_block
+  File.open(params[:f]) do |fh|
+    other = File.open("x.bin").read
+    # ok: ruby-marshal-load-untrusted
+    Marshal.load(other)
+  end
+end
+
+def load_from_an_interpolated_path_opened_in_a_block
+  # ruleid: ruby-marshal-load-untrusted
+  File.open("#{params[:dir]}/data") { |fh| Marshal.load(fh) }
+end
+
+def load_from_the_top_level_file_constant_in_a_block
+  # ruleid: ruby-marshal-load-untrusted
+  ::File.open(params[:f]) { |fh| Marshal.load(fh.read) }
+end
+
+def load_a_top_level_file_constant_literal_path_in_a_block
+  # ok: ruby-marshal-load-untrusted
+  ::File.open("config.bin") { |fh| Marshal.load(fh) }
+end
+
+def load_a_request_file_inside_a_literal_file_block(path)
+  File.open("safe.bin") do |fh|
+    # ruleid: ruby-marshal-load-untrusted
+    File.open(path) { |fh| Marshal.load(fh) }
+  end
+end
+
+def load_a_top_level_request_file_inside_a_literal_file_block
+  File.open('config.bin') do |fh|
+    # ruleid: ruby-marshal-load-untrusted
+    ::File.open(params[:f]) { |fh| Marshal.load(fh.read) }
+  end
+end
+
+def load_from_the_top_level_file_constant_in_a_do_block_with_a_mode
+  ::File.open(params[:f], "rb") do |fh|
+    # ruleid: ruby-marshal-load-untrusted
+    Marshal.load(fh.read)
+  end
+end
+
+def load_a_block_parameter_that_shadows_the_file(path)
+  File.open(path) do |fh|
+    # ok: ruby-marshal-load-untrusted
+    [1].each { |fh| Marshal.load(fh) }
+  end
+end
+
+def load_from_io_read_of_a_request_path
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.load(IO.read(params[:f]))
+end
+
+def load_from_binread_of_a_request_path
+  # ruleid: ruby-marshal-load-untrusted
+  Marshal.load(File.binread(params[:f]))
+end
+
 def load_from_stdin_read_with_length
   # ruleid: ruby-marshal-load-untrusted
   Marshal.load(STDIN.read(1024))
