@@ -1,6 +1,7 @@
 import json
 import os
 import stat
+import subprocess
 import sys
 
 import pytest
@@ -279,26 +280,50 @@ def test_clear_api_key_returns_false_when_nothing_to_clear(tmp_path):
     assert clear_api_key("aletheore-managed-audit", path) is False
 
 
-def test_restrict_windows_acl_uses_getlogin_when_available(tmp_path, monkeypatch):
-    monkeypatch.setattr("os.getlogin", lambda: "realuser")
-    monkeypatch.setattr("shutil.which", lambda name: "/fake/icacls")
+def _fake_windows_tools(monkeypatch, whoami_stdout, tools=("whoami", "icacls")):
+    monkeypatch.setattr("shutil.which", lambda name, path=None: f"/fake/{name}" if name in tools else None)
     calls = []
-    monkeypatch.setattr("subprocess.run", lambda args, **kw: calls.append(args))
+
+    def run(args, **kw):
+        calls.append(args)
+        return subprocess.CompletedProcess(args, 0, stdout=whoami_stdout, stderr=b"")
+
+    monkeypatch.setattr("subprocess.run", run)
+    return calls
+
+
+def test_restrict_windows_acl_grants_the_account_by_sid(tmp_path, monkeypatch):
+    # By SID, not by name: a user name that is also the computer's name
+    # (user "sam" on a PC named "SAM") would make icacls grant the computer,
+    # and USERNAME is user-settable.
+    monkeypatch.setenv("USERNAME", "envuser")
+    calls = _fake_windows_tools(monkeypatch, b'"SAM\\sam","S-1-5-21-1-2-3-1001"\r\n')
     _restrict_windows_acl(tmp_path / "credentials.json")
-    assert calls and "realuser:F" in calls[0]
+    assert calls == [
+        ["/fake/whoami", "/user", "/fo", "csv", "/nh"],
+        ["/fake/icacls", str(tmp_path / "credentials.json"), "/inheritance:r", "/grant:r", "*S-1-5-21-1-2-3-1001:F"],
+    ]
 
 
-def test_restrict_windows_acl_falls_back_to_username_env_when_getlogin_fails(tmp_path, monkeypatch):
+def test_restrict_windows_acl_falls_back_to_getlogin_without_a_sid(tmp_path, monkeypatch):
+    monkeypatch.setattr("os.getlogin", lambda: "realuser")
+    calls = _fake_windows_tools(monkeypatch, b"")
+    _restrict_windows_acl(tmp_path / "credentials.json")
+    assert calls == [
+        ["/fake/whoami", "/user", "/fo", "csv", "/nh"],
+        ["/fake/icacls", str(tmp_path / "credentials.json"), "/inheritance:r", "/grant:r", "realuser:F"],
+    ]
+
+
+def test_restrict_windows_acl_falls_back_to_username_env_without_whoami_or_getlogin(tmp_path, monkeypatch):
     def raise_oserror():
         raise OSError("no controlling terminal")
 
     monkeypatch.setattr("os.getlogin", raise_oserror)
     monkeypatch.setenv("USERNAME", "envuser")
-    monkeypatch.setattr("shutil.which", lambda name: "/fake/icacls")
-    calls = []
-    monkeypatch.setattr("subprocess.run", lambda args, **kw: calls.append(args))
+    calls = _fake_windows_tools(monkeypatch, b"", tools=("icacls",))
     _restrict_windows_acl(tmp_path / "credentials.json")
-    assert calls and "envuser:F" in calls[0]
+    assert calls == [["/fake/icacls", str(tmp_path / "credentials.json"), "/inheritance:r", "/grant:r", "envuser:F"]]
 
 
 def test_restrict_windows_acl_is_a_noop_when_no_identity_available(tmp_path, monkeypatch):
@@ -307,10 +332,22 @@ def test_restrict_windows_acl_is_a_noop_when_no_identity_available(tmp_path, mon
 
     monkeypatch.setattr("os.getlogin", raise_oserror)
     monkeypatch.delenv("USERNAME", raising=False)
-    calls = []
-    monkeypatch.setattr("subprocess.run", lambda args, **kw: calls.append(args))
+    calls = _fake_windows_tools(monkeypatch, b"", tools=("icacls",))
     _restrict_windows_acl(tmp_path / "credentials.json")
     assert calls == []
+
+
+def test_restrict_windows_acl_is_a_noop_without_icacls(tmp_path, monkeypatch):
+    calls = _fake_windows_tools(monkeypatch, b'"SAM\\sam","S-1-5-21-1-2-3-1001"\r\n', tools=("whoami",))
+    _restrict_windows_acl(tmp_path / "credentials.json")
+    assert calls == []
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="icacls is Windows-only")
+def test_saved_credentials_stay_readable_by_their_owner_on_windows(tmp_path):
+    path = tmp_path / "credentials.json"
+    save_api_token("provider-a", "tok-a", path)
+    assert json.loads(path.read_text(encoding="utf-8")) == {"provider-a": "tok-a"}
 
 
 def test_get_api_key_shows_the_disclosure_only_when_it_actually_prompts(monkeypatch, tmp_path, capsys):
