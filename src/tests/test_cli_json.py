@@ -1,0 +1,103 @@
+"""`--json` on dependents, tests-for and usages.
+
+Two things are pinned here: the flag prints the structured answer the text report renders from, and
+the text mode is unchanged by its presence (the report functions keep their own renderer).
+"""
+
+import json
+from pathlib import Path
+from unittest.mock import patch
+
+from typer.testing import CliRunner
+
+from aletheore.cli import app
+from aletheore.dependents import dependents_data as dep_data, dependents_report as dep_report
+from aletheore.tests_for import tests_for_data as tf_data, tests_for_report as tf_report
+from aletheore.usages import usages_data as us_data, usages_report as us_report
+
+
+def _ev(graph: dict[str, list[str]], unparseable: int = 0) -> dict:
+    return {
+        "scanned_at": "2999-01-01T00:00:00+00:00",
+        "repository": {
+            "modules": [{"path": p, "language": "python", "imported_by": by, "imports": []} for p, by in graph.items()],
+            "unparseable_files": ["x"] * unparseable,
+        },
+    }
+
+
+# a <- b <- c <- d ; a <- e
+GRAPH = {"a.py": ["b.py", "e.py"], "b.py": ["c.py"], "c.py": ["d.py"], "d.py": [], "e.py": []}
+
+
+def _invoke(*args: str, evidence: dict):
+    with patch("aletheore.cli.load_evidence", return_value=evidence):
+        return CliRunner().invoke(app, list(args))
+
+
+def test_dependents_json_is_the_data_the_text_report_renders(tmp_path: Path):
+    ev = _ev(GRAPH, unparseable=2)
+    res = _invoke("dependents", "a.py", str(tmp_path), "--exclude", "d.py", "--json", evidence=ev)
+    assert res.exit_code == 0, res.output
+    payload = json.loads(res.output)
+    assert payload == dep_data(ev, tmp_path, "a.py", ["d.py"])
+    assert payload["target"] == "a.py" and payload["unit"] == "file"
+    assert payload["dependents"] == ["b.py", "c.py", "e.py"]
+    assert payload["count"] == 3 and payload["left_out"] == 1
+    assert payload["direct"] == ["b.py", "e.py"] and payload["transitive_only"] == 2
+    assert payload["coverage"]["language"] == "python" and payload["coverage"]["unparseable"] == 2
+
+
+def test_dependents_json_packages_mode_groups_by_directory(tmp_path: Path):
+    ev = _ev({"pkg/a.py": ["pkg/b.py", "other/x.py"], "pkg/b.py": [], "other/x.py": []})
+    payload = json.loads(_invoke("dependents", "pkg/a.py", str(tmp_path), "--packages", "--json", evidence=ev).output)
+    assert payload["packages"] == ["other", "pkg"] and payload["dependents"] == [] and payload["count"] == 2
+
+
+def test_tests_for_json_keeps_the_two_confidence_tiers(tmp_path: Path):
+    ev = _ev({"pkg/a.py": ["test_a.py", "helper.py"], "test_a.py": [], "helper.py": []})
+    payload = json.loads(_invoke("tests-for", "pkg/a.py", str(tmp_path), "--json", evidence=ev).output)
+    assert payload == tf_data(ev, tmp_path, "pkg/a.py")
+    assert payload["likely"] == ["test_a.py"] and payload["transitive_only"] == []
+    assert payload["signals"]["direct_imports"] == 1 and payload["all"] == ["test_a.py"]
+
+
+def test_usages_json_lists_definitions_and_hits(tmp_path: Path):
+    (tmp_path / "mod.py").write_text("def helper():\n    return 1\n")
+    (tmp_path / "use.py").write_text("value = helper()\n")
+    ev = {
+        "scanned_at": "2999-01-01T00:00:00+00:00",
+        "repository": {
+            "modules": [
+                {
+                    "path": "mod.py",
+                    "language": "python",
+                    "imported_by": [],
+                    "symbols": {"functions": [{"name": "helper", "start_line": 1, "end_line": 2}]},
+                },
+                {"path": "use.py", "language": "python", "imported_by": []},
+            ],
+            "unparseable_files": [],
+        },
+    }
+    payload = json.loads(_invoke("usages", "helper", str(tmp_path), "--json", evidence=ev).output)
+    assert payload == us_data(ev, tmp_path, "helper")
+    assert payload["definitions"] == [{"path": "mod.py", "line": 1, "kind": "function"}]
+    assert payload["usages"] == [{"path": "use.py", "line": 1, "text": "value = helper()"}]
+    assert payload["total"] == 1 and payload["truncated"] == 0 and payload["search"] == "evidence"
+
+
+def test_json_flag_does_not_change_the_text_report(tmp_path: Path):
+    ev = _ev(GRAPH)
+    plain = _invoke("dependents", "a.py", str(tmp_path), evidence=ev)
+    assert plain.exit_code == 0
+    assert plain.output.strip() == dep_report(ev, tmp_path, "a.py")
+    assert tf_report(ev, tmp_path, "a.py").startswith("No test file imports a.py")
+    assert "No test file imports a.py" in _invoke("tests-for", "a.py", str(tmp_path), evidence=ev).output
+
+
+def test_json_error_still_exits_nonzero_without_payload(tmp_path: Path):
+    res = _invoke("dependents", "nope.py", str(tmp_path), "--json", evidence=_ev(GRAPH))
+    assert res.exit_code == 1 and "error:" in res.output and not res.output.strip().startswith("{")
+    res = _invoke("usages", "nope", str(tmp_path), "--json", evidence=_ev(GRAPH))
+    assert res.exit_code == 1 and "error:" in res.output

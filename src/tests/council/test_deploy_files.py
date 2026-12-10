@@ -99,7 +99,7 @@ def test_no_secret_values_in_any_deploy_file():
                     or value.startswith(("%", "(", "[", "\\"))
                 assert ok, f"{f.name}:{lineno} looks like a secret value: {line.strip()[:80]}"
     assert (DEPLOY / "council.env.example").exists() and "CHANGE_ME" in text("council.env.example")
-    ignore = (DEPLOY.parent.parent / ".gitignore").read_text()
+    ignore = (DEPLOY.parent.parent / ".gitignore").read_text(encoding="utf-8")
     for secret_file in ("council/deploy/council.env", "council/deploy/council_tokens.json", "council/deploy/backups/"):
         assert secret_file in ignore, secret_file  # the real secrets can never be committed by accident
 

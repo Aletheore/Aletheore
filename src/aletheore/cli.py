@@ -3252,15 +3252,19 @@ def dependents(
     under: list[str] = typer.Option([], "--under", help="only list files below this directory; repeatable"),
     no_tests: bool = typer.Option(False, "--no-tests", help="leave out test files (tests/ directories and test-shaped file names)"),
     packages: bool = typer.Option(False, "--packages", help="list one line per directory (package) instead of one per file"),
+    as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON instead of the text report"),
     path_option: Optional[str] = _PATH_OPTION,
 ) -> None:
-    from aletheore.dependents import DependentsError, dependents_report
+    from aletheore.dependents import DependentsError, dependents_data, dependents_report
 
     repo = Path(_resolve_path(path, path_option)).resolve()
     evidence = _load_evidence_or_exit(repo)
     _warn_unmatched_under(evidence, under)
     try:
-        print(dependents_report(evidence, repo, file, exclude, under, no_tests, packages))
+        if as_json:
+            typer.echo(json.dumps(dependents_data(evidence, repo, file, exclude, under, no_tests, packages), ensure_ascii=False))
+        else:
+            print(dependents_report(evidence, repo, file, exclude, under, no_tests, packages))
     except DependentsError as exc:
         print(f"error: {exc}", file=sys.stderr)
         raise typer.Exit(code=1)
@@ -3373,14 +3377,18 @@ def ingest_traces(
 def tests_for(
     file: str = typer.Argument(..., help="file path exactly as it appears in the scan"),
     path: str = typer.Argument(".", help="repository path"),
+    as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON instead of the text report"),
     path_option: Optional[str] = _PATH_OPTION,
 ) -> None:
-    from aletheore.tests_for import TestsForError, tests_for_report
+    from aletheore.tests_for import TestsForError, tests_for_data, tests_for_report
 
     repo = Path(_resolve_path(path, path_option)).resolve()
     evidence = _load_evidence_or_exit(repo)
     try:
-        print(tests_for_report(evidence, repo, file))
+        if as_json:
+            typer.echo(json.dumps(tests_for_data(evidence, repo, file), ensure_ascii=False))
+        else:
+            print(tests_for_report(evidence, repo, file))
     except TestsForError as exc:
         print(f"error: {exc}", file=sys.stderr)
         raise typer.Exit(code=1)
@@ -3399,15 +3407,19 @@ def usages(
         [], "--exclude", help="leave out hits under a directory with this exact name, or in this exact file name; repeatable"
     ),
     under: list[str] = typer.Option([], "--under", help="only show hits below this directory; repeatable"),
+    as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON instead of the text report"),
     path_option: Optional[str] = _PATH_OPTION,
 ) -> None:
-    from aletheore.usages import UsagesError, usages_report
+    from aletheore.usages import UsagesError, usages_data, usages_report
 
     repo = Path(_resolve_path(path, path_option)).resolve()
     evidence = _load_evidence_or_exit(repo)
     try:
         _warn_unmatched_under(evidence, under)
-        print(usages_report(evidence, repo, symbol, exclude, under))
+        if as_json:
+            typer.echo(json.dumps(usages_data(evidence, repo, symbol, exclude, under), ensure_ascii=False))
+        else:
+            print(usages_report(evidence, repo, symbol, exclude, under))
     except UsagesError as exc:
         print(f"error: {exc}", file=sys.stderr)
         raise typer.Exit(code=1)

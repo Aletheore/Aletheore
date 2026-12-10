@@ -33,7 +33,7 @@ const STATIC_ANALYSIS_SEVERITY_ORDER = {blocker: 0, critical: 1, major: 2, minor
     script += f"\n{function}({json.dumps(data)});\nconsole.log(JSON.stringify(elements));"
     # Node start-up plus the script took about 9 s on a loaded Windows runner (parallel workers), so 10 s flaked.
     # A real hang still ends at the suite's 120 s per-test limit.
-    result = subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=60, check=True)
+    result = subprocess.run([node, "-e", script], capture_output=True, text=True, encoding="utf-8", timeout=60, check=True)
     return json.loads(result.stdout)
 
 

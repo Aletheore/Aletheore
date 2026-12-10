@@ -3,6 +3,7 @@ from pathlib import Path
 
 from aletheore.schema_map import extract_schema, skipped_schema, sql_events_from_text
 from aletheore.wiki_diagrams import build_schema_diagram
+from tests.symlinks import symlink_or_skip
 
 
 def write_migrations(tmp_path: Path, files: dict[str, str]) -> Path:
@@ -378,7 +379,7 @@ def test_symlinked_migrations_are_not_followed(tmp_path):
     repo = write_migrations(tmp_path, {"001.sql": "CREATE TABLE real (id BIGINT PRIMARY KEY);"})
     outside = tmp_path / "outside.sql"
     outside.write_text("CREATE TABLE smuggled (id BIGINT PRIMARY KEY);")
-    (repo / "migrations" / "002_link.sql").symlink_to(outside)
+    symlink_or_skip(repo / "migrations" / "002_link.sql", outside)
 
     tables = [t["name"] for t in extract_schema(repo, ["migrations"])["tables"]]
     assert tables == ["real"]
