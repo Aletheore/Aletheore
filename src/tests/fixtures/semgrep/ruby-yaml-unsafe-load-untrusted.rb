@@ -243,3 +243,128 @@ def plain_load_file_variable_overwritten_with_a_literal
   # ok: ruby-yaml-load-untrusted
   YAML.load_file(path)
 end
+
+def unsafe_load_a_file_opened_in_a_do_block
+  File.open(params[:f]) do |fh|
+    # ruleid: ruby-yaml-unsafe-load-untrusted
+    YAML.unsafe_load(fh.read)
+  end
+end
+
+def unsafe_load_a_file_opened_in_binary_mode_in_a_brace_block
+  File.open(ENV["IMPORT_PATH"], "rb") { |io|
+    # ruleid: ruby-yaml-unsafe-load-untrusted
+    Psych.unsafe_load(io)
+  }
+end
+
+def unsafe_load_a_bundled_config_opened_in_a_block
+  File.open("config.yml") do |fh|
+    # ok: ruby-yaml-unsafe-load-untrusted
+    YAML.unsafe_load(fh.read)
+  end
+end
+
+def unsafe_load_a_literal_inside_a_block_over_a_request_file
+  File.open(params[:f]) do |fh|
+    # ok: ruby-yaml-unsafe-load-untrusted
+    YAML.unsafe_load("--- :ok\n")
+  end
+end
+
+def unsafe_load_a_file_at_an_interpolated_path_in_a_block
+  File.open("uploads/#{params[:f]}.yml") { |fh|
+    # ruleid: ruby-yaml-unsafe-load-untrusted
+    YAML.unsafe_load(fh.read)
+  }
+end
+
+def unsafe_load_a_file_opened_with_kernel_open_qualified
+  Kernel.open(params[:f]) do |fh|
+    # ruleid: ruby-yaml-unsafe-load-untrusted
+    YAML.unsafe_load(fh.read)
+  end
+end
+
+def unsafe_load_a_file_opened_with_the_top_level_file_constant
+  ::File.open(params[:f]) do |fh|
+    # ruleid: ruby-yaml-unsafe-load-untrusted
+    YAML.unsafe_load(fh.read)
+  end
+end
+
+def unsafe_load_a_block_with_two_parameters
+  File.open(params[:f]) do |fh, _unused|
+    # ruleid: ruby-yaml-unsafe-load-untrusted
+    YAML.unsafe_load(fh.read)
+  end
+end
+
+def plain_load_a_file_opened_with_kernel_open_in_a_block
+  Kernel.open(params[:path]) do |file|
+    # ruleid: ruby-yaml-load-untrusted
+    YAML.load(file.read)
+  end
+end
+
+def unsafe_load_a_file_opened_with_file_double_colon_open
+  File::open(params[:f]) { |fh|
+    # ruleid: ruby-yaml-unsafe-load-untrusted
+    YAML.unsafe_load(fh.read)
+  }
+end
+
+def unsafe_load_an_outer_request_file_inside_a_bundled_file_block
+  File.open(params[:f]) do |fh|
+    File.open("config.yml") do |cfg|
+      # ruleid: ruby-yaml-unsafe-load-untrusted
+      YAML.unsafe_load(fh.read)
+    end
+  end
+end
+
+def unsafe_load_the_bundled_file_inside_a_request_file_block
+  File.open(params[:f]) do |fh|
+    File.open("config.yml") do |cfg|
+      # ok: ruby-yaml-unsafe-load-untrusted
+      YAML.unsafe_load(cfg.read)
+    end
+  end
+end
+
+def unsafe_load_from_uri_open
+  URI.open(url) do |io|
+    # ok: ruby-yaml-unsafe-load-untrusted
+    YAML.unsafe_load(io.read)
+  end
+end
+
+def unsafe_load_fixed_paths_that_look_unusual
+  File.open("data/#backup.yml") do |fh|
+    # ok: ruby-yaml-unsafe-load-untrusted
+    YAML.unsafe_load(fh.read)
+  end
+  File.open('it\'s.yml') { |fh|
+    # ok: ruby-yaml-unsafe-load-untrusted
+    YAML.unsafe_load(fh.read)
+  }
+  File.open("a\"b.yml") { |fh|
+    # ok: ruby-yaml-unsafe-load-untrusted
+    YAML.unsafe_load(fh.read)
+  }
+  File.open(%q{config.yml}) do |fh|
+    # ok: ruby-yaml-unsafe-load-untrusted
+    YAML.unsafe_load(fh.read)
+  end
+  File.open(("config.yml")) do |fh|
+    # ok: ruby-yaml-unsafe-load-untrusted
+    YAML.unsafe_load(fh.read)
+  end
+end
+
+def unsafe_load_a_path_with_instance_variable_interpolation
+  File.open("uploads/#@name.yml") do |fh|
+    # ruleid: ruby-yaml-unsafe-load-untrusted
+    YAML.unsafe_load(fh.read)
+  end
+end

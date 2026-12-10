@@ -54,6 +54,55 @@ rules:
           - pattern-not: File.new("...", ...).read
           - pattern-not: File.open("...", ...).read
           - pattern-not: open("...", ...).read
+      # The same file opened with a block: the block's first parameter is the
+      # open file, so `File.open(params[:f]) { |fh| YAML.unsafe_load(fh.read) }`
+      # is reported. The path of that same call must not be a plain literal; an
+      # interpolated one ("uploads/#{params[:f]}") is not a plain literal and
+      # is reported (see the fixture). Implicit `_1`/`it` parameters and a bare
+      # `open(...)` (which also matches URI.open and other `.open` methods) are
+      # not covered.
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  File.open($PATH, ...) { |$FH, ...| ... }
+              - pattern-inside: |
+                  File.open($PATH, ...) do |$FH, ...| ... end
+              - pattern-inside: |
+                  ::File.open($PATH, ...) { |$FH, ...| ... }
+              - pattern-inside: |
+                  ::File.open($PATH, ...) do |$FH, ...| ... end
+              - pattern-inside: |
+                  File::open($PATH, ...) { |$FH, ...| ... }
+              - pattern-inside: |
+                  File::open($PATH, ...) do |$FH, ...| ... end
+              - pattern-inside: |
+                  ::File::open($PATH, ...) { |$FH, ...| ... }
+              - pattern-inside: |
+                  ::File::open($PATH, ...) do |$FH, ...| ... end
+              - pattern-inside: |
+                  Kernel.open($PATH, ...) { |$FH, ...| ... }
+              - pattern-inside: |
+                  Kernel.open($PATH, ...) do |$FH, ...| ... end
+              - pattern-inside: |
+                  ::Kernel.open($PATH, ...) { |$FH, ...| ... }
+              - pattern-inside: |
+                  ::Kernel.open($PATH, ...) do |$FH, ...| ... end
+              - pattern-inside: |
+                  IO.open($PATH, ...) { |$FH, ...| ... }
+              - pattern-inside: |
+                  IO.open($PATH, ...) do |$FH, ...| ... end
+              - pattern-inside: |
+                  ::IO.open($PATH, ...) { |$FH, ...| ... }
+              - pattern-inside: |
+                  ::IO.open($PATH, ...) do |$FH, ...| ... end
+          - pattern: $FH
+          # Not a fixed string: a double-quoted string without `#{`, `#@`
+          # or `#$` interpolation, a single-quoted string, or a `%q`
+          # literal, with escaped quotes and optional parentheses. A
+          # heredoc path is still reported.
+          - metavariable-regex:
+              metavariable: $PATH
+              regex: ^(?!\(*\s*(?:"(?:[^"\\#]|\\.|#(?![{@$]))*"|'(?:[^'\\]|\\.)*'|%q\{[^{}]*\}|%q\([^()]*\)|%q\[[^\[\]]*\]|%q<[^<>]*>)\s*\)*$)
     pattern-sinks:
       # Only the first argument is the data; keyword options such as
       # `filename:` are not. Focusing it keeps one finding per call.
