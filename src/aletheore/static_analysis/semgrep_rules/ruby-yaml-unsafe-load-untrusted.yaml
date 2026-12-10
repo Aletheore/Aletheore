@@ -96,10 +96,13 @@ rules:
               - pattern-inside: |
                   ::IO.open($PATH, ...) do |$FH, ...| ... end
           - pattern: $FH
-          # Not a plain string literal. A `#` keeps an interpolated string in.
+          # Not a fixed string: a double-quoted string without `#{`, `#@`
+          # or `#$` interpolation, a single-quoted string, or a `%q`
+          # literal, with escaped quotes and optional parentheses. A
+          # heredoc path is still reported.
           - metavariable-regex:
               metavariable: $PATH
-              regex: ^(?!"[^"#]*"$|'[^']*'$)
+              regex: ^(?!\(*\s*(?:"(?:[^"\\#]|\\.|#(?![{@$]))*"|'(?:[^'\\]|\\.)*'|%q\{[^{}]*\}|%q\([^()]*\)|%q\[[^\[\]]*\]|%q<[^<>]*>)\s*\)*$)
     pattern-sinks:
       # Only the first argument is the data; keyword options such as
       # `filename:` are not. Focusing it keeps one finding per call.

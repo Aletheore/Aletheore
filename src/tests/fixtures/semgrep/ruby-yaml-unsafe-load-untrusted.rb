@@ -338,3 +338,33 @@ def unsafe_load_from_uri_open
     YAML.unsafe_load(io.read)
   end
 end
+
+def unsafe_load_fixed_paths_that_look_unusual
+  File.open("data/#backup.yml") do |fh|
+    # ok: ruby-yaml-unsafe-load-untrusted
+    YAML.unsafe_load(fh.read)
+  end
+  File.open('it\'s.yml') { |fh|
+    # ok: ruby-yaml-unsafe-load-untrusted
+    YAML.unsafe_load(fh.read)
+  }
+  File.open("a\"b.yml") { |fh|
+    # ok: ruby-yaml-unsafe-load-untrusted
+    YAML.unsafe_load(fh.read)
+  }
+  File.open(%q{config.yml}) do |fh|
+    # ok: ruby-yaml-unsafe-load-untrusted
+    YAML.unsafe_load(fh.read)
+  end
+  File.open(("config.yml")) do |fh|
+    # ok: ruby-yaml-unsafe-load-untrusted
+    YAML.unsafe_load(fh.read)
+  end
+end
+
+def unsafe_load_a_path_with_instance_variable_interpolation
+  File.open("uploads/#@name.yml") do |fh|
+    # ruleid: ruby-yaml-unsafe-load-untrusted
+    YAML.unsafe_load(fh.read)
+  end
+end
