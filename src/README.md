@@ -989,12 +989,50 @@ does not appear in the tool list and cannot be called.
 | `write` | Writes files under `.aletheore/`. | on |
 | `network` | Outbound requests — OSV.dev, package registries, health probes, embeddings. | on |
 | `external` | Transmits this repository's evidence to a third-party service. | **off** |
+| `exec` | Starts a language server on this repository (`aletheore_lsp_references`). | **off** |
 
-`external` is the one class off by default. Scanning and indexing are what the tool is *for*, and
+`external` is the class that matters most to keep off by default. Scanning and indexing are what the tool is *for*, and
 their effects stay on this machine; the genuinely surprising action is your repository's evidence
 leaving it. That could previously happen with no consent step at all, because
 `aletheore_managed_audit` silently resolves a token from the OS keychain — anyone who had once run
 `aletheore login` had an agent that could upload without being asked.
+
+### Language-server references (`exec`)
+
+`aletheore_lsp_references` asks a live language server who references one declaration (file, line,
+symbol). It is **off unless you grant `exec`**, only in the full profile, and its answers are never
+written to `air.json` or used by Shield or the benchmarks. The server is started over stdio (no
+network port), killed on exit, and a server idle for 15 minutes is stopped on the next call. Install the server
+yourself; the tool reports a missing one with the install command and falls back to text search.
+Override a command with `ALETHEORE_LSP_<LANG>` (for example
+`ALETHEORE_LSP_PYTHON="pyright-langserver --stdio"`) or add directories with `ALETHEORE_LSP_PATH`.
+
+- **Servers that run your build.** For Java (jdtls), Kotlin (kotlin-language-server, needs JDK 17
+  or 21) and C# (csharp-ls), the language server runs the repository's own Maven, Gradle or MSBuild
+  and writes `.project`, `.gradle`, `build/` and similar into it, so they also need
+  `ALETHEORE_LSP_TRUST=1`. Rust runs with build scripts and proc-macros off, and its build output
+  outside the repository, unless you set the same variable.
+- **First call can be slow.** A cold server can need minutes (Kotlin about 1.5, C# about 3.5 on the
+  repositories tested; jdtls 20 to 60 seconds). The call returns `status: warming` after 25 seconds
+  (`ALETHEORE_LSP_BUDGET`); call again.
+- **Set the server up first.** The language server needs what the project needs, and says so when it
+  fails: C# wants `dotnet restore` run on the solution (and the SDK in `global.json`); Java's jdtls
+  needs a recent JDK (the latest snapshot asks for 25, and its message says so); Kotlin needs JDK 17
+  or 21 and Gradle network access the first time; Go needs a Go at least as new as `go.mod` asks;
+  TypeScript needs TypeScript below 7 (7 has no `tsserver.js`); Rust needs the toolchain and
+  `rust-src`. C and C++ without a `compile_commands.json` get a generated one in a cache directory
+  (never in your repository) with an include path for every header directory.
+- **How much to trust it.** Measured against compiler-resolved call sites on two to five
+  repositories per language (up to 20 symbols each), caller-file recall was 0.95 to 1.0 for Python,
+  TypeScript, JavaScript, Go, Rust, C, C++, Java, Kotlin and C#, and 0.88 to 1.0 for Swift. Where
+  the server cannot answer for a symbol (C# extension methods in Humanizer: 2 of 25 callers), the
+  result is marked `partial`. Judged by a sub-agent instead of a compiler, PHP found 51 of 51 real
+  files and Ruby 10 of 15: Ruby's server cannot type dynamic receivers. Every hit reported was
+  a real text hit. The tool prints unresolved text hits as `UNVERIFIED`, hits that resolve to a
+  different same-name declaration separately, and never reports an empty answer as "no callers".
+  In a 12-question agent comparison on ambiguous names it was a little more accurate than text search
+  plus grep (recall 1.00 against 0.96) at about the same token cost, so use it to verify, not as
+  proof of completeness. Windows has not been run.
 
 ```bash
 # Default: everything except evidence upload.
@@ -1002,6 +1040,9 @@ aletheore mcp .
 
 # Allow the managed-audit tool to upload evidence.
 ALETHEORE_MCP_ALLOW=write,network,external aletheore mcp .
+
+# Also allow language servers (Java, Kotlin and C# additionally need ALETHEORE_LSP_TRUST=1).
+ALETHEORE_MCP_ALLOW=write,network,exec aletheore mcp .
 
 # Read-only server: evidence queries only, no scans, writes, or network.
 ALETHEORE_MCP_ALLOW=read aletheore mcp .

@@ -5,6 +5,12 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Added `aletheore_lsp_references`, an opt-in MCP tool that asks a live language server who references one
+  declaration. It exists only when the operator grants the new `exec` effect (`ALETHEORE_MCP_ALLOW=...,exec`), only in
+  the full profile, and its results never enter `air.json`, Shield or benchmark scoring. It covers the thirteen
+  languages the scanner supports, needs the language server installed, and reports a missing one instead of failing.
+  Java, Kotlin and C# servers run the repository's own build and also need `ALETHEORE_LSP_TRUST=1`. See
+  [`src/README.md`](src/README.md#language-server-references-exec) for measured accuracy and limits.
 - Added: `--json` on `dependents`, `tests-for` and `usages`. Each prints the structured answer the text report renders from (`dependents_data`, `tests_for_data`, `usages_data`), so a caller no longer re-parses prose: file and package lists with the counts the footer states, the two `tests-for` confidence tiers with the signal counts, and the definition and hit lists with the truncation count. The text output is unchanged and both modes are covered in `src/tests/test_cli_json.py` (#1542).
 
 ## 0.17.0 - 2026-12-08

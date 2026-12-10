@@ -258,6 +258,12 @@ def _instructions_for_profile(
             "aletheore_index builds the semantic index and writes local data; configured embedding services may "
             "use the network. It does not replace a full scan for structural evidence."
         )
+    if "aletheore_lsp_references" in available_effect_tools:
+        paragraphs.append(
+            "aletheore_lsp_references starts a language server for this repository (first call can return "
+            "status warming; call again). It is live analysis, separate from scan evidence. Treat its lists as a "
+            "verified subset: PHP and Ruby are low confidence, and no_result or UNVERIFIED hits are not proof."
+        )
     progress_tools = available_effect_tools & {"aletheore_scan", "aletheore_index"}
     if progress_tools:
         paragraphs.append(
@@ -616,8 +622,9 @@ def _stop_search_process(process) -> None:
 EFFECT_WRITE = "write"  # writes files: under the repo (.aletheore/ evidence) or the user's home config dir (custom skills)
 EFFECT_NETWORK = "network"  # outbound requests (OSV, registries, health probes, embeddings)
 EFFECT_EXTERNAL = "external"  # transmits repository evidence to a third-party service
+EFFECT_EXEC = "exec"  # starts a language server process for this repository (some run its Gradle/Maven/MSBuild)
 
-_ALL_EFFECTS = frozenset({EFFECT_WRITE, EFFECT_NETWORK, EFFECT_EXTERNAL})
+_ALL_EFFECTS = frozenset({EFFECT_WRITE, EFFECT_NETWORK, EFFECT_EXTERNAL, EFFECT_EXEC})
 
 # Reading evidence is the server's reason to exist and is always permitted, so
 # it isn't an effect class - the empty set means "read-only".
@@ -638,6 +645,10 @@ _ALL_EFFECTS = frozenset({EFFECT_WRITE, EFFECT_NETWORK, EFFECT_EXTERNAL})
 # by itself, that consent - see build_server's `required_effects`. Strix
 # security review, 2026-10-15: this comment used to claim selection alone
 # was sufficient, which it never was for a requires_consent adapter.)
+#
+# `exec` is also off by default: aletheore_lsp_references launches a language server on the repository, and some of
+# those (jdtls, kotlin-language-server, csharp-ls) run the repository's own build tooling. Even when it is granted,
+# those three additionally need ALETHEORE_LSP_TRUST=1 (see lsp_bridge.TRUST_REQUIRED).
 _DEFAULT_ALLOWED_EFFECTS = frozenset({EFFECT_WRITE, EFFECT_NETWORK})
 
 _ALLOW_ENV_VAR = "ALETHEORE_MCP_ALLOW"
@@ -1449,6 +1460,45 @@ def _register_search_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
         return _toon_result(result)
 
 
+_LSP_OUTPUT_MAX_CHARS = 8000
+_LSP_CALL_BUDGET_SECONDS = 25.0  # a cold server can need minutes; the call returns status "warming" instead of blocking
+
+
+def _register_lsp_references_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
+    @mcp_instance.tool(
+        name="aletheore_lsp_references",
+        annotations=ToolAnnotations(
+            readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=True,
+        ),
+    )
+    async def aletheore_lsp_references(file: str, line: int, symbol: str, include_tests: bool = False) -> str:
+        """Live language-server answer to "who references this declaration?" (file, 1-based line, symbol name).
+        Not part of the scan. Lists server references, text hits verified as this declaration, hits that resolve to a
+        different same-name declaration, and UNVERIFIED hits. no_result, warming and low confidence are not proof of
+        no callers; confirm with aletheore_search."""
+        import asyncio
+
+        from aletheore import lsp_bridge
+
+        if not symbol or not symbol.strip():
+            return _error_result({"error": "symbol must not be empty"})
+        if line < 1:
+            return _error_result({"error": "line must be 1 or greater"})
+        try:
+            budget = float(os.environ.get("ALETHEORE_LSP_BUDGET", _LSP_CALL_BUDGET_SECONDS))
+        except ValueError:
+            budget = _LSP_CALL_BUDGET_SECONDS
+        answer = await asyncio.to_thread(
+            lsp_bridge.references, repo_path, file, line, symbol.strip(), include_tests, None, None, budget,
+        )
+        if answer["status"] in ("error", "unsupported"):
+            return _error_result({"error": "; ".join(answer["notes"]) or answer["status"]})
+        text = lsp_bridge.render(answer)
+        if len(text) > _LSP_OUTPUT_MAX_CHARS:
+            text = text[:_LSP_OUTPUT_MAX_CHARS] + "\n... output truncated; narrow with a more specific symbol or file"
+        return text
+
+
 def _register_ast_pattern_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
     @mcp_instance.tool(name="aletheore_ast_pattern", annotations=READ_ONLY_ANNOTATIONS)
     def aletheore_ast_pattern(language: str, query: str) -> str:
@@ -1955,6 +2005,7 @@ TOOL_REQUIRED_EFFECTS: dict[str, frozenset[str]] = {
     "aletheore_index": frozenset({EFFECT_WRITE, EFFECT_NETWORK}),
     "aletheore_answer": frozenset({EFFECT_NETWORK}),
     "aletheore_managed_audit": frozenset({EFFECT_EXTERNAL, EFFECT_NETWORK}),
+    "aletheore_lsp_references": frozenset({EFFECT_EXEC}),
     # Network too: skill_hub.add_custom_skill pushes the skill to the user's
     # Hallbook account whenever a personal token is saved.
     "aletheore_add_custom_skill": frozenset({EFFECT_WRITE, EFFECT_NETWORK}),
@@ -2175,6 +2226,8 @@ def build_server(
         _register_remove_custom_skill_tool(mcp_instance, repo_path)
     if answer_adapter is not None and permitted("aletheore_answer"):
         _register_answer_tool(mcp_instance, repo_path, answer_adapter, effects)
+    if permitted("aletheore_lsp_references"):
+        _register_lsp_references_tool(mcp_instance, repo_path)
 
     if watching:
         ensure_watcher(repo_path, allow_hosted=allow_hosted)
