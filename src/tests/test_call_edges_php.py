@@ -36,3 +36,50 @@ def test_namespaced_function_and_unknown_receiver(tmp_path):
     assert ("main", "a.php", "helper") in _pairs(g)
     assert len(g.edges) == 1
     assert g.unresolved == 1 and g.external == 1
+
+
+def test_names_are_matched_case_insensitively(tmp_path):
+    g = _graph(tmp_path, {"a.php": (
+        "<?php\nnamespace App;\nclass Foo { public function bar() {} public function baz() { $this->BAR(); } }\n"
+        "function helper() {}\nfunction go() {\n    HELPER();\n    $f = new foo();\n    $f->BAR();\n}\n"
+    )})
+    p = _pairs(g)
+    assert ("Foo.baz", "a.php", "bar") in p
+    assert ("go", "a.php", "helper") in p
+    assert ("go", "a.php", "bar") in p
+    assert len(g.edges) == 3
+
+
+def test_use_function_and_group_use(tmp_path):
+    g = _graph(tmp_path, {
+        "lib.php": "<?php\nnamespace Lib;\nfunction helper() {}\nfunction other() {}\nclass X { public function go() {} }\nclass Y { public function go() {} }\n",
+        "a.php": (
+            "<?php\nnamespace App;\nuse function Lib\\helper;\nuse function Lib\\{other as o2};\nuse Lib\\{X, Y as Z};\n"
+            "function helper() {}\nfunction run() {\n    helper();\n    o2();\n    (new Z())->go();\n    (new X())->go();\n}\n"
+        ),
+    })
+    p = _pairs(g)
+    # `use function` binds the bare name to Lib\helper, not to App\helper and not to a class
+    assert ("run", "lib.php", "helper") in p
+    assert ("run", "a.php", "helper") not in p
+    assert ("run", "lib.php", "other") in p
+    assert len([e for e in g.edges if e.callee == "go"]) == 2
+
+
+def test_assignments_do_not_leak_across_position_or_scope(tmp_path):
+    g = _graph(tmp_path, {"a.php": (
+        "<?php\nclass A { public function go() {} }\nclass B { public function go() {} }\n"
+        "function f($x) {\n    $x->go();\n    $x = new A();\n    $x->go();\n    $x = foo();\n    $x->go();\n"
+        "    $g = function () { $x = new B(); };\n}\n"
+    )})
+    lines = sorted((e.line, e.callee_file, e.callee) for e in g.edges if e.callee == "go")
+    assert [l for l, _, _ in lines] == [7]
+    assert len([e for e in g.edges if e.line == 7]) == 1
+
+
+def test_nullsafe_property_chain_is_typed(tmp_path):
+    g = _graph(tmp_path, {"a.php": (
+        "<?php\nclass H { public function go() {} }\nclass A {\n    private H $h;\n"
+        "    public function run() { $this?->h->go(); $this?->h?->go(); }\n}\n"
+    )})
+    assert len([e for e in g.edges if e.callee == "go"]) == 2
