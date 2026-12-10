@@ -7,7 +7,7 @@ import tomllib
 import urllib.error
 import urllib.request
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
+from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 from pathlib import Path
 
 from xml.etree import ElementTree
@@ -27,7 +27,7 @@ DEFAULT_TIMEOUT_SECONDS = 10
 # pinned dependencies (real case: 441) took 3+ minutes fully serial, enough
 # to blow the hosted worker's per-job timeout on its own. Bounded, not
 # unbounded, so this stays polite to registries under a large repo.
-LICENSE_CHECK_CONCURRENCY = 20
+LICENSE_CHECK_CONCURRENCY = 8
 # `timeout` (DEFAULT_TIMEOUT_SECONDS) bounds a single blocking socket
 # operation (connect/read), not the total time to receive a response - a
 # registry serving its body slowly (a few bytes every few seconds, no
@@ -692,10 +692,20 @@ def check_dependency_licenses(
     cache_lock = threading.Lock()
     executor = ThreadPoolExecutor(max_workers=LICENSE_CHECK_CONCURRENCY)
     try:
-        futures = [
-            executor.submit(_fetch_one_license_cached, pin, timeout, cache, cache_lock)
-            for pin in pins
-        ]
+        futures = []
+        for pin in pins:
+            try:
+                futures.append(executor.submit(_fetch_one_license_cached, pin, timeout, cache, cache_lock))
+            except RuntimeError:
+                # "can't start new thread": the host's thread/process limit
+                # is exhausted. Fetch this pin on the calling thread rather
+                # than crash the whole scan.
+                future = Future()
+                try:
+                    future.set_result(_fetch_one_license_cached(pin, timeout, cache, cache_lock))
+                except Exception as exc:  # noqa: BLE001
+                    future.set_exception(exc)
+                futures.append(future)
         for index, ((name, version, ecosystem), future) in enumerate(zip(pins, futures), start=1):
             if on_progress is not None:
                 on_progress(index, len(pins), name)
