@@ -41,9 +41,13 @@ reference implementation (`@toon-format/toon`) instead of a local parser.
 
 Findings are those of the last `aletheore scan`, not of the text you are
 editing. After each refresh the Aletheore output channel gives the time of that
-scan and says so when the file was modified after it (its modification time is
-newer than `.aletheore/air.json`'s), because the findings may then sit on old
-lines. Run the scan command to update them.
+scan and says so when the file was modified since that scan began, because the
+findings may then sit on old lines. For a scan the extension ran, "began" is the
+moment it started, so a save made during the scan counts; for a scan it did not
+run, the reference is the modification time of `.aletheore/air.json`. A
+2-second tolerance covers filesystems with coarse timestamps, so a file saved
+up to 2 seconds before the scan started is also reported as changed (the safe
+side). Run the scan command to update them.
 
 ## Settings
 
