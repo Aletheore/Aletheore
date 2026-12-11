@@ -5,9 +5,10 @@ behaviour changed, and an absent caller is not proof that none exists.
 """
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
+from aletheore.call_edges.store import stored_edges
 from aletheore.code_locator import _files_changed_since_scan
 from aletheore.diff_symbols import FileChange
 from aletheore.scanner.cache_scope import LANGUAGE_BY_SUFFIX
@@ -208,3 +209,106 @@ def resolve_seeds(evidence: dict, repo: Path, *, targets: Sequence[str] = (), ch
             seen.add(key)
             unique.append(seed)
     return unique, list(dict.fromkeys(warnings))
+
+
+# ---------------------------------------------------------------- the caller index and the walk
+
+_CONFIDENCE_RANK = {"resolved": 0, "inferred": 1}
+
+
+def _weaker(a: str, b: str) -> str:
+    return a if _CONFIDENCE_RANK.get(a, 1) >= _CONFIDENCE_RANK.get(b, 1) else b
+
+
+class CallIndex:
+    """Callers by `(callee file, callee qualified name)`, from the call-graph section a scan stored.
+
+    A symbol with no edge may simply never be called, or be called in a way the graph could not resolve; the index
+    cannot tell which, so callers read `available`, `truncated` and the coverage numbers before trusting an empty answer."""
+
+    def __init__(self, section: dict | None):
+        section = section or {}
+        self.available: bool = bool(section.get("checked"))
+        self.truncated: bool = bool(section.get("truncated"))
+        self.languages: list[str] = list(section.get("languages") or [])
+        self._callers: dict[tuple[str, str], list[dict]] = {}
+        self._defs: dict[str, dict[int, str]] = {}
+        if not self.available:
+            return
+        for edge in stored_edges(section):
+            self._callers.setdefault((edge["callee_file"], edge["callee"]), []).append(
+                {"caller_file": edge["caller_file"], "caller": edge["caller"], "line": edge["line"], "confidence": edge["confidence"]})
+            self._defs.setdefault(edge["callee_file"], {}).setdefault(edge["callee_line"], edge["callee"])
+
+    @classmethod
+    def from_evidence(cls, evidence: dict) -> "CallIndex":
+        return cls(((evidence or {}).get("repository") or {}).get("call_graph"))
+
+    def callers_of(self, file: str, qual: str) -> list[dict]:
+        return list(self._callers.get((file, qual), ()))
+
+    def qual_at(self, file: str, line: int) -> str | None:
+        """The callee name defined on exactly `line` of `file`."""
+        return self._defs.get(file, {}).get(line)
+
+    def qual_in_range(self, file: str, start: int, end: int, name: str) -> str | None:
+        """The qualified callee name `name` (bare, or `Class.name`) defined between `start` and `end`. A decorated function
+        starts at its decorator in the scan but is defined on the `def` line below it."""
+        for line, qual in sorted(self._defs.get(file, {}).items()):
+            if start <= line <= end and (qual == name or qual.endswith("." + name)):
+                return qual
+        return None
+
+
+def attach_quals(seeds: Sequence[Seed], index: CallIndex) -> list[Seed]:
+    """Seeds with `qual` filled: the call graph's name for the function, else its bare name (it has no callers then)."""
+    out = []
+    for seed in seeds:
+        if seed.symbol is None or seed.lines is None:
+            out.append(seed)
+            continue
+        qual = index.qual_in_range(seed.file, seed.lines[0], seed.lines[1], seed.symbol)
+        out.append(replace(seed, qual=qual or seed.symbol))
+    return out
+
+
+def walk_callers(index: CallIndex, seeds: Sequence[Seed], *, depth: int = 3, limit: int = 200) -> dict:
+    """Callers of the seeds, breadth first, each listed once at its shortest distance. `confidence` is the weakest edge
+    on the path; `seed` is the nearest seed it was reached from. `total_found` is exact within `depth`; `callers` is cut
+    to `limit` (`truncated`) and `depth_capped` says callers exist beyond `depth`."""
+    empty = {"callers": [], "total_found": 0, "truncated": False, "depth_reached": 0, "depth_capped": False, "available": index.available}
+    if not index.available:
+        return empty
+    frontier: list[tuple[str, str, str, str]] = []  # (file, qual, confidence so far, nearest seed)
+    seed_keys: set[tuple[str, str]] = set()
+    for seed in seeds:
+        if seed.qual is not None and (seed.file, seed.qual) not in seed_keys:
+            seed_keys.add((seed.file, seed.qual))
+            frontier.append((seed.file, seed.qual, "resolved", f"{seed.file}:{seed.qual}"))
+    found: dict[tuple[str, str], dict] = {}
+    reached = 0
+    capped = False
+    for level in range(1, depth + 1):
+        level_found: dict[tuple[str, str], dict] = {}
+        for file, qual, confidence, seed_label in frontier:
+            for edge in index.callers_of(file, qual):
+                key = (edge["caller_file"], edge["caller"])
+                if key in seed_keys or key in found:
+                    continue
+                strength = _weaker(confidence, edge["confidence"])
+                current = level_found.get(key)
+                if current is None or _CONFIDENCE_RANK[strength] < _CONFIDENCE_RANK[current["confidence"]]:
+                    level_found[key] = {"file": edge["caller_file"], "symbol": edge["caller"], "depth": level,
+                                        "call_site": f"{edge['caller_file']}:{edge['line']}", "via": f"{file}:{qual}",
+                                        "confidence": strength, "seed": seed_label}
+        if not level_found:
+            break
+        found.update(level_found)
+        reached = level
+        frontier = [(key[0], key[1], entry["confidence"], entry["seed"]) for key, entry in level_found.items()]
+        if level == depth:
+            capped = any((e["caller_file"], e["caller"]) not in found and (e["caller_file"], e["caller"]) not in seed_keys
+                         for f, q, _c, _s in frontier for e in index.callers_of(f, q))
+    ordered = sorted(found.values(), key=lambda e: (e["depth"], _CONFIDENCE_RANK[e["confidence"]], e["file"], e["call_site"], e["symbol"]))
+    return {"callers": ordered[:limit], "total_found": len(ordered), "truncated": len(ordered) > limit, "depth_reached": reached,
+            "depth_capped": capped, "available": True}
