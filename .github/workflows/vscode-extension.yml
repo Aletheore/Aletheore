@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - "vscode/**"
+      - "benchmarks/vscode-extension/**"
       - ".github/workflows/vscode-extension.yml"
   push:
     branches:
@@ -11,6 +12,7 @@ on:
       - main
     paths:
       - "vscode/**"
+      - "benchmarks/vscode-extension/**"
       - ".github/workflows/vscode-extension.yml"
 
 # A newer push to the same pull request supersedes the running job; a push to
@@ -51,3 +53,64 @@ jobs:
           bytes=$(wc -c < out/extension.js)
           echo "out/extension.js: ${bytes} bytes"
           test "${bytes}" -lt 500000
+
+  # The transport benchmark on one small, pinned repository. Its p50s are
+  # compared with a baseline recorded on the same runner class: a regression
+  # above 20% is a red run. Until that baseline is committed the job records
+  # one and passes, so the gate can never be armed by a guess.
+  benchmark:
+    name: Extension benchmark (gate)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      BASELINE: benchmarks/vscode-extension/results/itsdangerous-ci-baseline.json
+      BENCH_REPO: bench-repos/itsdangerous
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: vscode/package-lock.json
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+      - name: Install Aletheore
+        run: python -m pip install --disable-pip-version-check -e src
+      - name: Check out the pinned benchmark repository
+        run: git clone --depth 1 --branch 2.2.0 https://github.com/pallets/itsdangerous.git "${BENCH_REPO}"
+      - name: Scan it
+        working-directory: bench-repos/itsdangerous
+        run: aletheore scan .
+      - name: Install and compile the extension
+        working-directory: vscode
+        run: npm ci && npm run compile
+      - name: Benchmark against the committed baseline
+        run: |
+          args=(--repo "${BENCH_REPO}" --label itsdangerous
+                --labels benchmarks/vscode-extension/labels/itsdangerous.json
+                --samples 20 --correctness 10 --cold 3
+                --baseline "${BASELINE}"
+                --out benchmarks/vscode-extension/results/itsdangerous-ci.json)
+          if [ -f "${BASELINE}" ]; then
+            node benchmarks/vscode-extension/bench.mjs "${args[@]}"
+          else
+            node benchmarks/vscode-extension/bench.mjs "${args[@]}" --write-baseline
+            echo "::warning::No CI baseline was committed yet; this run recorded one. \
+          Commit the itsdangerous-ci-baseline.json artifact to arm the 20% gate."
+          fi
+      - name: Activation and memory
+        run: node benchmarks/vscode-extension/activation.mjs --runs 5 --out benchmarks/vscode-extension/results/activation-ci.json
+      - name: Upload the benchmark output
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: vscode-extension-benchmark
+          path: |
+            benchmarks/vscode-extension/results/itsdangerous-ci.json
+            benchmarks/vscode-extension/results/itsdangerous-ci-baseline.json
+            benchmarks/vscode-extension/results/activation-ci.json
+          if-no-files-found: warn

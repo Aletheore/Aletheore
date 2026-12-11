@@ -46,6 +46,32 @@ after the harness was final, and not used to relax any budget.
   `query secrets`). `identical` is exact set equality; `capped` means the server
   said it had more edges than it returned (not an equality failure);
   `subset violations` would mean the MCP answer named something the CLI does not.
+- **Labels** (`--labels`): an answer key written from the repository's own
+  syntax (`labels/generate.py`, Python `ast`), never from the output it
+  measures. Where a label exists, the MCP answer is compared with it directly —
+  the CLI is a second implementation, not ground truth.
+- **Shared failures**: a query where both transports fail is counted on its own
+  line, not as "identical". Two implementations agreeing on nothing is a
+  measurement, not a pass.
+- **Activation** (`activation.mjs`): bundle load and `activate()` in plain Node
+  with a minimal `vscode` stub, plus the heap the process holds afterwards. A
+  stand-in for the extension host, not the host itself.
+
+## Query counts
+
+How many queries each recorded run actually made, straight from the JSON in
+`results/`:
+
+| Repository | dependents | calls | secrets | static-analysis | tests-for |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| itsdangerous | 9 | 8 | 9 | 1 | 9 |
+| requests | 21 | 16 | 21 | 1 | 20 |
+| httpx | 23 | 18 | 23 | 1 | 20 |
+| flask | 35 | 15 | 35 | 1 | 20 |
+| django | 40 | 9 | 40 | 1 | 20 |
+
+The counts follow the sample, not the repository: a large repository is
+sampled, a small one is covered whole.
 
 ## Latency, milliseconds (p50 / p95)
 
@@ -84,6 +110,39 @@ No subset violations anywhere: in every comparison the MCP answer was a subset
 of the CLI's, and where they differ the difference is visible below rather than
 silent.
 
+## Labelled set: itsdangerous
+
+`labels/itsdangerous.json` holds the queries and their expected answers for
+`pallets/itsdangerous` at `096c8d4`, generated from the checkout's own syntax:
+15 `dependents` queries (every file in the repository, with the files that
+import it directly, relative imports resolved) and 100 `calls` queries (every
+function and public method the files define). It is produced by
+`labels/generate.py`, which imports nothing from Aletheore and does not need a
+scan, so the answer key cannot be tuned to the answers.
+
+Run with `--labels`, the benchmark also scores the MCP answer against that key.
+The run this section reports is `results/itsdangerous-labelled.json`:
+
+| Query set | Checked | Label mismatches | CLI mismatches | Subset violations |
+| --- | ---: | ---: | ---: | ---: |
+| dependents (15) | 15 | 0 | 0 | 0 |
+
+The `calls` entries in the label file are query selectors, not answers: the
+expected edge lists are the CLI's, and claiming a hand-written edge list would
+be a stronger claim than this benchmark can support.
+
+A deliberately wrong label (one expectation dropped) fails that run's label
+count, and a baseline lowered below the measured p50 fails with
+`REGRESSION: ...` and exit 1 — both were checked while building this.
+
+## Shared failures
+
+None in the recorded runs: no query failed on both sides, so no "agreement" in
+the tables above is two implementations failing together. The counter is part
+of every new run (`sharedFailures` per feature, `failed` for queries that
+raised); the per-repository JSON in `results/` predates it and does not carry
+the field.
+
 ## Two behaviours the benchmark surfaced
 
 Both are reported here, not worked around:
@@ -116,6 +175,24 @@ graph pages touched during the sampled queries, which is why it varies with the
 sample rather than with repository size alone. The scan directory is what a
 repository pays once: 67 MB for a 473k-line checkout.
 
+## Activation and memory
+
+`activation.mjs` loads the compiled bundle in plain Node with a `vscode` stub
+and calls `activate()`; it is the extension's own startup cost, not the
+extension host's. Five runs on the development machine (Apple M1, Node 26):
+
+| Measurement | p50 | max |
+| --- | ---: | ---: |
+| Bundle load | 0.39 ms | 2.79 ms |
+| `activate()` | 0.01 ms | 0.12 ms |
+| Heap after activate | +160 KB | +655 KB |
+
+Eleven disposables are registered (commands, listeners, the output channel, the
+diagnostics collection). Nothing in `activate()` runs Python: the first command
+pays the server start, which is the cold number above. CI records its own
+numbers in `results/activation-ci.json`, on Node 22, because a laptop figure is
+not a runner figure.
+
 ## Budgets
 
 `budgets.json` holds the ceilings, set once from the measurements above and
@@ -133,6 +210,20 @@ exits 1, so a regression is a red run instead of a judgement call. The
 held-out repositories (`requests`, `flask`) passed the fixed budgets on their
 first check.
 
+## The CI gate
+
+`bench.mjs --baseline <file> --max-regression 0.2` compares every p50 with a
+recorded baseline and exits 1 when one is more than 20% slower. The baseline is
+recorded on the same runner class, not on a laptop: an absolute ceiling that a
+slower GitHub runner trips on its own is noise, not a regression.
+
+The `benchmark` job in `.github/workflows/vscode-extension.yml` runs this on
+`pallets/itsdangerous` at the pinned tag, with the labelled set, then records
+activation and memory, and uploads all three JSON files. Until
+`results/itsdangerous-ci-baseline.json` is committed, the job writes that
+baseline once and passes — the gate is armed by a recording from its own
+runner, never by a guess from this file.
+
 ## Reproducing
 
 ```sh
@@ -143,6 +234,23 @@ cd vscode && npm ci && npm run compile && cd ..
 node benchmarks/vscode-extension/bench.mjs \
   --repo ~/bench-repos/django --label django --samples 40 --correctness 20 --cold 5 \
   --out benchmarks/vscode-extension/results/django.json
+```
+
+With the labelled set and the gate (the small repository is the CI one):
+
+```sh
+node benchmarks/vscode-extension/labels/generate.py \
+  --repo ~/bench-repos/itsdangerous --name itsdangerous --pin 2.2.0 \
+  --out benchmarks/vscode-extension/labels/itsdangerous.json
+
+node benchmarks/vscode-extension/bench.mjs \
+  --repo ~/bench-repos/itsdangerous --label itsdangerous \
+  --labels benchmarks/vscode-extension/labels/itsdangerous.json \
+  --baseline benchmarks/vscode-extension/results/itsdangerous-ci-baseline.json \
+  --out benchmarks/vscode-extension/results/itsdangerous.json
+
+node benchmarks/vscode-extension/activation.mjs --runs 5 \
+  --out benchmarks/vscode-extension/results/activation.json
 ```
 
 The per-repository JSON in `results/` is the raw output; this file is the

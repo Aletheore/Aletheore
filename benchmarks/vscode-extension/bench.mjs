@@ -26,14 +26,22 @@ const { McpClient, decodeToolText } = require(resolve(REPO_ROOT, 'vscode/out/src
 const { resolveExecutable, runJson, runText } = require(resolve(REPO_ROOT, 'vscode/out/src/cli.js'));
 
 function parseArgs(argv) {
-  const args = { samples: 40, correctness: 20, cold: 5 };
-  for (let i = 0; i < argv.length; i += 2) {
+  const args = { samples: 40, correctness: 20, cold: 5, maxRegression: 0.2 };
+  for (let i = 0; i < argv.length; i += 1) {
     const key = argv[i].replace(/^--/, '');
+    if (key === 'write-baseline') {
+      args.writeBaseline = true;
+      continue;
+    }
     const value = argv[i + 1];
-    args[key] = ['samples', 'correctness', 'cold'].includes(key) ? Number(value) : value;
+    i += 1;
+    args[key] = ['samples', 'correctness', 'cold', 'max-regression'].includes(key) ? Number(value) : value;
   }
   if (!args.repo || !args.label) {
-    throw new Error('usage: bench.mjs --repo <path> --label <name> [--samples N] [--correctness N] [--cold N] [--out file]');
+    throw new Error(
+      'usage: bench.mjs --repo <path> --label <name> [--samples N] [--correctness N] [--cold N] '
+        + '[--labels file] [--baseline file] [--max-regression 0.2] [--write-baseline] [--out file]',
+    );
   }
   args.repo = resolve(args.repo);
   return args;
@@ -204,6 +212,30 @@ function checkBudgets(result, budgets) {
   return violations;
 }
 
+/**
+ * The CI gate: every p50 that is within `maxRegression` of the baseline is a
+ * pass, anything above it is a red run. The baseline is a file recorded on the
+ * same runner class, so the comparison is like for like — an absolute ceiling
+ * would fail on a slower runner for reasons that have nothing to do with a
+ * regression.
+ */
+function checkRegression(result, baseline, maxRegression) {
+  const violations = [];
+  for (const name of ['cold', 'dependents', 'calls', 'secrets', 'testsFor']) {
+    const current = result.features[name]?.p50;
+    const recorded = baseline.features?.[name]?.p50;
+    if (typeof current !== 'number' || typeof recorded !== 'number' || recorded <= 0) {
+      continue;
+    }
+    const limit = recorded * (1 + maxRegression);
+    if (current > limit) {
+      const percent = Math.round((current / recorded - 1) * 100);
+      violations.push(`${name} p50 ${current}ms > ${round(limit)}ms (+${percent}% over ${recorded}ms)`);
+    }
+  }
+  return violations;
+}
+
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   const repo = args.repo;
@@ -213,11 +245,20 @@ async function main() {
 
   const commit = execSync('git rev-parse --short HEAD', { cwd: repo, encoding: 'utf8' }).trim();
   const version = execFileSync(executable.command, ['--version'], { cwd: repo, encoding: 'utf8' }).trim().split('\n')[0];
+  // The labelled set is the independent answer key: written from the
+  // repository's own syntax (labels/generate.py, python ast), never from the
+  // output this run measures. Refuse a label file for a different checkout.
+  const labels = args.labels ? JSON.parse(readFileSync(resolve(args.labels), 'utf8')) : null;
+  if (labels?.commit && !labels.commit.startsWith(commit) && !commit.startsWith(labels.commit.slice(0, 7))) {
+    throw new Error(`labels are for ${labels.commit} but ${repo} is at ${commit}; re-run labels/generate.py`);
+  }
   const fileSample = sample(files, args.samples, 0x5eed);
   const callPairs = [];
-  for (const file of sample(files, Math.max(args.correctness, 10), 0xc0de)) {
-    const symbol = firstSymbol(repo, file, executable);
-    if (symbol) callPairs.push({ file, symbol });
+  if (!labels?.calls?.length) {
+    for (const file of sample(files, Math.max(args.correctness, 10), 0xc0de)) {
+      const symbol = firstSymbol(repo, file, executable);
+      if (symbol) callPairs.push({ file, symbol });
+    }
   }
 
   const result = {
@@ -228,6 +269,7 @@ async function main() {
     node: process.version,
     platform: `${process.platform}-${process.arch}`,
     files: files.length,
+    labels: labels ? args.labels : null,
     generatedAt: new Date().toISOString(),
     features: {},
   };
@@ -253,11 +295,36 @@ async function main() {
     const timings = [];
     const mismatches = [];
     const subsetViolations = [];
+    const labelMismatches = [];
     let checked = 0;
     let capped = 0;
     let identical = 0;
+    let labelChecked = 0;
+    let labelMismatchCount = 0;
+    let sharedFailures = 0;
     for (const query of queries) {
-      const { ms, value } = await timed(() => fn(query));
+      let ms;
+      let value;
+      try {
+        const run = await timed(() => fn(query));
+        ms = run.ms;
+        value = run.value;
+      } catch (mcpError) {
+        // A failure on both sides is a shared failure, not a correctness win:
+        // it is counted on its own line instead of passing as "identical".
+        let cliFailed = false;
+        try {
+          await query.compare(undefined);
+        } catch {
+          cliFailed = true;
+        }
+        if (cliFailed) {
+          sharedFailures += 1;
+        } else if (mismatches.length < 3) {
+          mismatches.push({ query: query.id, mcpError: String(mcpError?.message || mcpError) });
+        }
+        continue;
+      }
       timings.push(ms);
       if (query.compare) {
         checked += 1;
@@ -272,10 +339,21 @@ async function main() {
         if (cli.subset === false && subsetViolations.length < 3) {
           subsetViolations.push({ query: query.id, mcpOnly: cli.mcpOnly });
         }
+        if (typeof cli.labelOk === 'boolean') {
+          labelChecked += 1;
+          if (!cli.labelOk) {
+            labelMismatchCount += 1;
+            if (labelMismatches.length < 3) {
+              labelMismatches.push({ query: query.id, mcp: value, expected: query.expect });
+            }
+          }
+        }
       }
     }
     result.features[name] = {
       queries: timings.length,
+      failed: queries.length - timings.length,
+      sharedFailures,
       p50: percentile(timings, 50),
       p95: percentile(timings, 95),
       max: percentile(timings, 100),
@@ -286,8 +364,11 @@ async function main() {
             mismatches: checked - identical - capped,
             capped,
             subsetViolations: subsetViolations.length,
+            labelChecked,
+            labelMismatches: labelMismatchCount,
             examples: mismatches,
             subsetExamples: subsetViolations,
+            labelExamples: labelMismatches,
           }
         : { checked: 0, mismatches: 0 },
     };
@@ -298,10 +379,14 @@ async function main() {
   // closest equivalent, and in practice returns a transitive superset. Equality
   // is recorded as-is; `subset` records the thing that would be a bug - an MCP
   // answer naming a file the CLI does not know about.
-  const dependentsQueries = fileSample.map((file) => ({
-    id: file,
+  const dependentsQueries = (labels?.dependents?.length
+    ? labels.dependents
+    : fileSample.map((path) => ({ path }))
+  ).map((entry) => ({
+    id: entry.path,
+    expect: entry.expect,
     compare: async (mcp) => {
-      const cli = parseLoose(await runText(executable, ['query', 'imported-by', file], { cwd: repo }));
+      const cli = parseLoose(await runText(executable, ['query', 'imported-by', entry.path], { cwd: repo }));
       const cliList = Array.isArray(cli) ? cli : cli.dependents || [];
       const mcpSet = new Set(mcp || []);
       const cliSet = new Set(cliList);
@@ -309,13 +394,15 @@ async function main() {
         equal: sameList(mcp || [], cliList),
         subset: [...mcpSet].every((item) => cliSet.has(item)),
         mcpOnly: [...mcpSet].filter((item) => !cliSet.has(item)),
+        labelOk: Array.isArray(entry.expect) ? sameList(mcp || [], entry.expect) : undefined,
         value: cliList,
       };
     },
   }));
   await measure('dependents', dependentsQueries, (q) => client.callTool('aletheore_imported_by', { target: q.id }));
 
-  const callQueries = callPairs.slice(0, args.correctness).map((pair) => ({
+  const callSource = labels?.calls?.length ? labels.calls : callPairs;
+  const callQueries = callSource.slice(0, args.correctness).map((pair) => ({
     id: `${pair.file}:${pair.symbol}`,
     compare: async (mcp) => {
       const cli = parseLoose(await runText(executable, ['query', 'calls', pair.file, pair.symbol], { cwd: repo }));
@@ -403,9 +490,46 @@ async function main() {
   const out = args.out || resolve(here, 'results', `${args.label}.json`);
   mkdirSync(dirname(out), { recursive: true });
   writeFileSync(out, `${JSON.stringify(result, null, 2)}\n`);
+
+  if (args.baseline) {
+    const baselinePath = resolve(args.baseline);
+    if (existsSync(baselinePath)) {
+      result.regressionViolations = checkRegression(
+        result,
+        JSON.parse(readFileSync(baselinePath, 'utf8')),
+        Number(args.maxRegression),
+      );
+    } else if (args.writeBaseline) {
+      // The baseline belongs to the machine class that recorded it, so the
+      // first run on a new runner writes it once instead of failing.
+      mkdirSync(dirname(baselinePath), { recursive: true });
+      writeFileSync(baselinePath, `${JSON.stringify(result, null, 2)}\n`);
+      result.baselineWritten = baselinePath;
+      result.regressionViolations = [];
+    } else {
+      result.baselineMissing = baselinePath;
+      result.regressionViolations = [];
+    }
+    // The result written above predates the baseline fields; rewrite it so the
+    // JSON in results/ explains what the run did.
+    writeFileSync(out, `${JSON.stringify(result, null, 2)}\n`);
+  }
+
   console.log(JSON.stringify(result, null, 2));
-  if (result.budgetViolations && result.budgetViolations.length > 0) {
-    for (const violation of result.budgetViolations) console.error(`BUDGET: ${violation}`);
+  const budgetsFailed = (result.budgetViolations || []).length > 0;
+  const regressionFailed = (result.regressionViolations || []).length > 0;
+  if (result.baselineMissing) {
+    console.error(
+      `NO BASELINE YET: ${result.baselineMissing} does not exist, so this run recorded nothing to compare against. `
+        + 'Run once with --write-baseline and commit that file to arm the gate.',
+    );
+  }
+  if (result.baselineWritten) {
+    console.error(`BASELINE WRITTEN: ${result.baselineWritten}`);
+  }
+  if (budgetsFailed) for (const violation of result.budgetViolations) console.error(`BUDGET: ${violation}`);
+  if (regressionFailed) for (const violation of result.regressionViolations) console.error(`REGRESSION: ${violation}`);
+  if (budgetsFailed || regressionFailed) {
     process.exit(1);
   }
 }
