@@ -58,7 +58,8 @@ def test_symbol_target_lists_the_endpoint_and_the_test(project):
     assert [(e["method"], e["handler"], e["via"]) for e in result["endpoints"]] == [("GET", "get_order", "caller")]
     assert [t["file"] for t in result["tests"]["by_call_path"]] == ["tests/test_svc.py"]
     assert {u["symbol"] for u in result["tests"]["untested"]} == {"get_order"}  # total has a test; its endpoint caller has none
-    assert result["risk"]["level"] == "medium"
+    assert result["risk"]["level"] == "low"  # 2 callers is below the calibrated 3, and the scan has no high-risk file here
+    assert any("no test reaching them" in note for note in result["risk"]["notes"])  # an untested caller is a note, not a level
 
 
 def test_a_decorated_function_is_found_on_a_real_scan(project):

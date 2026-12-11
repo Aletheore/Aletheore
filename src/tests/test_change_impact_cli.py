@@ -23,7 +23,8 @@ def test_impact_for_a_symbol_prints_callers_endpoint_risk_and_limits(scanned):
     assert out.exit_code == 0, out.output
     assert "app/main.py:get_order" in out.output and "GET /orders/<int:oid>" in out.output
     assert "tests/test_svc.py" in out.output
-    assert "risk: medium" in out.output
+    assert "risk: low" in out.output
+    assert "note: 1 changed or reached symbols have no test reaching them" in out.output
     assert "behaviour change is not inferred" in out.output
 
 

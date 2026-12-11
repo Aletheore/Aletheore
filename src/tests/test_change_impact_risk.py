@@ -20,74 +20,101 @@ def _tiers(risk):
 
 
 # ---- risk ----
+# The level is two calibrated signals (a high-risk file, and callers reached) plus severity floors; everything else is a note.
 
-def test_no_reasons_is_low_and_still_lists_the_thresholds():
+def _risky(*pairs):
+    return {**_call_graph(), "git": {"available": True, "high_risk_files": [{"path": p, "risk_score": sc, "churn_count": 50} for p, sc in pairs]}}
+
+
+def _kinds(risk):
+    return {(r["kind"], r["tier"]) for r in risk["reasons"]}
+
+
+def test_no_signals_is_low_with_no_reasons_and_the_thresholds_and_provenance_listed():
     risk = risk_summary(_result(), _call_graph())
 
-    assert risk["level"] == "low" and risk["reasons"] == []
-    assert risk["thresholds"]["callers_medium"] == 20 and risk["thresholds"]["callers_high"] == 100
+    assert risk["level"] == "low" and risk["reasons"] == [] and risk["notes"] == []
+    assert risk["thresholds"]["file_risk"] == 0.8553 and risk["thresholds"]["callers_attention"] == 3
+    assert "held-out" in risk["calibration"] and "later fix" in risk["calibration"]
 
 
-def test_many_callers_is_medium_then_high():
-    assert risk_summary(_result(callers=20), _call_graph())["level"] == "low"
-    medium = risk_summary(_result(callers=21), _call_graph())
-    high = risk_summary(_result(callers=101), _call_graph())
+def test_reaching_three_callers_is_one_attention_point_and_two_is_none():
+    assert risk_summary(_result(callers=2), _call_graph())["level"] == "low"
+    risk = risk_summary(_result(callers=3), _call_graph())
 
-    assert medium["level"] == "medium" and any("21 callers" in r["text"] for r in medium["reasons"])
-    assert high["level"] == "high"
+    assert risk["level"] == "medium" and _kinds(risk) == {("attention", "medium")}
+    assert any("3 callers" in r["text"] for r in risk["reasons"])
 
 
-def test_an_incompatible_signature_change_is_high():
+def test_a_changed_file_at_or_above_the_calibrated_risk_score_is_one_attention_point():
+    at = risk_summary(_result(changed=("a.py",)), _risky(("a.py", 0.8553)))
+    below = risk_summary(_result(changed=("a.py",)), _risky(("a.py", 0.85)))
+    unrelated = risk_summary(_result(changed=("a.py",)), _risky(("other.py", 0.99)))
+
+    assert at["level"] == "medium" and any("a.py" in r["text"] and "0.86" in r["text"] for r in at["reasons"])
+    assert below["level"] == "low" and unrelated["level"] == "low"
+
+
+def test_the_risk_score_is_read_from_the_hotspot_list_too_and_the_highest_wins():
+    evidence = {**_call_graph(), "git": {"available": True, "hotspots": [{"path": "a.py", "churn_count": 90, "risk_score": 0.9}],
+                                         "high_risk_files": [{"path": "a.py", "risk_score": 0.6, "churn_count": 90}]}}
+
+    assert risk_summary(_result(changed=("a.py",)), evidence)["level"] == "medium"
+
+
+def test_both_attention_signals_make_the_level_high():
+    risk = risk_summary(_result(callers=5, changed=("a.py",)), _risky(("a.py", 0.95)))
+
+    assert risk["level"] == "high" and [r["kind"] for r in risk["reasons"]] == ["attention", "attention"]
+
+
+def test_a_very_wide_reach_raises_the_level_by_severity_not_by_the_attention_score():
+    wide = risk_summary(_result(callers=101), _call_graph())
+    big = risk_summary(_result(callers=25), _call_graph())
+
+    assert wide["level"] == "high" and ("severity", "high") in _kinds(wide)
+    assert big["level"] == "medium" and ("severity", "medium") in _kinds(big)
+
+
+def test_an_incompatible_signature_change_is_a_high_severity_floor_even_with_no_callers():
     risk = risk_summary(_result(signatures=[{"file": "a.py", "function": "f"}]), _call_graph())
 
-    assert risk["level"] == "high" and any("signature" in r["text"] for r in risk["reasons"])
+    assert risk["level"] == "high" and ("severity", "high") in _kinds(risk) and any("signature" in r["text"] for r in risk["reasons"])
 
 
-def test_an_endpoint_with_observed_traffic_is_high_and_one_without_is_not():
-    seen = {"handler": "get", "observed_traffic": {"observed": True, "spans": 5}}
+def test_an_endpoint_with_observed_traffic_is_a_high_severity_floor_and_one_without_is_not():
+    seen = {"handler": "get", "method": "GET", "path": "/x", "observed_traffic": {"observed": True, "spans": 5}}
     unseen = {"handler": "get", "observed_traffic": {"observed": False, "spans": 0}}
-    none = {"handler": "get", "observed_traffic": None}
 
     assert risk_summary(_result(endpoints=[seen]), _call_graph())["level"] == "high"
-    assert risk_summary(_result(endpoints=[unseen, none]), _call_graph())["level"] == "low"
+    assert risk_summary(_result(endpoints=[unseen, {"handler": "x", "observed_traffic": None}]), _call_graph())["level"] == "low"
 
 
-def test_an_untested_symbol_is_medium():
-    risk = risk_summary(_result(untested=[{"file": "a.py", "symbol": "f", "kind": "changed"}]), _call_graph())
+def test_the_level_is_the_higher_of_the_attention_level_and_the_severity_floor():
+    risk = risk_summary(_result(callers=4, signatures=[{"file": "a.py", "function": "f"}]), _call_graph())  # attention medium, severity high
 
-    assert risk["level"] == "medium" and any("no test" in r["text"] for r in risk["reasons"])
-
-
-def test_a_changed_file_in_git_hotspots_is_medium():
-    evidence = {**_call_graph(), "git": {"available": True, "hotspots": [{"path": "a.py", "churn_count": 40, "risk_score": 9}]}}
-
-    risk = risk_summary(_result(), evidence)
-
-    assert risk["level"] == "medium" and any("hotspot" in r["text"] for r in risk["reasons"])
+    assert risk["level"] == "high"
 
 
-def test_the_level_is_the_highest_tier_among_the_reasons():
-    risk = risk_summary(_result(callers=30, signatures=[{"file": "a.py", "function": "f"}]), _call_graph())
-
-    assert risk["level"] == "high" and {r["tier"] for r in risk["reasons"]} == {"medium", "high"}
-
-
-def test_thin_call_graph_coverage_is_a_medium_reason():
+def test_signals_with_no_calibrated_signal_are_notes_and_never_move_the_level():
     thin = _call_graph(stats={"call_sites": 100, "edges": 20, "external": 0, "unresolved": 80,
                               "by_language": {"python": {"call_sites": 100, "edges": 20, "external": 0, "unresolved": 80}}})
-    coverage = coverage_summary(thin, ["python"])
+    risk = risk_summary(_result(untested=[{"file": "a.py", "symbol": "f", "kind": "changed"}], coverage=coverage_summary(thin, ["python"])), thin)
 
-    risk = risk_summary(_result(coverage=coverage), thin)
+    assert risk["level"] == "low" and risk["reasons"] == []
+    assert any("no test" in n for n in risk["notes"]) and any("call graph coverage is thin" in n and "see limits" in n for n in risk["notes"])
+    assert not any("only 20%" in n for n in risk["notes"])  # the warning itself lives in limits, once
 
-    assert risk["level"] == "medium" and any("call graph" in r["text"] for r in risk["reasons"])
 
+def test_an_unavailable_call_graph_is_a_note_and_the_level_rests_on_the_file_alone():
+    evidence = {"repository": {"call_graph": {"checked": False, "reason": "skipped"}}, "git": {"high_risk_files": [{"path": "a.py", "risk_score": 0.9, "churn_count": 9}]}}
+    coverage = coverage_summary(evidence, ["python"])
 
-def test_an_unavailable_call_graph_is_a_medium_reason_not_a_clean_result():
-    evidence = {"repository": {"call_graph": {"checked": False, "reason": "skipped"}}}
+    unrelated = risk_summary(_result(coverage=coverage, changed=("other.py",)), evidence)
+    risky_file = risk_summary(_result(coverage=coverage, changed=("a.py",)), evidence)
 
-    risk = risk_summary(_result(coverage=coverage_summary(evidence, ["python"])), evidence)
-
-    assert risk["level"] == "medium"
+    assert unrelated["level"] == "low" and any("call graph is not available" in n for n in unrelated["notes"])
+    assert risky_file["level"] == "medium"  # the file signal still counts
 
 
 # ---- coverage ----
@@ -153,14 +180,12 @@ def test_seed_languages_maps_files_to_extractor_languages():
 
 # ---- a coverage warning is read once ----
 
-def test_the_thin_coverage_risk_reason_points_to_limits_instead_of_repeating_the_warning():
+def test_the_thin_coverage_note_points_to_limits_instead_of_repeating_the_warning():
     thin = _call_graph(stats={"call_sites": 100, "edges": 20, "external": 0, "unresolved": 80,
                               "by_language": {"python": {"call_sites": 100, "edges": 20, "external": 0, "unresolved": 80}}})
     coverage = coverage_summary(thin, ["python"])
-    warning = coverage["warnings"][0]
 
     risk = risk_summary(_result(coverage=coverage), thin)
 
-    [reason] = [r for r in risk["reasons"] if "call graph" in r["text"]]
-    assert warning not in reason["text"] and "only 20%" not in reason["text"]
-    assert "limits" in reason["text"]
+    [note] = [n for n in risk["notes"] if "call graph" in n]
+    assert coverage["warnings"][0] not in note and "only 20%" not in note and "limits" in note

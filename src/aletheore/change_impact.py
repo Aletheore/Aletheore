@@ -537,7 +537,14 @@ def signature_changes(repo: Path, changes: Sequence[FileChange], base_ref: str |
 
 # ---------------------------------------------------------------- coverage and risk
 
-RISK_THRESHOLDS = {"callers_medium": 20, "callers_high": 100, "resolved_rate_min": 0.5}
+# The two attention thresholds were fitted on 180 real changes from three repositories (benchmarks/change-impact/RESULTS.md): the file's
+# churn-and-size risk score and the number of callers reached, each against "was the changed file fixed again within 180 days", with
+# the thresholds learned on two repositories and scored on the third (held-out AUC of the combined level 0.77; the previous level 0.54).
+# The severity floors and the resolved-rate floor are stated judgements, not fitted: the outcome says nothing about impact.
+RISK_THRESHOLDS = {"file_risk": 0.8553, "callers_attention": 3, "callers_medium": 20, "callers_high": 100, "resolved_rate_min": 0.5}
+RISK_CALIBRATION = ("attention = one point each for a changed file at or above the risk score and for reaching at least the callers threshold; "
+                    "fitted on 180 changes from three repositories to predict a later fix within 180 days (held-out AUC 0.77); "
+                    "severity floors (incompatible signature, observed traffic, very wide reach) are not calibrated and only raise the level")
 
 
 def seed_languages(seeds: Sequence[Seed]) -> list[str]:
@@ -584,35 +591,64 @@ def coverage_summary(evidence: dict, languages: Sequence[str]) -> dict:
             "failed_languages": failed, "by_language": by_language, "warnings": warnings}
 
 
+def _file_risk_scores(evidence: dict) -> dict[str, float]:
+    """The scan's churn-and-size risk score per file: the high-risk list (score of 0.8 or more) and the hotspot list, highest wins."""
+    git = (evidence or {}).get("git") or {}
+    scores: dict[str, float] = {}
+    for entry in [*(git.get("high_risk_files") or []), *(git.get("hotspots") or [])]:
+        if entry.get("path") is not None and entry.get("risk_score") is not None:
+            scores[entry["path"]] = max(scores.get(entry["path"], 0.0), float(entry["risk_score"]))
+    return scores
+
+
 def risk_summary(result: dict, evidence: dict) -> dict:
-    """A level (the highest reason's tier) and every reason that fired, with the thresholds used. Reasons, not a score:
-    each is a stated condition a reader can check."""
+    """The level is the higher of two things. **Attention**: one point for a changed file at or above the calibrated risk score and one
+    for reaching at least the calibrated number of callers (0 low, 1 medium, 2 high). **Severity floors**: an incompatible signature
+    change, an endpoint with observed traffic, or a very wide reach raise the level, never lower it. Signals with no calibrated
+    signal (untested symbols, thin or missing call-graph coverage) are `notes`: shown, never moving the level."""
     reasons: list[dict] = []
+    notes: list[str] = []
     callers = (result.get("callers") or {}).get("total_found", 0)
+    changed_files = sorted({c["file"] for c in result.get("changed") or []})
+    scores = _file_risk_scores(evidence)
+    risky = [(f, scores[f]) for f in changed_files if scores.get(f, 0.0) >= RISK_THRESHOLDS["file_risk"]]
+    attention = 0
+    if risky:
+        attention += 1
+        file, score = max(risky, key=lambda p: p[1])
+        reasons.append({"kind": "attention", "tier": "medium",
+                        "text": f"{file} is among this repository's highest-risk files by churn and size (score {score:.2f}, threshold {RISK_THRESHOLDS['file_risk']:.2f})"})
+    if callers >= RISK_THRESHOLDS["callers_attention"]:
+        attention += 1
+        reasons.append({"kind": "attention", "tier": "medium", "text": f"{callers} callers reached (at least {RISK_THRESHOLDS['callers_attention']})"})
+
+    floor = 0  # 0 none, 1 medium, 2 high
     if callers > RISK_THRESHOLDS["callers_high"]:
-        reasons.append({"tier": "high", "text": f"{callers} callers reached (more than {RISK_THRESHOLDS['callers_high']})"})
+        floor = 2
+        reasons.append({"kind": "severity", "tier": "high", "text": f"very wide reach: {callers} callers (more than {RISK_THRESHOLDS['callers_high']})"})
     elif callers > RISK_THRESHOLDS["callers_medium"]:
-        reasons.append({"tier": "medium", "text": f"{callers} callers reached (more than {RISK_THRESHOLDS['callers_medium']})"})
+        floor = max(floor, 1)
+        reasons.append({"kind": "severity", "tier": "medium", "text": f"wide reach: {callers} callers (more than {RISK_THRESHOLDS['callers_medium']})"})
     if result.get("signature_changes"):
-        reasons.append({"tier": "high", "text": "a changed function signature is incompatible with its existing callers"})
+        floor = 2
+        reasons.append({"kind": "severity", "tier": "high", "text": "a changed function signature is incompatible with its existing callers"})
     for endpoint in result.get("endpoints") or []:
         if (endpoint.get("observed_traffic") or {}).get("observed"):
-            reasons.append({"tier": "high", "text": f"endpoint {endpoint.get('method')} {endpoint.get('path')} has observed traffic"})
+            floor = 2
+            reasons.append({"kind": "severity", "tier": "high", "text": f"endpoint {endpoint.get('method')} {endpoint.get('path')} has observed traffic"})
+
     untested = (result.get("tests") or {}).get("untested") or []
     if untested:
-        reasons.append({"tier": "medium", "text": f"{len(untested)} changed or reached symbols have no test reaching them"})
-    hotspots = {h.get("path") for h in ((evidence or {}).get("git") or {}).get("hotspots") or []}
-    hot = sorted({c["file"] for c in result.get("changed") or []} & hotspots)
-    if hot:
-        reasons.append({"tier": "medium", "text": f"a changed file is a git hotspot ({', '.join(hot)})"})
+        notes.append(f"{len(untested)} changed or reached symbols have no test reaching them")
     coverage = result.get("coverage") or {}
     if not coverage.get("call_graph_available", True):
-        reasons.append({"tier": "medium", "text": "the call graph is not available, so callers were not computed"})
+        notes.append("the call graph is not available, so callers were not computed and the level rests on the file alone")
     elif coverage.get("warnings"):
-        reasons.append({"tier": "medium", "text": "call graph coverage is thin for what this change involves (see limits)"})
+        notes.append("call graph coverage is thin for what this change involves (see limits); callers are likely under-reported")
     rank = {"high": 0, "medium": 1}
     reasons.sort(key=lambda r: rank[r["tier"]])
-    return {"level": reasons[0]["tier"] if reasons else "low", "reasons": reasons, "thresholds": dict(RISK_THRESHOLDS)}
+    return {"level": ("low", "medium", "high")[max(attention, floor)], "reasons": reasons, "notes": notes,
+            "thresholds": dict(RISK_THRESHOLDS), "calibration": RISK_CALIBRATION}
 
 
 # ---------------------------------------------------------------- the orchestrator

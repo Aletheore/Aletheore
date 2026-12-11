@@ -3337,7 +3337,9 @@ def _print_impact(result: dict) -> None:
     risk = result["risk"]
     print(f"risk: {risk['level']}")
     for reason in risk["reasons"]:
-        print(f"  - [{reason['tier']}] {reason['text']}")
+        print(f"  - [{reason['kind']}, {reason['tier']}] {reason['text']}")
+    for note in risk.get("notes", []):
+        print(f"  note: {note}")
     print("limits:")
     for line in result["limits"]:
         print(f"  - {line}")
