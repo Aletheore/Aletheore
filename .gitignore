@@ -91,3 +91,7 @@ benchmarks/call-edges/cs_oracle/bin/
 
 # benchmark checkouts (CI clones the pinned repository here)
 bench-repos/
+
+# VS Code downloaded by the extension-host benchmark
+.vscode-test/
+benchmarks/vscode-extension/host/.build/

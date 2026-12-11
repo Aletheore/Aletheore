@@ -56,6 +56,11 @@ after the harness was final, and not used to relax any budget.
 - **Activation** (`activation.mjs`): bundle load and `activate()` in plain Node
   with a minimal `vscode` stub, plus the heap the process holds afterwards. A
   stand-in for the extension host, not the host itself.
+- **Activation, real host** (`host/run.mjs`): VS Code is launched through
+  `@vscode/test-electron` and `activate()` is called from inside the extension
+  host. The manifest loaded by the host has `activationEvents: []`, so the call
+  is a real cold activation instead of a promise that is already resolved.
+  Records activation time and the host process's own heap and RSS.
 - **Gate** (`gate.mjs`): three runs, the median p50 of each feature, and the
   absolute floor below which a rise is ignored. Details in "The CI gate".
 
@@ -197,6 +202,41 @@ heap +192 KB p50) and uploads them with the benchmark JSON as the
 `vscode-extension-benchmark` artifact, because a laptop figure is not a runner
 figure.
 
+### The real extension host
+
+`host/run.mjs` launches VS Code through `@vscode/test-electron` and calls
+`activate()` from inside the extension host. The manifest the host loads has
+`activationEvents: []` (with `onStartupFinished` the host would activate the
+extension before the suite starts and `activate()` would return an already
+resolved promise), so `alreadyActiveAtStart` is `false` and the call is the real
+cold activation (the harness fails if it ever is `true`). Five launches on the
+development machine (Apple M1, VS Code 1.150.0, Electron 43.8.13 / Node 24.22.3,
+darwin-arm64), the run recorded in `results/host.json`:
+
+| Measurement | p50 | max |
+| --- | ---: | ---: |
+| `activate()` (bundle load plus the extension's own startup) | 137.4 ms | 252.1 ms |
+| Extension host heap, after activation | 47.8 MB | 49.6 MB |
+| Extension host heap, before → after | 36.6 → 47.8 MB (+10.6 MB) | +12.9 MB |
+| Extension host RSS, after activation | 176.1 MB | 179.5 MB |
+| Host boot to the test suite | 700 ms | 1047 ms |
+
+Two things the table does not say by itself:
+
+- The heap and RSS are the **whole extension host**, not the extension's share:
+  the host loads 96 extensions (its built-ins) before the suite runs. The stub's
+  +160 KB is the extension's own delta in a warm Node process; this is the
+  process the user actually pays for, and the two answer different questions.
+- `activate()` is 137 ms here and 0.01 ms in the stub because the host also loads
+  the bundle and runs its activation machinery. The number is also host-startup
+  noise: two sessions of five runs gave 86.8 ms and 137.4 ms p50 for the same
+  code. The stub stays the repeatable budget number; the host is the honest one,
+  and the CI job records the runner class's own figure.
+
+The `extension-host` CI job runs the same harness on linux-x64 under `xvfb-run`
+and uploads `results/host-ci.json`, so the runner class has its own numbers
+instead of lending the laptop's.
+
 ## Budgets
 
 `budgets.json` holds the ceilings, set once from the measurements above and
@@ -285,7 +325,6 @@ node benchmarks/vscode-extension/bench.mjs \
 
 node benchmarks/vscode-extension/activation.mjs --runs 5 \
   --out benchmarks/vscode-extension/results/activation.json
-
 node benchmarks/vscode-extension/gate.mjs \
   --repo ~/bench-repos/itsdangerous --label itsdangerous \
   --labels benchmarks/vscode-extension/labels/itsdangerous.json \
@@ -293,6 +332,9 @@ node benchmarks/vscode-extension/gate.mjs \
   --runs 3 --floor-ms 1.5 --samples 20 --correctness 10 --cold 3 \
   --out benchmarks/vscode-extension/results/itsdangerous-ci-gate.json
 
+node benchmarks/vscode-extension/host/run.mjs --runs 5 \
+  --out benchmarks/vscode-extension/results/host.json
+# on a Linux machine without a display (the CI job does this): prefix with `xvfb-run -a`
 ```
 
 `gate.mjs` exits non-zero on a violation, so it is a red run on its own; the two

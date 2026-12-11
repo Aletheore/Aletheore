@@ -122,3 +122,36 @@ jobs:
             benchmarks/vscode-extension/results/itsdangerous-ci-baseline.json
             benchmarks/vscode-extension/results/activation-ci.json
           if-no-files-found: warn
+
+  # Activation and memory in the real extension host. `activation.mjs` measures
+  # the bundle in plain Node with a stub; this job launches VS Code through
+  # @vscode/test-electron and calls activate() from inside the host, so the
+  # numbers cover the real vscode API and the host process's own memory.
+  extension-host:
+    name: Extension host (activation + memory)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: vscode/package-lock.json
+      - name: Install and compile the extension
+        working-directory: vscode
+        run: npm ci && npm run compile
+      - name: Measure activation and host memory
+        # A display is required: xvfb provides one on the runner.
+        run: |
+          xvfb-run -a node benchmarks/vscode-extension/host/run.mjs --runs 5 \
+            --out benchmarks/vscode-extension/results/host-ci.json
+      - name: Upload the host measurement
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: vscode-extension-host
+          path: benchmarks/vscode-extension/results/host-ci.json
+          if-no-files-found: warn
