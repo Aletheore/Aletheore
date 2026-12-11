@@ -80,3 +80,18 @@ def test_aggregate_skips_rows_without_truth_for_recall_and_hit_rate():
     result = aggregate(rows)
 
     assert result["recall"] == 1.0 and result["hit_rate"] == 1.0  # only the row that has something to find
+
+
+def test_spearman_is_one_for_a_monotone_relation_and_minus_one_for_its_reverse():
+    from bench import _spearman
+
+    assert _spearman([(1, 10), (2, 20), (3, 30), (4, 40)]) == 1.0
+    assert _spearman([(1, 40), (2, 30), (3, 20), (4, 10)]) == -1.0
+
+
+def test_spearman_handles_ties_and_has_no_value_for_a_constant_or_tiny_sample():
+    from bench import _spearman
+
+    assert _spearman([(1, 5), (1, 5), (1, 5)]) is None      # no variation: undefined, not a division error
+    assert _spearman([(1, 1), (2, 2)]) is None              # fewer than three points
+    assert 0 < _spearman([(1, 1), (1, 2), (2, 2), (3, 4)]) <= 1

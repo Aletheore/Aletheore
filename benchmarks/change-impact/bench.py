@@ -137,6 +137,8 @@ def run_commit(work: Path, sha: str, parent: str, trials: list[dict]) -> list[di
                      "seed_kinds": sorted({c["kind"] for c in result["changed"]}),
                      "stale": any("aletheore scan" in line for line in result["limits"]),
                      "callers_total": result["callers"]["total_found"], "callers_truncated": result["callers"]["truncated"],
+                     "risk_level": result["risk"]["level"], "risk_reasons": [r["text"] for r in result["risk"]["reasons"]],
+                     "untested_count": len(result["tests"]["untested"]), "endpoints_count": len(result["endpoints"]),
                      "graph_available": result["coverage"]["call_graph_available"], "scan_seconds": scan_seconds,
                      "call_sites": graph.get("call_sites"), "unresolved": graph.get("unresolved")})
     return rows
@@ -186,7 +188,60 @@ def report(rows: list[dict]) -> dict:
                 summary[label][metric][predictor] = agg
                 print(f"  {predictor:26} {_fmt(agg['precision'])}    {_fmt(agg['recall'])}  {_fmt(agg['hit_rate'])}  {_fmt(agg['empty_rate'])}  {_fmt(agg['mean_size'], pct=False)}")
     verdict(summary["ALL"])
+    summary["risk"] = risk_report(done)
     return summary
+
+
+def risk_report(done: list[dict]) -> dict:
+    """Does the risk level separate trials by how much the same commit actually touched? The outcome is the number of other source
+    files and test files the commit changed (every trial has at least one by construction). A weak proxy for "how risky was this
+    change": a level that does not order trials by it is not telling the reader anything this benchmark can see."""
+    out: dict = {"levels": {}}
+    print("\nrisk level against what the same commit also changed (files + tests):")
+    print(f"  {'level':8} {'trials':>6} {'mean':>6} {'median':>7} {'share >= 3':>11}")
+    for level in ("low", "medium", "high"):
+        sizes = sorted((r["truth_files"] + r["truth_tests"]) for r in done if r["risk_level"] == level)
+        if not sizes:
+            print(f"  {level:8} {0:>6}")
+            out["levels"][level] = {"trials": 0}
+            continue
+        mean = sum(sizes) / len(sizes)
+        median = sizes[len(sizes) // 2]
+        share = sum(1 for x in sizes if x >= 3) / len(sizes)
+        out["levels"][level] = {"trials": len(sizes), "mean": mean, "median": median, "share_ge_3": share}
+        print(f"  {level:8} {len(sizes):>6} {mean:>6.2f} {median:>7} {share * 100:>10.0f}%")
+    pairs = [(r["callers_total"], r["truth_files"] + r["truth_tests"]) for r in done]
+    out["spearman_callers_vs_cochange"] = _spearman(pairs)
+    print(f"  Spearman correlation, callers found against co-change size: {_fmt_corr(out['spearman_callers_vs_cochange'])}")
+    return out
+
+
+def _ranks(values: list[float]) -> list[float]:
+    order = sorted(range(len(values)), key=lambda i: values[i])
+    ranks = [0.0] * len(values)
+    i = 0
+    while i < len(order):
+        j = i
+        while j + 1 < len(order) and values[order[j + 1]] == values[order[i]]:
+            j += 1
+        for k in range(i, j + 1):
+            ranks[order[k]] = (i + j) / 2 + 1  # ties share the average rank
+        i = j + 1
+    return ranks
+
+
+def _spearman(pairs: list[tuple[float, float]]) -> float | None:
+    if len(pairs) < 3:
+        return None
+    xs, ys = _ranks([p[0] for p in pairs]), _ranks([p[1] for p in pairs])
+    mx, my = sum(xs) / len(xs), sum(ys) / len(ys)
+    cov = sum((x - mx) * (y - my) for x, y in zip(xs, ys))
+    var = (sum((x - mx) ** 2 for x in xs) * sum((y - my) ** 2 for y in ys)) ** 0.5
+    return cov / var if var else None
+
+
+def _fmt_corr(value: float | None) -> str:
+    return "n/a" if value is None else f"{value:+.2f}"
 
 
 def verdict(overall: dict) -> None:
