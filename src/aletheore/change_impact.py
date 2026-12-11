@@ -7,7 +7,7 @@ behaviour changed, and an absent caller is not proof that none exists.
 import subprocess  # nosec B404 - runs git with literal argument lists, never a shell
 import tempfile
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 from aletheore.call_edges.store import _EXT_LANG, MAX_STORED_EDGES, stored_edges
@@ -334,6 +334,12 @@ def _handler_matches(handler: str, qual: str) -> bool:
     return qual == handler or qual.endswith("." + handler)
 
 
+def _handler_mapped(endpoint: dict) -> bool:
+    """Whether the endpoint's handler is a plain function or method name a call-graph symbol can be matched to."""
+    handler = endpoint.get("handler") or ""
+    return bool(handler) and not endpoint.get("unresolved") and "#" not in handler and not handler.startswith("<") and handler != "unknown"
+
+
 def affected_endpoints(evidence: dict, repo: Path, seeds: Sequence[Seed], walk: dict) -> list[dict]:
     """Endpoints whose handler is a changed symbol (`via` "changed") or is reached by the caller walk ("caller", with the
     walk's depth). An endpoint whose handler cannot be matched to a symbol (Rails `users#show`, a lambda, an unresolved
@@ -348,7 +354,7 @@ def affected_endpoints(evidence: dict, repo: Path, seeds: Sequence[Seed], walk: 
     for index, endpoint in enumerate(endpoints):
         handler = endpoint.get("handler") or ""
         file = endpoint.get("file")
-        mapped = bool(handler) and not endpoint.get("unresolved") and "#" not in handler and not handler.startswith("<") and handler != "unknown"
+        mapped = _handler_mapped(endpoint)
         via, depth = None, None
         if mapped:
             if any(f == file and _handler_matches(handler, q) for f, q in changed):
@@ -561,3 +567,70 @@ def risk_summary(result: dict, evidence: dict) -> dict:
     rank = {"high": 0, "medium": 1}
     reasons.sort(key=lambda r: rank[r["tier"]])
     return {"level": reasons[0]["tier"] if reasons else "low", "reasons": reasons, "thresholds": dict(RISK_THRESHOLDS)}
+
+
+# ---------------------------------------------------------------- the orchestrator
+
+_STATIC_LIMIT = ("static evidence: behaviour change is not inferred, and an absent caller is not proof that none exists "
+                 "(dynamic dispatch, reflection, callbacks and other repositories are invisible to it)")
+
+
+def _commit(repo: Path, ref: str) -> str | None:
+    out = _git_output(repo, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
+    return out.strip() if out else None
+
+
+def _diff_commits(repo: Path, base_ref: str | None) -> tuple[str | None, str | None]:
+    """(base commit, head commit) as `scan_side` wants them: base None for a working-tree diff, else the merge base."""
+    head = _commit(repo, "HEAD")
+    if base_ref is None:
+        return None, head
+    _check_ref(base_ref)
+    merge_base = _git_output(repo, "merge-base", base_ref, "HEAD")
+    return (merge_base.strip() if merge_base else _commit(repo, base_ref)), head
+
+
+def change_impact(evidence: dict, repo: Path, *, targets: Sequence[str] = (), changes: Sequence[FileChange] | None = None,
+                  base_ref: str | None = None, depth: int = 3, limit: int = 200) -> dict:
+    """What a change reaches: symbols/files named in `targets`, or the parsed diff in `changes` (`base_ref` is the ref the
+    diff was taken against, None for the working tree). Raises ImpactError for neither or both, or an unknown target."""
+    if bool(targets) == (changes is not None):
+        raise ImpactError("give targets (FILE or FILE:SYMBOL) or a diff, not neither or both")
+    repo = Path(repo)
+    base_commit, head_commit = _diff_commits(repo, base_ref) if changes is not None else (None, None)
+    seeds, notes = resolve_seeds(evidence, repo, targets=targets, changes=changes, base_commit=base_commit, head_commit=head_commit)
+    index = CallIndex.from_evidence(evidence)
+    seeds = attach_quals(seeds, index)
+    walk = walk_callers(index, seeds, depth=depth, limit=limit)
+    endpoints = affected_endpoints(evidence, repo, seeds, walk)
+    tests = affected_tests(evidence, repo, seeds, walk, depth=depth)
+    importers = importers_not_reached(evidence, seeds, walk)
+    signatures, skipped = signature_changes(repo, changes, base_ref) if changes else ([], 0)
+    coverage = coverage_summary(evidence, seed_languages(seeds))
+
+    limits = [_STATIC_LIMIT, *notes]
+    if index.available:
+        silent = [f"{s.file}:{s.symbol}" for s in seeds
+                  if s.kind in ("symbol", "modified", "removed") and s.qual and not index.callers_of(s.file, s.qual)]
+        if silent:
+            shown = ", ".join(silent[:10]) + (f" and {len(silent) - 10} more" if len(silent) > 10 else "")
+            limits.append(f"no callers are known for {shown}: they may be uncalled, or called in a way the call graph does not resolve")
+    if walk["truncated"]:
+        limits.append(f"the caller list was cut to {limit} of {walk['total_found']}; raise --limit to see more")
+    if walk["depth_capped"]:
+        limits.append(f"callers exist beyond depth {depth}; raise --depth to follow them")
+    unmapped = sum(1 for e in ((evidence.get("repository") or {}).get("api_endpoints") or {}).get("endpoints") or [] if not _handler_mapped(e))
+    if unmapped:
+        limits.append(f"{unmapped} endpoints in this repository have a handler that could not be mapped to a symbol, "
+                      "so the call graph cannot say whether they are reached")
+    if skipped:
+        limits.append(f"{skipped} changed files could not be compared for signature changes")
+    limits.extend(w for w in coverage["warnings"] if w not in limits)
+
+    result = {"changed": [{**asdict(s), "lines": list(s.lines) if s.lines else None} for s in seeds], "callers": walk,
+              "importers": importers, "endpoints": endpoints, "tests": tests,
+              "signature_changes": signatures, "coverage": coverage, "limits": limits}
+    if not seeds:
+        result["message"] = "no changed source files in this diff, so there is nothing to trace"
+    result["risk"] = risk_summary(result, evidence)
+    return result
