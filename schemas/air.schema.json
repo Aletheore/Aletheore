@@ -729,6 +729,27 @@
       ],
       "type": "object"
     },
+    "scan_state": {
+      "properties": {
+        "commit": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dirty": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "commit",
+        "dirty"
+      ],
+      "type": "object"
+    },
     "scanned_at": {
       "type": "string"
     },
