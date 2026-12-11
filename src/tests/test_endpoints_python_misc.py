@@ -42,7 +42,7 @@ class Items(tornado.web.RequestHandler):
 app = tornado.web.Application([(r"/users", Users), url(r"/items/(\\d+)$", Items), (r"/other", Missing)])
 """
     assert _routes(tmp_path, code, "tornado") == [
-        ("ANY", "/other"), ("DELETE", "/items/{param}"), ("GET", "/users"), ("POST", "/users"),
+        ("ANY", "/other"), ("DELETE", "/items/{param:\\d+}"), ("GET", "/users"), ("POST", "/users"),
     ]
 
 
@@ -101,7 +101,7 @@ class H(tornado.web.RequestHandler):
     def get(self, *a): pass
 app = tornado.web.Application([(r"/items/(\\d+)/(?P<name>[^/]+)$", H), (r"/x/([^/]+)", H)])
 """
-    assert _routes(tmp_path, code, "tornado") == [("GET", "/items/{param}/{name}"), ("GET", "/x/{param}")]
+    assert _routes(tmp_path, code, "tornado") == [("GET", "/items/{param:\\d+}/{name}"), ("GET", "/x/{param}")]
 
 
 def test_other_application_classes_are_not_tornado(tmp_path):
@@ -127,3 +127,29 @@ def test_class_without_matching_methods_gets_a_different_note_than_a_missing_cla
     (tmp_path / "app.py").write_text(code)
     notes = {e["path"]: e["note"] for e in map_api_endpoints(tmp_path)["endpoints"] if e["framework"] == "falcon"}
     assert notes["/r"] == "resource class has no on_get/on_post/... method" and notes["/m"] == "resource class not found in this file"
+
+
+def test_tornado_keeps_digit_and_catch_all_constraints_of_regex_groups(tmp_path):
+    code = r"""import tornado.web
+class H(tornado.web.RequestHandler):
+    def get(self, *a): pass
+app = tornado.web.Application([
+    (r"/a/(\d+)", H), (r"/b/([0-9]+)/c/([^/]+)", H), (r"/f/(.*)", H), (r"/g/(?P<name>[a-z]+)", H), (r"/h/([a-z]+)", H),
+])
+"""
+    assert [p for _, p in _routes(tmp_path, code, "tornado")] == [
+        "/a/{param:\\d+}", "/b/{param:\\d+}/c/{param}", "/f/{param:.*}", "/g/{name}", "/h/{param}",
+    ]
+
+
+def test_tornado_named_groups_keep_constraints_and_empty_allowing_bodies_are_not_tightened(tmp_path):
+    code = r"""import tornado.web
+class H(tornado.web.RequestHandler):
+    def get(self, *a): pass
+app = tornado.web.Application([
+    (r"/a/(?P<id>\d+)", H), (r"/b/(?P<rest>.*)", H), (r"/c/(.+)", H), (r"/d/(\d*)", H), (r"/e/(?P<slug>[a-z]+)", H),
+])
+"""
+    assert [p for _, p in _routes(tmp_path, code, "tornado")] == [
+        "/a/{id:\\d+}", "/b/{rest:.*}", "/c/{param:.+}", "/d/{param}", "/e/{slug}",
+    ]

@@ -1,0 +1,1 @@
+{"port": 5129, "cmd": ["node", "app.js", "{port}"], "setup": [["npm", "install", "--no-audit", "--no-fund", "--silent"]], "env": {"OTEL_BSP_SCHEDULE_DELAY": "500"}}

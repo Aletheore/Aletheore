@@ -5,6 +5,8 @@ import time
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import json
+
 import pytest
 import toon
 from mcp.server.mcpserver.exceptions import ToolError
@@ -740,6 +742,35 @@ async def test_aletheore_find_evidence_for_endpoint_returns_location(tmp_path):
     assert body["file"] == "a.py"
     assert body["line"] == 1
     assert body["symbol"] == "foo"
+
+
+@pytest.mark.asyncio
+async def test_endpoint_evidence_carries_observed_traffic_only_after_traces_are_ingested(tmp_path):
+    from aletheore.mcp_server import read_evidence
+    from aletheore.trace_evidence.store import ingest
+
+    repo = make_repo_with_evidence(tmp_path)
+    server = build_server(repo)
+    args = {"method": "GET", "path": "/health"}
+    before = tool_result_body(await server.call_tool("aletheore_find_evidence_for_endpoint", args))["result"]
+    assert "observed_traffic" not in before
+
+    def attrs(**kv):
+        return [{"key": k, "value": ({"intValue": str(v)} if isinstance(v, int) else {"stringValue": v})} for k, v in kv.items()]
+
+    span = {"name": "GET /health", "kind": 2, "startTimeUnixNano": "1", "endTimeUnixNano": "2",
+            "attributes": attrs(**{"http.request.method": "GET", "http.route": "/health", "url.path": "/health",
+                                   "http.response.status_code": 200})}
+    export = {"resourceSpans": [{"resource": {"attributes": attrs(**{"service.name": "svc"})},
+                                 "scopeSpans": [{"scope": {"name": "lib"}, "spans": [span, span]}]}]}
+    traces = tmp_path / "t.jsonl"
+    traces.write_text(json.dumps(export) + "\n")
+    ingest(repo, read_evidence(repo), [traces])
+
+    after = tool_result_body(await server.call_tool("aletheore_find_evidence_for_endpoint", args))["result"]
+    assert after["file"] == "a.py"
+    traffic = after["observed_traffic"]
+    assert (traffic["observed"], traffic["spans"], traffic["status_codes"]) == (True, 2, {"200": 2})
 
 
 @pytest.mark.asyncio

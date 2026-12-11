@@ -755,6 +755,9 @@ aletheore query database --path .                     # detected ORMs, connectio
 aletheore query infrastructure --path .                # detected Docker/CI/IaC config
 aletheore query environment-variables --path .
 aletheore query evidence-for-endpoint "GET /users/:id" --path .
+aletheore query observed --path .                     # what ingested OpenTelemetry traces reached (see ingest-traces)
+aletheore query observed "GET /users/7" --path .      # one endpoint, as a template or a concrete path
+aletheore query observed handle_login --path .        # one function, by name or FILE:NAME
 aletheore query evidence-for-symbol handle_login --path .
 aletheore query evidence-for-dependency requests --path .
 aletheore query changes --path .              # diff against the previous history snapshot
@@ -858,6 +861,44 @@ scan evidence or `aletheore diff`.
 ```bash
 aletheore healthcheck . --base-url http://127.0.0.1:5000
 ```
+
+### `aletheore ingest-traces <files...> [--path <repo>]`
+
+Reads OpenTelemetry traces and records which endpoints and functions real traffic reached, so a question like "is this
+handler ever called?" has an answer from evidence. It needs a prior `aletheore scan` of the repository the traces came
+from. Ask with `aletheore query observed`.
+
+```bash
+aletheore scan .
+aletheore ingest-traces traces.jsonl            # a file, or a directory of .json/.jsonl/.ndjson/.pb files; or --listen PORT
+aletheore query observed                        # observed and not-observed endpoints, unmapped reasons, symbols
+aletheore query observed "GET /users/7"         # a template ("GET /users/{id}") or a concrete path
+aletheore query observed handle_login           # a function by name, or FILE:NAME
+```
+
+What it reads: OTLP JSON, as written by the OpenTelemetry file exporter (one export per line, or one document), and binary OTLP protobuf (one export per `.pb` or `.binpb` file, for example what a collector or exporter wrote with `protobuf` encoding); HTTP
+server spans, with either the older (`http.method`, `http.target`) or the stable (`http.request.method`, `url.path`)
+attribute names. What it does not read: Jaeger, Zipkin, length-delimited protobuf streams, metrics, logs, and non-HTTP server spans. A malformed protobuf file is reported as unreadable, never partly read.
+
+Instead of files, `aletheore ingest-traces --listen 4318` receives OTLP/HTTP traces (`POST /v1/traces`, JSON or protobuf, gzip accepted)
+and saves them every few seconds and on exit (ctrl-c or `kill`); point an exporter at it with
+`OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318`. It binds to the loopback interface and has no authentication, so keep it there: `--host` can
+widen it and says so. It is a development tool, not a collector: no TLS, no retries, and the span buffer is capped at 250,000 spans (further
+requests get a 429 and the count of refused spans is printed), so for long captures write files with a collector's file exporter and ingest those.
+
+With traces ingested, `aletheore query evidence-for-endpoint "GET /users/7"` also carries an `observed_traffic` block (spans, status codes) for that endpoint, and so does the `aletheore_find_evidence_for_endpoint` MCP tool.
+
+Each span is mapped onto the scanned endpoint list by `http.route` (compared across frameworks: `<int:id>`, `:id`, `{id}`
+and `{id:int}` are the same route) or, when a service's instrumentation never sets a route, by its concrete path. A span
+that the evidence cannot place stays unmapped with a reason (`no_matching_endpoint`, `route_contradicts_path`,
+`method_not_allowed`, `no_route_matched`, `method_mismatch`, `no_route_or_path`); one that fits several endpoints equally
+is listed as ambiguous with its candidates. Nothing is guessed. Spans with `code.function` and `code.filepath` (or
+`code.namespace`) are also mapped onto functions, and a mapped endpoint's handler counts as observed too.
+
+"Not observed" only means the ingested traffic did not reach it. It is not evidence that the code is dead. Each run
+replaces the previous one (`.aletheore/otel-traces.json`), and `query observed` flags observations of endpoints a later
+scan no longer finds. The mapping is measured against 12 instrumented sample applications (and an HTTP-only variant of one) in
+[`benchmarks/otel-map/`](../benchmarks/otel-map/RESULTS.md).
 
 ### `aletheore mcp [path]`
 

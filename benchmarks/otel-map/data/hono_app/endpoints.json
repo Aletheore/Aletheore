@@ -1,0 +1,102 @@
+[
+ {
+  "method": "GET",
+  "path": "/",
+  "framework": "express",
+  "file": "app.js",
+  "line": 41,
+  "handler": "index",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/health",
+  "framework": "express",
+  "file": "app.js",
+  "line": 42,
+  "handler": "health",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/users/me",
+  "framework": "express",
+  "file": "app.js",
+  "line": 43,
+  "handler": "me",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/users/:id{[0-9]+}",
+  "framework": "express",
+  "file": "app.js",
+  "line": 44,
+  "handler": "getUser",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/users/:id/posts/:pid",
+  "framework": "express",
+  "file": "app.js",
+  "line": 45,
+  "handler": "userPost",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "DELETE",
+  "path": "/users/:id/posts/:pid",
+  "framework": "express",
+  "file": "app.js",
+  "line": 46,
+  "handler": "userPost",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/files/*",
+  "framework": "express",
+  "file": "app.js",
+  "line": 47,
+  "handler": "getFile",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "POST",
+  "path": "/orders",
+  "framework": "express",
+  "file": "app.js",
+  "line": 48,
+  "handler": "createOrder",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/items",
+  "framework": "express",
+  "file": "app.js",
+  "line": 50,
+  "handler": "listItems",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/items/:id{[0-9]+}",
+  "framework": "express",
+  "file": "app.js",
+  "line": 51,
+  "handler": "getItem",
+  "unresolved": false,
+  "note": null
+ }
+]

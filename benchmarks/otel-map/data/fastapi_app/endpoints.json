@@ -1,0 +1,102 @@
+[
+ {
+  "method": "GET",
+  "path": "/",
+  "framework": "flask_or_fastapi",
+  "file": "app.py",
+  "line": 17,
+  "handler": "index",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/health",
+  "framework": "flask_or_fastapi",
+  "file": "app.py",
+  "line": 22,
+  "handler": "health",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/users/me",
+  "framework": "flask_or_fastapi",
+  "file": "app.py",
+  "line": 27,
+  "handler": "me",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/users/{user_id}",
+  "framework": "flask_or_fastapi",
+  "file": "app.py",
+  "line": 32,
+  "handler": "get_user",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/users/{user_id}/posts/{post_id}",
+  "framework": "flask_or_fastapi",
+  "file": "app.py",
+  "line": 37,
+  "handler": "user_post",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "DELETE",
+  "path": "/users/{user_id}/posts/{post_id}",
+  "framework": "flask_or_fastapi",
+  "file": "app.py",
+  "line": 37,
+  "handler": "user_post",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/files/{name:path}",
+  "framework": "flask_or_fastapi",
+  "file": "app.py",
+  "line": 42,
+  "handler": "get_file",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "POST",
+  "path": "/orders",
+  "framework": "flask_or_fastapi",
+  "file": "app.py",
+  "line": 47,
+  "handler": "create_order",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/items",
+  "framework": "flask_or_fastapi",
+  "file": "app.py",
+  "line": 52,
+  "handler": "list_items",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/items/{item_id}",
+  "framework": "flask_or_fastapi",
+  "file": "app.py",
+  "line": 57,
+  "handler": "get_item",
+  "unresolved": false,
+  "note": null
+ }
+]

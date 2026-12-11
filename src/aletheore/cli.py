@@ -192,7 +192,7 @@ QUERY_KIND_GROUPS: dict[str, list[str]] = {
         "calls",
     ],
     "Security": ["secrets", "vulnerabilities", "licenses", "static-analysis"],
-    "Runtime": ["endpoints", "database", "infrastructure", "environment-variables", "error-handling"],
+    "Runtime": ["endpoints", "observed", "database", "infrastructure", "environment-variables", "error-handling"],
     "History": ["branch", "ownership", "hotspots", "changes"],
     "Evidence": [
         "evidence-for-symbol",
@@ -454,6 +454,7 @@ _COMMAND_SUMMARIES = [
     ("mcp-install", "write MCP client config for Claude Code, Cursor, VS Code, Kiro, Opencode, Antigravity, Codex CLI, or Claude Desktop"),
     ("dashboard", "a live local web UI over the same evidence"),
     ("healthcheck", "GET-only live check of mapped API endpoints"),
+    ("ingest-traces", "map OpenTelemetry trace files onto endpoints and symbols"),
     ("watch", "re-scan and re-index automatically as files change"),
     ("init", "scaffold a repository-local .aletheore.json config file"),
     ("hook", "commands for coding-agent hooks (read guard)"),
@@ -479,7 +480,7 @@ _COMMAND_DESCRIPTIONS = dict(_COMMAND_SUMMARIES + _PICKER_ONLY_SUMMARIES)
 _COMMAND_GROUPS = [
     (
         "Scan and explore",
-        ["scan", "demo", "index", "query", "locate", "usages", "dependents", "tests-for", "cycles", "diff", "verify", "healthcheck"],
+        ["scan", "demo", "index", "query", "locate", "usages", "dependents", "tests-for", "cycles", "diff", "verify", "healthcheck", "ingest-traces"],
     ),
     ("Agents and skills", ["mcp", "mcp-install", "audit", "hallbook", "skill-hub", "hook", "tokens", "shield", "council"]),
     ("Dashboard and watch", ["dashboard", "watch", "init"]),
@@ -1068,6 +1069,7 @@ _QUERY_TARGET_HINTS = {
     "evidence-for-endpoint": "'METHOD /path' such as 'GET /users', or a bare path such as /users",
     "evidence-for-dependency": "an import or package name, e.g. flask",
     "ast-pattern": "a tree-sitter query",
+    "observed": "'METHOD /path' (a template or a concrete path), a function name, or FILE:NAME; omit for the whole picture",
 }
 
 
@@ -1216,6 +1218,22 @@ def _query(
         return 0
     evidence = _load_evidence_or_exit(repo)
 
+    if kind == "observed":
+        from aletheore.trace_evidence.query import ObservedTargetError, find_observed
+        from aletheore.trace_evidence.store import TraceStoreError, load as load_traces
+
+        try:
+            stored = load_traces(repo)
+            result = find_observed(stored, evidence, target)
+        except (TraceStoreError, ObservedTargetError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        if not result.get("traces_ingested"):
+            print(f"error: {result['message']}", file=sys.stderr)
+            return 1
+        _print_query_result(result)
+        return 0
+
     if kind == "symbol-source":
         if target is None or symbol is None:
             print(
@@ -1249,6 +1267,11 @@ def _query(
     except (ModuleNotFoundInEvidenceError, BranchNotFoundInEvidenceError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
+
+    if kind == "evidence-for-endpoint":
+        from aletheore.trace_evidence.query import attach_observed_traffic
+
+        attach_observed_traffic(result, evidence, repo)
 
     if kind.startswith("evidence-for-"):
         from aletheore.query import evidence_target_not_found_message
@@ -2305,6 +2328,7 @@ _COMMAND_PROMPTS = {
     "usages": ["Symbol to find usages of"],
     "dependents": ["File to find dependents of"],
     "tests-for": ["File to find candidate tests for"],
+    "ingest-traces": ["OTLP trace file (JSON or protobuf) or directory (run `aletheore scan` first)"],
 }
 _COMMAND_HELP = ("mcp", "council")
 
@@ -3266,6 +3290,81 @@ def cycles(
     evidence = _load_evidence_or_exit(repo)
     _warn_unmatched_under(evidence, under)
     print(cycles_report(evidence, repo, exclude, under))
+
+
+@app.command(
+    name="ingest-traces",
+    help=(
+        "read OpenTelemetry OTLP trace files (JSON or protobuf), map their HTTP spans onto the scanned endpoints and symbols, "
+        "and store what real traffic reached; then ask with `aletheore query observed`, "
+        "e.g. aletheore ingest-traces traces.jsonl"
+    ),
+)
+def ingest_traces(
+    traces: list[str] = typer.Argument(None, help="OTLP trace file(s) or director(ies) of .json/.jsonl/.ndjson (JSON) or .pb/.binpb (protobuf) files"),
+    path_option: Optional[str] = typer.Option(
+        None, "--path", help="repository the traces came from, default the current directory (needs a prior `aletheore scan`)"
+    ),
+    listen: Optional[int] = typer.Option(
+        None, "--listen", help="instead of files, receive OTLP/HTTP traces on this port (0 picks a free one) until ctrl-c"
+    ),
+    host: str = typer.Option("127.0.0.1", "--host", help="with --listen: interface to bind (no authentication; keep it loopback)"),
+    flush_seconds: float = typer.Option(10.0, "--flush-seconds", help="with --listen: how often to save what has arrived"),
+) -> None:
+    from aletheore.trace_evidence.store import TraceStoreError, ingest
+
+    repo = Path(_resolve_path(".", path_option)).resolve()
+    if listen is not None:
+        if flush_seconds <= 0:
+            print("error: --flush-seconds must be greater than zero", file=sys.stderr)
+            raise typer.Exit(code=1)
+        if traces:
+            print("error: give trace files or --listen, not both", file=sys.stderr)
+            raise typer.Exit(code=1)
+        from aletheore.trace_evidence import live
+
+        evidence = _load_evidence_or_exit(repo)
+        try:
+            doc = live.run(repo, evidence, host, listen, flush_seconds)
+        except TraceStoreError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            raise typer.Exit(code=1)
+        except OSError as exc:
+            print(f"error: could not listen on {host}:{listen}: {exc}", file=sys.stderr)
+            raise typer.Exit(code=1)
+        spans = doc["spans"]
+        print(f"saved {doc['read']['spans']} spans: {spans['http_server']} HTTP server spans, {spans['mapped']} mapped, {spans['unmapped']} unmapped")
+        print("ask with: aletheore query observed [TARGET]")
+        return
+    if not traces:
+        print("error: give OTLP trace files or directories, or --listen PORT", file=sys.stderr)
+        raise typer.Exit(code=1)
+    sources = [Path(t).expanduser().resolve() for t in traces]
+    missing = [str(p) for p in sources if not p.exists()]
+    if missing:
+        print(f"error: not found: {', '.join(missing)}", file=sys.stderr)
+        raise typer.Exit(code=1)
+    evidence = _load_evidence_or_exit(repo)
+    try:
+        doc = ingest(repo, evidence, sources)
+    except TraceStoreError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        raise typer.Exit(code=1)
+    spans = doc["spans"]
+    print(
+        f"read {doc['read']['spans']} spans from {doc['read']['files']} file(s): {spans['http_server']} HTTP server spans, "
+        f"{spans['mapped']} mapped to an endpoint, {spans['ambiguous']} ambiguous, {spans['unmapped']} unmapped"
+    )
+    print(f"{len(doc['endpoints'])} endpoint(s) and {len(doc['symbols'])} symbol(s) observed")
+    for reason, count in doc["unmapped_reasons"].items():
+        print(f"  unmapped: {reason} x{count}")
+    if doc["read"]["skipped_lines"]:
+        print(f"  skipped {doc['read']['skipped_lines']} line(s) that were not valid JSON")
+    for name in doc["read"]["not_otlp_json"]:
+        print(f"  not OTLP traces: {name}")
+    for name in doc["read"]["unreadable_files"]:
+        print(f"  could not read: {name}")
+    print("ask with: aletheore query observed [TARGET]")
 
 
 @app.command(

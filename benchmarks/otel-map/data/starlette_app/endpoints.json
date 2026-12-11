@@ -1,0 +1,102 @@
+[
+ {
+  "method": "GET",
+  "path": "/",
+  "framework": "starlette",
+  "file": "app.py",
+  "line": 76,
+  "handler": "index",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/health",
+  "framework": "starlette",
+  "file": "app.py",
+  "line": 77,
+  "handler": "health",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/users/me",
+  "framework": "starlette",
+  "file": "app.py",
+  "line": 78,
+  "handler": "me",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/users/{user_id:int}",
+  "framework": "starlette",
+  "file": "app.py",
+  "line": 79,
+  "handler": "get_user",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/users/{uid}/posts/{pid}",
+  "framework": "starlette",
+  "file": "app.py",
+  "line": 80,
+  "handler": "user_post",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "DELETE",
+  "path": "/users/{uid}/posts/{pid}",
+  "framework": "starlette",
+  "file": "app.py",
+  "line": 80,
+  "handler": "user_post",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/files/{name:path}",
+  "framework": "starlette",
+  "file": "app.py",
+  "line": 81,
+  "handler": "get_file",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "POST",
+  "path": "/orders",
+  "framework": "starlette",
+  "file": "app.py",
+  "line": 82,
+  "handler": "create_order",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/items",
+  "framework": "starlette",
+  "file": "app.py",
+  "line": 83,
+  "handler": "list_items",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/items/{item_id:int}",
+  "framework": "starlette",
+  "file": "app.py",
+  "line": 83,
+  "handler": "get_item",
+  "unresolved": false,
+  "note": null
+ }
+]

@@ -1,0 +1,102 @@
+[
+ {
+  "method": "GET",
+  "path": "/",
+  "framework": "sinatra",
+  "file": "app.rb",
+  "line": 30,
+  "handler": "block",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/health",
+  "framework": "sinatra",
+  "file": "app.rb",
+  "line": 31,
+  "handler": "block",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/users/me",
+  "framework": "sinatra",
+  "file": "app.rb",
+  "line": 32,
+  "handler": "block",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/users/:id",
+  "framework": "sinatra",
+  "file": "app.rb",
+  "line": 33,
+  "handler": "block",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/users/:uid/posts/:pid",
+  "framework": "sinatra",
+  "file": "app.rb",
+  "line": 34,
+  "handler": "block",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "DELETE",
+  "path": "/users/:uid/posts/:pid",
+  "framework": "sinatra",
+  "file": "app.rb",
+  "line": 35,
+  "handler": "block",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/files/*",
+  "framework": "sinatra",
+  "file": "app.rb",
+  "line": 36,
+  "handler": "block",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "POST",
+  "path": "/orders",
+  "framework": "sinatra",
+  "file": "app.rb",
+  "line": 37,
+  "handler": "block",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/items",
+  "framework": "sinatra",
+  "file": "app.rb",
+  "line": 38,
+  "handler": "block",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/items/:id",
+  "framework": "sinatra",
+  "file": "app.rb",
+  "line": 39,
+  "handler": "block",
+  "unresolved": false,
+  "note": null
+ }
+]

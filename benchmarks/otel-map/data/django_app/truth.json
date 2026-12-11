@@ -1,0 +1,587 @@
+[
+ {
+  "trace_id": "0fcde5b621bb4294ae2d5c5142da61f5",
+  "method": "GET",
+  "path": "/",
+  "status": 200,
+  "route": "/",
+  "handler": "index",
+  "file": "app.py"
+ },
+ {
+  "trace_id": "d279c36e81674a95a7f9e10004de7e02",
+  "method": "GET",
+  "path": "/health",
+  "status": 200,
+  "route": "/health",
+  "handler": "health",
+  "file": "app.py"
+ },
+ {
+  "trace_id": "6c23693b566f4c8da69193429f3cd7c0",
+  "method": "HEAD",
+  "path": "/health",
+  "status": 200,
+  "route": "/health",
+  "handler": "health",
+  "file": "app.py"
+ },
+ {
+  "trace_id": "9dc1e29392a4470996344826de281030",
+  "method": "GET",
+  "path": "/health/",
+  "status": 404,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "c8ce2d16055244b2bcf7658e9823a27e",
+  "method": "GET",
+  "path": "/users/1",
+  "status": 200,
+  "route": "/users/<int:user_id>",
+  "handler": "get_user",
+  "file": "app.py"
+ },
+ {
+  "trace_id": "8f0db39f51e04106b8890643b7187ee3",
+  "method": "GET",
+  "path": "/users/7",
+  "status": 200,
+  "route": "/users/<int:user_id>",
+  "handler": "get_user",
+  "file": "app.py"
+ },
+ {
+  "trace_id": "c2ba3fdcd2be4facae8b728b76167ae0",
+  "method": "GET",
+  "path": "/users/42",
+  "status": 200,
+  "route": "/users/<int:user_id>",
+  "handler": "get_user",
+  "file": "app.py"
+ },
+ {
+  "trace_id": "b26cbd4c98ae42f69dbbc73418f76d5f",
+  "method": "GET",
+  "path": "/users/1001",
+  "status": 200,
+  "route": "/users/<int:user_id>",
+  "handler": "get_user",
+  "file": "app.py"
+ },
+ {
+  "trace_id": "0e4aeff56c2b4dbd9ea503aad734fb9d",
+  "method": "GET",
+  "path": "/users/99999",
+  "status": 200,
+  "route": "/users/<int:user_id>",
+  "handler": "get_user",
+  "file": "app.py"
+ },
+ {
+  "trace_id": "77b902f2011d41f286f3957d2597300f",
+  "method": "GET",
+  "path": "/users/3?verbose=1&x=a%2Fb",
+  "status": 200,
+  "route": "/users/<int:user_id>",
+  "handler": "get_user",
+  "file": "app.py"
+ },
+ {
+  "trace_id": "86964c952a3b428c8d68d9ec127451c5",
+  "method": "GET",
+  "path": "/users/8?verbose=1&x=a%2Fb",
+  "status": 200,
+  "route": "/users/<int:user_id>",
+  "handler": "get_user",
+  "file": "app.py"
+ },
+ {
+  "trace_id": "a8b6a93714034c43897b67ed4a2197b6",
+  "method": "GET",
+  "path": "/users/me",
+  "status": 200,
+  "route": "/users/me",
+  "handler": "me",
+  "file": "app.py"
+ },
+ {
+  "trace_id": "525ac798c2c74530896c1292374fa093",
+  "method": "GET",
+  "path": "/users/abc",
+  "status": 404,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "67ce560ade1e4faab41bea9d1edad483",
+  "method": "GET",
+  "path": "/users/7.5",
+  "status": 404,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "58d1a10e4aa743bcb639215f8ba0866e",
+  "method": "GET",
+  "path": "/users/-4",
+  "status": 404,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "01e5413589fd4a30821d239edc573d8c",
+  "method": "GET",
+  "path": "/users/3/posts/9",
+  "status": 200,
+  "route": "/users/<str:user_id>/posts/<str:post_id>",
+  "handler": "user_post",
+  "file": "app.py"
+ },
+ {
+  "trace_id": "3d4444d6254549209067671ae055f0ef",
+  "method": "GET",
+  "path": "/users/10/posts/20",
+  "status": 200,
+  "route": "/users/<str:user_id>/posts/<str:post_id>",
+  "handler": "user_post",
+  "file": "app.py"
+ },
+ {
+  "trace_id": "9d516b3b176244cca0bc44b132538d21",
+  "method": "GET",
+  "path": "/users/ann/posts/post-1",
+  "status": 200,
+  "route": "/users/<str:user_id>/posts/<str:post_id>",
+  "handler": "user_post",
+  "file": "app.py"
+ },
+ {
+  "trace_id": "b54c939d1f334cdb81e226d20a338889",
+  "method": "GET",
+  "path": "/users/5/posts/6",
+  "status": 200,
+  "route": "/users/<str:user_id>/posts/<str:post_id>",
+  "handler": "user_post",
+  "file": "app.py"
+ },
+ {
+  "trace_id": "21940da1d57a471b890166de17f24a8e",
+  "method": "DELETE",
+  "path": "/users/3/posts/9",
+  "status": 200,
+  "route": "/users/<str:user_id>/posts/<str:post_id>",
+  "handler": "user_post",
+  "file": "app.py"
+ },
+ {
+  "trace_id": "8a5c4ddd28e448e0a5ade6ec1d5189e3",
+  "method": "DELETE",
+  "path": "/users/4/posts/4",
+  "status": 200,
+  "route": "/users/<str:user_id>/posts/<str:post_id>",
+  "handler": "user_post",
+  "file": "app.py"
+ },
+ {
+  "trace_id": "fbfa4af68a984b82999c812b718f8124",
+  "method": "PUT",
+  "path": "/users/3/posts/9",
+  "status": 200,
+  "route": "/users/<str:user_id>/posts/<str:post_id>",
+  "handler": "user_post",
+  "file": "app.py"
+ },
+ {
+  "trace_id": "362166fd90a04a578f8f653e3688c516",
+  "method": "GET",
+  "path": "/files/a.txt",
+  "status": 200,
+  "route": "/files/<path:name>",
+  "handler": "get_file",
+  "file": "app.py"
+ },
+ {
+  "trace_id": "3bfe31d9f75946af816c0f25e3efa115",
+  "method": "GET",
+  "path": "/files/a/b/c.txt",
+  "status": 200,
+  "route": "/files/<path:name>",
+  "handler": "get_file",
+  "file": "app.py"
+ },
+ {
+  "trace_id": "bc4d63f4c7b94844b4f08889e1e20b9b",
+  "method": "GET",
+  "path": "/files/docs/readme.md",
+  "status": 200,
+  "route": "/files/<path:name>",
+  "handler": "get_file",
+  "file": "app.py"
+ },
+ {
+  "trace_id": "d25297c804a24dbcb7ad6db68959bc47",
+  "method": "GET",
+  "path": "/files/x",
+  "status": 200,
+  "route": "/files/<path:name>",
+  "handler": "get_file",
+  "file": "app.py"
+ },
+ {
+  "trace_id": "608e7e13905b417eb2e1833558617267",
+  "method": "GET",
+  "path": "/files/",
+  "status": 404,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "9ea1273295d44d51a2347ce69e82e3ca",
+  "method": "POST",
+  "path": "/orders",
+  "status": 201,
+  "route": "/orders",
+  "handler": "create_order",
+  "file": "app.py"
+ },
+ {
+  "trace_id": "001e2f56a2604ee2a8b9e5cf6c086316",
+  "method": "POST",
+  "path": "/orders",
+  "status": 201,
+  "route": "/orders",
+  "handler": "create_order",
+  "file": "app.py"
+ },
+ {
+  "trace_id": "23925bdc2ad5453a92c10af68a7b9a4f",
+  "method": "GET",
+  "path": "/orders",
+  "status": 201,
+  "route": "/orders",
+  "handler": "create_order",
+  "file": "app.py"
+ },
+ {
+  "trace_id": "5a25e6537bd6461bacc783881f3b8c99",
+  "method": "DELETE",
+  "path": "/orders",
+  "status": 201,
+  "route": "/orders",
+  "handler": "create_order",
+  "file": "app.py"
+ },
+ {
+  "trace_id": "e489c202ae314dcc8133702c2c44124d",
+  "method": "PUT",
+  "path": "/orders",
+  "status": 201,
+  "route": "/orders",
+  "handler": "create_order",
+  "file": "app.py"
+ },
+ {
+  "trace_id": "a8017931df3a49198e356e2aa83e5d11",
+  "method": "GET",
+  "path": "/api/v1/items",
+  "status": 200,
+  "route": "/api/v1/items",
+  "handler": "list_items",
+  "file": "app.py"
+ },
+ {
+  "trace_id": "c1fc400e843340e2ab5118ae1a61cf21",
+  "method": "GET",
+  "path": "/api/v1/items/",
+  "status": 404,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "4b9e877327784ee5bd232432122e837c",
+  "method": "GET",
+  "path": "/api/v1/items/1",
+  "status": 200,
+  "route": "/api/v1/items/<int:item_id>",
+  "handler": "get_item",
+  "file": "app.py"
+ },
+ {
+  "trace_id": "75abf93a870e46619424d4285b5c1c98",
+  "method": "GET",
+  "path": "/api/v1/items/5",
+  "status": 200,
+  "route": "/api/v1/items/<int:item_id>",
+  "handler": "get_item",
+  "file": "app.py"
+ },
+ {
+  "trace_id": "efd173ecc9064ba0b1736b968c2d5918",
+  "method": "GET",
+  "path": "/api/v1/items/500",
+  "status": 200,
+  "route": "/api/v1/items/<int:item_id>",
+  "handler": "get_item",
+  "file": "app.py"
+ },
+ {
+  "trace_id": "e4135653229c470bbe369db0bd80f8f8",
+  "method": "GET",
+  "path": "/api/v1/items/x",
+  "status": 404,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "3eea1f58c8994120afd27e2ed502648b",
+  "method": "POST",
+  "path": "/api/v1/items",
+  "status": 200,
+  "route": "/api/v1/items",
+  "handler": "list_items",
+  "file": "app.py"
+ },
+ {
+  "trace_id": "be84c8d82d0d489a92f5a9131349bd94",
+  "method": "GET",
+  "path": "/api/v1/nope",
+  "status": 404,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "458f08394807449ab1c2352dec686db5",
+  "method": "GET",
+  "path": "/api/v2/items",
+  "status": 404,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "b8b84280017840958c71b29439a0c13f",
+  "method": "GET",
+  "path": "/nope",
+  "status": 404,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "ca6516d172104a35a7744b65fdf5232b",
+  "method": "GET",
+  "path": "/nope/deeper/path",
+  "status": 404,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "67fb13f152704dcc91eff39ed1be9333",
+  "method": "GET",
+  "path": "/users",
+  "status": 404,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "5e8f5306f61d44b08628e74f57c53ebb",
+  "method": "GET",
+  "path": "/favicon.ico",
+  "status": 404,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "ccc265cf349e4789b4c656413adb496a",
+  "method": "GET",
+  "path": "/robots.txt",
+  "status": 404,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "8af853c048104563bba22c4849726237",
+  "method": "GET",
+  "path": "/health",
+  "status": 200,
+  "route": "/health",
+  "handler": "health",
+  "file": "app.py"
+ },
+ {
+  "trace_id": "d8ebce92484a4e78a4772c8a0002d06d",
+  "method": "HEAD",
+  "path": "/health",
+  "status": 200,
+  "route": "/health",
+  "handler": "health",
+  "file": "app.py"
+ },
+ {
+  "trace_id": "b9a1e2bf19cd4cfaa26b497df3824af5",
+  "method": "GET",
+  "path": "/users/7",
+  "status": 200,
+  "route": "/users/<int:user_id>",
+  "handler": "get_user",
+  "file": "app.py"
+ },
+ {
+  "trace_id": "cc28c57704bd4c39a5690776ca296ab5",
+  "method": "GET",
+  "path": "/users/3/posts/9",
+  "status": 200,
+  "route": "/users/<str:user_id>/posts/<str:post_id>",
+  "handler": "user_post",
+  "file": "app.py"
+ },
+ {
+  "trace_id": "69499d46a1bf48c69f448de946045d00",
+  "method": "DELETE",
+  "path": "/users/3/posts/9",
+  "status": 200,
+  "route": "/users/<str:user_id>/posts/<str:post_id>",
+  "handler": "user_post",
+  "file": "app.py"
+ },
+ {
+  "trace_id": "5e2656f2e8f14833a63de5967fb1629f",
+  "method": "PUT",
+  "path": "/users/3/posts/9",
+  "status": 200,
+  "route": "/users/<str:user_id>/posts/<str:post_id>",
+  "handler": "user_post",
+  "file": "app.py"
+ },
+ {
+  "trace_id": "5e7da045f3cf4f8789112f900a08d08e",
+  "method": "GET",
+  "path": "/api/v1/items",
+  "status": 200,
+  "route": "/api/v1/items",
+  "handler": "list_items",
+  "file": "app.py"
+ },
+ {
+  "trace_id": "ffca685a84ed4d26b78c9b0140c09c39",
+  "method": "POST",
+  "path": "/api/v1/items",
+  "status": 200,
+  "route": "/api/v1/items",
+  "handler": "list_items",
+  "file": "app.py"
+ },
+ {
+  "trace_id": "efaedb31d3cd47b0b374f1cc06ff585f",
+  "method": "GET",
+  "path": "/health",
+  "status": 200,
+  "route": "/health",
+  "handler": "health",
+  "file": "app.py"
+ },
+ {
+  "trace_id": "8f8b482c1793466dbeee202eeed3a659",
+  "method": "HEAD",
+  "path": "/health",
+  "status": 200,
+  "route": "/health",
+  "handler": "health",
+  "file": "app.py"
+ },
+ {
+  "trace_id": "638acfda009d4f71a7cea78437dfcca1",
+  "method": "GET",
+  "path": "/users/7",
+  "status": 200,
+  "route": "/users/<int:user_id>",
+  "handler": "get_user",
+  "file": "app.py"
+ },
+ {
+  "trace_id": "1617ba2279134582ba40cc4d5c68d73e",
+  "method": "GET",
+  "path": "/users/3/posts/9",
+  "status": 200,
+  "route": "/users/<str:user_id>/posts/<str:post_id>",
+  "handler": "user_post",
+  "file": "app.py"
+ },
+ {
+  "trace_id": "34686515fab04b28a9b03b53998152b2",
+  "method": "DELETE",
+  "path": "/users/3/posts/9",
+  "status": 200,
+  "route": "/users/<str:user_id>/posts/<str:post_id>",
+  "handler": "user_post",
+  "file": "app.py"
+ },
+ {
+  "trace_id": "8ab7795ee52449eaa5a2d15ba0799270",
+  "method": "PUT",
+  "path": "/users/3/posts/9",
+  "status": 200,
+  "route": "/users/<str:user_id>/posts/<str:post_id>",
+  "handler": "user_post",
+  "file": "app.py"
+ },
+ {
+  "trace_id": "0dac81913e124f5cb2dbf0d7b9900c53",
+  "method": "GET",
+  "path": "/api/v1/items",
+  "status": 200,
+  "route": "/api/v1/items",
+  "handler": "list_items",
+  "file": "app.py"
+ },
+ {
+  "trace_id": "ccfa94ec1be242af8b29e19ae28f14e0",
+  "method": "POST",
+  "path": "/api/v1/items",
+  "status": 200,
+  "route": "/api/v1/items",
+  "handler": "list_items",
+  "file": "app.py"
+ },
+ {
+  "trace_id": "163856d1f39c4e008a617ba10e62cdc9",
+  "method": "GET",
+  "path": "/reports/2024/",
+  "status": 200,
+  "route": "/^reports/(?P<year>[0-9]{4})/$",
+  "handler": "legacy_report",
+  "file": "app.py"
+ },
+ {
+  "trace_id": "4463add8335941cebb0b8e46af6b3d2b",
+  "method": "GET",
+  "path": "/reports/2024",
+  "status": 404,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "16ce1f133e634ab6922bb1ae319c04b4",
+  "method": "GET",
+  "path": "/reports/24/",
+  "status": 404,
+  "route": null,
+  "handler": null,
+  "file": null
+ }
+]

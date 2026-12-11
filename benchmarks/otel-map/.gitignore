@@ -1,0 +1,17 @@
+node_modules/
+__pycache__/
+apps/gin_app/gin_app
+apps/aspnet_app/bin/
+apps/aspnet_app/obj/
+apps/spring_app/target/
+apps/*/vendor/
+apps/rails_app/vendor/
+apps/rails_app/.bundle/
+apps/echo_app/echo_app
+apps/sinatra_app/vendor/
+apps/sinatra_app/.bundle/
+apps/next_app/.next/
+apps/next_app/next-env.d.ts
+apps/laravel_app/.env
+apps/actix_app/target/
+apps/fiber_app/fiber_app

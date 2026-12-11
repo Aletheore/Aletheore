@@ -133,3 +133,21 @@ pub fn init(cfg: &mut web::ServiceConfig) {
     (tmp_path / "routes.rs").write_text(code)
     eps = map_api_endpoints(tmp_path)["endpoints"]
     assert [(e["path"], bool(e["note"])) for e in eps] == [("/list", True)]
+
+
+def test_a_resource_guard_names_the_method(tmp_path):
+    code = """
+use actix_web::{guard, web, App};
+fn app() {
+    App::new()
+        .service(web::resource("/users/{id}").guard(guard::Get()).to(get_user))
+        .service(web::resource("/multi").guard(guard::Any(guard::Get()).or(guard::Post())).to(multi))
+        .service(web::resource("/not-get").guard(guard::Not(guard::Get())).to(other))
+        .service(web::resource("/plain").to(plain));
+}
+"""
+    (tmp_path / "routes.rs").write_text(code)
+    eps = map_api_endpoints(tmp_path)["endpoints"]
+    assert sorted((e["method"] or "", e["path"]) for e in eps) == [
+        ("", "/not-get"), ("", "/plain"), ("GET", "/multi"), ("GET", "/users/{id}"), ("POST", "/multi"),
+    ]

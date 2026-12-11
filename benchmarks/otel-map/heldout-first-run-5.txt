@@ -1,0 +1,10 @@
+Held-out set 5 first run, before any miss was read (2026-12-08)
+commit: 69d9e351 (working tree)
+mapper: baseline
+falcon_app       requests=62 correct=62 wrong=0 missed=0 no_span=0 | wrong/mapped=0.0% | handler 0/37 (+0 unavailable)
+next_app         requests=62 correct=26 wrong=0 missed=33 no_span=3 | wrong/mapped=0.0% | handler 10/10 (+0 unavailable)
+tornado_app      requests=62 correct=35 wrong=0 missed=27 no_span=0 | wrong/mapped=0.0% | handler 0/10 (+0 unavailable)
+mapper: trace_evidence
+falcon_app       requests=62 correct=62 wrong=0 missed=0 no_span=0 | wrong/mapped=0.0% | handler 0/37 (+0 unavailable)
+next_app         requests=62 correct=29 wrong=26 missed=4 no_span=3 | wrong/mapped=66.7% | handler 13/13 (+0 unavailable)
+tornado_app      requests=62 correct=31 wrong=28 missed=3 no_span=0 | wrong/mapped=73.7% | handler 0/10 (+0 unavailable)

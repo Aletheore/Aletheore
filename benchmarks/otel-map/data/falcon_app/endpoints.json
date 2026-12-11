@@ -1,0 +1,102 @@
+[
+ {
+  "method": "GET",
+  "path": "/",
+  "framework": "falcon",
+  "file": "app.py",
+  "line": 83,
+  "handler": "Index",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/health",
+  "framework": "falcon",
+  "file": "app.py",
+  "line": 84,
+  "handler": "Health",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/users/me",
+  "framework": "falcon",
+  "file": "app.py",
+  "line": 85,
+  "handler": "Me",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/users/{user_id:int}",
+  "framework": "falcon",
+  "file": "app.py",
+  "line": 86,
+  "handler": "User",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/users/{user_id:int}/posts/{pid}",
+  "framework": "falcon",
+  "file": "app.py",
+  "line": 87,
+  "handler": "Post",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "DELETE",
+  "path": "/users/{user_id:int}/posts/{pid}",
+  "framework": "falcon",
+  "file": "app.py",
+  "line": 87,
+  "handler": "Post",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/files/{name:path}",
+  "framework": "falcon",
+  "file": "app.py",
+  "line": 88,
+  "handler": "File",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "POST",
+  "path": "/orders",
+  "framework": "falcon",
+  "file": "app.py",
+  "line": 89,
+  "handler": "Orders",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/items",
+  "framework": "falcon",
+  "file": "app.py",
+  "line": 90,
+  "handler": "Items",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/items/{item_id:int}",
+  "framework": "falcon",
+  "file": "app.py",
+  "line": 91,
+  "handler": "Item",
+  "unresolved": false,
+  "note": null
+ }
+]

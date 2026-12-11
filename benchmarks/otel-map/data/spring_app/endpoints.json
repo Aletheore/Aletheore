@@ -1,0 +1,102 @@
+[
+ {
+  "method": "GET",
+  "path": "/api/v1/items",
+  "framework": "spring_boot",
+  "file": "src/main/java/demo/ItemController.java",
+  "line": 13,
+  "handler": "listItems",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/items/{id}",
+  "framework": "spring_boot",
+  "file": "src/main/java/demo/ItemController.java",
+  "line": 16,
+  "handler": "getItem",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/",
+  "framework": "spring_boot",
+  "file": "src/main/java/demo/RootController.java",
+  "line": 11,
+  "handler": "index",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/health",
+  "framework": "spring_boot",
+  "file": "src/main/java/demo/RootController.java",
+  "line": 14,
+  "handler": "health",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "POST",
+  "path": "/orders",
+  "framework": "spring_boot",
+  "file": "src/main/java/demo/RootController.java",
+  "line": 17,
+  "handler": "createOrder",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/users/me",
+  "framework": "spring_boot",
+  "file": "src/main/java/demo/UserController.java",
+  "line": 12,
+  "handler": "me",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/users/{id}",
+  "framework": "spring_boot",
+  "file": "src/main/java/demo/UserController.java",
+  "line": 15,
+  "handler": "getUser",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/users/{uid}/posts/{pid}",
+  "framework": "spring_boot",
+  "file": "src/main/java/demo/UserController.java",
+  "line": 18,
+  "handler": "userPost",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "DELETE",
+  "path": "/users/{uid}/posts/{pid}",
+  "framework": "spring_boot",
+  "file": "src/main/java/demo/UserController.java",
+  "line": 18,
+  "handler": "userPost",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/files/{*name}",
+  "framework": "spring_boot",
+  "file": "src/main/java/demo/UserController.java",
+  "line": 23,
+  "handler": "getFile",
+  "unresolved": false,
+  "note": null
+ }
+]

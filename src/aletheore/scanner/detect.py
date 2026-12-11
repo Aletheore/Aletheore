@@ -381,6 +381,13 @@ def is_ignored_dir_name(name: str, rel_dir: str, tracked_dirs: frozenset | None 
     return not any(part in _SOURCE_TREE_PARTS for part in rel_dir.split("/"))
 
 
+def is_go_vendor_dir(dirpath: str, name: str, siblings) -> bool:
+    """True for a Go module's `vendor/` directory: `go mod vendor` writes `vendor/modules.txt` beside a `go.mod`. The directory
+    holds copies of third-party modules (often whole web frameworks), not the project's own source, and parsing it dominates the
+    scan time of a vendoring repository."""
+    return name == "vendor" and "go.mod" in siblings and os.path.isfile(os.path.join(dirpath, "vendor", "modules.txt"))
+
+
 def _iter_pruned_tree(repo_path: Path):
     """Single os.walk yielding (path, is_dir) for every file and directory
     under repo_path, pruning IGNORED_DIRS before descending.
@@ -393,7 +400,7 @@ def _iter_pruned_tree(repo_path: Path):
     """
     for dirpath, dirnames, filenames in os.walk(repo_path, followlinks=False):
         current_dir = Path(dirpath)
-        dirnames[:] = [d for d in dirnames if d not in IGNORED_DIRS]
+        dirnames[:] = [d for d in dirnames if d not in IGNORED_DIRS and not is_go_vendor_dir(dirpath, d, filenames)]
         for filename in filenames:
             yield current_dir / filename, False
         for dirname in dirnames:
