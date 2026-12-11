@@ -174,7 +174,9 @@ actual vocabulary using aletheore_list, aletheore_symbols or aletheore_locate be
 
 Use aletheore_ask once for repository-shape questions rather than walking every file. Inspect routed_to and confidence.
 On 'no clear match', continue without rephrasing the same question. Prefer direct import, symbol and source tools for
-known targets; reserve semantic retrieval for open-ended questions. Graph reach is resolved import reach, not proof
+known targets; reserve semantic retrieval for open-ended questions. When the user pastes a stack trace or error,
+call aletheore_runtime_error with it (and the commit it ran on, if known) before reading files; frames marked inferred or
+weak mean the code may have changed since the trace. Graph reach is resolved import reach, not proof
 that every runtime caller was found. Test matches are candidates, not executed tests or measured coverage. Ownership
 reflects Git history, not assigned responsibility. Unreferenced-code and security findings need investigation; absent
 findings or skipped scanners are not proof of safety. AI answers are interpretations to verify against source.
@@ -1658,7 +1660,7 @@ def _register_runtime_error_tool(mcp_instance: MCPServer, repo_path: Path) -> No
     @mcp_instance.tool(name="aletheore_runtime_error", annotations=READ_ONLY_ANNOTATIONS)
     @_guard_evidence_read_errors
     def aletheore_runtime_error(trace: str, commit: str = "") -> str:
-        """Map a stack trace (Python, Node, Java, Go) to this repo's functions, with a confidence per frame."""
+        """Use when given a stack trace: maps it to this repo's functions, with a confidence per frame."""
         from aletheore.runtime_resolve import CommitError, resolve_runtime_error
 
         try:
