@@ -1295,7 +1295,9 @@ async def test_aletheore_overview_reports_no_evidence_yet_as_an_error_not_a_cras
 
     result = await server.call_tool("aletheore_overview", {})
 
-    assert "run 'aletheore scan" in tool_result_body(result)["result"]["error"]
+    body = tool_result_body(result)["result"]
+    assert "run 'aletheore scan" in body["error"]
+    assert body["code"] == "no_scan"
 
 
 def make_repo_with_files(tmp_path: Path, files: dict[str, str]) -> Path:

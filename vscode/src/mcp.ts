@@ -18,11 +18,20 @@ export class AletheoreNotFoundError extends Error {
   }
 }
 
+/** Machine-readable error code the server returns when `.aletheore/air.json` is absent. */
+export const NO_SCAN_ERROR_CODE = 'no_scan';
+
+/** Exact message prefix from `read_evidence()` for servers predating `code: "no_scan"`. */
+export const NO_SCAN_ERROR_PREFIX = 'no evidence found at ';
+
 /** Raised when the server answers a tool call with `isError: true`. */
 export class McpToolError extends Error {
-  constructor(message: string) {
+  readonly code?: string;
+
+  constructor(message: string, code?: string) {
     super(message);
     this.name = 'McpToolError';
+    this.code = code;
   }
 }
 
@@ -82,6 +91,106 @@ export function decodeToolText<T = unknown>(text: string): T {
   return decoded as T;
 }
 
+/**
+ * Parses an MCP tool error payload. The server encodes failures with the same
+ * TOON envelope (`{"result": {"error": ..., "code": ...}}`); plain-text errors
+ * pass through unchanged.
+ */
+export function parseToolError(text: string, fallback: string): McpToolError {
+  if (!text) {
+    return new McpToolError(fallback);
+  }
+  try {
+    const decoded = decodeToolText<unknown>(text);
+    if (decoded && typeof decoded === 'object' && !Array.isArray(decoded)) {
+      const record = decoded as { error?: unknown; code?: unknown };
+      const message = typeof record.error === 'string' && record.error ? record.error : text;
+      const code = typeof record.code === 'string' && record.code ? record.code : undefined;
+      return new McpToolError(message, code);
+    }
+  } catch {
+    // Non-TOON error text: keep it as-is.
+  }
+  return new McpToolError(text);
+}
+
+/**
+ * True only when the server reported that the repository has no scan yet.
+ * Prefers the structured `code: "no_scan"` signal and falls back to the exact
+ * `read_evidence()` prefix for older servers, so unrelated errors mentioning
+ * "scan" or "evidence" are not misclassified as a missing scan.
+ */
+export function isNoScanToolError(error: unknown): boolean {
+  if (!(error instanceof McpToolError) || error instanceof McpTransportError) {
+    return false;
+  }
+  if (error.code !== undefined) {
+    return error.code === NO_SCAN_ERROR_CODE;
+  }
+  return error.message.startsWith(NO_SCAN_ERROR_PREFIX);
+}
+
+export interface McpClientLike {
+  readonly alive: boolean;
+  start(): Promise<void>;
+  dispose(): void;
+}
+
+/**
+ * Keeps one live MCP client per repository so switching between folders in a
+ * multi-root workspace does not dispose another folder's server or interrupt
+ * its in-flight requests.
+ */
+export class McpClientPool<T extends McpClientLike = McpClient> {
+  private readonly clients = new Map<string, T>();
+
+  constructor(private readonly create: (repoPath: string) => T) {}
+
+  async get(repoPath: string): Promise<T> {
+    const existing = this.clients.get(repoPath);
+    if (existing && existing.alive) {
+      await existing.start();
+      return existing;
+    }
+    if (existing) {
+      this.drop(repoPath, existing);
+    }
+    const fresh = this.create(repoPath);
+    this.clients.set(repoPath, fresh);
+    try {
+      await fresh.start();
+    } catch (error) {
+      if (this.clients.get(repoPath) === fresh) {
+        this.drop(repoPath, fresh);
+      }
+      throw error;
+    }
+    return fresh;
+  }
+
+  /** Drops and disposes one repository's client, optionally only if it matches `expected`. */
+  drop(repoPath: string, expected?: T): void {
+    const current = this.clients.get(repoPath);
+    if (!current || (expected && current !== expected)) {
+      return;
+    }
+    this.clients.delete(repoPath);
+    current.dispose();
+  }
+
+  /** Disposes every live client (called on extension deactivate). */
+  disposeAll(): void {
+    for (const client of this.clients.values()) {
+      client.dispose();
+    }
+    this.clients.clear();
+  }
+
+  get size(): number {
+    return this.clients.size;
+  }
+}
+
 export class McpClient {
   private child: ChildProcessWithoutNullStreams | undefined;
   private reader: Interface | undefined;
@@ -123,7 +232,7 @@ export class McpClient {
     const result = response.result || {};
     const text = result.content?.find((item) => typeof item.text === 'string')?.text ?? '';
     if (result.isError) {
-      throw new McpToolError(text || `tool ${name} failed`);
+      throw parseToolError(text, `tool ${name} failed`);
     }
     if (!text) {
       return undefined as T;
