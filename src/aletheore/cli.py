@@ -455,6 +455,7 @@ _COMMAND_SUMMARIES = [
     ("dashboard", "a live local web UI over the same evidence"),
     ("healthcheck", "GET-only live check of mapped API endpoints"),
     ("ingest-traces", "map OpenTelemetry trace files onto endpoints and symbols"),
+    ("impact", "what a change to a symbol, a file or the working-tree diff reaches: callers, endpoints, tests, risk"),
     ("watch", "re-scan and re-index automatically as files change"),
     ("init", "scaffold a repository-local .aletheore.json config file"),
     ("hook", "commands for coding-agent hooks (read guard)"),
@@ -480,7 +481,7 @@ _COMMAND_DESCRIPTIONS = dict(_COMMAND_SUMMARIES + _PICKER_ONLY_SUMMARIES)
 _COMMAND_GROUPS = [
     (
         "Scan and explore",
-        ["scan", "demo", "index", "query", "locate", "usages", "dependents", "tests-for", "cycles", "diff", "verify", "healthcheck", "ingest-traces"],
+        ["scan", "demo", "index", "query", "locate", "usages", "dependents", "tests-for", "cycles", "diff", "verify", "healthcheck", "ingest-traces", "impact"],
     ),
     ("Agents and skills", ["mcp", "mcp-install", "audit", "hallbook", "skill-hub", "hook", "tokens", "shield", "council"]),
     ("Dashboard and watch", ["dashboard", "watch", "init"]),
@@ -2329,6 +2330,7 @@ _COMMAND_PROMPTS = {
     "dependents": ["File to find dependents of"],
     "tests-for": ["File to find candidate tests for"],
     "ingest-traces": ["OTLP trace file (JSON or protobuf) or directory (run `aletheore scan` first)"],
+    "impact": ["File, or FILE:SYMBOL, to trace (run `aletheore scan` first); none with --diff"],
 }
 _COMMAND_HELP = ("mcp", "council")
 
@@ -3290,6 +3292,89 @@ def cycles(
     evidence = _load_evidence_or_exit(repo)
     _warn_unmatched_under(evidence, under)
     print(cycles_report(evidence, repo, exclude, under))
+
+
+def _print_impact(result: dict) -> None:
+    """The change-impact result as readable text: what changed, who is reached, what the answer cannot see."""
+    if result.get("message"):
+        print(result["message"])
+    print(f"changed ({len(result['changed'])}):")
+    for seed in result["changed"]:
+        where = f"{seed['file']}:{seed['symbol']}" if seed["symbol"] else seed["file"]
+        lines = f" lines {seed['lines'][0]}-{seed['lines'][1]}" if seed.get("lines") else ""
+        print(f"  {seed['kind']:9} {where}{lines}")
+    walk = result["callers"]
+    print(f"callers ({walk['total_found']} found, depth reached {walk['depth_reached']}"
+          f"{', more beyond the depth' if walk['depth_capped'] else ''}{', list cut' if walk['truncated'] else ''}):")
+    for caller in walk["callers"]:
+        print(f"  depth {caller['depth']}  {caller['file']}:{caller['symbol']}  (call at {caller['call_site']}) [{caller['confidence']}]")
+    if result["endpoints"]:
+        print("endpoints affected:")
+        for endpoint in result["endpoints"]:
+            traffic = endpoint.get("observed_traffic") or {}
+            seen = f"  [observed: {traffic['spans']} spans]" if traffic.get("observed") else ""
+            mapped = "" if endpoint["handler_mapped"] else "  [handler not mapped]"
+            print(f"  {endpoint['method']} {endpoint['path']}  {endpoint['file']} {endpoint['handler']}  via {endpoint['via']}{seen}{mapped}")
+    tests = result["tests"]
+    if tests["by_call_path"] or tests["candidates"] or tests["untested"]:
+        print("tests:")
+        for test in tests["by_call_path"]:
+            print(f"  reaches it   {test['file']}:{test['symbol']}  (depth {test['depth']})")
+        for test in tests["candidates"]:
+            print(f"  candidate    {test['file']}  ({test['basis']})")
+        for item in tests["untested"]:
+            print(f"  no test      {item['file']}:{item['symbol']}  ({item['kind']})")
+    if result["importers"]:
+        print("importers (imports a changed file; not shown to call it):")
+        for item in result["importers"]:
+            print(f"  {item['file']}  (imports {item['imports']})")
+    if result["signature_changes"]:
+        print("signature changes (incompatible):")
+        for item in result["signature_changes"]:
+            print(f"  {item['file']}:{item['function']}  {item['old_params']} -> {item['new_params']}")
+    risk = result["risk"]
+    print(f"risk: {risk['level']}")
+    for reason in risk["reasons"]:
+        print(f"  - [{reason['tier']}] {reason['text']}")
+    print("limits:")
+    for line in result["limits"]:
+        print(f"  - {line}")
+
+
+@app.command(
+    name="impact",
+    help=(
+        "what a change reaches: callers (transitively), affected endpoints, tests that reach it and symbols no test reaches, "
+        "incompatible signature changes, a risk level with its reasons, and what the call graph could not see. "
+        "e.g. aletheore impact src/app/billing.py:Billing.charge   or   aletheore impact --diff"
+    ),
+)
+def impact(
+    targets: Optional[list[str]] = typer.Argument(None, help="FILE or FILE:SYMBOL as in the scan; omit with --diff"),
+    path_option: Optional[str] = _PATH_OPTION,
+    diff: bool = typer.Option(False, "--diff", help="trace the change in the working tree (against HEAD), or against --base"),
+    base: Optional[str] = typer.Option(None, "--base", help="with --diff: compare BASE...HEAD instead of the working tree"),
+    depth: int = typer.Option(3, "--depth", min=1, max=10, help="how many caller hops to follow"),
+    limit: int = typer.Option(200, "--limit", min=1, help="most callers to list (the total is always counted)"),
+    as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON instead of the text report"),
+) -> None:
+    from aletheore.change_impact import ImpactError, change_impact
+    from aletheore.diff_symbols import DiffError, git_changes
+
+    repo = Path(_resolve_path(".", path_option)).resolve()
+    evidence = _load_evidence_or_exit(repo)
+    try:
+        if base is not None and not diff:
+            raise ImpactError("--base only applies with --diff")
+        changes = git_changes(repo, base) if diff else None
+        result = change_impact(evidence, repo, targets=targets or (), changes=changes, base_ref=base, depth=depth, limit=limit)
+    except (ImpactError, DiffError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        raise typer.Exit(code=1)
+    if as_json:
+        typer.echo(json.dumps(result, ensure_ascii=False))
+    else:
+        _print_impact(result)
 
 
 @app.command(
