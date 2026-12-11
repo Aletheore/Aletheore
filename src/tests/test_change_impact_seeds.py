@@ -260,3 +260,30 @@ def test_the_mapping_matches_a_per_line_reference_on_random_nested_layouts(tmp_p
         assert {s.symbol for s in seeds if s.symbol} == expected_touched, (trial, functions, hunk)
         outside = [s.lines for s in seeds if s.kind == "new_code"]
         assert outside == ([(min(expected_outside), max(expected_outside))] if expected_outside else []), (trial, functions, hunk)
+
+
+# ---- a target whose path contains a colon ----
+
+def test_a_path_that_contains_a_colon_is_found_whole_and_with_a_symbol(tmp_path):
+    odd = _module("weird:name/mod.py", [_fn("go", 1, 4)])
+    ev = _evidence([odd])
+
+    whole, _ = resolve_seeds(ev, tmp_path, targets=["weird:name/mod.py"])
+    with_symbol, _ = resolve_seeds(ev, tmp_path, targets=["weird:name/mod.py:go"])
+
+    assert (whole[0].kind, whole[0].file) == ("file", "weird:name/mod.py")
+    assert [(s.file, s.symbol) for s in with_symbol] == [("weird:name/mod.py", "go")]
+
+
+def test_the_longest_known_path_wins_when_two_split_points_are_possible(tmp_path):
+    short = _module("a.py", [_fn("b", 1, 2)])
+    long_ = _module("a.py:b", [_fn("c", 1, 2)])
+
+    seeds, _ = resolve_seeds(_evidence([short, long_]), tmp_path, targets=["a.py:b:c"])
+
+    assert [(s.file, s.symbol) for s in seeds] == [("a.py:b", "c")]
+
+
+def test_an_unknown_target_with_colons_is_named_whole_in_the_error(tmp_path):
+    with pytest.raises(ImpactError, match=r"x:y:z\.py"):
+        resolve_seeds(_evidence([A]), tmp_path, targets=["x:y:z.py"])

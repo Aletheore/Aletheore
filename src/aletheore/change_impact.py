@@ -106,10 +106,22 @@ def scan_side(evidence: dict, repo: Path, change: FileChange, *, base_commit: st
 
 # ---------------------------------------------------------------- seeds
 
+def _split_target(raw: str, modules: dict[str, dict]) -> tuple[str, str]:
+    """`FILE` or `FILE:SYMBOL`, where FILE may itself contain colons: the longest prefix that is a file in the scan wins. A
+    target that matches no file comes back whole, so the error names exactly what was typed."""
+    target = raw.replace("\\", "/")
+    if target in modules:
+        return target, ""
+    for position in reversed([i for i, ch in enumerate(target) if ch == ":"]):
+        if target[:position] in modules:
+            return target[:position], target[position + 1:]
+    return target, ""
+
+
 def _target_seeds(modules: dict[str, dict], targets: Sequence[str]) -> list[Seed]:
     seeds: list[Seed] = []
     for target in targets:
-        file, _, symbol = target.replace("\\", "/").partition(":")
+        file, symbol = _split_target(target, modules)
         module = modules.get(file)
         if module is None:
             raise ImpactError(f"{file}: not in the scan (is the path relative to the repository, and has `aletheore scan` run?)")
