@@ -35,7 +35,7 @@ def _build(repo_path, languages, csharp_defines) -> CallGraph:
 
     repo = Path(repo_path).resolve()
     graph = CallGraph()
-    wanted = set(languages) if languages else {"python", "go", "typescript", "java", "csharp", "rust", "c", "cpp", "kotlin", "swift", "php"}
+    wanted = set(languages) if languages else {"python", "go", "typescript", "java", "csharp", "rust", "c", "cpp", "kotlin", "swift", "php", "ruby"}
     steps = [
         ("python", {"python"}, "python", "extract_python"),
         ("go", {"go"}, "go", "extract_go"),
@@ -48,6 +48,7 @@ def _build(repo_path, languages, csharp_defines) -> CallGraph:
         ("kotlin", {"kotlin"}, "kotlin", "extract_kotlin"),
         ("swift", {"swift"}, "swift", "extract_swift"),
         ("php", {"php"}, "php", "extract_php"),
+        ("ruby", {"ruby"}, "ruby", "extract_ruby"),
     ]
     for language, triggers, module_name, function_name in steps:
         if not wanted & triggers:
