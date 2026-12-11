@@ -59,11 +59,11 @@ function PlanCard({ plan, price, priceNote, interval }: { plan: Plan; price: str
   return (
     <article
       data-tier={plan.id === "community" ? undefined : plan.id}
-      className={cn("flex flex-col border bg-raised p-6", plan.flagship ? "border-ink shadow-[6px_6px_0_0_var(--color-line-strong)]" : "border-line")}
+      className={cn("flex flex-col border bg-raised p-6", plan.flagship ? "plan-flagship" : "border-line")}
     >
       <h2 className="font-display text-[13px] font-semibold uppercase tracking-[0.04em] text-stamp">{plan.name}</h2>
       <p className="mt-3 flex items-baseline gap-1.5 font-display">
-        <span className="price-now text-[38px] font-bold tabular-nums leading-none">{price}</span>
+        <span key={price} className="price-now price-roll text-[38px] font-bold tabular-nums leading-none">{price}</span>
         <span className="text-[13px] text-faint">{priceNote}</span>
       </p>
       <p className="mt-3 text-[13.5px] leading-[1.6] text-muted">{plan.desc}</p>
@@ -135,10 +135,10 @@ export function PlanCards() {
               onClick={() => setInterval(v)}
               className={cn(
                 "px-4 py-1.5 font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-stamp",
-                interval === v ? "bg-ink text-paper" : "text-muted hover:text-ink",
+                interval === v ? "bg-accent text-on-accent" : "text-muted hover:text-ink",
               )}
             >
-              {v === "month" ? "Monthly" : (<>Yearly <span className={cn("ml-1", interval === v ? "text-paper/80" : "text-stamp")}>2 months free</span></>)}
+              {v === "month" ? "Monthly" : (<>Yearly <span className={cn("ml-1", interval === v ? "text-on-accent/80" : "text-stamp")}>2 months free</span></>)}
             </button>
           ))}
         </div>

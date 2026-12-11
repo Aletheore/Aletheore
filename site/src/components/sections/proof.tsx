@@ -2,6 +2,7 @@ import Link from "next/link";
 import { prefetchFor } from "@/data/site-links";
 import { Counter } from "@/components/site/counter";
 import { Badge } from "@/components/ui/badge";
+import { ScaleLadder, TokenBars } from "./proof-bars";
 import { home } from "@/content/home";
 
 export function Proof() {
@@ -24,6 +25,12 @@ export function Proof() {
           </article>
         ))}
       </div>
+      <ScaleLadder
+        rows={[
+          ...p.repos.map((r) => ({ name: r.name, value: (r.stats.find(([l]) => l === "modules") ?? ["", "0"])[1] as string })),
+          { name: "Linux", value: p.linux.stats.find((x) => x.label === "Files parsed")!.value },
+        ]}
+      />
       <div className="crop-marks mt-12 border border-line bg-raised p-7">
         <p className="eyebrow eyebrow--section mb-2">{p.linux.eyebrow}</p>
         <h3 className="font-display text-2xl font-bold">{p.linux.title}</h3>
@@ -38,6 +45,7 @@ export function Proof() {
         <div className="mt-5 flex gap-10">
           {p.toon.stats.map((s) => (<div key={s.label}><div className="font-display text-[34px] font-bold tabular-nums text-stamp"><Counter value={s.value} /></div><div className="text-[12px] text-muted">{s.label}</div></div>))}
         </div>
+        <TokenBars saved={parseFloat(p.toon.stats[0].value)} />
         <p className="mt-6 text-[13.5px] text-muted">
           How it measures up against a real competitor, wins and losses both: <Link prefetch={prefetchFor(p.benchmarks.href)} href={p.benchmarks.href} className="text-ink underline">{p.benchmarks.label} &rarr;</Link>
         </p>

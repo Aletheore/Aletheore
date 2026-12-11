@@ -1,15 +1,12 @@
 import { Button } from "@/components/ui/button";
-import { evidenceChain } from "@/data/evidence-chain";
-import { graphData as graph } from "@/data/graph";
 import { getStartedHref, installGitHubAppHref } from "@/data/site-links";
-import { GraphCanvas } from "./graph-canvas";
+import { EvidenceHub } from "./evidence-hub";
 
 export function Hero() {
-  const [endpoint, handler, symbol, owner, touched] = evidenceChain.steps;
   return (
     <section className="mx-auto grid max-w-[1080px] items-center gap-8 px-8 pb-10 pt-14 md:grid-cols-[1.05fr_0.95fr] md:pt-16">
       <div>
-        <p className="eyebrow mb-3">Evidence-driven code intelligence</p>
+        <p className="eyebrow mb-3"><span className="live-dot" aria-hidden="true" />Evidence-driven code intelligence</p>
         <h1 className="text-balance font-display text-[clamp(30px,4.4vw,46px)] font-bold leading-[1.06] tracking-[-0.02em]">
           AI code intelligence that has to <span className="text-stamp">show its work.</span>
         </h1>
@@ -33,26 +30,7 @@ export function Hero() {
         </p>
       </div>
       <div className="relative">
-        <GraphCanvas
-          graph={graph}
-          interactive
-          staticSrc="/hero-graph-static.svg"
-          alt="Dependency graph of the Aletheore repository, drawn as a rotating wireframe"
-        />
-        <aside
-          aria-label="A real resolved path from a historical Aletheore repository scan"
-          className="crop-marks absolute bottom-2 left-0 w-[min(100%,300px)] border border-line bg-raised/95 p-4 shadow-[0_18px_40px_rgba(0,0,0,0.5)] md:-left-6"
-        >
-          <p className="eyebrow mb-2">Resolved to code</p>
-          <p className="font-display text-[13px] font-semibold">{endpoint.value}</p>
-          <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[12px]">
-            <dt className="text-faint">handled by</dt><dd className="font-display">{handler.value}</dd>
-            <dt className="text-faint">symbol</dt><dd className="font-display">{symbol.value}</dd>
-            <dt className="text-faint">owner</dt><dd className="font-display">{owner.value}</dd>
-            <dt className="text-faint">commit</dt><dd className="font-display">{touched.value}</dd>
-          </dl>
-          <p className="mt-2 text-[10.5px] text-faint">From a historical scan of Aletheore&apos;s repository.</p>
-        </aside>
+        <EvidenceHub />
       </div>
     </section>
   );
