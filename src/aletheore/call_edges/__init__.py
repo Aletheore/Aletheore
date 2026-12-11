@@ -47,7 +47,8 @@ def _build(repo_path, languages, csharp_defines) -> CallGraph:
         ("cpp", {"cpp"}, "cpp", "extract_cpp"),
         ("kotlin", {"kotlin"}, "kotlin", "extract_kotlin"),
         ("swift", {"swift"}, "swift", "extract_swift"),
-        ("php", {"php", "ruby"}, "php", "extract_php"),
+        ("php", {"php"}, "php", "extract_php"),
+        ("ruby", {"ruby"}, "ruby", "extract_ruby"),
     ]
     for language, triggers, module_name, function_name in steps:
         if not wanted & triggers:
