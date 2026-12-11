@@ -122,14 +122,16 @@ def test_source_line_that_is_gone_is_weak(tmp_path):
     assert "differs" in res["suggestion"]
 
 
-def test_a_matching_source_line_outranks_an_unknown_function_name(tmp_path):
-    # the scanner may not list a nested function; the unchanged source line is the stronger evidence
+def test_a_matching_source_line_keeps_the_answer_but_says_the_name_did_not_match(tmp_path):
+    # the scanner may not list a nested function: the unchanged source line keeps the answer (not weak), but it cannot be
+    # told apart from a rename, so it is inferred and the note says why
     repo = _repo(tmp_path, "def outer():\n    def wrapper():\n        return fn()\n")
     ev = _evidence([_module("a.py", [("outer", 1, 3)])], repo, scanned_at="2999-01-01T00:00:00+00:00")
 
     [res] = resolve_frames(ev, [_frame("/x/a.py", 3, "wrapper", source="return fn()")])
 
-    assert (res["symbol"], res["confidence"]) == ("outer", "exact")
+    assert (res["symbol"], res["confidence"]) == ("outer", "inferred")
+    assert "wrapper" in res["suggestion"] and "nested" in res["suggestion"]
 
 
 def test_parser_keeps_the_printed_source_line():
@@ -274,3 +276,67 @@ def test_a_method_name_taken_from_the_trace_must_still_be_in_the_class(tmp_path)
 
     assert gone["confidence"] == "weak" and "sum" in gone["suggestion"]
     assert (still_there["symbol"], still_there["confidence"]) == ("sum", "inferred")
+
+
+def test_a_matching_source_line_does_not_hide_that_the_function_is_not_the_one_the_trace_named(tmp_path):
+    repo = _repo(tmp_path, "def renamed():\n    return 1 / 0\n")
+    ev = _evidence([_module("a.py", [("renamed", 1, 2)])], repo, scanned_at="2999-01-01T00:00:00+00:00")
+
+    [res] = resolve_frames(ev, [_frame("/x/a.py", 2, "original", source="return 1 / 0")])
+
+    assert (res["symbol"], res["confidence"]) == ("renamed", "inferred")
+    assert "original" in res["suggestion"]
+
+
+def test_a_git_failure_is_an_error_not_a_changed_file(git_repo, monkeypatch):
+    sha = _git(git_repo, "rev-parse", "HEAD")
+    ev = _evidence([_module("a.py", [("f", 1, 2)])], git_repo, scanned_at="2999-01-01T00:00:00+00:00")
+    real = subprocess.run
+
+    def broken(cmd, *a, **k):
+        if "diff" in cmd:
+            return subprocess.CompletedProcess(cmd, 128, "", "fatal: detected dubious ownership")
+        return real(cmd, *a, **k)
+
+    monkeypatch.setattr("aletheore.runtime_resolve.subprocess.run", broken)
+
+    with pytest.raises(CommitError, match="dubious ownership"):
+        resolve_frames(ev, [_frame("/x/a.py", 2, "f")], commit=sha)
+
+
+@pytest.mark.parametrize("body,expected", [
+    ("class Cart {\n  // sum was removed\n  other() {\n    return 1;\n  }\n}\n", "weak"),          # only a comment names it
+    ("class Cart {\n  other() {\n    this.sum();\n    return 1;\n  }\n}\n", "weak"),              # only a call names it
+    ("class Cart {\n  async sum() {\n    return 1;\n  }\n}\n", "inferred"),                       # a definition
+    ("class Cart {\n  sum = () => {\n    return 1;\n  }\n}\n", "inferred"),                      # an arrow property
+])
+def test_a_method_taken_from_the_trace_must_be_defined_in_the_class_not_just_mentioned(tmp_path, body, expected):
+    (tmp_path / "cart.js").write_text(body)
+    last = len(body.splitlines())
+    ev = {"repository": {"modules": [{"path": "cart.js", "symbols": {"functions": [], "classes": [{"name": "Cart", "start_line": 1, "end_line": last}]}}]},
+          "scanned_at": "2999-01-01T00:00:00+00:00", "repo_path": str(tmp_path)}
+
+    [res] = resolve_frames(ev, [_frame("/x/cart.js", 3, "Cart.sum")])
+
+    assert res["confidence"] == expected
+
+
+def test_the_modified_after_scan_check_runs_once_per_file(tmp_path, monkeypatch):
+    repo = _repo(tmp_path, "def f():\n    pass\n")
+    ev = _evidence([_module("a.py", [("f", 1, 2)])], repo, scanned_at="2000-01-01T00:00:00+00:00")
+    calls = []
+    import aletheore.code_locator as locator
+    real = locator._files_changed_since_scan
+    monkeypatch.setattr("aletheore.runtime_resolve._files_changed_since_scan", lambda *a: calls.append(a) or real(*a))
+
+    resolve_frames(ev, [_frame("/x/a.py", 2, "f")] * 5)
+
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("commit", ["--output=/tmp/x", "-1", "a b", "", "abc\x00def"])
+def test_a_commit_that_looks_like_a_git_option_is_refused(git_repo, commit):
+    ev = _evidence([_module("a.py", [("f", 1, 2)])], git_repo)
+
+    with pytest.raises(CommitError):
+        resolve_runtime_error(ev, 'Traceback (most recent call last):\n  File "/a.py", line 2, in f\nValueError: x\n', commit=commit)

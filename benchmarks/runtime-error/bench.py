@@ -11,7 +11,7 @@ import argparse
 import json
 import re
 import shutil
-import subprocess
+import subprocess  # nosec B404 - runs the benchmark programs and git with literal argument lists, never a shell
 import sys
 import tempfile
 import time
@@ -24,6 +24,7 @@ from typer.testing import CliRunner  # noqa: E402
 
 from aletheore.cli import app  # noqa: E402
 from aletheore.evidence import load_evidence  # noqa: E402
+from aletheore.git_exec import git_executable  # noqa: E402
 from aletheore.runtime_resolve import resolve_runtime_error  # noqa: E402
 
 
@@ -45,22 +46,25 @@ def _run(scenario, root: Path) -> tuple[str, str]:
     env = {"PATH": __import__("os").environ["PATH"], "HOME": str(root), "GOFLAGS": "-mod=mod", "GOCACHE": str(root.parent / "gocache"),
            "GOPATH": str(root.parent / "gopath"), "GOTOOLCHAIN": "local", "PYTHONDONTWRITEBYTECODE": "1", **scenario.env}
     if scenario.build:
-        built = subprocess.run(scenario.build, cwd=root, capture_output=True, text=True, env=env)
+        built = subprocess.run(scenario.build, cwd=root, capture_output=True, text=True, env=env)  # nosec B603 B607 - the scenario's own build command, a literal list in scenarios.py
         if built.returncode != 0:
             return "", f"BUILD FAILED: {built.stderr[:300]}"
     cmd = [sys.executable if c == "{python}" else c for c in scenario.run]
-    done = subprocess.run(cmd, cwd=root, capture_output=True, text=True, env=env, timeout=120)
+    done = subprocess.run(cmd, cwd=root, capture_output=True, text=True, env=env, timeout=120)  # nosec B603 B607 - the scenario's own program, a literal list in scenarios.py
     return (done.stdout + "\n" + done.stderr if scenario.both else done.stderr), ""
 
 
-def _variants(trace: str, root: Path) -> dict[str, str]:
+def _variants(trace: str, root: Path, scenario=None) -> dict[str, str]:
     prefix = str(root)
     out = {"native": trace, "linux-ci": trace.replace(prefix, "/home/ci/build")}
 
     def to_windows(match):
         return "C:\\build" + match.group(1).replace("/", "\\")
 
-    out["windows"] = re.sub(re.escape(prefix) + r"((?:/[^\s:()\"'\]]+)+)", to_windows, trace)
+    windows = trace
+    for rel in sorted(getattr(scenario, "files", {}), key=len, reverse=True):  # exact repo paths first: they may hold spaces
+        windows = windows.replace(f"{prefix}/{rel}", "C:\\build\\" + rel.replace("/", "\\"))
+    out["windows"] = re.sub(re.escape(prefix) + r"((?:/[^\s:()\"'\]]+)+)", to_windows, windows)
     stamp = "2026-12-11T10:00:01Z app[web.1]: "
     out["log-prefixed"] = "\n".join(stamp + line for line in trace.splitlines())
     out["json-escaped"] = json.dumps(trace)[1:-1]
@@ -126,8 +130,8 @@ COMMENT = {".py": "#", ".js": "//", ".mjs": "//", ".java": "//", ".go": "//", ".
 
 
 def _git(root: Path, *args: str) -> str:
-    return subprocess.run(["git", "-C", str(root), "-c", "user.email=b@b", "-c", "user.name=b", *args],
-                          capture_output=True, text=True, check=True).stdout.strip()
+    return subprocess.run([git_executable(), "-C", str(root), "-c", "user.email=b@b", "-c", "user.name=b", *args],  # nosec B603 - absolute git, literal arguments
+                          capture_output=True, text=True, encoding="utf-8", check=True).stdout.strip()
 
 
 def _apply_drift(kind: str, scenario, target: Path, truth) -> None:
@@ -224,7 +228,7 @@ def main() -> int:
             rows.append({"id": scenario.id, "lang": scenario.lang, "supported": scenario.supported, "error": f"scan failed: {scanned.output[-200:]}"})
             continue
         evidence = load_evidence(root)
-        for variant, text in _variants(stderr, root).items():
+        for variant, text in _variants(stderr, root, scenario).items():
             prefixes = ["C:\\build"] if variant == "windows" else (["/home/ci/build"] if variant == "linux-ci" else [str(root)])
             row = _score(scenario, evidence, text, root, prefixes)
             rows.append({"id": scenario.id, "lang": scenario.lang, "supported": scenario.supported, "variant": variant,

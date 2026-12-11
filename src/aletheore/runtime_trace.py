@@ -13,16 +13,26 @@ _MAX_LINES = 50_000
 _MAX_LINE_CHARS = 2_000
 
 _PYTHON = re.compile(r'^\s*File "(?P<file>[^"]+)", line (?P<line>\d+)(?:, in (?P<fn>\S+))?')
-_NODE = re.compile(
-    r"^\s*at (?:(?P<fn>.+?) \()?(?P<file>(?:file://)?(?:/?[A-Za-z]:)?[^():]+?):(?P<line>\d+):\d+\)?\s*$"
-)
+_NODE_WITH_NAME = re.compile(r"^\s*at (?P<fn>.+?) \((?P<file>.+?):(?P<line>\d+)(?::\d+)?\)\s*$")
+_NODE_BARE = re.compile(r"^\s*at (?P<file>\S.*?):(?P<line>\d+)(?::\d+)?\s*$")
+
+
+class _NodeMatcher:
+    """V8 frames: `at fn (path:line:col)` or `at path:line:col`; the path may hold spaces and parentheses."""
+
+    @staticmethod
+    def match(line: str):
+        return _NODE_WITH_NAME.match(line) or _NODE_BARE.match(line)
+
+
+_NODE = _NodeMatcher()
 _JAVA = re.compile(r"^\s*at (?P<fn>[\w$.<>/]+)\((?P<file>[\w$.\-]+\.(?:java|kt|scala|groovy)):(?P<line>\d+)\)")
 _GO_FILE = re.compile(r"^\s+(?P<file>(?:[A-Za-z]:)?[^\s:]+\.go):(?P<line>\d+)")
 _GO_FUNC = re.compile(r"^[^\s\[].*\)$")
 _GO_GOROUTINE = re.compile(r"^goroutine \d+ (?:gp=\S+ m=\S+ mp=\S+ )?\[(?P<state>[^\]]*)\]:")
 _GO_NAME = re.compile(r"[\w./*()\[\]\-]+")  # a Go function name has no spaces: "main.(*Server).Handle"
 _GO_NOT_FUNC = ("goroutine ", "panic:", "created by ", "exit status", "fatal error", "Traceback")
-_PYTEST_FRAME = re.compile(r"^(?P<file>[^\s:][^:]*\.py):(?P<line>\d+): ?(?P<rest>.*)$")
+_PYTEST_FRAME = re.compile(r"^(?P<file>(?:[A-Za-z]:)?[^\s:][^:]*\.py):(?P<line>\d+): ?(?P<rest>.*)$")
 _PYTEST_IN = re.compile(r"^in (?P<fn>\S+)$")
 _PYTEST_FOOTER = re.compile(r"^[A-Za-z_][\w.]*$")
 _PYTEST_E = re.compile(r"^E\s+(?P<type>[A-Za-z_][\w.]*)(?::\s?(?P<value>.*))?$")
@@ -61,17 +71,52 @@ _LOG_PREFIX = re.compile(
 )
 
 
-def _unescape(text: str) -> str:
-    """A trace pasted from a JSON log field: one line with literal \\n and \\"."""
-    if "\n" in text or "\\n" not in text:
-        return text
-    try:
-        import json
+_ESCAPES = (("\\n", "\n"), ("\\t", "\t"), ('\\"', '"'), ("\\\\", "\\"))
 
-        decoded = json.loads('"' + text.strip().strip('"') + '"')
-        return decoded if isinstance(decoded, str) else text
+
+def _decode_escaped_line(line: str) -> str:
+    """One line holding a JSON-escaped trace, alone, as a quoted value, or inside a JSON log object."""
+    import json
+
+    stripped = line.strip()
+    if stripped.startswith("{"):
+        try:
+            strings: list[str] = []
+
+            def collect(value):
+                if isinstance(value, str):
+                    strings.append(value)
+                elif isinstance(value, dict):
+                    for item in value.values():
+                        collect(item)
+                elif isinstance(value, list):
+                    for item in value:
+                        collect(item)
+
+            collect(json.loads(stripped))
+            with_breaks = [v for v in strings if "\n" in v]
+            if with_breaks:
+                return max(with_breaks, key=len)
+        except ValueError:
+            pass
+    body = stripped[1:-1] if len(stripped) >= 2 and stripped[0] == '"' and stripped[-1] == '"' else line
+    try:
+        decoded = json.loads('"' + body + '"')
+        if isinstance(decoded, str):
+            return decoded
     except ValueError:
-        return text.replace("\\n", "\n").replace("\\t", "\t").replace('\\"', '"')
+        pass
+    for escaped, plain in _ESCAPES:
+        body = body.replace(escaped, plain)
+    return body
+
+
+def _unescape(text: str) -> str:
+    """A trace pasted from a JSON log field has literal \\n instead of line breaks. Each real line that carries
+    them is decoded on its own, so a log with real line breaks around an escaped trace still reads."""
+    if "\\n" not in text:
+        return text
+    return "\n".join(_decode_escaped_line(line) if "\\n" in line else line for line in text.split("\n"))
 
 
 def _strip_log_prefix(lines: list[str]) -> list[str]:

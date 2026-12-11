@@ -7,11 +7,12 @@ caller names). Each downgrades the answer and says why; none ever raises confide
 """
 
 import re
-import subprocess
+import subprocess  # nosec B404 - runs git with a literal argument list, never a shell
 from pathlib import Path
 
-from aletheore.code_locator import _innermost, _symbols_of
+from aletheore.code_locator import _files_changed_since_scan, _innermost, _symbols_of
 from aletheore.evidence_resolution import normalize_resolution
+from aletheore.git_exec import git_executable
 from aletheore.trace_evidence.mapper import _same_file
 
 _JVM_EXTENSIONS = (".java", ".kt", ".scala", ".groovy")
@@ -78,6 +79,21 @@ def _checked_name(frame: dict) -> str | None:
     return name
 
 
+_MODIFIERS = r"(?:(?:public|private|protected|static|final|abstract|async|override|get|set|function|fun|func|def)\s+|\*\s*)*"
+
+
+def _defines(name: str, lines: list[str]) -> bool:
+    """A line that declares `name` as a method or property, not one that only mentions or calls it."""
+    escaped = re.escape(name)
+    declaration = re.compile(
+        rf"^\s*def\s+(?:self\.|\w+\.)?{escaped}\b"  # Ruby, Python
+        rf"|^\s*{_MODIFIERS}(?:[\w<>\[\],?]+\s+)?{escaped}\s*\([^;]*$"  # JS/TS/Java/C#/Kotlin: not a `call();` statement
+        rf"|^\s*{_MODIFIERS}{escaped}\s*=\s*(?:async\s*)?(?:\([^)]*\)|\w+)\s*=>"  # arrow property
+        rf"|^\s*{_MODIFIERS}{escaped}\s*=\s*(?:async\s*)?function\b"
+    )
+    return any(declaration.match(line) for line in lines)
+
+
 class _Resolver:
     def __init__(self, evidence: dict, commit: str | None):
         self.modules = ((evidence or {}).get("repository") or {}).get("modules") or []
@@ -86,14 +102,20 @@ class _Resolver:
         self.commit = commit
         self._lines: dict[str, list[str] | None] = {}
         self._changed: dict[str, bool] = {}
+        self._modified: dict[str, bool] = {}
         if commit is not None:
             self._check_commit(commit)
 
     # -- commit ------------------------------------------------------------
     def _git(self, *args: str) -> subprocess.CompletedProcess:
-        return subprocess.run(["git", "-C", str(self.repo), *args], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
+        return subprocess.run(  # nosec B603 - git_executable() is an absolute path; the arguments are literals plus a validated commit
+            [git_executable(), "-C", str(self.repo), *args],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
+        )
 
     def _check_commit(self, commit: str) -> None:
+        if not commit or commit.startswith("-") or any(c.isspace() or c == "\0" for c in commit):
+            raise CommitError(f"{commit!r} is not a commit: give a commit id or a ref name")
         if self.repo is None or not self.repo.is_dir():
             raise CommitError("the scan does not record where the repository is, so a commit cannot be checked")
         try:
@@ -105,7 +127,13 @@ class _Resolver:
 
     def _changed_since_commit(self, path: str) -> bool:
         if path not in self._changed:
-            self._changed[path] = self._git("diff", "--quiet", self.commit, "--", path).returncode != 0
+            try:
+                done = self._git("diff", "--quiet", self.commit, "--", path)
+            except (OSError, subprocess.SubprocessError) as exc:
+                raise CommitError(f"git could not compare {path} with {self.commit}: {exc}") from exc
+            if done.returncode not in (0, 1):  # 1 means the file differs; anything else is git failing
+                raise CommitError(f"git could not compare {path} with {self.commit}: {(done.stderr or '').strip()[:200]}")
+            self._changed[path] = done.returncode == 1
         return self._changed[path]
 
     # -- files -------------------------------------------------------------
@@ -122,9 +150,9 @@ class _Resolver:
     def _modified_after_scan(self, path: str) -> bool:
         if self.repo is None or not self.scanned_at:
             return False
-        from aletheore.code_locator import _files_changed_since_scan
-
-        return bool(_files_changed_since_scan(self.repo, [path], self.scanned_at))
+        if path not in self._modified:
+            self._modified[path] = bool(_files_changed_since_scan(self.repo, [path], self.scanned_at))
+        return self._modified[path]
 
     # -- matching ----------------------------------------------------------
     def resolve(self, frame: dict) -> dict:
@@ -194,6 +222,13 @@ class _Resolver:
                     suggestion=f"the trace names {name}, but {now_in} and {name} {'is declared more than once' if same_name else 'is not in this file'}: the code changed since the trace",
                 )
 
+        if name and verified and (symbol is None or symbol.name != name):
+            # The source line is unchanged, so this is probably the same code under a new name (or a nested function the
+            # scan does not list). Say so rather than present the new name as what the trace named.
+            now = symbol.name if symbol else "no function the scan lists"
+            notes.append(f"the trace named {name}, but line {line} is now in {now}: renamed, or a nested function the scan does not list")
+            capped = True
+
         # 3. the file changed after the scan, or since the commit the caller named
         if self.commit is not None and self._changed_since_commit(path):
             notes.append(f"{path} changed since {self.commit[:12]}")
@@ -210,7 +245,7 @@ class _Resolver:
                 # The scanner records the class but not this language's methods: the name comes from the trace,
                 # so it must still be there. A renamed or removed method is the code having changed.
                 body = self._file_lines(path)
-                if body is not None and not any(re.search(rf"\b{re.escape(method)}\b", text) for text in body[in_class.start - 1:in_class.end]):
+                if body is not None and not _defines(method, body[in_class.start - 1:in_class.end]):
                     return normalize_resolution(
                         kind="symbol", file=path, line=line, confidence="weak",
                         suggestion=f"the trace names {method}, but {path} has no {method} in {in_class.name} now: the code changed since the trace",

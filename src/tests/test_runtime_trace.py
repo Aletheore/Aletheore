@@ -124,7 +124,7 @@ from pathlib import Path
 import pytest
 
 _TRACES = Path(__file__).parent / "data" / "runtime_traces"
-_EXPECTED = json.loads((_TRACES / "expected.json").read_text())
+_EXPECTED = json.loads((_TRACES / "expected.json").read_text(encoding="utf-8"))
 
 
 def _matches(frame, truths):
@@ -140,7 +140,7 @@ def _matches(frame, truths):
 @pytest.mark.parametrize("scenario", sorted(_EXPECTED))
 def test_real_trace_innermost_app_frame_is_the_marked_crash_line(scenario):
     expected = _EXPECTED[scenario]
-    result = parse_stack_trace((_TRACES / f"{scenario}.txt").read_text())
+    result = parse_stack_trace((_TRACES / f"{scenario}.txt").read_text(encoding="utf-8"))
 
     assert result is not None
     if expected["etype"]:
@@ -152,7 +152,7 @@ def test_real_trace_innermost_app_frame_is_the_marked_crash_line(scenario):
 
 @pytest.mark.parametrize("scenario", ["py-nested", "node-nested", "java-nested", "go-nested", "py-pytest-long"])
 def test_real_trace_survives_log_prefixes_and_json_escaping(scenario):
-    raw = (_TRACES / f"{scenario}.txt").read_text()
+    raw = (_TRACES / f"{scenario}.txt").read_text(encoding="utf-8")
     expected = _EXPECTED[scenario]
     prefixed = "\n".join("2026-12-11T10:00:01Z app[web.1]: " + line for line in raw.splitlines())
     escaped = json.dumps(raw)[1:-1]
@@ -165,7 +165,7 @@ def test_real_trace_survives_log_prefixes_and_json_escaping(scenario):
 
 
 def test_python_exception_group_reports_the_group_not_a_sub_exception():
-    result = parse_stack_trace((_TRACES / "py-exception-group.txt").read_text())
+    result = parse_stack_trace((_TRACES / "py-exception-group.txt").read_text(encoding="utf-8"))
 
     assert result["exception_type"] == "ExceptionGroup"
 
@@ -217,7 +217,7 @@ def _innermost(entry):
 def test_chained_exceptions_split_the_final_exception_from_its_cause(scenario, outer, root):
     expected = _EXPECTED[scenario]
     by_marker = {t["function"]: t for t in expected["truths"]}
-    result = parse_stack_trace((_TRACES / f"{scenario}.txt").read_text())
+    result = parse_stack_trace((_TRACES / f"{scenario}.txt").read_text(encoding="utf-8"))
 
     assert result["exception_type"] == outer
     [cause] = result["causes"]
@@ -229,19 +229,19 @@ def test_chained_exceptions_split_the_final_exception_from_its_cause(scenario, o
 
 
 def test_three_level_java_chain_lists_both_causes_nearest_first():
-    result = parse_stack_trace((_TRACES / "java-three-level-cause.txt").read_text())
+    result = parse_stack_trace((_TRACES / "java-three-level-cause.txt").read_text(encoding="utf-8"))
 
     assert [c["exception_type"] for c in result["causes"]] == ["java.lang.RuntimeException", "java.lang.IllegalArgumentException"]
 
 
 def test_an_unchained_trace_has_no_causes_key():
-    assert "causes" not in parse_stack_trace((_TRACES / "py-nested.txt").read_text())
+    assert "causes" not in parse_stack_trace((_TRACES / "py-nested.txt").read_text(encoding="utf-8"))
 
 
 # ---- Ruby and PHP (real traces captured from ruby 4.0 and php 8.5) ----
 
 def test_ruby_block_frames_run_outermost_first_and_innermost_last():
-    result = parse_stack_trace((_TRACES / "ruby-block.txt").read_text())
+    result = parse_stack_trace((_TRACES / "ruby-block.txt").read_text(encoding="utf-8"))
 
     assert result["exception_type"] == "IndexError"
     assert [f["function"] for f in result["frames"]] == ["<main>", "Object#run", "Array#each", "block in Object#run", "Object#explode"]
@@ -249,7 +249,7 @@ def test_ruby_block_frames_run_outermost_first_and_innermost_last():
 
 
 def test_ruby_cause_is_printed_after_the_exception_and_split_from_it():
-    result = parse_stack_trace((_TRACES / "ruby-cause.txt").read_text())
+    result = parse_stack_trace((_TRACES / "ruby-cause.txt").read_text(encoding="utf-8"))
 
     assert result["exception_type"] == "RuntimeError"
     [cause] = result["causes"]
@@ -258,19 +258,19 @@ def test_ruby_cause_is_printed_after_the_exception_and_split_from_it():
 
 
 def test_php_report_printed_twice_is_read_once():
-    result = parse_stack_trace((_TRACES / "php-class-method.txt").read_text())
+    result = parse_stack_trace((_TRACES / "php-class-method.txt").read_text(encoding="utf-8"))
 
     assert [(f["function"], f["line"]) for f in result["frames"]] == [(None, 8), ("Billing->charge", 3), ("Billing->apply", 5)]
 
 
 def test_php_pairs_each_call_site_with_the_function_that_made_the_call():
-    result = parse_stack_trace((_TRACES / "php-closure.txt").read_text())
+    result = parse_stack_trace((_TRACES / "php-closure.txt").read_text(encoding="utf-8"))
 
     assert [(f["function"], f["line"]) for f in result["frames"]] == [(None, 7), ("run", 3), ("{closure:run():3}", 4)]  # [internal function] has no location
 
 
 def test_php_next_exception_is_the_one_finally_thrown():
-    result = parse_stack_trace((_TRACES / "php-previous.txt").read_text())
+    result = parse_stack_trace((_TRACES / "php-previous.txt").read_text(encoding="utf-8"))
 
     assert result["exception_type"] == "RuntimeException"
     assert [c["exception_type"] for c in result["causes"]] == ["InvalidArgumentException"]
@@ -281,3 +281,38 @@ def test_php_vendor_frames_are_not_app_code():
             "#0 /srv/app/vendor/lib/b.php(9): a()\n#1 {main}\n  thrown in /srv/app/src/a.php on line 3\n")
 
     assert [f["in_app"] for f in parse_stack_trace(text)["frames"]] == [False, True]
+
+
+# ---- review findings on the first push ----
+
+def test_a_log_line_with_real_newlines_and_a_json_escaped_trace_is_read():
+    text = 'INFO started\nERROR {"msg": "Traceback (most recent call last):\\n  File \\"/srv/a.py\\", line 3, in f\\nValueError: bad\\n"}\nINFO done\n'
+
+    result = parse_stack_trace(text)
+
+    assert result["frames"][0]["file"] == "/srv/a.py"
+    assert result["exception_type"] == "ValueError"
+    assert result["exception_value"] == "bad"  # no stray quote or brace from the JSON around it
+
+
+def test_escaped_trace_keeps_its_own_quotes():
+    text = 'ValueError: say \\"hi\\"\\n  File \\"/srv/a.py\\", line 3, in f'.replace("ValueError: say \\\"hi\\\"\\n  File", "Traceback (most recent call last):\\n  File") + '\\nValueError: say \\"hi\\"'
+
+    assert parse_stack_trace(text)["exception_value"] == 'say "hi"'
+
+
+def test_pytest_frames_with_a_windows_drive_letter_are_read():
+    trace = "C:\\proj\\tests\\test_x.py:12: in test_x\n    assert f() == 1\nC:\\proj\\app\\calc.py:3: in f\n    return 1 / 0\nE   ZeroDivisionError: division by zero\n"
+
+    frames = parse_stack_trace(trace)["frames"]
+
+    assert [(f["file"], f["line"]) for f in frames] == [("C:\\proj\\tests\\test_x.py", 12), ("C:\\proj\\app\\calc.py", 3)]
+
+
+def test_node_paths_with_parentheses_and_frames_without_a_column_are_read():
+    trace = ("Error: x\n    at run (C:\\Program Files (x86)\\app\\main.js:10:5)\n    at /tmp/foo (1)/app.js:20:3\n"
+             "    at legacy (/srv/old.js:7)\n    at Array.map (<anonymous>)\n")
+
+    frames = parse_stack_trace(trace)["frames"]
+
+    assert [(f["file"], f["line"]) for f in reversed(frames)] == [("C:\\Program Files (x86)\\app\\main.js", 10), ("/tmp/foo (1)/app.js", 20), ("/srv/old.js", 7)]

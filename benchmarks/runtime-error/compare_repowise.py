@@ -13,7 +13,7 @@ import os
 import re
 import shutil
 import sqlite3
-import subprocess
+import subprocess  # nosec B404 - runs git and the repowise CLI with literal argument lists, never a shell
 import sys
 import tempfile
 import time
@@ -27,14 +27,15 @@ from typer.testing import CliRunner  # noqa: E402
 
 from aletheore.cli import app  # noqa: E402
 from aletheore.evidence import load_evidence  # noqa: E402
+from aletheore.git_exec import git_executable  # noqa: E402
 from aletheore.runtime_resolve import resolve_runtime_error  # noqa: E402
 
 PLATFORM = {"python": "python", "node": "node", "java": "java", "go": "go"}
 
 
 def git(root, *args):
-    return subprocess.run(["git", "-C", str(root), "-c", "user.email=b@b", "-c", "user.name=b", *args],
-                          capture_output=True, text=True, check=True).stdout.strip()
+    return subprocess.run([git_executable(), "-C", str(root), "-c", "user.email=b@b", "-c", "user.name=b", *args],  # nosec B603 - absolute git, literal arguments
+                          capture_output=True, text=True, encoding="utf-8", check=True).stdout.strip()
 
 
 def truths_of(scenario):
@@ -93,7 +94,10 @@ def main() -> int:
         env.pop(key, None)
     runner = CliRunner()
     rows = []
-    scenarios = [s for s in SCENARIOS if s.supported and (not args.only or s.id in args.only)]
+    scenarios = [s for s in SCENARIOS if s.supported and s.lang in PLATFORM and (not args.only or s.id in args.only)]
+    skipped = sorted({s.lang for s in SCENARIOS if s.supported and s.lang not in PLATFORM})
+    if skipped:
+        print(f"not compared (Repowise's errors-export documents no platform for them): {', '.join(skipped)}")
     for s in scenarios:
         work = base / s.id
         repo = work / "repo"
@@ -114,10 +118,10 @@ def main() -> int:
         evidence = load_evidence(repo)
 
         rw = work / "rw"  # a separate checkout of the same commit for Repowise
-        subprocess.run(["git", "clone", "-q", str(repo), str(rw)], check=True, capture_output=True)
+        subprocess.run([git_executable(), "clone", "-q", str(repo), str(rw)], check=True, capture_output=True)  # nosec B603 - absolute git, local paths
         started = time.time()
-        init = subprocess.run([args.repowise, "init", "--no-prose", "-y", "--no-editor-setup", str(rw)], capture_output=True,
-                              text=True, env=env, cwd=rw, timeout=600)
+        init = subprocess.run([args.repowise, "init", "--no-prose", "-y", "--no-editor-setup", str(rw)], capture_output=True,  # nosec B603 - the repowise binary the caller named, literal arguments
+                              text=True, encoding="utf-8", env=env, cwd=rw, timeout=600)
         index_s = round(time.time() - started, 1)
         if init.returncode != 0:
             rows.append({"id": s.id, "lang": s.lang, "error": f"repowise init failed: {(init.stdout + init.stderr)[-300:]}"})
@@ -140,8 +144,8 @@ def main() -> int:
             export = work / f"errors-{form}.json"
             export.write_text(json.dumps(doc))
             t0 = time.time()
-            added = subprocess.run([args.repowise, "evidence", "add", str(export), "--environment", "production",
-                                    "--runtime-root", runtime_root], capture_output=True, text=True, env=env, cwd=rw, timeout=300)
+            added = subprocess.run([args.repowise, "evidence", "add", str(export), "--environment", "production",  # nosec B603 - the repowise binary the caller named, literal arguments
+                                    "--runtime-root", runtime_root], capture_output=True, text=True, encoding="utf-8", env=env, cwd=rw, timeout=300)
             ingest_ms = round((time.time() - t0) * 1000)
             theirs_result = ("no-answer", f"evidence add failed: {(added.stdout + added.stderr)[-200:]}") if added.returncode != 0 \
                 else theirs(db, f"bench:local/{scope}", s)
