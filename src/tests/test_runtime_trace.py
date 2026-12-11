@@ -337,3 +337,17 @@ def test_a_json_log_object_returns_the_stack_not_the_longest_string():
 
     assert result["frames"][0]["file"] == "/srv/a.py"
     assert result["exception_type"] == "ValueError"
+
+
+@pytest.mark.parametrize("stack", [
+    "app/calc.py:2: in compute\n    return 1 / n\nE   ZeroDivisionError: x\n",                      # pytest short form
+    "main.rb:6:in 'Object#step': boom (ArgumentError)\n\tfrom main.rb:2:in 'Object#run'\n",         # Ruby
+])
+def test_a_json_log_object_with_a_short_stack_in_these_formats_still_returns_the_stack(stack):
+    import json as _json
+
+    record = {"message": "a long explanation\nof what the job was doing\n" * 30, "stack": stack}
+
+    result = parse_stack_trace(_json.dumps(record))
+
+    assert result is not None and result["frames"][-1]["line"] in (2, 6)

@@ -79,7 +79,8 @@ def _frame_lines(text: str) -> int:
     return sum(
         1 for line in text.splitlines()
         if _PYTHON.match(line) or _JAVA.match(line) or _NODE.match(line) or _RUBY_FROM.match(line)
-        or _GO_FILE.match(line) or _PHP_FRAME.match(line)
+        or _GO_FILE.match(line) or _PHP_FRAME.match(line) or _RUBY_HEADER.match(line)
+        or (_PYTEST_FRAME.match(line) and _PYTEST_IN.match(_PYTEST_FRAME.match(line)["rest"]))
     )
 
 
