@@ -189,9 +189,11 @@ extension host's. Five runs on the development machine (Apple M1, Node 26):
 
 Eleven disposables are registered (commands, listeners, the output channel, the
 diagnostics collection). Nothing in `activate()` runs Python: the first command
-pays the server start, which is the cold number above. CI records its own
-numbers in `results/activation-ci.json`, on Node 22, because a laptop figure is
-not a runner figure.
+pays the server start, which is the cold number above. The benchmark job records
+its own numbers on Node 22 (linux-x64: bundle load 1.12 ms, `activate()` 0.01 ms,
+heap +192 KB p50) and uploads them with the benchmark JSON as the
+`vscode-extension-benchmark` artifact, because a laptop figure is not a runner
+figure.
 
 ## Budgets
 
@@ -219,10 +221,12 @@ slower GitHub runner trips on its own is noise, not a regression.
 
 The `benchmark` job in `.github/workflows/vscode-extension.yml` runs this on
 `pallets/itsdangerous` at the pinned tag, with the labelled set, then records
-activation and memory, and uploads all three JSON files. Until
-`results/itsdangerous-ci-baseline.json` is committed, the job writes that
-baseline once and passes — the gate is armed by a recording from its own
-runner, never by a guess from this file.
+activation and memory, and uploads all three JSON files. The baseline is
+committed (`results/itsdangerous-ci-baseline.json`), recorded on the runner
+class it gates — linux-x64, Node 22: cold 1235 ms, dependents 2.8 ms, calls
+3.6 ms, secrets 2.4 ms, tests-for 644 ms p50. A run more than 20% above any of
+those is red. A new runner class records its own baseline once, with
+`--write-baseline`, instead of failing for being a different machine.
 
 ## Reproducing
 
