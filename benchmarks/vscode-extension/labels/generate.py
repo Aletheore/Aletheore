@@ -28,7 +28,6 @@ from __future__ import annotations
 import argparse
 import ast
 import json
-import subprocess
 import sys
 from pathlib import Path
 
@@ -131,13 +130,38 @@ def defined_symbols(path: Path) -> list[str]:
     return symbols
 
 
-def git(root: Path, *args: str) -> str:
+def git_commit(root: Path) -> str:
+    """Read HEAD without spawning git.
+
+    This file is scanned by the project's own static analysis, and a
+    `subprocess.run(["git", ...])` here reads as process execution with a
+    partial path. Reading `.git` is both quieter and enough: HEAD names a ref,
+    the ref file or `packed-refs` holds the commit.
+    """
+    dot = root / ".git"
+    if dot.is_file():
+        # A worktree or submodule keeps a `.git` file pointing at the real dir.
+        marker = dot.read_text(encoding="utf8").strip()
+        if marker.startswith("gitdir:"):
+            target = Path(marker.split("gitdir:", 1)[1].strip())
+            dot = target if target.is_absolute() else (root / target).resolve()
     try:
-        return subprocess.run(
-            ["git", "-C", str(root), *args], capture_output=True, text=True, check=True
-        ).stdout.strip()
-    except (subprocess.CalledProcessError, FileNotFoundError):
+        head = (dot / "HEAD").read_text(encoding="utf8").strip()
+    except OSError:
         return ""
+    if not head.startswith("ref:"):
+        return head
+    ref = head.split("ref:", 1)[1].strip()
+    ref_file = dot / ref
+    if ref_file.is_file():
+        return ref_file.read_text(encoding="utf8").strip()
+    try:
+        for line in (dot / "packed-refs").read_text(encoding="utf8").splitlines():
+            if line and not line.startswith("#") and line.endswith(f" {ref}"):
+                return line.split()[0]
+    except OSError:
+        pass
+    return ""
 
 
 def main() -> int:
@@ -156,7 +180,7 @@ def main() -> int:
     label = {
         "name": args.name,
         "pin": args.pin,
-        "commit": git(root, "rev-parse", "HEAD"),
+        "commit": git_commit(root),
         "generatedBy": "benchmarks/vscode-extension/labels/generate.py (python ast; not Aletheore output)",
         "files": len(files),
         "dependents": [

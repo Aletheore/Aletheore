@@ -81,7 +81,9 @@ jobs:
       - name: Install Aletheore
         run: python -m pip install --disable-pip-version-check -e src
       - name: Check out the pinned benchmark repository
-        run: git clone --depth 1 --branch 2.2.0 https://github.com/pallets/itsdangerous.git "${BENCH_REPO}"
+        run:
+          git clone --depth 1 --branch 2.2.0 https://github.com/pallets/itsdangerous.git
+          "${BENCH_REPO}"
       - name: Scan it
         working-directory: bench-repos/itsdangerous
         run: aletheore scan .
@@ -103,7 +105,9 @@ jobs:
           Commit the itsdangerous-ci-baseline.json artifact to arm the 20% gate."
           fi
       - name: Activation and memory
-        run: node benchmarks/vscode-extension/activation.mjs --runs 5 --out benchmarks/vscode-extension/results/activation-ci.json
+        run:
+          node benchmarks/vscode-extension/activation.mjs --runs 5 --out
+          benchmarks/vscode-extension/results/activation-ci.json
       - name: Upload the benchmark output
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
