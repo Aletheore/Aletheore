@@ -1,7 +1,13 @@
 /**
- * The two outcomes the gate exists for, plus the noise cases it has to survive:
- * a rise under the absolute floor passes, a deliberate doubling fails, and one
- * noisy run in a set of three does not decide the job.
+ * The two outcomes the gate exists for, plus the noise and usage cases it has
+ * to survive: a rise under the absolute floor passes, a deliberate doubling
+ * fails, one noisy run in a set of three does not decide the job, and a run
+ * that measures nothing can never be reported as a pass.
+ *
+ * Every case names the feature it gates (`features: [...]`), because the
+ * production list is five and a test that supplies one feature would otherwise
+ * read the other four as a broken harness — which is the behaviour the last
+ * test below pins down.
  *
  *   node --test benchmarks/vscode-extension/gate.test.mjs
  */
@@ -16,6 +22,10 @@ const run = (p50s) => ({
 
 const rowsOf = (gate) => Object.fromEntries(gate.rows.map((row) => [row.feature, row]));
 
+/** Evaluates one named feature, so a missing sibling is not read as a failure. */
+const gateFor = (feature, runs, baseline, options = {}) =>
+  evaluateGate(runs, baseline, { features: [feature], ...options });
+
 test('median: odd length picks the middle, even length averages the two middles', () => {
   assert.equal(median([3.1, 2.9, 2.8]), 2.9);
   assert.equal(median([2.8, 3.0]), 2.9);
@@ -27,7 +37,7 @@ test('a rise above 20% but under the 1.5 ms floor passes', () => {
   const baseline = run({ secrets: 2.4 });
   const runs = [run({ secrets: 2.9 }), run({ secrets: 2.8 }), run({ secrets: 3.0 })];
 
-  const gate = evaluateGate(runs, baseline);
+  const gate = gateFor('secrets', runs, baseline);
   const row = rowsOf(gate).secrets;
 
   assert.equal(row.medianP50, 2.9);
@@ -43,7 +53,7 @@ test('a doubling of a 2.4 ms query fails the gate', () => {
   const baseline = run({ secrets: 2.4 });
   const runs = [run({ secrets: 4.8 }), run({ secrets: 4.9 }), run({ secrets: 5.0 })];
 
-  const gate = evaluateGate(runs, baseline);
+  const gate = gateFor('secrets', runs, baseline);
   const row = rowsOf(gate).secrets;
 
   assert.equal(row.medianP50, 4.9);
@@ -55,7 +65,7 @@ test('a doubling of a 2.4 ms query fails the gate', () => {
 
 test('a doubling of a slow query fails for the relative limit, not the floor', () => {
   const baseline = run({ testsFor: 644.3 });
-  const gate = evaluateGate([run({ testsFor: 1300 })], baseline);
+  const gate = gateFor('testsFor', [run({ testsFor: 1300 })], baseline);
   const row = rowsOf(gate).testsFor;
 
   assert.equal(row.verdict, 'fail');
@@ -67,7 +77,7 @@ test('one noisy run in three does not move the median above the limit', () => {
   const baseline = run({ dependents: 2.8 });
   const runs = [run({ dependents: 2.4 }), run({ dependents: 2.6 }), run({ dependents: 9.0 })];
 
-  const gate = evaluateGate(runs, baseline);
+  const gate = gateFor('dependents', runs, baseline);
   const row = rowsOf(gate).dependents;
 
   assert.equal(row.medianP50, 2.6);
@@ -77,7 +87,7 @@ test('one noisy run in three does not move the median above the limit', () => {
 
 test('a slow metric inside 20% passes without leaning on the floor', () => {
   const baseline = run({ testsFor: 644.3 });
-  const gate = evaluateGate([run({ testsFor: 680 })], baseline);
+  const gate = gateFor('testsFor', [run({ testsFor: 680 })], baseline);
 
   assert.equal(rowsOf(gate).testsFor.verdict, 'pass');
   assert.match(rowsOf(gate).testsFor.reason, /\+6%/);
@@ -85,19 +95,34 @@ test('a slow metric inside 20% passes without leaning on the floor', () => {
 
 test('the floor is configurable, so a smaller one catches the same rise', () => {
   const baseline = run({ secrets: 2.4 });
-  const gate = evaluateGate([run({ secrets: 2.9 })], baseline, { floorMs: 0.2 });
+  const gate = gateFor('secrets', [run({ secrets: 2.9 })], baseline, { floorMs: 0.2 });
 
   assert.equal(rowsOf(gate).secrets.verdict, 'fail');
   assert.equal(gate.violations.length, 1);
 });
 
 test('a feature missing from the baseline is skipped, not failed', () => {
-  const gate = evaluateGate([run({ cold: 1234 })], run({ dependents: 2.8 }));
+  const gate = gateFor('cold', [run({ cold: 1234 })], run({ dependents: 2.8 }));
   const row = rowsOf(gate).cold;
 
   assert.equal(row.verdict, 'skipped');
   assert.match(row.reason, /no baseline p50/);
   assert.deepEqual(gate.violations, []);
+});
+
+test('a feature with no measurement in any run fails: a broken harness must not green the job', () => {
+  const gate = gateFor('calls', [run({}), run({})], run({ calls: 3.6 }));
+
+  assert.equal(rowsOf(gate).calls.verdict, 'fail');
+  assert.equal(gate.violations.length, 1);
+  assert.match(gate.violations[0], /no p50 in any run/);
+});
+
+test('the default feature list reads a run that lost four of five features as four failures', () => {
+  const gate = evaluateGate([run({ cold: 1200 })], run({ cold: 1234, calls: 3.6 }));
+
+  assert.equal(rowsOf(gate).cold.verdict, 'pass');
+  assert.equal(gate.violations.length, 4);
 });
 
 test('kebab-case flags land on the camelCase keys the gate reads', () => {
@@ -113,13 +138,16 @@ test('kebab-case flags land on the camelCase keys the gate reads', () => {
   assert.equal(args.floorMs, 2);
   assert.equal(args.maxRegression, 0.1);
   assert.equal(args.runDir, '/tmp/runs');
-  // `--repo` and `--labels` are resolved to absolute paths; the rest is untouched.
+  // `--repo` and `--baseline` are resolved to absolute paths; the rest is untouched.
   assert.ok(args.repo.startsWith('/'));
 });
 
-test('a feature with no measurement in any run is skipped, not treated as zero', () => {
-  const gate = evaluateGate([run({}), run({})], run({ calls: 3.6 }));
-
-  assert.equal(rowsOf(gate).calls.verdict, 'skipped');
-  assert.match(rowsOf(gate).calls.reason, /no p50 in any run/);
+test('parseArgs refuses a run count that would measure nothing', () => {
+  const base = ['--repo', '/tmp/repo', '--label', 'x', '--baseline', '/tmp/b.json'];
+  assert.throws(() => parseArgs([...base, '--runs', '0']), /--runs must be a whole number/);
+  assert.throws(() => parseArgs([...base, '--runs', '-1']), /--runs must be a whole number/);
+  assert.throws(() => parseArgs([...base, '--runs', 'abc']), /--runs must be a whole number/);
+  assert.throws(() => parseArgs([...base, '--runs']), /--runs needs a value/);
+  assert.throws(() => parseArgs([...base, '--floor-ms', '--runs', '3']), /--floor-ms needs a value/);
+  assert.throws(() => parseArgs([...base, '--floor-ms', 'NaN']), /--floor-ms must be a number/);
 });

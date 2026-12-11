@@ -83,7 +83,12 @@ export function evaluateGate(runs, baseline, options = {}) {
     };
 
     if (measured.length === 0) {
-      row.reason = 'no p50 in any run';
+      // A feature that disappears from the runs is a broken harness, not a
+      // pass: otherwise a bench.mjs that stops emitting `secrets` would green
+      // the job while measuring nothing.
+      row.verdict = 'fail';
+      row.reason = 'no p50 in any run — the benchmark produced nothing to compare';
+      violations.push(`${name}: no p50 in any run (the benchmark did not measure this feature)`);
       rows.push(row);
       continue;
     }
@@ -136,6 +141,12 @@ export function parseArgs(argv) {
       continue;
     }
     const value = argv[i + 1];
+    // A flag at the end of the line, or followed by another flag, is a usage
+    // error: consuming the next flag would turn a number into NaN and the gate
+    // would then compare nothing.
+    if (value === undefined || value.startsWith('--')) {
+      throw new Error(`--${argv[i].replace(/^--/, '')} needs a value`);
+    }
     i += 1;
     const numeric = ['runs', 'maxRegression', 'floorMs', 'samples', 'correctness', 'cold'];
     args[key] = numeric.includes(key) ? Number(value) : value;
@@ -146,6 +157,19 @@ export function parseArgs(argv) {
         + '[--floor-ms 1.5] [--max-regression 0.2] [--samples 20] [--correctness 10] [--cold 3] '
         + '[--aletheore <bin>] [--run-dir <dir>] [--out <file>]',
     );
+  }
+  // Numbers are validated before the run, not after: `--runs 0` or a NaN would
+  // run the benchmark zero times and then report that nothing regressed.
+  const wholeAtLeastOne = (name) => {
+    if (!Number.isInteger(args[name]) || args[name] < 1) {
+      throw new Error(`--${name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)} must be a whole number of at least 1 (got ${args[name]})`);
+    }
+  };
+  for (const name of ['runs', 'samples', 'correctness', 'cold']) wholeAtLeastOne(name);
+  for (const name of ['maxRegression', 'floorMs']) {
+    if (!Number.isFinite(args[name]) || args[name] < 0) {
+      throw new Error(`--${name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)} must be a number of at least 0 (got ${args[name]})`);
+    }
   }
   args.repo = resolve(args.repo);
   args.baseline = resolve(args.baseline);
@@ -241,7 +265,12 @@ async function main() {
     return;
   }
   const failed = gate.rows.filter((row) => row.verdict === 'fail').length;
-  console.log(`gate: passed (${gate.rows.length - failed} feature(s) within baseline or floor); details in ${args.out}`);
+  const skipped = gate.rows.filter((row) => row.verdict === 'skipped').length;
+  const compared = gate.rows.length - failed - skipped;
+  console.log(
+    `gate: passed (${compared} feature(s) within baseline or floor`
+      + `${skipped ? `, ${skipped} skipped without a baseline entry` : ''}); details in ${args.out}`,
+  );
 }
 
 const invokedDirectly = process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url;

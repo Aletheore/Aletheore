@@ -227,7 +227,9 @@ The floor exists because the smallest warm queries are answered in 2-4 ms: 20%
 of 2.4 ms is 0.48 ms, below the shared runner's own jitter, so without a floor
 the job reddens for reasons that have nothing to do with the diff. The median is
 the other half of the same argument: one noisy run out of three no longer
-decides the job. Both were recorded while building this, against the same gate
+decides the job. A feature that stops appearing in the runs is a **failure**, not
+a skip — a benchmark that silently measures nothing must not green the job —
+while a feature the baseline simply has no entry for is skipped and named. Both were recorded while building this, against the same gate
 the job runs:
 
 | Case | Baseline | Measured | Result |
