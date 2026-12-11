@@ -53,3 +53,34 @@ JSON-escaped input was handled; a chained exception's frames from two tracebacks
 - A trace from a different version of the code than the one scanned can resolve to the wrong function; the line and
   the scan's age are not compared.
 - Only the formats in the scenarios are verified. Other log prefixes are stripped only for the shapes in `_LOG_PREFIX`.
+
+## Comparison with Repowise 0.64.0 (production-errors placement)
+
+`compare_repowise.py` gives both tools the same real stderr from the same 52 programs, on the same commit, in two path
+forms (as captured, and as from a Linux CI box). Repowise gets its own supported input: an `errors-export` document with
+the stack text, the exception type from the ground truth, the commit SHA as the release (its rule for placing frames),
+and `--runtime-root` for the path mapping. It ran with a sandboxed HOME, no model and no key. A tool that abstains is
+scored `no-answer`, not wrong.
+
+| | Correct | Wrong | No answer |
+|---|---|---|---|
+| aletheore runtime-error (104 traces) | 104 | 0 | 0 |
+| Repowise (104 traces) | 72 | 0 | 32 |
+
+By language, Repowise correct / no-answer: Java 20/0 (tie), Python 28/8, Node 20/6, Go 4/18.
+
+What Repowise declined, and why it reported:
+- Go, 18 of 22: `capture_site`. Its Go parser expects the runtime's `panic` frame in the stack, as OpenTelemetry records it; a raw
+  `go run` panic does not print one. A different input contract, not a defect, but a pasted Go panic gets no answer.
+- Python, 8: exception groups, a SyntaxError, and pytest's report format (`no_app_frame`). pytest output is not what an error tracker holds.
+- Node, 6: a timer callback and a path with a space (`no_span`), and a getter (`second_signal_mismatch`).
+
+Read it with these in mind:
+- The scenarios were written for this tool and its parser was fitted to them; Repowise was not tuned at all. This is not an unbiased win.
+- It measures one job: paste a raw crash trace, find the function. Repowise's job is different: error groups from a tracker, with
+  counts and users, pinned to the deployed commit, with the tests that cover the function. None of that was tested.
+- Repowise is stricter on purpose: it places nothing unless the release is a commit it can read, and unless a second signal agrees.
+  aletheore does not compare the trace's code version with the scan, so a trace from older code can resolve to the wrong function.
+  This benchmark cannot show that cost; Repowise's refusals are partly the price of avoiding it.
+- Timing: aletheore resolves in under a millisecond after a scan; Repowise's ingest took a median of 1.3 s per trace, after a one-off 6.8 s index of each tiny repo.
+- Graphify was not compared: its open-source version has no stack-trace feature (its Sentry connector is in the hosted product).
