@@ -62,7 +62,7 @@ test('tests-for payload keeps the confidence split and the coverage caveat', () 
 });
 
 test('a save refreshes findings only when allowed, trusted and scanned', () => {
-  const allowed = { findingsOnSave: true, trusted: true, hasScan: true };
+  const allowed = { findingsOnSave: true, trusted: true, hasScan: true, scanInFlight: false };
   assert.equal(model.shouldRefreshOnSave(allowed), true);
   // Without a scan a save must not spawn the server, and a scan of its own.
   assert.equal(model.shouldRefreshOnSave({ ...allowed, hasScan: false }), false);
@@ -71,7 +71,7 @@ test('a save refreshes findings only when allowed, trusted and scanned', () => {
 });
 
 test('the no-scan notice is said once, and only when a save wanted findings', () => {
-  const unscanned = { findingsOnSave: true, trusted: true, hasScan: false };
+  const unscanned = { findingsOnSave: true, trusted: true, hasScan: false, scanInFlight: false };
   assert.equal(model.shouldShowNoScanOnSave(unscanned, false), true);
   assert.equal(model.shouldShowNoScanOnSave(unscanned, true), false); // already said this session
   assert.equal(model.shouldShowNoScanOnSave({ ...unscanned, hasScan: true }, false), false);
@@ -173,4 +173,47 @@ test('the missing-CLI message names the command, the install command and the lin
   assert.match(message, /pip install aletheore/);
   assert.match(message, /https:\/\/pypi\.org\/project\/aletheore\//);
   assert.match(message, /aletheore\.executablePath/);
+});
+
+test('a save while a scan runs does not claim the scan is missing', () => {
+  const base = { findingsOnSave: true, trusted: true, hasScan: false };
+  assert.equal(model.shouldShowNoScanOnSave({ ...base, scanInFlight: true }, false), false);
+  assert.equal(model.shouldShowNoScanOnSave({ ...base, scanInFlight: false }, false), true);
+  assert.equal(model.shouldShowNoScanOnSave({ ...base, scanInFlight: false }, true), false);
+});
+
+test('ScanTracker joins a running scan instead of starting a second one', async () => {
+  const tracker = new model.ScanTracker();
+  let started = 0;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const start = async () => {
+    started += 1;
+    await gate;
+  };
+  const first = tracker.run('/repo/a', start);
+  const second = tracker.run('/repo/a', start);
+  assert.equal(first, second);
+  assert.equal(tracker.has('/repo/a'), true);
+  assert.equal(started, 1);
+  release();
+  await first;
+  assert.equal(tracker.has('/repo/a'), false);
+
+  const other = tracker.run('/repo/b', async () => {});
+  assert.equal(tracker.has('/repo/b'), true);
+  await other;
+  assert.equal(tracker.has('/repo/b'), false);
+});
+
+test('a failed scan releases the repository instead of keeping it busy', async () => {
+  const tracker = new model.ScanTracker();
+  await assert.rejects(() =>
+    tracker.run('/repo/c', async () => {
+      throw new Error('scan failed');
+    }),
+  );
+  assert.equal(tracker.has('/repo/c'), false);
 });

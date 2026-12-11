@@ -80,6 +80,7 @@ export function activate(context: vscode.ExtensionContext): void {
         findingsOnSave: config.get<boolean>('findingsOnSave', true),
         trusted: vscode.workspace.isTrusted,
         hasScan: hasScan(target.repoPath),
+        scanInFlight: scans.has(target.repoPath),
       };
       if (!model.shouldRefreshOnSave(state)) {
         if (model.shouldShowNoScanOnSave(state, noScanNotified.has(target.repoPath))) {
@@ -118,6 +119,13 @@ const scanOnOpenStarted = new Set<string>();
 
 /** Repositories the no-scan notice was already shown for in this session. */
 const noScanNotified = new Set<string>();
+
+/**
+ * One scan per repository at a time, shared by the scan command, scan-on-open
+ * and the notice's "Scan now": a second request joins the running scan rather
+ * than starting a rival one on the same `.aletheore` directory.
+ */
+const scans = new model.ScanTracker();
 
 function maybeScanOnOpen(target: Target | undefined): void {
   if (!target || scanOnOpenStarted.has(target.repoPath)) {
@@ -341,7 +349,11 @@ function toSeverity(severity: model.DiagnosticEntry['severity']): vscode.Diagnos
   }
 }
 
-async function scan(target: Target): Promise<void> {
+function scan(target: Target): Promise<void> {
+  return scans.run(target.repoPath, () => runScan(target));
+}
+
+async function runScan(target: Target): Promise<void> {
   const executable = executableFor(target);
   await vscode.window.withProgress(
     { location: vscode.ProgressLocation.Notification, title: 'Aletheore: scanning this repository', cancellable: false },

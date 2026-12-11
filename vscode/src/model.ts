@@ -250,6 +250,39 @@ export interface SaveState {
   findingsOnSave: boolean;
   trusted: boolean;
   hasScan: boolean;
+  /** A scan for this repository is running right now, so `.aletheore/air.json` is not written yet. */
+  scanInFlight: boolean;
+}
+
+/**
+ * One scan per repository at a time. A second request for the same repository
+ * joins the running one instead of starting a rival scan on the same
+ * `.aletheore` directory; a request for another repository starts its own.
+ */
+export class ScanTracker {
+  private readonly running = new Map<string, Promise<void>>();
+
+  has(repoPath: string): boolean {
+    return this.running.has(repoPath);
+  }
+
+  run(repoPath: string, start: () => Promise<void>): Promise<void> {
+    const existing = this.running.get(repoPath);
+    if (existing) {
+      return existing;
+    }
+    const promise = start();
+    this.running.set(repoPath, promise);
+    const clear = () => {
+      if (this.running.get(repoPath) === promise) {
+        this.running.delete(repoPath);
+      }
+    };
+    // Both settlements clear the entry: a failed scan must not make the
+    // repository look busy forever.
+    promise.then(clear, clear);
+    return promise;
+  }
 }
 
 /**
@@ -267,9 +300,13 @@ export function shouldRefreshOnSave(state: SaveState): boolean {
  * Problems panel will stay empty. Once per repository per session, and only
  * when a refresh was actually wanted — the notice offers the scan command, it
  * never starts one.
+ *
+ * A scan that is still running is not a missing scan: `air.json` appears only
+ * when it finishes, so the notice would be wrong and its "Scan now" button
+ * would queue a second scan behind the first.
  */
 export function shouldShowNoScanOnSave(state: SaveState, alreadyNotified: boolean): boolean {
-  return state.findingsOnSave && state.trusted && !state.hasScan && !alreadyNotified;
+  return state.findingsOnSave && state.trusted && !state.hasScan && !state.scanInFlight && !alreadyNotified;
 }
 
 /** A cloned repository may ship both settings and a `.venv`, so nothing runs until it is trusted. */
