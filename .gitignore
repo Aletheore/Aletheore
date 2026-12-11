@@ -88,3 +88,6 @@ council/deploy/backups/
 # call-edge benchmark: .NET build output
 benchmarks/call-edges/cs_oracle/obj/
 benchmarks/call-edges/cs_oracle/bin/
+
+# benchmark checkouts (CI clones the pinned repository here)
+bench-repos/

@@ -1,0 +1,219 @@
+/**
+ * Unit tests for the pure mapping layer. No `vscode` import: these run with
+ * `node --test` on the compiled output, in CI without a display.
+ */
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import * as model from '../src/model';
+
+test('toRepoPath returns a forward-slash repository path', () => {
+  assert.equal(model.toRepoPath('/repo/src/app.py', '/repo'), 'src/app.py');
+  assert.equal(model.toRepoPath('/repo/pkg/__init__.py', '/repo/'), 'pkg/__init__.py');
+});
+
+test('dependents list is formatted, and an empty one says so', () => {
+  assert.deepEqual(model.formatDependents(['src/a.py', './src/b.py']), ['src/a.py', 'src/b.py']);
+  assert.deepEqual(model.formatDependents([]), ['No module in the scan imports this file.']);
+  assert.deepEqual(model.formatDependents(undefined), ['No module in the scan imports this file.']);
+});
+
+test('call edges name the symbol and its site in both directions', () => {
+  const payload = {
+    target: 'src/t.py:tests_for_data',
+    callers: [{ from: 'src/t.py:156', caller: 'tests_for_report', to: 'src/t.py:125', callee: 'tests_for_data', confidence: 'resolved' }],
+    callees: [{ from: 'src/t.py:132', caller: 'tests_for_data', to: 'src/scope_filter.py:66', callee: 'resolve_target', confidence: 'resolved' }],
+  };
+  assert.deepEqual(model.formatCalls(payload, 'callers'), [
+    'callers of src/t.py:tests_for_data',
+    'tests_for_report — src/t.py:156 [resolved]',
+  ]);
+  assert.deepEqual(model.formatCalls(payload, 'callees'), [
+    'callees of src/t.py:tests_for_data',
+    'resolve_target — src/scope_filter.py:66 [resolved]',
+  ]);
+  assert.deepEqual(model.formatCalls({ callers: [] }, 'callers'), ['callers: none resolved.']);
+  assert.deepEqual(
+    model.formatCalls(
+      { target: 'x.py:f', callers: [{ caller: 'a', from: 'a.py:1' }], total_callers: 71 },
+      'callers',
+    )[0],
+    'callers of x.py:f (showing 1 of 71)',
+  );
+});
+
+test('tests-for payload keeps the confidence split and the coverage caveat', () => {
+  const lines = model.formatTestsFor({
+    target: 'src/a.py',
+    likely: ['src/tests/test_a.py'],
+    transitive_only: ['src/tests/test_b.py'],
+    all: ['src/tests/test_a.py', 'src/tests/test_b.py'],
+    signals: { direct_imports: 2, naming: 1 },
+    coverage: { changed_since_scan: ['src/a.py'] },
+    not_covered: ['src/tests'],
+  });
+  assert.deepEqual(lines, [
+    'Tests for src/a.py',
+    'Likely: src/tests/test_a.py',
+    'Transitive only: src/tests/test_b.py',
+    'Signals: 2 direct import(s), 1 naming match(es)',
+    'Changed since the scan: src/a.py',
+    'Not covered by the scan: src/tests',
+  ]);
+});
+
+test('a save refreshes findings only when allowed, trusted and scanned', () => {
+  const allowed = { findingsOnSave: true, trusted: true, hasScan: true, scanInFlight: false };
+  assert.equal(model.shouldRefreshOnSave(allowed), true);
+  // Without a scan a save must not spawn the server, and a scan of its own.
+  assert.equal(model.shouldRefreshOnSave({ ...allowed, hasScan: false }), false);
+  assert.equal(model.shouldRefreshOnSave({ ...allowed, trusted: false }), false);
+  assert.equal(model.shouldRefreshOnSave({ ...allowed, findingsOnSave: false }), false);
+});
+
+test('the no-scan notice is said once, and only when a save wanted findings', () => {
+  const unscanned = { findingsOnSave: true, trusted: true, hasScan: false, scanInFlight: false };
+  assert.equal(model.shouldShowNoScanOnSave(unscanned, false), true);
+  assert.equal(model.shouldShowNoScanOnSave(unscanned, true), false); // already said this session
+  assert.equal(model.shouldShowNoScanOnSave({ ...unscanned, hasScan: true }, false), false);
+  assert.equal(model.shouldShowNoScanOnSave({ ...unscanned, trusted: false }, false), false);
+  assert.equal(model.shouldShowNoScanOnSave({ ...unscanned, findingsOnSave: false }, false), false);
+});
+
+test('findings are matched by path, tolerating ./ and backslashes', () => {
+  const findings = [
+    { path: 'src/a.py', line: 3 },
+    { path: './src/a.py', line: 4 },
+    { path: 'src\\a.py', line: 5 },
+    { path: 'src/b.py', line: 6 },
+    { path: undefined, line: 7 },
+  ];
+  assert.deepEqual(
+    model.findingsForFile(findings, 'src/a.py').map((f) => f.line),
+    [3, 4, 5],
+  );
+  assert.deepEqual(model.findingsForFile(findings, 'src/c.py'), []);
+});
+
+test('absolute finding paths under the repository root are matched', () => {
+  const findings = [
+    { path: '/work/repo/src/a.py', line: 3 },
+    { path: '/elsewhere/src/a.py', line: 4 },
+    { path: 'src/a.py', line: 5 },
+  ];
+  assert.deepEqual(
+    model.findingsForFile(findings, 'src/a.py', '/work/repo').map((f) => f.line),
+    [3, 5],
+  );
+  assert.deepEqual(
+    model.findingsForFile(findings, 'src/a.py', '/work/repo/').map((f) => f.line),
+    [3, 5],
+  );
+});
+
+test('on Windows, an absolute finding path matches the file whatever its case', () => {
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+  Object.defineProperty(process, 'platform', { value: 'win32' });
+  try {
+    const findings = [
+      { path: 'C:\\Work\\Repo\\SRC\\A.PY', line: 3 },
+      { path: 'src\\b.py', line: 4 },
+    ];
+    assert.deepEqual(
+      model.findingsForFile(findings, 'src/a.py', 'c:\\work\\repo').map((f) => f.line),
+      [3],
+    );
+  } finally {
+    Object.defineProperty(process, 'platform', platform as PropertyDescriptor);
+  }
+  assert.deepEqual(model.findingsForFile([{ path: 'SRC/A.PY', line: 3 }], 'src/a.py'), []);
+});
+
+test('line numbers that are missing, non-numeric or out of range fall back to the first line', () => {
+  assert.equal(model.toZeroBasedLine(10), 9);
+  assert.equal(model.toZeroBasedLine('7'), 6);
+  assert.equal(model.toZeroBasedLine(undefined), 0);
+  assert.equal(model.toZeroBasedLine('x'), 0);
+  assert.equal(model.toZeroBasedLine(Number.NaN), 0);
+  assert.equal(model.toZeroBasedLine(0), 0);
+  assert.equal(model.toZeroBasedLine(-3), 0);
+});
+
+test('diagnostics are zero-based, severity-mapped, and include secrets', () => {
+  const entries = model.diagnosticsFor(
+    {
+      checked: true,
+      findings: [
+        { path: 'src/a.py', line: 10, severity: 'high', message: 'command injection', tool: 'semgrep' },
+        { path: 'src/a.py', line: 20, severity: 'low', message: 'style', tool: 'pmd' },
+        { path: 'src/b.py', line: 1, severity: 'critical', message: 'elsewhere' },
+      ],
+    },
+    [{ path: 'src/a.py', line: 30, secret_type: 'high-entropy string' }],
+    'src/a.py',
+  );
+  assert.deepEqual(entries, [
+    { line: 9, column: 0, severity: 'error', message: 'command injection', source: 'aletheore (semgrep)' },
+    { line: 19, column: 0, severity: 'info', message: 'style', source: 'aletheore (pmd)' },
+    { line: 29, column: 0, severity: 'error', message: 'Possible secret: high-entropy string', source: 'aletheore (secrets)' },
+  ]);
+});
+
+test('a scan whose scanners were skipped says so instead of implying safety', () => {
+  assert.match(
+    model.skippedToolsNote({ checked: true, tools_skipped: [{ tool: 'semgrep' }, { tool: 'bandit' }] }) || '',
+    /semgrep, bandit did not run/,
+  );
+  assert.equal(model.skippedToolsNote({ checked: true, tools_skipped: [] }), undefined);
+  assert.equal(model.skippedToolsNote({ checked: false, tools_skipped: [{ tool: 'semgrep' }] }), undefined);
+});
+
+test('the missing-CLI message names the command, the install command and the link', () => {
+  const message = model.missingCliMessage('/repo/.venv/bin/aletheore');
+  assert.match(message, /\/repo\/\.venv\/bin\/aletheore/);
+  assert.match(message, /pip install aletheore/);
+  assert.match(message, /https:\/\/pypi\.org\/project\/aletheore\//);
+  assert.match(message, /aletheore\.executablePath/);
+});
+
+test('a save while a scan runs does not claim the scan is missing', () => {
+  const base = { findingsOnSave: true, trusted: true, hasScan: false };
+  assert.equal(model.shouldShowNoScanOnSave({ ...base, scanInFlight: true }, false), false);
+  assert.equal(model.shouldShowNoScanOnSave({ ...base, scanInFlight: false }, false), true);
+  assert.equal(model.shouldShowNoScanOnSave({ ...base, scanInFlight: false }, true), false);
+});
+
+test('ScanTracker joins a running scan instead of starting a second one', async () => {
+  const tracker = new model.ScanTracker();
+  let started = 0;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const start = async () => {
+    started += 1;
+    await gate;
+  };
+  const first = tracker.run('/repo/a', start);
+  const second = tracker.run('/repo/a', start);
+  assert.equal(first, second);
+  assert.equal(tracker.has('/repo/a'), true);
+  assert.equal(started, 1);
+  release();
+  await first;
+  assert.equal(tracker.has('/repo/a'), false);
+
+  const other = tracker.run('/repo/b', async () => {});
+  assert.equal(tracker.has('/repo/b'), true);
+  await other;
+  assert.equal(tracker.has('/repo/b'), false);
+});
+
+test('a failed scan releases the repository instead of keeping it busy', async () => {
+  const tracker = new model.ScanTracker();
+  await assert.rejects(() =>
+    tracker.run('/repo/c', async () => {
+      throw new Error('scan failed');
+    }),
+  );
+  assert.equal(tracker.has('/repo/c'), false);
+});
