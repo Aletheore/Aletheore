@@ -54,6 +54,7 @@ def _build(repo_path, languages, csharp_defines) -> CallGraph:
         if not wanted & triggers:
             continue
         # One language failing (a parser bug, a file nested too deeply) must not drop the edges of the others.
+        before = (graph.call_sites, len(graph.edges), graph.external, graph.unresolved)
         try:
             module = importlib.import_module(f".{module_name}", __package__)
             extract = getattr(module, function_name)
@@ -63,4 +64,11 @@ def _build(repo_path, languages, csharp_defines) -> CallGraph:
                 extract(repo, graph)
         except Exception:  # noqa: BLE001
             graph.failed_languages.append(language)
+            continue
+        graph.by_language[language] = {
+            "call_sites": graph.call_sites - before[0],
+            "edges": len(graph.edges) - before[1],
+            "external": graph.external - before[2],
+            "unresolved": graph.unresolved - before[3],
+        }
     return graph
