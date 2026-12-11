@@ -1,0 +1,557 @@
+{
+ "py-nested": {
+  "etype": "ZeroDivisionError",
+  "truths": [
+   {
+    "file": "app/service.py",
+    "line": 10,
+    "function": "step_two"
+   }
+  ]
+ },
+ "py-stdlib-callback": {
+  "etype": "KeyError",
+  "truths": [
+   {
+    "file": "app/hooks.py",
+    "line": 9,
+    "function": "hook"
+   }
+  ]
+ },
+ "py-class-method": {
+  "etype": "ValueError",
+  "truths": [
+   {
+    "file": "app/billing.py",
+    "line": 6,
+    "function": "_apply"
+   }
+  ]
+ },
+ "py-chained": {
+  "etype": "RuntimeError",
+  "truths": [
+   {
+    "file": "app/cfg.py",
+    "line": 5,
+    "function": "load"
+   },
+   {
+    "file": "app/cfg.py",
+    "line": 9,
+    "function": "parse"
+   }
+  ]
+ },
+ "py-asyncio": {
+  "etype": "KeyError",
+  "truths": [
+   {
+    "file": "app/jobs.py",
+    "line": 6,
+    "function": "fetch"
+   }
+  ]
+ },
+ "py-thread": {
+  "etype": "OSError",
+  "truths": [
+   {
+    "file": "app/work.py",
+    "line": 6,
+    "function": "helper"
+   }
+  ]
+ },
+ "py-same-name-dirs": {
+  "etype": "AttributeError",
+  "truths": [
+   {
+    "file": "shipping/util.py",
+    "line": 2,
+    "function": "label"
+   }
+  ]
+ },
+ "py-exception-group": {
+  "etype": "ExceptionGroup",
+  "truths": [
+   {
+    "file": "app/multi.py",
+    "line": 2,
+    "function": "go"
+   }
+  ]
+ },
+ "py-syntax-error": {
+  "etype": "SyntaxError",
+  "truths": [
+   {
+    "file": "main.py",
+    "line": 1,
+    "function": "*"
+   }
+  ]
+ },
+ "py-pytest-long": {
+  "etype": "ZeroDivisionError",
+  "truths": [
+   {
+    "file": "app/calc.py",
+    "line": 2,
+    "function": "compute"
+   }
+  ]
+ },
+ "py-pytest-short": {
+  "etype": "ZeroDivisionError",
+  "truths": [
+   {
+    "file": "app/calc.py",
+    "line": 2,
+    "function": "compute"
+   }
+  ]
+ },
+ "node-nested": {
+  "etype": "Error",
+  "truths": [
+   {
+    "file": "src/service.js",
+    "line": 4,
+    "function": "two"
+   }
+  ]
+ },
+ "node-array-map": {
+  "etype": "TypeError",
+  "truths": [
+   {
+    "file": "src/batch.js",
+    "line": 3,
+    "function": "explode"
+   }
+  ]
+ },
+ "node-class-method": {
+  "etype": "TypeError",
+  "truths": [
+   {
+    "file": "src/cart.js",
+    "line": 4,
+    "function": "sum"
+   }
+  ]
+ },
+ "node-async": {
+  "etype": "Error",
+  "truths": [
+   {
+    "file": "src/jobs.js",
+    "line": 3,
+    "function": "fetchIt"
+   }
+  ]
+ },
+ "node-cause": {
+  "etype": "Error",
+  "truths": [
+   {
+    "file": "src/cfg.js",
+    "line": 3,
+    "function": "load"
+   },
+   {
+    "file": "src/cfg.js",
+    "line": 7,
+    "function": "parse"
+   }
+  ]
+ },
+ "node-esm": {
+  "etype": "RangeError",
+  "truths": [
+   {
+    "file": "src/service.mjs",
+    "line": 3,
+    "function": "inner"
+   }
+  ]
+ },
+ "node-same-name-dirs": {
+  "etype": "TypeError",
+  "truths": [
+   {
+    "file": "shipping/util.js",
+    "line": 2,
+    "function": "label"
+   }
+  ]
+ },
+ "node-timer-anon": {
+  "etype": "Error",
+  "truths": [
+   {
+    "file": "main.js",
+    "line": 2,
+    "function": "*"
+   }
+  ]
+ },
+ "java-nested": {
+  "etype": "java.lang.IllegalStateException",
+  "truths": [
+   {
+    "file": "src/com/example/Main.java",
+    "line": 7,
+    "function": "step"
+   }
+  ]
+ },
+ "java-lambda": {
+  "etype": "java.lang.UnsupportedOperationException",
+  "truths": [
+   {
+    "file": "src/com/example/Main.java",
+    "line": 10,
+    "function": "explode"
+   }
+  ]
+ },
+ "java-caused-by": {
+  "etype": "java.lang.IllegalStateException",
+  "truths": [
+   {
+    "file": "src/com/example/Main.java",
+    "line": 7,
+    "function": "load"
+   },
+   {
+    "file": "src/com/example/Main.java",
+    "line": 11,
+    "function": "parse"
+   }
+  ]
+ },
+ "java-thread": {
+  "etype": "java.lang.NullPointerException",
+  "truths": [
+   {
+    "file": "src/com/example/Main.java",
+    "line": 11,
+    "function": "work"
+   }
+  ]
+ },
+ "java-same-class-two-packages": {
+  "etype": "java.lang.NullPointerException",
+  "truths": [
+   {
+    "file": "src/com/shipping/Util.java",
+    "line": 5,
+    "function": "label"
+   }
+  ]
+ },
+ "go-nested": {
+  "etype": "panic",
+  "truths": [
+   {
+    "file": "main.go",
+    "line": 8,
+    "function": "step"
+   }
+  ]
+ },
+ "go-method-nil": {
+  "etype": "panic",
+  "truths": [
+   {
+    "file": "main.go",
+    "line": 6,
+    "function": "Handle"
+   }
+  ]
+ },
+ "go-sort-callback": {
+  "etype": "panic",
+  "truths": [
+   {
+    "file": "main.go",
+    "line": 8,
+    "function": "*"
+   }
+  ]
+ },
+ "go-goroutine": {
+  "etype": "panic",
+  "truths": [
+   {
+    "file": "main.go",
+    "line": 15,
+    "function": "worker"
+   }
+  ]
+ },
+ "go-same-name-pkgs": {
+  "etype": "panic",
+  "truths": [
+   {
+    "file": "shipping/util.go",
+    "line": 4,
+    "function": "Label"
+   }
+  ]
+ },
+ "py-implicit-chain": {
+  "etype": "NameError",
+  "truths": [
+   {
+    "file": "app/cfg.py",
+    "line": 5,
+    "function": "load"
+   },
+   {
+    "file": "app/cfg.py",
+    "line": 3,
+    "function": "load"
+   }
+  ]
+ },
+ "py-listcomp": {
+  "etype": "ZeroDivisionError",
+  "truths": [
+   {
+    "file": "app/rep.py",
+    "line": 2,
+    "function": "totals"
+   }
+  ]
+ },
+ "py-recursion": {
+  "etype": "RecursionError",
+  "truths": [
+   {
+    "file": "app/deep.py",
+    "line": 2,
+    "function": "depth"
+   }
+  ]
+ },
+ "py-unittest": {
+  "etype": "ZeroDivisionError",
+  "truths": [
+   {
+    "file": "app/calc.py",
+    "line": 2,
+    "function": "compute"
+   }
+  ]
+ },
+ "py-spaces-unicode-path": {
+  "etype": "OSError",
+  "truths": [
+   {
+    "file": "my app/donn\u00e9es/worker.py",
+    "line": 2,
+    "function": "f"
+   }
+  ]
+ },
+ "py-decorator": {
+  "etype": "KeyError",
+  "truths": [
+   {
+    "file": "app/h.py",
+    "line": 13,
+    "function": "handler"
+   }
+  ]
+ },
+ "py-subclass": {
+  "etype": "NotImplementedError",
+  "truths": [
+   {
+    "file": "app/m.py",
+    "line": 8,
+    "function": "step"
+   }
+  ]
+ },
+ "node-emitter": {
+  "etype": "TypeError",
+  "truths": [
+   {
+    "file": "src/bus.js",
+    "line": 4,
+    "function": "onJob"
+   }
+  ]
+ },
+ "node-error-subclass": {
+  "etype": "AppError",
+  "truths": [
+   {
+    "file": "src/err.js",
+    "line": 5,
+    "function": "fail"
+   }
+  ]
+ },
+ "node-spaces-path": {
+  "etype": "Error",
+  "truths": [
+   {
+    "file": "my app/src/worker.js",
+    "line": 2,
+    "function": "work"
+   }
+  ]
+ },
+ "node-promise-chain": {
+  "etype": "RangeError",
+  "truths": [
+   {
+    "file": "src/p.js",
+    "line": 2,
+    "function": "step"
+   }
+  ]
+ },
+ "node-getter": {
+  "etype": "Error",
+  "truths": [
+   {
+    "file": "src/cart.js",
+    "line": 3,
+    "function": "*"
+   }
+  ]
+ },
+ "java-stackoverflow": {
+  "etype": "java.lang.StackOverflowError",
+  "truths": [
+   {
+    "file": "src/com/example/Main.java",
+    "line": 6,
+    "function": "depth"
+   }
+  ]
+ },
+ "java-constructor": {
+  "etype": "java.lang.IllegalArgumentException",
+  "truths": [
+   {
+    "file": "src/com/example/Widget.java",
+    "line": 5,
+    "function": "*"
+   }
+  ]
+ },
+ "java-anonymous-class": {
+  "etype": "java.lang.IllegalStateException",
+  "truths": [
+   {
+    "file": "src/com/example/Main.java",
+    "line": 7,
+    "function": "*"
+   }
+  ]
+ },
+ "java-three-level-cause": {
+  "etype": "java.lang.IllegalStateException",
+  "truths": [
+   {
+    "file": "src/com/example/Main.java",
+    "line": 7,
+    "function": "top"
+   },
+   {
+    "file": "src/com/example/Main.java",
+    "line": 16,
+    "function": "low"
+   }
+  ]
+ },
+ "java-custom-no-suffix": {
+  "etype": "com.example.Main$NotFound",
+  "truths": [
+   {
+    "file": "src/com/example/Main.java",
+    "line": 7,
+    "function": "find"
+   }
+  ]
+ },
+ "go-error-value": {
+  "etype": "panic",
+  "truths": [
+   {
+    "file": "main.go",
+    "line": 8,
+    "function": "load"
+   }
+  ]
+ },
+ "go-generics": {
+  "etype": "panic",
+  "truths": [
+   {
+    "file": "main.go",
+    "line": 14,
+    "function": "*"
+   }
+  ]
+ },
+ "go-recover-repanic": {
+  "etype": "panic",
+  "truths": [
+   {
+    "file": "main.go",
+    "line": 6,
+    "function": "*"
+   },
+   {
+    "file": "main.go",
+    "line": 12,
+    "function": "first"
+   }
+  ]
+ },
+ "go-stack-overflow": {
+  "etype": "fatal error",
+  "truths": [
+   {
+    "file": "main.go",
+    "line": 6,
+    "function": "f"
+   },
+   {
+    "file": "main.go",
+    "line": 5,
+    "function": "f"
+   }
+  ]
+ },
+ "go-test-panic": {
+  "etype": "panic",
+  "truths": [
+   {
+    "file": "calc.go",
+    "line": 4,
+    "function": "Compute"
+   }
+  ]
+ },
+ "go-goroutine-created-by": {
+  "etype": "panic",
+  "truths": [
+   {
+    "file": "main.go",
+    "line": 12,
+    "function": "job"
+   }
+  ]
+ }
+}

@@ -93,3 +93,23 @@ def test_empty_frames_and_empty_evidence():
     assert resolve_frames(_evidence(), []) == []
     [result] = resolve_frames({}, [_frame("a.py", 1)])
     assert result["confidence"] == "unavailable"
+
+
+def test_resolve_runtime_error_from_text():
+    from aletheore.runtime_resolve import resolve_runtime_error
+
+    text = 'Traceback (most recent call last):\n  File "/srv/app/pkg/handler.py", line 42, in handle\nValueError: bad input\n'
+    result = resolve_runtime_error(_evidence(), text)
+
+    assert result["exception_type"] == "ValueError"
+    assert result["exception_value"] == "bad input"
+    [entry] = result["frames"]
+    assert entry["frame"]["line"] == 42
+    assert entry["resolution"]["symbol"] == "handle"
+    assert entry["resolution"]["confidence"] == "exact"
+
+
+def test_resolve_runtime_error_none_when_no_frames():
+    from aletheore.runtime_resolve import resolve_runtime_error
+
+    assert resolve_runtime_error(_evidence(), "no trace here") is None

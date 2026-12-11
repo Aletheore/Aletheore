@@ -1,0 +1,17 @@
+/srv/app/src/service.js:4
+  throw new Error('boom ' + n); // CRASH
+  ^
+
+Error: boom 1
+    at two (/srv/app/src/service.js:4:9)
+    at one (/srv/app/src/service.js:2:26)
+    at run (/srv/app/src/service.js:1:26)
+    at Object.<anonymous> (/srv/app/main.js:2:1)
+    at Module._compile (node:internal/modules/cjs/loader:1929:14)
+    at Object..js (node:internal/modules/cjs/loader:2060:10)
+    at Module.load (node:internal/modules/cjs/loader:1651:32)
+    at Module._load (node:internal/modules/cjs/loader:1443:12)
+    at wrapModuleLoad (node:internal/modules/cjs/loader:261:19)
+    at Module.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:154:5)
+
+Node.js v24.22.3

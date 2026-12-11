@@ -1,0 +1,5 @@
+Exception in thread "main" java.lang.UnsupportedOperationException: x1
+	at com.example.Main.explode(Main.java:10)
+	at com.example.Main.lambda$main$0(Main.java:7)
+	at java.base/java.util.ImmutableCollections$List12.forEach(ImmutableCollections.java:681)
+	at com.example.Main.main(Main.java:7)

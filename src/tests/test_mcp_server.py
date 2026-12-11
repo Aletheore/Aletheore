@@ -267,6 +267,7 @@ async def test_build_server_registers_expected_tools(tmp_path):
         "aletheore_calls",
         "aletheore_locate",
         "aletheore_verify_citations",
+        "aletheore_runtime_error",
         "aletheore_scan",
         "aletheore_healthcheck",
         "aletheore_index",
@@ -286,7 +287,7 @@ async def test_build_server_registers_expected_tools(tmp_path):
         "aletheore_remove_custom_skill",
     }
     assert expected.issubset(names)
-    assert len(names) == 48
+    assert len(names) == 49
     assert "aletheore_answer" not in names
 
 
@@ -727,6 +728,31 @@ async def test_aletheore_verify_citations_reports_verified_and_unverified(tmp_pa
     assert len(body["verified"]) == 1
     assert len(body["unverified"]) == 1
     assert body["unverified"][0]["file"] == "nonexistent.py"
+
+
+@pytest.mark.asyncio
+async def test_aletheore_runtime_error_resolves_the_innermost_frame(tmp_path):
+    repo = make_repo_with_evidence(tmp_path)
+    server = build_server(repo)
+
+    trace = 'Traceback (most recent call last):\n  File "/srv/app/a.py", line 1, in foo\nValueError: bad\n'
+    result = await server.call_tool("aletheore_runtime_error", {"trace": trace})
+
+    body = tool_result_body(result)["result"]
+    assert body["exception_type"] == "ValueError"
+    resolution = body["frames"][-1]["resolution"]
+    assert resolution["file"] == "a.py"
+    assert resolution["symbol"] == "foo"
+    assert resolution["confidence"] == "exact"
+
+
+@pytest.mark.asyncio
+async def test_aletheore_runtime_error_flags_text_without_frames_as_an_error(tmp_path):
+    server = build_server(make_repo_with_evidence(tmp_path))
+
+    result = await server.call_tool("aletheore_runtime_error", {"trace": "nothing useful"})
+
+    assert "no stack frames" in tool_result_body(result)["result"]["error"]
 
 
 @pytest.mark.asyncio
@@ -2521,7 +2547,8 @@ def test_server_instructions_tell_agents_to_search_hallbook_before_specialist_ta
 # Measured on master: 35,459 characters over 46 tools. The paging sentence moved into the server instructions (33,821)
 # and the four paging arguments moved off 18 tools onto one aletheore_page tool (26,979, 47 tools).
 # aletheore_calls (call edges) adds one tool, 48 in all: 28,182 characters measured.
-FULL_PROFILE_DEFINITION_CHAR_BUDGET = 28_300
+# aletheore_runtime_error (stack trace to symbols) adds one more, 49 in all: 28,469 characters measured.
+FULL_PROFILE_DEFINITION_CHAR_BUDGET = 28_500
 
 
 async def _full_profile_tools(tmp_path):
@@ -2601,6 +2628,7 @@ TARGET_SWEEP_CASES: dict[str, dict] = {
     "aletheore_symbol_source": {"module": "no/such/module.py", "symbol": "nonexistent_symbol_xyz"},
     "aletheore_symbols": {"target": "no/such/module.py"},
     "aletheore_verify_citations": {"report_text": "See `no/such/module.py:99` for details."},
+    "aletheore_runtime_error": {"trace": "not a stack trace"},
 }
 
 EXEMPT_TOOLS: dict[str, str] = {

@@ -1,0 +1,21 @@
+--- FAIL: TestX (0.00s)
+panic: assignment to entry in nil map [recovered, repanicked]
+
+goroutine 6 [running]:
+testing.tRunner.func1.2({0x104791780, 0x1048a49c0})
+	/opt/homebrew/Cellar/go/1.25.4/libexec/src/testing/testing.go:1872 +0x190
+testing.tRunner.func1()
+	/opt/homebrew/Cellar/go/1.25.4/libexec/src/testing/testing.go:1875 +0x31c
+panic({0x104791780?, 0x1048a49c0?})
+	/opt/homebrew/Cellar/go/1.25.4/libexec/src/runtime/panic.go:783 +0x120
+demo.Compute(...)
+	/srv/app/calc.go:4
+demo.TestX(0x140000036c0?)
+	/srv/app/calc_test.go:7 +0x38
+testing.tRunner(0x140000036c0, 0x1047b8c00)
+	/opt/homebrew/Cellar/go/1.25.4/libexec/src/testing/testing.go:1934 +0xc8
+created by testing.(*T).Run in goroutine 1
+	/opt/homebrew/Cellar/go/1.25.4/libexec/src/testing/testing.go:1997 +0x364
+FAIL	demo	0.336s
+FAIL
+

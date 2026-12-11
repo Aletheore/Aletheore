@@ -1,0 +1,18 @@
+Traceback (most recent call last):
+  File "/srv/app/app/cfg.py", line 3, in load
+    return parse(cfg)
+           ^^^^^^^^^^
+  File "/srv/app/app/cfg.py", line 9, in parse
+    return int(cfg)  # CRASH_ROOT
+           ^^^^^^^^
+ValueError: invalid literal for int() with base 10: 'x'
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/srv/app/main.py", line 2, in <module>
+    load('x')
+  File "/srv/app/app/cfg.py", line 5, in load
+    raise RuntimeError('config failed') from e  # CRASH
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+RuntimeError: config failed

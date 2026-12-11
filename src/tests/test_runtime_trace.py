@@ -112,3 +112,127 @@ def test_huge_input_returns_promptly():
     result = parse_stack_trace("x" * 5_000_000)
 
     assert result is None
+
+
+# ---- real traces: captured from programs that actually crashed (benchmarks/runtime-error) ----
+
+import json
+import random
+import time
+from pathlib import Path
+
+import pytest
+
+_TRACES = Path(__file__).parent / "data" / "runtime_traces"
+_EXPECTED = json.loads((_TRACES / "expected.json").read_text())
+
+
+def _matches(frame, truths):
+    path = frame["file"].replace("\\", "/")
+
+    def same_file(truth_file):
+        # Java frames carry only the bare file name
+        return path.endswith(truth_file) or ("/" not in path and truth_file.endswith("/" + path))
+
+    return any(same_file(t["file"]) and frame["line"] == t["line"] for t in truths)
+
+
+@pytest.mark.parametrize("scenario", sorted(_EXPECTED))
+def test_real_trace_innermost_app_frame_is_the_marked_crash_line(scenario):
+    expected = _EXPECTED[scenario]
+    result = parse_stack_trace((_TRACES / f"{scenario}.txt").read_text())
+
+    assert result is not None
+    if expected["etype"]:
+        assert result["exception_type"] == expected["etype"]
+    app_frames = [f for f in result["frames"] if f["in_app"]]
+    assert app_frames, "no app frames found"
+    assert _matches(app_frames[-1], expected["truths"]), app_frames[-1]
+
+
+@pytest.mark.parametrize("scenario", ["py-nested", "node-nested", "java-nested", "go-nested", "py-pytest-long"])
+def test_real_trace_survives_log_prefixes_and_json_escaping(scenario):
+    raw = (_TRACES / f"{scenario}.txt").read_text()
+    expected = _EXPECTED[scenario]
+    prefixed = "\n".join("2026-12-11T10:00:01Z app[web.1]: " + line for line in raw.splitlines())
+    escaped = json.dumps(raw)[1:-1]
+
+    for text in (prefixed, escaped):
+        result = parse_stack_trace(text)
+        assert result is not None
+        assert result["exception_type"] == expected["etype"]
+        assert _matches([f for f in result["frames"] if f["in_app"]][-1], expected["truths"])
+
+
+def test_python_exception_group_reports_the_group_not_a_sub_exception():
+    result = parse_stack_trace((_TRACES / "py-exception-group.txt").read_text())
+
+    assert result["exception_type"] == "ExceptionGroup"
+
+
+def test_go_trace_with_several_goroutines_uses_the_running_one():
+    text = (
+        "panic: boom\n\ngoroutine 1 [chan receive]:\nmain.main()\n\t/srv/app/main.go:5 +0x1\n\n"
+        "goroutine 7 [running]:\nmain.worker()\n\t/srv/app/main.go:12 +0x2\ncreated by main.main in goroutine 1\n\t/srv/app/main.go:6 +0x3\n"
+    )
+    result = parse_stack_trace(text)
+
+    assert [(f["function"], f["line"]) for f in result["frames"]] == [("main.worker", 12)]
+
+
+def test_a_real_log_line_is_not_mistaken_for_a_prefixed_trace():
+    assert parse_stack_trace("2026-12-11T10:00:01Z INFO started\n2026-12-11T10:00:02Z INFO done\n") is None
+
+
+def test_fuzz_never_raises_and_never_returns_a_half_filled_result():
+    rng = random.Random(7)
+    pieces = ['  File "', '", line ', "    at ", "(", ")", ":", "\t", "goroutine 1 [running]:", "panic: x", "Traceback",
+              "\\n", "| ", "main.go:5", "x.js:1:2", "Foo.java:9", "E   Err: m", "é", "\x00", " " * 40, "9" * 400]
+    for _ in range(400):
+        text = "".join(rng.choice(pieces) + rng.choice(["", "\n", " ", "\r\n"]) for _ in range(rng.randint(0, 60)))
+        result = parse_stack_trace(text)
+        assert result is None or (result["frames"] and result["exception_type"])
+
+
+def test_huge_inputs_stay_fast():
+    started = time.time()
+    parse_stack_trace("  File \"/a.py\", line 1, in f\n" * 200_000 + "ValueError: x\n")
+    parse_stack_trace("\n".join(["main.f(0x1?, 0x2?)", "\t/srv/app/main.go:5 +0x1"] * 100_000))
+    parse_stack_trace("(" * 1_900 + "x" * 100)
+
+    assert time.time() - started < 10
+
+
+# ---- chained exceptions: the final exception is the trace, earlier ones are causes ----
+
+def _innermost(entry):
+    return [f for f in entry["frames"] if f["in_app"]][-1]
+
+
+@pytest.mark.parametrize("scenario,outer,root", [
+    ("py-chained", "RuntimeError", "ValueError"),
+    ("java-caused-by", "java.lang.IllegalStateException", "java.lang.NumberFormatException"),
+    ("node-cause", "Error", "SyntaxError"),
+])
+def test_chained_exceptions_split_the_final_exception_from_its_cause(scenario, outer, root):
+    expected = _EXPECTED[scenario]
+    by_marker = {t["function"]: t for t in expected["truths"]}
+    result = parse_stack_trace((_TRACES / f"{scenario}.txt").read_text())
+
+    assert result["exception_type"] == outer
+    [cause] = result["causes"]
+    assert cause["exception_type"] == root
+    outer_truth, root_truth = expected["truths"][0], expected["truths"][1]
+    assert _matches(_innermost(result), [outer_truth])
+    assert _matches(_innermost(cause), [root_truth])
+    assert by_marker  # both markers exist in the fixture expectations
+
+
+def test_three_level_java_chain_lists_both_causes_nearest_first():
+    result = parse_stack_trace((_TRACES / "java-three-level-cause.txt").read_text())
+
+    assert [c["exception_type"] for c in result["causes"]] == ["java.lang.RuntimeException", "java.lang.IllegalArgumentException"]
+
+
+def test_an_unchained_trace_has_no_causes_key():
+    assert "causes" not in parse_stack_trace((_TRACES / "py-nested.txt").read_text())

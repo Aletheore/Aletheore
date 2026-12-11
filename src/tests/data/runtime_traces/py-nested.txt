@@ -1,0 +1,13 @@
+Traceback (most recent call last):
+  File "/srv/app/main.py", line 2, in <module>
+    run(3)
+  File "/srv/app/app/service.py", line 2, in run
+    return step_one(n)
+           ^^^^^^^^^^^
+  File "/srv/app/app/service.py", line 6, in step_one
+    return step_two(n)
+           ^^^^^^^^^^^
+  File "/srv/app/app/service.py", line 10, in step_two
+    return 1 / (n - 3)  # CRASH
+           ~~^~~~~~~~~
+ZeroDivisionError: division by zero

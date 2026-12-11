@@ -1,0 +1,8 @@
+panic: assignment to entry in nil map
+
+goroutine 17 [running]:
+main.worker(0x0?)
+	/srv/app/main.go:15 +0x58
+created by main.main in goroutine 1
+	/srv/app/main.go:8 +0x70
+exit status 2

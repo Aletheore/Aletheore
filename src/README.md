@@ -862,6 +862,19 @@ scan evidence or `aletheore diff`.
 aletheore healthcheck . --base-url http://127.0.0.1:5000
 ```
 
+### `aletheore runtime-error [path] [--file <trace>]`
+
+Resolves a pasted stack trace (Python, Node, Java or Go) to the functions it names in this repository. It needs a prior
+`aletheore scan`. The trace comes from stdin or `--file`; only the exception, file, line and function of each frame are read.
+Frames print innermost first with a confidence: `exact` (the enclosing function was found), `inferred` (the file matched but no
+function covers the line), `weak` (several files share the name, so none is picked) or a note that the frame is a library
+frame or not in this scan. Exit code 1 means no stack frame was found.
+
+```bash
+pytest 2>&1 | aletheore runtime-error .
+aletheore runtime-error . --file crash.txt
+```
+
 ### `aletheore ingest-traces <files...> [--path <repo>]`
 
 Reads OpenTelemetry traces and records which endpoints and functions real traffic reached, so a question like "is this
@@ -942,6 +955,8 @@ when started with `--agent`:
   source. Says so when a file changed after the last scan and its line ranges may be off.
 - `aletheore_verify_citations(report_text)` — checks every `file:line` citation in a report
   against this repo's real evidence and real file line counts, same check as `aletheore verify`.
+- `aletheore_runtime_error(trace)` — maps a pasted stack trace to this repo's functions, with a confidence per frame
+  (same as `aletheore runtime-error`).
 - `aletheore_find_evidence_for_endpoint(method, path)`, `aletheore_find_evidence_for_symbol(symbol)`,
   `aletheore_find_evidence_for_dependency(dependency)` — resolve an endpoint/symbol/dependency to
   full source evidence: file, line, owner, commit, and (for endpoints) live-health risk.

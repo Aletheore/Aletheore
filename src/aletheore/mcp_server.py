@@ -1654,6 +1654,19 @@ def _register_verify_citations_tool(mcp_instance: MCPServer, repo_path: Path) ->
         return _toon_result(result)
 
 
+def _register_runtime_error_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
+    @mcp_instance.tool(name="aletheore_runtime_error", annotations=READ_ONLY_ANNOTATIONS)
+    @_guard_evidence_read_errors
+    def aletheore_runtime_error(trace: str) -> str:
+        """Map a stack trace (Python, Node, Java, Go) to this repo's functions, with a confidence per frame."""
+        from aletheore.runtime_resolve import resolve_runtime_error
+
+        result = resolve_runtime_error(read_evidence(repo_path), trace)
+        if result is None:
+            return _error_result({"error": "no stack frames found in the text given"})
+        return _toon_result(result)
+
+
 def _register_code_evidence_tools(mcp_instance: MCPServer, repo_path: Path) -> None:
     @mcp_instance.tool(name="aletheore_find_evidence_for_endpoint", annotations=READ_ONLY_ANNOTATIONS)
     @_guard_evidence_read_errors
@@ -2190,6 +2203,7 @@ def build_server(
     _register_symbol_source_tool(mcp_instance, repo_path)
     _register_calls_tool(mcp_instance, repo_path)
     _register_verify_citations_tool(mcp_instance, repo_path)
+    _register_runtime_error_tool(mcp_instance, repo_path)
     _register_code_evidence_tools(mcp_instance, repo_path)
 
     withheld: list[str] = []

@@ -1,0 +1,7 @@
+Traceback (most recent call last):
+  File "/srv/app/main.py", line 4, in <module>
+    f()
+  File "/srv/app/my app/données/worker.py", line 2, in f
+    raise OSError('disk')  # CRASH
+    ^^^^^^^^^^^^^^^^^^^^^
+OSError: disk
