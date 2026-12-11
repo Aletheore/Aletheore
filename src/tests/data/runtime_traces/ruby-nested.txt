@@ -1,0 +1,6 @@
+main.rb:6:in 'Object#step': boom (ArgumentError)
+
+  raise ArgumentError, 'boom' # CRASH
+        ^^^^^^^^^^^^^^^^^^^^^
+	from main.rb:2:in 'Object#run'
+	from main.rb:9:in '<main>'

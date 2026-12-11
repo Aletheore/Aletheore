@@ -236,3 +236,48 @@ def test_three_level_java_chain_lists_both_causes_nearest_first():
 
 def test_an_unchained_trace_has_no_causes_key():
     assert "causes" not in parse_stack_trace((_TRACES / "py-nested.txt").read_text())
+
+
+# ---- Ruby and PHP (real traces captured from ruby 4.0 and php 8.5) ----
+
+def test_ruby_block_frames_run_outermost_first_and_innermost_last():
+    result = parse_stack_trace((_TRACES / "ruby-block.txt").read_text())
+
+    assert result["exception_type"] == "IndexError"
+    assert [f["function"] for f in result["frames"]] == ["<main>", "Object#run", "Array#each", "block in Object#run", "Object#explode"]
+    assert result["frames"][-1]["line"] == 6
+
+
+def test_ruby_cause_is_printed_after_the_exception_and_split_from_it():
+    result = parse_stack_trace((_TRACES / "ruby-cause.txt").read_text())
+
+    assert result["exception_type"] == "RuntimeError"
+    [cause] = result["causes"]
+    assert cause["exception_type"] == "ArgumentError"
+    assert cause["frames"][-1]["function"] == "Kernel#Integer"
+
+
+def test_php_report_printed_twice_is_read_once():
+    result = parse_stack_trace((_TRACES / "php-class-method.txt").read_text())
+
+    assert [(f["function"], f["line"]) for f in result["frames"]] == [(None, 8), ("Billing->charge", 3), ("Billing->apply", 5)]
+
+
+def test_php_pairs_each_call_site_with_the_function_that_made_the_call():
+    result = parse_stack_trace((_TRACES / "php-closure.txt").read_text())
+
+    assert [(f["function"], f["line"]) for f in result["frames"]] == [(None, 7), ("run", 3), ("{closure:run():3}", 4)]  # [internal function] has no location
+
+
+def test_php_next_exception_is_the_one_finally_thrown():
+    result = parse_stack_trace((_TRACES / "php-previous.txt").read_text())
+
+    assert result["exception_type"] == "RuntimeException"
+    assert [c["exception_type"] for c in result["causes"]] == ["InvalidArgumentException"]
+
+
+def test_php_vendor_frames_are_not_app_code():
+    text = ("PHP Fatal error:  Uncaught Exception: x in /srv/app/src/a.php:3\nStack trace:\n"
+            "#0 /srv/app/vendor/lib/b.php(9): a()\n#1 {main}\n  thrown in /srv/app/src/a.php on line 3\n")
+
+    assert [f["in_app"] for f in parse_stack_trace(text)["frames"]] == [False, True]

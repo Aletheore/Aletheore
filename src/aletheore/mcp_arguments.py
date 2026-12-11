@@ -135,6 +135,7 @@ ARGUMENT_DESCRIPTIONS: dict[str, dict[str, str]] = {
     },
     "aletheore_runtime_error": {
         "trace": "Stack trace text as printed.",
+        "commit": "Commit the crashing code was built from, if known; files changed since it are downgraded.",
     },
     "aletheore_find_evidence_for_endpoint": {
         "method": "HTTP verb of the endpoint, e.g. GET.",

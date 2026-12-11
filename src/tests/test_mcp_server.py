@@ -733,6 +733,8 @@ async def test_aletheore_verify_citations_reports_verified_and_unverified(tmp_pa
 @pytest.mark.asyncio
 async def test_aletheore_runtime_error_resolves_the_innermost_frame(tmp_path):
     repo = make_repo_with_evidence(tmp_path)
+    if (repo / "a.py").exists():
+        os.utime(repo / "a.py", (0, 0))  # not modified after the fixture's scan date
     server = build_server(repo)
 
     trace = 'Traceback (most recent call last):\n  File "/srv/app/a.py", line 1, in foo\nValueError: bad\n'
@@ -2548,7 +2550,8 @@ def test_server_instructions_tell_agents_to_search_hallbook_before_specialist_ta
 # and the four paging arguments moved off 18 tools onto one aletheore_page tool (26,979, 47 tools).
 # aletheore_calls (call edges) adds one tool, 48 in all: 28,182 characters measured.
 # aletheore_runtime_error (stack trace to symbols) adds one more, 49 in all: 28,469 characters measured.
-FULL_PROFILE_DEFINITION_CHAR_BUDGET = 28_500
+# Its `commit` argument (frames in files changed since that commit are downgraded) adds 146: 28,615.
+FULL_PROFILE_DEFINITION_CHAR_BUDGET = 28_650
 
 
 async def _full_profile_tools(tmp_path):

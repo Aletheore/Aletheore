@@ -176,10 +176,10 @@ SCENARIOS = [
     # ------------------------------------------- languages the parser does not read yet
     Scenario("ruby-nested", "ruby", {
         "main.rb": "def run\n  step\nend\n\ndef step\n  raise ArgumentError, 'boom' # CRASH\nend\n\nrun\n",
-    }, ["ruby", "main.rb"], [("CRASH", "main.rb", "step")], "ArgumentError", supported=False),
+    }, ["ruby", "main.rb"], [("CRASH", "main.rb", "step")], "ArgumentError", round="lang2"),
     Scenario("php-nested", "php", {
         "main.php": "<?php\nfunction run() { step(); }\nfunction step() {\n    throw new RuntimeException('boom'); // CRASH\n}\nrun();\n",
-    }, ["php", "-d", "display_errors=stderr", "main.php"], [("CRASH", "main.php", "step")], "RuntimeException", supported=False),
+    }, ["php", "-d", "display_errors=stderr", "main.php"], [("CRASH", "main.php", "step")], "RuntimeException", round="lang2"),
 ]
 
 
@@ -271,4 +271,35 @@ SCENARIOS += [
     ho(Scenario("go-goroutine-created-by", "go", {"go.mod": "module demo\n\ngo 1.21\n",
         "main.go": "package main\n\nimport \"time\"\n\nfunc main() {\n\tgo job()\n\ttime.Sleep(time.Second)\n}\n\nfunc job() {\n\tvar p *int\n\t_ = *p // CRASH\n}\n"},
         ["go", "run", "."], [("CRASH", "main.go", "job")], "panic")),
+]
+
+
+# ============================================================================ Ruby and PHP (lang2 round)
+def lang2(scenario):
+    scenario.round = "lang2"
+    return scenario
+
+
+SCENARIOS += [
+    lang2(Scenario("ruby-class-method", "ruby", {"main.rb": "require_relative 'app/billing'\nBilling.new.charge(-5)\n",
+        "app/billing.rb": "class Billing\n  def charge(amount)\n    apply(amount)\n  end\n\n  def apply(amount)\n    raise ArgumentError, 'negative' # CRASH\n  end\nend\n"},
+        ["ruby", "main.rb"], [("CRASH", "app/billing.rb", "apply")], "ArgumentError")),
+    lang2(Scenario("ruby-block", "ruby", {"main.rb": "def run\n  [1, 2].each { |x| explode(x) }\nend\n\ndef explode(x)\n  raise IndexError, \"bad #{x}\" # CRASH\nend\n\nrun\n"},
+        ["ruby", "main.rb"], [("CRASH", "main.rb", "explode")], "IndexError")),
+    lang2(Scenario("ruby-cause", "ruby", {"main.rb": "def load\n  parse\nrescue ArgumentError\n  raise RuntimeError, 'config failed' # CRASH\nend\n\ndef parse\n  Integer('x') # CRASH_ROOT\nend\n\nload\n"},
+        ["ruby", "main.rb"], [("CRASH", "main.rb", "load"), ("CRASH_ROOT", "main.rb", "parse")], "RuntimeError")),
+    lang2(Scenario("ruby-same-name-dirs", "ruby", {"main.rb": "require_relative 'shipping/util'\nShippingUtil.label(nil)\n",
+        "billing/util.rb": "module BillingUtil\n  def self.label(x) = x.to_s\nend\n",
+        "shipping/util.rb": "module ShippingUtil\n  def self.label(x)\n    x.upcase # CRASH\n  end\nend\n"},
+        ["ruby", "main.rb"], [("CRASH", "shipping/util.rb", "label")], "NoMethodError")),
+    lang2(Scenario("php-class-method", "php", {"main.php": "<?php\nclass Billing {\n    public function charge($a) { $this->apply($a); }\n    private function apply($a) {\n        throw new InvalidArgumentException('negative'); // CRASH\n    }\n}\n(new Billing())->charge(-5);\n"},
+        ["php", "-d", "display_errors=stderr", "main.php"], [("CRASH", "main.php", "apply")], "InvalidArgumentException")),
+    lang2(Scenario("php-closure", "php", {"main.php": "<?php\nfunction run() {\n    return array_map(function ($x) {\n        throw new RuntimeException('bad ' . $x); // CRASH\n    }, [1, 2]);\n}\nrun();\n"},
+        ["php", "-d", "display_errors=stderr", "main.php"], [("CRASH", "main.php", "run")], "RuntimeException")),
+    lang2(Scenario("php-previous", "php", {"main.php": "<?php\nfunction load() {\n    try {\n        parse();\n    } catch (InvalidArgumentException $e) {\n        throw new RuntimeException('config failed', 0, $e); // CRASH\n    }\n}\nfunction parse() {\n    throw new InvalidArgumentException('bad'); // CRASH_ROOT\n}\nload();\n"},
+        ["php", "-d", "display_errors=stderr", "main.php"], [("CRASH", "main.php", "load"), ("CRASH_ROOT", "main.php", "parse")], "RuntimeException")),
+    lang2(Scenario("php-same-name-dirs", "php", {"main.php": "<?php\nrequire __DIR__ . '/shipping/util.php';\nshipping_label(null);\n",
+        "billing/util.php": "<?php\nfunction billing_label($x) { return (string) $x; }\n",
+        "shipping/util.php": "<?php\nfunction shipping_label($x) {\n    return $x->name(); // CRASH\n}\n"},
+        ["php", "-d", "display_errors=stderr", "main.php"], [("CRASH", "shipping/util.php", "shipping_label")], "Error")),
 ]

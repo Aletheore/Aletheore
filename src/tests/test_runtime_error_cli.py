@@ -71,3 +71,10 @@ def test_runtime_error_prints_the_cause_of_a_chained_exception(tmp_path):
     assert out.exit_code == 0
     assert out.output.index("RuntimeError: config failed") < out.output.index("caused by:") < out.output.index("ValueError: bad")
     assert "cfg.py:6 in parse" in out.output
+
+
+def test_runtime_error_rejects_a_commit_it_cannot_find(repo):
+    out = runner.invoke(app, ["runtime-error", str(repo), "--commit", "deadbeef"], input=TRACE)
+
+    assert out.exit_code == 1
+    assert "deadbeef" in out.output

@@ -553,5 +553,115 @@
     "function": "job"
    }
   ]
+ },
+ "ruby-nested": {
+  "etype": "ArgumentError",
+  "truths": [
+   {
+    "file": "main.rb",
+    "line": 6,
+    "function": "step"
+   }
+  ]
+ },
+ "php-nested": {
+  "etype": "RuntimeException",
+  "truths": [
+   {
+    "file": "main.php",
+    "line": 4,
+    "function": "step"
+   }
+  ]
+ },
+ "ruby-class-method": {
+  "etype": "ArgumentError",
+  "truths": [
+   {
+    "file": "app/billing.rb",
+    "line": 7,
+    "function": "apply"
+   }
+  ]
+ },
+ "ruby-block": {
+  "etype": "IndexError",
+  "truths": [
+   {
+    "file": "main.rb",
+    "line": 6,
+    "function": "explode"
+   }
+  ]
+ },
+ "ruby-cause": {
+  "etype": "RuntimeError",
+  "truths": [
+   {
+    "file": "main.rb",
+    "line": 4,
+    "function": "load"
+   },
+   {
+    "file": "main.rb",
+    "line": 8,
+    "function": "parse"
+   }
+  ]
+ },
+ "ruby-same-name-dirs": {
+  "etype": "NoMethodError",
+  "truths": [
+   {
+    "file": "shipping/util.rb",
+    "line": 3,
+    "function": "label"
+   }
+  ]
+ },
+ "php-class-method": {
+  "etype": "InvalidArgumentException",
+  "truths": [
+   {
+    "file": "main.php",
+    "line": 5,
+    "function": "apply"
+   }
+  ]
+ },
+ "php-closure": {
+  "etype": "RuntimeException",
+  "truths": [
+   {
+    "file": "main.php",
+    "line": 4,
+    "function": "run"
+   }
+  ]
+ },
+ "php-previous": {
+  "etype": "RuntimeException",
+  "truths": [
+   {
+    "file": "main.php",
+    "line": 6,
+    "function": "load"
+   },
+   {
+    "file": "main.php",
+    "line": 10,
+    "function": "parse"
+   }
+  ]
+ },
+ "php-same-name-dirs": {
+  "etype": "Error",
+  "truths": [
+   {
+    "file": "shipping/util.php",
+    "line": 3,
+    "function": "shipping_label"
+   }
+  ]
  }
 }

@@ -30,11 +30,23 @@ _EXCEPTION = re.compile(
     r'^(?:Exception in thread "[^"]*" )?(?P<type>fatal error|[A-Za-z_][\w.$]*)(?::(?:\s(?P<value>.*)|$)|$)'
 )
 _JAVA_BARE = re.compile(r"^(?:Exception in thread \"[^\"]*\" )?(?P<type>[A-Za-z_][\w$]*(?:\.[A-Za-z_][\w$]*)+(?:Exception|Error|Throwable))$")
+_RUBY_HEADER = re.compile(
+    r"^(?P<file>(?:[A-Za-z]:)?[^\s:]+\.rb):(?P<line>\d+):in [`'](?P<fn>[^'`]*)': (?P<msg>.*?) \((?P<type>[\w:]+)\)\s*$"
+)
+_RUBY_FROM = re.compile(r"^\s*from (?P<file>(?:[A-Za-z]:)?[^\s:]+\.rb):(?P<line>\d+):in [`'](?P<fn>[^'`]*)'")
+_PHP_HEAD = re.compile(
+    r"^(?:PHP )?(?:Fatal error|Parse error|Warning):\s+Uncaught (?P<type>[\w\\]+): (?P<msg>.*) in (?P<file>.+?):(?P<line>\d+)\s*$"
+)
+_PHP_NEXT = re.compile(r"^Next (?P<type>[\w\\]+): (?P<msg>.*) in (?P<file>.+?):(?P<line>\d+)\s*$")
+_PHP_FRAME = re.compile(r"^#(?P<n>\d+) (?:(?P<file>.+?)\((?P<line>\d+)\)|\[internal function\]): (?P<call>.*)$")
+_PHP_CALLEE = re.compile(r"^(?P<fn>\{closure[^}]*\}|[^(]+)\(")
+_NODE_PREAMBLE = re.compile(r"^(?P<file>(?:file://)?(?:/?[A-Za-z]:)?[^\s:()][^:()]*\.(?:c|m)?[jt]sx?):(?P<line>\d+)$")
+_CARET_LINE = re.compile(r"^[\^~\s]+$")
 _PREFIXED = re.compile(r"^\s*\| ?(.*)$")  # python exception-group boxes: "  |   File ..."
 
 _LIBRARY_MARKERS = (
     "site-packages", "dist-packages", "node_modules", "/libexec/src/", "/go/src/", "/pkg/mod/",
-    "<frozen ", "Python.framework",
+    "<frozen ", "Python.framework", "/gems/", "/lib/ruby/",
 )
 _LIBRARY_PATTERNS = (re.compile(r"(^|/)lib/python\d"), re.compile(r"(^|/)usr/(local/)?lib/"), re.compile(r"^node:"))
 _LIBRARY_JAVA_PREFIXES = ("java.", "javax.", "jdk.", "sun.", "com.sun.")
@@ -92,6 +104,58 @@ def _clean_node_path(raw: str) -> str:
     return path
 
 
+def _php_callee(call: str) -> str | None:
+    """`Billing->apply(-5)` is `Billing->apply`; `{closure:run():3}(1)` is `{closure:run():3}`."""
+    match = _PHP_CALLEE.match(call.strip())
+    return match["fn"].strip() if match else None
+
+
+def _parse_php(lines: list[str]) -> dict | None:
+    """PHP's uncaught-exception report. A frame line `#0 file(2): step()` is a call at file:2 of step(), made
+    from inside the *next* frame's function, so each location is paired with the function after it."""
+    blocks: list[dict] = []
+    seen: set[tuple] = set()
+    skipping = False
+    for raw in lines:
+        line = raw.rstrip()
+        head = _PHP_HEAD.match(line) or _PHP_NEXT.match(line)
+        if head:
+            key = (head["type"], head["msg"], head["file"], head["line"])
+            skipping = key in seen  # PHP prints the report twice: to the log, then to the display
+            seen.add(key)
+            if not skipping:
+                blocks.append({"type": head["type"], "msg": head["msg"], "file": head["file"], "line": int(head["line"]), "calls": []})
+            continue
+        frame = _PHP_FRAME.match(line)
+        if frame and blocks and not skipping:
+            location = (frame["file"], int(frame["line"])) if frame["file"] else None
+            blocks[-1]["calls"].append((location, _php_callee(frame["call"])))
+    if not blocks:
+        return None
+
+    def block_frames(block: dict) -> list[dict]:
+        calls = block["calls"]
+        # where it was thrown; the callee #0 names it only when the throw was in user code, not in a builtin it called
+        first = calls[0][1] if calls else None
+        out = [{"file": block["file"], "line": block["line"], "function": first, "name_uncertain": True}]
+        for i, (location, _callee) in enumerate(calls):
+            if location is None:
+                continue
+            caller = calls[i + 1][1] if i + 1 < len(calls) else None
+            out.append({"file": location[0], "line": location[1], "function": caller})
+        for frame in out:
+            frame["in_app"] = "/vendor/" not in frame["file"].replace("\\", "/")
+        return out  # innermost first
+
+    ordered = [{"exception_type": b["type"], "exception_value": b["msg"], "frames": list(reversed(block_frames(b)))} for b in blocks]
+    main = ordered[-1]  # PHP prints the earlier exceptions first and `Next ...` for the one finally thrown
+    result = {"exception_type": main["exception_type"], "exception_value": main["exception_value"], "frames": main["frames"]}
+    causes = list(reversed(ordered[:-1]))
+    if causes:
+        result["causes"] = causes
+    return result
+
+
 _SEPARATOR = re.compile(
     r"^\s*(?:The above exception was the direct cause of the following exception:"
     r"|During handling of the above exception, another exception occurred:)\s*$"
@@ -106,6 +170,11 @@ def parse_stack_trace(text: str) -> dict | None:
     segments: `frames` and the exception fields describe the exception that was finally raised, and
     `causes` lists the earlier ones, each with its own frames.
     """
+    prepared = _strip_log_prefix(_unescape(text).splitlines())
+    if any("Stack trace:" in line for line in prepared) and any(_PHP_HEAD.match(line) for line in prepared):
+        php = _parse_php(prepared)
+        if php is not None:
+            return php
     frames: list[dict] = []
     style = ""
     segment = 0
@@ -116,10 +185,16 @@ def parse_stack_trace(text: str) -> dict | None:
     go_group = -1
     go_running: set[int] = set()
 
+    awaiting_source: dict | None = None  # a frame whose printed source line should follow
+    awaiting_blank_ok = False
+    pending_gt: str | None = None  # pytest's `>` source line, printed before the footer that names its frame
+    node_preamble: tuple[str, int, str] | None = None
+    preamble_candidate: tuple[str, int] | None = None
+
     def frames_in(seg: int) -> int:
         return sum(1 for f in frames if f["_seg"] == seg)
 
-    for number, line in enumerate(_strip_log_prefix(_unescape(text).splitlines())):
+    for number, line in enumerate(prepared):
         if number >= _MAX_LINES:
             break
         if len(line) > _MAX_LINE_CHARS:
@@ -127,6 +202,25 @@ def parse_stack_trace(text: str) -> dict | None:
         boxed = _PREFIXED.match(line)
         if boxed:
             line = boxed.group(1)
+        stripped = line.strip()
+        if awaiting_source is not None:
+            if not stripped and awaiting_blank_ok:
+                continue
+            if (line[:1].isspace() and stripped and not _CARET_LINE.match(stripped) and not _PYTHON.match(line)
+                    and not _RUBY_FROM.match(line) and not _NODE.match(line) and not _PYTEST_FRAME.match(line)
+                    and not _PYTEST_E.match(stripped)):
+                awaiting_source["source"] = stripped
+            awaiting_source = None
+        if preamble_candidate is not None:
+            if line[:1].isspace() and stripped and not _CARET_LINE.match(stripped) and not _NODE.match(line):
+                node_preamble = (*preamble_candidate, stripped)
+            preamble_candidate = None
+        gt = re.match(r"^>\s+(.*\S)\s*$", line)
+        if gt:
+            pending_gt = gt.group(1)
+        preamble = _NODE_PREAMBLE.match(line) if node_preamble is None and not frames else None
+        if preamble:
+            preamble_candidate = (_clean_node_path(preamble["file"]), int(preamble["line"]))
         header = _GO_GOROUTINE.match(line)
         if header or line.startswith("runtime stack:"):
             go_group += 1
@@ -143,6 +237,23 @@ def parse_stack_trace(text: str) -> dict | None:
             cause_segments.add(segment)
             line = cause["rest"]
 
+        ruby = _RUBY_HEADER.match(line)
+        if ruby:
+            if any(f["_style"] == "ruby" for f in frames):
+                segment += 1  # a later header is the cause of the first
+            style = style or "ruby"
+            frames.append({"file": ruby["file"], "line": int(ruby["line"]), "function": ruby["fn"] or None,
+                           "in_app": _in_app(ruby["file"], None, "ruby"), "_style": "ruby", "_seg": segment})
+            candidates.append((segment, 0, ruby["type"], ruby["msg"].strip()))
+            awaiting_source, awaiting_blank_ok = frames[-1], True
+            continue
+        ruby_from = _RUBY_FROM.match(line)
+        if ruby_from:
+            style = style or "ruby"
+            frames.append({"file": ruby_from["file"], "line": int(ruby_from["line"]), "function": ruby_from["fn"] or None,
+                           "in_app": _in_app(ruby_from["file"], None, "ruby"), "_style": "ruby", "_seg": segment})
+            continue
+
         for name, pattern in (("python", _PYTHON), ("java", _JAVA), ("node", _NODE)):
             match = pattern.match(line)
             if match:
@@ -153,6 +264,8 @@ def parse_stack_trace(text: str) -> dict | None:
                     {"file": file, "line": int(match["line"]), "function": function,
                      "in_app": _in_app(file, function, name), "_style": name, "_seg": segment}
                 )
+                if name == "python":
+                    awaiting_source, awaiting_blank_ok = frames[-1], False
                 break
         else:
             go = _GO_FILE.match(line)
@@ -172,6 +285,10 @@ def parse_stack_trace(text: str) -> dict | None:
                     {"file": pytest["file"], "line": int(pytest["line"]), "function": in_fn["fn"] if in_fn else None,
                      "in_app": _in_app(pytest["file"], None, "pytest"), "_style": "pytest", "_seg": segment}
                 )
+                if pending_gt:
+                    frames[-1]["source"], pending_gt = pending_gt, None
+                elif in_fn:
+                    awaiting_source, awaiting_blank_ok = frames[-1], False
             elif e_line and pytest_error is None and not line[:1].isspace():
                 pytest_error = (e_line["type"], (e_line["value"] or "").strip())
             elif (not line[:1].isspace() and not line.startswith(_GO_NOT_FUNC) and _GO_FUNC.match(line)
@@ -185,6 +302,12 @@ def parse_stack_trace(text: str) -> dict | None:
 
     if not frames:
         return None
+
+    if node_preamble is not None:
+        for f in frames:
+            if f["_style"] == "node" and f["line"] == node_preamble[1] and f["file"].replace("\\", "/").endswith(node_preamble[0].replace("\\", "/").split("/")[-1]):
+                f.setdefault("source", node_preamble[2])
+                break  # the first frame, in print order, is the one that raised
 
     if style == "go" and go_running:
         keep = min(go_running)  # the goroutine that was running when it crashed

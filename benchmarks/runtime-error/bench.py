@@ -122,14 +122,88 @@ def _score(scenario, evidence, trace: str, root: Path, app_prefixes: list[str]) 
     return row
 
 
+COMMENT = {".py": "#", ".js": "//", ".mjs": "//", ".java": "//", ".go": "//", ".rb": "#", ".php": "//"}
+
+
+def _git(root: Path, *args: str) -> str:
+    return subprocess.run(["git", "-C", str(root), "-c", "user.email=b@b", "-c", "user.name=b", *args],
+                          capture_output=True, text=True, check=True).stdout.strip()
+
+
+def _apply_drift(kind: str, scenario, target: Path, truth) -> None:
+    text = target.read_text()
+    mark = COMMENT.get(target.suffix, "//")
+    if kind == "shift":  # 3 comment lines on top: every line moves
+        target.write_text("".join(f"{mark} drift {i}\n" for i in range(3)) + text)
+    elif kind == "edit":  # a line added inside the crashing function, just before the crash line
+        lines = text.splitlines(keepends=True)
+        at = _marker_line(scenario.files[truth[1]], "CRASH") - 1
+        lines.insert(at, f"{mark} drift\n")
+        target.write_text("".join(lines))
+    elif kind == "rename":  # the crashing function is renamed
+        target.write_text(re.sub(rf"\b{re.escape(truth[2])}\b", truth[2] + "_v2", text))
+
+
+def _drift_row(scenario, runner, root: Path, stderr: str, resolver, use_commit: bool, tag: str, kind: str = "shift") -> dict | None:
+    """The code changes after the crash: 3 comment lines go on top of the crashing file, then the repo is scanned.
+    right = the crash function named; warned = told the code changed (or weak); silent-wrong = a different function, no warning."""
+    truth = scenario.truths[0]
+    if truth[2] == "*":
+        return None
+    drift_root = root.parent / f"repo-{tag}"
+    shutil.copytree(root, drift_root, ignore=shutil.ignore_patterns(".aletheore", "out"))
+    _git(drift_root, "init", "-q")
+    _git(drift_root, "add", "-A")
+    _git(drift_root, "commit", "-q", "-m", "crashed")
+    sha = _git(drift_root, "rev-parse", "HEAD")
+    target = drift_root / truth[1]
+    crash_text = scenario.files[truth[1]].splitlines()[_marker_line(scenario.files[truth[1]], "CRASH") - 1].strip()
+    _apply_drift(kind, scenario, target, truth)
+    runner.invoke(app, ["scan", str(drift_root), "--no-check-vulnerabilities", "--no-check-licenses"])
+    evidence = load_evidence(drift_root)
+    text = stderr.replace(str(root), str(drift_root))
+    try:
+        result = resolver(evidence, text, commit=sha) if use_commit else resolver(evidence, text)
+    except Exception as exc:  # noqa: BLE001
+        return {"id": scenario.id, "lang": scenario.lang, "variant": tag, "outcome": "error", "note": str(exc)[:80]}
+    if result is None:
+        return {"id": scenario.id, "lang": scenario.lang, "variant": tag, "outcome": "error", "note": "nothing parsed"}
+    hits = [e for e in result["frames"] if e["resolution"]["confidence"] in ("exact", "inferred", "weak")]
+    if not hits:
+        return {"id": scenario.id, "lang": scenario.lang, "variant": tag, "outcome": "warned", "note": "nothing resolved"}
+    res = hits[-1]["resolution"]
+    warned = res["confidence"] == "weak" or bool(res.get("suggestion") and ("changed" in res["suggestion"] or "differs" in res["suggestion"]
+                                                                            or "modified" in res["suggestion"]))
+    want = truth[2] + "_v2" if kind == "rename" else truth[2]
+    right = res["file"] == truth[1] and res["symbol"] == want and res["confidence"] != "weak"
+    outcome = "right" if right else ("warned" if warned else "silent-wrong")
+    row = {"id": scenario.id, "lang": scenario.lang, "variant": tag, "outcome": outcome,
+           "note": f"{res['file']} {res['symbol']} {res['confidence']}" if outcome != "right" else ""}
+    if kind == "edit" and right and res.get("line"):
+        new_lines = target.read_text().splitlines()
+        row["line_ok"] = 0 < res["line"] <= len(new_lines) and new_lines[res["line"] - 1].strip() == crash_text
+    return row
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
+    ap.add_argument("--resolver-module", help="path to an older runtime_resolve.py, to measure what a change fixed")
+    ap.add_argument("--drift", action="store_true", help="also run the code-drift variants")
     ap.add_argument("--round", default="all")
     ap.add_argument("--json")
     ap.add_argument("--keep", action="store_true")
     ap.add_argument("--only", nargs="*")
     args = ap.parse_args()
 
+    resolver = resolve_runtime_error
+    if args.resolver_module:
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("old_runtime_resolve", args.resolver_module)
+        old = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(old)
+        resolver = old.resolve_runtime_error
+    drift_rows = []
     scenarios = [s for s in SCENARIOS if args.round in ("all", s.round) and (not args.only or s.id in args.only)]
     base = Path(tempfile.mkdtemp(prefix="rtbench-")).resolve()
     runner = CliRunner()
@@ -155,12 +229,32 @@ def main() -> int:
             row = _score(scenario, evidence, text, root, prefixes)
             rows.append({"id": scenario.id, "lang": scenario.lang, "supported": scenario.supported, "variant": variant,
                          "seconds": round(time.time() - started, 1), **row})
+        if args.drift:
+            for kind, tag, use_commit in (("shift", "drift", False), ("shift", "drift+commit", True),
+                                          ("edit", "edit", False), ("edit", "edit+commit", True),
+                                          ("rename", "rename", False), ("rename", "rename+commit", True)):
+                row = _drift_row(scenario, runner, root, stderr, resolver, use_commit, tag, kind)
+                if row:
+                    drift_rows.append(row)
         if args.keep:
             (base / scenario.id / "stderr.txt").write_text(stderr)
 
     if args.json:
         Path(args.json).write_text(json.dumps(rows, indent=1))
     report(rows)
+    if drift_rows:
+        print("\ncode drift (trace from the old code, scan of the new):")
+        for tag in ("drift", "drift+commit", "edit", "edit+commit", "rename", "rename+commit"):
+            sub = [r for r in drift_rows if r["variant"] == tag]
+            counts = {k: sum(1 for r in sub if r["outcome"] == k) for k in ("right", "warned", "silent-wrong", "error")}
+            lines = [r for r in sub if "line_ok" in r]
+            line_text = f"  line still on the crash statement {sum(r['line_ok'] for r in lines)}/{len(lines)}" if lines else ""
+            print(f"  {tag:14} n={len(sub)}  right {counts['right']}  warned {counts['warned']}  silent-wrong {counts['silent-wrong']}  error {counts['error']}{line_text}")
+            for r in sub:
+                if r["outcome"] == "silent-wrong":
+                    print(f"      silent-wrong: {r['id']} -> {r['note']}")
+        if args.json:
+            Path(args.json).with_suffix(".drift.json").write_text(json.dumps(drift_rows, indent=1))
     print(f"\nworkdir: {base}" + ("" if args.keep else " (traces not kept; use --keep)"))
     if not args.keep:
         shutil.rmtree(base, ignore_errors=True)

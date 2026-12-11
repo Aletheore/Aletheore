@@ -1657,11 +1657,14 @@ def _register_verify_citations_tool(mcp_instance: MCPServer, repo_path: Path) ->
 def _register_runtime_error_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
     @mcp_instance.tool(name="aletheore_runtime_error", annotations=READ_ONLY_ANNOTATIONS)
     @_guard_evidence_read_errors
-    def aletheore_runtime_error(trace: str) -> str:
+    def aletheore_runtime_error(trace: str, commit: str = "") -> str:
         """Map a stack trace (Python, Node, Java, Go) to this repo's functions, with a confidence per frame."""
-        from aletheore.runtime_resolve import resolve_runtime_error
+        from aletheore.runtime_resolve import CommitError, resolve_runtime_error
 
-        result = resolve_runtime_error(read_evidence(repo_path), trace)
+        try:
+            result = resolve_runtime_error(read_evidence(repo_path), trace, commit=commit or None)
+        except CommitError as exc:
+            return _error_result({"error": str(exc)})
         if result is None:
             return _error_result({"error": "no stack frames found in the text given"})
         return _toon_result(result)

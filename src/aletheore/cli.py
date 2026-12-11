@@ -3305,8 +3305,12 @@ def runtime_error(
     path: str = typer.Argument(".", help="repository path (needs a prior `aletheore scan`)"),
     path_option: Optional[str] = _PATH_OPTION,
     trace_file: Optional[str] = typer.Option(None, "--file", help="read the stack trace from this file instead of stdin"),
+    commit: Optional[str] = typer.Option(
+        None, "--commit",
+        help="the commit the crashing code was built from; frames in files that changed since it are downgraded",
+    ),
 ) -> None:
-    from aletheore.runtime_resolve import resolve_runtime_error
+    from aletheore.runtime_resolve import CommitError, resolve_runtime_error
 
     repo = Path(_resolve_path(path, path_option)).resolve()
     evidence = _load_evidence_or_exit(repo)
@@ -3318,7 +3322,11 @@ def runtime_error(
             raise typer.Exit(code=1)
     else:
         text = sys.stdin.read()
-    result = resolve_runtime_error(evidence, text)
+    try:
+        result = resolve_runtime_error(evidence, text, commit=commit)
+    except CommitError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        raise typer.Exit(code=1)
     if result is None:
         print("error: no stack frames found in the text given", file=sys.stderr)
         raise typer.Exit(code=1)
@@ -3340,7 +3348,10 @@ def _print_resolved_trace(result: dict) -> None:
             print(f"  {where}  [weak] {resolution['suggestion']}")
         else:
             symbol = f" in {resolution['symbol']}" if resolution["symbol"] else ""
-            print(f"  {resolution['file']}:{frame['line']}{symbol}  [{resolution['confidence']}]")
+            shown_line = resolution["line"] or frame["line"]
+            print(f"  {resolution['file']}:{shown_line}{symbol}  [{resolution['confidence']}]")
+            if resolution["suggestion"]:
+                print(f"      note: {resolution['suggestion']}")
 
 
 @app.command(

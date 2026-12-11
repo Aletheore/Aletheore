@@ -1,0 +1,5 @@
+main.rb:6:in 'Object#explode': bad 1 (IndexError)
+	from main.rb:2:in 'block in Object#run'
+	from main.rb:2:in 'Array#each'
+	from main.rb:2:in 'Object#run'
+	from main.rb:9:in '<main>'
