@@ -87,12 +87,34 @@ The first smoke run showed an edit to code outside any function (a constant, a c
 because `importers_not_reached` skipped `new_code` seeds. The engine's answer was empty where the plain baseline was not. Fixed, with
 a regression test, before the 120-trial run.
 
+## Does the risk level mean anything?
+
+Measured, not tuned. For each trial the answer's risk level is compared with how much the same commit actually changed besides the
+seed file (other source files plus test files; at least one, by construction):
+
+| Risk level | Trials | Mean co-change | Median | Share with 3 or more |
+|---|---|---|---|---|
+| low | 6 | 4.17 | 3 | 50% |
+| medium | 97 | 4.41 | 2 | 47% |
+| high | 17 | 6.53 | 2 | 41% |
+
+The level does not order the trials: the medians are 3, 2, 2 and the share with three or more falls as the level rises. The
+Spearman correlation between callers found and co-change size is -0.05. 81% of trials are "medium", and 79% have the reason "a
+changed file is a git hotspot", so most of the signal in the level is one reason that fires almost every time. Part of that is the
+sampling (every commit here touches a frequently edited file), but it is also what a reader of a real change would see.
+
+What this does and does not show. Co-change is a weak stand-in for risk, so this is not proof the level is wrong. It does show the
+level, as built, gives no evidence of ordering real changes, and the thresholds (20 and 100 callers) were left as written because
+tuning them on these 120 trials and reporting the fit would be circular. Treat the **reasons** as the information and the level as
+unvalidated. Two changes the data suggest, left for a decision: stop a hotspot alone from raising the level, and calibrate the caller
+thresholds on a set of commits that is not the one being scored.
+
 ## Limits
 
 - Three repositories, two languages, 120 trials from 95 commits; a Flask or requests commit is not a typical commit elsewhere.
 - Ground truth is co-change, a proxy, and a file changed in the same commit is more likely a dependent by construction.
 - `engine_tests_call_path_plus_high` was added after the first run's results were read; it is exploratory.
-- The risk level and its thresholds (20 and 100 callers) are not validated against outcomes; they are stated, not tuned.
+- The risk level was measured against co-change and does not order the trials (see above); its thresholds are stated, not tuned.
 - Not measured: whether an agent, or a developer, does better with the answer.
 
 ## Reproduce

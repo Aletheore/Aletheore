@@ -885,7 +885,8 @@ The answer lists, each entry with file:line evidence:
   says a test can reach the code, not that it runs the changed lines.
 - **importers** that import a changed file but were not shown to call it (the fallback for dynamic dispatch).
 - **signature changes** (diff input): functions whose parameters changed incompatibly with their callers.
-- **risk**: low, medium or high with every reason that fired and the thresholds used.
+- **risk**: low, medium or high with every reason that fired and the thresholds used. Read the reasons; the level itself is
+  unvalidated: on 120 real commits it did not order changes by how much they touched (`benchmarks/change-impact/RESULTS.md`).
 - **coverage and limits**: the call graph's own numbers (edges, unresolved call sites, truncation, languages that failed, the share
   of call sites resolved per language) and what the answer cannot see. This is static evidence: behaviour change is not inferred,
   and a function with no callers listed may be uncalled or called in a way the graph cannot resolve.
