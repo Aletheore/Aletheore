@@ -71,7 +71,16 @@ _LOG_PREFIX = re.compile(
 )
 
 
-_ESCAPES = (("\\n", "\n"), ("\\t", "\t"), ('\\"', '"'), ("\\\\", "\\"))
+_ESCAPE = re.compile(r'\\(n|t|"|\\)')
+_ESCAPED = {"n": "\n", "t": "\t", '"': '"', "\\": "\\"}
+
+
+def _frame_lines(text: str) -> int:
+    return sum(
+        1 for line in text.splitlines()
+        if _PYTHON.match(line) or _JAVA.match(line) or _NODE.match(line) or _RUBY_FROM.match(line)
+        or _GO_FILE.match(line) or _PHP_FRAME.match(line)
+    )
 
 
 def _decode_escaped_line(line: str) -> str:
@@ -96,7 +105,8 @@ def _decode_escaped_line(line: str) -> str:
             collect(json.loads(stripped))
             with_breaks = [v for v in strings if "\n" in v]
             if with_breaks:
-                return max(with_breaks, key=len)
+                # the field that reads as a stack: most frame-shaped lines, then the longest
+                return max(with_breaks, key=lambda v: (_frame_lines(v), len(v)))
         except ValueError:
             pass
     body = stripped[1:-1] if len(stripped) >= 2 and stripped[0] == '"' and stripped[-1] == '"' else line
@@ -106,9 +116,7 @@ def _decode_escaped_line(line: str) -> str:
             return decoded
     except ValueError:
         pass
-    for escaped, plain in _ESCAPES:
-        body = body.replace(escaped, plain)
-    return body
+    return _ESCAPE.sub(lambda m: _ESCAPED[m.group(1)], body)  # one pass, so `\\\\n` stays a backslash and an n
 
 
 def _unescape(text: str) -> str:

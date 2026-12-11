@@ -79,7 +79,7 @@ def _checked_name(frame: dict) -> str | None:
     return name
 
 
-_MODIFIERS = r"(?:(?:public|private|protected|static|final|abstract|async|override|get|set|function|fun|func|def)\s+|\*\s*)*"
+_MODIFIERS = r"(?:(?:public|private|protected|static|final|abstract|async|override|get|set|function|fun|func|def|export|const|let|var|readonly)\s+|\*\s*)*"
 
 
 def _defines(name: str, lines: list[str]) -> bool:
@@ -90,6 +90,9 @@ def _defines(name: str, lines: list[str]) -> bool:
         rf"|^\s*{_MODIFIERS}(?:[\w<>\[\],?]+\s+)?{escaped}\s*\([^;]*$"  # JS/TS/Java/C#/Kotlin: not a `call();` statement
         rf"|^\s*{_MODIFIERS}{escaped}\s*=\s*(?:async\s*)?(?:\([^)]*\)|\w+)\s*=>"  # arrow property
         rf"|^\s*{_MODIFIERS}{escaped}\s*=\s*(?:async\s*)?function\b"
+        # interface and abstract declarations end in `;`: they need a type before the name, or one after the parentheses
+        rf"|^\s*{_MODIFIERS}(?!(?:return|throw|await|new|yield|else|case|typeof)\b)[\w<>\[\],?]+\s+{escaped}\s*\([^)]*\)\s*(?:throws [\w., ]+)?;\s*$"
+        rf"|^\s*{_MODIFIERS}{escaped}\s*\([^)]*\)\s*:\s*[\w<>\[\],?| ]+;\s*$"
     )
     return any(declaration.match(line) for line in lines)
 

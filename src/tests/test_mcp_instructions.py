@@ -136,5 +136,6 @@ async def test_full_guidance_tells_the_agent_when_to_use_the_runtime_error_tool(
 
     text = server.instructions
     assert "aletheore_runtime_error" in text
-    assert "stack trace" in text
-    assert "before reading files" in text
+    assert "stack trace (frames with" in text  # not any error message
+    assert "less certain" in text and "for example" in text  # inferred/weak is not only about changed code
+    assert "before reading files" not in text  # the agent may open a file the trace names directly

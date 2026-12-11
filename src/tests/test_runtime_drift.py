@@ -340,3 +340,23 @@ def test_a_commit_that_looks_like_a_git_option_is_refused(git_repo, commit):
 
     with pytest.raises(CommitError):
         resolve_runtime_error(ev, 'Traceback (most recent call last):\n  File "/a.py", line 2, in f\nValueError: x\n', commit=commit)
+
+
+@pytest.mark.parametrize("body", [
+    "class Cart {\n  handler = async (x) => {\n    return 1;\n  };\n}\n",
+    "interface Cart {\n  sum(x: number): number;\n}\n",
+    "abstract class Cart {\n  abstract int sum(int x);\n}\n",
+    "class Cart {\n  export const sum = (x) => {\n    return 1;\n  };\n}\n",
+])
+def test_defines_reads_declarations_that_end_in_a_semicolon_or_start_with_const(body):
+    from aletheore.runtime_resolve import _defines
+
+    name = "handler" if "handler" in body else "sum"
+
+    assert _defines(name, body.splitlines())
+
+
+def test_defines_still_rejects_a_call_statement():
+    from aletheore.runtime_resolve import _defines
+
+    assert not _defines("sum", ["    sum(1, 2);", "    this.sum(3);", "    return sum(4);"])

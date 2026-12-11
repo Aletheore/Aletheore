@@ -316,3 +316,24 @@ def test_node_paths_with_parentheses_and_frames_without_a_column_are_read():
     frames = parse_stack_trace(trace)["frames"]
 
     assert [(f["file"], f["line"]) for f in reversed(frames)] == [("C:\\Program Files (x86)\\app\\main.js", 10), ("/tmp/foo (1)/app.js", 20), ("/srv/old.js", 7)]
+
+
+def test_an_escaped_backslash_before_n_is_not_turned_into_a_newline():
+    # the quote is unescaped, so json.loads fails and the manual fallback decodes: \\n is a backslash and an n
+    text = 'Traceback (most recent call last):\\n  File "C:\\\\new\\\\a.py", line 3, in f\\nValueError: say "hi"'
+
+    frames = parse_stack_trace(text)["frames"]
+
+    assert frames[0]["file"] == "C:\\new\\a.py"
+
+
+def test_a_json_log_object_returns_the_stack_not_the_longest_string():
+    import json as _json
+
+    trace = 'Traceback (most recent call last):\n  File "/srv/a.py", line 3, in f\nValueError: bad\n'
+    record = {"message": "a long explanation\nof what the job was doing\n" * 20, "context": {"stack": trace}}
+
+    result = parse_stack_trace(_json.dumps(record))
+
+    assert result["frames"][0]["file"] == "/srv/a.py"
+    assert result["exception_type"] == "ValueError"
