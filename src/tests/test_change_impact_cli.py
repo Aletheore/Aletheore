@@ -88,3 +88,19 @@ def test_impact_candidates_option_caps_or_lifts_the_candidate_list(scanned):
 
     assert len(capped["tests"]["candidates"]) <= 1
     assert len(everything["tests"]["candidates"]) == everything["tests"]["candidates_total"]
+
+
+def test_a_coverage_warning_is_printed_once_in_the_text_report(scanned, capsys):
+    import copy
+
+    from aletheore.change_impact import change_impact
+    from aletheore.cli import _print_impact
+    from aletheore.evidence import load_evidence
+
+    evidence = copy.deepcopy(load_evidence(scanned))
+    evidence["repository"]["call_graph"]["stats"]["by_language"]["python"] = {"call_sites": 100, "edges": 20, "external": 0, "unresolved": 80}
+    result = change_impact(evidence, scanned, targets=["app/svc.py:total"])
+
+    _print_impact(result)
+
+    assert capsys.readouterr().out.count("only 20% of call sites resolved") == 1

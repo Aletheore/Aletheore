@@ -149,3 +149,18 @@ def test_seed_languages_maps_files_to_extractor_languages():
              Seed("README.md", None, None, "file", None), Seed("m.go", None, None, "new_code", None)]
 
     assert seed_languages(seeds) == ["python", "typescript", "go"]
+
+
+# ---- a coverage warning is read once ----
+
+def test_the_thin_coverage_risk_reason_points_to_limits_instead_of_repeating_the_warning():
+    thin = _call_graph(stats={"call_sites": 100, "edges": 20, "external": 0, "unresolved": 80,
+                              "by_language": {"python": {"call_sites": 100, "edges": 20, "external": 0, "unresolved": 80}}})
+    coverage = coverage_summary(thin, ["python"])
+    warning = coverage["warnings"][0]
+
+    risk = risk_summary(_result(coverage=coverage), thin)
+
+    [reason] = [r for r in risk["reasons"] if "call graph" in r["text"]]
+    assert warning not in reason["text"] and "only 20%" not in reason["text"]
+    assert "limits" in reason["text"]

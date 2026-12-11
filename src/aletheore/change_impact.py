@@ -609,7 +609,7 @@ def risk_summary(result: dict, evidence: dict) -> dict:
     if not coverage.get("call_graph_available", True):
         reasons.append({"tier": "medium", "text": "the call graph is not available, so callers were not computed"})
     elif coverage.get("warnings"):
-        reasons.append({"tier": "medium", "text": "call graph coverage is thin: " + coverage["warnings"][0]})
+        reasons.append({"tier": "medium", "text": "call graph coverage is thin for what this change involves (see limits)"})
     rank = {"high": 0, "medium": 1}
     reasons.sort(key=lambda r: rank[r["tier"]])
     return {"level": reasons[0]["tier"] if reasons else "low", "reasons": reasons, "thresholds": dict(RISK_THRESHOLDS)}
