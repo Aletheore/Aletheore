@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import time
+from pathlib import Path
 
 from aletheore.council.daemon import MAX_CLAIM_ATTEMPTS, WorkerDaemon
 from aletheore.council.protocol import EventDraft, EventType
 from aletheore.council.runners import RunResult, ScriptedRunner
 from aletheore.council.state import load_state
 from tests.council.world_fixture import daemon, world  # noqa: F401
+from tests.symlinks import symlink_or_skip
 
 
 class FlakyRunner(ScriptedRunner):
@@ -189,9 +191,7 @@ class SymlinkRunner(ScriptedRunner):
         self.target = target
 
     def run(self, instruction, worktree, mcp_config, identity_env, timeout_s, images=(), read_only=False):
-        import os
-
-        os.symlink(self.target, os.path.join(worktree, "redis", "link"))
+        symlink_or_skip(Path(worktree, "redis", "link"), Path(self.target))
         return super().run(instruction, worktree, mcp_config, identity_env, timeout_s, images=images, read_only=read_only)
 
 
