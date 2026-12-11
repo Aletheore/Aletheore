@@ -39,3 +39,75 @@ def aggregate(rows: list[dict]) -> dict:
             "hit_rate": mean([1.0 if r["hits"] > 0 else 0.0 for r in with_truth]),
             "empty_rate": mean([1.0 if r["size"] == 0 else 0.0 for r in rows]),
             "mean_size": mean([float(r["size"]) for r in rows])}
+
+
+# ---- calibration statistics ----
+
+def auc(scores: list[float], labels: list[int]) -> float | None:
+    """The chance a randomly chosen positive outranks a randomly chosen negative; a tie counts as half. None without both classes."""
+    positives = [s for s, y in zip(scores, labels) if y]
+    negatives = [s for s, y in zip(scores, labels) if not y]
+    if not positives or not negatives:
+        return None
+    wins = sum(1.0 if p > n else 0.5 if p == n else 0.0 for p in positives for n in negatives)
+    return wins / (len(positives) * len(negatives))
+
+
+def auc_interval(scores: list[float], labels: list[int], resamples: int = 1000, seed: int = 0, level: float = 0.95) -> tuple[float, float] | None:
+    """A percentile bootstrap interval for `auc`, resampling rows."""
+    import random
+
+    rng = random.Random(seed)
+    rows = list(zip(scores, labels))
+    values = []
+    for _ in range(resamples):
+        sample = [rng.choice(rows) for _ in rows]
+        value = auc([s for s, _ in sample], [y for _, y in sample])
+        if value is not None:
+            values.append(value)
+    if not values:
+        return None
+    values.sort()
+    tail = (1 - level) / 2
+    return values[int(tail * len(values))], values[min(len(values) - 1, int((1 - tail) * len(values)))]
+
+
+def best_threshold(scores: list[float], labels: list[int]) -> float | None:
+    """The smallest score, flagging "score >= threshold", that maximises Youden's J (true-positive rate minus false-positive rate)."""
+    positives = sum(1 for y in labels if y)
+    negatives = len(labels) - positives
+    if not positives or not negatives:
+        return None
+    best, best_j = None, -2.0
+    for threshold in sorted(set(scores)):
+        true_positive = sum(1 for s, y in zip(scores, labels) if y and s >= threshold)
+        false_positive = sum(1 for s, y in zip(scores, labels) if not y and s >= threshold)
+        j = true_positive / positives - false_positive / negatives
+        if j > best_j:
+            best, best_j = threshold, j
+    return best
+
+
+def flag_quality(scores: list[float], labels: list[int], threshold: float) -> dict:
+    flagged = [(s, y) for s, y in zip(scores, labels) if s >= threshold]
+    positives = sum(1 for y in labels if y)
+    hits = sum(1 for _s, y in flagged if y)
+    n = len(labels)
+    return {"flagged": len(flagged) / n if n else None, "precision": hits / len(flagged) if flagged else None,
+            "recall": hits / positives if positives else None, "base_rate": positives / n if n else None}
+
+
+def leave_one_repo_out(rows: list[dict], score_of: Callable[[dict], float], label_of: Callable[[dict], int]) -> list[dict]:
+    """For each repository: fit the threshold on the others, then score the held-out one. A fold needs both classes in the training
+    repos and in the held-out repo; others are skipped, not guessed."""
+    folds = []
+    for held_out in sorted({r["repo"] for r in rows}):
+        train = [r for r in rows if r["repo"] != held_out]
+        test = [r for r in rows if r["repo"] == held_out]
+        threshold = best_threshold([score_of(r) for r in train], [label_of(r) for r in train])
+        value = auc([score_of(r) for r in test], [label_of(r) for r in test])
+        if threshold is None or value is None:
+            continue
+        quality = flag_quality([score_of(r) for r in test], [label_of(r) for r in test], threshold)
+        folds.append({"held_out": held_out, "n_train": len(train), "n_test": len(test), "threshold": threshold, "auc": value, **quality})
+    return folds

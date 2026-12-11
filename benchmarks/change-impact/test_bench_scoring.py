@@ -95,3 +95,88 @@ def test_spearman_handles_ties_and_has_no_value_for_a_constant_or_tiny_sample():
     assert _spearman([(1, 5), (1, 5), (1, 5)]) is None      # no variation: undefined, not a division error
     assert _spearman([(1, 1), (2, 2)]) is None              # fewer than three points
     assert 0 < _spearman([(1, 1), (1, 2), (2, 2), (3, 4)]) <= 1
+
+
+# ---- calibration statistics ----
+
+def test_auc_is_one_for_a_perfect_ranking_zero_for_a_reversed_one_and_half_for_no_information():
+    from scoring import auc
+
+    assert auc([1, 2, 3, 4], [0, 0, 1, 1]) == 1.0
+    assert auc([4, 3, 2, 1], [0, 0, 1, 1]) == 0.0
+    assert auc([5, 5, 5, 5], [0, 1, 0, 1]) == 0.5
+
+
+def test_auc_counts_a_tie_between_a_positive_and_a_negative_as_half():
+    from scoring import auc
+
+    assert auc([1, 2, 2, 3], [0, 0, 1, 1]) == (4 - 0.5) / 4  # one of the four positive/negative pairs is tied
+
+
+def test_auc_is_undefined_without_both_classes():
+    from scoring import auc
+
+    assert auc([1, 2, 3], [1, 1, 1]) is None
+    assert auc([1, 2, 3], [0, 0, 0]) is None
+    assert auc([], []) is None
+
+
+def test_auc_bootstrap_interval_contains_the_point_estimate_and_narrows_with_more_data():
+    from scoring import auc, auc_interval
+
+    small = ([1, 2, 3, 4, 5, 6], [0, 1, 0, 1, 0, 1])
+    big = (small[0] * 20, small[1] * 20)
+
+    lo_s, hi_s = auc_interval(*small, resamples=500, seed=1)
+    lo_b, hi_b = auc_interval(*big, resamples=500, seed=1)
+
+    assert lo_s <= auc(*small) <= hi_s and lo_b <= auc(*big) <= hi_b
+    assert (hi_b - lo_b) < (hi_s - lo_s)
+
+
+def test_threshold_maximises_youden_j_and_flags_at_or_above_it():
+    from scoring import best_threshold
+
+    scores = [1, 2, 3, 10, 11, 12]
+    labels = [0, 0, 0, 1, 1, 1]
+
+    assert best_threshold(scores, labels) == 10
+
+
+def test_threshold_is_none_without_both_classes():
+    from scoring import best_threshold
+
+    assert best_threshold([1, 2], [1, 1]) is None
+
+
+def test_flag_quality_reports_precision_recall_and_the_share_flagged():
+    from scoring import flag_quality
+
+    result = flag_quality([1, 5, 6, 2], [0, 1, 0, 1], threshold=5)
+
+    assert result == {"flagged": 0.5, "precision": 0.5, "recall": 0.5, "base_rate": 0.5}
+
+
+def test_leave_one_repo_out_trains_on_the_other_repos_and_scores_the_held_out_one():
+    from scoring import leave_one_repo_out
+
+    rows = ([{"repo": "a", "x": v, "y": int(v >= 5)} for v in (1, 2, 8, 9)]
+            + [{"repo": "b", "x": v, "y": int(v >= 5)} for v in (2, 3, 7, 9)]
+            + [{"repo": "c", "x": v, "y": int(v >= 5)} for v in (1, 4, 6, 8)])
+
+    folds = leave_one_repo_out(rows, lambda r: r["x"], lambda r: r["y"])
+
+    assert {f["held_out"] for f in folds} == {"a", "b", "c"}
+    assert all(f["auc"] == 1.0 for f in folds)            # the signal is real and shared, so the held-out AUC is perfect
+    assert all(6 <= f["threshold"] <= 7 for f in folds)   # the smallest score separating the OTHER two repos, never the held-out one
+
+
+def test_leave_one_repo_out_skips_a_repo_with_one_class_only():
+    from scoring import leave_one_repo_out
+
+    rows = [{"repo": "a", "x": 1, "y": 0}, {"repo": "a", "x": 2, "y": 0},
+            {"repo": "b", "x": 1, "y": 0}, {"repo": "b", "x": 9, "y": 1}, {"repo": "c", "x": 2, "y": 0}, {"repo": "c", "x": 8, "y": 1}]
+
+    folds = leave_one_repo_out(rows, lambda r: r["x"], lambda r: r["y"])
+
+    assert {f["held_out"] for f in folds} == {"b", "c"}
