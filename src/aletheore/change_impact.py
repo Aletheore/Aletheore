@@ -4,6 +4,8 @@ Everything here is static. It says who calls what and whether a signature change
 behaviour changed, and an absent caller is not proof that none exists.
 """
 
+import subprocess  # nosec B404 - runs git with literal argument lists, never a shell
+import tempfile
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -11,8 +13,11 @@ from pathlib import Path
 from aletheore.call_edges.store import stored_edges
 from aletheore.code_locator import _files_changed_since_scan
 from aletheore.dependents import dependents_of
-from aletheore.diff_symbols import FileChange
+from aletheore.diff_symbols import FileChange, _check_ref
+from aletheore.git_exec import git_executable
 from aletheore.scanner.cache_scope import LANGUAGE_BY_SUFFIX
+from aletheore.scanner.graph import build_module_graph
+from aletheore.signature_diff import find_changed_signatures
 from aletheore.tests_for import _is_test_path, candidate_tests
 from aletheore.trace_evidence.query import traffic_for_endpoint
 from aletheore.trace_evidence.store import TraceStoreError
@@ -421,3 +426,58 @@ def importers_not_reached(evidence: dict, seeds: Sequence[Seed], walk: dict) -> 
                 seen.add(dependent)
                 out.append({"file": dependent, "imports": file, "basis": "imports a changed file; not shown to call it"})
     return out
+
+
+# ---------------------------------------------------------------- signature changes
+
+def _git_output(repo: Path, *args: str) -> str | None:
+    try:
+        done = subprocess.run(  # nosec B603 - git_executable() is an absolute path; arguments are literals plus a validated ref
+            [git_executable(), "-C", str(repo), *args],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return done.stdout if done.returncode == 0 else None
+
+
+def signature_changes(repo: Path, changes: Sequence[FileChange], base_ref: str | None) -> tuple[list[dict], int]:
+    """Functions whose parameters changed incompatibly (the existing `signature_diff` rule), and how many changed files
+    could not be compared (the old version could not be read, or a version did not parse). Added and deleted files are
+    not failures: there is nothing to compare. The old text is HEAD's (working-tree diff) or the merge base's (a
+    `base...HEAD` diff); the new text is the working file or HEAD's. Both go to temporary directories under the same
+    relative path, so a renamed file compares under one name."""
+    old_ref, new_ref = "HEAD", None
+    if base_ref is not None:
+        _check_ref(base_ref)
+        old_ref, new_ref = (_git_output(repo, "merge-base", base_ref, "HEAD") or base_ref).strip(), "HEAD"
+    skipped = 0
+    compared: list[str] = []
+    with tempfile.TemporaryDirectory() as old_dir, tempfile.TemporaryDirectory() as new_dir:
+        for change in changes:
+            if change.status not in ("modified", "renamed") or not _is_source(change.path):
+                continue
+            old_text = _git_output(repo, "show", f"{old_ref}:{change.old_path or change.path}")
+            if new_ref is None:
+                try:
+                    new_text = (Path(repo) / change.path).read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    new_text = None
+            else:
+                new_text = _git_output(repo, "show", f"{new_ref}:{change.path}")
+            if old_text is None or new_text is None:
+                skipped += 1
+                continue
+            for directory, text in ((old_dir, old_text), (new_dir, new_text)):
+                target = Path(directory) / change.path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(text, encoding="utf-8")
+            compared.append(change.path)
+        if not compared:
+            return [], skipped
+        old_modules, _graph, old_bad = build_module_graph(Path(old_dir))
+        new_modules, _graph, new_bad = build_module_graph(Path(new_dir))
+    unparsed = {item.get("path") for item in list(old_bad) + list(new_bad)} & set(compared)
+    skipped += len(unparsed)
+    entries = find_changed_signatures({"repository": {"modules": old_modules}}, {"repository": {"modules": new_modules}})
+    return [{**entry, "backward_compatible": False} for entry in entries if entry["file"] not in unparsed], skipped
