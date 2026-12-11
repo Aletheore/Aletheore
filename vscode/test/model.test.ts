@@ -61,6 +61,24 @@ test('tests-for payload keeps the confidence split and the coverage caveat', () 
   ]);
 });
 
+test('a save refreshes findings only when allowed, trusted and scanned', () => {
+  const allowed = { findingsOnSave: true, trusted: true, hasScan: true };
+  assert.equal(model.shouldRefreshOnSave(allowed), true);
+  // Without a scan a save must not spawn the server, and a scan of its own.
+  assert.equal(model.shouldRefreshOnSave({ ...allowed, hasScan: false }), false);
+  assert.equal(model.shouldRefreshOnSave({ ...allowed, trusted: false }), false);
+  assert.equal(model.shouldRefreshOnSave({ ...allowed, findingsOnSave: false }), false);
+});
+
+test('the no-scan notice is said once, and only when a save wanted findings', () => {
+  const unscanned = { findingsOnSave: true, trusted: true, hasScan: false };
+  assert.equal(model.shouldShowNoScanOnSave(unscanned, false), true);
+  assert.equal(model.shouldShowNoScanOnSave(unscanned, true), false); // already said this session
+  assert.equal(model.shouldShowNoScanOnSave({ ...unscanned, hasScan: true }, false), false);
+  assert.equal(model.shouldShowNoScanOnSave({ ...unscanned, trusted: false }, false), false);
+  assert.equal(model.shouldShowNoScanOnSave({ ...unscanned, findingsOnSave: false }, false), false);
+});
+
 test('findings are matched by path, tolerating ./ and backslashes', () => {
   const findings = [
     { path: 'src/a.py', line: 3 },

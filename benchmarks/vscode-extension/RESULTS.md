@@ -13,7 +13,7 @@ the same query.
 | Machine | Apple M1, 16 GB, macOS 27.2.1 |
 | Node | 26.14.0 (extension host is Node 20/22; the client is bundled to CJS) |
 | npm | 11.21.3 |
-| Aletheore | 0.15.0 (`.venv` in the project checkout) |
+| Aletheore | The project checkout at `95d57f1c`, installed editable into `.venv`. Its `--version` says `0.15.0`: that is the install's recorded metadata, not the code that ran. |
 | Extension commit | `95d57f1c` + this branch's benchmark commits |
 
 ## Repositories

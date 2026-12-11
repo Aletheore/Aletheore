@@ -115,7 +115,12 @@ export function runJson<T>(executable: Executable, args: string[], options: RunO
       try {
         resolve(JSON.parse(stdout) as T);
       } catch {
-        reject(new AletheoreCliError('aletheore printed something that is not JSON'));
+        reject(
+          new AletheoreCliError(
+            `aletheore ${args[0]} printed something that is not JSON — update Aletheore `
+              + `(this needs a version with \`${args[0]} --json\`).`,
+          ),
+        );
       }
     });
   });

@@ -245,6 +245,33 @@ export function skippedToolsNote(payload: StaticAnalysisPayload | undefined): st
 export const NO_SCAN_MESSAGE =
   'No Aletheore scan for this repository yet. Run "Aletheore: Scan This Repository" (a scan of a large repository takes tens of seconds).';
 
+/** Everything the save handler needs before it asks for findings. */
+export interface SaveState {
+  findingsOnSave: boolean;
+  trusted: boolean;
+  hasScan: boolean;
+}
+
+/**
+ * A save is allowed to refresh findings, never to start a scan, and asking a
+ * repository that has no scan only spawns a server that answers "no scan yet".
+ * So the save path is a no-op unless all three hold; the one thing it may still
+ * do is say that notice once (see `shouldShowNoScanOnSave`).
+ */
+export function shouldRefreshOnSave(state: SaveState): boolean {
+  return state.findingsOnSave && state.trusted && state.hasScan;
+}
+
+/**
+ * The one thing worth saying on a save: a repository with no scan, where the
+ * Problems panel will stay empty. Once per repository per session, and only
+ * when a refresh was actually wanted — the notice offers the scan command, it
+ * never starts one.
+ */
+export function shouldShowNoScanOnSave(state: SaveState, alreadyNotified: boolean): boolean {
+  return state.findingsOnSave && state.trusted && !state.hasScan && !alreadyNotified;
+}
+
 /** A cloned repository may ship both settings and a `.venv`, so nothing runs until it is trusted. */
 export const UNTRUSTED_WORKSPACE_MESSAGE =
   'This workspace is not trusted, so Aletheore did not run anything from it. Trust the workspace to use its commands.';

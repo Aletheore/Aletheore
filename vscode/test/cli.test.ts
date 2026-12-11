@@ -9,7 +9,13 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { test } from 'node:test';
-import { killTree, resolveExecutable, UntrustedWorkspaceError } from '../src/cli';
+import {
+  AletheoreCliError,
+  killTree,
+  resolveExecutable,
+  runJson,
+  UntrustedWorkspaceError,
+} from '../src/cli';
 
 /**
  * Running and not a zombie. Once its parent has exited, a killed grandchild
@@ -88,6 +94,24 @@ test('resolveExecutable prefers the workspace .venv over PATH, and an explicit p
   const repo = repoWithVenv(t);
   assert.deepEqual(resolveExecutable(repo), { command: venvPath(repo), args: [] });
   assert.deepEqual(resolveExecutable(repo, ' /opt/aletheore '), { command: '/opt/aletheore', args: [] });
+});
+
+/**
+ * A CLI from before `--json` answers in prose. The extension cannot parse that,
+ * and the useful thing to say is which version it needs, not that a parse
+ * failed: 0.17.0 is the latest release and does not have the flag yet.
+ */
+test('a CLI that prints prose for --json is told to update, naming the flag', async (t) => {
+  const repo = tempRepo(t);
+  const cli = { command: process.execPath, args: ['-e', "console.log('Tests for a.py: none')"] };
+  await assert.rejects(
+    runJson<unknown>(cli, ['tests-for', 'a.py', '--json'], { cwd: repo }),
+    (error: unknown) =>
+      error instanceof AletheoreCliError
+      && /not JSON/.test(error.message)
+      && /update aletheore/i.test(error.message)
+      && /tests-for --json/.test(error.message),
+  );
 });
 
 /**

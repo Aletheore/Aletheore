@@ -67,14 +67,29 @@ export function activate(context: vscode.ExtensionContext): void {
 
   context.subscriptions.push(
     vscode.workspace.onDidSaveTextDocument(async (document) => {
-      if (!vscode.workspace.getConfiguration('aletheore').get<boolean>('findingsOnSave', true)) {
-        return;
-      }
-      if (!vscode.workspace.isTrusted) {
-        return; // nothing from an untrusted workspace runs, and saving must not nag
-      }
       const target = targetFor(document.uri);
       if (!target) {
+        return;
+      }
+      // A save refreshes findings and nothing else: it never starts a scan, and
+      // in a repository without a scan it does not spawn the server just to be
+      // told there is none. That case gets the notice once per repository and
+      // session, because a save is otherwise silent about an empty panel.
+      const config = vscode.workspace.getConfiguration('aletheore');
+      const state: model.SaveState = {
+        findingsOnSave: config.get<boolean>('findingsOnSave', true),
+        trusted: vscode.workspace.isTrusted,
+        hasScan: hasScan(target.repoPath),
+      };
+      if (!model.shouldRefreshOnSave(state)) {
+        if (model.shouldShowNoScanOnSave(state, noScanNotified.has(target.repoPath))) {
+          noScanNotified.add(target.repoPath);
+          try {
+            await report(new NoScanError(), target);
+          } catch {
+            // A notice that fails must not fail the save either.
+          }
+        }
         return;
       }
       try {
@@ -100,6 +115,9 @@ export function activate(context: vscode.ExtensionContext): void {
 
 /** Repositories a scan-on-open was already started for in this session. */
 const scanOnOpenStarted = new Set<string>();
+
+/** Repositories the no-scan notice was already shown for in this session. */
+const noScanNotified = new Set<string>();
 
 function maybeScanOnOpen(target: Target | undefined): void {
   if (!target || scanOnOpenStarted.has(target.repoPath)) {
@@ -344,6 +362,9 @@ function show(title: string, lines: string[]): void {
 
 async function report(error: unknown, target: Target): Promise<void> {
   if (error instanceof NoScanError) {
+    // Told once per repository per session, whichever path noticed first: the
+    // save handler should not repeat what a command already said.
+    noScanNotified.add(target.repoPath);
     const action = await vscode.window.showInformationMessage(model.NO_SCAN_MESSAGE, 'Scan now');
     if (action === 'Scan now') {
       try {

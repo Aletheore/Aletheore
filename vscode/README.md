@@ -17,6 +17,12 @@ lists, call edges with `from`/`to`/`confidence`, findings with severity and
 line), so nothing parses the CLI's human-readable text. `tests-for` has no MCP
 tool yet, and its `--json` output is the same data the text report renders from.
 
+`tests-for --json` is not in a release yet: 0.17.0 is the latest, so this command
+needs the next release after 0.17.0 (or a checkout of `master`). A CLI without
+the flag gets "update Aletheore" instead of a parse error. The command costs
+about 400–600 ms (420–580 ms p50 in the benchmark), because the extension runs
+the CLI as a subprocess: that is process start, not analysis.
+
 MCP results are TOON-encoded; the extension decodes them with the format's
 reference implementation (`@toon-format/toon`) instead of a local parser.
 
@@ -29,7 +35,8 @@ reference implementation (`@toon-format/toon`) instead of a local parser.
   `.venv`, so nothing runs in a restricted workspace (see below).
 - A scan of the repository. The extension never scans on open unless
   `aletheore.scanOnOpen` is enabled; without a scan it says so and offers the
-  scan command.
+  scan command. A save says the same once per repository and session, and never
+  starts a scan.
 
 ## Settings
 
