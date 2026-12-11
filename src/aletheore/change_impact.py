@@ -423,7 +423,10 @@ def importers_not_reached(evidence: dict, seeds: Sequence[Seed], walk: dict) -> 
     reached = {c["file"] for c in walk.get("callers", [])} | {s.file for s in seeds}
     out: list[dict] = []
     seen: set[str] = set()
-    for file in sorted({s.file for s in seeds if s.kind != "new_code"}):
+    # `new_code` seeds count: lines outside any function (a constant, a class body, an import) in a file the scan knows are a
+    # change to what the file exposes, and its importers are the only reach the call graph can offer for them. A brand-new
+    # file is not in the scan at the diff's start, so it falls out below.
+    for file in sorted({s.file for s in seeds}):
         if file not in modules:
             continue
         _all, direct = dependents_of(evidence, file)

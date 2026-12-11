@@ -167,3 +167,14 @@ def test_a_file_the_scan_does_not_know_has_no_importers_and_no_error(tmp_path):
     seeds = [Seed("brand_new.py", None, None, "new_code", None), Seed("deleted.py", None, None, "file", None)]
 
     assert importers_not_reached(_evidence([_module("app/svc.py")]), seeds, NO_WALK) == []
+
+
+def test_a_module_level_change_in_an_existing_file_lists_its_importers(tmp_path):
+    # lines outside any function (a constant, a class body, an import) seed the file as "new_code"; the file's importers
+    # are the only reach the call graph can offer for such an edit, and dropping them left the answer empty
+    modules = [_module("app/svc.py", imported_by=["app/main.py"]), _module("app/main.py")]
+    seeds = [Seed("app/svc.py", None, None, "new_code", (1, 3))]
+
+    result = importers_not_reached(_evidence(modules), seeds, NO_WALK)
+
+    assert [(i["file"], i["imports"]) for i in result] == [("app/main.py", "app/svc.py")]
