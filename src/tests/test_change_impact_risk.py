@@ -35,7 +35,8 @@ def test_no_signals_is_low_with_no_reasons_and_the_thresholds_and_provenance_lis
 
     assert risk["level"] == "low" and risk["reasons"] == [] and risk["notes"] == []
     assert risk["thresholds"]["file_risk"] == 0.8553 and risk["thresholds"]["callers_attention"] == 3
-    assert "held-out" in risk["calibration"] and "later fix" in risk["calibration"]
+    assert "later fix" in risk["calibration"] and "fresh sample" in risk["calibration"]
+    assert "0.65" in risk["calibration"] and "0.77" not in risk["calibration"]  # the fresh-sample figure, not the optimistic in-sample one
 
 
 def test_reaching_three_callers_is_one_attention_point_and_two_is_none():

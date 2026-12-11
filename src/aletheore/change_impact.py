@@ -538,13 +538,15 @@ def signature_changes(repo: Path, changes: Sequence[FileChange], base_ref: str |
 # ---------------------------------------------------------------- coverage and risk
 
 # The two attention thresholds were fitted on 180 real changes from three repositories (benchmarks/change-impact/RESULTS.md): the file's
-# churn-and-size risk score and the number of callers reached, each against "was the changed file fixed again within 180 days", with
-# the thresholds learned on two repositories and scored on the third (held-out AUC of the combined level 0.77; the previous level 0.54).
-# The severity floors and the resolved-rate floor are stated judgements, not fitted: the outcome says nothing about impact.
+# churn-and-size risk score and the number of callers reached, each against "was the changed file fixed again within 180 days". The level
+# was then scored on a fresh sample of 180 other changes with the thresholds frozen: AUC 0.65 (interval 0.58 to 0.73), and 35%, 50% and
+# 69% of the low, medium and high changes were fixed again. The first version of the level scored 0.54 on a comparable sample. The severity
+# floors and the resolved-rate floor are stated judgements, not fitted: the outcome says nothing about impact.
 RISK_THRESHOLDS = {"file_risk": 0.8553, "callers_attention": 3, "callers_medium": 20, "callers_high": 100, "resolved_rate_min": 0.5}
 RISK_CALIBRATION = ("attention = one point each for a changed file at or above the risk score and for reaching at least the callers threshold; "
-                    "fitted on 180 changes from three repositories to predict a later fix within 180 days (held-out AUC 0.77); "
-                    "severity floors (incompatible signature, observed traffic, very wide reach) are not calibrated and only raise the level")
+                    "thresholds fitted on 180 changes from three repositories to predict a later fix within 180 days; on a fresh sample of 180 "
+                    "other changes the level scored AUC 0.65 (35% of low, 50% of medium, 69% of high were fixed again) against 0.54 for the first "
+                    "version; severity floors (incompatible signature, observed traffic, very wide reach) are not calibrated and only raise the level")
 
 
 def seed_languages(seeds: Sequence[Seed]) -> list[str]:

@@ -87,34 +87,58 @@ The first smoke run showed an edit to code outside any function (a constant, a c
 because `importers_not_reached` skipped `new_code` seeds. The engine's answer was empty where the plain baseline was not. Fixed, with
 a regression test, before the 120-trial run.
 
-## Does the risk level mean anything?
+## Calibrating the risk level
 
-Measured, not tuned. For each trial the answer's risk level is compared with how much the same commit actually changed besides the
-seed file (other source files plus test files; at least one, by construction):
+The first check scored the level against how many other files the same commit touched, and found no ordering (medians 3, 2, 2 for
+low, medium and high; correlation -0.05 with callers found; 79% of trials carried the same "git hotspot" reason). That outcome is a weak
+stand-in for risk, so the level was calibrated against a better one: **was the changed file fixed again?** A trial counts as risky
+if, within 180 days after the commit, a commit whose message reads like a fix (fix, bug, regression, revert, crash, hotfix) touched the
+same file. Only commits at least 180 days older than the pinned head are used, so recent commits do not look safe for lack of time.
+`calibrate.py` records the engine's features and the label for each trial; `calibration.py` has the label rules and their tests.
 
-| Risk level | Trials | Mean co-change | Median | Share with 3 or more |
-|---|---|---|---|---|
-| low | 6 | 4.17 | 3 | 50% |
-| medium | 97 | 4.41 | 2 | 47% |
-| high | 17 | 6.53 | 2 | 41% |
+**Fitting sample: 180 trials (60 per repository), 54% fixed again (53 to 55% in each repository).**
 
-The level does not order the trials: the medians are 3, 2, 2 and the share with three or more falls as the level rises. The
-Spearman correlation between callers found and co-change size is -0.05. 81% of trials are "medium", and 79% have the reason "a
-changed file is a git hotspot", so most of the signal in the level is one reason that fires almost every time. Part of that is the
-sampling (every commit here touches a frequently edited file), but it is also what a reader of a real change would see.
+| Feature | AUC (95% interval) | Held out, per repository |
+|---|---|---|
+| file risk score (churn and size percentile, already in the scan) | 0.84 (0.78 to 0.89) | 0.81, 0.84, 0.85 |
+| callers reached | 0.66 (0.58 to 0.74) | 0.64 to 0.69 |
+| callers in distinct files | 0.63 (0.56 to 0.72) | 0.64 to 0.64 |
+| symbols no test reaches | 0.57 (0.49 to 0.66) | includes chance |
+| incompatible signature, thin coverage, endpoints, lines changed | 0.47 to 0.53 | no signal |
+| **the first version of the level** | **0.54 (0.48 to 0.59)** | 0.49 to 0.57 |
 
-What this does and does not show. Co-change is a weak stand-in for risk, so this is not proof the level is wrong. It does show the
-level, as built, gives no evidence of ordering real changes, and the thresholds (20 and 100 callers) were left as written because
-tuning them on these 120 trials and reporting the fit would be circular. Treat the **reasons** as the information and the level as
-unvalidated. Two changes the data suggest, left for a decision: stop a hotspot alone from raising the level, and calibrate the caller
-thresholds on a set of commits that is not the one being scored.
+Two things did not work as planned. The function-level label, declared primary before the run, could be resolved for only 43 of 180
+trials and has about 3 positives (7%), so it supports no conclusion; everything here rests on the file-level label. And that label is
+confounded: a file edited often collects more fix commits, so a high file risk score partly means "busy".
+
+Thresholds learned on two repositories and scored on the third were stable: file risk 0.855, 0.855 and 0.925 (pooled 0.8553), and about
+3 callers (2 or 3). The old caller thresholds of 20 and 100 flagged only 14% and 2% of trials; the signal sits near 3. A two-signal
+level fitted this way scored AUC 0.77 (0.71 to 0.83) leave-one-repository-out. **That number is optimistic**, because the two signals
+were chosen after looking at the same trials.
+
+**Fresh validation: 180 other trials, no (commit, file) pair in common with the fitting sample, thresholds frozen.**
+
+| What was scored | AUC (95% interval) |
+|---|---|
+| the shipped level | **0.65 (0.58 to 0.73)** |
+| file risk score alone, continuous | 0.74 (0.66 to 0.80) |
+| callers reached alone | 0.59 (0.51 to 0.67) |
+
+By repository the shipped level scores 0.78 on requests, 0.59 on cobra and 0.55 on Flask. The share of trials fixed again rises with the
+level: **35% of low, 50% of medium and 69% of high**, against a base rate of 52%.
+
+What this supports and what it does not. The new level is better than the first one (0.65 against 0.54 on comparable random samples)
+and it orders changes the right way. It is not strong, it is weak on Flask, and the two-point level discards information the raw file
+risk score keeps. It predicts that code tends to be fixed again, mostly because it is busy; it says nothing about how bad a break
+would be. The severity floors (incompatible signature, observed traffic, over 20 or 100 callers) are judgement, not fitted, because
+this outcome cannot measure impact. Untested symbols and thin coverage showed no signal and are printed as notes that never move the level.
 
 ## Limits
 
 - Three repositories, two languages, 120 trials from 95 commits; a Flask or requests commit is not a typical commit elsewhere.
 - Ground truth is co-change, a proxy, and a file changed in the same commit is more likely a dependent by construction.
 - `engine_tests_call_path_plus_high` was added after the first run's results were read; it is exploratory.
-- The risk level was measured against co-change and does not order the trials (see above); its thresholds are stated, not tuned.
+- The risk level is calibrated against a later fix (a noisy label: a fix commit may not fix this change, and many bugs are never committed as fixes) and is modest on fresh data (0.65); see above.
 - Not measured: whether an agent, or a developer, does better with the answer.
 
 ## Reproduce
@@ -123,4 +147,7 @@ thresholds on a set of commits that is not the one being scored.
 benchmarks/change-impact/fetch_repos.sh                    # clones the pinned repositories
 python benchmarks/change-impact/bench.py --repos-dir ~/dev/change-impact-bench/repos --per-repo 40 --json out.json
 pytest benchmarks/change-impact/test_bench_scoring.py      # the scoring helpers
+pytest benchmarks/change-impact/test_calibration_labels.py # the fix-commit labels
+python benchmarks/change-impact/calibrate.py --repos-dir ~/dev/change-impact-bench/repos --per-repo 60 --json calib.json
+python benchmarks/change-impact/calibrate.py --repos-dir ~/dev/change-impact-bench/repos --per-repo 60 --seed 11 --exclude-from calib.json   # a fresh sample
 ```
