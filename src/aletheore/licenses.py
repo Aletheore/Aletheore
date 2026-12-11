@@ -7,7 +7,7 @@ import tomllib
 import urllib.error
 import urllib.request
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
+from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 from pathlib import Path
 
 from xml.etree import ElementTree
@@ -27,7 +27,7 @@ DEFAULT_TIMEOUT_SECONDS = 10
 # pinned dependencies (real case: 441) took 3+ minutes fully serial, enough
 # to blow the hosted worker's per-job timeout on its own. Bounded, not
 # unbounded, so this stays polite to registries under a large repo.
-LICENSE_CHECK_CONCURRENCY = 20
+LICENSE_CHECK_CONCURRENCY = 8
 # `timeout` (DEFAULT_TIMEOUT_SECONDS) bounds a single blocking socket
 # operation (connect/read), not the total time to receive a response - a
 # registry serving its body slowly (a few bytes every few seconds, no
@@ -41,6 +41,9 @@ LICENSE_CHECK_CONCURRENCY = 20
 # generous enough for a legitimately slow-but-real response, firm enough
 # that one bad registry endpoint can never hang the whole check.
 LICENSE_FETCH_WALL_CLOCK_TIMEOUT_SECONDS = 30
+# Total time the calling thread may spend fetching licences itself after the
+# host runs out of threads; pins beyond it are reported as unknown.
+LICENSE_INLINE_FALLBACK_BUDGET_SECONDS = 60
 
 # A registry lookup for one exact (ecosystem, name, version) triple returns
 # the same answer forever in the overwhelming majority of cases - a
@@ -692,10 +695,35 @@ def check_dependency_licenses(
     cache_lock = threading.Lock()
     executor = ThreadPoolExecutor(max_workers=LICENSE_CHECK_CONCURRENCY)
     try:
-        futures = [
-            executor.submit(_fetch_one_license_cached, pin, timeout, cache, cache_lock)
-            for pin in pins
-        ]
+        futures = []
+        threads_exhausted = False
+        inline_deadline = None
+        for pin in pins:
+            if not threads_exhausted:
+                try:
+                    futures.append(executor.submit(_fetch_one_license_cached, pin, timeout, cache, cache_lock))
+                    continue
+                except RuntimeError:
+                    # "can't start new thread": the host's thread limit is
+                    # exhausted. submit() queues the work item before it
+                    # tries to start a thread, so this one pin may also be
+                    # run later by an existing worker - harmless, since the
+                    # fetch is idempotent and cached. Stop submitting and
+                    # fetch the rest on the calling thread instead of
+                    # crashing the whole scan.
+                    threads_exhausted = True
+                    inline_deadline = time.monotonic() + LICENSE_INLINE_FALLBACK_BUDGET_SECONDS
+            future = Future()
+            if time.monotonic() >= inline_deadline:
+                # Out of inline budget: report this pin as unknown rather
+                # than serially blocking the scan for pins x timeout.
+                future.set_result(None)
+            else:
+                try:
+                    future.set_result(_fetch_one_license_cached(pin, timeout, cache, cache_lock))
+                except Exception as exc:  # noqa: BLE001
+                    future.set_exception(exc)
+            futures.append(future)
         for index, ((name, version, ecosystem), future) in enumerate(zip(pins, futures), start=1):
             if on_progress is not None:
                 on_progress(index, len(pins), name)
