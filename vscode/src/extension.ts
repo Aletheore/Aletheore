@@ -47,11 +47,21 @@ export function activate(context: vscode.ExtensionContext): void {
     show('Dependents', model.formatDependents(dependents));
   });
 
+  // `tests-for` is a 400-600 ms subprocess (see the benchmark's results), so the
+  // command shows a status-bar spinner instead of looking dead until it lands.
+  // `ProgressLocation.Window` is the status bar: nothing to dismiss, no dialog
+  // for a command the user asked for.
   register('aletheore.showTests', async (target) => {
     const executable = executableFor(target);
-    const payload = await runJson<model.TestsForPayload>(executable, ['tests-for', target.relPath, '--json'], {
-      cwd: target.repoPath,
-    });
+    const payload = await vscode.window.withProgress(
+      {
+        location: vscode.ProgressLocation.Window,
+        title: `Aletheore: finding tests for ${target.relPath}`,
+      },
+      () => runJson<model.TestsForPayload>(executable, ['tests-for', target.relPath, '--json'], {
+        cwd: target.repoPath,
+      }),
+    );
     show('Tests', model.formatTestsFor(payload));
   });
 
