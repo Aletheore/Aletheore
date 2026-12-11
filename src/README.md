@@ -862,7 +862,7 @@ scan evidence or `aletheore diff`.
 aletheore healthcheck . --base-url http://127.0.0.1:5000
 ```
 
-### `aletheore impact [TARGET ...] [--diff [--base <ref>]] [--depth N] [--limit N] [--json]`
+### `aletheore impact [TARGET ...] [--diff [--base <ref>]] [--depth N] [--limit N] [--candidates N] [--json]`
 
 What a change reaches, from the evidence a scan stored. It needs a prior `aletheore scan`. Give it `FILE` or `FILE:SYMBOL`
 (`Class.method` works), or `--diff` for the working tree against `HEAD` (untracked files included), or `--diff --base main`
@@ -880,8 +880,9 @@ The answer lists, each entry with file:line evidence:
 - **callers**: transitive callers from the call graph, nearest first, with the call site and the weakest edge confidence on the path.
   `--depth` (default 3) and `--limit` (default 200) cap it; the total is always counted and a cut says so.
 - **endpoints** whose handler is changed or reached, with observed traffic when OpenTelemetry traces were ingested.
-- **tests** that reach the change through the call graph, import and filename candidates the graph did not show, and **changed or
-  reached symbols no test reaches**. A call path says a test can reach the code, not that it runs the changed lines.
+- **tests** that reach the change through the call graph, import and filename candidates the graph did not show (strongest first,
+  cut at 25 with the total counted; `--candidates 0` lists them all), and **changed or reached symbols no test reaches**. A call path
+  says a test can reach the code, not that it runs the changed lines.
 - **importers** that import a changed file but were not shown to call it (the fallback for dynamic dispatch).
 - **signature changes** (diff input): functions whose parameters changed incompatibly with their callers.
 - **risk**: low, medium or high with every reason that fired and the thresholds used.

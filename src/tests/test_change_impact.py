@@ -176,3 +176,18 @@ def test_a_capped_walk_says_so_in_limits(project):
     result = change_impact(evidence, repo, targets=["app/svc.py:total"], limit=1)
 
     assert result["callers"]["truncated"] is True and any("cut to 1" in line for line in result["limits"])
+
+
+def test_a_cut_candidate_list_says_so_in_limits_and_the_total_stays_exact(project):
+    import copy
+
+    repo, evidence = project
+    ev = copy.deepcopy(evidence)
+    extra = [f"tests/test_extra_{i}.py" for i in range(5)]
+    ev["repository"]["modules"].extend({"path": p, "imports": ["app/svc.py"], "imported_by": [], "symbols": {"functions": [], "classes": []}} for p in extra)
+    next(m for m in ev["repository"]["modules"] if m["path"] == "app/svc.py")["imported_by"].extend(extra)
+
+    result = change_impact(ev, repo, targets=["app/svc.py:total"], candidate_limit=2)
+
+    assert len(result["tests"]["candidates"]) == 2 and result["tests"]["candidates_total"] == 5
+    assert any("3 more candidate tests" in line for line in result["limits"])

@@ -80,3 +80,11 @@ def test_impact_is_listed_in_the_command_groups():
     from aletheore import cli
 
     assert "impact" in [name for _group, names in cli._COMMAND_GROUPS for name in names]
+
+
+def test_impact_candidates_option_caps_or_lifts_the_candidate_list(scanned):
+    capped = json.loads(runner.invoke(app, ["impact", "app/svc.py", "--candidates", "1", "--json", "--path", str(scanned)]).stdout)
+    everything = json.loads(runner.invoke(app, ["impact", "app/svc.py", "--candidates", "0", "--json", "--path", str(scanned)]).stdout)
+
+    assert len(capped["tests"]["candidates"]) <= 1
+    assert len(everything["tests"]["candidates"]) == everything["tests"]["candidates_total"]

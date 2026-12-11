@@ -327,6 +327,7 @@ def walk_callers(index: CallIndex, seeds: Sequence[Seed], *, depth: int = 3, lim
 # ---------------------------------------------------------------- endpoints, tests, importers
 
 _CHANGED_KINDS = ("symbol", "modified", "added", "removed")
+DEFAULT_CANDIDATE_LIMIT = 25  # import and filename candidates are listed strongest first and cut here; the total is always counted
 _UNTESTED_CONSIDERED = 100  # per-symbol walks are cheap but not free: beyond this the list says it stopped
 
 
@@ -380,10 +381,12 @@ def affected_endpoints(evidence: dict, repo: Path, seeds: Sequence[Seed], walk: 
     return sorted(entries, key=lambda e: (order[e["via"]], e["depth"] if e["depth"] is not None else 0, e["path"] or "", e["method"] or ""))
 
 
-def affected_tests(evidence: dict, repo: Path, seeds: Sequence[Seed], walk: dict, *, depth: int = 3) -> dict:
+def affected_tests(evidence: dict, repo: Path, seeds: Sequence[Seed], walk: dict, *, depth: int = 3,
+                   candidate_limit: int | None = DEFAULT_CANDIDATE_LIMIT) -> dict:
     """Tests that reach the change through the call graph (`by_call_path`, with their depth), then the import and filename
     candidates from `tests_for` that the call graph did not already show (`candidates`), then changed and reached symbols
-    with no test reaching them within `depth` (`untested`). A call path is not coverage: it says a test can reach the code."""
+    with no test reaching them within `depth` (`untested`). A call path is not coverage: it says a test can reach the code.
+    `candidates` is cut to `candidate_limit` (None lists all), strongest first, with `candidates_total` exact."""
     index = CallIndex.from_evidence(evidence)
     by_call_path = [{"file": c["file"], "symbol": c["symbol"], "depth": c["depth"], "seed": c.get("seed")}
                     for c in walk.get("callers", []) if _is_test_path(c["file"])]
@@ -412,7 +415,9 @@ def affected_tests(evidence: dict, repo: Path, seeds: Sequence[Seed], walk: dict
         reachable = walk_callers(index, [Seed(file, qual, qual, "symbol", None)], depth=depth, limit=1_000_000)["callers"]
         if not any(_is_test_path(c["file"]) for c in reachable):
             untested.append({"file": file, "symbol": qual, "kind": kind})
-    return {"by_call_path": by_call_path, "candidates": candidates, "untested": untested,
+    shown = candidates if candidate_limit is None else candidates[:candidate_limit]
+    return {"by_call_path": by_call_path, "candidates": shown, "candidates_total": len(candidates),
+            "candidates_truncated": len(shown) < len(candidates), "untested": untested,
             "untested_truncated": len(unique) > _UNTESTED_CONSIDERED}
 
 
@@ -594,7 +599,8 @@ def _diff_commits(repo: Path, base_ref: str | None) -> tuple[str | None, str | N
 
 
 def change_impact(evidence: dict, repo: Path, *, targets: Sequence[str] = (), changes: Sequence[FileChange] | None = None,
-                  base_ref: str | None = None, depth: int = 3, limit: int = 200) -> dict:
+                  base_ref: str | None = None, depth: int = 3, limit: int = 200,
+                  candidate_limit: int | None = DEFAULT_CANDIDATE_LIMIT) -> dict:
     """What a change reaches: symbols/files named in `targets`, or the parsed diff in `changes` (`base_ref` is the ref the
     diff was taken against, None for the working tree). Raises ImpactError for neither or both, or an unknown target."""
     if bool(targets) == (changes is not None):
@@ -606,7 +612,7 @@ def change_impact(evidence: dict, repo: Path, *, targets: Sequence[str] = (), ch
     seeds = attach_quals(seeds, index)
     walk = walk_callers(index, seeds, depth=depth, limit=limit)
     endpoints = affected_endpoints(evidence, repo, seeds, walk)
-    tests = affected_tests(evidence, repo, seeds, walk, depth=depth)
+    tests = affected_tests(evidence, repo, seeds, walk, depth=depth, candidate_limit=candidate_limit)
     importers = importers_not_reached(evidence, seeds, walk)
     signatures, skipped = signature_changes(repo, changes, base_ref) if changes else ([], 0)
     coverage = coverage_summary(evidence, seed_languages(seeds))
@@ -620,6 +626,10 @@ def change_impact(evidence: dict, repo: Path, *, targets: Sequence[str] = (), ch
             limits.append(f"no callers are known for {shown}: they may be uncalled, or called in a way the call graph does not resolve")
     if walk["truncated"]:
         limits.append(f"the caller list was cut to {limit} of {walk['total_found']}; raise --limit to see more")
+    if tests["candidates_truncated"]:
+        hidden = tests["candidates_total"] - len(tests["candidates"])
+        limits.append(f"{hidden} more candidate tests (they import the changed file only through other files, or by filename) "
+                      "are not listed; `aletheore impact --candidates 0` lists them all")
     if walk["depth_capped"]:
         limits.append(f"callers exist beyond depth {depth}; raise --depth to follow them")
     unmapped = sum(1 for e in ((evidence.get("repository") or {}).get("api_endpoints") or {}).get("endpoints") or [] if not _handler_mapped(e))

@@ -3322,6 +3322,8 @@ def _print_impact(result: dict) -> None:
             print(f"  reaches it   {test['file']}:{test['symbol']}  (depth {test['depth']})")
         for test in tests["candidates"]:
             print(f"  candidate    {test['file']}  ({test['basis']})")
+        if tests["candidates_truncated"]:
+            print(f"  ... {tests['candidates_total'] - len(tests['candidates'])} more candidates not shown (--candidates 0 lists all)")
         for item in tests["untested"]:
             print(f"  no test      {item['file']}:{item['symbol']}  ({item['kind']})")
     if result["importers"]:
@@ -3356,6 +3358,7 @@ def impact(
     base: Optional[str] = typer.Option(None, "--base", help="with --diff: compare BASE...HEAD instead of the working tree"),
     depth: int = typer.Option(3, "--depth", min=1, max=10, help="how many caller hops to follow"),
     limit: int = typer.Option(200, "--limit", min=1, help="most callers to list (the total is always counted)"),
+    candidates: int = typer.Option(25, "--candidates", min=0, help="most import and filename candidate tests to list, strongest first (0 lists all)"),
     as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON instead of the text report"),
 ) -> None:
     from aletheore.change_impact import ImpactError, change_impact
@@ -3367,7 +3370,8 @@ def impact(
         if base is not None and not diff:
             raise ImpactError("--base only applies with --diff")
         changes = git_changes(repo, base) if diff else None
-        result = change_impact(evidence, repo, targets=targets or (), changes=changes, base_ref=base, depth=depth, limit=limit)
+        result = change_impact(evidence, repo, targets=targets or (), changes=changes, base_ref=base, depth=depth, limit=limit,
+                               candidate_limit=candidates or None)
     except (ImpactError, DiffError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         raise typer.Exit(code=1)

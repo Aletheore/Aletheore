@@ -178,3 +178,38 @@ def test_a_module_level_change_in_an_existing_file_lists_its_importers(tmp_path)
     result = importers_not_reached(_evidence(modules), seeds, NO_WALK)
 
     assert [(i["file"], i["imports"]) for i in result] == [("app/main.py", "app/svc.py")]
+
+
+def _many_candidates():
+    # 3 test files import svc directly (high confidence); 40 more reach it only through app/mid.py (lower confidence)
+    direct = [f"tests/test_direct_{i}.py" for i in range(3)]
+    indirect = [f"tests/test_indirect_{i:02d}.py" for i in range(40)]
+    modules = [_module("app/svc.py", imported_by=["app/mid.py", *direct]), _module("app/mid.py", imported_by=indirect),
+               *[_module(p) for p in direct + indirect]]
+    return _evidence(modules), direct, indirect
+
+
+def test_candidates_are_capped_high_confidence_first_with_an_exact_total(tmp_path):
+    evidence, direct, _indirect = _many_candidates()
+
+    result = affected_tests(evidence, tmp_path, [_seed("app/svc.py", "total")], NO_WALK, candidate_limit=10)
+
+    listed = [c["file"] for c in result["candidates"]]
+    assert len(listed) == 10 and listed[:3] == sorted(direct)  # the three strong ones always come first
+    assert (result["candidates_total"], result["candidates_truncated"]) == (43, True)
+
+
+def test_a_candidate_limit_of_none_lists_every_candidate(tmp_path):
+    evidence, _d, _i = _many_candidates()
+
+    result = affected_tests(evidence, tmp_path, [_seed("app/svc.py", "total")], NO_WALK, candidate_limit=None)
+
+    assert len(result["candidates"]) == 43 and result["candidates_truncated"] is False
+
+
+def test_the_default_candidate_limit_keeps_the_list_short(tmp_path):
+    evidence, _d, _i = _many_candidates()
+
+    result = affected_tests(evidence, tmp_path, [_seed("app/svc.py", "total")], NO_WALK)
+
+    assert len(result["candidates"]) == 25 and result["candidates_total"] == 43

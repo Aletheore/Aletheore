@@ -105,7 +105,8 @@ def run_commit(work: Path, sha: str, parent: str, trials: list[dict]) -> list[di
         high, lower = candidate_tests(evidence, seed_file, work)
         git(work, "checkout", "-q", sha, "--", seed_file)  # the commit's edit to this one file, in the working tree
         try:
-            result = change_impact(evidence, work, changes=git_changes(work, None))
+            # candidate_limit=None: the benchmark scores the whole candidate list; the product cuts it at 25 for display
+            result = change_impact(evidence, work, changes=git_changes(work, None), candidate_limit=None)
         except Exception as exc:  # noqa: BLE001
             rows.append({**base, "skipped": f"change_impact failed: {type(exc).__name__}: {exc}"[:160]})
             continue
