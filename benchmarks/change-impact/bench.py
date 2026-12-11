@@ -36,7 +36,9 @@ LANGUAGE = {"flask": "python", "requests": "python", "cobra": "go"}
 MAX_FILES = 30  # a commit touching more files is a refactor or a merge of work, not one change
 
 FILES_PREDICTORS = ("engine_callers", "engine_callers_importers", "blast_direct", "blast_transitive")
-TESTS_PREDICTORS = ("engine_tests_call_path", "engine_tests_all", "tests_for_high", "tests_for_all")
+# engine_tests_call_path_plus_high was added AFTER the first run's results were read (exploratory, not part of the decision rule):
+# the call-path tests plus the candidates the answer marks as importing the changed file or named for it, which is the top of the list.
+TESTS_PREDICTORS = ("engine_tests_call_path", "engine_tests_call_path_plus_high", "engine_tests_all", "tests_for_high", "tests_for_all")
 
 
 def git(repo: Path, *args: str, check: bool = True) -> str:
@@ -113,6 +115,7 @@ def run_commit(work: Path, sha: str, parent: str, trials: list[dict]) -> list[di
         importers = {i["file"] for i in result["importers"]}
         call_path_tests = {t["file"] for t in result["tests"]["by_call_path"]}
         candidates = {t["file"] for t in result["tests"]["candidates"]}
+        high_candidates = {t["file"] for t in result["tests"]["candidates"] if t["basis"].startswith("imports the changed file")}
         truth_files, truth_tests = set(trial["truth_files"]), set(trial["truth_tests"])
         predicted_files = {
             "engine_callers": _source_files(callers, seed_file),
@@ -122,6 +125,7 @@ def run_commit(work: Path, sha: str, parent: str, trials: list[dict]) -> list[di
         }
         predicted_tests = {
             "engine_tests_call_path": {p for p in call_path_tests if is_source(p)},
+            "engine_tests_call_path_plus_high": {p for p in call_path_tests | high_candidates if is_source(p)},
             "engine_tests_all": {p for p in call_path_tests | candidates if is_source(p)},
             "tests_for_high": {p for p in high if is_source(p)},
             "tests_for_all": {p for p in [*high, *lower] if is_source(p)},
