@@ -233,6 +233,24 @@ export function diagnosticsFor(
   return entries;
 }
 
+/**
+ * Findings come from the last `aletheore scan`, not from the text on disk. A
+ * file written after the scan finished may have moved, gained or lost the
+ * reported lines, so the findings for it are out of date.
+ */
+export function isStaleSinceScan(fileMtimeMs: number, scanMtimeMs: number): boolean {
+  return Number.isFinite(fileMtimeMs) && Number.isFinite(scanMtimeMs) && fileMtimeMs > scanMtimeMs;
+}
+
+/** The output-channel line that says which scan the findings are from, and whether the file has changed since. */
+export function scanFreshnessNote(relPath: string, fileMtimeMs: number, scanMtimeMs: number): string {
+  const when = new Date(scanMtimeMs).toISOString();
+  if (isStaleSinceScan(fileMtimeMs, scanMtimeMs)) {
+    return `Aletheore: ${relPath} changed since the last scan (${when}); findings may be on old lines. Run "Aletheore: Scan This Repository" to update them.`;
+  }
+  return `Aletheore: findings are from the last scan (${when}).`;
+}
+
 /** What the Problems panel should say when a scanner never ran. */
 export function skippedToolsNote(payload: StaticAnalysisPayload | undefined): string | undefined {
   const skipped = (payload?.tools_skipped || []).map((item) => item.tool).filter(Boolean);

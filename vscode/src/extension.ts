@@ -145,7 +145,14 @@ function maybeScanOnOpen(target: Target | undefined): void {
   // Once per repository per session: a failed scan is reported, not retried
   // on every editor switch.
   scanOnOpenStarted.add(target.repoPath);
-  void scan(target).catch((error) => report(error, target));
+  void scan(target)
+    .then(() => {
+      // The user may have switched files while the scan ran; refresh the one
+      // they are looking at now if it lives in the same repository.
+      const current = activeTarget();
+      return refreshFindings(current?.repoPath === target.repoPath ? current : target);
+    })
+    .catch((error) => report(error, target));
 }
 
 export function deactivate(): void {
@@ -322,6 +329,12 @@ async function refreshFindings(target: Target): Promise<void> {
     output.appendLine(note);
   }
   output.appendLine(`Aletheore: ${entries.length} finding(s) for ${target.relPath}`);
+  try {
+    const scanned = fs.statSync(path.join(target.repoPath, '.aletheore', 'air.json')).mtimeMs;
+    output.appendLine(model.scanFreshnessNote(target.relPath, fs.statSync(target.file).mtimeMs, scanned));
+  } catch {
+    // The files can vanish between the refresh and the stat; the note is optional.
+  }
 }
 
 /**

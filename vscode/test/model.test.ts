@@ -217,3 +217,20 @@ test('a failed scan releases the repository instead of keeping it busy', async (
   );
   assert.equal(tracker.has('/repo/c'), false);
 });
+
+test('findings are stale only when the file was written after the scan', () => {
+  assert.equal(model.isStaleSinceScan(2000, 1000), true);
+  assert.equal(model.isStaleSinceScan(1000, 1000), false);
+  assert.equal(model.isStaleSinceScan(500, 1000), false);
+  assert.equal(model.isStaleSinceScan(Number.NaN, 1000), false);
+  assert.equal(model.isStaleSinceScan(2000, Number.NaN), false);
+});
+
+test('the freshness note gives the scan time and flags a changed file', () => {
+  const scanned = Date.UTC(2026, 11, 11, 10, 0, 0);
+  const fresh = model.scanFreshnessNote('src/a.py', scanned - 1, scanned);
+  assert.match(fresh, /last scan \(2026-12-11T10:00:00\.000Z\)/);
+  assert.doesNotMatch(fresh, /changed since/);
+  const stale = model.scanFreshnessNote('src/a.py', scanned + 1, scanned);
+  assert.match(stale, /src\/a\.py changed since the last scan \(2026-12-11T10:00:00\.000Z\)/);
+});
