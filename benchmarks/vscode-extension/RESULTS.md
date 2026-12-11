@@ -56,6 +56,8 @@ after the harness was final, and not used to relax any budget.
 - **Activation** (`activation.mjs`): bundle load and `activate()` in plain Node
   with a minimal `vscode` stub, plus the heap the process holds afterwards. A
   stand-in for the extension host, not the host itself.
+- **Gate** (`gate.mjs`): three runs, the median p50 of each feature, and the
+  absolute floor below which a rise is ignored. Details in "The CI gate".
 
 ## Query counts
 
@@ -214,19 +216,43 @@ first check.
 
 ## The CI gate
 
-`bench.mjs --baseline <file> --max-regression 0.2` compares every p50 with a
-recorded baseline and exits 1 when one is more than 20% slower. The baseline is
-recorded on the same runner class, not on a laptop: an absolute ceiling that a
-slower GitHub runner trips on its own is noise, not a regression.
+The `benchmark` job runs `gate.mjs`, which repeats the benchmark three times and
+compares the **median** of the three p50s with the committed baseline. A run is
+red only when both of these are true:
 
-The `benchmark` job in `.github/workflows/vscode-extension.yml` runs this on
-`pallets/itsdangerous` at the pinned tag, with the labelled set, then records
-activation and memory, and uploads all three JSON files. The baseline is
-committed (`results/itsdangerous-ci-baseline.json`), recorded on the runner
+- the median p50 is more than 20% above the baseline (`--max-regression 0.2`), and
+- the rise is larger than the absolute floor, 1.5 ms (`--floor-ms 1.5`).
+
+The floor exists because the smallest warm queries are answered in 2-4 ms: 20%
+of 2.4 ms is 0.48 ms, below the shared runner's own jitter, so without a floor
+the job reddens for reasons that have nothing to do with the diff. The median is
+the other half of the same argument: one noisy run out of three no longer
+decides the job. Both were recorded while building this, against the same gate
+the job runs:
+
+| Case | Baseline | Measured | Result |
+| --- | ---: | ---: | --- |
+| rise under the floor (`secrets`) | 0.85 ms | 1.1 ms (+29%) | pass — `+0.25ms over the baseline is above 20% but under the 1.5ms floor` |
+| deliberate 2x slowdown (`tests-for`) | 150 ms | 358.9 ms (+139%) | exit 1 — `REGRESSION: testsFor p50 358.9ms > 180ms (+139% over 150ms, +208.9ms over the 1.5ms floor)` |
+
+The same two cases are unit-tested with the committed CI numbers, and the job
+runs those tests before the gate: `secrets` 2.4 ms -> 2.9 ms passes (the rise is
+0.5 ms, under the floor), 2.4 ms -> 4.9 ms fails (a doubling, 2.5 ms over).
+`node --test benchmarks/vscode-extension/gate.test.mjs` is the command; eight
+other cases cover one noisy run in three, a slow metric inside 20%, a missing
+baseline entry and the kebab-case flags.
+
+The baseline is recorded on the same runner class, not on a laptop: an absolute
+ceiling that a slower GitHub runner trips on its own is noise, not a
+regression. `results/itsdangerous-ci-baseline.json` was recorded on the runner
 class it gates — linux-x64, Node 22: cold 1235 ms, dependents 2.8 ms, calls
-3.6 ms, secrets 2.4 ms, tests-for 644 ms p50. A run more than 20% above any of
-those is red. A new runner class records its own baseline once, with
-`--write-baseline`, instead of failing for being a different machine.
+3.6 ms, secrets 2.4 ms, tests-for 644 ms p50. A new runner class records its own
+baseline once (`gate.mjs --write-baseline`) instead of failing for being a
+different machine.
+
+The job uploads `results/itsdangerous-ci-gate.json` (every feature, its three
+runs, the median, the limit and the verdict) and the three raw runs under
+`results/gate-runs/`, so a red run can be read without re-running it.
 
 ## Reproducing
 
@@ -255,7 +281,18 @@ node benchmarks/vscode-extension/bench.mjs \
 
 node benchmarks/vscode-extension/activation.mjs --runs 5 \
   --out benchmarks/vscode-extension/results/activation.json
+
+node benchmarks/vscode-extension/gate.mjs \
+  --repo ~/bench-repos/itsdangerous --label itsdangerous \
+  --labels benchmarks/vscode-extension/labels/itsdangerous.json \
+  --baseline benchmarks/vscode-extension/results/itsdangerous-ci-baseline.json \
+  --runs 3 --floor-ms 1.5 --samples 20 --correctness 10 --cold 3 \
+  --out benchmarks/vscode-extension/results/itsdangerous-ci-gate.json
+
 ```
+
+`gate.mjs` exits non-zero on a violation, so it is a red run on its own; the two
+recorded cases above are what a red and a green run look like.
 
 The per-repository JSON in `results/` is the raw output; this file is the
 summary. Numbers move with the machine — the point of the budgets is the shape

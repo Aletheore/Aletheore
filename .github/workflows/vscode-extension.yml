@@ -90,21 +90,24 @@ jobs:
       - name: Install and compile the extension
         working-directory: vscode
         run: npm ci && npm run compile
+      - name: Gate unit tests (a rise under the floor passes, a 2x slowdown fails)
+        run: node --test benchmarks/vscode-extension/gate.test.mjs
       - name: Benchmark against the committed baseline
         run: |
           args=(--repo "${BENCH_REPO}" --label itsdangerous
                 --labels benchmarks/vscode-extension/labels/itsdangerous.json
+                --baseline "${BASELINE}" --runs 3 --floor-ms 1.5
                 --samples 20 --correctness 10 --cold 3
-                --baseline "${BASELINE}"
-                --out benchmarks/vscode-extension/results/itsdangerous-ci.json)
+                --run-dir benchmarks/vscode-extension/results/gate-runs
+                --out benchmarks/vscode-extension/results/itsdangerous-ci-gate.json)
           if [ -f "${BASELINE}" ]; then
-            node benchmarks/vscode-extension/bench.mjs "${args[@]}"
+            node benchmarks/vscode-extension/gate.mjs "${args[@]}"
           else
-            node benchmarks/vscode-extension/bench.mjs "${args[@]}" --write-baseline
+            node benchmarks/vscode-extension/gate.mjs "${args[@]}" --write-baseline
             echo "::warning::No CI baseline was committed yet; this run recorded one. \
-          Commit the itsdangerous-ci-baseline.json artifact to arm the 20% gate."
+          Commit the itsdangerous-ci-baseline.json artifact to arm the gate."
           fi
-      - name: Activation and memory
+      - name: Activation and memory (plain Node with a vscode stub)
         run:
           node benchmarks/vscode-extension/activation.mjs --runs 5 --out
           benchmarks/vscode-extension/results/activation-ci.json
@@ -114,7 +117,8 @@ jobs:
         with:
           name: vscode-extension-benchmark
           path: |
-            benchmarks/vscode-extension/results/itsdangerous-ci.json
+            benchmarks/vscode-extension/results/itsdangerous-ci-gate.json
+            benchmarks/vscode-extension/results/gate-runs/*.json
             benchmarks/vscode-extension/results/itsdangerous-ci-baseline.json
             benchmarks/vscode-extension/results/activation-ci.json
           if-no-files-found: warn

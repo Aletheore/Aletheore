@@ -1,0 +1,125 @@
+/**
+ * The two outcomes the gate exists for, plus the noise cases it has to survive:
+ * a rise under the absolute floor passes, a deliberate doubling fails, and one
+ * noisy run in a set of three does not decide the job.
+ *
+ *   node --test benchmarks/vscode-extension/gate.test.mjs
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { evaluateGate, median, parseArgs } from './gate.mjs';
+
+/** A run object shaped like bench.mjs's output, with only the p50s that matter. */
+const run = (p50s) => ({
+  features: Object.fromEntries(Object.entries(p50s).map(([name, p50]) => [name, { p50 }])),
+});
+
+const rowsOf = (gate) => Object.fromEntries(gate.rows.map((row) => [row.feature, row]));
+
+test('median: odd length picks the middle, even length averages the two middles', () => {
+  assert.equal(median([3.1, 2.9, 2.8]), 2.9);
+  assert.equal(median([2.8, 3.0]), 2.9);
+  assert.equal(median([]), null);
+});
+
+// Acceptance check 1: the gate does not fail on a rise below the floor.
+test('a rise above 20% but under the 1.5 ms floor passes', () => {
+  const baseline = run({ secrets: 2.4 });
+  const runs = [run({ secrets: 2.9 }), run({ secrets: 2.8 }), run({ secrets: 3.0 })];
+
+  const gate = evaluateGate(runs, baseline);
+  const row = rowsOf(gate).secrets;
+
+  assert.equal(row.medianP50, 2.9);
+  assert.equal(row.limitP50, 2.88, '20% of 2.4 ms is 0.48 ms, so the band is under 1 ms');
+  assert.ok(row.medianP50 > row.limitP50, 'this is above the relative limit');
+  assert.equal(row.verdict, 'pass');
+  assert.match(row.reason, /under the 1\.5ms floor/);
+  assert.deepEqual(gate.violations, []);
+});
+
+// Acceptance check 2: a deliberate 2x slowdown still fails it.
+test('a doubling of a 2.4 ms query fails the gate', () => {
+  const baseline = run({ secrets: 2.4 });
+  const runs = [run({ secrets: 4.8 }), run({ secrets: 4.9 }), run({ secrets: 5.0 })];
+
+  const gate = evaluateGate(runs, baseline);
+  const row = rowsOf(gate).secrets;
+
+  assert.equal(row.medianP50, 4.9);
+  assert.ok(row.riseMs > gate.floorMs);
+  assert.equal(row.verdict, 'fail');
+  assert.equal(gate.violations.length, 1);
+  assert.match(gate.violations[0], /secrets p50 4\.9ms/);
+});
+
+test('a doubling of a slow query fails for the relative limit, not the floor', () => {
+  const baseline = run({ testsFor: 644.3 });
+  const gate = evaluateGate([run({ testsFor: 1300 })], baseline);
+  const row = rowsOf(gate).testsFor;
+
+  assert.equal(row.verdict, 'fail');
+  assert.ok(row.medianP50 > row.limitP50);
+  assert.match(row.reason, /\+102%/);
+});
+
+test('one noisy run in three does not move the median above the limit', () => {
+  const baseline = run({ dependents: 2.8 });
+  const runs = [run({ dependents: 2.4 }), run({ dependents: 2.6 }), run({ dependents: 9.0 })];
+
+  const gate = evaluateGate(runs, baseline);
+  const row = rowsOf(gate).dependents;
+
+  assert.equal(row.medianP50, 2.6);
+  assert.equal(row.verdict, 'pass');
+  assert.match(row.reason, /within 20%/);
+});
+
+test('a slow metric inside 20% passes without leaning on the floor', () => {
+  const baseline = run({ testsFor: 644.3 });
+  const gate = evaluateGate([run({ testsFor: 680 })], baseline);
+
+  assert.equal(rowsOf(gate).testsFor.verdict, 'pass');
+  assert.match(rowsOf(gate).testsFor.reason, /\+6%/);
+});
+
+test('the floor is configurable, so a smaller one catches the same rise', () => {
+  const baseline = run({ secrets: 2.4 });
+  const gate = evaluateGate([run({ secrets: 2.9 })], baseline, { floorMs: 0.2 });
+
+  assert.equal(rowsOf(gate).secrets.verdict, 'fail');
+  assert.equal(gate.violations.length, 1);
+});
+
+test('a feature missing from the baseline is skipped, not failed', () => {
+  const gate = evaluateGate([run({ cold: 1234 })], run({ dependents: 2.8 }));
+  const row = rowsOf(gate).cold;
+
+  assert.equal(row.verdict, 'skipped');
+  assert.match(row.reason, /no baseline p50/);
+  assert.deepEqual(gate.violations, []);
+});
+
+test('kebab-case flags land on the camelCase keys the gate reads', () => {
+  const args = parseArgs([
+    '--repo', '/tmp/repo',
+    '--label', 'itsdangerous',
+    '--baseline', '/tmp/baseline.json',
+    '--floor-ms', '2',
+    '--max-regression', '0.1',
+    '--run-dir', '/tmp/runs',
+  ]);
+
+  assert.equal(args.floorMs, 2);
+  assert.equal(args.maxRegression, 0.1);
+  assert.equal(args.runDir, '/tmp/runs');
+  // `--repo` and `--labels` are resolved to absolute paths; the rest is untouched.
+  assert.ok(args.repo.startsWith('/'));
+});
+
+test('a feature with no measurement in any run is skipped, not treated as zero', () => {
+  const gate = evaluateGate([run({}), run({})], run({ calls: 3.6 }));
+
+  assert.equal(rowsOf(gate).calls.verdict, 'skipped');
+  assert.match(rowsOf(gate).calls.reason, /no p50 in any run/);
+});
