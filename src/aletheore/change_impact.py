@@ -10,7 +10,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from aletheore.call_edges.store import stored_edges
+from aletheore.call_edges.store import _EXT_LANG, MAX_STORED_EDGES, stored_edges
 from aletheore.code_locator import _files_changed_since_scan
 from aletheore.dependents import dependents_of
 from aletheore.diff_symbols import FileChange, _check_ref
@@ -481,3 +481,83 @@ def signature_changes(repo: Path, changes: Sequence[FileChange], base_ref: str |
     skipped += len(unparsed)
     entries = find_changed_signatures({"repository": {"modules": old_modules}}, {"repository": {"modules": new_modules}})
     return [{**entry, "backward_compatible": False} for entry in entries if entry["file"] not in unparsed], skipped
+
+
+# ---------------------------------------------------------------- coverage and risk
+
+RISK_THRESHOLDS = {"callers_medium": 20, "callers_high": 100, "resolved_rate_min": 0.5}
+
+
+def seed_languages(seeds: Sequence[Seed]) -> list[str]:
+    """The call-graph extractor languages of the seeds' files, in first-seen order (JavaScript counts as typescript)."""
+    out: list[str] = []
+    for seed in seeds:
+        language = _EXT_LANG.get(Path(seed.file).suffix.lower())
+        if language and language not in out:
+            out.append(language)
+    return out
+
+
+def coverage_summary(evidence: dict, languages: Sequence[str]) -> dict:
+    """What the call graph could and could not see, so an empty or short caller list is read for what it is. The resolved
+    rate of a language is the share of its call sites (outside calls into other packages) that resolved to one definition."""
+    section = ((evidence or {}).get("repository") or {}).get("call_graph") or {}
+    if not section.get("checked"):
+        reason = section.get("reason") or "this scan has no call graph"
+        return {"call_graph_available": False, "edges": None, "unresolved": None, "external": None, "call_sites": None,
+                "truncated": False, "failed_languages": [], "by_language": {},
+                "warnings": [f"the call graph was not computed ({reason}): callers could not be listed, so an empty list means nothing"]}
+    stats = section.get("stats") or {}
+    raw = stats.get("by_language")
+    by_language: dict[str, dict] = {}
+    warnings: list[str] = []
+    for language in languages:
+        row = (raw or {}).get(language)
+        if not row:
+            continue
+        reachable = row["call_sites"] - row["external"]
+        rate = round((reachable - row["unresolved"]) / reachable, 2) if reachable > 0 else None
+        by_language[language] = {"edges": row["edges"], "unresolved": row["unresolved"], "resolved_rate": rate}
+        if rate is not None and rate < RISK_THRESHOLDS["resolved_rate_min"]:
+            warnings.append(f"{language}: only {round(rate * 100)}% of call sites resolved to a definition; callers are likely under-reported")
+    if raw is None and languages:
+        warnings.append("per-language call-graph stats are not in this scan; rescan to see how much of each language resolved")
+    if section.get("truncated"):
+        warnings.append(f"the call graph hit its {MAX_STORED_EDGES:,}-edge cap, so some callers may be missing")
+    failed = sorted(section.get("failed_languages") or [])
+    if failed:
+        warnings.append(f"call-edge extraction failed for {', '.join(failed)}: its callers are missing, not absent")
+    return {"call_graph_available": True, "edges": stats.get("edges"), "unresolved": stats.get("unresolved"),
+            "external": stats.get("external"), "call_sites": stats.get("call_sites"), "truncated": bool(section.get("truncated")),
+            "failed_languages": failed, "by_language": by_language, "warnings": warnings}
+
+
+def risk_summary(result: dict, evidence: dict) -> dict:
+    """A level (the highest reason's tier) and every reason that fired, with the thresholds used. Reasons, not a score:
+    each is a stated condition a reader can check."""
+    reasons: list[dict] = []
+    callers = (result.get("callers") or {}).get("total_found", 0)
+    if callers > RISK_THRESHOLDS["callers_high"]:
+        reasons.append({"tier": "high", "text": f"{callers} callers reached (more than {RISK_THRESHOLDS['callers_high']})"})
+    elif callers > RISK_THRESHOLDS["callers_medium"]:
+        reasons.append({"tier": "medium", "text": f"{callers} callers reached (more than {RISK_THRESHOLDS['callers_medium']})"})
+    if result.get("signature_changes"):
+        reasons.append({"tier": "high", "text": "a changed function signature is incompatible with its existing callers"})
+    for endpoint in result.get("endpoints") or []:
+        if (endpoint.get("observed_traffic") or {}).get("observed"):
+            reasons.append({"tier": "high", "text": f"endpoint {endpoint.get('method')} {endpoint.get('path')} has observed traffic"})
+    untested = (result.get("tests") or {}).get("untested") or []
+    if untested:
+        reasons.append({"tier": "medium", "text": f"{len(untested)} changed or reached symbols have no test reaching them"})
+    hotspots = {h.get("path") for h in ((evidence or {}).get("git") or {}).get("hotspots") or []}
+    hot = sorted({c["file"] for c in result.get("changed") or []} & hotspots)
+    if hot:
+        reasons.append({"tier": "medium", "text": f"a changed file is a git hotspot ({', '.join(hot)})"})
+    coverage = result.get("coverage") or {}
+    if not coverage.get("call_graph_available", True):
+        reasons.append({"tier": "medium", "text": "the call graph is not available, so callers were not computed"})
+    elif coverage.get("warnings"):
+        reasons.append({"tier": "medium", "text": "call graph coverage is thin: " + coverage["warnings"][0]})
+    rank = {"high": 0, "medium": 1}
+    reasons.sort(key=lambda r: rank[r["tier"]])
+    return {"level": reasons[0]["tier"] if reasons else "low", "reasons": reasons, "thresholds": dict(RISK_THRESHOLDS)}
