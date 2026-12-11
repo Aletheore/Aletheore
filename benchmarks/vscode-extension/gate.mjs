@@ -94,7 +94,11 @@ export function evaluateGate(runs, baseline, options = {}) {
     }
     row.medianP50 = median(measured);
     if (typeof recorded !== 'number' || recorded <= 0) {
-      row.reason = 'no baseline p50 for this feature';
+      // An ungated feature is an ungated feature: a baseline entry that went
+      // missing would otherwise turn this feature off silently.
+      row.verdict = 'fail';
+      row.reason = 'no baseline p50 for this feature — refresh the baseline with --write-baseline';
+      violations.push(`${name}: the baseline has no p50 for this feature (refresh it with --write-baseline)`);
       rows.push(row);
       continue;
     }
@@ -144,7 +148,7 @@ export function parseArgs(argv) {
     // A flag at the end of the line, or followed by another flag, is a usage
     // error: consuming the next flag would turn a number into NaN and the gate
     // would then compare nothing.
-    if (value === undefined || value.startsWith('--')) {
+    if (value === undefined || value.trim() === '' || value.startsWith('--')) {
       throw new Error(`--${argv[i].replace(/^--/, '')} needs a value`);
     }
     i += 1;
@@ -265,12 +269,7 @@ async function main() {
     return;
   }
   const failed = gate.rows.filter((row) => row.verdict === 'fail').length;
-  const skipped = gate.rows.filter((row) => row.verdict === 'skipped').length;
-  const compared = gate.rows.length - failed - skipped;
-  console.log(
-    `gate: passed (${compared} feature(s) within baseline or floor`
-      + `${skipped ? `, ${skipped} skipped without a baseline entry` : ''}); details in ${args.out}`,
-  );
+  console.log(`gate: passed (${gate.rows.length - failed}/${gate.rows.length} feature(s) within baseline or floor); details in ${args.out}`);
 }
 
 const invokedDirectly = process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url;

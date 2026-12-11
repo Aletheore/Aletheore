@@ -101,13 +101,14 @@ test('the floor is configurable, so a smaller one catches the same rise', () => 
   assert.equal(gate.violations.length, 1);
 });
 
-test('a feature missing from the baseline is skipped, not failed', () => {
+test('a feature missing from the baseline fails: an ungated feature must not pass', () => {
   const gate = gateFor('cold', [run({ cold: 1234 })], run({ dependents: 2.8 }));
   const row = rowsOf(gate).cold;
 
-  assert.equal(row.verdict, 'skipped');
+  assert.equal(row.verdict, 'fail');
   assert.match(row.reason, /no baseline p50/);
-  assert.deepEqual(gate.violations, []);
+  assert.equal(gate.violations.length, 1);
+  assert.match(gate.violations[0], /refresh it with --write-baseline/);
 });
 
 test('a feature with no measurement in any run fails: a broken harness must not green the job', () => {
@@ -150,4 +151,6 @@ test('parseArgs refuses a run count that would measure nothing', () => {
   assert.throws(() => parseArgs([...base, '--runs']), /--runs needs a value/);
   assert.throws(() => parseArgs([...base, '--floor-ms', '--runs', '3']), /--floor-ms needs a value/);
   assert.throws(() => parseArgs([...base, '--floor-ms', 'NaN']), /--floor-ms must be a number/);
+  assert.throws(() => parseArgs([...base, '--repo', '']), /--repo needs a value/);
+  assert.throws(() => parseArgs([...base, '--baseline', '   ']), /--baseline needs a value/);
 });
