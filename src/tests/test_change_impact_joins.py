@@ -142,7 +142,6 @@ def test_untested_lists_changed_and_reached_symbols_with_no_test_reaching_them(t
     result = affected_tests(_evidence(edges=edges), tmp_path, seeds, walk)
 
     assert {(u["symbol"], u["kind"]) for u in result["untested"]} == {("helper", "changed"), ("get_order", "caller")}
-    assert result["untested_truncated"] is False
 
 
 def test_a_removed_symbol_is_not_called_untested(tmp_path):
@@ -213,3 +212,65 @@ def test_the_default_candidate_limit_keeps_the_list_short(tmp_path):
     result = affected_tests(evidence, tmp_path, [_seed("app/svc.py", "total")], NO_WALK)
 
     assert len(result["candidates"]) == 25 and result["candidates_total"] == 43
+
+
+# ---- "untested" over a whole graph ----
+
+def test_untested_covers_every_symbol_not_just_the_first_hundred(tmp_path):
+    seeds = [_seed("app/big.py", f"fn{i:03d}") for i in range(300)]
+
+    result = affected_tests(_evidence(), tmp_path, seeds, NO_WALK)
+
+    assert len(result["untested"]) == 300
+    assert "untested_truncated" not in result
+
+
+def _reference_untested(evidence, seeds, walk, depth):
+    """The straightforward definition: one reverse caller walk per symbol, tested if any test file is among its callers."""
+    from aletheore.change_impact import CallIndex, walk_callers
+    from aletheore.tests_for import _is_test_path
+
+    index = CallIndex.from_evidence(evidence)
+    considered = [(s.file, s.qual, "changed") for s in seeds if s.kind in ("symbol", "modified", "added") and s.qual and not _is_test_path(s.file)]
+    considered += [(c["file"], c["symbol"], "caller") for c in walk["callers"] if not _is_test_path(c["file"])]
+    out = []
+    for file, qual, kind in dict.fromkeys(considered):
+        reach = walk_callers(index, [Seed(file, qual, qual, "symbol", None)], depth=depth, limit=10**6)["callers"]
+        if not any(_is_test_path(c["file"]) for c in reach):
+            out.append({"file": file, "symbol": qual, "kind": kind})
+    return out
+
+
+def test_untested_matches_a_per_symbol_reference_on_random_graphs(tmp_path):
+    import random
+
+    rng = random.Random(11)
+    files = ["app/a.py", "app/b.py", "app/c.py", "tests/test_a.py", "tests/test_b.py"]
+    for trial in range(60):
+        nodes = [(rng.choice(files), f"n{i}") for i in range(rng.randint(3, 14))]
+        edges = [(*rng.choice(nodes), 1, *rng.choice(nodes), 1) for _ in range(rng.randint(0, 30))]
+        evidence = _evidence(edges=edges)
+        seeds = [_seed(f, n) for f, n in rng.sample(nodes, min(3, len(nodes))) if not f.startswith("tests/")]
+        walk = _walk(*[(f, n, rng.randint(1, 3)) for f, n in rng.sample(nodes, min(4, len(nodes)))])
+        depth = rng.randint(1, 4)
+
+        got = affected_tests(evidence, tmp_path, seeds, walk, depth=depth)["untested"]
+
+        assert sorted(map(str, got)) == sorted(map(str, _reference_untested(evidence, seeds, walk, depth))), (trial, edges, depth)
+
+
+def test_untested_scales_to_a_large_graph(tmp_path):
+    import random
+    import time
+
+    rng = random.Random(5)
+    nodes = [(f"app/m{i % 400}.py", f"fn{i}") for i in range(20_000)] + [(f"tests/test_m{i}.py", f"test_{i}") for i in range(300)]
+    edges = [(*rng.choice(nodes), 1, *nodes[rng.randrange(20_000)], 1) for _ in range(150_000)]
+    seeds = [_seed(f, n) for f, n in nodes[:2000]]
+    evidence = _evidence(edges=edges)
+    started = time.time()
+
+    result = affected_tests(evidence, tmp_path, seeds, NO_WALK)
+
+    assert time.time() - started < 5
+    assert len(result["untested"]) <= 2000

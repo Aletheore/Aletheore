@@ -261,12 +261,14 @@ class CallIndex:
         self.truncated: bool = bool(section.get("truncated"))
         self.languages: list[str] = list(section.get("languages") or [])
         self._callers: dict[tuple[str, str], list[dict]] = {}
+        self._callees: dict[tuple[str, str], list[tuple[str, str]]] = {}  # the same edges, forward: what a symbol calls
         self._defs: dict[str, dict[int, str]] = {}
         if not self.available:
             return
         for edge in stored_edges(section):
             self._callers.setdefault((edge["callee_file"], edge["callee"]), []).append(
                 {"caller_file": edge["caller_file"], "caller": edge["caller"], "line": edge["line"], "confidence": edge["confidence"]})
+            self._callees.setdefault((edge["caller_file"], edge["caller"]), []).append((edge["callee_file"], edge["callee"]))
             self._defs.setdefault(edge["callee_file"], {}).setdefault(edge["callee_line"], edge["callee"])
 
     @classmethod
@@ -275,6 +277,27 @@ class CallIndex:
 
     def callers_of(self, file: str, qual: str) -> list[dict]:
         return list(self._callers.get((file, qual), ()))
+
+    def callers_matching(self, wanted_file) -> set[tuple[str, str]]:
+        """Every `(file, symbol)` that makes a call and whose file satisfies `wanted_file`."""
+        return {key for key in self._callees if wanted_file(key[0])}
+
+    def reachable_from(self, sources: set[tuple[str, str]], depth: int) -> set[tuple[str, str]]:
+        """The symbols `sources` reach within `depth` calls (the sources included): one forward pass for any number of
+        questions of the form "can anything in `sources` reach this symbol"."""
+        reached = set(sources)
+        frontier = list(sources)
+        for _hop in range(depth):
+            following = []
+            for key in frontier:
+                for callee in self._callees.get(key, ()):
+                    if callee not in reached:
+                        reached.add(callee)
+                        following.append(callee)
+            if not following:
+                break
+            frontier = following
+        return reached
 
     def qual_at(self, file: str, line: int) -> str | None:
         """The callee name defined on exactly `line` of `file`."""
@@ -347,7 +370,6 @@ def walk_callers(index: CallIndex, seeds: Sequence[Seed], *, depth: int = 3, lim
 
 _CHANGED_KINDS = ("symbol", "modified", "added", "removed")
 DEFAULT_CANDIDATE_LIMIT = 25  # import and filename candidates are listed strongest first and cut here; the total is always counted
-_UNTESTED_CONSIDERED = 100  # per-symbol walks are cheap but not free: beyond this the list says it stopped
 
 
 def _handler_matches(handler: str, qual: str) -> bool:
@@ -428,16 +450,13 @@ def affected_tests(evidence: dict, repo: Path, seeds: Sequence[Seed], walk: dict
     for caller in walk.get("callers", []):
         if not _is_test_path(caller["file"]):
             considered.append((caller["file"], caller["symbol"], "caller"))
-    unique = list(dict.fromkeys(considered))
-    untested = []
-    for file, qual, kind in unique[:_UNTESTED_CONSIDERED]:
-        reachable = walk_callers(index, [Seed(file, qual, qual, "symbol", None)], depth=depth, limit=1_000_000)["callers"]
-        if not any(_is_test_path(c["file"]) for c in reachable):
-            untested.append({"file": file, "symbol": qual, "kind": kind})
+    # One forward pass from every test function answers "does a test reach this symbol within `depth` calls" for all of them.
+    tested = index.reachable_from(index.callers_matching(_is_test_path), depth)
+    untested = [{"file": file, "symbol": qual, "kind": kind}
+                for file, qual, kind in dict.fromkeys(considered) if (file, qual) not in tested]
     shown = candidates if candidate_limit is None else candidates[:candidate_limit]
     return {"by_call_path": by_call_path, "candidates": shown, "candidates_total": len(candidates),
-            "candidates_truncated": len(shown) < len(candidates), "untested": untested,
-            "untested_truncated": len(unique) > _UNTESTED_CONSIDERED}
+            "candidates_truncated": len(shown) < len(candidates), "untested": untested}
 
 
 def importers_not_reached(evidence: dict, seeds: Sequence[Seed], walk: dict) -> list[dict]:
