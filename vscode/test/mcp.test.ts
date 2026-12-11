@@ -112,6 +112,41 @@ test('a failed start drops only that repository client and leaves others alive',
   assert.equal(pool.size, 1);
 });
 
+test('concurrent get() calls for the same repository share one starting client', async () => {
+  let created = 0;
+  let releaseStart!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    releaseStart = resolve;
+  });
+
+  const pool = new McpClientPool<McpClientLike>(() => {
+    created += 1;
+    let alive = false;
+    return {
+      get alive() {
+        return alive;
+      },
+      async start() {
+        await gate;
+        alive = true;
+      },
+      dispose() {
+        alive = false;
+      },
+    };
+  });
+
+  const p1 = pool.get('/ws/repo-a');
+  const p2 = pool.get('/ws/repo-a');
+  releaseStart();
+  const [c1, c2] = await Promise.all([p1, p2]);
+
+  assert.equal(created, 1);
+  assert.equal(c1, c2);
+  assert.equal(c1.alive, true);
+  assert.equal(pool.size, 1);
+});
+
 test('no-scan detection uses the server error code and ignores unrelated scan/evidence errors', () => {
   const structured = parseToolError(
     encode({ result: { error: "no evidence found at /repo/.aletheore/air.json", code: NO_SCAN_ERROR_CODE } }),

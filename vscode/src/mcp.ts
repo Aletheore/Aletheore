@@ -143,10 +143,15 @@ export interface McpClientLike {
  */
 export class McpClientPool<T extends McpClientLike = McpClient> {
   private readonly clients = new Map<string, T>();
+  private readonly starting = new Map<string, Promise<T>>();
 
   constructor(private readonly create: (repoPath: string) => T) {}
 
   async get(repoPath: string): Promise<T> {
+    const inFlight = this.starting.get(repoPath);
+    if (inFlight) {
+      return inFlight;
+    }
     const existing = this.clients.get(repoPath);
     if (existing && existing.alive) {
       await existing.start();
@@ -157,15 +162,22 @@ export class McpClientPool<T extends McpClientLike = McpClient> {
     }
     const fresh = this.create(repoPath);
     this.clients.set(repoPath, fresh);
-    try {
-      await fresh.start();
-    } catch (error) {
-      if (this.clients.get(repoPath) === fresh) {
-        this.drop(repoPath, fresh);
-      }
-      throw error;
-    }
-    return fresh;
+    const startup = fresh
+      .start()
+      .then(() => fresh)
+      .catch((error) => {
+        if (this.clients.get(repoPath) === fresh) {
+          this.drop(repoPath, fresh);
+        }
+        throw error;
+      })
+      .finally(() => {
+        if (this.starting.get(repoPath) === startup) {
+          this.starting.delete(repoPath);
+        }
+      });
+    this.starting.set(repoPath, startup);
+    return startup;
   }
 
   /** Drops and disposes one repository's client, optionally only if it matches `expected`. */
@@ -175,6 +187,7 @@ export class McpClientPool<T extends McpClientLike = McpClient> {
       return;
     }
     this.clients.delete(repoPath);
+    this.starting.delete(repoPath);
     current.dispose();
   }
 
@@ -184,6 +197,7 @@ export class McpClientPool<T extends McpClientLike = McpClient> {
       client.dispose();
     }
     this.clients.clear();
+    this.starting.clear();
   }
 
   get size(): number {
