@@ -1,0 +1,169 @@
+from aletheore.change_impact import Seed, affected_endpoints, affected_tests, importers_not_reached
+from aletheore.trace_evidence.store import TraceStoreError
+
+
+def _module(path, imported_by=()):
+    return {"path": path, "imports": [], "imported_by": list(imported_by), "symbols": {"functions": [], "classes": []}}
+
+
+def _section(edges):
+    files: list[str] = []
+
+    def fid(name):
+        if name not in files:
+            files.append(name)
+        return files.index(name)
+
+    rows = [[fid(e[0]), e[1], e[2], fid(e[3]), e[4], e[5], 0] for e in edges]
+    return {"checked": True, "version": 2, "languages": ["python"], "files": files, "edges": rows, "truncated": False, "stats": {}}
+
+
+def _endpoint(file, handler, path="/orders/<int:oid>", **kw):
+    return {"method": "GET", "path": path, "framework": "flask_or_fastapi", "file": file, "line": 7, "handler": handler,
+            "unresolved": kw.get("unresolved", False), "note": None}
+
+
+def _evidence(modules=(), edges=(), endpoints=()):
+    return {"repository": {"modules": list(modules), "api_endpoints": {"checked": True, "endpoints": list(endpoints)},
+                           "call_graph": _section(edges)}}
+
+
+def _seed(file, symbol, kind="modified"):
+    return Seed(file, symbol, symbol, kind, (1, 5))
+
+
+def _walk(*callers):
+    return {"callers": [{"file": f, "symbol": s, "depth": d, "call_site": f"{f}:1", "via": "x", "confidence": "resolved", "seed": "x"}
+                        for f, s, d in callers],
+            "total_found": len(callers), "truncated": False, "depth_reached": 1, "depth_capped": False, "available": True}
+
+
+NO_WALK = _walk()
+
+
+# ---- endpoints ----
+
+def test_endpoint_whose_handler_is_a_changed_symbol_is_affected(tmp_path):
+    ev = _evidence(endpoints=[_endpoint("app/main.py", "get_order"), _endpoint("app/main.py", "other", "/other")])
+
+    [entry] = affected_endpoints(ev, tmp_path, [_seed("app/main.py", "get_order")], NO_WALK)
+
+    assert (entry["handler"], entry["via"], entry["depth"], entry["handler_mapped"]) == ("get_order", "changed", 0, True)
+    assert (entry["method"], entry["path"], entry["file"]) == ("GET", "/orders/<int:oid>", "app/main.py")
+
+
+def test_endpoint_reached_through_a_caller_chain(tmp_path):
+    ev = _evidence(endpoints=[_endpoint("app/main.py", "get_order")])
+
+    [entry] = affected_endpoints(ev, tmp_path, [_seed("app/svc.py", "total")], _walk(("app/main.py", "get_order", 1)))
+
+    assert (entry["via"], entry["depth"]) == ("caller", 1)
+
+
+def test_a_class_style_handler_matches_a_qualified_caller_name(tmp_path):
+    ev = _evidence(endpoints=[_endpoint("app/cart.py", "checkout")])
+
+    [entry] = affected_endpoints(ev, tmp_path, [_seed("app/svc.py", "total")], _walk(("app/cart.py", "Cart.checkout", 2)))
+
+    assert (entry["via"], entry["depth"]) == ("caller", 2)
+
+
+def test_a_handler_in_a_different_file_with_the_same_name_is_not_matched(tmp_path):
+    ev = _evidence(endpoints=[_endpoint("app/other.py", "get_order")])
+
+    assert affected_endpoints(ev, tmp_path, [_seed("app/main.py", "get_order")], NO_WALK) == []
+
+
+def test_an_endpoint_whose_handler_cannot_be_mapped_is_listed_when_it_is_in_an_affected_file(tmp_path):
+    ev = _evidence(endpoints=[_endpoint("app/a.py", "users#show", "/users/1", unresolved=True),
+                              _endpoint("app/unrelated.py", "users#index", "/users", unresolved=True)])
+
+    entries = affected_endpoints(ev, tmp_path, [_seed("app/a.py", "helper")], NO_WALK)
+
+    assert [(e["file"], e["handler_mapped"], e["via"]) for e in entries] == [("app/a.py", False, "same file")]
+
+
+def test_observed_traffic_is_attached_when_traces_were_ingested(tmp_path, monkeypatch):
+    seen = []
+    monkeypatch.setattr("aletheore.change_impact.load_traces", lambda repo: {"stored": True})
+    monkeypatch.setattr("aletheore.change_impact.traffic_for_endpoint",
+                        lambda stored, evidence, path: seen.append(path) or {"observed": True, "spans": 9, "status_codes": {"500": 2}})
+    ev = _evidence(endpoints=[_endpoint("app/main.py", "get_order")])
+
+    [entry] = affected_endpoints(ev, tmp_path, [_seed("app/main.py", "get_order")], NO_WALK)
+
+    assert entry["observed_traffic"]["spans"] == 9
+    assert seen == ["repository.api_endpoints.endpoints[0]"]
+
+
+def test_without_ingested_traces_or_with_an_unreadable_store_observed_traffic_is_none(tmp_path, monkeypatch):
+    ev = _evidence(endpoints=[_endpoint("app/main.py", "get_order")])
+    monkeypatch.setattr("aletheore.change_impact.load_traces", lambda repo: None)
+    [none_ingested] = affected_endpoints(ev, tmp_path, [_seed("app/main.py", "get_order")], NO_WALK)
+
+    def broken(repo):
+        raise TraceStoreError("unreadable")
+
+    monkeypatch.setattr("aletheore.change_impact.load_traces", broken)
+    [unreadable] = affected_endpoints(ev, tmp_path, [_seed("app/main.py", "get_order")], NO_WALK)
+
+    assert none_ingested["observed_traffic"] is None and unreadable["observed_traffic"] is None
+
+
+# ---- tests ----
+
+def test_tests_by_call_path_use_test_paths_for_python_go_and_typescript(tmp_path):
+    walk = _walk(("tests/test_svc.py", "test_total", 1), ("svc_test.go", "TestTotal", 1), ("svc.spec.ts", "total spec", 2),
+                 ("app/main.py", "get_order", 1))
+
+    result = affected_tests(_evidence(), tmp_path, [_seed("app/svc.py", "total")], walk)
+
+    assert {(t["file"], t["depth"]) for t in result["by_call_path"]} == {("tests/test_svc.py", 1), ("svc_test.go", 1), ("svc.spec.ts", 2)}
+
+
+def test_candidates_exclude_tests_already_found_by_call_path(tmp_path):
+    modules = [_module("app/svc.py", imported_by=["tests/test_svc.py", "tests/test_other.py"]),
+               _module("tests/test_svc.py"), _module("tests/test_other.py")]
+    walk = _walk(("tests/test_svc.py", "test_total", 1))
+
+    result = affected_tests(_evidence(modules), tmp_path, [_seed("app/svc.py", "total")], walk)
+
+    assert [t["file"] for t in result["by_call_path"]] == ["tests/test_svc.py"]
+    assert [t["file"] for t in result["candidates"]] == ["tests/test_other.py"]
+    assert "imports" in result["candidates"][0]["basis"]
+
+
+def test_untested_lists_changed_and_reached_symbols_with_no_test_reaching_them(tmp_path):
+    edges = [("tests/test_svc.py", "test_total", 3, "app/svc.py", "total", 1),
+             ("app/main.py", "get_order", 5, "app/svc.py", "total", 1)]
+    walk = _walk(("tests/test_svc.py", "test_total", 1), ("app/main.py", "get_order", 1))
+    seeds = [_seed("app/svc.py", "total"), _seed("app/svc.py", "helper")]
+
+    result = affected_tests(_evidence(edges=edges), tmp_path, seeds, walk)
+
+    assert {(u["symbol"], u["kind"]) for u in result["untested"]} == {("helper", "changed"), ("get_order", "caller")}
+    assert result["untested_truncated"] is False
+
+
+def test_a_removed_symbol_is_not_called_untested(tmp_path):
+    result = affected_tests(_evidence(), tmp_path, [_seed("app/svc.py", "gone", kind="removed")], NO_WALK)
+
+    assert result["untested"] == []
+
+
+# ---- importers ----
+
+def test_importers_exclude_files_already_reached_or_changed(tmp_path):
+    modules = [_module("app/svc.py", imported_by=["app/main.py", "app/cli.py", "app/svc2.py"]), _module("app/main.py"),
+               _module("app/cli.py"), _module("app/svc2.py")]
+    seeds = [Seed("app/svc.py", None, None, "file", None), Seed("app/svc2.py", "x", "x", "symbol", (1, 2))]
+
+    result = importers_not_reached(_evidence(modules), seeds, _walk(("app/main.py", "get_order", 1)))
+
+    assert result == [{"file": "app/cli.py", "imports": "app/svc.py", "basis": "imports a changed file; not shown to call it"}]
+
+
+def test_a_file_the_scan_does_not_know_has_no_importers_and_no_error(tmp_path):
+    seeds = [Seed("brand_new.py", None, None, "new_code", None), Seed("deleted.py", None, None, "file", None)]
+
+    assert importers_not_reached(_evidence([_module("app/svc.py")]), seeds, NO_WALK) == []

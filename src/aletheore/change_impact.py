@@ -10,8 +10,13 @@ from pathlib import Path
 
 from aletheore.call_edges.store import stored_edges
 from aletheore.code_locator import _files_changed_since_scan
+from aletheore.dependents import dependents_of
 from aletheore.diff_symbols import FileChange
 from aletheore.scanner.cache_scope import LANGUAGE_BY_SUFFIX
+from aletheore.tests_for import _is_test_path, candidate_tests
+from aletheore.trace_evidence.query import traffic_for_endpoint
+from aletheore.trace_evidence.store import TraceStoreError
+from aletheore.trace_evidence.store import load as load_traces
 
 _MAX_HUNK_LINES = 20_000  # a hunk longer than this is mapped in part; the rest is reported as new code
 
@@ -312,3 +317,107 @@ def walk_callers(index: CallIndex, seeds: Sequence[Seed], *, depth: int = 3, lim
     ordered = sorted(found.values(), key=lambda e: (e["depth"], _CONFIDENCE_RANK[e["confidence"]], e["file"], e["call_site"], e["symbol"]))
     return {"callers": ordered[:limit], "total_found": len(ordered), "truncated": len(ordered) > limit, "depth_reached": reached,
             "depth_capped": capped, "available": True}
+
+
+# ---------------------------------------------------------------- endpoints, tests, importers
+
+_CHANGED_KINDS = ("symbol", "modified", "added", "removed")
+_UNTESTED_CONSIDERED = 100  # per-symbol walks are cheap but not free: beyond this the list says it stopped
+
+
+def _handler_matches(handler: str, qual: str) -> bool:
+    return qual == handler or qual.endswith("." + handler)
+
+
+def affected_endpoints(evidence: dict, repo: Path, seeds: Sequence[Seed], walk: dict) -> list[dict]:
+    """Endpoints whose handler is a changed symbol (`via` "changed") or is reached by the caller walk ("caller", with the
+    walk's depth). An endpoint whose handler cannot be matched to a symbol (Rails `users#show`, a lambda, an unresolved
+    row) is listed as `handler_mapped: false` when it sits in an affected file, never dropped, so the reach is not
+    understated. `observed_traffic` is the ingested traces' view of the endpoint, or None."""
+    endpoints = ((evidence.get("repository") or {}).get("api_endpoints") or {}).get("endpoints") or []
+    changed = {(s.file, s.qual) for s in seeds if s.qual is not None and s.kind in _CHANGED_KINDS}
+    reached = [(c["file"], c["symbol"], c["depth"]) for c in walk.get("callers", [])]
+    affected_files = {s.file for s in seeds} | {file for file, _q, _d in reached}
+    stored, loaded = None, False
+    entries = []
+    for index, endpoint in enumerate(endpoints):
+        handler = endpoint.get("handler") or ""
+        file = endpoint.get("file")
+        mapped = bool(handler) and not endpoint.get("unresolved") and "#" not in handler and not handler.startswith("<") and handler != "unknown"
+        via, depth = None, None
+        if mapped:
+            if any(f == file and _handler_matches(handler, q) for f, q in changed):
+                via, depth = "changed", 0
+            else:
+                depths = [d for f, q, d in reached if f == file and _handler_matches(handler, q)]
+                if depths:
+                    via, depth = "caller", min(depths)
+        elif file in affected_files:
+            via = "same file"
+        if via is None:
+            continue
+        if not loaded:
+            try:
+                stored = load_traces(repo)
+            except TraceStoreError:
+                stored = None
+            loaded = True
+        entries.append({"method": endpoint.get("method"), "path": endpoint.get("path"), "file": file, "line": endpoint.get("line"),
+                        "handler": handler, "via": via, "depth": depth, "handler_mapped": mapped,
+                        "observed_traffic": traffic_for_endpoint(stored, evidence, f"repository.api_endpoints.endpoints[{index}]")})
+    order = {"changed": 0, "caller": 1, "same file": 2}
+    return sorted(entries, key=lambda e: (order[e["via"]], e["depth"] if e["depth"] is not None else 0, e["path"] or "", e["method"] or ""))
+
+
+def affected_tests(evidence: dict, repo: Path, seeds: Sequence[Seed], walk: dict, *, depth: int = 3) -> dict:
+    """Tests that reach the change through the call graph (`by_call_path`, with their depth), then the import and filename
+    candidates from `tests_for` that the call graph did not already show (`candidates`), then changed and reached symbols
+    with no test reaching them within `depth` (`untested`). A call path is not coverage: it says a test can reach the code."""
+    index = CallIndex.from_evidence(evidence)
+    by_call_path = [{"file": c["file"], "symbol": c["symbol"], "depth": c["depth"], "seed": c.get("seed")}
+                    for c in walk.get("callers", []) if _is_test_path(c["file"])]
+    found_files = {t["file"] for t in by_call_path}
+
+    candidates: list[dict] = []
+    seen = set(found_files)
+    for file in sorted({s.file for s in seeds if not _is_test_path(s.file)}):
+        high, lower = candidate_tests(evidence, file, repo)
+        for tier, basis in ((high, "imports the changed file, or is named for it"), (lower, "imports it only through other files")):
+            for test in tier:
+                if test not in seen:
+                    seen.add(test)
+                    candidates.append({"file": test, "basis": basis})
+
+    considered: list[tuple[str, str, str]] = []
+    for seed in seeds:
+        if seed.kind in ("symbol", "modified", "added") and seed.qual is not None and not _is_test_path(seed.file):
+            considered.append((seed.file, seed.qual, "changed"))
+    for caller in walk.get("callers", []):
+        if not _is_test_path(caller["file"]):
+            considered.append((caller["file"], caller["symbol"], "caller"))
+    unique = list(dict.fromkeys(considered))
+    untested = []
+    for file, qual, kind in unique[:_UNTESTED_CONSIDERED]:
+        reachable = walk_callers(index, [Seed(file, qual, qual, "symbol", None)], depth=depth, limit=1_000_000)["callers"]
+        if not any(_is_test_path(c["file"]) for c in reachable):
+            untested.append({"file": file, "symbol": qual, "kind": kind})
+    return {"by_call_path": by_call_path, "candidates": candidates, "untested": untested,
+            "untested_truncated": len(unique) > _UNTESTED_CONSIDERED}
+
+
+def importers_not_reached(evidence: dict, seeds: Sequence[Seed], walk: dict) -> list[dict]:
+    """Files that directly import a changed file but were not reached through a call edge and are not themselves changed.
+    The fallback for dynamic dispatch and for languages whose call graph is thin: "imports it", not "calls it"."""
+    modules = _modules(evidence)
+    reached = {c["file"] for c in walk.get("callers", [])} | {s.file for s in seeds}
+    out: list[dict] = []
+    seen: set[str] = set()
+    for file in sorted({s.file for s in seeds if s.kind != "new_code"}):
+        if file not in modules:
+            continue
+        _all, direct = dependents_of(evidence, file)
+        for dependent in sorted(direct):
+            if dependent not in reached and dependent not in seen:
+                seen.add(dependent)
+                out.append({"file": dependent, "imports": file, "basis": "imports a changed file; not shown to call it"})
+    return out
