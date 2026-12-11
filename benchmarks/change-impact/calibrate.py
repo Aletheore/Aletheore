@@ -31,9 +31,10 @@ FEATURES = ("callers_total", "callers_files", "endpoints_count", "untested_count
             "lines_changed", "file_risk", "file_churn", "risk_level")
 
 
-def eligible_trials(clone: Path, pinned: str, window: int, min_age_days: int) -> list[dict]:
+def eligible_trials(clone: Path, pinned: str, window: int, min_age_days: int, exclude: set[tuple[str, str]] = frozenset()) -> list[dict]:
     cutoff = commit_time(clone, pinned) - min_age_days * DAY
-    return [t for t in bench.candidate_trials(clone, pinned, window) if commit_time(clone, t["sha"]) <= cutoff]
+    return [t for t in bench.candidate_trials(clone, pinned, window)
+            if commit_time(clone, t["sha"]) <= cutoff and (t["sha"], t["file"]) not in exclude]
 
 
 def features(result: dict, evidence: dict, change_lines: int, seed_file: str) -> dict:
@@ -82,9 +83,10 @@ def run_commit(work: Path, sha: str, parent: str, trials: list[dict], pinned: st
     return rows
 
 
-def run_repo(name: str, pinned: str, clones: Path, work_root: Path, per_repo: int, window: int, min_age: int, window_days: int, seed: int) -> list[dict]:
+def run_repo(name: str, pinned: str, clones: Path, work_root: Path, per_repo: int, window: int, min_age: int, window_days: int, seed: int,
+             exclude: set[tuple[str, str]] = frozenset()) -> list[dict]:
     clone = clones / name
-    trials = eligible_trials(clone, pinned, window, min_age)
+    trials = eligible_trials(clone, pinned, window, min_age, exclude)
     sample = random.Random(f"cal-{name}-{seed}").sample(trials, min(per_repo, len(trials)))
     print(f"{name}: {len(trials)} eligible trials older than {min_age} days; running {len(sample)}", flush=True)
     work = work_root / f"cal-{name}"
@@ -137,8 +139,12 @@ def main() -> int:
     ap.add_argument("--window-days", type=int, default=180)
     ap.add_argument("--seed", type=int, default=7)
     ap.add_argument("--work-dir", default=None)
+    ap.add_argument("--exclude-from", help="a previous --json output: its (commit, file) trials are never drawn, for a fresh validation sample")
     ap.add_argument("--json")
     args = ap.parse_args()
+    exclude = set()
+    if args.exclude_from:
+        exclude = {(r["sha"], r["file"]) for r in json.loads(Path(args.exclude_from).read_text(encoding="utf-8"))["rows"]}
     lock = [line.split() for line in (Path(__file__).parent / "repos.lock").read_text(encoding="utf-8").splitlines() if line.strip()]
     work_root = Path(args.work_dir) if args.work_dir else Path.home() / "dev" / "change-impact-bench" / "work"
     work_root.mkdir(parents=True, exist_ok=True)
@@ -147,7 +153,7 @@ def main() -> int:
     for name, _url, sha in lock:
         if args.only and name not in args.only:
             continue
-        rows.extend(run_repo(name, sha, Path(args.repos_dir), work_root, args.per_repo, args.window, args.min_age_days, args.window_days, args.seed))
+        rows.extend(run_repo(name, sha, Path(args.repos_dir), work_root, args.per_repo, args.window, args.min_age_days, args.window_days, args.seed, exclude))
     summary = analyze(rows)
     print(f"\n{time.time() - started:.0f}s")
     if args.json:
