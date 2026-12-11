@@ -23,8 +23,6 @@ from aletheore.trace_evidence.query import traffic_for_endpoint
 from aletheore.trace_evidence.store import TraceStoreError
 from aletheore.trace_evidence.store import load as load_traces
 
-_MAX_HUNK_LINES = 20_000  # a hunk longer than this is mapped in part; the rest is reported as new code
-
 
 class ImpactError(ValueError):
     """The request cannot be answered: neither or both inputs, or a target the evidence does not know."""
@@ -135,9 +133,16 @@ def _hunk_range(hunk, side: str) -> tuple[int, int]:
     return (start, start + length - 1) if length > 0 else (start, start + 1)  # a pure insertion or deletion touches the lines beside it
 
 
-def _innermost(functions: list[dict], line: int) -> dict | None:
-    inside = [f for f in functions if f["start_line"] <= line <= f["end_line"]]
-    return min(inside, key=lambda f: f["end_line"] - f["start_line"]) if inside else None
+def _owners(functions: list[dict]) -> list[dict | None]:
+    """`owners[line]` is the innermost function containing that line (None outside every function; index 0 is unused). Painted once
+    per file, larger functions first so nested ones overwrite them, which makes a hunk of any size O(its lines)."""
+    top = max((f["end_line"] for f in functions), default=0)
+    owners: list[dict | None] = [None] * (top + 2)
+    order = sorted(enumerate(functions), key=lambda p: (p[1]["end_line"] - p[1]["start_line"], p[0]), reverse=True)
+    for _index, fn in order:  # equal spans: the earlier function is painted last, so it wins, as it did with min()
+        for line in range(max(fn["start_line"], 1), fn["end_line"] + 1):
+            owners[line] = fn
+    return owners
 
 
 def _change_seeds(evidence: dict, repo: Path, change: FileChange, base_commit, head_commit) -> tuple[list[Seed], list[str]]:
@@ -173,20 +178,22 @@ def _change_seeds(evidence: dict, repo: Path, change: FileChange, base_commit, h
         seeds.extend(Seed(file, fn["name"], None, "removed", (fn["start_line"], fn["end_line"])) for fn in functions)
         return seeds, warnings
 
+    owners = _owners(functions)
     for hunk in change.hunks:
         lo, hi = _hunk_range(hunk, side)
-        capped = min(hi, lo + _MAX_HUNK_LINES)
-        outside: list[int] = []
+        lo = max(lo, 1)  # an insertion before the first line has no line 0 to report
+        within = min(hi, len(owners) - 1)
         touched: dict[str, dict] = {}
-        for line in range(lo, capped + 1):
-            fn = _innermost(functions, line)
+        outside: list[int] = []  # the lowest and highest line outside every function
+        for line in range(lo, within + 1):
+            fn = owners[line]
             if fn is None:
-                outside.append(line)
+                outside[:] = [line] if not outside else [outside[0], line]
             else:
                 touched.setdefault(f"{fn['name']}:{fn['start_line']}", fn)
-        if capped < hi:
-            outside.extend((capped + 1, hi))
-            warnings.append(f"{file}: a hunk of {hi - lo + 1} lines was mapped in part")
+        if hi > within:  # past the last function in the file: all of it is outside
+            first = max(lo, within + 1)
+            outside[:] = [first if not outside else outside[0], hi]
         for fn in touched.values():
             whole = lo <= fn["start_line"] and hi >= fn["end_line"]
             if whole and side == "old" and hunk.new_len == 0:
@@ -197,7 +204,7 @@ def _change_seeds(evidence: dict, repo: Path, change: FileChange, base_commit, h
                 kind = "modified"
             seeds.append(Seed(file, fn["name"], None, kind, (fn["start_line"], fn["end_line"])))
         if outside:
-            seeds.append(Seed(file, None, None, "new_code", (min(outside), max(outside))))
+            seeds.append(Seed(file, None, None, "new_code", (outside[0], outside[-1])))
     return seeds, warnings
 
 

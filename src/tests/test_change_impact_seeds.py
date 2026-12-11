@@ -205,3 +205,58 @@ def test_seeds_are_not_duplicated_when_hunks_overlap_one_function(tmp_path):
     seeds, _ = _seeds(tmp_path, _change(hunks=[Hunk(8, 1, 8, 1), Hunk(10, 1, 10, 1)]))
 
     assert [(s.kind, s.symbol) for s in seeds] == [("modified", "two")]
+
+
+# ---- a hunk of any size is mapped without a cap ----
+
+def test_a_huge_hunk_is_mapped_without_a_cap_or_a_warning(tmp_path):
+    import time
+
+    functions = [_fn(f"f{i}", i * 5 + 1, i * 5 + 5) for i in range(2000)]  # lines 1-10000
+    change = _change(hunks=[Hunk(1, 50000, 1, 50000)])
+    started = time.time()
+
+    seeds, warnings = resolve_seeds(_evidence([_module("a.py", functions)]), _repo(tmp_path, "a.py"), changes=[change], head_commit=HEAD)
+
+    assert {s.symbol for s in seeds if s.kind == "modified"} == {f"f{i}" for i in range(2000)}
+    assert [s.lines for s in seeds if s.kind == "new_code"] == [(10001, 50000)]  # past the last function: new code, not dropped
+    assert warnings == []
+    assert time.time() - started < 2
+
+
+def test_a_hunk_at_the_top_of_a_file_does_not_report_line_zero(tmp_path):
+    seeds, _ = _seeds(tmp_path, _change(hunks=[Hunk(0, 0, 1, 2)]))  # an insertion before line 1
+
+    assert [(s.kind, s.symbol) for s in seeds] == [("modified", "one")]  # line 1 is in one(); there is no line 0 to report
+    assert all(s.lines is None or s.lines[0] >= 1 for s in seeds)
+
+
+def test_the_mapping_matches_a_per_line_reference_on_random_nested_layouts(tmp_path):
+    import random
+
+    rng = random.Random(3)
+    for trial in range(150):
+        functions, cursor = [], 1
+        for i in range(rng.randint(0, 6)):
+            start = cursor + rng.randint(0, 3)
+            end = start + rng.randint(0, 8)
+            functions.append(_fn(f"f{trial}_{i}", start, end))
+            if rng.random() < 0.5:  # a nested function inside the one just made
+                inner_start = start + rng.randint(0, max(0, end - start))
+                functions.append(_fn(f"f{trial}_{i}n", inner_start, min(end, inner_start + rng.randint(0, 3))))
+            cursor = end + 1
+        lo = rng.randint(1, 40)
+        hunk = Hunk(lo, rng.randint(1, 15), lo, rng.randint(1, 15))
+        expected_touched, expected_outside = set(), []
+        for line in range(hunk.old_start, hunk.old_start + hunk.old_len):
+            inside = [f for f in functions if f["start_line"] <= line <= f["end_line"]]
+            if inside:
+                expected_touched.add(min(inside, key=lambda f: (f["end_line"] - f["start_line"], functions.index(f)))["name"])
+            else:
+                expected_outside.append(line)
+
+        seeds, _ = resolve_seeds(_evidence([_module("a.py", functions)]), _repo(tmp_path, "a.py"), changes=[_change(hunks=[hunk])], head_commit=HEAD)
+
+        assert {s.symbol for s in seeds if s.symbol} == expected_touched, (trial, functions, hunk)
+        outside = [s.lines for s in seeds if s.kind == "new_code"]
+        assert outside == ([(min(expected_outside), max(expected_outside))] if expected_outside else []), (trial, functions, hunk)
