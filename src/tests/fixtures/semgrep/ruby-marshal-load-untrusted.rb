@@ -444,3 +444,28 @@ def load_do_lambda_parameter_named_gets_with_a_default
   # ok: ruby-marshal-load-untrusted
   f = ->(x, gets = 1) do Marshal.load(gets) end
 end
+def load_from_a_request_file_opened_with_kernel_open
+  Kernel.open(params[:f]) do |fh|
+    # ruleid: ruby-marshal-load-untrusted
+    Marshal.load(fh.read)
+  end
+end
+
+def load_from_a_request_file_opened_with_top_level_kernel_open
+  # ruleid: ruby-marshal-load-untrusted
+  ::Kernel.open(params[:f]) { |fh| Marshal.load(fh) }
+end
+
+def load_from_a_file_descriptor_from_the_request
+  IO.open(params[:fd].to_i) do |io|
+    # ruleid: ruby-marshal-load-untrusted
+    Marshal.load(io.read)
+  end
+end
+
+def load_from_a_bundled_file_opened_with_kernel_open
+  Kernel.open("cache.bin") do |fh|
+    # ok: ruby-marshal-load-untrusted
+    Marshal.load(fh.read)
+  end
+end

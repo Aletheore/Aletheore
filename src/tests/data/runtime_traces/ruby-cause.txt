@@ -1,0 +1,9 @@
+main.rb:4:in 'Object#load': config failed (RuntimeError)
+	from main.rb:11:in '<main>'
+main.rb:8:in 'Kernel#Integer': invalid value for Integer(): "x" (ArgumentError)
+
+  Integer('x') # CRASH_ROOT
+          ^^^
+	from main.rb:8:in 'Object#parse'
+	from main.rb:2:in 'Object#load'
+	from main.rb:11:in '<main>'

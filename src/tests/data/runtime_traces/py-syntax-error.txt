@@ -1,0 +1,4 @@
+  File "/srv/app/main.py", line 1
+    def f(:  # CRASH
+          ^
+SyntaxError: invalid syntax

@@ -1,0 +1,9 @@
+panic: runtime error: invalid memory address or nil pointer dereference
+[signal SIGSEGV: segmentation violation code=0x2 addr=0x0 pc=0x1005b1678]
+
+goroutine 1 [running]:
+main.(*Server).Handle(...)
+	/srv/app/main.go:6
+main.main()
+	/srv/app/main.go:10 +0x8
+exit status 2

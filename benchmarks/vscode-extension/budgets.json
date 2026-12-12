@@ -1,0 +1,11 @@
+{
+  "$comment": "Ceilings for the extension's transports, set after the measurements in RESULTS.md. A run that exceeds any of them fails `bench.mjs --check`, so a regression is a red run rather than a judgement call.",
+  "coldP50Ms": 2500,
+  "dependentsP50Ms": 20,
+  "secretsP50Ms": 20,
+  "callsP50Ms": 400,
+  "testsForP50Ms": 1500,
+  "serverRssKb": 409600,
+  "maxMismatches": 0,
+  "maxSubsetViolations": 0
+}

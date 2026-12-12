@@ -1,0 +1,517 @@
+{
+  "name": "itsdangerous",
+  "pin": "2.2.0",
+  "commit": "096c8d42545d3b68ea21a4f890fb2b2d8979c0bd",
+  "generatedBy": "benchmarks/vscode-extension/labels/generate.py (python ast; not Aletheore output)",
+  "files": 15,
+  "dependents": [
+    {
+      "path": "docs/conf.py",
+      "expect": []
+    },
+    {
+      "path": "src/itsdangerous/__init__.py",
+      "expect": []
+    },
+    {
+      "path": "src/itsdangerous/_json.py",
+      "expect": [
+        "src/itsdangerous/url_safe.py"
+      ]
+    },
+    {
+      "path": "src/itsdangerous/encoding.py",
+      "expect": [
+        "src/itsdangerous/__init__.py",
+        "src/itsdangerous/serializer.py",
+        "src/itsdangerous/signer.py",
+        "src/itsdangerous/timed.py",
+        "src/itsdangerous/url_safe.py",
+        "tests/test_itsdangerous/test_encoding.py"
+      ]
+    },
+    {
+      "path": "src/itsdangerous/exc.py",
+      "expect": [
+        "src/itsdangerous/__init__.py",
+        "src/itsdangerous/encoding.py",
+        "src/itsdangerous/serializer.py",
+        "src/itsdangerous/signer.py",
+        "src/itsdangerous/timed.py",
+        "src/itsdangerous/url_safe.py",
+        "tests/test_itsdangerous/test_encoding.py",
+        "tests/test_itsdangerous/test_serializer.py",
+        "tests/test_itsdangerous/test_signer.py",
+        "tests/test_itsdangerous/test_timed.py"
+      ]
+    },
+    {
+      "path": "src/itsdangerous/serializer.py",
+      "expect": [
+        "src/itsdangerous/__init__.py",
+        "src/itsdangerous/timed.py",
+        "src/itsdangerous/url_safe.py",
+        "tests/test_itsdangerous/test_serializer.py"
+      ]
+    },
+    {
+      "path": "src/itsdangerous/signer.py",
+      "expect": [
+        "src/itsdangerous/__init__.py",
+        "src/itsdangerous/serializer.py",
+        "src/itsdangerous/timed.py",
+        "tests/test_itsdangerous/test_serializer.py",
+        "tests/test_itsdangerous/test_signer.py",
+        "tests/test_itsdangerous/test_timed.py"
+      ]
+    },
+    {
+      "path": "src/itsdangerous/timed.py",
+      "expect": [
+        "src/itsdangerous/__init__.py",
+        "src/itsdangerous/url_safe.py",
+        "tests/test_itsdangerous/test_timed.py"
+      ]
+    },
+    {
+      "path": "src/itsdangerous/url_safe.py",
+      "expect": [
+        "src/itsdangerous/__init__.py",
+        "tests/test_itsdangerous/test_url_safe.py"
+      ]
+    },
+    {
+      "path": "tests/test_itsdangerous/__init__.py",
+      "expect": []
+    },
+    {
+      "path": "tests/test_itsdangerous/test_encoding.py",
+      "expect": []
+    },
+    {
+      "path": "tests/test_itsdangerous/test_serializer.py",
+      "expect": [
+        "tests/test_itsdangerous/test_timed.py",
+        "tests/test_itsdangerous/test_url_safe.py"
+      ]
+    },
+    {
+      "path": "tests/test_itsdangerous/test_signer.py",
+      "expect": [
+        "tests/test_itsdangerous/test_timed.py"
+      ]
+    },
+    {
+      "path": "tests/test_itsdangerous/test_timed.py",
+      "expect": [
+        "tests/test_itsdangerous/test_url_safe.py"
+      ]
+    },
+    {
+      "path": "tests/test_itsdangerous/test_url_safe.py",
+      "expect": []
+    }
+  ],
+  "calls": [
+    {
+      "file": "src/itsdangerous/__init__.py",
+      "symbol": "__getattr__"
+    },
+    {
+      "file": "src/itsdangerous/_json.py",
+      "symbol": "_CompactJSON.loads"
+    },
+    {
+      "file": "src/itsdangerous/_json.py",
+      "symbol": "_CompactJSON.dumps"
+    },
+    {
+      "file": "src/itsdangerous/encoding.py",
+      "symbol": "want_bytes"
+    },
+    {
+      "file": "src/itsdangerous/encoding.py",
+      "symbol": "base64_encode"
+    },
+    {
+      "file": "src/itsdangerous/encoding.py",
+      "symbol": "base64_decode"
+    },
+    {
+      "file": "src/itsdangerous/encoding.py",
+      "symbol": "int_to_bytes"
+    },
+    {
+      "file": "src/itsdangerous/encoding.py",
+      "symbol": "bytes_to_int"
+    },
+    {
+      "file": "src/itsdangerous/serializer.py",
+      "symbol": "_PDataSerializer.loads"
+    },
+    {
+      "file": "src/itsdangerous/serializer.py",
+      "symbol": "_PDataSerializer.dumps"
+    },
+    {
+      "file": "src/itsdangerous/serializer.py",
+      "symbol": "is_text_serializer"
+    },
+    {
+      "file": "src/itsdangerous/serializer.py",
+      "symbol": "Serializer.secret_key"
+    },
+    {
+      "file": "src/itsdangerous/serializer.py",
+      "symbol": "Serializer.load_payload"
+    },
+    {
+      "file": "src/itsdangerous/serializer.py",
+      "symbol": "Serializer.dump_payload"
+    },
+    {
+      "file": "src/itsdangerous/serializer.py",
+      "symbol": "Serializer.make_signer"
+    },
+    {
+      "file": "src/itsdangerous/serializer.py",
+      "symbol": "Serializer.iter_unsigners"
+    },
+    {
+      "file": "src/itsdangerous/serializer.py",
+      "symbol": "Serializer.dumps"
+    },
+    {
+      "file": "src/itsdangerous/serializer.py",
+      "symbol": "Serializer.dump"
+    },
+    {
+      "file": "src/itsdangerous/serializer.py",
+      "symbol": "Serializer.loads"
+    },
+    {
+      "file": "src/itsdangerous/serializer.py",
+      "symbol": "Serializer.load"
+    },
+    {
+      "file": "src/itsdangerous/serializer.py",
+      "symbol": "Serializer.loads_unsafe"
+    },
+    {
+      "file": "src/itsdangerous/serializer.py",
+      "symbol": "Serializer.load_unsafe"
+    },
+    {
+      "file": "src/itsdangerous/signer.py",
+      "symbol": "SigningAlgorithm.get_signature"
+    },
+    {
+      "file": "src/itsdangerous/signer.py",
+      "symbol": "SigningAlgorithm.verify_signature"
+    },
+    {
+      "file": "src/itsdangerous/signer.py",
+      "symbol": "NoneAlgorithm.get_signature"
+    },
+    {
+      "file": "src/itsdangerous/signer.py",
+      "symbol": "_lazy_sha1"
+    },
+    {
+      "file": "src/itsdangerous/signer.py",
+      "symbol": "HMACAlgorithm.get_signature"
+    },
+    {
+      "file": "src/itsdangerous/signer.py",
+      "symbol": "_make_keys_list"
+    },
+    {
+      "file": "src/itsdangerous/signer.py",
+      "symbol": "Signer.secret_key"
+    },
+    {
+      "file": "src/itsdangerous/signer.py",
+      "symbol": "Signer.derive_key"
+    },
+    {
+      "file": "src/itsdangerous/signer.py",
+      "symbol": "Signer.get_signature"
+    },
+    {
+      "file": "src/itsdangerous/signer.py",
+      "symbol": "Signer.sign"
+    },
+    {
+      "file": "src/itsdangerous/signer.py",
+      "symbol": "Signer.verify_signature"
+    },
+    {
+      "file": "src/itsdangerous/signer.py",
+      "symbol": "Signer.unsign"
+    },
+    {
+      "file": "src/itsdangerous/signer.py",
+      "symbol": "Signer.validate"
+    },
+    {
+      "file": "src/itsdangerous/timed.py",
+      "symbol": "TimestampSigner.get_timestamp"
+    },
+    {
+      "file": "src/itsdangerous/timed.py",
+      "symbol": "TimestampSigner.timestamp_to_datetime"
+    },
+    {
+      "file": "src/itsdangerous/timed.py",
+      "symbol": "TimestampSigner.sign"
+    },
+    {
+      "file": "src/itsdangerous/timed.py",
+      "symbol": "TimestampSigner.unsign"
+    },
+    {
+      "file": "src/itsdangerous/timed.py",
+      "symbol": "TimestampSigner.unsign"
+    },
+    {
+      "file": "src/itsdangerous/timed.py",
+      "symbol": "TimestampSigner.unsign"
+    },
+    {
+      "file": "src/itsdangerous/timed.py",
+      "symbol": "TimestampSigner.validate"
+    },
+    {
+      "file": "src/itsdangerous/timed.py",
+      "symbol": "TimedSerializer.iter_unsigners"
+    },
+    {
+      "file": "src/itsdangerous/timed.py",
+      "symbol": "TimedSerializer.loads"
+    },
+    {
+      "file": "src/itsdangerous/timed.py",
+      "symbol": "TimedSerializer.loads_unsafe"
+    },
+    {
+      "file": "src/itsdangerous/url_safe.py",
+      "symbol": "URLSafeSerializerMixin.load_payload"
+    },
+    {
+      "file": "src/itsdangerous/url_safe.py",
+      "symbol": "URLSafeSerializerMixin.dump_payload"
+    },
+    {
+      "file": "tests/test_itsdangerous/test_encoding.py",
+      "symbol": "test_want_bytes"
+    },
+    {
+      "file": "tests/test_itsdangerous/test_encoding.py",
+      "symbol": "test_base64"
+    },
+    {
+      "file": "tests/test_itsdangerous/test_encoding.py",
+      "symbol": "test_base64_bad"
+    },
+    {
+      "file": "tests/test_itsdangerous/test_encoding.py",
+      "symbol": "test_int_bytes"
+    },
+    {
+      "file": "tests/test_itsdangerous/test_serializer.py",
+      "symbol": "coerce_str"
+    },
+    {
+      "file": "tests/test_itsdangerous/test_serializer.py",
+      "symbol": "coerce_str"
+    },
+    {
+      "file": "tests/test_itsdangerous/test_serializer.py",
+      "symbol": "coerce_str"
+    },
+    {
+      "file": "tests/test_itsdangerous/test_serializer.py",
+      "symbol": "TestSerializer.serializer_factory"
+    },
+    {
+      "file": "tests/test_itsdangerous/test_serializer.py",
+      "symbol": "TestSerializer.serializer"
+    },
+    {
+      "file": "tests/test_itsdangerous/test_serializer.py",
+      "symbol": "TestSerializer.value"
+    },
+    {
+      "file": "tests/test_itsdangerous/test_serializer.py",
+      "symbol": "TestSerializer.test_serializer"
+    },
+    {
+      "file": "tests/test_itsdangerous/test_serializer.py",
+      "symbol": "TestSerializer.test_changed_value"
+    },
+    {
+      "file": "tests/test_itsdangerous/test_serializer.py",
+      "symbol": "TestSerializer.test_bad_signature_exception"
+    },
+    {
+      "file": "tests/test_itsdangerous/test_serializer.py",
+      "symbol": "TestSerializer.test_bad_payload_exception"
+    },
+    {
+      "file": "tests/test_itsdangerous/test_serializer.py",
+      "symbol": "TestSerializer.test_loads_unsafe"
+    },
+    {
+      "file": "tests/test_itsdangerous/test_serializer.py",
+      "symbol": "TestSerializer.test_file"
+    },
+    {
+      "file": "tests/test_itsdangerous/test_serializer.py",
+      "symbol": "TestSerializer.test_alt_salt"
+    },
+    {
+      "file": "tests/test_itsdangerous/test_serializer.py",
+      "symbol": "TestSerializer.test_signer_cls"
+    },
+    {
+      "file": "tests/test_itsdangerous/test_serializer.py",
+      "symbol": "TestSerializer.test_signer_kwargs"
+    },
+    {
+      "file": "tests/test_itsdangerous/test_serializer.py",
+      "symbol": "TestSerializer.test_serializer_kwargs"
+    },
+    {
+      "file": "tests/test_itsdangerous/test_serializer.py",
+      "symbol": "TestSerializer.test_fallback_signers"
+    },
+    {
+      "file": "tests/test_itsdangerous/test_serializer.py",
+      "symbol": "TestSerializer.test_iter_unsigners"
+    },
+    {
+      "file": "tests/test_itsdangerous/test_serializer.py",
+      "symbol": "test_digests"
+    },
+    {
+      "file": "tests/test_itsdangerous/test_signer.py",
+      "symbol": "_ReverseAlgorithm.get_signature"
+    },
+    {
+      "file": "tests/test_itsdangerous/test_signer.py",
+      "symbol": "TestSigner.signer_factory"
+    },
+    {
+      "file": "tests/test_itsdangerous/test_signer.py",
+      "symbol": "TestSigner.signer"
+    },
+    {
+      "file": "tests/test_itsdangerous/test_signer.py",
+      "symbol": "TestSigner.test_signer"
+    },
+    {
+      "file": "tests/test_itsdangerous/test_signer.py",
+      "symbol": "TestSigner.test_no_separator"
+    },
+    {
+      "file": "tests/test_itsdangerous/test_signer.py",
+      "symbol": "TestSigner.test_broken_signature"
+    },
+    {
+      "file": "tests/test_itsdangerous/test_signer.py",
+      "symbol": "TestSigner.test_changed_value"
+    },
+    {
+      "file": "tests/test_itsdangerous/test_signer.py",
+      "symbol": "TestSigner.test_invalid_separator"
+    },
+    {
+      "file": "tests/test_itsdangerous/test_signer.py",
+      "symbol": "TestSigner.test_key_derivation"
+    },
+    {
+      "file": "tests/test_itsdangerous/test_signer.py",
+      "symbol": "TestSigner.test_invalid_key_derivation"
+    },
+    {
+      "file": "tests/test_itsdangerous/test_signer.py",
+      "symbol": "TestSigner.test_digest_method"
+    },
+    {
+      "file": "tests/test_itsdangerous/test_signer.py",
+      "symbol": "TestSigner.test_algorithm"
+    },
+    {
+      "file": "tests/test_itsdangerous/test_signer.py",
+      "symbol": "TestSigner.test_secret_keys"
+    },
+    {
+      "file": "tests/test_itsdangerous/test_signer.py",
+      "symbol": "test_abstract_algorithm"
+    },
+    {
+      "file": "tests/test_itsdangerous/test_timed.py",
+      "symbol": "FreezeMixin.ts"
+    },
+    {
+      "file": "tests/test_itsdangerous/test_timed.py",
+      "symbol": "FreezeMixin.freeze"
+    },
+    {
+      "file": "tests/test_itsdangerous/test_timed.py",
+      "symbol": "TestTimestampSigner.signer_factory"
+    },
+    {
+      "file": "tests/test_itsdangerous/test_timed.py",
+      "symbol": "TestTimestampSigner.test_max_age"
+    },
+    {
+      "file": "tests/test_itsdangerous/test_timed.py",
+      "symbol": "TestTimestampSigner.test_return_timestamp"
+    },
+    {
+      "file": "tests/test_itsdangerous/test_timed.py",
+      "symbol": "TestTimestampSigner.test_timestamp_missing"
+    },
+    {
+      "file": "tests/test_itsdangerous/test_timed.py",
+      "symbol": "TestTimestampSigner.test_malformed_timestamp"
+    },
+    {
+      "file": "tests/test_itsdangerous/test_timed.py",
+      "symbol": "TestTimestampSigner.test_malformed_future_timestamp"
+    },
+    {
+      "file": "tests/test_itsdangerous/test_timed.py",
+      "symbol": "TestTimestampSigner.test_future_age"
+    },
+    {
+      "file": "tests/test_itsdangerous/test_timed.py",
+      "symbol": "TestTimestampSigner.test_sig_error_date_signed"
+    },
+    {
+      "file": "tests/test_itsdangerous/test_timed.py",
+      "symbol": "TestTimedSerializer.serializer_factory"
+    },
+    {
+      "file": "tests/test_itsdangerous/test_timed.py",
+      "symbol": "TestTimedSerializer.test_max_age"
+    },
+    {
+      "file": "tests/test_itsdangerous/test_timed.py",
+      "symbol": "TestTimedSerializer.test_return_payload"
+    },
+    {
+      "file": "tests/test_itsdangerous/test_url_safe.py",
+      "symbol": "TestURLSafeSerializer.serializer_factory"
+    },
+    {
+      "file": "tests/test_itsdangerous/test_url_safe.py",
+      "symbol": "TestURLSafeSerializer.value"
+    },
+    {
+      "file": "tests/test_itsdangerous/test_url_safe.py",
+      "symbol": "TestURLSafeTimedSerializer.serializer_factory"
+    }
+  ]
+}

@@ -1,0 +1,267 @@
+runtime: goroutine stack exceeds 1048576-byte limit
+runtime: sp=0x140002603a0 stack=[0x14000260000, 0x14000360000]
+fatal error: stack overflow
+
+runtime stack:
+runtime.throw({0x104626fd9?, 0x200000008?})
+	/opt/homebrew/Cellar/go/1.25.4/libexec/src/runtime/panic.go:1094 +0x34 fp=0x16b85ef50 sp=0x16b85ef20 pc=0x104606ab4
+runtime.newstack()
+	/opt/homebrew/Cellar/go/1.25.4/libexec/src/runtime/stack.go:1159 +0x44c fp=0x16b85f080 sp=0x16b85ef50 pc=0x1045f016c
+runtime.morestack()
+	/opt/homebrew/Cellar/go/1.25.4/libexec/src/runtime/asm_arm64.s:392 +0x70 fp=0x16b85f080 sp=0x16b85f080 pc=0x10460ad80
+
+goroutine 1 gp=0x140000021c0 m=0 mp=0x1046e2e40 [running]:
+main.f(0xffb9?)
+	/srv/app/main.go:5 +0x3c fp=0x140002603a0 sp=0x140002603a0 pc=0x10462558c
+main.f(...)
+	/srv/app/main.go:6
+main.f(0x0?)
+	/srv/app/main.go:6 +0x20 fp=0x140002603c0 sp=0x140002603a0 pc=0x104625570
+main.f(...)
+	/srv/app/main.go:6
+main.f(0x0?)
+	/srv/app/main.go:6 +0x20 fp=0x140002603e0 sp=0x140002603c0 pc=0x104625570
+main.f(...)
+	/srv/app/main.go:6
+main.f(0x0?)
+	/srv/app/main.go:6 +0x20 fp=0x14000260400 sp=0x140002603e0 pc=0x104625570
+main.f(...)
+	/srv/app/main.go:6
+main.f(0x0?)
+	/srv/app/main.go:6 +0x20 fp=0x14000260420 sp=0x14000260400 pc=0x104625570
+main.f(...)
+	/srv/app/main.go:6
+main.f(0x0?)
+	/srv/app/main.go:6 +0x20 fp=0x14000260440 sp=0x14000260420 pc=0x104625570
+main.f(...)
+	/srv/app/main.go:6
+main.f(0x0?)
+	/srv/app/main.go:6 +0x20 fp=0x14000260460 sp=0x14000260440 pc=0x104625570
+main.f(...)
+	/srv/app/main.go:6
+main.f(0x0?)
+	/srv/app/main.go:6 +0x20 fp=0x14000260480 sp=0x14000260460 pc=0x104625570
+main.f(...)
+	/srv/app/main.go:6
+main.f(0x0?)
+	/srv/app/main.go:6 +0x20 fp=0x140002604a0 sp=0x14000260480 pc=0x104625570
+main.f(...)
+	/srv/app/main.go:6
+main.f(0x0?)
+	/srv/app/main.go:6 +0x20 fp=0x140002604c0 sp=0x140002604a0 pc=0x104625570
+main.f(...)
+	/srv/app/main.go:6
+main.f(0x0?)
+	/srv/app/main.go:6 +0x20 fp=0x140002604e0 sp=0x140002604c0 pc=0x104625570
+main.f(...)
+	/srv/app/main.go:6
+main.f(0x0?)
+	/srv/app/main.go:6 +0x20 fp=0x14000260500 sp=0x140002604e0 pc=0x104625570
+main.f(...)
+	/srv/app/main.go:6
+main.f(0x0?)
+	/srv/app/main.go:6 +0x20 fp=0x14000260520 sp=0x14000260500 pc=0x104625570
+main.f(...)
+	/srv/app/main.go:6
+main.f(0x0?)
+	/srv/app/main.go:6 +0x20 fp=0x14000260540 sp=0x14000260520 pc=0x104625570
+main.f(...)
+	/srv/app/main.go:6
+main.f(0x0?)
+	/srv/app/main.go:6 +0x20 fp=0x14000260560 sp=0x14000260540 pc=0x104625570
+main.f(...)
+	/srv/app/main.go:6
+main.f(0x0?)
+	/srv/app/main.go:6 +0x20 fp=0x14000260580 sp=0x14000260560 pc=0x104625570
+main.f(...)
+	/srv/app/main.go:6
+main.f(0x0?)
+	/srv/app/main.go:6 +0x20 fp=0x140002605a0 sp=0x14000260580 pc=0x104625570
+main.f(...)
+	/srv/app/main.go:6
+main.f(0x0?)
+	/srv/app/main.go:6 +0x20 fp=0x140002605c0 sp=0x140002605a0 pc=0x104625570
+main.f(...)
+	/srv/app/main.go:6
+main.f(0x0?)
+	/srv/app/main.go:6 +0x20 fp=0x140002605e0 sp=0x140002605c0 pc=0x104625570
+main.f(...)
+	/srv/app/main.go:6
+main.f(0x0?)
+	/srv/app/main.go:6 +0x20 fp=0x14000260600 sp=0x140002605e0 pc=0x104625570
+main.f(...)
+	/srv/app/main.go:6
+main.f(0x0?)
+	/srv/app/main.go:6 +0x20 fp=0x14000260620 sp=0x14000260600 pc=0x104625570
+main.f(...)
+	/srv/app/main.go:6
+main.f(0x0?)
+	/srv/app/main.go:6 +0x20 fp=0x14000260640 sp=0x14000260620 pc=0x104625570
+main.f(...)
+	/srv/app/main.go:6
+main.f(0x0?)
+	/srv/app/main.go:6 +0x20 fp=0x14000260660 sp=0x14000260640 pc=0x104625570
+main.f(...)
+	/srv/app/main.go:6
+main.f(0x0?)
+	/srv/app/main.go:6 +0x20 fp=0x14000260680 sp=0x14000260660 pc=0x104625570
+main.f(...)
+	/srv/app/main.go:6
+main.f(0x0?)
+	/srv/app/main.go:6 +0x20 fp=0x140002606a0 sp=0x14000260680 pc=0x104625570
+main.f(...)
+	/srv/app/main.go:6
+...65369 frames elided...
+main.f(...)
+	/srv/app/main.go:6
+main.f(0xc8?)
+	/srv/app/main.go:6 +0x20 fp=0x1400035fc60 sp=0x1400035fc40 pc=0x104625570
+main.f(...)
+	/srv/app/main.go:6
+main.f(0x1400010acf8?)
+	/srv/app/main.go:6 +0x20 fp=0x1400035fc80 sp=0x1400035fc60 pc=0x104625570
+main.f(...)
+	/srv/app/main.go:6
+main.f(0x1?)
+	/srv/app/main.go:6 +0x20 fp=0x1400035fca0 sp=0x1400035fc80 pc=0x104625570
+main.f(...)
+	/srv/app/main.go:6
+main.f(0x0?)
+	/srv/app/main.go:6 +0x20 fp=0x1400035fcc0 sp=0x1400035fca0 pc=0x104625570
+main.f(...)
+	/srv/app/main.go:6
+main.f(0x140001281a0?)
+	/srv/app/main.go:6 +0x20 fp=0x1400035fce0 sp=0x1400035fcc0 pc=0x104625570
+main.f(...)
+	/srv/app/main.go:6
+main.f(0x14000112a80?)
+	/srv/app/main.go:6 +0x20 fp=0x1400035fd00 sp=0x1400035fce0 pc=0x104625570
+main.f(...)
+	/srv/app/main.go:6
+main.f(0x9?)
+	/srv/app/main.go:6 +0x20 fp=0x1400035fd20 sp=0x1400035fd00 pc=0x104625570
+main.f(...)
+	/srv/app/main.go:6
+main.f(0x30?)
+	/srv/app/main.go:6 +0x20 fp=0x1400035fd40 sp=0x1400035fd20 pc=0x104625570
+main.f(...)
+	/srv/app/main.go:6
+main.f(0x1e2c368a24094521?)
+	/srv/app/main.go:6 +0x20 fp=0x1400035fd60 sp=0x1400035fd40 pc=0x104625570
+main.f(...)
+	/srv/app/main.go:6
+main.f(0x1400010ad98?)
+	/srv/app/main.go:6 +0x20 fp=0x1400035fd80 sp=0x1400035fd60 pc=0x104625570
+main.f(...)
+	/srv/app/main.go:6
+main.f(0x1400010adf8?)
+	/srv/app/main.go:6 +0x20 fp=0x1400035fda0 sp=0x1400035fd80 pc=0x104625570
+main.f(...)
+	/srv/app/main.go:6
+main.f(0x1400010ae08?)
+	/srv/app/main.go:6 +0x20 fp=0x1400035fdc0 sp=0x1400035fda0 pc=0x104625570
+main.f(...)
+	/srv/app/main.go:6
+main.f(0x1046262b8?)
+	/srv/app/main.go:6 +0x20 fp=0x1400035fde0 sp=0x1400035fdc0 pc=0x104625570
+main.f(...)
+	/srv/app/main.go:6
+main.f(0x1400010af38?)
+	/srv/app/main.go:6 +0x20 fp=0x1400035fe00 sp=0x1400035fde0 pc=0x104625570
+main.f(...)
+	/srv/app/main.go:6
+main.f(0x14b498148?)
+	/srv/app/main.go:6 +0x20 fp=0x1400035fe20 sp=0x1400035fe00 pc=0x104625570
+main.f(...)
+	/srv/app/main.go:6
+main.f(0x14000042668?)
+	/srv/app/main.go:6 +0x20 fp=0x1400035fe40 sp=0x1400035fe20 pc=0x104625570
+main.f(...)
+	/srv/app/main.go:6
+main.f(0x140000426c8?)
+	/srv/app/main.go:6 +0x20 fp=0x1400035fe60 sp=0x1400035fe40 pc=0x104625570
+main.f(...)
+	/srv/app/main.go:6
+main.f(0x1047a45c0?)
+	/srv/app/main.go:6 +0x20 fp=0x1400035fe80 sp=0x1400035fe60 pc=0x104625570
+main.f(...)
+	/srv/app/main.go:6
+main.f(0x1047a4a78?)
+	/srv/app/main.go:6 +0x20 fp=0x1400035fea0 sp=0x1400035fe80 pc=0x104625570
+main.f(...)
+	/srv/app/main.go:6
+main.f(0x140000021c0?)
+	/srv/app/main.go:6 +0x20 fp=0x1400035fec0 sp=0x1400035fea0 pc=0x104625570
+main.f(...)
+	/srv/app/main.go:6
+main.f(0x0?)
+	/srv/app/main.go:6 +0x20 fp=0x1400035fee0 sp=0x1400035fec0 pc=0x104625570
+main.f(...)
+	/srv/app/main.go:6
+main.f(0x70?)
+	/srv/app/main.go:6 +0x20 fp=0x1400035ff00 sp=0x1400035fee0 pc=0x104625570
+main.f(...)
+	/srv/app/main.go:6
+main.f(0x1046dc4e8?)
+	/srv/app/main.go:6 +0x20 fp=0x1400035ff20 sp=0x1400035ff00 pc=0x104625570
+main.f(...)
+	/srv/app/main.go:6
+main.main()
+	/srv/app/main.go:11 +0x30 fp=0x1400035ff40 sp=0x1400035ff20 pc=0x1046255d0
+runtime.main()
+	/opt/homebrew/Cellar/go/1.25.4/libexec/src/runtime/proc.go:285 +0x278 fp=0x1400035ffd0 sp=0x1400035ff40 pc=0x1045d79e8
+runtime.goexit({})
+	/opt/homebrew/Cellar/go/1.25.4/libexec/src/runtime/asm_arm64.s:1268 +0x4 fp=0x1400035ffd0 sp=0x1400035ffd0 pc=0x10460cfe4
+
+goroutine 2 gp=0x14000002700 m=nil [force gc (idle)]:
+runtime.gopark(0x0?, 0x0?, 0x0?, 0x0?, 0x0?)
+	/opt/homebrew/Cellar/go/1.25.4/libexec/src/runtime/proc.go:460 +0xc0 fp=0x14000042f90 sp=0x14000042f70 pc=0x104606b80
+runtime.goparkunlock(...)
+	/opt/homebrew/Cellar/go/1.25.4/libexec/src/runtime/proc.go:466
+runtime.forcegchelper()
+	/opt/homebrew/Cellar/go/1.25.4/libexec/src/runtime/proc.go:373 +0xb4 fp=0x14000042fd0 sp=0x14000042f90 pc=0x1045d7d34
+runtime.goexit({})
+	/opt/homebrew/Cellar/go/1.25.4/libexec/src/runtime/asm_arm64.s:1268 +0x4 fp=0x14000042fd0 sp=0x14000042fd0 pc=0x10460cfe4
+created by runtime.init.7 in goroutine 1
+	/opt/homebrew/Cellar/go/1.25.4/libexec/src/runtime/proc.go:361 +0x24
+
+goroutine 17 gp=0x14000082380 m=nil [GC sweep wait]:
+runtime.gopark(0x0?, 0x0?, 0x0?, 0x0?, 0x0?)
+	/opt/homebrew/Cellar/go/1.25.4/libexec/src/runtime/proc.go:460 +0xc0 fp=0x1400003e760 sp=0x1400003e740 pc=0x104606b80
+runtime.goparkunlock(...)
+	/opt/homebrew/Cellar/go/1.25.4/libexec/src/runtime/proc.go:466
+runtime.bgsweep(0x1400005c000)
+	/opt/homebrew/Cellar/go/1.25.4/libexec/src/runtime/mgcsweep.go:279 +0x9c fp=0x1400003e7b0 sp=0x1400003e760 pc=0x1045c40ec
+runtime.gcenable.gowrap1()
+	/opt/homebrew/Cellar/go/1.25.4/libexec/src/runtime/mgc.go:212 +0x28 fp=0x1400003e7d0 sp=0x1400003e7b0 pc=0x1045b8038
+runtime.goexit({})
+	/opt/homebrew/Cellar/go/1.25.4/libexec/src/runtime/asm_arm64.s:1268 +0x4 fp=0x1400003e7d0 sp=0x1400003e7d0 pc=0x10460cfe4
+created by runtime.gcenable in goroutine 1
+	/opt/homebrew/Cellar/go/1.25.4/libexec/src/runtime/mgc.go:212 +0x6c
+
+goroutine 18 gp=0x14000082540 m=nil [GC scavenge wait]:
+runtime.gopark(0x1400005c000?, 0x104648e18?, 0x1?, 0x0?, 0x14000082540?)
+	/opt/homebrew/Cellar/go/1.25.4/libexec/src/runtime/proc.go:460 +0xc0 fp=0x1400003ef60 sp=0x1400003ef40 pc=0x104606b80
+runtime.goparkunlock(...)
+	/opt/homebrew/Cellar/go/1.25.4/libexec/src/runtime/proc.go:466
+runtime.(*scavengerState).park(0x1046e2440)
+	/opt/homebrew/Cellar/go/1.25.4/libexec/src/runtime/mgcscavenge.go:425 +0x5c fp=0x1400003ef90 sp=0x1400003ef60 pc=0x1045c1c7c
+runtime.bgscavenge(0x1400005c000)
+	/opt/homebrew/Cellar/go/1.25.4/libexec/src/runtime/mgcscavenge.go:653 +0x44 fp=0x1400003efb0 sp=0x1400003ef90 pc=0x1045c21b4
+runtime.gcenable.gowrap2()
+	/opt/homebrew/Cellar/go/1.25.4/libexec/src/runtime/mgc.go:213 +0x28 fp=0x1400003efd0 sp=0x1400003efb0 pc=0x1045b7fd8
+runtime.goexit({})
+	/opt/homebrew/Cellar/go/1.25.4/libexec/src/runtime/asm_arm64.s:1268 +0x4 fp=0x1400003efd0 sp=0x1400003efd0 pc=0x10460cfe4
+created by runtime.gcenable in goroutine 1
+	/opt/homebrew/Cellar/go/1.25.4/libexec/src/runtime/mgc.go:213 +0xac
+
+goroutine 33 gp=0x14000124000 m=nil [finalizer wait]:
+runtime.gopark(0x0?, 0x0?, 0xb8?, 0x25?, 0x1046075b4?)
+	/opt/homebrew/Cellar/go/1.25.4/libexec/src/runtime/proc.go:460 +0xc0 fp=0x14000042580 sp=0x14000042560 pc=0x104606b80
+runtime.runFinalizers()
+	/opt/homebrew/Cellar/go/1.25.4/libexec/src/runtime/mfinal.go:210 +0x104 fp=0x140000427d0 sp=0x14000042580 pc=0x1045b70d4
+runtime.goexit({})
+	/opt/homebrew/Cellar/go/1.25.4/libexec/src/runtime/asm_arm64.s:1268 +0x4 fp=0x140000427d0 sp=0x140000427d0 pc=0x10460cfe4
+created by runtime.createfing in goroutine 1
+	/opt/homebrew/Cellar/go/1.25.4/libexec/src/runtime/mfinal.go:172 +0x78
+exit status 2

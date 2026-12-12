@@ -1,0 +1,12 @@
+PHP Fatal error:  Uncaught InvalidArgumentException: negative in /srv/app/main.php:5
+Stack trace:
+#0 /srv/app/main.php(3): Billing->apply(-5)
+#1 /srv/app/main.php(8): Billing->charge(-5)
+#2 {main}
+  thrown in /srv/app/main.php on line 5
+Fatal error: Uncaught InvalidArgumentException: negative in /srv/app/main.php:5
+Stack trace:
+#0 /srv/app/main.php(3): Billing->apply(-5)
+#1 /srv/app/main.php(8): Billing->charge(-5)
+#2 {main}
+  thrown in /srv/app/main.php on line 5

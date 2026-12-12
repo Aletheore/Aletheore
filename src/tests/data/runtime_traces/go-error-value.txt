@@ -1,0 +1,8 @@
+panic: boom 1
+
+goroutine 1 [running]:
+main.load(...)
+	/srv/app/main.go:8
+main.main()
+	/srv/app/main.go:5 +0x58
+exit status 2

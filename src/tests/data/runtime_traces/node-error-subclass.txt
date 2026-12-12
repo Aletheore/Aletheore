@@ -1,0 +1,19 @@
+/srv/app/src/err.js:5
+  throw new AppError('x'); // CRASH
+  ^
+
+AppError: x
+    at fail (/srv/app/src/err.js:5:9)
+    at Object.<anonymous> (/srv/app/src/err.js:7:1)
+    at Module._compile (node:internal/modules/cjs/loader:1929:14)
+    at Object..js (node:internal/modules/cjs/loader:2060:10)
+    at Module.load (node:internal/modules/cjs/loader:1651:32)
+    at Module._load (node:internal/modules/cjs/loader:1443:12)
+    at wrapModuleLoad (node:internal/modules/cjs/loader:261:19)
+    at Module.require (node:internal/modules/cjs/loader:1674:12)
+    at require (node:internal/modules/helpers:157:16)
+    at Object.<anonymous> (/srv/app/main.js:1:1) {
+  code: 'E_X'
+}
+
+Node.js v24.22.3

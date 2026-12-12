@@ -1,0 +1,9 @@
+/srv/app/src/jobs.js:3
+  throw new Error('net'); // CRASH
+        ^
+
+Error: net
+    at fetchIt (/srv/app/src/jobs.js:3:9)
+    at async go (/srv/app/src/jobs.js:5:23)
+
+Node.js v24.22.3

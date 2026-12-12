@@ -1,0 +1,10 @@
+/srv/app/main.js:2
+  throw new Error('late'); // CRASH
+  ^
+
+Error: late
+    at Timeout._onTimeout (/srv/app/main.js:2:9)
+    at listOnTimeout (node:internal/timers:685:17)
+    at process.processTimers (node:internal/timers:618:7)
+
+Node.js v24.22.3

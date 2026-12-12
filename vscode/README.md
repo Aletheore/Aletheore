@@ -1,0 +1,69 @@
+# Aletheore for VS Code
+
+See what the open file affects without leaving the editor. The extension is a
+thin client over the tools Aletheore already ships; it reimplements none of the
+analysis.
+
+| Feature | Command | Transport |
+| --- | --- | --- |
+| Dependents of this file | `Aletheore: Show Dependents of This File` | MCP `aletheore_imported_by` |
+| Tests for this file | `Aletheore: Show Tests for This File` | CLI `aletheore tests-for --json` |
+| Callers of the symbol under the cursor | `Aletheore: Show Callers of Symbol Under Cursor` | MCP `aletheore_calls` |
+| Callees of the symbol under the cursor | `Aletheore: Show Callees of Symbol Under Cursor` | MCP `aletheore_calls` |
+| Findings for this file | `Aletheore: Refresh Findings for This File` (also on save) | MCP `aletheore_static_analysis` + `aletheore_secrets` |
+
+Why MCP for four of the five: the server returns structured answers (path
+lists, call edges with `from`/`to`/`confidence`, findings with severity and
+line), so nothing parses the CLI's human-readable text. `tests-for` has no MCP
+tool yet, and its `--json` output is the same data the text report renders from.
+
+`tests-for --json` is not in a release yet: 0.17.0 is the latest, so this command
+needs the next release after 0.17.0 (or a checkout of `master`). A CLI without
+the flag gets "update Aletheore" instead of a parse error. The command costs
+about 400–600 ms (420–580 ms p50 in the benchmark), because the extension runs
+the CLI as a subprocess: that is process start, not analysis.
+
+MCP results are TOON-encoded; the extension decodes them with the format's
+reference implementation (`@toon-format/toon`) instead of a local parser.
+
+## Requirements
+
+- `aletheore` on `PATH`, in the workspace's `.venv`, or set
+  `aletheore.executablePath`. Missing CLI: the extension shows the install
+  command and a link, never a stack trace.
+- A workspace you trust: a cloned repository can ship both settings and a
+  `.venv`, so nothing runs in a restricted workspace (see below).
+- A scan of the repository. The extension never scans on open unless
+  `aletheore.scanOnOpen` is enabled; without a scan it says so and offers the
+  scan command. A save says the same once per repository and session, and never
+  starts a scan.
+
+## Settings
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `aletheore.executablePath` | `""` | Explicit path to the `aletheore` executable. Machine scoped. |
+| `aletheore.scanOnOpen` | `false` | Scan automatically when a file is opened and no scan exists. Machine scoped. |
+| `aletheore.findingsOnSave` | `true` | Refresh the Problems entries for the saved file. |
+
+## Workspace trust
+
+The extension runs the `aletheore` CLI, and a repository can supply the binary
+itself (`.venv/bin/aletheore`) as well as its own `.vscode/settings.json`. So in
+a workspace you have not trusted, nothing is resolved or spawned — not the
+configured path, not the `.venv` — and every command says so and offers
+**Manage Workspace Trust**. `aletheore.executablePath` and
+`aletheore.scanOnOpen` are machine scoped, so a repository cannot set them;
+`capabilities.untrustedWorkspaces` declares the same thing to VS Code.
+
+## Development
+
+```sh
+cd vscode
+npm install
+npm run compile
+npm test        # unit tests (node:test), no display needed
+```
+
+The benchmark that measures this extension lives in
+`benchmarks/vscode-extension/`; its results are in that folder's `RESULTS.md`.

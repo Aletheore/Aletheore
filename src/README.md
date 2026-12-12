@@ -862,6 +862,33 @@ scan evidence or `aletheore diff`.
 aletheore healthcheck . --base-url http://127.0.0.1:5000
 ```
 
+### `aletheore runtime-error [path] [--file <trace>] [--commit <sha>]`
+
+Resolves a pasted stack trace (Python, Node, Java, Go, Ruby, PHP, and pytest output) to the functions it names in this
+repository. It needs a prior `aletheore scan`. The trace comes from stdin or `--file`; only the exception, file, line,
+function and (when the trace prints it) the source line of each frame are read. A trace pasted from a log with a timestamp
+prefix on every line, or JSON-escaped on one line, is read too. A chained exception prints the exception finally raised,
+then `caused by:` and the earlier ones.
+
+Frames print innermost first with a confidence: `exact` (the enclosing function was found), `inferred` (the file matched but
+no function covers the line, or the code may have changed), `weak` (several files share the name, or the code changed so that
+no function can be named) or a note that the frame is a library frame or not in this scan. Exit code 1 means no stack frame
+was found.
+
+```bash
+pytest 2>&1 | aletheore runtime-error .
+aletheore runtime-error . --file crash.txt
+aletheore runtime-error . --file crash.txt --commit 3f2a9c1    # the commit the crashing code was built from
+```
+
+**A trace from older code than the scan.** A line number points at whatever is there now, so the answer is checked three ways
+and each check can only lower the confidence, with the reason printed under the frame: the function name the trace printed
+against the function now at that line; the source line the trace printed (Python, Ruby, pytest, and the first frame of an
+uncaught Node error) against the file; and whether the file was modified after the scan. Pass `--commit` when you know which
+commit crashed: files that differ from it are downgraded, which also covers the languages whose traces carry nothing else to
+compare. Without a commit, a Java, Go or PHP crash in code that was edited above the crash line, inside the same function,
+can still show the old line number.
+
 ### `aletheore impact [TARGET ...] [--diff [--base <ref>]] [--depth N] [--limit N] [--candidates N] [--json]`
 
 What a change reaches, from the evidence a scan stored. It needs a prior `aletheore scan`. Give it `FILE` or `FILE:SYMBOL`
@@ -986,6 +1013,8 @@ when started with `--agent`:
   changes, risk and what the call graph could not see (same as `aletheore impact`). `diff_base` is `"working"` or a ref.
 - `aletheore_verify_citations(report_text)` — checks every `file:line` citation in a report
   against this repo's real evidence and real file line counts, same check as `aletheore verify`.
+- `aletheore_runtime_error(trace, commit="")` — maps a pasted stack trace to this repo's functions, with a confidence per frame
+  (same as `aletheore runtime-error`); `commit` is the commit the crashing code was built from, if known.
 - `aletheore_find_evidence_for_endpoint(method, path)`, `aletheore_find_evidence_for_symbol(symbol)`,
   `aletheore_find_evidence_for_dependency(dependency)` — resolve an endpoint/symbol/dependency to
   full source evidence: file, line, owner, commit, and (for endpoints) live-health risk.

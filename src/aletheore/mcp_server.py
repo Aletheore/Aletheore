@@ -176,7 +176,10 @@ Use aletheore_ask once for repository-shape questions rather than walking every 
 On 'no clear match', continue without rephrasing the same question. Prefer direct import, symbol and source tools for
 known targets; reserve semantic retrieval for open-ended questions. Before changing a function or reviewing a diff, call
 aletheore_change_impact (a FILE:SYMBOL, or diff_base "working") to see its callers, affected endpoints and tests; it lists
-what the call graph could not see and does not infer behaviour change. Graph reach is resolved import reach, not proof
+what the call graph could not see and does not infer behaviour change. When the user pastes a stack trace (frames with
+file names and line numbers), call aletheore_runtime_error with it, and the commit it ran on if known, to find the functions
+it names. A frame marked inferred or weak is less certain; its note says why, for example that the code changed since the
+trace. Graph reach is resolved import reach, not proof
 that every runtime caller was found. Test matches are candidates, not executed tests or measured coverage. Ownership
 reflects Git history, not assigned responsibility. Unreferenced-code and security findings need investigation; absent
 findings or skipped scanners are not proof of safety. AI answers are interpretations to verify against source.
@@ -1675,6 +1678,22 @@ def _register_change_impact_tool(mcp_instance: MCPServer, repo_path: Path) -> No
         return _toon_result(result)
 
 
+def _register_runtime_error_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
+    @mcp_instance.tool(name="aletheore_runtime_error", annotations=READ_ONLY_ANNOTATIONS)
+    @_guard_evidence_read_errors
+    def aletheore_runtime_error(trace: str, commit: str = "") -> str:
+        """Use when given a stack trace (Python, Node, Java, Go, Ruby, PHP, pytest): maps it to repo functions, with a confidence per frame."""
+        from aletheore.runtime_resolve import CommitError, resolve_runtime_error
+
+        try:
+            result = resolve_runtime_error(read_evidence(repo_path), trace, commit=commit or None)
+        except CommitError as exc:
+            return _error_result({"error": str(exc)})
+        if result is None:
+            return _error_result({"error": "no stack frames found in the text given"})
+        return _toon_result(result)
+
+
 def _register_code_evidence_tools(mcp_instance: MCPServer, repo_path: Path) -> None:
     @mcp_instance.tool(name="aletheore_find_evidence_for_endpoint", annotations=READ_ONLY_ANNOTATIONS)
     @_guard_evidence_read_errors
@@ -2211,6 +2230,7 @@ def build_server(
     _register_symbol_source_tool(mcp_instance, repo_path)
     _register_calls_tool(mcp_instance, repo_path)
     _register_verify_citations_tool(mcp_instance, repo_path)
+    _register_runtime_error_tool(mcp_instance, repo_path)
     _register_change_impact_tool(mcp_instance, repo_path)
     _register_code_evidence_tools(mcp_instance, repo_path)
 

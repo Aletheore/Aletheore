@@ -1,0 +1,3 @@
+Exception in thread "main" com.example.Main$NotFound
+	at com.example.Main.find(Main.java:7)
+	at com.example.Main.main(Main.java:5)

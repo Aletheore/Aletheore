@@ -268,6 +268,7 @@ async def test_build_server_registers_expected_tools(tmp_path):
         "aletheore_locate",
         "aletheore_verify_citations",
         "aletheore_change_impact",
+        "aletheore_runtime_error",
         "aletheore_scan",
         "aletheore_healthcheck",
         "aletheore_index",
@@ -287,7 +288,7 @@ async def test_build_server_registers_expected_tools(tmp_path):
         "aletheore_remove_custom_skill",
     }
     assert expected.issubset(names)
-    assert len(names) == 49
+    assert len(names) == 50
     assert "aletheore_answer" not in names
 
 
@@ -754,6 +755,33 @@ async def test_aletheore_change_impact_reports_errors_as_tool_errors(tmp_path):
     assert "no/such.py" in tool_result_body(unknown)["result"]["error"]
     assert "targets" in tool_result_body(neither)["result"]["error"] or "diff" in tool_result_body(neither)["result"]["error"]
     assert "not a ref" in tool_result_body(bad_ref)["result"]["error"]
+
+
+@pytest.mark.asyncio
+async def test_aletheore_runtime_error_resolves_the_innermost_frame(tmp_path):
+    repo = make_repo_with_evidence(tmp_path)
+    if (repo / "a.py").exists():
+        os.utime(repo / "a.py", (0, 0))  # not modified after the fixture's scan date
+    server = build_server(repo)
+
+    trace = 'Traceback (most recent call last):\n  File "/srv/app/a.py", line 1, in foo\nValueError: bad\n'
+    result = await server.call_tool("aletheore_runtime_error", {"trace": trace})
+
+    body = tool_result_body(result)["result"]
+    assert body["exception_type"] == "ValueError"
+    resolution = body["frames"][-1]["resolution"]
+    assert resolution["file"] == "a.py"
+    assert resolution["symbol"] == "foo"
+    assert resolution["confidence"] == "exact"
+
+
+@pytest.mark.asyncio
+async def test_aletheore_runtime_error_flags_text_without_frames_as_an_error(tmp_path):
+    server = build_server(make_repo_with_evidence(tmp_path))
+
+    result = await server.call_tool("aletheore_runtime_error", {"trace": "nothing useful"})
+
+    assert "no stack frames" in tool_result_body(result)["result"]["error"]
 
 
 @pytest.mark.asyncio
@@ -2548,8 +2576,9 @@ def test_server_instructions_tell_agents_to_search_hallbook_before_specialist_ta
 # Measured on master: 35,459 characters over 46 tools. The paging sentence moved into the server instructions (33,821)
 # and the four paging arguments moved off 18 tools onto one aletheore_page tool (26,979, 47 tools).
 # aletheore_calls (call edges) adds one tool, 48 in all: 28,182 characters measured.
-# aletheore_change_impact (callers, endpoints and tests a change reaches) adds one tool, 49 in all: 28,749 characters measured.
-FULL_PROFILE_DEFINITION_CHAR_BUDGET = 28_750
+# aletheore_runtime_error (stack trace to symbols) adds one more, 49 in all: 28,469 characters measured; its `commit` argument adds 146: 28,615.
+# aletheore_change_impact (callers, endpoints and tests a change reaches) adds one more, 50 in all: 29,214 characters measured.
+FULL_PROFILE_DEFINITION_CHAR_BUDGET = 29_250
 
 
 async def _full_profile_tools(tmp_path):
@@ -2630,6 +2659,7 @@ TARGET_SWEEP_CASES: dict[str, dict] = {
     "aletheore_symbols": {"target": "no/such/module.py"},
     "aletheore_verify_citations": {"report_text": "See `no/such/module.py:99` for details."},
     "aletheore_change_impact": {"target": "no/such/module.py"},
+    "aletheore_runtime_error": {"trace": "not a stack trace"},
 }
 
 EXEMPT_TOOLS: dict[str, str] = {

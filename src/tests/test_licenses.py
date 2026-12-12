@@ -1122,3 +1122,32 @@ def test_check_dependency_licenses_reports_a_gradle_dependency(tmp_path):
     assert result["findings"][0]["ecosystem"] == "Maven"
     assert result["findings"][0]["package"] == "com.example:some-gpl-thing"
     assert result["findings"][0]["category"] == "copyleft-strong"
+
+
+def _npm_repo(tmp_path, names):
+    (tmp_path / "package.json").write_text(json.dumps({"dependencies": {n: "1.0.0" for n in names}}))
+    return tmp_path
+
+
+def test_check_dependency_licenses_falls_back_inline_when_threads_run_out(tmp_path):
+    repo = _npm_repo(tmp_path, ["a", "b", "c"])
+    with (
+        patch("aletheore.licenses.ThreadPoolExecutor.submit", side_effect=RuntimeError("can't start new thread")),
+        patch("aletheore.licenses._fetch_one_license_cached", return_value="GPL-3.0"),
+    ):
+        result = check_dependency_licenses(repo, timeout=1, cache_path=tmp_path / "cache.json")
+    assert result["checked"] is True
+    assert sorted(f["package"] for f in result["findings"]) == ["a", "b", "c"]
+
+
+def test_check_dependency_licenses_inline_fallback_stops_at_its_budget(tmp_path):
+    repo = _npm_repo(tmp_path, ["a", "b", "c"])
+    fetch = MagicMock(return_value="GPL-3.0")
+    with (
+        patch("aletheore.licenses.ThreadPoolExecutor.submit", side_effect=RuntimeError("can't start new thread")),
+        patch("aletheore.licenses._fetch_one_license_cached", fetch),
+        patch("aletheore.licenses.LICENSE_INLINE_FALLBACK_BUDGET_SECONDS", -1),
+    ):
+        result = check_dependency_licenses(repo, timeout=1, cache_path=tmp_path / "cache.json")
+    fetch.assert_not_called()
+    assert result["checked"] is True

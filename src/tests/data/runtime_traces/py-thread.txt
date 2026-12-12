@@ -1,0 +1,12 @@
+Exception in thread Thread-1 (work):
+Traceback (most recent call last):
+  File "/Library/Frameworks/Python.framework/Versions/3.12/lib/python3.12/threading.py", line 1075, in _bootstrap_inner
+    self.run()
+  File "/Library/Frameworks/Python.framework/Versions/3.12/lib/python3.12/threading.py", line 1012, in run
+    self._target(*self._args, **self._kwargs)
+  File "/srv/app/app/work.py", line 2, in work
+    helper()
+  File "/srv/app/app/work.py", line 6, in helper
+    raise OSError('disk')  # CRASH
+    ^^^^^^^^^^^^^^^^^^^^^
+OSError: disk

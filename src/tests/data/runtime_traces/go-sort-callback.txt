@@ -1,0 +1,14 @@
+panic: runtime error: index out of range [11] with length 3
+
+goroutine 1 [running]:
+main.main.func1(0x1029eaa60?, 0x1028d1764?)
+	/srv/app/main.go:8 +0x60
+sort.insertionSort_func({0x1400009af18?, 0x1400009e000?}, 0x0, 0x3)
+	/opt/homebrew/Cellar/go/1.25.4/libexec/src/sort/zsortfunc.go:12 +0xb8
+sort.pdqsort_func({0x1400009af18?, 0x1400009e000?}, 0x18?, 0x102956bc0?, 0x102a84501?)
+	/opt/homebrew/Cellar/go/1.25.4/libexec/src/sort/zsortfunc.go:73 +0x258
+sort.Slice({0x102955700?, 0x14000094000?}, 0x1400009af18)
+	/opt/homebrew/Cellar/go/1.25.4/libexec/src/sort/slice.go:29 +0xc0
+main.main()
+	/srv/app/main.go:7 +0x78
+exit status 2

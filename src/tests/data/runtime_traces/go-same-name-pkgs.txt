@@ -1,0 +1,9 @@
+panic: runtime error: invalid memory address or nil pointer dereference
+[signal SIGSEGV: segmentation violation code=0x2 addr=0x0 pc=0x1000f9678]
+
+goroutine 1 [running]:
+demo/shipping.Label(...)
+	/srv/app/shipping/util.go:4
+main.main()
+	/srv/app/main.go:5 +0x8
+exit status 2
