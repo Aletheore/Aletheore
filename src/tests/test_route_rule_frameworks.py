@@ -757,6 +757,41 @@ def test_webman_required_route_file_is_not_reused_from_the_cache(tmp_path):
     assert sorted(e["path"] for e in again if e["file"] == "app/admin/route.php") == ["/backend", "/backend/login"]
 
 
+
+def _webman_paths(root):
+    eps = map_api_endpoints(root)["endpoints"]
+    return sorted((e["method"], e["path"]) for e in eps if e["framework"] == "webman" and e["file"] == "app/admin/route.php")
+
+
+def test_webman_route_file_required_by_two_groups_gets_both_prefixes(tmp_path):
+    _write_webman_app(tmp_path, "/admin")
+    (tmp_path / "config" / "route.php").write_text("""<?php
+use Webman\\Route;
+Route::group('/admin', function () { require __DIR__ . '/../app/admin/route.php'; });
+Route::group('/api', function () { require __DIR__ . '/../app/admin/route.php'; });
+""")
+    assert _webman_paths(tmp_path) == [("GET", "/admin"), ("GET", "/admin/login"), ("GET", "/api"), ("GET", "/api/login")]
+
+
+@pytest.mark.parametrize("closure", [
+    "function () use ($app) { require __DIR__ . '/../app/admin/route.php'; }",
+    "static function (): void { require_once __DIR__ . '/../app/admin/route.php'; }",
+    "fn() => require __DIR__ . '/../app/admin/route.php'",
+])
+def test_webman_group_closure_forms_mount_the_required_file(tmp_path, closure):
+    _write_webman_app(tmp_path, "/admin")
+    (tmp_path / "config" / "route.php").write_text(f"<?php\nuse Webman\\Route;\nRoute::group('/admin', {closure});\n")
+    assert _webman_paths(tmp_path) == [("GET", "/admin"), ("GET", "/admin/login")]
+
+
+def test_webman_route_file_whose_mount_was_removed_is_not_reused_from_the_cache(tmp_path):
+    _write_webman_app(tmp_path, "/admin")
+    cached = [e for e in map_api_endpoints(tmp_path)["endpoints"] if e["file"] == "app/admin/route.php"]
+    assert sorted(e["path"] for e in cached) == ["/admin", "/admin/login"]
+    (tmp_path / "config" / "route.php").write_text("<?php\nuse Webman\\Route;\nRoute::any('/', fn() => 'hi');\n")
+    again = map_api_endpoints(tmp_path, unchanged_endpoints={"app/admin/route.php": cached})["endpoints"]
+    assert sorted(e["path"] for e in again if e["file"] == "app/admin/route.php") == ["/", "/login"]
+
 def test_http4s_routes_get_the_prefix_of_the_router_that_mounts_them(tmp_path):
     (tmp_path / "Server.scala").write_text('''import org.http4s.server.Router
 object Server {

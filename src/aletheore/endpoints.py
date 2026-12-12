@@ -6094,17 +6094,21 @@ def map_api_endpoints(
             if groovy_source is not None and b"prefix" in groovy_source:
                 ratpack_mounts.update(groovy_ratpack_mounts(groovy_source.decode(errors="replace")))
     # webman: `Route::group('/admin', function () { require __DIR__ . '/../app/admin/route.php'; })` prefixes the routes of
-    # another file, so both files are read afresh each scan, never reused from the cache.
-    webman_mounts: dict[str, str] = {}
+    # another file, so every webman route file is read afresh each scan, never reused from the cache: a file whose
+    # mount was edited or removed must not keep the prefix it was cached with.
+    webman_mounts: dict[str, list[str]] = {}
     for path in source_paths:
-        if path.name == "route.php":
-            php_source = read_bytes_or_none(path)
-            if php_source is not None and b"Route::group" in php_source and b"__DIR__" in php_source:
-                found_mounts = webman_require_mounts(php_source.decode(errors="replace"), _rel(repo_path, path))
-                if found_mounts:
-                    webman_mounts.update(found_mounts)
-                    cross_file_mount_defining_files.add(_rel(repo_path, path))
-    cross_file_mount_defining_files |= set(webman_mounts)
+        if path.suffix != ".php":
+            continue
+        php_source = read_bytes_or_none(path)
+        if php_source is None or not (b"Webman" in php_source or b"support\\Route" in php_source):
+            continue
+        cross_file_mount_defining_files.add(_rel(repo_path, path))
+        if path.name == "route.php" and b"Route::group" in php_source and b"__DIR__" in php_source:
+            found_mounts = webman_require_mounts(php_source.decode(errors="replace"), _rel(repo_path, path))
+            for required, prefixes in found_mounts.items():
+                mounted = webman_mounts.setdefault(required, [])
+                mounted.extend(prefix for prefix in prefixes if prefix not in mounted)
     vapor_repo = any(
         path.name == "Package.swift" and b"vapor" in (read_bytes_or_none(path) or b"").lower() for path in source_paths if path.suffix == ".swift"
     )
@@ -6428,11 +6432,13 @@ def map_api_endpoints(
                 endpoints.extend(_extract_symfony_routes(source, rel_path))
             if any(g in source for rule in RULES if rule["language"] == "php" for g in rule["gate"]):
                 rule_endpoints = extract_with_rules(parsers["php"].parse(source).root_node, source, rel_path, "php")
-                webman_prefix = webman_mounts.get(rel_path)
+                webman_prefixes = webman_mounts.get(rel_path)
                 for endpoint in rule_endpoints:
-                    if webman_prefix and endpoint["framework"] == "webman":
-                        endpoint["path"] = webman_prefix.rstrip("/") + ("" if endpoint["path"] == "/" else endpoint["path"]) or "/"
-                endpoints.extend(rule_endpoints)
+                    if webman_prefixes and endpoint["framework"] == "webman":
+                        route_path = "" if endpoint["path"] == "/" else endpoint["path"]
+                        endpoints.extend({**endpoint, "path": prefix.rstrip("/") + route_path or "/"} for prefix in webman_prefixes)
+                    else:
+                        endpoints.append(endpoint)
             if b"UrlRule" in source:
                 endpoints.extend(extract_yii2_routes(parsers["php"].parse(source).root_node, source, rel_path))
             if b"->resources(" in source or b"->mapAction(" in source or (b"->connect(" in source and b"Cake" in source) or b"CakeDC\\Api" in source:
