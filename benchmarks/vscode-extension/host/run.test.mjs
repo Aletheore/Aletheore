@@ -1,12 +1,15 @@
 /**
  * The ways the harness could write a file that reads like a measurement while
- * nothing was measured: a missing `--runs`, a zero, a NaN, or a value the next
- * flag swallowed. Each case throws before VS Code is launched.
+ * nothing was measured: a missing `--runs`, a zero, a NaN, a value the next
+ * flag swallowed, or a misspelt flag that left the default in place. Each case
+ * throws before VS Code is launched.
  *
  *   node --test benchmarks/vscode-extension/host/run.test.mjs
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { parseArgs } from './run.mjs';
 
 test('the defaults measure one run against stable', () => {
@@ -36,4 +39,52 @@ test('a flag with no value is refused instead of swallowing the next flag', () =
   assert.throws(() => parseArgs(['--out']), /--out needs a value/);
   assert.throws(() => parseArgs(['--runs', '--out', 'x.json']), /--runs needs a value/);
   assert.throws(() => parseArgs(['--out', '']), /--out needs a value/);
+});
+
+test('every flag the harness reads is accepted', () => {
+  const args = parseArgs(['--vscode-executable-path', '/opt/code/code']);
+  assert.equal(args.vscodeExecutablePath, '/opt/code/code');
+});
+
+test('an unknown flag is refused instead of leaving the default in place', () => {
+  // `--run 5` used to be stored under `run`, so `runs` stayed 1.
+  for (const flag of ['--run', '--vscode', '--Runs', 'runs']) {
+    assert.throws(
+      () => parseArgs([flag, '5']),
+      (error) => error.name === 'UsageError' && error.message.startsWith(`unknown flag ${flag};`),
+      `${flag} was accepted`,
+    );
+  }
+});
+
+test('an unknown flag written as --flag=value is reported as unknown', () => {
+  // The hint for the `=` form, `--run 5`, would name a flag that does not exist either.
+  for (const argv of [['--run=5'], ['--run=5', 'x'], ['runs=5']]) {
+    assert.throws(
+      () => parseArgs(argv),
+      (error) => error.name === 'UsageError' && error.message.startsWith(`unknown flag ${argv[0]};`),
+      `${argv.join(' ')} was not reported as an unknown flag`,
+    );
+  }
+});
+
+test('--flag=value is refused, whatever follows it', () => {
+  // Followed by a bare word, `--runs=5` used to be stored under `runs=5`.
+  for (const argv of [['--runs=5'], ['--runs=5', 'x'], ['--runs=5', '--out', 'x.json']]) {
+    assert.throws(
+      () => parseArgs(argv),
+      (error) => error.name === 'UsageError' && /^--runs=5: pass the value as the next argument/.test(error.message),
+      `${argv.join(' ')} was accepted`,
+    );
+  }
+});
+
+test('a bad command line exits 2 before VS Code is launched', () => {
+  const harness = fileURLToPath(new URL('./run.mjs', import.meta.url));
+  for (const argv of [['--run', '5'], ['--runs=5', 'x']]) {
+    const run = spawnSync(process.execPath, [harness, ...argv], { encoding: 'utf8' });
+    assert.equal(run.status, 2, `${argv.join(' ')} exited ${run.status}: ${run.stderr}`);
+    assert.match(run.stderr, /UsageError/);
+    assert.doesNotMatch(run.stdout, /host run/);
+  }
 });

@@ -46,17 +46,34 @@ function median(values) {
   return sorted.length % 2 === 1 ? round(sorted[middle]) : round((sorted[middle - 1] + sorted[middle]) / 2);
 }
 
+/** Every flag the harness reads, and the key its value lands on. */
+const FLAGS = {
+  '--runs': 'runs',
+  '--out': 'out',
+  '--vscode-version': 'vscodeVersion',
+  '--vscode-executable-path': 'vscodeExecutablePath',
+};
+
 export function parseArgs(argv) {
   const args = { runs: 1, vscodeVersion: 'stable' };
   for (let i = 0; i < argv.length; i += 1) {
-    const key = argv[i].replace(/^--/, '').replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
+    const [flag] = argv[i].split('=');
+    // Stored under a key nothing reads, `--run 5` or `--runs=5 x` would leave
+    // `runs` at 1 and record a one-run measurement. The name is checked first:
+    // `--run=5` is a misspelt flag, and `--run 5` would not fix it.
+    if (!Object.hasOwn(FLAGS, flag)) {
+      throw new UsageError(`unknown flag ${argv[i]}; the flags are ${Object.keys(FLAGS).join(', ')}`);
+    }
+    if (argv[i] !== flag) {
+      throw new UsageError(`${argv[i]}: pass the value as the next argument (${argv[i].replace('=', ' ')})`);
+    }
     const value = argv[i + 1];
     // A flag at the end of the line, or followed by another flag, is a usage error.
     if (value === undefined || value.trim() === '' || value.startsWith('--')) {
-      throw new UsageError(`--${argv[i].replace(/^--/, '')} needs a value`);
+      throw new UsageError(`${flag} needs a value`);
     }
     i += 1;
-    args[key] = key === 'runs' ? Number(value) : value;
+    args[FLAGS[flag]] = flag === '--runs' ? Number(value) : value;
   }
   // Checked before VS Code is launched: `--runs 0` and `--runs abc` would write
   // a file that reads like a measurement while nothing was measured.
