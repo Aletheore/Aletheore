@@ -1,0 +1,116 @@
+{
+  "vscodeVersion": "1.150.0",
+  "node": "24.22.3",
+  "electron": "43.8.13",
+  "platform": "darwin-arm64",
+  "extensionId": "aletheore.aletheore-vscode",
+  "extensionVersion": "0.0.1",
+  "alreadyActiveAtStart": false,
+  "activateMs": {
+    "p50": 137.41,
+    "max": 252.14
+  },
+  "hostHeapUsedMb": {
+    "p50": 47.78,
+    "max": 49.57
+  },
+  "hostRssMb": {
+    "p50": 176.08,
+    "max": 179.53
+  },
+  "hostUptimeMs": {
+    "p50": 700,
+    "max": 1047
+  },
+  "loadedExtensions": 96,
+  "runs": 5,
+  "samples": [
+    {
+      "vscodeVersion": "1.150.0",
+      "node": "24.22.3",
+      "electron": "43.8.13",
+      "platform": "darwin-arm64",
+      "extensionId": "aletheore.aletheore-vscode",
+      "extensionVersion": "0.0.1",
+      "alreadyActiveAtStart": false,
+      "activateMs": 130.8,
+      "hostHeapUsedMb": {
+        "before": 37.18,
+        "after": 47.78
+      },
+      "hostRssMb": 176.08,
+      "hostUptimeMs": 837,
+      "loadedExtensions": 96
+    },
+    {
+      "vscodeVersion": "1.150.0",
+      "node": "24.22.3",
+      "electron": "43.8.13",
+      "platform": "darwin-arm64",
+      "extensionId": "aletheore.aletheore-vscode",
+      "extensionVersion": "0.0.1",
+      "alreadyActiveAtStart": false,
+      "activateMs": 252.14,
+      "hostHeapUsedMb": {
+        "before": 37.27,
+        "after": 45.39
+      },
+      "hostRssMb": 173.38,
+      "hostUptimeMs": 1047,
+      "loadedExtensions": 96
+    },
+    {
+      "vscodeVersion": "1.150.0",
+      "node": "24.22.3",
+      "electron": "43.8.13",
+      "platform": "darwin-arm64",
+      "extensionId": "aletheore.aletheore-vscode",
+      "extensionVersion": "0.0.1",
+      "alreadyActiveAtStart": false,
+      "activateMs": 137.41,
+      "hostHeapUsedMb": {
+        "before": 35.28,
+        "after": 47.84
+      },
+      "hostRssMb": 177.03,
+      "hostUptimeMs": 700,
+      "loadedExtensions": 96
+    },
+    {
+      "vscodeVersion": "1.150.0",
+      "node": "24.22.3",
+      "electron": "43.8.13",
+      "platform": "darwin-arm64",
+      "extensionId": "aletheore.aletheore-vscode",
+      "extensionVersion": "0.0.1",
+      "alreadyActiveAtStart": false,
+      "activateMs": 135.77,
+      "hostHeapUsedMb": {
+        "before": 35.91,
+        "after": 44.01
+      },
+      "hostRssMb": 175.08,
+      "hostUptimeMs": 614,
+      "loadedExtensions": 96
+    },
+    {
+      "vscodeVersion": "1.150.0",
+      "node": "24.22.3",
+      "electron": "43.8.13",
+      "platform": "darwin-arm64",
+      "extensionId": "aletheore.aletheore-vscode",
+      "extensionVersion": "0.0.1",
+      "alreadyActiveAtStart": false,
+      "activateMs": 203.99,
+      "hostHeapUsedMb": {
+        "before": 36.64,
+        "after": 49.57
+      },
+      "hostRssMb": 179.53,
+      "hostUptimeMs": 679,
+      "loadedExtensions": 96
+    }
+  ],
+  "note": "real extension host (@vscode/test-electron); activation forced by activating an extension with activationEvents: []",
+  "generatedAt": "2026-12-11T22:55:59.161Z"
+}
