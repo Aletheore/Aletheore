@@ -1,7 +1,8 @@
 # tests-for benchmark
 
 Scores `aletheore tests-for` against measured per-test coverage: for every source file, the answer is compared with
-the set of test files that actually execute at least one line of it.
+the set of test files that actually execute at least one line of it. A second, weaker check covers `--since`: on real
+commits that changed both source and tests, does the answer include the tests that changed with the commit?
 
 Two ground truths, both produced outside the tool:
 
@@ -42,6 +43,10 @@ cd ~/dev/testsfor-bench/repos/chi && python /path/to/benchmarks/tests-for/truth_
 # 3. score (scans the repo on first run, reuses .aletheore/air.json afterwards)
 python score.py ~/dev/testsfor-bench/repos/click truth/click.json --out results/click.json
 python score.py ~/dev/testsfor-bench/repos/httpx truth/httpx.json --out results/httpx.json --held-out
+
+# 4. --since on real history: a detached worktree per commit, scanned, then diffed against its own parent
+python since_check.py ~/dev/testsfor-bench/repos/click ~/dev/testsfor-bench/repos/chi --commits 10 \
+  --json ~/dev/testsfor-bench/results/since.json
 ```
 
 ## Rules this benchmark follows
@@ -52,3 +57,5 @@ python score.py ~/dev/testsfor-bench/repos/httpx truth/httpx.json --out results/
 - The truth shares no code with the scanner. Where the truth is weaker than it looks (a test file that only imports
   the file and asserts nothing, or a line reached through a fixture in `conftest.py`), `RESULTS.md` says so.
 - A suite that cannot run in the environment is a recorded `skipped`, never a zero.
+- The `--since` check runs no tests at all: it is static, one scan per commit, and `RESULTS.md` says plainly that a
+  commit's failing tests are therefore not part of its ground truth.

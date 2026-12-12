@@ -58,6 +58,60 @@ timeout in this environment, so the truth covers 28 of the 31 collected test fil
 against a slightly smaller suite than a full CI run would give. The first attempt at this truth hung for over an
 hour on those server tests and was killed; the run that produced these numbers used a per-test timeout.
 
+## `--since` on real history
+
+The issue asks for a second, weaker check: on at least 50 commits that changed both source and tests, does the answer
+for `--since` include the tests that changed with them? `since_check.py` reads each commit in a detached worktree,
+scans it, and runs `tests-for --since <commit>^`, so the diff is that commit's own change set and the scan sees the
+tree as it was at the commit.
+
+59 commits across the six development repositories (up to 10 per repository, the newest ones that changed both a
+source and a test file; marshmallow has 9 that qualify):
+
+| repo | commits | changed tests included | changed sources answered | selected / known tests | median |
+|---|---|---|---|---|---|
+| click 8.1.7 | 10 | 20/20 | 15/15 | 93% | 90% |
+| attrs 24.2.0 | 10 | 20/21 | 18/18 | 88% | 88% |
+| marshmallow 3.22.0 | 9 | 24/24 | 24/33 | 82% | 88% |
+| rich 13.9.4 | 10 | 12/12 | 13/13 | 82% | 82% |
+| chi (Go) | 10 | 14/14 | 16/16 | 23% | 17% |
+| mux (Go) | 10 | 12/12 | 15/15 | 100% | 100% |
+| **pooled** | **59** | **102/103** | **101/110** | **75%** | **88%** |
+
+- **The changed-test number is weak by construction.** A test file the commit touched is in the answer through the
+  `changed-test` signal, so 102/103 says the plumbing works, not that the signal is good. The one exception is
+  `tests/test_mypy.yml` at attrs `f5683b85`, a YAML fixture for the mypy plugin that no path rule calls a test file.
+- **The number that can fail is the changed sources.** 101 of 110 changed source files got at least one selected
+  test, and 56 of 59 commits answer every changed source file they touched. All nine misses are marshmallow's
+  `examples/*.py`, `performance/benchmark.py` and `docs/conf.py`; no test in that repository imports them at the pin
+  (`grep -rl flask_example tests/` is empty), so the answer is empty because the tests do not exist, not because the
+  scan dropped them.
+- **Cost is the weak point.** On the Python repositories the selection is most of the suite (median 82-90%), because
+  a change to a central module pulls in every test file that imports the package - the same transitive-import
+  behaviour the coverage benchmark measures as `today`. Go is the opposite: chi answers most commits with 2 of 33
+  test files.
+- **What is not measured here: failures.** The suites are not run per commit - the check is static, one scan per
+  worktree - so "the tests that failed with the change" is not in this table. That gap is what makes this ground
+  truth weaker than the coverage benchmark, as the issue asks to state.
+
+## Required outcome
+
+The issue's acceptance line reads: *combined recall higher than today's at a suite fraction no more than 10
+percentage points higher; if it does not hold, record that.*
+
+**It does not hold on this corpus, and the way it fails is the point.** Recall: `likely+calls` 0.65 against `today`
+0.98, a drop of 0.33, while the suite cost moves the other way, 85% to 26%. `today` reaches 0.98 by selecting more
+than the suite itself - over 100% in five of seven repositories, because `conftest.py` and helper modules under
+`tests/` match the path rule and are never collected as tests. A variant that answers a quarter of the suite cannot
+match the recall of one that answers everything, and a recall-only comparison rewards exactly the selection that
+says "run everything".
+
+What the numbers do support, stated as the trade it is: at 26% of the suite `likely+calls` recovers 0.65 of the
+truth at 0.78 precision, against 0.46 at 0.68 for the high-confidence tier it extends - better on both axes, for 12
+percentage points more selection. Against today's whole-suite answer it trades recall for a selection a third the
+size, and the `--since` check above shows what that trade looks like on real commits: the tests that changed with
+the commit are found, and on Go the selection stays small.
+
 ## What this does not measure
 
 - **Test files, not test functions.** The unit of the answer is a test file, so a file with one relevant test out of
