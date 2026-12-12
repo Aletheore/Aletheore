@@ -2338,6 +2338,61 @@ def _java_class_file(root: Path, segments: list[str]) -> Path | None:
     return _exact_case_file(root, [*segments[:-1], f"{segments[-1]}.java"])
 
 
+class _JavaRootIndex:
+    """Which Java source roots hold a given class file or package directory, from one walk of each root.
+
+    Resolving an import used to probe the filesystem under every source root, and a multi-module build (Apache
+    Camel has about 1,100 roots and 213,000 import lines) turned that into imports x roots x path depth lookups:
+    a scan that ran for over 54 minutes. Here every root is listed once and an import is two dictionary lookups.
+    Names are the spellings on disk, so a case-insensitive filesystem cannot name a file that is not there (the
+    rule `_exact_case_file` keeps). Roots come back in `source_roots` order, which the callers' tie-breaks rely on.
+    A directory that is a symlink counts as a directory but is not entered, so a link cannot loop the walk."""
+
+    def __init__(self, source_roots: tuple[Path, ...]) -> None:
+        self._classes: dict[tuple[str, ...], list[Path]] = {}
+        self._packages: dict[tuple[str, ...], list[Path]] = {}
+        for root in source_roots:
+            self._walk(root)
+
+    def _walk(self, root: Path) -> None:
+        pending: list[tuple[str, tuple[str, ...]]] = [(str(root), ())]
+        while pending:
+            directory, parts = pending.pop()
+            try:
+                entries = list(os.scandir(directory))
+            except OSError:
+                continue
+            for entry in entries:
+                try:
+                    if entry.is_dir():
+                        key = (*parts, entry.name)
+                        self._packages.setdefault(key, []).append(root)
+                        if not entry.is_symlink():
+                            pending.append((entry.path, key))
+                    elif entry.name.endswith(".java") and entry.is_file():
+                        self._classes.setdefault((*parts, entry.name), []).append(root)
+                except OSError:
+                    continue
+
+    def roots_with_package(self, segments: list[str]) -> list[Path]:
+        return list(self._packages.get(tuple(segments), ())) if segments else []
+
+    def roots_with_class(self, segments: list[str]) -> list[Path]:
+        """The roots holding the `.java` file for the dotted class name `segments`."""
+        if not segments:
+            return []
+        return list(self._classes.get((*segments[:-1], f"{segments[-1]}.java"), ()))
+
+    def class_files(self, segments: list[str]) -> list[Path]:
+        """That file in every root that has it."""
+        return [root.joinpath(*segments[:-1], f"{segments[-1]}.java") for root in self.roots_with_class(segments)]
+
+
+@lru_cache(maxsize=2)
+def _java_root_index(source_roots: tuple[Path, ...]) -> _JavaRootIndex:
+    return _JavaRootIndex(source_roots)
+
+
 def _path_closeness(a: Path, b: Path) -> int:
     """Number of leading path components `a` and `b` share."""
     n = 0
@@ -2366,8 +2421,12 @@ def _nearest_first(
     def covered(candidate: Path) -> int:
         if not coverage:
             return 0
-        best = [r for r in coverage if candidate == r or candidate.is_relative_to(r)]
-        return coverage[max(best, key=lambda r: len(r.parts))] if best else 0
+        # The deepest source root containing the candidate is its nearest ancestor that is a root: a few dictionary
+        # lookups, not a comparison against every root (Camel has about 1,100 and ranks hundreds of candidates per import).
+        for ancestor in (candidate, *candidate.parents):
+            if ancestor in coverage:
+                return coverage[ancestor]
+        return 0
 
     return sorted(candidates, key=lambda c: (-_path_closeness(importer, c), -covered(c)))
 
@@ -2418,16 +2477,11 @@ def _resolve_java_import(
         # in that package's directory is what a wildcard import pulls in,
         # the same "import the whole package" fan-out Go's package-level
         # imports need.
-        matching_roots = _nearest_first(
-            importer, [root for root in source_roots if _exact_case_dir(root, segments) is not None], coverage
-        )
+        index = _java_root_index(tuple(source_roots))
+        matching_roots = _nearest_first(importer, index.roots_with_package(segments), coverage)
         if not matching_roots:
             # `import a.b.Outer.*;` names the nested types of a class, not a package directory.
-            nested = _nearest_first(
-                importer,
-                [t for root in source_roots if (t := _java_class_file(root, segments)) is not None],
-                coverage,
-            )
+            nested = _nearest_first(importer, index.class_files(segments), coverage)
             return nested[:1], len(nested) > 1
         # The package can live in several source roots (src/main/java and src/test/java both hold
         # `tools.jackson.core`); a test file sees the main classes too, so an on-demand import covers all of them.
@@ -2442,11 +2496,8 @@ def _resolve_java_import(
                     by_name[java_file.name] = java_file
         return sorted(by_name.values()), duplicated
 
-    matches = _nearest_first(
-        importer,
-        [target for root in source_roots if (target := _java_class_file(root, segments)) is not None],
-        coverage,
-    )
+    index = _java_root_index(tuple(source_roots))
+    matches = _nearest_first(importer, index.class_files(segments), coverage)
     if matches:
         return [matches[0]], len(matches) > 1
 
@@ -2454,11 +2505,7 @@ def _resolve_java_import(
     # segment might be a nested class rather than its own top-level file, in
     # which case the containing class's own file is the real target.
     if len(segments) > 1:
-        matches = _nearest_first(
-            importer,
-            [target for root in source_roots if (target := _java_class_file(root, segments[:-1])) is not None],
-            coverage,
-        )
+        matches = _nearest_first(importer, index.class_files(segments[:-1]), coverage)
         if matches:
             return [matches[0]], len(matches) > 1
 
@@ -5594,15 +5641,15 @@ def _extract_module(
             # the fraction (<1) is the root's share of all Java files: equal coverage prefers the primary set
             total_files = sum((java_root_sizes or {}).values()) + 1
             java_coverage = {r: (java_root_sizes or {}).get(r, 0) / total_files for r in java_source_roots}
+            index = _java_root_index(tuple(java_source_roots))
             for dotted, is_static, is_wildcard in raw_imports:
                 segs = dotted.split(".")
-                for root in java_source_roots:
-                    if is_wildcard and not is_static:
-                        hit = root.joinpath(*segs).is_dir()
-                    else:
-                        hit = _java_class_file(root, segs[:-1] if is_static and not is_wildcard else segs) is not None
-                    if hit:
-                        java_coverage[root] = java_coverage.get(root, 0) + 1
+                if is_wildcard and not is_static:
+                    hit_roots = index.roots_with_package(segs)
+                else:
+                    hit_roots = index.roots_with_class(segs[:-1] if is_static and not is_wildcard else segs)
+                for root in hit_roots:
+                    java_coverage[root] = java_coverage.get(root, 0) + 1
         for dotted, is_static, is_wildcard in raw_imports:
             targets, ambiguous = _resolve_java_import(
                 java_source_roots, dotted, is_static, is_wildcard, importer=path, coverage=java_coverage
@@ -7112,6 +7159,7 @@ def build_module_graph(
     from aletheore.scanner import js_resolve as _js_resolve
 
     _js_resolve.clear_cache()  # package.json / tsconfig are re-read once per scan
+    _java_root_index.cache_clear()  # the roots are listed once per scan, so a file added since the last one is seen
     from aletheore.scanner import rust_resolve as _rr; _rr.clear_cache()  # noqa: E702  Rust/Go listings, Cargo.toml
     go_module_prefix = _load_go_modules(repo_path) or _load_go_module_prefix(repo_path)
     has_rust_crate_root = _rust_has_any_crate_root(repo_path)

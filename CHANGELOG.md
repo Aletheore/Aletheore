@@ -5,6 +5,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Fixed: a scan of a repository with many Java source roots no longer takes hours. Resolving each import probed the filesystem under every source root, and ranking candidates compared each against every root, so the cost grew with imports times roots (Apache Camel, with about 1,100 roots and 213,000 import lines, ran over 54 minutes without finishing). Roots are now listed once per scan and an import is a dictionary lookup. On Camel the module graph takes 139 seconds and the whole scan 18.7 minutes; on a 2,580-file subset the dependency graph is identical edge for edge to the old one (5,630 edges).
 - Added `aletheore_lsp_references`, an opt-in MCP tool that asks a live language server who references one
   declaration. It exists only when the operator grants the new `exec` effect (`ALETHEORE_MCP_ALLOW=...,exec`), only in
   the full profile, and its results never enter `air.json`, Shield or benchmark scoring. It covers the thirteen
