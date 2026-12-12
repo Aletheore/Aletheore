@@ -10,7 +10,7 @@ from aletheore.convention_routes import extract_cakephp_routes, extract_vapor_ro
 from aletheore.more_text_routes import _BY_SUFFIX as _MORE_ROUTE_SUFFIXES, extract_more_routes, volt_routes, yesod_routes, zotonic_routes
 from aletheore.text_routes import (extract_cpp_routes, extract_dart_shelf, extract_groovy_ratpack, extract_alchemy_routes, extract_cutelyst_routes, extract_dotnet_attribute_routes, extract_frappe_routes, extract_kara_routes,
                                    extract_nutz_routes, extract_xitrum_routes, extract_rapidoid_routes, extract_scala_dsl_routes,
-                                   extract_webpy_routes, groovy_ratpack_mounts)
+                                   extract_webpy_routes, groovy_ratpack_mounts, webman_require_mounts)
 from aletheore.scanner.graph import (
     CSHARP_LANGUAGE,
     GO_LANGUAGE,
@@ -6093,6 +6093,18 @@ def map_api_endpoints(
             groovy_source = read_bytes_or_none(path)
             if groovy_source is not None and b"prefix" in groovy_source:
                 ratpack_mounts.update(groovy_ratpack_mounts(groovy_source.decode(errors="replace")))
+    # webman: `Route::group('/admin', function () { require __DIR__ . '/../app/admin/route.php'; })` prefixes the routes of
+    # another file, so both files are read afresh each scan, never reused from the cache.
+    webman_mounts: dict[str, str] = {}
+    for path in source_paths:
+        if path.name == "route.php":
+            php_source = read_bytes_or_none(path)
+            if php_source is not None and b"Route::group" in php_source and b"__DIR__" in php_source:
+                found_mounts = webman_require_mounts(php_source.decode(errors="replace"), _rel(repo_path, path))
+                if found_mounts:
+                    webman_mounts.update(found_mounts)
+                    cross_file_mount_defining_files.add(_rel(repo_path, path))
+    cross_file_mount_defining_files |= set(webman_mounts)
     vapor_repo = any(
         path.name == "Package.swift" and b"vapor" in (read_bytes_or_none(path) or b"").lower() for path in source_paths if path.suffix == ".swift"
     )
@@ -6415,7 +6427,12 @@ def map_api_endpoints(
             if b"Route(" in source and (b"#[" in source or b"@Route" in source or b"@Symfony" in source):
                 endpoints.extend(_extract_symfony_routes(source, rel_path))
             if any(g in source for rule in RULES if rule["language"] == "php" for g in rule["gate"]):
-                endpoints.extend(extract_with_rules(parsers["php"].parse(source).root_node, source, rel_path, "php"))
+                rule_endpoints = extract_with_rules(parsers["php"].parse(source).root_node, source, rel_path, "php")
+                webman_prefix = webman_mounts.get(rel_path)
+                for endpoint in rule_endpoints:
+                    if webman_prefix and endpoint["framework"] == "webman":
+                        endpoint["path"] = webman_prefix.rstrip("/") + ("" if endpoint["path"] == "/" else endpoint["path"]) or "/"
+                endpoints.extend(rule_endpoints)
             if b"UrlRule" in source:
                 endpoints.extend(extract_yii2_routes(parsers["php"].parse(source).root_node, source, rel_path))
             if b"->resources(" in source or b"->mapAction(" in source or (b"->connect(" in source and b"Cake" in source) or b"CakeDC\\Api" in source:

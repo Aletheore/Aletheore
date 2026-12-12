@@ -713,6 +713,50 @@ ratpack {
     assert ("GET", "/x", True) in got  # no chain in the repository mounts Orphan: its prefix is unknown, and it says so
 
 
+def _write_webman_app(root, prefix):
+    (root / "config").mkdir(exist_ok=True)
+    (root / "app" / "admin").mkdir(parents=True, exist_ok=True)
+    (root / "config" / "route.php").write_text(f"""<?php
+use Webman\\Route;
+Route::any('/', fn() => 'hi');
+Route::group('{prefix}', function () {{
+    require __DIR__ . '/../app/admin/route.php';
+}})->middleware([app\\middleware\\Auth::class]);
+""")
+    (root / "app" / "admin" / "route.php").write_text("""<?php
+use support\\facade\\Route;
+use WebmanTech\\AmisAdmin\\Controller\\RenderController;
+Route::get('/login', [RenderController::class, 'login']);
+Route::get('', [RenderController::class, 'app']);
+""")
+
+
+def test_webman_route_file_required_inside_a_group_gets_the_group_prefix(tmp_path):
+    _write_webman_app(tmp_path, "/admin")
+    (tmp_path / "app" / "user").mkdir()
+    # Not required by any group: its routes keep the paths they declare.
+    (tmp_path / "app" / "user" / "route.php").write_text("<?php\nuse Webman\\Route;\nRoute::get('/login', fn() => 'x');\n")
+    eps = map_api_endpoints(tmp_path)["endpoints"]
+    got = sorted((e["method"], e["path"], e["file"]) for e in eps if e["framework"] == "webman")
+    assert got == [
+        ("ANY", "/", "config/route.php"),
+        ("GET", "/admin", "app/admin/route.php"),
+        ("GET", "/admin/login", "app/admin/route.php"),
+        ("GET", "/login", "app/user/route.php"),
+    ]
+
+
+def test_webman_required_route_file_is_not_reused_from_the_cache(tmp_path):
+    _write_webman_app(tmp_path, "/admin")
+    first = map_api_endpoints(tmp_path)["endpoints"]
+    cached = {}
+    for e in first:
+        cached.setdefault(e["file"], []).append(e)
+    _write_webman_app(tmp_path, "/backend")  # only the including file changed
+    again = map_api_endpoints(tmp_path, unchanged_endpoints={"app/admin/route.php": cached["app/admin/route.php"]})["endpoints"]
+    assert sorted(e["path"] for e in again if e["file"] == "app/admin/route.php") == ["/backend", "/backend/login"]
+
+
 def test_http4s_routes_get_the_prefix_of_the_router_that_mounts_them(tmp_path):
     (tmp_path / "Server.scala").write_text('''import org.http4s.server.Router
 object Server {

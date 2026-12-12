@@ -6,6 +6,7 @@ conservative: a path that is not a plain string literal is skipped, never guesse
 
 from __future__ import annotations
 
+import posixpath
 import re
 
 from aletheore.more_text_routes import _balanced, _blank_line_comments
@@ -66,6 +67,23 @@ def groovy_ratpack_mounts(text: str) -> dict[str, str]:
         prefix = m.group(1) if m.group(1) is not None else m.group(2)
         for c in _GROOVY_MOUNTED_CLASS.finditer(m.group(3)):
             mounts.setdefault(c.group(1) or c.group(2), prefix)
+    return mounts
+
+
+_WEBMAN_REQUIRE_GROUP = re.compile(
+    r"""Route::group\(\s*(['"])([^'"]*)\1\s*,\s*function\s*\([^)]*\)\s*\{((?:\s*(?:require|include)(?:_once)?\b[^;{}]*;)+)\s*\}"""
+)
+_WEBMAN_REQUIRED_FILE = re.compile(r"""__DIR__\s*\.\s*(['"])([^'"]+)\1""")
+
+
+def webman_require_mounts(text: str, rel_path: str) -> dict[str, str]:
+    """required route file (repo-relative) -> prefix, from `Route::group('/admin', function () { require __DIR__ . '/../app/admin/route.php'; })`:
+    how a webman route file written apart from its group gets the group's prefix. Only a group whose body is nothing but such requires."""
+    base = posixpath.dirname(rel_path)
+    mounts: dict[str, str] = {}
+    for m in _WEBMAN_REQUIRE_GROUP.finditer(_blank_comments(text)):
+        for required in _WEBMAN_REQUIRED_FILE.finditer(m.group(3)):
+            mounts.setdefault(posixpath.normpath(posixpath.join(base, required.group(2).lstrip("/"))), m.group(2))
     return mounts
 
 

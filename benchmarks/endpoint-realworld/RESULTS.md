@@ -196,10 +196,21 @@ For each of 34 languages I queried GitHub for the most-starred web frameworks (`
 and ran the snippet protocol on the real frameworks among them. Already read: Polka, h3, tinyhttp, lambda-api, Bao.js, Vibora, BlackSheep (and
 those listed above). Twenty were gaps and are now built, each run on a real project where one exists: Martini (in-package tests only), Macaron
 107 against 105, Goji (examples in doc comments), Pippo 4 against 3, Rapidoid 36 against 40 (annotation routes), Ninja 100 against 121, Nutz 101
-against 129, webman (snippet only: its repository is the framework core, with no route file), Nova 24 against 20, Pedestal 254 against 260, Lor 77
+against 129, webman (its repository is the framework core, with no route file; checked on six apps since, below), Nova 24 against 20, Pedestal 254 against 260, Lor 77
 against 58, Fullmoon 83 against 110, Opium 17 against 17, HappyX 122 against 126, Ambiorix 101 against 132, GCDWebServer 15 against 17, web.py 8
 against 3, wfrest 104 against 103, cinatra 142 against 218, Alchemy 3 against 3 (the grep over- and under-counts both ways: read the pairs).
 Real code corrected two readers (Rapidoid and Alchemy declare routes with annotations, not the call form I had first written).
+
+**webman on real apps.** Three apps were read while working on it: Tinywan/webman-admin 16 (grep 18), krissss/webman-basic 25 (grep 26),
+wolf-leo/webman-blog 13 of 13. Three more were scored once, before any miss was read: kingwrcy/m-moments 19 of 19, putyy/blog 0 of 0 (its
+route file only imports `Route`), meystack/swiftadmin 3 (grep 4). Reproduce with `python rules_evidence.py webman`. Read the differences rather
+than the totals. The grep counts three runtime paths the rule rightly does not report (`Route::post(config(..))` twice in Tinywan's push plugin,
+`Route::any($route, ..)` in a loop in swiftadmin; the call rules skip a non-literal path instead of listing it unresolved). It also counts a
+route inside a `/* */` comment in krissss. Real code showed one thing the snippet could not. krissss keeps its admin and user routes in
+`app/admin/route.php` and `app/user/route.php`, loaded by `Route::group('/admin', function () { require __DIR__ . '/../app/admin/route.php'; })`
+in `config/route.php`. Those 23 routes were reported without their prefix (`/login` for `/admin/login`). A group whose body is only
+`require`/`include` of `__DIR__ . '<path>'` now gives its literal prefix to the routes of the required file, and both files are read afresh each
+scan. Not read: `Route::resource(..)` (krissss uses a package facade with its own options) and groups nested around such a require.
 
 ### The named list, built
 Every framework that list named and that declares routes in source is now read, each run on a real project: Spock 122 (grep 184), Zotonic dispatch

@@ -86,6 +86,10 @@ T+=[("agrafix_Spock","","spock",r'^\s*(?:get|post|put|delete|patch)\s+(?:\(|"|ro
    ("coast-framework_coast","","coast",r'\[\s*:(?:get|post|put|delete|patch)\s+"/',(".clj",".cljc")),
    ("Kelp-framework_Kelp","","kelp",r"(?:add_route|->\s*add)\s*\(\s*(?:\[\s*\w+\s*=>\s*)?['\"]/",(".pm",".t",".pl")),
    ("oxidizing_sihl","","sihl",r'Sihl\.Web\.(?:get|post|put|delete|patch|options|head|all)\s+"',(".ml",))]
+# webman apps (config/route.php, and route files a group requires): Tinywan, krissss and wolf-leo were read while writing the
+# require-mount reader; m-moments, putyy/blog and swiftadmin were scored once before reading any misses
+T+=[(d,"","webman",r"\bRoute::(?:get|post|put|delete|patch|head|options|any)\(",(".php",)) for d in (
+    "Tinywan_webman-admin","krissss_webman-basic","wolf-leo_webman-blog","kingwrcy_m-moments","putyy_blog","meystack_swiftadmin")]
 only=set(sys.argv[1:])
 for d,sub,fw,rx,suf in T:
     if only and fw not in only: continue
