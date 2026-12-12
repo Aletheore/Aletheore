@@ -314,7 +314,9 @@ def extract_thinkphp_routes(root: Node, source: bytes, rel_path: str, app: str |
         while parent is not None:
             name, args = route_call(parent) or ("", [])
             if name == "group" and args[0].type not in ("anonymous_function", "arrow_function"):  # `group(function () {..})` names nothing
-                options = _php_array(args[0], source)  # ThinkPHP 5: `Route::group(['name' => 'blog', 'ext' => 'html'], ..)`
+                # ThinkPHP 5: `Route::group(['name' => 'blog', 'prefix' => 'index/blog/'], ..)`. Only `name` is part of the URL:
+                # `prefix`, as an option or as `->prefix(..)`, is put before the route address (the controller), not the rule.
+                options = _php_array(args[0], source)
                 named = args[0] if options is None else _php_get(options, "name")
                 if named is not None:
                     prefix = literal(named)

@@ -1064,11 +1064,11 @@ Route::group('admin', function () {
         Route::delete('/user/<id?>', 'User/delete');
     });
     Route::any('ping', 'index/ping')->middleware('auth');
-})->middleware('admin');
-Route::group(['name' => 'blog', 'ext' => 'html'], function () {
-    Route::post('', 'Blog/save');
+})->prefix('admin.')->middleware('admin');
+Route::group(['name' => 'blog', 'prefix' => 'index/blog/', 'ext' => 'html'], function () {
+    Route::post('', 'save');
 });
-Route::group(['ext' => 'json'], fn() => Route::put('feed', 'Feed/update'));
+Route::group(['prefix' => 'index/feed/'], fn() => Route::put('feed', 'update'));
 Route::view('welcome', 'index/welcome');
 Route::redirect('old/:id', '/new/:id', 302);
 Route::miss('index/miss');
@@ -1086,7 +1086,7 @@ Route::miss('index/miss');
         ("ANY", "/old/{id}", False),
         ("GET", "/think", False),
         ("GET", "/welcome", False),
-    ]
+    ]  # a group's `prefix` is put before the route address (`index/blog/save`): it is no part of the path
 
 
 def test_thinkphp_resource_routes_follow_the_framework_table(tmp_path):

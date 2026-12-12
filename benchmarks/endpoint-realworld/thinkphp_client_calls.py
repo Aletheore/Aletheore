@@ -34,7 +34,9 @@ for method, url in calls:
     answering = {verb for verb, pattern in patterns if pattern.match(url)}
     if url.endswith("/") or "${" in url:
         outcome["built at run time (the literal is only a part of the URL)"] += 1
-    elif method in answering or "ANY" in answering or (method is None and answering):
+    elif method is None:  # none in this client: every `url:` is followed by its `method:`
+        outcome["states no method in the three lines after its URL"] += 1
+    elif method in answering or "ANY" in answering:
         outcome["answered by a listed route"] += 1
     elif answering:
         outcome["listed under another method"] += 1
