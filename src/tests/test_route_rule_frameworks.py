@@ -987,6 +987,35 @@ return ['components' => ['urlManager' => ['rules' => [
     assert got == [("yii_url_rules", "ANY", "/about"), ("yii_url_rules", "ANY", "/{controller}/{action}"), ("yii_url_rules", "GET", "/users/{id}")]
 
 
+def test_yii_url_rules_read_pattern_arrays_and_luya_module_url_rules(tmp_path):
+    (tmp_path / "web.php").write_text("""<?php
+return ['components' => ['urlManager' => ['rules' => [
+    ['pattern' => 'posts/<id:\\d+>', 'route' => 'post/view', 'verb' => 'GET'],
+    ['pattern' => 'posts', 'route' => 'post/create', 'verb' => ['POST', 'PUT']],
+    ['class' => 'yii\\rest\\UrlRule', 'controller' => 'user'],
+]]]];
+""")
+    (tmp_path / "Module.php").write_text("""<?php
+namespace app\\modules\\news\\frontend;
+class Module extends \\luya\\base\\Module
+{
+    public $urlRules = [
+        'news/<id:\\d+>/<title:[a-z\\-]+>' => 'news/default/detail',
+        ['pattern' => 'news/archive', 'route' => 'news/default/archive', 'composition' => ['de' => 'news/archiv']],
+    ];
+    public $tags = ['news' => 'module/news'];
+}
+""")
+    got = sorted((e["method"], e["path"], e["file"]) for e in map_api_endpoints(tmp_path)["endpoints"] if e["framework"] == "yii_url_rules")
+    assert got == [
+        ("ANY", "/news/archive", "Module.php"),
+        ("ANY", "/news/{id}/{title}", "Module.php"),
+        ("GET", "/posts/{id}", "web.php"),
+        ("POST", "/posts", "web.php"),
+        ("PUT", "/posts", "web.php"),
+    ]
+
+
 def test_tapak_typed_routes(tmp_path):
     (tmp_path / "routes.ml").write_text('''open Tapak
 let routes =

@@ -222,8 +222,14 @@ marked unresolved: the path is the constructor name, not a literal). Rage needed
 Checked again, because a claim that nothing is there deserves a second look. Two of the frameworks I had listed as having no route declarations
 did: **Blink** (`$router->get('/foo', handler)` and `$router->group('/rethink', function (Group $group) ..)`; 7 routes in its tests against 5 plain
 call lines) and **Tapak** (typed combinators, `get (s "users" / int)`; 429 routes against 461 in its own repository), and **Luya** shares Yii's
-`'urlManager' => ['rules' => ['GET users/<id>' => 'user/view']]` string pairs, now read (snippet only: Luya's own repository ships no application
-rules). Simplify.Web now has a real check too: 29 of 29 in SimplifyNet/Simplify.Web. Still not read, with the reason found in source: **Yancy**
+`'urlManager' => ['rules' => ['GET users/<id>' => 'user/view']]` string pairs, now read. Luya's own repository ships no application
+rules, but its modules do, in `public $urlRules = [..]` as string pairs or as `['pattern' => .., 'route' => ..]` arrays (the array
+form is read for Yii's `urlManager` too, with its `verb`; a REST `UrlRule` still is not). Before, the scanner found 0 routes in all eight
+modules below. Read while writing the reader: news 2 of 2, payment 5 of 5, crawler 1 of 1, gallery 2 of 2, account 4 of 4. Scored once
+before reading them: cms 3 of 3 (one is a test module; the `$urlRules` example in a doc comment is not counted), errorapi 2 of 2,
+denyadzi/luya-module-posts 2 of 2. The grep (`python rules_evidence.py yii_url_rules`) over-counts any string pair whose value holds a
+`/`: `dataApiUrl` settings, fixtures, translations (cms 47, errorapi 5, crawler 4). Not read: a rule's `composition`, the per-language
+pattern Luya also serves (`'de' => 'account/passwort-vergessen'`). Simplify.Web now has a real check too: 29 of 29 in SimplifyNet/Simplify.Web. Still not read, with the reason found in source: **Yancy**
 builds its routes from variables (`$app->routes->get($route)`), **Nitrogen** and **Grapevine** ship only convention or a README example
 (Grapevine: its repository has only a README example, but the older Grapevine 4 spelling, named arguments such as `[RestRoute(HttpMethod = HttpMethod.GET, PathInfo = "/stuff")]`, is read and checked on grapevine-legacy: 18 of 20, with the 6 regular-expression `PathInfo` values listed as written and unresolved. The first version of that reader cut the attribute at a `]` inside a regex string and added a `/` to patterns; both fixed).
 
