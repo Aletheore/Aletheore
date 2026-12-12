@@ -40,7 +40,8 @@ export const HOST_LIMITS = {
 const SAME_HOST = ['platform', 'vscodeVersion'];
 
 const round = (value) => Math.round(value * 100) / 100;
-const isNumber = (value) => typeof value === 'number' && Number.isFinite(value);
+/** A p50 the harness can have measured: neither an activation nor an RSS is 0. */
+const isMeasured = (value) => typeof value === 'number' && Number.isFinite(value) && value > 0;
 
 /**
  * Compares a measurement with a baseline.
@@ -53,8 +54,9 @@ export function evaluateHostGate(measured, baseline, limits = HOST_LIMITS) {
   const violations = [];
 
   for (const key of SAME_HOST) {
-    // Not a regression: the two numbers are of different hosts.
-    if (measured?.[key] !== baseline?.[key]) {
+    // Not a regression: the two numbers are of different hosts. Two files
+    // that both lack the key are not known to be of the same one.
+    if (typeof baseline?.[key] !== 'string' || measured?.[key] !== baseline[key]) {
       throw new Error(
         `the baseline was recorded with ${key} ${baseline?.[key]} and this run has ${measured?.[key]}; `
           + 'record a baseline for this host with --write-baseline',
@@ -68,14 +70,14 @@ export function evaluateHostGate(measured, baseline, limits = HOST_LIMITS) {
     const row = { metric, unit: limit.unit, baseline: null, measured: null, limit: null, rise: null, verdict: 'fail', reason: '' };
     rows.push(row);
 
-    if (!isNumber(value)) {
+    if (!isMeasured(value)) {
       // A metric that disappears is a broken harness, not a pass.
       row.reason = 'the run has no p50 for this metric';
       violations.push(`${metric}: the run has no p50 (the harness did not measure it)`);
       continue;
     }
     row.measured = value;
-    if (!isNumber(recorded) || recorded <= 0) {
+    if (!isMeasured(recorded)) {
       // A baseline entry that went missing would turn the gate off silently.
       row.reason = 'the baseline has no p50 for this metric';
       violations.push(`${metric}: the baseline has no p50 (refresh it with --write-baseline)`);
@@ -108,14 +110,15 @@ export function hostBaseline(measurements) {
   const [first] = measurements;
   const baseline = {};
   for (const key of SAME_HOST) {
-    if (measurements.some((measurement) => measurement?.[key] !== first[key])) {
-      throw new Error(`the measurements disagree on ${key}; a baseline is for one host`);
+    if (typeof first?.[key] !== 'string' || measurements.some((measurement) => measurement?.[key] !== first[key])) {
+      throw new Error(`every measurement must state the same ${key}; a baseline is for one host`);
     }
     baseline[key] = first[key];
   }
   for (const metric of Object.keys(HOST_LIMITS)) {
     const values = measurements.map((measurement) => measurement?.[metric]?.p50);
-    if (!values.every(isNumber)) {
+    // The gate would read a baseline of 0 as a missing one on every later run.
+    if (!values.every(isMeasured)) {
       throw new Error(`a measurement has no ${metric} p50`);
     }
     baseline[metric] = { p50: median(values) };

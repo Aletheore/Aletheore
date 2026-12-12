@@ -62,6 +62,9 @@ test('a metric the run or the baseline lacks fails instead of passing unmeasured
   assert.match(evaluateHostGate(noRss, baseline).violations[0], /^hostRssMb: the run has no p50/);
   assert.match(evaluateHostGate(measurement(100, 190), noRss).violations[0], /^hostRssMb: the baseline has no p50/);
   assert.match(evaluateHostGate(measurement(Number.NaN, 190), baseline).violations[0], /^activateMs: the run has no p50/);
+  // 0 is what a broken harness writes, not an activation or a host that was measured.
+  assert.match(evaluateHostGate(measurement(0, 190), baseline).violations[0], /^activateMs: the run has no p50/);
+  assert.match(evaluateHostGate(measurement(100, 190), measurement(100, 0)).violations[0], /^hostRssMb: the baseline has no p50/);
 });
 
 test('a run on another platform or VS Code build is refused, not compared', () => {
@@ -71,6 +74,14 @@ test('a run on another platform or VS Code build is refused, not compared', () =
       () => evaluateHostGate(measurement(900, 900, { [key]: value }), baseline),
       (error) => error.message.startsWith(`the baseline was recorded with ${key} ${host[key]} and this run has ${value};`),
     );
+  }
+});
+
+test('two files that both lack the platform or the build are not taken for the same host', () => {
+  for (const key of ['platform', 'vscodeVersion']) {
+    const { [key]: _, ...unnamed } = measurement(88.83, 194.61);
+    assert.throws(() => evaluateHostGate(unnamed, unnamed), new RegExp(`recorded with ${key} undefined`));
+    assert.throws(() => hostBaseline([unnamed, unnamed]), new RegExp(`must state the same ${key}`));
   }
 });
 
@@ -89,9 +100,12 @@ test('a baseline is refused for measurements of different hosts or without a met
   assert.throws(() => hostBaseline([]), /at least one measurement/);
   assert.throws(
     () => hostBaseline([measurement(100, 190), measurement(100, 190, { vscodeVersion: '1.151.0' })]),
-    /disagree on vscodeVersion/,
+    /must state the same vscodeVersion/,
   );
   assert.throws(() => hostBaseline([{ ...host, activateMs: { p50: 100 } }]), /no hostRssMb p50/);
+  // A baseline of 0 would be read as a missing one by every later run.
+  assert.throws(() => hostBaseline([measurement(100, 190), measurement(0, 190)]), /no activateMs p50/);
+  assert.throws(() => hostBaseline([measurement(100, -1)]), /no hostRssMb p50/);
 });
 
 test('the command line needs a baseline and a measurement, and knows its flags', () => {
