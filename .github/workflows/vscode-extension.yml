@@ -143,10 +143,20 @@ jobs:
       - name: Install and compile the extension
         working-directory: vscode
         run: npm ci && npm run compile
+      - name: Harness argument tests (a run count that measures nothing is refused)
+        run: node --test benchmarks/vscode-extension/host/run.test.mjs
+      - name: Cache the pinned VS Code download
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .vscode-test
+          key: vscode-test-${{ runner.os }}-1.150.0
       - name: Measure activation and host memory
-        # A display is required: xvfb provides one on the runner.
+        # A display is required: xvfb provides one on the runner. The version is
+        # pinned so the uploaded artifact stays comparable between runs, and the
+        # step above makes the pin cheap.
         run: |
           xvfb-run -a node benchmarks/vscode-extension/host/run.mjs --runs 5 \
+            --vscode-version 1.150.0 \
             --out benchmarks/vscode-extension/results/host-ci.json
       - name: Upload the host measurement
         if: always()

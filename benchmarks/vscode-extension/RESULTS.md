@@ -227,6 +227,12 @@ Two things the table does not say by itself:
   the host loads 96 extensions (its built-ins) before the suite runs. The stub's
   +160 KB is the extension's own delta in a warm Node process; this is the
   process the user actually pays for, and the two answer different questions.
+  The heap delta is an upper bound rather than a clean attribution: the host
+  keeps working between the two samples, so treat "RSS after activation" as the
+  stable figure and the delta as what the host grew by while activating.
+- The test suite runs the harness's argument parsing (`run.test.mjs`), so a
+  `--runs 0`, a NaN or a flag that swallowed the next flag fails in CI instead of
+  writing a file that reads like a measurement.
 - `activate()` is 137 ms here and 0.01 ms in the stub because the host also loads
   the bundle and runs its activation machinery. The number is also host-startup
   noise: two sessions of five runs gave 86.8 ms and 137.4 ms p50 for the same
@@ -234,8 +240,9 @@ Two things the table does not say by itself:
   and the CI job records the runner class's own figure.
 
 The `extension-host` CI job runs the same harness on linux-x64 under `xvfb-run`
-and uploads `results/host-ci.json`, so the runner class has its own numbers
-instead of lending the laptop's.
+with the VS Code build pinned to `1.150.0` (the download is cached, so the pin is
+cheap), and uploads `results/host-ci.json`, so the runner class has its own
+numbers instead of lending the laptop's.
 
 ## Budgets
 
