@@ -3432,25 +3432,50 @@ def ingest_traces(
 @app.command(
     name="tests-for",
     help=(
-        "every test file that exercises a file - via the import graph or its naming convention - as one "
-        "complete answer, e.g. aletheore tests-for src/click/_compat.py"
+        "every test file that exercises a file - via the import graph, its naming convention or a resolved call path "
+        "- as one complete answer, e.g. aletheore tests-for src/click/_compat.py, or the tests for everything changed "
+        "since a ref: aletheore tests-for --since main"
     ),
 )
 def tests_for(
-    file: str = typer.Argument(..., help="file path exactly as it appears in the scan"),
+    file: Optional[str] = typer.Argument(None, help="file path exactly as it appears in the scan (omit with --since)"),
     path: str = typer.Argument(".", help="repository path"),
+    since: Optional[str] = typer.Option(
+        None, "--since", help="select tests for every file changed since this git ref, committed or not"
+    ),
+    call_depth: Optional[int] = typer.Option(
+        None,
+        "--call-depth",
+        help="how many resolved call hops to follow from the file's symbols (default: the built-in depth of 2)",
+    ),
     as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON instead of the text report"),
     path_option: Optional[str] = _PATH_OPTION,
 ) -> None:
-    from aletheore.tests_for import TestsForError, tests_for_data, tests_for_report
+    from aletheore.tests_for import DEFAULT_CALL_DEPTH, TestsForError, call_graph_index
+    from aletheore.tests_for import tests_for_data, tests_for_report
+    from aletheore.tests_for import tests_for_since_data, tests_for_since_report
 
     repo = Path(_resolve_path(path, path_option)).resolve()
     evidence = _load_evidence_or_exit(repo)
     try:
+        depth = DEFAULT_CALL_DEPTH if call_depth is None else call_depth
+        if depth < 1:
+            raise TestsForError("--call-depth must be 1 or more")
+        if file and since:
+            raise TestsForError("give a file to look up, or --since REF, not both")
+        graph = call_graph_index(evidence)
+        if since:
+            if as_json:
+                typer.echo(json.dumps(tests_for_since_data(evidence, repo, since, call_depth=depth, graph=graph), ensure_ascii=False))
+            else:
+                print(tests_for_since_report(evidence, repo, since, call_depth=depth, graph=graph))
+            return
+        if not file:
+            raise TestsForError("give a file to look up, or --since REF for every file changed since a ref")
         if as_json:
-            typer.echo(json.dumps(tests_for_data(evidence, repo, file), ensure_ascii=False))
+            typer.echo(json.dumps(tests_for_data(evidence, repo, file, call_depth=depth, graph=graph), ensure_ascii=False))
         else:
-            print(tests_for_report(evidence, repo, file))
+            print(tests_for_report(evidence, repo, file, call_depth=depth, graph=graph))
     except TestsForError as exc:
         print(f"error: {exc}", file=sys.stderr)
         raise typer.Exit(code=1)

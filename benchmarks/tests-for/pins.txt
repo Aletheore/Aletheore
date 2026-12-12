@@ -1,0 +1,9 @@
+# name	language	role	url	ref
+# role dev: read while the signal was written. role held-out: scored once with the feature frozen, misses not read.
+click	python	dev	https://github.com/pallets/click	8.1.7
+attrs	python	dev	https://github.com/python-attrs/attrs	24.2.0
+marshmallow	python	dev	https://github.com/marshmallow-code/marshmallow	3.22.0
+rich	python	dev	https://github.com/Textualize/rich	v13.9.4
+httpx	python	held-out	https://github.com/encode/httpx	0.27.2
+chi	go	dev	https://github.com/go-chi/chi	c64ed7d6635f33a8b2feaff7dcfa55677023ac7d
+mux	go	dev	https://github.com/gorilla/mux	db9d1d0073d27a0a2d9a8c1bc52aa0af4374d265

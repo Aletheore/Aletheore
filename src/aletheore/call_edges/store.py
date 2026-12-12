@@ -13,6 +13,13 @@ _EXT_LANG = {".py": "python", ".go": "go", ".ts": "typescript", ".tsx": "typescr
 _CONF = {"resolved": 0, "inferred": 1}
 
 
+def language_for(path: str) -> str | None:
+    """The call-edge language for a repository path, or None when no extractor handles that suffix."""
+    from pathlib import PurePosixPath
+
+    return _EXT_LANG.get(PurePosixPath(path).suffix.lower())
+
+
 def map_call_graph(repo_path: Path, ignored_paths: list[str] | None = None) -> dict:
     """Resolved call edges for every supported language present in the repo.
 
