@@ -542,7 +542,7 @@ main [data-no-fx] .bg-raised:hover { transform:none; background-image:none; box-
 .rl-push { color: var(--c-accent2); animation: fade-up .4s both; }
 .rl-comment { opacity:.18; transform: translateY(10px) scale(.985); transition: opacity .5s cubic-bezier(.22,1,.36,1), transform .5s cubic-bezier(.22,1,.36,1), border-color .4s, box-shadow .4s; }
 .rl-comment--on { opacity:1; transform:none; border-color: var(--c-accent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--c-accent) 40%, transparent), 0 14px 36px -18px var(--c-accent); }
-.rl-sev { color: var(--c-needs); }
+.rl-sev { color: var(--color-needs); }
 
 /* Scroll progress. */
 .al-progress { position:fixed; z-index:70; top:0; left:0; height:3px; width:100%; transform-origin:0 50%; transform:scaleX(var(--p,0)); background:linear-gradient(90deg,var(--c-accent),var(--c-accent2)); pointer-events:none; }

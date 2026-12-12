@@ -28,7 +28,7 @@ export function Proof() {
       <ScaleLadder
         rows={[
           ...p.repos.map((r) => ({ name: r.name, value: (r.stats.find(([l]) => l === "modules") ?? ["", "0"])[1] as string })),
-          { name: "Linux", value: p.linux.stats.find((x) => x.label === "Files parsed")!.value },
+          { name: "Linux", value: p.linux.stats.find((x) => x.label === "Files parsed")?.value ?? "0" },
         ]}
       />
       <div className="crop-marks mt-12 border border-line bg-raised p-7">

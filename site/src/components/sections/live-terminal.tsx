@@ -4,10 +4,10 @@ import { terminals, type TermLine } from "@/data/developers";
 import { useReducedMotion } from "@/components/scenes/use-reduced-motion";
 
 // Real CLI output from data/developers.ts, replayed: type the command, stream each step, then query the evidence.
-const scan = terminals.find((t) => t.id === "scan")!.lines;
-const hot = terminals.find((t) => t.id === "hotspots")!.lines;
+const scan = terminals.find((t) => t.id === "scan")?.lines ?? [];
+const hot = terminals.find((t) => t.id === "hotspots")?.lines ?? [];
 const SCRIPT: TermLine[] = [...scan, { text: "" }, ...hot];
-const STEPS = scan.filter((l) => l.text.startsWith("  →")).length;
+const STEPS = Math.max(1, scan.filter((l) => l.text.startsWith("  →")).length);
 
 export function LiveTerminal() {
   const reduced = useReducedMotion();
@@ -56,8 +56,9 @@ export function LiveTerminal() {
   useEffect(() => { const b = body.current; if (b) b.scrollTop = b.scrollHeight; }, [shown]);
 
   const lines = reduced ? SCRIPT : shown;
-  const stepsDone = lines.filter((l) => l.text.startsWith("  →")).length;
-  const complete = lines.some((l) => l.text.startsWith("✓"));
+  const scanLines = lines.slice(0, scan.length); // progress tracks the scan only, not the hotspots query that follows
+  const stepsDone = scanLines.filter((l) => l.text.startsWith("  →")).length;
+  const complete = scanLines.some((l) => l.text.startsWith("✓"));
   const lastArrow = (() => { for (let i = lines.length - 1; i >= 0; i--) if (lines[i].text.startsWith("  →")) return i; return -1; })();
   const pct = Math.min(100, Math.round((stepsDone / STEPS) * 100));
   const replay = useCallback(() => setRun((r) => r + 1), []);

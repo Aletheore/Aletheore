@@ -24,13 +24,12 @@ export function ReviewLoop() {
   }, [phase, reduced]);
   const scanIdx = reduced ? -1 : phase >= 1 && phase <= LINES.length ? phase - 1 : -1;
   const flagged = reduced || phase >= LINES.length + 1;
-  const pushed = reduced || phase >= 0;
 
   return (
     <div className="rl overflow-hidden rounded-[6px] border border-line-strong bg-term shadow-[0_18px_40px_-24px_rgba(0,0,0,0.7)]" aria-label="A real finding: recordStorageDuration called instead of recordLegacyDuration in DeleteCollection">
       <div className="flex items-center justify-between border-b border-line px-4 py-2.5 font-display text-[11.5px] text-muted">
         <span>dualwriter_mode3.go · DeleteCollection</span>
-        <span className={`rl-push ${pushed ? "rl-push--on" : ""}`} key={phase === 0 ? "p0" : "p"}>{phase === 0 && !reduced ? "new push…" : flagged ? "1 finding" : "scanning"}</span>
+        <span className={`rl-push`} key={phase === 0 ? "p0" : "p"}>{phase === 0 && !reduced ? "new push…" : flagged ? "1 finding" : "scanning"}</span>
       </div>
       <div className="relative py-3 font-display text-[12.5px] leading-[1.9]">
         {LINES.map((l, i) => (

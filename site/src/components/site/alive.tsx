@@ -61,7 +61,8 @@ export function Alive() {
 
   // Drifting evidence graph with travelling packets.
   useEffect(() => {
-    const c = cv.current!, ctx = c.getContext("2d")!;
+    const c = cv.current, ctx = c?.getContext("2d");
+    if (!c || !ctx) return;
     const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
     let w = 0, h = 0, raf = 0;
     const mouse = { x: -999, y: -999 };
@@ -105,8 +106,9 @@ export function Alive() {
     };
     const mv = (e: PointerEvent) => { mouse.x = e.clientX; mouse.y = e.clientY; };
     resize(); draw();
-    addEventListener("resize", resize); addEventListener("pointermove", mv, { passive: true });
-    return () => { cancelAnimationFrame(raf); removeEventListener("resize", resize); removeEventListener("pointermove", mv); };
+    const onResize = () => { resize(); if (reduce) draw(); };
+    addEventListener("resize", onResize); addEventListener("pointermove", mv, { passive: true });
+    return () => { cancelAnimationFrame(raf); removeEventListener("resize", onResize); removeEventListener("pointermove", mv); };
   }, []);
 
   return (

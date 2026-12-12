@@ -23,7 +23,7 @@ function Tile({ x, y, s = 1, className = "" }: { x: number; y: number; s?: numbe
 }
 
 export function EvidenceHub() {
-  const steps = evidenceChain.steps;
+  const steps = evidenceChain.steps.slice(0, SLOTS.length);
   const reduced = useReducedMotion();
   const [i, setI] = useState(0);
   useEffect(() => {
