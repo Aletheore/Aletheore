@@ -8,9 +8,11 @@ call without a route is not by itself a miss of the reader: `rules_evidence.py t
 
     python thinkphp_client_calls.py
 """
-import re, sys
+import re
+import sys
 from collections import Counter
 from pathlib import Path
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 from aletheore.endpoints import map_api_endpoints
 

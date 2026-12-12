@@ -355,7 +355,8 @@ def extract_thinkphp_routes(root: Node, source: bytes, rel_path: str, app: str |
         elif target is not None and target.type == "class_constant_access_expression":  # `Route::resource('cms', ArticleController::class)`
             handler = _text(target, source)
 
-        def add(method: str | None, path: str, handler: str, unknown: str | None = None) -> None:
+        def add(method: str | None, path: str, handler: str, unknown: str | None = None,
+                node: Node = node, prefixes: list[str] = prefixes, dynamic: bool = dynamic) -> None:
             parts = [part.strip("/") for part in (app or "", *prefixes, path) if part.strip("/")]
             notes = [f"app/{app}/route: assumes think-multi-app's default /{app} prefix" if app else None,
                      "declared inside a Route::group whose name is not a string literal" if dynamic else None, unknown]
