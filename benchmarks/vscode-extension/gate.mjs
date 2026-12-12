@@ -127,6 +127,30 @@ export function evaluateGate(runs, baseline, options = {}) {
   return { runs: runs.length, maxRegression, floorMs, rows, violations };
 }
 
+/**
+ * A baseline whose p50s are the median of the recorded runs, not one run's.
+ * One noisy run must not set the number every later run is compared with, so
+ * the rest of the run (queries, correctness, budget fields) is kept from the
+ * first run and only the p50s are replaced.
+ */
+export function medianBaseline(recorded) {
+  if (!Array.isArray(recorded) || recorded.length === 0) {
+    throw new Error('medianBaseline needs at least one run');
+  }
+  const base = structuredClone(recorded[0]);
+  for (const name of Object.keys(base.features ?? {})) {
+    const values = recorded
+      .map((run) => run?.features?.[name]?.p50)
+      .filter((value) => typeof value === 'number' && Number.isFinite(value));
+    if (values.length > 0) {
+      base.features[name].p50 = median(values);
+    }
+  }
+  base.baselineRuns = { runs: recorded.length, p50: 'median of the recorded runs' };
+  base.generatedAt = new Date().toISOString();
+  return base;
+}
+
 export function parseArgs(argv) {
   const args = {
     runs: 3,
@@ -220,18 +244,23 @@ async function main() {
 
   if (!existsSync(args.baseline)) {
     // The baseline belongs to the runner class that recorded it. A new class
-    // arms the gate by recording one run as its baseline, instead of failing
-    // for being a different machine.
+    // arms the gate by recording its own baseline, instead of failing for being
+    // a different machine.
     if (!args.writeBaseline) {
       throw new Error(
         `baseline ${args.baseline} does not exist; record one on this runner class with `
           + '`gate.mjs --write-baseline` and commit it before arming the gate',
       );
     }
-    const first = runBenchOnce(args, 1);
+    const recorded = [];
+    for (let index = 1; index <= args.runs; index += 1) {
+      console.log(`baseline run ${index}/${args.runs} …`);
+      recorded.push(runBenchOnce(args, index));
+    }
+    const baselineResult = medianBaseline(recorded);
     mkdirSync(dirname(args.baseline), { recursive: true });
-    writeFileSync(args.baseline, `${JSON.stringify(first, null, 2)}\n`);
-    console.error(`BASELINE WRITTEN: ${args.baseline}`);
+    writeFileSync(args.baseline, `${JSON.stringify(baselineResult, null, 2)}\n`);
+    console.error(`BASELINE WRITTEN: ${args.baseline} (median of ${args.runs} runs)`);
     console.error('Commit that file to arm the gate on this runner class.');
     return;
   }

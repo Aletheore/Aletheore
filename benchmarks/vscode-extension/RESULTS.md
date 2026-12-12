@@ -250,8 +250,9 @@ ceiling that a slower GitHub runner trips on its own is noise, not a
 regression. `results/itsdangerous-ci-baseline.json` was recorded on the runner
 class it gates — linux-x64, Node 22: cold 1235 ms, dependents 2.8 ms, calls
 3.6 ms, secrets 2.4 ms, tests-for 644 ms p50. A new runner class records its own
-baseline once (`gate.mjs --write-baseline`) instead of failing for being a
-different machine.
+baseline with `gate.mjs --write-baseline`, which runs the benchmark three times
+and writes the **median** p50 of each feature: one noisy run must not set the
+number every later run is compared with.
 
 The job uploads `results/itsdangerous-ci-gate.json` (every feature, its three
 runs, the median, the limit and the verdict) and the three raw runs under

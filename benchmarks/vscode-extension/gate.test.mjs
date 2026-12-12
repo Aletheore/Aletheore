@@ -13,7 +13,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { evaluateGate, median, parseArgs } from './gate.mjs';
+import { evaluateGate, median, medianBaseline, parseArgs } from './gate.mjs';
 
 /** A run object shaped like bench.mjs's output, with only the p50s that matter. */
 const run = (p50s) => ({
@@ -141,6 +141,20 @@ test('kebab-case flags land on the camelCase keys the gate reads', () => {
   assert.equal(args.runDir, '/tmp/runs');
   // `--repo` and `--baseline` are resolved to absolute paths; the rest is untouched.
   assert.ok(args.repo.startsWith('/'));
+});
+
+test('a recorded baseline is the median of its runs, not the first run', () => {
+  const runs = [
+    run({ secrets: 2.4, cold: 600 }),
+    run({ secrets: 9.0, cold: 640 }),
+    run({ secrets: 3.0, cold: 620 }),
+  ];
+  const baseline = medianBaseline(runs);
+
+  assert.equal(baseline.features.secrets.p50, 3.0, 'the 9.0 outlier must not set the baseline');
+  assert.equal(baseline.features.cold.p50, 620);
+  assert.equal(baseline.baselineRuns.runs, 3);
+  assert.throws(() => medianBaseline([]), /at least one run/);
 });
 
 test('parseArgs refuses a run count that would measure nothing', () => {
