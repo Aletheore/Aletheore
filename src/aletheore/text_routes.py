@@ -70,11 +70,15 @@ def groovy_ratpack_mounts(text: str) -> dict[str, str]:
     return mounts
 
 
-# `function () use ($x): void { require ...; }` (optionally `static`, by reference) or `fn() => require ...`
+# `function () use ($x): void { require ...; }` (optionally `static`, by reference) or `fn() => require ...`;
+# the return type may be a union or an intersection, and the arrow's operand may be parenthesized: `require(...)`
+_WEBMAN_RETURN_TYPE = r"""(?::\s*\??[\w\\]+(?:\s*[|&]\s*\??[\w\\]+)*\s*)?"""
 _WEBMAN_REQUIRE_GROUP = re.compile(
     r"""Route::group\(\s*(['"])(?P<prefix>[^'"]*)\1\s*,\s*(?:static\s+)?"""
-    r"""(?:function\s*&?\s*\([^)]*\)\s*(?:use\s*\([^)]*\)\s*)?(?::\s*\??[\w\\]+\s*)?\{(?P<body>(?:\s*(?:require|include)(?:_once)?\b[^;{}]*;)+)\s*\}"""
-    r"""|fn\s*&?\s*\([^)]*\)\s*(?::\s*\??[\w\\]+\s*)?=>\s*(?P<arrow>(?:require|include)(?:_once)?\b[^;{}()]*)\))"""
+    r"""(?:function\s*&?\s*\([^)]*\)\s*(?:use\s*\([^)]*\)\s*)?""" + _WEBMAN_RETURN_TYPE
+    + r"""\{(?P<body>(?:\s*(?:require|include)(?:_once)?\b[^;{}]*;)+)\s*\}"""
+    r"""|fn\s*&?\s*\([^)]*\)\s*""" + _WEBMAN_RETURN_TYPE
+    + r"""=>\s*(?P<arrow>(?:require|include)(?:_once)?\b(?:[^;{}()]|\([^;{}()]*\))*)\))"""
 )
 _WEBMAN_REQUIRED_FILE = re.compile(r"""__DIR__\s*\.\s*(['"])([^'"]+)\1""")
 
