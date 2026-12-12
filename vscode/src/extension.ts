@@ -145,7 +145,9 @@ function maybeScanOnOpen(target: Target | undefined): void {
   // Once per repository per session: a failed scan is reported, not retried
   // on every editor switch.
   scanOnOpenStarted.add(target.repoPath);
-  void scan(target).catch((error) => report(error, target));
+  void scan(target)
+    .then(() => refreshFindings(target))
+    .catch((error) => report(error, target));
 }
 
 export function deactivate(): void {
@@ -187,8 +189,21 @@ function targetFor(uri: vscode.Uri): Target | undefined {
   };
 }
 
+function scanEvidencePath(repoPath: string): string {
+  return path.join(repoPath, '.aletheore', 'air.json');
+}
+
 function hasScan(repoPath: string): boolean {
-  return fs.existsSync(path.join(repoPath, '.aletheore', 'air.json'));
+  return fs.existsSync(scanEvidencePath(repoPath));
+}
+
+/** `air.json` is written when a scan finishes, so its time is the scan's. */
+function mtimeMs(file: string): number | undefined {
+  try {
+    return fs.statSync(file).mtimeMs;
+  } catch {
+    return undefined;
+  }
 }
 
 async function mcpFor(target: Target): Promise<McpClient> {
@@ -321,7 +336,15 @@ async function refreshFindings(target: Target): Promise<void> {
   if (note) {
     output.appendLine(note);
   }
-  output.appendLine(`Aletheore: ${entries.length} finding(s) for ${target.relPath}`);
+  const summary = model.findingsSummary(
+    target.relPath,
+    entries.length,
+    mtimeMs(scanEvidencePath(target.repoPath)),
+    mtimeMs(target.file),
+  );
+  for (const line of summary) {
+    output.appendLine(line);
+  }
 }
 
 /**

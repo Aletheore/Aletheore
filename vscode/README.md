@@ -38,6 +38,11 @@ reference implementation (`@toon-format/toon`) instead of a local parser.
   scan command. A save says the same once per repository and session, and never
   starts a scan.
 
+Findings come from the last scan, not from the file as it is now. A refresh
+writes the scan's time to the Aletheore output channel, and says so when the
+file changed after that scan: its findings may then point at old lines until
+the next scan.
+
 ## Settings
 
 | Setting | Default | Meaning |

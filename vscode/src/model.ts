@@ -309,6 +309,34 @@ export function shouldShowNoScanOnSave(state: SaveState, alreadyNotified: boolea
   return state.findingsOnSave && state.trusted && !state.hasScan && !state.scanInFlight && !alreadyNotified;
 }
 
+/**
+ * Findings come from the last scan, not from the file as it is now. A file
+ * written after that scan finished may have moved its lines, so the findings
+ * can point at old line numbers. Without either time there is nothing to
+ * compare, and the findings are not called stale.
+ */
+export function findingsAreStale(fileMtimeMs: number | undefined, scanMtimeMs: number | undefined): boolean {
+  return fileMtimeMs !== undefined && scanMtimeMs !== undefined && fileMtimeMs > scanMtimeMs;
+}
+
+/** The output channel lines after a refresh: the count, which scan it is from, and whether the file changed since. */
+export function findingsSummary(
+  relPath: string,
+  count: number,
+  scanMtimeMs: number | undefined,
+  fileMtimeMs: number | undefined,
+): string[] {
+  const from = scanMtimeMs === undefined ? '' : ` from the scan of ${new Date(scanMtimeMs).toISOString()}`;
+  const lines = [`Aletheore: ${count} finding(s) for ${relPath}${from}`];
+  if (findingsAreStale(fileMtimeMs, scanMtimeMs)) {
+    lines.push(
+      `Aletheore: ${relPath} changed after that scan, so findings may point at old lines. `
+        + 'Run "Aletheore: Scan This Repository" to update them.',
+    );
+  }
+  return lines;
+}
+
 /** A cloned repository may ship both settings and a `.venv`, so nothing runs until it is trusted. */
 export const UNTRUSTED_WORKSPACE_MESSAGE =
   'This workspace is not trusted, so Aletheore did not run anything from it. Trust the workspace to use its commands.';

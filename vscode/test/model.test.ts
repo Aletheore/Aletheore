@@ -217,3 +217,26 @@ test('a failed scan releases the repository instead of keeping it busy', async (
   );
   assert.equal(tracker.has('/repo/c'), false);
 });
+
+test('findings are stale only when the file was written after the scan finished', () => {
+  assert.equal(model.findingsAreStale(2_000, 1_000), true);
+  assert.equal(model.findingsAreStale(1_000, 1_000), false);
+  assert.equal(model.findingsAreStale(500, 1_000), false);
+  assert.equal(model.findingsAreStale(undefined, 1_000), false);
+  assert.equal(model.findingsAreStale(2_000, undefined), false);
+});
+
+test('the refresh summary names the scan time and a file changed since', () => {
+  const scan = Date.UTC(2026, 11, 11, 9, 30, 0);
+  assert.deepEqual(model.findingsSummary('src/app.py', 2, scan, scan - 1), [
+    'Aletheore: 2 finding(s) for src/app.py from the scan of 2026-12-11T09:30:00.000Z',
+  ]);
+  assert.deepEqual(model.findingsSummary('src/app.py', 0, scan, scan + 1), [
+    'Aletheore: 0 finding(s) for src/app.py from the scan of 2026-12-11T09:30:00.000Z',
+    'Aletheore: src/app.py changed after that scan, so findings may point at old lines. '
+      + 'Run "Aletheore: Scan This Repository" to update them.',
+  ]);
+  assert.deepEqual(model.findingsSummary('src/app.py', 1, undefined, scan), [
+    'Aletheore: 1 finding(s) for src/app.py',
+  ]);
+});
