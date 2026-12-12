@@ -106,3 +106,9 @@ luyadev_luya-module-account luyadev/luya-module-account a002fc4c5b5aa0bf23a40e6a
 luyadev_luya-module-cms luyadev/luya-module-cms 8a3472acfc2620374fb8de6aed1f2736926cca2b
 luyadev_luya-module-errorapi luyadev/luya-module-errorapi 0a4730c65b62d885c3046e22fa1ccd8c0501a690
 denyadzi_luya-module-posts denyadzi/luya-module-posts 2e60b371ef5685860248336224a53e88f1be0db4
+Tinywan_webman-admin Tinywan/webman-admin 880088957d82abf58d18fcc8b14435a65f7525ed
+krissss_webman-basic krissss/webman-basic 39df5d26b25aea1775603a4f84d60c40a138d8e9
+wolf-leo_webman-blog wolf-leo/webman-blog 17593401abcbf865e0f53f5ee719a4ec43a1ea66
+kingwrcy_m-moments kingwrcy/m-moments 643a80aeca929b6ece70166c50e44c501eb82b5e
+putyy_blog putyy/blog 131f0f60190995f693e19d55a86c4aecf0330a80
+meystack_swiftadmin meystack/swiftadmin e1aee29a85ab0eef5e86d3b953b261b075887999

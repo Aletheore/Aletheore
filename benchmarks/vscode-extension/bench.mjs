@@ -18,6 +18,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { performance } from 'node:perf_hooks';
+import { DEFAULT_FLOOR_MS, evaluateGate } from './gate.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(here, '..', '..');
@@ -26,21 +27,22 @@ const { McpClient, decodeToolText } = require(resolve(REPO_ROOT, 'vscode/out/src
 const { resolveExecutable, runJson, runText } = require(resolve(REPO_ROOT, 'vscode/out/src/cli.js'));
 
 function parseArgs(argv) {
-  const args = { samples: 40, correctness: 20, cold: 5, maxRegression: 0.2 };
+  const args = { samples: 40, correctness: 20, cold: 5, maxRegression: 0.2, floorMs: DEFAULT_FLOOR_MS };
   for (let i = 0; i < argv.length; i += 1) {
-    const key = argv[i].replace(/^--/, '');
-    if (key === 'write-baseline') {
+    // `--max-regression` and `--floor-ms` are read as `maxRegression` / `floorMs`.
+    const key = argv[i].replace(/^--/, '').replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
+    if (key === 'writeBaseline') {
       args.writeBaseline = true;
       continue;
     }
     const value = argv[i + 1];
     i += 1;
-    args[key] = ['samples', 'correctness', 'cold', 'max-regression'].includes(key) ? Number(value) : value;
+    args[key] = ['samples', 'correctness', 'cold', 'maxRegression', 'floorMs'].includes(key) ? Number(value) : value;
   }
   if (!args.repo || !args.label) {
     throw new Error(
       'usage: bench.mjs --repo <path> --label <name> [--samples N] [--correctness N] [--cold N] '
-        + '[--labels file] [--baseline file] [--max-regression 0.2] [--write-baseline] [--out file]',
+        + '[--labels file] [--baseline file] [--max-regression 0.2] [--floor-ms 1.5] [--write-baseline] [--out file]',
     );
   }
   args.repo = resolve(args.repo);
@@ -212,29 +214,10 @@ function checkBudgets(result, budgets) {
   return violations;
 }
 
-/**
- * The CI gate: every p50 that is within `maxRegression` of the baseline is a
- * pass, anything above it is a red run. The baseline is a file recorded on the
- * same runner class, so the comparison is like for like — an absolute ceiling
- * would fail on a slower runner for reasons that have nothing to do with a
- * regression.
- */
-function checkRegression(result, baseline, maxRegression) {
-  const violations = [];
-  for (const name of ['cold', 'dependents', 'calls', 'secrets', 'testsFor']) {
-    const current = result.features[name]?.p50;
-    const recorded = baseline.features?.[name]?.p50;
-    if (typeof current !== 'number' || typeof recorded !== 'number' || recorded <= 0) {
-      continue;
-    }
-    const limit = recorded * (1 + maxRegression);
-    if (current > limit) {
-      const percent = Math.round((current / recorded - 1) * 100);
-      violations.push(`${name} p50 ${current}ms > ${round(limit)}ms (+${percent}% over ${recorded}ms)`);
-    }
-  }
-  return violations;
-}
+// The gate itself lives in gate.mjs, so one implementation serves both this
+// script (a single run, compared with `--baseline`) and the CI job (the median
+// of several runs). `checkRegression` used to live here; the floor and the
+// median are the two things it was missing.
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
@@ -494,11 +477,14 @@ async function main() {
   if (args.baseline) {
     const baselinePath = resolve(args.baseline);
     if (existsSync(baselinePath)) {
-      result.regressionViolations = checkRegression(
-        result,
-        JSON.parse(readFileSync(baselinePath, 'utf8')),
-        Number(args.maxRegression),
-      );
+      // A single run is the smallest sample: the CI job repeats the run and
+      // gates on the median of several (gate.mjs), with the same floor.
+      const gate = evaluateGate([result], JSON.parse(readFileSync(baselinePath, 'utf8')), {
+        maxRegression: Number(args.maxRegression),
+        floorMs: Number(args.floorMs),
+      });
+      result.regression = gate;
+      result.regressionViolations = gate.violations;
     } else if (args.writeBaseline) {
       // The baseline belongs to the machine class that recorded it, so the
       // first run on a new runner writes it once instead of failing.
