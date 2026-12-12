@@ -242,7 +242,8 @@ Two things the table does not say by itself:
 The `extension-host` CI job runs the same harness on linux-x64 under `xvfb-run`
 with the VS Code build pinned to `1.150.0` (the download is cached, so the pin is
 cheap), and uploads `results/host-ci.json`, so the runner class has its own
-numbers instead of lending the laptop's.
+numbers instead of lending the laptop's. It then compares them with a baseline
+recorded on that runner class: see "The extension-host gate".
 
 ## Budgets
 
@@ -305,6 +306,56 @@ The job uploads `results/itsdangerous-ci-gate.json` (every feature, its three
 runs, the median, the limit and the verdict) and the three raw runs under
 `results/gate-runs/`, so a red run can be read without re-running it.
 
+### The extension-host gate
+
+The `extension-host` job runs `host/gate.mjs` on the measurement it has just
+taken. `host/run.mjs` launches VS Code five times and writes the median of each
+number; the gate compares two of those medians with
+`results/host-ci-baseline.json`. A run is red when either is true:
+
+- `activate()` is above twice the baseline **and** more than 150 ms over it, or
+- the extension host's RSS is more than 20% above the baseline.
+
+The limits come from what the runner does with unchanged code. Seven jobs on
+`ubuntu-latest` (linux-x64, VS Code 1.150.0), five launches each:
+
+| Run | `activate()` p50 | `activate()`, single launches | Host RSS p50 | Host RSS, largest launch | In the baseline |
+| --- | ---: | ---: | ---: | ---: | --- |
+| 48985976374 | 84.3 ms | 63.68 to 306.27 ms | 192.93 MB | 219.47 MB | |
+| 48986614721 | 96.26 ms | 48.25 to 209.71 ms | 210.48 MB | 213.19 MB | |
+| 48987091665 | 144.28 ms | 58.88 to 181.76 ms | 193.39 MB | 196.84 MB | |
+| 49012237143 | 115.42 ms | 103.93 to 241.38 ms | 193.69 MB | 204.76 MB | yes |
+| 49012578594 | 113.35 ms | 65.88 to 185.67 ms | 194.97 MB | 198.93 MB | |
+| 49020021995 | 75.02 ms | 65.06 to 366.61 ms | 200.64 MB | 213.63 MB | yes |
+| 49020234373 | 88.83 ms | 76.06 to 176.34 ms | 194.61 MB | 200.36 MB | yes |
+
+The baseline is the median of the three jobs that ran the `vscode/` tree `master`
+has now (the other four ran pull-request branches whose extension differs):
+88.83 ms and 194.61 MB, so the limits are 238.83 ms and 233.53 MB.
+
+- The activation median of a clean job moved between 75 and 144 ms. With the
+  20% band of the transport gate the limit would be 106.6 ms, and three of these
+  seven jobs would have been red. Twice the baseline and 150 ms over it leaves
+  every job above with at least 94 ms to spare.
+- The cost of that width: an activation that grows by less than 150 ms passes.
+  This gate catches an extension that starts doing real work in `activate()`,
+  not a 20% drift.
+- RSS is steadier: medians of 192.9 to 210.5 MB, and no single launch above
+  219.5 MB, so 20% over the baseline is clear of everything recorded.
+
+A measurement from another platform or another VS Code build is refused (exit 2)
+instead of compared, so bumping `VSCODE_VERSION` in the workflow needs a new
+baseline. Download the `vscode-extension-host` artifact of one or more runs on
+the new build and pass them to `host/gate.mjs --write-baseline`, which writes
+the median of their p50s. A metric the run or the baseline lacks is a failure,
+for the same reason as in the transport gate.
+
+`node --test benchmarks/vscode-extension/host/gate.test.mjs` runs in the job
+before the measurement: the slowest and the largest clean job above pass, an
+activation or an RSS just over its limit fails, and the exit code is 0, 1 or 2
+for a pass, a regression and an input the gate cannot compare. The job uploads
+`results/host-ci-gate.json` next to the measurement.
+
 ## Reproducing
 
 ```sh
@@ -342,6 +393,11 @@ node benchmarks/vscode-extension/gate.mjs \
 node benchmarks/vscode-extension/host/run.mjs --runs 5 \
   --out benchmarks/vscode-extension/results/host.json
 # on a Linux machine without a display (the CI job does this): prefix with `xvfb-run -a`
+
+# the host gate, on a measurement from the runner class of the baseline
+node benchmarks/vscode-extension/host/gate.mjs \
+  --baseline benchmarks/vscode-extension/results/host-ci-baseline.json \
+  --measured benchmarks/vscode-extension/results/host-ci.json
 ```
 
 `gate.mjs` exits non-zero on a violation, so it is a red run on its own; the two
