@@ -885,15 +885,15 @@ The answer lists, each entry with file:line evidence:
   says a test can reach the code, not that it runs the changed lines.
 - **importers** that import a changed file but were not shown to call it (the fallback for dynamic dispatch).
 - **signature changes** (diff input): functions whose parameters changed incompatibly with their callers.
-- **risk**: low, medium or high. The level is the higher of an *attention* score and *severity floors*. Attention is one point for a
-  changed file in the top of the repository by churn and size (risk score of 0.86 or more) and one for reaching at least 3 callers.
-  The floors are an incompatible signature change, an endpoint with observed traffic, or a very wide reach (over 20 callers is
-  medium, over 100 high). The two attention thresholds were fitted on 180 real changes to predict "was this file fixed again within
-  180 days". On a fresh sample of 180 other changes the level scored AUC 0.65 (a first version scored 0.54), and 35%, 50% and 69% of
-  the low, medium and high changes were fixed again; it is weak on some repositories (Flask 0.55) and it discards information the raw
-  file risk score has (0.74). The floors are judgement, not calibrated. Read the level as "this code tends to get fixed", mostly because
-  it is busy: file churn carries most of the signal, and it says nothing about how bad a break would be. Untested symbols and thin
-  call-graph coverage are printed as notes and never move the level. Details: `benchmarks/change-impact/RESULTS.md`.
+- **risk**: low, medium or high, plus the raw file risk score. The level is the higher of the riskiest changed file's churn-and-size
+  score (medium from 0.6, high from 0.9) and *severity floors*: an incompatible signature change, an endpoint with observed traffic,
+  or a very wide reach (over 20 callers is medium, over 100 high). The cuts were fitted on 360 real changes to predict "was this file
+  fixed again within 180 days". On a fresh sample of 240 other changes the level scored AUC 0.68 (0.62 to 0.74): 20%, 45% and 63% of
+  the low, medium and high changes were fixed again. The raw score alone scores 0.76, so read the number, not just the band. It is
+  weakest on cobra (0.59). Callers reached added nothing to this prediction, so they only matter through the floors, which are
+  judgement, not calibrated. Read the level as "this code tends to get fixed", mostly because it is busy; it says nothing about how bad
+  a break would be. Untested symbols and thin call-graph coverage are notes and never move the level. Details:
+  `benchmarks/change-impact/RESULTS.md`.
 - **coverage and limits**: the call graph's own numbers (edges, unresolved call sites, truncation, languages that failed, the share
   of call sites resolved per language) and what the answer cannot see. This is static evidence: behaviour change is not inferred,
   and a function with no callers listed may be uncalled or called in a way the graph cannot resolve.

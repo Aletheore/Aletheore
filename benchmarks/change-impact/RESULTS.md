@@ -133,12 +133,29 @@ risk score keeps. It predicts that code tends to be fixed again, mostly because 
 would be. The severity floors (incompatible signature, observed traffic, over 20 or 100 callers) are judgement, not fitted, because
 this outcome cannot measure impact. Untested symbols and thin coverage showed no signal and are printed as notes that never move the level.
 
+**Second revision: level banded on file risk alone, third fresh sample (240 trials, no pair shared with the 360 before, cuts frozen at
+0.6 and 0.9 before it was scored).** On the 360 labelled trials, leave-one-repository-out, file risk plus callers scored no better than
+file risk alone (0.79 pooled; adding callers lowered it), and extra signals (churn, lines changed, symbols, untested, endpoints) made it
+worse, so the level now bands the file risk score and callers act only through the severity floors.
+
+| What was scored | AUC (95% interval) |
+|---|---|
+| the new level (file risk banded, plus floors) | **0.68 (0.62 to 0.74)** |
+| the previous level (file risk plus 3 callers), same trials | 0.68 (0.61 to 0.74) |
+| file risk score alone, continuous | **0.76 (0.70 to 0.82)** |
+| callers reached alone | 0.65 (0.59 to 0.72) |
+
+Fixed again: 20% of low (60 trials), 45% of medium (67), 63% of high (113); base rate 47%. By repository the new level scores 0.79 on
+requests, 0.65 on Flask and 0.59 on cobra (raw score 0.88, 0.74, 0.68). So the revision is simpler and explainable but **not more
+accurate than the previous level**; the raw score is the better predictor and is now returned with the level. Using three bands loses
+information, and I did not fit more bands to this sample because that would repeat the optimism error above.
+
 ## Limits
 
 - Three repositories, two languages, 120 trials from 95 commits; a Flask or requests commit is not a typical commit elsewhere.
 - Ground truth is co-change, a proxy, and a file changed in the same commit is more likely a dependent by construction.
 - `engine_tests_call_path_plus_high` was added after the first run's results were read; it is exploratory.
-- The risk level is calibrated against a later fix (a noisy label: a fix commit may not fix this change, and many bugs are never committed as fixes) and is modest on fresh data (0.65); see above.
+- The risk level is calibrated against a later fix (a noisy label: a fix commit may not fix this change, and many bugs are never committed as fixes) and is modest on fresh data (0.68, raw score 0.76); see above.
 - Not measured: whether an agent, or a developer, does better with the answer.
 
 ## Reproduce

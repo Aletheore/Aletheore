@@ -542,11 +542,12 @@ def signature_changes(repo: Path, changes: Sequence[FileChange], base_ref: str |
 # was then scored on a fresh sample of 180 other changes with the thresholds frozen: AUC 0.65 (interval 0.58 to 0.73), and 35%, 50% and
 # 69% of the low, medium and high changes were fixed again. The first version of the level scored 0.54 on a comparable sample. The severity
 # floors and the resolved-rate floor are stated judgements, not fitted: the outcome says nothing about impact.
-RISK_THRESHOLDS = {"file_risk": 0.8553, "callers_attention": 3, "callers_medium": 20, "callers_high": 100, "resolved_rate_min": 0.5}
-RISK_CALIBRATION = ("attention = one point each for a changed file at or above the risk score and for reaching at least the callers threshold; "
-                    "thresholds fitted on 180 changes from three repositories to predict a later fix within 180 days; on a fresh sample of 180 "
-                    "other changes the level scored AUC 0.65 (35% of low, 50% of medium, 69% of high were fixed again) against 0.54 for the first "
-                    "version; severity floors (incompatible signature, observed traffic, very wide reach) are not calibrated and only raise the level")
+RISK_THRESHOLDS = {"file_risk_medium": 0.6, "file_risk_high": 0.9, "callers_medium": 20, "callers_high": 100, "resolved_rate_min": 0.5}
+RISK_CALIBRATION = ("level = the riskiest changed file's churn-and-size score banded at 0.6 and 0.9, raised by severity floors; callers add "
+                    "nothing to a later-fix prediction, so they only raise the level through the floors; the cuts were fitted on 360 changes from "
+                    "three repositories to predict a later fix within 180 days; on a fresh sample of 240 other changes the level scored AUC 0.68 "
+                    "(20% of low, 45% of medium, 63% of high were fixed again) and the raw score alone 0.76; severity floors (incompatible "
+                    "signature, observed traffic, very wide reach) are not calibrated and only raise the level")
 
 
 def seed_languages(seeds: Sequence[Seed]) -> list[str]:
@@ -604,25 +605,23 @@ def _file_risk_scores(evidence: dict) -> dict[str, float]:
 
 
 def risk_summary(result: dict, evidence: dict) -> dict:
-    """The level is the higher of two things. **Attention**: one point for a changed file at or above the calibrated risk score and one
-    for reaching at least the calibrated number of callers (0 low, 1 medium, 2 high). **Severity floors**: an incompatible signature
-    change, an endpoint with observed traffic, or a very wide reach raise the level, never lower it. Signals with no calibrated
-    signal (untested symbols, thin or missing call-graph coverage) are `notes`: shown, never moving the level."""
+    """The level is the higher of two things. **The file band**: the highest churn-and-size risk score among the changed files, banded at
+    the calibrated cuts (0 low, 1 medium, 2 high); the raw score is returned too. **Severity floors**: an incompatible signature change,
+    an endpoint with observed traffic, or a very wide reach raise the level, never lower it. Signals with no calibrated signal (callers
+    below the floors, untested symbols, thin or missing call-graph coverage) are `notes` or nothing: they never move the level."""
     reasons: list[dict] = []
     notes: list[str] = []
     callers = (result.get("callers") or {}).get("total_found", 0)
     changed_files = sorted({c["file"] for c in result.get("changed") or []})
     scores = _file_risk_scores(evidence)
-    risky = [(f, scores[f]) for f in changed_files if scores.get(f, 0.0) >= RISK_THRESHOLDS["file_risk"]]
+    scored = [(f, scores[f]) for f in changed_files if f in scores]
+    top = max(scored, key=lambda p: p[1]) if scored else None
     attention = 0
-    if risky:
-        attention += 1
-        file, score = max(risky, key=lambda p: p[1])
-        reasons.append({"kind": "attention", "tier": "medium",
-                        "text": f"{file} is among this repository's highest-risk files by churn and size (score {score:.2f}, threshold {RISK_THRESHOLDS['file_risk']:.2f})"})
-    if callers >= RISK_THRESHOLDS["callers_attention"]:
-        attention += 1
-        reasons.append({"kind": "attention", "tier": "medium", "text": f"{callers} callers reached (at least {RISK_THRESHOLDS['callers_attention']})"})
+    if top and top[1] >= RISK_THRESHOLDS["file_risk_medium"]:
+        attention = 2 if top[1] >= RISK_THRESHOLDS["file_risk_high"] else 1
+        reasons.append({"kind": "attention", "tier": ("medium", "high")[attention - 1],
+                        "text": f"{top[0]} is among this repository's riskiest files by churn and size (score {top[1]:.2f}; medium from "
+                                f"{RISK_THRESHOLDS['file_risk_medium']:.2f}, high from {RISK_THRESHOLDS['file_risk_high']:.2f})"})
 
     floor = 0  # 0 none, 1 medium, 2 high
     if callers > RISK_THRESHOLDS["callers_high"]:
@@ -649,8 +648,8 @@ def risk_summary(result: dict, evidence: dict) -> dict:
         notes.append("call graph coverage is thin for what this change involves (see limits); callers are likely under-reported")
     rank = {"high": 0, "medium": 1}
     reasons.sort(key=lambda r: rank[r["tier"]])
-    return {"level": ("low", "medium", "high")[max(attention, floor)], "reasons": reasons, "notes": notes,
-            "thresholds": dict(RISK_THRESHOLDS), "calibration": RISK_CALIBRATION}
+    return {"level": ("low", "medium", "high")[max(attention, floor)], "file_risk": ({"file": top[0], "score": top[1]} if top else None),
+            "reasons": reasons, "notes": notes, "thresholds": dict(RISK_THRESHOLDS), "calibration": RISK_CALIBRATION}
 
 
 # ---------------------------------------------------------------- the orchestrator

@@ -23,7 +23,7 @@ def test_impact_for_a_symbol_prints_callers_endpoint_risk_and_limits(scanned):
     assert out.exit_code == 0, out.output
     assert "app/main.py:get_order" in out.output and "GET /orders/<int:oid>" in out.output
     assert "tests/test_svc.py" in out.output
-    assert "risk: low" in out.output
+    assert "risk: medium (file risk 0.70 in app/svc.py)" in out.output
     assert "note: 1 changed or reached symbols have no test reaching them" in out.output
     assert "behaviour change is not inferred" in out.output
 
@@ -105,3 +105,14 @@ def test_a_coverage_warning_is_printed_once_in_the_text_report(scanned, capsys):
     _print_impact(result)
 
     assert capsys.readouterr().out.count("only 20% of call sites resolved") == 1
+
+
+def test_the_printed_risk_line_carries_the_raw_file_risk_score(capsys):
+    from aletheore.cli import _print_impact
+    result = {"changed": [], "callers": {"total_found": 0, "depth_reached": 0, "depth_capped": False, "truncated": False, "callers": []},
+              "importers": [], "endpoints": [], "tests": {"by_call_path": [], "candidates": [], "candidates_total": 0, "untested": []},
+              "signature_changes": [], "limits": [],
+              "risk": {"level": "medium", "file_risk": {"file": "a.py", "score": 0.72}, "reasons": [], "notes": []}}
+    _print_impact(result)
+
+    assert "risk: medium (file risk 0.72 in a.py)" in capsys.readouterr().out

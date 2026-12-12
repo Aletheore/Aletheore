@@ -33,43 +33,46 @@ def _kinds(risk):
 def test_no_signals_is_low_with_no_reasons_and_the_thresholds_and_provenance_listed():
     risk = risk_summary(_result(), _call_graph())
 
-    assert risk["level"] == "low" and risk["reasons"] == [] and risk["notes"] == []
-    assert risk["thresholds"]["file_risk"] == 0.8553 and risk["thresholds"]["callers_attention"] == 3
+    assert risk["level"] == "low" and risk["reasons"] == [] and risk["notes"] == [] and risk["file_risk"] is None
+    assert risk["thresholds"]["file_risk_medium"] == 0.6 and risk["thresholds"]["file_risk_high"] == 0.9
     assert "later fix" in risk["calibration"] and "fresh sample" in risk["calibration"]
-    assert "0.65" in risk["calibration"] and "0.77" not in risk["calibration"]  # the fresh-sample figure, not the optimistic in-sample one
 
 
-def test_reaching_three_callers_is_one_attention_point_and_two_is_none():
-    assert risk_summary(_result(callers=2), _call_graph())["level"] == "low"
-    risk = risk_summary(_result(callers=3), _call_graph())
+def test_the_level_is_the_changed_files_risk_score_banded_at_the_calibrated_cuts():
+    def level(score):
+        return risk_summary(_result(changed=("a.py",)), _risky(("a.py", score)))["level"]
 
-    assert risk["level"] == "medium" and _kinds(risk) == {("attention", "medium")}
-    assert any("3 callers" in r["text"] for r in risk["reasons"])
+    assert [level(0.59), level(0.6), level(0.89), level(0.9)] == ["low", "medium", "medium", "high"]
 
 
-def test_a_changed_file_at_or_above_the_calibrated_risk_score_is_one_attention_point():
-    at = risk_summary(_result(changed=("a.py",)), _risky(("a.py", 0.8553)))
-    below = risk_summary(_result(changed=("a.py",)), _risky(("a.py", 0.85)))
-    unrelated = risk_summary(_result(changed=("a.py",)), _risky(("other.py", 0.99)))
+def test_the_raw_score_and_its_file_are_reported_whatever_the_level():
+    low = risk_summary(_result(changed=("a.py", "b.py")), _risky(("a.py", 0.2), ("b.py", 0.45)))
+    high = risk_summary(_result(changed=("a.py",)), _risky(("a.py", 0.95)))
 
-    assert at["level"] == "medium" and any("a.py" in r["text"] and "0.86" in r["text"] for r in at["reasons"])
-    assert below["level"] == "low" and unrelated["level"] == "low"
+    assert low["level"] == "low" and low["file_risk"] == {"file": "b.py", "score": 0.45}
+    assert high["file_risk"] == {"file": "a.py", "score": 0.95}
+    assert any("a.py" in r["text"] and "0.95" in r["text"] and r["kind"] == "attention" for r in high["reasons"])
+
+
+def test_a_file_the_scan_has_no_score_for_does_not_count():
+    risk = risk_summary(_result(changed=("a.py",)), _risky(("other.py", 0.99)))
+
+    assert risk["level"] == "low" and risk["file_risk"] is None
 
 
 def test_the_risk_score_is_read_from_the_hotspot_list_too_and_the_highest_wins():
     evidence = {**_call_graph(), "git": {"available": True, "hotspots": [{"path": "a.py", "churn_count": 90, "risk_score": 0.9}],
                                          "high_risk_files": [{"path": "a.py", "risk_score": 0.6, "churn_count": 90}]}}
 
-    assert risk_summary(_result(changed=("a.py",)), evidence)["level"] == "medium"
+    assert risk_summary(_result(changed=("a.py",)), evidence)["level"] == "high"
 
 
-def test_both_attention_signals_make_the_level_high():
-    risk = risk_summary(_result(callers=5, changed=("a.py",)), _risky(("a.py", 0.95)))
+def test_callers_reached_do_not_move_the_level_below_the_severity_floors():
+    for callers in (0, 3, 20):
+        assert risk_summary(_result(callers=callers), _call_graph())["level"] == "low"
 
-    assert risk["level"] == "high" and [r["kind"] for r in risk["reasons"]] == ["attention", "attention"]
 
-
-def test_a_very_wide_reach_raises_the_level_by_severity_not_by_the_attention_score():
+def test_a_very_wide_reach_raises_the_level_by_severity():
     wide = risk_summary(_result(callers=101), _call_graph())
     big = risk_summary(_result(callers=25), _call_graph())
 
@@ -91,10 +94,12 @@ def test_an_endpoint_with_observed_traffic_is_a_high_severity_floor_and_one_with
     assert risk_summary(_result(endpoints=[unseen, {"handler": "x", "observed_traffic": None}]), _call_graph())["level"] == "low"
 
 
-def test_the_level_is_the_higher_of_the_attention_level_and_the_severity_floor():
-    risk = risk_summary(_result(callers=4, signatures=[{"file": "a.py", "function": "f"}]), _call_graph())  # attention medium, severity high
+def test_the_level_is_the_higher_of_the_file_band_and_the_severity_floor():
+    only_file = risk_summary(_result(changed=("a.py",), callers=25), _risky(("a.py", 0.65)))  # file medium, severity medium
+    both = risk_summary(_result(changed=("a.py",), signatures=[{"file": "a.py", "function": "f"}]), _risky(("a.py", 0.65)))  # file medium, severity high
+    hot = risk_summary(_result(changed=("a.py",), callers=25), _risky(("a.py", 0.95)))  # file high beats severity medium
 
-    assert risk["level"] == "high"
+    assert (only_file["level"], both["level"], hot["level"]) == ("medium", "high", "high")
 
 
 def test_signals_with_no_calibrated_signal_are_notes_and_never_move_the_level():
@@ -108,7 +113,7 @@ def test_signals_with_no_calibrated_signal_are_notes_and_never_move_the_level():
 
 
 def test_an_unavailable_call_graph_is_a_note_and_the_level_rests_on_the_file_alone():
-    evidence = {"repository": {"call_graph": {"checked": False, "reason": "skipped"}}, "git": {"high_risk_files": [{"path": "a.py", "risk_score": 0.9, "churn_count": 9}]}}
+    evidence = {"repository": {"call_graph": {"checked": False, "reason": "skipped"}}, "git": {"high_risk_files": [{"path": "a.py", "risk_score": 0.7, "churn_count": 9}]}}
     coverage = coverage_summary(evidence, ["python"])
 
     unrelated = risk_summary(_result(coverage=coverage, changed=("other.py",)), evidence)

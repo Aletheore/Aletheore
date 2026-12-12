@@ -3335,7 +3335,8 @@ def _print_impact(result: dict) -> None:
         for item in result["signature_changes"]:
             print(f"  {item['file']}:{item['function']}  {item['old_params']} -> {item['new_params']}")
     risk = result["risk"]
-    print(f"risk: {risk['level']}")
+    scored = risk.get("file_risk")
+    print(f"risk: {risk['level']}" + (f" (file risk {scored['score']:.2f} in {scored['file']})" if scored else ""))
     for reason in risk["reasons"]:
         print(f"  - [{reason['kind']}, {reason['tier']}] {reason['text']}")
     for note in risk.get("notes", []):
