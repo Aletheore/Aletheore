@@ -133,6 +133,10 @@ ARGUMENT_DESCRIPTIONS: dict[str, dict[str, str]] = {
     "aletheore_verify_citations": {
         "report_text": "The full report text; every file:line citation in it is checked against the evidence and file lengths.",
     },
+    "aletheore_runtime_error": {
+        "trace": "Stack trace text as printed.",
+        "commit": "Commit the crashing code was built from, if known; files changed since it are downgraded.",
+    },
     "aletheore_find_evidence_for_endpoint": {
         "method": "HTTP verb of the endpoint, e.g. GET.",
         "path": "Route path exactly as listed in the evidence, e.g. /users/{id}.",

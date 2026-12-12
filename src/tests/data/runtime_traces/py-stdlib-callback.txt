@@ -1,0 +1,19 @@
+Traceback (most recent call last):
+  File "/srv/app/main.py", line 3, in <module>
+    load('{"a": 1}')
+  File "/srv/app/app/hooks.py", line 5, in load
+    return json.loads(text, object_hook=hook)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Library/Frameworks/Python.framework/Versions/3.12/lib/python3.12/json/__init__.py", line 359, in loads
+    return cls(**kw).decode(s)
+           ^^^^^^^^^^^^^^^^^^^
+  File "/Library/Frameworks/Python.framework/Versions/3.12/lib/python3.12/json/decoder.py", line 338, in decode
+    obj, end = self.raw_decode(s, idx=_w(s, 0).end())
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Library/Frameworks/Python.framework/Versions/3.12/lib/python3.12/json/decoder.py", line 354, in raw_decode
+    obj, end = self.scan_once(s, idx)
+               ^^^^^^^^^^^^^^^^^^^^^^
+  File "/srv/app/app/hooks.py", line 9, in hook
+    return d['missing']  # CRASH
+           ~^^^^^^^^^^^
+KeyError: 'missing'

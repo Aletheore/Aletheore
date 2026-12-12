@@ -1,0 +1,9 @@
+/srv/app/src/p.js:2
+  throw new RangeError('r'); // CRASH
+        ^
+
+RangeError: r
+    at step (/srv/app/src/p.js:2:9)
+    at /srv/app/src/p.js:4:30
+
+Node.js v24.22.3

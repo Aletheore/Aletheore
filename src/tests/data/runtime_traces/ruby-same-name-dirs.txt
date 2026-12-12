@@ -1,0 +1,5 @@
+/srv/app/shipping/util.rb:3:in 'ShippingUtil.label': undefined method 'upcase' for nil (NoMethodError)
+
+    x.upcase # CRASH
+     ^^^^^^^
+	from main.rb:2:in '<main>'

@@ -1,0 +1,12 @@
+PHP Fatal error:  Uncaught RuntimeException: boom in /srv/app/main.php:4
+Stack trace:
+#0 /srv/app/main.php(2): step()
+#1 /srv/app/main.php(6): run()
+#2 {main}
+  thrown in /srv/app/main.php on line 4
+Fatal error: Uncaught RuntimeException: boom in /srv/app/main.php:4
+Stack trace:
+#0 /srv/app/main.php(2): step()
+#1 /srv/app/main.php(6): run()
+#2 {main}
+  thrown in /srv/app/main.php on line 4

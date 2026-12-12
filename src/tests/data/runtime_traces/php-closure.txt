@@ -1,0 +1,14 @@
+PHP Fatal error:  Uncaught RuntimeException: bad 1 in /srv/app/main.php:4
+Stack trace:
+#0 [internal function]: {closure:run():3}(1)
+#1 /srv/app/main.php(3): array_map(Object(Closure), Array)
+#2 /srv/app/main.php(7): run()
+#3 {main}
+  thrown in /srv/app/main.php on line 4
+Fatal error: Uncaught RuntimeException: bad 1 in /srv/app/main.php:4
+Stack trace:
+#0 [internal function]: {closure:run():3}(1)
+#1 /srv/app/main.php(3): array_map(Object(Closure), Array)
+#2 /srv/app/main.php(7): run()
+#3 {main}
+  thrown in /srv/app/main.php on line 4

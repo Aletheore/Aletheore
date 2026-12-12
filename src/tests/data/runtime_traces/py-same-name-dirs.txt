@@ -1,0 +1,7 @@
+Traceback (most recent call last):
+  File "/srv/app/main.py", line 2, in <module>
+    label(None)
+  File "/srv/app/shipping/util.py", line 2, in label
+    return x.upper()  # CRASH
+           ^^^^^^^
+AttributeError: 'NoneType' object has no attribute 'upper'

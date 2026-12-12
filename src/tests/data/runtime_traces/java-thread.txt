@@ -1,0 +1,3 @@
+Exception in thread "Thread-0" java.lang.NullPointerException: Cannot invoke "Object.toString()" because "o" is null
+	at com.example.Main.work(Main.java:11)
+	at java.base/java.lang.Thread.run(Thread.java:1474)

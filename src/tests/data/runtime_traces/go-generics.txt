@@ -1,0 +1,10 @@
+panic: assignment to entry in nil map
+
+goroutine 1 [running]:
+main.main.func1(...)
+	/srv/app/main.go:14
+main.Map[...](...)
+	/srv/app/main.go:6
+main.main()
+	/srv/app/main.go:12 +0x98
+exit status 2

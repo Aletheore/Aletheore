@@ -1,0 +1,10 @@
+Traceback (most recent call last):
+  File "/srv/app/main.py", line 2, in <module>
+    handler({})
+  File "/srv/app/app/h.py", line 7, in wrapper
+    return fn(*a, **k)
+           ^^^^^^^^^^^
+  File "/srv/app/app/h.py", line 13, in handler
+    return x['k']  # CRASH
+           ~^^^^^
+KeyError: 'k'

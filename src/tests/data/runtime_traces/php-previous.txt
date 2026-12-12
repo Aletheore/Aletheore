@@ -1,0 +1,22 @@
+PHP Fatal error:  Uncaught InvalidArgumentException: bad in /srv/app/main.php:10
+Stack trace:
+#0 /srv/app/main.php(4): parse()
+#1 /srv/app/main.php(12): load()
+#2 {main}
+
+Next RuntimeException: config failed in /srv/app/main.php:6
+Stack trace:
+#0 /srv/app/main.php(12): load()
+#1 {main}
+  thrown in /srv/app/main.php on line 6
+Fatal error: Uncaught InvalidArgumentException: bad in /srv/app/main.php:10
+Stack trace:
+#0 /srv/app/main.php(4): parse()
+#1 /srv/app/main.php(12): load()
+#2 {main}
+
+Next RuntimeException: config failed in /srv/app/main.php:6
+Stack trace:
+#0 /srv/app/main.php(12): load()
+#1 {main}
+  thrown in /srv/app/main.php on line 6

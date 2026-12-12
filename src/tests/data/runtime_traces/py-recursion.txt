@@ -1,0 +1,14 @@
+Traceback (most recent call last):
+  File "/srv/app/main.py", line 2, in <module>
+    depth(0)
+  File "/srv/app/app/deep.py", line 2, in depth
+    return depth(n + 1)  # CRASH
+           ^^^^^^^^^^^^
+  File "/srv/app/app/deep.py", line 2, in depth
+    return depth(n + 1)  # CRASH
+           ^^^^^^^^^^^^
+  File "/srv/app/app/deep.py", line 2, in depth
+    return depth(n + 1)  # CRASH
+           ^^^^^^^^^^^^
+  [Previous line repeated 996 more times]
+RecursionError: maximum recursion depth exceeded

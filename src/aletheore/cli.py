@@ -455,6 +455,7 @@ _COMMAND_SUMMARIES = [
     ("dashboard", "a live local web UI over the same evidence"),
     ("healthcheck", "GET-only live check of mapped API endpoints"),
     ("ingest-traces", "map OpenTelemetry trace files onto endpoints and symbols"),
+    ("runtime-error", "resolve a pasted stack trace to the functions it names in this repo"),
     ("watch", "re-scan and re-index automatically as files change"),
     ("init", "scaffold a repository-local .aletheore.json config file"),
     ("hook", "commands for coding-agent hooks (read guard)"),
@@ -480,7 +481,7 @@ _COMMAND_DESCRIPTIONS = dict(_COMMAND_SUMMARIES + _PICKER_ONLY_SUMMARIES)
 _COMMAND_GROUPS = [
     (
         "Scan and explore",
-        ["scan", "demo", "index", "query", "locate", "usages", "dependents", "tests-for", "cycles", "diff", "verify", "healthcheck", "ingest-traces"],
+        ["scan", "demo", "index", "query", "locate", "usages", "dependents", "tests-for", "cycles", "diff", "verify", "healthcheck", "ingest-traces", "runtime-error"],
     ),
     ("Agents and skills", ["mcp", "mcp-install", "audit", "hallbook", "skill-hub", "hook", "tokens", "shield", "council"]),
     ("Dashboard and watch", ["dashboard", "watch", "init"]),
@@ -2329,6 +2330,7 @@ _COMMAND_PROMPTS = {
     "dependents": ["File to find dependents of"],
     "tests-for": ["File to find candidate tests for"],
     "ingest-traces": ["OTLP trace file (JSON or protobuf) or directory (run `aletheore scan` first)"],
+    "runtime-error": ["Repository path (run `aletheore scan` first); the stack trace comes from --file or stdin"],
 }
 _COMMAND_HELP = ("mcp", "council")
 
@@ -3290,6 +3292,66 @@ def cycles(
     evidence = _load_evidence_or_exit(repo)
     _warn_unmatched_under(evidence, under)
     print(cycles_report(evidence, repo, exclude, under))
+
+
+@app.command(
+    name="runtime-error",
+    help=(
+        "resolve a stack trace (Python, Node, Java or Go) to the functions it names in this repo, "
+        "e.g. pytest 2>&1 | aletheore runtime-error"
+    ),
+)
+def runtime_error(
+    path: str = typer.Argument(".", help="repository path (needs a prior `aletheore scan`)"),
+    path_option: Optional[str] = _PATH_OPTION,
+    trace_file: Optional[str] = typer.Option(None, "--file", help="read the stack trace from this file instead of stdin"),
+    commit: Optional[str] = typer.Option(
+        None, "--commit",
+        help="the commit the crashing code was built from; frames in files that changed since it are downgraded",
+    ),
+) -> None:
+    from aletheore.runtime_resolve import CommitError, resolve_runtime_error
+
+    repo = Path(_resolve_path(path, path_option)).resolve()
+    evidence = _load_evidence_or_exit(repo)
+    if trace_file is not None:
+        try:
+            text = Path(trace_file).expanduser().read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            print(f"error: could not read {trace_file}: {exc}", file=sys.stderr)
+            raise typer.Exit(code=1)
+    else:
+        text = sys.stdin.read()
+    try:
+        result = resolve_runtime_error(evidence, text, commit=commit)
+    except CommitError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        raise typer.Exit(code=1)
+    if result is None:
+        print("error: no stack frames found in the text given", file=sys.stderr)
+        raise typer.Exit(code=1)
+    _print_resolved_trace(result)
+    for cause in result.get("causes", []):
+        print("caused by:")
+        _print_resolved_trace(cause)
+
+
+def _print_resolved_trace(result: dict) -> None:
+    print(f"{result['exception_type']}: {result['exception_value']}".rstrip(": "))
+    for entry in reversed(result["frames"]):  # innermost first
+        frame, resolution = entry["frame"], entry["resolution"]
+        where = f"{frame['file']}:{frame['line']}"
+        if resolution["confidence"] == "unavailable":
+            note = "library frame" if not frame["in_app"] else "not in this repo's scan"
+            print(f"  {where}  [{note}]")
+        elif resolution["confidence"] == "weak":
+            print(f"  {where}  [weak] {resolution['suggestion']}")
+        else:
+            symbol = f" in {resolution['symbol']}" if resolution["symbol"] else ""
+            shown_line = resolution["line"] or frame["line"]
+            print(f"  {resolution['file']}:{shown_line}{symbol}  [{resolution['confidence']}]")
+            if resolution["suggestion"]:
+                print(f"      note: {resolution['suggestion']}")
 
 
 @app.command(

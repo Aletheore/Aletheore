@@ -1,0 +1,15 @@
+Traceback (most recent call last):
+  File "/srv/app/app/cfg.py", line 3, in load
+    return int('x')  # CRASH_ROOT
+           ^^^^^^^^
+ValueError: invalid literal for int() with base 10: 'x'
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/srv/app/main.py", line 2, in <module>
+    load()
+  File "/srv/app/app/cfg.py", line 5, in load
+    return missing()  # CRASH
+           ^^^^^^^
+NameError: name 'missing' is not defined
