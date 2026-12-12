@@ -525,7 +525,16 @@ def tests_for_since_report(
         )
     suite = data["suite"]
     share = f"{suite['selected'] * 100 // suite['test_files_known']}% of the {suite['test_files_known']} test file(s) in the scan" if suite["test_files_known"] else "no test files in the scan"
-    where = f" ({len(data['files'])} in the scan)" if len(data["files"]) != total else ""
+    in_scan = len(data["files"])
+    # Say what the rest of the total is made of, so a header that counts a README next to a source file cannot be
+    # read as "one of the two files is simply missing from the scan".
+    parts = [f"{in_scan} in the scan"] if in_scan != total else []
+    if data["unscanned"]:
+        parts.append(f"{len(data['unscanned'])} source but unscanned")
+    not_source = total - in_scan - len(data["unscanned"])
+    if not_source:
+        parts.append(f"{not_source} not source files")
+    where = f" ({', '.join(parts)})" if parts else ""
     lines = [
         f"{total} file(s) changed since {data['since']}{where}; {suite['selected']} test file(s) cover them "
         f"({share}):"

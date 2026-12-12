@@ -22,7 +22,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
-import subprocess
+import subprocess  # nosec B404 - a fixed argument list, never a shell
 import sys
 import tempfile
 from pathlib import Path
@@ -32,7 +32,7 @@ PROFILE = re.compile(r"^(.+):(\d+)\.(\d+),(\d+)\.(\d+) (\d+) (\d+)$")
 
 
 def _run(cmd: list[str], cwd: Path, timeout: int) -> subprocess.CompletedProcess:
-    return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout)
+    return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout)  # nosec B603 - built in this file
 
 
 def test_files_and_funcs(repo: Path, pkg_rel: str) -> dict[str, str]:
@@ -54,8 +54,8 @@ def main() -> int:
     repo = args.repo.resolve()
     out = args.out.resolve()
     out.parent.mkdir(parents=True, exist_ok=True)
-    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True).stdout.strip()
-    go_version = subprocess.run(["go", "version"], capture_output=True, text=True).stdout.strip()
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True).stdout.strip()  # nosec B603 B607 - fixed argv
+    go_version = subprocess.run(["go", "version"], capture_output=True, text=True).stdout.strip()  # nosec B603 B607 - fixed argv
     module = ""
     for line in (repo / "go.mod").read_text(encoding="utf-8").splitlines():
         if line.startswith("module "):

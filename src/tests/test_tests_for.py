@@ -315,6 +315,22 @@ def test_since_reports_a_source_file_the_scan_does_not_know(tmp_path: Path):
     assert "pkg/new.py" in report and "not in the scan" in report
 
 
+def test_the_since_header_says_what_the_total_is_made_of(tmp_path: Path):
+    from aletheore.tests_for import tests_for_since_report
+
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg/a.py").write_text("x = 1\n")
+    (tmp_path / "README.md").write_text("hello\n")
+    _git(tmp_path, "init", "-q", "-b", "main")
+    _git(tmp_path, "add", "-A")
+    _git(tmp_path, "commit", "-q", "-m", "init")
+    (tmp_path / "pkg/a.py").write_text("x = 2\n")
+    (tmp_path / "README.md").write_text("hello again\n")
+
+    report = tests_for_since_report(_ev({"pkg/a.py": []}), tmp_path, "HEAD")
+    assert "2 file(s) changed since HEAD (1 in the scan, 1 not source files)" in report
+
+
 def test_since_does_not_report_a_deleted_file(tmp_path: Path):
     from aletheore.tests_for import tests_for_since_data
 

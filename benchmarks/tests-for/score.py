@@ -19,7 +19,7 @@ from __future__ import annotations
 import argparse
 import json
 import shutil
-import subprocess
+import subprocess  # nosec B404 - a fixed argument list, never a shell
 import sys
 from pathlib import Path
 
@@ -42,7 +42,7 @@ def ensure_scan(repo: Path, rescan: bool) -> None:
         return
     cmd = [*aletheore_cmd(), "scan", "."]
     print("+", " ".join(cmd), flush=True)
-    subprocess.run(cmd, cwd=repo, check=True, capture_output=True, text=True)
+    subprocess.run(cmd, cwd=repo, check=True, capture_output=True, text=True)  # nosec B603 - this script's own argv
 
 
 def main() -> int:

@@ -21,7 +21,7 @@ import importlib.metadata as metadata
 import json
 import os
 import sqlite3
-import subprocess
+import subprocess  # nosec B404 - a fixed argument list, never a shell
 import sys
 import tempfile
 from pathlib import Path
@@ -29,7 +29,7 @@ from pathlib import Path
 
 def _run(cmd: list[str], cwd: Path, check: bool = True, env: dict | None = None) -> subprocess.CompletedProcess:
     print("+", " ".join(cmd[:6]), "..." if len(cmd) > 6 else "", flush=True)
-    return subprocess.run(cmd, cwd=cwd, check=check, capture_output=True, text=True, env=env)
+    return subprocess.run(cmd, cwd=cwd, check=check, capture_output=True, text=True, env=env)  # nosec B603 - built in this file
 
 
 def collected_files(repo: Path, test_dir: str, extra: list[str]) -> list[str]:
@@ -121,7 +121,7 @@ def main() -> int:
     repo = args.repo.resolve()
     out = args.out.resolve()
     out.parent.mkdir(parents=True, exist_ok=True)
-    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True).stdout.strip()
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True).stdout.strip()  # nosec B603 B607 - fixed argv
     def _version(name: str) -> str:
         try:
             return metadata.version(name)
