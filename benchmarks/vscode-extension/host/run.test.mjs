@@ -57,6 +57,17 @@ test('an unknown flag is refused instead of leaving the default in place', () =>
   }
 });
 
+test('an unknown flag written as --flag=value is reported as unknown', () => {
+  // The hint for the `=` form, `--run 5`, would name a flag that does not exist either.
+  for (const argv of [['--run=5'], ['--run=5', 'x'], ['runs=5']]) {
+    assert.throws(
+      () => parseArgs(argv),
+      (error) => error.name === 'UsageError' && error.message.startsWith(`unknown flag ${argv[0]};`),
+      `${argv.join(' ')} was not reported as an unknown flag`,
+    );
+  }
+});
+
 test('--flag=value is refused, whatever follows it', () => {
   // Followed by a bare word, `--runs=5` used to be stored under `runs=5`.
   for (const argv of [['--runs=5'], ['--runs=5', 'x'], ['--runs=5', '--out', 'x.json']]) {

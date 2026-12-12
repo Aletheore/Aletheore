@@ -57,14 +57,15 @@ const FLAGS = {
 export function parseArgs(argv) {
   const args = { runs: 1, vscodeVersion: 'stable' };
   for (let i = 0; i < argv.length; i += 1) {
-    const flag = argv[i];
+    const [flag] = argv[i].split('=');
     // Stored under a key nothing reads, `--run 5` or `--runs=5 x` would leave
-    // `runs` at 1 and record a one-run measurement.
-    if (flag.startsWith('--') && flag.includes('=')) {
-      throw new UsageError(`${flag}: pass the value as the next argument (${flag.replace('=', ' ')})`);
-    }
+    // `runs` at 1 and record a one-run measurement. The name is checked first:
+    // `--run=5` is a misspelt flag, and `--run 5` would not fix it.
     if (!Object.hasOwn(FLAGS, flag)) {
-      throw new UsageError(`unknown flag ${flag}; the flags are ${Object.keys(FLAGS).join(', ')}`);
+      throw new UsageError(`unknown flag ${argv[i]}; the flags are ${Object.keys(FLAGS).join(', ')}`);
+    }
+    if (argv[i] !== flag) {
+      throw new UsageError(`${argv[i]}: pass the value as the next argument (${argv[i].replace('=', ' ')})`);
     }
     const value = argv[i + 1];
     // A flag at the end of the line, or followed by another flag, is a usage error.
