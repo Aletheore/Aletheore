@@ -86,6 +86,10 @@ T+=[("agrafix_Spock","","spock",r'^\s*(?:get|post|put|delete|patch)\s+(?:\(|"|ro
    ("coast-framework_coast","","coast",r'\[\s*:(?:get|post|put|delete|patch)\s+"/',(".clj",".cljc")),
    ("Kelp-framework_Kelp","","kelp",r"(?:add_route|->\s*add)\s*\(\s*(?:\[\s*\w+\s*=>\s*)?['\"]/",(".pm",".t",".pl")),
    ("oxidizing_sihl","","sihl",r'Sihl\.Web\.(?:get|post|put|delete|patch|options|head|all)\s+"',(".ml",))]
+# Luya modules (`public $urlRules`): news to account were read while writing the reader; cms, errorapi and posts were scored once before reading
+T+=[(d,"","yii_url_rules",r"^\s*(?:\[\s*'pattern'\s*=>|'[^']*'\s*=>\s*'[\w-]+/[^']*',?\s*$)",(".php",)) for d in (
+    "luyadev_luya-module-news","luyadev_luya-module-payment","luyadev_luya-module-crawler","luyadev_luya-module-gallery",
+    "luyadev_luya-module-account","luyadev_luya-module-cms","luyadev_luya-module-errorapi","denyadzi_luya-module-posts")]
 only=set(sys.argv[1:])
 for d,sub,fw,rx,suf in T:
     if only and fw not in only: continue

@@ -26,6 +26,9 @@ Rule fields
                the verb sits in the path string (`route('GET /users')`); bare_any lists `route('/x')` as ANY
     value_string (keypair)
                only pairs whose value is a string literal (`'pattern' => 'route'`) count; `params: "angle"` reads `<id:\\d+>` as `{id}`
+    pattern_array (keypair)
+               {"path": key, "verb": key, "handler": key}: an unkeyed array in the container is a route too, its path and verb(s) under those keys
+               (`['pattern' => 'posts', 'route' => 'post/create', 'verb' => 'POST']`); one without the path key is skipped
     params     "at": the framework writes route parameters as `@id`; they are listed as `{id}`
     note       text put on every endpoint the rule lists (what the listing does not say)
     pathless   a verb call whose only argument is the handler is a route at the current prefix (Ratpack `chain.get(ctx -> ..)`)
@@ -298,11 +301,12 @@ RULES += [
         "framework": "blink", "language": "php", "gate": [b"blink\\"], "receiver": r"\$(router|group|\w*[rR]outer\w*)",
         "verbs": {**_LOWER_VERBS, "any": "ANY"}, "group": {"names": ["group"], "prefix": {"arg": 0}}, "slash": True, "handler": 1,
     },
-    {   # Yii-style URL rules (Yii2, Luya): 'urlManager' => ['rules' => ['GET users/<id:\d+>' => 'user/view']]; a pair whose value is an array
-        # (a REST UrlRule, a rule with options) is not read here
-        "framework": "yii_url_rules", "language": "php", "kind": "keypair", "gate": [b"urlManager"], "container": ["rules"],
+    {   # Yii-style URL rules (Yii2, Luya): 'urlManager' => ['rules' => ['GET users/<id:\d+>' => 'user/view']], or a Luya module's
+        # `public $urlRules = [..]`; a rule written as ['pattern' => .., 'route' => .., 'verb' => ..] is read too, a REST UrlRule is not
+        "framework": "yii_url_rules", "language": "php", "kind": "keypair", "gate": [b"urlManager", b"$urlRules"],
+        "container": ["rules", "urlRules"],
         "key": r"(?:((?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)(?:,(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS))*)\s+)?(\S+)",
-        "bare_any": True, "value_string": True, "params": "angle", "base": None,
+        "bare_any": True, "value_string": True, "params": "angle", "base": None, "pattern_array": {"path": "pattern", "verb": "verb", "handler": "route"},
     },
 ]
 
@@ -393,6 +397,8 @@ def _pair_parts(node: Node) -> tuple[Node, Node] | None:
     if node.type == "assignment_expression":  # `module.exports.routes = { ... }`
         left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
         return (left, right) if left is not None and right is not None else None
+    if node.type == "property_element" and len(node.children) >= 3:  # PHP `public $urlRules = [ ... ];`
+        return node.children[0], node.children[-1]
     return None
 
 
@@ -405,10 +411,34 @@ def _key_text(node: Node, source: bytes) -> str | None:
         return raw[1:-1] if len(raw) >= 2 else ""
     if node.type in ("property_identifier", "identifier"):
         return _text(node, source)
+    if node.type == "variable_name":
+        return _text(node, source).lstrip("$")
     if node.type == "member_expression":
         prop = node.child_by_field_name("property")
         return _text(prop, source) if prop is not None else None
     return None
+
+
+def _pattern_array(entry: Node, source: bytes, keys: dict[str, str]) -> tuple[str | None, str]:
+    """(`VERB,VERB path` key, handler) of an unkeyed `['pattern' => .., 'route' => .., 'verb' => ..]` element; (None, "") without a path."""
+    from aletheore.endpoints import _walk_tree
+
+    array = entry.named_children[0] if len(entry.named_children) == 1 else None
+    if array is None or array.type != "array_creation_expression":
+        return None, ""
+    fields = {}
+    for option in array.named_children:
+        pair = _pair_parts(option)
+        if pair is not None:
+            fields[_key_text(pair[0], source)] = pair[1]
+    path = fields.get(keys["path"])
+    if path is None or path.type not in ("string", "encapsed_string"):
+        return None, ""
+    verb = fields.get(keys["verb"])
+    verbs = [] if verb is None else [v for n in _walk_tree(verb) if n.type in ("string", "encapsed_string") and (v := _key_text(n, source))]
+    handler = fields.get(keys["handler"])
+    key = _key_text(path, source) or ""
+    return (",".join(v.upper() for v in verbs) + " " + key if verbs else key), (_text(handler, source) if handler is not None else "")
 
 
 def _extract_keypairs(root: Node, source: bytes, rel_path: str, language: str, rules: list[Rule]) -> list[dict]:
@@ -431,11 +461,15 @@ def _extract_keypairs(root: Node, source: bytes, rel_path: str, language: str, r
                         base = value or ""
             for entry in _walk_tree(parts[1]):
                 inner = _pair_parts(entry)
-                if inner is not None and rule.get("value_string") and (
-                    inner[1].type not in ("string", "encapsed_string") or entry.parent is None or entry.parent.id != parts[1].id
-                ):
-                    continue  # only direct `'pattern' => 'route'` pairs: a nested array's own keys are some other configuration
-                key = _key_text(inner[0], source) if inner is not None else None
+                direct = entry.parent is not None and entry.parent.id == parts[1].id
+                if inner is not None:
+                    if rule.get("value_string") and (inner[1].type not in ("string", "encapsed_string") or not direct):
+                        continue  # only direct `'pattern' => 'route'` pairs: a nested array's own keys are some other configuration
+                    key, handler = _key_text(inner[0], source), _text(inner[1], source)
+                elif rule.get("pattern_array") and direct:
+                    key, handler = _pattern_array(entry, source, rule["pattern_array"])
+                else:
+                    continue
                 match = pattern.fullmatch(key) if key is not None else None
                 if match is None:
                     continue
@@ -448,7 +482,7 @@ def _extract_keypairs(root: Node, source: bytes, rel_path: str, language: str, r
                 for verb in (v.strip().upper() for v in verbs.split(",") if v.strip()):
                     entries.append({
                         "method": verb, "path": full, "framework": rule["framework"], "file": rel_path,
-                        "line": entry.start_point[0] + 1, "handler": _text(inner[1], source)[:60].strip("'\""),
+                        "line": entry.start_point[0] + 1, "handler": handler[:60].strip("'\""),
                         "unresolved": False, "note": None,
                     })
     return entries
