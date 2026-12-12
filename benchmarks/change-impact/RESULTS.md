@@ -171,7 +171,7 @@ Findings. File risk predicts the broad outcome and replicates on repositories it
 Lines added predicts the strict one and almost nothing for the broad one (0.53). A model fitted on the 960 and scored on the 600
 held-out trials: file risk alone 0.776 on the broad label; lines added alone 0.629 on the traced label; **adding the other signal
 lowered both** (0.777 and 0.617; with tests-in-commit and lines deleted, 0.753 and 0.605). So they ship as two signals. Commit size,
-directory spread, author experience, tests in the commit, file age and deletions showed no stable signal (AUCs 0.28 to 0.60 with
+directory spread, author experience, tests in the commit, file age and deletions showed no stable signal (pooled AUCs 0.36 to 0.61 on the traced label, with
 intervals spanning chance or varying in direction between repositories). Per-repository AUC varies a lot (lines added 0.26 on httpx,
 0.92 on fastify for the traced label), so the 0.71 is an average over noisy parts.
 
