@@ -147,7 +147,7 @@ def run_commit(work: Path, sha: str, parent: str, trials: list[dict]) -> list[di
 def run_repo(name: str, sha: str, clones: Path, work_root: Path, per_repo: int, window: int, seed: int) -> list[dict]:
     clone = clones / name
     trials = candidate_trials(clone, sha, window)
-    sample = random.Random(f"{name}-{seed}").sample(trials, min(per_repo, len(trials)))
+    sample = random.Random(f"{name}-{seed}").sample(trials, min(per_repo, len(trials)))  # nosec B311 - a seeded sample for a reproducible benchmark, not a security use
     print(f"{name}: {len(trials)} candidate trials in the last {window} commits; running {len(sample)}", flush=True)
     work = work_root / name
     shutil.rmtree(work, ignore_errors=True)

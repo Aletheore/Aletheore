@@ -87,7 +87,7 @@ def run_repo(name: str, pinned: str, clones: Path, work_root: Path, per_repo: in
              exclude: set[tuple[str, str]] = frozenset()) -> list[dict]:
     clone = clones / name
     trials = eligible_trials(clone, pinned, window, min_age, exclude)
-    sample = random.Random(f"cal-{name}-{seed}").sample(trials, min(per_repo, len(trials)))
+    sample = random.Random(f"cal-{name}-{seed}").sample(trials, min(per_repo, len(trials)))  # nosec B311 - a seeded sample for a reproducible benchmark, not a security use
     print(f"{name}: {len(trials)} eligible trials older than {min_age} days; running {len(sample)}", flush=True)
     work = work_root / f"cal-{name}"
     shutil.rmtree(work, ignore_errors=True)

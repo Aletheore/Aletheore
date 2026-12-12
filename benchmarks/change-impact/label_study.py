@@ -103,7 +103,7 @@ def sample_rows(clones: Path, pins: dict[str, str], per_repo: int, window: int, 
         clone = clones / name
         cutoff = commit_time(clone, pinned) - min_age_days * DAY
         trials = [t for t in bench.candidate_trials(clone, pinned, window) if commit_time(clone, t["sha"]) <= cutoff]
-        picked = random.Random(f"study-{name}-{seed}").sample(trials, min(per_repo, len(trials)))
+        picked = random.Random(f"study-{name}-{seed}").sample(trials, min(per_repo, len(trials)))  # nosec B311 - a seeded sample for a reproducible benchmark, not a security use
         print(f"{name}: {len(trials)} eligible, drawing {len(picked)}", flush=True)
         cache: dict[str, dict] = {}
         for trial in picked:

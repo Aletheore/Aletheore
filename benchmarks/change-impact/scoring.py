@@ -57,7 +57,7 @@ def auc_interval(scores: list[float], labels: list[int], resamples: int = 1000, 
     """A percentile bootstrap interval for `auc`, resampling rows."""
     import random
 
-    rng = random.Random(seed)
+    rng = random.Random(seed)  # nosec B311 - a seeded bootstrap for a reproducible interval, not a security use
     rows = list(zip(scores, labels))
     values = []
     for _ in range(resamples):

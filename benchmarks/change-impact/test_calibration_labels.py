@@ -1,5 +1,5 @@
 """Fix-commit labels for the risk calibration. Run: pytest benchmarks/change-impact/test_calibration_labels.py"""
-import subprocess
+import subprocess  # nosec B404 - test helper running git with literal arguments
 import sys
 from pathlib import Path
 
@@ -13,7 +13,7 @@ DAY = 86400
 
 
 def _git(repo, *args, env=None):
-    return subprocess.run(["git", "-C", str(repo), "-c", "user.email=t@t", "-c", "user.name=t", *args],
+    return subprocess.run(["git", "-C", str(repo), "-c", "user.email=t@t", "-c", "user.name=t", *args],  # nosec B603 B607 - literal git arguments in a throwaway test repo
                           capture_output=True, text=True, encoding="utf-8", check=True, env=env).stdout.strip()
 
 
