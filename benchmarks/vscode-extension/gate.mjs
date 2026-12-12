@@ -14,13 +14,8 @@
  * failed by jitter, while a real doubling of it still is: 2.4 ms -> 4.8 ms is
  * a 2.4 ms rise, above the floor.
  *
- * Usage:
- *   node benchmarks/vscode-extension/gate.mjs \
- *     --repo bench-repos/itsdangerous --label itsdangerous \
- *     --labels benchmarks/vscode-extension/labels/itsdangerous.json \
- *     --baseline benchmarks/vscode-extension/results/itsdangerous-ci-baseline.json \
- *     --runs 3 --floor-ms 1.5 \
- *     --out benchmarks/vscode-extension/results/itsdangerous-ci-gate.json
+ * Usage: node benchmarks/vscode-extension/gate.mjs --repo <dir> --label <name>
+ *   --baseline <file> [--labels <file>] [--runs 3] [--floor-ms 1.5] [--out <file>]
  *
  * Exit codes: 0 the gate passed, 1 a regression, 2 the harness itself failed.
  */
@@ -83,9 +78,7 @@ export function evaluateGate(runs, baseline, options = {}) {
     };
 
     if (measured.length === 0) {
-      // A feature that disappears from the runs is a broken harness, not a
-      // pass: otherwise a bench.mjs that stops emitting `secrets` would green
-      // the job while measuring nothing.
+      // A feature that disappears is a broken harness, not a pass.
       row.verdict = 'fail';
       row.reason = 'no p50 in any run — the benchmark produced nothing to compare';
       violations.push(`${name}: no p50 in any run (the benchmark did not measure this feature)`);
@@ -94,8 +87,7 @@ export function evaluateGate(runs, baseline, options = {}) {
     }
     row.medianP50 = median(measured);
     if (typeof recorded !== 'number' || recorded <= 0) {
-      // An ungated feature is an ungated feature: a baseline entry that went
-      // missing would otherwise turn this feature off silently.
+      // An ungated feature is an ungated feature: a baseline entry that went missing would turn it off silently.
       row.verdict = 'fail';
       row.reason = 'no baseline p50 for this feature — refresh the baseline with --write-baseline';
       violations.push(`${name}: the baseline has no p50 for this feature (refresh it with --write-baseline)`);
@@ -128,10 +120,8 @@ export function evaluateGate(runs, baseline, options = {}) {
 }
 
 /**
- * A baseline whose p50s are the median of the recorded runs, not one run's.
- * One noisy run must not set the number every later run is compared with, so
- * the rest of the run (queries, correctness, budget fields) is kept from the
- * first run and only the p50s are replaced.
+ * The recorded runs' median p50 per feature; one noisy run must not set the
+ * number every later run is compared with. Everything else comes from run one.
  */
 export function medianBaseline(recorded) {
   if (!Array.isArray(recorded) || recorded.length === 0) {
@@ -169,9 +159,7 @@ export function parseArgs(argv) {
       continue;
     }
     const value = argv[i + 1];
-    // A flag at the end of the line, or followed by another flag, is a usage
-    // error: consuming the next flag would turn a number into NaN and the gate
-    // would then compare nothing.
+    // A flag at the end of the line, or followed by another flag, is a usage error.
     if (value === undefined || value.trim() === '' || value.startsWith('--')) {
       throw new Error(`--${argv[i].replace(/^--/, '')} needs a value`);
     }
@@ -186,8 +174,7 @@ export function parseArgs(argv) {
         + '[--aletheore <bin>] [--run-dir <dir>] [--out <file>]',
     );
   }
-  // Numbers are validated before the run, not after: `--runs 0` or a NaN would
-  // run the benchmark zero times and then report that nothing regressed.
+  // Validated before the run: `--runs 0` would measure nothing and report a pass.
   const wholeAtLeastOne = (name) => {
     if (!Number.isInteger(args[name]) || args[name] < 1) {
       throw new Error(`--${name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)} must be a whole number of at least 1 (got ${args[name]})`);

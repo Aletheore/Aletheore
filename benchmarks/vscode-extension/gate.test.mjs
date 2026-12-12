@@ -1,13 +1,8 @@
 /**
- * The two outcomes the gate exists for, plus the noise and usage cases it has
- * to survive: a rise under the absolute floor passes, a deliberate doubling
- * fails, one noisy run in a set of three does not decide the job, and a run
- * that measures nothing can never be reported as a pass.
- *
- * Every case names the feature it gates (`features: [...]`), because the
- * production list is five and a test that supplies one feature would otherwise
- * read the other four as a broken harness — which is the behaviour the last
- * test below pins down.
+ * Both outcomes the gate exists for, the noise cases it survives, and the ways
+ * it must refuse to pass. Every case names the feature it gates, because the
+ * production list is five and a single-feature test would read the other four
+ * as a broken harness.
  *
  *   node --test benchmarks/vscode-extension/gate.test.mjs
  */
