@@ -56,9 +56,14 @@ def git(repo: Path, *args: str, check: bool = True) -> str:
 
 
 def parent_of(repo: Path, sha: str) -> str | None:
-    """The commit to diff against, or None for a root commit, which has no change set this check can read."""
-    parent = git(repo, "rev-parse", "--verify", "-q", f"{sha}^", check=False).strip()
-    return parent or None
+    """The commit to diff against, or None for a root commit, which has no change set this check can read.
+
+    `rev-list --parents` answers both questions in one call: it lists the commit and its parents, so a single line
+    means a real root commit, and a git failure raises instead of being read as one. An empty `rev-parse` could not
+    tell a root commit from a shallow clone or a missing object.
+    """
+    fields = git(repo, "rev-list", "--parents", "-n", "1", sha).split()
+    return fields[1] if len(fields) > 1 else None
 
 
 def changed_in(repo: Path, sha: str) -> list[str]:
@@ -209,6 +214,8 @@ def main() -> int:
         parser.error("--commits must be 1 or more")
     if args.timeout < 1:
         parser.error("--timeout must be 1 or more")
+    if args.scan_limit and args.scan_limit < args.commits:
+        parser.error("--scan-limit must be at least --commits, or 0 to use the default")
 
     workdir = Path(tempfile.mkdtemp(prefix="since-check-"))
     all_rows: list[dict] = []
