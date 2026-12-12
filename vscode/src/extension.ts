@@ -145,7 +145,14 @@ function maybeScanOnOpen(target: Target | undefined): void {
   // Once per repository per session: a failed scan is reported, not retried
   // on every editor switch.
   scanOnOpenStarted.add(target.repoPath);
-  void scan(target).catch((error) => report(error, target));
+  void scan(target)
+    .then(() => {
+      // The user may have switched files while the scan ran; refresh the one
+      // they are looking at now if it lives in the same repository.
+      const current = activeTarget();
+      return refreshFindings(current?.repoPath === target.repoPath ? current : target);
+    })
+    .catch((error) => report(error, target));
 }
 
 export function deactivate(): void {
@@ -322,6 +329,19 @@ async function refreshFindings(target: Target): Promise<void> {
     output.appendLine(note);
   }
   output.appendLine(`Aletheore: ${entries.length} finding(s) for ${target.relPath}`);
+  try {
+    const airJsonMtime = fs.statSync(path.join(target.repoPath, '.aletheore', 'air.json')).mtimeMs;
+    output.appendLine(
+      model.scanFreshnessNote(
+        target.relPath,
+        fs.statSync(target.file).mtimeMs,
+        scanStartFor(target.repoPath, airJsonMtime),
+        airJsonMtime,
+      ),
+    );
+  } catch {
+    // The files can vanish between the refresh and the stat; the note is optional.
+  }
 }
 
 /**
@@ -349,8 +369,41 @@ function toSeverity(severity: model.DiagnosticEntry['severity']): vscode.Diagnos
   }
 }
 
+/**
+ * When the last scan the extension ran in each repository began. Findings
+ * describe the files as the scan read them, so a save made while it ran must
+ * count as a change; `air.json` is only written at the end.
+ */
+const scanStartedAt = new Map<string, { startedAt: number; airJsonMtimeMs: number | undefined }>();
+
+/**
+ * The recorded start of the scan that wrote the current `air.json`, or
+ * undefined when `air.json` has been rewritten since (a scan run outside the
+ * extension, for example from the CLI), whose start is unknown.
+ */
+function scanStartFor(repoPath: string, airJsonMtimeMs: number): number | undefined {
+  const recorded = scanStartedAt.get(repoPath);
+  return recorded && recorded.airJsonMtimeMs === airJsonMtimeMs ? recorded.startedAt : undefined;
+}
+
 function scan(target: Target): Promise<void> {
-  return scans.run(target.repoPath, () => runScan(target));
+  return scans.run(target.repoPath, async () => {
+    const startedAt = Date.now();
+    try {
+      await runScan(target);
+    } finally {
+      // Also on failure: the CLI can write air.json and then fail a later
+      // step, and attributing a start to an older air.json only errs towards
+      // calling files stale.
+      let airJsonMtimeMs: number | undefined;
+      try {
+        airJsonMtimeMs = fs.statSync(path.join(target.repoPath, '.aletheore', 'air.json')).mtimeMs;
+      } catch {
+        airJsonMtimeMs = undefined;
+      }
+      scanStartedAt.set(target.repoPath, { startedAt, airJsonMtimeMs });
+    }
+  });
 }
 
 async function runScan(target: Target): Promise<void> {

@@ -233,6 +233,48 @@ export function diagnosticsFor(
   return entries;
 }
 
+/**
+ * Slack, in milliseconds, when comparing a file's modification time with the
+ * scan. Some filesystems keep 1-2 s timestamps, so a save in the same second
+ * as the scan start reads as equal to it. The tolerance errs on the safe side:
+ * a file saved up to this long before the scan began is also called stale.
+ */
+export const STALE_TOLERANCE_MS = 2000;
+
+/**
+ * Findings come from the last `aletheore scan`, not from the text on disk. The
+ * scan reads files while it runs, so a file written at any point since the scan
+ * STARTED may differ from what it analysed; comparing with the scan's end
+ * (when `air.json` is written) would miss a save made during the scan.
+ *
+ * The reference is `scanStartedMs` when the extension ran the scan, else the
+ * `air.json` time (the best bound for a scan the extension did not run). The
+ * file is stale when its time is within `STALE_TOLERANCE_MS` of the reference
+ * or later. Unknown (non-finite) times are never called stale.
+ */
+export function isStaleSinceScan(
+  fileMtimeMs: number,
+  scanStartedMs: number | undefined,
+  airJsonMtimeMs: number,
+): boolean {
+  const reference = scanStartedMs !== undefined && Number.isFinite(scanStartedMs) ? scanStartedMs : airJsonMtimeMs;
+  return Number.isFinite(fileMtimeMs) && Number.isFinite(reference) && fileMtimeMs > reference - STALE_TOLERANCE_MS;
+}
+
+/** The output-channel line that says which scan the findings are from, and whether the file has changed since. */
+export function scanFreshnessNote(
+  relPath: string,
+  fileMtimeMs: number,
+  scanStartedMs: number | undefined,
+  airJsonMtimeMs: number,
+): string {
+  const when = new Date(airJsonMtimeMs).toISOString();
+  if (isStaleSinceScan(fileMtimeMs, scanStartedMs, airJsonMtimeMs)) {
+    return `Aletheore: ${relPath} changed since the last scan (${when}); findings may be on old lines. Run "Aletheore: Scan This Repository" to update them.`;
+  }
+  return `Aletheore: findings are from the last scan (${when}).`;
+}
+
 /** What the Problems panel should say when a scanner never ran. */
 export function skippedToolsNote(payload: StaticAnalysisPayload | undefined): string | undefined {
   const skipped = (payload?.tools_skipped || []).map((item) => item.tool).filter(Boolean);
