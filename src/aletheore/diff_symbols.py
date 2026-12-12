@@ -32,13 +32,26 @@ _HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 _HEADER = re.compile(r'^diff --git "?a/(?P<a>.+?)"? "?b/(?P<b>.+?)"?$')
 
 
+_ESCAPE = re.compile(r'\\([0-7]{3}|.)', re.DOTALL)
+_SIMPLE = {"t": b"\t", "n": b"\n", "r": b"\r", "a": b"\a", "b": b"\b", "f": b"\f", "v": b"\v"}
+
+
+def _unquote(body: str) -> str:
+    """Git's C-style quoting, decoded in one pass: backslash escapes (quote, backslash, t, n ...) and octal bytes (UTF-8 for non-ASCII names)."""
+    def one(match: re.Match) -> str:
+        token = match.group(1)
+        raw = bytes([int(token, 8)]) if len(token) == 3 and token.isdigit() else _SIMPLE.get(token, token.encode("utf-8"))
+        return raw.decode("latin-1")
+    return _ESCAPE.sub(one, body.encode("utf-8").decode("latin-1")).encode("latin-1").decode("utf-8", errors="replace")
+
+
 def _clean_path(raw: str) -> str | None:
     """A `---`/`+++` path: no `a/`/`b/` prefix, no trailing tab, no C quoting; None for /dev/null."""
     path = raw.split("\t")[0].strip()
     if path == "/dev/null":
         return None
     if len(path) >= 2 and path[0] == '"' and path[-1] == '"':
-        path = path[1:-1].replace('\\"', '"').replace("\\t", "\t").replace("\\\\", "\\")
+        path = _unquote(path[1:-1])
     return path[2:] if path[:2] in ("a/", "b/") else path
 
 

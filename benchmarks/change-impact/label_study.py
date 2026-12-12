@@ -20,8 +20,9 @@ FEATURES = ("file_risk", "commit_files", "commit_dirs", "tests_in_commit", "auth
 
 
 def _is_test(path: str) -> bool:
-    low = path.lower()
-    return "test" in low.split("/") or Path(low).name.startswith(("test_", "test")) or low.endswith(("_test.go", "_test.py"))
+    from aletheore.tests_for import _is_test_path  # the same rule the benchmark's ground truth uses
+
+    return _is_test_path(path)
 
 
 def file_risk_at(repo: Path, sha: str) -> dict[str, float]:
@@ -29,7 +30,8 @@ def file_risk_at(repo: Path, sha: str) -> dict[str, float]:
     from aletheore.git_intel.analyzer import file_risk_scores
 
     churn: dict[str, int] = {}
-    for line in _git(repo, "log", "--no-merges", "--name-only", "--format=", sha).stdout.splitlines():
+    for line in _git(repo, "log", "--no-merges", "--name-only", "-z", "--format=", sha).stdout.split("\0"):
+        line = line.strip("\n")
         if line:
             churn[line] = churn.get(line, 0) + 1
     sizes = {}
@@ -44,7 +46,7 @@ def file_risk_at(repo: Path, sha: str) -> dict[str, float]:
 
 def change_features(repo: Path, sha: str, path: str) -> dict:
     """Features of the commit and the file's history before it, from git only."""
-    files = [f for f in _git(repo, "show", "--no-renames", "--name-only", "--format=", sha).stdout.splitlines() if f]
+    files = [f.strip("\n") for f in _git(repo, "show", "--no-renames", "--name-only", "-z", "--format=", sha).stdout.split("\0") if f.strip("\n")]
     author = _git(repo, "show", "-s", "--format=%ae", sha).stdout.strip()
     now = commit_time(repo, sha)
     prior = _git(repo, "log", "--format=%ae%x09%ct", f"{sha}^", "--", path).stdout.splitlines()

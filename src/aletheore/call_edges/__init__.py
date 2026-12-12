@@ -64,7 +64,7 @@ def _build(repo_path, languages, csharp_defines) -> CallGraph:
                 extract(repo, graph)
         except Exception:  # noqa: BLE001
             graph.failed_languages.append(language)
-            continue
+        # Whatever a failed extractor added before it raised stays in the totals, so it stays attributed too.
         graph.by_language[language] = {
             "call_sites": graph.call_sites - before[0],
             "edges": len(graph.edges) - before[1],

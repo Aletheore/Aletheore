@@ -114,6 +114,21 @@ def test_paths_with_spaces_are_kept_whole():
     assert change.path == "my app/x.py"
 
 
+def test_a_quoted_path_is_decoded_in_one_pass_not_twice():
+    diff = ('diff --git "a/we\\\\tird.py" "b/we\\\\tird.py"\nindex 1..2 100644\n--- "a/we\\\\tird.py"\n+++ "b/we\\\\tird.py"\n'
+            "@@ -1 +1 @@\n-a\n+b\n")
+    [change] = parse_unified_diff(diff)
+
+    assert change.path == "we\\tird.py"  # a literal backslash then t, not a tab
+
+
+def test_a_quoted_path_with_octal_escapes_is_decoded_as_utf8():
+    diff = ('diff --git "a/caf\\303\\251.py" "b/caf\\303\\251.py"\nindex 1..2 100644\n--- "a/caf\\303\\251.py"\n+++ "b/caf\\303\\251.py"\n'
+            "@@ -1 +1 @@\n-a\n+b\n")
+
+    assert [c.path for c in parse_unified_diff(diff)] == ["café.py"]
+
+
 def test_empty_diff_gives_no_changes():
     assert parse_unified_diff("") == []
     assert parse_unified_diff("\n\n") == []

@@ -183,3 +183,20 @@ def test_file_risk_at_a_commit_ranks_the_busier_file_higher_and_ignores_later_hi
 
     assert before["a.py"] > before["b.py"]
     assert file_risk_at(path, head) == before  # b.py's later churn is invisible at `head`
+
+
+def test_a_tests_directory_counts_as_a_test_whatever_the_file_name():
+    from label_study import _is_test
+
+    assert _is_test("tests/helpers/bar.py") and _is_test("pkg/tests/foo.py") and _is_test("test/x.js") and _is_test("a/b_test.go")
+    assert not _is_test("src/contest.py") and not _is_test("src/latest/app.py")
+
+
+def test_file_risk_at_keeps_files_with_non_ascii_names(repo):
+    from label_study import file_risk_at
+
+    path, _ = repo
+    (path / "café.py").write_text("x = 1\n" * 40, encoding="utf-8")
+    _commit(path, "add a non-ascii name", 1)
+
+    assert "café.py" in file_risk_at(path, "HEAD")
