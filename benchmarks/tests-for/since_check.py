@@ -31,6 +31,7 @@ import tempfile
 from pathlib import Path
 
 SOURCE_SUFFIXES = {".py", ".go"}
+DEFAULT_TIMEOUT = 900
 
 
 def aletheore_cmd() -> list[str]:
@@ -44,11 +45,20 @@ def aletheore_cmd() -> list[str]:
     return [sys.executable, "-c", "from aletheore.cli import app; app()"]
 
 
-def git(repo: Path, *args: str) -> str:
+def git(repo: Path, *args: str, check: bool = True) -> str:
     result = subprocess.run(  # nosec B603 B607 - fixed argv, executable resolved by the caller's PATH
-        ["git", *args], cwd=repo, check=True, capture_output=True, text=True
+        ["git", *args], cwd=repo, check=False, capture_output=True, text=True
     )
+    if check and result.returncode != 0:
+        detail = (result.stderr or result.stdout).strip().splitlines()[-1:]
+        raise RuntimeError(f"git {' '.join(args)} failed{': ' + detail[0] if detail else ''}")
     return result.stdout
+
+
+def parent_of(repo: Path, sha: str) -> str | None:
+    """The commit to diff against, or None for a root commit, which has no change set this check can read."""
+    parent = git(repo, "rev-parse", "--verify", "-q", f"{sha}^", check=False).strip()
+    return parent or None
 
 
 def changed_in(repo: Path, sha: str) -> list[str]:
@@ -63,29 +73,50 @@ def is_test_path(path: str) -> bool:
     return _is_test_path(path)
 
 
-def candidate_commits(repo: Path, wanted: int) -> list[dict]:
-    """The newest commits that changed at least one source file and one test file, newest first."""
+def candidate_commits(repo: Path, wanted: int, scan_limit: int) -> tuple[list[dict], int]:
+    """The newest commits that changed at least one source file and one test file, newest first.
+
+    Returns the picks and how many commits were looked at, so a repository where the pattern is rarer than one in
+    `scan_limit / wanted` says so instead of quietly returning fewer rows than the caller asked for.
+    """
     picks: list[dict] = []
-    for sha in git(repo, "log", "--no-merges", "--format=%H", "-n", str(wanted * 12)).split():
-        files = changed_in(repo, sha)
+    history = git(repo, "log", "--no-merges", "--format=%H", "-n", str(scan_limit)).split()
+    looked_at = 0
+    for sha in history:
+        looked_at += 1
+        try:
+            files = changed_in(repo, sha)
+        except RuntimeError as exc:
+            print(f"  {sha[:8]} skipped: {exc}", flush=True)
+            continue
         sources = [f for f in files if Path(f).suffix in SOURCE_SUFFIXES and not is_test_path(f)]
         tests = [f for f in files if is_test_path(f)]
         if sources and tests:
             picks.append({"sha": sha, "sources": sources, "tests": tests})
             if len(picks) >= wanted:
                 break
-    return picks
+    return picks, looked_at
 
 
-def check_commit(repo: Path, pick: dict, workdir: Path, keep: bool) -> dict:
+def check_commit(repo: Path, pick: dict, workdir: Path, keep: bool, timeout: int) -> dict:
+    """One commit, one worktree, one scan. Any failure is this commit's row, never the end of the run."""
     sha = pick["sha"]
-    parent = git(repo, "rev-parse", f"{sha}^").strip()
+    parent = parent_of(repo, sha)
+    if parent is None:
+        return {**pick, "error": ["root commit: no parent to diff against"]}
     worktree = Path(tempfile.mkdtemp(dir=workdir, prefix="wt-"))
     shutil.rmtree(worktree)
-    git(repo, "worktree", "add", "--detach", str(worktree), sha)
+    try:
+        git(repo, "worktree", "add", "--detach", str(worktree), sha)
+    except RuntimeError as exc:
+        return {**pick, "error": [str(exc)]}
     try:
         scan = subprocess.run(  # nosec B603 - this script's own argv
-            [*aletheore_cmd(), "scan", "."], cwd=worktree, capture_output=True, text=True
+            [*aletheore_cmd(), "scan", "."],
+            cwd=worktree,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
         )
         if scan.returncode != 0:
             return {**pick, "error": (scan.stderr or scan.stdout).strip().splitlines()[-1:] or ["scan failed"]}
@@ -94,10 +125,22 @@ def check_commit(repo: Path, pick: dict, workdir: Path, keep: bool) -> dict:
             cwd=worktree,
             capture_output=True,
             text=True,
+            timeout=timeout,
         )
         if answer.returncode != 0:
             return {**pick, "error": (answer.stderr or answer.stdout).strip().splitlines()[-1:] or ["tests-for failed"]}
         data = json.loads(answer.stdout)
+        # A truncated or unexpected answer is one row's problem: read the fields here, so a missing key cannot take
+        # down a run that has already spent minutes per commit.
+        selected = {entry["path"]: set(entry.get("for") or []) for entry in data["tests"]}
+        known = data["suite"]["test_files_known"]
+        unscanned = data["unscanned"]
+        scanned_changed = len(data["files"])
+        changed = data["changed"]
+    except subprocess.TimeoutExpired:
+        return {**pick, "error": [f"timed out after {timeout}s"]}
+    except (json.JSONDecodeError, KeyError, TypeError) as exc:
+        return {**pick, "error": [f"unreadable answer: {exc}"]}
     finally:
         if not keep:
             subprocess.run(  # nosec B603 B607 - fixed argv, worktree path built here
@@ -105,20 +148,19 @@ def check_commit(repo: Path, pick: dict, workdir: Path, keep: bool) -> dict:
             )
             shutil.rmtree(worktree, ignore_errors=True)
 
-    selected = {entry["path"]: set(entry.get("for") or []) for entry in data["tests"]}
     answered = {source: any(source in frozenset(reasons) for reasons in selected.values()) for source in pick["sources"]}
     return {
         **pick,
         "selected": len(selected),
-        "known_test_files": data["suite"]["test_files_known"],
-        "selected_share": len(selected) / data["suite"]["test_files_known"] if data["suite"]["test_files_known"] else 0.0,
+        "known_test_files": known,
+        "selected_share": len(selected) / known if known else 0.0,
         "changed_tests_included": [t for t in pick["tests"] if t in selected],
         "changed_tests_missing": [t for t in pick["tests"] if t not in selected],
         "sources_answered": [s for s, ok in answered.items() if ok],
         "sources_missing": [s for s, ok in answered.items() if not ok],
-        "unscanned": data["unscanned"],
-        "scanned_changed": len(data["files"]),
-        "changed": data["changed"],
+        "unscanned": unscanned,
+        "scanned_changed": scanned_changed,
+        "changed": changed,
     }
 
 
@@ -156,9 +198,17 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("repos", nargs="+", type=Path, help="one or more pinned checkouts")
     parser.add_argument("--commits", type=int, default=10, help="commits per repository (default 10)")
+    parser.add_argument(
+        "--timeout", type=int, default=DEFAULT_TIMEOUT, help=f"seconds per scan or tests-for call (default {DEFAULT_TIMEOUT})"
+    )
     parser.add_argument("--json", type=Path, help="write the per-commit rows here")
+    parser.add_argument("--scan-limit", type=int, default=0, help="history entries to read per repository (default 12x --commits)")
     parser.add_argument("--keep", action="store_true", help="leave the worktrees in place")
     args = parser.parse_args()
+    if args.commits < 1:
+        parser.error("--commits must be 1 or more")
+    if args.timeout < 1:
+        parser.error("--timeout must be 1 or more")
 
     workdir = Path(tempfile.mkdtemp(prefix="since-check-"))
     all_rows: list[dict] = []
@@ -166,11 +216,22 @@ def main() -> int:
     try:
         for repo in args.repos:
             repo = repo.resolve()
-            picks = candidate_commits(repo, args.commits)
-            print(f"{repo.name}: {len(picks)} commits that changed both source and tests", flush=True)
+            scan_limit = args.scan_limit or max(args.commits * 12, 200)
+            picks, looked_at = candidate_commits(repo, args.commits, scan_limit)
+            print(
+                f"{repo.name}: {len(picks)} commits that changed both source and tests"
+                f" (newest {looked_at} commits read)",
+                flush=True,
+            )
+            if len(picks) < args.commits:
+                print(
+                    f"  warning: only {len(picks)} of {args.commits} asked-for commits qualify in the newest"
+                    f" {looked_at}; raise --scan-limit or read the number as this repository's ceiling",
+                    flush=True,
+                )
             rows = []
             for pick in picks:
-                row = check_commit(repo, pick, workdir, args.keep)
+                row = check_commit(repo, pick, workdir, args.keep, args.timeout)
                 rows.append({"repo": repo.name, **row})
                 mark = "ok" if "error" not in row and not row["sources_missing"] else "MISS"
                 if "error" in row:
@@ -224,6 +285,7 @@ def main() -> int:
                 f"  ({full_narrow}/{len(narrow)} of the commits that select at most half the suite)"
             )
     if args.json:
+        args.json.parent.mkdir(parents=True, exist_ok=True)
         args.json.write_text(json.dumps({"rows": all_rows, "summary": summaries}, indent=1))
         print(f"wrote {args.json}")
     return 0

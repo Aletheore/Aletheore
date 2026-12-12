@@ -65,24 +65,24 @@ for `--since` include the tests that changed with them? `since_check.py` reads e
 scans it, and runs `tests-for --since <commit>^`, so the diff is that commit's own change set and the scan sees the
 tree as it was at the commit.
 
-59 commits across the six development repositories (up to 10 per repository, the newest ones that changed both a
-source and a test file; marshmallow has 9 that qualify):
+60 commits across the six development repositories (the 10 newest per repository that changed both a source and a
+test file):
 
 | repo | commits | changed tests included | changed sources answered | selected / known tests | median |
 |---|---|---|---|---|---|
 | click 8.1.7 | 10 | 20/20 | 15/15 | 93% | 90% |
 | attrs 24.2.0 | 10 | 20/21 | 18/18 | 88% | 88% |
-| marshmallow 3.22.0 | 9 | 24/24 | 24/33 | 82% | 88% |
+| marshmallow 3.22.0 | 10 | 25/25 | 25/34 | 82% | 88% |
 | rich 13.9.4 | 10 | 12/12 | 13/13 | 82% | 82% |
 | chi (Go) | 10 | 14/14 | 16/16 | 23% | 17% |
 | mux (Go) | 10 | 12/12 | 15/15 | 100% | 100% |
-| **pooled** | **59** | **102/103** | **101/110** | **75%** | **88%** |
+| **pooled** | **60** | **103/104** | **102/111** | **75%** | **88%** |
 
 - **The changed-test number is weak by construction.** A test file the commit touched is in the answer through the
-  `changed-test` signal, so 102/103 says the plumbing works, not that the signal is good. The one exception is
+  `changed-test` signal, so 103/104 says the plumbing works, not that the signal is good. The one exception is
   `tests/test_mypy.yml` at attrs `f5683b85`, a YAML fixture for the mypy plugin that no path rule calls a test file.
-- **The number that can fail is the changed sources.** 101 of 110 changed source files got at least one selected
-  test, and 56 of 59 commits answer every changed source file they touched. All nine misses are marshmallow's
+- **The number that can fail is the changed sources.** 102 of 111 changed source files got at least one selected
+  test, and 57 of 60 commits answer every changed source file they touched. All nine misses are marshmallow's
   `examples/*.py`, `performance/benchmark.py` and `docs/conf.py`; no test in that repository imports them at the pin
   (`grep -rl flask_example tests/` is empty), so the answer is empty because the tests do not exist, not because the
   scan dropped them.

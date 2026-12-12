@@ -47,6 +47,8 @@ python score.py ~/dev/testsfor-bench/repos/httpx truth/httpx.json --out results/
 # 4. --since on real history: a detached worktree per commit, scanned, then diffed against its own parent
 python since_check.py ~/dev/testsfor-bench/repos/click ~/dev/testsfor-bench/repos/chi --commits 10 \
   --json ~/dev/testsfor-bench/results/since.json
+#   --timeout SECONDS bounds each scan and each tests-for call (default 900); a commit that fails or times out
+#   becomes its own error row, so one pathological commit cannot end the run
 ```
 
 ## Rules this benchmark follows
