@@ -67,6 +67,23 @@ function prepareExtension() {
   return target;
 }
 
+/**
+ * The folder VS Code opens. Generated rather than committed: the harness owns
+ * its workspace, and a one-file folder is not worth a tracked directory.
+ */
+function prepareWorkspace() {
+  const target = resolve(here, '.build', 'workspace');
+  rmSync(target, { recursive: true, force: true });
+  mkdirSync(target, { recursive: true });
+  writeFileSync(
+    resolve(target, 'sample.py'),
+    'def greet(name: str) -> str:\n'
+      + '    """Return a greeting, so the workspace has something `tests-for` could find."""\n'
+      + '    return f"Hello, {name}!"\n',
+  );
+  return target;
+}
+
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (!existsSync(resolve(EXTENSION_DIR, 'out', 'extension.js'))) {
@@ -76,7 +93,7 @@ async function main() {
 
   const extensionDevelopmentPath = prepareExtension();
   const extensionTestsPath = resolve(here, 'suite.cjs');
-  const workspace = resolve(here, 'fixture');
+  const workspace = prepareWorkspace();
   const out = resolve(args.out ?? resolve(here, '..', 'results', 'host.json'));
   const runsDir = resolve(here, '.build', 'runs');
   mkdirSync(runsDir, { recursive: true });
