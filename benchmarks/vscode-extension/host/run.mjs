@@ -22,7 +22,7 @@
 import { createRequire } from 'node:module';
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(here, '..', '..', '..');
@@ -31,6 +31,14 @@ const requireFromExtension = createRequire(resolve(EXTENSION_DIR, 'package.json'
 
 const round = (value) => Math.round(value * 100) / 100;
 
+/** A bad command line, told apart from a failed run so the exit code can differ. */
+class UsageError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'UsageError';
+  }
+}
+
 function median(values) {
   if (values.length === 0) return null;
   const sorted = [...values].sort((a, b) => a - b);
@@ -38,13 +46,22 @@ function median(values) {
   return sorted.length % 2 === 1 ? round(sorted[middle]) : round((sorted[middle - 1] + sorted[middle]) / 2);
 }
 
-function parseArgs(argv) {
+export function parseArgs(argv) {
   const args = { runs: 1, vscodeVersion: 'stable' };
   for (let i = 0; i < argv.length; i += 1) {
     const key = argv[i].replace(/^--/, '').replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
     const value = argv[i + 1];
+    // A flag at the end of the line, or followed by another flag, is a usage error.
+    if (value === undefined || value.trim() === '' || value.startsWith('--')) {
+      throw new UsageError(`--${argv[i].replace(/^--/, '')} needs a value`);
+    }
     i += 1;
     args[key] = key === 'runs' ? Number(value) : value;
+  }
+  // Checked before VS Code is launched: `--runs 0` and `--runs abc` would write
+  // a file that reads like a measurement while nothing was measured.
+  if (!Number.isInteger(args.runs) || args.runs < 1) {
+    throw new UsageError(`--runs must be a whole number of at least 1 (got ${args.runs})`);
   }
   return args;
 }
@@ -63,7 +80,13 @@ function prepareExtension() {
     resolve(target, 'package.json'),
     `${JSON.stringify({ ...manifest, activationEvents: [], main: './out/extension.js' }, null, 2)}\n`,
   );
-  symlinkSync(resolve(EXTENSION_DIR, 'out'), resolve(target, 'out'), 'dir');
+  // A junction on Windows needs no Developer Mode or elevation; elsewhere a
+  // directory symlink is the same link.
+  symlinkSync(
+    resolve(EXTENSION_DIR, 'out'),
+    resolve(target, 'out'),
+    process.platform === 'win32' ? 'junction' : 'dir',
+  );
   return target;
 }
 
@@ -160,7 +183,11 @@ async function main() {
   console.log(JSON.stringify({ ...result, samples: undefined }, null, 2));
 }
 
-main().catch((error) => {
-  console.error('HOST HARNESS FAILED:', error);
-  process.exit(1);
-});
+const invokedDirectly = process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url;
+if (invokedDirectly) {
+  main().catch((error) => {
+    console.error('HOST HARNESS FAILED:', error);
+    // 2 is a bad command line, 1 is a run that could not produce a measurement.
+    process.exit(error.name === 'UsageError' ? 2 : 1);
+  });
+}
