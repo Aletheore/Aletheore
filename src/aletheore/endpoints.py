@@ -2220,9 +2220,14 @@ def _extract_go_zero_routes(root: Node, source: bytes, rel_path: str) -> list[di
         return source[node.start_byte : node.end_byte].decode(errors="replace")
 
     def literal(node: Node) -> str | None:
-        if node.type not in ("interpreted_string_literal", "raw_string_literal"):
+        if node.type == "raw_string_literal":
+            return text(node)[1:-1]
+        if node.type != "interpreted_string_literal":
             return None
-        return "".join(text(c) for c in node.named_children if c.type.endswith("_content"))
+        try:  # the escapes Go shares with JSON (`\"`, `\\`, `\n`, `\u00e9`) are decoded; with any other (`\x41`, `\a`) the value is not read
+            return json.loads(text(node), strict=False)
+        except ValueError:
+            return None
 
     rest = None  # the name this file gives the `rest` package: an import can rename it
     for n in _walk_tree(root):

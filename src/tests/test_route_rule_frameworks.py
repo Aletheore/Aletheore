@@ -878,6 +878,15 @@ def test_go_zero_values_that_are_not_string_literals_are_not_guessed(tmp_path):
     }  # `/c` is not listed: its path is built at run time
 
 
+def test_go_zero_escapes_in_a_string_are_decoded_or_the_value_is_not_read(tmp_path):
+    routes = _go_zero_routes(tmp_path, r"""
+	server.AddRoute(rest.Route{Method: http.MethodGet, Path: "/caf\u00e9/\"new\"", Handler: a}, rest.WithPrefix("/v\u0031"))
+	server.AddRoute(rest.Route{Method: http.MethodGet, Path: "/hex\x41", Handler: b})
+	server.AddRoute(rest.Route{Method: http.MethodGet, Path: "/c", Handler: c}, rest.WithPrefix("/oct\101"))
+""")
+    assert routes == [("GET", '/c', True), ("GET", '/v1/caf\u00e9/"new"', False)]  # `/hex\x41` is not listed
+
+
 @pytest.mark.parametrize("imports,body", [
     # a `rest` package that is not go-zero's, in a file that only names go-zero's in a comment
     ('"net/http"\n\t"example.com/app/rest" // not github.com/zeromicro/go-zero/rest',

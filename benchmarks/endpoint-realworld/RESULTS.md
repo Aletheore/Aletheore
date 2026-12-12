@@ -284,6 +284,9 @@ missing in any of the ten, and no listed route is unresolved.
   from code. The one more is in the `.api` file: the contract is one route behind.
 - **xxim-server** uses go-zero for RPC only. Its HTTP side is Gin (1 route, before and now), so the reader rightly lists nothing.
 
+A string is read as Go reads it where its escapes are the ones Go shares with JSON (`\"`, `\\`, `\n`, `\u00e9`). With any other escape
+(`\x41`, `\101`, `\a`) the value is not read rather than read wrongly. No route string of the ten projects has an escape.
+
 Not read: a route whose `Path` is built at run time (datacenter registers `/:1`, `/:1/:2` and so on for its static files in a loop), the
 prefix of routes that reach `AddRoutes` through a variable (none of the ten does this), a `.api` file whose `routes.go` is not committed,
 the directory a `rest.WithFileServer` serves, and the upstream mappings of a go-zero `gateway` (they are configuration, not code).
