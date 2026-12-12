@@ -319,12 +319,27 @@ export function findingsAreStale(fileMtimeMs: number | undefined, scanMtimeMs: n
   return fileMtimeMs !== undefined && scanMtimeMs !== undefined && fileMtimeMs > scanMtimeMs;
 }
 
+/**
+ * The time findings are compared with. `air.json` is written when a scan
+ * ends, but the scan read the files earlier, so an edit made while it ran is
+ * newer than what the findings saw yet older than `air.json`. When this
+ * extension started the scan that wrote `air.json`, its start time is the
+ * honest baseline. A scan run elsewhere (the CLI) has no known start, so
+ * `air.json`'s own time is used.
+ */
+export function scanBaselineMs(startedMs: number | undefined, evidenceMtimeMs: number | undefined): number | undefined {
+  if (startedMs !== undefined && evidenceMtimeMs !== undefined && evidenceMtimeMs >= startedMs) {
+    return startedMs;
+  }
+  return evidenceMtimeMs;
+}
+
 /** The output channel lines after a refresh: the count, which scan it is from, and whether the file changed since. */
 export function findingsSummary(
   relPath: string,
   count: number,
-  scanMtimeMs: number | undefined,
   fileMtimeMs: number | undefined,
+  scanMtimeMs: number | undefined,
 ): string[] {
   const from = scanMtimeMs === undefined ? '' : ` from the scan of ${new Date(scanMtimeMs).toISOString()}`;
   const lines = [`Aletheore: ${count} finding(s) for ${relPath}${from}`];

@@ -197,14 +197,17 @@ function hasScan(repoPath: string): boolean {
   return fs.existsSync(scanEvidencePath(repoPath));
 }
 
-/** `air.json` is written when a scan finishes, so its time is the scan's. */
-function mtimeMs(file: string): number | undefined {
+/** `air.json` is written when a scan finishes, so its time is the scan's end. */
+async function mtimeMs(file: string): Promise<number | undefined> {
   try {
-    return fs.statSync(file).mtimeMs;
+    return (await fs.promises.stat(file)).mtimeMs;
   } catch {
     return undefined;
   }
 }
+
+/** When this extension last started a scan of each repository. */
+const scanStartedAt = new Map<string, number>();
 
 async function mcpFor(target: Target): Promise<McpClient> {
   if (client && clientRepo === target.repoPath && client.alive) {
@@ -336,11 +339,12 @@ async function refreshFindings(target: Target): Promise<void> {
   if (note) {
     output.appendLine(note);
   }
+  const [evidenceMtime, fileMtime] = await Promise.all([mtimeMs(scanEvidencePath(target.repoPath)), mtimeMs(target.file)]);
   const summary = model.findingsSummary(
     target.relPath,
     entries.length,
-    mtimeMs(scanEvidencePath(target.repoPath)),
-    mtimeMs(target.file),
+    fileMtime,
+    model.scanBaselineMs(scanStartedAt.get(target.repoPath), evidenceMtime),
   );
   for (const line of summary) {
     output.appendLine(line);
@@ -378,6 +382,7 @@ function scan(target: Target): Promise<void> {
 
 async function runScan(target: Target): Promise<void> {
   const executable = executableFor(target);
+  scanStartedAt.set(target.repoPath, Date.now());
   await vscode.window.withProgress(
     { location: vscode.ProgressLocation.Notification, title: 'Aletheore: scanning this repository', cancellable: false },
     async () => {

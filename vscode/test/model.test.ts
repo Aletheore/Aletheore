@@ -228,15 +228,30 @@ test('findings are stale only when the file was written after the scan finished'
 
 test('the refresh summary names the scan time and a file changed since', () => {
   const scan = Date.UTC(2026, 11, 11, 9, 30, 0);
-  assert.deepEqual(model.findingsSummary('src/app.py', 2, scan, scan - 1), [
+  assert.deepEqual(model.findingsSummary('src/app.py', 2, scan - 1, scan), [
     'Aletheore: 2 finding(s) for src/app.py from the scan of 2026-12-11T09:30:00.000Z',
   ]);
-  assert.deepEqual(model.findingsSummary('src/app.py', 0, scan, scan + 1), [
+  assert.deepEqual(model.findingsSummary('src/app.py', 0, scan + 1, scan), [
     'Aletheore: 0 finding(s) for src/app.py from the scan of 2026-12-11T09:30:00.000Z',
     'Aletheore: src/app.py changed after that scan, so findings may point at old lines. '
       + 'Run "Aletheore: Scan This Repository" to update them.',
   ]);
-  assert.deepEqual(model.findingsSummary('src/app.py', 1, undefined, scan), [
+  assert.deepEqual(model.findingsSummary('src/app.py', 1, scan, undefined), [
     'Aletheore: 1 finding(s) for src/app.py',
   ]);
+});
+
+test('an edit made while the extension\'s own scan ran counts as after the scan', () => {
+  const started = 1_000;
+  const written = 5_000;
+  // The scan that wrote air.json started at `started`: that is the baseline.
+  assert.equal(model.scanBaselineMs(started, written), started);
+  // So a file saved mid-scan (after the start, before air.json) is stale.
+  assert.equal(model.findingsAreStale(3_000, model.scanBaselineMs(started, written)), true);
+  // air.json older than the recorded start was written by an earlier scan
+  // (the recorded one failed or is still running): use air.json's own time.
+  assert.equal(model.scanBaselineMs(6_000, written), written);
+  // A scan run elsewhere has no recorded start.
+  assert.equal(model.scanBaselineMs(undefined, written), written);
+  assert.equal(model.scanBaselineMs(started, undefined), undefined);
 });
