@@ -147,6 +147,63 @@ test('concurrent get() calls for the same repository share one starting client',
   assert.equal(pool.size, 1);
 });
 
+test('a client dropped while it is still starting is not handed out', async () => {
+  let releaseStart!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    releaseStart = resolve;
+  });
+  const created: McpClientLike[] = [];
+  const pool = new McpClientPool<McpClientLike>(() => {
+    let alive = false;
+    let disposed = false;
+    const client: McpClientLike = {
+      get alive() {
+        return alive && !disposed;
+      },
+      async start() {
+        await gate;
+        alive = true;
+      },
+      dispose() {
+        disposed = true;
+      },
+    };
+    created.push(client);
+    return client;
+  });
+
+  const pending = pool.get('/ws/repo-a');
+  pool.drop('/ws/repo-a');
+  releaseStart();
+  await assert.rejects(() => pending, /disposed while starting/);
+  assert.equal(pool.size, 0);
+
+  // The next call starts a fresh client instead of reusing the dropped one.
+  const next = await pool.get('/ws/repo-a');
+  assert.equal(created.length, 2);
+  assert.equal(next.alive, true);
+});
+
+test('disposeAll while a client is starting does not hand it out', async () => {
+  let releaseStart!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    releaseStart = resolve;
+  });
+  const pool = new McpClientPool<McpClientLike>(() => ({
+    alive: false,
+    async start() {
+      await gate;
+    },
+    dispose() {},
+  }));
+
+  const pending = pool.get('/ws/repo-a');
+  pool.disposeAll();
+  releaseStart();
+  await assert.rejects(() => pending, /disposed while starting/);
+  assert.equal(pool.size, 0);
+});
+
 test('no-scan detection uses the server error code and ignores unrelated scan/evidence errors', () => {
   const structured = parseToolError(
     encode({ result: { error: "no evidence found at /repo/.aletheore/air.json", code: NO_SCAN_ERROR_CODE } }),
