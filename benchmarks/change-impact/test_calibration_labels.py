@@ -7,7 +7,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from calibration import is_fix_message, later_fix_in_file, later_fix_in_function  # noqa: E402
+from calibration import is_fix_message, later_fix_in_file, later_fix_in_function, later_fix_of_change, later_revert  # noqa: E402
 
 DAY = 86400
 
@@ -97,3 +97,70 @@ def test_a_function_git_cannot_find_is_unknown_not_false(repo):
     _commit(path, "fix: beta", 20)
 
     assert later_fix_in_function(path, first, _git(path, "rev-parse", "HEAD"), "a.py", ["no_such_function"], window_days=180) is None
+
+
+# ---- fixes traced to the change, and reverts ----
+
+def _dated(day):
+    import os
+
+    stamp = f"{1_700_000_000 + day * DAY} +0000"
+    return {**os.environ, "GIT_AUTHOR_DATE": stamp, "GIT_COMMITTER_DATE": stamp}
+
+
+def _edit(path, name, old, new):
+    (path / name).write_text((path / name).read_text().replace(old, new), encoding="utf-8")
+
+
+def test_a_fix_that_rewrites_lines_the_change_introduced_is_traced_to_it(repo):
+    path, _ = repo
+    _edit(path, "a.py", "return 1", "return 10")
+    change = _commit(path, "tweak alpha", 10)
+    _edit(path, "a.py", "return 10", "return 11")
+    _commit(path, "fix alpha result", 20)
+
+    assert later_fix_of_change(path, change, "HEAD", "a.py", window_days=180) is True
+
+
+def test_a_fix_to_other_lines_of_the_same_file_is_not_traced_to_the_change(repo):
+    path, _ = repo
+    _edit(path, "a.py", "return 1", "return 10")
+    change = _commit(path, "tweak alpha", 10)
+    _edit(path, "a.py", "return 2", "return 22")
+    _commit(path, "fix beta", 20)
+
+    assert later_fix_in_file(path, change, "HEAD", "a.py", window_days=180) is True  # the coarse label says yes
+    assert later_fix_of_change(path, change, "HEAD", "a.py", window_days=180) is False
+
+
+def test_a_traced_fix_outside_the_window_or_without_a_fix_message_does_not_count(repo):
+    path, _ = repo
+    _edit(path, "a.py", "return 1", "return 10")
+    change = _commit(path, "tweak alpha", 10)
+    _edit(path, "a.py", "return 10", "return 11")
+    _commit(path, "rework alpha", 20)
+    assert later_fix_of_change(path, change, "HEAD", "a.py", window_days=180) is False
+    _edit(path, "a.py", "return 11", "return 12")
+    _commit(path, "fix alpha again", 400)
+    assert later_fix_of_change(path, change, "HEAD", "a.py", window_days=180) is False
+
+
+def test_a_commit_that_reverts_the_change_inside_the_window_is_found(repo):
+    path, _ = repo
+    _edit(path, "b.py", "return 3", "return 30")
+    change = _commit(path, "tweak gamma", 10)
+    _git(path, "revert", "--no-edit", change, env=_dated(20))
+
+    assert later_revert(path, change, "HEAD", window_days=5) is False  # outside a short window
+    assert later_revert(path, change, "HEAD", window_days=180) is True
+
+
+def test_no_revert_or_a_revert_of_another_commit_is_not_a_revert_of_this_one(repo):
+    path, first = repo
+    _edit(path, "b.py", "return 3", "return 30")
+    change = _commit(path, "tweak gamma", 10)
+    _edit(path, "a.py", "return 1", "return 5")
+    other = _commit(path, "tweak alpha", 12)
+    _git(path, "revert", "--no-edit", other, env=_dated(20))
+
+    assert later_revert(path, change, "HEAD", window_days=180) is False
