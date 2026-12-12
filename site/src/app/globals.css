@@ -1,17 +1,20 @@
 @import "tailwindcss";
 
 @theme inline {
-  /* Dark, plain, warm. The accent is white; red is only for things that are wrong; amber is for things that need a person. */
-  --color-paper: #0F0E0B;
-  --color-raised: #17150F;
-  --color-term: #1B1912;
-  --color-ink: #F1EEE6;
-  --color-muted: #A39D8E;
-  --color-faint: #8C8676;
-  --color-line: #2B2820;
-  --color-line-strong: #3F3B2F;
-  --color-stamp: #FFFFFF;
-  --color-stamp-soft: #1F1D17;
+  /* SPIKE: colour tokens read CSS variables so the lab switcher can swap palettes live. */
+  --color-paper: var(--c-paper);
+  --color-raised: var(--c-raised);
+  --color-term: var(--c-term);
+  --color-ink: var(--c-ink);
+  --color-muted: var(--c-muted);
+  --color-faint: var(--c-faint);
+  --color-line: var(--c-line);
+  --color-line-strong: var(--c-line-strong);
+  --color-stamp: var(--c-accent);
+  --color-stamp-soft: var(--c-raised);
+  --color-accent: var(--c-accent);
+  --color-accent2: var(--c-accent2);
+  --color-on-accent: var(--c-on-accent);
   --color-success: #6FA874;
   --color-error: #E0584A;
   --color-error-soft: #2A1714;
@@ -217,6 +220,7 @@ body {
   transform-origin: 50% 85%;
   transition: transform 180ms cubic-bezier(0.23, 1, 0.32, 1);
 }
+.companion-lean { display:block; transform-origin:50% 90%; transform: rotate(var(--lean, 0deg)); transition: transform .35s cubic-bezier(.22,1,.36,1); }
 .companion-ground {
   width: 40px;
   height: 5px;
@@ -399,4 +403,151 @@ body {
 .pr-pulse { animation: pr-pulse 1.4s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) {
   .pr-scanline, .pr-row, .pr-stage, .pr-pulse { animation: none; }
+}
+
+
+/* ================= ALIVE (Ember direction) ================= */
+:root {
+  --c-paper:#120B09; --c-raised:#1C1210; --c-term:#170E0C; --c-ink:#FFF1E6; --c-muted:#BBA392; --c-faint:#9E8676;
+  --c-line:#3A2219; --c-line-strong:#573325; --c-accent:#FF6B3D; --c-accent2:#FFB020; --c-on-accent:#120B09;
+}
+
+/* Colour fields drifting behind everything. */
+body::before, body::after { content:""; position:fixed; z-index:-2; width:70vmax; height:70vmax; border-radius:50%; pointer-events:none; filter:blur(90px); }
+body::before { background:#FF4D1F; opacity:.2; top:-25vmax; left:-20vmax; animation: al-drift-a 26s ease-in-out infinite alternate; }
+body::after { background:#FFB020; opacity:.12; bottom:-30vmax; right:-20vmax; animation: al-drift-b 32s ease-in-out infinite alternate; }
+@keyframes al-drift-a { to { transform: translate(28vmax, 16vmax) scale(1.15); } }
+@keyframes al-drift-b { to { transform: translate(-26vmax, -14vmax) scale(1.2); } }
+
+/* Headline: shimmering accent words and a terminal caret that never stops blinking. */
+h1 .text-stamp { background: linear-gradient(100deg, var(--c-accent), var(--c-accent2), var(--c-accent)); background-size: 220% 100%;
+  -webkit-background-clip:text; background-clip:text; color:transparent; animation: al-shimmer 6s linear infinite; }
+h1 .text-stamp::after { content:"\2588"; margin-left:.12em; -webkit-text-fill-color: var(--c-accent2); animation: al-blink 1.05s steps(1) infinite; }
+@keyframes al-shimmer { to { background-position: -220% 0; } }
+@keyframes al-blink { 50% { opacity:0; } }
+.eyebrow { color: var(--c-accent2); }
+.live-dot { display:inline-block; width:8px; height:8px; margin-right:9px; border-radius:50%; background:var(--c-accent); box-shadow:0 0 0 0 var(--c-accent); animation: al-ping 1.8s ease-out infinite; vertical-align:middle; }
+@keyframes al-ping { 0% { box-shadow:0 0 0 0 color-mix(in srgb, var(--c-accent) 70%, transparent); } 100% { box-shadow:0 0 0 12px transparent; } }
+
+/* Scroll-in: only armed once JS runs, so nothing is ever stuck invisible. */
+html[data-alive] [data-rv] { opacity:0; transform:translateY(26px) scale(.985); transition: opacity .7s cubic-bezier(.22,1,.36,1), transform .7s cubic-bezier(.22,1,.36,1); }
+html[data-alive] [data-rv][data-rv-in] { opacity:1; transform:none; }
+html[data-alive] h2[data-rv] { clip-path: inset(0 0 0 0); }
+h2[data-rv]::after { content:""; display:block; height:3px; width:0; margin-top:14px; background:linear-gradient(90deg,var(--c-accent),var(--c-accent2)); transition: width .9s .25s cubic-bezier(.22,1,.36,1); }
+h2[data-rv][data-rv-in]::after { width:64px; }
+article h2[data-rv]::after { display:none; }
+
+/* Cards: cursor spotlight + lift. */
+main .bg-raised, main .bg-line > .bg-paper { transition: transform .25s, box-shadow .25s; }
+main .bg-raised:not(.plan-flagship):hover,
+main .bg-line > .bg-paper:hover {
+  transform: translateY(-3px);
+  background-image: radial-gradient(380px circle at var(--mx,50%) var(--my,50%), color-mix(in srgb, var(--c-accent) 17%, transparent), transparent 62%);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--c-accent) 50%, transparent), 0 22px 50px -24px color-mix(in srgb, var(--c-accent) 60%, transparent);
+}
+.aletheore-mascot { filter: drop-shadow(0 0 14px color-mix(in srgb, var(--c-accent) 55%, transparent)); }
+@keyframes al-float { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-7px); } }
+.crop-marks { animation: al-float 7s ease-in-out infinite; }
+
+/* Section divider: a line with an accent comet running along it. */
+.rule-dashed { position:relative; border-top:0; }
+.rule-dashed::before { content:""; position:absolute; left:0; right:0; top:0; height:1px; background: var(--c-line-strong); }
+.rule-dashed::after { content:""; position:absolute; left:0; right:0; top:-1px; height:3px; pointer-events:none;
+  background: linear-gradient(90deg, transparent 0 38%, var(--c-accent) 47%, var(--c-accent2) 52%, transparent 62% 100%); background-size:260% 100%; background-repeat:no-repeat;
+  animation: al-comet 5s linear infinite; }
+@keyframes al-comet { from { background-position:100% 0; } to { background-position:0% 0; } }
+
+/* Buttons: a shine sweeps across the primary action. */
+.bg-accent.text-on-accent { position:relative; overflow:hidden; }
+.bg-accent.text-on-accent::after { content:""; position:absolute; inset:0; background:linear-gradient(105deg, transparent 35%, rgba(255,255,255,.5) 50%, transparent 65%); transform:translateX(-120%); animation: al-shine 4.2s ease-in-out infinite; }
+@keyframes al-shine { 0%, 55% { transform: translateX(-120%); } 85%, 100% { transform: translateX(120%); } }
+
+/* Evidence ticker. */
+.ticker { position:relative; overflow:hidden; border-block:1px solid var(--c-line-strong); background: color-mix(in srgb, var(--c-raised) 70%, transparent);
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent); mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent); }
+.ticker-track { display:flex; width:max-content; animation: al-ticker 28s linear infinite; }
+.ticker:hover .ticker-track { animation-play-state: paused; }
+.ticker-item { display:flex; align-items:center; gap:28px; padding:18px 14px; font-family:var(--font-display); font-size:clamp(22px,3.2vw,34px); font-weight:700; letter-spacing:-.02em; white-space:nowrap; }
+.ticker-item i { font-style:normal; color:var(--c-accent2); font-size:.55em; }
+.ticker-item:nth-child(odd) span { color: var(--c-ink); }
+.ticker-item:nth-child(even) span { color: transparent; -webkit-text-stroke: 1.2px var(--c-accent); }
+@keyframes al-ticker { to { transform: translateX(-50%); } }
+
+/* Scroll-driven scenes keep their own motion: no hover lift or transitions that would fight GSAP. */
+main [data-no-fx] .bg-raised { transition: none; }
+main [data-no-fx] .bg-raised:hover { transform:none; background-image:none; box-shadow:none; }
+
+/* Hero evidence hub: a lit line travels from the core out to each link in the chain. */
+.hub-svg { display:block; width:100%; height:auto; overflow:visible; }
+.hub-top { fill:var(--c-raised); stroke:var(--c-line-strong); stroke-width:1.2; transition: fill .4s, stroke .4s; }
+.hub-left { fill:#0d0807; stroke:var(--c-line-strong); stroke-width:1; transition: fill .4s; }
+.hub-right { fill:#150d0b; stroke:var(--c-line-strong); stroke-width:1; transition: fill .4s; }
+.hub-core .hub-top { fill:#241613; stroke:var(--c-accent); stroke-width:1.5; }
+.hub-core .hub-left { fill:#140b09; stroke:var(--c-accent); } .hub-core .hub-right { fill:#1c100d; stroke:var(--c-accent); }
+.hub-line { stroke:var(--c-line-strong); stroke-width:1.2; }
+.hub-flow { fill:none; stroke:var(--c-accent); stroke-width:2.4; stroke-linecap:round; stroke-dasharray:7 7; filter:drop-shadow(0 0 5px var(--c-accent)); animation: hub-dash .5s linear infinite; }
+@keyframes hub-dash { to { stroke-dashoffset:-14; } }
+.hub-dot { fill:var(--c-accent2); filter:drop-shadow(0 0 7px var(--c-accent2)); }
+.hub-label { fill:var(--c-faint); font:600 12px var(--font-display); transition: fill .3s; }
+.hub-node--on .hub-label { fill:var(--c-ink); }
+.hub-node--on .hub-top { fill:color-mix(in srgb, var(--c-accent) 38%, var(--c-raised)); stroke:var(--c-accent); }
+.hub-node--on .hub-left { fill:color-mix(in srgb, var(--c-accent) 20%, #0d0807); stroke:var(--c-accent); }
+.hub-node--on .hub-right { fill:color-mix(in srgb, var(--c-accent) 28%, #150d0b); stroke:var(--c-accent); }
+.hub-ring { fill:none; stroke:var(--c-accent); stroke-width:1.4; opacity:0; transform-origin:240px 196px; animation: hub-ping 3.2s ease-out infinite; }
+.hub-ring--b { animation-delay:1.6s; }
+@keyframes hub-ping { 0% { opacity:.55; transform:scale(.7); } 100% { opacity:0; transform:scale(3.4); } }
+.hub-core { animation: al-float 6s ease-in-out infinite; }
+.hub-read { display:flex; flex-direction:column; align-items:center; gap:4px; margin-top:6px; min-height:58px; text-align:center; }
+.hub-read-in { display:inline-flex; align-items:baseline; gap:10px; animation: fade-up .45s cubic-bezier(.22,1,.36,1) both; }
+.hub-read-k { font:600 11.5px var(--font-display); color:var(--c-accent2); text-transform:lowercase; }
+.hub-read-v { font-size:15px; font-weight:700; color:var(--c-ink); }
+.hub-read-note { font-size:10.5px; color:var(--c-faint); }
+
+/* Walkthrough live terminal. */
+.lt-dot { display:inline-block; width:9px; height:9px; border-radius:50%; background:var(--c-line-strong); }
+.lt-dot:nth-child(1) { background:var(--c-accent); }
+.lt-dot:nth-child(2) { background:var(--c-accent2); }
+.lt-bar { height:2px; background:var(--c-line); }
+.lt-bar span { display:block; height:100%; background:linear-gradient(90deg,var(--c-accent),var(--c-accent2)); transition:width .5s ease; }
+.lt-caret { display:inline-block; width:.55em; height:1.05em; margin-left:2px; vertical-align:-0.18em; background:var(--c-accent2); animation: al-blink 1s steps(1) infinite; }
+.lt-mark { display:inline-block; width:1.4em; text-align:center; margin-right:.4em; }
+.lt-ok::before { content:"\2713"; color:var(--c-accent2); }
+.lt-spin::before { content:"\280B"; color:var(--c-accent); animation: lt-braille .8s steps(1) infinite; }
+@keyframes lt-braille { 0% { content:"\280B"; } 12% { content:"\2819"; } 25% { content:"\2839"; } 37% { content:"\2838"; } 50% { content:"\283C"; } 62% { content:"\2834"; } 75% { content:"\2826"; } 87% { content:"\2827"; } }
+
+/* Proof bars: grow in when seen, then a sheen keeps travelling along the longest one. */
+.pb-track { position:relative; display:block; height:10px; background:var(--c-line); border-radius:99px; overflow:hidden; }
+.pb-bar { position:relative; display:block; height:100%; width:0; border-radius:99px; background:linear-gradient(90deg,var(--c-accent),var(--c-accent2)); transition: width 1.5s cubic-bezier(.22,1,.36,1); overflow:hidden; }
+.pb-in .pb-bar { width:var(--w); }
+.pb-bar--dim { background:var(--c-line-strong); }
+.pb-bar--top { box-shadow:0 0 14px color-mix(in srgb, var(--c-accent) 70%, transparent); }
+.pb-bar--top::after { content:""; position:absolute; inset:0; background:linear-gradient(100deg, transparent 30%, rgba(255,255,255,.55) 50%, transparent 70%); transform:translateX(-100%); animation: al-shine 3.2s ease-in-out infinite 1.6s; }
+.ctr-flash { animation: ctr-flash .9s ease-out; }
+@keyframes ctr-flash { 0% { text-shadow:0 0 0 transparent; color:var(--c-accent2); } 35% { text-shadow:0 0 14px var(--c-accent2); } 100% { text-shadow:0 0 0 transparent; } }
+
+/* Pricing: the flagship plan carries a light that circles its border; prices roll when the interval changes. */
+@property --ang { syntax:"<angle>"; initial-value:0deg; inherits:false; }
+.plan-flagship { border:1.5px solid transparent;
+  background: linear-gradient(var(--c-raised), var(--c-raised)) padding-box, conic-gradient(from var(--ang), var(--c-accent), var(--c-accent2), transparent 40%, var(--c-accent)) border-box;
+  animation: plan-spin 5s linear infinite; box-shadow: 0 0 40px -14px color-mix(in srgb, var(--c-accent) 60%, transparent); }
+@keyframes plan-spin { to { --ang:360deg; } }
+.plan-flagship:hover { transform: translateY(-3px); }
+.price-roll { display:inline-block; animation: price-in .5s cubic-bezier(.22,1,.36,1) both; }
+@keyframes price-in { from { opacity:0; transform: translateY(14px); filter: blur(3px); } to { opacity:1; transform:none; filter:none; } }
+
+/* PR review loop (pr-reviews header). */
+.rl-line { position:relative; transition: background .25s, color .25s; }
+.rl-line--scan { background: color-mix(in srgb, var(--c-accent) 18%, transparent); box-shadow: inset 2px 0 0 var(--c-accent); }
+.rl-line--flag { background: color-mix(in srgb, var(--c-accent) 14%, transparent) !important; box-shadow: inset 2px 0 0 var(--c-accent); }
+.rl-push { color: var(--c-accent2); animation: fade-up .4s both; }
+.rl-comment { opacity:.18; transform: translateY(10px) scale(.985); transition: opacity .5s cubic-bezier(.22,1,.36,1), transform .5s cubic-bezier(.22,1,.36,1), border-color .4s, box-shadow .4s; }
+.rl-comment--on { opacity:1; transform:none; border-color: var(--c-accent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--c-accent) 40%, transparent), 0 14px 36px -18px var(--c-accent); }
+.rl-sev { color: var(--color-needs); }
+
+/* Scroll progress. */
+.al-progress { position:fixed; z-index:70; top:0; left:0; height:3px; width:100%; transform-origin:0 50%; transform:scaleX(var(--p,0)); background:linear-gradient(90deg,var(--c-accent),var(--c-accent2)); pointer-events:none; }
+
+@media (prefers-reduced-motion: reduce) {
+  body::before, body::after, h1 .text-stamp, h1 .text-stamp::after, .crop-marks, .rule-dashed::after, .bg-accent.text-on-accent::after, .ticker-track, .live-dot, .plan-flagship, .price-roll, .rl-push, .pb-bar, .pb-bar--top::after, .ctr-flash, .hub-flow, .hub-ring, .hub-core, .hub-read-in, .lt-caret, .lt-spin::before { animation: none; }
+  html[data-alive] [data-rv] { opacity:1; transform:none; transition:none; }
 }

@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { PrReviewScene } from "@/components/scenes/pr-review-scene";
+import { ReviewLoop } from "@/components/scenes/review-loop";
 import { Reveal } from "@/components/site/reveal";
 import { Testimonial } from "@/components/sections/testimonial";
 import { StatRow } from "@/components/site/stat-row";
@@ -30,14 +31,17 @@ const btn = "inline-flex min-h-11 items-center px-5 py-3 font-display text-[13.5
 export default function PrReviewsPage() {
   return (
     <>
-      <header className="mx-auto max-w-[1080px] px-8 pb-12 pt-16 md:pt-24">
+      <header className="mx-auto grid max-w-[1080px] items-center gap-10 px-8 pb-12 pt-16 md:grid-cols-[1.05fr_0.95fr] md:pt-24">
+        <div>
         <p className="eyebrow eyebrow--section mb-3">PR Reviews</p>
         <h1 className="max-w-[18ch] text-balance font-display text-[clamp(32px,5.2vw,58px)] font-bold leading-[1.05] tracking-[-0.02em]">A reviewer that shows its evidence.</h1>
         <p className="mt-5 max-w-[60ch] text-[15.5px] leading-[1.7] text-muted">Aletheore reads the whole change on every push, comments on the lines that matter, and drops the findings that do not hold up. Free for up to 20 pull requests a month on every GitHub install.</p>
         <div className="mt-7 flex flex-wrap gap-3">
-          <a href={installGitHubAppHref} className={`${btn} bg-ink font-semibold text-paper`}>Install the GitHub App</a>
-          <a href="/pricing" className={`${btn} border border-line-strong hover:border-ink`}>See pricing</a>
+          <a href={installGitHubAppHref} className={`${btn} bg-accent font-semibold text-on-accent`}>Install the GitHub App</a>
+          <a href="/pricing" className={`${btn} border border-line-strong hover:border-accent`}>See pricing</a>
         </div>
+      </div>
+        <ReviewLoop />
       </header>
 
       <Section id="proof" eyebrow="Measured on real pull requests" title="Catches about 6 in 10 known bugs, and most of what it says holds up."
@@ -105,8 +109,8 @@ export default function PrReviewsPage() {
           <h2 className="font-display text-[clamp(24px,3.2vw,34px)] font-bold leading-[1.1] tracking-[-0.015em]">Try it on your next pull request.</h2>
           <p className="mt-4 max-w-[54ch] text-[14.5px] leading-[1.7] text-muted">Install the app, open a pull request, read the comments. Prefer to start local? The CLI audit is free and open source.</p>
           <div className="mt-6 flex flex-wrap gap-3">
-            <a href={installGitHubAppHref} className={`${btn} bg-ink font-semibold text-paper`}>Install the GitHub App</a>
-            <a href={getStartedHref} className={`${btn} border border-line-strong hover:border-ink`}>Start a free audit</a>
+            <a href={installGitHubAppHref} className={`${btn} bg-accent font-semibold text-on-accent`}>Install the GitHub App</a>
+            <a href={getStartedHref} className={`${btn} border border-line-strong hover:border-accent`}>Start a free audit</a>
           </div>
         </Reveal>
       </section>

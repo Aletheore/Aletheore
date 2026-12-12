@@ -3,6 +3,7 @@ import { Geist, IBM_Plex_Mono } from "next/font/google";
 import { WebsiteCompanion } from "@/components/site/website-companion";
 import { Footer } from "@/components/site/footer";
 import { Header } from "@/components/site/header";
+import { Alive } from "@/components/site/alive";
 import "./globals.css";
 import { companionEnabled } from "@/lib/companion/enabled";
 import { siteMetadata } from "@/lib/site-metadata";
@@ -23,6 +24,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="en" data-scroll-behavior="smooth" className={`${plexMono.variable} ${geist.variable}`}>
       <body suppressHydrationWarning>
+        <Alive />
         <Header />
         <main>{children}</main>
         <Footer />

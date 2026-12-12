@@ -21,12 +21,14 @@ export default function Home() {
       <SubscribedNotice />
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(ld) }} />
       <Hero />
-      <div className="mx-auto max-w-[1080px] border-y border-dashed border-line-strong px-8 py-4">
-        <p className="flex flex-wrap items-center gap-x-5 gap-y-1 font-display text-[12px] text-muted">
-          <span className="text-faint">{home.evidenceStrip.label}</span>
-          {home.evidenceStrip.items.map((i) => (<span key={i} className="text-ink">{i}</span>))}
-        </p>
+      <div className="ticker" aria-label={`${home.evidenceStrip.label} ${home.evidenceStrip.items.join(", ")}`}>
+        <div className="ticker-track" aria-hidden="true">
+          {[0, 1, 2, 3].flatMap((k) => home.evidenceStrip.items.map((i) => (
+            <div key={`${k}-${i}`} className="ticker-item"><span>{i}</span><i>&#9670;</i></div>
+          )))}
+        </div>
       </div>
+      <p className="mx-auto max-w-[1080px] px-8 pt-3 text-center font-display text-[12px] text-faint">{home.evidenceStrip.label}</p>
       <Walkthrough />
       <ResolutionScene />
       <Surfaces />
