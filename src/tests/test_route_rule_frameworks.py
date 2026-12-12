@@ -806,6 +806,90 @@ object Server {
     assert ("/api/tags", True) in got and ("/other", False) in got
 
 
+def _go_zero_routes(tmp_path, body, imports='"net/http"\n\t"github.com/zeromicro/go-zero/rest"', name="internal/handler/routes.go"):
+    target = tmp_path / name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("package handler\n\nimport (\n\t" + imports + "\n)\n\nfunc RegisterHandlers(server *rest.Server, serverCtx *svc.ServiceContext) {\n" + body + "}\n")
+    endpoints = map_api_endpoints(tmp_path)["endpoints"]
+    assert {e["framework"] for e in endpoints} <= {"go_zero"}
+    return sorted(((e["method"], e["path"], e["unresolved"]) for e in endpoints), key=str)
+
+
+def test_go_zero_routes_goctl_writes_get_the_prefix_of_their_addroutes_call(tmp_path):
+    routes = _go_zero_routes(tmp_path, """
+	server.AddRoutes(
+		[]rest.Route{
+			{
+				Method:  http.MethodGet,
+				Path:    "/from/:name",
+				Handler: GreetHandler(serverCtx),
+			},
+		},
+	)
+
+	server.AddRoutes(
+		rest.WithMiddlewares(
+			[]rest.Middleware{serverCtx.Auth},
+			[]rest.Route{
+				{
+					Method:  http.MethodPost,
+					Path:    "/user/login",
+					Handler: user.LoginHandler(serverCtx),
+				},
+				{
+					Method:  http.MethodDelete,
+					Path:    "/user/:id",
+					Handler: user.DeleteHandler(serverCtx),
+				},
+			}...,
+		),
+		rest.WithJwt(serverCtx.Config.Auth.AccessSecret),
+		rest.WithPrefix("/usercenter/v1"),
+	)
+""")
+    assert routes == [("DELETE", "/usercenter/v1/user/:id", False), ("GET", "/from/:name", False), ("POST", "/usercenter/v1/user/login", False)]
+    handlers = {e["path"]: (e["handler"], e["line"]) for e in map_api_endpoints(tmp_path)["endpoints"]}
+    assert handlers["/usercenter/v1/user/login"] == ("user.LoginHandler", 24) and handlers["/from/:name"] == ("GreetHandler", 12)
+
+
+def test_go_zero_single_routes_a_renamed_import_and_the_path_join_of_withprefix(tmp_path):
+    # go-zero joins the prefix with Go's path.Join: one slash between the two, none at the end
+    routes = _go_zero_routes(tmp_path, """
+	server.AddRoute(zrest.Route{Method: http.MethodGet, Path: "/hello", Handler: hello})
+	server.AddRoute(zrest.Route{Method: "post", Path: `/raw/`, Handler: raw}, zrest.WithTimeout(time.Second), zrest.WithPrefix("/api/"))
+	server.AddRoutes([]zrest.Route{zrest.Route{Method: http.MethodPut, Path: "/", Handler: root}}, zrest.WithPrefix("/v2"))
+""", imports='"net/http"\n\tzrest "github.com/tal-tech/go-zero/rest"')
+    assert routes == [("GET", "/hello", False), ("POST", "/api/raw", False), ("PUT", "/v2", False)]
+
+
+def test_go_zero_values_that_are_not_string_literals_are_not_guessed(tmp_path):
+    _go_zero_routes(tmp_path, """
+	server.AddRoutes([]rest.Route{{Method: http.MethodGet, Path: "/a", Handler: a}}, rest.WithPrefix(c.Prefix))
+	server.AddRoute(rest.Route{Method: method, Path: "/b", Handler: b})
+	server.AddRoute(rest.Route{Method: http.MethodGet, Path: base + "/c", Handler: c})
+	routes := []rest.Route{{Method: http.MethodGet, Path: "/d", Handler: d}}
+	server.AddRoutes(routes, rest.WithPrefix("/v1"))
+""")
+    notes = {e["path"]: (e["method"], e["unresolved"], e["note"]) for e in map_api_endpoints(tmp_path)["endpoints"]}
+    assert notes == {
+        "/a": ("GET", True, "the rest.WithPrefix argument is not a string literal"),
+        "/b": (None, True, "the Method is not a net/http constant or a string literal"),
+        "/d": ("GET", True, "not passed to AddRoute / AddRoutes where it is written: a rest.WithPrefix of that call is not read"),
+    }  # `/c` is not listed: its path is built at run time
+
+
+@pytest.mark.parametrize("imports,body", [
+    # a `rest` package that is not go-zero's, in a file that only names go-zero's in a comment
+    ('"net/http"\n\t"example.com/app/rest" // not github.com/zeromicro/go-zero/rest',
+     '\tserver.AddRoute(rest.Route{Method: http.MethodGet, Path: "/x", Handler: x})\n'),
+    # go-zero is imported, but the literal is another package's Route
+    ('"net/http"\n\t"example.com/app/other"\n\t"github.com/zeromicro/go-zero/rest"',
+     '\tserver.AddRoute(other.Route{Method: http.MethodGet, Path: "/x", Handler: x})\n\tvar _ rest.Server\n'),
+])
+def test_a_route_literal_that_is_not_go_zeros_is_not_read_as_one(tmp_path, imports, body):
+    assert _go_zero_routes(tmp_path, body, imports=imports) == []
+
+
 def test_prolog_pascal_ada_and_vb_readers(tmp_path):
     got = _scan_files(tmp_path, {
         "server.pl": ":- use_module(library(http/http_dispatch)).\n:- http_handler(root(.), home, []).\n:- http_handler(root(users/list), list, [method(get)]).\n"

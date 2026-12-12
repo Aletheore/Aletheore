@@ -2209,6 +2209,116 @@ def _extract_go_framework_routes(root: Node, source: bytes, rel_path: str, frame
     return entries
 
 
+_GO_HTTP_METHOD_CONSTANTS = {"MethodGet": "GET", "MethodHead": "HEAD", "MethodPost": "POST", "MethodPut": "PUT", "MethodPatch": "PATCH",
+                             "MethodDelete": "DELETE", "MethodConnect": "CONNECT", "MethodOptions": "OPTIONS", "MethodTrace": "TRACE"}
+
+
+def _extract_go_zero_routes(root: Node, source: bytes, rel_path: str) -> list[dict]:
+    """Routes of go-zero: the `rest.Route{Method: .., Path: .., Handler: ..}` literals a file passes to `AddRoute` /
+    `AddRoutes` (goctl writes them to `routes.go` from the `.api` file), under the `rest.WithPrefix("/v1")` of that call."""
+    def text(node: Node) -> str:
+        return source[node.start_byte : node.end_byte].decode(errors="replace")
+
+    def literal(node: Node) -> str | None:
+        if node.type not in ("interpreted_string_literal", "raw_string_literal"):
+            return None
+        return "".join(text(c) for c in node.named_children if c.type.endswith("_content"))
+
+    rest = None  # the name this file gives the `rest` package: an import can rename it
+    for n in _walk_tree(root):
+        path_node = n.child_by_field_name("path") if n.type == "import_spec" else None
+        if path_node is not None and (literal(path_node) or "").endswith("/go-zero/rest"):
+            name = n.child_by_field_name("name")
+            rest = text(name) if name is not None else "rest"
+    if rest is None:
+        return []
+
+    def rest_member(node: Node | None, package_field: str, name_field: str) -> str | None:
+        package = node.child_by_field_name(package_field) if node is not None else None
+        name = node.child_by_field_name(name_field) if node is not None else None
+        return text(name) if package is not None and name is not None and text(package) == rest else None
+
+    def registration(node: Node) -> Node | None:
+        """The `AddRoute` / `AddRoutes` call the literal is an argument of, through `rest.WithMiddlewares(ms, routes...)`
+        and, for a `rest.Route{..}` written out as an element, through its `[]rest.Route{..}`."""
+        current = node.parent
+        while current is not None and current.type in ("argument_list", "variadic_argument", "call_expression",
+                                                       "literal_element", "literal_value", "composite_literal"):
+            func = current.child_by_field_name("function") if current.type == "call_expression" else None
+            if func is not None and func.type == "selector_expression":
+                if text(func.child_by_field_name("field")) in ("AddRoute", "AddRoutes"):
+                    return current
+                if rest_member(func, "operand", "field") not in ("WithMiddleware", "WithMiddlewares"):
+                    return None
+            elif func is not None:
+                return None
+            current = current.parent
+        return None
+
+    entries: list[dict] = []
+    for n in _walk_tree(root):
+        type_node = n.child_by_field_name("type") if n.type == "composite_literal" else None
+        body = n.child_by_field_name("body") if type_node is not None else None
+        if body is None:
+            continue
+        if type_node.type == "slice_type" and rest_member(type_node.child_by_field_name("element"), "package", "name") == "Route":
+            # `[]rest.Route{{..}, {..}}`; an element written `rest.Route{..}` is a literal of its own, met later in this walk
+            routes = [c.named_children[0] for c in body.named_children
+                      if c.type == "literal_element" and c.named_children and c.named_children[0].type == "literal_value"]
+        elif rest_member(type_node, "package", "name") == "Route":
+            routes = [body]
+        else:
+            continue
+        call = registration(n)
+        notes: list[str] = []
+        prefix = ""
+        if call is None:
+            notes.append("not passed to AddRoute / AddRoutes where it is written: a rest.WithPrefix of that call is not read")
+        else:
+            for option in call.child_by_field_name("arguments").named_children:
+                if option.type == "call_expression" and rest_member(option.child_by_field_name("function"), "operand", "field") == "WithPrefix":
+                    args = option.child_by_field_name("arguments").named_children
+                    group = literal(args[0]) if args else None
+                    if group is None:
+                        notes.append("the rest.WithPrefix argument is not a string literal")
+                    else:
+                        prefix = group
+        for route in routes:
+            fields = {}
+            for keyed in route.named_children:
+                key, value = keyed.child_by_field_name("key"), keyed.child_by_field_name("value")
+                if keyed.type == "keyed_element" and key is not None and value is not None and value.named_children:
+                    fields[text(key)] = value.named_children[0]
+            path = literal(fields["Path"]) if "Path" in fields else None
+            if path is None:
+                continue  # a path that is not a string literal is not listed, as in the Gin reader
+            method_node = fields.get("Method")
+            method = None
+            if method_node is not None and method_node.type == "selector_expression":
+                method = _GO_HTTP_METHOD_CONSTANTS.get(text(method_node.child_by_field_name("field")))
+            elif method_node is not None and literal(method_node):
+                method = literal(method_node).upper()
+            handler = fields.get("Handler")
+            if handler is not None and handler.type == "call_expression":  # `user.LoginHandler(serverCtx)` returns the handler
+                handler = handler.child_by_field_name("function")
+            route_notes = notes if method is not None else [*notes, "the Method is not a net/http constant or a string literal"]
+            if prefix:  # `WithPrefix` joins with Go's path.Join, which also drops a trailing slash
+                path = "/" + "/".join(part for part in f"{prefix}/{path}".split("/") if part)
+            entries.append(
+                {
+                    "method": method,
+                    "path": path,
+                    "framework": "go_zero",
+                    "file": rel_path,
+                    "line": route.start_point[0] + 1,
+                    "handler": text(handler) if handler is not None and handler.type in ("identifier", "selector_expression") else "unknown",
+                    "unresolved": bool(route_notes),
+                    "note": "; ".join(route_notes) or None,
+                }
+            )
+    return entries
+
+
 def _extract_gin_routes(root: Node, source: bytes, rel_path: str) -> list[dict]:
     entries: list[dict] = []
     group_prefixes = _gin_group_prefix_bindings(root, source)
@@ -6352,6 +6462,8 @@ def map_api_endpoints(
                 endpoints.extend(_apply_gin_registration_prefixes(
                     _extract_gin_routes(tree.root_node, source, rel_path), gin_registration_prefixes.get(rel_path, [])
                 ))
+            if b"go-zero/rest" in source:
+                endpoints.extend(_extract_go_zero_routes(tree.root_node, source, rel_path))
         elif suffix == ".rs":
             source = read_bytes_or_none(path)
             if source is None:

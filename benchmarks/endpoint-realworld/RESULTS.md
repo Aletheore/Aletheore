@@ -241,6 +241,53 @@ unchanged by it.
 A check that did not hold up: normalising Rails paths to start with `/` (the Rage test showed `api/items`) broke fourteen existing tests, because that
 reader deliberately emits relative paths and its consumers normalise. I reverted it and left the convention alone.
 
+### go-zero
+go-zero was not read at all. A service is described in a `.api` file, and `goctl` writes its routes to `routes.go` as struct literals, not as
+verb calls: `server.AddRoutes([]rest.Route{{Method: http.MethodGet, Path: "/from/:name", Handler: GreetHandler(serverCtx)}}, rest.WithPrefix("/v1"))`.
+A `routes.go` in the shape goctl generates for a two-route service gave 0 routes and now gives 2. The reader (`endpoints._extract_go_zero_routes`) lists a
+`rest.Route` literal that is passed to `AddRoute` or `AddRoutes`, directly or through `rest.WithMiddlewares(ms, routes...)`, under the
+`rest.WithPrefix` of that call. Its rules come from the framework's source: the fields are those of `rest.Route` (`rest/types.go`), and
+`WithPrefix` joins prefix and path with Go's `path.Join` (`rest/server.go`), so `/api/` and `/raw/` give `/api/raw`. The package is found
+by its import path: a renamed import and the older `tal-tech/go-zero` path are read, and a `rest.Route` of another package is not. A prefix
+or a method that is not a literal leaves the route unresolved. So does a literal that reaches `AddRoutes` through a variable, because the
+prefix of that call is then not read. A route whose path is not a string literal is not listed, as in the Gin reader.
+
+The ground truth is the `.api` file, which shares nothing with the reader. `python go_zero_api_spec.py` parses it on its own (the route lines
+of each `service` block, under the `prefix` of its `@server` block, which goctl writes as `path.Join("/", prefix)`) and compares method and
+path with what the scanner lists. `python rules_evidence.py go_zero` gives the grep column: every line that starts a `Path:` field with a
+string literal, in any Go file.
+
+| Project | Listed before | Listed now | In `.api` | Matched | Grep |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| zeromicro/zero-examples | 2 | 38 | 16 | 16 | 39 |
+| nivin-studio/go-zero-mall | 0 | 15 | 15 | 15 | 15 |
+| Mikaelemmmm/go-zero-looklook | 0 | 17 | 17 | 17 | 17 |
+| suyuan32/simple-admin-core | 0 | 119 | 119 | 119 | 119 |
+| feihua/zero-admin | 0 | 363 | 363 | 363 | 363 |
+| jackluo2012/datacenter | 0 | 200 | 200 | 200 | 201 |
+| zhoushuguang/lebron | 0 | 24 | 24 | 24 | 24 |
+| zhoushuguang/beyond | 0 | 8 | 4 | 4 | 8 |
+| unitedrhino/things | 180 | 179 | 179 | 179 | 179 |
+| cherish-chat/xxim-server | 1 | 0 | 0 | 0 | 2 |
+
+"Listed before" counts every route the scanner found in the project, whatever the framework; "listed now" counts the go-zero routes only,
+and what was listed before is still listed. The first two projects were read while writing the reader. The other eight were scored once
+before any of their code was read, and that first score is the row above: nothing was changed after it. No route of any `.api` file is
+missing in any of the ten, and no listed route is unresolved.
+
+- **Listed, and in no `.api` file.** zero-examples has 22 hand-written routes in examples that have no `.api` file (`http/`, `chat/`), each
+  a `rest.Route` literal. beyond commits the `routes.go` of its article service (4 routes) without the `.api` file.
+- **Counted by the grep only.** A `Path:` field of some other struct: a log configuration (zero-examples), a test fixture (datacenter),
+  two empty paths (xxim-server).
+- **things, checked a second way.** Its 180 routes before were not from code: 178 come from the `swagger.json` it commits (read as
+  `openapi`, with the note that a contract is not code) and 2 are gorilla/mux routes. All 178 contract routes are among the 179 now read
+  from code. The one more is in the `.api` file: the contract is one route behind.
+- **xxim-server** uses go-zero for RPC only. Its HTTP side is Gin (1 route, before and now), so the reader rightly lists nothing.
+
+Not read: a route whose `Path` is built at run time (datacenter registers `/:1`, `/:1/:2` and so on for its static files in a loop), the
+prefix of routes that reach `AddRoutes` through a variable (none of the ten does this), a `.api` file whose `routes.go` is not committed,
+the directory a `rest.WithFileServer` serves, and the upstream mappings of a go-zero `gateway` (they are configuration, not code).
+
 ### What is still not read
 - Every framework below the top of those rankings or not on GitHub, and the ones above that declare nothing in source.
 - Servant `NamedRoutes` records and Catalyst `:Chained` chains that live in other files; Scala (Play sird, Scalatra, Akka) mounts beyond the one-mount
