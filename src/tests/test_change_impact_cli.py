@@ -112,7 +112,10 @@ def test_the_printed_risk_line_carries_the_raw_file_risk_score(capsys):
     result = {"changed": [], "callers": {"total_found": 0, "depth_reached": 0, "depth_capped": False, "truncated": False, "callers": []},
               "importers": [], "endpoints": [], "tests": {"by_call_path": [], "candidates": [], "candidates_total": 0, "untested": []},
               "signature_changes": [], "limits": [],
-              "risk": {"level": "medium", "file_risk": {"file": "a.py", "score": 0.72}, "reasons": [], "notes": []}}
+              "risk": {"level": "medium", "file_risk": {"file": "a.py", "score": 0.72}, "reasons": [], "notes": [],
+                       "change_size": {"lines_added": 42, "band": "large", "later_traced_fix_rate": 0.172}}}
     _print_impact(result)
+    out = capsys.readouterr().out
 
-    assert "risk: medium (file risk 0.72 in a.py)" in capsys.readouterr().out
+    assert "risk: medium (file risk 0.72 in a.py)" in out
+    assert "change size: large, 42 lines added (about 17% of such changes had a later fix rewrite those lines)" in out

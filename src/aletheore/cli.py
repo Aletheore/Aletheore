@@ -3337,6 +3337,10 @@ def _print_impact(result: dict) -> None:
     risk = result["risk"]
     scored = risk.get("file_risk")
     print(f"risk: {risk['level']}" + (f" (file risk {scored['score']:.2f} in {scored['file']})" if scored else ""))
+    size = risk.get("change_size")
+    if size:
+        print(f"  change size: {size['band']}, {size['lines_added']} lines added "
+              f"(about {size['later_traced_fix_rate']:.0%} of such changes had a later fix rewrite those lines)")
     for reason in risk["reasons"]:
         print(f"  - [{reason['kind']}, {reason['tier']}] {reason['text']}")
     for note in risk.get("notes", []):

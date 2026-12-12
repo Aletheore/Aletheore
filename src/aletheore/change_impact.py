@@ -542,12 +542,17 @@ def signature_changes(repo: Path, changes: Sequence[FileChange], base_ref: str |
 # was then scored on a fresh sample of 180 other changes with the thresholds frozen: AUC 0.65 (interval 0.58 to 0.73), and 35%, 50% and
 # 69% of the low, medium and high changes were fixed again. The first version of the level scored 0.54 on a comparable sample. The severity
 # floors and the resolved-rate floor are stated judgements, not fitted: the outcome says nothing about impact.
-RISK_THRESHOLDS = {"file_risk_medium": 0.6, "file_risk_high": 0.9, "callers_medium": 20, "callers_high": 100, "resolved_rate_min": 0.5}
-RISK_CALIBRATION = ("level = the riskiest changed file's churn-and-size score banded at 0.6 and 0.9, raised by severity floors; callers add "
-                    "nothing to a later-fix prediction, so they only raise the level through the floors; the cuts were fitted on 360 changes from "
-                    "three repositories to predict a later fix within 180 days; on a fresh sample of 240 other changes the level scored AUC 0.68 "
-                    "(20% of low, 45% of medium, 63% of high were fixed again) and the raw score alone 0.76; severity floors (incompatible "
-                    "signature, observed traffic, very wide reach) are not calibrated and only raise the level")
+RISK_THRESHOLDS = {"file_risk_medium": 0.6, "file_risk_high": 0.9, "size_medium": 5, "size_large": 30, "callers_medium": 20, "callers_high": 100, "resolved_rate_min": 0.5}
+# Measured later-traced-fix rate by lines added (1,560 changes from 11 repositories): a later fix that rewrote lines this change introduced.
+CHANGE_SIZE_RATES = {"small": 0.046, "medium": 0.105, "large": 0.172}
+RISK_CALIBRATION = ("two separate signals, because they predict different outcomes and blending them was worse for both. The level (file risk "
+                    "banded at 0.6 and 0.9, plus severity floors) predicts that the file is fixed again within 180 days: cuts fitted on 360 changes from "
+                    "three repositories; on 240 fresh changes AUC 0.68 (20% of low, 45% of medium, 63% of high fixed again), and on 960 changes "
+                    "from eight other repositories the raw score alone 0.77. The change size (lines added; small under 5, large from 30) predicts "
+                    "that a later fix rewrites this change's own lines, traced by git blame: AUC 0.71 on 960 changes from eight repositories and "
+                    "0.63 on 600 held-out ones; 4.6%, 10.5% and 17.2% of small, medium and large changes were traced to a fix. Callers reached "
+                    "predict neither; severity floors (incompatible signature, observed traffic, very wide reach) are not calibrated and only "
+                    "raise the level")
 
 
 def seed_languages(seeds: Sequence[Seed]) -> list[str]:
@@ -648,8 +653,13 @@ def risk_summary(result: dict, evidence: dict) -> dict:
         notes.append("call graph coverage is thin for what this change involves (see limits); callers are likely under-reported")
     rank = {"high": 0, "medium": 1}
     reasons.sort(key=lambda r: rank[r["tier"]])
+    added = result.get("lines_added")
+    size = None
+    if added is not None:
+        band = "large" if added >= RISK_THRESHOLDS["size_large"] else "medium" if added >= RISK_THRESHOLDS["size_medium"] else "small"
+        size = {"lines_added": added, "band": band, "later_traced_fix_rate": CHANGE_SIZE_RATES[band]}
     return {"level": ("low", "medium", "high")[max(attention, floor)], "file_risk": ({"file": top[0], "score": top[1]} if top else None),
-            "reasons": reasons, "notes": notes, "thresholds": dict(RISK_THRESHOLDS), "calibration": RISK_CALIBRATION}
+            "change_size": size, "reasons": reasons, "notes": notes, "thresholds": dict(RISK_THRESHOLDS), "calibration": RISK_CALIBRATION}
 
 
 # ---------------------------------------------------------------- the orchestrator
@@ -717,7 +727,8 @@ def change_impact(evidence: dict, repo: Path, *, targets: Sequence[str] = (), ch
 
     result = {"changed": [{**asdict(s), "lines": list(s.lines) if s.lines else None} for s in seeds], "callers": walk,
               "importers": importers, "endpoints": endpoints, "tests": tests,
-              "signature_changes": signatures, "coverage": coverage, "limits": limits}
+              "signature_changes": signatures, "coverage": coverage, "limits": limits,
+              "lines_added": sum(h.new_len for c in changes for h in c.hunks) if changes is not None else None}
     if not seeds:
         result["message"] = "no changed source files in this diff, so there is nothing to trace"
     result["risk"] = risk_summary(result, evidence)

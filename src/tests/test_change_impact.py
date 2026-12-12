@@ -109,6 +109,14 @@ def test_diff_target_from_real_git_changes_reports_the_modified_symbol_and_its_c
 
     assert [(c["kind"], c["symbol"]) for c in result["changed"] if c["file"] == "app/svc.py"] == [("modified", "total")]
     assert ("app/main.py", "get_order") in _names(result)
+    assert result["lines_added"] == 1 and result["risk"]["change_size"]["band"] == "small"  # one line edited
+
+
+def test_a_symbol_target_has_no_lines_added(project):
+    _repo, evidence = project
+    result = change_impact(evidence, project[0], targets=["app/svc.py:total"])
+
+    assert result["lines_added"] is None and result["risk"]["change_size"] is None
 
 
 def test_a_diff_with_an_incompatible_signature_is_high_risk(project):

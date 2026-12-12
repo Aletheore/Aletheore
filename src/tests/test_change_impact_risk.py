@@ -35,7 +35,7 @@ def test_no_signals_is_low_with_no_reasons_and_the_thresholds_and_provenance_lis
 
     assert risk["level"] == "low" and risk["reasons"] == [] and risk["notes"] == [] and risk["file_risk"] is None
     assert risk["thresholds"]["file_risk_medium"] == 0.6 and risk["thresholds"]["file_risk_high"] == 0.9
-    assert "later fix" in risk["calibration"] and "fresh sample" in risk["calibration"]
+    assert "fixed again" in risk["calibration"] and "fresh" in risk["calibration"]
 
 
 def test_the_level_is_the_changed_files_risk_score_banded_at_the_calibrated_cuts():
@@ -195,3 +195,28 @@ def test_the_thin_coverage_note_points_to_limits_instead_of_repeating_the_warnin
 
     [note] = [n for n in risk["notes"] if "call graph" in n]
     assert coverage["warnings"][0] not in note and "only 20%" not in note and "limits" in note
+
+
+# ---- change size (a separate signal: a later fix rewriting this change's own lines) ----
+
+def test_the_change_size_is_banded_with_its_measured_rate_and_never_moves_the_level():
+    def size(lines):
+        result = {**_result(), "lines_added": lines}
+        risk = risk_summary(result, _call_graph())
+        return risk["level"], risk["change_size"]
+
+    assert size(4) == ("low", {"lines_added": 4, "band": "small", "later_traced_fix_rate": 0.046})
+    assert size(5)[1]["band"] == "medium" and size(5)[1]["later_traced_fix_rate"] == 0.105
+    assert size(29)[1]["band"] == "medium"
+    assert size(30) == ("low", {"lines_added": 30, "band": "large", "later_traced_fix_rate": 0.172})  # a large change alone leaves the level low
+
+
+def test_a_target_with_no_diff_has_no_change_size():
+    assert risk_summary(_result(), _call_graph())["change_size"] is None
+    assert risk_summary({**_result(), "lines_added": None}, _call_graph())["change_size"] is None
+
+
+def test_the_calibration_text_names_both_outcomes_and_their_separate_signals():
+    from aletheore.change_impact import RISK_CALIBRATION
+
+    assert "traced" in RISK_CALIBRATION and "lines added" in RISK_CALIBRATION

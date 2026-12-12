@@ -164,3 +164,22 @@ def test_no_revert_or_a_revert_of_another_commit_is_not_a_revert_of_this_one(rep
     _git(path, "revert", "--no-edit", other, env=_dated(20))
 
     assert later_revert(path, change, "HEAD", window_days=180) is False
+
+
+# ---- file risk from git alone ----
+
+def test_file_risk_at_a_commit_ranks_the_busier_file_higher_and_ignores_later_history(repo):
+    from label_study import file_risk_at
+
+    path, _ = repo
+    for day in (1, 2, 3):
+        _edit(path, "a.py", "return 1" if day == 1 else f"return {day - 1}0", f"return {day}0")
+        _commit(path, f"tweak {day}", day)
+    head = _git(path, "rev-parse", "HEAD")
+    before = file_risk_at(path, head)
+    for day in (4, 5, 6):
+        _edit(path, "b.py", "return 3" if day == 4 else f"return {day - 1}0", f"return {day}0")
+        _commit(path, f"later {day}", day)
+
+    assert before["a.py"] > before["b.py"]
+    assert file_risk_at(path, head) == before  # b.py's later churn is invisible at `head`

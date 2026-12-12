@@ -885,15 +885,17 @@ The answer lists, each entry with file:line evidence:
   says a test can reach the code, not that it runs the changed lines.
 - **importers** that import a changed file but were not shown to call it (the fallback for dynamic dispatch).
 - **signature changes** (diff input): functions whose parameters changed incompatibly with their callers.
-- **risk**: low, medium or high, plus the raw file risk score. The level is the higher of the riskiest changed file's churn-and-size
-  score (medium from 0.6, high from 0.9) and *severity floors*: an incompatible signature change, an endpoint with observed traffic,
-  or a very wide reach (over 20 callers is medium, over 100 high). The cuts were fitted on 360 real changes to predict "was this file
-  fixed again within 180 days". On a fresh sample of 240 other changes the level scored AUC 0.68 (0.62 to 0.74): 20%, 45% and 63% of
-  the low, medium and high changes were fixed again. The raw score alone scores 0.76, so read the number, not just the band. It is
-  weakest on cobra (0.59). Callers reached added nothing to this prediction, so they only matter through the floors, which are
-  judgement, not calibrated. Read the level as "this code tends to get fixed", mostly because it is busy; it says nothing about how bad
-  a break would be. Untested symbols and thin call-graph coverage are notes and never move the level. Details:
-  `benchmarks/change-impact/RESULTS.md`.
+- **risk**: two separate signals, because they predict different things and blending them was worse for both.
+  - **The level** (low, medium, high, plus the raw file risk score) answers "does this code tend to get fixed again?". It is the
+    riskiest changed file's churn-and-size score (medium from 0.6, high from 0.9), raised by *severity floors*: an incompatible
+    signature change, an endpoint with observed traffic, or a very wide reach (over 20 callers is medium, over 100 high). On 240 fresh
+    changes the level scored AUC 0.68 (20%, 45% and 63% of low, medium and high changes were fixed again), and the raw score alone
+    scored 0.77 on 960 changes from eight other repositories, so read the number, not just the band. Mostly this says the code is busy.
+  - **Change size** (diff input only) answers "will a later fix rewrite the lines this change adds?". It is lines added (small under 5,
+    medium, large from 30). Traced by git blame, 4.6%, 10.5% and 17.2% of small, medium and large changes were later fixed that way
+    (AUC 0.71 on 960 changes, 0.63 on 600 held out). Rare in absolute terms: most large changes are never fixed this way.
+  - Callers reached predicted neither outcome, so they matter only through the floors, which are judgement, not calibrated. Untested
+    symbols and thin call-graph coverage are notes and never move the level. Details: `benchmarks/change-impact/RESULTS.md`.
 - **coverage and limits**: the call graph's own numbers (edges, unresolved call sites, truncation, languages that failed, the share
   of call sites resolved per language) and what the answer cannot see. This is static evidence: behaviour change is not inferred,
   and a function with no callers listed may be uncalled or called in a way the graph cannot resolve.

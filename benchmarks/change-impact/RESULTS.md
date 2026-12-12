@@ -150,6 +150,36 @@ requests, 0.65 on Flask and 0.59 on cobra (raw score 0.88, 0.74, 0.68). So the r
 accurate than the previous level**; the raw score is the better predictor and is now returned with the level. Using three bands loses
 information, and I did not fit more bands to this sample because that would repeat the optimism error above.
 
+## Can a better predictor be found? (labels and change-level features)
+
+`label_study.py` is git-only (no scans). Two new labels: **a fix traced to the change** (a later fix-like commit within 180 days removed
+lines that blame attributes to this change, so a fix to other lines of the same file does not count) and **a revert**. It also tests
+change-level features: files and directories in the commit, tests in the commit, author's earlier commits in the file and repository,
+file age, days since the file last changed, lines added and deleted. The file risk score is recomputed from git alone with the engine's
+own formula (`file_risk_scores`); it tracks the scan's score closely (for example 0.9326 vs 0.9362) but differs on vendored files and renames.
+
+Sample: the 600 earlier trials (3 repositories) and 960 new ones from eight repositories in four languages (click, rich, httpx, gin,
+express, axios, sinatra, fastify; depth-3000 clones pinned in `repos2.lock`), 120 each.
+
+| Outcome (base rate) | Best signal | AUC on 960 new trials (95% interval) |
+|---|---|---|
+| fixed again, any fix in the file (51%) | file risk score | **0.77 (0.74 to 0.80)**; 0.78 on the first 600 |
+| a fix traced to this change (8.6%, 82 positives) | lines added | **0.71 (0.66 to 0.77)**; file risk only 0.60 |
+| reverted (0.8%, 8 positives) | none | too rare to say |
+
+Findings. File risk predicts the broad outcome and replicates on repositories it was not fitted on. It barely predicts the strict one.
+Lines added predicts the strict one and almost nothing for the broad one (0.53). A model fitted on the 960 and scored on the 600
+held-out trials: file risk alone 0.776 on the broad label; lines added alone 0.629 on the traced label; **adding the other signal
+lowered both** (0.777 and 0.617; with tests-in-commit and lines deleted, 0.753 and 0.605). So they ship as two signals. Commit size,
+directory spread, author experience, tests in the commit, file age and deletions showed no stable signal (AUCs 0.28 to 0.60 with
+intervals spanning chance or varying in direction between repositories). Per-repository AUC varies a lot (lines added 0.26 on httpx,
+0.92 on fastify for the traced label), so the 0.71 is an average over noisy parts.
+
+Traced-fix rate by lines added, pooled over 1,560 changes: under 5 lines 4.6% (862 changes), 5 to 29 lines 10.5% (541), 30 or more
+17.2% (157). On the held-out 600 alone the rates are lower (4%, 9%, 14%) in the same order. The cuts (5 and 30) were chosen from the 960 and
+checked against the 600 for direction only; they have not been scored on a third fresh sample. The traced label is still a proxy:
+a fix commit message is not proof of a defect, blame follows lines through moves poorly, and a bug fixed outside the window is missed.
+
 ## Limits
 
 - Three repositories, two languages, 120 trials from 95 commits; a Flask or requests commit is not a typical commit elsewhere.
