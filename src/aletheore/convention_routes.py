@@ -1,7 +1,8 @@
 """Readers for frameworks that generate routes from documented conventions or from a table, rather than one call per route.
 
 What they list is what the framework itself would register, derived from the declaration (Yii2 `yii\\rest\\UrlRule` config arrays, CakePHP
-`resources()`, Vapor route tables); each says in a note which part it could not resolve (a module-id prefix, a dynamic resource name).
+`resources()`, ThinkPHP route files, Vapor route tables); each says in a note which part it could not resolve (a module-id prefix, a
+dynamic resource name).
 Nothing here guesses: a value that is not a literal is reported unresolved.
 """
 
@@ -259,6 +260,125 @@ def extract_cakephp_routes(root: Node, source: bytes, rel_path: str) -> list[dic
             full = re.sub(r"/:(\w+)", r"/{\1}", full)
             for method in (methods or ["ANY"]):
                 entries.append(_entry("cakephp", method.upper(), full, rel_path, node, "connect", None))
+    return entries
+
+
+# ---- ThinkPHP: Route::get(), rule(), resource(), group() ----------------------------------------------------------------------
+
+_THINK_VERBS = {"get": "GET", "post": "POST", "put": "PUT", "delete": "DELETE", "patch": "PATCH", "head": "HEAD", "options": "OPTIONS",
+                "any": "ANY", "view": "GET", "redirect": "ANY"}  # think\Route registers view() as a GET rule and redirect() for every method
+_THINK_RESOURCE_ACTIONS = {  # action -> (verb, path suffix), the `$rest` table of think\Route
+    "index": ("GET", ""), "create": ("GET", "/create"), "edit": ("GET", "/{id}/edit"), "read": ("GET", "/{id}"),
+    "save": ("POST", ""), "update": ("PUT", "/{id}"), "delete": ("DELETE", "/{id}"),
+}
+
+
+def _think_path(rule: str) -> str:
+    """A ThinkPHP rule as a path: `:id` and `<id>` are a variable, `[:id]` and `<id?>` an optional one, and a trailing `$` only
+    asks for a complete match (the table of `think\\route\\RuleItem::setRule`)."""
+    rule = re.sub(r"\[:(\w+)\]|<(\w+)\?>", lambda m: "{" + (m.group(1) or m.group(2)) + "?}", rule.removesuffix("$"))
+    return re.sub(r":(\w+)|<(\w+)>", lambda m: "{" + (m.group(1) or m.group(2)) + "}", rule)
+
+
+def _think_resource_path(name: str) -> str:
+    """`blog.comment` is the comments of one blog, `blog/{blog_id}/comment` (`think\\route\\Resource::parseGroupRule`)."""
+    *parents, last = name.strip("/").split(".")
+    return "/".join([*(f"{parent}/{{{parent}_id}}" for parent in parents), last])
+
+
+def extract_thinkphp_routes(root: Node, source: bytes, rel_path: str, app: str | None = None) -> list[dict]:
+    """ThinkPHP route files: `Route::get('hello/:name', 'index/hello')` and the other verbs (`view` and `redirect` too),
+    `Route::rule('new/:id', 'News/read', 'GET|POST')` (every method without the third argument) and `Route::resource('blog', 'Blog')`
+    (the seven routes of the framework's table, narrowed by `->only([..])` / `->except([..])` or by the same keys of ThinkPHP 5's
+    options array), under the names of the enclosing `Route::group('admin', function () { .. })`. A group name, a method or an
+    action list that is not a string literal is not guessed: the route is listed unresolved. A route whose own rule is not a
+    literal is not listed. `app` names the application of a multi-app route file (`app/<name>/route/`): think-multi-app serves
+    it under `/<name>`, and each route carries a note saying that this default is assumed."""
+    entries: list[dict] = []
+
+    def literal(node: Node | None) -> str | None:
+        """The text of a string that interpolates nothing."""
+        if node is None or any(child.type != "string_content" for child in node.named_children):
+            return None
+        return _php_string(node, source)
+
+    def route_call(node: Node) -> tuple[str, list[Node]] | None:
+        call = _call_parts(node, source) if node.type == "scoped_call_expression" else None
+        return (call[1], call[2]) if call is not None and call[0].rsplit("\\", 1)[-1] == "Route" and call[2] else None
+
+    def enclosing(node: Node) -> tuple[list[str], bool]:
+        """(the path prefixes around `node`, outermost first; whether one of them is not a literal)."""
+        prefixes: list[str] = []
+        dynamic = False
+        parent = node.parent
+        while parent is not None:
+            name, args = route_call(parent) or ("", [])
+            if name == "group" and args[0].type not in ("anonymous_function", "arrow_function"):  # `group(function () {..})` names nothing
+                options = _php_array(args[0], source)  # ThinkPHP 5: `Route::group(['name' => 'blog', 'ext' => 'html'], ..)`
+                named = args[0] if options is None else _php_get(options, "name")
+                if named is not None:
+                    prefix = literal(named)
+                    dynamic = dynamic or prefix is None
+                    prefixes.append(prefix or "")
+            elif name == "resource" and (record := literal(args[0])) is not None:  # ThinkPHP 8: routes of the `$extend` closure
+                prefixes.append(_think_resource_path(record) + "/{id}")
+            parent = parent.parent
+        return list(reversed(prefixes)), dynamic
+
+    def resource_actions(node: Node, args: list[Node]) -> list[str] | None:
+        """The actions a resource registers, or None when `only` / `except` is not a list of string literals."""
+        chosen = {k: v for k, v in (_php_array(args[2], source) if len(args) > 2 else None) or [] if k in ("only", "except")}
+        while node.parent is not None and node.parent.type == "member_call_expression" and node.parent.children[0].id == node.id:
+            node = node.parent  # `Route::resource(..)->only([..])->middleware(..)`
+            link = _call_parts(node, source)
+            if link is not None and link[1] in ("only", "except") and link[2]:
+                chosen[link[1]] = link[2][0]
+        actions = list(_THINK_RESOURCE_ACTIONS)
+        for key, value in chosen.items():
+            items = _php_array(value, source)
+            listed = [literal(item) for _key, item in items] if items is not None else [None]
+            if None in listed:
+                return None
+            actions = [action for action in actions if (action in listed) == (key == "only")]
+        return actions
+
+    for node in _walk(root):
+        name, args = route_call(node) or ("", [])
+        rule = literal(args[0]) if name in _THINK_VERBS or name in ("rule", "resource") else None
+        if rule is None:
+            continue
+        prefixes, dynamic = enclosing(node)
+        target = args[1] if len(args) > 1 else None
+        handler = literal(target) or "unknown"
+        if target is not None and target.type in ("anonymous_function", "arrow_function"):
+            handler = "closure"
+        elif target is not None and target.type == "class_constant_access_expression":  # `Route::resource('cms', ArticleController::class)`
+            handler = _text(target, source)
+
+        def add(method: str | None, path: str, handler: str, unknown: str | None = None) -> None:
+            parts = [part.strip("/") for part in (app or "", *prefixes, path) if part.strip("/")]
+            notes = [f"app/{app}/route: assumes think-multi-app's default /{app} prefix" if app else None,
+                     "declared inside a Route::group whose name is not a string literal" if dynamic else None, unknown]
+            entries.append(_entry("thinkphp", method, _think_path("/" + "/".join(parts)), rel_path, node, handler,
+                                  "; ".join(n for n in notes if n) or None, dynamic or unknown is not None))
+
+        if name == "resource":
+            base = _think_resource_path(rule)
+            actions = resource_actions(node, args)
+            if actions is None:
+                add(None, base, handler, "the resource's only / except is not a list of string literals")
+            for action in actions or []:
+                verb, suffix = _THINK_RESOURCE_ACTIONS[action]
+                add(verb, base + suffix, f"{handler}/{action}")
+        elif name == "rule" and len(args) > 2:
+            methods = literal(args[2])
+            if methods is None:
+                add(None, rule, handler, "the request method is not a string literal")
+            for method in (methods or "").split("|"):
+                if method.strip():
+                    add(method.strip().upper().replace("*", "ANY"), rule, handler)
+        else:
+            add(_THINK_VERBS.get(name, "ANY"), rule, handler)
     return entries
 
 
