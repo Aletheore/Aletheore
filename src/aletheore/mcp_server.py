@@ -174,7 +174,9 @@ actual vocabulary using aletheore_list, aletheore_symbols or aletheore_locate be
 
 Use aletheore_ask once for repository-shape questions rather than walking every file. Inspect routed_to and confidence.
 On 'no clear match', continue without rephrasing the same question. Prefer direct import, symbol and source tools for
-known targets; reserve semantic retrieval for open-ended questions. When the user pastes a stack trace (frames with
+known targets; reserve semantic retrieval for open-ended questions. Before changing a function or reviewing a diff, call
+aletheore_change_impact (a FILE:SYMBOL, or diff_base "working") to see its callers, affected endpoints and tests; it lists
+what the call graph could not see and does not infer behaviour change. When the user pastes a stack trace (frames with
 file names and line numbers), call aletheore_runtime_error with it, and the commit it ran on if known, to find the functions
 it names. A frame marked inferred or weak is less certain; its note says why, for example that the code changed since the
 trace. Graph reach is resolved import reach, not proof
@@ -1657,6 +1659,25 @@ def _register_verify_citations_tool(mcp_instance: MCPServer, repo_path: Path) ->
         return _toon_result(result)
 
 
+def _register_change_impact_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
+    @mcp_instance.tool(name="aletheore_change_impact", annotations=READ_ONLY_ANNOTATIONS)
+    @_guard_evidence_read_errors
+    def aletheore_change_impact(target: str = "", diff_base: str = "", depth: int = 3, limit: int = 200) -> str:
+        """Callers, endpoints and tests a change reaches, and what the call graph could not see."""
+        from aletheore.change_impact import ImpactError, change_impact
+        from aletheore.diff_symbols import DiffError, git_changes
+
+        base = diff_base.strip()
+        ref = None if base.lower() in ("working", "head") else base
+        try:
+            changes = git_changes(repo_path, ref) if base else None
+            result = change_impact(read_evidence(repo_path), repo_path, targets=target.split(), changes=changes, base_ref=ref,
+                                   depth=max(1, min(depth, 10)), limit=max(1, min(limit, 1000)))
+        except (ImpactError, DiffError) as exc:
+            return _error_result({"error": str(exc)})
+        return _toon_result(result)
+
+
 def _register_runtime_error_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
     @mcp_instance.tool(name="aletheore_runtime_error", annotations=READ_ONLY_ANNOTATIONS)
     @_guard_evidence_read_errors
@@ -2210,6 +2231,7 @@ def build_server(
     _register_calls_tool(mcp_instance, repo_path)
     _register_verify_citations_tool(mcp_instance, repo_path)
     _register_runtime_error_tool(mcp_instance, repo_path)
+    _register_change_impact_tool(mcp_instance, repo_path)
     _register_code_evidence_tools(mcp_instance, repo_path)
 
     withheld: list[str] = []

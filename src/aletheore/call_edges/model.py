@@ -23,6 +23,9 @@ class CallGraph:
     unresolved: int = 0      # no edge and not provably external: ambiguous, untyped, dynamic
     failed_languages: list[str] = field(default_factory=list)  # languages whose extraction raised: their edges are missing
     external: int = 0        # no edge because the target is provably outside the repo (non-repo import, builtin, external type)
+    # Per extractor language (`typescript` covers JavaScript): call_sites, edges, external, unresolved. A language whose
+    # extraction raised has no row, and is in failed_languages instead.
+    by_language: dict[str, dict[str, int]] = field(default_factory=dict)
 
     def add(self, edge: CallEdge) -> None:
         self.edges.add(edge)

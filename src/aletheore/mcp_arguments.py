@@ -133,6 +133,12 @@ ARGUMENT_DESCRIPTIONS: dict[str, dict[str, str]] = {
     "aletheore_verify_citations": {
         "report_text": "The full report text; every file:line citation in it is checked against the evidence and file lengths.",
     },
+    "aletheore_change_impact": {
+        "target": "FILE or FILE:SYMBOL; several separated by spaces.",
+        "diff_base": "'working' for uncommitted changes, or a ref (BASE...HEAD).",
+        "depth": "Caller hops, 1-10.",
+        "limit": "Most callers listed, 1-1000.",
+    },
     "aletheore_runtime_error": {
         "trace": "Stack trace text as printed.",
         "commit": "Commit the crashing code was built from, if known; files changed since it are downgraded.",

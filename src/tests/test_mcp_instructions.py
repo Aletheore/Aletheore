@@ -131,6 +131,15 @@ async def test_missing_index_recovery_respects_read_network_only_permissions(tmp
 
 
 @pytest.mark.asyncio
+async def test_full_guidance_tells_the_agent_when_to_use_change_impact_and_what_it_cannot_say(tmp_path):
+    text = build_server(tmp_path).instructions
+
+    assert "aletheore_change_impact" in text
+    assert "before changing" in text.lower() and "callers" in text
+    assert "does not infer" in text  # behaviour change is not inferred
+
+
+@pytest.mark.asyncio
 async def test_full_guidance_tells_the_agent_when_to_use_the_runtime_error_tool(tmp_path):
     server = build_server(tmp_path)
 
