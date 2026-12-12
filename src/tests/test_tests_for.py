@@ -294,7 +294,7 @@ def test_since_selects_the_tests_for_every_changed_file(tmp_path: Path):
     assert "direct-import" in data["tests"][0]["signals"]
 
 
-def test_since_reports_a_changed_file_the_scan_does_not_know(tmp_path: Path):
+def test_since_reports_a_source_file_the_scan_does_not_know(tmp_path: Path):
     from aletheore.tests_for import tests_for_since_data, tests_for_since_report
 
     (tmp_path / "pkg").mkdir()
@@ -304,11 +304,59 @@ def test_since_reports_a_changed_file_the_scan_does_not_know(tmp_path: Path):
     _git(tmp_path, "add", "-A")
     _git(tmp_path, "commit", "-q", "-m", "init")
     (tmp_path / "docs.md").write_text("b\n")
+    (tmp_path / "pkg/new.py").write_text("y = 1\n")  # untracked, and still a file the answer must not lose
 
     ev = _ev({"pkg/a.py": []})
     data = tests_for_since_data(ev, tmp_path, "HEAD")
-    assert data["unscanned"] == ["docs.md"]
-    assert "not in the scan" in tests_for_since_report(ev, tmp_path, "HEAD")
+    # A source file the scan does not know is reported, because a rescan is what makes it answerable. A docs edit is
+    # not, because no rescan would ever change its answer.
+    assert data["unscanned"] == ["pkg/new.py"]
+    report = tests_for_since_report(ev, tmp_path, "HEAD")
+    assert "pkg/new.py" in report and "not in the scan" in report
+
+
+def test_since_does_not_report_a_deleted_file(tmp_path: Path):
+    from aletheore.tests_for import tests_for_since_data
+
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg/a.py").write_text("x = 1\n")
+    (tmp_path / "pkg/gone.py").write_text("z = 1\n")
+    _git(tmp_path, "init", "-q", "-b", "main")
+    _git(tmp_path, "add", "-A")
+    _git(tmp_path, "commit", "-q", "-m", "init")
+    (tmp_path / "pkg/gone.py").unlink()
+
+    data = tests_for_since_data(_ev({"pkg/a.py": []}), tmp_path, "HEAD")
+    assert data["files"] == [] and data["unscanned"] == []
+
+
+def test_since_with_only_a_docs_change_says_no_selection_is_needed(tmp_path: Path):
+    from aletheore.tests_for import tests_for_since_data, tests_for_since_report
+
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg/a.py").write_text("x = 1\n")
+    (tmp_path / "README.md").write_text("hello\n")
+    _git(tmp_path, "init", "-q", "-b", "main")
+    _git(tmp_path, "add", "-A")
+    _git(tmp_path, "commit", "-q", "-m", "init")
+    (tmp_path / "README.md").write_text("hello again\n")
+
+    ev = _ev({"pkg/a.py": []})
+    data = tests_for_since_data(ev, tmp_path, "HEAD")
+    assert data["changed"] == 1 and data["files"] == [] and data["unscanned"] == []
+    assert "none is a source file the scan covers" in tests_for_since_report(ev, tmp_path, "HEAD")
+
+
+def test_since_refuses_a_ref_that_git_would_read_as_an_option(tmp_path: Path):
+    from aletheore.tests_for import TestsForError, changed_files
+
+    (tmp_path / "a.py").write_text("x = 1\n")
+    _git(tmp_path, "init", "-q", "-b", "main")
+    _git(tmp_path, "add", "-A")
+    _git(tmp_path, "commit", "-q", "-m", "init")
+    with pytest.raises(TestsForError) as excinfo:
+        changed_files(tmp_path, "--force")
+    assert "cannot start with '-'" in str(excinfo.value)
 
 
 def test_a_changed_test_file_selects_itself(tmp_path: Path):
@@ -343,7 +391,7 @@ def test_a_test_found_only_by_the_call_path_is_listed_once(tmp_path: Path):
     cg = _cg([("tests/test_a.py", "test_it", "pkg/a.py", "run")])
     text = render_tests_for(_ev(graph, call_graph=cg), tmp_path, "pkg/a.py")
     assert "also call into pkg/a.py through a resolved call path (depth 2), all listed above." in text
-    assert text.count("tests/test_a.py") == 1
+    assert text.split("Coverage:")[0].count("tests/test_a.py") == 1
 
 
 def test_a_scan_whose_call_edge_extraction_failed_says_so(tmp_path: Path):
@@ -401,6 +449,21 @@ def test_since_reports_a_bad_ref_instead_of_a_traceback(tmp_path: Path):
     assert "git diff against 'no-such-ref' failed" in str(excinfo.value)
 
 
+def test_a_test_found_by_a_call_path_and_a_transitive_import_is_listed_once(tmp_path: Path):
+    from aletheore.tests_for import tests_for_data
+
+    graph = {"pkg/a.py": ["src/mid.py"], "src/mid.py": ["tests/test_end.py"], "tests/test_end.py": []}
+    cg = _cg([("tests/test_end.py", "test_it", "pkg/a.py", "run")])
+    ev = _ev(graph, call_graph=cg)
+    data = tests_for_data(ev, tmp_path, "pkg/a.py")
+    signals = {t["path"]: t["signals"] for t in data["tests"]}
+    # Both facts are true, so both labels are kept even though the report prints the file once.
+    assert signals["tests/test_end.py"] == ["call-path-1", "transitive-import"]
+    text = render_tests_for(ev, tmp_path, "pkg/a.py")
+    assert text.split("Coverage:")[0].count("tests/test_end.py") == 1
+    assert "reach it only through other imports" not in text
+
+
 def test_cli_since_end_to_end_and_the_depth_guard(tmp_path: Path):
     from unittest.mock import patch
 
@@ -419,7 +482,9 @@ def test_cli_since_end_to_end_and_the_depth_guard(tmp_path: Path):
     with patch("aletheore.cli.load_evidence", return_value=_ev(graph)):
         since = CliRunner().invoke(app, ["tests-for", "--since", "HEAD", "--path", str(tmp_path)])
         deep = CliRunner().invoke(app, ["tests-for", "pkg/a.py", str(tmp_path), "--call-depth", "0"])
+        both = CliRunner().invoke(app, ["tests-for", "pkg/a.py", str(tmp_path), "--since", "HEAD"])
         neither = CliRunner().invoke(app, ["tests-for"])
     assert since.exit_code == 0 and "tests/test_a.py" in since.output
     assert deep.exit_code == 1 and "--call-depth must be 1 or more" in deep.output
+    assert both.exit_code == 1 and "give a file to look up, or --since REF, not both" in both.output
     assert neither.exit_code == 1 and "give a file to look up, or --since" in neither.output

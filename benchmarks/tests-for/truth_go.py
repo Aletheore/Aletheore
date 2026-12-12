@@ -70,7 +70,14 @@ def main() -> int:
         if "|" not in line:
             continue
         directory, import_path = line.rsplit("|", 1)
-        rel = Path(directory).resolve().relative_to(repo).as_posix()
+        try:
+            rel = Path(directory).resolve().relative_to(repo).as_posix()
+        except ValueError:
+            # `go list ./...` can report a package outside the checkout (a replace directive pointing at a local
+            # path, or a symlinked module directory). Its files have no repository-relative name, so it is skipped
+            # out loud instead of crashing the run after thousands of tests have already been measured.
+            print(f"  skipped {directory}: outside the repository", flush=True)
+            continue
         packages.append((rel, import_path))
 
     truth: dict[str, set[str]] = {}

@@ -211,7 +211,7 @@ def candidate_tests(evidence: dict, target: str, repo_path: Path | None = None) 
     target = resolve_target(target, by_path, repo_path)
     if target not in by_path:
         return [], []
-    direct, transitive, naming, _ = _test_signals(modules, by_path, target, call_graph_index(evidence))
+    direct, transitive, naming, _ = _test_signals(modules, by_path, target, None)
     return _split_confidence(direct, transitive, naming)
 
 
@@ -226,9 +226,10 @@ def _signal_labels(
         labels.setdefault(path, []).append("naming")
     for path, hops in calls.items():
         labels.setdefault(path, []).append(f"call-path-{hops}")
-    # A direct importer is also reachable transitively by construction, so the low-confidence label is only for the
-    # files that signal is the whole reason for listing.
-    for path in transitive - direct - naming - set(calls):
+    # A direct importer is also reachable transitively by construction, so the low-confidence label is skipped only
+    # for the files a stronger static signal already explains. A resolved call path does not cancel this label: the
+    # test both reaches the file through other imports and calls into it, and both are true.
+    for path in transitive - direct - naming:
         labels.setdefault(path, []).append("transitive-import")
     return labels
 
@@ -349,31 +350,34 @@ def tests_for_report(
         # A file found by both an import and a call path is listed once, under the stronger signal, so the reader is
         # not asked to diff two lists by eye; the JSON keeps every signal that found each test.
         listed_above = set(high_confidence)
-        fresh = [path for path in via_calls if path not in listed_above]
+        # `fresh` already names the coverage-freshness sentence used in the footer; this list is a different thing.
+        new_calls = [path for path in via_calls if path not in listed_above]
         if high_confidence:
             lines.append("")
         elif not lines:
             lines.append(f"No test file directly imports or is named for {target}; these call into it:")
-        already = f", {len(via_calls) - len(fresh)} of them already listed above" if len(fresh) != len(via_calls) else ""
-        if fresh:
+        already = f", {len(via_calls) - len(new_calls)} of them already listed above" if len(new_calls) != len(via_calls) else ""
+        if new_calls:
             lines.append(
                 f"{len(via_calls)} test file(s) call into {target} through a resolved call path "
                 f"(depth {data['signals']['call_depth']}){already}:"
             )
-            lines.extend(fresh)
+            lines.extend(new_calls)
         else:
             lines.append(
                 f"{len(via_calls)} test file(s) also call into {target} through a resolved call path "
                 f"(depth {data['signals']['call_depth']}), all listed above."
             )
-    if lower_confidence:
+    printed = set(high_confidence) | set(via_calls)
+    lower_shown = [path for path in lower_confidence if path not in printed]
+    if lower_shown:
         if high_confidence or via_calls:
             lines.append("")
         lines.append(
-            f"{len(lower_confidence)} more test file(s) reach it only through other imports - lower confidence, "
+            f"{len(lower_shown)} more test file(s) reach it only through other imports - lower confidence, "
             "some may not actually run code from this file" + (":" if summary_only else " (see Coverage):")
         )
-        lines.extend(lower_confidence)
+        lines.extend(lower_shown)
     if summary_only:
         if blind_note:
             lines.append(blind_note)
@@ -384,11 +388,15 @@ def tests_for_report(
         if call_state == "ok"
         else f"call path not measured: {_CALL_STATE_NOTES.get(call_state, call_state)}"
     )
+    transitive_note = (
+        f"{len(lower_shown)} more reachable only transitively (shown separately above - a transitive import, often "
+        "through a package's own __init__.py, does not prove the file's code actually runs)"
+        if lower_shown
+        else "none reachable only through other imports"
+    )
     lines.append(
         f"Coverage: {data['signals']['direct_imports']} found via direct import, {data['signals']['naming']} via filename convention "
-        f"(test_{stem}, {stem}_test, {stem}.test, {stem}.spec), {call_note}, {len(lower_confidence)} more reachable only "
-        "transitively (shown separately above - a transitive import, often through a package's own __init__.py, "
-        "does not prove the file's code actually runs). Not tracked: tests that reach this file only through a "
+        f"(test_{stem}, {stem}_test, {stem}.test, {stem}.spec), {call_note}, {transitive_note}. Not tracked: tests that reach this file only through a "
         f"fixture, a dynamic import, or a parametrize id that never names it or matches its filename. {fresh}."
         + (f" {blind_note}" if blind_note else "")
     )
@@ -399,25 +407,43 @@ def changed_files(repo_path: Path, ref: str) -> list[str]:
     """Repository-relative paths changed since `ref`, committed or still in the working tree.
 
     `git diff <ref>` is used rather than `<ref>...HEAD` so uncommitted edits count too: the point of `--since` is
-    "which tests should I run for what I have changed", and a local fix is usually not committed yet.
+    "which tests should I run for what I have changed", and a local fix is usually not committed yet. Untracked
+    files are added explicitly, because `git diff` cannot see them and a brand-new file plus its new test is exactly
+    what a `--since` answer must not lose. Deleted files are left out: nothing about them can be scanned or tested.
+    `-z` keeps a path with non-ASCII characters unquoted, and a ref starting with `-` would be read as a git option,
+    so it is refused instead of producing a confusing git error.
     """
     import subprocess  # nosec B404 - fixed argument list, never a shell
 
     from aletheore.git_exec import git_executable
 
-    result = subprocess.run(  # nosec B603 - argv[0] is git_executable()'s absolute path, arguments are fixed
-        [git_executable(), "diff", "--name-only", ref],
-        cwd=repo_path,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=120,
-    )
-    if result.returncode != 0:
-        detail = (result.stderr or result.stdout or "").strip().splitlines()
-        raise TestsForError(f"git diff against {ref!r} failed{': ' + detail[0] if detail else ''}")
-    return [line.strip() for line in result.stdout.splitlines() if line.strip()]
+    if ref.startswith("-"):
+        raise TestsForError(f"a git ref cannot start with '-': {ref!r}")
+    git = git_executable()
+    commands = {
+        "diff": [git, "diff", "--name-only", "-z", "--diff-filter=ACMRTUXB", ref, "--"],
+        "ls-files": [git, "ls-files", "--others", "--exclude-standard", "-z"],
+    }
+    paths: list[str] = []
+    for verb, command in commands.items():
+        try:
+            result = subprocess.run(  # nosec B603 - argv[0] is git_executable()'s absolute path, arguments are fixed
+                command,
+                cwd=repo_path,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=120,
+            )
+        except subprocess.TimeoutExpired:
+            raise TestsForError(f"git {verb} timed out after 120s") from None
+        if result.returncode != 0:
+            detail = (result.stderr or result.stdout or "").strip().splitlines()
+            where = f"diff against {ref!r}" if verb == "diff" else verb
+            raise TestsForError(f"git {where} failed{': ' + detail[0] if detail else ''}")
+        paths.extend(path for path in result.stdout.split("\0") if path)
+    return list(dict.fromkeys(paths))
 
 
 def tests_for_since_data(
@@ -439,9 +465,14 @@ def tests_for_since_data(
     scanned: list[str] = []
     unscanned: list[str] = []
     selected: dict[str, dict] = {}
-    for path in changed_files(repo_path, ref):
+    paths = changed_files(repo_path, ref)
+    for path in paths:
         if path not in by_path:
-            unscanned.append(path)
+            # A changed file with a source extension the scan does not know is worth reporting, because a rescan is
+            # what makes it answerable. A file no extractor would ever read (README, .gitignore, a lockfile) is not:
+            # telling the reader to rescan after a docs edit is a call to action that cannot change the answer.
+            if language_for(path):
+                unscanned.append(path)
             continue
         scanned.append(path)
         if _is_test_path(path):
@@ -461,6 +492,7 @@ def tests_for_since_data(
     suite = sorted(p for p in by_path if _is_test_path(p))
     return {
         "since": ref,
+        "changed": len(paths),
         "files": scanned,
         "unscanned": unscanned,
         "tests": [
@@ -482,12 +514,18 @@ def tests_for_since_report(
 ) -> str:
     """Report the tests that cover the files changed since `ref`; summary_only drops the per-test provenance."""
     data = tests_for_since_data(evidence, repo_path, ref, call_depth=call_depth, graph=graph)
-    if not data["files"] and not data["unscanned"]:
+    if not data["changed"]:
         return f"No file changed since {ref!r}."
+    total = data["changed"]
+    if not data["files"] and not data["unscanned"]:
+        # Something changed, but nothing a test selection could act on: say the fact instead of "no file changed".
+        return (
+            f"{total} file(s) changed since {ref!r}; none is a source file the scan covers, "
+            "so no test selection is needed."
+        )
     suite = data["suite"]
     share = f"{suite['selected'] * 100 // suite['test_files_known']}% of the {suite['test_files_known']} test file(s) in the scan" if suite["test_files_known"] else "no test files in the scan"
-    total = len(data["files"]) + len(data["unscanned"])
-    where = f" ({len(data['files'])} in the scan)" if data["unscanned"] else ""
+    where = f" ({len(data['files'])} in the scan)" if len(data["files"]) != total else ""
     lines = [
         f"{total} file(s) changed since {data['since']}{where}; {suite['selected']} test file(s) cover them "
         f"({share}):"

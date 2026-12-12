@@ -3461,6 +3461,8 @@ def tests_for(
         depth = DEFAULT_CALL_DEPTH if call_depth is None else call_depth
         if depth < 1:
             raise TestsForError("--call-depth must be 1 or more")
+        if file and since:
+            raise TestsForError("give a file to look up, or --since REF, not both")
         graph = call_graph_index(evidence)
         if since:
             if as_json:
