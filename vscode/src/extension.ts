@@ -6,13 +6,22 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { AletheoreCliError, Executable, resolveExecutable, runJson, runText, UntrustedWorkspaceError } from './cli';
-import { AletheoreNotFoundError, McpClient, McpToolError, McpTransportError } from './mcp';
+import {
+  AletheoreNotFoundError,
+  isNoScanToolError,
+  McpClient,
+  McpClientPool,
+  McpToolError,
+  McpTransportError,
+} from './mcp';
 import * as model from './model';
 
 let output: vscode.OutputChannel;
 let diagnostics: vscode.DiagnosticCollection;
-let client: McpClient | undefined;
-let clientRepo: string | undefined;
+const clients = new McpClientPool<McpClient>((repoPath) => {
+  const executable = resolveExecutable(repoPath, configuredExecutable(), { trusted: vscode.workspace.isTrusted });
+  return new McpClient({ command: executable.command, args: [...executable.args, 'mcp'], repoPath });
+});
 
 interface Target {
   folder: vscode.WorkspaceFolder;
@@ -24,7 +33,16 @@ interface Target {
 export function activate(context: vscode.ExtensionContext): void {
   output = vscode.window.createOutputChannel('Aletheore');
   diagnostics = vscode.languages.createDiagnosticCollection('aletheore');
-  context.subscriptions.push(output, diagnostics, { dispose: () => disposeClient() });
+  context.subscriptions.push(
+    output,
+    diagnostics,
+    { dispose: () => clients.disposeAll() },
+    vscode.workspace.onDidChangeWorkspaceFolders((event) => {
+      for (const folder of event.removed) {
+        clients.drop(folder.uri.fsPath);
+      }
+    }),
+  );
 
   const register = (id: string, handler: (target: Target) => Promise<void>) =>
     context.subscriptions.push(
@@ -166,7 +184,7 @@ function maybeScanOnOpen(target: Target | undefined): void {
 }
 
 export function deactivate(): void {
-  disposeClient();
+  clients.disposeAll();
 }
 
 function configuredExecutable(): string {
@@ -209,32 +227,7 @@ function hasScan(repoPath: string): boolean {
 }
 
 async function mcpFor(target: Target): Promise<McpClient> {
-  if (client && clientRepo === target.repoPath && client.alive) {
-    await client.start();
-    return client;
-  }
-  disposeClient();
-  const executable = executableFor(target);
-  const fresh = new McpClient({ command: executable.command, args: [...executable.args, 'mcp'], repoPath: target.repoPath });
-  client = fresh;
-  clientRepo = target.repoPath;
-  try {
-    await fresh.start();
-  } catch (error) {
-    // A failed start (missing CLI, handshake timeout) must not be cached: drop
-    // the client so the next command spawns a new one.
-    if (client === fresh) {
-      disposeClient();
-    }
-    throw error;
-  }
-  return fresh;
-}
-
-function disposeClient(): void {
-  client?.dispose();
-  client = undefined;
-  clientRepo = undefined;
+  return clients.get(target.repoPath);
 }
 
 async function tool<T>(target: Target, name: string, args: Record<string, unknown>): Promise<T> {
@@ -243,16 +236,15 @@ async function tool<T>(target: Target, name: string, args: Record<string, unknow
     return await mcp.callTool<T>(name, args);
   } catch (error) {
     if (error instanceof McpTransportError) {
-      // The connection broke: replace this client, but only if it is still the
-      // shared one, so a concurrent command's fresh client is left alone.
-      if (client === mcp) {
-        disposeClient();
-      }
+      // The connection broke: replace this repository's client, but only if it
+      // is still the pooled one, so a concurrent command's fresh client is left
+      // alone.
+      clients.drop(target.repoPath, mcp);
       throw error;
     }
-    if (error instanceof McpToolError && /evidence|scan/i.test(error.message)) {
+    if (isNoScanToolError(error)) {
       // A tool that needs evidence on a repository without a scan is not a
-      // crash: point at the scan command. The server is healthy, so the shared
+      // crash: point at the scan command. The server is healthy, so the pooled
       // client and any concurrent requests on it are kept.
       throw new NoScanError();
     }

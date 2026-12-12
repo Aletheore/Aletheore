@@ -5,7 +5,16 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { encode } from '@toon-format/toon';
-import { decodeToolText } from '../src/mcp';
+import {
+  decodeToolText,
+  isNoScanToolError,
+  McpClientLike,
+  McpClientPool,
+  McpToolError,
+  McpTransportError,
+  NO_SCAN_ERROR_CODE,
+  parseToolError,
+} from '../src/mcp';
 
 test('a wrapped result is unwrapped', () => {
   const text = encode({ result: { target: 'src/a.py', callers: [], callees: [] } });
@@ -30,4 +39,200 @@ test('the shape the server returns for imported_by decodes to a path list', () =
     'src/aletheore/shield/guard_evidence.py',
     'src/aletheore/tool_router.py',
   ]);
+});
+
+class FakeClient implements McpClientLike {
+  alive = true;
+  disposed = 0;
+  starts = 0;
+
+  constructor(
+    readonly repoPath: string,
+    private readonly failStart?: Error,
+  ) {}
+
+  async start(): Promise<void> {
+    this.starts += 1;
+    if (this.failStart) {
+      this.alive = false;
+      throw this.failStart;
+    }
+  }
+
+  dispose(): void {
+    this.alive = false;
+    this.disposed += 1;
+  }
+}
+
+test('two repositories keep separate live clients in the pool', async () => {
+  const created: FakeClient[] = [];
+  const pool = new McpClientPool<FakeClient>((repoPath) => {
+    const client = new FakeClient(repoPath);
+    created.push(client);
+    return client;
+  });
+
+  const a1 = await pool.get('/ws/repo-a');
+  const b1 = await pool.get('/ws/repo-b');
+  const a2 = await pool.get('/ws/repo-a');
+
+  assert.equal(created.length, 2);
+  assert.equal(a1, a2);
+  assert.notEqual(a1, b1);
+  assert.equal(a1.alive, true);
+  assert.equal(b1.alive, true);
+  assert.equal(a1.disposed, 0);
+  assert.equal(b1.disposed, 0);
+  assert.equal(pool.size, 2);
+
+  // Closing one workspace folder disposes only that repository's server.
+  pool.drop('/ws/repo-a');
+  assert.equal(a1.disposed, 1);
+  assert.equal(b1.alive, true);
+  assert.equal(b1.disposed, 0);
+  assert.equal(pool.size, 1);
+
+  // Deactivating disposes the remaining clients.
+  pool.disposeAll();
+  assert.equal(b1.disposed, 1);
+  assert.equal(pool.size, 0);
+});
+
+test('a failed start drops only that repository client and leaves others alive', async () => {
+  const pool = new McpClientPool<FakeClient>((repoPath) =>
+    repoPath === '/ws/bad' ? new FakeClient(repoPath, new Error('spawn failed')) : new FakeClient(repoPath),
+  );
+
+  const ok = await pool.get('/ws/ok');
+  await assert.rejects(() => pool.get('/ws/bad'), /spawn failed/);
+
+  assert.equal(ok.alive, true);
+  assert.equal(ok.disposed, 0);
+  assert.equal(pool.size, 1);
+});
+
+test('concurrent get() calls for the same repository share one starting client', async () => {
+  let created = 0;
+  let releaseStart!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    releaseStart = resolve;
+  });
+
+  const pool = new McpClientPool<McpClientLike>(() => {
+    created += 1;
+    let alive = false;
+    return {
+      get alive() {
+        return alive;
+      },
+      async start() {
+        await gate;
+        alive = true;
+      },
+      dispose() {
+        alive = false;
+      },
+    };
+  });
+
+  const p1 = pool.get('/ws/repo-a');
+  const p2 = pool.get('/ws/repo-a');
+  releaseStart();
+  const [c1, c2] = await Promise.all([p1, p2]);
+
+  assert.equal(created, 1);
+  assert.equal(c1, c2);
+  assert.equal(c1.alive, true);
+  assert.equal(pool.size, 1);
+});
+
+test('a client dropped while it is still starting is not handed out', async () => {
+  let releaseStart!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    releaseStart = resolve;
+  });
+  const created: McpClientLike[] = [];
+  const pool = new McpClientPool<McpClientLike>(() => {
+    let alive = false;
+    let disposed = false;
+    const client: McpClientLike = {
+      get alive() {
+        return alive && !disposed;
+      },
+      async start() {
+        await gate;
+        alive = true;
+      },
+      dispose() {
+        disposed = true;
+      },
+    };
+    created.push(client);
+    return client;
+  });
+
+  const pending = pool.get('/ws/repo-a');
+  pool.drop('/ws/repo-a');
+  releaseStart();
+  await assert.rejects(() => pending, /disposed while starting/);
+  assert.equal(pool.size, 0);
+
+  // The next call starts a fresh client instead of reusing the dropped one.
+  const next = await pool.get('/ws/repo-a');
+  assert.equal(created.length, 2);
+  assert.equal(next.alive, true);
+});
+
+test('disposeAll while a client is starting does not hand it out', async () => {
+  let releaseStart!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    releaseStart = resolve;
+  });
+  const pool = new McpClientPool<McpClientLike>(() => ({
+    alive: false,
+    async start() {
+      await gate;
+    },
+    dispose() {},
+  }));
+
+  const pending = pool.get('/ws/repo-a');
+  pool.disposeAll();
+  releaseStart();
+  await assert.rejects(() => pending, /disposed while starting/);
+  assert.equal(pool.size, 0);
+});
+
+test('no-scan detection uses the server error code and ignores unrelated scan/evidence errors', () => {
+  const structured = parseToolError(
+    encode({ result: { error: "no evidence found at /repo/.aletheore/air.json", code: NO_SCAN_ERROR_CODE } }),
+    'fallback',
+  );
+  assert.equal(structured.code, NO_SCAN_ERROR_CODE);
+  assert.equal(isNoScanToolError(structured), true);
+
+  // Legacy server without structured `code`, matching the exact read_evidence() prefix.
+  const legacy = parseToolError(
+    encode({ result: { error: "no evidence found at /repo/.aletheore/air.json - ask the user/operator to run 'aletheore scan /repo' first" } }),
+    'fallback',
+  );
+  assert.equal(legacy.code, undefined);
+  assert.equal(isNoScanToolError(legacy), true);
+
+  // Unrelated server errors that happen to mention "scan" or "evidence" must NOT match.
+  const malformed = parseToolError(
+    encode({ result: { error: 'malformed evidence file at /repo/.aletheore/air.json' } }),
+    'fallback',
+  );
+  assert.equal(isNoScanToolError(malformed), false);
+
+  const otherScanError = new McpToolError('scan subprocess failed: permission denied');
+  assert.equal(isNoScanToolError(otherScanError), false);
+
+  const otherCode = new McpToolError('no evidence found at /repo/.aletheore/air.json', 'malformed_evidence');
+  assert.equal(isNoScanToolError(otherCode), false);
+
+  const transport = new McpTransportError('no evidence found at /repo/.aletheore/air.json');
+  assert.equal(isNoScanToolError(transport), false);
 });
