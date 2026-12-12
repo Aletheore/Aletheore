@@ -77,11 +77,14 @@ test('a run on another platform or VS Code build is refused, not compared', () =
   }
 });
 
-test('two files that both lack the platform or the build are not taken for the same host', () => {
+test('two files that both name no platform or no build are not taken for the same host', () => {
   for (const key of ['platform', 'vscodeVersion']) {
-    const { [key]: _, ...unnamed } = measurement(88.83, 194.61);
-    assert.throws(() => evaluateHostGate(unnamed, unnamed), new RegExp(`recorded with ${key} undefined`));
-    assert.throws(() => hostBaseline([unnamed, unnamed]), new RegExp(`must state the same ${key}`));
+    // Missing, blank, and values that are equal without being a name.
+    for (const value of [undefined, '', '  ', null, 123]) {
+      const unnamed = { ...measurement(88.83, 194.61), [key]: value };
+      assert.throws(() => evaluateHostGate(unnamed, unnamed), new RegExp(`recorded with ${key} `), `${key}: ${value}`);
+      assert.throws(() => hostBaseline([unnamed, unnamed]), new RegExp(`must state the same ${key}`), `${key}: ${value}`);
+    }
   }
 });
 

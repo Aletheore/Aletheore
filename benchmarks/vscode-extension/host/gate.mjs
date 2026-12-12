@@ -40,6 +40,8 @@ export const HOST_LIMITS = {
 const SAME_HOST = ['platform', 'vscodeVersion'];
 
 const round = (value) => Math.round(value * 100) / 100;
+/** A platform or a build the file names: a blank or a number names none. */
+const isNamed = (value) => typeof value === 'string' && value.trim() !== '';
 /** A p50 the harness can have measured: neither an activation nor an RSS is 0. */
 const isMeasured = (value) => typeof value === 'number' && Number.isFinite(value) && value > 0;
 
@@ -55,8 +57,8 @@ export function evaluateHostGate(measured, baseline, limits = HOST_LIMITS) {
 
   for (const key of SAME_HOST) {
     // Not a regression: the two numbers are of different hosts. Two files
-    // that both lack the key are not known to be of the same one.
-    if (typeof baseline?.[key] !== 'string' || measured?.[key] !== baseline[key]) {
+    // that both name none are not known to be of the same one.
+    if (!isNamed(baseline?.[key]) || measured?.[key] !== baseline[key]) {
       throw new Error(
         `the baseline was recorded with ${key} ${baseline?.[key]} and this run has ${measured?.[key]}; `
           + 'record a baseline for this host with --write-baseline',
@@ -110,7 +112,7 @@ export function hostBaseline(measurements) {
   const [first] = measurements;
   const baseline = {};
   for (const key of SAME_HOST) {
-    if (typeof first?.[key] !== 'string' || measurements.some((measurement) => measurement?.[key] !== first[key])) {
+    if (!isNamed(first?.[key]) || measurements.some((measurement) => measurement?.[key] !== first[key])) {
       throw new Error(`every measurement must state the same ${key}; a baseline is for one host`);
     }
     baseline[key] = first[key];
