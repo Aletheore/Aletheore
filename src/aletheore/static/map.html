@@ -5,9 +5,9 @@
 <body id="app">
 <header>
   <a class="brand" href="/"><img src="/favicon.ico" alt="" width="22" height="22">Aletheore</a>
-  <div class="search" title="Search arrives in a later release">⌕ Search subsystems, files, functions, endpoints…</div>
+  <div class="search" title="Search is coming in a later task">⌕ Search subsystems, files, functions, endpoints…</div>
   <div class="seg" id="lens" title="Colour the map by"><button data-lens="risk">Risk</button><button data-lens="hot">Hotspots</button><button data-lens="dead">Dead code</button><button data-lens="endpoints">Endpoints</button></div>
-  <span class="note" id="lensnote"></span>
+  <span id="lensnote"></span>
   <label class="check"><input type="checkbox" id="tests"> Show tests &amp; benchmarks</label>
   <div class="sp"></div>
   <span class="pill" id="scan"></span>
@@ -18,7 +18,7 @@
   <h6>Evidence</h6><a href="/classic#security">Security</a><a href="/classic#licenses">Licenses</a><a href="/classic#git">Git activity</a>
   <h6>Other</h6><a href="/classic">Classic dashboard</a>
 </nav>
-<main id="main"><div class="crumbs" id="crumbs"><b>Map</b></div><div class="hint" id="hint"></div><div id="stage"></div></main>
+<main id="main"><div class="crumbs" id="crumbs"><b>Map</b></div><div class="hint" id="hint"></div><div class="lensdesc" id="lensdesc"><i></i><em>none</em><em>most</em><span></span></div><div id="stage"></div></main>
 <aside id="side"></aside>
 <div class="bottom" id="bar" style="display:none"><b id="bsel"></b>
   <button data-mode="breaks" class="on">↑ Affected if this changes</button><button data-mode="depends_on">↓ What this depends on</button><span id="bcnt"></span></div>

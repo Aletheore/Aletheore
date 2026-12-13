@@ -37,13 +37,31 @@
   // ---------------------------------------------------------------- map view
   function position(node) { return { x: node.col * (CARD_W + GAP_X), y: node.row * (CARD_H + GAP_Y) }; }
 
+  const LENS_HELP = {
+    risk: "Risk blends secrets (weighted most), churn and dead code into one score. Darker bar = riskier subsystem.",
+    hot: "Hotspots = how often the files changed in git history (churn). Darker bar = changed more, so likelier to break again.",
+    dead: "Dead code = functions and modules nothing else references. Darker bar = more unused code to remove.",
+    endpoints: "Endpoints = HTTP routes the scan found. Darker bar = more of your public surface lives here.",
+  };
+
+  // The lens's own signal leads in its colour; everything else is quiet grey so one lens reads as one thing.
   function badges(n) {
-    const out = [];
-    if (n.secrets) out.push(`<span class="tag r">${n.secrets} secret${n.secrets > 1 ? "s" : ""}</span>`);
-    if (n.churn > 400) out.push(`<span class="tag a">hot · ${n.churn}</span>`);
-    if (n.endpoints) out.push(`<span class="tag">${n.endpoints} endpoints</span>`);
-    if (n.dead) out.push(`<span class="tag">${n.dead} dead</span>`);
-    if (!n.secrets && !n.dead && n.churn <= 400 && !n.endpoints) out.push('<span class="tag g">quiet</span>');
+    const own = {
+      risk: [n.secrets ? `${n.secrets} secret${n.secrets > 1 ? "s" : ""}` : "", n.dead ? `${n.dead} dead` : ""],
+      hot: [n.churn ? `churn ${n.churn}` : ""],
+      dead: [n.dead ? `${n.dead} dead` : ""],
+      endpoints: [n.endpoints ? `${n.endpoints} endpoint${n.endpoints > 1 ? "s" : ""}` : ""],
+    }[state.lens].filter(Boolean);
+    const mine = new Set(own);
+    const all = [
+      n.secrets ? `${n.secrets} secret${n.secrets > 1 ? "s" : ""}` : "",
+      n.churn ? `churn ${n.churn}` : "",
+      n.dead ? `${n.dead} dead` : "",
+      n.endpoints ? `${n.endpoints} endpoint${n.endpoints > 1 ? "s" : ""}` : "",
+    ].filter(Boolean);
+    const out = own.map((t) => `<span class="tag lens">${t}</span>`);
+    if (!own.length) out.push(`<span class="tag g">none</span>`);
+    all.filter((t) => !mine.has(t)).forEach((t) => out.push(`<span class="tag">${t}</span>`));
     out.push(`<span class="tag">${n.funcs} fns</span>`);
     return out.join("");
   }
@@ -88,6 +106,10 @@
     document.querySelectorAll("#lens button").forEach((b) => b.classList.toggle("on", b.dataset.lens === state.lens));
     const lens = state.data && state.data.lens;
     $("#lensnote").textContent = lens && !lens.available ? lens.reason : "";
+    const box = $("#lensdesc");
+    box.style.display = state.view === "map" ? "" : "none";
+    box.querySelector("span").textContent = LENS_HELP[state.lens];
+    box.querySelector("i").style.background = `linear-gradient(90deg,#c9ced8,rgba(${LENS_HUE[state.lens]},1))`;
   }
 
   function renderMap() {

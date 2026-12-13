@@ -65,3 +65,7 @@ body.collapsed .bottom{left:calc(168px + (100vw - 168px) / 2);max-width:calc(100
 .seg button:last-child{border-right:0}.seg button:hover{color:var(--ink)}
 .seg button.on{background:var(--accent);color:#fff}
 #lensnote{font-size:12px;color:var(--mute)}
+.lensdesc{display:flex;align-items:center;gap:8px;margin:2px 0 14px;font-size:12px;color:var(--mute)}
+.lensdesc i{order:1;width:90px;height:8px;border-radius:4px}.lensdesc em{font-style:normal;font-size:11px}
+.lensdesc em:nth-of-type(1){order:0}.lensdesc em:nth-of-type(2){order:2}.lensdesc span{order:3;color:var(--ink);margin-left:6px}
+.tag.lens{font-weight:600;color:var(--ink);border-color:#9aa3b2;background:#fff}
