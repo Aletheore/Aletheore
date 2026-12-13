@@ -39,7 +39,7 @@ _DJANGO_ROUTE_FUNCS = {"path", "re_path", "url"}  # url() is the pre-2.0 spellin
 _EXPRESS_ROUTE_METHODS = {"get", "post", "put", "delete", "del", "patch", "all"}
 _GO_HANDLE_FIELDS = {"HandleFunc", "Handle"}
 _HTTP_METHODS = {"GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"}
-_GIN_VERB_METHODS = {"GET", "POST", "PUT", "DELETE", "PATCH"}
+_GIN_VERB_METHODS = {"GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"}
 _RUST_COMBINATOR_METHODS = {"get", "post", "put", "delete", "patch"}
 _SPRING_VERB_ANNOTATIONS = {
     "GetMapping": "GET",
@@ -1982,7 +1982,10 @@ def _extract_go_net_http_routes(root: Node, source: bytes, rel_path: str) -> lis
                             args = n.child_by_field_name("arguments")
                             if args is not None:
                                 named = args.named_children
-                                if named and named[0].type == "interpreted_string_literal":
+                                # `Handle("GET", "/p", h)`: net/http's second argument is a handler, never a string
+                                if named and named[0].type == "interpreted_string_literal" and not (
+                                    len(named) > 1 and named[1].type == "interpreted_string_literal"
+                                ):
                                     raw_path = _go_string_literal_text(named[0], source)
                                     method, path = _split_go_pattern(raw_path)
                                     handler = _go_handler_name(named, source)
@@ -2220,14 +2223,19 @@ def _extract_gin_routes(root: Node, source: bytes, rel_path: str) -> list[dict]:
                 field = func.child_by_field_name("field")
                 if field is not None:
                     field_name = source[field.start_byte : field.end_byte].decode(errors="replace")
-                    if field_name in _GIN_VERB_METHODS or field_name == "Any":
+                    if field_name in _GIN_VERB_METHODS or field_name in ("Any", "Handle"):
                         args = n.child_by_field_name("arguments")
                         if args is not None:
                             named = args.named_children
+                            method = "ANY" if field_name == "Any" else field_name
+                            if field_name == "Handle":  # Handle("GET", "/p", h): the method comes first
+                                if len(named) < 2 or named[0].type != "interpreted_string_literal":
+                                    continue
+                                method = _go_string_literal_text(named[0], source).upper()
+                                named = named[1:]
                             if named and named[0].type == "interpreted_string_literal":
                                 path = _go_string_literal_text(named[0], source)
                                 handler = _go_handler_name(named, source)
-                                method = "ANY" if field_name == "Any" else field_name
                                 operand = func.child_by_field_name("operand")
                                 receiver_name = (
                                     source[operand.start_byte : operand.end_byte].decode(errors="replace")

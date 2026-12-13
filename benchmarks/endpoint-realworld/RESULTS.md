@@ -248,6 +248,49 @@ reader deliberately emits relative paths and its consumers normalise. I reverted
 - Languages with no web-framework reader: COBOL, Fortran, shell, assembly.
 - Routes only a running service knows: those need traces (`aletheore ingest-traces`) or a route dump.
 
+## Gin routes beyond the five verb methods
+
+This is not a new framework. The Gin reader read `GET`, `POST`, `PUT`, `DELETE`, `PATCH` and `Any`, and Gin's router has three more ways to
+register a route:
+
+- `r.HEAD("/metrics", h)` and `r.OPTIONS("/*any", h)`: dropped.
+- `r.Handle("PROPFIND", "/dav/*path", h)`, the method first: dropped by the Gin reader, and read by the net/http matcher (which also runs on
+  Gin files) as a route whose path is the method, `ANY PROPFIND`.
+
+The Gin reader now reads `HEAD`, `OPTIONS` and `Handle` with the method as a string literal. The net/http matcher skips a `Handle` call
+whose second argument is a string: net/http and gorilla/mux take `Handle(pattern, handler)`, and a handler is never a string.
+
+`python gin_route_methods.py` greps the files that import Gin for those calls, without the scanner and outside comments, and looks each
+call up in the scanner's output by file, line and method. `as method` counts the routes whose path is only an upper-case word. "Before" is
+the scanner of `master`, run through `--src`.
+
+| Project | Routes listed, before → now | Calls | Listed, before → now | Path is a method, before → now |
+| --- | ---: | ---: | ---: | ---: |
+| gotify/server | 52 → 53 | 1 | 0 → 1 | 0 → 0 |
+| aptly-dev/aptly | 88 → 89 | 1 | 0 → 1 | 0 → 0 |
+| cloudreve/cloudreve | 202 → 208 | 13 | 0 → 13 | 8 → 0 |
+| OpenListTeam/OpenList | 482 → 491 | 17 | 0 → 17 | 8 → 0 |
+| komari-monitor/komari | 198 → 200 | 2 | 0 → 2 | 0 → 0 |
+| nxtrace/NTrace-core | 21 → 23 | 2 | 0 → 2 | 0 → 0 |
+| juggleim/im-server | 92 → 94 | 2 | 0 → 2 | 0 → 0 |
+| lejianwen/rustdesk-api | 157 → 157 | 0 | 0 → 0 | 0 → 0 |
+| fruitbars/simple-one-api | 66 → 68 | 2 | 0 → 2 | 0 → 0 |
+| bakito/adguardhome-sync | 29 → 37 | 8 | 0 → 8 | 0 → 0 |
+
+gotify and aptly were read while writing the fix. The other eight were scored once with the finished reader before any of their code was
+read, and the reader was not changed after that. The script was: its first run counted two `OPTIONS` calls in rustdesk-api that sit in a
+`/* */` block comment (the scanner rightly lists neither), and it had no `as method` column, which I added after reading cloudreve's
+misses. Every number above is from the script as committed.
+
+- **Only the misread routes are gone.** Comparing every listed route (method, path, file, line) before and after, the only routes no
+  longer listed are the 16 `ANY COPY`, `ANY PROPFIND` and so on of cloudreve's and OpenList's WebDAV groups; each now has its method and
+  its `/dav/*path`-style path.
+- **cloudreve: 14 routes for 13 calls.** One `HEAD` is in a function registered under two prefixes, so it is listed twice, as its `GET`
+  twin already was. One `OPTIONS` is registered by a test (`middleware/auth_test.go`).
+
+Not read: `Handle` with the method as a net/http constant (`r.Handle(http.MethodGet, ..)`) or a variable, and Gin's `Match([]string{..},
+path, h)`.
+
 ## Caveats
 The corpus pins one commit per repository and the spec is one API, so this measures routes of a typical REST backend, not every framework
 feature. Scores came from a frozen copy of the scanner taken after the last fix, not the live tree.

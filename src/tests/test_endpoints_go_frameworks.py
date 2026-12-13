@@ -127,3 +127,29 @@ func main() {
 }
 """
     assert _routes(tmp_path, code) == [("chi", "GET", "/a"), ("go_net_http", "ANY", "/health")]
+
+
+def test_gin_head_options_and_handle_with_a_method_are_listed(tmp_path):
+    # `Handle("GET", "/lit", h)` was read by the net/http matcher as a route whose path is `GET`
+    code = """package main
+import (
+	"net/http"
+	"github.com/gin-gonic/gin"
+)
+func main() {
+	http.HandleFunc("/health", health)
+	r := gin.Default()
+	api := r.Group("/api")
+	api.HEAD("/metrics", metrics)
+	api.OPTIONS("/*any", cors)
+	r.Handle("GET", "/lit", h)
+	r.Handle("PROPFIND", "/dav/*path", dav)
+}
+"""
+    assert _routes(tmp_path, code) == [
+        ("gin", "GET", "/lit"),
+        ("gin", "HEAD", "/api/metrics"),
+        ("gin", "OPTIONS", "/api/*any"),
+        ("gin", "PROPFIND", "/dav/*path"),
+        ("go_net_http", "ANY", "/health"),
+    ]

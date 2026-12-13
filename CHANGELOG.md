@@ -5,6 +5,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Fixed: `query endpoints` reads Gin's `HEAD(..)`, `OPTIONS(..)` and `Handle("METHOD", path, ..)`. They were dropped, and `Handle("PROPFIND", "/dav/*path", h)` was listed by the net/http matcher as a route whose path is `PROPFIND`. On ten real projects all 48 such calls are now listed and the 16 misread routes are gone (`benchmarks/endpoint-realworld/RESULTS.md`).
 - Added `aletheore_lsp_references`, an opt-in MCP tool that asks a live language server who references one
   declaration. It exists only when the operator grants the new `exec` effect (`ALETHEORE_MCP_ALLOW=...,exec`), only in
   the full profile, and its results never enter `air.json`, Shield or benchmark scoring. It covers the thirteen
