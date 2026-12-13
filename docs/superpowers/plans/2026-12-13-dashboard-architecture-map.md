@@ -15,6 +15,7 @@
 - No external scripts, fonts or network calls from the dashboard page (local-first). No JS build step.
 - Read-only: the dashboard never writes to the repo or `.aletheore/`.
 - Evidence paths are repo-relative POSIX strings; every file read by a route is confined to the repo root.
+- Everything appears under the Aletheore name: no UI text, tooltip, badge, filter, search result or export names an underlying scanner (Bearer, Semgrep, Trivy, gosec, Bandit, Joern, PMD, SonarQube) or a vendor rule id. Never render a finding's `tool` field. Tests in Tasks 3 and 11 assert this.
 - Anything inferred is labelled: function callers `"approximate"`, unresolved endpoints `"unresolved"`, missing owners `"unknown"`.
 - First paint of `/` under 1s on this repo (376 files); top-level map capped at 20 cards (spec: 12-20).
 - Work on a new branch `feat/dashboard-architecture-map` from `master` in a worktree (the current branch has unrelated uncommitted files). Commit prefix style: `feat:` / `test:` / `fix:`.
