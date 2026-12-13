@@ -1,0 +1,133 @@
+"""The architecture map: files grouped into named subsystems, laid out left to right by who imports whom, with the
+scan's evidence (secrets, churn, dead code, endpoints) counted per subsystem. Pure functions over an evidence dict;
+nothing here reads the repo or writes anything."""
+
+from __future__ import annotations
+
+from collections import Counter, defaultdict
+
+OTHER = "other"
+
+
+def _subsystem_of(path: str) -> str:
+    """src/<pkg>/<dir>/... groups at three levels (the package's own subpackages); everything else at two."""
+    parts = path.split("/")
+    if parts[0] == "src" and len(parts) > 3:
+        return "/".join(parts[:3])
+    if len(parts) > 2:
+        return "/".join(parts[:2])
+    return "/".join(parts[:-1]) or "(root)"
+
+
+def _layer_columns(ids: list[str], edge_pairs: list[tuple[str, str]]) -> dict[str, int]:
+    """Column per subsystem: an importer sits left of what it imports. Cycles are broken by ignoring the edge that
+    closes them (depth-first in sorted order, so the result never depends on input order)."""
+    adjacent: dict[str, list[str]] = defaultdict(list)
+    for a, b in edge_pairs:
+        adjacent[a].append(b)
+    state: dict[str, int] = {}
+    forward: dict[str, set[str]] = defaultdict(set)
+
+    def visit(node: str) -> None:
+        state[node] = 1
+        for nxt in sorted(adjacent[node]):
+            if state.get(nxt) == 1:
+                continue
+            forward[node].add(nxt)
+            if nxt not in state:
+                visit(nxt)
+        state[node] = 2
+
+    for node in sorted(ids):
+        if node not in state:
+            visit(node)
+    column = {node: 0 for node in ids}
+    for _ in range(len(ids)):
+        changed = False
+        for node, targets in forward.items():
+            for nxt in targets:
+                if column[nxt] < column[node] + 1:
+                    column[nxt] = column[node] + 1
+                    changed = True
+        if not changed:
+            break
+    return column
+
+
+def build_map(evidence: dict, *, max_nodes: int = 20) -> dict:
+    repository = evidence.get("repository") or {}
+    modules = {m["path"]: m for m in repository.get("modules") or [] if m.get("path")}
+    sizes = Counter(_subsystem_of(p) for p in modules)
+    kept = {name for name, _ in sorted(sizes.items(), key=lambda kv: (-kv[1], kv[0]))[:max_nodes]}
+
+    def node_of(path: str) -> str:
+        sub = _subsystem_of(path)
+        return sub if sub in kept else OTHER
+
+    files: Counter = Counter()
+    funcs: Counter = Counter()
+    for path, module in modules.items():
+        node = node_of(path)
+        files[node] += 1
+        funcs[node] += len((module.get("symbols") or {}).get("functions") or [])
+
+    edge_counts: Counter = Counter()
+    for pair in (repository.get("dependency_graph") or {}).get("edges") or []:
+        a, b = pair[0], pair[1]
+        if a in modules and b in modules and node_of(a) != node_of(b):
+            edge_counts[(node_of(a), node_of(b))] += 1
+
+    churn: Counter = Counter()
+    for hotspot in (evidence.get("git") or {}).get("hotspots") or []:
+        if hotspot.get("path") in modules:
+            churn[node_of(hotspot["path"])] += hotspot.get("churn_count", 0)
+    secrets: Counter = Counter()
+    for finding in ((evidence.get("security") or {}).get("secrets") or {}).get("findings") or []:
+        if finding.get("path") in modules and not finding.get("likely_placeholder") and not finding.get("accepted"):
+            secrets[node_of(finding["path"])] += 1
+    dead: Counter = Counter()
+    for entry in (repository.get("dead_code") or {}).get("unreachable_modules") or []:
+        if entry.get("path") in modules:
+            dead[node_of(entry["path"])] += 1
+    endpoints: Counter = Counter()
+    for endpoint in (repository.get("api_endpoints") or {}).get("endpoints") or []:
+        if endpoint.get("file") in modules:
+            endpoints[node_of(endpoint["file"])] += 1
+
+    ids = sorted(files)
+    column = _layer_columns(ids, sorted(edge_counts))
+    in_column: dict[int, list[str]] = defaultdict(list)
+    for node in ids:
+        in_column[column[node]].append(node)
+    row: dict[str, int] = {}
+    for members in in_column.values():
+        for index, node in enumerate(sorted(members, key=lambda n: (-files[n], n))):
+            row[node] = index
+
+    nodes = [
+        {
+            "id": node,
+            "name": OTHER if node == OTHER else node.rsplit("/", 1)[-1],
+            "path": node,
+            "col": column[node],
+            "row": row[node],
+            "files": files[node],
+            "funcs": funcs[node],
+            "churn": churn[node],
+            "secrets": secrets[node],
+            "dead": dead[node],
+            "endpoints": endpoints[node],
+        }
+        for node in ids
+    ]
+    nodes.sort(key=lambda n: (n["col"], n["row"]))
+    return {
+        "scanned_at": evidence.get("scanned_at"),
+        "nodes": nodes,
+        "edges": [{"a": a, "b": b, "n": n} for (a, b), n in sorted(edge_counts.items())],
+        "totals": {
+            "files": len(modules),
+            "secrets": sum(secrets.values()),
+            "endpoints": sum(endpoints.values()),
+        },
+    }

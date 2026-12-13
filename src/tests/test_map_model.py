@@ -1,0 +1,116 @@
+from aletheore.map_model import build_map
+
+
+def make_evidence(modules, edges=(), secrets=(), hotspots=(), dead=(), endpoints=()):
+    return {
+        "scanned_at": "2026-12-13T10:00:00+00:00",
+        "repository": {
+            "modules": [{"path": p, "symbols": {"functions": [{"name": "f"}] * n}} for p, n in modules],
+            "dependency_graph": {"edges": [list(e) for e in edges]},
+            "dead_code": {"unreachable_modules": [{"path": p} for p in dead]},
+            "api_endpoints": {"endpoints": [{"file": p} for p in endpoints]},
+        },
+        "git": {"hotspots": [{"path": p, "churn_count": c} for p, c in hotspots]},
+        "security": {"secrets": {"findings": list(secrets)}},
+    }
+
+
+THREE_DIRS = [
+    ("src/aletheore/cli.py", 3),
+    ("src/aletheore/scanner/graph.py", 2),
+    ("src/aletheore/scanner/detect.py", 1),
+    ("github-app/app_server/main.py", 4),
+    ("github-app/scan_worker/jobs.py", 5),
+    ("site/src/app/page.tsx", 1),
+]
+
+
+def by_id(result):
+    return {n["id"]: n for n in result["nodes"]}
+
+
+def test_groups_files_by_directory_depth():
+    nodes = by_id(build_map(make_evidence(THREE_DIRS)))
+    assert nodes["src/aletheore/scanner"]["files"] == 2
+    assert nodes["github-app/app_server"]["files"] == 1
+    assert nodes["github-app/scan_worker"]["funcs"] == 5
+    assert nodes["src/aletheore"]["name"] == "aletheore"
+
+
+def test_merges_beyond_max_nodes_into_other():
+    result = build_map(make_evidence(THREE_DIRS), max_nodes=2)
+    nodes = by_id(result)
+    assert len(result["nodes"]) == 3
+    assert "other" in nodes
+    assert sum(n["files"] for n in result["nodes"]) == len(THREE_DIRS)
+
+
+def test_edges_aggregate_counts_between_subsystems_and_skip_internal():
+    edges = [
+        ("src/aletheore/cli.py", "src/aletheore/scanner/graph.py"),
+        ("src/aletheore/cli.py", "src/aletheore/scanner/detect.py"),
+        ("src/aletheore/scanner/graph.py", "src/aletheore/scanner/detect.py"),
+    ]
+    result = build_map(make_evidence(THREE_DIRS, edges=edges))
+    assert result["edges"] == [{"a": "src/aletheore", "b": "src/aletheore/scanner", "n": 2}]
+
+
+def test_layering_puts_importers_left_of_imported():
+    edges = [("src/aletheore/cli.py", "src/aletheore/scanner/graph.py")]
+    nodes = by_id(build_map(make_evidence(THREE_DIRS, edges=edges)))
+    assert nodes["src/aletheore"]["col"] < nodes["src/aletheore/scanner"]["col"]
+
+
+def test_cycle_does_not_raise_and_every_node_has_col_row():
+    edges = [
+        ("src/aletheore/cli.py", "src/aletheore/scanner/graph.py"),
+        ("src/aletheore/scanner/graph.py", "src/aletheore/cli.py"),
+    ]
+    result = build_map(make_evidence(THREE_DIRS, edges=edges))
+    for node in result["nodes"]:
+        assert isinstance(node["col"], int) and isinstance(node["row"], int)
+
+
+def test_zero_edges_and_single_dir():
+    result = build_map(make_evidence([("a/x.py", 1), ("a/y.py", 1)]))
+    assert result["edges"] == []
+    assert [n["id"] for n in result["nodes"]] == ["a"]
+    assert result["nodes"][0]["col"] == 0 and result["nodes"][0]["row"] == 0
+
+
+def test_empty_repo_returns_empty_map():
+    result = build_map(make_evidence([]))
+    assert result["nodes"] == [] and result["edges"] == []
+
+
+def test_badges_count_unaccepted_non_placeholder_secrets_only():
+    secrets = [
+        {"path": "github-app/scan_worker/jobs.py", "line": 1, "likely_placeholder": False, "accepted": False},
+        {"path": "github-app/scan_worker/jobs.py", "line": 2, "likely_placeholder": True, "accepted": False},
+        {"path": "github-app/scan_worker/jobs.py", "line": 3, "likely_placeholder": False, "accepted": True},
+    ]
+    nodes = by_id(build_map(make_evidence(THREE_DIRS, secrets=secrets)))
+    assert nodes["github-app/scan_worker"]["secrets"] == 1
+    assert nodes["github-app/app_server"]["secrets"] == 0
+
+
+def test_churn_dead_and_endpoint_badges():
+    result = build_map(
+        make_evidence(
+            THREE_DIRS,
+            hotspots=[("github-app/scan_worker/jobs.py", 243)],
+            dead=["site/src/app/page.tsx"],
+            endpoints=["github-app/app_server/main.py"],
+        )
+    )
+    nodes = by_id(result)
+    assert nodes["github-app/scan_worker"]["churn"] == 243
+    assert nodes["site/src"]["dead"] == 1
+    assert nodes["github-app/app_server"]["endpoints"] == 1
+    assert result["totals"]["files"] == len(THREE_DIRS)
+
+
+def test_layout_is_deterministic_regardless_of_module_order():
+    forward = build_map(make_evidence(THREE_DIRS))
+    backward = build_map(make_evidence(list(reversed(THREE_DIRS))))
+    assert forward["nodes"] == backward["nodes"]

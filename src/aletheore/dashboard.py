@@ -16,6 +16,7 @@ from aletheore.evidence import (
     load_evidence_file,
 )
 from aletheore.history import list_snapshots
+from aletheore.map_model import build_map
 from aletheore.mcp_server import build_server, read_evidence
 
 _STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -265,6 +266,13 @@ def build_app(repo_path: Path) -> Starlette:
             return no_scan_response()
         return JSONResponse(build_graph_summary(evidence))
 
+    async def api_map(request):
+        try:
+            evidence = read_evidence(repo_path)
+        except FileNotFoundError:
+            return no_scan_response()
+        return JSONResponse(build_map(evidence))
+
     async def api_mcp_tools(request):
         server = build_server(repo_path)
         tools = await server.list_tools()
@@ -291,6 +299,7 @@ def build_app(repo_path: Path) -> Starlette:
             Route("/api/evidence", api_evidence),
             Route("/api/history", api_history),
             Route("/api/graph", api_graph),
+            Route("/api/map", api_map),
             Route("/api/mcp-tools", api_mcp_tools),
             Route("/events", events),
             Route("/logo.png", logo),
