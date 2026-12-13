@@ -5,6 +5,8 @@ change cannot lose them. `RULED` frameworks found nothing before; each now has a
 framework's documentation and were written by us, not taken from a real repository, so this proves the rule reads the documented shape,
 not that real applications are covered.
 """
+import json
+
 import pytest
 
 from aletheore.endpoints import map_api_endpoints
@@ -777,6 +779,10 @@ Route::group('/api', function () { require __DIR__ . '/../app/admin/route.php'; 
     "function () use ($app) { require __DIR__ . '/../app/admin/route.php'; }",
     "static function (): void { require_once __DIR__ . '/../app/admin/route.php'; }",
     "fn() => require __DIR__ . '/../app/admin/route.php'",
+    "fn() => require(__DIR__ . '/../app/admin/route.php')",
+    "function (): void|false { require __DIR__ . '/../app/admin/route.php'; }",
+    "function (): \\Closure&\\Countable { include_once(__DIR__ . '/../app/admin/route.php'); }",
+    "fn(): int|false => require(__DIR__ . '/../app/admin/route.php')",
 ])
 def test_webman_group_closure_forms_mount_the_required_file(tmp_path, closure):
     _write_webman_app(tmp_path, "/admin")
@@ -804,6 +810,104 @@ object Server {
     eps = map_api_endpoints(tmp_path)["endpoints"]
     got = {(e["path"], bool(e["note"] and "mounted under /api" in e["note"])) for e in eps if e["framework"] == "http4s"}
     assert ("/api/tags", True) in got and ("/other", False) in got
+
+
+def _go_zero_routes(tmp_path, body, imports='"net/http"\n\t"github.com/zeromicro/go-zero/rest"', name="internal/handler/routes.go"):
+    target = tmp_path / name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("package handler\n\nimport (\n\t" + imports + "\n)\n\nfunc RegisterHandlers(server *rest.Server, serverCtx *svc.ServiceContext) {\n" + body + "}\n")
+    endpoints = map_api_endpoints(tmp_path)["endpoints"]
+    assert {e["framework"] for e in endpoints} <= {"go_zero"}
+    return sorted(((e["method"], e["path"], e["unresolved"]) for e in endpoints), key=str)
+
+
+def test_go_zero_routes_goctl_writes_get_the_prefix_of_their_addroutes_call(tmp_path):
+    routes = _go_zero_routes(tmp_path, """
+	server.AddRoutes(
+		[]rest.Route{
+			{
+				Method:  http.MethodGet,
+				Path:    "/from/:name",
+				Handler: GreetHandler(serverCtx),
+			},
+		},
+	)
+
+	server.AddRoutes(
+		rest.WithMiddlewares(
+			[]rest.Middleware{serverCtx.Auth},
+			[]rest.Route{
+				{
+					Method:  http.MethodPost,
+					Path:    "/user/login",
+					Handler: user.LoginHandler(serverCtx),
+				},
+				{
+					Method:  http.MethodDelete,
+					Path:    "/user/:id",
+					Handler: user.DeleteHandler(serverCtx),
+				},
+			}...,
+		),
+		rest.WithJwt(serverCtx.Config.Auth.AccessSecret),
+		rest.WithPrefix("/usercenter/v1"),
+	)
+""")
+    assert routes == [("DELETE", "/usercenter/v1/user/:id", False), ("GET", "/from/:name", False), ("POST", "/usercenter/v1/user/login", False)]
+    handlers = {e["path"]: (e["handler"], e["line"]) for e in map_api_endpoints(tmp_path)["endpoints"]}
+    assert handlers["/usercenter/v1/user/login"] == ("user.LoginHandler", 24) and handlers["/from/:name"] == ("GreetHandler", 12)
+
+
+def test_go_zero_single_routes_a_renamed_import_and_the_path_join_of_withprefix(tmp_path):
+    # go-zero joins the prefix with Go's path.Join: one slash between the two, none at the end
+    routes = _go_zero_routes(tmp_path, """
+	server.AddRoute(zrest.Route{Method: http.MethodGet, Path: "/hello", Handler: hello})
+	server.AddRoute(zrest.Route{Method: "post", Path: `/raw/`, Handler: raw}, zrest.WithTimeout(time.Second), zrest.WithPrefix("/api/"))
+	server.AddRoutes([]zrest.Route{zrest.Route{Method: http.MethodPut, Path: "/", Handler: root}}, zrest.WithPrefix("/v2"))
+""", imports='"net/http"\n\tzrest "github.com/tal-tech/go-zero/rest"')
+    assert routes == [("GET", "/hello", False), ("POST", "/api/raw", False), ("PUT", "/v2", False)]
+
+
+def test_go_zero_values_that_are_not_string_literals_are_not_guessed(tmp_path):
+    _go_zero_routes(tmp_path, """
+	server.AddRoutes([]rest.Route{{Method: http.MethodGet, Path: "/a", Handler: a}}, rest.WithPrefix(c.Prefix))
+	server.AddRoute(rest.Route{Method: method, Path: "/b", Handler: b})
+	server.AddRoute(rest.Route{Method: http.MethodGet, Path: base + "/c", Handler: c})
+	routes := []rest.Route{{Method: http.MethodGet, Path: "/d", Handler: d}}
+	server.AddRoutes(routes, rest.WithPrefix("/v1"))
+""")
+    notes = {e["path"]: (e["method"], e["unresolved"], e["note"]) for e in map_api_endpoints(tmp_path)["endpoints"]}
+    assert notes == {
+        "/a": ("GET", True, "the rest.WithPrefix argument is not a string literal"),
+        "/b": (None, True, "the Method is not a net/http constant or a string literal"),
+        "/d": ("GET", True, "not passed to AddRoute / AddRoutes where it is written: a rest.WithPrefix of that call is not read"),
+    }  # `/c` is not listed: its path is built at run time
+
+
+def test_go_zero_escapes_in_a_string_are_decoded_or_the_value_is_not_read(tmp_path):
+    routes = _go_zero_routes(tmp_path, r"""
+	server.AddRoute(rest.Route{Method: http.MethodGet, Path: "/caf\u00e9/\"new\"", Handler: a}, rest.WithPrefix("/v\u0031"))
+	server.AddRoute(rest.Route{Method: http.MethodGet, Path: "/hex\x41", Handler: b})
+	server.AddRoute(rest.Route{Method: http.MethodGet, Path: "/json\/only", Handler: b})
+	server.AddRoute(rest.Route{Method: http.MethodGet, Path: "/half\ud83d\ude00", Handler: b})
+	server.AddRoute(rest.Route{Method: http.MethodGet, Path: "/low\udc00", Handler: b})
+	server.AddRoute(rest.Route{Method: http.MethodGet, Path: "/kept\\/slash", Handler: d})
+	server.AddRoute(rest.Route{Method: http.MethodGet, Path: "/c", Handler: c}, rest.WithPrefix("/oct\101"))
+""")
+    # `/hex\x41`, `/json\/only`, and a pair or a lone half of a surrogate are not listed
+    assert routes == [("GET", '/c', True), ("GET", '/kept\\/slash', False), ("GET", '/v1/caf\u00e9/"new"', False)]
+
+
+@pytest.mark.parametrize("imports,body", [
+    # a `rest` package that is not go-zero's, in a file that only names go-zero's in a comment
+    ('"net/http"\n\t"example.com/app/rest" // not github.com/zeromicro/go-zero/rest',
+     '\tserver.AddRoute(rest.Route{Method: http.MethodGet, Path: "/x", Handler: x})\n'),
+    # go-zero is imported, but the literal is another package's Route
+    ('"net/http"\n\t"example.com/app/other"\n\t"github.com/zeromicro/go-zero/rest"',
+     '\tserver.AddRoute(other.Route{Method: http.MethodGet, Path: "/x", Handler: x})\n\tvar _ rest.Server\n'),
+])
+def test_a_route_literal_that_is_not_go_zeros_is_not_read_as_one(tmp_path, imports, body):
+    assert _go_zero_routes(tmp_path, body, imports=imports) == []
 
 
 def test_prolog_pascal_ada_and_vb_readers(tmp_path):
@@ -1039,3 +1143,153 @@ public class R {
 ''')
     got = sorted((e["method"], e["path"], e["unresolved"]) for e in map_api_endpoints(tmp_path)["endpoints"] if e["framework"] == "grapevine")
     assert got == [("ANY", "^.*$", True), ("GET", "/stuff", False), ("POST", "/stuff/[0-9]+", True)]
+
+
+def _thinkphp_routes(root, body=None, header="use think\\facade\\Route;\n", rel="route/app.php"):
+    if body is not None:
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text("<?php\n" + header + body)
+    eps = map_api_endpoints(root)["endpoints"]
+    assert {e["framework"] for e in eps} <= {"thinkphp"}  # no other reader lists the same calls
+    return sorted(((e["method"], e["path"], e["unresolved"]) for e in eps), key=lambda route: (route[1], route[0] or ""))
+
+
+def test_thinkphp_verbs_rule_methods_groups_and_variables(tmp_path):
+    got = _thinkphp_routes(tmp_path, """
+Route::get('think', function () { return 'hello'; });
+Route::get('hello/:name$', 'index/hello');
+Route::rule('new/<id>', 'News/read', 'GET|post');
+Route::rule('about/[:lang]', 'index/about');
+Route::rule('all', 'index/all', '*');
+Route::group('admin', function () {
+    Route::group(function () {
+        Route::delete('/user/<id?>', 'User/delete');
+    });
+    Route::any('ping', 'index/ping')->middleware('auth');
+})->prefix('admin.')->middleware('admin');
+Route::group(['name' => 'blog', 'prefix' => 'index/blog/', 'ext' => 'html'], function () {
+    Route::post('', 'save');
+});
+Route::group(['prefix' => 'index/feed/'], fn() => Route::put('feed', 'update'));
+Route::view('welcome', 'index/welcome');
+Route::redirect('old/:id', '/new/:id', 302);
+Route::miss('index/miss');
+""")
+    assert got == [
+        ("ANY", "/about/{lang?}", False),
+        ("ANY", "/admin/ping", False),
+        ("DELETE", "/admin/user/{id?}", False),
+        ("ANY", "/all", False),
+        ("POST", "/blog", False),
+        ("PUT", "/feed", False),
+        ("GET", "/hello/{name}", False),
+        ("GET", "/new/{id}", False),
+        ("POST", "/new/{id}", False),
+        ("ANY", "/old/{id}", False),
+        ("GET", "/think", False),
+        ("GET", "/welcome", False),
+    ]  # a group's `prefix` is put before the route address (`index/blog/save`): it is no part of the path
+
+
+def test_thinkphp_resource_routes_follow_the_framework_table(tmp_path):
+    got = _thinkphp_routes(tmp_path, """
+Route::resource('blog', 'Blog');
+Route::resource('blog.comment', 'Comment')->only(['index', "read"])->middleware('auth');
+Route::resource('tag', 'Tag')->except(['create', 'edit', 'delete']);
+Route::resource('user', 'User', ['only' => ['save']]);
+Route::resource('photo', 'Photo', function () {
+    Route::get('likes', 'Photo/likes');
+})->only(['index']);
+""")
+    assert got == [
+        ("GET", "/blog", False), ("POST", "/blog", False),
+        ("GET", "/blog/create", False),
+        ("GET", "/blog/{blog_id}/comment", False),
+        ("GET", "/blog/{blog_id}/comment/{id}", False),
+        ("DELETE", "/blog/{id}", False), ("GET", "/blog/{id}", False), ("PUT", "/blog/{id}", False),
+        ("GET", "/blog/{id}/edit", False),
+        ("GET", "/photo", False),
+        ("GET", "/photo/{id}/likes", False),
+        ("GET", "/tag", False), ("POST", "/tag", False),
+        ("GET", "/tag/{id}", False), ("PUT", "/tag/{id}", False),
+        ("POST", "/user", False),
+    ]
+
+
+def test_thinkphp_values_that_are_not_string_literals_are_not_guessed(tmp_path):
+    got = _thinkphp_routes(tmp_path, """
+Route::group($name, function () {
+    Route::get('list', 'Item/index');
+});
+Route::rule('pay', 'Pay/index', $methods);
+Route::resource('blog', 'Blog')->only($actions);
+Route::get($path, 'Page/read');
+Route::get("api/$version/users", 'User/index');
+""")
+    # A rule that is not a literal is not listed at all; the others keep what the file does say.
+    assert got == [(None, "/blog", True), ("GET", "/list", True), (None, "/pay", True)]
+
+
+def test_thinkphp_5_1_route_file_that_imports_nothing_is_read_beside_the_think_console(tmp_path):
+    (tmp_path / "think").write_text("#!/usr/bin/env php\n<?php\n")
+    body = "Route::get('hello/:name', 'index/hello');\nreturn [];\n"
+    assert _thinkphp_routes(tmp_path, body, header="", rel="route/route.php") == [("GET", "/hello/{name}", False)]
+
+
+@pytest.mark.parametrize("console, header, rel", [
+    (False, "", "route/route.php"),  # a `route` directory of some other project
+    (True, "", "application/index/controller/Index.php"),  # the alias is used outside the route files, where nothing is registered
+    (True, "use Illuminate\\Support\\Facades\\Route;\n", "route/route.php"),  # another framework's Route
+])
+def test_a_route_call_that_is_not_known_to_be_thinkphp_is_not_read_as_one(tmp_path, console, header, rel):
+    if console:
+        (tmp_path / "think").write_text("#!/usr/bin/env php\n<?php\n")
+    assert _thinkphp_routes(tmp_path, "Route::get('hello/:name', 'index/hello');\n", header=header, rel=rel) == []
+
+
+def _write_thinkphp_multi_app(root, multi_app=True):
+    require = {"topthink/framework": "^8.0", **({"topthink/think-multi-app": "^1.0"} if multi_app else {})}
+    (root / "composer.json").write_text(json.dumps({"require": require}))
+    (root / "app" / "admin" / "route").mkdir(parents=True, exist_ok=True)
+    (root / "app" / "admin" / "route" / "app.php").write_text("""<?php
+use think\\facade\\Route;
+use app\\admin\\controller\\ArticleController;
+Route::group('cms', function () {
+    Route::resource('article', ArticleController::class)->only(['index']);
+    Route::put('article/relation/:id', [ArticleController::class, 'relation']);
+});
+""")
+    (root / "route").mkdir(exist_ok=True)
+    (root / "route" / "app.php").write_text("<?php\nuse think\\facade\\Route;\nRoute::get('hello/:name', 'index/hello');\n")
+
+
+def test_thinkphp_multi_app_route_files_answer_under_the_name_of_their_application(tmp_path):
+    _write_thinkphp_multi_app(tmp_path)
+    # Only `app/<name>/route` is an application's: the extension does not load a route folder anywhere else under a name.
+    (tmp_path / "addons" / "shop" / "route").mkdir(parents=True)
+    (tmp_path / "addons" / "shop" / "route" / "app.php").write_text("<?php\nuse think\\facade\\Route;\nRoute::get('cart', 'Cart/index');\n")
+    eps = [e for e in map_api_endpoints(tmp_path)["endpoints"] if e["framework"] == "thinkphp"]
+    assert sorted((e["method"], e["path"], e["handler"], e["file"]) for e in eps) == [
+        ("GET", "/admin/cms/article", "ArticleController::class/index", "app/admin/route/app.php"),
+        ("GET", "/cart", "Cart/index", "addons/shop/route/app.php"),
+        ("GET", "/hello/{name}", "index/hello", "route/app.php"),
+        ("PUT", "/admin/cms/article/relation/{id}", "unknown", "app/admin/route/app.php"),
+    ]
+    notes = {e["file"]: e["note"] for e in eps}
+    assert notes == {"app/admin/route/app.php": "app/admin/route: assumes think-multi-app's default /admin prefix", "route/app.php": None,
+                     "addons/shop/route/app.php": None}
+    assert not any(e["unresolved"] for e in eps)
+
+
+def test_thinkphp_route_file_under_app_is_not_prefixed_without_the_multi_app_extension(tmp_path):
+    _write_thinkphp_multi_app(tmp_path, multi_app=False)
+    assert _thinkphp_routes(tmp_path) == [("GET", "/cms/article", False), ("PUT", "/cms/article/relation/{id}", False), ("GET", "/hello/{name}", False)]
+
+
+def test_thinkphp_route_file_is_not_reused_from_the_cache_when_composer_json_changed(tmp_path):
+    _write_thinkphp_multi_app(tmp_path)
+    cached = [e for e in map_api_endpoints(tmp_path)["endpoints"] if e["file"] == "app/admin/route/app.php"]
+    assert sorted(e["path"] for e in cached) == ["/admin/cms/article", "/admin/cms/article/relation/{id}"]
+    _write_thinkphp_multi_app(tmp_path, multi_app=False)  # the route file itself is unchanged
+    again = map_api_endpoints(tmp_path, unchanged_endpoints={"app/admin/route/app.php": cached})["endpoints"]
+    assert sorted(e["path"] for e in again if e["file"] == "app/admin/route/app.php") == ["/cms/article", "/cms/article/relation/{id}"]

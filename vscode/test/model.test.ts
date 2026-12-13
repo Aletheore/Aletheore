@@ -122,10 +122,12 @@ test('on Windows, an absolute finding path matches the file whatever its case', 
       model.findingsForFile(findings, 'src/a.py', 'c:\\work\\repo').map((f) => f.line),
       [3],
     );
+    // Elsewhere case matters. Pinned, because the host running the tests may be Windows.
+    Object.defineProperty(process, 'platform', { value: 'linux' });
+    assert.deepEqual(model.findingsForFile([{ path: 'SRC/A.PY', line: 3 }], 'src/a.py'), []);
   } finally {
     Object.defineProperty(process, 'platform', platform as PropertyDescriptor);
   }
-  assert.deepEqual(model.findingsForFile([{ path: 'SRC/A.PY', line: 3 }], 'src/a.py'), []);
 });
 
 test('line numbers that are missing, non-numeric or out of range fall back to the first line', () => {
