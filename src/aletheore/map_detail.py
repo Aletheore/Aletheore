@@ -148,9 +148,12 @@ def node_detail(
         )
     files.sort(key=lambda f: (-f["churn"], -len(f["findings"]), f["path"]))
     graph = _file_graph(evidence, assignment, node_id, files, graph_limit)
+    # The first MAX_DETAIL_FILES by churn, plus any file the graph drew, so every card on the page has its details.
+    drawn = {n["path"] for n in graph["nodes"]}
+    returned = [f for i, f in enumerate(files) if i < MAX_DETAIL_FILES or f["path"] in drawn]
     return {
         "id": node_id,
-        "files": files[:MAX_DETAIL_FILES],
+        "files": returned,
         "file_count": len(files),
         "truncated": len(files) > MAX_DETAIL_FILES,
         "findings_total": sum(len(f["findings"]) for f in files),

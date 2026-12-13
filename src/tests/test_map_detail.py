@@ -331,3 +331,14 @@ def test_function_callers_only_include_scanned_code_and_count_other_mentions(tmp
     result = impact(ev, tmp_path, kind="function", target="base", direction="breaks")
     assert all(c["path"].endswith(".py") for c in result["callers"])
     assert result["other_mentions"] == 0  # plain scan only reads scanned modules, so docs are never seen
+
+
+def test_graph_nodes_are_always_among_the_returned_files_even_past_the_file_cap(monkeypatch):
+    import aletheore.map_detail as md
+
+    monkeypatch.setattr(md, "MAX_DETAIL_FILES", 3)
+    ev = graph_evidence()  # 4 files in app/web; forms.py has the highest churn, lonely.py the lowest
+    detail = node_detail(ev, "app/web")
+    returned = {f["path"] for f in detail["files"]}
+    assert len(detail["files"]) >= 3 and detail["truncated"] is True
+    assert {n["path"] for n in detail["graph"]["nodes"]} <= returned

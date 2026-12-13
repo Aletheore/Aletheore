@@ -33,28 +33,31 @@
   }
 
   // Shrink a wide map so it fits beside the panel instead of hiding under it. Never below 75%: past that it is unreadable.
-  function fit() {
+  function fit(whole) {
     const stage = $("#stage"), main = $("#main");
     if (!stage || !main) return;
     stage.style.zoom = 1;
     const need = stage.offsetWidth, have = main.clientWidth - 36;
-    // Shrink to fit (never below 75%), or grow into spare room (never above 130%) so a closed panel is put to use.
+    // Shrink to fit (never below 60%), or grow into spare room (never above 130%) so a closed panel is put to use.
     // Once the person zooms by hand their choice stands until they press Fit.
-    stage.style.zoom = state.userZoom || (need > 0 ? Math.min(1.3, Math.max(0.75, have / need)) : 1);
+    // `whole` (the Fit button) shows the entire map even if that is small; the automatic fit keeps text legible (60%).
+    const floor = whole === true || state.fitWhole ? 0.2 : 0.6;
+    stage.style.zoom = state.userZoom || (need > 0 ? Math.min(1.3, Math.max(floor, have / need)) : 1);
     const label = $("#zlabel");
     if (label) label.textContent = Math.round(stage.style.zoom * 100) + "%";
   }
 
   function zoomBy(factor) {
     const stage = $("#stage"), now = parseFloat(stage.style.zoom) || 1;
-    state.userZoom = Math.min(2.5, Math.max(0.25, now * factor));
+    state.userZoom = Math.min(2.5, Math.max(0.2, now * factor));
+    state.fitWhole = false;
     fit();
   }
 
   function setupZoomPan() {
     $("#zin").onclick = () => zoomBy(1.2);
     $("#zout").onclick = () => zoomBy(1 / 1.2);
-    $("#zfit").onclick = () => { state.userZoom = null; fit(); };
+    $("#zfit").onclick = () => { state.userZoom = null; state.fitWhole = true; fit(true); };
     const main = $("#main");
     // Ctrl/Cmd + wheel (and trackpad pinch) zooms; a plain wheel still scrolls.
     main.addEventListener("wheel", (e) => {
@@ -85,7 +88,26 @@
   const currentFile = () => state.detail && state.file && state.detail.files.find((f) => f.path === state.file);
 
   // ---------------------------------------------------------------- map view
-  function position(node) { return { x: node.col * (CARD_W + GAP_X), y: node.row * (CARD_H + GAP_Y) }; }
+  // A long dependency chain (Django's has 17 layers) would be thousands of pixels wide, so layers wrap into bands of
+  // at most MAX_COLS columns, read left to right then top to bottom.
+  const MAX_COLS = 6;
+  let layout = { pos: {}, width: 0, height: 0 };
+
+  function computeLayout(nodes) {
+    const bands = Math.floor(Math.max(...nodes.map((n) => n.col)) / MAX_COLS) + 1;
+    const rowsIn = Array(bands).fill(1);
+    nodes.forEach((n) => { const b = Math.floor(n.col / MAX_COLS); rowsIn[b] = Math.max(rowsIn[b], n.row + 1); });
+    const top = []; let y = 0;
+    rowsIn.forEach((r, b) => { top[b] = y; y += r * (CARD_H + GAP_Y) + (b < bands - 1 ? 46 : 0); });
+    const pos = {};
+    nodes.forEach((n) => {
+      const b = Math.floor(n.col / MAX_COLS);
+      pos[n.id] = { x: (n.col % MAX_COLS) * (CARD_W + GAP_X), y: top[b] + n.row * (CARD_H + GAP_Y) };
+    });
+    layout = { pos, width: Math.min(bands > 1 ? MAX_COLS : Math.max(...nodes.map((n) => n.col)) + 1, MAX_COLS) * (CARD_W + GAP_X), height: y };
+  }
+
+  function position(node) { return layout.pos[node.id]; }
 
   const LENS_HELP = {
     risk: "Risk blends secrets (weighted most), churn and dead code into one score. Darker bar = riskier subsystem.",
@@ -113,7 +135,12 @@
     if (!a || !b) return "";
     const pa = position(a), pb = position(b);
     let x1, y1, x2, y2, d, dashed = "";
-    if (pb.x > pa.x) {
+    if (pb.y >= pa.y + CARD_H + 20) {
+      // Different band (the chain wrapped): leave from the bottom, enter from the top.
+      x1 = pa.x + CARD_W / 2; y1 = pa.y + CARD_H; x2 = pb.x + CARD_W / 2; y2 = pb.y;
+      const mid = (y1 + y2) / 2;
+      d = `M${x1},${y1} C${x1},${mid} ${x2},${mid} ${x2},${y2}`;
+    } else if (pb.x > pa.x) {
       x1 = pa.x + CARD_W; y1 = pa.y + CARD_H / 2; x2 = pb.x; y2 = pb.y + CARD_H / 2;
       const mid = (x1 + x2) / 2;
       d = `M${x1},${y1} C${mid},${y1} ${mid},${y2} ${x2},${y2}`;
@@ -163,10 +190,9 @@
     }
     const byId = {};
     data.nodes.forEach((n) => { byId[n.id] = n; });
-    const cols = Math.max(...data.nodes.map((n) => n.col)) + 1;
-    const rows = Math.max(...data.nodes.map((n) => n.row)) + 1;
-    stage.style.width = cols * (CARD_W + GAP_X) + "px";
-    stage.style.height = rows * (CARD_H + GAP_Y) + "px";
+    computeLayout(data.nodes);
+    stage.style.width = layout.width + "px";
+    stage.style.height = layout.height + 30 + "px";
     const result = state.impact && state.impact[state.mode];
     const hotKeys = result ? new Set(result.edges.map((e) => e.a + "\u0000" + e.b)) : null;
     // A big repo's map is a hairball of links; draw the strongest ones plus every link of the selected subsystem.
@@ -201,6 +227,7 @@
     const other = f.findings.length - secrets;
     return `<div class="card file${state.file === f.path ? " sel" : ""}${extra || ""}" style="left:${x}px;top:${y}px;width:${FN_W}px;height:${FN_H}px" data-file="${esc(f.path)}" title="${esc(f.path)}">` +
       `<span class="bar" style="background:${heat(f.churn, maxChurn)}"></span><div class="t">${esc(clip(f.name, 26))}</div>` +
+      `<div class="p" style="padding-top:0">${esc(clip(f.path.split("/").slice(0, -1).slice(-2).join("/"), 30))}</div>` +
       `<div class="b" style="padding-top:2px"><span class="tag">${fns} fns</span>${f.churn ? `<span class="tag a">churn ${f.churn}</span>` : ""}` +
       `${secrets ? `<span class="tag r">${secrets} secret${secrets > 1 ? "s" : ""}</span>` : ""}${other ? `<span class="tag r">${other} finding${other > 1 ? "s" : ""}</span>` : ""}</div></div>`;
   }
@@ -208,7 +235,10 @@
   function fileEdge(a, b, hot) {
     const stroke = hot ? "#d92d4b" : "#aeb5c2", marker = hot ? "arr-hot" : "arr";
     let d;
-    if (b.x > a.x) {
+    if (b.y >= a.y + FN_H + 10) {
+      const x1 = a.x + FN_W / 2, y1 = a.y + FN_H, x2 = b.x + FN_W / 2, y2 = b.y, mid = (y1 + y2) / 2;
+      d = `M${x1},${y1} C${x1},${mid} ${x2},${mid} ${x2},${y2}`;
+    } else if (b.x > a.x) {
       const x1 = a.x + FN_W, y1 = a.y + FN_H / 2, x2 = b.x, y2 = b.y + FN_H / 2, mid = (x1 + x2) / 2;
       d = `M${x1},${y1} C${mid},${y1} ${mid},${y2} ${x2},${y2}`;
     } else {
@@ -229,11 +259,17 @@
     detail.files.forEach((f) => { byPath[f.path] = f; });
     const maxChurn = Math.max(1, ...detail.files.map((f) => f.churn));
     const linked = g.nodes.filter((n) => !n.standalone), alone = g.nodes.filter((n) => n.standalone);
-    const cols = linked.length ? Math.max(...linked.map((n) => n.col)) + 1 : 0;
-    const rows = linked.length ? Math.max(...linked.map((n) => n.row)) + 1 : 0;
-    const graphTop = HEAD_H, graphH = rows * (FN_H + FN_GAP_Y);
-    const pos = {};
-    linked.forEach((n) => { pos[n.path] = { x: n.col * (FN_W + FN_GAP_X), y: graphTop + n.row * (FN_H + FN_GAP_Y) }; });
+    // Wrap long import chains into bands of at most FILE_COLS columns, like the subsystem map.
+    const FILE_COLS = 5, graphTop = HEAD_H, pos = {};
+    const bands = linked.length ? Math.floor(Math.max(...linked.map((n) => n.col)) / FILE_COLS) + 1 : 0;
+    const rowsIn = Array(bands).fill(1);
+    linked.forEach((n) => { const b = Math.floor(n.col / FILE_COLS); rowsIn[b] = Math.max(rowsIn[b], n.row + 1); });
+    const bandTop = []; let graphH = 0;
+    rowsIn.forEach((r, b) => { bandTop[b] = graphTop + graphH; graphH += r * (FN_H + FN_GAP_Y) + (b < bands - 1 ? 30 : 0); });
+    linked.forEach((n) => {
+      pos[n.path] = { x: (n.col % FILE_COLS) * (FN_W + FN_GAP_X), y: bandTop[Math.floor(n.col / FILE_COLS)] + n.row * (FN_H + FN_GAP_Y) };
+    });
+    const cols = linked.length ? Math.min(FILE_COLS, Math.max(...linked.map((n) => n.col)) + 1) : 0;
     const aloneTop = graphTop + graphH + (linked.length ? 44 : 0) + (alone.length ? 26 : 0);
     const aloneCols = 4;
     alone.forEach((n, i) => { pos[n.path] = { x: (i % aloneCols) * (FN_W + 16), y: aloneTop + Math.floor(i / aloneCols) * (FN_H + 16) }; });
