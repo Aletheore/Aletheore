@@ -129,7 +129,95 @@ def _save_json_with_rotation(data: dict, directory: Path, timestamp: str, keep: 
 
 
 def save_snapshot(evidence: dict, repo_path: Path, keep: int = 20) -> Path:
-    return _save_json_with_rotation(evidence, _history_dir(repo_path), evidence["scanned_at"], keep)
+    path = _save_json_with_rotation(evidence, _history_dir(repo_path), evidence["scanned_at"], keep)
+    # The evidence is in hand, so record the summary the dashboard's History tab needs now rather than have it parse
+    # this snapshot (150 MB or more on a big repository) later.
+    _remember_summary(path, _summary_entry(evidence))
+    return path
+
+
+_SUMMARY_CACHE = ".summaries.cache"  # not *.json, so list_snapshots never takes it for a snapshot
+
+
+def _summary_entry(evidence: object) -> dict | None:
+    """What the History tab plots for one snapshot, or None for one missing an expected key or shaped wrong."""
+    try:
+        vulnerabilities = evidence["security"]["dependency_vulnerabilities"]  # type: ignore[index]
+        return {
+            "scanned_at": evidence["scanned_at"],  # type: ignore[index]
+            "module_count": len(evidence["repository"]["modules"]),  # type: ignore[index]
+            "secrets_findings": len(evidence["security"]["secrets"]["findings"]),  # type: ignore[index]
+            # None, not 0, when the scan skipped the check: 0 would read as "all vulnerabilities fixed".
+            "vulnerability_findings": len(vulnerabilities["findings"]) if vulnerabilities.get("checked", True) else None,
+        }
+    except (KeyError, TypeError, AttributeError):
+        return None
+
+
+def _parse_snapshot_summary(path: Path) -> dict | None:
+    try:
+        return _summary_entry(json.loads(path.read_text(encoding="utf-8")))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+
+
+def _read_summary_cache(history_dir: Path) -> dict:
+    try:
+        loaded = json.loads((history_dir / _SUMMARY_CACHE).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return {}
+    return loaded if isinstance(loaded, dict) else {}
+
+
+def _write_summary_cache(history_dir: Path, cache: dict) -> None:
+    try:
+        temporary = history_dir / (_SUMMARY_CACHE + ".tmp")
+        temporary.write_text(json.dumps(cache, separators=(",", ":")), encoding="utf-8")
+        temporary.replace(history_dir / _SUMMARY_CACHE)
+    except OSError:
+        pass  # a cache: losing it costs one parse next time
+
+
+def _fingerprint(path: Path) -> list[int]:
+    stat = path.stat()
+    return [stat.st_size, stat.st_mtime_ns]
+
+
+def _remember_summary(path: Path, summary: dict | None) -> None:
+    try:
+        cache = _read_summary_cache(path.parent)
+        cache[path.name] = {"fingerprint": _fingerprint(path), "summary": summary}
+        _write_summary_cache(path.parent, cache)
+    except OSError:
+        pass
+
+
+def snapshot_summaries(repo_path: Path) -> list[dict]:
+    """The History tab's entry for every readable snapshot, oldest first. Each snapshot is parsed once and its summary
+    kept beside it (keyed by file size and modification time), so a request costs a directory listing, not a
+    re-read of every snapshot."""
+    history_dir = _history_dir(repo_path)
+    if not history_dir.exists():
+        return []
+    cache = _read_summary_cache(history_dir)
+    fresh: dict = {}
+    entries: list[dict] = []
+    for path in _sorted_snapshots(history_dir):
+        try:
+            fingerprint = _fingerprint(path)
+        except OSError:
+            continue
+        cached = cache.get(path.name)
+        if isinstance(cached, dict) and cached.get("fingerprint") == fingerprint:
+            summary = cached.get("summary")
+        else:
+            summary = _parse_snapshot_summary(path)
+        fresh[path.name] = {"fingerprint": fingerprint, "summary": summary}
+        if summary is not None:
+            entries.append(summary)
+    if fresh != cache:
+        _write_summary_cache(history_dir, fresh)
+    return entries
 
 
 def list_snapshots(repo_path: Path) -> list[Path]:
