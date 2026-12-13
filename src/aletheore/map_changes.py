@@ -72,7 +72,7 @@ def _show_prefix(repo_path: Path) -> str:
     """The scan folder's path inside its git checkout ("sub/" when scanning a subfolder, "" at the top)."""
     try:
         return subprocess.run([git_executable(), "--no-optional-locks", "rev-parse", "--show-prefix"], cwd=repo_path,
-                              capture_output=True, text=True, timeout=20, check=True).stdout.strip()
+                              capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20, check=True).stdout.strip()
     except (OSError, subprocess.SubprocessError, RuntimeError):
         return ""
 
@@ -83,7 +83,7 @@ def _from_working_tree(repo_path: Path) -> dict | None:
     try:
         out = subprocess.run(
             [git_executable(), "--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=all"],
-            cwd=repo_path, capture_output=True, text=True, timeout=20, check=True,
+            cwd=repo_path, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20, check=True,
         ).stdout
     except (OSError, subprocess.SubprocessError, RuntimeError):
         return None
@@ -138,7 +138,7 @@ class OverlayError(ValueError):
 
 def _git(repo_path: Path, *args: str) -> str:
     try:
-        result = subprocess.run([git_executable(), *args], cwd=repo_path, capture_output=True, text=True, timeout=30)
+        result = subprocess.run([git_executable(), *args], cwd=repo_path, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
     except (OSError, subprocess.SubprocessError, RuntimeError) as exc:
         if isinstance(exc, subprocess.TimeoutExpired):
             raise OverlayError("git took too long to answer; try again, or pick a smaller branch.") from exc
