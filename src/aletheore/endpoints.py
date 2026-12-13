@@ -1865,6 +1865,21 @@ def _split_go_pattern(raw_path: str) -> tuple[str, str]:
     return "ANY", raw_path
 
 
+_GO_HTTP_METHOD_CONSTANTS = {"MethodGet": "GET", "MethodHead": "HEAD", "MethodPost": "POST", "MethodPut": "PUT", "MethodPatch": "PATCH",
+                             "MethodDelete": "DELETE", "MethodConnect": "CONNECT", "MethodOptions": "OPTIONS", "MethodTrace": "TRACE"}
+
+
+def _go_http_method(node: Node, source: bytes) -> str | None:
+    """The HTTP method an argument names: a string literal (`"GET"`) or a net/http constant (`http.MethodGet`), else None."""
+    if node.type == "interpreted_string_literal":
+        return _go_string_literal_text(node, source).upper() or None
+    if node.type == "selector_expression":
+        operand, field = node.child_by_field_name("operand"), node.child_by_field_name("field")
+        if operand is not None and field is not None and source[operand.start_byte : operand.end_byte] == b"http":
+            return _GO_HTTP_METHOD_CONSTANTS.get(source[field.start_byte : field.end_byte].decode(errors="replace"))
+    return None
+
+
 def _go_is_wrapped_by_methods_chain(call_node: Node, source: bytes) -> bool:
     parent = call_node.parent
     if parent is None or parent.type != "selector_expression":
@@ -1917,7 +1932,7 @@ def _go_mux_methods_path(call: Node, field_name: str, source: bytes, rel_path: s
     if path_args is None or method_args is None or not path_args.named_children or path_args.named_children[0].type not in _GO_STRING_LITERALS:
         return False
     path = _go_string_literal_text(path_args.named_children[0], source)
-    methods = [_go_string_literal_text(a, source).upper() for a in method_args.named_children if a.type == "interpreted_string_literal"]
+    methods = [method for a in method_args.named_children if (method := _go_http_method(a, source))]
     for method in methods:
         entries.append({"method": method, "path": path, "framework": "gorilla_mux", "file": rel_path, "line": call.start_point[0] + 1,
                         "handler": "unknown", "unresolved": False, "note": None})
@@ -1975,9 +1990,9 @@ def _extract_go_net_http_routes(root: Node, source: bytes, rel_path: str) -> lis
                                             else "gorilla_mux"
                                         )
                                         methods = [
-                                            _go_string_literal_text(a, source).upper()
+                                            method
                                             for a in outer_args.named_children
-                                            if a.type == "interpreted_string_literal"
+                                            if (method := _go_http_method(a, source))
                                         ]
                                         line = inner.start_point[0] + 1
                                         for method in methods:
@@ -2210,13 +2225,13 @@ def _extract_go_framework_routes(root: Node, source: bytes, rel_path: str, frame
             continue  # `http.HandleFunc(...)` is net/http's own matcher's
         named = args.named_children
         method = verbs.get(name)
-        if framework == "httprouter" and name in ("Handle", "Handler", "HandlerFunc") and len(named) >= 3 and named[0].type == "interpreted_string_literal":
-            method = _go_string_literal_text(named[0], source).upper() or None
+        if framework == "httprouter" and name in ("Handle", "Handler", "HandlerFunc") and len(named) >= 3 and (given := _go_http_method(named[0], source)):
+            method = given
             named = named[1:]
         elif framework == "httprouter" and name in ("Handler", "HandlerFunc"):
             method = None  # `Handler(method, path, h)` needs the method first
-        if framework == "chi" and name == "Method" and len(named) >= 3 and named[0].type == "interpreted_string_literal":
-            method = _go_string_literal_text(named[0], source).upper() or None
+        if framework == "chi" and name in ("Method", "MethodFunc") and len(named) >= 3 and (given := _go_http_method(named[0], source)):
+            method = given
             named = named[1:]
         if method is None or not named or named[0].type not in _GO_STRING_LITERALS:
             continue
@@ -2243,10 +2258,6 @@ def _extract_go_framework_routes(root: Node, source: bytes, rel_path: str, frame
             }
         )
     return entries
-
-
-_GO_HTTP_METHOD_CONSTANTS = {"MethodGet": "GET", "MethodHead": "HEAD", "MethodPost": "POST", "MethodPut": "PUT", "MethodPatch": "PATCH",
-                             "MethodDelete": "DELETE", "MethodConnect": "CONNECT", "MethodOptions": "OPTIONS", "MethodTrace": "TRACE"}
 
 
 _GO_JSON_ESCAPE_RE = re.compile(r'\\(?:["\\bfnrt]|u(?![dD][89a-fA-F])[0-9a-fA-F]{4})')

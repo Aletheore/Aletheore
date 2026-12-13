@@ -382,6 +382,51 @@ else differs: gowaves' `/blocks/headers/seq/{from:` is now `/blocks/headers/seq/
 Not read: a path joined from parts (`"/"+locatorPath`), and a raw string as the *method* argument (``.Methods(`GET`)``), which none of
 the nine projects writes.
 
+## Go methods given as net/http constants
+This is not a new framework. Where a Go router takes the method as an argument, the readers took it only from a string literal, and most
+Go code writes it as a net/http constant:
+
+- gorilla/mux `r.HandleFunc("/get", h).Methods(http.MethodGet, http.MethodHead)` and `r.Path("/p").Methods(http.MethodPut)`: the route was
+  dropped.
+- chi `r.Method(http.MethodPut, "/thing", h)`: dropped. chi `MethodFunc` was not read at all, even as `r.MethodFunc("GET", "/health", h)`.
+- httprouter `r.Handle(http.MethodPut, ..)`, `Handler(..)` and `HandlerFunc(..)`: dropped.
+
+`endpoints._go_http_method` reads the method from a string literal or from one of net/http's `Method*` constants (`http.MethodGet`). Any
+other argument (a variable, another package's constant, `http.StatusOK`) still gives no method, and a call whose methods are all of that
+kind still lists nothing.
+
+`python go_method_arguments.py` greps each project for calls that give a method as a net/http constant, without the scanner, and looks
+each call up in the scanner's output by file and line. "Before" is the scanner of `master`, run through `--src`.
+
+| Project | Routes listed, before → now | Calls with a constant | Listed, before → now |
+| --- | ---: | ---: | ---: |
+| ahmetb/go-httpbin | 0 → 0 | 30 | 0 → 0 |
+| cloudlena/s3manager | 3 → 43 | 41 | 0 → 40 |
+| qri-io/qri | 17 → 17 | 4 | 0 → 0 |
+| CrunchyData/pg_tileserv | 7 → 7 | 1 | 0 → 0 |
+| periskop-dev/periskop | 6 → 15 | 8 | 0 → 8 |
+| smallstep/certificates | 18 → 51 | 4 | 0 → 4 |
+| beeper/babbleserv | 77 → 228 | 151 | 0 → 151 |
+| vouch/vouch-proxy | 1 → 2 | 10 | 0 → 1 |
+| RealImage/QLedger | 0 → 0 | 9 | 0 → 0 |
+| alibaba/open-local | 0 → 0 | 1 | 0 → 0 |
+
+go-httpbin and s3manager were read while writing the fix. The other eight were scored once before any of their code was read, and that
+first score is the row above: nothing was changed after it. In every project the route list now holds every route it held before.
+
+- **Not listed: the path is not one string literal.** All 24 calls not listed in the eight: `AEToken.String()` and a `httpVerb`
+  variable (qri), `viper.GetString(..)` (pg_tileserv), `cfg.Cfg.DocumentRoot+"/validate"` (vouch), `hostPrefix+"/ping"` (QLedger),
+  `metricsPath` (open-local). The method is read; the path is not, as before.
+- **go-httpbin: 30 not listed.** Their paths are raw strings (`` `/ip` ``), which the readers do not read yet; see "Go paths that are
+  not a plain string".
+- **s3manager: 1 not listed.** `r.PathPrefix("/static/").Handler(..).Methods(http.MethodGet)` is listed, as before, as an unresolved prefix
+  with no method. 26 of its 40 new routes are registered by its tests.
+- **certificates: 33 routes more from 4 calls.** The 4 are `MethodFunc(http.MethodGet, ..)`; the other 29 are `MethodFunc("GET", ..)`.
+
+Not read: a method held in a variable, and the routes of a file that registers on its own router interface rather than on a chi, mux or
+httprouter value (certificates' `authority/admin/api/handler.go` calls `MethodFunc` 33 times on an `api.Router` and imports no router
+package, so no reader runs on it).
+
 ## Caveats
 The corpus pins one commit per repository and the spec is one API, so this measures routes of a typical REST backend, not every framework
 feature. Scores came from a frozen copy of the scanner taken after the last fix, not the live tree.
