@@ -3783,6 +3783,7 @@ def dashboard(
     yes: bool = _YES_OPTION,
     port: int = typer.Option(8420, "--port", help="port to serve the dashboard on"),
     export: Optional[str] = typer.Option(None, "--export", help="write the architecture map to one standalone HTML file instead of serving it"),
+    no_source: bool = typer.Option(False, "--no-source", help="with --export, leave the code out so the file is safe to share"),
 ) -> None:
     path = _resolve_path(path, path_option)
     _checked_dir(path)
@@ -3790,7 +3791,7 @@ def dashboard(
         from aletheore.map_export import export_html
 
         try:
-            written = export_html(Path(path).resolve(), Path(export))
+            written = export_html(Path(path).resolve(), Path(export), include_source=not no_source)
         except RuntimeError as exc:
             console.print(_markup("[bold red]error:[/bold red] {}", str(exc)))
             raise typer.Exit(code=1)

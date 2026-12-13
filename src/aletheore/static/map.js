@@ -545,6 +545,8 @@
   async function getJson(url) {
     if (window.__SNAPSHOT__) { // an exported copy: answers are embedded, there is no server
       const hit = window.__SNAPSHOT__[url];
+      if (hit === undefined && url.startsWith("/api/source") && window.__SNAPSHOT__.__meta__ && window.__SNAPSHOT__.__meta__.source === false)
+        throw new Error("This copy was exported without code so it is safe to share. Run the live dashboard to read source.");
       if (hit === undefined) throw new Error("Not included in this exported copy. Run the live dashboard for the full view.");
       return hit;
     }

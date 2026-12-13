@@ -42,7 +42,7 @@ def _enc(value: str) -> str:
     return quote(value, safe=_ENCODE_SAFE)
 
 
-def export_html(repo_path: Path, out: Path) -> Path:
+def export_html(repo_path: Path, out: Path, *, include_source: bool = True) -> Path:
     repo_path = Path(repo_path)
     client = TestClient(build_app(repo_path), base_url="http://127.0.0.1")
     snapshot: dict[str, object] = {}
@@ -61,7 +61,7 @@ def export_html(repo_path: Path, out: Path) -> Path:
     if first is None:
         raise RuntimeError("There is no usable scan to export. Run 'aletheore scan' first.")
 
-    budget = SOURCE_BUDGET
+    budget = SOURCE_BUDGET if include_source else 0
     for node in first["nodes"]:
         for direction in ("breaks", "depends_on"):
             grab(f"/api/impact?id={_enc(node['id'])}&dir={direction}")
@@ -76,6 +76,7 @@ def export_html(repo_path: Path, out: Path) -> Path:
     page = (_STATIC_DIR / "map.html").read_text(encoding="utf-8")
     css = (_STATIC_DIR / "map.css").read_text(encoding="utf-8")
     js = (_STATIC_DIR / "map.js").read_text(encoding="utf-8")
+    snapshot["__meta__"] = {"source": include_source}
     data = json.dumps(snapshot, separators=(",", ":")).replace("</", "<\\/")
     page = page.replace('<link rel="icon" href="/favicon.ico">', "")
     page = page.replace('<link rel="stylesheet" href="/static/map.css">', f"<style>{css}</style>")
@@ -83,6 +84,8 @@ def export_html(repo_path: Path, out: Path) -> Path:
         '<script src="/static/map.js"></script>',
         f"<script>window.__SNAPSHOT__ = {data};</script>\n<script>{js.replace('</script', '<\\/script')}</script>",
     )
+    if not include_source:
+        page = page.replace("<body", '<body data-export="no-source"', 1)
     out = Path(out)
     out.write_text(page, encoding="utf-8")
     return out

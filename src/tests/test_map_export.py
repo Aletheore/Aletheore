@@ -77,3 +77,29 @@ def test_cli_export_without_a_scan_fails_clearly(tmp_path):
     empty.mkdir()
     result = CliRunner().invoke(app, ["dashboard", str(empty), "--export", str(tmp_path / "x.html")])
     assert result.exit_code == 1 and "scan" in result.output.lower()
+
+
+def test_no_source_export_embeds_no_code_and_says_so(tmp_path):
+    repo = make_repo_with_evidence(tmp_path)
+    for m in json.loads((repo / ".aletheore/air.json").read_text())["repository"]["modules"]:
+        (repo / m["path"]).parent.mkdir(parents=True, exist_ok=True)
+        (repo / m["path"]).write_text("print('hello')\n")
+    full = export_html(repo, tmp_path / "full.html")
+    lean = export_html(repo, tmp_path / "lean.html", include_source=False)
+    assert any(k.startswith("/api/source?") for k in snapshot_of(full.read_text(encoding="utf-8")))
+    snap = snapshot_of(lean.read_text(encoding="utf-8"))
+    assert not any(k.startswith("/api/source?") for k in snap)
+    assert snap["/api/map?lens=risk"]["nodes"]  # the map itself is still there
+    assert "no-source" in lean.read_text(encoding="utf-8")
+
+
+def test_cli_no_source_flag(tmp_path):
+    from typer.testing import CliRunner
+
+    from aletheore.cli import app
+
+    repo = make_repo_with_evidence(tmp_path)
+    out = tmp_path / "lean.html"
+    result = CliRunner().invoke(app, ["dashboard", str(repo), "--export", str(out), "--no-source"])
+    assert result.exit_code == 0, result.output
+    assert not any(k.startswith("/api/source?") for k in snapshot_of(out.read_text(encoding="utf-8")))
