@@ -1,3 +1,4 @@
+import json
 from aletheore.map_model import build_map
 
 
@@ -320,3 +321,89 @@ def test_big_package_without_src_keeps_a_slash_in_inner_ids():
     paths = [f"site/scripts/s{i}.ts" for i in range(40)] + [f"site/pages/p{i}.ts" for i in range(30)]
     ids = {n["id"] for n in build_map(_mono(paths, packages))["nodes"]}
     assert ids == {"site/scripts", "site/pages"}
+
+
+# ---------------------------------------------------------------- layout stability (Task 14)
+def _grid(sizes):
+    """Independent subsystems (all in column 0) with the given file counts."""
+    return _ev([f"p{name}/core/f{i}.py" for name, n in sizes.items() for i in range(n)])
+
+
+def _positions(ev):
+    return {n["id"]: (n["col"], n["row"]) for n in build_map(ev)["nodes"]}
+
+
+def test_layout_identical_for_identical_evidence():
+    ev = _grid({"a": 5, "b": 4, "c": 3})
+    assert _positions(ev) == _positions(ev)
+
+
+def test_node_order_independent_of_input_order():
+    import random
+
+    ev = _grid({"a": 5, "b": 4, "c": 3, "d": 6})
+    shuffled = json.loads(json.dumps(ev))
+    random.Random(3).shuffle(shuffled["repository"]["modules"])
+    assert _positions(ev) == _positions(shuffled)
+
+
+def test_a_small_change_does_not_reshuffle_rows():
+    before = _positions(_grid({"a": 5, "b": 4, "c": 3}))
+    after = _positions(_grid({"a": 5, "b": 6, "c": 3}))      # b overtakes a in size; nobody should swap places
+    assert before == after
+
+
+def test_a_new_file_moves_at_most_two_nodes():
+    base = {"a": 5, "b": 4, "c": 3, "d": 3, "e": 2}
+    before = _positions(_grid(base))
+    after = _positions(_grid({**base, "c": 4}))
+    assert sum(before[k] != after[k] for k in before) <= 2
+
+
+def _chain_ev(extra_files=()):
+    """a -> b -> c as import chain between subsystems, plus any extra files."""
+    mods = []
+    for sub, imports in (("pa/core", ["pb/core/f0.py"]), ("pb/core", ["pc/core/f0.py"]), ("pc/core", [])):
+        for i in range(3):
+            mods.append({"path": f"{sub}/f{i}.py", "imports": imports if i == 0 else [], "imported_by": [], "symbols": {}})
+    mods += [{"path": p, "imports": [], "imported_by": [], "symbols": {}} for p in extra_files]
+    edges = [["pa/core/f0.py", "pb/core/f0.py"], ["pb/core/f0.py", "pc/core/f0.py"]]
+    return {"repository": {"modules": mods, "dependency_graph": {"edges": edges}}}
+
+
+def _prior(ev):
+    return {n["id"]: [n["col"], n["row"]] for n in build_map(ev)["nodes"]}
+
+
+def test_prior_layout_keeps_old_positions_when_a_node_appears():
+    before = _chain_ev()
+    prior = _prior(before)
+    after = _chain_ev(["pz/core/f0.py", "pz/core/f1.py", "pz/core/f2.py"])   # a new unconnected subsystem
+    plain = {n["id"]: [n["col"], n["row"]] for n in build_map(after)["nodes"]}
+    sticky = {n["id"]: [n["col"], n["row"]] for n in build_map(after, prior_layout=prior)["nodes"]}
+    assert all(sticky[k] == prior[k] for k in prior)                      # nothing that was there moved
+    assert sticky["pz/core"] not in [sticky[k] for k in prior]            # and the newcomer did not land on top of one
+    assert plain  # the non-sticky layout is still available
+
+
+def test_prior_layout_is_dropped_when_a_newcomer_has_no_room():
+    ev = _chain_ev()
+    prior = _prior(ev)                                      # pa is in column 0: nothing fits left of it
+    ev["repository"]["modules"] += [{"path": f"pz/core/f{i}.py", "imports": ["pa/core/f0.py"] if i == 0 else [],
+                                     "imported_by": [], "symbols": {}} for i in range(3)]
+    ev["repository"]["dependency_graph"]["edges"].append(["pz/core/f0.py", "pa/core/f0.py"])
+    cols = {n["id"]: n["col"] for n in build_map(ev, prior_layout=prior)["nodes"]}
+    assert cols["pz/core"] < cols["pa/core"] < cols["pb/core"] < cols["pc/core"]   # every arrow still points right
+
+
+def test_layout_file_round_trip_and_written_by_save_snapshot(tmp_path):
+    from aletheore.history import save_snapshot
+    from aletheore.map_layout import load_layout
+
+    ev = _chain_ev()
+    ev["scanned_at"] = "2026-12-01T00:00:00+00:00"
+    assert load_layout(tmp_path) is None
+    save_snapshot(ev, tmp_path)
+    assert load_layout(tmp_path) == _prior(ev)
+    (tmp_path / ".aletheore" / "map-layout.json").write_text("not json")
+    assert load_layout(tmp_path) is None                                    # damaged file is ignored, not fatal

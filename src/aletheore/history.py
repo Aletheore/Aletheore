@@ -76,7 +76,14 @@ def _save_json_with_rotation(data: dict, directory: Path, timestamp: str, keep: 
 
 
 def save_snapshot(evidence: dict, repo_path: Path, keep: int = 20) -> Path:
-    return _save_json_with_rotation(evidence, _history_dir(repo_path), evidence["scanned_at"], keep)
+    path = _save_json_with_rotation(evidence, _history_dir(repo_path), evidence["scanned_at"], keep)
+    try:
+        from aletheore.map_layout import save_layout
+
+        save_layout(evidence, repo_path)  # remembers where the map's boxes sit; never lets a scan fail
+    except Exception:  # noqa: BLE001 - a layout hint is optional
+        pass
+    return path
 
 
 def list_snapshots(repo_path: Path) -> list[Path]:

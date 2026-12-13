@@ -18,6 +18,7 @@ from aletheore.evidence import (
 from aletheore.history import list_snapshots
 from aletheore.map_detail import DIRECTIONS, SourceError, node_detail, read_source, subsystem_impact
 from aletheore.map_detail import impact as file_function_impact
+from aletheore.map_layout import load_layout
 from aletheore.map_evidence import endpoints_list, findings_list
 from aletheore.map_changes import OverlayError, annotate_detail, changed_since_scan, overlay_for_diff, previous_evidence
 from aletheore.map_model import assign_nodes, build_map, lens_scores
@@ -301,7 +302,7 @@ def build_app(repo_path: Path) -> Starlette:
         evidence, problem = read_scan_for_map()
         if problem:
             return problem
-        body = build_map(evidence, include_tests=request.query_params.get("tests") == "1")
+        body = build_map(evidence, include_tests=request.query_params.get("tests") == "1", prior_layout=load_layout(repo_path))
         lens = request.query_params.get("lens")
         if lens == "changed":
             changes = changed_since_scan(repo_path, evidence, previous_evidence(repo_path, evidence))

@@ -90,6 +90,44 @@ def _layer_columns(ids: list[str], edge_pairs: list[tuple[str, str]]) -> dict[st
     return column
 
 
+def _apply_prior(ids: list[str], edge_counts, column: dict[str, int], row: dict[str, int], prior: dict):
+    """Keep every subsystem where the person last saw it. Columns from `prior` are used only if every arrow still
+    points rightward; a subsystem that was not there before goes just right of what imports it; rows are kept unless
+    two subsystems would collide, in which case the newcomer takes the first free row. Otherwise the fresh layout wins."""
+    known = {n: (int(prior[n][0]), int(prior[n][1])) for n in ids
+             if isinstance(prior.get(n), (list, tuple)) and len(prior[n]) == 2 and all(isinstance(v, int) for v in prior[n])}
+    if not known:
+        return column, row
+    # Arrows that must keep pointing right: between two known subsystems, those that pointed right last time (an arrow
+    # that already pointed left closes a cycle and stays that way); involving a newcomer, those the fresh layout points right.
+    forward = [(a, b) for a, b in edge_counts
+               if (known[a][0] < known[b][0] if a in known and b in known else column[a] < column[b])]
+    new_col = {n: known[n][0] for n in known}
+    for n in sorted((n for n in ids if n not in known), key=lambda n: (column[n], n)):
+        lo = max((new_col[a] + 1 for a, b in forward if b == n and a in new_col), default=0)
+        hi = min((new_col[b] - 1 for a, b in forward if a == n and b in new_col), default=lo)
+        if lo > hi:
+            return column, row
+        new_col[n] = lo
+    if any(new_col[a] >= new_col[b] for a, b in forward):
+        return column, row
+    new_row: dict[str, int] = {}
+    taken: dict[int, set[int]] = defaultdict(set)
+    for n in sorted(known, key=lambda n: (known[n][1], n)):
+        c, r = new_col[n], known[n][1]
+        if r in taken[c]:
+            continue                                                        # collision: placed below with the newcomers
+        new_row[n] = r
+        taken[c].add(r)
+    for n in sorted((n for n in ids if n not in new_row), key=lambda n: (n == OTHER, n)):
+        r = 0
+        while r in taken[new_col[n]]:
+            r += 1
+        new_row[n] = r
+        taken[new_col[n]].add(r)
+    return new_col, new_row
+
+
 def assign_nodes(evidence: dict, *, max_nodes: int = 20, include_tests: bool = False) -> dict[str, str]:
     """Which map node each scanned file belongs to. build_map and node_detail both go through this, so a click on a
     card always lists exactly the files that were counted into it."""
@@ -132,7 +170,7 @@ def assign_nodes(evidence: dict, *, max_nodes: int = 20, include_tests: bool = F
     return assignment
 
 
-def build_map(evidence: dict, *, max_nodes: int = 20, include_tests: bool = False) -> dict:
+def build_map(evidence: dict, *, max_nodes: int = 20, include_tests: bool = False, prior_layout: dict | None = None) -> dict:
     repository = evidence.get("repository") or {}
     all_modules = {m["path"]: m for m in repository.get("modules") or [] if m.get("path")}
     assignment = assign_nodes(evidence, max_nodes=max_nodes, include_tests=include_tests)
@@ -179,7 +217,9 @@ def build_map(evidence: dict, *, max_nodes: int = 20, include_tests: bool = Fals
         in_column[column[node]].append(node)
     row: dict[str, int] = {}
     for members in in_column.values():
-        for index, node in enumerate(sorted(members, key=lambda n: (-files[n], n))):
+        # Alphabetical, with the catch-all last: a row never changes because two subsystems swapped size rank, so a
+        # rescan after a small commit leaves every box where the person last saw it.
+        for index, node in enumerate(sorted(members, key=lambda n: (n == OTHER, n))):
             row[node] = index
 
     leaf = Counter(n.rsplit("/", 1)[-1] for n in ids)
@@ -197,6 +237,9 @@ def build_map(evidence: dict, *, max_nodes: int = 20, include_tests: bool = Fals
             return f"{packages[owner]}: {inner[4:] if inner.startswith('src/') else inner}"
         # Two subsystems called "core" are told apart by their parent directory.
         return "/".join(node.split("/")[-2:]) if leaf[node.rsplit("/", 1)[-1]] > 1 else node.rsplit("/", 1)[-1]
+
+    if prior_layout:
+        column, row = _apply_prior(ids, edge_counts, column, row, prior_layout)
 
     nodes = [
         {
