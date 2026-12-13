@@ -20,6 +20,8 @@ from aletheore.map_model import build_map
 from aletheore.mcp_server import build_server, read_evidence
 
 _STATIC_DIR = Path(__file__).resolve().parent / "static"
+# The only files /static serves: the map page's own assets. A whitelist, not a directory listing.
+_MAP_STATIC_FILES = {"map.js", "map.css"}
 
 
 def build_evidence_summary(evidence: dict) -> dict:
@@ -233,7 +235,16 @@ def build_app(repo_path: Path) -> Starlette:
     shutdown_event = asyncio.Event()
 
     async def index(request):
+        return HTMLResponse((_STATIC_DIR / "map.html").read_text(encoding="utf-8"))
+
+    async def classic(request):
         return HTMLResponse(DASHBOARD_HTML)
+
+    async def static_file(request):
+        name = request.path_params["name"]
+        if name not in _MAP_STATIC_FILES:
+            return JSONResponse({"error": "not found"}, status_code=404)
+        return FileResponse(_STATIC_DIR / name)
 
     def no_scan_response():
         # The scan file can be missing or removed while the dashboard is up; say so instead of answering 500.
@@ -296,6 +307,8 @@ def build_app(repo_path: Path) -> Starlette:
     app = Starlette(
         routes=[
             Route("/", index),
+            Route("/classic", classic),
+            Route("/static/{name}", static_file),
             Route("/api/evidence", api_evidence),
             Route("/api/history", api_history),
             Route("/api/graph", api_graph),

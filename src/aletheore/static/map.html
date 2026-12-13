@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Aletheore</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="/favicon.ico"><link rel="stylesheet" href="/static/map.css"></head>
+<body id="app">
+<header>
+  <a class="brand" href="/"><img src="/logo-mark.png" alt="" width="22" height="22">Aletheore</a>
+  <div class="search" title="Search arrives in a later release">⌕ Search subsystems, files, functions, endpoints…</div>
+  <label class="check"><input type="checkbox" id="tests"> Show tests &amp; benchmarks</label>
+  <div class="sp"></div>
+  <span class="pill" id="scan"></span>
+</header>
+<nav>
+  <h6>Explore</h6><a class="on">Map</a>
+  <a href="/classic#findings">Findings</a><a href="/classic#endpoints">Endpoints</a><a href="/classic#history">History</a>
+  <h6>Evidence</h6><a href="/classic#security">Security</a><a href="/classic#licenses">Licenses</a><a href="/classic#git">Git activity</a>
+  <h6>Other</h6><a href="/classic">Classic dashboard</a>
+</nav>
+<main id="main"><div class="crumbs" id="crumbs"><b>Map</b></div><div class="hint" id="hint"></div><div id="stage"></div></main>
+<aside id="side"></aside>
+<button id="tog" title="Collapse panel ( ] )" aria-label="Collapse panel">›</button>
+<script src="/static/map.js"></script>
+</body></html>

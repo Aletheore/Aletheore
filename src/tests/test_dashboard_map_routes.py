@@ -34,3 +34,35 @@ def test_api_map_tests_param_controls_hidden_files(tmp_path):
 
     assert client.get("/api/map").json()["totals"]["hidden"] == 0
     assert client.get("/api/map?tests=1").status_code == 200
+
+
+def test_index_serves_map_page(tmp_path):
+    client = TestClient(build_app(make_repo_with_evidence(tmp_path)), base_url="http://127.0.0.1")
+
+    response = client.get("/")
+
+    assert response.status_code == 200
+    assert "text/html" in response.headers["content-type"]
+    assert 'id="stage"' in response.text
+    assert "/static/map.js" in response.text and "/static/map.css" in response.text
+
+
+def test_classic_serves_old_dashboard(tmp_path):
+    client = TestClient(build_app(make_repo_with_evidence(tmp_path)), base_url="http://127.0.0.1")
+
+    response = client.get("/classic")
+
+    assert response.status_code == 200
+    assert "Repo Overview" in response.text
+
+
+def test_static_serves_only_whitelisted_files(tmp_path):
+    client = TestClient(build_app(make_repo_with_evidence(tmp_path)), base_url="http://127.0.0.1")
+
+    assert client.get("/static/map.js").status_code == 200
+    assert "javascript" in client.get("/static/map.js").headers["content-type"]
+    assert client.get("/static/map.css").status_code == 200
+    assert client.get("/static/map.html").status_code == 404
+    assert client.get("/static/secrets.py").status_code == 404
+    assert client.get("/static/..%2Fdashboard.py").status_code == 404
+    assert client.get("/static/../dashboard.py").status_code == 404
