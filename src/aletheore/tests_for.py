@@ -27,11 +27,28 @@ DEFAULT_CALL_DEPTH = 2
 measured precision (a third hop added recall but cost precision on the click benchmark), and `--call-depth`
 raises it when a caller chain is longer."""
 
+# A test file is one the runner collects - by its own name, or by the directory that is the test project. A bare
+# `tests/` or `spec/` directory is NOT enough: pytest never collects conftest.py, `go test` ignores testdata/ and
+# _-prefixed directories, and a helper module under tests/ is imported by the tests rather than run as one. Counting
+# those as test files made the answer select more than 100% of the collected suite in five of seven benchmark
+# repositories (#1625, benchmarks/tests-for/RESULTS.md).
 _TEST_PATH = re.compile(
-    r"(^|/)(tests?|testing|__tests__|spec)/|_test\.|\.test\.|\.spec\.|(^|/)test_[^/]*$|/testdata/|conftest"
-    # PascalCase test files and test projects: FooTests.cs, FooTest.java, UnitTests/, Foo.Tests/
-    r"|[A-Za-z0-9]Tests?\.(?:cs|java|kt|kts|php|scala|swift)$|(^|/)[\w.\-]*Tests?/"
+    # The file's own name.
+    r"(?:^|/)test_[^/]*\.(?:py|exs|ex|dart|rb)$"  # pytest test_*.py; ExUnit test_*.exs; Dart, minitest
+    r"|_tests?\.[A-Za-z0-9]+$"  # foo_test.py, foo_test.go, foo_test.exs, foo_test.rs, foo_tests.py
+    r"|_spec\.[A-Za-z0-9]+$"  # rspec, Dart
+    r"|\.(?:test|spec)\.[A-Za-z0-9]+$"  # Jest, Vitest, Mocha: foo.test.ts, foo.spec.mjs
+    r"|(?:^|/)[A-Za-z0-9_.\-]*Tests?\.(?:cs|java|kt|kts|php|scala|swift)$"  # FooTests.cs, FooTest.java
+    r"|(?:^|/)Test[A-Z][^/]*\.(?:java|kt|kts)$"  # Maven Surefire's **/Test*.java
+    # The directory that IS the test project, where the file name alone does not say it.
+    r"|(?:^|/)[\w.\-]*Tests?/"  # .NET and Xcode test projects: AutoMapper.UnitTests/, IntegrationTests/
+    r"|(?:^|/)__tests__/.*\.(?:js|jsx|ts|tsx|mjs|cjs|mts|cts)$"  # Jest's default testMatch: any depth under __tests__/
+    r"|(?:^|/)tests/[^/]*\.rs$"  # Cargo compiles each file directly under tests/ as its own test crate
 )
+# A pytest plugin file that supplies fixtures to the tests; the runner imports it, never collects it as a test.
+_PYTEST_PLUGIN_FILES = {"conftest.py"}
+# Fixture trees `go test` skips but other runners collect from; only the Go branch of _is_test_path uses this.
+_GO_FIXTURE_DIRS = {"testdata"}
 _EXT = re.compile(r"\.[A-Za-z0-9]+$")
 
 
@@ -44,7 +61,21 @@ class TestsForError(Exception):
 
 
 def _is_test_path(path: str) -> bool:
-    return bool(_TEST_PATH.search(path))
+    """Whether `path` is a test file the project's runner collects, rather than test-shaped fixture or helper code."""
+    parts = path.replace("\\", "/").split("/")
+    name = parts[-1]
+    directories = parts[:-1]
+    if name in _PYTEST_PLUGIN_FILES:
+        return False
+    if name.endswith(".go") and any(part.startswith(("_", ".")) for part in directories):
+        # `go test` skips a directory whose name starts with "_" or "."; a _test.go file there never runs.
+        return False
+    if name.endswith(".go") and _GO_FIXTURE_DIRS.intersection(part.lower() for part in directories):
+        # `go test` skips testdata outright. pytest and Jest do not: they collect test_*.py and *.test.ts there,
+        # so this exclusion stays scoped to Go paths.
+        return False
+    # The regex's separators are "/", so the normalized path is what it sees: a Windows scan path is spelled with "\".
+    return bool(_TEST_PATH.search("/".join(parts)))
 
 
 class CallGraphIndex:
@@ -189,7 +220,11 @@ def _test_signals(
     via_naming = {
         m["path"]
         for m in modules
-        if m.get("path") and m["path"] != target and _matches_naming_convention(stem, m["path"])
+        if m.get("path")
+        and m["path"] != target
+        # A convention-shaped name in a directory the runner skips (pkg/_old/a_test.go for `go test`) is not a test.
+        and _is_test_path(m["path"])
+        and _matches_naming_convention(stem, m["path"])
     }
     via_calls = graph.tests_reaching(target, depth) if graph is not None else {}
     return via_imports_direct, via_imports_transitive, via_naming, via_calls
