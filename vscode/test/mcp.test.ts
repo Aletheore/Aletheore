@@ -154,18 +154,19 @@ test('a client dropped while it is still starting is not handed out', async () =
   });
   const created: McpClientLike[] = [];
   const pool = new McpClientPool<McpClientLike>(() => {
+    // A client whose start() finishes after dispose() and comes back alive:
+    // only a dispose() after start() completes stops it.
     let alive = false;
-    let disposed = false;
     const client: McpClientLike = {
       get alive() {
-        return alive && !disposed;
+        return alive;
       },
       async start() {
         await gate;
         alive = true;
       },
       dispose() {
-        disposed = true;
+        alive = false;
       },
     };
     created.push(client);
@@ -177,6 +178,7 @@ test('a client dropped while it is still starting is not handed out', async () =
   releaseStart();
   await assert.rejects(() => pending, /disposed while starting/);
   assert.equal(pool.size, 0);
+  assert.equal(created[0].alive, false, 'the client that finished starting after the drop is stopped');
 
   // The next call starts a fresh client instead of reusing the dropped one.
   const next = await pool.get('/ws/repo-a');

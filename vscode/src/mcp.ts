@@ -168,6 +168,9 @@ export class McpClientPool<T extends McpClientLike = McpClient> {
         // drop() or disposeAll() may have run while the handshake was in
         // flight: that client is disposed, so it must not be handed out.
         if (this.clients.get(repoPath) !== fresh) {
+          // dispose() is idempotent; calling it again covers a client whose
+          // start() finished after the pool had already disposed it.
+          fresh.dispose();
           throw new McpTransportError(`MCP client for ${repoPath} was disposed while starting`);
         }
         return fresh;
