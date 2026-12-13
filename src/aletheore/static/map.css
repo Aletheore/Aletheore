@@ -59,3 +59,4 @@ body.collapsed .bottom{left:calc(168px + (100vw - 168px) / 2);max-width:calc(100
 .chip:hover{border-color:var(--accent);color:var(--accent)}.chip b{color:var(--mute);margin-left:3px}
 .lane-label{position:absolute;left:0;color:var(--mute);font-size:12px;letter-spacing:.02em}
 .card.file .t{padding-top:8px}
+.card.file .b{gap:4px;padding-bottom:8px}

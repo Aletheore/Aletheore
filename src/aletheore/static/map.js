@@ -3,7 +3,7 @@
 // messages, source text) goes through esc() before it is placed in markup.
 (function () {
   const CARD_W = 236, CARD_H = 108, GAP_X = 110, GAP_Y = 30;
-  const FN_W = 210, FN_H = 66, FN_GAP_X = 90, FN_GAP_Y = 18, HEAD_H = 58;
+  const FN_W = 210, FN_H = 92, FN_GAP_X = 90, FN_GAP_Y = 20, HEAD_H = 58;
   const MARKERS = '<defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#aeb5c2"/></marker>' +
     '<marker id="arr-hot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#d92d4b"/></marker></defs>';
   const $ = (s) => document.querySelector(s);
@@ -149,9 +149,9 @@
     linked.forEach((n) => { pos[n.path] = { x: n.col * (FN_W + FN_GAP_X), y: graphTop + n.row * (FN_H + FN_GAP_Y) }; });
     const aloneTop = graphTop + graphH + (linked.length ? 44 : 0) + (alone.length ? 26 : 0);
     const aloneCols = 4;
-    alone.forEach((n, i) => { pos[n.path] = { x: (i % aloneCols) * (FN_W + 16), y: aloneTop + Math.floor(i / aloneCols) * (FN_H + 14) }; });
+    alone.forEach((n, i) => { pos[n.path] = { x: (i % aloneCols) * (FN_W + 16), y: aloneTop + Math.floor(i / aloneCols) * (FN_H + 16) }; });
     const width = Math.max(cols * (FN_W + FN_GAP_X) - FN_GAP_X, aloneCols * (FN_W + 16), 520);
-    const height = aloneTop + Math.ceil(alone.length / aloneCols) * (FN_H + 14) + (g.hidden ? 40 : 0);
+    const height = aloneTop + Math.ceil(alone.length / aloneCols) * (FN_H + 16) + (g.hidden ? 40 : 0);
     stage.style.width = width + "px";
     stage.style.height = height + "px";
 
