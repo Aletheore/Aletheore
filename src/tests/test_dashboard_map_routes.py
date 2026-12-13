@@ -66,3 +66,30 @@ def test_static_serves_only_whitelisted_files(tmp_path):
     assert client.get("/static/secrets.py").status_code == 404
     assert client.get("/static/..%2Fdashboard.py").status_code == 404
     assert client.get("/static/../dashboard.py").status_code == 404
+
+
+def test_api_map_explains_an_old_scan_instead_of_failing(tmp_path):
+    import json
+
+    repo = make_repo_with_evidence(tmp_path)
+    path = repo / ".aletheore" / "air.json"
+    evidence = json.loads(path.read_text())
+    evidence["aletheore_version"] = "0.5.0"
+    path.write_text(json.dumps(evidence))
+    client = TestClient(build_app(repo), base_url="http://127.0.0.1")
+
+    response = client.get("/api/map")
+
+    assert response.status_code == 409
+    assert "aletheore scan" in response.json()["error"]
+
+
+def test_api_map_explains_an_unreadable_scan_instead_of_failing(tmp_path):
+    repo = make_repo_with_evidence(tmp_path)
+    (repo / ".aletheore" / "air.json").write_text("{ not json")
+    client = TestClient(build_app(repo), base_url="http://127.0.0.1")
+
+    response = client.get("/api/map")
+
+    assert response.status_code == 409
+    assert response.json()["error"]

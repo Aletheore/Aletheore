@@ -282,6 +282,14 @@ def build_app(repo_path: Path) -> Starlette:
             evidence = read_evidence(repo_path)
         except FileNotFoundError:
             return no_scan_response()
+        except (IncompatibleEvidenceVersionError, MalformedEvidenceError) as exc:
+            # An out-of-date or damaged scan is a state to explain, not a server error: the message says how to fix it.
+            return JSONResponse({"error": str(exc)}, status_code=409)
+        except (OSError, ValueError):
+            return JSONResponse(
+                {"error": "The scan file could not be read. Run 'aletheore scan' here, then reload this page."},
+                status_code=409,
+            )
         return JSONResponse(build_map(evidence, include_tests=request.query_params.get("tests") == "1"))
 
     async def api_mcp_tools(request):
