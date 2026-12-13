@@ -36,3 +36,10 @@ aside h4{margin:16px 0 6px;font-size:11px;letter-spacing:.08em;text-transform:up
 .empty{color:var(--mute);padding:24px 6px}
 #tog{position:fixed;right:var(--side);top:50%;z-index:20;width:22px;height:56px;margin-right:-1px;border:1px solid var(--line);border-right:0;border-radius:9px 0 0 9px;background:#fff;cursor:pointer;color:var(--mute);font-size:13px;transition:right .22s ease;box-shadow:-2px 0 8px rgba(20,23,31,.06)}
 #tog:hover{color:var(--accent)}body.collapsed #tog{right:0}
+.card.hit{outline:2px solid var(--red)}.card.fade{opacity:.28}
+.note{font-size:11.5px;color:var(--mute);border-left:3px solid var(--amber);padding:2px 8px;margin:12px 0;background:#fffaf0}
+.bottom{position:fixed;left:calc(168px + (100vw - 168px - var(--side)) / 2);transform:translateX(-50%);bottom:18px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;max-width:calc(100vw - 168px - var(--side) - 24px);background:#fff;border:1px solid var(--line);padding:8px 10px;border-radius:12px;box-shadow:0 8px 24px rgba(20,23,31,.14);z-index:9;transition:left .22s ease}
+body.collapsed .bottom{left:calc(168px + (100vw - 168px) / 2);max-width:calc(100vw - 168px - 24px)}
+.bottom button{border:1px solid var(--line);background:#fff;border-radius:8px;padding:6px 11px;font:inherit;cursor:pointer}
+.bottom button.on{border-color:var(--accent);color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.bottom .cnt{font-weight:700;color:var(--red)}

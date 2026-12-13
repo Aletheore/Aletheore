@@ -10,7 +10,8 @@
     set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* private mode: state just isn't remembered */ } },
   };
 
-  const state = { data: null, selected: null, showTests: store.get("map.tests") === "1" };
+  const state = { data: null, selected: null, mode: "breaks", impact: null, showTests: store.get("map.tests") === "1" };
+  let impactSeq = 0;
 
   function setPanel(collapsed) {
     document.body.classList.toggle("collapsed", collapsed);
@@ -33,7 +34,7 @@
     return out.join("");
   }
 
-  function drawEdge(e, byId) {
+  function drawEdge(e, byId, hotKeys) {
     const a = byId[e.a], b = byId[e.b];
     if (!a || !b) return "";
     const pa = position(a), pb = position(b);
@@ -49,9 +50,11 @@
       d = `M${x1},${y1} C${x1},${top} ${x2},${top} ${x2},${y2}`;
       dashed = ' stroke-dasharray="5 4"';
     }
-    const width = Math.min(1 + e.n / 18, 3);
-    return `<path d="${d}" fill="none" stroke="#aeb5c2" stroke-width="${width}" opacity=".8"${dashed}/>` +
-      `<text class="elab" x="${(x1 + x2) / 2}" y="${(y1 + y2) / 2 - 4}" text-anchor="middle">${e.n} imports</text>`;
+    const hot = hotKeys && hotKeys.has(e.a + "\u0000" + e.b);
+    const dim = hotKeys && !hot;
+    const width = hot ? 2.6 : Math.min(1 + e.n / 18, 3);
+    return `<path d="${d}" fill="none" stroke="${hot ? "#d92d4b" : "#aeb5c2"}" stroke-width="${width}" opacity="${dim ? 0.18 : 0.85}"${dashed}/>` +
+      (dim ? "" : `<text class="elab" x="${(x1 + x2) / 2}" y="${(y1 + y2) / 2 - 4}" text-anchor="middle">${e.n} imports</text>`);
   }
 
   function renderMap() {
@@ -67,12 +70,16 @@
     const rows = Math.max(...data.nodes.map((n) => n.row)) + 1;
     stage.style.width = cols * (CARD_W + GAP_X) + "px";
     stage.style.height = rows * (CARD_H + GAP_Y) + "px";
-    let html = '<svg width="100%" height="100%">' + data.edges.map((e) => drawEdge(e, byId)).join("") + "</svg>";
+    const result = state.impact && state.impact[state.mode];
+    const hotKeys = result ? new Set(result.edges.map((e) => e.a + "\u0000" + e.b)) : null;
+    let html = '<svg width="100%" height="100%">' + data.edges.map((e) => drawEdge(e, byId, hotKeys)).join("") + "</svg>";
     data.nodes.forEach((n) => {
       const p = position(n);
-      html += `<div class="card${state.selected === n.id ? " sel" : ""}" style="left:${p.x}px;top:${p.y}px" data-id="${esc(n.id)}">` +
+      const hit = result && result.distance[n.id] !== undefined;
+      const fade = result && !hit && n.id !== state.selected;
+      html += `<div class="card${state.selected === n.id ? " sel" : ""}${hit ? " hit" : ""}${fade ? " fade" : ""}" style="left:${p.x}px;top:${p.y}px" data-id="${esc(n.id)}">` +
         `<span class="bar"></span><div class="t">${esc(n.name)}<small>${n.files} files</small></div>` +
-        `<div class="p">${esc(n.path)}</div><div class="b">${badges(n)}</div></div>`;
+        `<div class="p">${esc(n.path)}</div><div class="b">${hit ? `<span class="tag r">${result.distance[n.id] === 1 ? "direct" : result.distance[n.id] + " hops"}</span>` : ""}${badges(n)}</div></div>`;
     });
     stage.innerHTML = html;
     stage.querySelectorAll(".card").forEach((card) => {
@@ -95,23 +102,64 @@
         '<div class="empty">Select a subsystem to see its evidence and neighbours.</div>';
       return;
     }
-    const importers = data.edges.filter((e) => e.b === node.id).map((e) => ({ id: e.a, n: e.n }));
-    const imports = data.edges.filter((e) => e.a === node.id).map((e) => ({ id: e.b, n: e.n }));
-    const list = (items) => items.length
-      ? items.map((i) => `<div class="row" data-id="${esc(i.id)}"><span class="n">${esc(i.id)}</span><span class="tag">${i.n}</span></div>`).join("")
-      : '<div class="empty" style="padding:4px 8px">None</div>';
+    const hops = (d) => (d === 1 ? "direct" : d + " hops");
+    const list = (result) => {
+      if (!result) return '<div class="empty" style="padding:4px 8px">Loading…</div>';
+      return result.nodes.length
+        ? result.nodes.map((id) => `<div class="row" data-id="${esc(id)}"><span class="n">${esc(id)}</span><span class="tag">${hops(result.distance[id])}</span></div>`).join("")
+        : '<div class="empty" style="padding:4px 8px">Nothing</div>';
+    };
+    const imp = state.impact;
     side.innerHTML = `<h2>${esc(node.name)}</h2><div class="sub">${esc(node.path)}</div>` +
       `<div class="stats"><div class="stat"><b>${node.files}</b><span>files</span></div><div class="stat"><b>${node.funcs}</b><span>functions</span></div>` +
       `<div class="stat"><b style="color:${node.secrets ? "var(--red)" : "inherit"}">${node.secrets}</b><span>secrets</span></div>` +
       `<div class="stat"><b>${node.churn}</b><span>churn</span></div></div>` +
-      `<h4>Imported by</h4>${list(importers)}<h4>Imports</h4>${list(imports)}`;
+      `<h4>Affected if this changes${imp ? " (" + imp.breaks.nodes.length + ")" : ""}</h4>${list(imp && imp.breaks)}` +
+      `<h4>Depends on${imp ? " (" + imp.depends_on.nodes.length + ")" : ""}</h4>${list(imp && imp.depends_on)}` +
+      '<div class="note">Import-based, so exact at subsystem level.</div>';
     side.querySelectorAll(".row").forEach((row) => { row.onclick = () => select(row.dataset.id); });
+  }
+
+  function renderBar() {
+    const bar = $("#bar"), result = state.impact && state.impact[state.mode];
+    if (!state.selected || !state.data) { bar.style.display = "none"; return; }
+    const node = state.data.nodes.find((n) => n.id === state.selected);
+    bar.style.display = "flex";
+    $("#bsel").textContent = node ? node.name : "";
+    bar.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.mode === state.mode));
+    $("#bcnt").innerHTML = result
+      ? `<span class="cnt">${result.nodes.length}</span> subsystem${result.nodes.length === 1 ? "" : "s"} ${state.mode === "breaks" ? "affected" : "depended on"}`
+      : "";
+  }
+
+  async function loadImpact(id) {
+    const seq = ++impactSeq;
+    const suffix = state.showTests ? "&tests=1" : "";
+    try {
+      const [breaks, depends] = await Promise.all(["breaks", "depends_on"].map(async (dir) => {
+        const r = await fetch(`/api/impact?id=${encodeURIComponent(id)}&dir=${dir}${suffix}`);
+        if (!r.ok) throw new Error("impact unavailable");
+        return r.json();
+      }));
+      if (seq !== impactSeq) return; // a newer selection superseded this one
+      state.impact = { breaks, depends_on: depends };
+    } catch (e) {
+      if (seq !== impactSeq) return;
+      state.impact = null;
+    }
+    renderMap();
+    renderPanel();
+    renderBar();
   }
 
   function select(id) {
     state.selected = id;
+    state.impact = null;
+    impactSeq++;
     renderMap();
     renderPanel();
+    renderBar();
+    if (id) loadImpact(id);
   }
 
   async function load() {
@@ -138,6 +186,8 @@
     $("#hint").textContent = "Left to right: what depends on what. Click a subsystem to see its neighbours.";
     renderMap();
     renderPanel();
+    renderBar();
+    if (state.selected) loadImpact(state.selected);
   }
 
   function watchForRescans() {
@@ -146,6 +196,9 @@
     source.addEventListener("refresh", () => { load(); });
   }
 
+  $("#bar").querySelectorAll("button").forEach((b) => {
+    b.onclick = () => { state.mode = b.dataset.mode; renderMap(); renderBar(); };
+  });
   $("#tog").onclick = () => setPanel(!document.body.classList.contains("collapsed"));
   document.addEventListener("keydown", (e) => {
     if (/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;

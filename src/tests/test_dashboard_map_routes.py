@@ -93,3 +93,35 @@ def test_api_map_explains_an_unreadable_scan_instead_of_failing(tmp_path):
 
     assert response.status_code == 409
     assert response.json()["error"]
+
+
+def test_api_impact_returns_affected_subsystems(tmp_path):
+    import json
+
+    repo = make_repo_with_evidence(tmp_path)
+    path = repo / ".aletheore" / "air.json"
+    evidence = json.loads(path.read_text())
+    evidence["repository"]["modules"] = [{"path": "app/web/a.py"}, {"path": "app/db/b.py"}]
+    evidence["repository"]["dependency_graph"]["edges"] = [["app/web/a.py", "app/db/b.py"]]
+    path.write_text(json.dumps(evidence))
+    client = TestClient(build_app(repo), base_url="http://127.0.0.1")
+
+    body = client.get("/api/impact", params={"id": "app/db", "dir": "breaks"}).json()
+
+    assert body["nodes"] == ["app/web"]
+    assert body["exact"] is True
+
+
+def test_api_impact_rejects_bad_input(tmp_path):
+    client = TestClient(build_app(make_repo_with_evidence(tmp_path)), base_url="http://127.0.0.1")
+
+    assert client.get("/api/impact", params={"id": "zzz", "dir": "breaks"}).status_code == 400
+    assert client.get("/api/impact", params={"id": "", "dir": "sideways"}).status_code == 400
+
+
+def test_api_impact_explains_a_missing_scan(tmp_path):
+    repo = tmp_path / "empty"
+    repo.mkdir()
+    client = TestClient(build_app(repo), base_url="http://127.0.0.1")
+
+    assert client.get("/api/impact", params={"id": "a", "dir": "breaks"}).status_code == 404

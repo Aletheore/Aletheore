@@ -16,6 +16,7 @@ from aletheore.evidence import (
     load_evidence_file,
 )
 from aletheore.history import list_snapshots
+from aletheore.map_detail import DIRECTIONS, subsystem_impact
 from aletheore.map_model import build_map
 from aletheore.mcp_server import build_server, read_evidence
 
@@ -277,20 +278,42 @@ def build_app(repo_path: Path) -> Starlette:
             return no_scan_response()
         return JSONResponse(build_graph_summary(evidence))
 
-    async def api_map(request):
+    def read_scan_for_map():
+        """(evidence, None), or (None, the response that explains why there is no usable scan)."""
         try:
-            evidence = read_evidence(repo_path)
+            return read_evidence(repo_path), None
         except FileNotFoundError:
-            return no_scan_response()
+            return None, no_scan_response()
         except (IncompatibleEvidenceVersionError, MalformedEvidenceError) as exc:
             # An out-of-date or damaged scan is a state to explain, not a server error: the message says how to fix it.
-            return JSONResponse({"error": str(exc)}, status_code=409)
+            return None, JSONResponse({"error": str(exc)}, status_code=409)
         except (OSError, ValueError):
-            return JSONResponse(
+            return None, JSONResponse(
                 {"error": "The scan file could not be read. Run 'aletheore scan' here, then reload this page."},
                 status_code=409,
             )
+
+    async def api_map(request):
+        evidence, problem = read_scan_for_map()
+        if problem:
+            return problem
         return JSONResponse(build_map(evidence, include_tests=request.query_params.get("tests") == "1"))
+
+    async def api_impact(request):
+        evidence, problem = read_scan_for_map()
+        if problem:
+            return problem
+        direction = request.query_params.get("dir", "")
+        target = request.query_params.get("id", "")
+        if direction not in DIRECTIONS:
+            return JSONResponse({"error": f"dir must be one of {', '.join(DIRECTIONS)}"}, status_code=400)
+        try:
+            result = subsystem_impact(
+                build_map(evidence, include_tests=request.query_params.get("tests") == "1"), target, direction
+            )
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+        return JSONResponse(result)
 
     async def api_mcp_tools(request):
         server = build_server(repo_path)
@@ -321,6 +344,7 @@ def build_app(repo_path: Path) -> Starlette:
             Route("/api/history", api_history),
             Route("/api/graph", api_graph),
             Route("/api/map", api_map),
+            Route("/api/impact", api_impact),
             Route("/api/mcp-tools", api_mcp_tools),
             Route("/events", events),
             Route("/logo.png", logo),
