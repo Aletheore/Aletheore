@@ -6199,6 +6199,31 @@ def _nest_global_prefix(source_paths: list[Path]) -> str:
     return next(iter(found)).strip("/") if len(found) == 1 else ""
 
 
+_LOCO_APP_PREFIX = re.compile(rb"AppRoutes\s*::[^;]*\.(?:prefix|nest_prefix)\(")
+
+
+def _flag_loco_app_prefixes(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
+    """`AppRoutes::..().prefix("/api")` sits in `src/app.rs`, apart from the controllers whose routes it prefixes. Every Loco route
+    under the crate (the nearest `Cargo.toml`) of such a file is marked unresolved: the prefix is not applied, not guessed."""
+    def crate_of(path: Path) -> Path:
+        crate = path.parent
+        while crate != repo_path and not (crate / "Cargo.toml").exists() and crate.parent != crate:
+            crate = crate.parent
+        return crate
+
+    crates: set[Path] = set()
+    for path in source_paths:
+        if path.suffix != ".rs":
+            continue
+        data = read_bytes_or_none(path)
+        if data is not None and b"AppRoutes" in data and _LOCO_APP_PREFIX.search(data):
+            crates.add(crate_of(path))
+    for entry in endpoints:
+        if entry.get("framework") == "loco" and not entry.get("unresolved") and crate_of(repo_path / entry["file"]) in crates:
+            entry["unresolved"] = True
+            entry["note"] = "the application mounts its routes under a prefix (AppRoutes ... .prefix) the rule does not follow; the path may be incomplete"
+
+
 def map_api_endpoints(
     repo_path: Path,
     *,
@@ -6785,6 +6810,9 @@ def map_api_endpoints(
             endpoints, repo_path, parsers["py"], python_source_roots, _collect_viewset_classes(py_trees),
             _collect_view_methods(py_trees),
         )
+
+    if any(e.get("framework") == "loco" for e in endpoints):
+        _flag_loco_app_prefixes(endpoints, repo_path, source_paths)
 
     if len(endpoints) > MAX_ENDPOINTS:  # a generated or minified route table must not bloat every evidence file
         return {"checked": True, "endpoints": endpoints[:MAX_ENDPOINTS], "truncated": True, "total": len(endpoints)}
