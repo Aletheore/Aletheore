@@ -73,3 +73,13 @@ body.collapsed .bottom{left:calc(168px + (100vw - 168px) / 2);max-width:calc(100
 .search{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:260px}
 .card .b{flex-wrap:nowrap;overflow:hidden}
 .lensdesc span{order:3;flex-basis:100%;margin:2px 0 0}
+.searchbox{position:relative;flex:1;max-width:380px}
+.searchbox input{width:100%;border:1px solid var(--line);border-radius:8px;padding:7px 10px;font:inherit;font-size:13px;background:var(--bg);color:var(--ink)}
+.searchbox input:focus{outline:none;border-color:var(--accent);background:#fff}
+.results{position:absolute;top:38px;left:0;right:0;min-width:380px;max-height:60vh;overflow:auto;background:#fff;border:1px solid var(--line);border-radius:10px;box-shadow:0 12px 32px rgba(15,23,42,.14);z-index:30;padding:4px}
+.res{display:flex;align-items:baseline;gap:8px;padding:6px 8px;border-radius:7px;cursor:pointer}
+.res.on,.res:hover{background:#eef3ff}
+.res .k{flex:none;width:68px;font-size:10.5px;letter-spacing:.04em;text-transform:uppercase;color:var(--mute)}
+.res .l{font-family:var(--mono);font-size:12.5px;color:var(--ink);white-space:nowrap}
+.res .d{margin-left:auto;font-size:11px;color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:170px}
+.results .empty{padding:10px;color:var(--mute);font-size:12.5px}

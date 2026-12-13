@@ -273,11 +273,18 @@
     return html;
   }
 
+  // The function in focus: picked in the panel, or the one a search result pointed at by its first line.
+  function activeFn(file) {
+    if (state.fn != null) return state.fn;
+    const at = state.line != null ? file.funcs.findIndex((f) => f.l0 === state.line) : -1;
+    return at >= 0 ? at : null;
+  }
+
   function sourceHtml(file) {
     const src = state.source;
     if (!src) return '<div class="empty">Loading source…</div>';
     if (src.error) return `<div class="empty">${esc(src.error)}</div>`;
-    const fn = state.fn != null ? file.funcs[state.fn] : null;
+    const active = activeFn(file), fn = active != null ? file.funcs[active] : null;
     const pins = new Set(file.findings.map((f) => f.line));
     const focus = fn ? fn.l0 : state.line;
     const rows = src.lines.map((text, i) => {
@@ -290,7 +297,7 @@
 
   function panelFile(node, file) {
     const funcs = file.funcs.slice(0, 40).map((s, i) =>
-      `<div class="row${state.fn === i ? " on" : ""}" data-fn="${i}"><span class="n">${s.kind === "class" ? "class " : ""}${esc(s.name)}${esc(clip(s.params, 30))}</span><span class="loc">${s.l0}–${s.l1}</span></div>`).join("");
+      `<div class="row${activeFn(file) === i ? " on" : ""}" data-fn="${i}"><span class="n">${s.kind === "class" ? "class " : ""}${esc(s.name)}${esc(clip(s.params, 30))}</span><span class="loc">${s.l0}–${s.l1}</span></div>`).join("");
     return `<h2>${esc(file.name)}</h2><div class="sub">${esc(file.path)}</div>` +
       `<div style="margin-bottom:6px"><span class="tag a">churn ${file.churn}</span> <span class="tag">imports ${file.imports}</span> <span class="tag">imported by ${file.imported_by}</span>` +
       ` <span class="tag">${file.owner ? "owner " + esc(file.owner) : "owner unknown"}</span></div>` +
@@ -318,7 +325,7 @@
 
   function scrollToAnchor() {
     const anchor = $("#anchor"), box = $("#src");
-    if (anchor && box) box.scrollTop = Math.max(0, anchor.offsetTop - box.offsetTop - 60);
+    if (anchor && box) box.scrollTop = Math.max(0, anchor.offsetTop - 60);
   }
 
   function renderCrumbs() {
@@ -440,6 +447,69 @@
     renderAll();
   }
 
+  // ---------------------------------------------------------------- search
+  const KIND_LABEL = { subsystem: "Subsystem", file: "File", function: "Function", endpoint: "Endpoint" };
+  let searchSeq = 0, searchTimer = null, hits = [], active = 0;
+
+  function jumpTo(hit) {
+    closeResults();
+    $("#q").blur();
+    if (state.view === "files") backToMap();
+    if (hit.kind === "subsystem") { select(hit.subsystem); return; }
+    select(hit.subsystem);
+    state.view = "files";
+    openFile(hit.path, hit.kind === "function" ? hit.line : null);
+  }
+
+  function closeResults() { $("#results").hidden = true; }
+
+  function renderResults(query) {
+    const box = $("#results");
+    box.hidden = false;
+    if (!hits.length) { box.innerHTML = `<div class="empty">No match for “${esc(query)}”.</div>`; return; }
+    box.innerHTML = hits.map((h, i) =>
+      `<div class="res${i === active ? " on" : ""}" data-i="${i}"><span class="k">${KIND_LABEL[h.kind]}</span><span class="l">${esc(h.label)}</span><span class="d" title="${esc(h.detail)}">${esc(h.detail)}</span></div>`).join("");
+    box.querySelectorAll(".res").forEach((row) => {
+      row.onmousedown = (e) => { e.preventDefault(); jumpTo(hits[+row.dataset.i]); };
+    });
+  }
+
+  async function runSearch() {
+    const input = $("#q"), query = input.value.trim(), seq = ++searchSeq;
+    if (!query) { hits = []; closeResults(); return; }
+    try {
+      const body = await getJson(`/api/search?q=${encodeURIComponent(query)}${testsQuery(false)}`);
+      if (seq !== searchSeq) return; // a newer keystroke superseded this one
+      hits = body.results; active = 0;
+      renderResults(query);
+    } catch (e) {
+      if (seq === searchSeq) { hits = []; $("#results").hidden = false; $("#results").innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+    }
+  }
+
+  function setupSearch() {
+    const input = $("#q");
+    input.oninput = () => { clearTimeout(searchTimer); searchTimer = setTimeout(runSearch, 120); };
+    input.onfocus = () => { if (input.value.trim()) runSearch(); };
+    input.onblur = () => setTimeout(closeResults, 100);
+    input.onkeydown = (e) => {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        if (!hits.length) return;
+        e.preventDefault();
+        active = (active + (e.key === "ArrowDown" ? 1 : hits.length - 1)) % hits.length;
+        renderResults(input.value.trim());
+        const row = $("#results").querySelector(".res.on");
+        if (row) row.scrollIntoView({ block: "nearest" });
+      } else if (e.key === "Enter" && hits[active]) {
+        e.preventDefault();
+        jumpTo(hits[active]);
+      } else if (e.key === "Escape") {
+        e.stopPropagation();
+        input.value = ""; hits = []; closeResults(); input.blur();
+      }
+    };
+  }
+
   async function load() {
     const stage = $("#stage");
     let data;
@@ -478,6 +548,7 @@
   $("#tog").onclick = () => setPanel(!document.body.classList.contains("collapsed"));
   document.addEventListener("keydown", (e) => {
     if (/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
+    if (e.key === "/") { e.preventDefault(); $("#q").focus(); return; }
     if (e.key === "]") setPanel(!document.body.classList.contains("collapsed"));
     if (e.key === "Escape") {
       if (state.file) { state.file = null; state.fn = null; state.line = null; state.source = null; renderAll(); }
@@ -487,6 +558,7 @@
   });
   const testsBox = $("#tests");
   window.addEventListener("resize", fit);
+  setupSearch();
   document.querySelectorAll("#lens button").forEach((b) => {
     b.onclick = () => { state.lens = b.dataset.lens; store.set("map.lens", state.lens); load(); };
   });

@@ -193,3 +193,11 @@ def test_map_page_offers_the_four_lenses(tmp_path):
     for lens in ("risk", "hot", "dead", "endpoints"):
         assert f'data-lens="{lens}"' in html
     assert "semgrep" not in html.lower() and "bearer" not in html.lower()
+
+
+def test_api_search_returns_jump_targets_and_rejects_oversized_queries(tmp_path):
+    client = TestClient(build_app(make_repo_with_evidence(tmp_path)), base_url="http://127.0.0.1")
+    body = client.get("/api/search", params={"q": "a"}).json()
+    assert isinstance(body["results"], list)
+    assert client.get("/api/search", params={"q": ""}).json() == {"results": []}
+    assert client.get("/api/search", params={"q": "x" * 300}).status_code == 400

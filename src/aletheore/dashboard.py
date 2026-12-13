@@ -18,6 +18,7 @@ from aletheore.evidence import (
 from aletheore.history import list_snapshots
 from aletheore.map_detail import DIRECTIONS, SourceError, node_detail, read_source, subsystem_impact
 from aletheore.map_model import build_map, lens_scores
+from aletheore.map_search import search_map
 from aletheore.mcp_server import build_server, read_evidence
 
 _STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -322,6 +323,15 @@ def build_app(repo_path: Path) -> Starlette:
             return JSONResponse({"error": str(exc)}, status_code=400)
         return JSONResponse(result)
 
+    async def api_search(request):
+        evidence, problem = read_scan_for_map()
+        if problem:
+            return problem
+        query = request.query_params.get("q", "")
+        if len(query) > 200:
+            return JSONResponse({"error": "query too long"}, status_code=400)
+        return JSONResponse({"results": search_map(evidence, query, include_tests=request.query_params.get("tests") == "1")})
+
     async def api_node(request):
         evidence, problem = read_scan_for_map()
         if problem:
@@ -376,6 +386,7 @@ def build_app(repo_path: Path) -> Starlette:
             Route("/api/map", api_map),
             Route("/api/impact", api_impact),
             Route("/api/node", api_node),
+            Route("/api/search", api_search),
             Route("/api/source", api_source),
             Route("/api/mcp-tools", api_mcp_tools),
             Route("/events", events),
