@@ -1815,6 +1815,7 @@ def _extract_express_routes(root: Node, source: bytes, rel_path: str) -> list[di
 
 _GO_STRING_LITERALS = ("interpreted_string_literal", "raw_string_literal")
 _GO_ESCAPE_RE = re.compile(rb'''\\(?:[abfnrtv\\"]|[0-7]{3}|x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8})''')
+_GO_LONE_BYTE_RE = re.compile("[\udc80-\udcff]")  # a byte `decode(errors="surrogateescape")` could not read as UTF-8
 _GO_SIMPLE_ESCAPES = {b"a": b"\a", b"b": b"\b", b"f": b"\f", b"n": b"\n", b"r": b"\r", b"t": b"\t", b"v": b"\v", b"\\": b"\\", b'"': b'"'}
 
 
@@ -1830,12 +1831,14 @@ def _go_unescape(match: re.Match) -> bytes:
 
 def _go_string_literal_text(node: Node, source: bytes) -> str:
     """The value of a Go string literal, as Go reads it: a raw string (in backticks) as written, without its carriage
-    returns, and an interpreted string with its escapes decoded. A byte that is not part of UTF-8 (`"\xff"`) stays an
-    escape, `\xff`: a Python string cannot hold it."""
+    returns, and an interpreted string with its escapes decoded. A byte that is not part of UTF-8 (`"\xff"`) is
+    percent-encoded, `%FF`, as a request for that path sends it: a Python string cannot hold the byte, and `\xff` would
+    read the same as a Go `"\\xff"`."""
     inner = source[node.start_byte + 1 : node.end_byte - 1]
     if node.type == "raw_string_literal":
         return inner.replace(b"\r", b"").decode(errors="replace")
-    return _GO_ESCAPE_RE.sub(_go_unescape, inner).decode(errors="backslashreplace")
+    text = _GO_ESCAPE_RE.sub(_go_unescape, inner).decode(errors="surrogateescape")
+    return _GO_LONE_BYTE_RE.sub(lambda m: f"%{ord(m.group(0)) - 0xDC00:02X}", text)
 
 
 def _split_go_pattern(raw_path: str) -> tuple[str, str]:

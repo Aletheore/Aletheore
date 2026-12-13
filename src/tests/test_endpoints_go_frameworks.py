@@ -177,7 +177,7 @@ func main() {
     ]
 
 
-def test_an_escape_go_would_reject_or_a_value_that_is_not_utf8_is_kept_as_written(tmp_path):
+def test_an_escape_go_would_reject_is_kept_as_written_and_a_non_utf8_byte_is_percent_encoded(tmp_path):
     code = r"""package main
 import "github.com/go-chi/chi/v5"
 func main() {
@@ -187,11 +187,13 @@ func main() {
 	r.Put("/half\ud800/x", h)
 	r.Patch("/byte\xff/x", h)
 	r.Options("/mixed\xff\x2fend", h)
+	r.Head("/lit\\xff/x", h)
 }
 """
     assert _routes(tmp_path, code) == [
         ("chi", "GET", r"/big\UFFFFFFFF/x"),
-        ("chi", "OPTIONS", r"/mixed\xff/end"),  # the byte stays an escape, the `\x2f` next to it is decoded
-        ("chi", "PATCH", r"/byte\xff/x"), ("chi", "POST", r"/oct\777/x"),
+        ("chi", "HEAD", r"/lit\xff/x"),  # a backslash, then `xff`: not the byte below
+        ("chi", "OPTIONS", "/mixed%FF/end"),  # the byte is percent-encoded, the `\x2f` next to it is decoded
+        ("chi", "PATCH", "/byte%FF/x"), ("chi", "POST", r"/oct\777/x"),
         ("chi", "PUT", r"/half\ud800/x"),
     ]
