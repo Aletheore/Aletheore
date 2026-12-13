@@ -592,7 +592,8 @@
       if (hit === undefined) throw new Error("Not included in this exported copy. Run the live dashboard for the full view.");
       return hit;
     }
-    const r = await fetch(url);
+    let r;
+    try { r = await fetch(url); } catch (e) { throw new Error("request failed"); } // Safari says "Load failed", Chrome "Failed to fetch"
     let body = null;
     try { body = await r.json(); } catch (e) { /* no body */ }
     if (!r.ok) throw new Error((body && body.error) || "request failed");
@@ -773,7 +774,7 @@
     } catch (e) {
       state.data = null;
       stage.style.width = stage.style.height = "auto";
-      stage.innerHTML = `<div class="msg">${esc(e.message === "request failed" ? "Could not reach the dashboard server." : e.message)}</div>`;
+      stage.innerHTML = `<div class="msg">${esc(e.message === "request failed" ? "Could not reach the dashboard server. It may have stopped: start `aletheore dashboard` again, then reload this page." : e.message)}</div>`;
       renderPanel();
       renderBar();
       return;
