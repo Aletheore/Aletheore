@@ -407,3 +407,53 @@ def test_layout_file_round_trip_and_written_by_save_snapshot(tmp_path):
     assert load_layout(tmp_path) == _prior(ev)
     (tmp_path / ".aletheore" / "map-layout.json").write_text("not json")
     assert load_layout(tmp_path) is None                                    # damaged file is ignored, not fatal
+
+
+# ---------------------------------------------------------------- layout limits (follow-up to Task 14)
+def _many(sizes):
+    return _ev([f"p{name}/core/f{i}.py" for name, n in sizes.items() for i in range(n)])
+
+
+def test_a_subsystem_near_the_node_cap_is_not_dropped_by_a_one_file_swing():
+    sizes = {f"s{i:02d}": 30 - i for i in range(22)}          # 22 subsystems, the 20 largest are kept
+    first = build_map(_many(sizes))
+    ids = {n["id"] for n in first["nodes"] if n["id"].startswith("p") and n["id"].endswith("/core")}
+    assert "ps19/core" in ids and "ps20/core" not in ids
+    prior = {n["id"]: [n["col"], n["row"]] for n in first["nodes"]}
+    # ps20 grows by two files and overtakes ps19: without hysteresis ps19 would vanish into "other"
+    swung = build_map({**_many({**sizes, "s20": 12})}, prior_layout=prior)
+    assert {n["id"] for n in swung["nodes"]} >= ids
+
+
+def test_prior_travels_inside_the_evidence_so_every_caller_agrees():
+    from aletheore.map_model import assign_nodes
+
+    sizes = {f"s{i:02d}": 30 - i for i in range(22)}
+    first = build_map(_many(sizes))
+    prior = {n["id"]: [n["col"], n["row"]] for n in first["nodes"]}
+    ev = _many({**sizes, "s20": 12})
+    ev["_map_prior"] = prior
+    assert assign_nodes(ev)["ps19/core/f0.py"] == "ps19/core"
+    assert "ps19/core" in {n["id"] for n in build_map(ev)["nodes"]}
+
+
+def test_an_import_that_reverses_direction_does_not_move_boxes():
+    ev = _chain_ev()
+    prior = _prior(ev)
+    ev["repository"]["modules"][6]["imports"] = ["pa/core/f0.py"]            # pc now also imports pa: a cycle
+    ev["repository"]["dependency_graph"]["edges"].append(["pc/core/f0.py", "pa/core/f0.py"])
+    after = {n["id"]: [n["col"], n["row"]] for n in build_map(ev, prior_layout=prior)["nodes"]}
+    assert after == prior
+
+
+def test_first_rescan_bootstraps_from_the_previous_snapshot(tmp_path):
+    from aletheore.history import save_snapshot
+    from aletheore.map_layout import prior_for
+
+    old = _chain_ev()
+    old["scanned_at"] = "2026-12-01T00:00:00+00:00"
+    new = _chain_ev(["pz/core/f0.py", "pz/core/f1.py", "pz/core/f2.py"])
+    new["scanned_at"] = "2026-12-02T00:00:00+00:00"
+    save_snapshot(old, tmp_path)
+    (tmp_path / ".aletheore" / "map-layout.json").unlink()              # a repo scanned before layouts were saved
+    assert prior_for(tmp_path, new) == _prior(old)

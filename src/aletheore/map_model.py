@@ -10,6 +10,7 @@ from aletheore.search_index import _is_test_path
 
 OTHER = "other"
 BIG_PACKAGE = 60  # a monorepo package with more files than this is split by its inner directories
+CAP_SLACK = 4   # prior subsystems this far below the cap keep their box
 MIN_SPLIT = 3   # a leftover top-level directory needs this many files to earn its own node
 MAX_SPLIT = 8   # and at most this many such nodes are added beyond the usual cap
 _NOISE_ROOTS = {"benchmarks", "benchmark"}
@@ -153,7 +154,11 @@ def assign_nodes(evidence: dict, *, max_nodes: int = 20, include_tests: bool = F
         return node
 
     sizes = Counter(subsystem(p) for p in modules)
-    kept = {name for name, _ in sorted(sizes.items(), key=lambda kv: (-kv[1], kv[0]))[:max_nodes]}
+    ranked = [name for name, _ in sorted(sizes.items(), key=lambda kv: (-kv[1], kv[0]))]
+    prior = evidence.get("_map_prior") or {}
+    # A subsystem the person already sees keeps its box while it stays within a few places of the cap, so one file
+    # more or less on the border does not make it vanish into "other" and reappear on the next scan.
+    kept = set(ranked[:max_nodes]) | {n for n in ranked[max_nodes:max_nodes + CAP_SLACK] if n in prior}
     assignment = {p: (subsystem(p) if subsystem(p) in kept else OTHER) for p in modules}
     # A catch-all holding a fifth of the repo hides structure: give each sizeable top-level directory in it its own node.
     leftovers = [p for p, node in assignment.items() if node == OTHER]
@@ -162,7 +167,8 @@ def assign_nodes(evidence: dict, *, max_nodes: int = 20, include_tests: bool = F
         for p in leftovers:
             groups[p.split("/")[0] if "/" in p else "(root)"].append(p)
         taken = set(kept)
-        sizeable = sorted(((g, ps) for g, ps in groups.items() if len(ps) >= MIN_SPLIT and g not in taken and g != OTHER),
+        sizeable = sorted(((g, ps) for g, ps in groups.items()
+                           if (len(ps) >= MIN_SPLIT or (g in prior and len(ps) >= MIN_SPLIT - 1)) and g not in taken and g != OTHER),
                           key=lambda kv: (-len(kv[1]), kv[0]))[:MAX_SPLIT]
         for group, paths in sizeable:
             for p in paths:
@@ -171,6 +177,8 @@ def assign_nodes(evidence: dict, *, max_nodes: int = 20, include_tests: bool = F
 
 
 def build_map(evidence: dict, *, max_nodes: int = 20, include_tests: bool = False, prior_layout: dict | None = None) -> dict:
+    if prior_layout and not evidence.get("_map_prior"):
+        evidence = {**evidence, "_map_prior": prior_layout}  # node membership and positions use the same prior
     repository = evidence.get("repository") or {}
     all_modules = {m["path"]: m for m in repository.get("modules") or [] if m.get("path")}
     assignment = assign_nodes(evidence, max_nodes=max_nodes, include_tests=include_tests)
@@ -238,6 +246,7 @@ def build_map(evidence: dict, *, max_nodes: int = 20, include_tests: bool = Fals
         # Two subsystems called "core" are told apart by their parent directory.
         return "/".join(node.split("/")[-2:]) if leaf[node.rsplit("/", 1)[-1]] > 1 else node.rsplit("/", 1)[-1]
 
+    prior_layout = prior_layout or evidence.get("_map_prior")
     if prior_layout:
         column, row = _apply_prior(ids, edge_counts, column, row, prior_layout)
 

@@ -18,7 +18,7 @@ from aletheore.evidence import (
 from aletheore.history import list_snapshots
 from aletheore.map_detail import DIRECTIONS, SourceError, node_detail, read_source, subsystem_impact
 from aletheore.map_detail import impact as file_function_impact
-from aletheore.map_layout import load_layout
+from aletheore.map_layout import prior_for
 from aletheore.map_evidence import endpoints_list, findings_list
 from aletheore.map_changes import OverlayError, annotate_detail, changed_since_scan, overlay_for_diff, previous_evidence
 from aletheore.map_model import assign_nodes, build_map, lens_scores
@@ -286,7 +286,10 @@ def build_app(repo_path: Path) -> Starlette:
     def read_scan_for_map():
         """(evidence, None), or (None, the response that explains why there is no usable scan)."""
         try:
-            return read_evidence(repo_path), None
+            evidence = read_evidence(repo_path)
+            # The remembered layout rides inside the evidence so every map call (cards, files, search) agrees on it.
+            evidence["_map_prior"] = prior_for(repo_path, evidence)
+            return evidence, None
         except FileNotFoundError:
             return None, no_scan_response()
         except (IncompatibleEvidenceVersionError, MalformedEvidenceError) as exc:
@@ -302,7 +305,7 @@ def build_app(repo_path: Path) -> Starlette:
         evidence, problem = read_scan_for_map()
         if problem:
             return problem
-        body = build_map(evidence, include_tests=request.query_params.get("tests") == "1", prior_layout=load_layout(repo_path))
+        body = build_map(evidence, include_tests=request.query_params.get("tests") == "1")
         lens = request.query_params.get("lens")
         if lens == "changed":
             changes = changed_since_scan(repo_path, evidence, previous_evidence(repo_path, evidence))

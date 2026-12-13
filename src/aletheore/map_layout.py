@@ -19,12 +19,28 @@ def load_layout(repo_path: Path) -> dict | None:
     return nodes if isinstance(nodes, dict) and nodes else None
 
 
+def prior_for(repo_path: Path, evidence: dict) -> dict | None:
+    """The positions to keep: the saved layout, or for a repo scanned before layouts were saved, the layout the
+    previous scan's evidence would have drawn (read-only), so even the first rescan after an upgrade stays put."""
+    saved = load_layout(repo_path)
+    if saved:
+        return saved
+    from aletheore.map_changes import previous_evidence
+    from aletheore.map_model import build_map
+
+    previous = previous_evidence(Path(repo_path), evidence)
+    if previous is None:
+        return None
+    return {n["id"]: [n["col"], n["row"]] for n in build_map({k: v for k, v in previous.items() if k != "_map_prior"})["nodes"]}
+
+
 def save_layout(evidence: dict, repo_path: Path) -> None:
     """Lay the map out from `evidence`, keeping the previous scan's positions where they still make sense, and store it."""
     from aletheore.map_model import build_map
 
     repo_path = Path(repo_path)
-    model = build_map(evidence, prior_layout=load_layout(repo_path))
+    evidence = {**evidence, "_map_prior": prior_for(repo_path, evidence)}
+    model = build_map(evidence)
     nodes = {n["id"]: [n["col"], n["row"]] for n in model["nodes"]}
     target = repo_path / ".aletheore" / _NAME
     target.parent.mkdir(parents=True, exist_ok=True)
