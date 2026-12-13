@@ -128,3 +128,15 @@ def test_a_later_scan_sees_files_added_since_the_earlier_one(tmp_path):
     (repo / "pkg" / "b.py").write_text("def other():\n    return 1\n")
     second = scan_repository(repo, **options)
     assert {m["path"] for m in second["repository"]["modules"]} - {m["path"] for m in first["repository"]["modules"]} == {"pkg/b.py"}
+
+
+def test_a_listing_left_by_a_generator_resumed_after_its_scope_is_not_used_by_the_next_scope(tmp_path):
+    (tmp_path / "a").mkdir()
+    with tree_walk.scan_scope():
+        walker = tree_walk.walk(str(tmp_path))
+        next(walker)
+    list(walker)  # resumed outside any scope: it may refill the cache
+    (tmp_path / "b").mkdir()
+    with tree_walk.scan_scope():
+        top = next(tree_walk.walk(str(tmp_path)))
+    assert sorted(top[1]) == ["a", "b"]

@@ -241,12 +241,260 @@ unchanged by it.
 A check that did not hold up: normalising Rails paths to start with `/` (the Rage test showed `api/items`) broke fourteen existing tests, because that
 reader deliberately emits relative paths and its consumers normalise. I reverted it and left the convention alone.
 
+### ThinkPHP
+ThinkPHP was not read at all. Its route files call a `Route` facade as Laravel's do, but they sit in `route/` (not `routes/`) and write a
+variable as `:name`, `<name>` or `[:name]`. A snippet of the documented shapes (the verbs, `Route::rule(.., 'GET|POST')`, `Route::resource`, a
+group) gave 0 routes and now gives 16. The reader (`convention_routes.extract_thinkphp_routes`) takes its tables from the framework's source:
+the seven resource routes are the `$rest` table of `think\Route`, the variable forms are those of `RuleItem::setRule`, a nested resource
+(`blog.comment`) is built as `Resource::parseGroupRule` builds it, and `view()` / `redirect()` are the GET rule and the any-method rule
+`think\Route` registers for them. A group name, a method or an `only` / `except` list that is not a string literal leaves the route unresolved.
+
+Ten real projects, none of which had a single route listed before (`python rules_evidence.py thinkphp`). Read while writing the reader:
+surest-sky/think-vue-admin-api 29 (11 declaration lines, three of them resources), Zhao-github/ApiAdmin 6 (grep 10), Leslin/thinkphp5-restfulapi
+10 (grep 7). Scored once, before any miss was read: tigshop/Tigshop 821 (grep 831), jshensh/Shanghai_2022_LOCKDOWN_Community_Delivery_System 54
+(18 lines, six resources), guaosi/tp5-newsapp 24 (grep 18), bbgithub/ledger 16 (grep 19), liushoukun/dawn-api-demo 10 (4 lines, one resource),
+yupoxiong/BearAdmin 0 of 0 (its route file only imports `Route`), zhongshaofa/easyadmin 0 of 0. Compared line by line, every declaration whose
+rule is a literal is listed in all ten. What the grep counts and the reader does not: commented-out lines (ten in Tigshop), the framework's own
+`Route::rule($rule, ..)` helper where a project commits `thinkphp/`, and strings that write a route file (ApiAdmin). What the reader lists and
+the grep does not: the captcha route that `vendor/topthink/think-captcha` registers in tp5-newsapp (the grep skips `vendor`).
+
+Real code showed three things the snippet could not.
+
+- ThinkPHP 5.1 aliases `Route`, so the route file of its skeleton imports nothing (think-vue-admin-api, read while writing; the Shanghai app is
+  the same and was read on its first score). A file that imports no `Route` class is read when it sits in the `route` folder beside the `think`
+  console; the same call in a controller, or in a `route` folder of some other project, is not.
+- Tigshop keeps its routes in `app/adminapi/route/` and `app/api/route/`, and its first score listed all 821 without the application's name.
+  `topthink/think-multi-app` serves each application under its name, and the repository holds evidence that shares nothing with the reader:
+  its admin client sends every request to `VITE_REQUEST_URL_PREFIX` (`/adminapi`) plus a `url`. `python thinkphp_client_calls.py`: of the 605
+  distinct calls in the client, a listed route answered none on the first score and answers 397 now. Of the rest, 118 are URLs the client
+  builds at run time, 2 are listed under another method (the route file says GET, the client posts) and 88 have no route: 37 of those are in
+  `lang` and `merchant`, groups the PHP route files do not declare, and the others name an action its group does not declare (no declaration
+  line is skipped, see above). The name is composed only for `app/<name>/route/` in a project whose `composer.json` requires the extension,
+  and each such route carries a note that the default is assumed: an entry file, `domain_bind` or `app_map` can bind an application elsewhere
+  (Tigshop's `app_map` also serves `api` as `/pc`, `/h5`, `/mobile` and `/app`; those are not listed).
+- easyadmin's one route is `Route::view('/', 'welcome', ..)`, which neither the first version of the reader nor the grep counted. `view` and
+  `redirect` are read now (easyadmin 1 of 1).
+
+Not read: ThinkPHP 5.0's array configuration (`return ['hello/:name' => 'index/hello', '[blog]' => [..]]`), rules passed as an array or held in
+a variable, `->vars()` renaming a resource's variable, a `Route::rest()` that changes the resource table, annotation routes
+(`think-annotation`), routes a package registers from code the repository does not hold (`DawnRoute::wiki()` in dawn-api-demo), and a URL
+ThinkPHP resolves to `controller/action` with no route declared (BearAdmin declares none).
+
+### go-zero
+go-zero was not read at all. A service is described in a `.api` file, and `goctl` writes its routes to `routes.go` as struct literals, not as
+verb calls: `server.AddRoutes([]rest.Route{{Method: http.MethodGet, Path: "/from/:name", Handler: GreetHandler(serverCtx)}}, rest.WithPrefix("/v1"))`.
+A `routes.go` in the shape goctl generates for a two-route service gave 0 routes and now gives 2. The reader (`endpoints._extract_go_zero_routes`) lists a
+`rest.Route` literal that is passed to `AddRoute` or `AddRoutes`, directly or through `rest.WithMiddlewares(ms, routes...)`, under the
+`rest.WithPrefix` of that call. Its rules come from the framework's source: the fields are those of `rest.Route` (`rest/types.go`), and
+`WithPrefix` joins prefix and path with Go's `path.Join` (`rest/server.go`), so `/api/` and `/raw/` give `/api/raw`. The package is found
+by its import path: a renamed import and the older `tal-tech/go-zero` path are read, and a `rest.Route` of another package is not. A prefix
+or a method that is not a literal leaves the route unresolved. So does a literal that reaches `AddRoutes` through a variable, because the
+prefix of that call is then not read. A route whose path is not a string literal is not listed, as in the Gin reader.
+
+The ground truth is the `.api` file, which shares nothing with the reader. `python go_zero_api_spec.py` parses it on its own (the route lines
+of each `service` block, under the `prefix` of its `@server` block, which goctl writes as `path.Join("/", prefix)`) and compares method and
+path with what the scanner lists. `python rules_evidence.py go_zero` gives the grep column: every line that starts a `Path:` field with a
+string literal, in any Go file.
+
+| Project | Listed before | Listed now | In `.api` | Matched | Grep |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| zeromicro/zero-examples | 2 | 38 | 16 | 16 | 39 |
+| nivin-studio/go-zero-mall | 0 | 15 | 15 | 15 | 15 |
+| Mikaelemmmm/go-zero-looklook | 0 | 17 | 17 | 17 | 17 |
+| suyuan32/simple-admin-core | 0 | 119 | 119 | 119 | 119 |
+| feihua/zero-admin | 0 | 363 | 363 | 363 | 363 |
+| jackluo2012/datacenter | 0 | 200 | 200 | 200 | 201 |
+| zhoushuguang/lebron | 0 | 24 | 24 | 24 | 24 |
+| zhoushuguang/beyond | 0 | 8 | 4 | 4 | 8 |
+| unitedrhino/things | 180 | 179 | 179 | 179 | 179 |
+| cherish-chat/xxim-server | 1 | 0 | 0 | 0 | 2 |
+
+"Listed before" counts every route the scanner found in the project, whatever the framework; "listed now" counts the go-zero routes only,
+and what was listed before is still listed. The first two projects were read while writing the reader. The other eight were scored once
+before any of their code was read, and that first score is the row above: nothing was changed after it. No route of any `.api` file is
+missing in any of the ten, and no listed route is unresolved.
+
+- **Listed, and in no `.api` file.** zero-examples has 22 hand-written routes in examples that have no `.api` file (`http/`, `chat/`), each
+  a `rest.Route` literal. beyond commits the `routes.go` of its article service (4 routes) without the `.api` file.
+- **Counted by the grep only.** A `Path:` field of some other struct: a log configuration (zero-examples), a test fixture (datacenter),
+  two empty paths (xxim-server).
+- **things, checked a second way.** Its 180 routes before were not from code: 178 come from the `swagger.json` it commits (read as
+  `openapi`, with the note that a contract is not code) and 2 are gorilla/mux routes. All 178 contract routes are among the 179 now read
+  from code. The one more is in the `.api` file: the contract is one route behind.
+- **xxim-server** uses go-zero for RPC only. Its HTTP side is Gin (1 route, before and now), so the reader rightly lists nothing.
+
+A string is read as Go reads it where every escape is one Go and JSON read alike (`\"`, `\\`, `\n`, `\u00e9`). With any other
+escape the value is not read rather than read wrongly: Go's own (`\x41`, `\101`, `\a`), and JSON's that Go rejects (`\/`, half of a
+surrogate pair). No route string of the ten projects has an escape.
+
+Not read: a route whose `Path` is built at run time (datacenter registers `/:1`, `/:1/:2` and so on for its static files in a loop), the
+prefix of routes that reach `AddRoutes` through a variable (none of the ten does this), a `.api` file whose `routes.go` is not committed,
+the directory a `rest.WithFileServer` serves, and the upstream mappings of a go-zero `gateway` (they are configuration, not code).
+
 ### What is still not read
 - Every framework below the top of those rankings or not on GitHub, and the ones above that declare nothing in source.
 - Servant `NamedRoutes` records and Catalyst `:Chained` chains that live in other files; Scala (Play sird, Scalatra, Akka) mounts beyond the one-mount
   http4s case; Ratpack mounts written other than `prefix(..) { chain(registry.get(X)) }` / `new X()`.
 - Languages with no web-framework reader: COBOL, Fortran, shell, assembly.
 - Routes only a running service knows: those need traces (`aletheore ingest-traces`) or a route dump.
+
+## Go paths that are not a plain string
+This is not a new framework. The Go readers that were already there (net/http, gorilla/mux, Gin, Echo, Fiber, chi, httprouter) read a
+path only when it was an interpreted string literal with no escape in it:
+
+- A path written as a raw string (in backticks) was not listed at all: ``r.HandleFunc(`/redirect/{n:[\d]+}`, h)``. Go code uses a raw
+  string exactly where a path holds a regular expression.
+- A path with an escape was listed cut at the escape: `r.Get("/api/ratings/{id:\\d+}", h)` gave `/api/ratings/{id:`.
+
+`endpoints._go_string_literal_text` now gives the value Go gives: a raw string as written, an interpreted string with its escapes
+decoded (`\\`, `\"`, `\n`, `\x2f`, `\101`, `\u00e9`, `\U0001F600`). An escape Go would reject is kept as written.
+
+`python go_string_literals.py` greps each project for route calls of the two shapes, without the scanner, and looks each call up in the
+scanner's output by file and line. "Before" is the scanner of `master`, run through `--src`. A path counts as cut when it ends where the
+first escape of the literal starts.
+
+| Project | Routes listed, before → now | Raw-string calls | Listed, before → now | Calls with an escape | Whole, before → now |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| ahmetb/go-httpbin | 0 → 1 | 31 | 0 → 1 | 0 | |
+| grafana/quickpizza | 76 → 76 | 0 | | 8 | 0 → 8 |
+| open-horizon/anax | 171 → 196 | 5 | 0 → 5 | 0 | |
+| CMSgov/bcda-app | 111 → 112 | 1 | 0 → 1 | 0 | |
+| wavesplatform/gowaves | 139 → 139 | 0 | | 7 | 0 → 7 |
+| movsb/taoblog | 4 → 60 | 98 | 0 → 56 | 0 | |
+| jmoiron/monet | 177 → 177 | 0 | | 12 | 0 → 12 |
+| arvados/arvados | 384 → 403 | 18 | 0 → 17 | 0 | |
+| istio/istio | 70 → 72 | 2 | 0 → 2 | 0 | |
+
+go-httpbin and quickpizza were read while writing the fix. The other seven were scored once before any of their code was read, and that
+first score is the row above: nothing was changed after it. No route that was listed before is missing now. In the six projects with raw
+strings every earlier entry is still there. In the three with escapes the same entries are listed with their paths whole, and nothing
+else differs: gowaves' `/blocks/headers/seq/{from:` is now `/blocks/headers/seq/{from:\d+}/{to:\d+}`.
+
+- **go-httpbin: 30 of 31 still not listed.** They are `.Methods(http.MethodGet, http.MethodHead)`: the gorilla/mux reader reads a method
+  only from a string literal, so a route with a `net/http` constant is dropped. That is a second gap and not part of this change.
+- **taoblog: 42 calls not listed.** None is a route. The grep counts every `.Get(` with a raw string, and these are header and query
+  lookups (`` r.Header.Get(`User-Agent`) ``, `` q.Get(`sort`) ``); none of the 42 strings starts with `/`.
+- **arvados: 1 call not listed.** `` put.HandleFunc(`/untrash`+locatorPath, ..) `` joins a string and a variable. A path that is not one
+  literal is not read, raw string or not.
+- **anax, 5 calls and 25 routes more.** Four of the five declare six methods each:
+  `.Methods("GET", "LIST", "PUT", "POST", "DELETE", "OPTIONS")`.
+
+Not read: a path joined from parts (`"/"+locatorPath`), and a raw string as the *method* argument (``.Methods(`GET`)``), which none of
+the nine projects writes.
+
+## Go methods given as net/http constants
+This is not a new framework. Where a Go router takes the method as an argument, the readers took it only from a string literal, and most
+Go code writes it as a net/http constant:
+
+- gorilla/mux `r.HandleFunc("/get", h).Methods(http.MethodGet, http.MethodHead)` and `r.Path("/p").Methods(http.MethodPut)`: the route was
+  dropped.
+- chi `r.Method(http.MethodPut, "/thing", h)`: dropped. chi `MethodFunc` was not read at all, even as `r.MethodFunc("GET", "/health", h)`.
+- httprouter `r.Handle(http.MethodPut, ..)`, `Handler(..)` and `HandlerFunc(..)`: dropped.
+
+`endpoints._go_http_method` reads the method from a string literal or from one of net/http's `Method*` constants (`http.MethodGet`). Any
+other argument (a variable, another package's constant, `http.StatusOK`) still gives no method, and a call whose methods are all of that
+kind still lists nothing.
+
+`python go_method_arguments.py` greps each project for calls that give a method as a net/http constant, without the scanner, and looks
+each call up in the scanner's output by file and line. "Before" is the scanner of `master`, run through `--src`.
+
+| Project | Routes listed, before → now | Calls with a constant | Listed, before → now |
+| --- | ---: | ---: | ---: |
+| ahmetb/go-httpbin | 0 → 0 | 30 | 0 → 0 |
+| cloudlena/s3manager | 3 → 43 | 41 | 0 → 40 |
+| qri-io/qri | 17 → 17 | 4 | 0 → 0 |
+| CrunchyData/pg_tileserv | 7 → 7 | 1 | 0 → 0 |
+| periskop-dev/periskop | 6 → 15 | 8 | 0 → 8 |
+| smallstep/certificates | 18 → 51 | 4 | 0 → 4 |
+| beeper/babbleserv | 77 → 228 | 151 | 0 → 151 |
+| vouch/vouch-proxy | 1 → 2 | 10 | 0 → 1 |
+| RealImage/QLedger | 0 → 0 | 9 | 0 → 0 |
+| alibaba/open-local | 0 → 0 | 1 | 0 → 0 |
+
+go-httpbin and s3manager were read while writing the fix. The other eight were scored once before any of their code was read, and that
+first score is the row above: nothing was changed after it. In every project the route list now holds every route it held before.
+
+- **Not listed: the path is not one string literal.** All 24 calls not listed in the eight: `AEToken.String()` and a `httpVerb`
+  variable (qri), `viper.GetString(..)` (pg_tileserv), `cfg.Cfg.DocumentRoot+"/validate"` (vouch), `hostPrefix+"/ping"` (QLedger),
+  `metricsPath` (open-local). The method is read; the path is not, as before.
+- **go-httpbin: 30 not listed.** Their paths are raw strings (`` `/ip` ``), which the readers do not read yet; see "Go paths that are
+  not a plain string".
+- **s3manager: 1 not listed.** `r.PathPrefix("/static/").Handler(..).Methods(http.MethodGet)` is listed, as before, as an unresolved prefix
+  with no method. 26 of its 40 new routes are registered by its tests.
+- **certificates: 33 routes more from 4 calls.** The 4 are `MethodFunc(http.MethodGet, ..)`; the other 29 are `MethodFunc("GET", ..)`.
+
+Not read: a method held in a variable, and the routes of a file that registers on its own router interface rather than on a chi, mux or
+httprouter value (certificates' `authority/admin/api/handler.go` calls `MethodFunc` 33 times on an `api.Router` and imports no router
+package, so no reader runs on it).
+
+## Gin routes beyond the five verb methods
+
+This is not a new framework. The Gin reader read `GET`, `POST`, `PUT`, `DELETE`, `PATCH` and `Any`, and Gin's router has three more ways to
+register a route:
+
+- `r.HEAD("/metrics", h)` and `r.OPTIONS("/*any", h)`: dropped.
+- `r.Handle("PROPFIND", "/dav/*path", h)`, the method first: dropped by the Gin reader, and read by the net/http matcher (which also runs on
+  Gin files) as a route whose path is the method, `ANY PROPFIND`.
+
+The Gin reader now reads `HEAD`, `OPTIONS` and `Handle` with the method as a string literal. The net/http matcher skips a `Handle` call
+whose second argument is a string: net/http and gorilla/mux take `Handle(pattern, handler)`, and a handler is never a string.
+
+`python gin_route_methods.py` greps the files that import Gin for those calls, without the scanner and outside comments, and looks each
+call up in the scanner's output by file, line and method. `as method` counts the routes whose path is only an upper-case word. "Before" is
+the scanner of `master`, run through `--src`.
+
+| Project | Routes listed, before → now | Calls | Listed, before → now | Path is a method, before → now |
+| --- | ---: | ---: | ---: | ---: |
+| gotify/server | 52 → 53 | 1 | 0 → 1 | 0 → 0 |
+| aptly-dev/aptly | 88 → 89 | 1 | 0 → 1 | 0 → 0 |
+| cloudreve/cloudreve | 202 → 208 | 13 | 0 → 13 | 8 → 0 |
+| OpenListTeam/OpenList | 482 → 491 | 17 | 0 → 17 | 8 → 0 |
+| komari-monitor/komari | 198 → 200 | 2 | 0 → 2 | 0 → 0 |
+| nxtrace/NTrace-core | 21 → 23 | 2 | 0 → 2 | 0 → 0 |
+| juggleim/im-server | 92 → 94 | 2 | 0 → 2 | 0 → 0 |
+| lejianwen/rustdesk-api | 157 → 157 | 0 | 0 → 0 | 0 → 0 |
+| fruitbars/simple-one-api | 66 → 68 | 2 | 0 → 2 | 0 → 0 |
+| bakito/adguardhome-sync | 29 → 37 | 8 | 0 → 8 | 0 → 0 |
+
+gotify and aptly were read while writing the fix. The other eight were scored once with the finished reader before any of their code was
+read, and the reader was not changed after that. The script was: its first run counted two `OPTIONS` calls in rustdesk-api that sit in a
+`/* */` block comment (the scanner rightly lists neither), and it had no `as method` column, which I added after reading cloudreve's
+misses. Every number above is from the script as committed.
+
+- **Only the misread routes are gone.** Comparing every listed route (method, path, file, line) before and after, the only routes no
+  longer listed are the 16 `ANY COPY`, `ANY PROPFIND` and so on of cloudreve's and OpenList's WebDAV groups; each now has its method and
+  its `/dav/*path`-style path.
+- **cloudreve: 14 routes for 13 calls.** One `HEAD` is in a function registered under two prefixes, so it is listed twice, as its `GET`
+  twin already was. One `OPTIONS` is registered by a test (`middleware/auth_test.go`).
+
+Not read: `Handle` with the method as a net/http constant (`r.Handle(http.MethodGet, ..)`) or a variable, and Gin's `Match([]string{..},
+path, h)`.
+
+## Echo and Fiber routes given a method argumentThis is not a new framework. Echo and Fiber can take the method as an argument, and the reader read only their verb calls (`e.GET`,
+`app.Get`), so these routes were dropped:- Echo `e.Add(http.MethodPost, "/p", h)` and `g.Match([]string{http.MethodGet, http.MethodPut}, "/p", h)`.
+- Fiber v2 `app.Add("GET", "/p", h)` or `app.Add(fiber.MethodGet, ..)`, and Fiber v3 `app.Add([]string{fiber.MethodGet}, "/p", h)`.`endpoints._go_http_methods` reads one method or each element of a `[]string{..}` list, through `_go_http_method` (a string, or a
+`http.Method*` or `fiber.Method*` constant). A string counts only when it is written in capitals, as both frameworks need, so a
+`cache.Add("key", "value", ttl)` in the same file is not a route. A method held in a variable still gives nothing.`python go_add_match.py` greps the files that import Echo or Fiber for those calls with a string path, without the scanner and outside
+comments, reads from each call's text the methods it should give, and looks each (call, method) up in the scanner's output by file, line
+and method. "Before" is the scanner of `master`, run through `--src`; the scanner of #1618, which this builds on, gives the same numbers as
+`master` on these ten projects.| Project | Routes listed, before → now | Calls | Methods | Listed, before → now |
+| --- | ---: | ---: | ---: | ---: |
+| damongolding/immich-kiosk | 56 → 58 | 1 | 2 | 0 → 2 |
+| versity/versitygw | 414 → 425 | 5 | 11 | 0 → 11 |
+| NdoleStudio/httpsms | 128 → 128 | 0 | 0 | 0 → 0 |
+| GMWalletApp/epusdt | 272 → 276 | 2 | 4 | 0 → 4 |
+| studygolang/studygolang | 172 → 248 | 38 | 76 | 0 → 76 |
+| mr-karan/logchef | 307 → 307 | 3 | 0 | 0 → 0 |
+| mynaparrot/plugNmeet-server | 151 → 163 | 6 | 12 | 0 → 12 |
+| open-uem/openuem-console | 545 → 547 | 2 | 2 | 0 → 2 |
+| containerish/OpenRegistry | 8 → 33 | 25 | 25 | 0 → 25 |
+| ovumcy/ovumcy-web | 678 → 678 | 0 | 0 | 0 → 0 |immich-kiosk and versitygw were read while writing the fix. The other eight were scored once with the finished reader before any of
+their code was read, and that first score is the row above. The grep did change before that score: its first run, on the two projects
+read while writing, took `q.Add("person", ..)` in a test of immich-kiosk for a route, so it now counts a method only in capitals, and the
+reader got the same rule.- **Only routes were added.** Comparing every listed route (method, path, file, line) before and after, none is missing in any of the
+  ten, and the routes added are exactly the 132 methods above.
+- **Not read: a method in a variable.** logchef's 3 calls, and the calls in httpsms and ovumcy-web, are wrappers that pass
+  `[]string{method}` with the method and often the path as variables; the grep gives them no method, and neither does the scanner.Not read: Gin's `Match([]string{..}, path, h)`, which goes through the Gin reader, and Echo's own `echo.GET` constant.
 
 ## Caveats
 The corpus pins one commit per repository and the spec is one API, so this measures routes of a typical REST backend, not every framework

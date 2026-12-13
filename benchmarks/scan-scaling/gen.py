@@ -12,6 +12,8 @@ IMPORTS = 8
 
 
 def _targets(rng: random.Random, modules: int, i: int) -> list[tuple[int, int]]:
+    if (modules - 1) * FILES < IMPORTS:
+        raise ValueError(f"need at least {IMPORTS // FILES + 2} modules to pick {IMPORTS} distinct cross-module targets, got {modules}")
     out = []
     while len(out) < IMPORTS:
         k, j = rng.randrange(modules), rng.randrange(FILES)

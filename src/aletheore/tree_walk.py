@@ -27,6 +27,8 @@ def scan_scope() -> Iterator[None]:
     """Reuse directory listings for the duration of one scan. Scopes nest; the cache is dropped when the outermost ends."""
     global _depth
     with _lock:
+        if _depth == 0:
+            _listings.clear()  # a generator resumed after its scope ended may have refilled it
         _depth += 1
     try:
         yield
@@ -65,9 +67,12 @@ def _read_directory(directory: str) -> tuple[list[str], list[str], frozenset[str
 
 
 def _list(directory: str) -> tuple[list[str], list[str], frozenset[str], frozenset[str]] | None:
-    if directory not in _listings:
-        _listings[directory] = _read_directory(directory)
-    return _listings[directory]
+    # Hold the listing locally: another thread's scan may end and clear the cache between the store and the read.
+    if directory in _listings:
+        return _listings[directory]
+    listing = _read_directory(directory)
+    _listings[directory] = listing
+    return listing
 
 
 def walk(top: str | os.PathLike, followlinks: bool = False) -> Iterator[tuple[str, list[str], list[str]]]:
