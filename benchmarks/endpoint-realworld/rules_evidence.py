@@ -101,6 +101,11 @@ T+=[(d,sub,"thinkphp",r"\bRoute::(?:get|post|put|delete|patch|head|options|any|r
     ("surest-sky_think-vue-admin-api",""),("Zhao-github_ApiAdmin",""),("Leslin_thinkphp5-restfulapi",""),("yupoxiong_BearAdmin",""),
     ("zhongshaofa_easyadmin",""),("tigshop_Tigshop","php"),("guaosi_tp5-newsapp",""),
     ("jshensh_Shanghai_2022_LOCKDOWN_Community_Delivery_System",""),("liushoukun_dawn-api-demo",""),("bbgithub_ledger",""))]
+# go-zero services (`rest.Route` literals, which goctl writes from the `.api` file): zero-examples and go-zero-mall were read while writing
+# the reader; the other eight were scored once against their `.api` files (go_zero_api_spec.py) before any of their code was read
+T+=[(d,"","go_zero",r"^\s*Path:\s*[\"`]",(".go",)) for d in (
+    "zeromicro_zero-examples","nivin-studio_go-zero-mall","Mikaelemmmm_go-zero-looklook","suyuan32_simple-admin-core","feihua_zero-admin",
+    "jackluo2012_datacenter","zhoushuguang_lebron","zhoushuguang_beyond","unitedrhino_things","cherish-chat_xxim-server")]
 only=set(sys.argv[1:])
 for d,sub,fw,rx,suf in T:
     if only and fw not in only: continue
