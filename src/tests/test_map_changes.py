@@ -143,3 +143,57 @@ def test_ref_with_shell_metacharacters_rejected(pr_repo, ref):
 def test_no_git_returns_unavailable(tmp_path):
     with pytest.raises(OverlayError, match="git"):
         overlay_for_diff(tmp_path, _evidence(), "main", "feature")
+
+
+# ---------------------------------------------------------------- compare two scans (Task 16)
+def _m(nodes, edges):
+    return {"nodes": [{"id": n, "files": f} for n, f in nodes.items()], "edges": [{"a": a, "b": b, "n": n} for (a, b), n in edges.items()]}
+
+
+def test_added_and_removed_nodes():
+    from aletheore.map_changes import compare_maps
+
+    got = compare_maps(_m({"a": 3, "b": 4}, {}), _m({"b": 4, "c": 2}, {}))
+    assert got["added_nodes"] == ["c"] and got["removed_nodes"] == ["a"]
+
+
+def test_edge_weight_changes_reported():
+    from aletheore.map_changes import compare_maps
+
+    old = _m({"a": 1, "b": 1, "c": 1}, {("a", "b"): 5, ("b", "c"): 2})
+    new = _m({"a": 1, "b": 1, "c": 1}, {("a", "b"): 8, ("a", "c"): 1})
+    got = compare_maps(old, new)
+    assert got["added_edges"] == [{"a": "a", "b": "c", "n": 1}]
+    assert got["removed_edges"] == [{"a": "b", "b": "c", "n": 2}]
+    assert got["changed_edges"] == [{"a": "a", "b": "b", "old": 5, "new": 8}]
+
+
+def test_grown_reports_file_count_deltas():
+    from aletheore.map_changes import compare_maps
+
+    got = compare_maps(_m({"a": 3, "b": 4, "c": 1}, {}), _m({"a": 5, "b": 4, "c": 0}, {}))
+    assert got["grown"] == {"a": 2, "c": -1}
+
+
+def test_compare_with_self_is_empty():
+    from aletheore.map_changes import compare_maps
+
+    m = _m({"a": 3, "b": 4}, {("a", "b"): 2})
+    got = compare_maps(m, m)
+    assert got == {"added_nodes": [], "removed_nodes": [], "added_edges": [], "removed_edges": [], "changed_edges": [], "grown": {}}
+
+
+def test_incompatible_snapshot_skipped_with_reason(tmp_path):
+    import json
+    from aletheore.map_changes import load_snapshot_for_compare
+
+    snaps = tmp_path / ".aletheore" / "history"
+    snaps.mkdir(parents=True)
+    (snaps / "2026-01-01T00-00-00+00-00.json").write_text(json.dumps({"aletheore_version": "0.1.0", "scanned_at": "2026-01-01"}))
+    (snaps / "2026-01-02T00-00-00+00-00.json").write_text("{broken")
+    old, why = load_snapshot_for_compare(tmp_path, "2026-01-01T00-00-00+00-00.json")
+    assert old is None and "re-run" in why or "schema" in why
+    old, why = load_snapshot_for_compare(tmp_path, "2026-01-02T00-00-00+00-00.json")
+    assert old is None and why
+    old, why = load_snapshot_for_compare(tmp_path, "../air.json")
+    assert old is None and "snapshot" in why

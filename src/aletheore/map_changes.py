@@ -196,3 +196,51 @@ def overlay_for_diff(repo_path: Path, evidence: dict, base: str, head: str) -> d
             continue
     return {"base": base, "head": head, "files": files, "functions": functions, "nodes": nodes,
             "blast": sorted(blast - set(nodes))}
+
+
+def compare_maps(old: dict, new: dict) -> dict:
+    """What moved between two drawn maps: boxes and arrows that appeared or vanished, arrows whose import count changed,
+    and boxes that gained or lost files."""
+    old_nodes = {n["id"]: n for n in old.get("nodes") or []}
+    new_nodes = {n["id"]: n for n in new.get("nodes") or []}
+    old_edges = {(e["a"], e["b"]): e["n"] for e in old.get("edges") or []}
+    new_edges = {(e["a"], e["b"]): e["n"] for e in new.get("edges") or []}
+    return {
+        "added_nodes": sorted(set(new_nodes) - set(old_nodes)),
+        "removed_nodes": sorted(set(old_nodes) - set(new_nodes)),
+        "added_edges": [{"a": a, "b": b, "n": new_edges[(a, b)]} for a, b in sorted(set(new_edges) - set(old_edges))],
+        "removed_edges": [{"a": a, "b": b, "n": old_edges[(a, b)]} for a, b in sorted(set(old_edges) - set(new_edges))],
+        "changed_edges": [{"a": a, "b": b, "old": old_edges[(a, b)], "new": new_edges[(a, b)]}
+                          for a, b in sorted(set(old_edges) & set(new_edges)) if old_edges[(a, b)] != new_edges[(a, b)]],
+        "grown": {i: new_nodes[i]["files"] - old_nodes[i]["files"] for i in sorted(set(old_nodes) & set(new_nodes))
+                  if new_nodes[i]["files"] != old_nodes[i]["files"]},
+    }
+
+
+def snapshot_choices(repo_path: Path, evidence: dict) -> list[dict]:
+    """Saved scans older than the current one, newest first, as {"name", "scanned_at"} for a picker."""
+    current = evidence.get("scanned_at") or ""
+    out = []
+    for path in reversed(list_snapshots(Path(repo_path))):
+        try:
+            when = (json.loads(path.read_text(encoding="utf-8")) or {}).get("scanned_at") or ""
+        except (OSError, ValueError, AttributeError):
+            when = ""
+        out.append({"name": path.name, "scanned_at": when, "older": bool(when) and when < current})
+    return out
+
+
+def load_snapshot_for_compare(repo_path: Path, name: str) -> tuple[dict | None, str | None]:
+    """(evidence, None) for a saved scan this build can read, else (None, why). `name` must be one of the repo's own
+    snapshot files; paths are never accepted."""
+    from aletheore.evidence import IncompatibleEvidenceVersionError, MalformedEvidenceError, load_evidence_file
+
+    known = {p.name: p for p in list_snapshots(Path(repo_path))}
+    if name not in known:
+        return None, "That is not a saved scan of this repository (snapshot not found)."
+    try:
+        return load_evidence_file(known[name]), None
+    except IncompatibleEvidenceVersionError:
+        return None, "That scan was written by an incompatible version of Aletheore; re-run a scan to compare against a newer one."
+    except (MalformedEvidenceError, ValueError, OSError):
+        return None, "That saved scan is damaged or does not match the evidence schema, so it was skipped."

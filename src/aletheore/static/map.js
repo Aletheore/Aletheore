@@ -154,7 +154,16 @@
       d = `M${x1},${y1} C${x1},${top} ${x2},${top} ${x2},${y2}`;
       dashed = ' stroke-dasharray="5 4"';
     }
-    const hot = hotKeys && hotKeys.has(e.a + "\u0000" + e.b);
+    const sc = state.scancmp, key = e.a + "\u0000" + e.b;
+    if (e.ghost) {
+      return `<path d="${d}" fill="none" stroke="#d92d4b" stroke-width="2" opacity="0.7" stroke-dasharray="2 5" marker-end="url(#arr-hot)"><title>${esc(a.name)} no longer imports from ${esc(b.name)} (was ${e.n} import${e.n > 1 ? "s" : ""})</title></path>`;
+    }
+    const isNew = sc && sc.addedKeys.has(key), moved = sc && sc.changedKeys.get(key);
+    if (isNew || moved) {
+      const note = isNew ? `new since the earlier scan: ${e.n} import${e.n > 1 ? "s" : ""}` : `${moved.old} imports before, ${moved.new} now`;
+      return `<path d="${d}" fill="none" stroke="${isNew ? "#16a34a" : "#d97706"}" stroke-width="2.6" opacity="0.95" marker-end="url(#arr)"${dashed}><title>${esc(a.name)} → ${esc(b.name)}: ${note}</title></path>`;
+    }
+    const hot = hotKeys && hotKeys.has(key);
     const dim = hotKeys && !hot;
     const width = hot ? 2.6 : Math.min(1 + e.n / 18, 3);
     return `<path d="${d}" fill="none" stroke="${hot ? "#d92d4b" : "#aeb5c2"}" stroke-width="${width}" opacity="${dim ? 0.18 : 0.85}" marker-end="url(#${hot ? "arr-hot" : "arr"})"${dashed}><title>${esc(a.name)} imports from ${esc(b.name)}: ${e.n} import${e.n > 1 ? "s" : ""}</title></path>` +
@@ -205,7 +214,8 @@
     // A big repo's map is a hairball of links; draw the strongest ones plus every link of the selected subsystem.
     const shown = data.edges.filter((e) => !data.pruned || e.top || e.a === state.selected || e.b === state.selected ||
       (hotKeys && hotKeys.has(e.a + "\u0000" + e.b)));
-    let html = '<svg width="100%" height="100%">' + MARKERS + shown.map((e) => drawEdge(e, byId, hotKeys)).join("") + "</svg>";
+    const ghosts = state.scancmp ? state.scancmp.removed_edges.filter((e) => byId[e.a] && byId[e.b]).map((e) => ({ ...e, ghost: true })) : [];
+    let html = '<svg width="100%" height="100%">' + MARKERS + shown.concat(ghosts).map((e) => drawEdge(e, byId, hotKeys)).join("") + "</svg>";
     if (data.pruned) html += `<div class="prunenote">Showing the ${shown.length} strongest of ${data.edges.length} links. Select a subsystem to see all of its own.</div>`;
     data.nodes.forEach((n) => {
       const p = position(n);
@@ -521,7 +531,7 @@
   }
 
   // ---------------------------------------------------------------- branch / PR overlay
-  const ovClass = (id) => !state.overlay ? "" : state.overlay.nodes.includes(id) ? " ov-changed" : state.overlay.blast.includes(id) ? " ov-blast" : "";
+  const ovClass = (id) => state.scancmp && state.scancmp.added_nodes.includes(id) ? " ov-changed" : !state.overlay ? "" : state.overlay.nodes.includes(id) ? " ov-changed" : state.overlay.blast.includes(id) ? " ov-blast" : "";
   function applyOverlayToDetail() {
     const ov = state.overlay;
     if (!ov || !state.detail) return;
@@ -551,7 +561,37 @@
     applyOverlayToDetail();
     renderAll();
   }
+  async function compareScan(name) {
+    const msg = $("#cmpmsg");
+    if (!name) { state.scancmp = null; msg.textContent = ""; renderAll(); return; }
+    msg.className = "cmpmsg"; msg.textContent = "Comparing…";
+    try {
+      const r = await getJson(`/api/compare?snapshot=${encodeURIComponent(name)}${testsQuery(false)}`);
+      r.addedKeys = new Set(r.added_edges.map((e) => e.a + "\u0000" + e.b));
+      r.changedKeys = new Map(r.changed_edges.map((e) => [e.a + "\u0000" + e.b, e]));
+      state.scancmp = r;
+      const n = (k, w) => k.length ? `${k.length} ${w}${k.length > 1 ? "s" : ""}` : "";
+      const grown = Object.entries(r.grown).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])).slice(0, 3).map(([id, d]) => `${id} ${d > 0 ? "+" : ""}${d}`);
+      const parts = [n(r.added_nodes, "new subsystem"), n(r.removed_nodes, "subsystem gone"), n(r.added_edges, "new link"), n(r.removed_edges, "link removed"),
+        n(r.changed_edges, "link changed")].filter(Boolean);
+      msg.textContent = `Since ${(r.since || "").slice(0, 16).replace("T", " ")}: ` + (parts.length || grown.length ? parts.join(", ") + (grown.length ? `${parts.length ? "; " : ""}files: ${grown.join(", ")}` : "") : "no structural change") + ".";
+      if (r.removed_nodes.length) msg.title = "Gone: " + r.removed_nodes.join(", ");
+    } catch (e) { state.scancmp = null; msg.className = "cmpmsg err"; msg.textContent = e.message; }
+    renderAll();
+  }
+  async function setupScanCompare() {
+    const sel = $("#snapsel");
+    try {
+      const { snapshots } = await getJson("/api/snapshots");
+      const older = snapshots.filter((s) => s.older);
+      if (!older.length) return;
+      sel.innerHTML = '<option value="">Compare with an earlier scan…</option>' + older.map((s) => `<option value="${esc(s.name)}">${esc((s.scanned_at || s.name).slice(0, 16).replace("T", " "))}</option>`).join("");
+      sel.hidden = false;
+      sel.onchange = () => compareScan(sel.value);
+    } catch (e) { /* export or old server: the picker simply stays hidden */ }
+  }
   function setupCompare() {
+    setupScanCompare();
     const form = $("#cmpform");
     $("#cmpbtn").onclick = async () => {
       form.hidden = !form.hidden;

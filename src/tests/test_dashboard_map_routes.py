@@ -255,3 +255,11 @@ def test_branches_route_lists_local_branches_from_the_scan(tmp_path):
     path.write_text(json.dumps(ev))
     client = TestClient(build_app(repo), base_url="http://127.0.0.1")
     assert client.get("/api/branches").json()["branches"] == ["feat/x", "main"]
+
+
+def test_compare_routes_list_snapshots_and_refuse_paths(tmp_path):
+    repo = make_repo_with_evidence(tmp_path)
+    client = TestClient(build_app(repo), base_url="http://127.0.0.1")
+    assert client.get("/api/snapshots").json() == {"snapshots": []}
+    bad = client.get("/api/compare?snapshot=../air.json")
+    assert bad.status_code == 400 and "not a saved scan" in bad.json()["error"]

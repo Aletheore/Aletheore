@@ -128,3 +128,5 @@ header .brand{flex:none}
 @media (prefers-reduced-motion:reduce){.card.ov-changed{animation:none}}
 .ovbox{border:1px solid #bfe3cf;background:#f1faf5;border-radius:9px;padding:10px 12px;margin:0 0 12px;font-size:12.5px}
 .ovbox b{display:block;margin-bottom:4px}.ovbox .fn{font-family:var(--mono);font-size:11.5px}
+
+.snapsel{font:inherit;font-size:12px;padding:4px 6px;border:1px solid var(--line,#d8dce4);border-radius:6px;background:#fff;color:inherit;max-width:210px}

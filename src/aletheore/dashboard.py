@@ -20,7 +20,9 @@ from aletheore.map_detail import DIRECTIONS, SourceError, node_detail, read_sour
 from aletheore.map_detail import impact as file_function_impact
 from aletheore.map_layout import prior_for
 from aletheore.map_evidence import endpoints_list, findings_list
-from aletheore.map_changes import OverlayError, annotate_detail, changed_since_scan, overlay_for_diff, previous_evidence
+from aletheore.map_changes import (
+    OverlayError, annotate_detail, changed_since_scan, compare_maps, load_snapshot_for_compare, overlay_for_diff, previous_evidence, snapshot_choices,
+)
 from aletheore.map_model import assign_nodes, build_map, lens_scores
 from aletheore.map_search import search_map
 from aletheore.mcp_server import build_server, read_evidence
@@ -301,6 +303,24 @@ def build_app(repo_path: Path) -> Starlette:
                 status_code=409,
             )
 
+    async def api_snapshots(request):
+        evidence, problem = read_scan_for_map()
+        if problem:
+            return problem
+        return JSONResponse({"snapshots": snapshot_choices(repo_path, evidence)})
+
+    async def api_compare(request):
+        evidence, problem = read_scan_for_map()
+        if problem:
+            return problem
+        old, why = load_snapshot_for_compare(repo_path, request.query_params.get("snapshot") or "")
+        if old is None:
+            return JSONResponse({"error": why}, status_code=400)
+        tests = request.query_params.get("tests") == "1"
+        result = compare_maps(build_map(old, include_tests=tests), build_map(evidence, include_tests=tests))
+        result["since"] = old.get("scanned_at")
+        return JSONResponse(result)
+
     async def api_map(request):
         evidence, problem = read_scan_for_map()
         if problem:
@@ -447,6 +467,8 @@ def build_app(repo_path: Path) -> Starlette:
             Route("/api/search", api_search),
             Route("/api/findings", api_findings),
             Route("/api/overlay", api_overlay),
+            Route("/api/snapshots", api_snapshots),
+            Route("/api/compare", api_compare),
             Route("/api/branches", api_branches),
             Route("/api/endpoints", api_endpoints),
             Route("/api/source", api_source),
