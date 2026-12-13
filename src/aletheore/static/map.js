@@ -507,10 +507,47 @@
     renderLens();
     renderPanel();
     renderBar();
+    writeHash();
+  }
+
+  // ---------------------------------------------------------------- shareable view (#n=&f=&fn=&lens=&dir=)
+  const HASH_LENSES = ["risk", "hot", "dead", "endpoints", "changed"];
+  function writeHash() {
+    const f = currentFile();
+    const fn = f && state.line != null ? (f.funcs.find((x) => x.l0 === state.line) || {}).name : null;
+    const parts = [["n", state.selected], ["f", state.file], ["fn", fn], ["lens", state.lens],
+      ["dir", state.mode === "breaks" ? "" : state.mode]]
+      .filter(([, v]) => v).map(([k, v]) => `${k}=${encodeURIComponent(v)}`);
+    const next = parts.length ? "#" + parts.join("&") : "";
+    if (next !== location.hash) history.replaceState(null, "", location.pathname + location.search + next);
+  }
+  function readHash() {
+    const out = {};
+    new URLSearchParams(location.hash.replace(/^#/, "")).forEach((v, k) => { if (v && ["n", "f", "fn", "lens", "dir"].includes(k)) out[k] = v; });
+    if (!HASH_LENSES.includes(out.lens)) delete out.lens;
+    if (!["breaks", "depends_on"].includes(out.dir)) delete out.dir;
+    return out;
+  }
+  async function restoreFromHash(h) {
+    if (!h.n || !nodeById(h.n)) return;
+    if (h.f) drill(h.n); else select(h.n);
+    if (!h.f) return;
+    for (let i = 0; i < 60 && !(state.detail && state.detail.files); i++) {
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    const f = state.detail && state.detail.files.find((x) => x.path === h.f);
+    if (!f) return;
+    const fn = h.fn && f.funcs.find((x) => x.name === h.fn);
+    openFile(f.path, fn ? fn.l0 : null);
   }
 
   // ---------------------------------------------------------------- data loading
   async function getJson(url) {
+    if (window.__SNAPSHOT__) { // an exported copy: answers are embedded, there is no server
+      const hit = window.__SNAPSHOT__[url];
+      if (hit === undefined) throw new Error("Not included in this exported copy. Run the live dashboard for the full view.");
+      return hit;
+    }
     const r = await fetch(url);
     let body = null;
     try { body = await r.json(); } catch (e) { /* no body */ }
@@ -701,7 +738,7 @@
     if (state.selected && !nodeById(state.selected)) {
       state.selected = null; state.view = "map"; state.file = null; state.detail = null; state.impact = null;
     }
-    $("#scan").textContent = data.scanned_at ? "scanned " + String(data.scanned_at).slice(0, 16).replace("T", " ") : "";
+    $("#scan").textContent = data.scanned_at ? (window.__SNAPSHOT__ ? "exported copy of the scan of " : "scanned ") + String(data.scanned_at).slice(0, 16).replace("T", " ") : "";
     renderAll();
     if (state.selected) {
       loadImpact(state.selected);
@@ -711,7 +748,7 @@
   }
 
   function watchForRescans() {
-    if (typeof EventSource === "undefined") return;
+    if (typeof EventSource === "undefined" || window.__SNAPSHOT__) return;
     const source = new EventSource("/events");
     source.addEventListener("refresh", () => { load(); });
   }
@@ -748,6 +785,9 @@
   setPanel(store.get("map.panel") === "collapsed");
 
   window.MapApp = { select, drill, openFile, reload: load, state };
-  load();
+  const startHash = readHash();
+  if (startHash.lens) { state.lens = startHash.lens; store.set("map.lens", state.lens); }
+  if (startHash.dir) state.mode = startHash.dir;
+  load().then(() => restoreFromHash(startHash));
   watchForRescans();
 })();
