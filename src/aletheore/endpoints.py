@@ -1823,18 +1823,22 @@ def _go_unescape(match: re.Match) -> bytes:
     if body in _GO_SIMPLE_ESCAPES:
         return _GO_SIMPLE_ESCAPES[body]
     value = int(body, 8) if body[:1].isdigit() else int(body[1:], 16)
-    if body[:1] in b"uU":  # a code point; `\x41` and `\101` are one byte each
-        return chr(value).encode("utf-8", "replace") if value <= 0x10FFFF else match.group(0)
+    if body[:1] in b"uU":  # a code point; `\x41` and `\101` are one byte each. Go rejects a surrogate half or one above U+10FFFF
+        return chr(value).encode("utf-8") if value <= 0x10FFFF and not 0xD800 <= value <= 0xDFFF else match.group(0)
     return bytes([value]) if value <= 0xFF else match.group(0)
 
 
 def _go_string_literal_text(node: Node, source: bytes) -> str:
     """The value of a Go string literal, as Go reads it: a raw string (in backticks) as written, without its carriage
-    returns, and an interpreted string with its escapes decoded."""
+    returns, and an interpreted string with its escapes decoded. When the decoded bytes are not UTF-8 (`"\xff"`), the
+    string is kept as written."""
     inner = source[node.start_byte + 1 : node.end_byte - 1]
     if node.type == "raw_string_literal":
         return inner.replace(b"\r", b"").decode(errors="replace")
-    return _GO_ESCAPE_RE.sub(_go_unescape, inner).decode(errors="replace")
+    try:
+        return _GO_ESCAPE_RE.sub(_go_unescape, inner).decode()
+    except UnicodeDecodeError:
+        return inner.decode(errors="replace")
 
 
 def _split_go_pattern(raw_path: str) -> tuple[str, str]:

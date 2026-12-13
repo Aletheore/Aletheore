@@ -14,6 +14,8 @@ import sys
 from pathlib import Path
 
 args = sys.argv[1:]
+if "--src" in args and args.index("--src") + 1 == len(args):
+    sys.exit("--src needs a directory: the src/ of another checkout")
 src = Path(args[args.index("--src") + 1]) if "--src" in args else Path(__file__).resolve().parents[2] / "src"
 sys.path.insert(0, str(src))
 from aletheore.endpoints import map_api_endpoints
@@ -62,7 +64,7 @@ for name in PROJECTS:
         if kind == "raw":
             verdict = "listed" if paths else None
         else:
-            verdict = None if not paths else "cut" if all(p.endswith(cut) for p in paths) else "whole"
+            verdict = None if not paths else "cut" if cut and all(p.endswith(cut) for p in paths) else "whole"
         if verdict:
             count[verdict] += 1
         if verbose and verdict in (None, "cut"):

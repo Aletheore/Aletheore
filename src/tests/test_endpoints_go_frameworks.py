@@ -177,13 +177,18 @@ func main() {
     ]
 
 
-def test_an_escape_go_would_reject_is_kept_as_written(tmp_path):
+def test_an_escape_go_would_reject_or_a_value_that_is_not_utf8_is_kept_as_written(tmp_path):
     code = r"""package main
 import "github.com/go-chi/chi/v5"
 func main() {
 	r := chi.NewRouter()
 	r.Get("/big\UFFFFFFFF/x", h)
 	r.Post("/oct\777/x", h)
+	r.Put("/half\ud800/x", h)
+	r.Patch("/byte\xff/x", h)
 }
 """
-    assert _routes(tmp_path, code) == [("chi", "GET", r"/big\UFFFFFFFF/x"), ("chi", "POST", r"/oct\777/x")]
+    assert _routes(tmp_path, code) == [
+        ("chi", "GET", r"/big\UFFFFFFFF/x"), ("chi", "PATCH", r"/byte\xff/x"), ("chi", "POST", r"/oct\777/x"),
+        ("chi", "PUT", r"/half\ud800/x"),
+    ]
