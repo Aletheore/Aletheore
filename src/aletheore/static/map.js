@@ -37,7 +37,8 @@
     if (!stage || !main) return;
     stage.style.zoom = 1;
     const need = stage.offsetWidth, have = main.clientWidth - 36;
-    stage.style.zoom = need > have && need > 0 ? Math.max(0.75, have / need) : 1;
+    // Shrink to fit (never below 75%), or grow into spare room (never above 130%) so a closed panel is put to use.
+    stage.style.zoom = need > 0 ? Math.min(1.3, Math.max(0.75, have / need)) : 1;
   }
 
   const testsQuery = (first) => (state.showTests ? (first ? "?" : "&") + "tests=1" : "");
@@ -631,6 +632,8 @@
   });
   const testsBox = $("#tests");
   window.addEventListener("resize", fit);
+  // The panel animates its width, so measure when the map area actually changes size, not when the toggle is clicked.
+  if (window.ResizeObserver) new ResizeObserver(fit).observe($("#main"));
   setupSearch();
   document.querySelectorAll("#lens button").forEach((b) => {
     b.onclick = () => { state.lens = b.dataset.lens; store.set("map.lens", state.lens); load(); };
