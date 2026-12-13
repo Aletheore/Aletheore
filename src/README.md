@@ -889,6 +889,48 @@ commit crashed: files that differ from it are downgraded, which also covers the 
 compare. Without a commit, a Java, Go or PHP crash in code that was edited above the crash line, inside the same function,
 can still show the old line number.
 
+### `aletheore impact [TARGET ...] [--diff [--base <ref>]] [--depth N] [--limit N] [--candidates N] [--json]`
+
+What a change reaches, from the evidence a scan stored. It needs a prior `aletheore scan`. Give it `FILE` or `FILE:SYMBOL`
+(`Class.method` works), or `--diff` for the working tree against `HEAD` (untracked files included), or `--diff --base main`
+for what the current branch changed since it left `main`.
+
+```bash
+aletheore impact src/app/billing.py:Billing.charge
+aletheore impact --diff
+aletheore impact --diff --base main --depth 4 --json
+```
+
+The answer lists, each entry with file:line evidence:
+
+- **changed**: the symbols and files the input resolved to; for a diff, which functions were modified, added or removed.
+- **callers**: transitive callers from the call graph, nearest first, with the call site and the weakest edge confidence on the path.
+  `--depth` (default 3) and `--limit` (default 200) cap it; the total is always counted and a cut says so.
+- **endpoints** whose handler is changed or reached, with observed traffic when OpenTelemetry traces were ingested.
+- **tests** that reach the change through the call graph, import and filename candidates the graph did not show (strongest first,
+  cut at 25 with the total counted; `--candidates 0` lists them all), and **changed or reached symbols no test reaches**. A call path
+  says a test can reach the code, not that it runs the changed lines.
+- **importers** that import a changed file but were not shown to call it (the fallback for dynamic dispatch).
+- **signature changes** (diff input): functions whose parameters changed incompatibly with their callers.
+- **risk**: two separate signals, because they predict different things and blending them was worse for both.
+  - **The level** (low, medium, high, plus the raw file risk score) answers "does this code tend to get fixed again?". It is the
+    riskiest changed file's churn-and-size score (medium from 0.6, high from 0.9), raised by *severity floors*: an incompatible
+    signature change, an endpoint with observed traffic, or a very wide reach (over 20 callers is medium, over 100 high). On 240 fresh
+    changes the level scored AUC 0.68 (20%, 45% and 63% of low, medium and high changes were fixed again), and the raw score alone
+    scored 0.77 on 960 changes from eight other repositories, so read the number, not just the band. Mostly this says the code is busy.
+  - **Change size** (diff input only) answers "will a later fix rewrite the lines this change adds?". It is lines added (small under 5,
+    medium, large from 30). Traced by git blame, 4.6%, 10.5% and 17.2% of small, medium and large changes were later fixed that way
+    (AUC 0.71 on 960 changes, 0.63 on 600 held out). Rare in absolute terms: most large changes are never fixed this way.
+  - Callers reached predicted neither outcome, so they matter only through the floors, which are judgement, not calibrated. Untested
+    symbols and thin call-graph coverage are notes and never move the level. Details: `benchmarks/change-impact/RESULTS.md`.
+- **coverage and limits**: the call graph's own numbers (edges, unresolved call sites, truncation, languages that failed, the share
+  of call sites resolved per language) and what the answer cannot see. This is static evidence: behaviour change is not inferred,
+  and a function with no callers listed may be uncalled or called in a way the graph cannot resolve.
+
+A diff is mapped onto the scanned symbols only when the scan is of the code the diff starts from (or, when edits were in place
+at scan time, ends at). Otherwise only the files are listed and the answer says to run `aletheore scan` first. The scan records the
+commit it describes and whether the working tree was dirty (evidence 0.11.0) for this.
+
 ### `aletheore ingest-traces <files...> [--path <repo>]`
 
 Reads OpenTelemetry traces and records which endpoints and functions real traffic reached, so a question like "is this
@@ -967,6 +1009,8 @@ when started with `--agent`:
 - `aletheore_locate(query)` — find where the names in `query` are defined and see the code in one call:
   the functions whose bodies contain those names, each as a `path::Name Lstart-end` header plus its
   source. Says so when a file changed after the last scan and its line ranges may be off.
+- `aletheore_change_impact(target, diff_base, depth=3, limit=200)` — what a change reaches: callers, affected endpoints, tests, signature
+  changes, risk and what the call graph could not see (same as `aletheore impact`). `diff_base` is `"working"` or a ref.
 - `aletheore_verify_citations(report_text)` — checks every `file:line` citation in a report
   against this repo's real evidence and real file line counts, same check as `aletheore verify`.
 - `aletheore_runtime_error(trace, commit="")` — maps a pasted stack trace to this repo's functions, with a confidence per frame
