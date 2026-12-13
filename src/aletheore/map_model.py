@@ -40,10 +40,21 @@ def _packages(evidence: dict) -> dict[str, str]:
     return {p["path"]: p.get("name") or p["path"].rsplit("/", 1)[-1] for p in found if p["path"] != "."}
 
 
+def _owner_package(path: str, packages: dict[str, str]) -> str | None:
+    """The deepest package directory that contains `path`, found by walking its parent directories (a dict lookup each)
+    instead of scanning every package, which is what made a 40,000-file monorepo take seconds."""
+    parts = path.split("/")
+    for i in range(len(parts) - 1, 0, -1):
+        candidate = "/".join(parts[:i])
+        if candidate in packages:
+            return candidate
+    return None
+
+
 def _package_subsystem(path: str, packages: dict[str, str], package_sizes: Counter) -> str | None:
     """Subsystem for a file inside a monorepo package: the package itself, or for a big one its inner directories
     (skipping a leading src/) so one 117-file package does not hide its structure. None when no package owns it."""
-    owner = max((p for p in packages if path.startswith(p + "/")), key=len, default=None)
+    owner = _owner_package(path, packages)
     if owner is None:
         return None
     if package_sizes[owner] <= BIG_PACKAGE:
@@ -99,10 +110,9 @@ def _apply_prior(ids: list[str], edge_counts, column: dict[str, int], row: dict[
              if isinstance(prior.get(n), (list, tuple)) and len(prior[n]) == 2 and all(isinstance(v, int) for v in prior[n])}
     if not known:
         return column, row
-    # Arrows that must keep pointing right: between two known subsystems, those that pointed right last time (an arrow
-    # that already pointed left closes a cycle and stays that way); involving a newcomer, those the fresh layout points right.
-    forward = [(a, b) for a, b in edge_counts
-               if (known[a][0] < known[b][0] if a in known and b in known else column[a] < column[b])]
+    # Arrows that must keep pointing right: every one the fresh layout points right (the ones it dropped to break a
+    # cycle are exempt). If an import flipped since last time, the old columns no longer satisfy this and the fresh layout wins.
+    forward = [(a, b) for a, b in edge_counts if column[a] < column[b]]
     new_col = {n: known[n][0] for n in known}
     for n in sorted((n for n in ids if n not in known), key=lambda n: (column[n], n)):
         lo = max((new_col[a] + 1 for a, b in forward if b == n and a in new_col), default=0)
@@ -138,20 +148,22 @@ def assign_nodes(evidence: dict, *, max_nodes: int = 20, include_tests: bool = F
         if m.get("path") and (include_tests or not _is_noise(m["path"]))
     ]
     packages = _packages(evidence)
-    package_sizes = Counter(
-        max((q for q in packages if p.startswith(q + "/")), key=len, default="") for p in modules
-    )
+    package_sizes = Counter(_owner_package(p, packages) or "" for p in modules)
 
     raw = {p: _package_subsystem(p, packages, package_sizes) or _subsystem_of(p) for p in modules}
     raw_sizes = Counter(raw.values())
 
+    resolved: dict[str, str] = {}
+
     def subsystem(path: str) -> str:
         node = raw[path]
-        if node not in packages:
-            owner = max((q for q in packages if node.startswith(q + "/")), key=len, default=None)
-            if owner and raw_sizes[node] < MIN_SPLIT:
-                return owner  # a one- or two-file inner directory is noise beside its package
-        return node
+        if node not in resolved:
+            resolved[node] = node
+            if node not in packages:
+                owner = _owner_package(node + "/x", packages)
+                if owner and raw_sizes[node] < MIN_SPLIT:
+                    resolved[node] = owner  # a one- or two-file inner directory is noise beside its package
+        return resolved[node]
 
     sizes = Counter(subsystem(p) for p in modules)
     ranked = [name for name, _ in sorted(sizes.items(), key=lambda kv: (-kv[1], kv[0]))]

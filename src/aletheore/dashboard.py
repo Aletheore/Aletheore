@@ -285,13 +285,35 @@ def build_app(repo_path: Path) -> Starlette:
             return no_scan_response()
         return JSONResponse(build_graph_summary(evidence))
 
+    prior_cache: dict = {}
+
+    def remembered_layout(evidence):
+        """prior_for(), worked out once per scan or history change instead of on every request."""
+        def stamp(*parts):
+            out = []
+            for part in parts:
+                try:
+                    out.append(part.stat().st_mtime_ns)
+                except OSError:
+                    out.append(None)
+            return tuple(out)
+
+        base = Path(repo_path) / ".aletheore"
+        key = (evidence.get("scanned_at"), stamp(base / "air.json", base / "map-layout.json", base / "history"))
+        if prior_cache.get("key") != key:
+            try:
+                prior_cache.update(key=key, value=prior_for(repo_path, evidence))
+            except Exception:  # noqa: BLE001 - a layout hint must never take the map down
+                prior_cache.update(key=key, value=None)
+        return prior_cache["value"]
+
     def read_scan_for_map():
         """(evidence, None), or (None, the response that explains why there is no usable scan)."""
         try:
             evidence = read_evidence(repo_path)
-            # The remembered layout rides inside the evidence so every map call (cards, files, search) agrees on it.
-            evidence["_map_prior"] = prior_for(repo_path, evidence)
-            return evidence, None
+            # The remembered layout rides along with the evidence so every map call (cards, files, search) agrees on
+            # it. It is a copy: the cached evidence is shared with the MCP server and must not carry map-only keys.
+            return {**evidence, "_map_prior": remembered_layout(evidence)}, None
         except FileNotFoundError:
             return None, no_scan_response()
         except (IncompatibleEvidenceVersionError, MalformedEvidenceError) as exc:
@@ -317,7 +339,9 @@ def build_app(repo_path: Path) -> Starlette:
         if old is None:
             return JSONResponse({"error": why}, status_code=400)
         tests = request.query_params.get("tests") == "1"
-        result = compare_maps(build_map(old, include_tests=tests), build_map(evidence, include_tests=tests))
+        # Both sides get the same remembered layout, or node-cap hysteresis makes identical scans look different.
+        result = compare_maps(build_map({**old, "_map_prior": evidence.get("_map_prior")}, include_tests=tests),
+                              build_map(evidence, include_tests=tests))
         result["since"] = old.get("scanned_at")
         return JSONResponse(result)
 
@@ -363,7 +387,8 @@ def build_app(repo_path: Path) -> Starlette:
                     build_map(evidence, include_tests=request.query_params.get("tests") == "1"), target, direction
                 )
             else:
-                result = file_function_impact(evidence, repo_path, kind=kind, target=target, direction=direction)
+                result = file_function_impact(evidence, repo_path, kind=kind, target=target, direction=direction,
+                                              file=request.query_params.get("file") or None)
         except ValueError as exc:
             return JSONResponse({"error": str(exc)}, status_code=400)
         return JSONResponse(result)

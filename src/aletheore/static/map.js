@@ -468,7 +468,7 @@
     side.querySelectorAll("[data-file]").forEach((r) => { r.onclick = () => openFile(r.dataset.file, r.dataset.line ? +r.dataset.line : null); });
     side.querySelectorAll("[data-fn]").forEach((r) => { r.onclick = () => {
       state.fn = +r.dataset.fn; state.line = null; renderPanel(); scrollToAnchor();
-      const f = currentFile(); if (f) loadFnImpact(f.funcs[state.fn].name);
+      const f = currentFile(); if (f) loadFnImpact(f.funcs[state.fn].name, f.path);
     }; });
     side.querySelectorAll("[data-jump]").forEach((r) => {
       r.onclick = () => jumpTo({ kind: "file", subsystem: r.dataset.sub, path: r.dataset.jump, line: r.dataset.line ? +r.dataset.line : null });
@@ -741,11 +741,11 @@
     renderPanel();
   }
 
-  async function loadFnImpact(name) {
+  async function loadFnImpact(name, file) {
     const seq = ++fnImpactSeq;
     state.fnImpact = null;
     try {
-      const result = await getJson(`/api/impact?kind=function&id=${encodeURIComponent(name)}&dir=breaks`);
+      const result = await getJson(`/api/impact?kind=function&id=${encodeURIComponent(name)}&dir=breaks${file ? "&file=" + encodeURIComponent(file) : ""}`);
       if (seq !== fnImpactSeq) return;
       state.fnImpact = { name, result };
     } catch (e) {
@@ -794,7 +794,7 @@
     loadSource(path);
     loadFileImpact(path);
     const f = currentFile(), at = f && line != null ? f.funcs.findIndex((x) => x.l0 === line) : -1;
-    if (at >= 0) loadFnImpact(f.funcs[at].name);
+    if (at >= 0) loadFnImpact(f.funcs[at].name, f.path);
   }
 
   function backToMap() {

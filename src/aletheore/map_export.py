@@ -42,6 +42,12 @@ def _enc(value: str) -> str:
     return quote(value, safe=_ENCODE_SAFE)
 
 
+def _embed_json(data) -> str:
+    """JSON that is safe inside a <script> block: every "<" is written as \\u003c, so no source text (an old
+    `<!--[if IE]><script>`, a `</script>`) can open a comment or close the block early."""
+    return json.dumps(data, separators=(",", ":")).replace("<", "\\u003c")
+
+
 def export_html(repo_path: Path, out: Path, *, include_source: bool = True) -> Path:
     repo_path = Path(repo_path)
     client = TestClient(build_app(repo_path), base_url="http://127.0.0.1")
@@ -79,12 +85,13 @@ def export_html(repo_path: Path, out: Path, *, include_source: bool = True) -> P
     css = (_STATIC_DIR / "map.css").read_text(encoding="utf-8")
     js = (_STATIC_DIR / "map.js").read_text(encoding="utf-8")
     snapshot["__meta__"] = {"source": include_source}
-    data = json.dumps(snapshot, separators=(",", ":")).replace("</", "<\\/")
+    data = _embed_json(snapshot)
+    script = js.replace("</script", "<\\/script")
     page = page.replace('<link rel="icon" href="/favicon.ico">', "")
     page = page.replace('<link rel="stylesheet" href="/static/map.css">', f"<style>{css}</style>")
     page = page.replace(
         '<script src="/static/map.js"></script>',
-        f"<script>window.__SNAPSHOT__ = {data};</script>\n<script>{js.replace('</script', '<\\/script')}</script>",
+        f"<script>window.__SNAPSHOT__ = {data};</script>\n<script>{script}</script>",
     )
     if not include_source:
         page = page.replace("<body", '<body data-export="no-source"', 1)

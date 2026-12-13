@@ -13,15 +13,25 @@ from aletheore.git_exec import git_executable
 from aletheore.history import list_snapshots
 
 
+def _usable(snap) -> bool:
+    modules = ((snap.get("repository") or {}).get("modules")) if isinstance(snap, dict) else None
+    return isinstance(modules, list) and all(isinstance(m, dict) for m in modules)
+
+
 def previous_evidence(repo_path: Path, evidence: dict) -> dict | None:
-    """The newest saved scan older than `evidence`; the snapshot of the current scan itself is skipped."""
+    """The newest saved scan older than `evidence`; the snapshot of the current scan itself is skipped. A snapshot
+    that is damaged or shaped wrongly is passed over rather than taking the map down."""
     current = evidence.get("scanned_at") or ""
-    for path in reversed(list_snapshots(Path(repo_path))):
+    try:
+        paths = list_snapshots(Path(repo_path))
+    except Exception:  # noqa: BLE001 - one unreadable history file must never break the map
+        return None
+    for path in reversed(paths):
         try:
             snap = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        if isinstance(snap, dict) and (snap.get("scanned_at") or "") < current:
+        if _usable(snap) and str(snap.get("scanned_at") or "") < str(current):
             return snap
     return None
 
@@ -33,7 +43,7 @@ def _modules(evidence: dict) -> dict[str, dict]:
 def _function_prints(module: dict) -> set[tuple]:
     # Name, size and parameters: editing a function changes these, inserting lines above it does not.
     return {
-        (f.get("name"), (f.get("end_line") or 0) - (f.get("start_line") or 0), f.get("params"))
+        (f.get("name"), (f.get("end_line") or 0) - (f.get("start_line") or 0), str(f.get("params")))
         for f in (module.get("symbols") or {}).get("functions") or []
     }
 
@@ -58,14 +68,26 @@ def _from_snapshots(evidence: dict, previous: dict) -> dict:
     return {"source": "snapshot", "since": previous.get("scanned_at"), "files": files, "functions": functions}
 
 
+def _show_prefix(repo_path: Path) -> str:
+    """The scan folder's path inside its git checkout ("sub/" when scanning a subfolder, "" at the top)."""
+    try:
+        return subprocess.run([git_executable(), "--no-optional-locks", "rev-parse", "--show-prefix"], cwd=repo_path,
+                              capture_output=True, text=True, timeout=20, check=True).stdout.strip()
+    except (OSError, subprocess.SubprocessError, RuntimeError):
+        return ""
+
+
 def _from_working_tree(repo_path: Path) -> dict | None:
+    # --no-optional-locks: `git status` would otherwise refresh .git/index and hold index.lock, which a read-only
+    # dashboard must not do (and which can make the person's own git command fail while it runs).
     try:
         out = subprocess.run(
-            [git_executable(), "status", "--porcelain", "-z", "--untracked-files=all"],
+            [git_executable(), "--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=all"],
             cwd=repo_path, capture_output=True, text=True, timeout=20, check=True,
         ).stdout
     except (OSError, subprocess.SubprocessError, RuntimeError):
         return None
+    prefix = _show_prefix(repo_path)
     files: dict[str, str] = {}
     entries = [e for e in out.split("\0") if e]
     i = 0
@@ -73,8 +95,12 @@ def _from_working_tree(repo_path: Path) -> dict | None:
         code, path = entries[i][:2], entries[i][3:]
         if code[0] in "RC":
             i += 1  # the next entry is the rename's origin
-        files[path] = "added" if "?" in code or "A" in code else "deleted" if "D" in code else "modified"
         i += 1
+        if prefix:
+            if not path.startswith(prefix):
+                continue  # outside the scanned folder
+            path = path[len(prefix):]
+        files[path] = "added" if "?" in code or "A" in code else "deleted" if "D" in code else "modified"
     return {"source": "working-tree", "since": None, "files": files, "functions": {}}
 
 
@@ -114,6 +140,8 @@ def _git(repo_path: Path, *args: str) -> str:
     try:
         result = subprocess.run([git_executable(), *args], cwd=repo_path, capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.SubprocessError, RuntimeError) as exc:
+        if isinstance(exc, subprocess.TimeoutExpired):
+            raise OverlayError("git took too long to answer; try again, or pick a smaller branch.") from exc
         raise OverlayError("git could not be run here.") from exc
     if result.returncode != 0:
         raise OverlayError(result.stderr.strip() or "git failed")
@@ -132,15 +160,26 @@ def _check_ref(repo_path: Path, ref: str) -> None:
         raise OverlayError(f"{ref!r} is not a branch, tag or commit in this repository.") from exc
 
 
+def _diff_path(raw: str) -> str | None:
+    """The file named by a `+++ ` header: git quotes odd names in C style and adds a trailing tab to names with spaces."""
+    raw = raw.rstrip("\t")
+    if raw.startswith('"') and raw.endswith('"') and len(raw) >= 2:
+        raw = bytes(raw[1:-1], "utf-8").decode("unicode_escape").encode("latin-1", "replace").decode("utf-8", "replace")
+    return raw[2:] if raw.startswith("b/") else None
+
+
 def _changed_ranges(diff_text: str) -> dict[str, list[tuple[int, int]]]:
     ranges: dict[str, list[tuple[int, int]]] = {}
     current = None
+    previous = ""
     for line in diff_text.splitlines():
-        if line.startswith("+++ "):
-            current = line[6:] if line.startswith("+++ b/") else None
+        # A file header is `+++ ` straight after `--- `; an added line whose text starts with "++ " is not one.
+        if line.startswith("+++ ") and previous.startswith("--- "):
+            current = _diff_path(line[4:])
         elif current and (m := _HUNK.match(line)):
             start, count = int(m.group(1)), int(m.group(2) if m.group(2) is not None else 1)
             ranges.setdefault(current, []).append((start, start + max(count, 1) - 1))
+        previous = line
     return ranges
 
 
@@ -161,7 +200,7 @@ def overlay_for_diff(repo_path: Path, evidence: dict, base: str, head: str) -> d
     _check_ref(repo_path, base)
     _check_ref(repo_path, head)
 
-    status_out = _git(repo_path, "diff", "--name-status", "-z", "-M", "--no-ext-diff", f"{base}...{head}")
+    status_out = _git(repo_path, "diff", "--name-status", "-z", "-M", "--no-ext-diff", "--relative", f"{base}...{head}")
     files: dict[str, str] = {}
     parts = [p for p in status_out.split("\0") if p]
     i = 0
@@ -173,7 +212,8 @@ def overlay_for_diff(repo_path: Path, evidence: dict, base: str, head: str) -> d
         else:
             files[parts[i + 1]] = {"A": "added", "D": "deleted", "M": "modified"}.get(code, "modified")
             i += 2
-    ranges = _changed_ranges(_git(repo_path, "diff", "-U0", "--no-color", "--no-ext-diff", f"{base}...{head}"))
+    ranges = _changed_ranges(_git(repo_path, "-c", "core.quotePath=false", "diff", "-U0", "--no-color", "--no-ext-diff",
+                                  "--relative", f"{base}...{head}"))
 
     modules = {m["path"]: m for m in (evidence.get("repository") or {}).get("modules") or [] if m.get("path")}
     functions: dict[str, list[str]] = {}

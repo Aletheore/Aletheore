@@ -33,7 +33,8 @@ def _snapshot_sort_key(path: Path) -> tuple[str, int]:
     # cosmetic display-order noise: it discarded a newer scan's real
     # evidence while keeping an older one.
     try:
-        scanned_at = json.loads(path.read_text(encoding="utf-8")).get("scanned_at", "")
+        data = json.loads(path.read_text(encoding="utf-8"))
+        scanned_at = data.get("scanned_at", "") if isinstance(data, dict) else ""
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         # Flash Review finding: read_text() can raise UnicodeDecodeError
         # for a non-UTF-8 *.json file, which this only caught OSError/

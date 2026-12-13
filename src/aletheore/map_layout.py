@@ -28,10 +28,13 @@ def prior_for(repo_path: Path, evidence: dict) -> dict | None:
     from aletheore.map_changes import previous_evidence
     from aletheore.map_model import build_map
 
-    previous = previous_evidence(Path(repo_path), evidence)
-    if previous is None:
+    try:
+        previous = previous_evidence(Path(repo_path), evidence)
+        if previous is None:
+            return None
+        return {n["id"]: [n["col"], n["row"]] for n in build_map({k: v for k, v in previous.items() if k != "_map_prior"})["nodes"]}
+    except Exception:  # noqa: BLE001 - an old or damaged snapshot only means there is nothing to keep still
         return None
-    return {n["id"]: [n["col"], n["row"]] for n in build_map({k: v for k, v in previous.items() if k != "_map_prior"})["nodes"]}
 
 
 def save_layout(evidence: dict, repo_path: Path) -> None:

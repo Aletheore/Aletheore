@@ -259,9 +259,10 @@ def _distances(start: set[str], neighbours: dict[str, list[str]]) -> dict[str, i
     return {k: v for k, v in seen.items() if k not in start}
 
 
-def _exact_callers(evidence: dict, name: str) -> dict[tuple[str, int], str]:
+def _exact_callers(evidence: dict, name: str, file: str | None = None) -> dict[tuple[str, int], str]:
     """{(caller file, line): "file::definition"} for calls the scan resolved to one definition (evidence call_graph,
-    confidence 0). Inferred edges (confidence 1) need a type step, so they stay approximate here."""
+    confidence 0). Inferred edges (confidence 1) need a type step, so they stay approximate here. With `file`, only
+    calls the scan resolved into that file count, so a call to another file's same-named method is not claimed."""
     graph = (evidence.get("repository") or {}).get("call_graph") or {}
     files = graph.get("files") or []
     out = {}
@@ -271,6 +272,8 @@ def _exact_callers(evidence: dict, name: str) -> dict[tuple[str, int], str]:
             if confidence != 0:
                 continue
             last = str(callee).rsplit(".", 1)[-1]
+            if file is not None and files[callee_file] != file:
+                continue
             if last == name or (last == "__init__" and str(callee).split(".")[0] == name):
                 out[(files[caller_file], line)] = f"{files[callee_file]}::{callee}"
         except (IndexError, TypeError, ValueError):
@@ -278,7 +281,7 @@ def _exact_callers(evidence: dict, name: str) -> dict[tuple[str, int], str]:
     return out
 
 
-def impact(evidence: dict, repo_path, *, kind: str, target: str, direction: str) -> dict:
+def impact(evidence: dict, repo_path, *, kind: str, target: str, direction: str, file: str | None = None) -> dict:
     """Blast radius of one file or function. Files use the import graph (exact); a function is found by name, so its
     callers are approximate and a name defined in several files lists each definition instead of merging them."""
     if kind not in ("file", "function"):
@@ -296,7 +299,7 @@ def impact(evidence: dict, repo_path, *, kind: str, target: str, direction: str)
         known = {m["path"] for m in (evidence.get("repository") or {}).get("modules") or [] if m.get("path")}
         in_code = [c for c in found["callers"] if c["path"] in known]
         callers = [{**c, "subsystem": assignment.get(c["path"])} for c in in_code]
-        exact = _exact_callers(evidence, target)
+        exact = _exact_callers(evidence, target, file)
         callers = [{**c, "confidence": "exact" if (c["path"], c["line"]) in exact else "approximate"} for c in callers]
         for c in callers:
             if c["confidence"] == "exact":
