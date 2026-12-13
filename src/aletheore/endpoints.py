@@ -2213,6 +2213,9 @@ _GO_HTTP_METHOD_CONSTANTS = {"MethodGet": "GET", "MethodHead": "HEAD", "MethodPo
                              "MethodDelete": "DELETE", "MethodConnect": "CONNECT", "MethodOptions": "OPTIONS", "MethodTrace": "TRACE"}
 
 
+_GO_JSON_ESCAPE_RE = re.compile(r'\\(?:["\\bfnrt]|u(?![dD][89a-fA-F])[0-9a-fA-F]{4})')
+
+
 def _extract_go_zero_routes(root: Node, source: bytes, rel_path: str) -> list[dict]:
     """Routes of go-zero: the `rest.Route{Method: .., Path: .., Handler: ..}` literals a file passes to `AddRoute` /
     `AddRoutes` (goctl writes them to `routes.go` from the `.api` file), under the `rest.WithPrefix("/v1")` of that call."""
@@ -2224,10 +2227,11 @@ def _extract_go_zero_routes(root: Node, source: bytes, rel_path: str) -> list[di
             return text(node)[1:-1]
         if node.type != "interpreted_string_literal":
             return None
-        try:  # the escapes Go shares with JSON (`\"`, `\\`, `\n`, `\u00e9`) are decoded; with any other (`\x41`, `\a`) the value is not read
-            return json.loads(text(node), strict=False)
-        except ValueError:
+        # decoded only when every escape is one Go and JSON read alike (`\"`, `\\`, `\n`, `\u00e9`); with any other the value is not
+        # read: Go's own (`\x41`, `\a`), and JSON's that Go rejects (`\/`, half of a surrogate pair)
+        if "\\" in _GO_JSON_ESCAPE_RE.sub("", text(node)):
             return None
+        return json.loads(text(node), strict=False)
 
     rest = None  # the name this file gives the `rest` package: an import can rename it
     for n in _walk_tree(root):
