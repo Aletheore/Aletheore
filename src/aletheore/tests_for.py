@@ -27,8 +27,15 @@ DEFAULT_CALL_DEPTH = 2
 measured precision (a third hop added recall but cost precision on the click benchmark), and `--call-depth`
 raises it when a caller chain is longer."""
 
+# What counts as a test file here is a *name a runner collects*: test_x.py, x_test.go, x.test.ts, x_spec.rb,
+# FooTest.java. It used to also count anything under a tests/-style directory, anything named for conftest,
+# and anything under testdata/ - but those are support code and fixtures the runner never collects (pytest
+# loads conftest.py and test_* files only; helpers under tests/ are neither), so on the tests-for benchmark
+# the selection came out larger than the whole collected suite on five of seven pinned repositories
+# (benchmarks/tests-for/RESULTS.md) and the "share of the suite" could not be read at face value. `__tests__/`
+# stays a directory rule because Jest's testMatch collects every file in it, helpers included.
 _TEST_PATH = re.compile(
-    r"(^|/)(tests?|testing|__tests__|spec)/|_test\.|\.test\.|\.spec\.|(^|/)test_[^/]*$|/testdata/|conftest"
+    r"(^|/)__tests__/|_test\.|_spec\.|\.test\.|\.spec\.|(^|/)test_[^/]*$"
     # PascalCase test files and test projects: FooTests.cs, FooTest.java, UnitTests/, Foo.Tests/
     r"|[A-Za-z0-9]Tests?\.(?:cs|java|kt|kts|php|scala|swift)$|(^|/)[\w.\-]*Tests?/"
 )
@@ -44,6 +51,15 @@ class TestsForError(Exception):
 
 
 def _is_test_path(path: str) -> bool:
+    directories = path.split("/")[:-1]
+    # testdata/ holds fixtures in every ecosystem measured here, and Go ignores the directory outright, so
+    # even a collectable-looking name in it (testdata/foo_test.go) is never run as a test.
+    if "testdata" in directories:
+        return False
+    # `go list ./...` ignores directories starting with "." or "_", so a _test.go file under one is never
+    # collected either. Scoped to Go paths: pytest happily collects a test_x.py under _helpers/.
+    if path.endswith(".go") and any(part.startswith((".", "_")) for part in directories):
+        return False
     return bool(_TEST_PATH.search(path))
 
 
@@ -186,10 +202,15 @@ def _test_signals(
     via_imports_direct = {p for p in _direct_importers(by_path, target) if _is_test_path(p)}
     via_imports_transitive = {p for p in _transitive_importers(by_path, target) if _is_test_path(p)}
     stem = PurePosixPath(target).stem
+    # The naming signal goes through _is_test_path too, so a convention-shaped name in a place no runner
+    # collects from (testdata/test_a.py) is not listed as a test either.
     via_naming = {
         m["path"]
         for m in modules
-        if m.get("path") and m["path"] != target and _matches_naming_convention(stem, m["path"])
+        if m.get("path")
+        and m["path"] != target
+        and _is_test_path(m["path"])
+        and _matches_naming_convention(stem, m["path"])
     }
     via_calls = graph.tests_reaching(target, depth) if graph is not None else {}
     return via_imports_direct, via_imports_transitive, via_naming, via_calls

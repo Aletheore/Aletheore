@@ -77,6 +77,82 @@ def test_non_test_importer_is_not_counted(tmp_path: Path):
     assert "No test file imports a.py" in text
 
 
+# ---- collectable test files only (issue #1625) ----
+# A file under tests/ or named conftest.py is test *support* code the runner never collects as a test, so
+# counting it as a test file inflates the selection past the whole collected suite (over 100% on five of the
+# seven pinned benchmark repositories). What counts is a name a runner actually collects, and not a location
+# no runner looks in - `testdata/` anywhere, and for Go the dot/underscore directories `go list ./...` ignores.
+
+
+@pytest.mark.parametrize(
+    "path,expected",
+    [
+        ("tests/conftest.py", False),  # pytest loads it, never collects it as a test file
+        ("conftest.py", False),
+        ("tests/test_conftest.py", True),  # the test_ prefix is collectable whatever the rest of the name says
+        ("tests/helpers.py", False),  # a helper under tests/ is support code, not a collected test
+        ("tests/support/factories.py", False),
+        ("tests/typing/typing_example.py", False),  # click's typing fixtures live under tests/ uncollected
+        ("tests/test_a.py", True),
+        ("test_a.py", True),
+        ("a_test.py", True),
+        ("a_test.go", True),
+        ("foo.test.js", True),
+        ("foo.spec.js", True),
+        ("foo_spec.rb", True),
+        ("src/FooTest.java", True),
+        ("src/FooTests.cs", True),
+        ("__tests__/anything.js", True),  # Jest collects any file in __tests__/, helpers included
+        ("testdata/foo_test.go", False),  # Go ignores testdata/ outright
+        ("pkg/testdata/foo_test.go", False),
+        ("tests/testdata/test_a.py", False),
+        (".hidden/foo_test.go", False),  # `go list ./...` ignores dot directories
+        ("_ignored/foo_test.go", False),  # ... and underscore directories
+        ("pkg/_gen/foo_test.go", False),
+        ("_helpers/test_a.py", True),  # the dot/underscore rule is Go's, not Python's: pytest still collects here
+    ],
+)
+def test_only_collectable_names_in_reachable_locations_are_test_files(path, expected):
+    from aletheore.tests_for import _is_test_path
+
+    assert _is_test_path(path) is expected
+
+
+def test_conftest_and_a_helper_importing_the_target_are_not_listed_as_tests(tmp_path: Path):
+    from aletheore.tests_for import tests_for_data
+
+    graph = {
+        "pkg/a.py": ["tests/conftest.py", "tests/helpers.py", "tests/test_a.py"],
+        "tests/conftest.py": [],
+        "tests/helpers.py": [],
+        "tests/test_a.py": [],
+    }
+    data = tests_for_data(_ev(graph), tmp_path, "pkg/a.py")
+    assert data["likely"] == ["tests/test_a.py"]
+    assert data["all"] == ["tests/test_a.py"]
+    text = render_tests_for(_ev(graph), tmp_path, "pkg/a.py")
+    assert "tests/conftest.py" not in text and "tests/helpers.py" not in text
+
+
+def test_a_go_test_file_in_an_ignored_directory_is_not_listed_as_a_test(tmp_path: Path):
+    from aletheore.tests_for import tests_for_data
+
+    graph = {
+        "pkg/a.go": ["pkg/testdata/a_test.go", "pkg/a_test.go"],
+        "pkg/testdata/a_test.go": [],
+        "pkg/a_test.go": [],
+    }
+    data = tests_for_data(_ev(graph), tmp_path, "pkg/a.go")
+    assert data["all"] == ["pkg/a_test.go"]
+
+
+def test_a_naming_match_under_testdata_is_not_listed_as_a_test(tmp_path: Path):
+    # test_a.py in testdata/ matches the naming convention for a.py, but no runner collects it from there.
+    graph = {"pkg/a.py": [], "testdata/test_a.py": []}
+    text = render_tests_for(_ev(graph), tmp_path, "pkg/a.py")
+    assert "No test file imports pkg/a.py" in text
+
+
 def test_naming_convention_match_without_any_import(tmp_path: Path):
     # test_a.py never imports a.py (e.g. it only uses a pytest fixture) but still matches by name.
     graph = {"a.py": [], "test_a.py": []}

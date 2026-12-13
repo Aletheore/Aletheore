@@ -309,12 +309,12 @@ def test_suggested_pytest_command_quotes_space_in_test_path(repo):
     (repo / 'pytest.ini').write_text('[pytest]\n')
     head = minimal_air_evidence()
     head['repository']['modules'] = [
-        {'path': 'app.py', 'imports': [], 'imported_by': ['tests/test feature.py']},
-        {'path': 'tests/test feature.py', 'imports': ['app.py'], 'imported_by': []},
+        {'path': 'app.py', 'imports': [], 'imported_by': ['tests/test feature_test.py']},
+        {'path': 'tests/test feature_test.py', 'imports': ['app.py'], 'imported_by': []},
     ]
     found = guard_evidence._affected_finding(repo, head, ['app.py'])
     import os
-    assert ('"tests/test feature.py"' if os.name == 'nt' else "'tests/test feature.py'") in found.message
+    assert ('"tests/test feature_test.py"' if os.name == 'nt' else "'tests/test feature_test.py'") in found.message
 
 
 def test_git_resolution_failure_is_a_graceful_repository_diagnostic(repo, monkeypatch):
