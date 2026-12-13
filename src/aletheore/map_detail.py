@@ -259,6 +259,22 @@ def _distances(start: set[str], neighbours: dict[str, list[str]]) -> dict[str, i
     return {k: v for k, v in seen.items() if k not in start}
 
 
+def _exact_callers(repo_path, name: str) -> dict[tuple[str, int], str]:
+    """{(caller file, line): "file::name" of the definition it calls} for calls the scan proved (see call_edges)."""
+    from aletheore.call_edges import load_call_edges
+
+    data = load_call_edges(repo_path)
+    if not data:
+        return {}
+    out = {}
+    for e in data.get("edges") or []:
+        sym = (e.get("to") or "").partition("::")[2]
+        last = sym.rsplit(".", 1)[-1]
+        if (last == name or (last == "__init__" and sym.split(".")[0] == name)) and e.get("how", "exact") == "exact":
+            out[(e["from"], e["line"])] = e["to"]
+    return out
+
+
 def impact(evidence: dict, repo_path, *, kind: str, target: str, direction: str) -> dict:
     """Blast radius of one file or function. Files use the import graph (exact); a function is found by name, so its
     callers are approximate and a name defined in several files lists each definition instead of merging them."""
@@ -277,9 +293,15 @@ def impact(evidence: dict, repo_path, *, kind: str, target: str, direction: str)
         known = {m["path"] for m in (evidence.get("repository") or {}).get("modules") or [] if m.get("path")}
         in_code = [c for c in found["callers"] if c["path"] in known]
         callers = [{**c, "subsystem": assignment.get(c["path"])} for c in in_code]
-        callers = [{**c, "confidence": "approximate"} for c in callers]
-        return {"kind": kind, "target": target, "direction": direction, "nodes": [], "exact": False,
-                "confidence": "approximate", "callers": callers, "other_mentions": len(found["callers"]) - len(in_code), "definitions": found["definitions"],
+        exact = _exact_callers(repo_path, target)
+        callers = [{**c, "confidence": "exact" if (c["path"], c["line"]) in exact else "approximate"} for c in callers]
+        for c in callers:
+            if c["confidence"] == "exact":
+                c["definition"] = exact[(c["path"], c["line"])]
+        exact_n = sum(1 for c in callers if c["confidence"] == "exact")
+        return {"kind": kind, "target": target, "direction": direction, "nodes": [], "exact": bool(callers) and exact_n == len(callers),
+                "confidence": "exact" if callers and exact_n == len(callers) else "approximate", "callers": callers,
+                "exact_callers": exact_n, "other_mentions": len(found["callers"]) - len(in_code), "definitions": found["definitions"],
                 "ambiguous": len(found["definitions"]) > 1}
     modules = {m["path"]: m for m in (evidence.get("repository") or {}).get("modules") or [] if m.get("path")}
     if target not in modules:

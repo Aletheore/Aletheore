@@ -386,3 +386,33 @@ def test_map_totals_say_when_endpoints_were_never_scanned():
     skipped["repository"]["api_endpoints"] = {"checked": False, "reason": "skipped", "endpoints": []}
     assert build_map(skipped)["totals"]["endpoints_checked"] is False
     assert build_map(labelled_evidence())["totals"]["endpoints_checked"] is True
+
+
+# ---------------------------------------------------------------- exact callers from the scan's call edges
+def test_function_callers_are_exact_where_the_scan_proved_the_edge(tmp_path):
+    import json
+    from aletheore.map_detail import impact
+
+    (tmp_path / "a.py").write_text("def helper():\n    pass\n")
+    (tmp_path / "b.py").write_text("from a import helper\n\n\ndef run():\n    helper()\n")
+    (tmp_path / "c.py").write_text("def other(helper):\n    helper()\n")
+    ev = {"repository": {"modules": [
+        {"path": "a.py", "language": "python", "imports": [], "imported_by": ["b.py"], "symbols": {"functions": [{"name": "helper", "start_line": 1, "end_line": 2}], "classes": []}},
+        {"path": "b.py", "language": "python", "imports": ["a.py"], "imported_by": [], "symbols": {"functions": [{"name": "run", "start_line": 4, "end_line": 5}], "classes": []}},
+        {"path": "c.py", "language": "python", "imports": [], "imported_by": [], "symbols": {"functions": [{"name": "other", "start_line": 1, "end_line": 2}], "classes": []}}]}}
+    (tmp_path / ".aletheore").mkdir()
+    (tmp_path / ".aletheore" / "call-edges.json").write_text(json.dumps(
+        {"version": 1, "edges": [{"from": "b.py", "caller": "run", "line": 5, "to": "a.py::helper", "to_line": 1}], "coverage": {}}))
+    got = impact(ev, tmp_path, kind="function", target="helper", direction="breaks")
+    by_path = {c["path"]: c["confidence"] for c in got["callers"]}
+    assert by_path["b.py"] == "exact" and by_path["c.py"] == "approximate"
+    assert got["exact_callers"] == 1 and got["exact"] is False
+
+
+def test_function_callers_stay_approximate_without_call_edges(tmp_path):
+    from aletheore.map_detail import impact
+
+    (tmp_path / "a.py").write_text("def helper():\n    pass\n\n\nhelper()\n")
+    ev = {"repository": {"modules": [{"path": "a.py", "language": "python", "imports": [], "imported_by": [], "symbols": {"functions": [{"name": "helper", "start_line": 1, "end_line": 2}], "classes": []}}]}}
+    got = impact(ev, tmp_path, kind="function", target="helper", direction="breaks")
+    assert got["exact_callers"] == 0 and all(c["confidence"] == "approximate" for c in got["callers"])

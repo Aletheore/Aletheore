@@ -407,15 +407,17 @@
     if (fi.error) return `<h4>Callers of ${esc(fn.name)}</h4><div class="empty" style="padding:4px 8px">${esc(fi.error)}</div>`;
     const r = fi.result;
     const defs = r.ambiguous ? `<div class="note">“${esc(fn.name)}” is defined in ${r.definitions.length} files, so callers below may belong to any of them: ${r.definitions.map((d) => esc(d.path)).join(", ")}.</div>` : "";
-    const rows = r.callers.slice(0, 15).map((c) => jumpRow(c.path, c.subsystem, c.line, "")).join("");
+    const ordered = [...r.callers].sort((a, b) => (a.confidence === "exact" ? 0 : 1) - (b.confidence === "exact" ? 0 : 1));
+    const rows = ordered.slice(0, 15).map((c) => jumpRow(c.path, c.subsystem, c.line, c.confidence === "exact" ? confTag("exact") : "")).join("");
+    const proven = r.exact_callers ? `<div class="note">${r.exact_callers} of ${r.callers.length} call${r.callers.length > 1 ? "s were" : " was"} resolved to this exact definition by the scan; the rest are matched by name.</div>` : "";
     const more = r.callers.length > 15 ? `<div class="empty" style="padding:2px 8px">+${r.callers.length - 15} more</div>` : "";
-    return `<h4>Callers of ${esc(fn.name)} ${confTag("approximate")}</h4>` +
-      defs + (rows || '<div class="empty" style="padding:4px 8px">No references found in scanned code outside its own definition.</div>') + more +
+    return `<h4>Callers of ${esc(fn.name)} ${confTag(r.confidence || "approximate")}</h4>` +
+      defs + proven + (rows || '<div class="empty" style="padding:4px 8px">No references found in scanned code outside its own definition.</div>') + more +
       (r.other_mentions ? `<div class="empty" style="padding:2px 8px">+${r.other_mentions} mention${r.other_mentions > 1 ? "s" : ""} in docs or other unscanned files</div>` : "");
   }
 
   const CONF = {
-    exact: ["exact", "g", "Read directly from the scan (imports, definitions and line ranges)."],
+    exact: ["exact", "g", "Read directly from the scan: imports, definitions and line ranges, or a call the scan resolved to one definition."],
     approximate: ["approximate", "a", "Found by matching names, not by resolving types, so it can include same-named code elsewhere. Check each one."],
     unresolved: ["unresolved", "a", "The route exists but the scan could not tell which function handles it."],
     unknown: ["unknown", "", "Not enough history in the scan to say."],

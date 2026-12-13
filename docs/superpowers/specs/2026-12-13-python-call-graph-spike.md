@@ -31,3 +31,29 @@ Inherited methods (largest Django gap), `obj.method()` where the type needs infe
 ## Recommendation
 
 **Go, narrowly.** Exact edges are high precision and cheap (1 s on 178 files; 42 s on 2,900 files, so it must run at scan time, not in the dashboard). Use them to replace name matching only where a name is ambiguous and the resolver pins one definition; keep the approximate label everywhere else. Do not claim coverage: on Django it removes ambiguity for 16% of ambiguous sites. Next steps if approved: store edges in `air.json` at scan time, add inherited-method lookup (same-file and imported base classes) which should lift Django most, then feed `confidence: exact` into `impact()`.
+
+---
+
+## Update: narrow go, then all languages (same day)
+
+**Built.** `aletheore/call_edges.py` (all 13 grammars the scanner parses) plus `scanner/call_sites.py` (tree-sitter call sites). Python keeps the AST resolver, now with inherited methods and src-layout imports. A scan writes `.aletheore/call-edges.json` (only resolved edges plus per-language coverage; `air.json` and its schema are untouched, and a failure there never fails a scan). `impact()` marks a caller `exact` only when the scan resolved that call to one definition; every other name match stays `approximate`. The map panel says "N of M calls were resolved to this exact definition by the scan; the rest are matched by name".
+
+**Two tiers.** `exact`: the language's own scoping gives one answer (enclosing types, this file's top-level functions, `Type.member`, `new Type`, Python imports and `self`). `inferred`: the name is defined once in a file the caller can see (its imports plus its directory) or once among sibling types in its file. Inferred edges are stored but shown as approximate.
+
+**Checked against compiler truth** (~/dev/callbench/truth, per call line; "wrong" = an edge on a line whose truth points to other files):
+
+| Language | Repo | Lines with a right exact edge | Wrong exact edges |
+|---|---|---|---|
+| Go | cobra / chi / gin | 15% / 21% / 24% | 0% / 0% / 1% |
+| Java | gson / commons-csv | 46% / 60% | 0% / 0% |
+| C# | AutoMapper | 17% | 2% |
+| Kotlin | clikt | 40% | 1% |
+| Swift | Alamofire | 37% | 4% |
+| C | lua / zlib | 43% / 68% | 0% / 0% |
+| C++ | CLI11 | 50% | 1% |
+| Rust | anyhow / bat | 20% / 20% | 17% (29 edges) / 0% |
+| TypeScript | ky | 37% | 0% |
+
+Adding inferred edges lifts coverage to roughly 30-80% of truth lines (AutoMapper 60%, lua 78%, gson 57%, cobra 30%) at 0-7% wrong. Python truth recall is low (flask 14%, click 21%) because truth includes `obj.method()` calls that need type inference; exact edges there stayed 0-1% wrong.
+
+**Not measured / known gaps.** Ruby and PHP have no compiler truth (edges counted only; Ruby calls written without parentheses are not call nodes in the grammar, so they are missed). JavaScript was not scored separately. Calls through variables, chains and inferred receiver types stay unresolved by design. Rust is the weakest on precision (small sample). Build time: 1.3 s for this repo, 53 s for Django, at scan time.
