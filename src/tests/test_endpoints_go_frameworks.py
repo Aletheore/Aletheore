@@ -186,9 +186,12 @@ func main() {
 	r.Post("/oct\777/x", h)
 	r.Put("/half\ud800/x", h)
 	r.Patch("/byte\xff/x", h)
+	r.Options("/mixed\xff\x2fend", h)
 }
 """
     assert _routes(tmp_path, code) == [
-        ("chi", "GET", r"/big\UFFFFFFFF/x"), ("chi", "PATCH", r"/byte\xff/x"), ("chi", "POST", r"/oct\777/x"),
+        ("chi", "GET", r"/big\UFFFFFFFF/x"),
+        ("chi", "OPTIONS", r"/mixed\xff/end"),  # the byte stays an escape, the `\x2f` next to it is decoded
+        ("chi", "PATCH", r"/byte\xff/x"), ("chi", "POST", r"/oct\777/x"),
         ("chi", "PUT", r"/half\ud800/x"),
     ]

@@ -1830,15 +1830,12 @@ def _go_unescape(match: re.Match) -> bytes:
 
 def _go_string_literal_text(node: Node, source: bytes) -> str:
     """The value of a Go string literal, as Go reads it: a raw string (in backticks) as written, without its carriage
-    returns, and an interpreted string with its escapes decoded. When the decoded bytes are not UTF-8 (`"\xff"`), the
-    string is kept as written."""
+    returns, and an interpreted string with its escapes decoded. A byte that is not part of UTF-8 (`"\xff"`) stays an
+    escape, `\xff`: a Python string cannot hold it."""
     inner = source[node.start_byte + 1 : node.end_byte - 1]
     if node.type == "raw_string_literal":
         return inner.replace(b"\r", b"").decode(errors="replace")
-    try:
-        return _GO_ESCAPE_RE.sub(_go_unescape, inner).decode()
-    except UnicodeDecodeError:
-        return inner.decode(errors="replace")
+    return _GO_ESCAPE_RE.sub(_go_unescape, inner).decode(errors="backslashreplace")
 
 
 def _split_go_pattern(raw_path: str) -> tuple[str, str]:
