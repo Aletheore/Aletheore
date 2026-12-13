@@ -231,8 +231,9 @@ Two things the table does not say by itself:
   keeps working between the two samples, so treat "RSS after activation" as the
   stable figure and the delta as what the host grew by while activating.
 - The test suite runs the harness's argument parsing (`run.test.mjs`), so a
-  `--runs 0`, a NaN or a flag that swallowed the next flag fails in CI instead of
-  writing a file that reads like a measurement.
+  `--runs 0`, a NaN, a flag that swallowed the next flag, an unknown flag
+  (`--run 5`) or the `--runs=5` form fails in CI instead of writing a file that
+  reads like a measurement.
 - `activate()` is 137 ms here and 0.01 ms in the stub because the host also loads
   the bundle and runs its activation machinery. The number is also host-startup
   noise: two sessions of five runs gave 86.8 ms and 137.4 ms p50 for the same
