@@ -197,3 +197,12 @@ func main() {
         ("chi", "PATCH", "/byte%FF/x"), ("chi", "POST", r"/oct\777/x"),
         ("chi", "PUT", r"/half\ud800/x"),
     ]
+
+
+def test_a_non_utf8_byte_in_a_raw_string_is_percent_encoded_as_in_an_interpreted_one(tmp_path):
+    (tmp_path / "main.go").write_bytes(
+        b'package main\nimport "github.com/go-chi/chi/v5"\nfunc main() {\n\tr := chi.NewRouter()\n'
+        b"\tr.Get(`/raw\xff/x`, h)\n\tr.Post(\"/esc\\xff/x\", h)\n}\n"
+    )
+    found = sorted((e["method"], e["path"]) for e in map_api_endpoints(tmp_path)["endpoints"])
+    assert found == [("GET", "/raw%FF/x"), ("POST", "/esc%FF/x")]
