@@ -82,10 +82,14 @@ from aletheore.watch import EVIDENCE_WRITE_LOCK, BackgroundWatcher, start_backgr
 _evidence_cache: dict[Path, tuple[tuple[float, int], dict]] = {}
 
 
+class NoScanEvidenceError(FileNotFoundError):
+    """Raised when `.aletheore/air.json` does not exist yet for a repository."""
+
+
 def read_evidence(repo_path: Path) -> dict:
     evidence_path = repo_path / ".aletheore" / "air.json"
     if not evidence_path.exists():
-        raise FileNotFoundError(
+        raise NoScanEvidenceError(
             f"no evidence found at {evidence_path} - ask the user/operator to run 'aletheore scan {repo_path}' first; "
             "use the scan tool only if it is listed and authorized"
         )
@@ -120,6 +124,8 @@ def _guard_evidence_read_errors(tool_func: Callable[..., str]) -> Callable[..., 
     def wrapped(*args, **kwargs):
         try:
             return tool_func(*args, **kwargs)
+        except NoScanEvidenceError as exc:
+            return _error_result({"error": str(exc), "code": "no_scan"})
         except (FileNotFoundError, IncompatibleEvidenceVersionError, MalformedEvidenceError) as exc:
             return _error_result({"error": str(exc)})
 

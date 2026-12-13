@@ -51,6 +51,7 @@ function stubVscode() {
       isTrusted: true,
       getConfiguration: () => ({ get: (_key, fallback) => fallback }),
       onDidSaveTextDocument: () => disposable,
+      onDidChangeWorkspaceFolders: () => disposable,
       getWorkspaceFolder: () => undefined,
       textDocuments: [],
     },
