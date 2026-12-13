@@ -5,6 +5,7 @@ usage: truth_go.py REPO OUT.json [--timeout 120]
 Every `Test*` function in every package runs on its own with `-coverprofile` and `-coverpkg=<module>/...`, so the
 profile says which files that single test executed. The test-to-file map comes from a regex over the package's
 `_test.go` files, because `go test` never reports where a test is defined.
+A name repeated across package x and x_test runs once and is credited to every file that defines it.
 
 This is slow on purpose: one `go test` invocation per test is the only way to attribute coverage to a test. Build
 caching keeps later invocations to a second or two each.
@@ -35,12 +36,17 @@ def _run(cmd: list[str], cwd: Path, timeout: int) -> subprocess.CompletedProcess
     return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout)  # nosec B603 - built in this file
 
 
-def test_files_and_funcs(repo: Path, pkg_rel: str) -> dict[str, str]:
-    """test function name -> repository-relative test file that defines it."""
-    found: dict[str, str] = {}
+def test_files_and_funcs(repo: Path, pkg_rel: str) -> dict[str, list[str]]:
+    """test function name -> sorted repository-relative test files that define it.
+
+    A name can be defined in several files of one directory: package x and package x_test may each declare TestX.
+    `go test -run '^TestX$'` runs all of them in one binary, so the profile belongs to every one of those files."""
+    found: dict[str, list[str]] = {}
     for path in sorted((repo / pkg_rel).glob("*_test.go")):
+        rel = path.relative_to(repo).as_posix()
         for name in TEST_FUNC.findall(path.read_text(encoding="utf-8", errors="replace")):
-            found.setdefault(name, path.relative_to(repo).as_posix())
+            if rel not in found.setdefault(name, []):
+                found[name].append(rel)
     return found
 
 
@@ -85,11 +91,12 @@ def main() -> int:
     collected: set[str] = set()
     for rel, import_path in packages:
         funcs = test_files_and_funcs(repo, rel)
-        collected.update(funcs.values())
+        collected.update(f for files in funcs.values() for f in files)
         if not funcs:
             continue
         names = _run(["go", "test", "-list", ".*", import_path], repo, args.timeout).stdout
-        tests = [name for name in names.split() if name.startswith("Test") and name in funcs]
+        # `go test -list` prints a repeated name once per package (internal and external), but one -run covers both.
+        tests = list(dict.fromkeys(name for name in names.split() if name.startswith("Test") and name in funcs))
         for test in tests:
             with tempfile.TemporaryDirectory(prefix="tests-for-go-") as tmp:
                 profile = Path(tmp) / "cover.out"
@@ -109,7 +116,7 @@ def main() -> int:
                     path = match.group(1)
                     if module and path.startswith(module + "/"):
                         path = path[len(module) + 1:]
-                    truth.setdefault(path, set()).add(funcs[test])
+                    truth.setdefault(path, set()).update(funcs[test])
             seen_tests += 1
         print(f"  {rel}: {len(tests)} test(s)", flush=True)
 
