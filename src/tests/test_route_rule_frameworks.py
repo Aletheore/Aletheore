@@ -781,11 +781,26 @@ Route::group('/api', function () { require __DIR__ . '/../app/admin/route.php'; 
     "function (): void|false { require __DIR__ . '/../app/admin/route.php'; }",
     "function (): \\Closure&\\Countable { include_once(__DIR__ . '/../app/admin/route.php'); }",
     "fn(): int|false => require(__DIR__ . '/../app/admin/route.php')",
+    # #1621: a nested call in the arrow operand, and paths that are not `__DIR__ . '<literal>'`
+    "fn() => require(dirname(__DIR__) . '/app/admin/route.php')",
+    "fn() => require(base_path('app/admin/route.php'))",
+    "function () { require dirname(__DIR__) . '/app/admin/route.php'; }",
+    "function () { require_once base_path('/app/admin/route.php'); }",
 ])
 def test_webman_group_closure_forms_mount_the_required_file(tmp_path, closure):
     _write_webman_app(tmp_path, "/admin")
     (tmp_path / "config" / "route.php").write_text(f"<?php\nuse Webman\\Route;\nRoute::group('/admin', {closure});\n")
     assert _webman_paths(tmp_path) == [("GET", "/admin"), ("GET", "/admin/login")]
+
+
+def test_webman_base_path_in_a_plugin_route_file_is_not_resolved(tmp_path):
+    """A plugin's base_path() is the main project's root, which the plugin's route file does not show."""
+    _write_webman_app(tmp_path, "/admin")
+    (tmp_path / "config" / "route.php").write_text("<?php\nuse Webman\\Route;\n")
+    (tmp_path / "plugin" / "shop" / "config").mkdir(parents=True)
+    (tmp_path / "plugin" / "shop" / "config" / "route.php").write_text(
+        "<?php\nuse Webman\\Route;\nRoute::group('/shop', fn() => require(base_path('app/admin/route.php')));\n")
+    assert _webman_paths(tmp_path) == [("GET", "/"), ("GET", "/login")]
 
 
 def test_webman_route_file_whose_mount_was_removed_is_not_reused_from_the_cache(tmp_path):
