@@ -338,6 +338,50 @@ the directory a `rest.WithFileServer` serves, and the upstream mappings of a go-
 - Languages with no web-framework reader: COBOL, Fortran, shell, assembly.
 - Routes only a running service knows: those need traces (`aletheore ingest-traces`) or a route dump.
 
+## Go paths that are not a plain string
+This is not a new framework. The Go readers that were already there (net/http, gorilla/mux, Gin, Echo, Fiber, chi, httprouter) read a
+path only when it was an interpreted string literal with no escape in it:
+
+- A path written as a raw string (in backticks) was not listed at all: ``r.HandleFunc(`/redirect/{n:[\d]+}`, h)``. Go code uses a raw
+  string exactly where a path holds a regular expression.
+- A path with an escape was listed cut at the escape: `r.Get("/api/ratings/{id:\\d+}", h)` gave `/api/ratings/{id:`.
+
+`endpoints._go_string_literal_text` now gives the value Go gives: a raw string as written, an interpreted string with its escapes
+decoded (`\\`, `\"`, `\n`, `\x2f`, `\101`, `\u00e9`, `\U0001F600`). An escape Go would reject is kept as written.
+
+`python go_string_literals.py` greps each project for route calls of the two shapes, without the scanner, and looks each call up in the
+scanner's output by file and line. "Before" is the scanner of `master`, run through `--src`. A path counts as cut when it ends where the
+first escape of the literal starts.
+
+| Project | Routes listed, before → now | Raw-string calls | Listed, before → now | Calls with an escape | Whole, before → now |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| ahmetb/go-httpbin | 0 → 1 | 31 | 0 → 1 | 0 | |
+| grafana/quickpizza | 76 → 76 | 0 | | 8 | 0 → 8 |
+| open-horizon/anax | 171 → 196 | 5 | 0 → 5 | 0 | |
+| CMSgov/bcda-app | 111 → 112 | 1 | 0 → 1 | 0 | |
+| wavesplatform/gowaves | 139 → 139 | 0 | | 7 | 0 → 7 |
+| movsb/taoblog | 4 → 60 | 98 | 0 → 56 | 0 | |
+| jmoiron/monet | 177 → 177 | 0 | | 12 | 0 → 12 |
+| arvados/arvados | 384 → 403 | 18 | 0 → 17 | 0 | |
+| istio/istio | 70 → 72 | 2 | 0 → 2 | 0 | |
+
+go-httpbin and quickpizza were read while writing the fix. The other seven were scored once before any of their code was read, and that
+first score is the row above: nothing was changed after it. No route that was listed before is missing now. In the six projects with raw
+strings every earlier entry is still there. In the three with escapes the same entries are listed with their paths whole, and nothing
+else differs: gowaves' `/blocks/headers/seq/{from:` is now `/blocks/headers/seq/{from:\d+}/{to:\d+}`.
+
+- **go-httpbin: 30 of 31 still not listed.** They are `.Methods(http.MethodGet, http.MethodHead)`: the gorilla/mux reader reads a method
+  only from a string literal, so a route with a `net/http` constant is dropped. That is a second gap and not part of this change.
+- **taoblog: 42 calls not listed.** None is a route. The grep counts every `.Get(` with a raw string, and these are header and query
+  lookups (`` r.Header.Get(`User-Agent`) ``, `` q.Get(`sort`) ``); none of the 42 strings starts with `/`.
+- **arvados: 1 call not listed.** `` put.HandleFunc(`/untrash`+locatorPath, ..) `` joins a string and a variable. A path that is not one
+  literal is not read, raw string or not.
+- **anax, 5 calls and 25 routes more.** Four of the five declare six methods each:
+  `.Methods("GET", "LIST", "PUT", "POST", "DELETE", "OPTIONS")`.
+
+Not read: a path joined from parts (`"/"+locatorPath`), and a raw string as the *method* argument (``.Methods(`GET`)``), which none of
+the nine projects writes.
+
 ## Caveats
 The corpus pins one commit per repository and the spec is one API, so this measures routes of a typical REST backend, not every framework
 feature. Scores came from a frozen copy of the scanner taken after the last fix, not the live tree.
