@@ -94,6 +94,13 @@ T+=[(d,"","yii_url_rules",r"^\s*(?:\[\s*'pattern'\s*=>|'[^']*'\s*=>\s*'[\w-]+/[^
 # require-mount reader; m-moments, putyy/blog and swiftadmin were scored once before reading any misses
 T+=[(d,"","webman",r"\bRoute::(?:get|post|put|delete|patch|head|options|any)\(",(".php",)) for d in (
     "Tinywan_webman-admin","krissss_webman-basic","wolf-leo_webman-blog","kingwrcy_m-moments","putyy_blog","meystack_swiftadmin")]
+# ThinkPHP apps (route/*.php, app/<name>/route/*.php): think-vue-admin-api, ApiAdmin and thinkphp5-restfulapi were read while
+# writing the reader; the other seven were scored once before reading any misses. One `Route::resource` line registers up to seven
+# routes. Tigshop's PHP backend is its `php` folder (thinkphp_client_calls.py scores it against the calls of its admin client)
+T+=[(d,sub,"thinkphp",r"\bRoute::(?:get|post|put|delete|patch|head|options|any|rule|resource|view|redirect)\(",(".php",)) for d,sub in (
+    ("surest-sky_think-vue-admin-api",""),("Zhao-github_ApiAdmin",""),("Leslin_thinkphp5-restfulapi",""),("yupoxiong_BearAdmin",""),
+    ("zhongshaofa_easyadmin",""),("tigshop_Tigshop","php"),("guaosi_tp5-newsapp",""),
+    ("jshensh_Shanghai_2022_LOCKDOWN_Community_Delivery_System",""),("liushoukun_dawn-api-demo",""),("bbgithub_ledger",""))]
 only=set(sys.argv[1:])
 for d,sub,fw,rx,suf in T:
     if only and fw not in only: continue
