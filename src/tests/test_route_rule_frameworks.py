@@ -777,6 +777,10 @@ Route::group('/api', function () { require __DIR__ . '/../app/admin/route.php'; 
     "function () use ($app) { require __DIR__ . '/../app/admin/route.php'; }",
     "static function (): void { require_once __DIR__ . '/../app/admin/route.php'; }",
     "fn() => require __DIR__ . '/../app/admin/route.php'",
+    "fn() => require(__DIR__ . '/../app/admin/route.php')",
+    "function (): void|false { require __DIR__ . '/../app/admin/route.php'; }",
+    "function (): \\Closure&\\Countable { include_once(__DIR__ . '/../app/admin/route.php'); }",
+    "fn(): int|false => require(__DIR__ . '/../app/admin/route.php')",
 ])
 def test_webman_group_closure_forms_mount_the_required_file(tmp_path, closure):
     _write_webman_app(tmp_path, "/admin")
