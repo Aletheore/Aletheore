@@ -6,7 +6,7 @@ from tree_sitter import Node, Parser
 
 from aletheore.route_rules import RULES, extract_with_rules
 from aletheore.contract_routes import extract_openapi_routes, is_contract_file
-from aletheore.convention_routes import extract_cakephp_routes, extract_vapor_route_table, extract_yii2_routes
+from aletheore.convention_routes import extract_cakephp_routes, extract_thinkphp_routes, extract_vapor_route_table, extract_yii2_routes
 from aletheore.more_text_routes import _BY_SUFFIX as _MORE_ROUTE_SUFFIXES, extract_more_routes, volt_routes, yesod_routes, zotonic_routes
 from aletheore.text_routes import (extract_cpp_routes, extract_dart_shelf, extract_groovy_ratpack, extract_alchemy_routes, extract_cutelyst_routes, extract_dotnet_attribute_routes, extract_frappe_routes, extract_kara_routes,
                                    extract_nutz_routes, extract_xitrum_routes, extract_rapidoid_routes, extract_scala_dsl_routes,
@@ -1357,6 +1357,22 @@ def _js_object_pairs(obj: Node, source: bytes) -> dict[str, Node]:
 
 
 _HTTP_VERB_NAMES = {"GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"}
+
+
+def _thinkphp_app(path: Path, multi_app_projects: dict[Path, bool]) -> str | None:
+    """The application a ThinkPHP route file belongs to: `app/<name>/route/*.php` in a project whose composer.json requires
+    topthink/think-multi-app, which serves every application under its own name (`/<name>/..`)."""
+    app_dir = path.parent.parent
+    if path.parent.name != "route" or app_dir.parent.name != "app":
+        return None
+    project = app_dir.parent.parent
+    if project not in multi_app_projects:
+        try:
+            required = json.loads((project / "composer.json").read_text(encoding="utf-8", errors="ignore")).get("require")
+        except (OSError, ValueError, AttributeError):
+            required = None
+        multi_app_projects[project] = isinstance(required, dict) and "topthink/think-multi-app" in required
+    return app_dir.name if multi_app_projects[project] else None
 
 
 def _repo_depends_on_hapi(repo_path: Path) -> bool:
@@ -6346,6 +6362,7 @@ def map_api_endpoints(
     # an Express router's paths depend on `use(...)` mounts in other files, so its file is never reused from cache
     cross_file_mount_defining_files |= {file for file, _name in express_prefixes}
     nuxt_project_cache: dict[Path, bool] = {}
+    thinkphp_multi_app_projects: dict[Path, bool] = {}
     hapi_repo = _repo_depends_on_hapi(repo_path)
 
     for path in source_paths:
@@ -6358,6 +6375,8 @@ def map_api_endpoints(
             # a SvelteKit or Nuxt route also depends on package.json, which the file's own hash does not cover
             and not _SVELTEKIT_SERVER.search(rel_path)
             and not _NUXT_SERVER.search(rel_path)
+            # a ThinkPHP route file also depends on the `think` console beside its folder and on composer.json
+            and not (path.suffix == ".php" and path.parent.name == "route")
         ):
             endpoints.extend(unchanged_endpoints[rel_path])
             continue
@@ -6562,6 +6581,11 @@ def map_api_endpoints(
                         endpoints.append(endpoint)
             if b"UrlRule" in source:
                 endpoints.extend(extract_yii2_routes(parsers["php"].parse(source).root_node, source, rel_path))
+            # ThinkPHP 5.1 aliases `Route`: the route files of its skeleton import nothing, and are the ones beside the `think` console
+            if b"Route::" in source and (b"think\\facade\\Route" in source or b"think\\Route" in source or (
+                    b"\\Route;" not in source and path.parent.name == "route" and (path.parent.parent / "think").is_file())):
+                endpoints.extend(extract_thinkphp_routes(parsers["php"].parse(source).root_node, source, rel_path,
+                                                         _thinkphp_app(path, thinkphp_multi_app_projects)))
             if b"->resources(" in source or b"->mapAction(" in source or (b"->connect(" in source and b"Cake" in source) or b"CakeDC\\Api" in source:
                 endpoints.extend(extract_cakephp_routes(parsers["php"].parse(source).root_node, source, rel_path))
             if path.name == "Routes.php" or b"CodeIgniter" in source:

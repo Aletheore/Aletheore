@@ -241,6 +241,45 @@ unchanged by it.
 A check that did not hold up: normalising Rails paths to start with `/` (the Rage test showed `api/items`) broke fourteen existing tests, because that
 reader deliberately emits relative paths and its consumers normalise. I reverted it and left the convention alone.
 
+### ThinkPHP
+ThinkPHP was not read at all. Its route files call a `Route` facade as Laravel's do, but they sit in `route/` (not `routes/`) and write a
+variable as `:name`, `<name>` or `[:name]`. A snippet of the documented shapes (the verbs, `Route::rule(.., 'GET|POST')`, `Route::resource`, a
+group) gave 0 routes and now gives 16. The reader (`convention_routes.extract_thinkphp_routes`) takes its tables from the framework's source:
+the seven resource routes are the `$rest` table of `think\Route`, the variable forms are those of `RuleItem::setRule`, a nested resource
+(`blog.comment`) is built as `Resource::parseGroupRule` builds it, and `view()` / `redirect()` are the GET rule and the any-method rule
+`think\Route` registers for them. A group name, a method or an `only` / `except` list that is not a string literal leaves the route unresolved.
+
+Ten real projects, none of which had a single route listed before (`python rules_evidence.py thinkphp`). Read while writing the reader:
+surest-sky/think-vue-admin-api 29 (11 declaration lines, three of them resources), Zhao-github/ApiAdmin 6 (grep 10), Leslin/thinkphp5-restfulapi
+10 (grep 7). Scored once, before any miss was read: tigshop/Tigshop 821 (grep 831), jshensh/Shanghai_2022_LOCKDOWN_Community_Delivery_System 54
+(18 lines, six resources), guaosi/tp5-newsapp 24 (grep 18), bbgithub/ledger 16 (grep 19), liushoukun/dawn-api-demo 10 (4 lines, one resource),
+yupoxiong/BearAdmin 0 of 0 (its route file only imports `Route`), zhongshaofa/easyadmin 0 of 0. Compared line by line, every declaration whose
+rule is a literal is listed in all ten. What the grep counts and the reader does not: commented-out lines (ten in Tigshop), the framework's own
+`Route::rule($rule, ..)` helper where a project commits `thinkphp/`, and strings that write a route file (ApiAdmin). What the reader lists and
+the grep does not: the captcha route that `vendor/topthink/think-captcha` registers in tp5-newsapp (the grep skips `vendor`).
+
+Real code showed three things the snippet could not.
+
+- ThinkPHP 5.1 aliases `Route`, so the route file of its skeleton imports nothing (think-vue-admin-api, read while writing; the Shanghai app is
+  the same and was read on its first score). A file that imports no `Route` class is read when it sits in the `route` folder beside the `think`
+  console; the same call in a controller, or in a `route` folder of some other project, is not.
+- Tigshop keeps its routes in `app/adminapi/route/` and `app/api/route/`, and its first score listed all 821 without the application's name.
+  `topthink/think-multi-app` serves each application under its name, and the repository holds evidence that shares nothing with the reader:
+  its admin client sends every request to `VITE_REQUEST_URL_PREFIX` (`/adminapi`) plus a `url`. `python thinkphp_client_calls.py`: of the 605
+  distinct calls in the client, a listed route answered none on the first score and answers 397 now. Of the rest, 118 are URLs the client
+  builds at run time, 2 are listed under another method (the route file says GET, the client posts) and 88 have no route: 37 of those are in
+  `lang` and `merchant`, groups the PHP route files do not declare, and the others name an action its group does not declare (no declaration
+  line is skipped, see above). The name is composed only for `app/<name>/route/` in a project whose `composer.json` requires the extension,
+  and each such route carries a note that the default is assumed: an entry file, `domain_bind` or `app_map` can bind an application elsewhere
+  (Tigshop's `app_map` also serves `api` as `/pc`, `/h5`, `/mobile` and `/app`; those are not listed).
+- easyadmin's one route is `Route::view('/', 'welcome', ..)`, which neither the first version of the reader nor the grep counted. `view` and
+  `redirect` are read now (easyadmin 1 of 1).
+
+Not read: ThinkPHP 5.0's array configuration (`return ['hello/:name' => 'index/hello', '[blog]' => [..]]`), rules passed as an array or held in
+a variable, `->vars()` renaming a resource's variable, a `Route::rest()` that changes the resource table, annotation routes
+(`think-annotation`), routes a package registers from code the repository does not hold (`DawnRoute::wiki()` in dawn-api-demo), and a URL
+ThinkPHP resolves to `controller/action` with no route declared (BearAdmin declares none).
+
 ### go-zero
 go-zero was not read at all. A service is described in a `.api` file, and `goctl` writes its routes to `routes.go` as struct literals, not as
 verb calls: `server.AddRoutes([]rest.Route{{Method: http.MethodGet, Path: "/from/:name", Handler: GreetHandler(serverCtx)}}, rest.WithPrefix("/v1"))`.
