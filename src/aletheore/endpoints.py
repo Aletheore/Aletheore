@@ -4,7 +4,7 @@ from pathlib import Path
 
 from tree_sitter import Node, Parser
 
-from aletheore.route_rules import RULES, extract_with_rules
+from aletheore.route_rules import RULES, applicable_rules, extract_with_rules
 from aletheore.contract_routes import extract_openapi_routes, is_contract_file
 from aletheore.convention_routes import extract_cakephp_routes, extract_vapor_route_table, extract_yii2_routes
 from aletheore.more_text_routes import _BY_SUFFIX as _MORE_ROUTE_SUFFIXES, extract_more_routes, volt_routes, yesod_routes, zotonic_routes
@@ -3146,6 +3146,23 @@ def _spring_class_prefix_note(method_node: Node, source: bytes) -> str | None:
 def _spring_join(prefix: str | None, path: str | None) -> str:
     parts = [p.strip("/") for p in (prefix, path) if p and p.strip("/")]
     return "/" + "/".join(parts)
+
+
+_SPRING_ROUTE_NAMES = tuple(name.encode() for name in (*_SPRING_VERB_ANNOTATIONS, "RequestMapping"))
+# Text each non-Spring Java extractor in map_api_endpoints is gated on; a file without any of it cannot reach them.
+_JAVA_FRAMEWORK_MARKERS = (b"ws.rs", b"io.micronaut", b"io.javalin", b"org.nutz.mvc", b"org.rapidoid")
+
+
+def _java_may_hold_routes(source: bytes, rel_path: str) -> bool:
+    """False when no Java route extractor can find anything in this file, so it need not be parsed. Every extractor is
+    gated on text it must contain: a Spring annotation name (matched as written, so it appears in the bytes), a framework
+    package, or a route rule's own gate. Apache Camel has 24,500 Java files and about 50 routes; parsing and walking
+    every one of them cost 40 s on every incremental rebuild."""
+    return (
+        any(name in source for name in _SPRING_ROUTE_NAMES)
+        or any(marker in source for marker in _JAVA_FRAMEWORK_MARKERS)
+        or bool(applicable_rules(source, rel_path, "java"))
+    )
 
 
 def _extract_spring_boot_routes(root: Node, source: bytes, rel_path: str) -> list[dict]:
@@ -6369,6 +6386,8 @@ def map_api_endpoints(
         elif suffix == ".java":
             source = read_bytes_or_none(path)
             if source is None:
+                continue
+            if not _java_may_hold_routes(source, rel_path):
                 continue
             tree = parsers["java"].parse(source)
             endpoints.extend(extract_with_rules(tree.root_node, source, rel_path, "java"))
