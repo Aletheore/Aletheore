@@ -83,3 +83,4 @@ body.collapsed .bottom{left:calc(168px + (100vw - 168px) / 2);max-width:calc(100
 .res .l{font-family:var(--mono);font-size:12.5px;color:var(--ink);white-space:nowrap}
 .res .d{margin-left:auto;font-size:11px;color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:170px}
 .results .empty{padding:10px;color:var(--mute);font-size:12.5px}
+.lbl2{margin:8px 0 2px;font-size:11.5px;color:var(--mute);font-weight:600}

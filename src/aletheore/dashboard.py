@@ -17,6 +17,7 @@ from aletheore.evidence import (
 )
 from aletheore.history import list_snapshots
 from aletheore.map_detail import DIRECTIONS, SourceError, node_detail, read_source, subsystem_impact
+from aletheore.map_detail import impact as file_function_impact
 from aletheore.map_model import build_map, lens_scores
 from aletheore.map_search import search_map
 from aletheore.mcp_server import build_server, read_evidence
@@ -315,10 +316,14 @@ def build_app(repo_path: Path) -> Starlette:
         target = request.query_params.get("id", "")
         if direction not in DIRECTIONS:
             return JSONResponse({"error": f"dir must be one of {', '.join(DIRECTIONS)}"}, status_code=400)
+        kind = request.query_params.get("kind", "subsystem")
         try:
-            result = subsystem_impact(
-                build_map(evidence, include_tests=request.query_params.get("tests") == "1"), target, direction
-            )
+            if kind == "subsystem":
+                result = subsystem_impact(
+                    build_map(evidence, include_tests=request.query_params.get("tests") == "1"), target, direction
+                )
+            else:
+                result = file_function_impact(evidence, repo_path, kind=kind, target=target, direction=direction)
         except ValueError as exc:
             return JSONResponse({"error": str(exc)}, status_code=400)
         return JSONResponse(result)

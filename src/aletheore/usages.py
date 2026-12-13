@@ -144,6 +144,28 @@ def _files_changed_since_scan(repo_path: Path, paths: list[str], scanned_at: obj
     return changed
 
 
+def usage_hits(evidence: dict, repo_path: Path, symbol: str) -> dict:
+    """Structured form of what `usages_report` prints: where `symbol` is defined and every reference outside those
+    definitions. Name-based, so a same-named symbol elsewhere is reported as another definition, never merged."""
+    defs = _symbol_definitions(evidence, symbol)
+    if not defs:
+        raise UsagesError(f"unknown symbol {symbol!r}")
+    ranges: dict[str, list[tuple[int, int]]] = {}
+    for path, _kind, start, end in defs:
+        ranges.setdefault(path, []).append((start, end))
+    repo_path = Path(repo_path)
+    hits = _git_grep_usages(repo_path, symbol) if (repo_path / ".git").exists() else None
+    if hits is None:
+        hits = _plain_scan_usages(repo_path, evidence, symbol)
+    callers = [
+        {"path": path, "line": line, "text": text.strip()[:200]}
+        for path, line, text in hits
+        if not any(start <= line <= end for start, end in ranges.get(path, []))
+    ]
+    callers.sort(key=lambda c: (c["path"], c["line"]))
+    return {"definitions": [{"path": p, "line": start} for p, _k, start, _e in defs], "callers": callers}
+
+
 def usages_data(
     evidence: dict,
     repo_path: Path,

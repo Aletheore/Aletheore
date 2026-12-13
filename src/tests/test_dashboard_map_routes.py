@@ -201,3 +201,12 @@ def test_api_search_returns_jump_targets_and_rejects_oversized_queries(tmp_path)
     assert isinstance(body["results"], list)
     assert client.get("/api/search", params={"q": ""}).json() == {"results": []}
     assert client.get("/api/search", params={"q": "x" * 300}).status_code == 400
+
+
+def test_api_impact_serves_file_and_function_kinds(tmp_path):
+    client = TestClient(build_app(make_repo_with_evidence(tmp_path)), base_url="http://127.0.0.1")
+    first = client.get("/api/map").json()["nodes"][0]["id"]
+    assert client.get("/api/impact", params={"id": first, "dir": "breaks"}).json()["exact"] is True
+    bad = client.get("/api/impact", params={"kind": "file", "id": "no/such.py", "dir": "breaks"})
+    assert bad.status_code == 400 and "unknown" in bad.json()["error"]
+    assert client.get("/api/impact", params={"kind": "repo", "id": "x", "dir": "breaks"}).status_code == 400

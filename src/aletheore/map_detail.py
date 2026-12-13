@@ -7,6 +7,7 @@ from collections import defaultdict, deque
 from pathlib import Path, PurePosixPath
 
 from aletheore.map_model import _layer_columns, assign_nodes
+from aletheore.usages import UsagesError, usage_hits
 
 DIRECTIONS = ("breaks", "depends_on")
 
@@ -226,3 +227,53 @@ def read_source(repo_path: Path, rel: str, *, allowed: set[str] | None = None, m
     too_big = len(data) > MAX_SOURCE_BYTES
     lines = data[:MAX_SOURCE_BYTES].decode("utf-8", errors="replace").splitlines()
     return {"path": rel, "lines": lines[:max_lines], "truncated": too_big or len(lines) > max_lines}
+
+
+IMPACT_KINDS = ("subsystem", "file", "function")
+
+
+def _distances(start: set[str], neighbours: dict[str, list[str]]) -> dict[str, int]:
+    """Breadth-first hop count from `start` (excluded) along `neighbours`; cycles terminate."""
+    seen = {s: 0 for s in start}
+    queue = sorted(start)
+    while queue:
+        nxt = []
+        for node in queue:
+            for other in sorted(neighbours.get(node, [])):
+                if other not in seen:
+                    seen[other] = seen[node] + 1
+                    nxt.append(other)
+        queue = nxt
+    return {k: v for k, v in seen.items() if k not in start}
+
+
+def impact(evidence: dict, repo_path, *, kind: str, target: str, direction: str) -> dict:
+    """Blast radius of one file or function. Files use the import graph (exact); a function is found by name, so its
+    callers are approximate and a name defined in several files lists each definition instead of merging them."""
+    if kind not in ("file", "function"):
+        raise ValueError(f"kind must be one of file, function (got {kind!r})")
+    if direction not in DIRECTIONS:
+        raise ValueError(f"direction must be one of {', '.join(DIRECTIONS)}")
+    if kind == "function":
+        if direction != "breaks":
+            raise ValueError("function impact only supports direction 'breaks'")
+        try:
+            found = usage_hits(evidence, repo_path, target)
+        except UsagesError as exc:
+            raise ValueError(f"unknown function {target!r}") from exc
+        assignment = assign_nodes(evidence, include_tests=True)
+        known = {m["path"] for m in (evidence.get("repository") or {}).get("modules") or [] if m.get("path")}
+        in_code = [c for c in found["callers"] if c["path"] in known]
+        callers = [{**c, "subsystem": assignment.get(c["path"])} for c in in_code]
+        return {"kind": kind, "target": target, "direction": direction, "nodes": [], "exact": False,
+                "callers": callers, "other_mentions": len(found["callers"]) - len(in_code), "definitions": found["definitions"],
+                "ambiguous": len(found["definitions"]) > 1}
+    modules = {m["path"]: m for m in (evidence.get("repository") or {}).get("modules") or [] if m.get("path")}
+    if target not in modules:
+        raise ValueError(f"unknown file {target!r}")
+    key = "imported_by" if direction == "breaks" else "imports"
+    graph = {path: list(m.get(key) or []) for path, m in modules.items()}
+    hops = _distances({target}, graph)
+    assignment = assign_nodes(evidence, include_tests=True)
+    nodes = [{"path": p, "distance": d, "subsystem": assignment.get(p)} for p, d in sorted(hops.items(), key=lambda kv: (kv[1], kv[0]))]
+    return {"kind": kind, "target": target, "direction": direction, "nodes": nodes, "exact": True, "callers": []}

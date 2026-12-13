@@ -236,3 +236,98 @@ def test_graph_edges_only_join_visible_files():
     graph = node_detail(graph_evidence(), "app/web", graph_limit=2)["graph"]
     shown = {n["path"] for n in graph["nodes"]}
     assert all(e["a"] in shown and e["b"] in shown for e in graph["edges"])
+
+
+# ---------------------------------------------------------------- file and function impact
+import subprocess
+
+from aletheore.map_detail import impact
+
+
+def impact_repo(tmp_path):
+    files = {
+        "app/a.py": "from app.b import helper\n\ndef run():\n    return helper()\n",
+        "app/b.py": "from app.c import base\n\ndef helper():\n    return base()\n",
+        "app/c.py": "def base():\n    return 1\n",
+        "app/d.py": "def helper():\n    return 2\n",
+        "web/page.py": "from app.b import helper\nvalue = helper()\n",
+    }
+    for rel, text in files.items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(text)
+    fn = lambda name, l0, l1: {"name": name, "start_line": l0, "end_line": l1, "params": "()", "is_public": True}
+    mod = lambda path, imports, by, fns: {"path": path, "imports": imports, "imported_by": by, "symbols": {"functions": fns}}
+    evidence = {
+        "repository": {
+            "modules": [
+                mod("app/a.py", ["app/b.py"], [], [fn("run", 3, 4)]),
+                mod("app/b.py", ["app/c.py"], ["app/a.py", "web/page.py"], [fn("helper", 3, 4)]),
+                mod("app/c.py", [], ["app/b.py"], [fn("base", 1, 2)]),
+                mod("app/d.py", [], [], [fn("helper", 1, 2)]),
+                mod("web/page.py", ["app/b.py"], [], []),
+            ],
+            "dependency_graph": {"edges": [["app/a.py", "app/b.py"], ["app/b.py", "app/c.py"], ["web/page.py", "app/b.py"]]},
+            "dead_code": {"unreachable_modules": []},
+            "api_endpoints": {"endpoints": []},
+        },
+        "git": {"hotspots": []},
+        "security": {"secrets": {"findings": []}},
+    }
+    return evidence
+
+
+def test_file_breaks_lists_transitive_importers_with_distance_and_subsystem(tmp_path):
+    result = impact(impact_repo(tmp_path), tmp_path, kind="file", target="app/c.py", direction="breaks")
+    got = {n["path"]: n["distance"] for n in result["nodes"]}
+    assert got == {"app/b.py": 1, "app/a.py": 2, "web/page.py": 2}
+    assert result["exact"] is True and result["callers"] == []
+    assert {n["path"]: n["subsystem"] for n in result["nodes"]}["web/page.py"] == "web"
+
+
+def test_file_depends_on_follows_imports(tmp_path):
+    result = impact(impact_repo(tmp_path), tmp_path, kind="file", target="app/a.py", direction="depends_on")
+    assert {n["path"]: n["distance"] for n in result["nodes"]} == {"app/b.py": 1, "app/c.py": 2}
+
+
+def test_function_impact_is_marked_approximate_and_lists_callers(tmp_path):
+    result = impact(impact_repo(tmp_path), tmp_path, kind="function", target="base", direction="breaks")
+    assert result["exact"] is False
+    assert [(c["path"], c["line"]) for c in result["callers"]] == [("app/b.py", 1), ("app/b.py", 4)]
+    assert result["definitions"] == [{"path": "app/c.py", "line": 1}]
+    assert result["ambiguous"] is False
+
+
+def test_function_defined_in_two_files_returns_both_definitions_not_merged(tmp_path):
+    result = impact(impact_repo(tmp_path), tmp_path, kind="function", target="helper", direction="breaks")
+    assert {d["path"] for d in result["definitions"]} == {"app/b.py", "app/d.py"}
+    assert result["ambiguous"] is True
+    assert {c["path"] for c in result["callers"]} >= {"app/a.py", "web/page.py"}
+
+
+def test_unknown_target_and_bad_arguments_are_clear_errors(tmp_path):
+    ev = impact_repo(tmp_path)
+    for kind, target in (("file", "nope.py"), ("function", "nope")):
+        with pytest.raises(ValueError, match="unknown"):
+            impact(ev, tmp_path, kind=kind, target=target, direction="breaks")
+    with pytest.raises(ValueError, match="kind"):
+        impact(ev, tmp_path, kind="repo", target="x", direction="breaks")
+    with pytest.raises(ValueError, match="breaks"):
+        impact(ev, tmp_path, kind="function", target="base", direction="depends_on")
+
+
+def test_file_impact_matches_dependents_of(tmp_path):
+    from aletheore.dependents import dependents_of
+
+    ev = impact_repo(tmp_path)
+    expected, _direct = dependents_of(ev, "app/c.py")
+    got = impact(ev, tmp_path, kind="file", target="app/c.py", direction="breaks")
+    assert sorted(n["path"] for n in got["nodes"]) == expected
+
+
+def test_function_callers_only_include_scanned_code_and_count_other_mentions(tmp_path):
+    ev = impact_repo(tmp_path)
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs/notes.md").write_text("call base() here\n")
+    result = impact(ev, tmp_path, kind="function", target="base", direction="breaks")
+    assert all(c["path"].endswith(".py") for c in result["callers"])
+    assert result["other_mentions"] == 0  # plain scan only reads scanned modules, so docs are never seen

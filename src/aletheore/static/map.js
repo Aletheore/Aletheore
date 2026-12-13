@@ -20,7 +20,7 @@
     detail: null,           // /api/node for the selected subsystem
     file: null, fn: null, line: null, source: null,
   };
-  let impactSeq = 0, detailSeq = 0, sourceSeq = 0;
+  let impactSeq = 0, detailSeq = 0, sourceSeq = 0, fileImpactSeq = 0, fnImpactSeq = 0;
 
   function setPanel(collapsed) {
     document.body.classList.toggle("collapsed", collapsed);
@@ -295,14 +295,48 @@
     return `<div class="src" id="src">${rows}</div>` + (src.truncated ? '<div class="note">Showing the first part of a long file.</div>' : "");
   }
 
+  const jumpRow = (path, sub, line, right) => sub
+    ? `<div class="row" data-jump="${esc(path)}" data-sub="${esc(sub)}"${line ? ` data-line="${line}"` : ""}><span class="n">${esc(path)}${line ? ":" + line : ""}</span><span class="loc">${right}</span></div>`
+    : `<div class="row"><span class="n">${esc(path)}${line ? ":" + line : ""}</span><span class="loc">${right}</span></div>`;
+
+  function fileImpactHtml(file) {
+    const imp = state.fileImpact;
+    if (!imp || imp.path !== file.path) return '<h4>Blast radius</h4><div class="empty" style="padding:4px 8px">Tracing imports…</div>';
+    if (imp.error) return `<h4>Blast radius</h4><div class="empty" style="padding:4px 8px">${esc(imp.error)}</div>`;
+    const list = (result, label) => {
+      const rows = result.nodes.slice(0, 6).map((n) => jumpRow(n.path, n.subsystem, null, n.distance === 1 ? "direct" : n.distance + " hops")).join("");
+      const more = result.nodes.length > 6 ? `<div class="empty" style="padding:2px 8px">+${result.nodes.length - 6} more</div>` : "";
+      return `<div class="lbl2">${label} (${result.nodes.length})</div>${rows || '<div class="empty" style="padding:2px 8px">None.</div>'}${more}`;
+    };
+    return `<h4>Blast radius <span class="tag g">exact</span></h4>` +
+      list(imp.breaks, "Affected if this file changes") + list(imp.depends_on, "This file depends on");
+  }
+
+  function fnImpactHtml(file) {
+    const fi = state.fnImpact, i = activeFn(file);
+    if (i == null) return "";
+    const fn = file.funcs[i];
+    if (!fi || fi.name !== fn.name) return `<h4>Callers of ${esc(fn.name)}</h4><div class="empty" style="padding:4px 8px">Searching…</div>`;
+    if (fi.error) return `<h4>Callers of ${esc(fn.name)}</h4><div class="empty" style="padding:4px 8px">${esc(fi.error)}</div>`;
+    const r = fi.result;
+    const defs = r.ambiguous ? `<div class="note">“${esc(fn.name)}” is defined in ${r.definitions.length} files, so callers below may belong to any of them: ${r.definitions.map((d) => esc(d.path)).join(", ")}.</div>` : "";
+    const rows = r.callers.slice(0, 15).map((c) => jumpRow(c.path, c.subsystem, c.line, "")).join("");
+    const more = r.callers.length > 15 ? `<div class="empty" style="padding:2px 8px">+${r.callers.length - 15} more</div>` : "";
+    return `<h4>Callers of ${esc(fn.name)} <span class="tag a" title="Found by matching the name, not by resolving types. Check each one.">approximate</span></h4>` +
+      defs + (rows || '<div class="empty" style="padding:4px 8px">No references found in scanned code outside its own definition.</div>') + more +
+      (r.other_mentions ? `<div class="empty" style="padding:2px 8px">+${r.other_mentions} mention${r.other_mentions > 1 ? "s" : ""} in docs or other unscanned files</div>` : "");
+  }
+
   function panelFile(node, file) {
     const funcs = file.funcs.slice(0, 40).map((s, i) =>
       `<div class="row${activeFn(file) === i ? " on" : ""}" data-fn="${i}"><span class="n">${s.kind === "class" ? "class " : ""}${esc(s.name)}${esc(clip(s.params, 30))}</span><span class="loc">${s.l0}–${s.l1}</span></div>`).join("");
     return `<h2>${esc(file.name)}</h2><div class="sub">${esc(file.path)}</div>` +
       `<div style="margin-bottom:6px"><span class="tag a">churn ${file.churn}</span> <span class="tag">imports ${file.imports}</span> <span class="tag">imported by ${file.imported_by}</span>` +
       ` <span class="tag">${file.owner ? "owner " + esc(file.owner) : "owner unknown"}</span></div>` +
+      fileImpactHtml(file) +
       `<h4>Functions</h4>${funcs || '<div class="empty" style="padding:4px 8px">No functions found.</div>'}` +
       (file.findings.length ? `<h4>Findings</h4>${file.findings.map((f) => findingRow(file.path, f)).join("")}` : "") +
+      fnImpactHtml(file) +
       '<div class="note">Definitions and line ranges are exact.</div>' +
       `<h4>Source</h4>${sourceHtml(file)}`;
   }
@@ -317,7 +351,13 @@
     else side.innerHTML = panelNode(node);
     side.querySelectorAll("[data-id]").forEach((r) => { r.onclick = () => select(r.dataset.id); });
     side.querySelectorAll("[data-file]").forEach((r) => { r.onclick = () => openFile(r.dataset.file, r.dataset.line ? +r.dataset.line : null); });
-    side.querySelectorAll("[data-fn]").forEach((r) => { r.onclick = () => { state.fn = +r.dataset.fn; state.line = null; renderPanel(); scrollToAnchor(); }; });
+    side.querySelectorAll("[data-fn]").forEach((r) => { r.onclick = () => {
+      state.fn = +r.dataset.fn; state.line = null; renderPanel(); scrollToAnchor();
+      const f = currentFile(); if (f) loadFnImpact(f.funcs[state.fn].name);
+    }; });
+    side.querySelectorAll("[data-jump]").forEach((r) => {
+      r.onclick = () => jumpTo({ kind: "file", subsystem: r.dataset.sub, path: r.dataset.jump, line: r.dataset.line ? +r.dataset.line : null });
+    });
     const open = $("#open-files");
     if (open) open.onclick = () => drill(state.selected);
     scrollToAnchor();
@@ -404,6 +444,35 @@
     renderAll();
   }
 
+  async function loadFileImpact(path) {
+    const seq = ++fileImpactSeq;
+    state.fileImpact = null;
+    try {
+      const [breaks, depends] = await Promise.all(["breaks", "depends_on"].map((dir) =>
+        getJson(`/api/impact?kind=file&id=${encodeURIComponent(path)}&dir=${dir}`)));
+      if (seq !== fileImpactSeq) return;
+      state.fileImpact = { path, breaks, depends_on: depends };
+    } catch (e) {
+      if (seq !== fileImpactSeq) return;
+      state.fileImpact = { path, error: e.message };
+    }
+    renderPanel();
+  }
+
+  async function loadFnImpact(name) {
+    const seq = ++fnImpactSeq;
+    state.fnImpact = null;
+    try {
+      const result = await getJson(`/api/impact?kind=function&id=${encodeURIComponent(name)}&dir=breaks`);
+      if (seq !== fnImpactSeq) return;
+      state.fnImpact = { name, result };
+    } catch (e) {
+      if (seq !== fnImpactSeq) return;
+      state.fnImpact = { name, error: e.message };
+    }
+    renderPanel();
+  }
+
   async function loadSource(path) {
     const seq = ++sourceSeq;
     state.source = null;
@@ -438,8 +507,12 @@
     if (state.view !== "files") state.view = "files";
     if (document.body.classList.contains("collapsed")) setPanel(false); // the file's details live in the panel
     state.file = path; state.fn = null; state.line = line || null;
+    state.fnImpact = null;
     renderAll();
     loadSource(path);
+    loadFileImpact(path);
+    const f = currentFile(), at = f && line != null ? f.funcs.findIndex((x) => x.l0 === line) : -1;
+    if (at >= 0) loadFnImpact(f.funcs[at].name);
   }
 
   function backToMap() {
@@ -458,7 +531,7 @@
     if (hit.kind === "subsystem") { select(hit.subsystem); return; }
     select(hit.subsystem);
     state.view = "files";
-    openFile(hit.path, hit.kind === "function" ? hit.line : null);
+    openFile(hit.path, hit.line || null);
   }
 
   function closeResults() { $("#results").hidden = true; }
