@@ -884,10 +884,11 @@ def test_go_zero_escapes_in_a_string_are_decoded_or_the_value_is_not_read(tmp_pa
 	server.AddRoute(rest.Route{Method: http.MethodGet, Path: "/hex\x41", Handler: b})
 	server.AddRoute(rest.Route{Method: http.MethodGet, Path: "/json\/only", Handler: b})
 	server.AddRoute(rest.Route{Method: http.MethodGet, Path: "/half\ud83d\ude00", Handler: b})
+	server.AddRoute(rest.Route{Method: http.MethodGet, Path: "/low\udc00", Handler: b})
 	server.AddRoute(rest.Route{Method: http.MethodGet, Path: "/kept\\/slash", Handler: d})
 	server.AddRoute(rest.Route{Method: http.MethodGet, Path: "/c", Handler: c}, rest.WithPrefix("/oct\101"))
 """)
-    # `/hex\x41`, `/json\/only` and the surrogate halves are not listed
+    # `/hex\x41`, `/json\/only`, and a pair or a lone half of a surrogate are not listed
     assert routes == [("GET", '/c', True), ("GET", '/kept\\/slash', False), ("GET", '/v1/caf\u00e9/"new"', False)]
 
 
