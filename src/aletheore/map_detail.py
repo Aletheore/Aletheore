@@ -259,6 +259,9 @@ def _distances(start: set[str], neighbours: dict[str, list[str]]) -> dict[str, i
     return {k: v for k, v in seen.items() if k not in start}
 
 
+MAX_CALLERS = 200  # a name like "get" can match thousands of lines; the panel shows 15 and links the rest
+
+
 def _exact_callers(evidence: dict, name: str, file: str | None = None) -> dict[tuple[str, int], str]:
     """{(caller file, line): "file::definition"} for calls the scan resolved to one definition (evidence call_graph,
     confidence 0). Inferred edges (confidence 1) need a type step, so they stay approximate here. With `file`, only
@@ -305,9 +308,12 @@ def impact(evidence: dict, repo_path, *, kind: str, target: str, direction: str,
             if c["confidence"] == "exact":
                 c["definition"] = exact[(c["path"], c["line"])]
         exact_n = sum(1 for c in callers if c["confidence"] == "exact")
+        callers_total = len(callers)
+        callers.sort(key=lambda c: (c["confidence"] != "exact", c["path"], c["line"]))
+        callers = callers[:MAX_CALLERS]
         return {"kind": kind, "target": target, "direction": direction, "nodes": [], "exact": bool(callers) and exact_n == len(callers),
                 "confidence": "exact" if callers and exact_n == len(callers) else "approximate", "callers": callers,
-                "exact_callers": exact_n, "other_mentions": len(found["callers"]) - len(in_code), "definitions": found["definitions"],
+                "exact_callers": exact_n, "callers_total": callers_total, "other_mentions": len(found["callers"]) - len(in_code), "definitions": found["definitions"],
                 "ambiguous": len(found["definitions"]) > 1}
     modules = {m["path"]: m for m in (evidence.get("repository") or {}).get("modules") or [] if m.get("path")}
     if target not in modules:

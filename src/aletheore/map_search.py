@@ -38,13 +38,15 @@ def search_map(evidence: dict, query: str, *, include_tests: bool = False, limit
     for node_id in sorted(set(assignment.values())):
         add("subsystem", node_id.rsplit("/", 1)[-1], node_id, {"subsystem": node_id, "detail": node_id})
     for module in repository.get("modules") or []:
-        path = module["path"]
-        node = assignment.get(path)
+        path = module.get("path")
+        node = assignment.get(path) if path else None
         if node is None:
             continue
         name = path.rsplit("/", 1)[-1]
         add("file", name, name, {"path": path, "subsystem": node, "detail": path})
         for fn in (module.get("symbols") or {}).get("functions") or []:
+            if not fn.get("name"):
+                continue
             add("function", fn["name"], fn["name"],
                 {"path": path, "line": fn.get("start_line"), "subsystem": node, "detail": path})
     for endpoint in (repository.get("api_endpoints") or {}).get("endpoints") or []:

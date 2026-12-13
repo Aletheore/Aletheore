@@ -46,7 +46,7 @@ def _symbol_definitions(evidence: dict, symbol: str) -> list[tuple[str, str, int
         for kind, key in (("class", "classes"), ("function", "functions")):
             for s in syms.get(key) or []:
                 if s.get("name") == symbol:
-                    out.append((path, kind, s["start_line"], s["end_line"]))
+                    out.append((path, kind, s.get("start_line") or 0, s.get("end_line") or 0))
     return sorted(out, key=lambda t: (t[0], t[2]))
 
 

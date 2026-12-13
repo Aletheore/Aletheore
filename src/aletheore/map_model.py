@@ -37,7 +37,9 @@ def _packages(evidence: dict) -> dict[str, str]:
     found = [p for p in ((evidence.get("repository") or {}).get("monorepo") or {}).get("packages") or [] if p.get("path")]
     if len(found) < 2:
         return {}
-    return {p["path"]: p.get("name") or p["path"].rsplit("/", 1)[-1] for p in found if p["path"] != "."}
+    names = {p["path"]: p.get("name") or p["path"].rsplit("/", 1)[-1] for p in found if p["path"] != "."}
+    repeated = {n for n, c in Counter(names.values()).items() if c > 1}
+    return {path: (path if name in repeated else name) for path, name in names.items()}  # same name twice: tell them apart by path
 
 
 def _owner_package(path: str, packages: dict[str, str]) -> str | None:

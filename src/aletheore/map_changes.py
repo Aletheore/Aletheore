@@ -218,10 +218,11 @@ def overlay_for_diff(repo_path: Path, evidence: dict, base: str, head: str) -> d
     modules = {m["path"]: m for m in (evidence.get("repository") or {}).get("modules") or [] if m.get("path")}
     functions: dict[str, list[str]] = {}
     for path, spans in ranges.items():
-        if files.get(path) != "modified" or path not in modules:
+        if files.get(path) not in ("modified", "renamed") or path not in modules:
             continue
         hit = sorted({f["name"] for f in (modules[path].get("symbols") or {}).get("functions") or []
-                      if f.get("name") and any(f["start_line"] <= hi and f["end_line"] >= lo for lo, hi in spans)})
+                      if f.get("name") and f.get("start_line") and f.get("end_line")
+                      and any(f["start_line"] <= hi and f["end_line"] >= lo for lo, hi in spans)})
         if hit:
             functions[path] = hit
 

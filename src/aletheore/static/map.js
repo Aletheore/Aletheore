@@ -15,7 +15,7 @@
   };
 
   const state = {
-    data: null, selected: null, lens: store.get("map.lens") || "risk", mode: "breaks", impact: null, showTests: store.get("map.tests") === "1",
+    data: null, selected: null, lens: ["risk", "hot", "dead", "endpoints", "changed"].includes(store.get("map.lens")) ? store.get("map.lens") : "risk", mode: "breaks", impact: null, showTests: store.get("map.tests") === "1",
     userZoom: null,         // null = auto-fit; a number once the person zooms by hand
     view: "map",            // "map" | "files"
     detail: null,           // /api/node for the selected subsystem
@@ -326,7 +326,7 @@
     const data = state.data, t = data.totals;
     return `<h2>Architecture summary</h2><div class="sub">${data.nodes.length} subsystems</div>` +
       `<div class="stats">${statBox(t.files, "files")}${statBox(data.nodes.length, "subsystems")}${statBox(t.secrets, "secrets", t.secrets)}${t.endpoints_checked === false ? `<div class="stat" title="Endpoint mapping was skipped in this scan, so the count is unknown, not zero."><b>—</b><span>endpoints (not scanned)</span></div>` : statBox(t.endpoints, "endpoints")}</div>` +
-      (t.hidden ? `<div class="empty">${t.hidden} test and benchmark files are hidden. Tick "Show tests &amp; benchmarks" at the top to include them.</div>` : "") +
+      (t.hidden ? `<div class="empty">${t.hidden} test and benchmark files are hidden.${window.__SNAPSHOT__ ? " They are not part of this exported copy." : ' Tick "Show tests &amp; benchmarks" at the top to include them.'}</div>` : "") +
       '<div class="empty">Select a subsystem to see its evidence and neighbours. Double-click it to open its files.</div>';
   }
 
@@ -419,8 +419,9 @@
     const defs = r.ambiguous ? `<div class="note">“${esc(fn.name)}” is defined in ${r.definitions.length} files, so callers below may belong to any of them: ${r.definitions.map((d) => esc(d.path)).join(", ")}.</div>` : "";
     const ordered = [...r.callers].sort((a, b) => (a.confidence === "exact" ? 0 : 1) - (b.confidence === "exact" ? 0 : 1));
     const rows = ordered.slice(0, 15).map((c) => jumpRow(c.path, c.subsystem, c.line, c.confidence === "exact" ? confTag("exact") : "")).join("");
-    const proven = r.exact_callers ? `<div class="note">${r.exact_callers} of ${r.callers.length} call${r.callers.length > 1 ? "s were" : " was"} resolved to this exact definition by the scan; the rest are matched by name.</div>` : "";
-    const more = r.callers.length > 15 ? `<div class="empty" style="padding:2px 8px">+${r.callers.length - 15} more</div>` : "";
+    const proven = r.exact_callers ? `<div class="note">${r.exact_callers} of ${r.callers_total || r.callers.length} call${(r.callers_total || r.callers.length) > 1 ? "s were" : " was"} resolved to this exact definition by the scan; the rest are matched by name.</div>` : "";
+    const total = r.callers_total || r.callers.length;
+    const more = total > 15 ? `<div class="empty" style="padding:2px 8px">+${total - 15} more</div>` : "";
     return `<h4>Callers of ${esc(fn.name)} ${confTag(r.confidence || "approximate")}</h4>` +
       defs + proven + (rows || '<div class="empty" style="padding:4px 8px">No references found in scanned code outside its own definition.</div>') + more +
       (r.other_mentions ? `<div class="empty" style="padding:2px 8px">+${r.other_mentions} mention${r.other_mentions > 1 ? "s" : ""} in docs or other unscanned files</div>` : "");
@@ -619,15 +620,15 @@
     box.innerHTML = '<div class="empty">Loading…</div>';
     try {
       const body = await getJson(name === "findings" ? "/api/findings" : "/api/endpoints");
-      box.innerHTML = name === "findings" ? findingsPage(body.findings) : endpointsPage(body);
+      box.innerHTML = name === "findings" ? findingsPage(body.findings, body.total) : endpointsPage(body);
       wireList(box);
     } catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
   }
   const sevTag = (s) => `<span class="tag ${s === "critical" ? "r" : s === "major" ? "a" : ""}">${esc(s || "—")}</span>`;
-  function findingsPage(items) {
+  function findingsPage(items, total) {
     const kinds = ["all", "secret", "code", "dependency"].filter((k) => k === "all" || items.some((i) => i.kind === k));
     const rows = items.filter((i) => lp.filter === "all" || i.kind === lp.filter);
-    return `<div class="lp"><h2>Findings</h2><div class="sub">${items.length} from the scan. Click one to open it in the map.</div>` +
+    return `<div class="lp"><h2>Findings</h2><div class="sub">${total || items.length} from the scan${total > items.length ? `, the first ${items.length} shown` : ""}. Click one to open it in the map.</div>` +
       `<div class="filters">${kinds.map((k) => `<button data-filter="${k}" class="${lp.filter === k ? "on" : ""}">${k === "all" ? "All" : k === "code" ? "Code" : k === "secret" ? "Secrets" : "Dependencies"}</button>`).join("")}</div>` +
       (rows.length ? rows.map((i) => `<div class="row" data-node="${esc(i.node || "")}" data-path="${esc(i.path || "")}" data-line="${i.line || ""}">${sevTag(i.severity)}<span class="t" title="${esc(i.title)}">${esc(i.title)}</span><span class="loc">${i.path ? esc(clip(i.path, 44)) + (i.line ? ":" + i.line : "") : esc(i.reference || "")}</span></div>`).join("")
         : '<div class="empty">Nothing found.</div>') + "</div>";
@@ -930,7 +931,14 @@
 
   window.MapApp = { select, drill, openFile, reload: load, state };
   setupCompare();
-  if (window.__SNAPSHOT__) $("#cmpbtn").hidden = true; // an exported copy has no git to compare
+  if (window.__SNAPSHOT__) {
+    // An exported copy is a fixed set of answers: no git to compare, nothing to rescan, and the views that need live
+    // answers (changes since the last scan, tests and benchmarks) are not in it, so they are not offered.
+    $("#cmpbtn").hidden = true;
+    const changedLens = document.querySelector('#lens button[data-lens="changed"]');
+    if (changedLens) changedLens.hidden = true;
+    testsBox.parentElement.hidden = true;
+  }
   const startHash = readHash();
   if (startHash.lens) { state.lens = startHash.lens; store.set("map.lens", state.lens); }
   if (startHash.dir) state.mode = startHash.dir;

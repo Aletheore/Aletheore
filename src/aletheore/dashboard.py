@@ -234,6 +234,9 @@ async def _watch_evidence_mtime(repo_path: Path, shutdown: asyncio.Event | None 
         return
 
 
+MAX_FINDINGS = 1000  # the page lists them in severity order; past this a person needs a filter, not more rows
+
+
 def build_app(repo_path: Path) -> Starlette:
     # Set by the CLI's uvicorn handle_exit override at signal time, watched by
     # every open /events stream. Built here rather than at import so each app
@@ -422,7 +425,8 @@ def build_app(repo_path: Path) -> Starlette:
         evidence, problem = read_scan_for_map()
         if problem:
             return problem
-        return JSONResponse({"findings": findings_list(evidence)})
+        items = findings_list(evidence)
+        return JSONResponse({"findings": items[:MAX_FINDINGS], "total": len(items)})
 
     async def api_endpoints(request):
         evidence, problem = read_scan_for_map()

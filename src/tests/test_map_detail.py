@@ -407,8 +407,8 @@ def test_function_callers_are_exact_where_the_scan_resolved_the_call(tmp_path):
     (tmp_path / "c.py").write_text("def other(helper):\n    helper()\n")
     graph = {"checked": True, "files": ["a.py", "b.py", "c.py"], "edges": [[1, "run", 5, 0, "helper", 1, 0], [2, "other", 2, 0, "helper", 1, 1]]}
     got = impact(_fn_ev(graph), tmp_path, kind="function", target="helper", direction="breaks")
-    by_path = {c["path"]: c["confidence"] for c in got["callers"]}
-    assert by_path["b.py"] == "exact" and by_path["c.py"] == "approximate"      # confidence 1 (inferred) is not shown as exact
+    by_site = {(c["path"], c["line"]): c["confidence"] for c in got["callers"]}
+    assert by_site[("b.py", 5)] == "exact" and by_site[("c.py", 2)] == "approximate"      # confidence 1 (inferred) is not shown as exact
     assert got["exact_callers"] == 1 and got["exact"] is False
 
 

@@ -5,6 +5,7 @@ source text comes through the same guarded reader as the live page, never from o
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from urllib.parse import parse_qsl, quote
 
@@ -48,6 +49,11 @@ def _embed_json(data) -> str:
     return json.dumps(data, separators=(",", ":")).replace("<", "\\u003c")
 
 
+def _hottest_first(nodes: list[dict]) -> list[dict]:
+    """Nodes in the order their source should be embedded when the size budget cannot cover everything."""
+    return sorted(nodes, key=lambda n: (-(n.get("secrets") or 0), -(n.get("churn") or 0), n.get("id") or ""))
+
+
 def export_html(repo_path: Path, out: Path, *, include_source: bool = True) -> Path:
     repo_path = Path(repo_path)
     client = TestClient(build_app(repo_path), base_url="http://127.0.0.1")
@@ -70,7 +76,7 @@ def export_html(repo_path: Path, out: Path, *, include_source: bool = True) -> P
     grab("/api/findings")
     grab("/api/endpoints")
     budget = SOURCE_BUDGET if include_source else 0
-    for node in first["nodes"]:
+    for node in _hottest_first(first["nodes"]):
         for direction in ("breaks", "depends_on"):
             grab(f"/api/impact?id={_enc(node['id'])}&dir={direction}")
         detail = grab(f"/api/node?id={_enc(node['id'])}")
@@ -88,6 +94,10 @@ def export_html(repo_path: Path, out: Path, *, include_source: bool = True) -> P
     data = _embed_json(snapshot)
     script = js.replace("</script", "<\\/script")
     page = page.replace('<link rel="icon" href="/favicon.ico">', "")
+    # The classic dashboard and the favicon do not exist in a single saved file: drop the links that would point nowhere.
+    page = re.sub(r'<img src="/favicon\.ico"[^>]*>', "", page)
+    page = re.sub(r'<a href="/classic[^"]*">[^<]*</a>', "", page)
+    page = page.replace("<h6>Evidence</h6>", "").replace("<h6>Other</h6>", "")
     page = page.replace('<link rel="stylesheet" href="/static/map.css">', f"<style>{css}</style>")
     page = page.replace(
         '<script src="/static/map.js"></script>',
