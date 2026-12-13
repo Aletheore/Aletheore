@@ -489,9 +489,10 @@
 
   function renderBar() {
     const bar = $("#bar"), result = state.impact && state.impact[state.mode];
-    if (!state.selected || !state.data || state.view !== "map") { bar.style.display = "none"; return; }
+    if (!state.selected || !state.data || state.view !== "map") { bar.style.display = "none"; document.body.classList.remove("hasbar"); return; }
     const node = nodeById(state.selected);
     bar.style.display = "flex";
+    document.body.classList.add("hasbar"); // lifts the zoom control clear of the bar
     $("#bsel").textContent = node ? node.name : "";
     bar.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.mode === state.mode));
     $("#bcnt").innerHTML = result
