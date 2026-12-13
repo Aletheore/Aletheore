@@ -82,7 +82,7 @@ def save_snapshot(evidence: dict, repo_path: Path, keep: int = 20) -> Path:
         from aletheore.map_layout import save_layout
 
         save_layout(evidence, repo_path)  # remembers where the map's boxes sit; never lets a scan fail
-    except Exception:  # noqa: BLE001 - a layout hint is optional
+    except Exception:  # noqa: BLE001  # nosec B110 - a layout hint is optional and must never fail a scan
         pass
     return path
 

@@ -5,7 +5,7 @@ falls back to the git working tree (uncommitted files only, no functions); with 
 from __future__ import annotations
 
 import json
-import subprocess
+import subprocess  # nosec B404 - runs git with literal argument lists, never a shell
 from pathlib import Path
 
 from aletheore.code_graph_diff import module_content_hash
@@ -71,7 +71,8 @@ def _from_snapshots(evidence: dict, previous: dict) -> dict:
 def _show_prefix(repo_path: Path) -> str:
     """The scan folder's path inside its git checkout ("sub/" when scanning a subfolder, "" at the top)."""
     try:
-        return subprocess.run([git_executable(), "--no-optional-locks", "rev-parse", "--show-prefix"], cwd=repo_path,
+        return subprocess.run(  # nosec B603 - argv[0] is git_executable(); every argument is a literal
+            [git_executable(), "--no-optional-locks", "rev-parse", "--show-prefix"], cwd=repo_path,
                               capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20, check=True).stdout.strip()
     except (OSError, subprocess.SubprocessError, RuntimeError):
         return ""
@@ -81,7 +82,7 @@ def _from_working_tree(repo_path: Path) -> dict | None:
     # --no-optional-locks: `git status` would otherwise refresh .git/index and hold index.lock, which a read-only
     # dashboard must not do (and which can make the person's own git command fail while it runs).
     try:
-        out = subprocess.run(
+        out = subprocess.run(  # nosec B603 - argv[0] is git_executable(); every argument is a literal
             [git_executable(), "--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=all"],
             cwd=repo_path, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20, check=True,
         ).stdout
@@ -138,7 +139,8 @@ class OverlayError(ValueError):
 
 def _git(repo_path: Path, *args: str) -> str:
     try:
-        result = subprocess.run([git_executable(), *args], cwd=repo_path, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
+        result = subprocess.run([git_executable(), *args], cwd=repo_path,  # nosec B603 - fixed git arguments; refs are validated by _REF_OK and passed as arguments, never a shell
+                                 capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
     except (OSError, subprocess.SubprocessError, RuntimeError) as exc:
         if isinstance(exc, subprocess.TimeoutExpired):
             raise OverlayError("git took too long to answer; try again, or pick a smaller branch.") from exc
