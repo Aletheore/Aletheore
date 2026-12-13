@@ -64,7 +64,7 @@ from aletheore.search_index import (
 )
 from aletheore.code_locator import locate_report
 from aletheore import skill_hub
-from aletheore.toon_encoding import ToonEncodingError, to_toon
+from aletheore.toon_encoding import ToonEncodingError, to_toon, toon_length
 from aletheore.watch import EVIDENCE_WRITE_LOCK, BackgroundWatcher, start_background_watch, watching_disabled_by_env
 
 
@@ -319,6 +319,14 @@ def _flag_error_results(tool_func: Callable[..., Any]) -> Callable[..., Any]:
     return wrapped
 
 
+def _toon_size(data: object) -> int:
+    """Characters of `_toon_result(data)`, without the round-trip check (only the size is wanted)."""
+    try:
+        return toon_length({"result": data})
+    except ToonEncodingError:
+        return len(json.dumps({"result": data}))
+
+
 def _toon_result(data: object) -> str:
     # Every tool result is TOON-encoded rather than returned as a plain dict
     # (which MCPServer would otherwise auto-serialize to JSON) - this is the
@@ -346,29 +354,27 @@ def _budget_result(data: object) -> "str | _ToolError":
 def _metered_budget(repo_path: Path, data: object, *, record: bool = True, **options) -> str | _ToolError:
     """Reuse budget measurements and the final serialization for the meter and response."""
     original_chars = None
-    last_data = None
-    last_text = ""
 
     def size_of(value):
-        nonlocal original_chars, last_data, last_text
-        last_data = value
-        last_text = _toon_result(value)
+        # Sizing only: the budget measures large intermediate results, and the round-trip check that guards delivered
+        # text would decode every one of them (half the cost). The text actually returned is verified below.
+        nonlocal original_chars
+        size = _toon_size(value)
         if value is data:
-            original_chars = len(last_text)
-        return len(last_text)
+            original_chars = size
+        return size
 
     bounded = apply_budget(data, size_of=size_of, **options)
     if isinstance(bounded, BudgetError):
         return _error_result(bounded)
-    if bounded is not last_data:
-        size_of(bounded)
+    last_text = _toon_result(bounded)
     if record and isinstance(bounded, dict) and isinstance(bounded.get("_budget"), dict):
         delivered_chars = len(last_text)
         try:
             # Current apply_budget measures the original overview by identity.
             # Keep recording correct if a future implementation measures a copy.
             if original_chars is None:
-                original_chars = len(_toon_result(data))
+                original_chars = _toon_size(data)
             if delivered_chars < original_chars:
                 from aletheore.token_meter import record_mcp_trim
 

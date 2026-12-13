@@ -1,3 +1,4 @@
+import codecs
 import json
 from collections import Counter
 from pathlib import Path
@@ -8,6 +9,54 @@ from aletheore.vulnerabilities import filter_by_severity
 
 def _history_dir(repo_path: Path) -> Path:
     return repo_path / ".aletheore" / "history"
+
+
+_HEADER_BYTES = 65536
+
+
+def _scanned_at_from_header(path: Path) -> str | None:
+    """The top-level "scanned_at" of a snapshot, read from the first 64 KB, or None when the header cannot say.
+
+    A snapshot of a big repository is 150 MB or more, and ordering them (done at the end of every scan, to rotate
+    old ones, and by the changes tool) parsed every one in full. Evidence writes `scanned_at` among its first keys,
+    so the top-level keys are walked from the start of the file, each value decoded only if it fits in the header.
+    None (not found before a value that does not fit, or anything unexpected) sends the caller to the full parse,
+    which is what this function replaced, so the answer is the same either way."""
+    try:
+        with path.open("rb") as handle:
+            head = handle.read(_HEADER_BYTES)
+        text = codecs.getincrementaldecoder("utf-8")().decode(head, final=False)
+    except (OSError, UnicodeDecodeError):
+        return None
+    decoder = json.JSONDecoder()
+
+    def skip(index: int) -> int:
+        while index < len(text) and text[index] in " \t\r\n":
+            index += 1
+        return index
+
+    index = skip(0)
+    if text[index : index + 1] != "{":
+        return None
+    index = skip(index + 1)
+    while index < len(text):
+        try:
+            key, index = decoder.raw_decode(text, index)
+            index = skip(index)
+            if text[index : index + 1] != ":":
+                return None
+            value, index = decoder.raw_decode(text, skip(index + 1))
+        except json.JSONDecodeError:
+            return None
+        if index >= len(text):
+            return None  # the value may have been cut off by the header limit
+        if key == "scanned_at":
+            return value if isinstance(value, str) else ""
+        index = skip(index)
+        if text[index : index + 1] != ",":
+            return None
+        index = skip(index + 1)
+    return None
 
 
 def _snapshot_sort_key(path: Path) -> tuple[str, int]:
@@ -32,6 +81,9 @@ def _snapshot_sort_key(path: Path) -> tuple[str, int]:
     # scan` runs seconds apart, common in CI or a fast local loop), not
     # cosmetic display-order noise: it discarded a newer scan's real
     # evidence while keeping an older one.
+    scanned_at = _scanned_at_from_header(path)
+    if scanned_at is not None:
+        return (scanned_at, path.stat().st_mtime_ns)
     try:
         scanned_at = json.loads(path.read_text(encoding="utf-8")).get("scanned_at", "")
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
@@ -70,7 +122,8 @@ def _save_json_with_rotation(data: dict, directory: Path, timestamp: str, keep: 
         snapshot_path = directory / f"{safe_name}-{suffix}.json"
         suffix += 1
 
-    snapshot_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    # Compact, like air.json: indent=2 selects the pure-Python encoder (3.4 s against 0.8 s on Camel) and is 43% larger.
+    snapshot_path.write_text(json.dumps(data, separators=(",", ":")), encoding="utf-8")
     _rotate(directory, keep)
     return snapshot_path
 

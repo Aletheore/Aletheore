@@ -1062,3 +1062,55 @@ def test_diff_uses_the_full_identity_once_both_sides_are_hashed():
 
     assert len(result["secrets"]["new"]) == 1
     assert len(result["secrets"]["resolved"]) == 1
+
+
+def _snapshot_with(history_dir, name, payload_text):
+    history_dir.mkdir(parents=True, exist_ok=True)
+    path = history_dir / name
+    path.write_text(payload_text, encoding="utf-8")
+    return path
+
+
+def test_snapshot_order_reads_scanned_at_from_the_file_header_without_parsing_the_whole_snapshot(tmp_path):
+    # A Camel snapshot is 150 MB; listing them (done at the end of every scan, to rotate) parsed every one in full.
+    import json as json_module
+    from unittest.mock import patch
+
+    history = tmp_path / ".aletheore" / "history"
+    filler = '"repository": {"modules": [' + ",".join(["{}"] * 200000) + "]}"
+    _snapshot_with(history, "b.json", '{"cli_version": "1", "scanned_at": "2026-02-01T00:00:00+00:00", ' + filler + "}")
+    _snapshot_with(history, "a.json", '{"scanned_at": "2026-03-01T00:00:00+00:00", ' + filler + "}")
+    _snapshot_with(history, "c.json", '{"scanned_at": "2026-01-01T00:00:00+00:00", ' + filler + "}")
+    real = json_module.loads
+
+    def refuse_big(text, *args, **kwargs):
+        if len(text) > 100_000:
+            raise AssertionError("parsed a whole snapshot just to order it")
+        return real(text, *args, **kwargs)
+
+    with patch("aletheore.history.json.loads", refuse_big):
+        names = [p.name for p in list_snapshots(tmp_path)]
+    assert names == ["c.json", "b.json", "a.json"]
+
+
+def test_snapshot_order_still_finds_scanned_at_when_a_large_value_precedes_it(tmp_path):
+    history = tmp_path / ".aletheore" / "history"
+    big = '"repository": {"x": "' + "y" * 300_000 + '"}'
+    _snapshot_with(history, "late.json", "{" + big + ', "scanned_at": "2026-05-01T00:00:00+00:00"}')
+    _snapshot_with(history, "early.json", '{"scanned_at": "2026-04-01T00:00:00+00:00"}')
+    assert [p.name for p in list_snapshots(tmp_path)] == ["early.json", "late.json"]
+
+
+def test_snapshot_order_treats_a_missing_or_non_string_scanned_at_as_oldest(tmp_path):
+    history = tmp_path / ".aletheore" / "history"
+    _snapshot_with(history, "ok.json", '{"scanned_at": "2026-04-01T00:00:00+00:00"}')
+    _snapshot_with(history, "missing.json", '{"other": 1}')
+    _snapshot_with(history, "number.json", '{"scanned_at": 5}')
+    _snapshot_with(history, "broken.json", "{not json")
+    ordered = [p.name for p in list_snapshots(tmp_path)]
+    assert ordered[-1] == "ok.json" and sorted(ordered[:3]) == ["broken.json", "missing.json", "number.json"]
+
+
+def test_a_saved_snapshot_is_compact_json(tmp_path):
+    path = save_snapshot({"scanned_at": "2026-01-01T00:00:00+00:00", "a": [1, 2]}, tmp_path)
+    assert "\n" not in path.read_text(encoding="utf-8")
