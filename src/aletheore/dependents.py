@@ -7,10 +7,10 @@ grep. This answers the whole question in one call and states what it covers so t
 
 from __future__ import annotations
 
-import difflib
 from datetime import datetime
 from pathlib import Path
 
+from aletheore.fuzzy import close_matches
 from aletheore.scope_filter import (  # noqa: F401  (is_test_path re-exported)
     in_scope,
     is_test_path,
@@ -82,7 +82,7 @@ def dependents_data(
         seeds = {p for p in by_path if _dir_of(p) == target}
         unit = "package"
         if not seeds:
-            close = difflib.get_close_matches(target, list(by_path) + sorted({_dir_of(p) for p in by_path}), n=3)
+            close = close_matches(target, list(by_path) + sorted({_dir_of(p) for p in by_path}), n=3)
             hint = f"; closest: {', '.join(close)}" if close else ""
             raise DependentsError(f"{target!r} is not a module or a directory with modules in the scan{hint}")
 

@@ -10,11 +10,11 @@ files instead of the whole suite. Combines two independent signals as one comple
 
 from __future__ import annotations
 
-import difflib
 import re
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 
+from aletheore.fuzzy import close_matches
 from aletheore.scope_filter import ignored_test_patterns, resolve_target
 
 _TEST_PATH = re.compile(
@@ -131,7 +131,7 @@ def tests_for_data(evidence: dict, repo_path: Path, target: str) -> dict:
     by_path = {m["path"]: m for m in modules if m.get("path")}
     target = resolve_target(target, by_path, repo_path)
     if target not in by_path:
-        close = difflib.get_close_matches(target, list(by_path), n=3)
+        close = close_matches(target, list(by_path), n=3)
         hint = f"; closest: {', '.join(close)}" if close else ""
         raise TestsForError(f"{target!r} is not a module in the scan{hint}")
 
