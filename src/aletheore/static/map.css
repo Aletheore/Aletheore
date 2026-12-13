@@ -90,3 +90,14 @@ body.collapsed .bottom{left:calc(168px + (100vw - 168px) / 2);max-width:calc(100
 main{cursor:grab}main.panning{cursor:grabbing;user-select:none}.card{cursor:pointer}
 .prunenote{position:absolute;left:0;bottom:-34px;font-size:12px;color:var(--mute)}
 .searchbox{flex:0 1 380px;min-width:220px}#lensnote{white-space:nowrap}
+
+#listpage{display:none;padding:4px 2px 40px}
+body.listing #listpage{display:block}
+body.listing #stage,body.listing #lensdesc,body.listing #hint,body.listing #zoombar,body.listing #bar{display:none!important}
+.lp h2{margin:6px 0 2px;font-size:18px}.lp .sub{color:var(--muted,#6b7280);font-size:13px;margin-bottom:10px}
+.lp .filters{display:flex;gap:6px;margin:8px 0;flex-wrap:wrap}.lp .filters button{border:1px solid #d6d9e0;background:#fff;border-radius:999px;padding:3px 11px;font-size:12px;cursor:pointer}
+.lp .filters button.on{background:#2563eb;color:#fff;border-color:#2563eb}
+.lp .row{display:grid;grid-template-columns:78px 1fr auto;gap:10px;align-items:baseline;padding:8px 10px;border-bottom:1px solid #eceef3;cursor:pointer;font-size:13px}
+.lp .row:hover{background:#f4f6fb}.lp .row .loc{font-family:ui-monospace,monospace;font-size:11px;color:#6b7280;text-align:right}
+.lp .row .t{overflow:hidden;text-overflow:ellipsis}.lp .empty{padding:24px;color:#6b7280}
+.lp .row .t{white-space:nowrap;min-width:0}

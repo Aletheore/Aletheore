@@ -510,6 +510,48 @@
     writeHash();
   }
 
+  // ---------------------------------------------------------------- list pages (Findings, Endpoints)
+  const lp = { page: "map", filter: "all" };
+  async function showPage(name) {
+    lp.page = name;
+    document.body.classList.toggle("listing", name !== "map");
+    document.querySelectorAll("nav [data-page]").forEach((a) => a.classList.toggle("on", a.dataset.page === name));
+    if (name === "map") { renderAll(); return; }
+    const box = $("#listpage");
+    box.innerHTML = '<div class="empty">Loading…</div>';
+    try {
+      const body = await getJson(name === "findings" ? "/api/findings" : "/api/endpoints");
+      box.innerHTML = name === "findings" ? findingsPage(body.findings) : endpointsPage(body);
+      wireList(box);
+    } catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+  }
+  const sevTag = (s) => `<span class="tag ${s === "critical" ? "r" : s === "major" ? "a" : ""}">${esc(s || "—")}</span>`;
+  function findingsPage(items) {
+    const kinds = ["all", "secret", "code", "dependency"].filter((k) => k === "all" || items.some((i) => i.kind === k));
+    const rows = items.filter((i) => lp.filter === "all" || i.kind === lp.filter);
+    return `<div class="lp"><h2>Findings</h2><div class="sub">${items.length} from the scan. Click one to open it in the map.</div>` +
+      `<div class="filters">${kinds.map((k) => `<button data-filter="${k}" class="${lp.filter === k ? "on" : ""}">${k === "all" ? "All" : k === "code" ? "Code" : k === "secret" ? "Secrets" : "Dependencies"}</button>`).join("")}</div>` +
+      (rows.length ? rows.map((i) => `<div class="row" data-node="${esc(i.node || "")}" data-path="${esc(i.path || "")}" data-line="${i.line || ""}">${sevTag(i.severity)}<span class="t" title="${esc(i.title)}">${esc(i.title)}</span><span class="loc">${i.path ? esc(clip(i.path, 44)) + (i.line ? ":" + i.line : "") : esc(i.reference || "")}</span></div>`).join("")
+        : '<div class="empty">Nothing found.</div>') + "</div>";
+  }
+  function endpointsPage(body) {
+    if (!body.checked) return '<div class="lp"><h2>Endpoints</h2><div class="empty">Endpoint mapping was skipped in this scan, so none are known. Scan again without skipping it.</div></div>';
+    return `<div class="lp"><h2>Endpoints</h2><div class="sub">${body.endpoints.length} routes found. Click one to open its file.</div>` +
+      (body.endpoints.length ? body.endpoints.map((e) => `<div class="row" data-node="${esc(e.node || "")}" data-path="${esc(e.file)}" data-line="${e.line || ""}"><span class="tag">${esc(e.method)}</span><span class="t">${esc(e.path)} <span class="loc">${e.handler ? esc(e.handler) : confTag("unresolved")}</span></span><span class="loc">${esc(clip(e.file, 44))}${e.line ? ":" + e.line : ""}</span></div>`).join("")
+        : '<div class="empty">No routes found.</div>') + "</div>";
+  }
+  function wireList(box) {
+    box.querySelectorAll("[data-filter]").forEach((b) => { b.onclick = () => { lp.filter = b.dataset.filter; showPage(lp.page); }; });
+    box.querySelectorAll(".row").forEach((r) => {
+      r.onclick = async () => {
+        if (!r.dataset.node) return;
+        await showPage("map");
+        restoreFromHash({ n: r.dataset.node, f: r.dataset.path || null, line: r.dataset.line ? Number(r.dataset.line) : null });
+      };
+    });
+  }
+  document.querySelectorAll("nav [data-page]").forEach((a) => { a.onclick = (ev) => { ev.preventDefault(); showPage(a.dataset.page); }; });
+
   // ---------------------------------------------------------------- shareable view (#n=&f=&fn=&lens=&dir=)
   const HASH_LENSES = ["risk", "hot", "dead", "endpoints", "changed"];
   function writeHash() {
@@ -538,7 +580,7 @@
     const f = state.detail && state.detail.files.find((x) => x.path === h.f);
     if (!f) return;
     const fn = h.fn && f.funcs.find((x) => x.name === h.fn);
-    openFile(f.path, fn ? fn.l0 : null);
+    openFile(f.path, fn ? fn.l0 : (h.line || null));
   }
 
   // ---------------------------------------------------------------- data loading

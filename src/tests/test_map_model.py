@@ -312,3 +312,11 @@ def test_a_big_package_splits_into_its_inner_directories_skipping_src():
 def test_single_package_repos_are_unchanged():
     ev = _mono([f"app/web/f{i}.py" for i in range(3)], [{"path": ".", "manifests": ["pyproject.toml"]}])
     assert [n["id"] for n in build_map(ev)["nodes"]] == ["app/web"] or [n["id"] for n in build_map(ev)["nodes"]] == ["app"]
+
+
+def test_big_package_without_src_keeps_a_slash_in_inner_ids():
+    packages = [{"path": ".", "manifests": ["package.json"]}, {"path": "site", "manifests": ["package.json"], "name": "site"},
+                {"path": "lib", "manifests": ["pyproject.toml"], "name": "lib"}]
+    paths = [f"site/scripts/s{i}.ts" for i in range(40)] + [f"site/pages/p{i}.ts" for i in range(30)]
+    ids = {n["id"] for n in build_map(_mono(paths, packages))["nodes"]}
+    assert ids == {"site/scripts", "site/pages"}

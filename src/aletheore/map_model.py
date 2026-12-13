@@ -48,9 +48,11 @@ def _package_subsystem(path: str, packages: dict[str, str], package_sizes: Count
     if package_sizes[owner] <= BIG_PACKAGE:
         return owner
     inner = path[len(owner) + 1:].split("/")[:-1]
+    prefix = owner
     if inner[:1] == ["src"]:
         inner = inner[1:]
-    return owner + "/src/" * (path[len(owner) + 1:].startswith("src/")) + "/".join(inner[:2]) if inner else owner
+        prefix = owner + "/src"
+    return prefix + "/" + "/".join(inner[:2]) if inner else owner
 
 
 def _layer_columns(ids: list[str], edge_pairs: list[tuple[str, str]]) -> dict[str, int]:

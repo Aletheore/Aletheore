@@ -61,6 +61,8 @@ def export_html(repo_path: Path, out: Path, *, include_source: bool = True) -> P
     if first is None:
         raise RuntimeError("There is no usable scan to export. Run 'aletheore scan' first.")
 
+    grab("/api/findings")
+    grab("/api/endpoints")
     budget = SOURCE_BUDGET if include_source else 0
     for node in first["nodes"]:
         for direction in ("breaks", "depends_on"):

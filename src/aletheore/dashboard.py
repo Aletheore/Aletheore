@@ -18,6 +18,7 @@ from aletheore.evidence import (
 from aletheore.history import list_snapshots
 from aletheore.map_detail import DIRECTIONS, SourceError, node_detail, read_source, subsystem_impact
 from aletheore.map_detail import impact as file_function_impact
+from aletheore.map_evidence import endpoints_list, findings_list
 from aletheore.map_changes import annotate_detail, changed_since_scan, previous_evidence
 from aletheore.map_model import assign_nodes, build_map, lens_scores
 from aletheore.map_search import search_map
@@ -368,6 +369,18 @@ def build_app(repo_path: Path) -> Starlette:
                 annotate_detail(result, changes)
         return JSONResponse(result)
 
+    async def api_findings(request):
+        evidence, problem = read_scan_for_map()
+        if problem:
+            return problem
+        return JSONResponse({"findings": findings_list(evidence)})
+
+    async def api_endpoints(request):
+        evidence, problem = read_scan_for_map()
+        if problem:
+            return problem
+        return JSONResponse(endpoints_list(evidence))
+
     async def api_source(request):
         evidence, problem = read_scan_for_map()
         if problem:
@@ -411,6 +424,8 @@ def build_app(repo_path: Path) -> Starlette:
             Route("/api/impact", api_impact),
             Route("/api/node", api_node),
             Route("/api/search", api_search),
+            Route("/api/findings", api_findings),
+            Route("/api/endpoints", api_endpoints),
             Route("/api/source", api_source),
             Route("/api/mcp-tools", api_mcp_tools),
             Route("/events", events),
