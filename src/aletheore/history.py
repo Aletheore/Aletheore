@@ -83,12 +83,6 @@ def save_snapshot(evidence: dict, repo_path: Path, keep: int = 20) -> Path:
         save_layout(evidence, repo_path)  # remembers where the map's boxes sit; never lets a scan fail
     except Exception:  # noqa: BLE001 - a layout hint is optional
         pass
-    try:
-        from aletheore.call_edges import save_call_edges
-
-        save_call_edges(evidence, repo_path)  # proven call edges for the map; a failure only leaves callers approximate
-    except Exception:  # noqa: BLE001
-        pass
     return path
 
 

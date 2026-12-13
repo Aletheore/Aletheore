@@ -259,19 +259,22 @@ def _distances(start: set[str], neighbours: dict[str, list[str]]) -> dict[str, i
     return {k: v for k, v in seen.items() if k not in start}
 
 
-def _exact_callers(repo_path, name: str) -> dict[tuple[str, int], str]:
-    """{(caller file, line): "file::name" of the definition it calls} for calls the scan proved (see call_edges)."""
-    from aletheore.call_edges import load_call_edges
-
-    data = load_call_edges(repo_path)
-    if not data:
-        return {}
+def _exact_callers(evidence: dict, name: str) -> dict[tuple[str, int], str]:
+    """{(caller file, line): "file::definition"} for calls the scan resolved to one definition (evidence call_graph,
+    confidence 0). Inferred edges (confidence 1) need a type step, so they stay approximate here."""
+    graph = (evidence.get("repository") or {}).get("call_graph") or {}
+    files = graph.get("files") or []
     out = {}
-    for e in data.get("edges") or []:
-        sym = (e.get("to") or "").partition("::")[2]
-        last = sym.rsplit(".", 1)[-1]
-        if (last == name or (last == "__init__" and sym.split(".")[0] == name)) and e.get("how", "exact") == "exact":
-            out[(e["from"], e["line"])] = e["to"]
+    for row in graph.get("edges") or []:
+        try:
+            caller_file, _caller, line, callee_file, callee, _cline, confidence = row[:7]
+            if confidence != 0:
+                continue
+            last = str(callee).rsplit(".", 1)[-1]
+            if last == name or (last == "__init__" and str(callee).split(".")[0] == name):
+                out[(files[caller_file], line)] = f"{files[callee_file]}::{callee}"
+        except (IndexError, TypeError, ValueError):
+            continue
     return out
 
 
@@ -293,7 +296,7 @@ def impact(evidence: dict, repo_path, *, kind: str, target: str, direction: str)
         known = {m["path"] for m in (evidence.get("repository") or {}).get("modules") or [] if m.get("path")}
         in_code = [c for c in found["callers"] if c["path"] in known]
         callers = [{**c, "subsystem": assignment.get(c["path"])} for c in in_code]
-        exact = _exact_callers(repo_path, target)
+        exact = _exact_callers(evidence, target)
         callers = [{**c, "confidence": "exact" if (c["path"], c["line"]) in exact else "approximate"} for c in callers]
         for c in callers:
             if c["confidence"] == "exact":
