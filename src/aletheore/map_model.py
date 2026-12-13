@@ -9,6 +9,8 @@ from collections import Counter, defaultdict
 from aletheore.search_index import _is_test_path
 
 OTHER = "other"
+MIN_SPLIT = 3   # a leftover top-level directory needs this many files to earn its own node
+MAX_SPLIT = 8   # and at most this many such nodes are added beyond the usual cap
 _NOISE_ROOTS = {"benchmarks", "benchmark"}
 
 
@@ -73,7 +75,20 @@ def assign_nodes(evidence: dict, *, max_nodes: int = 20, include_tests: bool = F
     ]
     sizes = Counter(_subsystem_of(p) for p in modules)
     kept = {name for name, _ in sorted(sizes.items(), key=lambda kv: (-kv[1], kv[0]))[:max_nodes]}
-    return {p: (_subsystem_of(p) if _subsystem_of(p) in kept else OTHER) for p in modules}
+    assignment = {p: (_subsystem_of(p) if _subsystem_of(p) in kept else OTHER) for p in modules}
+    # A catch-all holding a fifth of the repo hides structure: give each sizeable top-level directory in it its own node.
+    leftovers = [p for p, node in assignment.items() if node == OTHER]
+    if len(leftovers) > 3:
+        groups: dict[str, list[str]] = defaultdict(list)
+        for p in leftovers:
+            groups[p.split("/")[0] if "/" in p else "(root)"].append(p)
+        taken = set(kept)
+        sizeable = sorted(((g, ps) for g, ps in groups.items() if len(ps) >= MIN_SPLIT and g not in taken and g != OTHER),
+                          key=lambda kv: (-len(kv[1]), kv[0]))[:MAX_SPLIT]
+        for group, paths in sizeable:
+            for p in paths:
+                assignment[p] = group
+    return assignment
 
 
 def build_map(evidence: dict, *, max_nodes: int = 20, include_tests: bool = False) -> dict:
@@ -126,10 +141,18 @@ def build_map(evidence: dict, *, max_nodes: int = 20, include_tests: bool = Fals
         for index, node in enumerate(sorted(members, key=lambda n: (-files[n], n))):
             row[node] = index
 
+    leaf = Counter(n.rsplit("/", 1)[-1] for n in ids)
+
+    def display_name(node: str) -> str:
+        if node == OTHER:
+            return OTHER
+        # Two subsystems called "core" are told apart by their parent directory.
+        return "/".join(node.split("/")[-2:]) if leaf[node.rsplit("/", 1)[-1]] > 1 else node.rsplit("/", 1)[-1]
+
     nodes = [
         {
             "id": node,
-            "name": OTHER if node == OTHER else node.rsplit("/", 1)[-1],
+            "name": display_name(node),
             "path": node,
             "col": column[node],
             "row": row[node],

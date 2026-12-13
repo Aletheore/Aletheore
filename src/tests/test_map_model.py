@@ -210,7 +210,7 @@ def generated(n_files, n_dirs, seed=7):
 def test_node_count_never_exceeds_cap_on_30_400_and_3000_files():
     for files, dirs in ((30, 5), (400, 40), (3000, 150)):
         result = build_map(generated(files, dirs))
-        assert len(result["nodes"]) <= 21  # 20 plus the merged "other" bucket
+        assert len(result["nodes"]) <= 29  # 20 plus up to 8 split-out directories plus "other"
         assert sum(n["files"] for n in result["nodes"]) == files
 
 
@@ -256,3 +256,25 @@ def test_changed_lens_unavailable_when_nothing_to_compare_with():
     model["changes"] = {"unavailable": "no earlier scan"}
     result = lens_scores(model, "changed")
     assert result["available"] is False and result["reason"] == "no earlier scan"
+
+
+# ---------------------------------------------------------------- naming and splitting (Task 9)
+def _ev(paths):
+    return {"repository": {"modules": [{"path": p, "imports": [], "imported_by": [], "symbols": {}} for p in paths],
+                           "dependency_graph": {"edges": []}}}
+
+
+def test_leftover_files_split_by_top_directory_instead_of_one_big_other():
+    from aletheore.map_model import assign_nodes
+
+    paths = [f"big{i}/sub/f{j}.py" for i in range(20) for j in range(5)]          # 20 kept subsystems
+    paths += [f"tools/a{j}/x.py" for j in range(4)] + [f"scripts/b{j}/x.py" for j in range(3)] + ["misc/one.py"]
+    owner = assign_nodes(_ev(paths))
+    assert owner["tools/a0/x.py"] == "tools" and owner["scripts/b2/x.py"] == "scripts"
+    assert owner["misc/one.py"] == "other"
+
+
+def test_duplicate_leaf_names_are_disambiguated():
+    ev = _ev([f"{pkg}/core/f{i}.py" for pkg in ("billing", "users") for i in range(3)])
+    names = {n["id"]: n["name"] for n in build_map(ev)["nodes"]}
+    assert names["billing/core"] == "billing/core" and names["users/core"] == "users/core"
