@@ -3,7 +3,9 @@
 // messages, source text) goes through esc() before it is placed in markup.
 (function () {
   const CARD_W = 236, CARD_H = 108, GAP_X = 110, GAP_Y = 30;
-  const FILE_W = 270, FILE_H = 112, FILE_COLS = 3;
+  const FN_W = 210, FN_H = 66, FN_GAP_X = 90, FN_GAP_Y = 18, HEAD_H = 58;
+  const MARKERS = '<defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#aeb5c2"/></marker>' +
+    '<marker id="arr-hot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#d92d4b"/></marker></defs>';
   const $ = (s) => document.querySelector(s);
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const clip = (s, n) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
@@ -65,7 +67,7 @@
     const hot = hotKeys && hotKeys.has(e.a + "\u0000" + e.b);
     const dim = hotKeys && !hot;
     const width = hot ? 2.6 : Math.min(1 + e.n / 18, 3);
-    return `<path d="${d}" fill="none" stroke="${hot ? "#d92d4b" : "#aeb5c2"}" stroke-width="${width}" opacity="${dim ? 0.18 : 0.85}"${dashed}/>` +
+    return `<path d="${d}" fill="none" stroke="${hot ? "#d92d4b" : "#aeb5c2"}" stroke-width="${width}" opacity="${dim ? 0.18 : 0.85}" marker-end="url(#${hot ? "arr-hot" : "arr"})"${dashed}/>` +
       (dim ? "" : `<text class="elab" x="${(x1 + x2) / 2}" y="${(y1 + y2) / 2 - 4}" text-anchor="middle">${e.n} imports</text>`);
   }
 
@@ -84,7 +86,7 @@
     stage.style.height = rows * (CARD_H + GAP_Y) + "px";
     const result = state.impact && state.impact[state.mode];
     const hotKeys = result ? new Set(result.edges.map((e) => e.a + "\u0000" + e.b)) : null;
-    let html = '<svg width="100%" height="100%">' + data.edges.map((e) => drawEdge(e, byId, hotKeys)).join("") + "</svg>";
+    let html = '<svg width="100%" height="100%">' + MARKERS + data.edges.map((e) => drawEdge(e, byId, hotKeys)).join("") + "</svg>";
     data.nodes.forEach((n) => {
       const p = position(n);
       const hit = result && result.distance[n.id] !== undefined;
@@ -101,6 +103,34 @@
   }
 
   // ---------------------------------------------------------------- files view
+  function heat(churn, max) {
+    const t = churn / max;
+    return t < 0.02 ? "#c9ced8" : `rgba(217,45,75,${(0.25 + 0.75 * t).toFixed(2)})`;
+  }
+
+  function fileCard(f, x, y, maxChurn, extra) {
+    const fns = f.funcs.filter((s) => s.kind === "function").length;
+    const secrets = f.findings.filter((q) => q.kind === "secret").length;
+    const other = f.findings.length - secrets;
+    return `<div class="card file${state.file === f.path ? " sel" : ""}${extra || ""}" style="left:${x}px;top:${y}px;width:${FN_W}px;height:${FN_H}px" data-file="${esc(f.path)}" title="${esc(f.path)}">` +
+      `<span class="bar" style="background:${heat(f.churn, maxChurn)}"></span><div class="t">${esc(clip(f.name, 26))}</div>` +
+      `<div class="b" style="padding-top:2px"><span class="tag">${fns} fns</span>${f.churn ? `<span class="tag a">churn ${f.churn}</span>` : ""}` +
+      `${secrets ? `<span class="tag r">${secrets} secret${secrets > 1 ? "s" : ""}</span>` : ""}${other ? `<span class="tag r">${other} finding${other > 1 ? "s" : ""}</span>` : ""}</div></div>`;
+  }
+
+  function fileEdge(a, b, hot) {
+    const stroke = hot ? "#d92d4b" : "#aeb5c2", marker = hot ? "arr-hot" : "arr";
+    let d;
+    if (b.x > a.x) {
+      const x1 = a.x + FN_W, y1 = a.y + FN_H / 2, x2 = b.x, y2 = b.y + FN_H / 2, mid = (x1 + x2) / 2;
+      d = `M${x1},${y1} C${mid},${y1} ${mid},${y2} ${x2},${y2}`;
+    } else {
+      const x1 = a.x + FN_W / 2, y1 = a.y, x2 = b.x + FN_W / 2, y2 = b.y, top = Math.min(y1, y2) - 30;
+      d = `M${x1},${y1} C${x1},${top} ${x2},${top} ${x2},${y2}`;
+    }
+    return `<path d="${d}" fill="none" stroke="${stroke}" stroke-width="${hot ? 2.2 : 1.3}" opacity="${hot ? 0.95 : 0.7}" marker-end="url(#${marker})"/>`;
+  }
+
   function renderFiles() {
     const stage = $("#stage"), detail = state.detail;
     if (!detail) {
@@ -108,18 +138,38 @@
       stage.innerHTML = '<div class="msg">Loading files…</div>';
       return;
     }
-    stage.style.width = FILE_COLS * (FILE_W + 20) + "px";
-    stage.style.height = Math.ceil(detail.files.length / FILE_COLS) * (FILE_H + 16) + "px";
-    stage.innerHTML = detail.files.map((f, i) => {
-      const fns = f.funcs.filter((s) => s.kind === "function").length;
-      const secrets = f.findings.filter((x) => x.kind === "secret").length;
-      const other = f.findings.length - secrets;
-      return `<div class="card file${state.file === f.path ? " sel" : ""}" style="left:${(i % FILE_COLS) * (FILE_W + 20)}px;top:${Math.floor(i / FILE_COLS) * (FILE_H + 16)}px;width:${FILE_W}px;height:${FILE_H}px" data-file="${esc(f.path)}">` +
-        `<span class="bar" style="background:${f.churn > 150 ? "#d92d4b" : "#c9ced8"}"></span><div class="t">${esc(f.name)}</div><div class="p">${esc(f.path)}</div>` +
-        `<div class="b"><span class="tag">${fns} fns</span>${f.churn ? `<span class="tag a">churn ${f.churn}</span>` : ""}` +
-        `${secrets ? `<span class="tag r">${secrets} secret${secrets > 1 ? "s" : ""}</span>` : ""}${other ? `<span class="tag r">${other} finding${other > 1 ? "s" : ""}</span>` : ""}</div></div>`;
-    }).join("") || '<div class="msg">No files in this subsystem.</div>';
+    const g = detail.graph, byPath = {};
+    detail.files.forEach((f) => { byPath[f.path] = f; });
+    const maxChurn = Math.max(1, ...detail.files.map((f) => f.churn));
+    const linked = g.nodes.filter((n) => !n.standalone), alone = g.nodes.filter((n) => n.standalone);
+    const cols = linked.length ? Math.max(...linked.map((n) => n.col)) + 1 : 0;
+    const rows = linked.length ? Math.max(...linked.map((n) => n.row)) + 1 : 0;
+    const graphTop = HEAD_H, graphH = rows * (FN_H + FN_GAP_Y);
+    const pos = {};
+    linked.forEach((n) => { pos[n.path] = { x: n.col * (FN_W + FN_GAP_X), y: graphTop + n.row * (FN_H + FN_GAP_Y) }; });
+    const aloneTop = graphTop + graphH + (linked.length ? 44 : 0) + (alone.length ? 26 : 0);
+    const aloneCols = 4;
+    alone.forEach((n, i) => { pos[n.path] = { x: (i % aloneCols) * (FN_W + 16), y: aloneTop + Math.floor(i / aloneCols) * (FN_H + 14) }; });
+    const width = Math.max(cols * (FN_W + FN_GAP_X) - FN_GAP_X, aloneCols * (FN_W + 16), 520);
+    const height = aloneTop + Math.ceil(alone.length / aloneCols) * (FN_H + 14) + (g.hidden ? 40 : 0);
+    stage.style.width = width + "px";
+    stage.style.height = height + "px";
+
+    const chips = (items, word) => items.length
+      ? `<span class="lbl">${word}</span>` + items.slice(0, 6).map((i) => `<a class="chip" data-sub="${esc(i.id)}">${esc(i.id)} <b>${i.n}</b></a>`).join("") + (items.length > 6 ? `<span class="lbl">+${items.length - 6} more</span>` : "")
+      : `<span class="lbl">${word}: none</span>`;
+    let html = `<div class="strip">${chips(g.used_by, "Used by")}<span class="sep">·</span>${chips(g.uses, "Uses")}</div>`;
+    html += '<svg width="100%" height="100%">' + MARKERS + g.edges.map((e) => {
+      const hot = state.file && (e.a === state.file || e.b === state.file);
+      return pos[e.a] && pos[e.b] ? fileEdge(pos[e.a], pos[e.b], hot) : "";
+    }).join("") + "</svg>";
+    linked.forEach((n) => { html += fileCard(byPath[n.path], pos[n.path].x, pos[n.path].y, maxChurn); });
+    if (alone.length) html += `<div class="lane-label" style="top:${aloneTop - 24}px">Standalone: no imports among the files shown</div>`;
+    alone.forEach((n) => { html += fileCard(byPath[n.path], pos[n.path].x, pos[n.path].y, maxChurn); });
+    if (g.hidden) html += `<div class="lane-label" style="top:${height - 26}px">+ ${g.hidden} lower-priority files: see "All files" in the panel</div>`;
+    stage.innerHTML = html || '<div class="msg">No files in this subsystem.</div>';
     stage.querySelectorAll(".card.file").forEach((card) => { card.onclick = () => openFile(card.dataset.file); });
+    stage.querySelectorAll(".chip").forEach((chip) => { chip.onclick = () => { backToMap(); select(chip.dataset.sub); }; });
   }
 
   // ---------------------------------------------------------------- side panel
@@ -172,6 +222,10 @@
         `<div class="row" data-file="${esc(f.path)}"><span class="n">${esc(f.name)}</span><i style="width:${Math.min(80, f.churn / 4)}px"></i></div>`).join("");
     }
     html += nodeFindings();
+    if (state.view === "files" && state.detail) {
+      html += `<h4>All files (${state.detail.file_count})</h4>` + state.detail.files.map((f) =>
+        `<div class="row" data-file="${esc(f.path)}"><span class="n">${esc(f.name)}</span>${f.findings.length ? `<span class="tag r">${f.findings.length}</span>` : ""}<i style="width:${Math.min(60, f.churn / 4)}px"></i></div>`).join("");
+    }
     if (state.view === "map") html += impactLists(node);
     return html;
   }
@@ -238,7 +292,7 @@
     if (toMap) toMap.onclick = backToMap;
     if (toFiles) toFiles.onclick = () => { state.file = null; state.fn = null; renderAll(); };
     $("#hint").textContent = state.view === "files"
-      ? "Files ranked by churn. Click a file for its functions and source; findings are pinned to their lines. Esc goes back."
+      ? "Arrows point from a file to what it imports. Redder bars mean more churn. Click a file for its functions and source. Esc goes back."
       : "Left to right: what depends on what. Click a subsystem for its blast radius, double-click to open its files.";
   }
 
@@ -330,6 +384,7 @@
 
   function openFile(path, line) {
     if (state.view !== "files") state.view = "files";
+    if (document.body.classList.contains("collapsed")) setPanel(false); // the file's details live in the panel
     state.file = path; state.fn = null; state.line = line || null;
     renderAll();
     loadSource(path);

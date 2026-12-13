@@ -6,7 +6,7 @@ from __future__ import annotations
 from collections import defaultdict, deque
 from pathlib import Path, PurePosixPath
 
-from aletheore.map_model import assign_nodes
+from aletheore.map_model import _layer_columns, assign_nodes
 
 DIRECTIONS = ("breaks", "depends_on")
 
@@ -54,6 +54,7 @@ def subsystem_impact(map_model: dict, target: str, direction: str) -> dict:
 # Node detail: the files of one subsystem, their functions, and the findings pinned to lines.
 
 MAX_DETAIL_FILES = 300
+GRAPH_FILE_LIMIT = 28
 MAX_SOURCE_BYTES = 2_000_000
 
 
@@ -115,7 +116,9 @@ def _findings_by_path(evidence: dict) -> dict[str, list[dict]]:
     return out
 
 
-def node_detail(evidence: dict, node_id: str, *, include_tests: bool = False) -> dict:
+def node_detail(
+    evidence: dict, node_id: str, *, include_tests: bool = False, graph_limit: int = GRAPH_FILE_LIMIT
+) -> dict:
     assignment = assign_nodes(evidence, include_tests=include_tests)
     paths = [p for p, node in assignment.items() if node == node_id]
     if not paths:
@@ -143,12 +146,60 @@ def node_detail(evidence: dict, node_id: str, *, include_tests: bool = False) ->
             }
         )
     files.sort(key=lambda f: (-f["churn"], -len(f["findings"]), f["path"]))
+    graph = _file_graph(evidence, assignment, node_id, files, graph_limit)
     return {
         "id": node_id,
         "files": files[:MAX_DETAIL_FILES],
         "file_count": len(files),
         "truncated": len(files) > MAX_DETAIL_FILES,
         "findings_total": sum(len(f["findings"]) for f in files),
+        "graph": graph,
+    }
+
+
+def _file_graph(evidence: dict, assignment: dict[str, str], node_id: str, files: list[dict], limit: int) -> dict:
+    """The subsystem's own map: its most important files laid out left to right by import direction, files with no
+    links among the shown ones flagged as standalone, and how the subsystem connects to the rest of the repo."""
+    inside = {f["path"] for f in files}
+    internal: list[tuple[str, str]] = []
+    used_by: dict[str, int] = defaultdict(int)
+    uses: dict[str, int] = defaultdict(int)
+    for pair in ((evidence.get("repository") or {}).get("dependency_graph") or {}).get("edges") or []:
+        a, b = pair[0], pair[1]
+        if a in inside and b in inside:
+            internal.append((a, b))
+        elif a in inside and b in assignment:
+            uses[assignment[b]] += 1
+        elif b in inside and a in assignment:
+            used_by[assignment[a]] += 1
+
+    degree: dict[str, int] = defaultdict(int)
+    for a, b in internal:
+        degree[a] += 1
+        degree[b] += 1
+    score = {f["path"]: 3 * len(f["findings"]) + f["churn"] / 10 + 2 * degree[f["path"]] for f in files}
+    shown = sorted(inside, key=lambda p: (-score[p], p))[:limit]
+    visible = set(shown)
+    edges = sorted({(a, b) for a, b in internal if a in visible and b in visible})
+    linked = {p for e in edges for p in e}
+
+    column = _layer_columns(sorted(linked), edges)
+    by_column: dict[int, list[str]] = defaultdict(list)
+    for path in linked:
+        by_column[column[path]].append(path)
+    nodes = []
+    for col in sorted(by_column):
+        for row, path in enumerate(sorted(by_column[col], key=lambda p: (-score[p], p))):
+            nodes.append({"path": path, "col": col, "row": row, "standalone": False})
+    for path in sorted(visible - linked, key=lambda p: (-score[p], p)):
+        nodes.append({"path": path, "col": 0, "row": 0, "standalone": True})
+    ranked = lambda d: [{"id": k, "n": v} for k, v in sorted(d.items(), key=lambda kv: (-kv[1], kv[0])) if k != node_id]
+    return {
+        "nodes": nodes,
+        "edges": [{"a": a, "b": b} for a, b in edges],
+        "hidden": len(inside) - len(visible),
+        "used_by": ranked(used_by),
+        "uses": ranked(uses),
     }
 
 

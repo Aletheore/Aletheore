@@ -180,3 +180,59 @@ def test_read_source_truncates_at_max_lines(tmp_path):
     (repo / "pkg" / "big.py").write_text("\n".join(str(i) for i in range(50)))
     result = read_source(repo, "pkg/big.py", max_lines=10)
     assert len(result["lines"]) == 10 and result["truncated"] is True
+
+
+def graph_evidence():
+    mod = lambda p: {"path": p, "imports": [], "imported_by": [], "symbols": {"functions": []}}
+    return {
+        "repository": {
+            "modules": [mod(p) for p in (
+                "app/web/views.py", "app/web/urls.py", "app/web/forms.py", "app/web/lonely.py",
+                "app/db/models.py", "site/src/page.py")],
+            "dependency_graph": {"edges": [
+                ["app/web/urls.py", "app/web/views.py"],
+                ["app/web/views.py", "app/web/forms.py"],
+                ["app/web/views.py", "app/db/models.py"],
+                ["site/src/page.py", "app/web/views.py"],
+                ["site/src/page.py", "app/web/urls.py"],
+            ]},
+            "dead_code": {"unreachable_modules": []},
+            "api_endpoints": {"endpoints": []},
+        },
+        "git": {"hotspots": [{"path": "app/web/forms.py", "churn_count": 90}, {"path": "app/web/lonely.py", "churn_count": 1}]},
+        "security": {"secrets": {"findings": []}},
+    }
+
+
+def test_graph_places_importers_left_of_what_they_import():
+    graph = node_detail(graph_evidence(), "app/web")["graph"]
+    cols = {n["path"]: n["col"] for n in graph["nodes"] if not n["standalone"]}
+    assert cols["app/web/urls.py"] < cols["app/web/views.py"] < cols["app/web/forms.py"]
+    assert {(e["a"], e["b"]) for e in graph["edges"]} == {
+        ("app/web/urls.py", "app/web/views.py"), ("app/web/views.py", "app/web/forms.py")}
+
+
+def test_graph_flags_files_with_no_links_as_standalone():
+    graph = node_detail(graph_evidence(), "app/web")["graph"]
+    standalone = [n["path"] for n in graph["nodes"] if n["standalone"]]
+    assert standalone == ["app/web/lonely.py"]
+
+
+def test_graph_counts_links_to_and_from_other_subsystems():
+    graph = node_detail(graph_evidence(), "app/web")["graph"]
+    assert graph["used_by"] == [{"id": "site/src", "n": 2}]
+    assert graph["uses"] == [{"id": "app/db", "n": 1}]
+
+
+def test_graph_caps_visible_files_keeping_the_important_ones():
+    graph = node_detail(graph_evidence(), "app/web", graph_limit=3)["graph"]
+    shown = {n["path"] for n in graph["nodes"]}
+    assert len(shown) == 3 and graph["hidden"] == 1
+    assert "app/web/forms.py" in shown and "app/web/views.py" in shown
+    assert "app/web/lonely.py" not in shown
+
+
+def test_graph_edges_only_join_visible_files():
+    graph = node_detail(graph_evidence(), "app/web", graph_limit=2)["graph"]
+    shown = {n["path"] for n in graph["nodes"]}
+    assert all(e["a"] in shown and e["b"] in shown for e in graph["edges"])

@@ -53,3 +53,9 @@ body.collapsed .bottom{left:calc(168px + (100vw - 168px) / 2);max-width:calc(100
 .ln{display:flex;white-space:pre}.ln span:first-child{width:42px;text-align:right;padding-right:10px;color:#a0a7b4;user-select:none;flex:none}
 .ln.in{background:#eaf0ff}.ln.pin{background:#fff0f2}.ln.pin span:first-child{color:var(--red);font-weight:700}
 .crumbs a{color:var(--accent);cursor:pointer}
+.strip{position:absolute;left:0;top:0;right:0;display:flex;flex-wrap:wrap;gap:6px;align-items:center;color:var(--mute);font-size:12px}
+.strip .lbl{color:var(--mute)}.strip .sep{margin:0 6px}
+.chip{padding:2px 9px;border:1px solid var(--line);background:#fff;border-radius:99px;color:var(--ink);cursor:pointer;font-family:var(--mono);font-size:11px}
+.chip:hover{border-color:var(--accent);color:var(--accent)}.chip b{color:var(--mute);margin-left:3px}
+.lane-label{position:absolute;left:0;color:var(--mute);font-size:12px;letter-spacing:.02em}
+.card.file .t{padding-top:8px}
