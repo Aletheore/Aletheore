@@ -587,6 +587,10 @@ def test_a_test_file_the_runner_collects_is_recognised(path: str):
     "src/greatest.py",
     "src/Contests/Entry.cs",
     "src/Foo/Bar.cs",
+    "docs/openapi_spec.json",  # a _spec/_test suffix on data, not code, is not a test
+    "fixtures/foo_test.json",
+    "fixtures/foo_tests.yaml",
+    "testdata/golden_spec.txt",
 ])
 def test_a_file_the_runner_does_not_collect_is_not_a_test(path: str):
     from aletheore.tests_for import _is_test_path

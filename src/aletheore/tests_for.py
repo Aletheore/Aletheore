@@ -35,8 +35,8 @@ raises it when a caller chain is longer."""
 _TEST_PATH = re.compile(
     # The file's own name.
     r"(?:^|/)test_[^/]*\.(?:py|exs|ex|dart|rb)$"  # pytest test_*.py; ExUnit test_*.exs; Dart, minitest
-    r"|_tests?\.[A-Za-z0-9]+$"  # foo_test.py, foo_test.go, foo_test.exs, foo_test.rs, foo_tests.py
-    r"|_spec\.[A-Za-z0-9]+$"  # rspec, Dart
+    r"|_tests?\.(?:py|go|exs?|rs|rb|dart|js|ts|php|java|kt|cs|swift)$"  # foo_test.py, foo_test.go, foo_tests.py
+    r"|_spec\.(?:rb|exs?|dart|js|ts|py)$"  # rspec, Dart; a source extension, so openapi_spec.json is not a test
     r"|\.(?:test|spec)\.[A-Za-z0-9]+$"  # Jest, Vitest, Mocha: foo.test.ts, foo.spec.mjs
     r"|(?:^|/)[A-Za-z0-9_.\-]*Tests?\.(?:cs|java|kt|kts|php|scala|swift)$"  # FooTests.cs, FooTest.java
     r"|(?:^|/)Test[A-Z][^/]*\.(?:java|kt|kts)$"  # Maven Surefire's **/Test*.java
