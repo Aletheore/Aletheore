@@ -9,6 +9,7 @@ from collections import Counter, defaultdict
 from aletheore.search_index import _is_test_path
 
 OTHER = "other"
+BIG_PACKAGE = 60  # a monorepo package with more files than this is split by its inner directories
 MIN_SPLIT = 3   # a leftover top-level directory needs this many files to earn its own node
 MAX_SPLIT = 8   # and at most this many such nodes are added beyond the usual cap
 _NOISE_ROOTS = {"benchmarks", "benchmark"}
@@ -28,6 +29,28 @@ def _subsystem_of(path: str) -> str:
     if len(parts) > 2:
         return "/".join(parts[:2])
     return "/".join(parts[:-1]) or "(root)"
+
+
+def _packages(evidence: dict) -> dict[str, str]:
+    """Package directory -> package name for a monorepo (two or more packages, the root one excluded)."""
+    found = [p for p in ((evidence.get("repository") or {}).get("monorepo") or {}).get("packages") or [] if p.get("path")]
+    if len(found) < 2:
+        return {}
+    return {p["path"]: p.get("name") or p["path"].rsplit("/", 1)[-1] for p in found if p["path"] != "."}
+
+
+def _package_subsystem(path: str, packages: dict[str, str], package_sizes: Counter) -> str | None:
+    """Subsystem for a file inside a monorepo package: the package itself, or for a big one its inner directories
+    (skipping a leading src/) so one 117-file package does not hide its structure. None when no package owns it."""
+    owner = max((p for p in packages if path.startswith(p + "/")), key=len, default=None)
+    if owner is None:
+        return None
+    if package_sizes[owner] <= BIG_PACKAGE:
+        return owner
+    inner = path[len(owner) + 1:].split("/")[:-1]
+    if inner[:1] == ["src"]:
+        inner = inner[1:]
+    return owner + "/src/" * (path[len(owner) + 1:].startswith("src/")) + "/".join(inner[:2]) if inner else owner
 
 
 def _layer_columns(ids: list[str], edge_pairs: list[tuple[str, str]]) -> dict[str, int]:
@@ -73,9 +96,25 @@ def assign_nodes(evidence: dict, *, max_nodes: int = 20, include_tests: bool = F
         for m in (evidence.get("repository") or {}).get("modules") or []
         if m.get("path") and (include_tests or not _is_noise(m["path"]))
     ]
-    sizes = Counter(_subsystem_of(p) for p in modules)
+    packages = _packages(evidence)
+    package_sizes = Counter(
+        max((q for q in packages if p.startswith(q + "/")), key=len, default="") for p in modules
+    )
+
+    raw = {p: _package_subsystem(p, packages, package_sizes) or _subsystem_of(p) for p in modules}
+    raw_sizes = Counter(raw.values())
+
+    def subsystem(path: str) -> str:
+        node = raw[path]
+        if node not in packages:
+            owner = max((q for q in packages if node.startswith(q + "/")), key=len, default=None)
+            if owner and raw_sizes[node] < MIN_SPLIT:
+                return owner  # a one- or two-file inner directory is noise beside its package
+        return node
+
+    sizes = Counter(subsystem(p) for p in modules)
     kept = {name for name, _ in sorted(sizes.items(), key=lambda kv: (-kv[1], kv[0]))[:max_nodes]}
-    assignment = {p: (_subsystem_of(p) if _subsystem_of(p) in kept else OTHER) for p in modules}
+    assignment = {p: (subsystem(p) if subsystem(p) in kept else OTHER) for p in modules}
     # A catch-all holding a fifth of the repo hides structure: give each sizeable top-level directory in it its own node.
     leftovers = [p for p, node in assignment.items() if node == OTHER]
     if len(leftovers) > 3:
@@ -143,9 +182,17 @@ def build_map(evidence: dict, *, max_nodes: int = 20, include_tests: bool = Fals
 
     leaf = Counter(n.rsplit("/", 1)[-1] for n in ids)
 
+    packages = _packages(evidence)
+
     def display_name(node: str) -> str:
         if node == OTHER:
             return OTHER
+        if node in packages:
+            return packages[node]
+        owner = max((p for p in packages if node.startswith(p + "/")), key=len, default=None)
+        if owner:
+            inner = node[len(owner) + 1:]
+            return f"{packages[owner]}: {inner[4:] if inner.startswith('src/') else inner}"
         # Two subsystems called "core" are told apart by their parent directory.
         return "/".join(node.split("/")[-2:]) if leaf[node.rsplit("/", 1)[-1]] > 1 else node.rsplit("/", 1)[-1]
 

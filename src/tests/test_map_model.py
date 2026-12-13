@@ -278,3 +278,37 @@ def test_duplicate_leaf_names_are_disambiguated():
     ev = _ev([f"{pkg}/core/f{i}.py" for pkg in ("billing", "users") for i in range(3)])
     names = {n["id"]: n["name"] for n in build_map(ev)["nodes"]}
     assert names["billing/core"] == "billing/core" and names["users/core"] == "users/core"
+
+
+# ---------------------------------------------------------------- monorepo packages (Task 9, found on the zod scan)
+def _mono(paths, packages):
+    ev = _ev(paths)
+    ev["repository"]["monorepo"] = {"detected": True, "workspaces": [], "packages": packages}
+    return ev
+
+
+PKGS = [{"path": ".", "manifests": ["package.json"]},
+        {"path": "packages/docs", "manifests": ["package.json"], "name": "@acme/docs"},
+        {"path": "packages/core", "manifests": ["package.json"], "name": "core"}]
+
+
+def test_monorepo_packages_become_subsystems_named_by_package():
+    paths = [f"packages/docs/content/a/p{i}.ts" for i in range(4)] + [f"packages/core/src/x{i}.ts" for i in range(4)]
+    result = build_map(_mono(paths, PKGS))
+    names = {n["id"]: n["name"] for n in result["nodes"]}
+    assert names == {"packages/docs": "@acme/docs", "packages/core": "core"}
+
+
+def test_a_big_package_splits_into_its_inner_directories_skipping_src():
+    paths = [f"packages/core/src/v4/classic/c{i}.ts" for i in range(40)] + \
+            [f"packages/core/src/v4/locales/l{i}.ts" for i in range(30)] + ["packages/core/src/index.ts"]
+    result = build_map(_mono(paths, PKGS))
+    names = {n["id"]: n["name"] for n in result["nodes"]}
+    assert names["packages/core/src/v4/classic"] == "core: v4/classic"
+    assert names["packages/core/src/v4/locales"] == "core: v4/locales"
+    assert names["packages/core"] == "core"            # the loose index.ts keeps the package node
+
+
+def test_single_package_repos_are_unchanged():
+    ev = _mono([f"app/web/f{i}.py" for i in range(3)], [{"path": ".", "manifests": ["pyproject.toml"]}])
+    assert [n["id"] for n in build_map(ev)["nodes"]] == ["app/web"] or [n["id"] for n in build_map(ev)["nodes"]] == ["app"]
