@@ -55,6 +55,11 @@ def git(repo: Path, *args: str, check: bool = True) -> str:
     return result.stdout
 
 
+def is_shallow(repo: Path) -> bool:
+    """A shallow clone records no parents for the oldest fetched commit, which is not the same as a root commit."""
+    return git(repo, "rev-parse", "--is-shallow-repository").strip() == "true"
+
+
 def parent_of(repo: Path, sha: str) -> str | None:
     """The commit to diff against, or None for a root commit, which has no change set this check can read.
 
@@ -108,7 +113,12 @@ def check_commit(repo: Path, pick: dict, workdir: Path, keep: bool, timeout: int
     sha = pick["sha"]
     parent = parent_of(repo, sha)
     if parent is None:
-        return {**pick, "error": ["root commit: no parent to diff against"]}
+        reason = (
+            "shallow clone: this is the oldest fetched commit, not a root commit"
+            if is_shallow(repo)
+            else "root commit: no parent to diff against"
+        )
+        return {**pick, "error": [reason]}
     worktree = Path(tempfile.mkdtemp(dir=workdir, prefix="wt-"))
     shutil.rmtree(worktree)
     try:
