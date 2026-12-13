@@ -6,7 +6,16 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 
+from aletheore.search_index import _is_test_path
+
 OTHER = "other"
+_NOISE_ROOTS = {"benchmarks", "benchmark"}
+
+
+def _is_noise(path: str) -> bool:
+    """Test code and benchmark harnesses import the whole product, so left in they sit in the first column and
+    swamp the architecture; the map hides them unless asked."""
+    return _is_test_path(path) or path.split("/")[0].lower() in _NOISE_ROOTS
 
 
 def _subsystem_of(path: str) -> str:
@@ -54,9 +63,10 @@ def _layer_columns(ids: list[str], edge_pairs: list[tuple[str, str]]) -> dict[st
     return column
 
 
-def build_map(evidence: dict, *, max_nodes: int = 20) -> dict:
+def build_map(evidence: dict, *, max_nodes: int = 20, include_tests: bool = False) -> dict:
     repository = evidence.get("repository") or {}
-    modules = {m["path"]: m for m in repository.get("modules") or [] if m.get("path")}
+    all_modules = {m["path"]: m for m in repository.get("modules") or [] if m.get("path")}
+    modules = all_modules if include_tests else {p: m for p, m in all_modules.items() if not _is_noise(p)}
     sizes = Counter(_subsystem_of(p) for p in modules)
     kept = {name for name, _ in sorted(sizes.items(), key=lambda kv: (-kv[1], kv[0]))[:max_nodes]}
 
@@ -127,6 +137,7 @@ def build_map(evidence: dict, *, max_nodes: int = 20) -> dict:
         "edges": [{"a": a, "b": b, "n": n} for (a, b), n in sorted(edge_counts.items())],
         "totals": {
             "files": len(modules),
+            "hidden": len(all_modules) - len(modules),
             "secrets": sum(secrets.values()),
             "endpoints": sum(endpoints.values()),
         },

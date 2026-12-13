@@ -271,7 +271,7 @@ def build_app(repo_path: Path) -> Starlette:
             evidence = read_evidence(repo_path)
         except FileNotFoundError:
             return no_scan_response()
-        return JSONResponse(build_map(evidence))
+        return JSONResponse(build_map(evidence, include_tests=request.query_params.get("tests") == "1"))
 
     async def api_mcp_tools(request):
         server = build_server(repo_path)

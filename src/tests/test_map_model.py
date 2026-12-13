@@ -114,3 +114,32 @@ def test_layout_is_deterministic_regardless_of_module_order():
     forward = build_map(make_evidence(THREE_DIRS))
     backward = build_map(make_evidence(list(reversed(THREE_DIRS))))
     assert forward["nodes"] == backward["nodes"]
+
+
+NOISY = THREE_DIRS + [
+    ("site/tests/a.test.ts", 1),
+    ("github-app/tests/test_jobs.py", 2),
+    ("benchmarks/pr-review-benchmark/scripts/run.py", 3),
+]
+
+
+def test_tests_and_benchmarks_are_hidden_by_default_and_counted():
+    result = build_map(make_evidence(NOISY, edges=[("site/tests/a.test.ts", "site/src/app/page.tsx")]))
+    ids = {n["id"] for n in result["nodes"]}
+    assert "site/tests" not in ids and "github-app/tests" not in ids and "benchmarks/pr-review-benchmark" not in ids
+    assert result["totals"]["files"] == len(THREE_DIRS)
+    assert result["totals"]["hidden"] == 3
+    assert result["edges"] == []
+
+
+def test_include_tests_shows_them_again():
+    result = build_map(make_evidence(NOISY), include_tests=True)
+    ids = {n["id"] for n in result["nodes"]}
+    assert "site/tests" in ids and "benchmarks/pr-review-benchmark" in ids
+    assert result["totals"]["hidden"] == 0
+    assert result["totals"]["files"] == len(NOISY)
+
+
+def test_a_dir_that_merely_ends_in_tests_is_not_hidden():
+    result = build_map(make_evidence([("app/Contests/x.py", 1), ("app/Protests/y.py", 1)]))
+    assert result["totals"]["files"] == 2
