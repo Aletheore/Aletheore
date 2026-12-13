@@ -25,6 +25,7 @@ import tree_sitter_swift as tsswift
 import tree_sitter_typescript as tstypescript
 from tree_sitter import Language, Node, Parser, Tree
 
+from aletheore import tree_walk
 from aletheore.safe_io import read_text_lenient
 from aletheore.repo_config import is_ignored
 from aletheore.scanner.csharp_receivers import ReceiverTypes, definitely_not, normalize_type
@@ -120,7 +121,7 @@ def _iter_source_files(repo_path: Path, ignored_paths: list[str] | None = None):
     sep = os.sep
     visible = git_visible_paths(repo_path)
     found: list[tuple[str, str]] = []
-    for dirpath, dirnames, filenames in os.walk(repo_path, followlinks=False):
+    for dirpath, dirnames, filenames in tree_walk.walk(repo_path, followlinks=False):
         if dirpath == root_str:
             rel_dir = "."
         else:
@@ -4214,7 +4215,7 @@ def _csharp_project_index(repo_path: Path, source_paths: list[Path]) -> tuple[di
     transitively, the projects its <ProjectReference> items name. A repo with no .csproj has no boundary
     information (every file maps to None and sees everything)."""
     project_dirs: dict[Path, Path] = {}
-    for dirpath, dirnames, filenames in os.walk(repo_path, followlinks=False):
+    for dirpath, dirnames, filenames in tree_walk.walk(repo_path, followlinks=False):
         dirnames[:] = [d for d in dirnames if d not in IGNORED_DIRS]
         for filename in filenames:
             if filename.endswith(".csproj"):
@@ -4839,7 +4840,7 @@ def _resolve_csharp_using(prefix_map: dict[str, Path], dotted: str) -> tuple[lis
 def _load_csharp_implicit_usings(repo_path: Path, source_paths: list[Path]) -> dict[Path, list[str]]:
     """Load explicit MSBuild ``Using`` items for each C# file's scope."""
     config_paths: list[Path] = []
-    for dirpath, dirnames, filenames in os.walk(repo_path, followlinks=False):
+    for dirpath, dirnames, filenames in tree_walk.walk(repo_path, followlinks=False):
         dirnames[:] = [d for d in dirnames if d not in IGNORED_DIRS]
         current = Path(dirpath)
         for filename in filenames:
@@ -4915,7 +4916,7 @@ def _python_source_roots(repo_path: Path) -> list[Path]:
     # already kept the worktree's files out of the module list itself.
     roots: set[Path] = {repo_path}
     nested_git_roots = _nested_git_roots(repo_path)
-    for dirpath, dirnames, filenames in os.walk(repo_path, followlinks=False):
+    for dirpath, dirnames, filenames in tree_walk.walk(repo_path, followlinks=False):
         dirnames[:] = [d for d in dirnames if d not in IGNORED_DIRS]
         current_dir = Path(dirpath)
         if any(root in current_dir.parents or root == current_dir for root in nested_git_roots):
