@@ -16,6 +16,8 @@ import sys
 from pathlib import Path
 
 args = sys.argv[1:]
+if "--src" in args and args.index("--src") + 1 == len(args):
+    sys.exit("--src needs a directory: the src/ of another checkout")
 src = Path(args[args.index("--src") + 1]) if "--src" in args else Path(__file__).resolve().parents[2] / "src"
 sys.path.insert(0, str(src))
 from aletheore.endpoints import map_api_endpoints
