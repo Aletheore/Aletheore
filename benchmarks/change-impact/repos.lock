@@ -1,0 +1,3 @@
+flask https://github.com/pallets/flask.git 49943b5a94413a530761350f04e896f76e8d620e
+requests https://github.com/psf/requests.git 76dfda3dbbe33933fa68700320ad889a3b97aa6a
+cobra https://github.com/spf13/cobra.git adbc8813901bba65827259daa8e22ff94ec1f30e
