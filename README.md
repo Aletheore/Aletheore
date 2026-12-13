@@ -132,14 +132,17 @@ Run a scan first. Replace the example paths and symbol with names from your repo
 | Who imports this file, directly or indirectly? | `aletheore dependents src/example.py` |
 | Where is this symbol referenced? | `aletheore usages parse_config` |
 | Which tests are related to this file? | `aletheore tests-for src/example.py` |
+| Which tests should I run for my change? | `aletheore tests-for --since main` |
 | Which files change frequently? | `aletheore query hotspots` |
 | Who has contributed to a file? | `aletheore query ownership src/example.py` |
 | Which endpoints are mapped? | `aletheore query endpoints` |
 | Which secret findings need review? | `aletheore query secrets` |
 | Are there circular imports? | `aletheore cycles` |
 
-`dependents` follows resolved import edges. `tests-for` identifies candidates from import
-relationships and naming conventions; it does not execute tests or establish coverage.
+`dependents` follows resolved import edges. `tests-for` combines three signals - import relationships, naming
+conventions, and a depth-limited path over resolved call edges - and labels every answer with the signal that
+found each test file; it does not execute tests or establish coverage. `tests-for --since REF` selects the tests
+for every file changed since a git ref, each labelled with the files that pulled it in.
 Ownership reflects Git history, rather than an assignment of responsibility.
 Use `aletheore query` to list available query kinds and `aletheore COMMAND --help` for options.
 

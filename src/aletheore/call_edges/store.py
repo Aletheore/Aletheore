@@ -13,6 +13,13 @@ _EXT_LANG = {".py": "python", ".go": "go", ".ts": "typescript", ".tsx": "typescr
 _CONF = {"resolved": 0, "inferred": 1}
 
 
+def language_for(path: str) -> str | None:
+    """The call-edge language for a repository path, or None when no extractor handles that suffix."""
+    from pathlib import PurePosixPath
+
+    return _EXT_LANG.get(PurePosixPath(path).suffix.lower())
+
+
 def map_call_graph(repo_path: Path, ignored_paths: list[str] | None = None) -> dict:
     """Resolved call edges for every supported language present in the repo.
 
@@ -48,7 +55,8 @@ def map_call_graph(repo_path: Path, ignored_paths: list[str] | None = None) -> d
         "files": files,
         "edges": edges,
         "truncated": truncated,
-        "stats": {"call_sites": graph.call_sites, "edges": len(graph.edges), "external": graph.external, "unresolved": graph.unresolved},
+        "stats": {"call_sites": graph.call_sites, "edges": len(graph.edges), "external": graph.external, "unresolved": graph.unresolved,
+                  "by_language": graph.by_language},
         # a language whose extraction raised has no edges here: say so, so its absence is not read as "nothing calls anything"
         **({"failed_languages": sorted(graph.failed_languages)} if graph.failed_languages else {}),
     }

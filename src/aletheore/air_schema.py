@@ -138,6 +138,7 @@ _MODULE = _obj(
 # them stays valid, and readers use .get() with the default the field's absence implies.
 _UNREADABLE_FILE = _obj({"path": _STR, "reason": _STR})
 _NULLABLE_STR: dict = {"type": ["string", "null"]}
+_NULLABLE_BOOL: dict = {"type": ["boolean", "null"]}
 # Both dependency checks report which manifests they covered. manifest_dirs is only present
 # when a manifest sits below the root; unreadable_manifest_dirs only when one could not be read.
 _DEPENDENCY_CHECK_OPTIONAL = {
@@ -173,6 +174,8 @@ AIR_JSON_SCHEMA: dict = {
         # Problems found in .aletheore.json while scanning, as readable sentences.
         "config_warnings": _arr(_STR),
         "scanned_at": _STR,
+        # The commit the scan describes and whether the working tree had edits on top of it; null when git cannot say.
+        "scan_state": _obj({"commit": _NULLABLE_STR, "dirty": _NULLABLE_BOOL}),
         "repo_path": _STR,
         "repository": _with_optional(_obj(
             {
