@@ -60,3 +60,8 @@ body.collapsed .bottom{left:calc(168px + (100vw - 168px) / 2);max-width:calc(100
 .lane-label{position:absolute;left:0;color:var(--mute);font-size:12px;letter-spacing:.02em}
 .card.file .t{padding-top:8px}
 .card.file .b{gap:4px;padding-bottom:8px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:#fff}
+.seg button{border:0;background:transparent;padding:5px 11px;font:inherit;font-size:12px;color:var(--mute);cursor:pointer;border-right:1px solid var(--line)}
+.seg button:last-child{border-right:0}.seg button:hover{color:var(--ink)}
+.seg button.on{background:var(--accent);color:#fff}
+#lensnote{font-size:12px;color:var(--mute)}

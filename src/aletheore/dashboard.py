@@ -17,7 +17,7 @@ from aletheore.evidence import (
 )
 from aletheore.history import list_snapshots
 from aletheore.map_detail import DIRECTIONS, SourceError, node_detail, read_source, subsystem_impact
-from aletheore.map_model import build_map
+from aletheore.map_model import build_map, lens_scores
 from aletheore.mcp_server import build_server, read_evidence
 
 _STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -297,7 +297,14 @@ def build_app(repo_path: Path) -> Starlette:
         evidence, problem = read_scan_for_map()
         if problem:
             return problem
-        return JSONResponse(build_map(evidence, include_tests=request.query_params.get("tests") == "1"))
+        body = build_map(evidence, include_tests=request.query_params.get("tests") == "1")
+        lens = request.query_params.get("lens")
+        if lens:
+            try:
+                body["lens"] = lens_scores(body, lens)
+            except ValueError as exc:
+                return JSONResponse({"error": str(exc)}, status_code=400)
+        return JSONResponse(body)
 
     async def api_impact(request):
         evidence, problem = read_scan_for_map()

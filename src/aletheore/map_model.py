@@ -151,5 +151,32 @@ def build_map(evidence: dict, *, max_nodes: int = 20, include_tests: bool = Fals
             "hidden": len(all_modules) - len(modules),
             "secrets": sum(secrets.values()),
             "endpoints": sum(endpoints.values()),
+            "git_available": bool((evidence.get("git") or {}).get("hotspots")),
         },
     }
+
+
+LENSES = ("risk", "hot", "dead", "endpoints")
+_LENS_FIELD = {"hot": "churn", "dead": "dead", "endpoints": "endpoints"}
+
+
+def _normalise(raw: dict[str, float]) -> dict[str, float]:
+    top = max(raw.values(), default=0.0)
+    return {k: (round(v / top, 3) if top > 0 else 0.0) for k, v in raw.items()}
+
+
+def lens_scores(map_model: dict, lens: str) -> dict:
+    """Score every subsystem 0..1 for one lens so the page can colour by it. Risk blends secrets, churn and dead code;
+    the others are a single signal. `available` is False when the scan lacks the data (no git history for hot)."""
+    if lens not in LENSES:
+        raise ValueError(f"lens must be one of {', '.join(LENSES)}")
+    nodes = map_model["nodes"]
+    if lens == "risk":
+        raw = {n["id"]: n["secrets"] * 6 + n["churn"] / 150 + n["dead"] * 0.6 for n in nodes}
+    else:
+        raw = {n["id"]: float(n[_LENS_FIELD[lens]]) for n in nodes}
+    result = {"name": lens, "scores": _normalise(raw), "available": True}
+    if lens == "hot" and not (map_model.get("totals") or {}).get("git_available", True):
+        result.update(available=False, reason="No git history in this scan, so churn is unknown.",
+                      scores={k: 0.0 for k in raw})
+    return result

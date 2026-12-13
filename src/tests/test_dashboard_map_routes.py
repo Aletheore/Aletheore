@@ -176,3 +176,20 @@ def test_api_source_refuses_unscanned_and_traversal_paths(tmp_path):
     assert client.get("/api/source", params={"path": "notes.txt"}).status_code == 400
     assert client.get("/api/source", params={"path": "../secret"}).status_code == 400
     assert client.get("/api/source", params={"path": "/etc/passwd"}).status_code == 400
+
+
+def test_api_map_includes_lens_scores_when_asked_and_rejects_unknown_lens(tmp_path):
+    client = TestClient(build_app(make_repo_with_evidence(tmp_path)), base_url="http://127.0.0.1")
+
+    body = client.get("/api/map", params={"lens": "hot"}).json()
+    assert body["lens"]["name"] == "hot" and set(body["lens"]["scores"]) == {n["id"] for n in body["nodes"]}
+    assert "lens" not in client.get("/api/map").json()
+    assert client.get("/api/map", params={"lens": "vibes"}).status_code == 400
+
+
+def test_map_page_offers_the_four_lenses(tmp_path):
+    client = TestClient(build_app(make_repo_with_evidence(tmp_path)), base_url="http://127.0.0.1")
+    html = client.get("/").text
+    for lens in ("risk", "hot", "dead", "endpoints"):
+        assert f'data-lens="{lens}"' in html
+    assert "semgrep" not in html.lower() and "bearer" not in html.lower()

@@ -143,3 +143,53 @@ def test_include_tests_shows_them_again():
 def test_a_dir_that_merely_ends_in_tests_is_not_hidden():
     result = build_map(make_evidence([("app/Contests/x.py", 1), ("app/Protests/y.py", 1)]))
     assert result["totals"]["files"] == 2
+
+
+import pytest
+
+from aletheore.map_model import LENSES, lens_scores
+
+
+def lens_map(**over):
+    node = lambda i, **kw: {"id": i, "files": 4, "secrets": 0, "churn": 0, "dead": 0, "endpoints": 0, **kw}
+    return {
+        "nodes": [node("a", secrets=1), node("b", churn=300), node("c", dead=2, endpoints=5), node("d")],
+        "totals": {"git_available": True, **over},
+    }
+
+
+def test_risk_lens_weights_secrets_over_churn():
+    scores = lens_scores(lens_map(), "risk")["scores"]
+    assert scores["a"] > scores["b"] > scores["d"]
+    assert max(scores.values()) == 1.0
+
+
+def test_each_lens_scores_its_own_signal():
+    assert lens_scores(lens_map(), "hot")["scores"]["b"] == 1.0
+    assert lens_scores(lens_map(), "hot")["scores"]["a"] == 0.0
+    assert lens_scores(lens_map(), "dead")["scores"]["c"] == 1.0
+    assert lens_scores(lens_map(), "endpoints")["scores"]["c"] == 1.0
+
+
+def test_all_zero_scores_when_no_signal():
+    empty = {"nodes": [{"id": "x", "files": 1, "secrets": 0, "churn": 0, "dead": 0, "endpoints": 0}], "totals": {"git_available": True}}
+    result = lens_scores(empty, "risk")
+    assert result["scores"] == {"x": 0.0} and result["available"] is True
+
+
+def test_unknown_lens_raises():
+    with pytest.raises(ValueError, match="lens"):
+        lens_scores(lens_map(), "vibes")
+    assert set(LENSES) == {"risk", "hot", "dead", "endpoints"}
+
+
+def test_hot_lens_unavailable_without_git_returns_reason():
+    result = lens_scores(lens_map(git_available=False), "hot")
+    assert result["available"] is False and "git" in result["reason"].lower()
+    assert all(v == 0.0 for v in result["scores"].values())
+
+
+def test_totals_report_whether_git_history_exists():
+    assert build_map(make_evidence(THREE_DIRS))["totals"]["git_available"] is False
+    with_git = make_evidence(THREE_DIRS, hotspots=[("src/aletheore/cli.py", 3)])
+    assert build_map(with_git)["totals"]["git_available"] is True

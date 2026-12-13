@@ -15,7 +15,7 @@
   };
 
   const state = {
-    data: null, selected: null, mode: "breaks", impact: null, showTests: store.get("map.tests") === "1",
+    data: null, selected: null, lens: store.get("map.lens") || "risk", mode: "breaks", impact: null, showTests: store.get("map.tests") === "1",
     view: "map",            // "map" | "files"
     detail: null,           // /api/node for the selected subsystem
     file: null, fn: null, line: null, source: null,
@@ -71,6 +71,25 @@
       (dim ? "" : `<text class="elab" x="${(x1 + x2) / 2}" y="${(y1 + y2) / 2 - 4}" text-anchor="middle">${e.n} imports</text>`);
   }
 
+  const LENS_LABEL = { risk: "Risk", hot: "Hotspots", dead: "Dead code", endpoints: "Endpoints" };
+  const LENS_HUE = { risk: "217,45,75", hot: "217,119,6", dead: "100,116,139", endpoints: "37,99,235" };
+
+  function lensScore(id) {
+    const lens = state.data && state.data.lens;
+    return lens && lens.available ? lens.scores[id] || 0 : 0;
+  }
+
+  function lensColor(id) {
+    const t = lensScore(id);
+    return t <= 0 ? "#c9ced8" : `rgba(${LENS_HUE[state.lens]},${(0.3 + 0.7 * t).toFixed(2)})`;
+  }
+
+  function renderLens() {
+    document.querySelectorAll("#lens button").forEach((b) => b.classList.toggle("on", b.dataset.lens === state.lens));
+    const lens = state.data && state.data.lens;
+    $("#lensnote").textContent = lens && !lens.available ? lens.reason : "";
+  }
+
   function renderMap() {
     const stage = $("#stage"), data = state.data;
     if (!data.nodes.length) {
@@ -92,7 +111,7 @@
       const hit = result && result.distance[n.id] !== undefined;
       const fade = result && !hit && n.id !== state.selected;
       html += `<div class="card${state.selected === n.id ? " sel" : ""}${hit ? " hit" : ""}${fade ? " fade" : ""}" style="left:${p.x}px;top:${p.y}px" data-id="${esc(n.id)}">` +
-        `<span class="bar"></span><div class="t">${esc(n.name)}<small>${n.files} files</small></div>` +
+        `<span class="bar" style="background:${lensColor(n.id)}"></span><div class="t">${esc(n.name)}<small>${n.files} files</small></div>` +
         `<div class="p">${esc(n.path)}</div><div class="b">${hit ? `<span class="tag r">${result.distance[n.id] === 1 ? "direct" : result.distance[n.id] + " hops"}</span>` : ""}${badges(n)}</div></div>`;
     });
     stage.innerHTML = html;
@@ -312,6 +331,7 @@
     if (!state.data) return;
     if (state.view === "files") renderFiles(); else renderMap();
     renderCrumbs();
+    renderLens();
     renderPanel();
     renderBar();
   }
@@ -399,7 +419,7 @@
     const stage = $("#stage");
     let data;
     try {
-      data = await getJson("/api/map" + testsQuery(true));
+      data = await getJson("/api/map?lens=" + encodeURIComponent(state.lens) + testsQuery(false));
     } catch (e) {
       state.data = null;
       stage.style.width = stage.style.height = "auto";
@@ -441,6 +461,9 @@
     }
   });
   const testsBox = $("#tests");
+  document.querySelectorAll("#lens button").forEach((b) => {
+    b.onclick = () => { state.lens = b.dataset.lens; store.set("map.lens", state.lens); load(); };
+  });
   testsBox.checked = state.showTests;
   testsBox.onchange = () => { state.showTests = testsBox.checked; store.set("map.tests", state.showTests ? "1" : "0"); load(); };
   setPanel(store.get("map.panel") === "collapsed");
