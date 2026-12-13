@@ -6303,7 +6303,7 @@ def map_api_endpoints(
         if php_source is None or not (b"Webman" in php_source or b"support\\Route" in php_source):
             continue
         cross_file_mount_defining_files.add(_rel(repo_path, path))
-        if path.name == "route.php" and b"Route::group" in php_source and b"__DIR__" in php_source:
+        if path.name == "route.php" and b"Route::group" in php_source and (b"__DIR__" in php_source or b"base_path" in php_source):
             found_mounts = webman_require_mounts(php_source.decode(errors="replace"), _rel(repo_path, path))
             for required, prefixes in found_mounts.items():
                 mounted = webman_mounts.setdefault(required, [])

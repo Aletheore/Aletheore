@@ -78,20 +78,30 @@ _WEBMAN_REQUIRE_GROUP = re.compile(
     r"""(?:function\s*&?\s*\([^)]*\)\s*(?:use\s*\([^)]*\)\s*)?""" + _WEBMAN_RETURN_TYPE
     + r"""\{(?P<body>(?:\s*(?:require|include)(?:_once)?\b[^;{}]*;)+)\s*\}"""
     r"""|fn\s*&?\s*\([^)]*\)\s*""" + _WEBMAN_RETURN_TYPE
-    + r"""=>\s*(?P<arrow>(?:require|include)(?:_once)?\b(?:[^;{}()]|\([^;{}()]*\))*)\))"""
+    + r"""=>\s*(?P<arrow>(?:require|include)(?:_once)?\b(?:[^;{}()]|\((?:[^;{}()]|\([^;{}()]*\))*\))*)\))"""
 )
-_WEBMAN_REQUIRED_FILE = re.compile(r"""__DIR__\s*\.\s*(['"])([^'"]+)\1""")
+# `__DIR__ . '<path>'`, `dirname(__DIR__) . '<path>'` or `base_path('<path>')`
+_WEBMAN_REQUIRED_FILE = re.compile(
+    r"""(?:(?P<up>dirname\(\s*)?__DIR__(?(up)\s*\))\s*\.\s*|(?P<root>base_path)\(\s*)(['"])(?P<path>[^'"]+)\3"""
+)
 
 
 def webman_require_mounts(text: str, rel_path: str) -> dict[str, list[str]]:
     """required route file (repo-relative) -> prefixes, from `Route::group('/admin', function () { require __DIR__ . '/../app/admin/route.php'; })`:
     how a webman route file written apart from its group gets the group's prefix. Only a group whose body is nothing but such requires.
-    A file required by several groups is mounted under each of their prefixes."""
+    A file required by several groups is mounted under each of their prefixes. `base_path()` is the project root, the parent of
+    the `config/` directory that holds the route file; in a plugin's `config/` it is not known here, so that require is skipped."""
     base = posixpath.dirname(rel_path)
     mounts: dict[str, list[str]] = {}
     for m in _WEBMAN_REQUIRE_GROUP.finditer(_blank_comments(text)):
         for required in _WEBMAN_REQUIRED_FILE.finditer(m.group("body") or m.group("arrow")):
-            prefixes = mounts.setdefault(posixpath.normpath(posixpath.join(base, required.group(2).lstrip("/"))), [])
+            if required.group("root"):
+                if posixpath.basename(base) != "config" or "plugin" in base.split("/"):
+                    continue
+                directory = posixpath.dirname(base)
+            else:
+                directory = posixpath.dirname(base) if required.group("up") else base
+            prefixes = mounts.setdefault(posixpath.normpath(posixpath.join(directory, required.group("path").lstrip("/"))), [])
             if m.group("prefix") not in prefixes:
                 prefixes.append(m.group("prefix"))
     return mounts
