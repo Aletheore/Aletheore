@@ -1,0 +1,8 @@
+click https://github.com/pallets/click.git 656c391b60c93f2cb052967f7e9c66a8d678900d
+rich https://github.com/Textualize/rich.git 3a109ccdffe5b2d0e30684a304fbd388e99ce57b
+httpx https://github.com/encode/httpx.git e347fb5e93b91f7cf63a575f595f33db8d90fe20
+gin https://github.com/gin-gonic/gin.git eb4d4b52e5a0cf794e915ac2a62f0b0e3c631fa8
+express https://github.com/expressjs/express.git 43fca52d28a422c8be48fd489cbd4f2d6152bab6
+axios https://github.com/axios/axios.git 26fd9fd43a0c8690341a4254abcd60649c27e9c2
+sinatra https://github.com/sinatra/sinatra.git 2e3f79139154b8bfdaad7ad516f35dcb0e70446a
+fastify https://github.com/fastify/fastify.git 237b5e77cbffb1f1ff74a32ff03fe135cc6401a9

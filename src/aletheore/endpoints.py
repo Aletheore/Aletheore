@@ -6,7 +6,7 @@ from tree_sitter import Node, Parser
 
 from aletheore.route_rules import RULES, extract_with_rules
 from aletheore.contract_routes import extract_openapi_routes, is_contract_file
-from aletheore.convention_routes import extract_cakephp_routes, extract_vapor_route_table, extract_yii2_routes
+from aletheore.convention_routes import extract_cakephp_routes, extract_thinkphp_routes, extract_vapor_route_table, extract_yii2_routes
 from aletheore.more_text_routes import _BY_SUFFIX as _MORE_ROUTE_SUFFIXES, extract_more_routes, volt_routes, yesod_routes, zotonic_routes
 from aletheore.text_routes import (extract_cpp_routes, extract_dart_shelf, extract_groovy_ratpack, extract_alchemy_routes, extract_cutelyst_routes, extract_dotnet_attribute_routes, extract_frappe_routes, extract_kara_routes,
                                    extract_nutz_routes, extract_xitrum_routes, extract_rapidoid_routes, extract_scala_dsl_routes,
@@ -1359,6 +1359,22 @@ def _js_object_pairs(obj: Node, source: bytes) -> dict[str, Node]:
 _HTTP_VERB_NAMES = {"GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"}
 
 
+def _thinkphp_app(path: Path, multi_app_projects: dict[Path, bool]) -> str | None:
+    """The application a ThinkPHP route file belongs to: `app/<name>/route/*.php` in a project whose composer.json requires
+    topthink/think-multi-app, which serves every application under its own name (`/<name>/..`)."""
+    app_dir = path.parent.parent
+    if path.parent.name != "route" or app_dir.parent.name != "app":
+        return None
+    project = app_dir.parent.parent
+    if project not in multi_app_projects:
+        try:
+            required = json.loads((project / "composer.json").read_text(encoding="utf-8", errors="ignore")).get("require")
+        except (OSError, ValueError, AttributeError):
+            required = None
+        multi_app_projects[project] = isinstance(required, dict) and "topthink/think-multi-app" in required
+    return app_dir.name if multi_app_projects[project] else None
+
+
 def _repo_depends_on_hapi(repo_path: Path) -> bool:
     """A package.json at the repository root (or one folder down) that depends on hapi."""
     for package_json in [repo_path / "package.json", *sorted(repo_path.glob("*/package.json"))]:
@@ -1813,13 +1829,33 @@ def _extract_express_routes(root: Node, source: bytes, rel_path: str) -> list[di
     return entries
 
 
+_GO_STRING_LITERALS = ("interpreted_string_literal", "raw_string_literal")
+_GO_ESCAPE_RE = re.compile(rb'''\\(?:[abfnrtv\\"]|[0-7]{3}|x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8})''')
+_GO_LONE_BYTE_RE = re.compile("[\udc80-\udcff]")  # a byte `decode(errors="surrogateescape")` could not read as UTF-8
+_GO_SIMPLE_ESCAPES = {b"a": b"\a", b"b": b"\b", b"f": b"\f", b"n": b"\n", b"r": b"\r", b"t": b"\t", b"v": b"\v", b"\\": b"\\", b'"': b'"'}
+
+
+def _go_unescape(match: re.Match) -> bytes:
+    body = match.group(0)[1:]
+    if body in _GO_SIMPLE_ESCAPES:
+        return _GO_SIMPLE_ESCAPES[body]
+    value = int(body, 8) if body[:1].isdigit() else int(body[1:], 16)
+    if body[:1] in b"uU":  # a code point; `\x41` and `\101` are one byte each. Go rejects a surrogate half or one above U+10FFFF
+        return chr(value).encode("utf-8") if value <= 0x10FFFF and not 0xD800 <= value <= 0xDFFF else match.group(0)
+    return bytes([value]) if value <= 0xFF else match.group(0)
+
+
 def _go_string_literal_text(node: Node, source: bytes) -> str:
-    content = next(
-        (c for c in node.children if c.type == "interpreted_string_literal_content"), None
-    )
-    if content is None:
-        return ""
-    return source[content.start_byte : content.end_byte].decode(errors="replace")
+    """The value of a Go string literal, as Go reads it: a raw string (in backticks) as written, without its carriage
+    returns, and an interpreted string with its escapes decoded. In either, a byte that is not part of UTF-8 (`"\xff"`) is
+    percent-encoded, `%FF`, as a request for that path sends it: a Python string cannot hold the byte, and `\xff` would
+    read the same as a Go `"\\xff"`."""
+    inner = source[node.start_byte + 1 : node.end_byte - 1]
+    if node.type == "raw_string_literal":
+        value = inner.replace(b"\r", b"")
+    else:
+        value = _GO_ESCAPE_RE.sub(_go_unescape, inner)
+    return _GO_LONE_BYTE_RE.sub(lambda m: f"%{ord(m.group(0)) - 0xDC00:02X}", value.decode(errors="surrogateescape"))
 
 
 def _split_go_pattern(raw_path: str) -> tuple[str, str]:
@@ -1827,6 +1863,21 @@ def _split_go_pattern(raw_path: str) -> tuple[str, str]:
     if len(parts) == 2 and parts[0] in _HTTP_METHODS:
         return parts[0], parts[1]
     return "ANY", raw_path
+
+
+_GO_HTTP_METHOD_CONSTANTS = {"MethodGet": "GET", "MethodHead": "HEAD", "MethodPost": "POST", "MethodPut": "PUT", "MethodPatch": "PATCH",
+                             "MethodDelete": "DELETE", "MethodConnect": "CONNECT", "MethodOptions": "OPTIONS", "MethodTrace": "TRACE"}
+
+
+def _go_http_method(node: Node, source: bytes) -> str | None:
+    """The HTTP method an argument names: a string literal (`"GET"`) or a net/http constant (`http.MethodGet`), else None."""
+    if node.type == "interpreted_string_literal":
+        return _go_string_literal_text(node, source).upper() or None
+    if node.type == "selector_expression":
+        operand, field = node.child_by_field_name("operand"), node.child_by_field_name("field")
+        if operand is not None and field is not None and source[operand.start_byte : operand.end_byte] == b"http":
+            return _GO_HTTP_METHOD_CONSTANTS.get(source[field.start_byte : field.end_byte].decode(errors="replace"))
+    return None
 
 
 def _go_is_wrapped_by_methods_chain(call_node: Node, source: bytes) -> bool:
@@ -1878,10 +1929,10 @@ def _go_mux_methods_path(call: Node, field_name: str, source: bytes, rel_path: s
         return False
     path_args = path_call.child_by_field_name("arguments")
     method_args = methods_call.child_by_field_name("arguments")
-    if path_args is None or method_args is None or not path_args.named_children or path_args.named_children[0].type != "interpreted_string_literal":
+    if path_args is None or method_args is None or not path_args.named_children or path_args.named_children[0].type not in _GO_STRING_LITERALS:
         return False
     path = _go_string_literal_text(path_args.named_children[0], source)
-    methods = [_go_string_literal_text(a, source).upper() for a in method_args.named_children if a.type == "interpreted_string_literal"]
+    methods = [method for a in method_args.named_children if (method := _go_http_method(a, source))]
     for method in methods:
         entries.append({"method": method, "path": path, "framework": "gorilla_mux", "file": rel_path, "line": call.start_point[0] + 1,
                         "handler": "unknown", "unresolved": False, "note": None})
@@ -1925,7 +1976,7 @@ def _extract_go_net_http_routes(root: Node, source: bytes, rel_path: str) -> lis
                                     inner_named = inner_args.named_children
                                     if (
                                         inner_named
-                                        and inner_named[0].type == "interpreted_string_literal"
+                                        and inner_named[0].type in _GO_STRING_LITERALS
                                     ):
                                         raw_path = _go_string_literal_text(inner_named[0], source)
                                         _, path = _split_go_pattern(raw_path)
@@ -1939,9 +1990,9 @@ def _extract_go_net_http_routes(root: Node, source: bytes, rel_path: str) -> lis
                                             else "gorilla_mux"
                                         )
                                         methods = [
-                                            _go_string_literal_text(a, source).upper()
+                                            method
                                             for a in outer_args.named_children
-                                            if a.type == "interpreted_string_literal"
+                                            if (method := _go_http_method(a, source))
                                         ]
                                         line = inner.start_point[0] + 1
                                         for method in methods:
@@ -1962,7 +2013,7 @@ def _extract_go_net_http_routes(root: Node, source: bytes, rel_path: str) -> lis
                         args = n.child_by_field_name("arguments")
                         if args is not None:
                             named = args.named_children
-                            if named and named[0].type == "interpreted_string_literal":
+                            if named and named[0].type in _GO_STRING_LITERALS:
                                 path = _go_string_literal_text(named[0], source)
                                 entries.append(
                                     {
@@ -1983,8 +2034,8 @@ def _extract_go_net_http_routes(root: Node, source: bytes, rel_path: str) -> lis
                             if args is not None:
                                 named = args.named_children
                                 # `Handle("GET", "/p", h)`: net/http's second argument is a handler, never a string
-                                if named and named[0].type == "interpreted_string_literal" and not (
-                                    len(named) > 1 and named[1].type == "interpreted_string_literal"
+                                if named and named[0].type in _GO_STRING_LITERALS and not (
+                                    len(named) > 1 and named[1].type in _GO_STRING_LITERALS
                                 ):
                                     raw_path = _go_string_literal_text(named[0], source)
                                     method, path = _split_go_pattern(raw_path)
@@ -2096,7 +2147,7 @@ def _gin_group_prefix_bindings(root: Node, source: bytes) -> dict[tuple[int, str
         if args is None:
             continue
         arg_named = args.named_children
-        if not arg_named or arg_named[0].type != "interpreted_string_literal":
+        if not arg_named or arg_named[0].type not in _GO_STRING_LITERALS:
             continue
         prefix_literal = _go_string_literal_text(arg_named[0], source)
         receiver_name = source[operand.start_byte : operand.end_byte].decode(errors="replace")
@@ -2147,7 +2198,7 @@ def _go_chi_route_prefix(node: Node, source: bytes) -> str:
                     field is not None
                     and source[field.start_byte : field.end_byte].decode(errors="replace") == "Route"
                     and named
-                    and named[0].type == "interpreted_string_literal"
+                    and named[0].type in _GO_STRING_LITERALS
                     and named[-1].id == current.id
                 ):
                     parts.append(_go_string_literal_text(named[0], source))
@@ -2177,15 +2228,15 @@ def _extract_go_framework_routes(root: Node, source: bytes, rel_path: str, frame
             continue  # `http.HandleFunc(...)` is net/http's own matcher's
         named = args.named_children
         method = verbs.get(name)
-        if framework == "httprouter" and name in ("Handle", "Handler", "HandlerFunc") and len(named) >= 3 and named[0].type == "interpreted_string_literal":
-            method = _go_string_literal_text(named[0], source).upper() or None
+        if framework == "httprouter" and name in ("Handle", "Handler", "HandlerFunc") and len(named) >= 3 and (given := _go_http_method(named[0], source)):
+            method = given
             named = named[1:]
         elif framework == "httprouter" and name in ("Handler", "HandlerFunc"):
             method = None  # `Handler(method, path, h)` needs the method first
-        if framework == "chi" and name == "Method" and len(named) >= 3 and named[0].type == "interpreted_string_literal":
-            method = _go_string_literal_text(named[0], source).upper() or None
+        if framework == "chi" and name in ("Method", "MethodFunc") and len(named) >= 3 and (given := _go_http_method(named[0], source)):
+            method = given
             named = named[1:]
-        if method is None or not named or named[0].type != "interpreted_string_literal":
+        if method is None or not named or named[0].type not in _GO_STRING_LITERALS:
             continue
         path = _go_string_literal_text(named[0], source)
         if framework == "chi":
@@ -2212,6 +2263,121 @@ def _extract_go_framework_routes(root: Node, source: bytes, rel_path: str, frame
     return entries
 
 
+_GO_JSON_ESCAPE_RE = re.compile(r'\\(?:["\\bfnrt]|u(?![dD][89a-fA-F])[0-9a-fA-F]{4})')
+
+
+def _extract_go_zero_routes(root: Node, source: bytes, rel_path: str) -> list[dict]:
+    """Routes of go-zero: the `rest.Route{Method: .., Path: .., Handler: ..}` literals a file passes to `AddRoute` /
+    `AddRoutes` (goctl writes them to `routes.go` from the `.api` file), under the `rest.WithPrefix("/v1")` of that call."""
+    def text(node: Node) -> str:
+        return source[node.start_byte : node.end_byte].decode(errors="replace")
+
+    def literal(node: Node) -> str | None:
+        if node.type == "raw_string_literal":
+            return text(node)[1:-1]
+        if node.type != "interpreted_string_literal":
+            return None
+        # decoded only when every escape is one Go and JSON read alike (`\"`, `\\`, `\n`, `\u00e9`); with any other the value is not
+        # read: Go's own (`\x41`, `\a`), and JSON's that Go rejects (`\/`, half of a surrogate pair)
+        if "\\" in _GO_JSON_ESCAPE_RE.sub("", text(node)):
+            return None
+        return json.loads(text(node), strict=False)
+
+    rest = None  # the name this file gives the `rest` package: an import can rename it
+    for n in _walk_tree(root):
+        path_node = n.child_by_field_name("path") if n.type == "import_spec" else None
+        if path_node is not None and (literal(path_node) or "").endswith("/go-zero/rest"):
+            name = n.child_by_field_name("name")
+            rest = text(name) if name is not None else "rest"
+    if rest is None:
+        return []
+
+    def rest_member(node: Node | None, package_field: str, name_field: str) -> str | None:
+        package = node.child_by_field_name(package_field) if node is not None else None
+        name = node.child_by_field_name(name_field) if node is not None else None
+        return text(name) if package is not None and name is not None and text(package) == rest else None
+
+    def registration(node: Node) -> Node | None:
+        """The `AddRoute` / `AddRoutes` call the literal is an argument of, through `rest.WithMiddlewares(ms, routes...)`
+        and, for a `rest.Route{..}` written out as an element, through its `[]rest.Route{..}`."""
+        current = node.parent
+        while current is not None and current.type in ("argument_list", "variadic_argument", "call_expression",
+                                                       "literal_element", "literal_value", "composite_literal"):
+            func = current.child_by_field_name("function") if current.type == "call_expression" else None
+            if func is not None and func.type == "selector_expression":
+                if text(func.child_by_field_name("field")) in ("AddRoute", "AddRoutes"):
+                    return current
+                if rest_member(func, "operand", "field") not in ("WithMiddleware", "WithMiddlewares"):
+                    return None
+            elif func is not None:
+                return None
+            current = current.parent
+        return None
+
+    entries: list[dict] = []
+    for n in _walk_tree(root):
+        type_node = n.child_by_field_name("type") if n.type == "composite_literal" else None
+        body = n.child_by_field_name("body") if type_node is not None else None
+        if body is None:
+            continue
+        if type_node.type == "slice_type" and rest_member(type_node.child_by_field_name("element"), "package", "name") == "Route":
+            # `[]rest.Route{{..}, {..}}`; an element written `rest.Route{..}` is a literal of its own, met later in this walk
+            routes = [c.named_children[0] for c in body.named_children
+                      if c.type == "literal_element" and c.named_children and c.named_children[0].type == "literal_value"]
+        elif rest_member(type_node, "package", "name") == "Route":
+            routes = [body]
+        else:
+            continue
+        call = registration(n)
+        notes: list[str] = []
+        prefix = ""
+        if call is None:
+            notes.append("not passed to AddRoute / AddRoutes where it is written: a rest.WithPrefix of that call is not read")
+        else:
+            for option in call.child_by_field_name("arguments").named_children:
+                if option.type == "call_expression" and rest_member(option.child_by_field_name("function"), "operand", "field") == "WithPrefix":
+                    args = option.child_by_field_name("arguments").named_children
+                    group = literal(args[0]) if args else None
+                    if group is None:
+                        notes.append("the rest.WithPrefix argument is not a string literal")
+                    else:
+                        prefix = group
+        for route in routes:
+            fields = {}
+            for keyed in route.named_children:
+                key, value = keyed.child_by_field_name("key"), keyed.child_by_field_name("value")
+                if keyed.type == "keyed_element" and key is not None and value is not None and value.named_children:
+                    fields[text(key)] = value.named_children[0]
+            path = literal(fields["Path"]) if "Path" in fields else None
+            if path is None:
+                continue  # a path that is not a string literal is not listed, as in the Gin reader
+            method_node = fields.get("Method")
+            method = None
+            if method_node is not None and method_node.type == "selector_expression":
+                method = _GO_HTTP_METHOD_CONSTANTS.get(text(method_node.child_by_field_name("field")))
+            elif method_node is not None and literal(method_node):
+                method = literal(method_node).upper()
+            handler = fields.get("Handler")
+            if handler is not None and handler.type == "call_expression":  # `user.LoginHandler(serverCtx)` returns the handler
+                handler = handler.child_by_field_name("function")
+            route_notes = notes if method is not None else [*notes, "the Method is not a net/http constant or a string literal"]
+            if prefix:  # `WithPrefix` joins with Go's path.Join, which also drops a trailing slash
+                path = "/" + "/".join(part for part in f"{prefix}/{path}".split("/") if part)
+            entries.append(
+                {
+                    "method": method,
+                    "path": path,
+                    "framework": "go_zero",
+                    "file": rel_path,
+                    "line": route.start_point[0] + 1,
+                    "handler": text(handler) if handler is not None and handler.type in ("identifier", "selector_expression") else "unknown",
+                    "unresolved": bool(route_notes),
+                    "note": "; ".join(route_notes) or None,
+                }
+            )
+    return entries
+
+
 def _extract_gin_routes(root: Node, source: bytes, rel_path: str) -> list[dict]:
     entries: list[dict] = []
     group_prefixes = _gin_group_prefix_bindings(root, source)
@@ -2233,7 +2399,7 @@ def _extract_gin_routes(root: Node, source: bytes, rel_path: str) -> list[dict]:
                                     continue
                                 method = _go_string_literal_text(named[0], source).upper()
                                 named = named[1:]
-                            if named and named[0].type == "interpreted_string_literal":
+                            if named and named[0].type in _GO_STRING_LITERALS:
                                 path = _go_string_literal_text(named[0], source)
                                 handler = _go_handler_name(named, source)
                                 operand = func.child_by_field_name("operand")
@@ -2313,7 +2479,7 @@ def _gin_group_argument(node: Node, source: bytes, root: Node, bindings: dict, c
         if field is None or operand is None or source[field.start_byte : field.end_byte].decode(errors="replace") != "Group":
             return None
         named = args.named_children
-        if not named or named[0].type != "interpreted_string_literal":
+        if not named or named[0].type not in _GO_STRING_LITERALS:
             return None
         inner = _gin_group_argument(operand, source, root, bindings, caller, caller_param)
         if inner is None:
@@ -6235,6 +6401,7 @@ def map_api_endpoints(
     # an Express router's paths depend on `use(...)` mounts in other files, so its file is never reused from cache
     cross_file_mount_defining_files |= {file for file, _name in express_prefixes}
     nuxt_project_cache: dict[Path, bool] = {}
+    thinkphp_multi_app_projects: dict[Path, bool] = {}
     hapi_repo = _repo_depends_on_hapi(repo_path)
 
     for path in source_paths:
@@ -6247,6 +6414,8 @@ def map_api_endpoints(
             # a SvelteKit or Nuxt route also depends on package.json, which the file's own hash does not cover
             and not _SVELTEKIT_SERVER.search(rel_path)
             and not _NUXT_SERVER.search(rel_path)
+            # a ThinkPHP route file also depends on the `think` console beside its folder and on composer.json
+            and not (path.suffix == ".php" and path.parent.name == "route")
         ):
             endpoints.extend(unchanged_endpoints[rel_path])
             continue
@@ -6360,6 +6529,8 @@ def map_api_endpoints(
                 endpoints.extend(_apply_gin_registration_prefixes(
                     _extract_gin_routes(tree.root_node, source, rel_path), gin_registration_prefixes.get(rel_path, [])
                 ))
+            if b"go-zero/rest" in source:
+                endpoints.extend(_extract_go_zero_routes(tree.root_node, source, rel_path))
         elif suffix == ".rs":
             source = read_bytes_or_none(path)
             if source is None:
@@ -6449,6 +6620,11 @@ def map_api_endpoints(
                         endpoints.append(endpoint)
             if b"UrlRule" in source:
                 endpoints.extend(extract_yii2_routes(parsers["php"].parse(source).root_node, source, rel_path))
+            # ThinkPHP 5.1 aliases `Route`: the route files of its skeleton import nothing, and are the ones beside the `think` console
+            if b"Route::" in source and (b"think\\facade\\Route" in source or b"think\\Route" in source or (
+                    b"\\Route;" not in source and path.parent.name == "route" and (path.parent.parent / "think").is_file())):
+                endpoints.extend(extract_thinkphp_routes(parsers["php"].parse(source).root_node, source, rel_path,
+                                                         _thinkphp_app(path, thinkphp_multi_app_projects)))
             if b"->resources(" in source or b"->mapAction(" in source or (b"->connect(" in source and b"Cake" in source) or b"CakeDC\\Api" in source:
                 endpoints.extend(extract_cakephp_routes(parsers["php"].parse(source).root_node, source, rel_path))
             if path.name == "Routes.php" or b"CodeIgniter" in source:
