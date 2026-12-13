@@ -180,7 +180,7 @@ def test_all_zero_scores_when_no_signal():
 def test_unknown_lens_raises():
     with pytest.raises(ValueError, match="lens"):
         lens_scores(lens_map(), "vibes")
-    assert set(LENSES) == {"risk", "hot", "dead", "endpoints"}
+    assert set(LENSES) == {"risk", "hot", "dead", "endpoints", "changed"}
 
 
 def test_hot_lens_unavailable_without_git_returns_reason():
@@ -241,3 +241,18 @@ def test_endpoints_lens_unavailable_when_mapping_was_skipped():
     result = lens_scores(model, "endpoints")
     assert result["available"] is False and "skipped" in result["reason"].lower()
     assert lens_scores(lens_map(endpoints_checked=True), "endpoints")["available"] is True
+
+
+def test_changed_lens_scores_by_changed_files_per_subsystem():
+    model = lens_map()
+    model["nodes"][0]["changed"] = 1
+    model["nodes"][2]["changed"] = 4
+    result = lens_scores(model, "changed")
+    assert result["scores"]["c"] == 1.0 and 0 < result["scores"]["a"] < 1 and result["scores"]["d"] == 0.0
+
+
+def test_changed_lens_unavailable_when_nothing_to_compare_with():
+    model = lens_map()
+    model["changes"] = {"unavailable": "no earlier scan"}
+    result = lens_scores(model, "changed")
+    assert result["available"] is False and result["reason"] == "no earlier scan"

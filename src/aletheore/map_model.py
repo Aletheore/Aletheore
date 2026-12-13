@@ -162,8 +162,8 @@ def build_map(evidence: dict, *, max_nodes: int = 20, include_tests: bool = Fals
 MAX_STRONG_EDGES = 60  # past this many links a map is a hairball: the page draws these plus the selection's own
 
 
-LENSES = ("risk", "hot", "dead", "endpoints")
-_LENS_FIELD = {"hot": "churn", "dead": "dead", "endpoints": "endpoints"}
+LENSES = ("risk", "hot", "dead", "endpoints", "changed")
+_LENS_FIELD = {"hot": "churn", "dead": "dead", "endpoints": "endpoints", "changed": "changed"}
 
 
 def _normalise(raw: dict[str, float]) -> dict[str, float]:
@@ -180,11 +180,14 @@ def lens_scores(map_model: dict, lens: str) -> dict:
     if lens == "risk":
         raw = {n["id"]: n["secrets"] * 6 + n["churn"] / 150 + n["dead"] * 0.6 for n in nodes}
     else:
-        raw = {n["id"]: float(n[_LENS_FIELD[lens]]) for n in nodes}
+        raw = {n["id"]: float(n.get(_LENS_FIELD[lens], 0)) for n in nodes}
     result = {"name": lens, "scores": _normalise(raw), "available": True}
     if lens == "endpoints" and not (map_model.get("totals") or {}).get("endpoints_checked", True):
         result.update(available=False, reason="Endpoint mapping was skipped in this scan, so none are known.",
                       scores={k: 0.0 for k in raw})
+    unavailable = (map_model.get("changes") or {}).get("unavailable")
+    if lens == "changed" and unavailable:
+        result.update(available=False, reason=unavailable, scores={k: 0.0 for k in raw})
     if lens == "hot" and not (map_model.get("totals") or {}).get("git_available", True):
         result.update(available=False, reason="No git history in this scan, so churn is unknown.",
                       scores={k: 0.0 for k in raw})

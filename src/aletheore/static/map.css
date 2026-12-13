@@ -89,3 +89,4 @@ body.collapsed .bottom{left:calc(168px + (100vw - 168px) / 2);max-width:calc(100
 .zoombar button:hover{background:#eef3ff}.zoombar span{min-width:40px;text-align:center;font-size:11.5px;color:var(--mute)}
 main{cursor:grab}main.panning{cursor:grabbing;user-select:none}.card{cursor:pointer}
 .prunenote{position:absolute;left:0;bottom:-34px;font-size:12px;color:var(--mute)}
+.searchbox{flex:0 1 380px;min-width:220px}#lensnote{white-space:nowrap}

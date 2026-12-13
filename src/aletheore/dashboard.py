@@ -18,7 +18,8 @@ from aletheore.evidence import (
 from aletheore.history import list_snapshots
 from aletheore.map_detail import DIRECTIONS, SourceError, node_detail, read_source, subsystem_impact
 from aletheore.map_detail import impact as file_function_impact
-from aletheore.map_model import build_map, lens_scores
+from aletheore.map_changes import annotate_detail, changed_since_scan, previous_evidence
+from aletheore.map_model import assign_nodes, build_map, lens_scores
 from aletheore.map_search import search_map
 from aletheore.mcp_server import build_server, read_evidence
 
@@ -301,6 +302,20 @@ def build_app(repo_path: Path) -> Starlette:
             return problem
         body = build_map(evidence, include_tests=request.query_params.get("tests") == "1")
         lens = request.query_params.get("lens")
+        if lens == "changed":
+            changes = changed_since_scan(repo_path, evidence, previous_evidence(repo_path, evidence))
+            if "unavailable" in changes:
+                body["changes"] = {"unavailable": changes["unavailable"]}
+            else:
+                owner = assign_nodes(evidence, include_tests=request.query_params.get("tests") == "1")
+                counts: dict[str, int] = {}
+                for path in changes["files"]:
+                    if path in owner:
+                        counts[owner[path]] = counts.get(owner[path], 0) + 1
+                for node in body["nodes"]:
+                    node["changed"] = counts.get(node["id"], 0)
+                body["changes"] = {"source": changes["source"], "since": changes["since"],
+                                   "files_changed": sum(counts.values()), "functions_changed": sum(len(v) for v in changes["functions"].values())}
         if lens:
             try:
                 body["lens"] = lens_scores(body, lens)
@@ -347,6 +362,10 @@ def build_app(repo_path: Path) -> Starlette:
             )
         except ValueError as exc:
             return JSONResponse({"error": str(exc)}, status_code=400)
+        if request.query_params.get("changes") == "1":
+            changes = changed_since_scan(repo_path, evidence, previous_evidence(repo_path, evidence))
+            if "unavailable" not in changes:
+                annotate_detail(result, changes)
         return JSONResponse(result)
 
     async def api_source(request):

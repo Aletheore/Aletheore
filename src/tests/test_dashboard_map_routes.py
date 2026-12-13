@@ -210,3 +210,27 @@ def test_api_impact_serves_file_and_function_kinds(tmp_path):
     bad = client.get("/api/impact", params={"kind": "file", "id": "no/such.py", "dir": "breaks"})
     assert bad.status_code == 400 and "unknown" in bad.json()["error"]
     assert client.get("/api/impact", params={"kind": "repo", "id": "x", "dir": "breaks"}).status_code == 400
+
+
+def test_changed_lens_compares_with_the_previous_saved_scan(tmp_path):
+    import json
+    from aletheore.history import save_snapshot
+
+    repo = make_repo_with_evidence(tmp_path)
+    current = json.loads((repo / ".aletheore" / "air.json").read_text())
+    older = json.loads(json.dumps(current))
+    older["scanned_at"] = "2026-07-01T12:00:00+00:00"
+    older["repository"]["modules"] = older["repository"]["modules"][1:]  # the first file did not exist yet
+    save_snapshot(older, repo)
+    save_snapshot(current, repo)
+    added = current["repository"]["modules"][0]["path"]
+
+    client = TestClient(build_app(repo), base_url="http://127.0.0.1")
+    body = client.get("/api/map", params={"lens": "changed", "tests": "1"}).json()
+    assert body["changes"]["source"] == "snapshot" and body["changes"]["files_changed"] == 1
+    assert sum(n["changed"] for n in body["nodes"]) == 1
+    assert body["lens"]["available"] is True
+
+    node = next(n["id"] for n in body["nodes"] if n["changed"])
+    detail = client.get("/api/node", params={"id": node, "tests": "1", "changes": "1"}).json()
+    assert {f["path"]: f["change"] for f in detail["files"]}[added] == "added"

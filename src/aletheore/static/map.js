@@ -114,6 +114,7 @@
     hot: "Hotspots = how often the files changed in git history (churn). Darker bar = changed more, so likelier to break again.",
     dead: "Dead code = functions and modules nothing else references. Darker bar = more unused code to remove.",
     endpoints: "Endpoints = HTTP routes the scan found. Darker bar = more of your public surface lives here.",
+    changed: "Changed = files that differ from the previous scan (or, with no earlier scan, uncommitted git changes). Darker bar = more changed files.",
   };
 
   // The lens's own signal leads in its colour; everything else is quiet grey so one lens reads as one thing.
@@ -123,6 +124,7 @@
       hot: [n.churn ? `churn ${n.churn}` : ""],
       dead: [n.dead ? `${n.dead} dead` : ""],
       endpoints: [n.endpoints ? `${n.endpoints} endpoint${n.endpoints > 1 ? "s" : ""}` : ""],
+      changed: [n.changed ? `${n.changed} changed` : ""],
     }[state.lens].filter(Boolean);
     const out = own.map((t) => `<span class="tag lens">${t}</span>`);
     if (!own.length) out.push(`<span class="tag">none</span>`);
@@ -158,8 +160,8 @@
       (!hot ? "" : `<text class="elab" x="${(x1 + x2) / 2}" y="${(y1 + y2) / 2 - 4}" text-anchor="middle">${e.n} imports</text>`);
   }
 
-  const LENS_LABEL = { risk: "Risk", hot: "Hotspots", dead: "Dead code", endpoints: "Endpoints" };
-  const LENS_HUE = { risk: "217,45,75", hot: "217,119,6", dead: "100,116,139", endpoints: "37,99,235" };
+  const LENS_LABEL = { risk: "Risk", hot: "Hotspots", dead: "Dead code", endpoints: "Endpoints", changed: "Changed" };
+  const LENS_HUE = { risk: "217,45,75", hot: "217,119,6", dead: "100,116,139", endpoints: "37,99,235", changed: "22,163,74" };
 
   function lensScore(id) {
     const lens = state.data && state.data.lens;
@@ -174,7 +176,11 @@
   function renderLens() {
     document.querySelectorAll("#lens button").forEach((b) => b.classList.toggle("on", b.dataset.lens === state.lens));
     const lens = state.data && state.data.lens;
-    $("#lensnote").textContent = lens && !lens.available ? lens.reason : "";
+    const ch = state.data && state.data.changes;
+    $("#lensnote").textContent = lens && !lens.available ? lens.reason
+      : state.lens === "changed" && ch && ch.source
+        ? `${ch.files_changed} file${ch.files_changed === 1 ? "" : "s"}${ch.functions_changed ? ` and ${ch.functions_changed} function${ch.functions_changed === 1 ? "" : "s"}` : ""} ${ch.source === "snapshot" ? "changed since the scan of " + String(ch.since).slice(0, 10) : "have uncommitted changes"}`
+        : "";
     const box = $("#lensdesc");
     box.style.display = state.view === "map" ? "" : "none";
     box.querySelector("span").textContent = LENS_HELP[state.lens];
@@ -229,7 +235,7 @@
       `<span class="bar" style="background:${heat(f.churn, maxChurn)}"></span><div class="t">${esc(clip(f.name, 26))}</div>` +
       `<div class="p" style="padding-top:0">${esc(clip(f.path.split("/").slice(0, -1).slice(-2).join("/"), 30))}</div>` +
       `<div class="b" style="padding-top:2px"><span class="tag">${fns} fns</span>${f.churn ? `<span class="tag a">churn ${f.churn}</span>` : ""}` +
-      `${secrets ? `<span class="tag r">${secrets} secret${secrets > 1 ? "s" : ""}</span>` : ""}${other ? `<span class="tag r">${other} finding${other > 1 ? "s" : ""}</span>` : ""}</div></div>`;
+      `${f.change ? `<span class="tag lens">${f.change}</span>` : ""}${secrets ? `<span class="tag r">${secrets} secret${secrets > 1 ? "s" : ""}</span>` : ""}${other ? `<span class="tag r">${other} finding${other > 1 ? "s" : ""}</span>` : ""}</div></div>`;
   }
 
   function fileEdge(a, b, hot) {
@@ -423,9 +429,9 @@
 
   function panelFile(node, file) {
     const funcs = file.funcs.slice(0, 40).map((s, i) =>
-      `<div class="row${activeFn(file) === i ? " on" : ""}" data-fn="${i}"><span class="n">${s.kind === "class" ? "class " : ""}${esc(s.name)}${esc(clip(s.params, 30))}</span><span class="loc">${s.l0}–${s.l1}</span></div>`).join("");
+      `<div class="row${activeFn(file) === i ? " on" : ""}" data-fn="${i}"><span class="n">${s.kind === "class" ? "class " : ""}${esc(s.name)}${esc(clip(s.params, 30))}</span><span class="loc">${s.changed ? '<span class="tag lens">changed</span> ' : ""}${s.l0}–${s.l1}</span></div>`).join("");
     return `<h2>${esc(file.name)}</h2><div class="sub">${esc(file.path)}</div>` +
-      `<div style="margin-bottom:6px"><span class="tag a">churn ${file.churn}</span> <span class="tag">imports ${file.imports}</span> <span class="tag">imported by ${file.imported_by}</span>` +
+      `<div style="margin-bottom:6px">${file.change ? `<span class="tag lens">${file.change}</span> ` : ""}<span class="tag a">churn ${file.churn}</span> <span class="tag">imports ${file.imports}</span> <span class="tag">imported by ${file.imported_by}</span>` +
       ` ${file.owner ? `<span class="tag">owner ${esc(file.owner)}</span>` : `<span class="tag" title="${esc(CONF.unknown[2])}">owner unknown</span>`}</div>` +
       endpointsHtml(file) +
       fileImpactHtml(file) +
@@ -529,7 +535,7 @@
   async function loadDetail(id) {
     const seq = ++detailSeq;
     try {
-      const detail = await getJson(`/api/node?id=${encodeURIComponent(id)}${testsQuery(false)}`);
+      const detail = await getJson(`/api/node?id=${encodeURIComponent(id)}${testsQuery(false)}${state.lens === "changed" ? "&changes=1" : ""}`);
       if (seq !== detailSeq) return;
       state.detail = detail;
     } catch (e) {
@@ -731,7 +737,11 @@
   if (window.ResizeObserver) new ResizeObserver(fit).observe($("#main"));
   setupSearch();
   document.querySelectorAll("#lens button").forEach((b) => {
-    b.onclick = () => { state.lens = b.dataset.lens; store.set("map.lens", state.lens); load(); };
+    b.onclick = async () => {
+      state.lens = b.dataset.lens; store.set("map.lens", state.lens);
+      await load();
+      if (state.selected) loadDetail(state.selected); // file cards carry the change marks only for this lens
+    };
   });
   testsBox.checked = state.showTests;
   testsBox.onchange = () => { state.showTests = testsBox.checked; store.set("map.tests", state.showTests ? "1" : "0"); load(); };
