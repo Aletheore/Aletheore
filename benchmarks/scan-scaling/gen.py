@@ -28,16 +28,20 @@ def _write(path: Path, text: str) -> None:
 def python(root: Path, modules: int, rng: random.Random) -> None:
     for i in range(modules):
         for j in range(FILES):
-            body = "".join(f"from pkg{k}.mod{l} import f{l}\n" for k, l in _targets(rng, modules, i))
-            _write(root / f"pkg{i}" / f"mod{j}.py", body + f"\ndef f{j}():\n    return {j}\n")
+            targets = _targets(rng, modules, i)
+            body = "".join(f"from pkg{k}.mod{l} import f{l} as f{l}_{k}\n" for k, l in targets)
+            calls = "".join(f"    total += f{l}_{k}()\n" for k, l in targets)
+            _write(root / f"pkg{i}" / f"mod{j}.py", body + f"\ndef f{j}():\n    total = {j}\n{calls}    return total\n")
         _write(root / f"pkg{i}" / "__init__.py", "")
 
 
 def _js(root: Path, modules: int, rng: random.Random, ext: str) -> None:
     for i in range(modules):
         for j in range(FILES):
-            body = "".join(f"import {{ f{l} }} from '../m{k}/f{l}';\n" for k, l in _targets(rng, modules, i))
-            _write(root / "src" / f"m{i}" / f"f{j}.{ext}", body + f"export function f{j}() {{ return {j}; }}\n")
+            targets = _targets(rng, modules, i)
+            body = "".join(f"import {{ f{l} as f{l}_{k} }} from '../m{k}/f{l}';\n" for k, l in targets)
+            calls = "".join(f"  total += f{l}_{k}();\n" for k, l in targets)
+            _write(root / "src" / f"m{i}" / f"f{j}.{ext}", body + f"export function f{j}() {{\n  let total = {j};\n{calls}  return total;\n}}\n")
 
 
 def javascript(root: Path, modules: int, rng: random.Random) -> None:
@@ -54,10 +58,11 @@ def typescript(root: Path, modules: int, rng: random.Random) -> None:
 def go(root: Path, modules: int, rng: random.Random) -> None:
     _write(root / "go.mod", "module example.com/app\n\ngo 1.21\n")
     for i in range(modules):
-        imports = "".join(f'\t_ "example.com/app/pkg{k}"\n' for k, _ in _targets(rng, modules, i))
+        targets = _targets(rng, modules, i)
+        imports = "".join(f'\t"example.com/app/pkg{k}"\n' for k in sorted({k for k, _ in targets}))
         for j in range(FILES):
-            head = f"package pkg{i}\n\nimport (\n{imports})\n\n" if j == 0 else f"package pkg{i}\n\n"
-            _write(root / f"pkg{i}" / f"f{j}.go", head + f"func F{j}() int {{ return {j} }}\n")
+            calls = "".join(f"\ttotal += pkg{k}.F{l}()\n" for k, l in targets)
+            _write(root / f"pkg{i}" / f"f{j}.go", f"package pkg{i}\n\nimport (\n{imports})\n\nfunc F{j}() int {{\n\ttotal := {j}\n{calls}\treturn total\n}}\n")
 
 
 def rust(root: Path, modules: int, rng: random.Random) -> None:
@@ -75,8 +80,14 @@ def _jvm(root: Path, modules: int, rng: random.Random, ext: str, semi: str) -> N
     for i in range(modules):
         base = root / f"mod{i}" / "src" / "main" / ("java" if ext == "java" else "kotlin") / "org" / "demo" / f"m{i}"
         for j in range(FILES):
-            imports = "".join(f"import org.demo.m{k}.C{k}_{l}{semi}\n" for k, l in _targets(rng, modules, i))
-            cls = f"public class C{i}_{j} {{ }}" if ext == "java" else f"class C{i}_{j}"
+            targets = _targets(rng, modules, i)
+            imports = "".join(f"import org.demo.m{k}.C{k}_{l}{semi}\n" for k, l in targets)
+            if ext == "java":
+                calls = "".join(f"        total += new C{k}_{l}().run();\n" for k, l in targets)
+                cls = f"public class C{i}_{j} {{\n    public int run() {{\n        int total = {j};\n{calls}        return total;\n    }}\n}}"
+            else:
+                calls = "".join(f"        total += C{k}_{l}().run()\n" for k, l in targets)
+                cls = f"class C{i}_{j} {{\n    fun run(): Int {{\n        var total = {j}\n{calls}        return total\n    }}\n}}"
             _write(base / f"C{i}_{j}.{ext}", f"package org.demo.m{i}{semi}\n\n{imports}\n{cls}\n")
 
 
