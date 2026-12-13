@@ -668,3 +668,46 @@ def test_nearest_first_uses_the_deepest_source_root_that_contains_a_candidate(tm
     coverage = {outer: 0, inner: 5}
     assert _nearest_first(importer, [in_outer_only, in_inner], coverage) == [in_inner, in_outer_only]
     assert _nearest_first(importer, [in_inner, in_outer_only], {}) == [in_inner, in_outer_only]
+
+
+def _multi_root_kotlin_repo(root: Path, module_count: int, import_count: int) -> Path:
+    for i in range(module_count):
+        package_dir = root / f"mod{i}" / "src" / "main" / "kotlin" / "org" / "demo" / f"m{i}"
+        package_dir.mkdir(parents=True)
+        (package_dir / f"C{i}.kt").write_text(f"package org.demo.m{i}\n\nclass C{i}\n")
+    app = root / "app" / "src" / "main" / "kotlin" / "org" / "demo" / "app"
+    app.mkdir(parents=True)
+    imports = "".join(f"import org.demo.m{i}.C{i}\n" for i in range(import_count))
+    (app / "App.kt").write_text(f"package org.demo.app\n\n{imports}\nclass App\n")
+    return root
+
+
+def _kotlin_probe_count(repo: Path) -> int:
+    from aletheore.scanner import graph
+
+    calls = 0
+    real = graph._kotlin_class_file
+
+    def counting(root, segments):
+        nonlocal calls
+        calls += 1
+        return real(root, segments)
+
+    with patch.object(graph, "_kotlin_class_file", counting):
+        build_module_graph(repo)
+    return calls
+
+
+def test_kotlin_import_resolution_work_does_not_grow_with_the_number_of_source_roots(tmp_path):
+    few = _kotlin_probe_count(_multi_root_kotlin_repo(tmp_path / "few", module_count=20, import_count=20))
+    many = _kotlin_probe_count(_multi_root_kotlin_repo(tmp_path / "many", module_count=120, import_count=20))
+    assert many <= few * 2 + 50, f"{few} class-file probes with 20 roots, {many} with 120"
+
+
+def test_kotlin_import_resolves_to_the_right_module_among_many_roots(tmp_path):
+    repo = _multi_root_kotlin_repo(tmp_path / "repo", module_count=40, import_count=40)
+    _, dependency_graph, _ = build_module_graph(repo)
+    edges = {tuple(edge) for edge in dependency_graph["edges"]}
+    app = "app/src/main/kotlin/org/demo/app/App.kt"
+    for i in (0, 17, 39):
+        assert (app, f"mod{i}/src/main/kotlin/org/demo/m{i}/C{i}.kt") in edges
