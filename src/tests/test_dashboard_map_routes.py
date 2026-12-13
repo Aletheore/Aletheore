@@ -12,7 +12,7 @@ def test_api_map_returns_nodes(tmp_path):
 
     assert response.status_code == 200
     body = response.json()
-    assert set(body) == {"scanned_at", "nodes", "edges", "totals"}
+    assert set(body) == {"scanned_at", "nodes", "edges", "totals", "pruned"}
     assert body["totals"]["files"] == 2
     assert body["nodes"][0]["col"] == 0
 

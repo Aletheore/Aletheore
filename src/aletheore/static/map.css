@@ -84,3 +84,8 @@ body.collapsed .bottom{left:calc(168px + (100vw - 168px) / 2);max-width:calc(100
 .res .d{margin-left:auto;font-size:11px;color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:170px}
 .results .empty{padding:10px;color:var(--mute);font-size:12.5px}
 .lbl2{margin:8px 0 2px;font-size:11.5px;color:var(--mute);font-weight:600}
+.zoombar{position:fixed;left:184px;bottom:16px;z-index:20;display:flex;align-items:center;gap:2px;background:#fff;border:1px solid var(--line);border-radius:9px;box-shadow:0 4px 14px rgba(15,23,42,.1);padding:3px}
+.zoombar button{border:0;background:transparent;border-radius:6px;padding:4px 9px;font:inherit;font-size:13px;color:var(--ink);cursor:pointer}
+.zoombar button:hover{background:#eef3ff}.zoombar span{min-width:40px;text-align:center;font-size:11.5px;color:var(--mute)}
+main{cursor:grab}main.panning{cursor:grabbing;user-select:none}.card{cursor:pointer}
+.prunenote{position:absolute;left:0;bottom:-34px;font-size:12px;color:var(--mute)}

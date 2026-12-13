@@ -16,6 +16,7 @@
 
   const state = {
     data: null, selected: null, lens: store.get("map.lens") || "risk", mode: "breaks", impact: null, showTests: store.get("map.tests") === "1",
+    userZoom: null,         // null = auto-fit; a number once the person zooms by hand
     view: "map",            // "map" | "files"
     detail: null,           // /api/node for the selected subsystem
     file: null, fn: null, line: null, source: null,
@@ -38,7 +39,45 @@
     stage.style.zoom = 1;
     const need = stage.offsetWidth, have = main.clientWidth - 36;
     // Shrink to fit (never below 75%), or grow into spare room (never above 130%) so a closed panel is put to use.
-    stage.style.zoom = need > 0 ? Math.min(1.3, Math.max(0.75, have / need)) : 1;
+    // Once the person zooms by hand their choice stands until they press Fit.
+    stage.style.zoom = state.userZoom || (need > 0 ? Math.min(1.3, Math.max(0.75, have / need)) : 1);
+    const label = $("#zlabel");
+    if (label) label.textContent = Math.round(stage.style.zoom * 100) + "%";
+  }
+
+  function zoomBy(factor) {
+    const stage = $("#stage"), now = parseFloat(stage.style.zoom) || 1;
+    state.userZoom = Math.min(2.5, Math.max(0.25, now * factor));
+    fit();
+  }
+
+  function setupZoomPan() {
+    $("#zin").onclick = () => zoomBy(1.2);
+    $("#zout").onclick = () => zoomBy(1 / 1.2);
+    $("#zfit").onclick = () => { state.userZoom = null; fit(); };
+    const main = $("#main");
+    // Ctrl/Cmd + wheel (and trackpad pinch) zooms; a plain wheel still scrolls.
+    main.addEventListener("wheel", (e) => {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      e.preventDefault();
+      zoomBy(e.deltaY < 0 ? 1.1 : 1 / 1.1);
+    }, { passive: false });
+    // Drag empty space to pan.
+    let drag = null;
+    main.addEventListener("mousedown", (e) => {
+      if (e.button !== 0 || e.target.closest(".card, .chip, .res, a, button, input")) return;
+      drag = { x: e.clientX, y: e.clientY, left: main.scrollLeft, top: main.scrollTop, moved: false };
+    });
+    window.addEventListener("mousemove", (e) => {
+      if (!drag) return;
+      const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+      if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+      drag.moved = true;
+      main.classList.add("panning");
+      main.scrollLeft = drag.left - dx;
+      main.scrollTop = drag.top - dy;
+    });
+    window.addEventListener("mouseup", () => { drag = null; main.classList.remove("panning"); });
   }
 
   const testsQuery = (first) => (state.showTests ? (first ? "?" : "&") + "tests=1" : "");
@@ -130,7 +169,11 @@
     stage.style.height = rows * (CARD_H + GAP_Y) + "px";
     const result = state.impact && state.impact[state.mode];
     const hotKeys = result ? new Set(result.edges.map((e) => e.a + "\u0000" + e.b)) : null;
-    let html = '<svg width="100%" height="100%">' + MARKERS + data.edges.map((e) => drawEdge(e, byId, hotKeys)).join("") + "</svg>";
+    // A big repo's map is a hairball of links; draw the strongest ones plus every link of the selected subsystem.
+    const shown = data.edges.filter((e) => !data.pruned || e.top || e.a === state.selected || e.b === state.selected ||
+      (hotKeys && hotKeys.has(e.a + "\u0000" + e.b)));
+    let html = '<svg width="100%" height="100%">' + MARKERS + shown.map((e) => drawEdge(e, byId, hotKeys)).join("") + "</svg>";
+    if (data.pruned) html += `<div class="prunenote">Showing the ${shown.length} strongest of ${data.edges.length} links. Select a subsystem to see all of its own.</div>`;
     data.nodes.forEach((n) => {
       const p = position(n);
       const hit = result && result.distance[n.id] !== undefined;
@@ -632,6 +675,7 @@
   });
   const testsBox = $("#tests");
   window.addEventListener("resize", fit);
+  setupZoomPan();
   // The panel animates its width, so measure when the map area actually changes size, not when the toggle is clicked.
   if (window.ResizeObserver) new ResizeObserver(fit).observe($("#main"));
   setupSearch();

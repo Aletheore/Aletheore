@@ -52,7 +52,7 @@ def test_edges_aggregate_counts_between_subsystems_and_skip_internal():
         ("src/aletheore/scanner/graph.py", "src/aletheore/scanner/detect.py"),
     ]
     result = build_map(make_evidence(THREE_DIRS, edges=edges))
-    assert result["edges"] == [{"a": "src/aletheore", "b": "src/aletheore/scanner", "n": 2}]
+    assert result["edges"] == [{"a": "src/aletheore", "b": "src/aletheore/scanner", "n": 2, "top": True}]
 
 
 def test_layering_puts_importers_left_of_imported():
@@ -193,3 +193,44 @@ def test_totals_report_whether_git_history_exists():
     assert build_map(make_evidence(THREE_DIRS))["totals"]["git_available"] is False
     with_git = make_evidence(THREE_DIRS, hotspots=[("src/aletheore/cli.py", 3)])
     assert build_map(with_git)["totals"]["git_available"] is True
+
+
+import time
+
+
+def generated(n_files, n_dirs, seed=7):
+    import random
+
+    rng = random.Random(seed)
+    paths = [f"pkg{i % n_dirs}/core/file{i}.py" for i in range(n_files)]
+    edges = {(rng.choice(paths), rng.choice(paths)) for _ in range(n_files * 3)}
+    return make_evidence([(p, 2) for p in paths], edges=[e for e in edges if e[0] != e[1]])
+
+
+def test_node_count_never_exceeds_cap_on_30_400_and_3000_files():
+    for files, dirs in ((30, 5), (400, 40), (3000, 150)):
+        result = build_map(generated(files, dirs))
+        assert len(result["nodes"]) <= 21  # 20 plus the merged "other" bucket
+        assert sum(n["files"] for n in result["nodes"]) == files
+
+
+def test_build_map_under_one_second_for_3000_files():
+    ev = generated(3000, 150)
+    start = time.perf_counter()
+    build_map(ev)
+    assert time.perf_counter() - start < 1.0
+
+
+def test_edges_flag_the_strongest_sixty_and_report_pruning():
+    result = build_map(generated(3000, 150))
+    assert result["pruned"] is True
+    strong = [e for e in result["edges"] if e["top"]]
+    assert len(strong) == 60
+    weakest_strong = min(e["n"] for e in strong)
+    assert all(e["n"] <= weakest_strong for e in result["edges"] if not e["top"])
+
+
+def test_small_maps_are_not_pruned():
+    result = build_map(make_evidence(THREE_DIRS, edges=[("src/aletheore/cli.py", "src/aletheore/scanner/graph.py")]))
+    assert result["pruned"] is False
+    assert all(e["top"] for e in result["edges"])

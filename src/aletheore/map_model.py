@@ -116,6 +116,7 @@ def build_map(evidence: dict, *, max_nodes: int = 20, include_tests: bool = Fals
             endpoints[node_of(endpoint["file"])] += 1
 
     ids = sorted(files)
+    strongest = {pair for pair, _n in sorted(edge_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:MAX_STRONG_EDGES]}
     column = _layer_columns(ids, sorted(edge_counts))
     in_column: dict[int, list[str]] = defaultdict(list)
     for node in ids:
@@ -145,7 +146,8 @@ def build_map(evidence: dict, *, max_nodes: int = 20, include_tests: bool = Fals
     return {
         "scanned_at": evidence.get("scanned_at"),
         "nodes": nodes,
-        "edges": [{"a": a, "b": b, "n": n} for (a, b), n in sorted(edge_counts.items())],
+        "edges": [{"a": a, "b": b, "n": n, "top": (a, b) in strongest} for (a, b), n in sorted(edge_counts.items())],
+        "pruned": len(edge_counts) > MAX_STRONG_EDGES,
         "totals": {
             "files": len(modules),
             "hidden": len(all_modules) - len(modules),
@@ -154,6 +156,9 @@ def build_map(evidence: dict, *, max_nodes: int = 20, include_tests: bool = Fals
             "git_available": bool((evidence.get("git") or {}).get("hotspots")),
         },
     }
+
+
+MAX_STRONG_EDGES = 60  # past this many links a map is a hairball: the page draws these plus the selection's own
 
 
 LENSES = ("risk", "hot", "dead", "endpoints")
