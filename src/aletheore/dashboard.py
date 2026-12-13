@@ -19,7 +19,7 @@ from aletheore.history import list_snapshots
 from aletheore.map_detail import DIRECTIONS, SourceError, node_detail, read_source, subsystem_impact
 from aletheore.map_detail import impact as file_function_impact
 from aletheore.map_evidence import endpoints_list, findings_list
-from aletheore.map_changes import annotate_detail, changed_since_scan, previous_evidence
+from aletheore.map_changes import OverlayError, annotate_detail, changed_since_scan, overlay_for_diff, previous_evidence
 from aletheore.map_model import assign_nodes, build_map, lens_scores
 from aletheore.map_search import search_map
 from aletheore.mcp_server import build_server, read_evidence
@@ -381,6 +381,23 @@ def build_app(repo_path: Path) -> Starlette:
             return problem
         return JSONResponse(endpoints_list(evidence))
 
+    async def api_overlay(request):
+        evidence, problem = read_scan_for_map()
+        if problem:
+            return problem
+        base, head = request.query_params.get("base", ""), request.query_params.get("head", "")
+        try:
+            return JSONResponse(overlay_for_diff(repo_path, evidence, base, head))
+        except OverlayError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+
+    async def api_branches(request):
+        evidence, problem = read_scan_for_map()
+        if problem:
+            return problem
+        found = ((evidence.get("git") or {}).get("branches")) or []
+        return JSONResponse({"branches": sorted({b["name"] for b in found if b.get("name") and b.get("type", "local") == "local"})})
+
     async def api_source(request):
         evidence, problem = read_scan_for_map()
         if problem:
@@ -425,6 +442,8 @@ def build_app(repo_path: Path) -> Starlette:
             Route("/api/node", api_node),
             Route("/api/search", api_search),
             Route("/api/findings", api_findings),
+            Route("/api/overlay", api_overlay),
+            Route("/api/branches", api_branches),
             Route("/api/endpoints", api_endpoints),
             Route("/api/source", api_source),
             Route("/api/mcp-tools", api_mcp_tools),

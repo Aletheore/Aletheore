@@ -97,3 +97,102 @@ def annotate_detail(detail: dict, changes: dict) -> None:
         names = set(functions.get(f["path"], []))
         for fn in f.get("funcs") or []:
             fn["changed"] = fn.get("name") in names
+
+
+# ---------------------------------------------------------------- branch / PR overlay
+import re
+
+_REF_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/@^~{}+-]{0,199}$")  # never a leading dash, never a space or shell character
+_HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+
+
+class OverlayError(ValueError):
+    """A problem the person can fix (a mistyped branch, no git); the message is written for them."""
+
+
+def _git(repo_path: Path, *args: str) -> str:
+    try:
+        result = subprocess.run([git_executable(), *args], cwd=repo_path, capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError, RuntimeError) as exc:
+        raise OverlayError("git could not be run here.") from exc
+    if result.returncode != 0:
+        raise OverlayError(result.stderr.strip() or "git failed")
+    return result.stdout
+
+
+def _check_ref_format(ref: str) -> None:
+    if not isinstance(ref, str) or not _REF_OK.match(ref):
+        raise OverlayError(f"{str(ref)[:40]!r} is not a valid branch, tag or commit name.")
+
+
+def _check_ref(repo_path: Path, ref: str) -> None:
+    try:
+        _git(repo_path, "rev-parse", "--verify", "--quiet", ref + "^{commit}")
+    except OverlayError as exc:
+        raise OverlayError(f"{ref!r} is not a branch, tag or commit in this repository.") from exc
+
+
+def _changed_ranges(diff_text: str) -> dict[str, list[tuple[int, int]]]:
+    ranges: dict[str, list[tuple[int, int]]] = {}
+    current = None
+    for line in diff_text.splitlines():
+        if line.startswith("+++ "):
+            current = line[6:] if line.startswith("+++ b/") else None
+        elif current and (m := _HUNK.match(line)):
+            start, count = int(m.group(1)), int(m.group(2) if m.group(2) is not None else 1)
+            ranges.setdefault(current, []).append((start, start + max(count, 1) - 1))
+    return ranges
+
+
+def overlay_for_diff(repo_path: Path, evidence: dict, base: str, head: str) -> dict:
+    """What a branch or PR (base...head) touches, mapped onto the scan: changed files, the functions whose line
+    ranges the hunks overlap, the subsystems they sit in, and the subsystems that import them. Function ranges come
+    from the scan, so they are right when the scan was taken at `head` and approximate otherwise."""
+    from aletheore.map_detail import subsystem_impact
+    from aletheore.map_model import assign_nodes, build_map
+
+    repo_path = Path(repo_path)
+    _check_ref_format(base)
+    _check_ref_format(head)
+    try:
+        _git(repo_path, "rev-parse", "--is-inside-work-tree")
+    except OverlayError as exc:
+        raise OverlayError("This folder is not a git checkout, so there is no branch to compare.") from exc
+    _check_ref(repo_path, base)
+    _check_ref(repo_path, head)
+
+    status_out = _git(repo_path, "diff", "--name-status", "-z", "-M", "--no-ext-diff", f"{base}...{head}")
+    files: dict[str, str] = {}
+    parts = [p for p in status_out.split("\0") if p]
+    i = 0
+    while i < len(parts):
+        code = parts[i][0]
+        if code in "RC":
+            files[parts[i + 2]] = "renamed" if code == "R" else "added"
+            i += 3
+        else:
+            files[parts[i + 1]] = {"A": "added", "D": "deleted", "M": "modified"}.get(code, "modified")
+            i += 2
+    ranges = _changed_ranges(_git(repo_path, "diff", "-U0", "--no-color", "--no-ext-diff", f"{base}...{head}"))
+
+    modules = {m["path"]: m for m in (evidence.get("repository") or {}).get("modules") or [] if m.get("path")}
+    functions: dict[str, list[str]] = {}
+    for path, spans in ranges.items():
+        if files.get(path) != "modified" or path not in modules:
+            continue
+        hit = sorted({f["name"] for f in (modules[path].get("symbols") or {}).get("functions") or []
+                      if f.get("name") and any(f["start_line"] <= hi and f["end_line"] >= lo for lo, hi in spans)})
+        if hit:
+            functions[path] = hit
+
+    owner = assign_nodes(evidence, include_tests=True)
+    nodes = sorted({owner[p] for p in files if p in owner})
+    model = build_map(evidence, include_tests=True)
+    blast: set[str] = set()
+    for node in nodes:
+        try:
+            blast.update(subsystem_impact(model, node, "breaks")["nodes"])
+        except ValueError:
+            continue
+    return {"base": base, "head": head, "files": files, "functions": functions, "nodes": nodes,
+            "blast": sorted(blast - set(nodes))}

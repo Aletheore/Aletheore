@@ -78,3 +78,68 @@ def test_annotate_detail_marks_files_and_functions():
     a, b = detail["files"]
     assert a["change"] == "modified" and [f.get("changed") for f in a["funcs"]] == [True, False]
     assert b["change"] is None
+
+
+# ---------------------------------------------------------------- PR / branch overlay (Task 13)
+import pytest
+
+from aletheore.map_changes import OverlayError, overlay_for_diff
+
+
+def _git(repo, *args):
+    return subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
+
+
+@pytest.fixture
+def pr_repo(tmp_path):
+    repo = tmp_path / "r"
+    (repo / "app/web").mkdir(parents=True)
+    (repo / "app/db").mkdir(parents=True)
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "config", "user.email", "t@t.io"); _git(repo, "config", "user.name", "t")
+    (repo / "app/db/models.py").write_text("def load():\n    return 1\n\n\ndef save():\n    return 2\n")
+    (repo / "app/web/views.py").write_text("from app.db import models\n\n\ndef index():\n    return models.load()\n")
+    _git(repo, "add", "."); _git(repo, "commit", "-qm", "base")
+    _git(repo, "checkout", "-qb", "feature")
+    (repo / "app/db/models.py").write_text("def load():\n    return 1\n\n\ndef save():\n    return 3\n")   # edits save() only
+    (repo / "app/db/new.py").write_text("x = 1\n")
+    _git(repo, "add", "."); _git(repo, "commit", "-qm", "change")
+    return repo
+
+
+def _evidence():
+    def mod(p, funcs=(), imported_by=()):
+        return {"path": p, "language": "python", "imports": [], "imported_by": list(imported_by),
+                "symbols": {"functions": [{"name": n, "start_line": s, "end_line": e, "params": "()"} for n, s, e in funcs]}}
+    return {"repository": {"modules": [
+        mod("app/db/models.py", [("load", 1, 2), ("save", 5, 6)], ["app/web/views.py"]),
+        mod("app/web/views.py", [("index", 4, 5)]),
+        mod("app/db/new.py")],
+        "dependency_graph": {"edges": [["app/web/views.py", "app/db/models.py"]]}}}
+
+
+def test_changed_functions_from_hunk_ranges(pr_repo):
+    result = overlay_for_diff(pr_repo, _evidence(), "main", "feature")
+    assert result["files"] == {"app/db/models.py": "modified", "app/db/new.py": "added"}
+    assert result["functions"] == {"app/db/models.py": ["save"]}      # load() was not touched
+    assert result["nodes"] == ["app/db"]
+
+
+def test_blast_is_union_of_importers_of_changed_files(pr_repo):
+    assert overlay_for_diff(pr_repo, _evidence(), "main", "feature")["blast"] == ["app/web"]
+
+
+def test_invalid_ref_returns_clear_error(pr_repo):
+    with pytest.raises(OverlayError, match="not a branch, tag or commit"):
+        overlay_for_diff(pr_repo, _evidence(), "main", "no-such-branch")
+
+
+@pytest.mark.parametrize("ref", ["main; rm -rf /", "$(whoami)", "--output=/tmp/x", "a b", "`id`", "main|cat", "", "x" * 300])
+def test_ref_with_shell_metacharacters_rejected(pr_repo, ref):
+    with pytest.raises(OverlayError, match="not a valid"):
+        overlay_for_diff(pr_repo, _evidence(), ref, "feature")
+
+
+def test_no_git_returns_unavailable(tmp_path):
+    with pytest.raises(OverlayError, match="git"):
+        overlay_for_diff(tmp_path, _evidence(), "main", "feature")

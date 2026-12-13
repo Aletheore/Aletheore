@@ -8,6 +8,15 @@
   <div class="searchbox"><input id="q" type="search" autocomplete="off" spellcheck="false" placeholder="Search subsystems, files, functions, endpoints  ( / )" aria-label="Search"><div id="results" class="results" hidden></div></div>
   <div class="seg" id="lens" title="Colour the map by"><button data-lens="risk">Risk</button><button data-lens="hot">Hotspots</button><button data-lens="dead">Dead code</button><button data-lens="endpoints">Endpoints</button><button data-lens="changed">Changed</button></div>
   <span id="lensnote"></span>
+  <button id="cmpbtn" class="cmpbtn" title="Show what a branch or PR touches">Compare branch</button>
+  <form id="cmpform" class="cmpform" hidden>
+    <input id="cmpbase" list="branchlist" placeholder="base (main)" aria-label="Base branch" autocomplete="off" spellcheck="false">
+    <span>…</span>
+    <input id="cmphead" list="branchlist" placeholder="branch or PR head" aria-label="Head branch" autocomplete="off" spellcheck="false">
+    <datalist id="branchlist"></datalist>
+    <button type="submit">Show</button><button type="button" id="cmpclear">Clear</button>
+  </form>
+  <span id="cmpmsg" class="cmpmsg"></span>
   <label class="check"><input type="checkbox" id="tests"> Show tests &amp; benchmarks</label>
   <div class="sp"></div>
   <span class="pill" id="scan"></span>

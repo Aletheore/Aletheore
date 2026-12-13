@@ -20,6 +20,7 @@
     view: "map",            // "map" | "files"
     detail: null,           // /api/node for the selected subsystem
     file: null, fn: null, line: null, source: null,
+    overlay: null,          // /api/overlay result while a branch is being compared
   };
   let impactSeq = 0, detailSeq = 0, sourceSeq = 0, fileImpactSeq = 0, fnImpactSeq = 0;
 
@@ -210,7 +211,7 @@
       const p = position(n);
       const hit = result && result.distance[n.id] !== undefined;
       const fade = result && !hit && n.id !== state.selected;
-      html += `<div class="card${state.selected === n.id ? " sel" : ""}${hit ? " hit" : ""}${fade ? " fade" : ""}" style="left:${p.x}px;top:${p.y}px" data-id="${esc(n.id)}">` +
+      html += `<div class="card${state.selected === n.id ? " sel" : ""}${hit ? " hit" : ""}${fade ? " fade" : ""}${ovClass(n.id)}" style="left:${p.x}px;top:${p.y}px" data-id="${esc(n.id)}">` +
         `<span class="bar" style="background:${lensColor(n.id)}"></span><div class="t">${esc(n.name)}<small>${n.files} files</small></div>` +
         `<div class="p">${esc(n.path)}</div><div class="b">${hit ? `<span class="tag r">${result.distance[n.id] === 1 ? "direct" : result.distance[n.id] + " hops"}</span>` : ""}${badges(n)}</div></div>`;
     });
@@ -450,6 +451,7 @@
     if (!node) side.innerHTML = panelSummary();
     else if (file) side.innerHTML = panelFile(node, file);
     else side.innerHTML = panelNode(node);
+    if (state.overlay) side.insertAdjacentHTML("afterbegin", overlayBox());
     side.querySelectorAll("[data-id]").forEach((r) => { r.onclick = () => select(r.dataset.id); });
     side.querySelectorAll("[data-file]").forEach((r) => { r.onclick = () => openFile(r.dataset.file, r.dataset.line ? +r.dataset.line : null); });
     side.querySelectorAll("[data-fn]").forEach((r) => { r.onclick = () => {
@@ -514,6 +516,54 @@
     renderPanel();
     renderBar();
     writeHash();
+  }
+
+  // ---------------------------------------------------------------- branch / PR overlay
+  const ovClass = (id) => !state.overlay ? "" : state.overlay.nodes.includes(id) ? " ov-changed" : state.overlay.blast.includes(id) ? " ov-blast" : "";
+  function applyOverlayToDetail() {
+    const ov = state.overlay;
+    if (!ov || !state.detail) return;
+    for (const f of state.detail.files || []) {
+      f.change = ov.files[f.path] || f.change || null;
+      const names = new Set(ov.functions[f.path] || []);
+      for (const fn of f.funcs || []) if (names.has(fn.name)) fn.changed = true;
+    }
+  }
+  function overlayBox() {
+    const ov = state.overlay, files = Object.keys(ov.files), fns = Object.entries(ov.functions);
+    return `<div class="ovbox"><b>${esc(ov.head)} vs ${esc(ov.base)}</b>${files.length} file${files.length === 1 ? "" : "s"} changed in ${ov.nodes.length} subsystem${ov.nodes.length === 1 ? "" : "s"}; ` +
+      `${ov.blast.length} more depend on them (shaded).` +
+      (fns.length ? `<div style="margin-top:6px">Changed functions ${confTag("approximate")}</div>` + fns.slice(0, 12).map(([p, n]) => `<div class="fn" title="${esc(p)}">${esc(p.split("/").pop())}: ${esc(n.join(", "))}</div>`).join("") + (fns.length > 12 ? `<div>+${fns.length - 12} more files</div>` : "") : "") + "</div>";
+  }
+  async function compareBranches(base, head) {
+    const msg = $("#cmpmsg");
+    msg.className = "cmpmsg"; msg.textContent = "Comparing…";
+    try {
+      state.overlay = await getJson(`/api/overlay?base=${encodeURIComponent(base)}&head=${encodeURIComponent(head)}`);
+      msg.textContent = "";
+      $("#cmpbtn").classList.add("on");
+    } catch (e) {
+      state.overlay = null; $("#cmpbtn").classList.remove("on");
+      msg.className = "cmpmsg err"; msg.textContent = e.message;
+    }
+    applyOverlayToDetail();
+    renderAll();
+  }
+  function setupCompare() {
+    const form = $("#cmpform");
+    $("#cmpbtn").onclick = async () => {
+      form.hidden = !form.hidden;
+      if (!form.hidden && !$("#branchlist").children.length) {
+        try {
+          const { branches } = await getJson("/api/branches");
+          $("#branchlist").innerHTML = branches.map((b) => `<option value="${esc(b)}">`).join("");
+          if (!$("#cmpbase").value) $("#cmpbase").value = branches.includes("main") ? "main" : branches.includes("master") ? "master" : "";
+        } catch (e) { /* the free-text boxes still work */ }
+      }
+      if (!form.hidden) $("#cmphead").focus();
+    };
+    form.onsubmit = (ev) => { ev.preventDefault(); const b = $("#cmpbase").value.trim(), h = $("#cmphead").value.trim(); if (b && h) compareBranches(b, h); };
+    $("#cmpclear").onclick = () => { state.overlay = null; $("#cmpbtn").classList.remove("on"); $("#cmpmsg").textContent = ""; renderAll(); if (state.selected) loadDetail(state.selected); };
   }
 
   // ---------------------------------------------------------------- list pages (Findings, Endpoints)
@@ -626,6 +676,7 @@
       const detail = await getJson(`/api/node?id=${encodeURIComponent(id)}${testsQuery(false)}${state.lens === "changed" ? "&changes=1" : ""}`);
       if (seq !== detailSeq) return;
       state.detail = detail;
+      applyOverlayToDetail();
     } catch (e) {
       if (seq !== detailSeq) return;
       state.detail = null;
@@ -836,6 +887,8 @@
   setPanel(store.get("map.panel") === "collapsed");
 
   window.MapApp = { select, drill, openFile, reload: load, state };
+  setupCompare();
+  if (window.__SNAPSHOT__) $("#cmpbtn").hidden = true; // an exported copy has no git to compare
   const startHash = readHash();
   if (startHash.lens) { state.lens = startHash.lens; store.set("map.lens", state.lens); }
   if (startHash.dir) state.mode = startHash.dir;

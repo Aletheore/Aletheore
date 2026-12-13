@@ -234,3 +234,24 @@ def test_changed_lens_compares_with_the_previous_saved_scan(tmp_path):
     node = next(n["id"] for n in body["nodes"] if n["changed"])
     detail = client.get("/api/node", params={"id": node, "tests": "1", "changes": "1"}).json()
     assert {f["path"]: f["change"] for f in detail["files"]}[added] == "added"
+
+
+def test_overlay_route_reports_bad_refs_as_400_not_500(tmp_path):
+    repo = make_repo_with_evidence(tmp_path)
+    client = TestClient(build_app(repo), base_url="http://127.0.0.1")
+    bad = client.get("/api/overlay", params={"base": "main; rm -rf /", "head": "x"})
+    assert bad.status_code == 400 and "valid" in bad.json()["error"]
+    missing = client.get("/api/overlay", params={"base": "main"})
+    assert missing.status_code == 400
+    assert client.get("/api/overlay", params={"base": "a", "head": "b"}).status_code == 400   # tmp repo is not git
+
+
+def test_branches_route_lists_local_branches_from_the_scan(tmp_path):
+    import json
+    repo = make_repo_with_evidence(tmp_path)
+    path = repo / ".aletheore" / "air.json"
+    ev = json.loads(path.read_text())
+    ev.setdefault("git", {})["branches"] = [{"name": "main", "type": "local"}, {"name": "feat/x", "type": "local"}]
+    path.write_text(json.dumps(ev))
+    client = TestClient(build_app(repo), base_url="http://127.0.0.1")
+    assert client.get("/api/branches").json()["branches"] == ["feat/x", "main"]
