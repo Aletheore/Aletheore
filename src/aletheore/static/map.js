@@ -52,16 +52,8 @@
       dead: [n.dead ? `${n.dead} dead` : ""],
       endpoints: [n.endpoints ? `${n.endpoints} endpoint${n.endpoints > 1 ? "s" : ""}` : ""],
     }[state.lens].filter(Boolean);
-    const mine = new Set(own);
-    const all = [
-      n.secrets ? `${n.secrets} secret${n.secrets > 1 ? "s" : ""}` : "",
-      n.churn ? `churn ${n.churn}` : "",
-      n.dead ? `${n.dead} dead` : "",
-      n.endpoints ? `${n.endpoints} endpoint${n.endpoints > 1 ? "s" : ""}` : "",
-    ].filter(Boolean);
     const out = own.map((t) => `<span class="tag lens">${t}</span>`);
-    if (!own.length) out.push(`<span class="tag g">none</span>`);
-    all.filter((t) => !mine.has(t)).forEach((t) => out.push(`<span class="tag">${t}</span>`));
+    if (!own.length) out.push(`<span class="tag">none</span>`);
     out.push(`<span class="tag">${n.funcs} fns</span>`);
     return out.join("");
   }
@@ -85,8 +77,8 @@
     const hot = hotKeys && hotKeys.has(e.a + "\u0000" + e.b);
     const dim = hotKeys && !hot;
     const width = hot ? 2.6 : Math.min(1 + e.n / 18, 3);
-    return `<path d="${d}" fill="none" stroke="${hot ? "#d92d4b" : "#aeb5c2"}" stroke-width="${width}" opacity="${dim ? 0.18 : 0.85}" marker-end="url(#${hot ? "arr-hot" : "arr"})"${dashed}/>` +
-      (dim ? "" : `<text class="elab" x="${(x1 + x2) / 2}" y="${(y1 + y2) / 2 - 4}" text-anchor="middle">${e.n} imports</text>`);
+    return `<path d="${d}" fill="none" stroke="${hot ? "#d92d4b" : "#aeb5c2"}" stroke-width="${width}" opacity="${dim ? 0.18 : 0.85}" marker-end="url(#${hot ? "arr-hot" : "arr"})"${dashed}><title>${esc(a.name)} imports from ${esc(b.name)}: ${e.n} import${e.n > 1 ? "s" : ""}</title></path>` +
+      (!hot ? "" : `<text class="elab" x="${(x1 + x2) / 2}" y="${(y1 + y2) / 2 - 4}" text-anchor="middle">${e.n} imports</text>`);
   }
 
   const LENS_LABEL = { risk: "Risk", hot: "Hotspots", dead: "Dead code", endpoints: "Endpoints" };

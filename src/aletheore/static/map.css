@@ -69,3 +69,6 @@ body.collapsed .bottom{left:calc(168px + (100vw - 168px) / 2);max-width:calc(100
 .lensdesc i{order:1;width:90px;height:8px;border-radius:4px}.lensdesc em{font-style:normal;font-size:11px}
 .lensdesc em:nth-of-type(1){order:0}.lensdesc em:nth-of-type(2){order:2}.lensdesc span{order:3;color:var(--ink);margin-left:6px}
 .tag.lens{font-weight:600;color:var(--ink);border-color:#9aa3b2;background:#fff}
+.lensdesc{padding:0 18px;flex-wrap:wrap}
+.search{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:260px}
+.card .b{flex-wrap:nowrap;overflow:hidden}
