@@ -470,6 +470,32 @@ misses. Every number above is from the script as committed.
 Not read: `Handle` with the method as a net/http constant (`r.Handle(http.MethodGet, ..)`) or a variable, and Gin's `Match([]string{..},
 path, h)`.
 
+## Echo and Fiber routes given a method argumentThis is not a new framework. Echo and Fiber can take the method as an argument, and the reader read only their verb calls (`e.GET`,
+`app.Get`), so these routes were dropped:- Echo `e.Add(http.MethodPost, "/p", h)` and `g.Match([]string{http.MethodGet, http.MethodPut}, "/p", h)`.
+- Fiber v2 `app.Add("GET", "/p", h)` or `app.Add(fiber.MethodGet, ..)`, and Fiber v3 `app.Add([]string{fiber.MethodGet}, "/p", h)`.`endpoints._go_http_methods` reads one method or each element of a `[]string{..}` list, through `_go_http_method` (a string, or a
+`http.Method*` or `fiber.Method*` constant). A string counts only when it is written in capitals, as both frameworks need, so a
+`cache.Add("key", "value", ttl)` in the same file is not a route. A method held in a variable still gives nothing.`python go_add_match.py` greps the files that import Echo or Fiber for those calls with a string path, without the scanner and outside
+comments, reads from each call's text the methods it should give, and looks each (call, method) up in the scanner's output by file, line
+and method. "Before" is the scanner of `master`, run through `--src`; the scanner of #1618, which this builds on, gives the same numbers as
+`master` on these ten projects.| Project | Routes listed, before → now | Calls | Methods | Listed, before → now |
+| --- | ---: | ---: | ---: | ---: |
+| damongolding/immich-kiosk | 56 → 58 | 1 | 2 | 0 → 2 |
+| versity/versitygw | 414 → 425 | 5 | 11 | 0 → 11 |
+| NdoleStudio/httpsms | 128 → 128 | 0 | 0 | 0 → 0 |
+| GMWalletApp/epusdt | 272 → 276 | 2 | 4 | 0 → 4 |
+| studygolang/studygolang | 172 → 248 | 38 | 76 | 0 → 76 |
+| mr-karan/logchef | 307 → 307 | 3 | 0 | 0 → 0 |
+| mynaparrot/plugNmeet-server | 151 → 163 | 6 | 12 | 0 → 12 |
+| open-uem/openuem-console | 545 → 547 | 2 | 2 | 0 → 2 |
+| containerish/OpenRegistry | 8 → 33 | 25 | 25 | 0 → 25 |
+| ovumcy/ovumcy-web | 678 → 678 | 0 | 0 | 0 → 0 |immich-kiosk and versitygw were read while writing the fix. The other eight were scored once with the finished reader before any of
+their code was read, and that first score is the row above. The grep did change before that score: its first run, on the two projects
+read while writing, took `q.Add("person", ..)` in a test of immich-kiosk for a route, so it now counts a method only in capitals, and the
+reader got the same rule.- **Only routes were added.** Comparing every listed route (method, path, file, line) before and after, none is missing in any of the
+  ten, and the routes added are exactly the 132 methods above.
+- **Not read: a method in a variable.** logchef's 3 calls, and the calls in httpsms and ovumcy-web, are wrappers that pass
+  `[]string{method}` with the method and often the path as variables; the grep gives them no method, and neither does the scanner.Not read: Gin's `Match([]string{..}, path, h)`, which goes through the Gin reader, and Echo's own `echo.GET` constant.
+
 ## Caveats
 The corpus pins one commit per repository and the spec is one API, so this measures routes of a typical REST backend, not every framework
 feature. Scores came from a frozen copy of the scanner taken after the last fix, not the live tree.
