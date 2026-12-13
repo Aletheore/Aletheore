@@ -2260,10 +2260,6 @@ def _extract_go_framework_routes(root: Node, source: bytes, rel_path: str, frame
     return entries
 
 
-_GO_HTTP_METHOD_CONSTANTS = {"MethodGet": "GET", "MethodHead": "HEAD", "MethodPost": "POST", "MethodPut": "PUT", "MethodPatch": "PATCH",
-                             "MethodDelete": "DELETE", "MethodConnect": "CONNECT", "MethodOptions": "OPTIONS", "MethodTrace": "TRACE"}
-
-
 _GO_JSON_ESCAPE_RE = re.compile(r'\\(?:["\\bfnrt]|u(?![dD][89a-fA-F])[0-9a-fA-F]{4})')
 
 
