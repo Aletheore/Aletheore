@@ -342,3 +342,47 @@ def test_graph_nodes_are_always_among_the_returned_files_even_past_the_file_cap(
     returned = {f["path"] for f in detail["files"]}
     assert len(detail["files"]) >= 3 and detail["truncated"] is True
     assert {n["path"] for n in detail["graph"]["nodes"]} <= returned
+
+
+# ---------------------------------------------------------------- confidence labels (Task 7)
+def labelled_evidence():
+    ev = graph_evidence()
+    ev["repository"]["api_endpoints"] = {"checked": True, "endpoints": [
+        {"file": "app/web/views.py", "method": "GET", "path": "/ok", "handler": "index"},
+        {"file": "app/web/views.py", "method": "POST", "path": "/mystery", "handler": None},
+    ]}
+    ev["git"]["file_ownership"] = {"app/web/views.py": [{"email": "a@x.io", "names": ["Ada L"], "percent": 90}]}
+    return ev
+
+
+def test_unresolved_endpoint_flagged():
+    files = {f["path"]: f for f in node_detail(labelled_evidence(), "app/web")["files"]}
+    eps = {e["path"]: e["confidence"] for e in files["app/web/views.py"]["endpoints"]}
+    assert eps == {"/ok": "exact", "/mystery": "unresolved"}
+    assert files["app/web/forms.py"]["endpoints"] == []
+
+
+def test_unknown_owner_label():
+    files = {f["path"]: f for f in node_detail(labelled_evidence(), "app/web")["files"]}
+    assert files["app/web/views.py"]["owner_confidence"] == "known"
+    assert files["app/web/forms.py"]["owner"] is None
+    assert files["app/web/forms.py"]["owner_confidence"] == "unknown"
+
+
+def test_function_callers_carry_approximate_flag_and_file_nodes_exact(tmp_path):
+    ev = impact_repo(tmp_path)
+    fn = impact(ev, tmp_path, kind="function", target="helper", direction="breaks")
+    assert fn["confidence"] == "approximate"
+    assert fn["callers"] and all(c["confidence"] == "approximate" for c in fn["callers"])
+    file_result = impact(ev, tmp_path, kind="file", target="app/c.py", direction="breaks")
+    assert file_result["confidence"] == "exact"
+    assert all(n["confidence"] == "exact" for n in file_result["nodes"])
+
+
+def test_map_totals_say_when_endpoints_were_never_scanned():
+    from aletheore.map_model import build_map
+
+    skipped = graph_evidence()
+    skipped["repository"]["api_endpoints"] = {"checked": False, "reason": "skipped", "endpoints": []}
+    assert build_map(skipped)["totals"]["endpoints_checked"] is False
+    assert build_map(labelled_evidence())["totals"]["endpoints_checked"] is True

@@ -128,6 +128,13 @@ def node_detail(
     churn = {h["path"]: h.get("churn_count", 0) for h in (evidence.get("git") or {}).get("hotspots") or [] if h.get("path")}
     ownership = (evidence.get("git") or {}).get("file_ownership") or {}
     findings = _findings_by_path(evidence)
+    endpoints_by_file: dict[str, list[dict]] = defaultdict(list)
+    for ep in ((evidence.get("repository") or {}).get("api_endpoints") or {}).get("endpoints") or []:
+        if ep.get("file"):
+            # A route whose handler the scan could not name is unresolved: it exists, but what runs is a guess.
+            endpoints_by_file[ep["file"]].append({
+                "method": ep.get("method") or "", "path": ep.get("path") or "", "handler": ep.get("handler") or "",
+                "confidence": "exact" if ep.get("handler") else "unresolved"})
 
     files = []
     for path in paths:
@@ -140,6 +147,8 @@ def node_detail(
                 "name": path.rsplit("/", 1)[-1],
                 "churn": churn.get(path, 0),
                 "owner": _owner_name(ownership.get(path)),
+                "owner_confidence": "known" if _owner_name(ownership.get(path)) else "unknown",
+                "endpoints": endpoints_by_file.get(path, []),
                 "imports": len(module.get("imports") or []),
                 "imported_by": len(module.get("imported_by") or []),
                 "funcs": spans,
@@ -268,8 +277,9 @@ def impact(evidence: dict, repo_path, *, kind: str, target: str, direction: str)
         known = {m["path"] for m in (evidence.get("repository") or {}).get("modules") or [] if m.get("path")}
         in_code = [c for c in found["callers"] if c["path"] in known]
         callers = [{**c, "subsystem": assignment.get(c["path"])} for c in in_code]
+        callers = [{**c, "confidence": "approximate"} for c in callers]
         return {"kind": kind, "target": target, "direction": direction, "nodes": [], "exact": False,
-                "callers": callers, "other_mentions": len(found["callers"]) - len(in_code), "definitions": found["definitions"],
+                "confidence": "approximate", "callers": callers, "other_mentions": len(found["callers"]) - len(in_code), "definitions": found["definitions"],
                 "ambiguous": len(found["definitions"]) > 1}
     modules = {m["path"]: m for m in (evidence.get("repository") or {}).get("modules") or [] if m.get("path")}
     if target not in modules:
@@ -278,5 +288,5 @@ def impact(evidence: dict, repo_path, *, kind: str, target: str, direction: str)
     graph = {path: list(m.get(key) or []) for path, m in modules.items()}
     hops = _distances({target}, graph)
     assignment = assign_nodes(evidence, include_tests=True)
-    nodes = [{"path": p, "distance": d, "subsystem": assignment.get(p)} for p, d in sorted(hops.items(), key=lambda kv: (kv[1], kv[0]))]
-    return {"kind": kind, "target": target, "direction": direction, "nodes": nodes, "exact": True, "callers": []}
+    nodes = [{"path": p, "distance": d, "subsystem": assignment.get(p), "confidence": "exact"} for p, d in sorted(hops.items(), key=lambda kv: (kv[1], kv[0]))]
+    return {"kind": kind, "target": target, "direction": direction, "nodes": nodes, "exact": True, "confidence": "exact", "callers": []}

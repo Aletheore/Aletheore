@@ -153,6 +153,7 @@ def build_map(evidence: dict, *, max_nodes: int = 20, include_tests: bool = Fals
             "hidden": len(all_modules) - len(modules),
             "secrets": sum(secrets.values()),
             "endpoints": sum(endpoints.values()),
+            "endpoints_checked": bool((repository.get("api_endpoints") or {}).get("checked", True)),
             "git_available": bool((evidence.get("git") or {}).get("hotspots")),
         },
     }
@@ -181,6 +182,9 @@ def lens_scores(map_model: dict, lens: str) -> dict:
     else:
         raw = {n["id"]: float(n[_LENS_FIELD[lens]]) for n in nodes}
     result = {"name": lens, "scores": _normalise(raw), "available": True}
+    if lens == "endpoints" and not (map_model.get("totals") or {}).get("endpoints_checked", True):
+        result.update(available=False, reason="Endpoint mapping was skipped in this scan, so none are known.",
+                      scores={k: 0.0 for k in raw})
     if lens == "hot" and not (map_model.get("totals") or {}).get("git_available", True):
         result.update(available=False, reason="No git history in this scan, so churn is unknown.",
                       scores={k: 0.0 for k in raw})

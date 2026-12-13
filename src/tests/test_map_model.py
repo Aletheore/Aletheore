@@ -234,3 +234,10 @@ def test_small_maps_are_not_pruned():
     result = build_map(make_evidence(THREE_DIRS, edges=[("src/aletheore/cli.py", "src/aletheore/scanner/graph.py")]))
     assert result["pruned"] is False
     assert all(e["top"] for e in result["edges"])
+
+
+def test_endpoints_lens_unavailable_when_mapping_was_skipped():
+    model = lens_map(endpoints_checked=False)
+    result = lens_scores(model, "endpoints")
+    assert result["available"] is False and "skipped" in result["reason"].lower()
+    assert lens_scores(lens_map(endpoints_checked=True), "endpoints")["available"] is True

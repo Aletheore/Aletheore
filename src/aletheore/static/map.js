@@ -308,7 +308,7 @@
   function panelSummary() {
     const data = state.data, t = data.totals;
     return `<h2>Architecture summary</h2><div class="sub">${data.nodes.length} subsystems</div>` +
-      `<div class="stats">${statBox(t.files, "files")}${statBox(data.nodes.length, "subsystems")}${statBox(t.secrets, "secrets", t.secrets)}${statBox(t.endpoints, "endpoints")}</div>` +
+      `<div class="stats">${statBox(t.files, "files")}${statBox(data.nodes.length, "subsystems")}${statBox(t.secrets, "secrets", t.secrets)}${t.endpoints_checked === false ? `<div class="stat" title="Endpoint mapping was skipped in this scan, so the count is unknown, not zero."><b>—</b><span>endpoints (not scanned)</span></div>` : statBox(t.endpoints, "endpoints")}</div>` +
       (t.hidden ? `<div class="empty">${t.hidden} test and benchmark files are hidden. Tick "Show tests &amp; benchmarks" at the top to include them.</div>` : "") +
       '<div class="empty">Select a subsystem to see its evidence and neighbours. Double-click it to open its files.</div>';
   }
@@ -388,7 +388,7 @@
       const more = result.nodes.length > 6 ? `<div class="empty" style="padding:2px 8px">+${result.nodes.length - 6} more</div>` : "";
       return `<div class="lbl2">${label} (${result.nodes.length})</div>${rows || '<div class="empty" style="padding:2px 8px">None.</div>'}${more}`;
     };
-    return `<h4>Blast radius <span class="tag g">exact</span></h4>` +
+    return `<h4>Blast radius ${confTag("exact")}</h4>` +
       list(imp.breaks, "Affected if this file changes") + list(imp.depends_on, "This file depends on");
   }
 
@@ -402,9 +402,23 @@
     const defs = r.ambiguous ? `<div class="note">“${esc(fn.name)}” is defined in ${r.definitions.length} files, so callers below may belong to any of them: ${r.definitions.map((d) => esc(d.path)).join(", ")}.</div>` : "";
     const rows = r.callers.slice(0, 15).map((c) => jumpRow(c.path, c.subsystem, c.line, "")).join("");
     const more = r.callers.length > 15 ? `<div class="empty" style="padding:2px 8px">+${r.callers.length - 15} more</div>` : "";
-    return `<h4>Callers of ${esc(fn.name)} <span class="tag a" title="Found by matching the name, not by resolving types. Check each one.">approximate</span></h4>` +
+    return `<h4>Callers of ${esc(fn.name)} ${confTag("approximate")}</h4>` +
       defs + (rows || '<div class="empty" style="padding:4px 8px">No references found in scanned code outside its own definition.</div>') + more +
       (r.other_mentions ? `<div class="empty" style="padding:2px 8px">+${r.other_mentions} mention${r.other_mentions > 1 ? "s" : ""} in docs or other unscanned files</div>` : "");
+  }
+
+  const CONF = {
+    exact: ["exact", "g", "Read directly from the scan (imports, definitions and line ranges)."],
+    approximate: ["approximate", "a", "Found by matching names, not by resolving types, so it can include same-named code elsewhere. Check each one."],
+    unresolved: ["unresolved", "a", "The route exists but the scan could not tell which function handles it."],
+    unknown: ["unknown", "", "Not enough history in the scan to say."],
+  };
+  const confTag = (kind) => `<span class="tag ${CONF[kind][1]}" title="${esc(CONF[kind][2])}">${CONF[kind][0]}</span>`;
+
+  function endpointsHtml(file) {
+    if (!file.endpoints || !file.endpoints.length) return "";
+    return `<h4>Endpoints</h4>` + file.endpoints.map((e) =>
+      `<div class="row"><span class="n">${esc(e.method)} ${esc(e.path)}</span><span class="loc">${e.handler ? esc(e.handler) : confTag("unresolved")}</span></div>`).join("");
   }
 
   function panelFile(node, file) {
@@ -412,7 +426,8 @@
       `<div class="row${activeFn(file) === i ? " on" : ""}" data-fn="${i}"><span class="n">${s.kind === "class" ? "class " : ""}${esc(s.name)}${esc(clip(s.params, 30))}</span><span class="loc">${s.l0}–${s.l1}</span></div>`).join("");
     return `<h2>${esc(file.name)}</h2><div class="sub">${esc(file.path)}</div>` +
       `<div style="margin-bottom:6px"><span class="tag a">churn ${file.churn}</span> <span class="tag">imports ${file.imports}</span> <span class="tag">imported by ${file.imported_by}</span>` +
-      ` <span class="tag">${file.owner ? "owner " + esc(file.owner) : "owner unknown"}</span></div>` +
+      ` ${file.owner ? `<span class="tag">owner ${esc(file.owner)}</span>` : `<span class="tag" title="${esc(CONF.unknown[2])}">owner unknown</span>`}</div>` +
+      endpointsHtml(file) +
       fileImpactHtml(file) +
       `<h4>Functions</h4>${funcs || '<div class="empty" style="padding:4px 8px">No functions found.</div>'}` +
       (file.findings.length ? `<h4>Findings</h4>${file.findings.map((f) => findingRow(file.path, f)).join("")}` : "") +
