@@ -63,16 +63,27 @@ def _layer_columns(ids: list[str], edge_pairs: list[tuple[str, str]]) -> dict[st
     return column
 
 
+def assign_nodes(evidence: dict, *, max_nodes: int = 20, include_tests: bool = False) -> dict[str, str]:
+    """Which map node each scanned file belongs to. build_map and node_detail both go through this, so a click on a
+    card always lists exactly the files that were counted into it."""
+    modules = [
+        m["path"]
+        for m in (evidence.get("repository") or {}).get("modules") or []
+        if m.get("path") and (include_tests or not _is_noise(m["path"]))
+    ]
+    sizes = Counter(_subsystem_of(p) for p in modules)
+    kept = {name for name, _ in sorted(sizes.items(), key=lambda kv: (-kv[1], kv[0]))[:max_nodes]}
+    return {p: (_subsystem_of(p) if _subsystem_of(p) in kept else OTHER) for p in modules}
+
+
 def build_map(evidence: dict, *, max_nodes: int = 20, include_tests: bool = False) -> dict:
     repository = evidence.get("repository") or {}
     all_modules = {m["path"]: m for m in repository.get("modules") or [] if m.get("path")}
-    modules = all_modules if include_tests else {p: m for p, m in all_modules.items() if not _is_noise(p)}
-    sizes = Counter(_subsystem_of(p) for p in modules)
-    kept = {name for name, _ in sorted(sizes.items(), key=lambda kv: (-kv[1], kv[0]))[:max_nodes]}
+    assignment = assign_nodes(evidence, max_nodes=max_nodes, include_tests=include_tests)
+    modules = {p: all_modules[p] for p in assignment}
 
     def node_of(path: str) -> str:
-        sub = _subsystem_of(path)
-        return sub if sub in kept else OTHER
+        return assignment[path]
 
     files: Counter = Counter()
     funcs: Counter = Counter()

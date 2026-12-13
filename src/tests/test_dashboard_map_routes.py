@@ -125,3 +125,54 @@ def test_api_impact_explains_a_missing_scan(tmp_path):
     client = TestClient(build_app(repo), base_url="http://127.0.0.1")
 
     assert client.get("/api/impact", params={"id": "a", "dir": "breaks"}).status_code == 404
+
+
+def _repo_with_source(tmp_path):
+    import json
+
+    repo = make_repo_with_evidence(tmp_path)
+    (repo / "app" / "web").mkdir(parents=True)
+    (repo / "app" / "web" / "a.py").write_text("def f():\n    return 1\n")
+    path = repo / ".aletheore" / "air.json"
+    evidence = json.loads(path.read_text())
+    evidence["repository"]["modules"] = [
+        {"path": "app/web/a.py", "imports": [], "imported_by": [],
+         "symbols": {"functions": [{"name": "f", "start_line": 1, "end_line": 2, "params": "()"}]}},
+    ]
+    path.write_text(json.dumps(evidence))
+    return repo
+
+
+def test_api_node_returns_files_and_functions(tmp_path):
+    client = TestClient(build_app(_repo_with_source(tmp_path)), base_url="http://127.0.0.1")
+
+    body = client.get("/api/node", params={"id": "app/web"}).json()
+
+    assert body["files"][0]["path"] == "app/web/a.py"
+    assert body["files"][0]["funcs"][0]["name"] == "f"
+
+
+def test_api_node_unknown_id_is_400_and_missing_scan_is_404(tmp_path):
+    client = TestClient(build_app(_repo_with_source(tmp_path)), base_url="http://127.0.0.1")
+    assert client.get("/api/node", params={"id": "zzz"}).status_code == 400
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    assert TestClient(build_app(empty), base_url="http://127.0.0.1").get("/api/node", params={"id": "a"}).status_code == 404
+
+
+def test_api_source_returns_lines_for_a_scanned_file(tmp_path):
+    client = TestClient(build_app(_repo_with_source(tmp_path)), base_url="http://127.0.0.1")
+
+    body = client.get("/api/source", params={"path": "app/web/a.py"}).json()
+
+    assert body["lines"] == ["def f():", "    return 1"]
+
+
+def test_api_source_refuses_unscanned_and_traversal_paths(tmp_path):
+    repo = _repo_with_source(tmp_path)
+    (repo / "notes.txt").write_text("private")
+    client = TestClient(build_app(repo), base_url="http://127.0.0.1")
+
+    assert client.get("/api/source", params={"path": "notes.txt"}).status_code == 400
+    assert client.get("/api/source", params={"path": "../secret"}).status_code == 400
+    assert client.get("/api/source", params={"path": "/etc/passwd"}).status_code == 400

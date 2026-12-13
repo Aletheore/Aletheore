@@ -44,3 +44,139 @@ def test_unknown_target_and_direction_are_clear_errors():
         subsystem_impact(MAP, "nope", "breaks")
     with pytest.raises(ValueError, match="direction"):
         subsystem_impact(MAP, "a", "sideways")
+
+
+import json
+import os
+
+from aletheore.map_detail import SourceError, node_detail, read_source
+
+
+def detail_evidence():
+    fn = lambda name, a, b: {"name": name, "start_line": a, "end_line": b, "params": "(x)"}
+    return {
+        "repository": {
+            "modules": [
+                {"path": "app/web/views.py", "imports": [], "imported_by": ["app/web/urls.py"],
+                 "symbols": {"functions": [fn("outer", 1, 30), fn("inner", 10, 20)], "classes": [{"name": "View", "start_line": 40, "end_line": 60}]}},
+                {"path": "app/web/urls.py", "imports": ["app/web/views.py"], "imported_by": [], "symbols": {"functions": [fn("route", 1, 5)]}},
+                {"path": "app/db/models.py", "imports": [], "imported_by": [], "symbols": {"functions": []}},
+                {"path": "tests/test_views.py", "imports": [], "imported_by": [], "symbols": {"functions": []}},
+            ],
+            "dependency_graph": {"edges": []},
+            "dead_code": {"unreachable_modules": []},
+            "api_endpoints": {"endpoints": []},
+        },
+        "git": {
+            "hotspots": [{"path": "app/web/urls.py", "churn_count": 5}, {"path": "app/web/views.py", "churn_count": 50}],
+            "file_ownership": {"app/web/views.py": [{"email": "a@b.c", "names": ["A", "Ada Lovelace"], "percent": 0.9}]},
+        },
+        "security": {
+            "secrets": {"findings": [
+                {"path": "app/web/views.py", "line": 15, "pattern": "stripe_key", "likely_placeholder": False, "accepted": False},
+                {"path": "app/web/views.py", "line": 16, "pattern": "stripe_key", "likely_placeholder": True, "accepted": False},
+            ]},
+            "static_analysis": {"findings": [
+                {"tool": "semgrep", "rule_id": "vendor.rule.id", "severity": "major", "type": "vulnerability",
+                 "path": "app/web/views.py", "line": 45, "message": "Unsafe call"},
+            ]},
+        },
+    }
+
+
+def test_node_detail_lists_files_ranked_by_churn():
+    detail = node_detail(detail_evidence(), "app/web")
+    assert [f["path"] for f in detail["files"]] == ["app/web/views.py", "app/web/urls.py"]
+    assert detail["files"][0]["churn"] == 50
+    assert detail["files"][0]["imported_by"] == 1
+
+
+def test_findings_pinned_to_the_innermost_function_by_line_range():
+    views = node_detail(detail_evidence(), "app/web")["files"][0]
+    secret = [f for f in views["findings"] if f["kind"] == "secret"]
+    assert len(secret) == 1 and secret[0]["line"] == 15 and secret[0]["fn"] == "inner"
+    code = [f for f in views["findings"] if f["kind"] == "code"][0]
+    assert code["fn"] == "View" and code["severity"] == "major" and code["message"] == "Unsafe call"
+
+
+def test_functions_and_classes_carry_line_ranges():
+    funcs = {f["name"]: f for f in node_detail(detail_evidence(), "app/web")["files"][0]["funcs"]}
+    assert funcs["outer"]["l0"] == 1 and funcs["outer"]["l1"] == 30 and funcs["outer"]["kind"] == "function"
+    assert funcs["View"]["kind"] == "class"
+
+
+def test_owner_is_the_top_authors_name_not_email():
+    views = node_detail(detail_evidence(), "app/web")["files"][0]
+    assert views["owner"] == "Ada Lovelace"
+    assert node_detail(detail_evidence(), "app/web")["files"][1]["owner"] is None
+
+
+def test_detail_never_exposes_scanner_names_or_rule_ids():
+    text = json.dumps(node_detail(detail_evidence(), "app/web"))
+    assert "semgrep" not in text and "vendor.rule.id" not in text and '"tool"' not in text and "rule_id" not in text
+
+
+def test_node_detail_unknown_node_is_a_clear_error():
+    with pytest.raises(ValueError, match="unknown subsystem"):
+        node_detail(detail_evidence(), "nope")
+
+
+def test_node_detail_hides_tests_unless_asked():
+    with pytest.raises(ValueError):
+        node_detail(detail_evidence(), "tests")
+    assert node_detail(detail_evidence(), "tests", include_tests=True)["files"][0]["path"] == "tests/test_views.py"
+
+
+def make_repo(tmp_path):
+    repo = tmp_path / "repo"
+    (repo / "pkg").mkdir(parents=True)
+    (repo / "pkg" / "a.py").write_text("one\ntwo\nthree\n")
+    return repo
+
+
+def test_read_source_returns_lines(tmp_path):
+    result = read_source(make_repo(tmp_path), "pkg/a.py")
+    assert result == {"path": "pkg/a.py", "lines": ["one", "two", "three"], "truncated": False}
+
+
+@pytest.mark.parametrize("bad", ["../secret.txt", "pkg/../../secret.txt", "/etc/passwd", "..\\x", "C:/x", "", "a\0b"])
+def test_read_source_rejects_unsafe_paths(tmp_path, bad):
+    (tmp_path / "secret.txt").write_text("x")
+    with pytest.raises(SourceError):
+        read_source(make_repo(tmp_path), bad)
+
+
+def test_read_source_rejects_symlink_leaving_the_repo(tmp_path):
+    repo = make_repo(tmp_path)
+    (tmp_path / "outside.txt").write_text("secret")
+    os.symlink(tmp_path / "outside.txt", repo / "pkg" / "link.py")
+    with pytest.raises(SourceError):
+        read_source(repo, "pkg/link.py")
+
+
+def test_read_source_limits_to_scanned_files_when_given_a_list(tmp_path):
+    repo = make_repo(tmp_path)
+    (repo / "pkg" / "b.py").write_text("x")
+    assert read_source(repo, "pkg/a.py", allowed={"pkg/a.py"})["lines"][0] == "one"
+    with pytest.raises(SourceError):
+        read_source(repo, "pkg/b.py", allowed={"pkg/a.py"})
+
+
+def test_read_source_replaces_undecodable_bytes(tmp_path):
+    repo = make_repo(tmp_path)
+    (repo / "pkg" / "latin.py").write_bytes(b"caf\xe9\nok\n")
+    assert read_source(repo, "pkg/latin.py")["lines"][1] == "ok"
+
+
+def test_read_source_refuses_binary_files(tmp_path):
+    repo = make_repo(tmp_path)
+    (repo / "pkg" / "blob.bin").write_bytes(b"\x00\x01\x02")
+    with pytest.raises(SourceError, match="binary"):
+        read_source(repo, "pkg/blob.bin")
+
+
+def test_read_source_truncates_at_max_lines(tmp_path):
+    repo = make_repo(tmp_path)
+    (repo / "pkg" / "big.py").write_text("\n".join(str(i) for i in range(50)))
+    result = read_source(repo, "pkg/big.py", max_lines=10)
+    assert len(result["lines"]) == 10 and result["truncated"] is True

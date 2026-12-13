@@ -16,7 +16,7 @@ from aletheore.evidence import (
     load_evidence_file,
 )
 from aletheore.history import list_snapshots
-from aletheore.map_detail import DIRECTIONS, subsystem_impact
+from aletheore.map_detail import DIRECTIONS, SourceError, node_detail, read_source, subsystem_impact
 from aletheore.map_model import build_map
 from aletheore.mcp_server import build_server, read_evidence
 
@@ -315,6 +315,29 @@ def build_app(repo_path: Path) -> Starlette:
             return JSONResponse({"error": str(exc)}, status_code=400)
         return JSONResponse(result)
 
+    async def api_node(request):
+        evidence, problem = read_scan_for_map()
+        if problem:
+            return problem
+        try:
+            result = node_detail(
+                evidence, request.query_params.get("id", ""), include_tests=request.query_params.get("tests") == "1"
+            )
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+        return JSONResponse(result)
+
+    async def api_source(request):
+        evidence, problem = read_scan_for_map()
+        if problem:
+            return problem
+        scanned = {m["path"] for m in evidence["repository"]["modules"] if m.get("path")}
+        try:
+            result = read_source(repo_path, request.query_params.get("path", ""), allowed=scanned)
+        except SourceError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+        return JSONResponse(result)
+
     async def api_mcp_tools(request):
         server = build_server(repo_path)
         tools = await server.list_tools()
@@ -345,6 +368,8 @@ def build_app(repo_path: Path) -> Starlette:
             Route("/api/graph", api_graph),
             Route("/api/map", api_map),
             Route("/api/impact", api_impact),
+            Route("/api/node", api_node),
+            Route("/api/source", api_source),
             Route("/api/mcp-tools", api_mcp_tools),
             Route("/events", events),
             Route("/logo.png", logo),

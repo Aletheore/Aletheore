@@ -4,6 +4,9 @@ depends on. Pure functions over the map model; nothing here reads the repo."""
 from __future__ import annotations
 
 from collections import defaultdict, deque
+from pathlib import Path, PurePosixPath
+
+from aletheore.map_model import assign_nodes
 
 DIRECTIONS = ("breaks", "depends_on")
 
@@ -45,3 +48,130 @@ def subsystem_impact(map_model: dict, target: str, direction: str) -> dict:
         "edges": edges,
         "exact": True,
     }
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Node detail: the files of one subsystem, their functions, and the findings pinned to lines.
+
+MAX_DETAIL_FILES = 300
+MAX_SOURCE_BYTES = 2_000_000
+
+
+class SourceError(Exception):
+    """The requested file cannot be shown; the message is safe to show to the user."""
+
+
+def _owner_name(ownership: list | None) -> str | None:
+    # A name, never the email address: the dashboard is for reading code, not for contacting people.
+    if not ownership:
+        return None
+    names = ownership[0].get("names") or []
+    return max(names, key=len) if names else None
+
+
+def _spans(module: dict) -> list[dict]:
+    symbols = module.get("symbols") or {}
+    out = []
+    for kind, key in (("function", "functions"), ("class", "classes")):
+        for item in symbols.get(key) or []:
+            if item.get("start_line") is None or item.get("end_line") is None:
+                continue
+            out.append(
+                {
+                    "name": item["name"],
+                    "kind": kind,
+                    "l0": item["start_line"],
+                    "l1": item["end_line"],
+                    "params": item.get("params") or "",
+                }
+            )
+    return sorted(out, key=lambda s: (s["l0"], -s["l1"]))
+
+
+def _innermost(spans: list[dict], line: int) -> str | None:
+    inside = [s for s in spans if s["l0"] <= line <= s["l1"]]
+    return min(inside, key=lambda s: s["l1"] - s["l0"])["name"] if inside else None
+
+
+def _findings_by_path(evidence: dict) -> dict[str, list[dict]]:
+    """Secrets and code findings keyed by file. Findings appear under Aletheore's own name: the scanner that
+    produced one and its rule id are deliberately left out."""
+    out: dict[str, list[dict]] = defaultdict(list)
+    security = evidence.get("security") or {}
+    for f in (security.get("secrets") or {}).get("findings") or []:
+        if f.get("path") and f.get("line") and not f.get("likely_placeholder") and not f.get("accepted"):
+            out[f["path"]].append({"kind": "secret", "line": f["line"], "label": f.get("pattern") or "secret"})
+    for f in (security.get("static_analysis") or {}).get("findings") or []:
+        if f.get("path") and f.get("line"):
+            out[f["path"]].append(
+                {
+                    "kind": "code",
+                    "line": f["line"],
+                    "label": f.get("type") or "finding",
+                    "severity": f.get("severity"),
+                    "message": f.get("message") or "",
+                }
+            )
+    return out
+
+
+def node_detail(evidence: dict, node_id: str, *, include_tests: bool = False) -> dict:
+    assignment = assign_nodes(evidence, include_tests=include_tests)
+    paths = [p for p, node in assignment.items() if node == node_id]
+    if not paths:
+        raise ValueError(f"unknown subsystem {node_id!r}")
+    modules = {m["path"]: m for m in (evidence.get("repository") or {}).get("modules") or [] if m.get("path")}
+    churn = {h["path"]: h.get("churn_count", 0) for h in (evidence.get("git") or {}).get("hotspots") or [] if h.get("path")}
+    ownership = (evidence.get("git") or {}).get("file_ownership") or {}
+    findings = _findings_by_path(evidence)
+
+    files = []
+    for path in paths:
+        module = modules[path]
+        spans = _spans(module)
+        pinned = [dict(f, fn=_innermost(spans, f["line"])) for f in sorted(findings.get(path, []), key=lambda f: f["line"])]
+        files.append(
+            {
+                "path": path,
+                "name": path.rsplit("/", 1)[-1],
+                "churn": churn.get(path, 0),
+                "owner": _owner_name(ownership.get(path)),
+                "imports": len(module.get("imports") or []),
+                "imported_by": len(module.get("imported_by") or []),
+                "funcs": spans,
+                "findings": pinned,
+            }
+        )
+    files.sort(key=lambda f: (-f["churn"], -len(f["findings"]), f["path"]))
+    return {
+        "id": node_id,
+        "files": files[:MAX_DETAIL_FILES],
+        "file_count": len(files),
+        "truncated": len(files) > MAX_DETAIL_FILES,
+        "findings_total": sum(len(f["findings"]) for f in files),
+    }
+
+
+def read_source(repo_path: Path, rel: str, *, allowed: set[str] | None = None, max_lines: int = 2000) -> dict:
+    """The text of one file under the repo, for the source pane. Rejects anything that is not a plain relative path
+    to a regular file inside the repo (traversal, absolute and drive paths, symlinks that leave it) and, when
+    `allowed` is given, anything the scan does not know about."""
+    if not rel or "\0" in rel or "\\" in rel or rel.startswith("/") or (len(rel) > 1 and rel[1] == ":"):
+        raise SourceError("not a valid file path")
+    if ".." in PurePosixPath(rel).parts:
+        raise SourceError("not a valid file path")
+    if allowed is not None and rel not in allowed:
+        raise SourceError("that file is not part of the scan")
+    root = Path(repo_path).resolve()
+    target = (root / rel).resolve()
+    if not target.is_relative_to(root):
+        raise SourceError("that file is outside the repository")
+    if not target.is_file():
+        raise SourceError("file not found")
+    with open(target, "rb") as handle:
+        data = handle.read(MAX_SOURCE_BYTES + 1)
+    if b"\0" in data[:8192]:
+        raise SourceError("binary file")
+    too_big = len(data) > MAX_SOURCE_BYTES
+    lines = data[:MAX_SOURCE_BYTES].decode("utf-8", errors="replace").splitlines()
+    return {"path": rel, "lines": lines[:max_lines], "truncated": too_big or len(lines) > max_lines}
