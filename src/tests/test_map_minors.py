@@ -156,3 +156,17 @@ def test_export_embeds_real_source_only_for_scanned_files(tmp_path):
     snap = snapshot_of(export_html(repo, tmp_path / "m.html").read_text(encoding="utf-8"))
     keys = [unquote(k.split("=", 1)[1]) for k in snap if k.startswith("/api/source?path=")]
     assert keys and set(keys) <= set(scanned)
+
+
+def test_capping_callers_does_not_turn_all_exact_callers_approximate(tmp_path, monkeypatch):
+    import aletheore.map_detail as detail
+
+    n = 250
+    callers = [{"path": f"c{i}.py", "line": 3, "text": "get()"} for i in range(n)]
+    monkeypatch.setattr(detail, "usage_hits", lambda *a, **k: {"callers": callers, "definitions": [{"path": "a.py"}]})
+    mods = [_mod("a.py", [{"name": "get", "start_line": 1, "end_line": 2}])] + [_mod(f"c{i}.py") for i in range(n)]
+    files = ["a.py"] + [f"c{i}.py" for i in range(n)]
+    graph = {"checked": True, "files": files, "edges": [[i + 1, "run", 3, 0, "get", 1, 0] for i in range(n)]}
+    got = detail.impact({"repository": {"modules": mods, "call_graph": graph}}, tmp_path, kind="function", target="get", direction="breaks")
+    assert len(got["callers"]) == 200 and got["callers_total"] == n
+    assert got["exact"] is True and got["confidence"] == "exact" and got["exact_callers"] == n

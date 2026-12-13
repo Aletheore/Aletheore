@@ -54,7 +54,7 @@ const D=DATA,N={};D.nodes.forEach(n=>N[n.id]=n);
 let lens='risk',sel=null,mode='up',view=null,selFile=null,selFn=null;
 const W=236,H=108,GX=110,GY=30;
 const $=s=>document.querySelector(s);
-const esc=s=>String(s).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 document.getElementById('repo').textContent=D.repo;$('#scan').textContent='scanned '+D.scanned_at.replace('T',' ');
 function score(n){const m={risk:n.secrets*6+n.churn/150+n.dead*.6,hot:n.churn,dead:n.dead/Math.max(1,n.files),ep:n.endpoints};return m[lens]}
 function color(n){const v=D.nodes.map(score),max=Math.max(...v)||1,t=score(n)/max;

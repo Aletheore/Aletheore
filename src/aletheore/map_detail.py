@@ -311,8 +311,8 @@ def impact(evidence: dict, repo_path, *, kind: str, target: str, direction: str,
         callers_total = len(callers)
         callers.sort(key=lambda c: (c["confidence"] != "exact", c["path"], c["line"]))
         callers = callers[:MAX_CALLERS]
-        return {"kind": kind, "target": target, "direction": direction, "nodes": [], "exact": bool(callers) and exact_n == len(callers),
-                "confidence": "exact" if callers and exact_n == len(callers) else "approximate", "callers": callers,
+        return {"kind": kind, "target": target, "direction": direction, "nodes": [], "exact": bool(callers) and exact_n == callers_total,
+                "confidence": "exact" if callers and exact_n == callers_total else "approximate", "callers": callers,
                 "exact_callers": exact_n, "callers_total": callers_total, "other_mentions": len(found["callers"]) - len(in_code), "definitions": found["definitions"],
                 "ambiguous": len(found["definitions"]) > 1}
     modules = {m["path"]: m for m in (evidence.get("repository") or {}).get("modules") or [] if m.get("path")}
