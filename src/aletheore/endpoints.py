@@ -1834,14 +1834,30 @@ _GO_HTTP_METHOD_CONSTANTS = {"MethodGet": "GET", "MethodHead": "HEAD", "MethodPo
 
 
 def _go_http_method(node: Node, source: bytes) -> str | None:
-    """The HTTP method an argument names: a string literal (`"GET"`) or a net/http constant (`http.MethodGet`), else None."""
+    """The HTTP method an argument names: a string literal (`"GET"`) or a net/http or Fiber constant (`http.MethodGet`,
+    `fiber.MethodGet`), else None."""
     if node.type == "interpreted_string_literal":
         return _go_string_literal_text(node, source).upper() or None
     if node.type == "selector_expression":
         operand, field = node.child_by_field_name("operand"), node.child_by_field_name("field")
-        if operand is not None and field is not None and source[operand.start_byte : operand.end_byte] == b"http":
+        if operand is not None and field is not None and source[operand.start_byte : operand.end_byte] in (b"http", b"fiber"):
             return _GO_HTTP_METHOD_CONSTANTS.get(source[field.start_byte : field.end_byte].decode(errors="replace"))
     return None
+
+
+def _go_http_methods(node: Node, source: bytes) -> list[str]:
+    """The methods of a method argument: one method (`"GET"`, `http.MethodGet`) or each element of `[]string{..}`. A string counts
+    only when it is written in capitals, so `cache.Add("key", "value", ttl)` is not a route."""
+    def method(node: Node) -> str | None:
+        if node.type == "interpreted_string_literal":
+            text = _go_string_literal_text(node, source)
+            return text if text.isalpha() and text.isupper() else None
+        return _go_http_method(node, source)
+    if node.type != "composite_literal":
+        return [given] if (given := method(node)) else []
+    body = node.child_by_field_name("body")
+    elements = [e.named_children[0] if e.type == "literal_element" and e.named_children else e for e in (body.named_children if body else [])]
+    return [given for e in elements if (given := method(e))]
 
 
 def _go_is_wrapped_by_methods_chain(call_node: Node, source: bytes) -> bool:
@@ -2197,7 +2213,11 @@ def _extract_go_framework_routes(root: Node, source: bytes, rel_path: str, frame
         if framework == "chi" and name in ("Method", "MethodFunc") and len(named) >= 3 and (given := _go_http_method(named[0], source)):
             method = given
             named = named[1:]
-        if method is None or not named or named[0].type != "interpreted_string_literal":
+        methods = [method] if method else []
+        if framework in ("echo", "fiber") and name in ("Add", "Match") and len(named) >= 3:
+            methods = _go_http_methods(named[0], source)  # Add(method, path, h), Match([]string{..}, path, h), Fiber v3 Add([]string{..}, ..)
+            named = named[1:]
+        if not methods or not named or named[0].type != "interpreted_string_literal":
             continue
         path = _go_string_literal_text(named[0], source)
         if framework == "chi":
@@ -2209,18 +2229,19 @@ def _extract_go_framework_routes(root: Node, source: bytes, rel_path: str, frame
             receiver = source[operand.start_byte : operand.end_byte].decode(errors="replace") if operand is not None and operand.type == "identifier" else None
             prefix = _resolve_group_prefix(group_prefixes, n, root, receiver) if receiver else ""
         full_path = f"{prefix.rstrip('/')}/{path.lstrip('/')}" if prefix else path
-        entries.append(
-            {
-                "method": method,
-                "path": full_path or "/",
-                "framework": framework,
-                "file": rel_path,
-                "line": n.start_point[0] + 1,
-                "handler": _go_handler_name(named, source),
-                "unresolved": False,
-                "note": None,
-            }
-        )
+        for method in methods:
+            entries.append(
+                {
+                    "method": method,
+                    "path": full_path or "/",
+                    "framework": framework,
+                    "file": rel_path,
+                    "line": n.start_point[0] + 1,
+                    "handler": _go_handler_name(named, source),
+                    "unresolved": False,
+                    "note": None,
+                }
+            )
     return entries
 
 

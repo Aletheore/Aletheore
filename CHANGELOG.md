@@ -5,6 +5,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Fixed: `query endpoints` reads Echo's `Add(method, path, ..)` and `Match([]string{..}, path, ..)`, and Fiber's `Add(method, path, ..)` and v3 `Add([]string{..}, path, ..)`, with the methods as strings in capitals or as `http.Method*` / `fiber.Method*` constants. These routes were dropped. On ten real projects all 132 such methods are now listed (`benchmarks/endpoint-realworld/RESULTS.md`).
 - Added `aletheore_lsp_references`, an opt-in MCP tool that asks a live language server who references one
   declaration. It exists only when the operator grants the new `exec` effect (`ALETHEORE_MCP_ALLOW=...,exec`), only in
   the full profile, and its results never enter `air.json`, Shield or benchmark scoring. It covers the thirteen
