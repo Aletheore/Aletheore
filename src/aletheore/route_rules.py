@@ -1111,16 +1111,22 @@ def _extract_chains(root: Node, source: bytes, rel_path: str, language: str, rul
     return entries
 
 
+def applicable_rules(source: bytes, rel_path: str, language: str, rules: list[Rule] | None = None) -> list[Rule]:
+    """The rules whose text gate and directory restriction this file satisfies. Empty means extract_with_rules finds
+    nothing, so a caller may skip parsing the file (see endpoints.map_api_endpoints)."""
+    parts = set(rel_path.replace("\\", "/").split("/")[:-1])
+    return [
+        r for r in (RULES if rules is None else rules)
+        if r["language"] == language and any(g in source for g in r["gate"]) and (not r.get("dirs") or parts & set(r["dirs"]))
+    ]
+
+
 def extract_with_rules(root: Node, source: bytes, rel_path: str, language: str, rules: list[Rule] | None = None) -> list[dict]:
     """Endpoints every applicable rule finds in one parsed file."""
     from aletheore.endpoints import _walk_tree  # imported here: endpoints imports this module
 
     call_of, string_of, handler_of, option_of = _ADAPTERS[language]
-    parts = set(rel_path.replace("\\", "/").split("/")[:-1])
-    active = [
-        r for r in (RULES if rules is None else rules)
-        if r["language"] == language and any(g in source for g in r["gate"]) and (not r.get("dirs") or parts & set(r["dirs"]))
-    ]
+    active = applicable_rules(source, rel_path, language, rules)
     keypair_rules = [r for r in active if r.get("kind") == "keypair"]
     classpath_rules = [r for r in active if r.get("kind") == "classpaths"]
     infix_rules = [r for r in active if r.get("kind") == "infix"]

@@ -1,4 +1,5 @@
 import errno
+import functools
 import hashlib
 import json
 import os
@@ -10,7 +11,7 @@ from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 
-from aletheore import __version__
+from aletheore import __version__, tree_walk
 from aletheore.air_schema import validate_evidence
 from aletheore.scan_state import scan_state
 from aletheore.architecture import build_clusters, detect_layer_violations, load_architecture_config
@@ -552,6 +553,19 @@ class _Overlap:
         return box["value"]
 
 
+def _in_scan_scope(function):
+    """Run a scan with directory listings shared between its stages (see tree_walk): the tree is listed once, not once
+    per stage. The scope ends with the call, so the next scan lists the tree afresh."""
+
+    @functools.wraps(function)
+    def scoped(*args, **kwargs):
+        with tree_walk.scan_scope():
+            return function(*args, **kwargs)
+
+    return scoped
+
+
+@_in_scan_scope
 def scan_repository(
     repo_path: Path,
     check_vulnerabilities: bool = True,

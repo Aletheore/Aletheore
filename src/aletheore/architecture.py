@@ -50,6 +50,9 @@ LAYER_FOLDER_MARKERS = {
 }
 
 
+_CLUSTER_SEED = 20240601  # any fixed value: the clusters are then the same on every scan of the same graph
+
+
 def build_clusters(
     dependency_graph: dict, resolution: float = 1.0, extra_edges: list[tuple[str, str]] | None = None
 ) -> tuple[list[dict], list[dict]]:
@@ -93,7 +96,7 @@ def build_clusters(
     ]
 
     import networkx as nx
-    from networkx.algorithms.community import greedy_modularity_communities
+    from networkx.algorithms.community import louvain_communities
 
     graph = nx.Graph()
     graph.add_nodes_from(nodes)
@@ -101,7 +104,13 @@ def build_clusters(
     if extra_edges:
         graph.add_edges_from((a, b) for a, b in extra_edges if a in kept and b in kept)
 
-    communities = list(greedy_modularity_communities(graph, resolution=resolution))
+    # Louvain, not greedy modularity (Clauset-Newman-Moore): CNM is pure Python and took 183 s on the 11,700 non-test
+    # modules of Apache Camel, Louvain takes about a second there and scores higher modularity (0.61 against 0.55).
+    # The seed makes the result repeatable; the sort gives stable ids (largest cluster first, ties by first module).
+    communities = sorted(
+        louvain_communities(graph, resolution=resolution, seed=_CLUSTER_SEED),
+        key=lambda community: (-len(community), min(community)),
+    )
 
     cluster_of: dict[str, int] = {}
     clusters = []

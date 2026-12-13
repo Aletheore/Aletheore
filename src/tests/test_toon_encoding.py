@@ -244,3 +244,22 @@ def test_to_toon_round_trips_a_lone_object_with_bracket_text_in_a_string(text):
     data = {"docstring": text}
 
     assert toon.decode(to_toon(data)) == data
+
+
+def test_to_toon_without_verification_does_not_decode_and_matches_the_verified_text(monkeypatch):
+    # Measuring a size does not need the round-trip check that guards delivered text; it was half the cost.
+    data = {"rows": [{"a": i, "b": f"x{i}"} for i in range(50)]}
+    verified = to_toon(data)
+
+    def forbidden(_encoded):
+        raise AssertionError("toon.decode must not run when verify=False")
+
+    monkeypatch.setattr(toon, "decode", forbidden)
+    assert to_toon(data, verify=False) == verified
+
+
+def test_toon_length_is_the_length_of_the_encoding():
+    from aletheore.toon_encoding import toon_length
+
+    data = {"rows": [{"a": i} for i in range(20)]}
+    assert toon_length(data) == len(to_toon(data))

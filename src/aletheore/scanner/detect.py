@@ -8,6 +8,7 @@ from pathlib import Path
 
 import yaml
 
+from aletheore import tree_walk
 from aletheore.safe_io import read_text_lenient
 from aletheore.repo_config import is_ignored
 
@@ -265,7 +266,7 @@ def _nested_git_roots(repo_path: Path) -> set[Path]:
     """
     repo_path = repo_path.resolve()
     roots = set()
-    for dirpath, dirnames, filenames in os.walk(repo_path, followlinks=False):
+    for dirpath, dirnames, filenames in tree_walk.walk(repo_path, followlinks=False):
         current_dir = Path(dirpath)
         # Check for .git before pruning - IGNORED_DIRS contains ".git" itself
         # (so descending into a found repo's own .git internals is skipped),
@@ -398,7 +399,7 @@ def _iter_pruned_tree(repo_path: Path):
     not in IGNORED_DIRS], followlinks=False (a symlinked directory shouldn't
     be descended into).
     """
-    for dirpath, dirnames, filenames in os.walk(repo_path, followlinks=False):
+    for dirpath, dirnames, filenames in tree_walk.walk(repo_path, followlinks=False):
         current_dir = Path(dirpath)
         dirnames[:] = [d for d in dirnames if d not in IGNORED_DIRS and not is_go_vendor_dir(dirpath, d, filenames)]
         for filename in filenames:
@@ -422,7 +423,7 @@ def _iter_source_files(repo_path: Path, ignored_paths: list[str] | None = None):
     root_str = str(repo_path)
     sep = os.sep
     visible = git_visible_paths(repo_path)
-    for dirpath, dirnames, filenames in os.walk(repo_path, followlinks=False):
+    for dirpath, dirnames, filenames in tree_walk.walk(repo_path, followlinks=False):
         rel_dir = _rel_dir(repo_path, root_str, dirpath)
         dirnames[:] = [
             d

@@ -15,7 +15,7 @@ nothing is lost: everything is still reachable, it just has to be asked for.
 import re
 from collections.abc import Callable
 
-from aletheore.toon_encoding import to_toon
+from aletheore.toon_encoding import to_toon, toon_length
 
 # About 9,000 tokens of TOON. A section at or under this is returned whole.
 MAX_SECTION_CHARS = 30_000
@@ -49,7 +49,7 @@ def _child_path(base: str, key: str) -> str:
 
 
 def _outline(value: dict, base: str, max_chars: int) -> str:
-    sizes = {key: len(to_toon(child)) for key, child in value.items()}
+    sizes = {key: toon_length(child) for key, child in value.items()}
     kept: set[str] = set()
     used = 0
     for key in sorted(sizes, key=sizes.get):
@@ -80,7 +80,7 @@ def _fit_count(items: list, max_chars: int) -> int:
     low, high = 1, len(items)
     while low < high:
         mid = (low + high + 1) // 2
-        if len(to_toon(items[:mid])) <= budget:
+        if toon_length(items[:mid]) <= budget:
             low = mid
         else:
             high = mid - 1
@@ -93,7 +93,7 @@ def _page(whole: list, base: str, start: int, end: int, max_chars: int) -> str:
     window = whole[start:end]
     if not window:
         return to_toon({"_bounded_view": f"{base}[{start}:{end}] is empty; the list has {total} items"})
-    if len(to_toon(window)) <= max_chars:
+    if toon_length(window) <= max_chars:
         if end >= total:
             return to_toon(window)
         # The slice fits, but the list goes on: say where, so paging is mechanical.
@@ -114,7 +114,7 @@ def _page(whole: list, base: str, start: int, end: int, max_chars: int) -> str:
     if nxt < total:
         step = _fit_count(whole[nxt:], max_chars)
         hint += f"; read '{base}[{nxt}:{min(total, nxt + step)}]' for the next page"
-    if count == 1 and len(to_toon(window[:1])) > max_chars:
+    if count == 1 and toon_length(window[:1]) > max_chars:
         # One item alone is over budget: bound it like any other oversized value.
         item_path = f"{base}[{start}]"
         hint += f"; item {start} is itself too large and is shown bounded below"
@@ -123,14 +123,13 @@ def _page(whole: list, base: str, start: int, end: int, max_chars: int) -> str:
 
 
 def _bound(value, path: str, max_chars: int) -> str:
-    encoded = to_toon(value)
-    if len(encoded) <= max_chars:
-        return encoded
+    if toon_length(value) <= max_chars:
+        return to_toon(value)  # delivered, so verified
     if isinstance(value, dict):
         return _outline(value, path, max_chars)
     if isinstance(value, list):
         return _page(value, path, 0, len(value), max_chars)
-    return encoded[:max_chars] + f"\n[... cut at {max_chars} characters ...]"
+    return to_toon(value)[:max_chars] + f"\n[... cut at {max_chars} characters ...]"
 
 
 def read_bounded(

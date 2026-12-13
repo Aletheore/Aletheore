@@ -336,3 +336,55 @@ def test_detect_layer_violations_empty_custom_markers_does_not_force_detection()
 
     assert result["convention_detected"] is False
     assert result["layers"] == []
+
+
+def _planted_graph(groups: int, size: int, bridges: bool = True) -> dict:
+    """`groups` dense groups of `size` modules (each module imports the next few in its group) joined by one thin bridge."""
+    nodes, edges = [], []
+    for g in range(groups):
+        names = [f"g{g}/m{i}.py" for i in range(size)]
+        nodes += names
+        for i, name in enumerate(names):
+            for step in (1, 2, 3):
+                edges.append([name, names[(i + step) % size]])
+        if bridges and g:
+            edges.append([names[0], f"g{g - 1}/m0.py"])
+    return {"nodes": nodes, "edges": edges}
+
+
+def test_build_clusters_recovers_planted_groups():
+    clusters, _ = build_clusters(_planted_graph(groups=8, size=25))
+    groups = sorted(sorted({m.split("/")[0] for m in c["modules"]}) for c in clusters)
+    assert groups == [[f"g{g}"] for g in range(8)]
+
+
+def test_build_clusters_is_deterministic_and_orders_clusters_largest_first():
+    graph = _planted_graph(groups=5, size=20)
+    first, _ = build_clusters(graph)
+    second, _ = build_clusters(graph)
+    assert first == second
+    assert [c["id"] for c in first] == list(range(len(first)))
+    sizes = [len(c["modules"]) for c in first]
+    assert sizes == sorted(sizes, reverse=True)
+
+
+def test_build_clusters_handles_a_graph_with_no_edges_and_an_empty_graph():
+    clusters, cross = build_clusters({"nodes": ["a.py", "b.py"], "edges": []})
+    assert sorted(m for c in clusters for m in c["modules"]) == ["a.py", "b.py"] and cross == []
+    assert build_clusters({"nodes": [], "edges": []}) == ([], [])
+
+
+def test_build_clusters_does_not_use_greedy_modularity_which_takes_minutes_on_large_repositories():
+    # greedy_modularity_communities (pure Python, clustering by merging pairs one at a time) took 183 s on the 11,700
+    # non-test modules of Apache Camel; Louvain takes about a second and scores higher modularity on that graph.
+    from unittest.mock import patch
+
+    import networkx.algorithms.community as community
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("greedy_modularity_communities must not be used for clustering")
+
+    graph = _planted_graph(groups=30, size=25)
+    with patch.object(community, "greedy_modularity_communities", forbidden):
+        clusters, _ = build_clusters(graph)
+    assert sorted(m for c in clusters for m in c["modules"]) == sorted(graph["nodes"])

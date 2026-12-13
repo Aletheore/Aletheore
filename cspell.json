@@ -20,6 +20,7 @@
     "docs/**/*.md"
   ],
   "words": [
+    "difflib",
     "Akka",
     "Alpas",
     "Ambiorix",
