@@ -487,14 +487,19 @@
       : "Left to right: what depends on what. Click a subsystem for its blast radius, double-click to open its files.";
   }
 
+  function liftZoom() { // keep the zoom control just above the selection bar, whatever height it wraps to
+    const bar = $("#bar"), z = $("#zoombar");
+    z.style.bottom = bar.style.display === "none" ? "" : (bar.offsetHeight + 30) + "px";
+  }
   function renderBar() {
     const bar = $("#bar"), result = state.impact && state.impact[state.mode];
-    if (!state.selected || !state.data || state.view !== "map") { bar.style.display = "none"; document.body.classList.remove("hasbar"); return; }
+    if (!state.selected || !state.data || state.view !== "map") { bar.style.display = "none"; document.body.classList.remove("hasbar"); liftZoom(); return; }
     const node = nodeById(state.selected);
     bar.style.display = "flex";
-    document.body.classList.add("hasbar"); // lifts the zoom control clear of the bar
+    document.body.classList.add("hasbar");
     $("#bsel").textContent = node ? node.name : "";
     bar.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.mode === state.mode));
+    requestAnimationFrame(liftZoom);
     $("#bcnt").innerHTML = result
       ? `<span class="cnt">${result.nodes.length}</span> subsystem${result.nodes.length === 1 ? "" : "s"} ${state.mode === "breaks" ? "affected" : "depended on"}`
       : "";

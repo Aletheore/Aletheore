@@ -101,4 +101,4 @@ body.listing #stage,body.listing #lensdesc,body.listing #hint,body.listing #zoom
 .lp .row:hover{background:#f4f6fb}.lp .row .loc{font-family:ui-monospace,monospace;font-size:11px;color:#6b7280;text-align:right}
 .lp .row .t{overflow:hidden;text-overflow:ellipsis}.lp .empty{padding:24px;color:#6b7280}
 .lp .row .t{white-space:nowrap;min-width:0}
-.zoombar{transition:bottom .15s ease}body.hasbar .zoombar{bottom:84px}
+.zoombar{transition:bottom .15s ease}
