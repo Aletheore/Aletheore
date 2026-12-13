@@ -28,6 +28,16 @@
     tog.textContent = collapsed ? "‹" : "›";
     tog.title = collapsed ? "Show panel ( ] )" : "Collapse panel ( ] )";
     store.set("map.panel", collapsed ? "collapsed" : "open");
+    fit();
+  }
+
+  // Shrink a wide map so it fits beside the panel instead of hiding under it. Never below 75%: past that it is unreadable.
+  function fit() {
+    const stage = $("#stage"), main = $("#main");
+    if (!stage || !main) return;
+    stage.style.zoom = 1;
+    const need = stage.offsetWidth, have = main.clientWidth - 36;
+    stage.style.zoom = need > have && need > 0 ? Math.max(0.75, have / need) : 1;
   }
 
   const testsQuery = (first) => (state.showTests ? (first ? "?" : "&") + "tests=1" : "");
@@ -344,6 +354,7 @@
   function renderAll() {
     if (!state.data) return;
     if (state.view === "files") renderFiles(); else renderMap();
+    fit();
     renderCrumbs();
     renderLens();
     renderPanel();
@@ -475,6 +486,7 @@
     }
   });
   const testsBox = $("#tests");
+  window.addEventListener("resize", fit);
   document.querySelectorAll("#lens button").forEach((b) => {
     b.onclick = () => { state.lens = b.dataset.lens; store.set("map.lens", state.lens); load(); };
   });

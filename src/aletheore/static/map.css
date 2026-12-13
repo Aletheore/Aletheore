@@ -72,3 +72,4 @@ body.collapsed .bottom{left:calc(168px + (100vw - 168px) / 2);max-width:calc(100
 .lensdesc{padding:0 18px;flex-wrap:wrap}
 .search{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:260px}
 .card .b{flex-wrap:nowrap;overflow:hidden}
+.lensdesc span{order:3;flex-basis:100%;margin:2px 0 0}
