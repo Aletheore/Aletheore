@@ -11,7 +11,8 @@ Two ground truths, both produced outside the tool:
   which keeps a 500 MB JSON report out of the picture.
 - **Go:** every `Test*` function in a package runs on its own with `-coverprofile`, and the profile's statement
   entries say which files the test touched. The test-to-file map comes from a regex over the package's `_test.go`
-  files, not from `go test`, which does not report it.
+  files, not from `go test`, which does not report it. A name defined in several files of one directory (package `x`
+  and `x_test`) runs once and is credited to every file that defines it.
 
 Neither side imports the scanner, so a wrong `tests-for` answer cannot be scored as correct.
 
