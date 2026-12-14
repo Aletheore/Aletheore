@@ -1,7 +1,7 @@
 # Code graph index: what is done, what is left, what is next
 
 Single place that says where the move to the index stands. Updated in the same change as the work it records.
-Last updated: 2026-12-14.
+Last updated: 2026-12-15.
 
 **The direction:** `aletheore scan` writes everything graph-shaped to `.aletheore/graph.db`; commands read the index;
 `air.json` shrinks to what is not graph-shaped, and finally loses its call-graph part. Until a consumer has moved, it
@@ -21,11 +21,11 @@ on FastAPI and ERPNext (results folders next to this file).
 
 | Item | Branch | State |
 | --- | --- | --- |
-| `usages` reads the index | feat/usages-on-index | not started |
+| `usages` reads the index (step 1) | feat/usages-on-index, stacked on PR 1667 | gate passed: 50 of 50 sampled names identical on FastAPI and on ERPNext; PR open |
 
 ## Next, in order
 
-1. `usages` onto the index (gate: resolved lists identical to `air.json` on both benchmark repos).
+1. ~~`usages` onto the index~~ done on its branch; becomes Done when merged. The index is used only when it was written by the same scan as the evidence; `ALETHEORE_NO_CODE_GRAPH_READS=1` forces `air.json`.
 2. Import edges in the index (`imports` kind); `dependents`, `tests-for` import walk onto it.
 3. Change impact (`impact`) onto the index.
 4. C edge kinds: base classes, type annotations, `isinstance`, value references (about 25 to 40% more links).
