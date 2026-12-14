@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import pytest
@@ -621,3 +622,141 @@ def test_testdata_outside_go_is_still_a_test(tmp_path: Path):
     assert _is_test_path("testdata/test_foo.py")
     assert _is_test_path("web/testdata/a.test.ts")
     assert not _is_test_path("testdata/foo_test.go")
+
+
+def _package_json(root: Path, where: str, **content: object) -> None:
+    folder = root / where
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "package.json").write_text(json.dumps(content), encoding="utf-8")
+
+
+@pytest.mark.parametrize("command", [
+    "mocha",
+    "npx mocha --reporter spec",
+    "nyc --reporter=lcov mocha --check-leaks",
+    "npm run lint && ./node_modules/.bin/mocha",
+    "mocha --require test/support/env --reporter spec test/ test/acceptance/",  # express
+    "mocha --require ./test/setup.js",  # --require preloads a file, it does not replace the default spec
+    "mocha './test/*'",
+    "mocha --spec=test --timeout 5000",
+    "mocha -R ./reporter.js --grep a/b --exit 2>&1 | tee out/log.txt",  # option values and redirections are not specs
+    "cross-env NODE_ENV=test node --inspect node_modules/mocha/bin/mocha.js",
+])
+def test_a_package_whose_script_runs_mocha_on_its_default_folder_collects_test_js(tmp_path: Path, command: str):
+    from aletheore.tests_for import collected_test_rule
+
+    _package_json(tmp_path, ".", scripts={"test": command})
+    is_test = collected_test_rule(tmp_path)
+    for path in ("test/app.js", "test/app.cjs", "test/app.mjs", "test\\app.js"):
+        assert is_test(path), path
+    # Mocha does not recurse by default, skips dotfiles, and reads only js, cjs and mjs.
+    for path in ("test/support/env.js", "test/.eslintrc.js", "test/types.ts", "test/data.json", "lib/app.js"):
+        assert not is_test(path), path
+
+
+@pytest.mark.parametrize("command", [
+    "jest",
+    "npm run lint && npm run mocha",  # runs another script; that script is read on its own
+    "npm install mocha",
+    "mocha test/*.test.js",  # ws: names its own files, so test/autobahn.js is not collected
+    "mocha spec/unit.js",
+    "mocha unit",  # a folder of its own
+    "mocha --spec=unit/a.js",
+    "mocha --config cfg/mocharc.js",  # may set spec; not read
+    "mocha --extension ts",
+    "mocha --ignore test/helpers.js",
+    "npm i -D mocha",
+    "npm run -s mocha",
+    "echo mocha",
+    "echo 'run && mocha'",
+    "mocha 'unbalanced",
+])
+def test_test_js_is_not_a_test_when_no_script_runs_mocha_on_its_default_folder(tmp_path: Path, command: str):
+    from aletheore.tests_for import collected_test_rule
+
+    _package_json(tmp_path, ".", scripts={"test": command}, devDependencies={"mocha": "^11.0.0"})
+    assert not collected_test_rule(tmp_path)("test/helpers.js")
+    assert collected_test_rule(tmp_path)("test/a.test.js")
+
+
+def test_a_default_folder_pattern_with_an_extension_collects_only_that_extension(tmp_path: Path):
+    from aletheore.tests_for import collected_test_rule
+
+    _package_json(tmp_path, "a", scripts={"test": "mocha ./test/*.mjs"})  # yargs
+    _package_json(tmp_path, "b", scripts={"test": "mocha 'test/*.{js,cjs}'"})
+    is_test = collected_test_rule(tmp_path)
+    assert is_test("a/test/app.mjs")
+    assert not is_test("a/test/app.js")
+    assert is_test("b/test/app.js")
+    assert is_test("b/test/app.cjs")
+    assert not is_test("b/test/app.mjs")
+
+
+def test_a_mocha_config_above_the_package_applies_to_it(tmp_path: Path):
+    from aletheore.tests_for import collected_test_rule
+
+    # Mocha searches for its config from the package upwards and uses the nearest one.
+    (tmp_path / ".mocharc.json").write_text('{"spec": ["unit/*.js"]}', encoding="utf-8")
+    _package_json(tmp_path, "packages/api", scripts={"test": "mocha"})
+    _package_json(tmp_path, "packages/cli", scripts={"test": "mocha"})
+    (tmp_path / "packages/cli/.mocharc.json").write_text('{"timeout": 5000}', encoding="utf-8")
+    is_test = collected_test_rule(tmp_path)
+    assert not is_test("packages/api/test/app.js")
+    assert is_test("packages/cli/test/app.js")
+
+
+def test_mocha_is_decided_by_the_package_that_holds_the_test_folder(tmp_path: Path):
+    from aletheore.tests_for import collected_test_rule
+
+    _package_json(tmp_path, ".", scripts={"test": "jest"})
+    _package_json(tmp_path, "packages/api", scripts={"test": "mocha"})
+    is_test = collected_test_rule(tmp_path)
+    assert is_test("packages/api/test/app.js")
+    assert not is_test("test/setup.js")
+    assert not is_test("packages/web/test/setup.js")  # no package.json there
+
+
+def test_a_mocha_config_that_sets_its_own_spec_turns_the_default_off(tmp_path: Path):
+    from aletheore.tests_for import collected_test_rule
+
+    _package_json(tmp_path, "a", scripts={"test": "mocha"}, mocha={"spec": ["test/unit/**/*.js"]})
+    _package_json(tmp_path, "d", scripts={"test": "mocha"}, mocha={"extension": ["ts"]})
+    _package_json(tmp_path, "b", scripts={"test": "mocha"})
+    (tmp_path / "b" / ".mocharc.yml").write_text("spec: test/unit/**/*.js\n", encoding="utf-8")
+    _package_json(tmp_path, "c", scripts={"test": "mocha"})
+    (tmp_path / "c" / ".mocharc.json").write_text('{"timeout": 5000, "reporter": "spec"}', encoding="utf-8")
+    is_test = collected_test_rule(tmp_path)
+    assert not is_test("a/test/app.js")
+    assert not is_test("b/test/app.js")
+    assert not is_test("d/test/app.js")
+    assert is_test("c/test/app.js")  # this config changes the reporter, not the files
+
+
+@pytest.mark.parametrize("content", ["{not json", "[]", '{"scripts": "mocha"}', '{"scripts": {"test": null}}'])
+def test_an_unusable_package_json_falls_back_to_the_path_rule(tmp_path: Path, content: str):
+    from aletheore.tests_for import collected_test_rule
+
+    (tmp_path / "package.json").write_text(content, encoding="utf-8")
+    assert not collected_test_rule(tmp_path)("test/app.js")
+    assert collected_test_rule(tmp_path)("test/app.test.js")
+
+
+def test_tests_for_lists_a_mocha_test_by_import_and_by_call_path(tmp_path: Path):
+    from aletheore.tests_for import tests_for_data
+
+    _package_json(tmp_path, ".", scripts={"test": "mocha"})
+    graph = {"lib/app.js": ["test/app.js", "test/support/env.js"], "test/app.js": [], "test/support/env.js": [], "test/calls.js": []}
+    calls = _cg([("test/calls.js", "run", "lib/app.js", "start")], languages=("typescript",))
+    data = tests_for_data(_ev(graph, call_graph=calls), tmp_path, "lib/app.js")
+    assert data["likely"] == ["test/app.js"]
+    assert data["via_calls"] == ["test/calls.js"]
+    assert data["all"] == ["test/app.js", "test/calls.js"]
+
+
+def test_affected_tests_counts_a_mocha_test_as_a_test(tmp_path: Path):
+    from aletheore.change_impact import Seed, affected_tests
+
+    _package_json(tmp_path, ".", scripts={"test": "mocha"})
+    evidence = _ev({"lib/app.js": ["test/app.js"], "test/app.js": []})
+    result = affected_tests(evidence, tmp_path, [Seed("lib/app.js", "start", "start", "symbol", None)], {"callers": []})
+    assert [c["file"] for c in result["candidates"]] == ["test/app.js"]
