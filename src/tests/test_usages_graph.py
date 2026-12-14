@@ -125,3 +125,75 @@ def test_exclude_applies_to_resolved_and_remainder(tmp_path: Path):
     data = usages_data(ev, repo, "f", exclude=["c.py"])
     assert all(s["path"] != "c.py" for g in data["groups"] for s in g["resolved"])
     assert all(h["path"] != "c.py" for h in data["remainder"]["hits"])
+
+
+# ---- selectors (Task 3) ----
+import pytest
+
+from aletheore.usages import UsagesError, parse_selector
+
+
+def test_parse_selector_forms():
+    assert parse_selector("f") == (None, None, "f")
+    assert parse_selector("a/b.py:f") == ("a/b.py", None, "f")
+    assert parse_selector("a/b.py:Cls.m") == ("a/b.py", "Cls", "m")
+    assert parse_selector("Cls.m") == (None, "Cls", "m")
+    assert parse_selector("ns::f") == (None, None, "ns::f")
+    assert parse_selector("C:\\x\\a.py:f") == ("C:\\x\\a.py", None, "f")
+
+
+def _method_repo(tmp_path):
+    repo = _git_repo(tmp_path, {"m.py": "class A:\n    def get(self):\n        return 1\n\ndef get(k):\n    return k\n\ndef run():\n    return get(1)\n"})
+    graph = _graph(["m.py"], [[0, "run", 9, 0, "get", 5, 0]])
+    ev = _ev_g({"m.py": {"functions": [{"name": "get", "start_line": 2, "end_line": 3}, {"name": "get", "start_line": 5, "end_line": 6}],
+                         "classes": [{"name": "A", "start_line": 1, "end_line": 3}]}}, graph)
+    return repo, ev
+
+
+def test_file_selector_picks_one_definition(tmp_path: Path):
+    repo, ev = _homonym_repo(tmp_path)
+    data = usages_data(ev, repo, "a.py:f")
+    assert [g["definition"]["path"] for g in data["groups"]] == ["a.py"]
+    assert data["definitions"] == [{"path": "a.py", "line": 1, "kind": "function"}]
+    # the name still has two definitions in the repo, so its textual matches are not attributed to this one
+    assert data["remainder"]["attributed_to"] is None
+
+
+def test_class_method_selector(tmp_path: Path):
+    repo, ev = _method_repo(tmp_path)
+    data = usages_data(ev, repo, "A.get")
+    assert [g["definition"]["line"] for g in data["groups"]] == [2]
+    assert usages_data(ev, repo, "m.py:A.get")["groups"][0]["definition"]["line"] == 2
+
+
+def test_selector_with_a_file_that_is_not_in_the_scan_errors(tmp_path: Path):
+    repo, ev = _homonym_repo(tmp_path)
+    with pytest.raises(UsagesError, match="zzz.py"):
+        usages_data(ev, repo, "zzz.py:f")
+
+
+def test_selector_with_a_file_that_does_not_define_the_symbol_names_where_it_is_defined(tmp_path: Path):
+    repo, ev = _homonym_repo(tmp_path)
+    with pytest.raises(UsagesError, match="a.py"):
+        usages_data(ev, repo, "c.py:f")
+
+
+def test_class_method_matching_nothing_errors(tmp_path: Path):
+    repo, ev = _method_repo(tmp_path)
+    with pytest.raises(UsagesError, match="B.get"):
+        usages_data(ev, repo, "B.get")
+
+
+def test_cli_resolved_only_flag_and_selector(tmp_path: Path):
+    from unittest.mock import patch
+
+    from typer.testing import CliRunner
+
+    from aletheore.cli import app
+
+    repo, ev = _homonym_repo(tmp_path)
+    with patch("aletheore.cli.load_evidence", return_value=ev):
+        res = CliRunner().invoke(app, ["usages", "f", str(repo), "--resolved-only"])
+        sel = CliRunner().invoke(app, ["usages", "a.py:f", str(repo), "--json"])
+    assert res.exit_code == 0 and "Resolved calls (1)" in res.output and "Textual matches" not in res.output
+    assert sel.exit_code == 0 and len(json.loads(sel.output)["groups"]) == 1

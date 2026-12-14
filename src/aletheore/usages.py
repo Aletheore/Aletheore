@@ -124,6 +124,47 @@ def _plain_scan_usages(repo_path: Path, evidence: dict, symbol: str) -> list[tup
     return out
 
 
+def parse_selector(symbol: str) -> tuple[str | None, str | None, str]:
+    """(file, qualifier, name) for `name`, `Class.name`, `file:name` or `file:Class.name`.
+
+    The file is split off at the last single ":" only, so "ns::f" stays a name and a Windows drive letter in a path
+    survives. Whether the file exists in the scan, and whether the whole string is itself a known name, is decided by
+    the caller, which has the evidence."""
+    file = None
+    rest = symbol
+    if "::" not in symbol and ":" in symbol:
+        left, _, right = symbol.rpartition(":")
+        if left and right and "/" not in right and "\\" not in right:
+            file, rest = left, right
+    qualifier = None
+    if "." in rest and not rest.startswith(".") and not rest.endswith("."):
+        qualifier, _, rest = rest.rpartition(".")
+    return file, qualifier, rest
+
+
+def _resolve_selector(evidence: dict, symbol: str, known: set[str]) -> tuple[str, str | None, str | None]:
+    """(name, file, qualifier) for a request; a whole string that is itself a known name is never split."""
+    if symbol in known:
+        return symbol, None, None
+    file, qualifier, name = parse_selector(symbol)
+    if file is not None:
+        file = file.replace("\\", "/").removeprefix("./")
+        paths = [m.get("path") for m in evidence["repository"]["modules"] if m.get("path")]
+        if file not in paths:
+            close = close_matches(file, sorted(paths), n=3)
+            hint = f"; closest: {', '.join(close)}" if close else ""
+            raise UsagesError(f"{file!r} is not a file in the scan{hint}")
+    return name, file, qualifier
+
+
+def _inside_class(evidence: dict, path: str, start: int, qualifier: str) -> bool:
+    for module in evidence["repository"]["modules"]:
+        if module.get("path") == path:
+            return any(c.get("name") == qualifier and c["start_line"] <= start <= c["end_line"]
+                       for c in (module.get("symbols") or {}).get("classes") or [])
+    return False
+
+
 _STATE_REASON = {
     "skipped": "no call graph in this scan",
     "unsupported": "no call-graph support for this language",
@@ -176,14 +217,23 @@ def usages_data(
     usages_report() renders this dict and `--json` prints it, so the two cannot disagree about a fact.
     """
     known = _known_symbol_names(evidence)
+    requested = symbol
+    symbol, want_file, want_class = _resolve_selector(evidence, requested, known)
     if symbol not in known:
         close = close_matches(symbol, sorted(known), n=3)
         hint = f"; closest: {', '.join(close)}" if close else ""
-        raise UsagesError(f"{symbol!r} is not a known function or class name in the scan{hint}")
+        raise UsagesError(f"{requested!r} is not a known function or class name in the scan{hint}")
 
-    defs = _symbol_definitions(evidence, symbol)
+    all_defs = _symbol_definitions(evidence, symbol)
+    defs = [
+        d for d in all_defs
+        if (want_file is None or d[0] == want_file) and (want_class is None or _inside_class(evidence, d[0], d[2], want_class))
+    ]
+    if not defs:
+        where = ", ".join(f"{p}:{s}" for p, _k, s, _e in all_defs[:5])
+        raise UsagesError(f"{requested!r} matches no definition; {symbol!r} is defined at {where}")
     def_ranges: dict[str, list[tuple[int, int]]] = {}
-    for path, _kind, start, end in defs:
+    for path, _kind, start, end in all_defs:
         def_ranges.setdefault(path, []).append((start, end))
 
     def _inside_own_definition(path: str, lineno: int) -> bool:
@@ -245,14 +295,15 @@ def usages_data(
         "hits": [{"path": path, "line": lineno, "text": text.strip()} for path, lineno, text in rest_shown],
         "total": len(rest),
         "truncated": len(rest) - len(rest_shown),
-        "attributed_to": ({"path": defs[0][0], "line": defs[0][2]} if len(defs) == 1 else None),
+        "attributed_to": ({"path": defs[0][0], "line": defs[0][2]} if len(all_defs) == 1 else None),
     }
     ok_languages = {language_for(p) for (p, _s), st in states.items() if st == "ok"}
     by_language = (call_graph.get("stats") or {}).get("by_language") or {}
 
     all_paths = sorted({p for p, _l, _t in filtered} | {p for p, _k, _s, _e in defs} | {p for p, _l in resolved_keys})
     return {
-        "symbol": symbol,
+        "symbol": requested,
+        "name": symbol,
         "definitions": [{"path": path, "line": start, "kind": kind} for path, kind, start, _end in defs],
         "usages": [{"path": path, "line": lineno, "text": text.strip()} for path, lineno, text in shown],
         "total": len(filtered),
