@@ -129,3 +129,18 @@ def test_smart_casts_casts_and_catch_variables_type_their_receiver(tmp_path):
 def test_a_smart_cast_does_not_leak_out_of_its_branch(tmp_path):
     body = "  fun a(v: Any) { if (v is Opt) { } else { v.go() } }\n  fun b(v: Any) { if (v is Opt) { }\n    v.go() }"
     assert _holder_callers(tmp_path, body, "Opt.go") == []
+
+
+def test_trailing_lambda_after_arguments_and_extension_function_receivers(tmp_path):
+    from aletheore.call_edges import build_call_graph
+    (tmp_path / "a.kt").write_text(
+        "object P {\n    fun main(command: Core, f: () -> Unit) { }\n}\n"
+        "class Loc {\n    fun meta(): String = \"I\"\n}\n"
+        "class Ctx {\n    val localization: Loc = Loc()\n}\n"
+        "class Core {\n    fun run() {\n        P.main(this) { helper() }\n    }\n    fun helper() { }\n}\n"
+        "fun Ctx.ext() = localization.meta()\n"
+    )
+    g = build_call_graph(tmp_path, ["kotlin"])
+    got = {(e.caller, e.callee) for e in g.edges}
+    assert ("Core.run", "P.main") in got and ("Core.run", "Core.helper") in got
+    assert ("ext", "Loc.meta") in got

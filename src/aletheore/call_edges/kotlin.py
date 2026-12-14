@@ -308,6 +308,24 @@ def _fit(fns: list[_Fn], n: int):
     return ok[0] if len(keys) == 1 else None
 
 
+class _MergedCall:
+    """The call node of `f(a) { ... }` seen as one call: the parenthesised call's parts plus the trailing lambda."""
+    type = "call_expression"
+
+    def __init__(self, inner, lam):
+        self._inner = inner
+        self.children = list(inner.children) + [lam]
+        self.start_point = inner.start_point
+        self.start_byte = inner.start_byte
+        self.end_byte = lam.end_byte
+
+    def child_by_field_name(self, name):
+        return self._inner.child_by_field_name(name)
+
+    def __getattr__(self, item):
+        return getattr(self._inner, item)
+
+
 class _Scope:
     __slots__ = ("vars", "parent")
 
@@ -540,9 +558,8 @@ class _Walker:
                         env.vars["[]" + _t(src, pn)] = el
         # an extension function's `this` is its receiver type
         recv = None
-        seen_dot = any(ch.type == "." for ch in n.children)
-        if seen_dot:
-            rn = next((x for x in n.children if x.type in ("user_type", "nullable_type") and x.end_byte <= nm.start_byte), None)
+        rn = next((x for x in n.children if x.type in ("user_type", "nullable_type") and x.end_byte <= nm.start_byte), None)
+        if rn is not None:   # the grammar drops the `.`: a type before the name is the receiver
             recv = self.resolve_type(rn)
         env.vars["this"] = ("this", cls.fqn) if cls is not None and recv is None else (("this", recv) if recv else None)
         body = next((x for x in n.children if x.type == "function_body"), None)
@@ -643,6 +660,16 @@ class _Walker:
             self.visit_if(n, env, caller)
             return
         if t == "call_expression":
+            kids = n.children
+            if len(kids) == 2 and kids[0].type == "call_expression" and kids[1].type == "annotated_lambda":
+                # `f(a) { ... }` parses as call(call(f, (a)), lambda): one call with the lambda as its last argument
+                merged = _MergedCall(kids[0], kids[1])
+                self.one_call(merged, env, caller)
+                self.hint_lambdas(merged, env)
+                for c in kids[0].children:
+                    self.visit(c, env, caller)
+                self.visit(kids[1], env, caller)
+                return
             self.one_call(n, env, caller)
             self.hint_lambdas(n, env)
         for c in n.children:
@@ -808,6 +835,11 @@ class _Walker:
                     return r
                 if n in c.props or self.unknown_base(c):
                     return None
+            f_this, tv = env.lookup("this")
+            if f_this and tv and tv[1] in self.ctx.classes and not (self.chain and tv[1] == self.chain[-1].fqn):
+                r = self.prop_type(tv[1], n)   # implicit receiver of an extension function or receiver lambda
+                if r:
+                    return r
             full = (self.pkg + "." if self.pkg else "") + n
             if full in self.ctx.props_top:
                 ty, init, pf = self.ctx.props_top[full]
