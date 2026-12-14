@@ -16,7 +16,9 @@ PLATFORMS = ("darwin-arm64", "darwin-x86_64", "linux-x86_64", "linux-arm64", "wi
 
 
 def get(url: str) -> bytes:
-    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "aletheore-pin"}), timeout=120) as r:
+    if not url.startswith("https://"):
+        raise ValueError(f"refusing a non-https URL: {url}")
+    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "aletheore-pin"}), timeout=120) as r:  # nosec B310 - https only, checked above
         return r.read()
 
 

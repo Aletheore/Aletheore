@@ -391,3 +391,25 @@ def test_a_runtime_without_a_bin_folder_puts_its_own_folder_on_path(tmp_path):
     assert provision._runtime_env("node", tmp_path)["PATH"] == str(tmp_path)
     (tmp_path / "bin").mkdir()
     assert provision._runtime_env("node", tmp_path)["PATH"] == str(tmp_path / "bin")
+
+
+def test_a_tar_archive_with_an_escaping_path_is_refused(cache, monkeypatch):
+    import hashlib, io, tarfile
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        info = tarfile.TarInfo("../escape.txt")
+        info.size = 1
+        tar.addfile(info, io.BytesIO(b"x"))
+    blob = buf.getvalue()
+    monkeypatch.setattr(provision, "_runtime_pins", lambda: {"go": {"version": "9.9", "assets": {
+        "darwin-arm64": {"url": "https://example.invalid/go.tar.gz", "sha256": hashlib.sha256(blob).hexdigest()}}}})
+    with pytest.raises(ProvisionError, match="unsafe"):
+        provision.ensure_runtime("go", fetch=lambda url, dest: dest.write_bytes(blob))
+    assert not (cache.parent / "escape.txt").exists()
+
+
+def test_the_shipped_npm_lockfiles_carry_no_known_vulnerable_glob():
+    import json
+    lock = json.loads((provision.LOCKS / "python" / "package-lock.json").read_text())
+    version = tuple(int(x) for x in lock["packages"]["node_modules/glob"]["version"].split("."))
+    assert version >= (14, 0, 6)  # GHSA-c6wh-w8c3-cv3g is fixed there; 7.x has no fix

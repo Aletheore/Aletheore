@@ -244,7 +244,10 @@ def _extract(blob: Path, dest: Path, url: str) -> None:
             zf.extractall(dest)
         return
     with tarfile.open(blob) as tar:
-        tar.extractall(dest, filter="data")
+        for member in tar.getmembers():
+            if not (root / member.name).resolve().is_relative_to(root):
+                raise ProvisionError("archive had an unsafe path; discarded")
+            tar.extract(member, dest, filter="data")  # the data filter also refuses links out of the folder and special files
 
 
 def _only_child(path: Path) -> Path:
