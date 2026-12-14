@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Aletheore map — mockup</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{--bg:#f6f7f9;--panel:#fff;--ink:#14171f;--mute:#6b7280;--line:#e3e6ec;--accent:#2f5cff;--red:#d92d4b;--amber:#e08a00;--green:#1c9a6b;--mono:ui-monospace,SFMono-Regular,Menlo,monospace}
+*{box-sizing:border-box}body{margin:0;font:13px/1.45 -apple-system,Inter,system-ui,sans-serif;color:var(--ink);background:var(--bg);height:100vh;display:grid;grid-template-rows:52px 1fr;grid-template-columns:168px 1fr 440px;overflow:hidden}
+header{grid-column:1/4;display:flex;align-items:center;gap:16px;padding:0 16px;background:var(--panel);border-bottom:1px solid var(--line)}
+.brand{font-weight:700;letter-spacing:-.2px}.brand span{color:var(--mute);font-weight:500;margin-left:8px}
+.search{flex:1;max-width:420px;border:1px solid var(--line);border-radius:8px;padding:7px 10px;color:var(--mute);background:var(--bg)}
+.seg{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}.seg button{border:0;background:#fff;padding:6px 11px;cursor:pointer;font:inherit;color:var(--mute);border-right:1px solid var(--line)}.seg button:last-child{border:0}.seg button.on{background:var(--ink);color:#fff}
+.sp{flex:1}.pill{padding:3px 9px;border-radius:99px;background:var(--bg);border:1px solid var(--line);color:var(--mute);font-size:12px}
+nav{background:var(--panel);border-right:1px solid var(--line);padding:14px 10px}nav h6{margin:12px 8px 6px;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--mute)}
+nav a{display:block;padding:7px 10px;border-radius:7px;color:var(--ink);cursor:default}nav a.on{background:#eef2ff;color:var(--accent);font-weight:600}nav a.dim{color:var(--mute)}
+main{position:relative;overflow:auto;background:radial-gradient(#d9dde5 1px,transparent 1px) 0 0/22px 22px}
+.crumbs{position:sticky;top:0;z-index:5;padding:10px 18px;background:linear-gradient(var(--bg),rgba(246,247,249,0));display:flex;gap:6px;color:var(--mute)}.crumbs b{color:var(--ink)}.crumbs a{cursor:pointer;color:var(--accent)}
+.hint{padding:0 18px;color:var(--mute);margin-top:-4px}
+#stage{position:relative;margin:18px 30px 90px}svg{position:absolute;inset:0;pointer-events:none;overflow:visible}
+.card{position:absolute;width:236px;background:var(--panel);border:1px solid var(--line);border-radius:10px;box-shadow:0 1px 2px rgba(20,23,31,.05);cursor:pointer;transition:box-shadow .15s,opacity .15s,transform .15s;overflow:hidden}
+.card:hover{box-shadow:0 6px 18px rgba(20,23,31,.12)}.card.sel{outline:2px solid var(--accent)}.card.fade{opacity:.28}.card.hit{outline:2px solid var(--red)}
+.card .bar{position:absolute;left:0;top:0;bottom:0;width:5px;background:var(--lens,#9aa3b2)}
+.card .t{padding:10px 12px 2px 16px;font-weight:650;display:flex;justify-content:space-between;gap:8px}.card .t small{font-weight:500;color:var(--mute)}
+.card .p{padding:0 12px 6px 16px;color:var(--mute);font-family:var(--mono);font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card .b{padding:4px 12px 10px 16px;display:flex;gap:5px;flex-wrap:wrap}
+.tag{font-size:11px;padding:1px 7px;border-radius:99px;border:1px solid var(--line);background:#fafbfc;color:#444}.tag.r{color:var(--red);border-color:#f3c3cc;background:#fff5f7}.tag.a{color:var(--amber);border-color:#f1dcae;background:#fffaf0}.tag.g{color:var(--green);border-color:#bfe6d6;background:#f3fcf8}
+.elab{font-size:10.5px;fill:#555;paint-order:stroke;stroke:#f6f7f9;stroke-width:4px}
+.bottom{position:fixed;left:50%;transform:translateX(-30%);bottom:18px;display:flex;gap:8px;align-items:center;background:#fff;border:1px solid var(--line);padding:8px 10px;border-radius:12px;box-shadow:0 8px 24px rgba(20,23,31,.14);z-index:9}
+.bottom button{border:1px solid var(--line);background:#fff;border-radius:8px;padding:6px 11px;font:inherit;cursor:pointer}.bottom button.on{border-color:var(--accent);color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}.bottom .cnt{font-weight:700;color:var(--red)}
+aside{background:var(--panel);border-left:1px solid var(--line);overflow:auto;padding:16px}aside h2{margin:0 0 2px;font-size:17px}aside .sub{color:var(--mute);font-family:var(--mono);font-size:11.5px;margin-bottom:12px}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:12px 0}.stat{border:1px solid var(--line);border-radius:9px;padding:8px}.stat b{display:block;font-size:18px}.stat span{color:var(--mute);font-size:11px}
+aside h4{margin:16px 0 6px;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--mute)}
+.row{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:7px;cursor:pointer}.row:hover,.row.on{background:#eef2ff}.row .n{flex:1;font-family:var(--mono);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.row i{display:block;height:5px;border-radius:3px;background:var(--amber);opacity:.7}
+.src{border:1px solid var(--line);border-radius:9px;overflow:hidden;font-family:var(--mono);font-size:11px;max-height:340px;overflow:auto;background:#fbfbfd}
+.ln{display:flex;white-space:pre}.ln span:first-child{width:42px;text-align:right;padding-right:10px;color:#a0a7b4;user-select:none;flex:none}.ln.in{background:#eaf0ff}.ln.pin{background:#fff0f2}.ln.pin span:first-child{color:var(--red);font-weight:700}
+.note{font-size:11.5px;color:var(--mute);border-left:3px solid var(--amber);padding:2px 8px;margin:8px 0;background:#fffaf0}
+.empty{color:var(--mute);padding:40px 10px;text-align:center}
+body{transition:grid-template-columns .22s ease}body.collapsed{grid-template-columns:168px 1fr 0}body.collapsed aside{padding:0;border-left:0;overflow:hidden}
+#tog{position:fixed;right:440px;top:50%;z-index:20;width:22px;height:56px;margin-right:-1px;border:1px solid var(--line);border-right:0;border-radius:9px 0 0 9px;background:#fff;cursor:pointer;color:var(--mute);font-size:13px;transition:right .22s ease;box-shadow:-2px 0 8px rgba(20,23,31,.06)}
+#tog:hover{color:var(--accent)}body.collapsed #tog{right:0}.bottom{left:calc(168px + (100vw - 168px - 440px)/2)!important;transform:translateX(-50%)!important;max-width:calc(100vw - 168px - 440px - 24px);flex-wrap:wrap;transition:left .22s ease}
+body.collapsed .bottom{left:calc(168px + (100vw - 168px)/2)!important;max-width:calc(100vw - 168px - 24px)}
+aside{padding-bottom:40px}
+.mock{position:fixed;left:176px;bottom:8px;font-size:11px;color:var(--mute);z-index:2}
+</style></head><body>
+<header><div class="brand">Aletheore<span id="repo"></span></div><div class="search">⌕ Search subsystems, files, functions, endpoints…</div>
+<div class="seg" id="lens"><button data-l="risk" class="on">Risk</button><button data-l="hot">Hotspots</button><button data-l="dead">Dead code</button><button data-l="ep">Endpoints</button></div>
+<div class="sp"></div><span class="pill" id="scan"></span></header>
+<nav><h6>Explore</h6><a class="on">Map</a><a class="dim">Findings</a><a class="dim">Endpoints</a><a class="dim">History</a><h6>Evidence</h6><a class="dim">Security</a><a class="dim">Licenses</a><a class="dim">Git activity</a></nav>
+<main id="main"><div class="crumbs" id="crumbs"></div><div class="hint" id="hint"></div><div id="stage"></div></main>
+<aside id="side"></aside><button id="tog" title="Collapse panel ( ] )">›</button>
+<div class="bottom" id="bar" style="display:none"><b id="bsel"></b><button data-m="up" class="on">↑ Who breaks if this changes</button><button data-m="down">↓ What this depends on</button><span id="bcnt"></span></div>
+<div class="mock">MOCKUP · real data from this repo's last scan · function-level impact would be labelled approximate</div>
+<script src="data.js"></script>
+<script>
+const D=DATA,N={};D.nodes.forEach(n=>N[n.id]=n);
+let lens='risk',sel=null,mode='up',view=null,selFile=null,selFn=null;
+const W=236,H=108,GX=110,GY=30;
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+document.getElementById('repo').textContent=D.repo;$('#scan').textContent='scanned '+D.scanned_at.replace('T',' ');
+function score(n){const m={risk:n.secrets*6+n.churn/150+n.dead*.6,hot:n.churn,dead:n.dead/Math.max(1,n.files),ep:n.endpoints};return m[lens]}
+function color(n){const v=D.nodes.map(score),max=Math.max(...v)||1,t=score(n)/max;
+ const c=lens==='dead'?[120,130,150]:lens==='ep'?[47,92,255]:[217,45,75];
+ if(t<.04)return'#c9ced8';return`rgba(${c[0]},${c[1]},${c[2]},${.25+.75*t})`}
+function reach(id,dir){const seen=new Set(),q=[id];while(q.length){const u=q.pop();D.edges.forEach(e=>{const[a,b]=dir==='up'?[e.b,e.a]:[e.a,e.b];if(a===u&&!seen.has(b)&&b!==id){seen.add(b);q.push(b)}})}return seen}
+function drawMap(){
+ view=null;const cols=Math.max(...D.nodes.map(n=>n.col))+1,rows=Math.max(...D.nodes.map(n=>n.row))+1;
+ const st=$('#stage');st.style.width=cols*(W+GX)+'px';st.style.height=rows*(H+GY)+'px';
+ const hit=sel?reach(sel,mode):new Set();
+ let h='<svg width="100%" height="100%">';
+ const pos=n=>({x:n.col*(W+GX),y:n.row*(H+GY)});
+ D.edges.forEach(e=>{const a=N[e.a],b=N[e.b];if(!a||!b)return;const pa=pos(a),pb=pos(b);
+  const on=sel&&((mode==='up'&&(e.b===sel||hit.has(e.b))&&hit.has(e.a))||(mode==='down'&&(e.a===sel||hit.has(e.a))&&hit.has(e.b))||(mode==='up'&&e.b===sel)||(mode==='down'&&e.a===sel));
+  let x1=pa.x+W,y1=pa.y+H/2,x2=pb.x,y2=pb.y+H/2,d;
+  if(pb.x>pa.x){const m=(x1+x2)/2;d=`M${x1},${y1} C${m},${y1} ${m},${y2} ${x2},${y2}`}
+  else{x1=pa.x+W/2;y1=pa.y;x2=pb.x+W/2;y2=pb.y;const top=Math.min(y1,y2)-40;d=`M${x1},${y1} C${x1},${top} ${x2},${top} ${x2},${y2}`}
+  h+=`<path d="${d}" fill="none" stroke="${on?'#d92d4b':'#aeb5c2'}" stroke-width="${on?2.4:Math.min(1+e.n/18,3)}" opacity="${sel&&!on?.18:.8}" ${pb.x>pa.x?'':'stroke-dasharray="5 4"'}/>`;
+  if(!sel||on)h+=`<text class="elab" x="${(x1+x2)/2}" y="${(y1+y2)/2-4}" text-anchor="middle">${e.n} imports</text>`});
+ h+='</svg>';
+ D.nodes.forEach(n=>{const p=pos(n),f=sel&&sel!==n.id&&!hit.has(n.id);
+  h+=`<div class="card ${sel===n.id?'sel':''} ${hit.has(n.id)?'hit':''} ${f?'fade':''}" style="left:${p.x}px;top:${p.y}px;--lens:${color(n)}" data-id="${esc(n.id)}">
+  <span class="bar"></span><div class="t">${esc(n.name)}<small>${n.files} files</small></div><div class="p">${esc(n.path)}</div>
+  <div class="b">${n.secrets?`<span class="tag r">${n.secrets} secret${n.secrets>1?'s':''}</span>`:''}${n.churn>400?`<span class="tag a">hot · ${n.churn}</span>`:''}${n.endpoints?`<span class="tag">${n.endpoints} endpoints</span>`:''}${n.dead?`<span class="tag">${n.dead} dead</span>`:''}${!n.secrets&&!n.dead&&n.churn<=400&&!n.endpoints?'<span class="tag g">quiet</span>':''}<span class="tag">${n.funcs} fns</span></div></div>`});
+ st.innerHTML=h;
+ st.querySelectorAll('.card').forEach(c=>{c.onclick=()=>{sel=sel===c.dataset.id?null:c.dataset.id;selFile=null;drawMap();side()};c.ondblclick=()=>drill(c.dataset.id)});
+ $('#crumbs').innerHTML='<b>Map</b>';$('#hint').textContent='Left to right: what depends on what. Click a subsystem for evidence and blast radius, double-click to drill into files and functions.';
+ $('#bar').style.display=sel?'flex':'none';if(sel){$('#bsel').textContent=N[sel].name;$('#bcnt').innerHTML=`<span class="cnt">${hit.size}</span> subsystems ${mode==='up'?'affected':'depended on'}`;
+  document.querySelectorAll('#bar button').forEach(b=>b.classList.toggle('on',b.dataset.m===mode))}
+}
+function drill(id){sel=id;view=id;selFile=null;const n=N[id],fl=D.files[id]||[],max=Math.max(1,...fl.map(p=>(D.detail[p]||{}).churn||0));
+ const st=$('#stage');st.style.width='900px';st.style.height=Math.ceil(fl.length/3)*128+'px';
+ st.innerHTML=fl.map((p,i)=>{const dt=D.detail[p],nm=p.split('/').pop();return`<div class="card" style="left:${(i%3)*290}px;top:${Math.floor(i/3)*128}px;width:270px;height:112px" data-p="${esc(p)}"><span class="bar" style="background:${dt&&dt.churn>150?'#d92d4b':'#c9ced8'}"></span><div class="t">${esc(nm)}</div><div class="p">${esc(p)}</div><div class="b"><span class="tag">${dt?dt.funcs.length+' fns':'—'}</span>${dt?`<span class="tag a">churn ${dt.churn}</span>`:''}${D.secrets.some(s=>s.path===p)?'<span class="tag r">secret</span>':''}</div></div>`}).join('')||'<div class="empty">No file detail in mockup for this subsystem</div>';
+ st.querySelectorAll('.card').forEach(c=>c.onclick=()=>{selFile=c.dataset.p;selFn=null;st.querySelectorAll('.card').forEach(x=>x.classList.toggle('sel',x===c));side()});
+ $('#crumbs').innerHTML=`<a id="bk">Map</a> › <b>${esc(n.name)}</b> › files`;$('#bk').onclick=()=>{view=null;selFile=null;drawMap();side()};$('#hint').textContent='Files ranked by recent churn. Click a file to see its functions and source with findings pinned to lines.';$('#bar').style.display='none';side()}
+function side(){const a=$('#side');
+ if(!sel){const t=D.totals;a.innerHTML=`<h2>${esc(D.repo)}</h2><div class="sub">Architecture summary</div><div class="stats"><div class="stat"><b>${t.files}</b><span>files</span></div><div class="stat"><b>${D.nodes.length}</b><span>subsystems</span></div><div class="stat"><b style="color:var(--red)">${t.secrets}</b><span>secrets</span></div><div class="stat"><b>${t.endpoints}</b><span>endpoints</span></div></div><div class="empty">Select a subsystem on the map.<br>The old overview cards, trends and history live here and under the left rail.</div>`;return}
+ const n=N[sel];let h=`<h2>${esc(n.name)}</h2><div class="sub">${esc(n.path)}</div><div class="stats"><div class="stat"><b>${n.files}</b><span>files</span></div><div class="stat"><b>${n.funcs}</b><span>functions</span></div><div class="stat"><b style="color:${n.secrets?'var(--red)':'inherit'}">${n.secrets}</b><span>secrets</span></div><div class="stat"><b>${n.churn}</b><span>churn</span></div></div>`;
+ if(!selFile){const up=[...reach(sel,'up')].map(i=>N[i].name),dn=[...reach(sel,'down')].map(i=>N[i].name);
+  h+=`<h4>Blast radius</h4><div>Breaks if changed: ${up.length?up.map(x=>`<span class="tag r">${esc(x)}</span>`).join(' '):'<span class="tag g">nothing else imports this</span>'}</div><div style="margin-top:6px">Depends on: ${dn.map(x=>`<span class="tag">${esc(x)}</span>`).join(' ')||'—'}</div>`;
+  h+=`<h4>Top files by churn</h4>`+(D.files[sel]||[]).slice(0,8).map(p=>`<div class="row" data-p="${esc(p)}"><span class="n">${esc(p.split('/').pop())}</span><i style="width:${Math.min(80,((D.detail[p]||{}).churn||0)/4)}px"></i></div>`).join('');
+  h+=`<h4>Findings here</h4>${n.secrets?D.secrets.filter(s=>(D.files[sel]||[]).includes(s.path)||s.path.startsWith(n.path)).slice(0,6).map(s=>`<div class="row"><span class="tag r">${esc(s.pattern)}</span><span class="n">${esc(s.path)}:${s.line}</span></div>`).join(''):'<div class="empty" style="padding:8px 0">No secrets in this subsystem.</div>'}`;
+  h+=`<div class="note">Double-click the card to drill into files and functions.</div>`}
+ else{const dt=D.detail[selFile];h+=`<h4>${esc(selFile)}</h4>`;
+  if(!dt)h+='<div class="empty">No detail in mockup</div>';else{
+   h+=`<div style="margin-bottom:6px"><span class="tag a">churn ${dt.churn}</span> <span class="tag">imports ${dt.imports.length}</span> <span class="tag">imported by ${dt.imported_by.length}</span></div><h4>Functions</h4>`+dt.funcs.slice(0,14).map((f,i)=>`<div class="row ${selFn===i?'on':''}" data-f="${i}"><span class="n">${esc(f.name)}${esc(f.params).slice(0,34)}</span><span style="color:var(--mute);font-size:11px">${f.l0}–${f.l1}</span></div>`).join('');
+   h+=`<div class="note">Callers of a function come from a name search, so they are shown as <b>approximate</b> with the matching line. Definitions and line ranges are exact.</div><h4>Source</h4><div class="src" id="src">`;
+   const fn=selFn!=null?dt.funcs[selFn]:null,pins=D.secrets.filter(s=>s.path===selFile).map(s=>s.line);
+   h+=dt.src.map((l,i)=>`<div class="ln ${fn&&i+1>=fn.l0&&i+1<=fn.l1?'in':''} ${pins.includes(i+1)?'pin':''}" ${fn&&i+1===fn.l0?'id="anchor"':''}><span>${i+1}</span><span>${esc(l)}</span></div>`).join('')+'</div>'}}
+ a.innerHTML=h;a.querySelectorAll('[data-p]').forEach(r=>r.onclick=()=>{selFile=r.dataset.p;selFn=null;side()});
+ a.querySelectorAll('[data-f]').forEach(r=>r.onclick=()=>{selFn=+r.dataset.f;side();const an=$('#anchor');if(an)$('#src').scrollTop=an.offsetTop-60});}
+document.querySelectorAll('#lens button').forEach(b=>b.onclick=()=>{lens=b.dataset.l;document.querySelectorAll('#lens button').forEach(x=>x.classList.toggle('on',x===b));view?drill(view):drawMap()});
+document.querySelectorAll('#bar button').forEach(b=>b.onclick=()=>{mode=b.dataset.m;drawMap();side()});
+function togglePanel(){const c=document.body.classList.toggle('collapsed');$('#tog').textContent=c?'‹':'›';$('#tog').title=c?'Show panel ( ] )':'Collapse panel ( ] )'}
+$('#tog').onclick=togglePanel;
+addEventListener('keydown',e=>{if(e.key===']'&&!/INPUT|TEXTAREA/.test(e.target.tagName))togglePanel();if(e.key==='Escape'){if(view){view=null;selFile=null;drawMap();side()}else{sel=null;drawMap();side()}}});
+drawMap();side();
+</script></body></html>
