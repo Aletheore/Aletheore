@@ -161,3 +161,16 @@ def test_calling_a_constructor_given_callable_attribute_links_to_its_assignment(
     (tmp_path / "m.py").write_text("from i import Impl\n\ndef run(hook_impl: Impl, x):\n    return hook_impl.function(x)\n")
     g = build_call_graph(tmp_path, ["python"])
     assert [(e.callee, e.callee_line) for e in g.edges] == [("Impl.function", 3)]
+
+
+def test_loop_variables_take_the_element_class_of_an_annotated_iterable(tmp_path):
+    from aletheore.call_edges import build_call_graph
+    (tmp_path / "c.py").write_text(
+        "class Impl:\n    def run(self):\n        pass\n\n\nclass Mgr:\n    items: list[Impl]\n\n    def impls(self) -> list[Impl]:\n        return []\n"
+    )
+    (tmp_path / "m.py").write_text(
+        "from typing import Sequence\nfrom c import Impl, Mgr\n\n\ndef a(xs: Sequence[Impl]):\n    for i in reversed(xs):\n        i.run()\n\n\n"
+        "def b(m: Mgr):\n    hs = m.impls()\n    for h in hs:\n        h.run()\n    for j in m.items:\n        j.run()\n"
+    )
+    g = build_call_graph(tmp_path, ["python"])
+    assert sorted(e.line for e in g.edges if e.callee == "Impl.run") == [7, 13, 15]

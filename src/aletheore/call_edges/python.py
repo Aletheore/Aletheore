@@ -34,6 +34,10 @@ def _text(source: bytes, node: Node) -> str:
     return source[node.start_byte:node.end_byte].decode(errors="ignore")
 
 
+_SEQUENCES = {"list", "List", "Sequence", "Iterable", "Iterator", "Collection", "set", "Set", "frozenset", "FrozenSet", "tuple", "Tuple", "deque", "Deque", "MutableSequence", "AbstractSet", "MutableSet", "Generator", "AsyncIterator", "AsyncIterable"}
+_CONTAINERS = _SEQUENCES | {"dict", "Dict", "Mapping", "MutableMapping", "Optional", "Union", "Callable", "type", "Type", "ClassVar", "Final", "Annotated", "Literal", "Awaitable", "Coroutine"}
+
+
 @dataclass
 class _Class:
     name: str
@@ -302,8 +306,12 @@ class _Resolver:
         for wrap in ("Optional[", "typing.Optional["):
             if t.startswith(wrap) and t.endswith("]"):
                 t = t[len(wrap):-1]
-        parts = [x.strip() for x in t.split("|")]
+        parts = [x.strip() for x in t.split("|")] if "[" not in t else [t]
         parts = [x for x in parts if x != "None"]
+        if len(parts) == 1 and parts[0].endswith("]") and "[" in parts[0]:
+            base = parts[0].split("[", 1)[0]
+            if base.split(".")[-1] not in _CONTAINERS:
+                parts = [base]   # `Result[T]` is a Result
         if len(parts) != 1 or not parts[0] or any(c in parts[0] for c in "[](), "):
             return None
         names = parts[0].strip("\"'").split(".")
@@ -314,6 +322,25 @@ class _Resolver:
             else:
                 return None
         return (hit[1], hit[2]) if hit and hit[0] == "class" else None
+
+    def elem_ref(self, rel: str, text: str):
+        """`list[X]` / `Sequence[X]` / `Iterable[X] | None` ... -> the in-repo class X."""
+        t = text.strip().strip("\"'")
+        for wrap in ("Optional[", "typing.Optional["):
+            if t.startswith(wrap) and t.endswith("]"):
+                t = t[len(wrap):-1]
+        parts = [x.strip() for x in t.split("|")] if t.count("[") == 0 or t.index("[") > t.find("|") >= 0 else [t]
+        parts = [x for x in parts if x != "None"]
+        if len(parts) != 1:
+            return None
+        m = re.fullmatch(r"(?:typing\.|collections\.abc\.)?(\w+)\[(.*)\]", parts[0])
+        if not m or m.group(1) not in _SEQUENCES:
+            return None
+        inner = m.group(2).strip()
+        if m.group(1) in ("tuple", "Tuple") and not inner.endswith("..."):
+            return None
+        inner = inner.split(",")[0].strip()
+        return self.type_ref(rel, inner)
 
     def attr_type(self, rel: str, cls: str, attr: str, depth: int = 0):
         """Class of `self.<attr>` when every assignment agrees on one in-repo class."""
@@ -440,6 +467,8 @@ def _own_names(func: Node, source: bytes) -> tuple[set[str], dict[str, list[Node
             left = n.child_by_field_name("left")
             if left is not None:
                 targets(left)
+                if left.type == "identifier" and n.child_by_field_name("right") is not None:
+                    withs["for:" + _text(source, left)] = n.child_by_field_name("right")
         elif n.type == "as_pattern":
             alias = n.child_by_field_name("alias")
             if alias is not None:
@@ -588,6 +617,63 @@ def _walk_file(f: _File, resolver: _Resolver, graph: CallGraph) -> None:
         parts.reverse()
         return parts
 
+    def elem_type_of(expr: Node, ctx: dict, depth: int = 0):
+        """The in-repo class of the items an iterable expression yields, when its annotation says so."""
+        if depth > 4 or expr is None:
+            return None
+        if expr.type == "identifier":
+            n = _text(source, expr)
+            if n in ctx["ptypes"] and ctx["counts"].get(n, 0) == 0:
+                return resolver.elem_ref(f.rel, ctx["ptypes"][n])
+            if ctx["counts"].get(n, 0) == 1 and len(ctx["assigns"].get(n, [])) == 1:
+                a = ctx["assigns"][n][0]
+                declared = a.child_by_field_name("type")
+                if declared is not None:
+                    return resolver.elem_ref(f.rel, _text(source, declared))
+                return elem_type_of(a.child_by_field_name("right"), ctx, depth + 1)
+            return None
+        if expr.type == "attribute":
+            recv = type_of(expr.child_by_field_name("object"), ctx, depth + 1)
+            if recv is None:
+                return None
+            cf = resolver.files.get(recv[0])
+            c = cf.classes.get(recv[1]) if cf else None
+            attr = _text(source, expr.child_by_field_name("attribute"))
+            descs = c.attrs.get(attr, []) if c else []
+            if descs and all(d[0] == "ann" for d in descs):
+                refs = {resolver.elem_ref(recv[0], d[1]) for d in descs}
+                return refs.pop() if len(refs) == 1 else None
+            return None
+        if expr.type == "call":
+            fn = expr.child_by_field_name("function")
+            args = expr.child_by_field_name("arguments")
+            if fn is None:
+                return None
+            if fn.type == "identifier" and _text(source, fn) in ("reversed", "sorted", "list", "tuple", "set", "iter", "frozenset") and fn_unbound(fn, ctx):
+                a = args.named_children[0] if args is not None and args.named_children else None
+                return elem_type_of(a, ctx, depth + 1) if a is not None else None
+            if fn.type in ("identifier", "attribute"):
+                parts = chain_parts(fn)
+                if parts and (parts[0] in ctx["bound"] or parts[0] in ctx["outer_bound"]):
+                    parts = None
+                if parts:
+                    hit = resolve_chain(parts, ctx)
+                    if hit and hit[0] == "function":
+                        ret = resolver.files[hit[1]].returns.get(hit[2])
+                        return resolver.elem_ref(hit[1], ret) if ret else None
+            if fn.type == "attribute":
+                recv = type_of(fn.child_by_field_name("object"), ctx, depth + 1)
+                if recv:
+                    m = resolver.method(recv[0], recv[1], _text(source, fn.child_by_field_name("attribute")))
+                    if m:
+                        ret = resolver.files[m[0]].returns.get(m[1])
+                        return resolver.elem_ref(m[0], ret) if ret else None
+        return None
+
+    def fn_unbound(fn: Node, ctx: dict) -> bool:
+        n = _text(source, fn)
+        return n not in ctx["bound"] and n not in ctx["outer_bound"] and resolver.lookup(f.rel, n) is None
+
     def type_of(expr: Node, ctx: dict, depth: int = 0):
         """The in-repo class an expression is an instance of, or None. Never guesses."""
         if depth > 4 or expr is None:
@@ -602,6 +688,8 @@ def _walk_file(f: _File, resolver: _Resolver, graph: CallGraph) -> None:
                 return resolver.type_ref(f.rel, ctx["ptypes"][n])
             if ctx["counts"].get(n, 0) != 1 or n in ctx["ptypes"]:
                 return None
+            if "for:" + n in ctx["withs"]:
+                return elem_type_of(ctx["withs"]["for:" + n], ctx, depth + 1)
             if n in ctx["withs"]:
                 ref = type_of(ctx["withs"][n], ctx, depth + 1)
                 if ref:
