@@ -89,3 +89,43 @@ def test_a_constructor_on_the_line_after_the_class_name_keeps_the_class_body_tog
         "A.kt": "class Spec\nprivate constructor(val a: Int) {\n    fun helper() {}\n    fun run() {\n        helper()\n    }\n}\n",
     })
     assert ("Spec.run", "Spec.helper") in _pairs(g)
+
+
+_HOLDER = """class Opt {
+    fun go() {}
+}
+
+class Holder(val opts: List<Opt>) {
+%s
+}
+"""
+
+
+def _holder_callers(tmp_path, body: str, callee: str) -> list[str]:
+    g = _graph(tmp_path, {"A.kt": _HOLDER % body})
+    return sorted(e.caller for e in g.edges if e.callee == callee)
+
+
+def test_a_lambda_over_a_collection_property_types_its_element(tmp_path):
+    body = "  fun a() { opts.forEach { it.go() } }\n  fun b(xs: Set<Opt>) { xs.filter { true }.map { x -> x.go() } }\n  fun c() { opts.forEachIndexed { i, o -> o.go() } }"
+    assert _holder_callers(tmp_path, body, "Opt.go") == ["Holder.a", "Holder.b", "Holder.c"]
+
+
+def test_a_for_loop_variable_takes_the_element_type_of_the_collection(tmp_path):
+    assert _holder_callers(tmp_path, "  fun a() { for (o in opts) { o.go() } }", "Opt.go") == ["Holder.a"]
+
+
+def test_smart_casts_casts_and_catch_variables_type_their_receiver(tmp_path):
+    body = (
+        "  fun a(v: Any) { if (v is Opt) { v.go() } }\n"
+        "  fun b(v: Any) { when (v) { is Opt -> v.go(); else -> {} } }\n"
+        "  fun c(v: Any) { (v as Opt).go(); val z = v as? Opt; z?.go() }\n"
+        "  fun d() { try { } catch (e: Opt) { e.go() } }\n"
+        "  fun e(o: Opt?) { o?.let { it.go() }; o.apply { go() } }"
+    )
+    assert _holder_callers(tmp_path, body, "Opt.go") == ["Holder.a", "Holder.b", "Holder.c", "Holder.c", "Holder.d", "Holder.e", "Holder.e"]
+
+
+def test_a_smart_cast_does_not_leak_out_of_its_branch(tmp_path):
+    body = "  fun a(v: Any) { if (v is Opt) { } else { v.go() } }\n  fun b(v: Any) { if (v is Opt) { }\n    v.go() }"
+    assert _holder_callers(tmp_path, body, "Opt.go") == []

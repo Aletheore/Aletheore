@@ -15,6 +15,24 @@ from .model import CallEdge, CallGraph, source_files
 _PARSER = Parser(_g.KOTLIN_LANGUAGE)
 _CLASS_KINDS = ("class_declaration", "object_declaration")
 
+# Standard-library collection types whose single type argument is the element type.
+_COLLECTIONS = {"List", "MutableList", "Set", "MutableSet", "Collection", "MutableCollection", "Iterable",
+                "MutableIterable", "Sequence", "Array", "ArrayList", "HashSet", "LinkedHashSet", "ArrayDeque", "Deque"}
+# Calls on a collection that give back a collection of the same element type.
+_KEEP_ELEMENTS = {"filter", "filterNot", "filterNotNull", "sorted", "sortedBy", "sortedDescending", "sortedByDescending",
+                  "sortedWith", "take", "drop", "takeLast", "dropLast", "takeWhile", "dropWhile", "toList", "toSet",
+                  "toMutableList", "toMutableSet", "distinct", "distinctBy", "reversed", "asSequence", "asIterable",
+                  "onEach", "plus", "minus", "toTypedArray", "requireNoNulls", "shuffled"}
+# Calls whose lambda takes one element: the element is `it`, or the one named parameter.
+_ELEMENT_LAMBDA = {"forEach", "map", "mapNotNull", "flatMap", "filter", "filterNot", "any", "all", "none", "count",
+                   "first", "firstOrNull", "last", "lastOrNull", "find", "findLast", "sumOf", "sortedBy",
+                   "sortedByDescending", "maxBy", "minBy", "maxByOrNull", "minByOrNull", "groupBy", "associateBy",
+                   "associate", "associateWith", "partition", "takeWhile", "dropWhile", "onEach", "distinctBy",
+                   "indexOfFirst", "indexOfLast", "single", "singleOrNull", "mapTo", "filterTo", "flatMapTo", "forEachIndexed", "mapIndexed"}
+_INDEXED = {"forEachIndexed", "mapIndexed"}          # the element is the second lambda parameter
+_RECEIVER_AS_IT = {"let", "also", "takeIf", "takeUnless"}
+_RECEIVER_AS_THIS = {"apply", "run"}
+
 
 def _t(src: bytes, n: Node) -> str:
     return src[n.start_byte:n.end_byte].decode(errors="ignore")
@@ -517,6 +535,9 @@ class _Walker:
                 ty = next((x for x in p.children if x.type in ("user_type", "nullable_type")), None)
                 if pn is not None:
                     env.vars[_t(src, pn)] = self.resolve_type(ty)
+                    el = self.elem_from_node(ty)
+                    if el:
+                        env.vars["[]" + _t(src, pn)] = el
         # an extension function's `this` is its receiver type
         recv = None
         seen_dot = any(ch.type == "." for ch in n.children)
@@ -564,6 +585,18 @@ class _Walker:
                     env.vars["this"] = ("this", hint[0])
                 if hint[1]:
                     env.vars["it"] = hint[1]
+                    # one untyped named parameter takes the same type as `it` would
+                    named = [p for p in (pl.named_children if pl is not None else [])]
+                    if len(named) == 1 and len(hint) < 3:
+                        pn = named[0] if named[0].type == "identifier" else next((x for x in named[0].children if x.type == "identifier"), None)
+                        has_type = named[0].type != "identifier" and any(x.type in ("user_type", "nullable_type") for x in named[0].children)
+                        if pn is not None and not has_type:
+                            env.vars[_t(src, pn)] = hint[1]
+                if len(hint) >= 3 and pl is not None:
+                    for p, ty in zip(pl.named_children, hint[2]):
+                        pn = p if p.type == "identifier" else next((x for x in p.children if x.type == "identifier"), None)
+                        if pn is not None and ty:
+                            env.vars[_t(src, pn)] = ty
         if t == "property_declaration":
             vd = next((x for x in n.children if x.type == "variable_declaration"), None)
             init = next((x for x in n.children if x.type not in ("variable_declaration", "modifiers", "val", "var", "=", "property_delegate") and x.is_named), None)
@@ -574,25 +607,141 @@ class _Walker:
                 ty = next((x for x in vd.children if x.type in ("user_type", "nullable_type")), None)
                 if pn is not None:
                     env.vars[_t(src, pn)] = self.resolve_type(ty) if ty is not None else (self.type_of(init, env, 0) if init is not None else None)
+                    el = self.elem_from_node(ty) if ty is not None else (self.elem_of(init, env, 0) if init is not None else None)
+                    if el:
+                        env.vars["[]" + _t(src, pn)] = el
                 else:
                     for x in vd.children:
                         if x.type == "multi_variable_declaration":
                             pass
             return
         if t == "for_statement":
-            for x in n.children:
+            kids = n.children
+            seen_in = False
+            iterable = None
+            for x in kids:
+                if x.type == "in":
+                    seen_in = True
+                elif seen_in and iterable is None and x.is_named:
+                    iterable = x
+            el = self.elem_of(iterable, env, 0) if iterable is not None else None
+            for x in kids:
                 if x.type == "variable_declaration":
                     pn = next((y for y in x.children if y.type == "identifier"), None)
                     if pn is not None:
-                        env.vars[_t(src, pn)] = None
+                        ty = next((y for y in x.children if y.type in ("user_type", "nullable_type")), None)
+                        env.vars[_t(src, pn)] = self.resolve_type(ty) if ty is not None else el
+        if t == "catch_block":
+            pn = next((x for x in n.children if x.type == "identifier"), None)
+            ty = next((x for x in n.children if x.type in ("user_type", "nullable_type")), None)
+            if pn is not None:
+                env.vars[_t(src, pn)] = self.resolve_type(ty)
+        if t == "when_expression":
+            self.visit_when(n, env, caller)
+            return
+        if t == "if_expression":
+            self.visit_if(n, env, caller)
+            return
         if t == "call_expression":
             self.one_call(n, env, caller)
             self.hint_lambdas(n, env)
         for c in n.children:
             self.visit(c, env, caller)
 
+    def smart_casts(self, cond: Node | None, env: _Scope) -> dict:
+        """`x is Foo` (joined by &&) -> {x: Foo} for a class of this repository."""
+        out: dict = {}
+        if cond is None:
+            return out
+        if cond.type == "is_expression":
+            kids = cond.children
+            if len(kids) >= 3 and kids[0].type == "identifier" and kids[1].type == "is":
+                ty = next((x for x in kids if x.type in ("user_type", "nullable_type")), None)
+                r = self.resolve_type(ty)
+                if r in self.ctx.classes:
+                    out[_t(self.src, kids[0])] = r
+        elif cond.type == "binary_expression" and any(x.type == "&&" for x in cond.children):
+            for x in cond.named_children:
+                out.update(self.smart_casts(x, env))
+        elif cond.type == "parenthesized_expression" and cond.named_children:
+            out.update(self.smart_casts(cond.named_children[0], env))
+        return out
+
+    def visit_if(self, n: Node, env: _Scope, caller: str) -> None:
+        env = env.child()
+        kids = n.children
+        close = next((i for i, x in enumerate(kids) if x.type == ")"), None)
+        cond = next((x for x in kids[:close] if x.is_named), None) if close is not None else None
+        then = next((x for x in kids[close + 1:] if x.is_named), None) if close is not None else None
+        casts = self.smart_casts(cond, env)
+        for x in kids:
+            if x is then and casts:
+                inner = env.child()
+                inner.vars.update(casts)
+                self.visit(x, inner, caller)
+            else:
+                self.visit(x, env, caller)
+
+    def visit_when(self, n: Node, env: _Scope, caller: str) -> None:
+        env = env.child()
+        subject = None
+        for x in n.children:
+            if x.type == "when_subject":
+                ids = [y for y in x.children if y.type == "identifier"]
+                subject = _t(self.src, ids[0]) if len(ids) == 1 else None
+        for x in n.children:
+            if x.type != "when_entry":
+                self.visit(x, env, caller)
+                continue
+            tests = [y for y in x.children if y.type == "type_test"]
+            inner = env
+            conds = [y for y in x.children if y.type in ("type_test", ",")]
+            if subject and len(tests) == 1 and len([y for y in x.children if y.type == "type_test"]) == 1:
+                kids = tests[0].children
+                if kids and kids[0].type == "is":
+                    ty = next((y for y in kids if y.type in ("user_type", "nullable_type")), None)
+                    r = self.resolve_type(ty)
+                    if r in self.ctx.classes:
+                        inner = env.child()
+                        inner.vars[subject] = r
+            self.visit(x, inner, caller)
+
+    def stdlib_hints(self, call: Node, env: _Scope) -> None:
+        """Lambdas given to collection functions and scope functions: their element or receiver is known from the receiver."""
+        c0 = call.children[0] if call.children else None
+        if c0 is None or c0.type != "navigation_expression":
+            return
+        recv, name = self.split_nav(c0)
+        if recv is None:
+            return
+        lams = []
+        trailing = next((x for x in call.children if x.type == "annotated_lambda"), None)
+        if trailing is not None:
+            lam = next((x for x in trailing.children if x.type == "lambda_literal"), None)
+            if lam is not None:
+                lams.append(lam)
+        va = next((x for x in call.children if x.type == "value_arguments"), None)
+        for a in (va.named_children if va is not None else []):
+            lam = next((x for x in a.children if x.type == "lambda_literal"), None)
+            if lam is not None:
+                lams.append(lam)
+        if not lams:
+            return
+        hints = self.ctx.__dict__.setdefault("lambda_hints", {})
+        if name in _ELEMENT_LAMBDA:
+            el = self.elem_of(recv, env, 0)
+            if el:
+                for lam in lams:
+                    hints[lam.start_byte] = (None, el, [None, el]) if name in _INDEXED else (None, el)
+        elif name in _RECEIVER_AS_IT or name in _RECEIVER_AS_THIS:
+            rt = self.type_of(recv, env, 0)
+            if rt in self.ctx.classes:
+                for lam in lams:
+                    hints[lam.start_byte] = (rt, None) if name in _RECEIVER_AS_THIS else (None, rt)
+
     def hint_lambdas(self, call: Node, env: _Scope) -> None:
         """A lambda passed for a parameter typed `T.() -> R` sees T as `this`; for `(T) -> R` its `it` is T."""
+        self.stdlib_hints(call, env)
         tgt = self.callee(call, env)
         if tgt is None or not tgt.ptypes:
             return
@@ -637,6 +786,17 @@ class _Walker:
         if t == "this_expression":
             found, v = env.lookup("this")
             return v[1] if found and v else None
+        if t == "as_expression":
+            ty = next((x for x in e.children if x.type in ("user_type", "nullable_type")), None)
+            r = self.resolve_type(ty)
+            return r if r in self.ctx.classes else None
+        if t == "elvis_expression" or (t == "binary_expression" and any(x.type == "?:" for x in e.children)):
+            kids = [x for x in e.named_children]
+            for k in kids:
+                r = self.type_of(k, env, depth + 1)
+                if r:
+                    return r
+            return None
         if t == "identifier":
             n = _t(src, e)
             found, v = env.lookup(n)
@@ -674,6 +834,82 @@ class _Walker:
                 w = _Walker(self.ctx, tgt.file)
                 chain = self.chain_for(owner) if owner else []
                 return w.resolve_type(tgt.ret, tgt.file, chain, tgt.file.pkg)
+        return None
+
+    def elem_from_node(self, node: Node | None, f=None, chain=None, pkg=None) -> str | None:
+        """`List<Option>` (also nullable) -> the resolved element class, when it is a class of this repository."""
+        while node is not None and node.type == "nullable_type":
+            node = node.named_children[0] if node.named_children else None
+        if node is None or node.type != "user_type":
+            return None
+        ids = [x for x in node.children if x.type == "identifier"]
+        if not ids or _t(self.src, ids[-1]) not in _COLLECTIONS:
+            return None
+        ta = next((x for x in node.children if x.type == "type_arguments"), None)
+        if ta is None or len(ta.named_children) != 1:
+            return None
+        arg = ta.named_children[0]
+        if arg.type == "type_projection":
+            arg = next((x for x in arg.named_children if x.type in ("user_type", "nullable_type")), None)
+        r = self.resolve_type(arg, f, chain, pkg)
+        return r if r in self.ctx.classes else None
+
+    def prop_elem(self, cfqn: str, name: str, depth: int = 0) -> str | None:
+        c = self.ctx.classes.get(cfqn)
+        if c is None or depth > 5:
+            return None
+        if name in c.props:
+            ty, init = c.props[name]
+            w = _Walker(self.ctx, c.file)
+            chain = self.chain_for(c)
+            if ty is not None:
+                return w.elem_from_node(ty, c.file, chain, c.pkg)
+            return None
+        for b in self.bases_of(c):
+            r = self.prop_elem(b, name, depth + 1)
+            if r:
+                return r
+        return None
+
+    def elem_of(self, e: Node | None, env: _Scope, depth: int = 0) -> str | None:
+        """The element class of a collection-valued expression, or None when unknown."""
+        if e is None or depth > 6:
+            return None
+        t = e.type
+        src = self.src
+        if t in ("parenthesized_expression", "postfix_expression", "non_null_expression"):
+            return self.elem_of(e.named_children[0] if e.named_children else None, env, depth + 1)
+        if t == "identifier":
+            n = _t(src, e)
+            found, v = env.lookup("[]" + n)
+            if found:
+                return v
+            if env.lookup(n)[0]:
+                return None
+            for c in reversed(self.chain):
+                r = self.prop_elem(c.fqn, n)
+                if r:
+                    return r
+                if n in c.props or self.unknown_base(c):
+                    return None
+            return None
+        if t == "navigation_expression":
+            recv, name = self.split_nav(e)
+            if recv is None:
+                return None
+            rt = self.type_of(recv, env, depth + 1)
+            return self.prop_elem(rt, name) if rt in self.ctx.classes else None
+        if t == "call_expression":
+            c0 = e.children[0] if e.children else None
+            if c0 is not None and c0.type == "navigation_expression":
+                recv, name = self.split_nav(c0)
+                if name in _KEEP_ELEMENTS and recv is not None:
+                    return self.elem_of(recv, env, depth + 1)
+            tgt = self.callee(e, env, depth + 1)
+            if tgt is not None and tgt.ret is not None:
+                owner = self.ctx.classes.get(tgt.owner) if tgt.owner else None
+                w = _Walker(self.ctx, tgt.file)
+                return w.elem_from_node(tgt.ret, tgt.file, self.chain_for(owner) if owner else [], tgt.file.pkg)
         return None
 
     def split_nav(self, nav: Node):
