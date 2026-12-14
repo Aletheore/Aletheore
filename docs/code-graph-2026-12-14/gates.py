@@ -13,7 +13,7 @@ import os
 import random
 import shutil
 import statistics
-import subprocess
+import subprocess  # nosec B404 - benchmark script
 import sys
 import time
 from pathlib import Path
@@ -28,7 +28,7 @@ def scan(copy: Path, store: bool = True) -> float:
     if not store:
         env["ALETHEORE_NO_CODE_GRAPH"] = "1"
     t = time.time()
-    subprocess.run([*CLI, "scan", str(copy), *FLAGS], env=env, check=True, capture_output=True)
+    subprocess.run([*CLI, "scan", str(copy), *FLAGS], env=env, check=True, capture_output=True)  # nosec B603 B607 - benchmark script, fixed arguments
     return time.time() - t
 
 
@@ -42,7 +42,7 @@ def main() -> None:
         src, dst = Path(a[0]), Path(a[1])
         lean = [x for pat in ("locale", "*.po", "*.pot", "*.png", "*.svg", "*.jpg", "*.json", "*.csv", "*.mo", "*.woff*", "*.ttf")
                 for x in ("--exclude", pat)] if "--lean" in a else []  # data and translation files: no symbols, no edges
-        subprocess.run(["rsync", "-a", "--exclude", ".aletheore*", "--exclude", "graphify-out", *lean, f"{src}/", f"{dst}/"], check=True)
+        subprocess.run(["rsync", "-a", "--exclude", ".aletheore*", "--exclude", "graphify-out", *lean, f"{src}/", f"{dst}/"], check=True)  # nosec B603 B607 - benchmark script, fixed arguments
     elif cmd == "scan":
         copy = Path(a[0])
         shutil.rmtree(copy / ".aletheore", ignore_errors=True)
@@ -78,7 +78,7 @@ def main() -> None:
             times = []
             for _ in range(21):
                 t = time.time()
-                subprocess.run([*CLI, *argv], check=True, capture_output=True)
+                subprocess.run([*CLI, *argv], check=True, capture_output=True)  # nosec B603 B607 - benchmark script, fixed arguments
                 times.append(time.time() - t)
             out[name] = {"cold_first": round(times[0], 3), "warm_median": round(statistics.median(times[1:]), 3)}
         t = time.time()
@@ -94,7 +94,7 @@ def main() -> None:
 
         copy, n, seed = Path(a[0]), int(a[1]), int(a[2])
         st = SQLiteCodeGraphStore(default_code_graph_path(copy))
-        rng = random.Random(seed)
+        rng = random.Random(seed)  # nosec B311 - benchmark sampling, not security
         srcs = [r[0] for r in st._conn.execute("SELECT DISTINCT src_id FROM code_edges WHERE dst_id IS NOT NULL")]
         shown = 0
         while shown < n:
@@ -140,7 +140,7 @@ def main() -> None:
             " [SymbolRow(f'new{i}.py::f', f'new{i}.py', 'f', 'f', 'function', 1, 2, True) for i in range(50)], [])\n"
             "st.apply(rows, GraphMeta('2099', None, 'x', 2))\n"
         )
-        r = subprocess.run([sys.executable, "-c", child])
+        r = subprocess.run([sys.executable, "-c", child])  # nosec B603 B607 - benchmark script, fixed arguments
         st = SQLiteCodeGraphStore(db)
         ok = (st.counts(), st.meta()) == before
         con = st._conn.execute("PRAGMA integrity_check").fetchone()[0]

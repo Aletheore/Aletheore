@@ -132,7 +132,7 @@ class SQLiteCodeGraphStore:
                 c.executemany("INSERT INTO code_symbols (id, path, name, qualname, kind, start_line, end_line, is_public) "
                               "VALUES (?,?,?,?,?,?,?,?)",
                               [(s.id, s.path, s.name, s.qualname, s.kind, s.start_line, s.end_line, int(s.is_public)) for s in syms_by[p]])
-                c.executemany(f"INSERT INTO code_edges (src_path, {_EDGE_COLS}) VALUES (?,?,?,?,?,?,?,?,?)",
+                c.executemany(f"INSERT INTO code_edges (src_path, {_EDGE_COLS}) VALUES (?,?,?,?,?,?,?,?,?)",  # nosec B608 - only constant column lists and '?' placeholders are formatted in, values are bound
                               [(p, e.src_id, e.dst_id, e.dst_path, e.dst_name, e.kind, e.confidence, e.line, e.col) for e in edges_by[p]])
             # an unchanged caller's edge keeps the target it was built with (its file fingerprint covers it); only an edge
             # whose target symbol is gone loses its pointer and keeps the file and name it was aimed at
@@ -156,17 +156,17 @@ class SQLiteCodeGraphStore:
         return GraphMeta(m["scanned_at"], json.loads(m["head_sha"]), m["evidence_version"], int(m["call_graph_version"]))
 
     def symbols_named(self, name: str) -> list[SymbolRow]:
-        return [_sym(r) for r in self._conn.execute(f"SELECT {_SYM_COLS} FROM code_symbols WHERE name = ? ORDER BY id", (name,))]
+        return [_sym(r) for r in self._conn.execute(f"SELECT {_SYM_COLS} FROM code_symbols WHERE name = ? ORDER BY id", (name,))]  # nosec B608 - only constant column lists and '?' placeholders are formatted in, values are bound
 
     def symbol(self, symbol_id: str) -> SymbolRow | None:
-        r = self._conn.execute(f"SELECT {_SYM_COLS} FROM code_symbols WHERE id = ?", (symbol_id,)).fetchone()
+        r = self._conn.execute(f"SELECT {_SYM_COLS} FROM code_symbols WHERE id = ?", (symbol_id,)).fetchone()  # nosec B608 - only constant column lists and '?' placeholders are formatted in, values are bound
         return _sym(r) if r else None
 
     def _edges(self, col: str, ids: list[str], kinds: list[str] | None) -> list[EdgeRow]:
         out: list[EdgeRow] = []
         for i in range(0, len(ids), _CHUNK):
             part = ids[i:i + _CHUNK]
-            sql = f"SELECT {_EDGE_COLS} FROM code_edges WHERE {col} IN ({','.join('?' * len(part))})"
+            sql = f"SELECT {_EDGE_COLS} FROM code_edges WHERE {col} IN ({','.join('?' * len(part))})"  # nosec B608 - only constant column lists and '?' placeholders are formatted in, values are bound
             args = list(part)
             if kinds:
                 sql += f" AND kind IN ({','.join('?' * len(kinds))})"
