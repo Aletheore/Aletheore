@@ -64,7 +64,7 @@ _DECOR_WORDS = {
     b"__forceinline", b"_inline", b"__cdecl", b"__stdcall", b"__fastcall", b"__vectorcall", b"__thiscall", b"_cdecl",
     b"_stdcall", b"__restrict", b"__restrict__", b"restrict", b"_Noreturn", b"__extension__", b"volatile", b"register",
 }
-_DECOR_CALLS = _re.compile(rb"__attribute__\s*\(\(.*?\)\)|__declspec\s*\([^)]*\)|\[\[[^\]]*\]\]|__attribute\s*\(\(.*?\)\)|_Pragma\s*\([^)]*\)")
+_DECOR_CALLS = _re.compile(rb"extern\s*\"C(?:\+\+)?\"|__attribute__\s*\(\(.*?\)\)|__declspec\s*\([^)]*\)|\[\[[^\]]*\]\]|__attribute\s*\(\(.*?\)\)|_Pragma\s*\([^)]*\)")
 
 
 def decoration_macros(sources) -> set[bytes]:
@@ -73,6 +73,7 @@ def decoration_macros(sources) -> set[bytes]:
     for src in sources:
         if b"#" not in src:
             continue
+        src = _re.sub(rb"\\[ \t]*\r?\n", b" ", src)       # a body continued on the next line is one body
         for m in _DEFINE.finditer(src):
             body = m.group(2).split(b"//")[0].split(b"/*")[0].strip().rstrip(b"\\").strip()
             bodies.setdefault(m.group(1), []).append(body)
@@ -161,18 +162,114 @@ def _blank_conditionals(src: bytes, first_branch_only: bool) -> bytes:
     return b"\n".join(out)
 
 
-def parse_with_conditional_repair(parser, src: bytes):
-    """(source, root): the file as it is, or a directive-blanked reading when that parses with fewer errors."""
+def parse_with_conditional_repair(parser, src: bytes, type_macros=None):
+    """(source, root): the file as it is, or a repaired reading when that parses with fewer errors. Repairs: macro
+    arguments that are types become identifiers; conditional directives are blanked (all branches or the first)."""
     root = parser.parse(src).root_node
-    if not root.has_error or b"#" not in src:
+    if not root.has_error:
         return src, root
     best_src, best_root, best = src, root, _error_count(root)
-    for first_only in (False, True):
-        variant = _blank_conditionals(src, first_only)
-        vroot = parser.parse(variant).root_node
-        errs = _error_count(vroot) if vroot.has_error else 0
-        if errs < best:
-            best_src, best_root, best = variant, vroot, errs
-        if best == 0:
-            break
+    bases = [src]
+    if type_macros:
+        typed = replace_type_arguments(src, type_macros)
+        if typed != src:
+            troot = parser.parse(typed).root_node
+            errs = _error_count(troot) if troot.has_error else 0
+            if errs < best:
+                best_src, best_root, best = typed, troot, errs
+            bases.append(typed)
+    if best == 0 or b"#" not in src:
+        return best_src, best_root
+    for base in bases[::-1]:
+        for first_only in (False, True):
+            variant = _blank_conditionals(base, first_only)
+            vroot = parser.parse(variant).root_node
+            errs = _error_count(vroot) if vroot.has_error else 0
+            if errs < best:
+                best_src, best_root, best = variant, vroot, errs
+            if best == 0:
+                return best_src, best_root
     return best_src, best_root
+
+
+# ---- function-like macros that take a type (C and C++) ----------------------------------------------------------
+# `cast(lua_State *, ls)` and `luaM_newvector(L, n, TString)` pass a type where the grammar wants an expression, and the
+# statement around the call is lost. A macro's parameter is a type when its body uses it as a cast or inside `sizeof`;
+# for a file that has parse errors each such argument is replaced by a plain identifier (rows are kept).
+_FUNC_MACRO = _re.compile(rb"^[ \t]*#[ \t]*define[ \t]+([A-Za-z_]\w*)\(([^)]*)\)[ \t]*(.*)$", _re.M)
+
+
+def type_parameter_macros(sources) -> dict[bytes, set[int]]:
+    """{macro name: positions of the parameters that are types}."""
+    out: dict[bytes, set[int]] = {}
+    for src in sources:
+        if b"#" not in src:
+            continue
+        src = _re.sub(rb"\\[ \t]*\r?\n", b" ", src)
+        for m in _FUNC_MACRO.finditer(src):
+            params = [x.strip() for x in m.group(2).split(b",")]
+            body = m.group(3)
+            for i, p in enumerate(params):
+                if not p or not _re.fullmatch(rb"[A-Za-z_]\w*", p):
+                    continue
+                q = _re.escape(p)
+                if _re.search(rb"\(\s*" + q + rb"\s*\**\s*\)|sizeof\s*\(\s*" + q + rb"\b|\(\s*" + q + rb"\s*\*+\s*\)|\b" + q + rb"\s*\*\s*\)", body):
+                    out.setdefault(m.group(1), set()).add(i)
+    return out
+
+
+def _split_call(src: bytes, open_at: int):
+    """(args as (start, end) spans, index after the closing paren) for the call whose `(` is at `open_at`, or None."""
+    depth = 0
+    spans = []
+    start = open_at + 1
+    i = open_at
+    n = len(src)
+    while i < n:
+        c = src[i:i + 1]
+        if c in (b"(", b"[", b"{"):
+            depth += 1
+        elif c in (b")", b"]", b"}"):
+            depth -= 1
+            if depth == 0:
+                spans.append((start, i))
+                return spans, i + 1
+        elif c == b"," and depth == 1:
+            spans.append((start, i))
+            start = i + 1
+        elif c in (b'"', b"'"):
+            j = i + 1
+            while j < n and src[j:j + 1] != c:
+                j += 2 if src[j:j + 1] == b"\\" else 1
+            i = j
+        elif c == b"\n" and depth == 0:
+            return None
+        i += 1
+    return None
+
+
+def replace_type_arguments(src: bytes, macros: dict[bytes, set[int]]) -> bytes:
+    if not macros:
+        return src
+    pattern = _re.compile(rb"(?<![\w.>])(" + b"|".join(_re.escape(n) for n in sorted(macros, key=len, reverse=True)) + rb")\s*\(")
+    out = []
+    pos = 0
+    for m in pattern.finditer(src):
+        if m.start() < pos:
+            continue
+        if src[:m.start()].rsplit(b"\n", 1)[-1].lstrip().startswith(b"#"):
+            continue
+        call = _split_call(src, m.end() - 1)
+        if call is None:
+            continue
+        spans, end = call
+        edits = [(a, b) for i, (a, b) in enumerate(spans) if i in macros[m.group(1)]]
+        if not edits:
+            continue
+        for a, b in edits:
+            out.append(src[pos:a])
+            body = src[a:b]
+            out.append(b" _T_" + b"\n" * body.count(b"\n"))
+            pos = b
+    out.append(src[pos:])
+    return b"".join(out)
