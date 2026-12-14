@@ -227,6 +227,11 @@ class _Ctx:
             pending = []
             if not active:
                 continue
+            if t in ("const_item", "static_item"):
+                nm = n.child_by_field_name("name")
+                if nm is not None and _t(src, nm) not in mod.items:
+                    mod.items[_t(src, nm)] = _Item("const", _t(src, nm), mod, nm.start_point[0] + 1, n, mod.rel)
+                continue
             if t == "function_item":
                 nm = n.child_by_field_name("name")
                 mod.items[_t(src, nm)] = _Item("fn", _t(src, nm), mod, nm.start_point[0] + 1, n, mod.rel)
@@ -685,7 +690,12 @@ class _Walker:
             return self.type_of(inner, env, self_item, generics, depth + 1)
         if t == "identifier":
             found, ty = env.lookup(_t(src, e))
-            return ty if found and not (ty and ty[0] == "F") else None
+            if found:
+                return ty if not (ty and ty[0] == "F") else None
+            it = self.ctx.lookup(self.mod, _t(src, e))
+            if it is not None and it.kind == "const" and it.node is not None:
+                return self.ctx.typed(it.mod, it.node.child_by_field_name("type"), it.mod.src, None, None)
+            return None
         if t == "self":
             found, ty = env.lookup("self")
             return ty if found else None
@@ -708,8 +718,10 @@ class _Walker:
             fn = e.child_by_field_name("function")
             if fn is not None and fn.type == "field_expression":
                 mname = _t(src, fn.child_by_field_name("field"))
-                r = self.type_of(fn.child_by_field_name("value"), env, self_item, generics, depth + 1) if mname in _V_KEEP | _V_ONE | _W_KEEP else None
+                r = self.type_of(fn.child_by_field_name("value"), env, self_item, generics, depth + 1) if mname in _V_KEEP | _V_ONE | _W_KEEP | {"enumerate"} else None
                 if r is not None and r[0] == "V":
+                    if mname == "enumerate":
+                        return ("E", r[1])
                     if mname in _V_KEEP:
                         return r
                     if mname in _V_ONE:
@@ -862,8 +874,12 @@ class _Walker:
             first = (params.named_children[0] if params is not None and params.named_children else None)
             if hint is not None and first is not None and first.type != "parameter":
                 inner_p = first.named_children[-1] if first.type == "reference_pattern" and first.named_children else first
-                if inner_p.type == "identifier":
-                    env.vars[_t(src, inner_p)] = hint
+                if hint[0] == "E":
+                    ids = [x for x in inner_p.named_children if x.type == "identifier"] if inner_p.type == "tuple_pattern" else []
+                    if len(ids) == 2 and len(inner_p.named_children) == 2:
+                        env.vars[_t(src, ids[1])] = ("T", hint[1])
+                elif inner_p.type == "identifier":
+                    env.vars[_t(src, inner_p)] = ("T", hint[1])
         if t in ("for_expression", "let_condition", "match_arm"):
             pat = n.child_by_field_name("pattern")
             if pat is not None:
@@ -881,6 +897,10 @@ class _Walker:
                     inner_p = pat.named_children[-1] if pat.type == "reference_pattern" and pat.named_children else pat
                     if vt is not None and vt[0] == "V" and inner_p.type == "identifier":
                         env.vars[_t(src, inner_p)] = ("T", vt[1])
+                    elif vt is not None and vt[0] == "E" and inner_p.type == "tuple_pattern":
+                        ids = [x for x in inner_p.named_children if x.type == "identifier"]
+                        if len(ids) == 2 and len(inner_p.named_children) == 2:
+                            env.vars[_t(src, ids[1])] = ("T", vt[1])
                 if unwrapped is not None:
                     env.vars[unwrapped[0]] = unwrapped[1]
         if t == "call_expression":
@@ -895,12 +915,12 @@ class _Walker:
         if fn is None or fn.type != "field_expression" or _t(self.src, fn.child_by_field_name("field")) not in _CLOSURE_FIRST:
             return
         r = self.type_of(fn.child_by_field_name("value"), env, self_item, generics)
-        if r is None or r[0] not in ("V", "W"):
+        if r is None or r[0] not in ("V", "W", "E"):
             return
         args = call.child_by_field_name("arguments")
         for a in (args.named_children if args is not None else []):
             if a.type == "closure_expression":
-                self.ctx.__dict__.setdefault("closure_hints", {})[a.start_byte] = ("T", r[1])
+                self.ctx.__dict__.setdefault("closure_hints", {})[a.start_byte] = (r[0], r[1])
 
     def one_call(self, call: Node, env: _Scope, caller: str, self_item, generics) -> None:
         g = self.ctx.graph

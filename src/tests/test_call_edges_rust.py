@@ -78,3 +78,16 @@ def test_collection_elements_type_loops_closures_indexing_and_first(tmp_path):
     )
     g = build_call_graph(tmp_path, ["rust"])
     assert sorted(e.caller for e in g.edges if e.callee.endswith("csv")) == ["a", "b", "b", "c", "d", "d", "d", "e"]
+
+
+def test_a_const_slice_of_trait_objects_types_enumerate_loops_and_closures(tmp_path):
+    from aletheore.call_edges import build_call_graph
+    (tmp_path / "Cargo.toml").write_text('[package]\nname="x"\nversion="0.1.0"\n')
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src/lib.rs").write_text(
+        "pub trait Flag { fn name(&self) -> &'static str; }\npub struct A;\nimpl Flag for A { fn name(&self) -> &'static str { \"a\" } }\n"
+        "pub const FLAGS: &[&dyn Flag] = &[&A];\n"
+        "pub fn f() {\n  for (i, flag) in FLAGS.iter().enumerate() { flag.name(); }\n  FLAGS.iter().enumerate().for_each(|(i, g)| { g.name(); });\n}\n"
+    )
+    g = build_call_graph(tmp_path, ["rust"])
+    assert sum(1 for e in g.edges if e.callee == "Flag::name") == 2
