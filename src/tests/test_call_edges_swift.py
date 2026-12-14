@@ -145,4 +145,4 @@ def test_method_declared_only_in_a_library_type_extension_links_for_untyped_rece
         "E.swift": "extension String {\n    func hangingIndent(by n: Int) -> String { self }\n}\n",
         "U.swift": "func f(_ x: Int) {\n    let s = String(x)\n    let t = [s].joined().hangingIndent(by: 2)\n}\n",
     })
-    assert [(e.callee, e.confidence) for e in g.edges if e.callee == "hangingIndent"] == [("hangingIndent", "inferred")]
+    assert [(e.callee, e.confidence) for e in g.edges] == [("String.hangingIndent", "inferred")]

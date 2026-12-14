@@ -255,7 +255,7 @@ class _Ctx:
             ty = self.types.get(name) or self.types.get((outer.name + "." if outer else "") + name)
             if ty is None:
                 # extension of a library type (String, Array, Sequence...): its methods are kept by name for receivers we cannot type
-                holder = _Type("ext:" + name, "extension", f.rel, n.start_point[0] + 1, f)
+                holder = _Type(name, "extension", f.rel, n.start_point[0] + 1, f)
                 self.index_members(f, n.child_by_field_name("body"), holder)
                 for mname, fns in holder.methods.items():
                     self.ext_methods.setdefault(mname, []).extend(fns)
