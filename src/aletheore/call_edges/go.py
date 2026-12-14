@@ -203,7 +203,9 @@ def _index_type(f: _File, spec: Node) -> None:
     if nm is None or ty is None:
         return
     name = _t(src, nm)
-    kind = "alias" if spec.type == "type_alias" else ("struct" if ty.type == "struct_type" else "interface" if ty.type == "interface_type" else "other")
+    # `type T = interface{...}` and `type T = struct{...}` name the literal type itself, so they index like a defined type.
+    kind = ("struct" if ty.type == "struct_type" else "interface" if ty.type == "interface_type"
+            else "alias" if spec.type == "type_alias" else "other")
     td = _Type(name, f.rel, kind, spec, src)
     if kind == "alias":
         td.alias_of = ty

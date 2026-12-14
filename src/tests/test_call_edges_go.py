@@ -77,3 +77,13 @@ def test_elements_of_maps_and_slices_type_index_range_and_comma_ok(tmp_path):
     )
     g = build_call_graph(tmp_path, ["go"])
     assert sorted(e.line for e in g.edges if e.callee == "FlagValue.HasChanged") == [12, 15, 17, 20, 21, 23]
+
+
+def test_an_alias_to_an_interface_literal_resolves_its_methods(tmp_path):
+    from aletheore.call_edges import build_call_graph
+    (tmp_path / "go.mod").write_text("module x\n\ngo 1.21\n")
+    (tmp_path / "f.go").write_text(
+        "package x\n\ntype tHelper = interface {\n\tHelper()\n}\n\nfunc f(t any) {\n\tif h, ok := t.(tHelper); ok {\n\t\th.Helper()\n\t}\n}\n"
+    )
+    g = build_call_graph(tmp_path, ["go"])
+    assert [(e.caller, e.callee) for e in g.edges] == [("f", "tHelper.Helper")]
