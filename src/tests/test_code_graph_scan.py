@@ -1,0 +1,96 @@
+import json
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+
+from aletheore.call_edges import store as call_store
+from aletheore.code_graph.store import SQLiteCodeGraphStore, default_code_graph_path
+from aletheore.evidence import scan_repository
+
+
+def make(tmp_path: Path) -> Path:
+    (tmp_path / "a.py").write_text("def f():\n    return 1\n\n\ndef g():\n    return f()\n")
+    (tmp_path / "b.py").write_text("from a import f, g\n\n\ndef h():\n    f()\n    g()\n    f()\n")
+    return tmp_path
+
+
+def scan(repo: Path) -> dict:
+    return scan_repository(repo, check_vulnerabilities=False, scan_git_history=False, check_licenses=False, map_endpoints=False,
+                           map_schema=False, check_static_analysis=False, analyze_architecture=False, check_hotspots=False)
+
+
+def strip(ev: dict) -> str:
+    ev = json.loads(json.dumps(ev, default=str))
+    ev.pop("scanned_at", None)
+    return json.dumps(ev, sort_keys=True)
+
+
+def test_map_call_graph_output_is_unchanged(tmp_path):
+    repo = make(tmp_path)
+    section, graph = call_store.build_call_section(repo, None)
+    assert section == call_store.map_call_graph(repo, None)
+    assert graph is not None and len(graph.edges) == section["stats"]["edges"]
+
+
+def test_scan_writes_the_store(tmp_path):
+    repo = make(tmp_path)
+    scan(repo)
+    s = SQLiteCodeGraphStore(default_code_graph_path(repo))
+    try:
+        assert {x.id for x in s.symbols_named("f")} == {"a.py::f"}
+        assert s.counts()["edges"] >= 3
+        assert s.meta().scanned_at
+    finally:
+        s.close()
+
+
+def test_scan_evidence_is_identical_with_and_without_the_store(tmp_path, monkeypatch):
+    repo = make(tmp_path)
+    with_store = strip(scan(repo))
+    monkeypatch.setenv("ALETHEORE_NO_CODE_GRAPH", "1")
+    without = strip(scan(repo))
+    assert with_store == without
+
+
+def test_kill_switch_skips_the_write(tmp_path, monkeypatch):
+    repo = make(tmp_path)
+    monkeypatch.setenv("ALETHEORE_NO_CODE_GRAPH", "1")
+    scan(repo)
+    assert not default_code_graph_path(repo).exists()
+
+
+def test_store_failure_does_not_fail_the_scan(tmp_path):
+    repo = make(tmp_path)
+    with patch("aletheore.code_graph.store.SQLiteCodeGraphStore.apply", side_effect=RuntimeError("disk")):
+        ev = scan(repo)
+    assert ev["repository"]["call_graph"]["checked"] is True
+
+
+def test_rescan_unchanged_repo_writes_no_files(tmp_path):
+    repo = make(tmp_path)
+    scan(repo)
+    from aletheore.code_graph import refresh
+
+    results = []
+    real = refresh.refresh_code_graph
+
+    def spy(*a, **k):
+        results.append(real(*a, **k))
+        return results[-1]
+
+    with patch.object(refresh, "refresh_code_graph", spy):
+        scan(repo)
+    assert results and results[-1].files_written == 0
+
+
+def test_store_holds_more_edges_than_air_json_cap(tmp_path, monkeypatch):
+    repo = make(tmp_path)
+    monkeypatch.setattr(call_store, "MAX_STORED_EDGES", 2)
+    ev = scan(repo)
+    assert ev["repository"]["call_graph"]["truncated"] is True and len(ev["repository"]["call_graph"]["edges"]) == 2
+    s = SQLiteCodeGraphStore(default_code_graph_path(repo))
+    try:
+        assert s.counts()["edges"] == ev["repository"]["call_graph"]["stats"]["edges"] > 2
+    finally:
+        s.close()
