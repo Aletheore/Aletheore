@@ -1,0 +1,153 @@
+import sqlite3
+import threading
+from pathlib import Path
+
+import pytest
+
+from aletheore.code_graph.model import CodeGraphRows, EdgeRow, GraphMeta, SymbolRow
+from aletheore.code_graph.store import SCHEMA_VERSION, SQLiteCodeGraphStore, default_code_graph_path
+
+META = GraphMeta(scanned_at="2026-12-14T00:00:00Z", head_sha="abc", evidence_version="0.11.0", call_graph_version=2)
+
+
+def sym(path, name, start=1, end=2, qual=None):
+    return SymbolRow(id=f"{path}::{qual or name}", path=path, name=name, qualname=qual or name, kind="function",
+                     start_line=start, end_line=end, is_public=True)
+
+
+def edge(src, dst, dst_path="", dst_name="", line=5, conf="resolved"):
+    return EdgeRow(src_id=src, dst_id=dst, dst_path=dst_path, dst_name=dst_name, kind="calls", confidence=conf, line=line, col=0)
+
+
+def rows():
+    return CodeGraphRows(
+        files={"a.py": ("python", "fa"), "b.py": ("python", "fb")},
+        symbols=[sym("a.py", "f"), sym("b.py", "g")],
+        edges=[edge("b.py::g", "a.py::f", "a.py", "f")],
+    )
+
+
+@pytest.fixture
+def store(tmp_path: Path):
+    s = SQLiteCodeGraphStore(default_code_graph_path(tmp_path))
+    yield s
+    s.close()
+
+
+def test_apply_then_read_round_trips(store):
+    res = store.apply(rows(), META)
+    assert res.files_written == 2 and res.edges == 1
+    assert [s.id for s in store.symbols_named("f")] == ["a.py::f"]
+    assert store.symbol("b.py::g").path == "b.py"
+    assert [e.dst_id for e in store.edges_from(["b.py::g"])] == ["a.py::f"]
+    assert [e.src_id for e in store.edges_to(["a.py::f"])] == ["b.py::g"]
+    assert store.meta() == META
+    assert store.counts() == {"files": 2, "symbols": 2, "edges": 1}
+
+
+def test_unchanged_file_is_not_rewritten(store):
+    store.apply(rows(), META)
+    assert store.apply(rows(), META).files_written == 0
+
+
+def test_changed_file_replaces_only_its_rows(store):
+    store.apply(rows(), META)
+    r = rows()
+    r.files["b.py"] = ("python", "fb2")
+    r.symbols[:] = [sym("a.py", "f"), sym("b.py", "h")]
+    r.edges[:] = [edge("b.py::h", "a.py::f", "a.py", "f")]
+    res = store.apply(r, META)
+    assert res.files_written == 1
+    assert store.symbols_named("g") == [] and len(store.symbols_named("h")) == 1
+    assert [e.src_id for e in store.edges_to(["a.py::f"])] == ["b.py::h"]
+
+
+def test_deleted_file_removes_its_symbols_and_edges_but_keeps_inbound_edges_unresolved(store):
+    store.apply(rows(), META)
+    r = CodeGraphRows(files={"b.py": ("python", "fb")}, symbols=[sym("b.py", "g")],
+                      edges=[edge("b.py::g", "a.py::f", "a.py", "f")])
+    res = store.apply(r, META)
+    assert res.files_deleted == 1
+    assert store.symbols_named("f") == []
+    [e] = store.edges_from(["b.py::g"])
+    assert e.dst_id is None and (e.dst_path, e.dst_name) == ("a.py", "f")
+
+
+def test_schema_version_mismatch_rebuilds_only_code_tables(tmp_path: Path):
+    from aletheore.git_intel.sqlite_store import SQLiteRepoGraphStore
+
+    db = default_code_graph_path(tmp_path)
+    git = SQLiteRepoGraphStore(db)
+    git._conn.execute("INSERT INTO sync_state VALUES ('r','main','sha','now')")
+    git._conn.commit()
+    git.close()
+    s = SQLiteCodeGraphStore(db)
+    s.apply(rows(), META)
+    s.close()
+    con = sqlite3.connect(db)
+    con.execute("UPDATE code_meta SET value = ? WHERE key = 'schema_version'", (str(SCHEMA_VERSION + 1),))
+    con.commit()
+    con.close()
+    s = SQLiteCodeGraphStore(db)
+    assert s.counts() == {"files": 0, "symbols": 0, "edges": 0} and s.meta() is None
+    s.close()
+    con = sqlite3.connect(db)
+    assert con.execute("SELECT COUNT(*) FROM sync_state").fetchone()[0] == 1
+    con.close()
+
+
+def test_interrupted_apply_leaves_previous_graph(store, monkeypatch):
+    store.apply(rows(), META)
+    r = rows()
+    r.files["a.py"] = ("python", "changed")
+    r.symbols[:] = [sym("a.py", "zzz"), sym("b.py", "g")]
+    real = store._conn
+
+    class Boom:
+        def __init__(self, c):
+            self.c = c
+            self.n = 0
+
+        def execute(self, sql, *a):
+            if sql.lstrip().startswith("INSERT INTO code_symbols"):
+                raise RuntimeError("killed")
+            return self.c.execute(sql, *a)
+
+        def executemany(self, sql, *a):
+            if sql.lstrip().startswith("INSERT INTO code_symbols"):
+                raise RuntimeError("killed")
+            return self.c.executemany(sql, *a)
+
+        def __getattr__(self, n):
+            return getattr(self.c, n)
+
+    store._conn = Boom(real)
+    with pytest.raises(RuntimeError):
+        store.apply(r, META)
+    store._conn = real
+    assert [s.id for s in store.symbols_named("f")] == ["a.py::f"] and store.symbols_named("zzz") == []
+    assert store.counts()["edges"] == 1
+
+
+def test_two_connections_apply_without_corruption(tmp_path: Path):
+    db = default_code_graph_path(tmp_path)
+    errs = []
+
+    def run(tag):
+        try:
+            s = SQLiteCodeGraphStore(db)
+            r = CodeGraphRows(files={f"{tag}.py": ("python", tag)}, symbols=[sym(f"{tag}.py", tag)], edges=[])
+            r.files.update({"a.py": ("python", "fa")})
+            r.symbols.append(sym("a.py", "f"))
+            for _ in range(5):
+                s.apply(r, META)
+            s.close()
+        except Exception as e:  # noqa: BLE001
+            errs.append(e)
+
+    ts = [threading.Thread(target=run, args=(t,)) for t in ("x", "y")]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert not errs
+    con = sqlite3.connect(db)
+    assert con.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
