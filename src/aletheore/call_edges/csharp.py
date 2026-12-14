@@ -8,7 +8,7 @@ from pathlib import Path
 from tree_sitter import Node, Parser
 
 from ..scanner import graph as _g
-from .model import CallEdge, CallGraph, source_files
+from .model import CallEdge, CallGraph, parse_with_conditional_repair, source_files
 
 _PARSER = Parser(_g.CSHARP_LANGUAGE)
 _DEFINES: frozenset = frozenset()   # conditional-compilation symbols treated as defined during one extraction
@@ -233,7 +233,7 @@ def _extract_csharp(repo: Path, graph: CallGraph) -> None:
             src = path.read_bytes()
         except OSError:
             continue
-        root = _PARSER.parse(src).root_node
+        src, root = parse_with_conditional_repair(_PARSER, src)
         f = _File(path.relative_to(repo).as_posix(), src, root)
         f.proj = _project_of(repo, path, proj_cache)
         _collect_usings(f)
