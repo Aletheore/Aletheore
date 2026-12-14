@@ -331,6 +331,68 @@ Not read: a route whose `Path` is built at run time (datacenter registers `/:1`,
 prefix of routes that reach `AddRoutes` through a variable (none of the ten does this), a `.api` file whose `routes.go` is not committed,
 the directory a `rest.WithFileServer` serves, and the upstream mappings of a go-zero `gateway` (they are configuration, not code).
 
+### Loco
+Loco (`loco-rs`, a Rust framework on axum) was not read: a controller returns `Routes::new().prefix("/api/posts").add("/", get(list).post(add))`, and
+the scanner had no rule for that shape. A controller in the shape `loco new` generates gave 0 routes and now gives 4. The rule (`route_rules.py`,
+`loco`, a `pathverb` rule like Poem's) lists each verb of an `.add(path, verb(h).verb(h2))` call on a `Routes` chain, under the `.prefix(..)` or
+`Routes::at(..)` of that chain, wherever the prefix sits in it. Its rules come from the framework's source (`src/controller/app_routes.rs`): the prefix and
+the path are joined with `/`, each run of slashes becomes one and a trailing slash goes, so `.prefix("/n").add("//a///b//", ..)` is `/n/a/b`; `trace` is
+a verb. A prefix that is not a string literal leaves the routes unresolved, and so does a file that mounts routes under a prefix of its own
+(`nest_prefix`, `nest_route`). An `AppRoutes` prefix (`AppRoutes::with_default_routes().add_route(..).prefix("/api")`, in `src/app.rs`) applies to
+controllers in other files: any file of the crate (the nearest `Cargo.toml`) that has one makes every Loco route of that crate unresolved, so the
+path is listed without the prefix and marked as incomplete, not guessed. The prefix is not applied, and a project that builds its `AppRoutes` in a
+helper function or macro the rule cannot see is not flagged. A path that is not a literal (`&format!(..)`) is not
+listed. The file is read only if it names `loco_rs`.
+
+The ground truth is the framework itself: Loco builds its router at run time and `cargo run -- routes` prints every route it serves, in a tree whose last
+column is the full path. `python loco_routes_listing.py` parses that listing (a parser of its own; the three routes Loco registers by itself, `/_health`,
+`/_ping` and `/_readiness`, are in no source file and are counted apart) and compares method and path with what the scanner lists.
+`python rules_evidence.py loco` gives the grep column: every `.add("path", verb(` call, whatever prefix it sits under. To reproduce, clone the pinned projects
+and build a listing: `cd <project> && cargo run -q -- routes -e development > ~/dev/rules-evidence/loco-listings/<name>.txt`.
+
+| Project | Listed before | Loco listed now | Grep | `cargo loco routes` | Matched |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| loco-rs/loco | 39 | 98 | 123 | | |
+| Zesuperaker/muy-loco-admin | 27 | 10 | 10 | | |
+| dsegovia90/loco_nuxt_template | 0 | 9 | 9 | | |
+| gilcierweb/app-loco-nuxt | 0 | 16 | 16 | | |
+| sZeta99/GitCrab | 0 | 26 | 26 | | |
+| decryphe/minventar | 0 | 23 | 23 | 13 | 13 |
+| henno/palgagraafik-loco | 0 | 9 | 9 | 9 | 9 |
+| Fomiller/loco-guide | 0 | 21 | 21 | | |
+| Rudo2204/northwind-loco-svelte | 0 | 20 | 20 | | |
+| mateusfg7/blog.rs | 0 | 11 | 11 | | |
+| MonkeyDLabs/insane | 0 | 0 | 10 | | |
+| newmizanur/braindrop | 4 | 20 | 16 | 20 | 20 |
+| enieber/encurta-ai | 0 | 11 | 11 | 11 | 11 |
+| hansalves/loco-poc-2fa | 0 | 13 | 13 | 13 | 13 |
+| Ellops/telemetry-gateway | 0 | 21 | 21 | 21 | 21 |
+| jhayonline/Founder-Scroll-Backend | 0 | 12 | 12 | | |
+
+"Listed before" counts every route the scanner found in the project, whatever the framework (the axum routes of loco's own tests, Zesuperaker's
+other-framework ones); the rest of that column was already listed and still is. loco-rs/loco was read while writing the rule. The other fifteen were scored
+once before any of their code was read, and that first score is the row above, apart from the slash and `trace` handling below, which a second look at
+the framework's own tests added after reading loco-rs/loco's `app_routes.rs` snapshots. The cargo listing needs a built application and a database
+that answers, so it was run on six projects whose development config needs no server (dsegovia90's gave a database timeout; the PostgreSQL
+ones were not tried). In all six, every route of the listing is listed by the scanner with the same method and path. Where the scanner lists more, the extra
+routes are declared and never mounted:
+
+- **minventar** declares 10 routes the listing does not have: `controllers/auth.rs` (9, left from the `loco new` template) and `controllers/configuration.rs`
+  (1) are in `controllers/mod.rs` but no `add_route(..)` in `app.rs` mounts them. They are routes in the source and not in the running application.
+- **Counted by the grep only.** loco-rs/loco: 24 lines that are doc comments or a string inside a test assertion; and the grep counts a route
+  `get(a).post(b)` once where the rule lists two (braindrop 16 against 20, whose `get(show).patch(update).delete(remove)` is 3 routes).
+  MonkeyDLabs/insane is a fork that renamed the crate to `insane_http`, so a file never names `loco_rs` and the 10 greps are 7 doc or comment
+  lines and 3 calls: not read, by the gate.
+- **Unresolved.** Four of the sixteen projects have an `AppRoutes` `.prefix("/api")` in `app.rs`: gilcierweb/app-loco-nuxt (16 routes), Fomiller/loco-guide (21),
+  mateusfg7/blog.rs (11) and loco-rs/loco itself (64 of its 98, the whole root crate, whose `app_routes.rs` tests use `.prefix("api")`). Their routes are
+  listed unresolved, without the prefix, which a first version of the rule did not do: it flagged only the file that holds the `AppRoutes` chain and
+  only when `.prefix(` followed the constructor directly, so the three application projects were listed as `/articles/:id` and `/auth/login`
+  with no flag, for routes that are served under `/api`. None of the three is among the six with a `cargo loco routes` listing, so the listing
+  did not show it; the six all mount without an `AppRoutes` prefix.
+
+Not read: the verb methods newer Loco versions add to `Routes` (`.get("/x", handler)`), a `routing::get(h)` written with its path, a route added in a loop, the
+prefix of `AppRoutes` (not applied: the routes of the crate are flagged unresolved), the `Routes` of a fork that renames the crate, and a route a controller declares that no `add_route` mounts (listed, as above).
+
 ### What is still not read
 - Every framework below the top of those rankings or not on GitHub, and the ones above that declare nothing in source.
 - Servant `NamedRoutes` records and Catalyst `:Chained` chains that live in other files; Scala (Play sird, Scalatra, Akka) mounts beyond the one-mount

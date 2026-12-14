@@ -46,6 +46,11 @@ Rule fields
                (root, suffixes, dots_as_slashes, index_names, methods = exported name -> verbs, no_default_export);
                "chain": a path call then verb calls on its result, path_calls = the path call names (`app.at("/x").get(h)`);
                "pathverb": a path call whose second argument is a chain of verb functions (Rust: `.at("/x", get(h).post(h2))`)
+    collapse_slashes
+               pathverb rules: the framework joins the pieces of a path and folds each run of slashes into one (Loco `app_routes.rs`)
+    prefix_calls
+               pathverb rules: calls anywhere on the same chain that give every route of it a prefix (Loco `Routes::new().prefix("api")`,
+               `Routes::at("api")`); one whose argument is not a string literal leaves the routes unresolved
     ignore_case / bare_any (keypair)
                match the key's verbs in any case (`'get /x'`); a key with no verb (`'/x'`) is listed as ANY
     receiver_prefix
@@ -157,6 +162,11 @@ RULES += [
     {   # Poem: Route::new().at("/x", get(h).post(h2))
         "framework": "poem", "language": "rust", "kind": "pathverb", "gate": [b"poem"], "receiver": r"Route(::new\(\))?", "path_calls": ["at"],
         "verbs": _LOWER_VERBS, "nest": {"calls": ["nest"], "style": "arg_path"},
+    },
+    {   # Loco: Routes::new().prefix("/api/posts").add("/", get(list).post(create)); Routes::at("posts") gives the same prefix
+        "framework": "loco", "language": "rust", "kind": "pathverb", "gate": [b"loco_rs"], "receiver": r"Routes(::new\(\))?",
+        "path_calls": ["add"], "prefix_calls": ["prefix", "at"], "verbs": {**_LOWER_VERBS, "trace": "TRACE"}, "collapse_slashes": True,
+        "unresolved_if": rb"\.(?:nest_prefix|nest_route|nest_routes)\(|AppRoutes\s*::[^;]*\.prefix\(",
     },
     {   # Flight: Flight::route('GET /users/@id', h); a bare path serves every verb
         "framework": "flight", "language": "php", "params": "at", "gate": [b"Flight"], "receiver": r"Flight", "verbs": {"route": None},
@@ -1028,6 +1038,24 @@ def _nest_prefixes(node: Node, call_of: Callable, string_of: Callable, source: b
     return list(reversed(found)), resolved
 
 
+def _chain_prefix(node: Node, call_of: Callable, string_of: Callable, source: bytes, prefix_calls: set[str]) -> tuple[str, bool]:
+    """The prefix a whole call chain carries, wherever it sits in the chain, and whether it was a string literal."""
+    top = node
+    while top.parent is not None and top.parent.type == "field_expression" and top.parent.parent is not None \
+            and top.parent.parent.type == "call_expression" and top.parent.parent.child_by_field_name("function") == top.parent:
+        top = top.parent.parent
+    current = top
+    while current is not None:  # bounded by the chain itself: a long `.add(..)` run must not hide its `.prefix(..)`
+        call = call_of(current, source)
+        if call is None:
+            break
+        if call[1] in prefix_calls:
+            value = string_of(call[2][0], source) if call[2] else None
+            return (value, True) if value is not None else ("", False)
+        current = _receiver_node(current)
+    return "", True
+
+
 def _extract_chains(root: Node, source: bytes, rel_path: str, language: str, rules: list[Rule], kind: str) -> list[dict]:
     """`chain` rules: a path call followed by verb calls on its result (`app.at("/x").get(h).post(h2)`); `pathverb` rules: a path
     call whose second argument is a chain of verb functions (`.at("/x", get(h).post(h2))`)."""
@@ -1083,7 +1111,8 @@ def _extract_chains(root: Node, source: bytes, rel_path: str, language: str, rul
                     entries.append(_entry(rule, verbs[verb], path, rel_path, node, "unknown", source))
             elif kind == "pathverb" and name in path_calls and len(args) >= 2:
                 path = string_of(args[0], source)
-                root_text = _chain_root(node, call_of, source, path_calls | set((rule.get("nest") or {}).get("calls", [])))
+                prefix_calls = set(rule.get("prefix_calls", []))
+                root_text = _chain_root(node, call_of, source, path_calls | prefix_calls | set((rule.get("nest") or {}).get("calls", [])))
                 if path is None or root_text is None or not pattern.fullmatch(root_text):
                     continue
                 spine = args[1]
@@ -1102,10 +1131,15 @@ def _extract_chains(root: Node, source: bytes, rel_path: str, language: str, rul
                         inner_args = spine.child_by_field_name("arguments")
                         handler = handler_of(inner_args.named_children[0], source) if inner_args is not None and inner_args.named_children else "unknown"
                         prefixes, resolved = _nest_prefixes(node, call_of, string_of, source, rule, path_calls, uses)
-                        full = "/" + "/".join(p.strip("/") for p in (*prefixes, path) if p and p.strip("/"))
+                        chain_prefix, literal = _chain_prefix(node, call_of, string_of, source, prefix_calls) if prefix_calls else ("", True)
+                        full = "/" + "/".join(p.strip("/") for p in (*prefixes, chain_prefix, path) if p and p.strip("/"))
+                        if rule.get("collapse_slashes"):
+                            full = re.sub(r"/{2,}", "/", full)
                         entry = _entry(rule, verbs[verb], full, rel_path, node, handler, source)
                         if not resolved:
                             entry["unresolved"], entry["note"] = True, "this router is nested in more than one place; its prefix cannot be told"
+                        elif not literal:
+                            entry["unresolved"], entry["note"] = True, "the prefix of this route is not a string literal"
                         entries.append(entry)
                     spine = spine_next
     return entries

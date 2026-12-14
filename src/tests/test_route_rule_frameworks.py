@@ -38,9 +38,10 @@ SNIPPETS = {
     'robyn': ('app.py', 'from robyn import Robyn\napp = Robyn(__file__)\n@app.get("/")\nasync def index(request):\n    return "x"\n@app.post("/items")\nasync def create(request):\n    return "y"\n', [('GET', '/'), ('POST', '/items')]),
     'hug': ('api.py', 'import hug\n@hug.get("/happy_birthday")\ndef happy(name):\n    return name\n@hug.post("/items")\ndef make():\n    return 1\n', [('GET', '/happy_birthday'), ('POST', '/items')]),
     'bottle': ('app.py', 'from bottle import route, run, post\n@route("/hello/<name>")\ndef hello(name):\n    return name\n@post("/items")\ndef items():\n    return 1\n', [('GET', '/hello/<name>'), ('POST', '/items')]),
+    'loco': ('src/controllers/posts.rs', 'use loco_rs::prelude::*;\npub fn routes() -> Routes {\n    Routes::new()\n        .prefix("api/posts")\n        .add("/", get(list).post(add))\n        .add("/{id}", get(get_one).delete(remove))\n}\n', [('GET', '/api/posts'), ('POST', '/api/posts'), ('GET', '/api/posts/{id}'), ('DELETE', '/api/posts/{id}')]),
     'revel': ('conf/routes', '# Routes\nGET     /                     App.Index\nGET     /hotels/:id           Hotels.Show\nPOST    /hotels               Hotels.Save\n*       /:controller/:action  :controller.:action\n', [('GET', '/'), ('GET', '/hotels/:id'), ('POST', '/hotels')]),
 }
-RULED = ['fatfree', 'flight', 'helidon', 'iris', 'jooby', 'nancy', 'phalcon', 'poem', 'ratpack', 'revel', 'sails', 'salvo', 'spark', 'tide', 'vertx', 'vertx_kotlin']
+RULED = ['fatfree', 'flight', 'helidon', 'iris', 'jooby', 'loco', 'nancy', 'phalcon', 'poem', 'ratpack', 'revel', 'sails', 'salvo', 'spark', 'tide', 'vertx', 'vertx_kotlin']
 COVERED = sorted(set(SNIPPETS) - set(RULED))
 
 
@@ -325,6 +326,87 @@ fn app() -> Route {
 ''')
     eps = map_api_endpoints(tmp_path)["endpoints"]
     assert [(e["method"], e["path"], e["unresolved"]) for e in eps] == [("GET", "/users/list", False)]
+
+
+def _loco_routes(tmp_path, body):
+    (tmp_path / "src").mkdir(exist_ok=True)
+    (tmp_path / "src" / "c.rs").write_text("use loco_rs::prelude::*;\n" + body)
+    endpoints = map_api_endpoints(tmp_path)["endpoints"]
+    assert {e["framework"] for e in endpoints} <= {"loco"}
+    return sorted(((e["method"], e["path"], e["unresolved"]) for e in endpoints), key=str)
+
+
+def test_loco_prefix_comes_from_prefix_or_at_wherever_it_sits_in_the_chain(tmp_path):
+    routes = _loco_routes(tmp_path, """
+pub fn a() -> Routes { Routes::at("status").add("/_ping", get(ping)) }
+pub fn b() -> Routes { Routes::new().add("/x", get(x).put(y)).prefix("/late/") }
+pub fn c() -> Routes { Routes::new().add("/bare", post(z)) }
+""")
+    assert routes == [("GET", "/late/x", False), ("GET", "/status/_ping", False), ("POST", "/bare", False), ("PUT", "/late/x", False)]
+
+
+def test_loco_joins_the_pieces_of_a_path_the_way_the_framework_does(tmp_path):
+    # app_routes.rs: prefix and path are joined with "/", each run of slashes becomes one, and a trailing slash goes; `trace` is a verb
+    routes = _loco_routes(tmp_path, """
+pub fn a() -> Routes {
+    Routes::new()
+        .prefix("/normalizer")
+        .add("no-slash", get(x))
+        .add("//loco///rs//", delete(x))
+        .add("multiple-end/////", trace(x))
+}
+""")
+    assert routes == [("DELETE", "/normalizer/loco/rs", False), ("GET", "/normalizer/no-slash", False), ("TRACE", "/normalizer/multiple-end", False)]
+
+
+def test_loco_prefix_that_is_not_a_literal_leaves_the_routes_unresolved(tmp_path):
+    routes = _loco_routes(tmp_path, """
+pub fn a(p: &str) -> Routes { Routes::new().prefix(p).add("/y", get(y)) }
+pub fn b() -> Routes { Routes::new().prefix(PREFIX).add(&format!("/{}", 1), get(y)).add("/z", get(z)) }
+""")
+    assert routes == [("GET", "/y", True), ("GET", "/z", True)]  # the `format!` path is not a string literal: not listed
+
+
+def test_loco_routes_mounted_with_a_prefix_of_their_own_are_flagged(tmp_path):
+    routes = _loco_routes(tmp_path, """
+fn routes(_ctx: &AppContext) -> AppRoutes {
+    AppRoutes::with_default_routes().prefix("v1").add_route(Routes::new().add("/x", get(x)))
+}
+""")
+    assert routes == [("GET", "/x", True)]
+
+
+def test_loco_prefix_is_applied_to_every_route_of_a_long_chain(tmp_path):
+    adds = "".join(f'        .add("/r{i}", get(h{i}))\n' for i in range(40))
+    routes = _loco_routes(tmp_path, 'pub fn a() -> Routes {\n    Routes::new()\n        .prefix("/api")\n' + adds + "}\n")
+    assert routes == sorted((("GET", f"/api/r{i}", False) for i in range(40)), key=str)
+
+
+def test_loco_app_prefix_after_add_route_flags_the_routes_of_the_same_file(tmp_path):
+    routes = _loco_routes(tmp_path, """
+fn routes() -> AppRoutes {
+    AppRoutes::with_default_routes().add_route(Routes::new().add("/x", get(x))).prefix("/api")
+}
+""")
+    assert routes == [("GET", "/x", True)]
+
+
+def test_loco_app_prefix_in_another_file_flags_the_controllers_of_the_crate(tmp_path):
+    (tmp_path / "Cargo.toml").write_text("[package]\nname = 'app'\n")
+    (tmp_path / "src" / "controllers").mkdir(parents=True)
+    (tmp_path / "src" / "app.rs").write_text("use loco_rs::prelude::*;\nfn routes() -> AppRoutes {\n    AppRoutes::with_default_routes()\n        .add_route(c::routes())\n        .prefix(\"/api\")\n}\n")
+    (tmp_path / "src" / "controllers" / "c.rs").write_text('use loco_rs::prelude::*;\npub fn routes() -> Routes { Routes::new().prefix("c").add("/", get(l)) }\n')
+    other = tmp_path / "other"
+    (other / "src").mkdir(parents=True)
+    (other / "Cargo.toml").write_text("[package]\nname = 'o'\n")
+    (other / "src" / "d.rs").write_text('use loco_rs::prelude::*;\npub fn routes() -> Routes { Routes::new().add("/y", get(l)) }\n')
+    eps = map_api_endpoints(tmp_path)["endpoints"]
+    assert sorted((e["path"], e["unresolved"]) for e in eps) == [("/c", True), ("/y", False)]
+
+
+def test_routes_named_routes_without_loco_are_not_read(tmp_path):
+    (tmp_path / "r.rs").write_text('fn f() { Routes::new().add("/x", get(x)); }\n')
+    assert map_api_endpoints(tmp_path)["endpoints"] == []
 
 
 def test_poem_inline_nest_composes_the_prefix(tmp_path):
