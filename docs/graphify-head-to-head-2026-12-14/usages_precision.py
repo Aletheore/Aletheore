@@ -31,6 +31,9 @@ ap.add_argument("--project", required=True, help="SCIP package name of the proje
 ap.add_argument("--callgraph", required=True, help="call graph section json from gate_frozen_edges.py")
 ap.add_argument("--graphify", help="graphify-out/graph.json")
 ap.add_argument("--pb2-dir", required=True)
+ap.add_argument("--keep-def-lines", action="store_true",
+                help="keep references on def/async def/class lines in the truth (calls in parameter defaults such as "
+                     "`def f(x=Depends(g))` are real usages; score_scip.py drops them)")
 ap.add_argument("--n", type=int, default=30)
 ap.add_argument("--seed", type=int, default=0)
 ap.add_argument("--out", required=True)
@@ -101,7 +104,7 @@ for doc in idx.documents:
                     callish.add((doc.relative_path, line1, sym))
 
 in_repo = {s for s, (p, _, _, k) in defs.items() if k in ("fn", "cls") and package_of(s) == PROJECT}
-SKIP = ("from ", "import ", "#", '"""', "def ", "class ", "async def ")
+SKIP = ("from ", "import ", "#", '"""') if args.keep_def_lines else ("from ", "import ", "#", '"""', "def ", "class ", "async def ")
 truth = collections.defaultdict(set)
 truth_call = collections.defaultdict(set)
 for p, ln, s in refs:

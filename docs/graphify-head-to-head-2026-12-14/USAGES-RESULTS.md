@@ -1,5 +1,33 @@
 # `aletheore usages` on the call graph: homonym benchmark (2026-12-14)
 
+## Correction and current numbers (read this first)
+
+Two things made the tables below out of date, and one overstated a claim:
+
+1. **The truth dropped real usages.** The scorer inherited `score_scip.py`'s rule of ignoring SCIP references on lines that start with
+   `def`, `async def` or `class`. A call in a parameter default (`def f(x = Depends(g))`) is a real usage on such a line. It is now kept
+   (`usages_precision.py --keep-def-lines`). This raises Graphify's FastAPI precision from 80.2% to 91.8% and lowers recall for every tool.
+2. **Master changed.** The tables below used the call graph from before #1640 (call-edge upgrades). Current master builds FastAPI with
+   5,320 edges instead of 3,916.
+3. **The "ahead of Graphify" claim for FastAPI did not hold on the old edges** under the fairer truth (our resolved recall 29.4% against
+   Graphify's 31.9%). On current master's edges it does hold, by a wide margin (below).
+
+Current master edges, references on `def` lines kept (`usages_*_current_master.json`), same 30 names per repo:
+
+| micro | FastAPI old | FastAPI resolved | FastAPI Graphify | ERPNext old | ERPNext resolved | ERPNext Graphify |
+|---|---|---|---|---|---|---|
+| precision | 8.0% | **97.2%** | 91.8% | 10.6% | **97.1%** | 95.4% |
+| recall | 96.3% | 67.7% | 31.9% | 97.8% | 82.3% | 77.1% |
+| call-recall | 97.0% | 76.6% | 36.1% | 98.3% | 85.2% | 79.9% |
+| empty resolved lists | 0/84 | 21/84 | 15/84 | 8/93 | 19/93 | 19/93 |
+
+Resolved plus textual ("new all") on FastAPI: precision 8.6%, recall 97.5%. Both gates still pass on the rebased branch (bare-name union
+covers every old hit; per-definition recall is never below the old recall).
+With the Python `<module>` caller of PR #1659 the FastAPI resolved list reaches precision 97.7%, recall 83.3%, 18/84 empty.
+
+The sections below are the original run on the older edges and the stricter truth, kept for the record.
+
+
 Branch `feat/usages-on-call-graph`. Design: `docs/superpowers/specs/2026-12-14-usages-on-call-graph-design.md`.
 Script: `usages_precision.py` (per-symbol rows in `usages_fastapi.json`, `usages_erpnext.json`). Edge gate: `gate_frozen_edges.py`.
 
