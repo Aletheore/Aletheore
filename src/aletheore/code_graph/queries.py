@@ -1,0 +1,162 @@
+"""Questions answered from the code graph store alone."""
+from __future__ import annotations
+
+import difflib
+from datetime import datetime
+
+from aletheore.tests_for import _is_test_path
+from aletheore.usages import parse_selector
+
+from .model import EdgeRow, SymbolRow
+from .store import CodeGraphStore
+
+_RANK = {"inferred": 0, "resolved": 1, "exact": 2}
+_STALE_SECONDS = 120
+
+
+class GraphQueryError(Exception):
+    pass
+
+
+def _path_of(symbol_id: str) -> str:
+    return symbol_id.split("::", 1)[0]
+
+
+def resolve_selector(store: CodeGraphStore, selector: str) -> list[SymbolRow]:
+    """Every stored symbol a selector names: `path::Qualified.name`, `name`, `Class.name`, `file:name`. An ambiguous
+    selector returns all its definitions; the caller decides what to do, nothing is picked here."""
+    exact = store.symbol(selector)
+    if exact is not None:
+        return [exact]
+    whole = store.symbols_named(selector)
+    if whole:
+        return whole
+    file, qualifier, name = parse_selector(selector)
+    found = store.symbols_named(name)
+    if file:
+        file = file.replace("\\", "/").removeprefix("./")
+        found = [s for s in found if s.path == file or s.path.endswith("/" + file)]
+    if qualifier:
+        found = [s for s in found if s.qualname == f"{qualifier}.{name}" or s.qualname.endswith(f".{qualifier}.{name}")]
+    if found:
+        return found
+    close = difflib.get_close_matches(name, store.names(), n=3, cutoff=0.6)
+    hint = f"; did you mean {', '.join(close)}?" if close else ""
+    raise GraphQueryError(f"no symbol matches '{selector}'{hint}")
+
+
+def _hop(e: EdgeRow) -> dict:
+    return {"src": e.src_id, "dst": e.dst_id, "kind": e.kind, "confidence": e.confidence, "path": _path_of(e.src_id), "line": e.line}
+
+
+def find_path(store: CodeGraphStore, src: str, dst: str, *, any_direction: bool = False, max_hops: int = 12) -> dict:
+    """Fewest hops from `src` to `dst`; among equal lengths, the path whose weakest hop is strongest, then the smaller ids."""
+    depth = {src: 0}
+    best = {src: 99}            # weakest-hop rank of the best path to a node
+    parent: dict[str, tuple[str, EdgeRow]] = {}
+    frontier = [src]
+    level = 0
+    while frontier and dst not in depth and level < max_hops:
+        edges = store.edges_from(frontier)
+        steps = [(e.src_id, e.dst_id, e) for e in edges if e.dst_id]
+        if any_direction:
+            steps += [(e.dst_id, e.src_id, e) for e in store.edges_to(frontier) if e.dst_id]
+        nxt: set[str] = set()
+        for a, b, e in sorted(steps, key=lambda t: (t[0], t[1] or "", t[2].line)):
+            rank = min(best[a], _RANK.get(e.confidence, 0))
+            if b not in depth:
+                depth[b], best[b], parent[b] = level + 1, rank, (a, e)
+                nxt.add(b)
+            elif depth[b] == level + 1 and (rank > best[b] or (rank == best[b] and a < parent[b][0])):
+                best[b], parent[b] = rank, (a, e)
+        frontier = sorted(nxt)
+        level += 1
+    if dst not in depth:
+        return {"found": False, "src": src, "dst": dst, "hops": [], "weakest": None, "searched": len(depth)}
+    if src == dst:
+        return {"found": True, "src": src, "dst": dst, "hops": [], "weakest": None, "searched": 1}
+    hops: list[dict] = []
+    node = dst
+    while node != src:
+        a, e = parent[node]
+        h = _hop(e)
+        h["src"], h["dst"] = a, node
+        hops.append(h)
+        node = a
+    hops.reverse()
+    weakest = min(hops, key=lambda h: _RANK.get(h["confidence"], 0))
+    return {"found": True, "src": src, "dst": dst, "hops": hops, "weakest": weakest, "searched": len(depth)}
+
+
+def _summary(edges: list[EdgeRow], other: str, limit: int = 20) -> dict:
+    by: dict[str, int] = {}
+    for e in edges:
+        by[e.confidence] = by.get(e.confidence, 0) + 1
+    rows = [{"id": getattr(e, other), "path": e.dst_path if other == "dst_id" else _path_of(e.src_id), "name": e.dst_name,
+             "confidence": e.confidence, "line": e.line} for e in edges[:limit]]
+    return {"total": len(edges), "by_confidence": by, "rows": rows, "left_out": max(0, len(edges) - limit)}
+
+
+def explain(store: CodeGraphStore, symbol: SymbolRow) -> dict:
+    callers = store.edges_to([symbol.id])
+    callees = store.edges_from([symbol.id])
+    seen = {symbol.id}
+    frontier = [symbol.id]
+    tests: set[str] = set()
+    for _ in range(2):
+        edges = store.edges_to(frontier)
+        frontier = sorted({e.src_id for e in edges} - seen)
+        seen.update(frontier)
+        tests.update(_path_of(i) for i in frontier if _is_test_path(_path_of(i)))
+        if not frontier:
+            break
+    language = store.languages().get(symbol.path, "")
+    note = None
+    if language and not store.edges_by_language().get(language):
+        note = f"no call edges are stored for {language}; an empty caller list here does not mean nothing calls this"
+    return {"symbol": {"id": symbol.id, "kind": symbol.kind, "path": symbol.path, "start_line": symbol.start_line,
+                       "end_line": symbol.end_line, "public": symbol.is_public},
+            "callers": _summary(callers, "src_id"), "callees": _summary(callees, "dst_id"), "tests": sorted(tests),
+            "signals": store.file_signals(symbol.path), "note": note}
+
+
+def neighbors(store: CodeGraphStore, symbol_id: str, depth: int, direction: str, limit: int = 200) -> dict:
+    seen = {symbol_id}
+    frontier = [symbol_id]
+    levels = []
+    for d in range(1, depth + 1):
+        found: dict[str, str] = {}
+        if direction in ("down", "both"):
+            for e in store.edges_from(frontier):
+                if e.dst_id and e.dst_id not in seen:
+                    found[e.dst_id] = e.confidence
+        if direction in ("up", "both"):
+            for e in store.edges_to(frontier):
+                if e.src_id not in seen:
+                    found.setdefault(e.src_id, e.confidence)
+        if not found:
+            break
+        ids = sorted(found)
+        seen.update(ids)
+        levels.append({"depth": d, "total": len(ids), "nodes": [{"id": i, "confidence": found[i]} for i in ids[:limit]],
+                       "left_out": max(0, len(ids) - limit)})
+        frontier = ids
+    return {"symbol": symbol_id, "direction": direction, "depth": depth, "levels": levels}
+
+
+def freshness(store: CodeGraphStore, evidence: dict | None) -> dict:
+    meta = store.meta()
+    if meta is None:
+        return {"stale": True, "reason": "no code graph index"}
+    if not evidence:
+        return {"stale": False, "reason": None}
+    commit = ((evidence.get("repository") or {}).get("scan_state") or {}).get("commit")
+    if commit and meta.head_sha and commit != meta.head_sha:
+        return {"stale": True, "reason": "the index was written for a different commit than the last scan"}
+    try:
+        gap = (datetime.fromisoformat(evidence["scanned_at"]) - datetime.fromisoformat(meta.scanned_at)).total_seconds()
+    except (KeyError, ValueError):
+        return {"stale": False, "reason": None}
+    if gap > _STALE_SECONDS:
+        return {"stale": True, "reason": "the index is older than the last scan"}
+    return {"stale": False, "reason": None}

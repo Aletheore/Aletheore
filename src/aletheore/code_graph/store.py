@@ -39,6 +39,9 @@ class CodeGraphStore(Protocol):
     def edges_from(self, ids: list[str], kinds: list[str] | None = None) -> list[EdgeRow]: ...
     def edges_to(self, ids: list[str], kinds: list[str] | None = None) -> list[EdgeRow]: ...
     def file_signals(self, path: str) -> dict | None: ...
+    def names(self) -> list[str]: ...
+    def edges_by_language(self) -> dict[str, int]: ...
+    def languages(self) -> dict[str, str]: ...
     def counts(self) -> dict: ...
     def close(self) -> None: ...
 
@@ -110,7 +113,9 @@ class SQLiteCodeGraphStore:
                       "WHERE dst_id IS NULL AND dst_path IN (SELECT path FROM code_files)"
                       " AND (SELECT COUNT(*) FROM code_symbols s WHERE s.path = code_edges.dst_path "
                       "AND (s.qualname = code_edges.dst_name OR s.name = code_edges.dst_name)) = 1")
-            m = {"schema_version": str(SCHEMA_VERSION), "scanned_at": meta.scanned_at, "head_sha": json.dumps(meta.head_sha),
+            by_lang = dict(c.execute("SELECT f.language, COUNT(*) FROM code_edges e JOIN code_files f "
+                                     "ON f.path = substr(e.src_id, 1, instr(e.src_id, '::') - 1) GROUP BY f.language").fetchall())
+            m = {"edges_by_language": json.dumps(by_lang), "schema_version": str(SCHEMA_VERSION), "scanned_at": meta.scanned_at, "head_sha": json.dumps(meta.head_sha),
                  "evidence_version": meta.evidence_version, "call_graph_version": str(meta.call_graph_version)}
             c.executemany("INSERT OR REPLACE INTO code_meta VALUES (?,?)", list(m.items()))
             n = c.execute("SELECT COUNT(*) FROM code_edges").fetchone()[0]
@@ -160,6 +165,16 @@ class SQLiteCodeGraphStore:
         if r is None:
             return None
         return {"churn_count": r[0], "owners": json.loads(r[1] or "{}")}
+
+    def names(self) -> list[str]:
+        return [r[0] for r in self._conn.execute("SELECT DISTINCT name FROM code_symbols ORDER BY name")]
+
+    def edges_by_language(self) -> dict[str, int]:
+        r = self._conn.execute("SELECT value FROM code_meta WHERE key = 'edges_by_language'").fetchone()
+        return json.loads(r[0]) if r else {}
+
+    def languages(self) -> dict[str, str]:
+        return dict(self._conn.execute("SELECT path, language FROM code_files").fetchall())
 
     def counts(self) -> dict:
         q = self._conn.execute
