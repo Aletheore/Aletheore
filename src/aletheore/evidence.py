@@ -820,15 +820,21 @@ def scan_repository(
         error_handling_data = {"checked": False}
 
     report("Mapping call edges")
+    uncapped_graph = None
     if map_call_edges:
         try:
-            from aletheore.call_edges.store import map_call_graph
+            from aletheore.call_edges.store import build_call_section
 
-            call_graph_data = map_call_graph(repo_path, ignored_paths)
+            call_graph_data, uncapped_graph = build_call_section(repo_path, ignored_paths)
         except Exception:  # noqa: BLE001 - an evidence extra must never fail the scan
             call_graph_data = {"checked": False, "reason": "call edge extraction failed"}
     else:
         call_graph_data = {"checked": False, "reason": "skipped"}
+
+    if uncapped_graph is not None:
+        from aletheore.code_graph.refresh import refresh_code_graph
+
+        refresh_code_graph(repo_path, modules, uncapped_graph, datetime.now(timezone.utc).isoformat(), EVIDENCE_VERSION)
 
     report("Detecting dead code")
     # api_endpoints computed just above (not re-parsed here) - dead code's
