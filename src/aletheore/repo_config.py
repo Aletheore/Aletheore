@@ -191,6 +191,22 @@ def validate_repo_config_text(raw_text: str | None) -> list[str]:
     return problems
 
 
+def config_scip_paths(repo_path: Path) -> tuple[list[Path], list[str]]:
+    """(index files named by scip.index that lie inside the repository, a problem line for each that does not).
+    A checked-in config must not be able to point the scanner at a file elsewhere on the machine, and the hosted
+    worker reads the same config."""
+    root = repo_path.resolve()
+    inside: list[Path] = []
+    problems: list[str] = []
+    for entry in load_repo_config(repo_path)["scip"]["index"]:
+        full = (root / entry).resolve()
+        if full == root or root in full.parents:
+            inside.append(full)
+        else:
+            problems.append(f".aletheore.json: scip.index entry {entry!r} is outside the repository; ignored")
+    return inside, problems
+
+
 def load_repo_config_warnings(repo_path: Path) -> list[str]:
     """validate_repo_config_text for the repository's own .aletheore.json."""
     config_file = repo_path / ".aletheore.json"
@@ -200,7 +216,7 @@ def load_repo_config_warnings(repo_path: Path) -> list[str]:
         text = config_file.read_text(encoding="utf-8", errors="ignore")
     except OSError as exc:
         return [f".aletheore.json could not be read ({exc.strerror or exc.__class__.__name__}); every setting falls back to its default"]
-    return validate_repo_config_text(text)
+    return validate_repo_config_text(text) + config_scip_paths(repo_path)[1]
 
 
 def _segments_match(pattern_segments: list[str], candidate_segments: list[str]) -> bool:

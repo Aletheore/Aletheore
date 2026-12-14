@@ -106,3 +106,14 @@ def test_watch_rebuild_unaffected(tmp_path):
         evidence = scan_repository(repo, check_vulnerabilities=False, scan_git_history=False, check_licenses=False, map_endpoints=False, map_schema=False,
                                    check_static_analysis=False, map_call_edges=False, scip_paths=[_index(tmp_path)])
     assert evidence["repository"]["call_graph"] == {"checked": False, "reason": "skipped"}
+
+
+def test_config_scip_path_outside_the_repository_is_ignored_with_a_warning(tmp_path):
+    repo = _repo(tmp_path / "repo") if (tmp_path / "repo").mkdir() is None else None
+    outside = _index(tmp_path)  # tmp_path/index.scip, next to the repo, not inside it
+    (repo / ".aletheore.json").write_text(json.dumps({"scip": {"index": ["../index.scip", str(outside)]}}))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        evidence = scan_repository(repo, check_vulnerabilities=False, scan_git_history=False, check_licenses=False, map_endpoints=False, map_schema=False, check_static_analysis=False)
+    assert "scip" not in evidence["repository"]["call_graph"]
+    assert sum("outside the repository" in w for w in evidence["config_warnings"]) == 2

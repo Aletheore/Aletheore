@@ -30,7 +30,7 @@ from aletheore.git_intel.analyzer import (
 from aletheore.licenses import check_dependency_licenses
 from aletheore.model_associations import rails_model_association_edges
 from aletheore.manifests import clear_manifest_cache
-from aletheore.repo_config import load_repo_config, load_repo_config_warnings
+from aletheore.repo_config import config_scip_paths, load_repo_config, load_repo_config_warnings
 from aletheore.safe_io import collect_unreadable, reset_unreadable
 from aletheore.schema_map import extract_schema, skipped_schema
 from aletheore.scanner.detect import (
@@ -827,7 +827,7 @@ def scan_repository(
         try:
             from aletheore.call_edges.store import map_call_graph
 
-            all_scip = [Path(p) for p in (scip_paths or [])] + [repo_path / p for p in repo_config["scip"]["index"]]
+            all_scip = [Path(p) for p in (scip_paths or [])] + config_scip_paths(repo_path)[0]
             call_graph_data = map_call_graph(repo_path, ignored_paths, all_scip or None)
         except Exception:  # noqa: BLE001 - an evidence extra must never fail the scan
             call_graph_data = {"checked": False, "reason": "call edge extraction failed"}
