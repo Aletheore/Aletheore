@@ -1,0 +1,117 @@
+import os
+
+from aletheore.call_edges.model import CallEdge, CallGraph
+from aletheore.scip.merge import merge_scip
+from aletheore.scip.reader import ROLE_DEFINITION, read_index_bytes
+from aletheore.scip.validate import validate_documents
+from tests.scip_fixture import doc, encode_index, occ, sym
+
+PKG = "scip-typescript npm pkg 1.0 "
+FOO = PKG + "src/`a.ts`/foo()."
+BAR = PKG + "src/`b.ts`/bar()."
+BAZ = PKG + "src/`c.ts`/baz()."
+F = 17
+
+
+def _repo(tmp_path):
+    (tmp_path / "a.ts").write_text("function foo() {\n  bar();\n}\n")
+    (tmp_path / "b.ts").write_text("function bar() {}\n")
+    (tmp_path / "c.ts").write_text("function baz() {}\n")
+
+
+def _index_bytes(**kw):
+    a = doc("a.ts", [occ(0, 9, 12, FOO, ROLE_DEFINITION, enclosing=(0, 0, 2, 1)), occ(1, 2, 5, BAR)], [sym(FOO, F)])
+    b = doc("b.ts", [occ(0, 9, 12, BAR, ROLE_DEFINITION, enclosing=(0, 0, 0, 17))], [sym(BAR, F)])
+    return encode_index(tool="scip-typescript", version="0.4", documents=[a, b], **kw)
+
+
+def _write(tmp_path, data, name="index.scip"):
+    p = tmp_path / name
+    p.write_bytes(data)
+    return p
+
+
+def _graph():
+    g = CallGraph()
+    g.add(CallEdge("a.ts", "foo", 2, "b.ts", "bar", "resolved", 1, 2))
+    g.add(CallEdge("c.ts", "baz", 1, "b.ts", "bar", "inferred", 1, 0))
+    return g
+
+
+def test_covered_file_uses_only_scip_edges(tmp_path):
+    _repo(tmp_path)
+    g = _graph()
+    merge_scip(g, tmp_path, [_write(tmp_path, _index_bytes())])
+    a_edges = {e for e in g.edges if e.caller_file == "a.ts"}
+    assert a_edges == {CallEdge("a.ts", "foo", 2, "b.ts", "bar", "exact", 1, 2)}
+
+
+def test_uncovered_file_keeps_tree_sitter_edges(tmp_path):
+    _repo(tmp_path)
+    g = _graph()
+    merge_scip(g, tmp_path, [_write(tmp_path, _index_bytes())])
+    assert CallEdge("c.ts", "baz", 1, "b.ts", "bar", "inferred", 1, 0) in g.edges
+
+
+def test_missing_file_document_rejected_with_reason(tmp_path):
+    _repo(tmp_path)
+    (tmp_path / "b.ts").unlink()
+    idx = read_index_bytes(_index_bytes())
+    accepted, rejected, _ = validate_documents(idx, tmp_path, 0.0)
+    assert accepted == {"a.ts"} and [(r.path, r.reason) for r in rejected] == [("b.ts", "missing file")]
+
+
+def test_range_beyond_file_length_rejected(tmp_path):
+    _repo(tmp_path)
+    (tmp_path / "a.ts").write_text("function foo() {}\n")  # one line; the index refers to line 1 and 2
+    idx = read_index_bytes(_index_bytes())
+    accepted, rejected, _ = validate_documents(idx, tmp_path, 0.0)
+    assert "a.ts" not in accepted and rejected[0].reason == "range outside file"
+
+
+def test_path_outside_repository_rejected(tmp_path):
+    _repo(tmp_path)
+    data = encode_index(documents=[doc("../evil.ts", [occ(0, 0, 1, FOO)])])
+    _, rejected, _ = validate_documents(read_index_bytes(data), tmp_path, 0.0)
+    assert rejected[0].reason == "path outside repository"
+
+
+def test_stale_flag_when_source_newer_than_index(tmp_path):
+    _repo(tmp_path)
+    p = _write(tmp_path, _index_bytes())
+    os.utime(p, (1000, 1000))
+    _, _, stale = validate_documents(read_index_bytes(_index_bytes()), tmp_path, p.stat().st_mtime)
+    assert stale is True
+    ev = merge_scip(_graph(), tmp_path, [p])
+    assert ev["indexes"][0]["stale"] is True
+
+
+def test_unreadable_index_changes_nothing_and_reports_error(tmp_path):
+    _repo(tmp_path)
+    g = _graph()
+    before = set(g.edges)
+    ev = merge_scip(g, tmp_path, [_write(tmp_path, bytes(range(200, 256)) * 3)])
+    assert g.edges == before and ev["indexes"][0]["error"] and ev["files_covered"] == 0
+
+
+def test_two_indexes_same_file_first_wins(tmp_path):
+    _repo(tmp_path)
+    second = encode_index(tool="other", documents=[doc("a.ts", [occ(0, 9, 12, FOO, ROLE_DEFINITION, enclosing=(0, 0, 2, 1)), occ(1, 2, 5, BAZ)], [sym(FOO, F)]), doc("c.ts", [occ(0, 9, 12, BAZ, ROLE_DEFINITION, enclosing=(0, 0, 0, 17))], [sym(BAZ, F)])])
+    g = _graph()
+    ev = merge_scip(g, tmp_path, [_write(tmp_path, _index_bytes()), _write(tmp_path, second, "second.scip")])
+    assert {e.callee_file for e in g.edges if e.caller_file == "a.ts"} == {"b.ts"}
+    assert ev["indexes"][1]["files"] == 1  # only c.ts was new
+
+
+def test_edges_by_source_counts(tmp_path):
+    _repo(tmp_path)
+    g = _graph()
+    ev = merge_scip(g, tmp_path, [_write(tmp_path, _index_bytes())])
+    assert ev["edges_by_source"] == {"scip": 1, "tree-sitter": 1}
+    assert ev["files_covered"] == 2 and ev["indexes"][0]["tool"] == "scip-typescript"
+
+
+def test_no_indexes_returns_none_and_leaves_graph_unchanged(tmp_path):
+    g = _graph()
+    before = set(g.edges)
+    assert merge_scip(g, tmp_path, []) is None and g.edges == before
