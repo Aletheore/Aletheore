@@ -138,3 +138,11 @@ def test_subscript_accessors_super_calls_and_overloads(tmp_path):
     assert ("K.cancel", "Base.cancel", 3, "resolved") in got
     assert ("K.cancel", "K.info", 8, "inferred") in got
     assert ("K.subscript", "K.set", 7, "resolved") in got
+
+
+def test_method_declared_only_in_a_library_type_extension_links_for_untyped_receivers(tmp_path):
+    g = _graph(tmp_path, {
+        "E.swift": "extension String {\n    func hangingIndent(by n: Int) -> String { self }\n}\n",
+        "U.swift": "func f(_ x: Int) {\n    let s = String(x)\n    let t = [s].joined().hangingIndent(by: 2)\n}\n",
+    })
+    assert [(e.callee, e.confidence) for e in g.edges if e.callee == "hangingIndent"] == [("hangingIndent", "inferred")]

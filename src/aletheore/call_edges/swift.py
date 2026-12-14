@@ -167,6 +167,7 @@ class _Ctx:
         self.types: dict[str, _Type] = {}
         self.funcs: dict[str, list[_Fn]] = {}
         self.extensions: list = []          # (type name text, file, node)
+        self.ext_methods: dict[str, list] = {}   # method name -> declarations in extensions of types outside the repo
 
     def index(self, f: _File, container: Node, outer: _Type | None) -> None:
         src = f.src
@@ -253,6 +254,11 @@ class _Ctx:
                 continue
             ty = self.types.get(name) or self.types.get((outer.name + "." if outer else "") + name)
             if ty is None:
+                # extension of a library type (String, Array, Sequence...): its methods are kept by name for receivers we cannot type
+                holder = _Type("ext:" + name, "extension", f.rel, n.start_point[0] + 1, f)
+                self.index_members(f, n.child_by_field_name("body"), holder)
+                for mname, fns in holder.methods.items():
+                    self.ext_methods.setdefault(mname, []).extend(fns)
                 continue
             for c in n.children:
                 if c.type == "inheritance_specifier":
@@ -781,6 +787,17 @@ class _Walker:
             out.append("<trailing>")
         return out
 
+    def ext_fallback(self, name: str, fit):
+        """Receiver of unknown type and a method name only a library-type extension in this repo declares: that declaration."""
+        fns = self.ctx.ext_methods.get(name)
+        if not fns or any(name in t.methods for t in self.ctx.types.values()):
+            return None
+        r = fit(fns)
+        if r is None:
+            return None
+        import dataclasses
+        return dataclasses.replace(r, inferred=True)
+
     def arg_type_text(self, v: Node | None, env: _Scope) -> str | None:
         if v is None:
             return None
@@ -900,7 +917,7 @@ class _Walker:
                     return fit(m) if m else None
             rt = self.type_of(tgt, env, depth + 1)
             if rt is None:
-                return None
+                return self.ext_fallback(name, fit)
             m = self.methods_of(rt, name)
             return fit(m) if m else None
         return None
