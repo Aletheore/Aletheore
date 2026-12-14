@@ -260,7 +260,8 @@ class _Walker:
         for t in reversed(self.chain):
             if t.name == name and t.kind != "anon":
                 return t.fqn
-            hit = t.nested.get(name) if self.skip_hier else self.nested_in_hierarchy(t, name, 0)
+            # While resolving a type's own supertypes its hierarchy is not known yet; an enclosing type's is.
+            hit = t.nested.get(name) if self.skip_hier and t is self.chain[-1] else self.nested_in_hierarchy(t, name, 0)
             if hit:
                 return hit
         f = self.f
@@ -485,6 +486,17 @@ class _Walker:
             return None
         if a == ("P", "null"):
             return None
+        a_arr = a[0] == "P" and a[1].endswith("[]")
+        p_arr = p[0] == "P" and p[1].endswith("[]")
+        if a_arr or p_arr:
+            if p == ("P", "Object"):
+                return True
+            if a_arr and p_arr:
+                if a[1] == p[1]:
+                    return True
+                return False if a[1][:-2] in _PRIMS or p[1][:-2] in _PRIMS else None   # Object[] accepts String[] ...
+            other = p if a_arr else a      # an array is only assignable to Object, Cloneable and Serializable
+            return None if other[0] == "P" and other[1] in ("Cloneable", "Serializable") else False
         if p[0] == "P" and p[1] == "Object":
             return True
         if a[0] == "T" and p[0] == "T":
@@ -784,6 +796,12 @@ class _Walker:
             return None
         if ty.type in ("integral_type", "floating_point_type", "boolean_type"):
             return "prim:" + _t(self.src, ty)
+        if ty.type == "array_type":
+            el = ty.child_by_field_name("element")
+            dims = ty.child_by_field_name("dimensions")
+            if el is not None:
+                base = _t(self.src, el).split("<")[0].rsplit(".", 1)[-1]
+                return "prim:" + base + (_t(self.src, dims).replace(" ", "") if dims is not None else "[]")
         r = self.resolve_type(ty)
         if r is None and ty.type in ("type_identifier", "generic_type", "scoped_type_identifier"):
             base = ty
