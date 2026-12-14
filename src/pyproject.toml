@@ -142,6 +142,7 @@ aletheore = [
     "static_analysis/semgrep_rules/*.yaml",
     "static_analysis/joern_queries/*.sc",
     "skills/**/*",
+    "scip/locks/*/*.json",
 ]
 
 [tool.pytest.ini_options]

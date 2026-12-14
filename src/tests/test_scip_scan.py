@@ -1,3 +1,4 @@
+import pytest
 import json
 import warnings
 
@@ -120,6 +121,11 @@ def test_config_scip_path_outside_the_repository_is_ignored_with_a_warning(tmp_p
 
 
 # ---- running installed indexers as part of the scan ----
+
+@pytest.fixture(autouse=True)
+def _exact_edges_on(monkeypatch):
+    monkeypatch.delenv("ALETHEORE_NO_EXACT_EDGES", raising=False)
+
 
 def _spy(monkeypatch, tmp_path, produce=True, notes=()):
     calls = []

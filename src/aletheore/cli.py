@@ -796,7 +796,7 @@ def _scip_result_lines(evidence: dict) -> list[str]:
     scip = (evidence.get("repository", {}).get("call_graph") or {}).get("exact_edges") or {}
     lines = []
     for entry in scip.get("indexes", []):
-        langs = ", ".join(entry.get("languages") or []) or "index"
+        langs = ", ".join(entry.get("languages") or []) or Path(entry.get("path") or "index").stem
         label = f"Exact edges ({langs})"
         if entry.get("error"):
             lines.append(f"{label}: not used ({entry['error']}); Aletheore's own call analysis kept")
@@ -2984,6 +2984,7 @@ def scan(
         )
         plan = scan_network_plan(
             vulnerabilities=toggles[0], licenses=toggles[2], static_analysis=toggles[5],
+            exact_edges=exact_edges is not False and not os.environ.get("ALETHEORE_NO_EXACT_EDGES"),
         )
         console.print("[bold]Potential scan network traffic[/bold] (explanation only; no scan runs)")
         for entry in plan:

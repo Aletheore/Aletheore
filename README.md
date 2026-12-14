@@ -436,7 +436,12 @@ call analysis everywhere else. Edges resolved this way are marked `exact` in the
 - **`--exact-index FILE`** (or `exact_edges.index` in `.aletheore.json`, paths inside the repo) reads a prebuilt index
   you made yourself.
 
-A missing tool, a timeout, or a stale or unreadable index is reported and ignored; the scan still completes.
+The first time a language needs it, Aletheore downloads that language's pinned, checksum-verified tooling from its official
+release page into `~/.aletheore/indexers` (nothing about your repository is sent; see `--explain-network`). The language's
+own runtime (Node, Go, a JDK, Cargo, .NET, Ruby, clang with a `compile_commands.json`) must be installed. Set
+`ALETHEORE_NO_INDEXER_DOWNLOAD=1` to use only what is already cached.
+
+A missing runtime, a failed download, a timeout, or a stale or unreadable index is reported and ignored; the scan still completes.
 
 These scan flags do not configure every other command or service. Review
 [CLI configuration and crash reporting](src/README.md#crash-reporting),

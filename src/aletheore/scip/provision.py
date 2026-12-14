@@ -1,0 +1,206 @@
+"""Fetch the pinned exact-edge tools Aletheore ships, once, and keep them under the user's home folder.
+
+Every tool is pinned to one version and one SHA-256 (npm tools to a lockfile that carries per-package integrity
+hashes). Nothing is run unless its bytes match the pin. The files are downloaded from the tool's own release page on
+first use; they hold no information about the user's repository. Set ALETHEORE_NO_INDEXER_DOWNLOAD=1 to use only what
+is already cached, and ALETHEORE_INDEXER_DIR to move the cache.
+"""
+from __future__ import annotations
+
+import gzip
+import hashlib
+import os
+import platform
+import shutil
+import subprocess  # nosec B404 - fixed npm/dotnet argv, no shell
+import tarfile
+import tempfile
+import urllib.request
+from dataclasses import dataclass, field
+from pathlib import Path
+
+LOCKS = Path(__file__).parent / "locks"
+_GH = "https://github.com"
+
+
+@dataclass(frozen=True)
+class Asset:
+    url: str
+    sha256: str
+
+
+@dataclass(frozen=True)
+class Tool:
+    name: str                       # also the binary name inside the cache directory
+    version: str
+    kind: str                       # "raw", "gz", "tgz" (single binary inside), "npm", "nuget"
+    runtime: str                    # command that must exist on the machine for the tool to work
+    assets: dict[str, Asset] = field(default_factory=dict)  # platform key -> asset; empty for npm
+
+
+def _go(file: str, sha: str) -> Asset:
+    return Asset(f"{_GH}/scip-code/scip-go/releases/download/v0.2.10/{file}", sha)
+
+
+TOOLS: dict[str, Tool] = {
+    "scip-typescript": Tool("scip-typescript", "0.6.2", "npm", "node"),
+    "scip-python": Tool("scip-python", "0.6.8", "npm", "node"),
+    "scip-go": Tool("scip-go", "0.2.10", "tgz", "go", {
+        "darwin-arm64": _go("scip-go-darwin-arm64.tar.gz", "ea57a0a7bcd593aa4a520ddd3eff9503a9dc9c29ae890f503885b4650d976ecd"),
+        "linux-x86_64": _go("scip-go-linux-amd64.tar.gz", "880cc963e16bdf0e38fe624b8ed278eeddce32efd81056375a00dc1b6a0cfc93"),
+        "linux-arm64": _go("scip-go-linux-arm64.tar.gz", "ad2d37f19062441ba73ed5192e74d3410b0ee870cfcb5650e92e338f2aef1327"),
+    }),
+    "scip-java": Tool("scip-java", "0.14.2", "raw", "java", {
+        k: Asset(f"{_GH}/scip-code/scip-java/releases/download/v0.14.2/scip-java-v0.14.2",
+                 "6620a8f2af822ccfa23fbf8a852560edd05c3834dc8cf779ca507abce71586dc")
+        for k in ("darwin-arm64", "darwin-x86_64", "linux-x86_64", "linux-arm64")
+    }),
+    "rust-analyzer": Tool("rust-analyzer", "2026-12-14", "gz", "cargo", {
+        "darwin-arm64": Asset(f"{_GH}/rust-lang/rust-analyzer/releases/download/2026-12-14/rust-analyzer-aarch64-apple-darwin.gz",
+                              "ee92f8dc78d46b0e8929d18da8184f40f6e839c009a7bc1b64a3d4ad00ee9e4f"),
+        "darwin-x86_64": Asset(f"{_GH}/rust-lang/rust-analyzer/releases/download/2026-12-14/rust-analyzer-x86_64-apple-darwin.gz",
+                               "558f50537c3852ca9f911c08fbc9252def05aedfa45f9c0ad641e93b4eab04db"),
+        "linux-x86_64": Asset(f"{_GH}/rust-lang/rust-analyzer/releases/download/2026-12-14/rust-analyzer-x86_64-unknown-linux-gnu.gz",
+                              "44c2436c03cc11c5d937bcb6724f7af28ee82912bc8dfd40d93d552b4f683584"),
+        "linux-arm64": Asset(f"{_GH}/rust-lang/rust-analyzer/releases/download/2026-12-14/rust-analyzer-aarch64-unknown-linux-gnu.gz",
+                             "f09f3e77c07f928b9dc8d56589fb33104f8fe0a4c2a7ea8cf3984d33f3f34058"),
+    }),
+    "scip-clang": Tool("scip-clang", "0.4.3", "raw", "clang", {
+        "darwin-arm64": Asset(f"{_GH}/sourcegraph/scip-clang/releases/download/v0.4.3/scip-clang-arm64-darwin",
+                              "5e893be2aaa6af28f23990b843cbb4052e1a16a26204f0d6a4f8b58c45c2b626"),
+        "linux-x86_64": Asset(f"{_GH}/sourcegraph/scip-clang/releases/download/v0.4.3/scip-clang-x86_64-linux",
+                              "53921e32f4ac7f9aa2f333769fb8b3f694a1a4f7228a4ff0f92c4ce9019b55a2"),
+    }),
+    "scip-ruby": Tool("scip-ruby", "0.5.1", "raw", "ruby", {
+        "darwin-arm64": Asset(f"{_GH}/sourcegraph/scip-ruby/releases/download/scip-ruby-v0.5.1/scip-ruby-arm64-darwin",
+                              "af0c8be10e714b56eb4a9ac64ec0014e7eff15cca86eb77a88eac58be222ddb1"),
+        "linux-x86_64": Asset(f"{_GH}/sourcegraph/scip-ruby/releases/download/scip-ruby-v0.5.1/scip-ruby-x86_64-linux",
+                              "3b0eec58c00d2c742e182fc9070a048d933ff6485098bcc3e3c8b28fbcf32c8e"),
+    }),
+    "scip-dotnet": Tool("scip-dotnet", "0.2.16", "nuget", "dotnet", {
+        k: Asset("https://api.nuget.org/v3-flatcontainer/scip-dotnet/0.2.16/scip-dotnet.0.2.16.nupkg",
+                 "70255008a2f3054701bafb551b51c3af0c1e0ac7624e63ec2e852b3f72e5df58")
+        for k in ("any",)
+    }),
+}
+
+
+class ProvisionError(Exception):
+    """The tool could not be made available; the message is safe to show (it never names the tool)."""
+
+
+def platform_key() -> str:
+    system = platform.system().lower()
+    machine = platform.machine().lower()
+    arch = "arm64" if machine in ("arm64", "aarch64") else "x86_64" if machine in ("x86_64", "amd64") else machine
+    return f"{system}-{arch}"
+
+
+def cache_root() -> Path:
+    return Path(os.environ.get("ALETHEORE_INDEXER_DIR") or Path.home() / ".aletheore" / "indexers")
+
+
+def downloads_allowed() -> bool:
+    return not os.environ.get("ALETHEORE_NO_INDEXER_DOWNLOAD")
+
+
+def _fetch(url: str, dest: Path, timeout: int = 300) -> None:
+    if not url.startswith("https://"):
+        raise ProvisionError("download refused: not https")
+    req = urllib.request.Request(url, headers={"User-Agent": "aletheore"})  # nosec B310 - https only, checked above
+    with urllib.request.urlopen(req, timeout=timeout) as resp, open(dest, "wb") as fh:  # nosec B310
+        shutil.copyfileobj(resp, fh)
+
+
+def _sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _run(argv: list[str], cwd: Path, timeout: int = 600) -> None:
+    done = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, check=False)  # nosec B603
+    if done.returncode != 0:
+        raise ProvisionError(f"install step failed (exit {done.returncode})")
+
+
+def _make_executable(path: Path) -> None:
+    path.chmod(path.stat().st_mode | 0o111)
+
+
+def tool_dir(tool: Tool) -> Path:
+    return cache_root() / f"{tool.name}-{tool.version}"
+
+
+def _entry(tool: Tool) -> Path:
+    base = tool_dir(tool)
+    if tool.kind == "npm":
+        return base / "node_modules" / ".bin" / tool.name
+    if tool.kind == "nuget":
+        return base / tool.name
+    return base / tool.name
+
+
+def ensure(name: str, fetch=_fetch, run=_run) -> str:
+    """Path of the pinned tool, downloading and verifying it first if it is not cached. Raises ProvisionError."""
+    tool = TOOLS[name]
+    entry = _entry(tool)
+    if entry.is_file():
+        return str(entry)
+    if not downloads_allowed():
+        raise ProvisionError("not downloaded yet and downloads are switched off (ALETHEORE_NO_INDEXER_DOWNLOAD)")
+    root = cache_root()
+    root.mkdir(parents=True, exist_ok=True)
+    staging = Path(tempfile.mkdtemp(prefix=f".{tool.name}-", dir=root))
+    try:
+        if tool.kind == "npm":
+            lock = LOCKS / tool.name.removeprefix("scip-")
+            if not (lock / "package-lock.json").is_file():
+                raise ProvisionError("pinned lockfile missing")
+            shutil.copy(lock / "package.json", staging / "package.json")
+            shutil.copy(lock / "package-lock.json", staging / "package-lock.json")
+            run(["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"], staging)
+            built = staging / "node_modules" / ".bin" / tool.name
+        else:
+            asset = tool.assets.get(platform_key()) or tool.assets.get("any")
+            if asset is None:
+                raise ProvisionError(f"no pinned build for {platform_key()}")
+            blob = staging / "download"
+            fetch(asset.url, blob)
+            if _sha256(blob) != asset.sha256:
+                raise ProvisionError("downloaded file did not match its pinned checksum; discarded")
+            built = staging / tool.name
+            if tool.kind == "raw":
+                blob.rename(built)
+            elif tool.kind == "gz":
+                with gzip.open(blob, "rb") as src, open(built, "wb") as dst:
+                    shutil.copyfileobj(src, dst)
+            elif tool.kind == "tgz":
+                with tarfile.open(blob) as tar:
+                    member = next((m for m in tar.getmembers() if m.isfile() and Path(m.name).name == tool.name), None)
+                    if member is None:
+                        raise ProvisionError("archive did not contain the tool")
+                    src = tar.extractfile(member)
+                    with open(built, "wb") as dst:
+                        shutil.copyfileobj(src, dst)
+            elif tool.kind == "nuget":
+                src_dir = staging / "src"
+                src_dir.mkdir()
+                blob.rename(src_dir / f"{tool.name}.{tool.version}.nupkg")
+                run(["dotnet", "tool", "install", tool.name, "--version", tool.version, "--tool-path", str(staging / "bin"),
+                     "--add-source", str(src_dir)], staging)
+                built = staging / "bin" / tool.name
+            _make_executable(built)
+        final = tool_dir(tool)
+        if final.exists():
+            shutil.rmtree(final)
+        staging.rename(final)
+        return str(_entry(tool))
+    except ProvisionError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - network, disk and archive errors all mean "unavailable", never a crash
+        raise ProvisionError(f"could not be fetched ({exc.__class__.__name__})") from exc
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)

@@ -21,6 +21,15 @@ def _isolate_license_and_vulnerability_caches(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_exact_edge_tools(tmp_path, monkeypatch):
+    """Exact-edge analysis is on by default and would download and run real tools during any test that scans a repo.
+    Switch it off for the whole suite; tests that exercise it opt back in (see test_scip_scan.py)."""
+    monkeypatch.setenv("ALETHEORE_NO_EXACT_EDGES", "1")
+    monkeypatch.setenv("ALETHEORE_NO_INDEXER_DOWNLOAD", "1")
+    monkeypatch.setenv("ALETHEORE_INDEXER_DIR", str(tmp_path / "indexer-cache"))
+
+
+@pytest.fixture(autouse=True)
 def _isolate_saved_credentials(tmp_path, monkeypatch):
     """Global safety net: no test run should ever read this machine's real
     ~/.config/aletheore/credentials.json.
