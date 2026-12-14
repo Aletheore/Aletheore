@@ -20,6 +20,12 @@ _LANG = {
 _PARSERS: dict = {}
 _NULLISH = {"null", "undefined"}
 _FN_VALUE = ("arrow_function", "function_expression", "function")
+# Array methods: the ones that give back an array of the same elements, the ones that give back one element, and the
+# ones that call back with one element.
+_ARR_KEEP = {"filter", "slice", "sort", "reverse", "concat", "toSorted", "toReversed", "flat"}
+_ARR_ONE = {"find", "at", "pop", "shift", "findLast"}
+_ARR_CALLBACK = {"forEach", "map", "filter", "find", "findLast", "some", "every", "flatMap", "findIndex", "sort", "toSorted"}
+_ARR_TYPES = {"Array", "ReadonlyArray", "Set", "ReadonlySet", "Iterable"}
 
 
 def _t(src: bytes, n: Node) -> str:
@@ -199,6 +205,29 @@ def _index(f: _File, resolve) -> None:
             _index_cjs_export(f, top.named_children[0])
 
 
+def _jsdoc_block(src: bytes, fn: Node | None) -> str:
+    """The `/** ... */` block right before a function, method, or the declaration or export that holds it."""
+    node = fn
+    while node is not None and node.parent is not None and node.parent.type in (
+            "export_statement", "variable_declarator", "lexical_declaration", "variable_declaration", "assignment_expression", "expression_statement", "pair"):
+        node = node.parent
+    prev = node.prev_sibling if node is not None else None
+    while prev is not None and prev.type == "comment":
+        text = _t(src, prev)
+        if text.startswith("/**"):
+            return text
+        prev = prev.prev_sibling
+    return ""
+
+
+def _jsdoc_returns(f: "_File", fn: Node | None):
+    """`@returns {Type}` of the function's doc comment, as a marker the type resolver understands (plain JavaScript only)."""
+    if not f.rel.endswith((".js", ".jsx", ".mjs", ".cjs")):
+        return None
+    m = re.search(r"@returns?\s+\{([^}]+)\}", _jsdoc_block(f.src, fn))
+    return ("doc", m.group(1)) if m else None
+
+
 def _index_cjs_export(f: _File, asg: Node) -> None:
     src = f.src
     left, right = asg.child_by_field_name("left"), asg.child_by_field_name("right")
@@ -243,7 +272,7 @@ def _index_decl(f: _File, decl: Node, exported: bool, is_default: bool) -> None:
         if nm is not None:
             name = _t(src, nm)
             prior = f.funcs.get(name)
-            f.funcs[name] = (nm.start_point[0] + 1, decl.child_by_field_name("return_type"), prior is not None and prior[2])
+            f.funcs[name] = (nm.start_point[0] + 1, decl.child_by_field_name("return_type") or _jsdoc_returns(f, decl), prior is not None and prior[2])
             if prior is not None:  # overload signatures share one name: the earlier line stays valid
                 f.funcs[name] = (prior[0], prior[1] or decl.child_by_field_name("return_type"), False)
             if exported:
@@ -321,7 +350,7 @@ def _index_members(f: _File, body: Node, cls: _Cls) -> None:
             if any(c.type in ("get", "set") for c in m.children):
                 continue
             (cls.statics if static else cls.methods)[name] = line
-            rt = m.child_by_field_name("return_type")
+            rt = m.child_by_field_name("return_type") or _jsdoc_returns(f, m)
             if rt is not None:
                 cls.rets[("s:" if static else "") + name] = rt
         elif t in ("public_field_definition", "field_definition") and nm is not None:
@@ -335,7 +364,10 @@ def _index_members(f: _File, body: Node, cls: _Cls) -> None:
                 if rt is not None:
                     cls.rets[("s:" if static else "") + name] = rt
             elif not static:
-                if ty is not None:
+                doc_type = re.search(r"@type\s+\{([^}]+)\}", _jsdoc_block(src, m)) if ty is None and f.rel.endswith((".js", ".jsx", ".mjs", ".cjs")) else None
+                if doc_type:
+                    cls.fields.setdefault(name, []).append(("ann", ("doc", doc_type.group(1))))
+                elif ty is not None:
                     cls.fields.setdefault(name, []).append(("ann", ty))
                 elif val is not None and val.type == "new_expression":
                     cls.fields.setdefault(name, []).append(("new", val))
@@ -365,7 +397,10 @@ def self_scan_ctor(f: _File, ctor: Node, cls: _Cls) -> None:
             left, right = n.child_by_field_name("left"), n.child_by_field_name("right")
             if left is not None and left.type == "member_expression" and left.child_by_field_name("object") is not None and left.child_by_field_name("object").type == "this":
                 name = _t(src, left.child_by_field_name("property"))
-                if right is not None and right.type == "new_expression":
+                doc_type = re.search(r"@type\s+\{([^}]+)\}", _jsdoc_block(src, n)) if f.rel.endswith((".js", ".jsx", ".mjs", ".cjs")) else None
+                if doc_type:
+                    cls.fields.setdefault(name, []).append(("ann", ("doc", doc_type.group(1))))
+                elif right is not None and right.type == "new_expression":
                     cls.fields.setdefault(name, []).append(("new", right))
                 elif right is not None and right.type == "identifier" and _t(src, right) in ptypes:
                     cls.fields.setdefault(name, []).append(("ann", ptypes[_t(src, right)]))
@@ -460,14 +495,23 @@ class _Walker:
         src = f.src
         if node is None or depth > 5:
             return None
+        if isinstance(node, tuple):          # ("doc", text): a JSDoc type
+            return self.jsdoc_ref(node[1], rel, getattr(self, "doc_owner", None))
         t = node.type
         if t in ("type_annotation", "parenthesized_type", "readonly_type"):
             return self.type_ref(node.named_children[0] if node.named_children else None, rel, depth + 1)
         if t == "union_type":
             parts = [c for c in node.named_children if not (c.type in ("literal_type", "predefined_type") and _t(src, c) in _NULLISH)]
             return self.type_ref(parts[0], rel, depth + 1) if len(parts) == 1 else None
+        if t == "array_type":
+            inner = self.type_ref(node.named_children[0], rel, depth + 1) if node.named_children else None
+            return ("A", inner) if inner and inner[0] == "C" else None
         if t == "generic_type":
             name = node.child_by_field_name("name")
+            if name is not None and _t(src, name) in _ARR_TYPES:
+                args = node.child_by_field_name("type_arguments")
+                inner = self.type_ref(args.named_children[0], rel, depth + 1) if args is not None and args.named_children else None
+                return ("A", inner) if inner and inner[0] == "C" else None
             if name is not None and _t(src, name) == "Promise":
                 args = node.child_by_field_name("type_arguments")
                 inner = self.type_ref(args.named_children[0], rel, depth + 1) if args is not None and args.named_children else None
@@ -603,14 +647,53 @@ class _Walker:
             except RecursionError:  # nested deeper than the walker can follow: keep the edges found so far
                 self.ctx.graph.unresolved += 1
 
+    # ---------- JSDoc types (plain JavaScript) ----------
+    def jsdoc_text(self, fn: Node | None) -> str:
+        return _jsdoc_block(self.src, fn)
+
+    def jsdoc_ref(self, text: str, rel: str | None = None, owner=None):
+        """`{Option}`, `{?Option}`, `{Option|undefined}`, `{Promise<Option>}` -> a class reference, or None."""
+        rel = rel or self.f.rel
+        text = text.strip().lstrip("?!").rstrip("=").strip()
+        if text == "this":
+            return ("C", owner[0], owner[1]) if owner else None
+        parts = [x.strip() for x in re.split(r"\|", text) if x.strip() and x.strip() not in ("undefined", "null", "void")]
+        if len(parts) != 1:
+            return None
+        t = parts[0]
+        m = re.fullmatch(r"(?:Array|ReadonlyArray|Set)<(.+)>", t) or re.fullmatch(r"(.+)\[\]", t)
+        if m:
+            inner = self.jsdoc_ref(m.group(1), rel, owner)
+            return ("A", inner) if inner and inner[0] == "C" else None
+        m = re.fullmatch(r"Promise<(.+)>", t)
+        if m:
+            inner = self.jsdoc_ref(m.group(1), rel, owner)
+            return ("P", inner) if inner else None
+        if not re.fullmatch(r"[A-Za-z_$][\w$]*", t):
+            return None
+        hit = self.module_lookup(rel, t)
+        return ("C", hit[1], hit[2]) if hit and hit[0] == "class" else None
+
+    def jsdoc_params(self, fn: Node | None) -> dict:
+        doc = self.jsdoc_text(fn)
+        if not doc:
+            return {}
+        out = {}
+        for m in re.finditer(r"@param\s+\{([^}]+)\}\s+\[?([\w$]+)", doc):
+            ref = self.jsdoc_ref(m.group(1))
+            if ref:
+                out[m.group(2)] = ref
+        return out
+
     def bind_params(self, params: Node | None, env: _Scope) -> None:
+        docs = self.jsdoc_params(params.parent) if params is not None and self.f.rel.endswith((".js", ".jsx", ".mjs", ".cjs")) else {}
         for p in (params.named_children if params is not None else []):
             pat = p.child_by_field_name("pattern") if p.type in ("required_parameter", "optional_parameter") else p
             if pat is None:
                 continue
             ty = self.type_ref(p.child_by_field_name("type")) if p.type in ("required_parameter", "optional_parameter") else None
             if pat.type == "identifier":
-                env.vars[_t(self.src, pat)] = ty
+                env.vars[_t(self.src, pat)] = ty or docs.get(_t(self.src, pat))
             elif pat.type in ("object_pattern", "array_pattern", "rest_pattern", "assignment_pattern"):
                 for ident in self.pattern_names(pat):
                     env.vars[ident] = None
@@ -683,6 +766,7 @@ class _Walker:
         if t in ("function_expression", "function", "generator_function"):
             inner = env.child()
             self.bind_params(n.child_by_field_name("parameters"), inner)
+            self.apply_callback_hint(n, n.child_by_field_name("parameters"), inner)
             b = n.child_by_field_name("body")
             if b is not None:
                 self.visit(b, inner, caller, None, True)
@@ -696,6 +780,7 @@ class _Walker:
                     inner.vars[_t(src, p)] = None
             else:
                 self.bind_params(params, inner)
+            self.apply_callback_hint(n, params, inner)
             b = n.child_by_field_name("body")
             if b is not None:
                 self.visit(b, inner, caller, cls, in_fn_expr)
@@ -716,9 +801,12 @@ class _Walker:
                         env.vars[nm_] = None
             if t == "for_in_statement":
                 left = n.child_by_field_name("left")
+                right = n.child_by_field_name("right")
+                is_of = any(c.type == "of" for c in n.children)
+                rt = self.type_of(right, env, cls) if is_of and right is not None else None
                 if left is not None:
                     for nm_ in self.pattern_names(left):
-                        env.vars[nm_] = None
+                        env.vars[nm_] = rt[1] if rt and rt[0] == "A" and left.type == "identifier" else None
         if t in ("lexical_declaration", "variable_declaration"):
             for vd in n.children:
                 if vd.type != "variable_declarator":
@@ -750,10 +838,45 @@ class _Walker:
             return
         if t == "call_expression":
             self.one_call(n, env, caller, cls, in_fn_expr)
+            self.callback_hints(n, env, cls)
         elif t == "new_expression":
             self.one_new(n, env, caller)
         for c in n.children:
             self.visit(c, env, caller, cls, in_fn_expr)
+
+    def callback_hints(self, call: Node, env: _Scope, cls) -> None:
+        """`xs.forEach(x => ...)` where xs is an array of a repository class: x is that class."""
+        fn = call.child_by_field_name("function")
+        if fn is None or fn.type != "member_expression":
+            return
+        pn = fn.child_by_field_name("property")
+        if pn is None or _t(self.src, pn) not in _ARR_CALLBACK:
+            return
+        self.cur_class = cls if self.cur_class is None else self.cur_class
+        recv = self.type_of(fn.child_by_field_name("object"), env, cls)
+        if not recv or recv[0] != "A":
+            return
+        args = call.child_by_field_name("arguments")
+        hints = self.ctx.__dict__.setdefault("cb_hints", {})
+        for a in (args.named_children if args is not None else []):
+            if a.type in ("arrow_function", "function_expression", "function"):
+                hints[a.start_byte] = recv[1]
+
+    def apply_callback_hint(self, fn_node: Node, params: Node | None, env: _Scope) -> None:
+        hint = self.ctx.__dict__.get("cb_hints", {}).get(fn_node.start_byte)
+        if hint is None:
+            return
+        first = None
+        if params is None:
+            first = fn_node.child_by_field_name("parameter")
+        else:
+            first = next((p for p in params.named_children), None)
+            if first is not None and first.type in ("required_parameter", "optional_parameter"):
+                if first.child_by_field_name("type") is not None:
+                    return
+                first = first.child_by_field_name("pattern")
+        if first is not None and first.type == "identifier" and env.vars.get(_t(self.src, first)) is None:
+            env.vars[_t(self.src, first)] = hint
 
     # ---------- typing ----------
     def type_of(self, e: Node | None, env: _Scope, cls=None, depth: int = 0):
@@ -790,9 +913,24 @@ class _Walker:
             if recv and recv[0] == "C":
                 return self.field_type((recv[1], recv[2]), prop)
             return None
+        if t == "subscript_expression":
+            obj = e.child_by_field_name("object")
+            r = self.type_of(obj, env, cls, depth + 1) if obj is not None else None
+            return r[1] if r and r[0] == "A" else None
         if t == "call_expression":
+            fn_ = e.child_by_field_name("function")
+            if fn_ is not None and fn_.type == "member_expression":
+                pn = fn_.child_by_field_name("property")
+                recv_ = self.type_of(fn_.child_by_field_name("object"), env, cls, depth + 1) if pn is not None else None
+                if recv_ and recv_[0] == "A":
+                    pname = _t(src, pn)
+                    if pname in _ARR_KEEP:
+                        return recv_
+                    if pname in _ARR_ONE:
+                        return recv_[1]
             tgt = self.callee_target(e, env, depth + 1)
             if tgt and tgt[4] is not None:
+                self.doc_owner = (tgt[0], tgt[1].rsplit(".", 1)[0]) if "." in tgt[1] else None
                 return self.type_ref(tgt[4], tgt[5])
             return None
         return None

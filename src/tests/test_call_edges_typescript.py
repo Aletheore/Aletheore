@@ -99,3 +99,33 @@ def test_a_local_variable_does_not_shadow_a_required_name(tmp_path):
         "main.js": "const { helper } = require('./lib/a')\nfunction f() {\n  helper()\n}\nfunction g(helper) {\n  helper()\n}\n",
     })
     assert {e.caller for e in g.edges if e.callee == "helper"} == {"f"}
+
+
+def test_jsdoc_param_and_return_types_in_plain_javascript_type_receivers(tmp_path):
+    g = _graph(tmp_path, {
+        "lib/option.js": "class Option {\n  /** @returns {this} */\n  default(v) { return this }\n  /** @return {Option} */\n  argParser(f) { return this }\n  name() { return 1 }\n}\nmodule.exports = { Option }\n",
+        "lib/cmd.js": "const { Option } = require('./option.js')\n/**\n * @param {Option} option\n * @param {Option|undefined} [other]\n */\nfunction add(option, other) {\n  option.default(1).argParser(2).name()\n  other.name()\n}\nmodule.exports = { add }\n",
+    })
+    callees = sorted(e.callee for e in g.edges if e.caller == "add")
+    assert callees == ["Option.argParser", "Option.default", "Option.name", "Option.name"]
+
+
+def test_arrays_of_a_class_type_the_loop_variable_and_the_callback_parameter(tmp_path):
+    g = _graph(tmp_path, {
+        "opt.ts": "export class Opt {\n  go() {}\n}\n",
+        "h.ts": (
+            "import { Opt } from './opt'\nexport class H {\n  opts: Opt[] = []\n  items: Array<Opt> = []\n"
+            "  a() { this.opts.forEach(o => o.go()) }\n  b() { for (const o of this.items) { o.go() } }\n"
+            "  c(xs: Opt[]) { xs.filter(x => true).map(function (x) { return x.go() }) }\n"
+            "  d(xs: Opt[]) { xs[0].go(); xs.find(x => true)!.go() }\n}\n"
+        ),
+    })
+    assert sorted(e.caller for e in g.edges if e.callee == "Opt.go") == ["H.a", "H.b", "H.c", "H.d", "H.d"]
+
+
+def test_a_jsdoc_typed_field_array_types_its_elements(tmp_path):
+    g = _graph(tmp_path, {
+        "opt.js": "class Opt {\n  go() {}\n}\nmodule.exports = { Opt }\n",
+        "h.js": "const { Opt } = require('./opt')\nclass H {\n  constructor() {\n    /** @type {Opt[]} */\n    this.opts = []\n  }\n  a() { this.opts.forEach((o) => o.go()) }\n}\nmodule.exports = { H }\n",
+    })
+    assert [e.caller for e in g.edges if e.callee == "Opt.go"] == ["H.a"]
