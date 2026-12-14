@@ -162,6 +162,7 @@ def extract_swift(repo: Path, graph: CallGraph) -> None:
             ctx.files.append(f)
             ctx.index(f, f.root, None)
         ctx.resolve_extensions()
+        ctx.finish_externals()
         for f in walk_files:
             _Walker(ctx, f).walk(f.root, None)
 
@@ -173,6 +174,7 @@ class _Ctx:
         self.types: dict[str, _Type] = {}
         self.funcs: dict[str, list[_Fn]] = {}
         self.extensions: list = []          # (type name text, file, node)
+        self.external: dict[str, "_Type"] = {}   # library types (URLRequest, String...) the repo only extends
         self.ext_methods: dict[str, list] = {}   # method name -> declarations in extensions of types outside the repo
 
     def index(self, f: _File, container: Node, outer: _Type | None) -> None:
@@ -254,6 +256,12 @@ class _Ctx:
                         fn = _Fn(_t(src, last), f.rel, last.start_point[0] + 1, _payload_params(src, c), None, ty.name, f, True)
                         ty.methods.setdefault(fn.name, []).append(fn)
 
+    def finish_externals(self) -> None:
+        for name, holder in self.external.items():
+            self.types[name] = holder
+            for mname, fns in holder.methods.items():
+                self.ext_methods.setdefault(mname, []).extend(fns)
+
     def resolve_extensions(self) -> None:
         for name, f, n, outer in self.extensions:
             if name is None:
@@ -261,10 +269,12 @@ class _Ctx:
             ty = self.types.get(name) or self.types.get((outer.name + "." if outer else "") + name)
             if ty is None:
                 # extension of a library type (String, Array, Sequence...): its methods are kept by name for receivers we cannot type
-                holder = _Type(name, "extension", f.rel, n.start_point[0] + 1, f)
+                if "." in name or name in self.types:
+                    continue
+                holder = self.external.get(name)
+                if holder is None:
+                    holder = self.external[name] = _Type(name, "external", f.rel, n.start_point[0] + 1, f)
                 self.index_members(f, n.child_by_field_name("body"), holder)
-                for mname, fns in holder.methods.items():
-                    self.ext_methods.setdefault(mname, []).extend(fns)
                 continue
             for c in n.children:
                 if c.type == "inheritance_specifier":
@@ -386,7 +396,7 @@ class _Walker:
         return [self.ctx.types[".".join(parts[:i])] for i in range(1, len(parts) + 1) if ".".join(parts[:i]) in self.ctx.types]
 
     def unknown_base(self, ty: _Type, depth: int = 0) -> bool:
-        if depth > 5:
+        if depth > 5 or ty.kind == "external":
             return True
         names = {self.ctx.types[b].name.split(".")[-1] for b in self.bases_of(ty)}
         for node, f in ty.bases:
@@ -851,7 +861,7 @@ class _Walker:
     def ext_fallback(self, name: str, fit):
         """Receiver of unknown type and a method name only a library-type extension in this repo declares: that declaration."""
         fns = self.ctx.ext_methods.get(name)
-        if not fns or any(name in t.methods for t in self.ctx.types.values()):
+        if not fns or any(name in t.methods for t in self.ctx.types.values() if t.kind != "external"):
             return None
         r = fit(fns)
         if r is None:
@@ -1000,6 +1010,11 @@ class _Walker:
                 ty = self.resolve(name)
                 if ty is not None:
                     tt = self.ctx.types[ty]
+                    if tt.kind == "external" and tt.inits:
+                        init = _fit(tt.inits, labels)
+                        if init is not None:
+                            g.add(CallEdge(self.f.rel, caller, c0.start_point[0] + 1, init.rel, f"{tt.name}.init", "resolved", init.line, c0.start_point[1]))
+                            return
                     if tt.kind in ("struct", "class", "actor", "enum"):
                         # sourcekit resolves `Type(...)` to the type declaration itself, so that is the edge target
                         g.add(CallEdge(self.f.rel, caller, c0.start_point[0] + 1, tt.rel, f"{tt.name}.init", "resolved", tt.line, c0.start_point[1]))

@@ -165,3 +165,13 @@ def test_closure_parameters_take_the_types_of_the_declared_function_type(tmp_pat
     )})
     got = {(e.callee, e.line) for e in g.edges}
     assert ("EM.request", 11) in got and ("PV.set", 12) in got
+
+
+def test_library_types_the_repo_extends_resolve_inits_and_typed_receivers(tmp_path):
+    g = _graph(tmp_path, {
+        "E.swift": "extension URLRequest {\n    init(path: String) {\n        self.init(url: path)\n    }\n    var tag: Tag { Tag() }\n}\nstruct Tag {\n    func value() {}\n}\n",
+        "U.swift": "func f(_ r: URLRequest) {\n    let a = URLRequest(path: \"x\")\n    r.tag.value()\n}\n",
+    })
+    got = {(e.caller, e.callee, e.callee_file) for e in g.edges}
+    assert ("f", "URLRequest.init", "E.swift") in got
+    assert ("f", "Tag.value", "E.swift") in got
