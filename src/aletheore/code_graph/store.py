@@ -12,7 +12,7 @@ from aletheore.git_intel.sqlite_store import default_graph_db_path
 
 from .model import ApplyResult, CodeGraphRows, EdgeRow, GraphMeta, SymbolRow
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 _TABLES = ("code_edges", "code_symbols", "code_files", "code_meta")
 _SCHEMA = """
