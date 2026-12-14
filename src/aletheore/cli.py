@@ -445,6 +445,9 @@ _COMMAND_SUMMARIES = [
     ("query", "answer a targeted question from existing evidence"),
     ("locate", "find where names are defined and print their source"),
     ("usages", "every call site and reference to a function or class"),
+    ("explain", "what a symbol is, who calls it, what it calls, and the tests that reach it"),
+    ("path", "the chain of calls from one symbol to another, with each hop's confidence"),
+    ("neighbors", "the symbols within a few calls of one symbol"),
     ("dependents", "every file that imports a file, directly or transitively"),
     ("tests-for", "every test file that exercises a file"),
     ("cycles", "every circular import dependency, with an example chain"),
@@ -482,7 +485,7 @@ _COMMAND_DESCRIPTIONS = dict(_COMMAND_SUMMARIES + _PICKER_ONLY_SUMMARIES)
 _COMMAND_GROUPS = [
     (
         "Scan and explore",
-        ["scan", "demo", "index", "query", "locate", "usages", "dependents", "tests-for", "cycles", "diff", "verify", "healthcheck", "ingest-traces", "runtime-error", "impact"],
+        ["scan", "demo", "index", "query", "locate", "usages", "explain", "path", "neighbors", "dependents", "tests-for", "cycles", "diff", "verify", "healthcheck", "ingest-traces", "runtime-error", "impact"],
     ),
     ("Agents and skills", ["mcp", "mcp-install", "audit", "hallbook", "skill-hub", "hook", "tokens", "shield", "council"]),
     ("Dashboard and watch", ["dashboard", "watch", "init"]),
@@ -2328,6 +2331,9 @@ _COMMAND_PROMPTS = {
     "healthcheck": ["Base URL of the running server (for example http://localhost:8000)"],
     "locate": ["Symbol or definition to find"],
     "usages": ["Symbol to find usages of"],
+    "explain": ["Symbol to explain (run `aletheore scan` first)"],
+    "path": ["Symbol the chain starts at (run `aletheore scan` first)", "Symbol the chain ends at"],
+    "neighbors": ["Symbol to expand (run `aletheore scan` first)"],
     "dependents": ["File to find dependents of"],
     "tests-for": ["File to find candidate tests for"],
     "ingest-traces": ["OTLP trace file (JSON or protobuf) or directory (run `aletheore scan` first)"],
@@ -3612,6 +3618,156 @@ def usages(
     except UsagesError as exc:
         print(f"error: {exc}", file=sys.stderr)
         raise typer.Exit(code=1)
+
+
+def _open_code_graph(repo: Path):
+    """(store, freshness) for the repo's code graph index, or a one-line error and exit 1."""
+    from aletheore.code_graph import queries
+    from aletheore.code_graph.store import SQLiteCodeGraphStore, default_code_graph_path
+
+    if not repo.is_dir():
+        print(f"error: path is not a directory: {repo}", file=sys.stderr)
+        raise typer.Exit(code=1)
+    db = default_code_graph_path(repo)
+    store = SQLiteCodeGraphStore(db) if db.exists() else None
+    if store is None or store.meta() is None:
+        if store is not None:
+            store.close()
+        print("error: no code graph index; run 'aletheore scan' first", file=sys.stderr)
+        raise typer.Exit(code=1)
+    try:
+        evidence = load_evidence(repo)
+    except (FileNotFoundError, IncompatibleEvidenceVersionError, MalformedEvidenceError):
+        evidence = None
+    fresh = queries.freshness(store, evidence)
+    if fresh["stale"]:
+        print(f"warning: the code graph index may be stale ({fresh['reason']}); run 'aletheore scan'", file=sys.stderr)
+    return store
+
+
+def _one_symbol(store, selector: str):
+    from aletheore.code_graph import queries
+
+    try:
+        found = queries.resolve_selector(store, selector)
+    except queries.GraphQueryError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        raise typer.Exit(code=1)
+    if len(found) > 1:
+        print(f"error: '{selector}' names {len(found)} definitions; pick one with FILE:NAME or its full id:", file=sys.stderr)
+        for s in found:
+            print(f"  {s.id}  ({s.kind}, {s.path}:{s.start_line})", file=sys.stderr)
+        raise typer.Exit(code=1)
+    return found[0]
+
+
+def _edge_line(row: dict) -> str:
+    return f"  {row['id'] or row['path'] + '::' + row['name'] + ' (unresolved)'}  [{row['confidence']}]  line {row['line']}"
+
+
+@app.command(help="what a symbol is, who calls it, what it calls and the tests that reach it, from the code graph index")
+def explain(
+    symbol: str = typer.Argument(..., help="a name, FILE:NAME, Class.method or a full path::name id"),
+    path: str = typer.Argument(".", help="repository path"),
+    as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON"),
+    path_option: Optional[str] = _PATH_OPTION,
+) -> None:
+    from aletheore.code_graph import queries
+
+    repo = Path(_resolve_path(path, path_option)).resolve()
+    store = _open_code_graph(repo)
+    try:
+        data = queries.explain(store, _one_symbol(store, symbol))
+    finally:
+        store.close()
+    if as_json:
+        typer.echo(json.dumps(data, ensure_ascii=False))
+        return
+    sy = data["symbol"]
+    print(f"{sy['id']}  ({sy['kind']}, {sy['path']}:{sy['start_line']}-{sy['end_line']}, {'public' if sy['public'] else 'not public'})")
+    for label, key in (("Callers", "callers"), ("Callees", "callees")):
+        block = data[key]
+        by = ", ".join(f"{n} {c}" for c, n in sorted(block["by_confidence"].items()))
+        print(f"\n{label} ({block['total']}{': ' + by if by else ''}):")
+        for row in block["rows"]:
+            print(_edge_line(row))
+        if block["left_out"]:
+            print(f"  ... {block['left_out']} more")
+    print("\nTests reaching it: " + (", ".join(data["tests"]) if data["tests"] else "none found within two calls"))
+    if data["signals"]:
+        owners = ", ".join(list(data["signals"]["owners"])[:3])
+        print(f"File churn: {data['signals']['churn_count']} changes" + (f"; owners: {owners}" if owners else ""))
+    if data["note"]:
+        print(f"\nNote: {data['note']}")
+
+
+@app.command(help="the chain of calls from one symbol to another, with each hop's confidence and the weakest hop")
+def path(
+    source: str = typer.Argument(..., help="where the chain starts: a name, FILE:NAME or Class.method"),
+    target: str = typer.Argument(..., help="where it should end"),
+    repo_path: str = typer.Argument(".", help="repository path"),
+    any_direction: bool = typer.Option(False, "--any-direction", help="also walk calls backwards (relatedness, not a call chain)"),
+    max_hops: int = typer.Option(12, "--max-hops", help="longest chain to look for"),
+    as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON"),
+    path_option: Optional[str] = _PATH_OPTION,
+) -> None:
+    from aletheore.code_graph import queries
+
+    repo = Path(_resolve_path(repo_path, path_option)).resolve()
+    store = _open_code_graph(repo)
+    try:
+        a, b = _one_symbol(store, source), _one_symbol(store, target)
+        data = queries.find_path(store, a.id, b.id, any_direction=any_direction, max_hops=max_hops)
+    finally:
+        store.close()
+    if as_json:
+        typer.echo(json.dumps(data, ensure_ascii=False))
+        return
+    if not data["found"]:
+        print(f"No path from {a.id} to {b.id} within {max_hops} calls ({data['searched']} symbols searched).")
+        return
+    print(f"{a.id} -> {b.id}: {len(data['hops'])} call(s)")
+    for h in data["hops"]:
+        print(f"  {h['src']} -> {h['dst']}  [{h['confidence']}]  {h['path']}:{h['line']}")
+    if data["weakest"]:
+        w = data["weakest"]
+        print(f"Weakest hop: {w['src']} -> {w['dst']} [{w['confidence']}] at {w['path']}:{w['line']}")
+
+
+@app.command(help="the symbols within a few calls of one symbol, from the code graph index")
+def neighbors(
+    symbol: str = typer.Argument(..., help="a name, FILE:NAME, Class.method or a full path::name id"),
+    path: str = typer.Argument(".", help="repository path"),
+    depth: int = typer.Option(2, "--depth", help="how many calls out to look"),
+    up: bool = typer.Option(False, "--up", help="only callers"),
+    down: bool = typer.Option(False, "--down", help="only callees"),
+    as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON"),
+    path_option: Optional[str] = _PATH_OPTION,
+) -> None:
+    from aletheore.code_graph import queries
+
+    if up and down:
+        print("error: pass --up or --down, not both", file=sys.stderr)
+        raise typer.Exit(code=1)
+    repo = Path(_resolve_path(path, path_option)).resolve()
+    store = _open_code_graph(repo)
+    try:
+        sy = _one_symbol(store, symbol)
+        data = queries.neighbors(store, sy.id, depth, "up" if up else "down" if down else "both")
+    finally:
+        store.close()
+    if as_json:
+        typer.echo(json.dumps(data, ensure_ascii=False))
+        return
+    print(f"{sy.id}: {data['direction']}, depth {depth}")
+    if not data["levels"]:
+        print("  nothing within that range")
+    for lvl in data["levels"]:
+        print(f"\nDepth {lvl['depth']} ({lvl['total']}):")
+        for n in lvl["nodes"]:
+            print(f"  {n['id']}  [{n['confidence']}]")
+        if lvl["left_out"]:
+            print(f"  ... {lvl['left_out']} more")
 
 
 @app.command(
