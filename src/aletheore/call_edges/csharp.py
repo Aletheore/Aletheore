@@ -720,6 +720,17 @@ class _Walker:
         return req <= n <= total or (has_params and n >= total - 1)
 
     def pick(self, cands: list[_M], args: list[Node], env: "_Scope"):
+        r = self.pick_exact(cands, args, env)
+        if r is not None or any(a.type == "argument" and any(c.type == "name_colon" for c in a.children) for a in args):
+            return r
+        # Overloads of one method on one type that the argument types cannot tell apart: they share a name and a file,
+        # so name the first as an `inferred` edge instead of dropping the call.
+        fitting = [m for m in cands if self.fits(m, len(args))]
+        if len(fitting) >= 2 and len({m.owner for m in fitting}) == 1 and not any(m.tparams for m in fitting):
+            return min(fitting, key=lambda m: m.line), "inferred"
+        return None
+
+    def pick_exact(self, cands: list[_M], args: list[Node], env: "_Scope"):
         if any(a.type == "argument" and any(c.type == "name_colon" for c in a.children) for a in args):
             return None  # named arguments
         n = len(args)

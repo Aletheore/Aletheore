@@ -83,3 +83,12 @@ def test_a_caught_library_exception_picks_the_throwable_constructor(tmp_path):
     (tmp_path / "p/U.java").write_text("package p;\nimport java.io.IOException;\npublic class U { void f(){ try { } catch (IOException e) { throw new E(e); } } }\n")
     g = build_call_graph(tmp_path, ["java"])
     assert [(e.caller, e.callee, e.callee_line) for e in g.edges if e.caller == "U.f"] == [("U.f", "E.<init>", 4)]
+
+
+def test_overloads_that_cannot_be_told_apart_give_an_inferred_edge_to_the_first(tmp_path):
+    from aletheore.call_edges import build_call_graph
+    (tmp_path / "p").mkdir()
+    (tmp_path / "p/W.java").write_text("package p;\npublic class W { public void write(int a){} public void write(long a){} public void write(String a){} }\n")
+    (tmp_path / "p/U.java").write_text("package p;\npublic class U { void f(W w, Object v){ w.write(v.unknown()); } }\n")
+    g = build_call_graph(tmp_path, ["java"])
+    assert [(e.callee, e.confidence, e.callee_line) for e in g.edges if e.caller == "U.f"] == [("W.write", "inferred", 2)]

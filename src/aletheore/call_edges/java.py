@@ -390,6 +390,18 @@ class _Walker:
         return None
 
     def pick(self, cands: list[_M], args: list[Node], env: "_Scope"):
+        r = self.pick_exact(cands, args, env)
+        if r is not None:
+            return r
+        # Overloads of one method on one type that the argument types cannot tell apart share a name and a file:
+        # name the first as an `inferred` edge instead of dropping the call.
+        n = len(args)
+        fitting = [m for m in cands if len(m.params) == n or (m.varargs and n >= len(m.params) - 1)]
+        if len(fitting) >= 2 and len({m.owner for m in fitting}) == 1 and not any(m.tparams for m in fitting):
+            return min(fitting, key=lambda m: m.line), "inferred"
+        return None
+
+    def pick_exact(self, cands: list[_M], args: list[Node], env: "_Scope"):
         """Java overload resolution in miniature: phases 1-2 (fixed arity, no varargs expansion) then phase 3
         (varargs). Returns (_M, confidence) or None whenever an argument type or applicability is unknown."""
         n = len(args)

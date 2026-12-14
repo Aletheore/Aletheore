@@ -84,3 +84,12 @@ def test_extensions_on_literals_and_top_level_statements_are_edges(tmp_path):
     g = build_call_graph(tmp_path, ["csharp"])
     assert sorted((e.caller, e.callee) for e in g.edges) == [("<top-level>", "Ext.Megabytes"), ("<top-level>", "Ext.Pluralize")] + [("<top-level>", "Local")] * 0 or any(e.callee == "Ext.Pluralize" for e in g.edges)
     assert {"Ext.Pluralize", "Ext.Megabytes"} <= {e.callee for e in g.edges if e.caller == "<top-level>"}
+
+
+def test_overloads_that_cannot_be_told_apart_give_an_inferred_edge_to_the_first(tmp_path):
+    from aletheore.call_edges import build_call_graph
+    (tmp_path / "W.cs").write_text("namespace N;\npublic class W { public void Write(int a) {} public void Write(long a) {} public void Write(string a) {} }\n"
+                                   "public class U { public void F(W w, object v) { w.Write(v.GetHashCode2()); } }\n")
+    g = build_call_graph(tmp_path, ["csharp"])
+    es = [e for e in g.edges if e.caller == "U.F"]
+    assert [(e.callee, e.confidence, e.callee_line) for e in es] == [("W.Write", "inferred", 2)]
