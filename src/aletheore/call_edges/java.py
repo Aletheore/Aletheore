@@ -125,7 +125,7 @@ def _index_type(f: _File, node: Node, outer: _Type | None, types, pkg_types) -> 
     if nm is None:
         return None
     name = _t(src, nm)
-    fqn = (outer.fqn if outer else (f.pkg + "." if f.pkg else "")) + name
+    fqn = (outer.fqn + "." if outer else (f.pkg + "." if f.pkg else "")) + name
     kind = node.type.replace("_declaration", "")
     t = _Type(fqn, name, f.rel, kind, node, outer.fqn if outer else None, nm.start_point[0] + 1, file=f)
     tp = node.child_by_field_name("type_parameters")
@@ -260,7 +260,8 @@ class _Walker:
         for t in reversed(self.chain):
             if t.name == name and t.kind != "anon":
                 return t.fqn
-            hit = t.nested.get(name) if self.skip_hier else self.nested_in_hierarchy(t, name, 0)
+            # While resolving a type's own supertypes its hierarchy is not known yet; an enclosing type's is.
+            hit = t.nested.get(name) if self.skip_hier and t is self.chain[-1] else self.nested_in_hierarchy(t, name, 0)
             if hit:
                 return hit
         f = self.f
@@ -389,6 +390,18 @@ class _Walker:
         return None
 
     def pick(self, cands: list[_M], args: list[Node], env: "_Scope"):
+        r = self.pick_exact(cands, args, env)
+        if r is not None:
+            return r
+        # Overloads of one method on one type that the argument types cannot tell apart share a name and a file:
+        # name the first as an `inferred` edge instead of dropping the call.
+        n = len(args)
+        fitting = [m for m in cands if len(m.params) == n or (m.varargs and n >= len(m.params) - 1)]
+        if len(fitting) >= 2 and len({m.owner for m in fitting}) == 1 and not any(m.tparams for m in fitting):
+            return min(fitting, key=lambda m: m.line), "inferred"
+        return None
+
+    def pick_exact(self, cands: list[_M], args: list[Node], env: "_Scope"):
         """Java overload resolution in miniature: phases 1-2 (fixed arity, no varargs expansion) then phase 3
         (varargs). Returns (_M, confidence) or None whenever an argument type or applicability is unknown."""
         n = len(args)
@@ -485,6 +498,17 @@ class _Walker:
             return None
         if a == ("P", "null"):
             return None
+        a_arr = a[0] == "P" and a[1].endswith("[]")
+        p_arr = p[0] == "P" and p[1].endswith("[]")
+        if a_arr or p_arr:
+            if p == ("P", "Object"):
+                return True
+            if a_arr and p_arr:
+                if a[1] == p[1]:
+                    return True
+                return False if a[1][:-2] in _PRIMS or p[1][:-2] in _PRIMS else None   # Object[] accepts String[] ...
+            other = p if a_arr else a      # an array is only assignable to Object, Cloneable and Serializable
+            return None if other[0] == "P" and other[1] in ("Cloneable", "Serializable") else False
         if p[0] == "P" and p[1] == "Object":
             return True
         if a[0] == "T" and p[0] == "T":
@@ -500,6 +524,14 @@ class _Walker:
         # both external / primitive simple names
         if a[1] == p[1]:
             return True
+        a_thr = a[1].endswith(("Exception", "Error")) or a[1] == "Throwable"
+        if a_thr and p[1] in ("Throwable", "Exception", "Error", "RuntimeException") or a_thr and p[1].endswith(("Exception", "Error")):
+            # a library exception type: every such type is a Throwable, and further than that its ancestry is unknown
+            return True if p[1] == "Throwable" else (None if p[1] != a[1] else True)
+        if a_thr and (p[1] in _PRIMS or p[1] in ("String", "CharSequence", "Number", "Integer", "Long", "Boolean")):
+            return False
+        if p[1] == "Throwable" and (a[1] in _PRIMS or a[1] == "String"):
+            return False
         if a[1] in _PRIMS:
             if p[1] in self._WIDEN.get(a[1], ()):
                 return True
@@ -558,7 +590,10 @@ class _Walker:
         if t == "parenthesized_expression":
             return self.type_of(e.named_children[0] if e.named_children else None, env, depth + 1)
         if t == "cast_expression":
-            return self.resolve_type(e.child_by_field_name("type"))
+            ct = e.child_by_field_name("type")
+            if ct is not None and ct.type in ("integral_type", "floating_point_type", "boolean_type"):
+                return "prim:" + _t(src, ct)
+            return self.resolve_type(ct)
         if t == "object_creation_expression":
             if any(c.type == "class_body" for c in e.children):
                 return None
@@ -784,6 +819,12 @@ class _Walker:
             return None
         if ty.type in ("integral_type", "floating_point_type", "boolean_type"):
             return "prim:" + _t(self.src, ty)
+        if ty.type == "array_type":
+            el = ty.child_by_field_name("element")
+            dims = ty.child_by_field_name("dimensions")
+            if el is not None:
+                base = _t(self.src, el).split("<")[0].rsplit(".", 1)[-1]
+                return "prim:" + base + (_t(self.src, dims).replace(" ", "") if dims is not None else "[]")
         r = self.resolve_type(ty)
         if r is None and ty.type in ("type_identifier", "generic_type", "scoped_type_identifier"):
             base = ty
@@ -850,7 +891,9 @@ class _Walker:
         if t == "catch_clause":
             for c in n.children:
                 if c.type == "catch_formal_parameter":
-                    env.vars[_t(src, c.child_by_field_name("name"))] = None
+                    ct = next((x for x in c.children if x.type == "catch_type"), None)
+                    kinds = [x for x in ct.named_children] if ct is not None else []
+                    env.vars[_t(src, c.child_by_field_name("name"))] = self.local_type(kinds[0]) if len(kinds) == 1 else None
         if t == "resource":
             nm = n.child_by_field_name("name")
             if nm is not None:

@@ -167,10 +167,20 @@ def _error_from_events(events: list[dict]) -> str:
     return ""
 
 
+# Lines the agent CLIs print on stderr on every run, which say nothing about why one failed
+_STDERR_BANNERS = ("Reading additional input from stdin...",)  # codex exec, when stdin is not a terminal
+
+
+def _stderr_note(stderr: str) -> str:
+    lines = [ln for ln in stderr.splitlines() if ln.strip() and ln.strip() not in _STDERR_BANNERS]
+    return "\n".join(lines).strip()[-2000:]
+
+
 def _failure(code: int, stderr: str, events: list[dict], timed_out: bool, timeout_s: int) -> RunResult:
+    """The CLI's own error event says why a run failed; stderr is the fallback, since it may hold only a banner or warnings."""
     if timed_out:
         return RunResult(False, f"agent run timed out after {timeout_s}s", code, events)
-    note = stderr.strip()[-2000:] or _error_from_events(events) or f"agent exited with code {code}"
+    note = _error_from_events(events) or _stderr_note(stderr) or f"agent exited with code {code}"
     return RunResult(False, note, code, events)
 
 
@@ -282,8 +292,7 @@ class CodexRunner:
         if timed_out or code != 0:
             return _failure(code, err, events, timed_out, timeout_s)
         if any(e.get("type") in ("turn.failed", "error") for e in events):
-            msg = next((str(e.get("message") or e.get("error") or "") for e in events if e.get("type") in ("turn.failed", "error")), "")
-            return RunResult(False, msg or "codex reported an error", code, events)
+            return RunResult(False, _error_from_events(events) or "codex reported an error", code, events)
         messages = [
             e["item"]["text"] for e in events
             if e.get("type") == "item.completed" and e.get("item", {}).get("type") == "agent_message"
