@@ -168,6 +168,11 @@ The environment variable `ALETHEORE_MCP_ALLOW` limits what the server may do. A 
 the default (`write,network`) instead of adding to it, and uploading evidence needs
 `write,network,external`. See [Tool permissions](src/README.md#tool-permissions) for the values.
 
+The MCP server is also listed on [Glama](https://glama.ai/mcp/servers/Aletheore/Aletheore), which shows
+its tools and their quality score.
+
+<a href="https://glama.ai/mcp/servers/Aletheore/Aletheore"><img src="https://glama.ai/mcp/servers/Aletheore/Aletheore/badges/score.svg" alt="Aletheore MCP server on Glama"></a>
+
 ## Check and undo what an agent changes
 
 Shield is a local safety net for AI-written changes in a Git repository. It makes no
