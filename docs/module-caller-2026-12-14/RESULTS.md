@@ -1,5 +1,7 @@
 # Python module-level calls get a `<module>` caller (2026-12-14)
 
+<!-- cspell:ignore scip -->
+
 Branch `feat/module-level-call-edges`, one commit on `origin/master` `7461c020` (which already holds the call-edge upgrades of #1640).
 
 ## What changed
@@ -13,7 +15,7 @@ classes still resolve through the symbol table. Nothing else changes: function b
 ## Measured (Python, against SCIP; `score_ours_calls.py`, same truth rules as `score_scip.py`)
 
 | | FastAPI before | FastAPI after | ERPNext before | ERPNext after |
-|---|---|---|---|---|
+| --- | --- | --- | --- | --- |
 | Call-site recall | 63.5% | **94.3%** | 89.6% | 89.8% |
 | Call sites outside any function | 18.1% | **99.9%** | 0.0% | 100% |
 | Call sites inside functions | 91.0% | 91.0% | 89.8% | 89.8% |
@@ -30,7 +32,7 @@ The scorer reproduces the earlier published numbers on the unchanged engine (Fas
 ## Effect on `aletheore usages` (branch of PR #1658, FastAPI, 30 homonym names, truth keeps references on `def` lines)
 
 | resolved list | edges before | with `<module>` |
-|---|---|---|
+| --- | --- | --- |
 | micro precision | 97.2% | 97.7% |
 | micro recall | 67.7% | **83.3%** |
 | call-recall | 76.6% | **94.3%** |
