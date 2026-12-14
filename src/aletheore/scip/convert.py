@@ -114,6 +114,32 @@ def _byte_col(lines: list[str] | None, line: int, col: int, encoding: int) -> in
     return byte
 
 
+def _followed_by_call(lines: list[str] | None, o: Occurrence, encoding: int) -> bool:
+    """True when the source after the occurrence reads as a call: `(`, optionally after generic arguments (`<..>` or
+    turbofish `::<..>`). A function named but not called (a vtable entry, a callback argument) is a dependency, not an
+    edge. When the line cannot be read the answer is True: the compiler already resolved the reference."""
+    if lines is None or o.end_line != o.line or o.line >= len(lines):
+        return True
+    raw = lines[o.line].rstrip("\r").encode("utf-8")
+    end = _byte_col(lines, o.line, o.end_col, encoding)
+    if end > len(raw):
+        return True
+    rest = raw[end:].decode("utf-8", "ignore").lstrip()
+    if rest.startswith("::<"):
+        rest = rest[2:]
+    if rest.startswith("<"):
+        depth = 0
+        for i, ch in enumerate(rest):
+            depth += ch == "<"
+            depth -= ch == ">"
+            if depth == 0:
+                rest = rest[i + 1 :].lstrip()
+                break
+        else:
+            return False
+    return rest.startswith("(")
+
+
 def convert_index(index: ScipIndex, repo: Path, accepted: set[str] | None = None) -> ConvertResult:
     result = ConvertResult()
     kinds = {s.symbol: s.kind for d in index.documents for s in d.symbols}
@@ -155,7 +181,7 @@ def _convert_document(d: Document, kinds: dict[str, int], definitions: dict[str,
         site = (o.line + 1, _byte_col(lines, o.line, o.col, d.position_encoding))
         local = o.symbol.startswith("local ") or kind in _NOT_A_TARGET_KINDS
         refs[site] = (target[0], qualified_name(o.symbol), target[1] + 1) if target is not None and not local else None
-        if not _is_callable(o.symbol, kind):
+        if not _is_callable(o.symbol, kind) or not _followed_by_call(lines, o, d.position_encoding):
             continue
         result.call_sites += 1
         if target is None:

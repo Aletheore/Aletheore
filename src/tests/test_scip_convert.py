@@ -15,7 +15,7 @@ def _idx(*docs, external=()):
 
 
 def _two_files(tmp_path):
-    (tmp_path / "a.ts").write_text("function foo() {\n  new Svc().bar();\n}\n")
+    (tmp_path / "a.ts").write_text("function foo() {\n    new Svc().bar(); lodash();\n}\n")
     (tmp_path / "b.ts").write_text("class Svc {\n  bar() {}\n}\n")
 
 
@@ -53,7 +53,7 @@ def test_kind_unset_method_uses_descriptor_suffix(tmp_path):
 def test_reference_to_symbol_outside_repo_counts_external(tmp_path):
     _two_files(tmp_path)
     ext = PKG + "node_modules/`lib`/lodash()."
-    idx = _idx(doc("a.ts", [occ(0, 9, 12, FOO, ROLE_DEFINITION, enclosing=(0, 0, 2, 1)), occ(1, 2, 8, ext)], [sym(FOO, FUNCTION)]), external=[sym(ext, FUNCTION)])
+    idx = _idx(doc("a.ts", [occ(0, 9, 12, FOO, ROLE_DEFINITION, enclosing=(0, 0, 2, 1)), occ(1, 21, 27, ext)], [sym(FOO, FUNCTION)]), external=[sym(ext, FUNCTION)])
     r = convert_index(idx, tmp_path)
     assert (len(r.edges), r.external, r.unresolved, r.call_sites) == (0, 1, 0, 1)
 
@@ -122,5 +122,34 @@ def test_references_index_records_every_resolved_site_whatever_the_kind(tmp_path
 def test_references_index_marks_symbols_defined_outside_the_repo_as_none(tmp_path):
     _two_files(tmp_path)
     ext = PKG + "node_modules/`lib`/lodash()."
-    idx = _idx(doc("a.ts", [occ(1, 2, 8, ext)], []))
-    assert convert_index(idx, tmp_path).references["a.ts"][(2, 2)] is None
+    idx = _idx(doc("a.ts", [occ(1, 21, 27, ext)], []))
+    assert convert_index(idx, tmp_path).references["a.ts"][(2, 21)] is None
+
+
+def _src_edges(tmp_path, a_line: str):
+    (tmp_path / "a.ts").write_text(f"function foo() {{\n{a_line}\n}}\n")
+    (tmp_path / "b.ts").write_text("class Svc {\n  bar() {}\n}\n")
+    col = a_line.index("bar")
+    a = doc("a.ts", [occ(0, 9, 12, FOO, ROLE_DEFINITION, enclosing=(0, 0, 2, 1)), occ(1, col, col + 3, BAR)], [sym(FOO, FUNCTION)])
+    b = doc("b.ts", [occ(1, 2, 5, BAR, ROLE_DEFINITION, enclosing=(1, 2, 1, 10))], [sym(BAR, METHOD)])
+    return convert_index(_idx(a, b), tmp_path).edges
+
+
+def test_function_reference_not_followed_by_a_call_is_not_an_edge(tmp_path):
+    # a function passed as a value (a vtable entry, a callback) depends on its target but does not call it here
+    assert _src_edges(tmp_path, "  table = { run: bar, other: 1 };") == set()
+
+
+def test_call_with_generic_arguments_is_an_edge(tmp_path):
+    assert len(_src_edges(tmp_path, "  bar<Map<string, number>>(x);")) == 1
+    assert len(_src_edges(tmp_path, "  bar::<Vec<u8>>(x);")) == 1
+
+
+def test_call_with_space_before_parenthesis_is_an_edge(tmp_path):
+    assert len(_src_edges(tmp_path, "  bar (x);")) == 1
+
+
+def test_reference_whose_line_text_is_unavailable_is_kept(tmp_path):
+    # no source file to check: the syntactic filter cannot say, so the compiler-resolved edge stands
+    r = convert_index(_a_calls_bar(), tmp_path)
+    assert len(r.edges) == 1
