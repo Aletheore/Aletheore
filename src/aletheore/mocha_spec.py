@@ -19,6 +19,7 @@ from pathlib import Path
 DEFAULT_SPEC_PATH = re.compile(r"^(?:(?P<package>.+)/)?test/[^/.][^/]*\.(?P<extension>js|cjs|mjs)$")
 _EXTENSIONS = frozenset({"js", "cjs", "mjs"})
 
+_OPERATOR = re.compile(r"[();<>|&]+")
 _MOCHA = {"mocha", "_mocha", "mocha.js"}
 # Commands that start the program named after them. `npm run mocha` is not one: it names a script, read on its own.
 _LAUNCHERS = {"npx", "bunx", "yarn", "pnpm", "node", "nyc", "c8", "cross-env", "env"}
@@ -49,15 +50,16 @@ def _commands(script: str) -> list[list[str]]:
     redirected = False
     try:
         for token in lexer:
-            if token[0] in "<>":
+            if not _OPERATOR.fullmatch(token):  # an argument, which may be empty or quoted
+                if not redirected:
+                    commands[-1].append(token)
+            elif token[0] in "<>":
                 if commands[-1] and commands[-1][-1].isdigit():
                     commands[-1].pop()  # the "2" of `2>&1`
                 redirected = True
-            elif token[0] in "&|;()":
+            else:
                 commands.append([])
                 redirected = False
-            elif not redirected:
-                commands[-1].append(token)
     except ValueError:
         return []
     return commands

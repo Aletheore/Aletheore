@@ -641,6 +641,7 @@ def _package_json(root: Path, where: str, **content: object) -> None:
     "mocha --spec=test --timeout 5000",
     "mocha -R ./reporter.js --grep a/b --exit 2>&1 | tee out/log.txt",  # option values and redirections are not specs
     "cross-env NODE_ENV=test node --inspect node_modules/mocha/bin/mocha.js",
+    "mocha --grep ''",  # an empty quoted argument
 ])
 def test_a_package_whose_script_runs_mocha_on_its_default_folder_collects_test_js(tmp_path: Path, command: str):
     from aletheore.tests_for import collected_test_rule
@@ -669,6 +670,8 @@ def test_a_package_whose_script_runs_mocha_on_its_default_folder_collects_test_j
     "npm run -s mocha",
     "echo mocha",
     "echo 'run && mocha'",
+    "mocha --grep '(slow)' unit/a.js",  # a quoted argument that starts like a shell operator is still an argument
+    "echo '' mocha",
     "mocha 'unbalanced",
 ])
 def test_test_js_is_not_a_test_when_no_script_runs_mocha_on_its_default_folder(tmp_path: Path, command: str):
