@@ -57,7 +57,7 @@ def pick_definition(candidates: list, callee_line: int):
 
 
 def resolved_callers(
-    call_graph: dict, definitions: list[tuple[str, str, int, int]], *, name: str | None = None
+    call_graph: dict, definitions: list[tuple[str, str, int, int]], *, name: str | None = None, edges: list[dict] | None = None
 ) -> dict[tuple[str, int], list[ResolvedSite]]:
     """Call sites per definition, keyed (path, start_line). `definitions` are rows (path, kind, start, end) for one
     symbol name.
@@ -67,12 +67,13 @@ def resolved_callers(
     annotation above it), and the callee's own name is the symbol's name. A class is also the target of the
     constructor edges of its own name (`Cache.__init__`). An edge with no callee line falls back to the name alone,
     and only when exactly one definition in the file carries it, so a homonym is never guessed at. A call inside the
-    definition's own range (recursion) is not a usage."""
+    definition's own range (recursion) is not a usage. `edges` are stored-edge dicts already read from somewhere else (the
+    index); without them the graph's own stored edges are decoded."""
     out: dict[tuple[str, int], list[ResolvedSite]] = {(p, s): [] for p, _k, s, _e in definitions}
     by_file: dict[str, list[tuple[int, int, str]]] = {}
     for path, kind, start, end in definitions:
         by_file.setdefault(path, []).append((start, end, kind))
-    for edge in stored_edges(call_graph or {}):
+    for edge in (edges if edges is not None else stored_edges(call_graph or {})):
         target = edge["callee_file"]
         candidates = by_file.get(target)
         if not candidates:
