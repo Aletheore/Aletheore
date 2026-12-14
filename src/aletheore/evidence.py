@@ -57,7 +57,7 @@ from aletheore.static_analysis import check_static_analysis as run_static_analys
 from aletheore.toon_encoding import ToonEncodingError, to_toon
 from aletheore.vulnerabilities import check_vulnerabilities as check_dependency_vulnerabilities
 
-EVIDENCE_VERSION = "0.11.0"
+EVIDENCE_VERSION = "0.12.0"
 
 # Earlier (major, minor) versions this build still reads, keyed by its own (major, minor).
 # A minor goes here only when the bump added optional keys and nothing else: 0.10.0 added the optional
@@ -69,6 +69,7 @@ _READABLE_EARLIER_MINORS: dict[tuple[int, int], frozenset[tuple[int, int]]] = {
     (0, 9): frozenset({(0, 8)}),
     (0, 10): frozenset({(0, 9), (0, 8)}),
     (0, 11): frozenset({(0, 10), (0, 9), (0, 8)}),
+    (0, 12): frozenset({(0, 11), (0, 10), (0, 9), (0, 8)}),
 }
 
 
@@ -654,7 +655,14 @@ def scan_repository(
     monorepo = detect_monorepo(repo_path)
     database = detect_database(repo_path)
     infrastructure = detect_infrastructure(repo_path)
+    from aletheore.scanner.terraform_refs import detect_terraform_references
+    infrastructure["terraform_references"] = detect_terraform_references(repo_path, ignored_paths)
     environment_variables = detect_environment_variables(repo_path)
+    from aletheore.scanner.env_reads import detect_env_reads
+    environment_variables.update(detect_env_reads(repo_path, ignored_paths))
+    from aletheore.scanner.config_declarations import detect_declarations, join_configuration
+    environment_variables.update(detect_declarations(repo_path, ignored_paths))
+    environment_variables["matches"] = join_configuration(environment_variables["reads"], environment_variables["declaration_sites"])
 
     # The hosted worker's own cache (env var) takes priority when set; a
     # plain local `aletheore scan` has no such env var, so it falls back to

@@ -1072,6 +1072,7 @@ _QUERY_TARGET_HINTS = {
     "evidence-for-dependency": "an import or package name, e.g. flask",
     "ast-pattern": "a tree-sitter query",
     "observed": "'METHOD /path' (a template or a concrete path), a function name, or FILE:NAME; omit for the whole picture",
+    "environment-variables": "an exact setting name; omit for all settings",
 }
 
 

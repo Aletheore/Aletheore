@@ -213,15 +213,16 @@ AIR_JSON_SCHEMA: dict = {
                         "schema": _SCHEMA_MAP,
                     }
                 ),
-                "infrastructure": _obj(
+                "infrastructure": _with_optional(_obj(
                     {
                         "docker_compose_services": _ANY_LIST,
                         "kubernetes_manifests": _ANY_LIST,
                         "terraform_files": _ANY_LIST,
                         "helm_charts": _ANY_LIST,
+                        "terraform_references": _ANY_OBJECT,
                     }
-                ),
-                "environment_variables": _obj({"declared": _ANY_LIST}),
+                ), "terraform_references"),
+                "environment_variables": _with_optional(_obj({"declared": _ANY_LIST, "reads": _ANY_LIST, "read_coverage": _ANY_OBJECT, "declaration_sites": _ANY_LIST, "declaration_coverage": _ANY_OBJECT, "matches": _ANY_LIST}), "reads", "read_coverage", "declaration_sites", "declaration_coverage", "matches"),
                 "modules": _arr(_MODULE),
                 "dependency_graph": _obj({"nodes": _ANY_LIST, "edges": _ANY_LIST}),
                 "unparseable_files": _ANY_LIST,

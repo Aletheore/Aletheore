@@ -439,8 +439,8 @@ _QUERY_TOOL_DESCRIPTIONS = {
     "dead-code": "Candidates for unreferenced functions/classes and unused dependencies; verify runtime usage. Takes no target.",
     "hotspots": "Files with the most git churn/co-change activity. Takes no target.",
     "database": "Detected database usage - ORMs, connection strings, migrations. Takes no target.",
-    "infrastructure": "Detected infrastructure config - Docker, CI, IaC files. Takes no target.",
-    "environment-variables": "Environment variables referenced in the codebase. Takes no target.",
+    "infrastructure": "Infrastructure config and Terraform references. Takes no target.",
+    "environment-variables": "Config reads and declarations, names only. target: exact name (optional).",
     "error-handling": "Where the code defines, raises and catches errors: error types, raise or throw sites "
     "and catch handlers (file and line), plus per-type counts. Python, C/C++, JS/TS, Java, C#, PHP, Kotlin, "
     "Ruby, Swift, Go and Rust. Takes no target.",
@@ -720,7 +720,7 @@ def _register_query_wrapper_tools(mcp_instance: MCPServer, repo_path: Path, only
     # mandatory for ownership) meant the wrapper generated a zero-argument tool(),
     # so an MCP caller could never pass a target at all, even though the
     # underlying query already supported one.
-    optional_target_kinds = {"ownership"}
+    optional_target_kinds = {"ownership", "environment-variables"}
 
     # Read once, when the server is built, so every call this session uses
     # the same budget rather than re-reading the env on every tool call.
