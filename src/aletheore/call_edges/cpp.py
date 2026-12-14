@@ -18,6 +18,17 @@ _SEQ = {"vector", "array", "list", "deque", "set", "unordered_set", "span", "ini
 _SMART = {"unique_ptr", "shared_ptr", "weak_ptr", "optional", "reference_wrapper"}
 
 
+def _flat_qual(src: bytes, n: Node):
+    """`a::B::m` parses as qualified_identifier(a, qualified_identifier(B, m)): -> ("a::B", m node)."""
+    parts = []
+    while n is not None and n.type == "qualified_identifier":
+        sc = n.child_by_field_name("scope")
+        if sc is not None:
+            parts.append(_t(src, sc).replace(" ", "").split("<")[0] if sc.type != "template_type" else _t(src, sc.child_by_field_name("name")))
+        n = n.child_by_field_name("name")
+    return "::".join(parts), n
+
+
 def _t(src: bytes, n: Node) -> str:
     return src[n.start_byte:n.end_byte].decode(errors="ignore")
 
@@ -120,6 +131,10 @@ def extract_cpp(repo: Path, graph: CallGraph) -> None:
         f = _File(path.relative_to(repo).as_posix(), src, root)
         ctx.files.append(f)
         ctx.index_scope(f, root, "", None)
+    # out-of-line `X::m() {}` definitions can sit in a file read before the one declaring class X
+    ctx.deferring = False
+    for f_, n_, ns_, def_ in ctx.deferred:
+        ctx.index_function(f_, n_, ns_, None, def_)
     ctx.finish()
     for f in ctx.files:
         w = _Walker(ctx, f)
@@ -132,6 +147,8 @@ class _Ctx:
         self.files: list[_File] = []
         self.classes: dict[str, _Cls] = {}
         self.free: dict[str, list[_Fn]] = {}        # fqn -> overloads
+        self.deferring = True
+        self.deferred: list = []
         self.macros: set[str] = set()
         self.macro_bodies: dict[str, tuple[set[str], str]] = {}
 
@@ -229,6 +246,9 @@ class _Ctx:
             if nm is None:
                 return
             scope_txt = _t(src, scope).split("<")[0] if scope is not None else ""
+            if self.deferring and scope_txt:
+                self.deferred.append((f, n, ns, is_def))
+                return
             owner_fqn = None
             for cand in self.ns_candidates(ns, scope_txt):
                 if cand in self.classes:
@@ -665,14 +685,14 @@ class _Walker:
                         break
             return _choose(cands, nargs) if cands else None
         if fn.type == "qualified_identifier":
-            scope = fn.child_by_field_name("scope")
-            nm = fn.child_by_field_name("name")
+            scope_txt, nm = _flat_qual(src, fn)
             if nm is None:
                 return None
             if nm.type == "template_function":
                 nm = nm.child_by_field_name("name") or nm
             name = _t(src, nm)
-            scope_txt = _t(src, scope).replace(" ", "").split("<")[0] if scope is not None else ""
+            if fn.child_by_field_name("scope") is None:
+                scope_txt = ""
             cfq = self.lookup_class(scope_txt, ns, cls) if scope_txt else None
             if cfq is not None:
                 return _choose([m for m in self.ctx.method_candidates(cfq, name) if m.static or True], nargs)
@@ -722,7 +742,7 @@ class _Walker:
         if fn.type == "identifier":
             name_n = fn
         elif fn.type == "qualified_identifier":
-            name_n = fn.child_by_field_name("name")
+            name_n = _flat_qual(self.src, fn)[1]
             if name_n is not None and name_n.type == "template_function":
                 name_n = name_n.child_by_field_name("name")
         else:

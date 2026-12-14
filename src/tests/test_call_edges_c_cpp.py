@@ -122,3 +122,12 @@ def test_cpp_smart_pointer_params_range_for_and_local_lambdas(tmp_path):
     )
     g = _graph(tmp_path, "cpp", {"a.cpp": src})
     assert sorted((e.callee, e.line) for e in g.edges) == [("D::hash", 7), ("D::hash", 8), ("is_space", 6)]
+
+
+def test_cpp_namespace_qualified_static_call_and_out_of_line_defs_in_earlier_file(tmp_path):
+    g = _graph(tmp_path, "cpp", {
+        "a-inl.h": "#include \"b.h\"\nnamespace sp { namespace d {\nR &R::instance() { static R r; return r; }\nvoid R::sd() {}\n} }\n",
+        "b.h": "namespace sp { namespace d {\nclass R { public: static R &instance(); void sd(); };\n} }\n",
+        "m.cpp": "#include \"b.h\"\nnamespace sp { void s() { d::R::instance().sd(); } }\n",
+    })
+    assert sorted((e.callee, e.callee_file, e.callee_line) for e in g.edges) == [("R::instance", "a-inl.h", 3), ("R::sd", "a-inl.h", 4)]
