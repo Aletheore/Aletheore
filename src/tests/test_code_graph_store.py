@@ -1,3 +1,4 @@
+import json
 import sqlite3
 import threading
 from pathlib import Path
@@ -176,3 +177,63 @@ def test_edges_from_a_caller_that_is_not_a_symbol_do_not_duplicate_or_survive_de
     assert store.counts()["edges"] == 1
     store.apply(CodeGraphRows(), META)
     assert store.counts()["edges"] == 0 and store.edges_by_language() == {}
+
+
+def test_read_only_open_never_writes_and_refuses_a_different_schema(tmp_path: Path):
+    db = default_code_graph_path(tmp_path)
+    w = SQLiteCodeGraphStore(db)
+    w.apply(rows(), META)
+    w.close()
+    before = db.read_bytes()
+    r = SQLiteCodeGraphStore(db, read_only=True)
+    assert r.counts()["edges"] == 1
+    r.close()
+    assert db.read_bytes() == before
+    con = sqlite3.connect(db)
+    con.execute("UPDATE code_meta SET value = '99' WHERE key = 'schema_version'")
+    con.commit()
+    con.close()
+    from aletheore.code_graph.store import CodeGraphUnavailable
+
+    with pytest.raises(CodeGraphUnavailable):
+        SQLiteCodeGraphStore(db, read_only=True)
+    db.chmod(0o444)
+    try:
+        with pytest.raises(CodeGraphUnavailable):
+            SQLiteCodeGraphStore(tmp_path / "missing.db", read_only=True)
+    finally:
+        db.chmod(0o644)
+
+
+def test_snapshot_reads_one_graph_while_a_scan_commits(tmp_path: Path):
+    db = default_code_graph_path(tmp_path)
+    w = SQLiteCodeGraphStore(db)
+    w.apply(rows(), META)
+    r = SQLiteCodeGraphStore(db, read_only=True)
+    with r.snapshot():
+        n = r.counts()["symbols"]
+        t = threading.Thread(target=lambda: SQLiteCodeGraphStore(db).apply(
+            CodeGraphRows({"z.py": ("python", "z")}, [sym("z.py", "z")], []), META))
+        t.start()
+        t.join(timeout=0.5)  # the writer waits for the reader, so the reader never sees half of it
+        assert r.counts()["symbols"] == n
+    t.join()
+    assert r.counts()["symbols"] == 1
+
+
+def test_file_signals_use_the_most_recently_synced_branch_and_sort_owners(tmp_path: Path):
+    from aletheore.git_intel.sqlite_store import SQLiteRepoGraphStore
+
+    db = default_code_graph_path(tmp_path)
+    g = SQLiteRepoGraphStore(db)
+    c = g._conn
+    c.execute("INSERT INTO sync_state VALUES ('r','old','s','2026-01-01')")
+    c.execute("INSERT INTO sync_state VALUES ('r','main','s','2026-12-01')")
+    own = lambda d: json.dumps({e: {"names": [e], "commit_count": n} for e, n in d.items()})  # noqa: E731
+    c.execute("INSERT INTO file_churn VALUES ('r','old','a.py',99,'[]','{}',?)", (own({"x@x": 99}),))
+    c.execute("INSERT INTO file_churn VALUES ('r','main','a.py',5,'[]','{}',?)", (own({"b@x": 1, "a@x": 4}),))
+    c.commit()
+    g.close()
+    s = SQLiteCodeGraphStore(db)
+    sig = s.file_signals("a.py")
+    assert sig["churn_count"] == 5 and [o["email"] for o in sig["owners"]] == ["a@x", "b@x"]

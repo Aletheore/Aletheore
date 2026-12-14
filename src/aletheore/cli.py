@@ -3916,17 +3916,18 @@ def usages(
 def _open_code_graph(repo: Path):
     """(store, freshness) for the repo's code graph index, or a one-line error and exit 1."""
     from aletheore.code_graph import queries
-    from aletheore.code_graph.store import SQLiteCodeGraphStore, default_code_graph_path
+    from aletheore.code_graph.store import CodeGraphUnavailable, SQLiteCodeGraphStore, default_code_graph_path
 
     if not repo.is_dir():
         print(f"error: path is not a directory: {repo}", file=sys.stderr)
         raise typer.Exit(code=1)
-    db = default_code_graph_path(repo)
-    store = SQLiteCodeGraphStore(db) if db.exists() else None
-    if store is None or store.meta() is None:
-        if store is not None:
+    try:
+        store = SQLiteCodeGraphStore(default_code_graph_path(repo), read_only=True)
+        if store.meta() is None:
             store.close()
-        print("error: no code graph index; run 'aletheore scan' first", file=sys.stderr)
+            raise CodeGraphUnavailable("no code graph index")
+    except CodeGraphUnavailable as exc:
+        print(f"error: {exc}; run 'aletheore scan' first", file=sys.stderr)
         raise typer.Exit(code=1)
     try:
         evidence = load_evidence(repo)
@@ -3938,11 +3939,11 @@ def _open_code_graph(repo: Path):
     return store
 
 
-def _one_symbol(store, selector: str):
+def _one_symbol(store, selector: str, repo: Path | None = None):
     from aletheore.code_graph import queries
 
     try:
-        found = queries.resolve_selector(store, selector)
+        found = queries.resolve_selector(store, selector, str(repo) if repo else None)
     except queries.GraphQueryError as exc:
         print(f"error: {exc}", file=sys.stderr)
         raise typer.Exit(code=1)
@@ -3970,7 +3971,8 @@ def explain(
     repo = Path(_resolve_path(path, path_option)).resolve()
     store = _open_code_graph(repo)
     try:
-        data = queries.explain(store, _one_symbol(store, symbol))
+        with store.snapshot():
+            data = queries.explain(store, _one_symbol(store, symbol, repo))
     finally:
         store.close()
     if as_json:
@@ -3988,7 +3990,7 @@ def explain(
             print(f"  ... {block['left_out']} more")
     print("\nTests reaching it: " + (", ".join(data["tests"]) if data["tests"] else "none found within two calls"))
     if data["signals"]:
-        owners = ", ".join(list(data["signals"]["owners"])[:3])
+        owners = ", ".join(o["email"] for o in data["signals"]["owners"][:3])
         print(f"File churn: {data['signals']['churn_count']} changes" + (f"; owners: {owners}" if owners else ""))
     if data["note"]:
         print(f"\nNote: {data['note']}")
@@ -4009,15 +4011,16 @@ def path(
     repo = Path(_resolve_path(repo_path, path_option)).resolve()
     store = _open_code_graph(repo)
     try:
-        a, b = _one_symbol(store, source), _one_symbol(store, target)
-        data = queries.find_path(store, a.id, b.id, any_direction=any_direction, max_hops=max_hops)
+        with store.snapshot():
+            a, b = _one_symbol(store, source, repo), _one_symbol(store, target, repo)
+            data = queries.find_path(store, a.id, b.id, any_direction=any_direction, max_hops=max_hops)
     finally:
         store.close()
     if as_json:
         typer.echo(json.dumps(data, ensure_ascii=False))
         return
     if not data["found"]:
-        print(f"No path from {a.id} to {b.id} within {max_hops} calls ({data['searched']} symbols searched).")
+        print(f"No path from {a.id} to {b.id} within {max_hops} calls ({data['searched']} edges searched).")
         return
     print(f"{a.id} -> {b.id}: {len(data['hops'])} call(s)")
     for h in data["hops"]:
@@ -4045,8 +4048,9 @@ def neighbors(
     repo = Path(_resolve_path(path, path_option)).resolve()
     store = _open_code_graph(repo)
     try:
-        sy = _one_symbol(store, symbol)
-        data = queries.neighbors(store, sy.id, depth, "up" if up else "down" if down else "both")
+        with store.snapshot():
+            sy = _one_symbol(store, symbol, repo)
+            data = queries.neighbors(store, sy.id, depth, "up" if up else "down" if down else "both")
     finally:
         store.close()
     if as_json:

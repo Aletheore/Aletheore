@@ -65,7 +65,7 @@ def test_path_with_a_cycle_terminates(tmp_path):
 def test_no_path_reports_searched_count_not_an_error(tmp_path):
     st = chain(tmp_path)
     r = queries.find_path(st, "c.py::c", "a.py::a")
-    assert r == {"found": False, "src": "c.py::c", "dst": "a.py::a", "hops": [], "weakest": None, "searched": 1}
+    assert r == {"found": False, "src": "c.py::c", "dst": "a.py::a", "hops": [], "weakest": None, "searched": 0}
 
 
 def test_search_fetches_frontier_batches_not_the_whole_graph(tmp_path):
@@ -157,3 +157,14 @@ def test_freshness_flags_a_commit_or_edit_made_after_the_scan(tmp_path):
     assert queries.freshness(st, ev, tmp_path)["stale"] is True
     run("commit", "-qam", "two")
     assert "commit" in queries.freshness(st, ev, tmp_path)["reason"]
+
+
+def test_searched_counts_edges_examined(tmp_path):
+    st = chain(tmp_path)
+    assert queries.find_path(st, "a.py::a", "c.py::c")["searched"] == 4
+
+
+def test_absolute_file_selector_resolves_against_the_repo(tmp_path):
+    st = make(tmp_path, [S("pkg/a.py", "get"), S("pkg/b.py", "get")], [])
+    assert [s.id for s in queries.resolve_selector(st, "C:\\repo\\pkg\\a.py:get", repo="C:\\repo")] == ["pkg/a.py::get"]
+    assert [s.id for s in queries.resolve_selector(st, "/work/r/pkg/b.py:get", repo="/work/r")] == ["pkg/b.py::get"]

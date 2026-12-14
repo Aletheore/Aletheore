@@ -22,7 +22,7 @@ def _path_of(symbol_id: str) -> str:
     return symbol_id.split("::", 1)[0]
 
 
-def resolve_selector(store: CodeGraphStore, selector: str) -> list[SymbolRow]:
+def resolve_selector(store: CodeGraphStore, selector: str, repo: str | None = None) -> list[SymbolRow]:
     """Every stored symbol a selector names: `path::Qualified.name`, `name`, `Class.name`, `file:name`. An ambiguous
     selector returns all its definitions; the caller decides what to do, nothing is picked here."""
     exact = store.symbol(selector)
@@ -35,6 +35,10 @@ def resolve_selector(store: CodeGraphStore, selector: str) -> list[SymbolRow]:
     found = store.symbols_named(name)
     if file:
         file = file.replace("\\", "/").removeprefix("./")
+        if repo:
+            root = str(repo).replace("\\", "/").rstrip("/")
+            if file.lower().startswith(root.lower() + "/"):
+                file = file[len(root) + 1:]
         found = [s for s in found if s.path == file or s.path.endswith("/" + file)]
     if qualifier:
         found = [s for s in found if s.qualname == f"{qualifier}.{name}" or s.qualname.endswith(f".{qualifier}.{name}")]
@@ -51,6 +55,7 @@ def _hop(e: EdgeRow) -> dict:
 
 def find_path(store: CodeGraphStore, src: str, dst: str, *, any_direction: bool = False, max_hops: int = 12) -> dict:
     """Fewest hops from `src` to `dst`; among equal lengths, the path whose weakest hop is strongest, then the smaller ids."""
+    examined = 0
     depth = {src: 0}
     best = {src: 99}            # weakest-hop rank of the best path to a node
     parent: dict[str, tuple[str, EdgeRow]] = {}
@@ -58,9 +63,12 @@ def find_path(store: CodeGraphStore, src: str, dst: str, *, any_direction: bool 
     level = 0
     while frontier and dst not in depth and level < max_hops:
         edges = store.edges_from(frontier)
+        examined += len(edges)
         steps = [(e.src_id, e.dst_id, e) for e in edges if e.dst_id]
         if any_direction:
-            steps += [(e.dst_id, e.src_id, e) for e in store.edges_to(frontier) if e.dst_id]
+            back = store.edges_to(frontier)
+            examined += len(back)
+            steps += [(e.dst_id, e.src_id, e) for e in back if e.dst_id]
         nxt: set[str] = set()
         for a, b, e in sorted(steps, key=lambda t: (t[0], t[1] or "", t[2].line)):
             rank = min(best[a], _RANK.get(e.confidence, 0))
@@ -72,9 +80,9 @@ def find_path(store: CodeGraphStore, src: str, dst: str, *, any_direction: bool 
         frontier = sorted(nxt)
         level += 1
     if dst not in depth:
-        return {"found": False, "src": src, "dst": dst, "hops": [], "weakest": None, "searched": len(depth)}
+        return {"found": False, "src": src, "dst": dst, "hops": [], "weakest": None, "searched": examined}
     if src == dst:
-        return {"found": True, "src": src, "dst": dst, "hops": [], "weakest": None, "searched": 1}
+        return {"found": True, "src": src, "dst": dst, "hops": [], "weakest": None, "searched": examined}
     hops: list[dict] = []
     node = dst
     while node != src:
@@ -85,7 +93,7 @@ def find_path(store: CodeGraphStore, src: str, dst: str, *, any_direction: bool 
         node = a
     hops.reverse()
     weakest = min(hops, key=lambda h: _RANK.get(h["confidence"], 0))
-    return {"found": True, "src": src, "dst": dst, "hops": hops, "weakest": weakest, "searched": len(depth)}
+    return {"found": True, "src": src, "dst": dst, "hops": hops, "weakest": weakest, "searched": examined}
 
 
 def _summary(edges: list[EdgeRow], other: str, limit: int = 20) -> dict:

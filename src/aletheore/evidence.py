@@ -991,11 +991,12 @@ def scan_repository(
     report("Done")
 
     scanned_at = datetime.now(timezone.utc).isoformat()
+    state = scan_state(repo_path)
     if uncapped_graph is not None:
         from aletheore.code_graph.refresh import refresh_code_graph
 
         # stamped with the evidence's own scan time, so a long scan does not make a fresh index look old
-        refresh_code_graph(repo_path, modules, uncapped_graph, scanned_at, EVIDENCE_VERSION)
+        refresh_code_graph(repo_path, modules, uncapped_graph, scanned_at, EVIDENCE_VERSION, state.get("commit"))
 
     return {
         "aletheore_version": EVIDENCE_VERSION,
@@ -1006,7 +1007,7 @@ def scan_repository(
         "config_warnings": config_warnings,
         "scanned_at": scanned_at,
         # The commit this scan describes and whether the working tree had edits on top of it.
-        "scan_state": scan_state(repo_path),
+        "scan_state": state,
         "repo_path": str(repo_path),
         "repository": {
             "languages": languages,
