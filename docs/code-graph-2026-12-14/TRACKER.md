@@ -3,6 +3,8 @@
 Single place that says where the move to the index stands. Updated in the same change as the work it records.
 Last updated: 2026-12-14.
 
+<!-- cspell:ignore isinstance -->
+
 **The direction:** `aletheore scan` writes everything graph-shaped to `.aletheore/graph.db`; commands read the index;
 `air.json` shrinks to what is not graph-shaped, and finally loses its call-graph part. Until a consumer has moved, it
 keeps reading `air.json` and nothing about its output changes. Every move is gated: before and after outputs compared
