@@ -107,3 +107,18 @@ def test_a_preprocessor_conditional_in_the_middle_of_an_expression_keeps_the_fun
 def test_cpp_function_like_macro_calls_link_to_the_functions_in_the_body(tmp_path):
     g = _graph(tmp_path, "cpp", {"a.cpp": "#define MAC(x) real(x)\nint real(int x) { return x; }\nint f() { return MAC(2); }\n"})
     assert [(e.caller, e.callee, e.confidence) for e in g.edges] == [("f", "real", "inferred")]
+
+
+def test_cpp_smart_pointer_params_range_for_and_local_lambdas(tmp_path):
+    src = (
+        "#include <memory>\n#include <vector>\n"
+        "struct D { int hash() const { return 1; } };\n"
+        "int f(std::shared_ptr<D> d, std::vector<D>& vs) {\n"
+        "  auto is_space = [](int x) -> bool { return true; };\n"
+        "  if (is_space(3)) {}\n"
+        "  d->hash();\n"
+        "  for (auto& kv : vs) { kv.hash(); }\n"
+        "  return 0;\n}\n"
+    )
+    g = _graph(tmp_path, "cpp", {"a.cpp": src})
+    assert sorted((e.callee, e.line) for e in g.edges) == [("D::hash", 7), ("D::hash", 8), ("is_space", 6)]

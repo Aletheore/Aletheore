@@ -162,6 +162,22 @@ def _blank_conditionals(src: bytes, first_branch_only: bool) -> bytes:
     return b"\n".join(out)
 
 
+_BARE_MACRO_LINE = _re.compile(rb"^[ \t]*[A-Z][A-Z0-9_]{2,}(?:\([^;{}]*\))?[ \t]*(?://.*|/\*.*\*/)?$")
+
+
+def _blank_bare_macro_lines(src: bytes) -> bytes:
+    """`CXXOPTS_DIAGNOSTIC_PUSH` / `MY_WARNING("x")` alone on a line, with no semicolon: a statement-like macro the grammar
+    cannot place. Blanked (same length) when the line is not inside a multi-line macro definition."""
+    out, cont = [], False
+    for line in src.split(b"\n"):
+        if not cont and _BARE_MACRO_LINE.match(line) and not line.lstrip().startswith(b"#"):
+            out.append(b" " * len(line))
+        else:
+            out.append(line)
+        cont = line.rstrip().endswith(b"\\")
+    return b"\n".join(out)
+
+
 def parse_with_conditional_repair(parser, src: bytes, type_macros=None):
     """(source, root): the file as it is, or a repaired reading when that parses with fewer errors. Repairs: macro
     arguments that are types become identifiers; conditional directives are blanked (all branches or the first)."""
@@ -178,11 +194,21 @@ def parse_with_conditional_repair(parser, src: bytes, type_macros=None):
             if errs < best:
                 best_src, best_root, best = typed, troot, errs
             bases.append(typed)
-    if best == 0 or b"#" not in src:
+    if best == 0:
         return best_src, best_root
     for base in bases[::-1]:
         for first_only in (False, True):
             variant = _blank_conditionals(base, first_only)
+            vroot = parser.parse(variant).root_node
+            errs = _error_count(vroot) if vroot.has_error else 0
+            if errs < best:
+                best_src, best_root, best = variant, vroot, errs
+            if best == 0:
+                return best_src, best_root
+    # statement-like macros on their own line, tried on the best reading so far and on the original
+    for base in (best_src, src):
+        for first_only in (None, False, True):
+            variant = _blank_bare_macro_lines(base if first_only is None else _blank_conditionals(base, first_only))
             vroot = parser.parse(variant).root_node
             errs = _error_count(vroot) if vroot.has_error else 0
             if errs < best:
