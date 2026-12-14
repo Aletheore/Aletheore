@@ -8,7 +8,7 @@ rust-analyzer 37721d1413 (2026-11-22). Indexes built in scratch copies of the re
 "P on shared sites" = of the sites where both we and the truth have an answer, how often the file agrees.
 
 | Repo (language) | Site recall, tree-sitter | Site recall, merged | File-pair R / P, tree-sitter | File-pair R / P, merged | Def R / P, tree-sitter | Def R / P, merged | P on shared sites |
-|---|---|---|---|---|---|---|---|
+| --- | --- | --- | --- | --- | --- | --- | --- |
 | hono (TS) | .77 | .77 | .81 / .99 | .82 / .98 | .89 / 1.00 | .90 / .99 | 1.00 |
 | redux (TS) | .97 | .97 | .90 / .60 | .90 / .56 | .68 / .39 | .68 / .38 | 1.00 |
 | uuid (TS) | 1.00 | 1.00 | 1.00 / 1.00 | 1.00 / .93 | .71 / 1.00 | .71 / .94 | 1.00 |
@@ -37,7 +37,7 @@ restored (uuid file-pair .93 to 1.00, cobra def .96 to 1.00, anyhow def .76 to .
 (`-Xplugin:scip`) plus `scip-java aggregate` on JDK 21:
 
 | Repo (language) | Site recall, tree-sitter | Site recall, merged | Def R / P, tree-sitter | Def R / P, merged |
-|---|---|---|---|---|
+| --- | --- | --- | --- | --- |
 | commons-cli (Java) | .82 | **.98** | .78 / 1.00 | **.97** / 1.00 |
 | commons-csv (Java) | .71 | **.88** | .77 / 1.00 | **.97** / .95 |
 
@@ -58,7 +58,7 @@ the plugin still indexed 12 files.
 
 ## Notes
 
-- The SCIP indexers moved to the `scip-code` GitHub organisation (`scip-go`'s module path changed); `sourcegraph/*` URLs redirect.
+- The SCIP indexers moved to the `scip-code` GitHub organization (`scip-go`'s module path changed); `sourcegraph/*` URLs redirect.
 
 ## Update: Python, C and C# (scored 2026-12-14, tools run from the shipped, pinned copies)
 
@@ -66,7 +66,7 @@ Same scorer and truth as above. Site(file) recall is the share of truth call sit
 share where the callee line also matches; Def P is precision on callee definitions.
 
 | Repo (language) | Site recall own to merged | Site, line match | Def P own to merged |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | flask (Python) | .78 to .85 | .76 to .81 | .93 to .88 |
 | click | .80 to .89 | .74 to .79 | .92 to .88 |
 | requests | .90 to .92 | .83 to .80 | .93 to .89 |
