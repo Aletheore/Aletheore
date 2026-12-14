@@ -543,6 +543,7 @@ def _walk_file(f: _File, resolver: _Resolver, graph: CallGraph) -> None:
             new_ctx = {
                 "bound": bound, "assigns": assigns, "counts": counts, "withs": withs, "ptypes": ptypes, "fn": node, "self": first if cls is not None and func is None else (ctx or {}).get("self"),
                 "cls": cls if func is None else (ctx or {}).get("cls"), "outer_bound": (ctx or {}).get("bound", set()) | (ctx or {}).get("outer_bound", set()),
+                "parent": ctx if func is not None else None,
             }
             # Decorators and default values are evaluated in the enclosing scope.
             body = node.child_by_field_name("body")
@@ -683,6 +684,11 @@ def _walk_file(f: _File, resolver: _Resolver, graph: CallGraph) -> None:
             if ctx.get("self") == n and ctx.get("cls") and "." not in ctx["cls"] and ctx["cls"] in f.classes:
                 return (f.rel, ctx["cls"])
             if n not in ctx["bound"]:
+                par = ctx.get("parent")
+                while par is not None and n not in par["bound"]:
+                    par = par.get("parent")
+                if par is not None and par.get("fn") is not ctx.get("fn"):
+                    return type_of(expr, par, depth + 1)   # a name from the enclosing function (closure)
                 return None
             if ctx["counts"].get(n, 0) == 0 and n in ctx["ptypes"]:
                 return resolver.type_ref(f.rel, ctx["ptypes"][n])
@@ -821,7 +827,7 @@ def _walk_file(f: _File, resolver: _Resolver, graph: CallGraph) -> None:
             parts.append(_text(source, cur))
             parts.reverse()
             head = parts[0]
-            if head in ctx["bound"] and len(parts) >= 2:
+            if (head in ctx["bound"] or head in ctx["outer_bound"]) and len(parts) >= 2:
                 ref = type_of(obj, ctx)
                 if ref:
                     m = resolver.method(ref[0], ref[1], attr)
