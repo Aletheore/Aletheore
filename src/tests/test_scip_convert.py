@@ -76,7 +76,7 @@ def test_innermost_enclosing_definition_is_the_caller(tmp_path):
 
 
 def test_utf16_column_converted_to_a_byte_column(tmp_path):
-    (tmp_path / "a.ts").write_text("function foo() {\n  é\U0001F600 bar();\n}\n")
+    (tmp_path / "a.ts").write_text("function foo() {\n  é\U0001F600 bar();\n}\n", encoding="utf-8")
     (tmp_path / "b.ts").write_text("class Svc {\n  bar() {}\n}\n")
     # UTF-16 units before `bar` on line 2: 2 spaces + e-acute (1) + emoji (2) + space (1) = 6; bytes = 2 + 2 + 4 + 1 = 9
     a = doc("a.ts", [occ(0, 9, 12, FOO, ROLE_DEFINITION, enclosing=(0, 0, 2, 1)), occ(1, 6, 9, BAR)], [sym(FOO, FUNCTION)], encoding=2)

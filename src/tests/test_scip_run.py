@@ -1,3 +1,4 @@
+import os
 import subprocess
 from pathlib import Path
 
@@ -204,7 +205,9 @@ def test_ensure_downloads_verifies_and_caches(cache, monkeypatch):
     calls = []
     fetch = lambda url, dest: (calls.append(url), dest.write_bytes(b"binary"))  # noqa: E731
     path = provision.ensure("fake-tool", fetch=fetch)
-    assert Path(path).read_bytes() == b"binary" and Path(path).stat().st_mode & 0o100
+    assert Path(path).read_bytes() == b"binary"
+    if os.name != "nt":
+        assert Path(path).stat().st_mode & 0o100
     assert provision.ensure("fake-tool", fetch=_boom) == path and len(calls) == 1
 
 
@@ -284,7 +287,7 @@ def test_runtime_download_is_verified_extracted_and_cached(cache, monkeypatch):
     monkeypatch.setattr(provision, "_runtime_pins", lambda: {"go": {"version": "9.9", "assets": {
         "darwin-arm64": {"url": "https://example.invalid/go.tar.gz", "sha256": hashlib.sha256(blob).hexdigest()}}}})
     env = provision.ensure_runtime("go", fetch=lambda url, dest: dest.write_bytes(blob))
-    assert env["GOROOT"].endswith("/go") and (Path(env["GOROOT"]) / "bin" / "go").is_file()
+    assert Path(env["GOROOT"]).name == "go" and (Path(env["GOROOT"]) / "bin" / "go").is_file()
     assert provision.ensure_runtime("go", fetch=_boom) == env
 
 
@@ -357,7 +360,7 @@ def test_java_compiles_with_the_plugin_then_combines_the_shards_and_never_runs_a
     paths, notes = run_indexers(repo, tmp_path / "out", "safe", resolve=_resolve, runtime=_runtime, runner=runner, say=lambda *_: None)
     assert [p.stem for p in paths] == ["java"] and notes == []
     javac, agg = seen
-    assert javac[0].endswith("javac") and "-proc:none" in javac and any(a.startswith("@") for a in javac)
+    assert Path(javac[0]).stem == "javac" and "-proc:none" in javac and any(a.startswith("@") for a in javac)
     assert agg[1] == "aggregate" and not any("mvn" in a or "gradle" in a for a in javac + agg)
 
 

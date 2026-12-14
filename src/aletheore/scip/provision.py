@@ -315,7 +315,7 @@ def ensure_runtime(name: str, fetch=_fetch, run=_run) -> dict:
                 run(["sh", "./install.sh", f"--prefix={prefix}", "--disable-ldconfig"], _only_child(src_dir))
                 shutil.rmtree(unpacked)
                 unpacked = prefix
-            (unpacked / ".ready").write_text(pin["version"])
+            (unpacked / ".ready").write_text(pin["version"], encoding="utf-8")
             if final.exists():
                 shutil.rmtree(final)
             unpacked.rename(final)
