@@ -1,0 +1,154 @@
+"""Turn SCIP references into `CallEdge`s with confidence "exact".
+
+A reference to a callable symbol becomes an edge when it sits inside the enclosing range of another callable's
+definition (the caller) and the referenced symbol is defined somewhere in the indexed repo. Plain reads, type
+references and imports are never edges.
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from ..call_edges.model import CallEdge
+from .reader import ROLE_DEFINITION, ROLE_IMPORT, Document, Occurrence, ScipIndex
+
+# Constructor, Function, Method, StaticMethod, AbstractMethod, ProtocolMethod (scip.proto SymbolInformation.Kind)
+CALLABLE_KINDS = {9, 17, 26, 80, 66, 68}
+_METHOD_SUFFIX = re.compile(r"\)\.$")
+
+
+@dataclass
+class ConvertResult:
+    edges: set[CallEdge] = field(default_factory=set)
+    external: int = 0
+    unresolved: int = 0
+    call_sites: int = 0
+    # (file, qualified symbol name, "implements", other symbol string)
+    inheritance: list[tuple[str, str, str, str]] = field(default_factory=list)
+
+
+def qualified_name(symbol: str) -> str:
+    """`Class.method` / `func` from a SCIP symbol string: namespace, parameter and type-parameter descriptors dropped."""
+    parts = symbol.split(" ", 4)
+    text = parts[4] if len(parts) == 5 else symbol
+    names: list[str] = []
+    i, n = 0, len(text)
+    while i < n:
+        if text[i] == "`":
+            j = i + 1
+            name = []
+            while j < n:
+                if text[j] == "`":
+                    if j + 1 < n and text[j + 1] == "`":
+                        name.append("`")
+                        j += 2
+                        continue
+                    break
+                name.append(text[j])
+                j += 1
+            ident, i = "".join(name), j + 1
+        elif text[i] in "([":
+            close = ")" if text[i] == "(" else "]"
+            j = text.find(close, i)
+            i = (j if j != -1 else n - 1) + 1
+            if i < n and text[i] == ".":  # a parameter `(x)` has no trailing dot; a method's own `().` was consumed below
+                i += 1
+            continue
+        else:
+            j = i
+            while j < n and text[j] not in "/#.([:!":
+                j += 1
+            ident, i = text[i:j], j
+        if i >= n:
+            names.append(ident)
+            break
+        suffix = text[i]
+        if suffix == "(":  # method descriptor: name(disambiguator).
+            j = text.find(").", i)
+            i = n if j == -1 else j + 2
+            names.append(ident)
+        elif suffix == "/":
+            i += 1  # namespace: not part of the qualified name
+        elif suffix in "#.":
+            i += 1
+            names.append(ident)
+        else:  # meta ':' or macro '!'
+            i += 1
+            names.append(ident)
+    return ".".join(n for n in names if n) or symbol
+
+
+def _is_callable(symbol: str, kind: int) -> bool:
+    return kind in CALLABLE_KINDS if kind else bool(_METHOD_SUFFIX.search(symbol))
+
+
+def _contains(rng: tuple[int, int, int, int], line: int, col: int) -> bool:
+    return (rng[0], rng[1]) <= (line, col) < (rng[2], rng[3])
+
+
+def _byte_col(lines: list[str] | None, line: int, col: int, encoding: int) -> int:
+    """Convert a SCIP column to the UTF-8 byte offset tree-sitter would report."""
+    if lines is None or line >= len(lines):
+        return col
+    text = lines[line]
+    if encoding == 1:
+        return col
+    # UTF-32 counts code points; UTF-16 (and unspecified) counts 2-byte units
+    seen = byte = 0
+    for ch in text:
+        if seen >= col:
+            break
+        seen += 1 if encoding == 3 or ord(ch) < 0x10000 else 2
+        byte += len(ch.encode("utf-8"))
+    return byte
+
+
+def convert_index(index: ScipIndex, repo: Path, accepted: set[str] | None = None) -> ConvertResult:
+    result = ConvertResult()
+    kinds = {s.symbol: s.kind for d in index.documents for s in d.symbols}
+    kinds.update({s.symbol: s.kind for s in index.external_symbols if s.symbol not in kinds})
+    # symbol -> (file, 0-based definition line)
+    definitions: dict[str, tuple[str, int]] = {}
+    for d in index.documents:
+        for o in d.occurrences:
+            if o.roles & ROLE_DEFINITION and o.symbol and o.symbol not in definitions:
+                definitions[o.symbol] = (d.path, o.line)
+
+    for d in index.documents:
+        if accepted is not None and d.path not in accepted:
+            continue
+        _convert_document(d, kinds, definitions, repo, result)
+    return result
+
+
+def _convert_document(d: Document, kinds: dict[str, int], definitions: dict[str, tuple[str, int]], repo: Path, result: ConvertResult) -> None:
+    callers = [o for o in d.occurrences if o.roles & ROLE_DEFINITION and o.enclosing and _is_callable(o.symbol, kinds.get(o.symbol, 0))]
+    lines: list[str] | None = None
+    loaded = False
+    for s in d.symbols:
+        for rel in s.relationships:
+            if rel.is_implementation:
+                result.inheritance.append((d.path, qualified_name(s.symbol), "implements", rel.symbol))
+    for o in d.occurrences:
+        if o.roles & (ROLE_DEFINITION | ROLE_IMPORT) or not o.symbol:
+            continue
+        if not _is_callable(o.symbol, kinds.get(o.symbol, 0)):
+            continue
+        result.call_sites += 1
+        target = definitions.get(o.symbol)
+        if target is None:
+            result.external += 1
+            continue
+        enclosing = [c for c in callers if _contains(c.enclosing, o.line, o.col)]  # type: ignore[arg-type]
+        if not enclosing:
+            result.unresolved += 1
+            continue
+        caller = max(enclosing, key=lambda c: (c.enclosing[0], c.enclosing[1]))  # type: ignore[index]  # innermost = latest start
+        if not loaded:
+            loaded = True
+            try:
+                lines = (repo / d.path).read_text(encoding="utf-8", errors="replace").splitlines()
+            except OSError:
+                lines = None
+        result.edges.add(CallEdge(d.path, qualified_name(caller.symbol), o.line + 1, target[0], qualified_name(o.symbol), "exact", target[1] + 1, _byte_col(lines, o.line, o.col, d.position_encoding)))
