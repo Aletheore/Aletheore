@@ -128,7 +128,11 @@ def mocha_default_extensions(root: Path, package: str) -> frozenset[str]:
         return frozenset()
     found: set[str] = set()
     for script in scripts.values():
-        for words in _commands(script) if isinstance(script, str) else []:
+        commands = _commands(script) if isinstance(script, str) else []
+        # `(cd sub && mocha)` runs Mocha in another folder; nothing in the script describes this package's test/.
+        if any(words[:1] == ["cd"] for words in commands):
+            continue
+        for words in commands:
             arguments = _mocha_arguments(words)
             if arguments is not None:
                 found |= _default_extensions(arguments)

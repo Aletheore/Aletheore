@@ -673,6 +673,9 @@ def test_a_package_whose_script_runs_mocha_on_its_default_folder_collects_test_j
     "mocha --grep '(slow)' unit/a.js",  # a quoted argument that starts like a shell operator is still an argument
     "echo '' mocha",
     "mocha 'unbalanced",
+    "(cd sub && mocha)",  # runs Mocha in another folder; the script is not read
+    "cd sub && mocha",
+    "cd test && mocha",
 ])
 def test_test_js_is_not_a_test_when_no_script_runs_mocha_on_its_default_folder(tmp_path: Path, command: str):
     from aletheore.tests_for import collected_test_rule
@@ -680,6 +683,13 @@ def test_test_js_is_not_a_test_when_no_script_runs_mocha_on_its_default_folder(t
     _package_json(tmp_path, ".", scripts={"test": command}, devDependencies={"mocha": "^11.0.0"})
     assert not collected_test_rule(tmp_path)("test/helpers.js")
     assert collected_test_rule(tmp_path)("test/a.test.js")
+
+
+def test_a_cd_script_does_not_hide_another_script_that_runs_mocha(tmp_path: Path):
+    from aletheore.tests_for import collected_test_rule
+
+    _package_json(tmp_path, ".", scripts={"test": "(cd sub && mocha)", "unit": "mocha"})
+    assert collected_test_rule(tmp_path)("test/app.js")
 
 
 def test_a_default_folder_pattern_with_an_extension_collects_only_that_extension(tmp_path: Path):
