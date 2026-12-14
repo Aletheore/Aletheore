@@ -185,6 +185,15 @@ def _collect_usings(f: _File) -> None:
                 stack.append(c)
 
 
+_PRIM_NAMES = {"String": "string", "Int32": "int", "Int64": "long", "Int16": "short", "UInt32": "uint", "UInt64": "ulong", "Double": "double",
+               "Single": "float", "Boolean": "bool", "Char": "char", "Byte": "byte", "Decimal": "decimal", "Object": "object"}
+
+
+def _canon_prim(name: str) -> str:
+    name = name.replace("global::", "").replace("System.", "").rstrip("?")
+    return _PRIM_NAMES.get(name, name)
+
+
 def _namespaces_of(f: _File) -> list[str]:
     out = []
     stack = [f.root]
@@ -288,6 +297,17 @@ def _extract_csharp(repo: Path, graph: CallGraph) -> None:
                     w.chain.pop()
                 continue
             last = w.visit_type(decl, ns)
+        # Top-level statements (`Program.cs` without a Main) run in a synthesized entry point.
+        top_env = _Scope(None)
+        w.chain = []
+        for c in f.root.children:
+            lf = c.named_children[0] if c.type == "global_statement" and c.named_children else None
+            if lf is not None and lf.type == "local_function_statement" and lf.child_by_field_name("name") is not None:
+                nm = lf.child_by_field_name("name")
+                top_env.vars[_t(f.src, nm)] = ("F", _M(_t(f.src, nm), nm.start_point[0] + 1, [], None, False, ""))
+        for c in f.root.children:
+            if c.type == "global_statement":
+                w.visit(c, top_env, "<top-level>")
 
 
 class _Ctx:
@@ -944,8 +964,18 @@ class _Walker:
             if ty is None:
                 ty = self.type_of(recv, env, depth + 1)
             if ty is None or ty.startswith("prim:") or ty not in self.ctx.types:
-                # extension methods on an external or untyped receiver cannot be pinned
-                return None
+                # An extension method on a literal, a primitive or a library type: match the declared `this` type by name.
+                at = self.arg_ty(recv, env) if ty is None else ("P", ty[5:])
+                if at is None or at[0] != "P" or at[1] == "null":
+                    return None
+                want = _canon_prim(at[1])
+                ext = [m for m in self.ctx.exts.get(name, []) if self.ext_prim_applies(m, want)]
+                if not ext:
+                    return None
+                if len(ext) == 1:
+                    return ext[0], "inferred", name_n
+                pick = self.pick_ext(ext, args, env)
+                return (pick[0], pick[1], name_n) if pick else None
             cands = self.collect_methods(ty, name)
             if not cands:
                 ext = [m for m in self.ctx.exts.get(name, []) if self.ext_applies(m, ty)]
@@ -988,6 +1018,15 @@ class _Walker:
         if r is None:
             return False
         return r == recv_ty or r in self.all_supers(recv_ty)
+
+    def ext_prim_applies(self, m: _M, want: str) -> bool:
+        ow = self.ctx.types[m.owner]
+        w = self._mk(ow, m.file or ow.files[0])
+        w.tp_stack = [m.tparams]
+        if m.ext_this is None or m.ext_this.type in ("generic_name", "array_type", "nullable_type"):
+            return False    # `this IList<X>`: the receiver's own type arguments are not tracked, so a name match proves nothing
+        r = w.local_type(m.ext_this)
+        return r is not None and r.startswith("prim:") and _canon_prim(r[5:]) == want
 
     def pick_ext(self, cands: list[_M], args: list[Node], env):
         shifted = []
