@@ -11,7 +11,7 @@ from pathlib import Path
 from tree_sitter import Node, Parser
 
 from ..scanner import graph as _g
-from .model import CallEdge, CallGraph, source_files
+from .model import CallEdge, CallGraph, blank_decoration_macros, decoration_macros, parse_with_conditional_repair, source_files
 
 _PARSER = Parser(_g.C_LANGUAGE)
 
@@ -58,12 +58,15 @@ def _declarator_name(src: bytes, d: Node | None):
 def extract_c(repo: Path, graph: CallGraph) -> None:
     files: dict[str, _File] = {}
     macros: set[str] = set()
+    sources = []
     for path in source_files(repo, {".c", ".h"}):
         try:
-            src = path.read_bytes()
+            sources.append((path, path.read_bytes()))
         except OSError:
             continue
-        root = _PARSER.parse(src).root_node
+    decor = decoration_macros(src for _, src in sources)
+    for path, src in sources:
+        src, root = parse_with_conditional_repair(_PARSER, blank_decoration_macros(src, decor))
         rel = path.relative_to(repo).as_posix()
         f = _File(rel, src, root)
         files[rel] = f

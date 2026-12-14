@@ -68,3 +68,35 @@ def test_c_include_cycle_does_not_hide_a_static_helper_from_its_includer(tmp_pat
     pairs = _pairs(g)
     assert ("second", "helper", "c.h") in pairs
     assert ("second", "helper", "other.c") not in pairs
+
+
+def test_a_macro_the_repository_defines_as_decoration_does_not_hide_a_cpp_definition(tmp_path):
+    g = _graph(tmp_path, "cpp", {
+        "App.hpp": "#pragma once\n#define APP_INLINE inline\n#define APP_NODISCARD [[nodiscard]]\nclass App {\n public:\n  APP_NODISCARD App *par() noexcept;\n  bool remove_option(int o);\n  void foo();\n};\n",
+        "App_inl.hpp": "APP_INLINE void App::foo() {\n  remove_option(1);\n  par();\n}\nAPP_INLINE bool App::remove_option(int o) { return true; }\nAPP_INLINE App *App::par() noexcept { return this; }\n",
+    })
+    assert {(e.caller, e.callee) for e in g.edges} == {("App::foo", "App::remove_option"), ("App::foo", "App::par")}
+
+
+def test_a_c_export_macro_defined_two_ways_is_still_decoration(tmp_path):
+    g = _graph(tmp_path, "c", {
+        "zconf.h": "#ifdef WIN\n#  define ZEXPORT WINAPI\n#else\n#  define ZEXPORT\n#endif\n#define ZEXTERN extern\n",
+        "z.h": "ZEXTERN int ZEXPORT helper(int x);\n",
+        "z.c": "int ZEXPORT helper(int x) {\n    return x;\n}\n",
+        "use.c": "int run(void) {\n    return helper(1);\n}\n",
+    })
+    assert {(e.caller, e.callee, e.callee_file) for e in g.edges} == {("run", "helper", "z.c")}
+
+
+def test_a_macro_with_a_real_value_is_not_blanked(tmp_path):
+    g = _graph(tmp_path, "c", {
+        "a.c": "#define LIMIT 10\nint cap(int x) {\n    return x;\n}\nint run(void) {\n    return cap(LIMIT);\n}\n",
+    })
+    assert {(e.caller, e.callee) for e in g.edges} == {("run", "cap")}
+
+
+def test_a_preprocessor_conditional_in_the_middle_of_an_expression_keeps_the_function(tmp_path):
+    g = _graph(tmp_path, "c", {
+        "a.c": "int helper(int x) {\n    return x;\n}\nint run(int w) {\n    int status =\n#ifdef GZIP\n        w == 2 ? 3 :\n#endif\n        4;\n    return helper(status);\n}\n",
+    })
+    assert {(e.caller, e.callee) for e in g.edges} == {("run", "helper")}

@@ -9,7 +9,7 @@ from pathlib import Path
 from tree_sitter import Node, Parser
 
 from ..scanner import graph as _g
-from .model import CallEdge, CallGraph, source_files
+from .model import CallEdge, CallGraph, blank_decoration_macros, decoration_macros, parse_with_conditional_repair, source_files
 
 _PARSER = Parser(_g.CPP_LANGUAGE)
 _EXTS = {".cc", ".cpp", ".cxx", ".c++", ".hpp", ".hh", ".hxx", ".h", ".ipp", ".tpp", ".inl"}
@@ -105,12 +105,15 @@ def _arity(src: bytes, fdecl: Node | None):
 
 def extract_cpp(repo: Path, graph: CallGraph) -> None:
     ctx = _Ctx(graph)
+    sources = []
     for path in source_files(repo, _EXTS):
         try:
-            src = path.read_bytes()
+            sources.append((path, path.read_bytes()))
         except OSError:
             continue
-        root = _PARSER.parse(src).root_node
+    decor = decoration_macros(src for _, src in sources)
+    for path, src in sources:
+        src, root = parse_with_conditional_repair(_PARSER, blank_decoration_macros(src, decor))
         f = _File(path.relative_to(repo).as_posix(), src, root)
         ctx.files.append(f)
         ctx.index_scope(f, root, "", None)
