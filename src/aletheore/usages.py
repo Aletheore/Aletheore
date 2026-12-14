@@ -260,22 +260,25 @@ def usages_data(
     truncated = len(filtered) - len(shown)
 
     call_graph = (evidence.get("repository") or {}).get("call_graph") or {}
-    states = {(p, st): definition_state(call_graph, p) for p, _k, st, _e in defs}
-    sites = resolved_callers(call_graph, defs, name=symbol) if "ok" in states.values() else {}
+    states = {(p, st): definition_state(call_graph, p) for p, _k, st, _e in all_defs}
+    sites = resolved_callers(call_graph, all_defs, name=symbol) if "ok" in states.values() else {}
     hit_text = {(p, ln): t.strip() for p, ln, t in hits}
 
     def _kept(path: str) -> bool:
         return not any(_matches(path, e) for e in exclude) and (not under or path.startswith(tuple(under)))
 
     groups = []
-    resolved_keys: set[tuple[str, int]] = set()
+    # Lines the graph resolved to ANY definition of this name: none of them is an "unattributed" textual match,
+    # whichever definition a selector narrowed the answer to.
+    resolved_keys: set[tuple[str, int]] = {
+        (x.path, x.line) for (p, st), found in sites.items() if states[(p, st)] == "ok" for x in found if _kept(x.path)
+    }
     resolved_left_out = 0
     for path, kind, start, _end in defs:
         state = states[(path, start)]
         found = [x for x in sites.get((path, start), []) if _kept(x.path)] if state == "ok" else []
         if state == "ok":
             resolved_left_out += len(sites.get((path, start), [])) - len(found)
-        resolved_keys |= {(x.path, x.line) for x in found}
         rows = [
             {"path": x.path, "line": x.line, "text": hit_text.get((x.path, x.line)) or _read_line(repo_path, x.path, x.line),
              "caller": x.caller, "confidence": x.confidence}
@@ -316,7 +319,7 @@ def usages_data(
         "coverage": {
             "changed_since_scan": _files_changed_since_scan(repo_path, all_paths, evidence.get("scanned_at")),
             "call_graph": {
-                "used": "ok" in states.values(),
+                "used": any(states[(p, st)] == "ok" for p, _k, st, _e in defs),
                 "truncated": bool(call_graph.get("truncated")),
                 "failed_languages": list(call_graph.get("failed_languages") or []),
                 "by_language": {k: v for k, v in by_language.items() if k in ok_languages},

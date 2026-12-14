@@ -197,3 +197,11 @@ def test_cli_resolved_only_flag_and_selector(tmp_path: Path):
         sel = CliRunner().invoke(app, ["usages", "a.py:f", str(repo), "--json"])
     assert res.exit_code == 0 and "Resolved calls (1)" in res.output and "Textual matches" not in res.output
     assert sel.exit_code == 0 and len(json.loads(sel.output)["groups"]) == 1
+
+
+def test_selector_remainder_excludes_lines_resolved_to_a_sibling_definition(tmp_path: Path):
+    repo, ev = _homonym_repo(tmp_path)
+    data = usages_data(ev, repo, "a.py:f")
+    lines = {(h["path"], h["line"]) for h in data["remainder"]["hits"]}
+    assert ("d.py", 4) not in lines  # resolved to pkg/b.py:f, so not an unattributed match for a.py:f
+    assert ("c.py", 1) in lines and ("d.py", 1) in lines
