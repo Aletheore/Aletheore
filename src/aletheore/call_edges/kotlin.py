@@ -52,6 +52,7 @@ class _Fn:
     ext_recv: Node | None = None
     ptypes: list = field(default_factory=list)
     private: bool = False           # declared `private`: a top-level one is visible only inside its own file
+    inferred: bool = False          # chosen by name alone (library-type receiver we cannot type)
 
 
 @dataclass
@@ -306,6 +307,12 @@ def _fit(fns: list[_Fn], n: int):
     ok = [m for m in fns if (m.required <= n <= m.total) or (m.vararg and n >= m.required)]
     keys = {(m.owner, m.name, m.required, m.total, m.vararg, m.rel, m.line) for m in ok}
     return ok[0] if len(keys) == 1 else None
+
+
+_STDLIB_NAMES = {"map", "filter", "associateBy", "associate", "forEach", "first", "last", "single", "toList", "toSet", "toMap", "joinToString", "plus", "minus",
+                 "fold", "reduce", "any", "all", "none", "count", "sum", "max", "min", "sorted", "sortedBy", "distinct", "flatMap", "let", "also", "apply", "run",
+                 "with", "takeIf", "lowercase", "uppercase", "trim", "split", "replace", "contains", "get", "set", "add", "remove", "copy", "toString", "equals",
+                 "hashCode", "convert", "find", "indexOf", "drop", "take", "zip", "groupBy", "partition", "chunked", "windowed", "isEmpty", "isNotEmpty"}
 
 
 class _MergedCall:
@@ -1052,6 +1059,8 @@ class _Walker:
             recv, name = self.split_nav(c0)
             if recv is None:
                 return None
+            while recv.type == "unary_expression" and recv.children and recv.children[0].type == "!" and recv.child_by_field_name("argument") is not None:
+                recv = recv.child_by_field_name("argument")   # `!a.f()` is read by the grammar as `(!a).f()`
             if recv.type == "super_expression" and self.chain:
                 qual = next((x for x in recv.children if x.type == "user_type"), None)   # super<Base>.m()
                 want = self.resolve_type(qual) if qual is not None else None
@@ -1070,13 +1079,32 @@ class _Walker:
                     return _fit(m, nargs) if m else None
             rt = self.type_of(recv, env, depth + 1)
             if rt is None or rt not in self.ctx.classes:
-                return None
+                return self.lib_ext_fallback(name, nargs) if rt is None else None
             m = self.find_methods(rt, name)
             if m:
                 return _fit(m, nargs)
             ext = [e for e in self.ctx.exts.get(name, []) if self.ext_applies(e, rt)]
             return _fit(ext, nargs) if ext else None
         return None
+
+    def lib_ext_fallback(self, name: str, nargs: int):
+        """Receiver of unknown type, and the only function of that name is an extension on a library type: that function."""
+        if name in _STDLIB_NAMES:
+            return None   # the library has its own `name`: which one runs depends on the receiver
+        cands = [e for e in self.ctx.exts.get(name, []) if e.ext_recv is not None and len(_t(e.file.src, e.ext_recv).split("<")[0].split(".")[-1]) > 2
+                 and _Walker(self.ctx, e.file).resolve_type(e.ext_recv, e.file, [], e.file.pkg) is None]
+        if len(cands) != len(self.ctx.exts.get(name, [])) or not cands:
+            return None
+        names = self.ctx.__dict__.get("all_member_names")
+        if names is None:
+            names = self.ctx.all_member_names = {n for c in self.ctx.classes.values() for n in list(c.methods) + list(c.statics)}
+        if name in names:
+            return None
+        r = _fit(cands, nargs)
+        if r is None:
+            return None
+        import dataclasses
+        return dataclasses.replace(r, inferred=True)
 
     def _visible(self, fns):
         """Top-level functions the current file can call: a `private` one is visible only inside its own file."""
@@ -1169,4 +1197,4 @@ class _Walker:
             return
         owner = self.ctx.classes.get(tgt.owner) if tgt.owner else None
         qual = f"{owner.name}.{tgt.name}" if owner else tgt.name
-        g.add(CallEdge(self.f.rel, caller, name_n.start_point[0] + 1, tgt.rel, qual, "resolved", tgt.line, name_n.start_point[1]))
+        g.add(CallEdge(self.f.rel, caller, name_n.start_point[0] + 1, tgt.rel, qual, "inferred" if tgt.inferred else "resolved", tgt.line, name_n.start_point[1]))

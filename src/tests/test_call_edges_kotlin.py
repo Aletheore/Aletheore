@@ -169,3 +169,16 @@ def test_super_calls_supertype_constructors_and_negated_receivers(tmp_path):
     got = {(e.caller, e.callee) for e in g.edges}
     assert ("ClassName.<init>", "TypeName.<init>") in got and ("ClassName.<init>", "TagMap.<init>") in got
     assert ("ClassName.hashCode", "TypeName.hashCode") in got and ("ClassName.eq", "TypeName.same") in got
+
+
+def test_negated_super_call_and_library_receiver_extension_fallback(tmp_path):
+    from aletheore.call_edges import build_call_graph
+    (tmp_path / "a.kt").write_text(
+        "abstract class T {\n    open fun eqg(o: Any?): Boolean {\n        return true\n    }\n}\n"
+        "fun List<T>.deepEq(o: List<T>?): Boolean {\n    return true\n}\n"
+        "class W : T() {\n    var xs: List<T> = listOf()\n    override fun eqg(o: Any?): Boolean {\n"
+        "        if (!super.eqg(o)) return false\n        if (!xs.deepEq(null)) return false\n        return true\n    }\n}\n"
+    )
+    g = build_call_graph(tmp_path, ["kotlin"])
+    got = {(e.callee, e.confidence) for e in g.edges}
+    assert ("T.eqg", "resolved") in got and ("deepEq", "inferred") in got
