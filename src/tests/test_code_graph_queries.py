@@ -1,0 +1,131 @@
+from pathlib import Path
+
+import pytest
+
+from aletheore.code_graph import queries
+from aletheore.code_graph.model import CodeGraphRows, EdgeRow, GraphMeta, SymbolRow
+from aletheore.code_graph.store import SQLiteCodeGraphStore
+
+META = GraphMeta("2026-12-14T00:00:00+00:00", "abc", "0.11.0", 2)
+
+
+def S(path, name, qual=None, start=1, end=2):
+    q = qual or name
+    return SymbolRow(f"{path}::{q}", path, name, q, "function", start, end, True)
+
+
+def E(src, dst, conf="resolved", line=1):
+    return EdgeRow(src, dst, dst.split("::")[0] if dst else "", dst.split("::")[-1] if dst else "", "calls", conf, line, 0)
+
+
+def make(tmp_path: Path, symbols, edges, languages=None) -> SQLiteCodeGraphStore:
+    files = {}
+    for s in symbols:
+        files.setdefault(s.path, ((languages or {}).get(s.path, "python"), "fp-" + s.path))
+    st = SQLiteCodeGraphStore(tmp_path / "g.db")
+    st.apply(CodeGraphRows(files, symbols, edges), META)
+    return st
+
+
+def chain(tmp_path):
+    syms = [S("a.py", "a"), S("b.py", "b"), S("c.py", "c"), S("d.py", "d"), S("tests/test_a.py", "test_a")]
+    edges = [E("a.py::a", "b.py::b", "resolved"), E("b.py::b", "c.py::c", "inferred"), E("a.py::a", "d.py::d", "resolved"),
+             E("d.py::d", "c.py::c", "resolved"), E("tests/test_a.py::test_a", "a.py::a")]
+    return make(tmp_path, syms, edges)
+
+
+def test_path_prefers_fewest_hops_then_stronger_confidence(tmp_path):
+    st = chain(tmp_path)
+    r = queries.find_path(st, "a.py::a", "c.py::c")
+    assert r["found"] and [h["dst"] for h in r["hops"]] == ["b.py::b", "c.py::c"] or [h["dst"] for h in r["hops"]] == ["d.py::d", "c.py::c"]
+    assert [h["dst"] for h in r["hops"]] == ["d.py::d", "c.py::c"]  # both are 2 hops; the one without an inferred hop wins
+    assert r["weakest"]["confidence"] == "resolved"
+
+
+def test_weakest_hop_is_reported(tmp_path):
+    st = make(tmp_path, [S("a.py", "a"), S("b.py", "b"), S("c.py", "c")],
+              [E("a.py::a", "b.py::b"), E("b.py::b", "c.py::c", "inferred")])
+    r = queries.find_path(st, "a.py::a", "c.py::c")
+    assert r["weakest"] == {"src": "b.py::b", "dst": "c.py::c", "confidence": "inferred", "path": "b.py", "line": 1, "kind": "calls"}
+
+
+def test_path_follows_edge_direction_by_default_and_any_direction_on_request(tmp_path):
+    st = chain(tmp_path)
+    assert queries.find_path(st, "c.py::c", "a.py::a")["found"] is False
+    assert queries.find_path(st, "c.py::c", "a.py::a", any_direction=True)["found"] is True
+
+
+def test_path_with_a_cycle_terminates(tmp_path):
+    st = make(tmp_path, [S("a.py", "a"), S("b.py", "b"), S("c.py", "c")],
+              [E("a.py::a", "b.py::b"), E("b.py::b", "a.py::a"), E("b.py::b", "c.py::c")])
+    assert [h["dst"] for h in queries.find_path(st, "a.py::a", "c.py::c")["hops"]] == ["b.py::b", "c.py::c"]
+    assert queries.find_path(st, "a.py::a", "zz.py::z")["found"] is False
+
+
+def test_no_path_reports_searched_count_not_an_error(tmp_path):
+    st = chain(tmp_path)
+    r = queries.find_path(st, "c.py::c", "a.py::a")
+    assert r == {"found": False, "src": "c.py::c", "dst": "a.py::a", "hops": [], "weakest": None, "searched": 1}
+
+
+def test_search_fetches_frontier_batches_not_the_whole_graph(tmp_path):
+    st = chain(tmp_path)
+    calls = []
+    real = st.edges_from
+    st.edges_from = lambda ids, kinds=None: calls.append(list(ids)) or real(ids, kinds)
+    queries.find_path(st, "a.py::a", "c.py::c")
+    assert len(calls) <= 3
+
+
+def test_ambiguous_selector_returns_all_definitions(tmp_path):
+    st = make(tmp_path, [S("a.py", "f"), S("b.py", "f")], [])
+    assert [s.id for s in queries.resolve_selector(st, "f")] == ["a.py::f", "b.py::f"]
+    assert [s.id for s in queries.resolve_selector(st, "b.py:f")] == ["b.py::f"]
+
+
+def test_class_method_selector(tmp_path):
+    st = make(tmp_path, [S("a.py", "get", "A.get"), S("b.py", "get", "B.get")], [])
+    assert [s.id for s in queries.resolve_selector(st, "A.get")] == ["a.py::A.get"]
+    assert [s.id for s in queries.resolve_selector(st, "a.py::A.get")] == ["a.py::A.get"]
+
+
+def test_unknown_selector_error_suggests_closest(tmp_path):
+    st = make(tmp_path, [S("a.py", "process_order")], [])
+    with pytest.raises(queries.GraphQueryError) as ei:
+        queries.resolve_selector(st, "process_ordr")
+    assert "process_order" in str(ei.value)
+
+
+def test_explain_counts_and_lists_tests_reaching_the_symbol(tmp_path):
+    st = chain(tmp_path)
+    r = queries.explain(st, st.symbol("a.py::a"))
+    assert r["callees"]["by_confidence"] == {"resolved": 2} and r["callers"]["total"] == 1
+    assert r["tests"] == ["tests/test_a.py"]
+    r2 = queries.explain(st, st.symbol("c.py::c"))
+    assert r2["tests"] == []  # test_a is three reverse hops from c; the walk stops at two
+
+
+def test_explain_notes_a_language_with_no_edges(tmp_path):
+    st = make(tmp_path, [S("x.swift", "f")], [], languages={"x.swift": "swift"})
+    assert "no call edges" in queries.explain(st, st.symbol("x.swift::f"))["note"]
+
+
+def test_neighbors_depth_and_direction_bounds(tmp_path):
+    st = chain(tmp_path)
+    down1 = queries.neighbors(st, "a.py::a", 1, "down")
+    assert sorted(n["id"] for n in down1["levels"][0]["nodes"]) == ["b.py::b", "d.py::d"] and len(down1["levels"]) == 1
+    down2 = queries.neighbors(st, "a.py::a", 2, "down")
+    assert [n["id"] for n in down2["levels"][1]["nodes"]] == ["c.py::c"]
+    up = queries.neighbors(st, "c.py::c", 1, "up")
+    assert sorted(n["id"] for n in up["levels"][0]["nodes"]) == ["b.py::b", "d.py::d"]
+
+
+def test_freshness(tmp_path):
+    st = chain(tmp_path)
+    assert queries.freshness(st, None)["stale"] is False
+    ev = {"scanned_at": "2026-12-14T00:00:30+00:00", "repository": {"scan_state": {"commit": "abc"}}}
+    assert queries.freshness(st, ev)["stale"] is False
+    ev["repository"]["scan_state"]["commit"] = "zzz"
+    assert queries.freshness(st, ev)["stale"] is True
+    ev = {"scanned_at": "2026-12-14T01:00:00+00:00", "repository": {"scan_state": {"commit": "abc"}}}
+    assert queries.freshness(st, ev)["stale"] is True
