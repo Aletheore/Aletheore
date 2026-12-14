@@ -88,3 +88,11 @@ def test_fingerprint_changes_only_when_symbols_or_outgoing_edges_change():
 def test_same_name_on_the_same_line_still_gets_unique_ids():
     r = build_rows([mod("m.js", [F("a", 1, 1), F("a", 1, 1), F("a", 1, 1)])], graph())
     assert len(set(ids(r))) == 3
+
+
+def test_import_edges_are_file_to_file_in_source_order():
+    m1 = mod("a.py"); m1["imports"] = ["c.py", "b.py"]
+    r = build_rows([m1, mod("b.py"), mod("c.py")], graph())
+    imp = [e for e in r.edges if e.kind == "imports"]
+    assert [(e.src_id, e.dst_id, e.col) for e in imp] == [("a.py", "c.py", 0), ("a.py", "b.py", 1)]
+    assert all(e.confidence == "resolved" for e in imp)

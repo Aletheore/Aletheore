@@ -48,3 +48,13 @@ index equals the answer from `air.json` (the only difference allowed is the `sou
 
 Past the 150,000-edge cap of `air.json` the index answers with edges the evidence file does not hold (tested with a
 cap of 2); there the two sources differ on purpose, and the report no longer says the graph was truncated.
+
+## Import edges on the index (step 2)
+
+`gate_imports.py`: the modules (imports and imported-by lists, in order), the dependency graph, and for 30 seeded files
+the full `dependents` and `tests-for` answers are identical when read through the index and when read from `air.json`.
+
+| Repo | Modules | Dependency graph | `dependents` | `tests-for` |
+| --- | --- | --- | --- | --- |
+| FastAPI | identical | identical | 30 of 30 | 30 of 30 |
+| ERPNext | identical | identical | 30 of 30 | 30 of 30 |

@@ -3269,6 +3269,9 @@ def dependents(
 
     repo = Path(_resolve_path(path, path_option)).resolve()
     evidence = _load_evidence_or_exit(repo)
+    from aletheore.code_graph.source import evidence_on_index
+
+    evidence = evidence_on_index(evidence, repo)  # imports from the code graph index when it is from this scan
     _warn_unmatched_under(evidence, under)
     try:
         if as_json:
@@ -3557,8 +3560,10 @@ def tests_for(
     from aletheore.tests_for import tests_for_data, tests_for_report
     from aletheore.tests_for import tests_for_since_data, tests_for_since_report
 
+    from aletheore.code_graph.source import evidence_on_index
+
     repo = Path(_resolve_path(path, path_option)).resolve()
-    evidence = _load_evidence_or_exit(repo)
+    evidence = evidence_on_index(_load_evidence_or_exit(repo), repo)  # imports from the code graph index when it is from this scan
     try:
         depth = DEFAULT_CALL_DEPTH if call_depth is None else call_depth
         if depth < 1:
