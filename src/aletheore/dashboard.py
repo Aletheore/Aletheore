@@ -17,9 +17,20 @@ from aletheore.evidence import (
     load_evidence_file,
 )
 from aletheore.history import snapshot_summaries
+from aletheore.map_detail import DIRECTIONS, SourceError, node_detail, read_source, subsystem_impact
+from aletheore.map_detail import impact as file_function_impact
+from aletheore.map_layout import prior_for
+from aletheore.map_evidence import endpoints_list, findings_list
+from aletheore.map_changes import (
+    OverlayError, annotate_detail, changed_since_scan, compare_maps, load_snapshot_for_compare, overlay_for_diff, previous_evidence, snapshot_choices,
+)
+from aletheore.map_model import assign_nodes, build_map, lens_scores
+from aletheore.map_search import search_map
 from aletheore.mcp_server import build_server, read_evidence
 
 _STATIC_DIR = Path(__file__).resolve().parent / "static"
+# The only files /static serves: the map page's own assets. A whitelist, not a directory listing.
+_MAP_STATIC_FILES = {"map.js", "map.css"}
 
 
 def build_evidence_summary(evidence: dict) -> dict:
@@ -189,6 +200,9 @@ async def _watch_evidence_mtime(repo_path: Path, shutdown: asyncio.Event | None 
         return
 
 
+MAX_FINDINGS = 1000  # the page lists them in severity order; past this a person needs a filter, not more rows
+
+
 def build_app(repo_path: Path) -> Starlette:
     # Set by the CLI's uvicorn handle_exit override at signal time, watched by
     # every open /events stream. Built here rather than at import so each app
@@ -198,7 +212,16 @@ def build_app(repo_path: Path) -> Starlette:
     shutdown_event = asyncio.Event()
 
     async def index(request):
+        return HTMLResponse((_STATIC_DIR / "map.html").read_text(encoding="utf-8"))
+
+    async def classic(request):
         return HTMLResponse(DASHBOARD_HTML)
+
+    async def static_file(request):
+        name = request.path_params["name"]
+        if name not in _MAP_STATIC_FILES:
+            return JSONResponse({"error": "not found"}, status_code=404)
+        return FileResponse(_STATIC_DIR / name)
 
     def no_scan_response():
         # The scan file can be missing or removed while the dashboard is up; say so instead of answering 500.
@@ -233,6 +256,180 @@ def build_app(repo_path: Path) -> Starlette:
             return no_scan_response()
         return JSONResponse(build_graph_summary(evidence))
 
+    prior_cache: dict = {}
+
+    def remembered_layout(evidence):
+        """prior_for(), worked out once per scan or history change instead of on every request."""
+        def stamp(*parts):
+            out = []
+            for part in parts:
+                try:
+                    out.append(part.stat().st_mtime_ns)
+                except OSError:
+                    out.append(None)
+            return tuple(out)
+
+        base = Path(repo_path) / ".aletheore"
+        key = (evidence.get("scanned_at"), stamp(base / "air.json", base / "map-layout.json", base / "history"))
+        if prior_cache.get("key") != key:
+            try:
+                prior_cache.update(key=key, value=prior_for(repo_path, evidence))
+            except Exception:  # noqa: BLE001 - a layout hint must never take the map down
+                prior_cache.update(key=key, value=None)
+        return prior_cache["value"]
+
+    def read_scan_for_map():
+        """(evidence, None), or (None, the response that explains why there is no usable scan)."""
+        try:
+            evidence = read_evidence(repo_path)
+            # The remembered layout rides along with the evidence so every map call (cards, files, search) agrees on
+            # it. It is a copy: the cached evidence is shared with the MCP server and must not carry map-only keys.
+            return {**evidence, "_map_prior": remembered_layout(evidence)}, None
+        except FileNotFoundError:
+            return None, no_scan_response()
+        except (IncompatibleEvidenceVersionError, MalformedEvidenceError) as exc:
+            # An out-of-date or damaged scan is a state to explain, not a server error: the message says how to fix it.
+            return None, JSONResponse({"error": str(exc)}, status_code=409)
+        except (OSError, ValueError):
+            return None, JSONResponse(
+                {"error": "The scan file could not be read. Run 'aletheore scan' here, then reload this page."},
+                status_code=409,
+            )
+
+    async def api_snapshots(request):
+        evidence, problem = read_scan_for_map()
+        if problem:
+            return problem
+        return JSONResponse({"snapshots": snapshot_choices(repo_path, evidence)})
+
+    async def api_compare(request):
+        evidence, problem = read_scan_for_map()
+        if problem:
+            return problem
+        old, why = load_snapshot_for_compare(repo_path, request.query_params.get("snapshot") or "")
+        if old is None:
+            return JSONResponse({"error": why}, status_code=400)
+        tests = request.query_params.get("tests") == "1"
+        # Both sides get the same remembered layout, or node-cap hysteresis makes identical scans look different.
+        result = compare_maps(build_map({**old, "_map_prior": evidence.get("_map_prior")}, include_tests=tests),
+                              build_map(evidence, include_tests=tests))
+        result["since"] = old.get("scanned_at")
+        return JSONResponse(result)
+
+    async def api_map(request):
+        evidence, problem = read_scan_for_map()
+        if problem:
+            return problem
+        body = build_map(evidence, include_tests=request.query_params.get("tests") == "1")
+        lens = request.query_params.get("lens")
+        if lens == "changed":
+            changes = changed_since_scan(repo_path, evidence, previous_evidence(repo_path, evidence))
+            if "unavailable" in changes:
+                body["changes"] = {"unavailable": changes["unavailable"]}
+            else:
+                owner = assign_nodes(evidence, include_tests=request.query_params.get("tests") == "1")
+                counts: dict[str, int] = {}
+                for path in changes["files"]:
+                    if path in owner:
+                        counts[owner[path]] = counts.get(owner[path], 0) + 1
+                for node in body["nodes"]:
+                    node["changed"] = counts.get(node["id"], 0)
+                body["changes"] = {"source": changes["source"], "since": changes["since"],
+                                   "files_changed": sum(counts.values()), "functions_changed": sum(len(v) for v in changes["functions"].values())}
+        if lens:
+            try:
+                body["lens"] = lens_scores(body, lens)
+            except ValueError as exc:
+                return JSONResponse({"error": str(exc)}, status_code=400)
+        return JSONResponse(body)
+
+    async def api_impact(request):
+        evidence, problem = read_scan_for_map()
+        if problem:
+            return problem
+        direction = request.query_params.get("dir", "")
+        target = request.query_params.get("id", "")
+        if direction not in DIRECTIONS:
+            return JSONResponse({"error": f"dir must be one of {', '.join(DIRECTIONS)}"}, status_code=400)
+        kind = request.query_params.get("kind", "subsystem")
+        try:
+            if kind == "subsystem":
+                result = subsystem_impact(
+                    build_map(evidence, include_tests=request.query_params.get("tests") == "1"), target, direction
+                )
+            else:
+                result = file_function_impact(evidence, repo_path, kind=kind, target=target, direction=direction,
+                                              file=request.query_params.get("file") or None)
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+        return JSONResponse(result)
+
+    async def api_search(request):
+        evidence, problem = read_scan_for_map()
+        if problem:
+            return problem
+        query = request.query_params.get("q", "")
+        if len(query) > 200:
+            return JSONResponse({"error": "query too long"}, status_code=400)
+        return JSONResponse({"results": search_map(evidence, query, include_tests=request.query_params.get("tests") == "1")})
+
+    async def api_node(request):
+        evidence, problem = read_scan_for_map()
+        if problem:
+            return problem
+        try:
+            result = node_detail(
+                evidence, request.query_params.get("id", ""), include_tests=request.query_params.get("tests") == "1"
+            )
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+        if request.query_params.get("changes") == "1":
+            changes = changed_since_scan(repo_path, evidence, previous_evidence(repo_path, evidence))
+            if "unavailable" not in changes:
+                annotate_detail(result, changes)
+        return JSONResponse(result)
+
+    async def api_findings(request):
+        evidence, problem = read_scan_for_map()
+        if problem:
+            return problem
+        items = findings_list(evidence)
+        return JSONResponse({"findings": items[:MAX_FINDINGS], "total": len(items)})
+
+    async def api_endpoints(request):
+        evidence, problem = read_scan_for_map()
+        if problem:
+            return problem
+        return JSONResponse(endpoints_list(evidence))
+
+    async def api_overlay(request):
+        evidence, problem = read_scan_for_map()
+        if problem:
+            return problem
+        base, head = request.query_params.get("base", ""), request.query_params.get("head", "")
+        try:
+            return JSONResponse(overlay_for_diff(repo_path, evidence, base, head))
+        except OverlayError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+
+    async def api_branches(request):
+        evidence, problem = read_scan_for_map()
+        if problem:
+            return problem
+        found = ((evidence.get("git") or {}).get("branches")) or []
+        return JSONResponse({"branches": sorted({b["name"] for b in found if b.get("name") and b.get("type", "local") == "local"})})
+
+    async def api_source(request):
+        evidence, problem = read_scan_for_map()
+        if problem:
+            return problem
+        scanned = {m["path"] for m in evidence["repository"]["modules"] if m.get("path")}
+        try:
+            result = read_source(repo_path, request.query_params.get("path", ""), allowed=scanned)
+        except SourceError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+        return JSONResponse(result)
+
     async def api_mcp_tools(request):
         server = build_server(repo_path)
         tools = await server.list_tools()
@@ -256,9 +453,22 @@ def build_app(repo_path: Path) -> Starlette:
     app = Starlette(
         routes=[
             Route("/", index),
+            Route("/classic", classic),
+            Route("/static/{name}", static_file),
             Route("/api/evidence", api_evidence),
             Route("/api/history", api_history),
             Route("/api/graph", api_graph),
+            Route("/api/map", api_map),
+            Route("/api/impact", api_impact),
+            Route("/api/node", api_node),
+            Route("/api/search", api_search),
+            Route("/api/findings", api_findings),
+            Route("/api/overlay", api_overlay),
+            Route("/api/snapshots", api_snapshots),
+            Route("/api/compare", api_compare),
+            Route("/api/branches", api_branches),
+            Route("/api/endpoints", api_endpoints),
+            Route("/api/source", api_source),
             Route("/api/mcp-tools", api_mcp_tools),
             Route("/events", events),
             Route("/logo.png", logo),
