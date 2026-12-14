@@ -180,16 +180,20 @@ _STATE_REASON = {
     "unsupported": "no call-graph support for this language",
     "failed": "call-graph extraction failed for this language",
     "no-edges": "the scan found no call edges for this language",
-    "truncated": "the stored call graph was truncated at its edge cap",
 }
 
 
-def _read_line(repo_path: Path, path: str, lineno: int) -> str:
+def _read_line(repo_path: Path, path: str, lineno: int, cache: dict[str, list[str]]) -> str:
     """The source text of one line, for a resolved call site that the text search did not return (an aliased call,
     for instance). Empty when the file cannot be read."""
+    if path not in cache:
+        try:
+            cache[path] = (Path(repo_path) / path).read_text(encoding="utf-8", errors="replace").split("\n")
+        except OSError:
+            cache[path] = []
     try:
-        return (Path(repo_path) / path).read_text(encoding="utf-8", errors="replace").split("\n")[lineno - 1].strip()
-    except (OSError, IndexError):
+        return cache[path][lineno - 1].strip()
+    except IndexError:
         return ""
 
 
@@ -280,6 +284,7 @@ def usages_data(
         return not any(_matches(path, e) for e in exclude) and (not under or path.startswith(tuple(under)))
 
     groups = []
+    line_cache: dict[str, list[str]] = {}
     # Lines the graph resolved to ANY definition of this name: none of them is an "unattributed" textual match,
     # whichever definition a selector narrowed the answer to.
     resolved_keys: set[tuple[str, int]] = {
@@ -289,10 +294,10 @@ def usages_data(
     for path, kind, start, _end in defs:
         state = states[(path, start)]
         found = [x for x in sites.get((path, start), []) if _kept(x.path)] if state == "ok" else []
-        if state == "ok":
-            resolved_left_out += len(sites.get((path, start), [])) - len(found)
+        group_left_out = len(sites.get((path, start), [])) - len(found) if state == "ok" else 0
+        resolved_left_out += group_left_out
         rows = [
-            {"path": x.path, "line": x.line, "text": hit_text.get((x.path, x.line)) or _read_line(repo_path, x.path, x.line),
+            {"path": x.path, "line": x.line, "text": hit_text.get((x.path, x.line)) or _read_line(repo_path, x.path, x.line, line_cache),
              "caller": x.caller, "confidence": x.confidence}
             for x in found[:USAGES_MAX_HITS]
         ]
@@ -302,13 +307,21 @@ def usages_data(
             **({"reason": _STATE_REASON[state]} if state != "ok" else {}),
             "resolved": rows,
             "resolved_total": len(found),
+            "resolved_left_out": group_left_out,
             "resolved_truncated": len(found) - len(rows),
         })
     rest = [h for h in filtered if (h[0], h[1]) not in resolved_keys]
+    every_resolved = {
+        (x.path, x.line) for (p, st), found in sites.items() if states[(p, st)] == "ok" for x in found
+    }
+    # Hits the filter dropped that no definition's resolved list owns: the remainder's own left-out count.
+    filtered_set = set(filtered)
+    remainder_left_out = sum(1 for h in non_def_hits if h not in filtered_set and (h[0], h[1]) not in every_resolved)
     rest_shown = rest[:USAGES_MAX_HITS]
     remainder = {
         "hits": [{"path": path, "line": lineno, "text": text.strip()} for path, lineno, text in rest_shown],
         "total": len(rest),
+        "left_out": remainder_left_out,
         "truncated": len(rest) - len(rest_shown),
         "attributed_to": ({"path": defs[0][0], "line": defs[0][2]} if len(all_defs) == 1 else None),
     }
@@ -365,7 +378,11 @@ def usages_report(
 
     search_method = "git grep (whole tree)" if data["search"] == "git-grep" else "evidence-scanned files only (not a git checkout)"
     rest = data["remainder"]
-    excl = f" ({data['left_out'] + data['resolved_left_out']} more left out by --exclude/--under)" if data["left_out"] + data["resolved_left_out"] else ""
+    def _left_out(n: int) -> str:
+        return f" ({n} more left out by --exclude/--under)" if n else ""
+
+    excl = _left_out(data["left_out"])
+    graph_truncated = data["coverage"]["call_graph"]["truncated"]
 
     if not graph_used:
         shown = data["usages"]
@@ -396,7 +413,8 @@ def usages_report(
             lines.append(f"{head} - call graph unavailable ({g['reason']}); see the textual matches below")
             lines.append("")
             continue
-        lines.append(f"{head} - Resolved calls ({g['resolved_total']}){excl if len(groups) == 1 else ''}:")
+        warn = ", graph truncated: may be incomplete" if graph_truncated else ""
+        lines.append(f"{head} - Resolved calls ({g['resolved_total']}{warn}){_left_out(g['resolved_left_out'])}:")
         for x in g["resolved"]:
             lines.append(f"  {x['path']}:{x['line']}: {x['text']}   in {x['caller']}   [{x['confidence']}]")
         if g["resolved_truncated"]:
@@ -405,7 +423,7 @@ def usages_report(
     if not resolved_only and rest["total"]:
         single = rest["attributed_to"] is not None and all(g["call_graph"] == "ok" for g in groups)
         label = "Textual matches not resolved to a call" if single else "Textual matches not attributed to any definition"
-        lines.append(f"{label} ({rest['total']}):")
+        lines.append(f"{label} ({rest['total']}){_left_out(rest['left_out'])}:")
         lines += [f"  {h['path']}:{h['line']}: {h['text']}" for h in rest["hits"]]
         if rest["truncated"]:
             lines.append(f"  ... {rest['truncated']} more not shown; narrow with --exclude/--under")
@@ -425,6 +443,7 @@ def usages_report(
         f"{' (truncated at its edge cap)' if cg['truncated'] else ''}" + (f" ({stats})" if stats else "") + f".{failed} "
         "Calls outside any function (module level), dynamic dispatch (getattr, string-based plugin loading), calls "
         "that need a receiver's type to resolve, and renamed imports may not be resolved; they appear under the "
-        f"textual matches (found by {search_method}), which also include comments, strings and docstrings. {fresh[0].upper()}{fresh[1:]}."
+        f"textual matches (found by {search_method}), which also include comments, strings and docstrings, "
+        f"and any unrelated symbol that happens to share this exact name in another scope. {fresh[0].upper()}{fresh[1:]}."
     )
     return "\n".join(lines)

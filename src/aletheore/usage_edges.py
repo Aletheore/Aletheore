@@ -21,11 +21,11 @@ class ResolvedSite:
 
 
 def definition_state(call_graph: dict, path: str) -> str:
-    """ok | skipped | unsupported | failed | no-edges | truncated: whether the call graph can answer for `path`.
+    """ok | skipped | unsupported | failed | no-edges: whether the call graph can answer for `path`.
 
     Reads only the stored summary (never the edges), so asking it once per definition costs nothing. A language that is
     present but produced no edges is `no-edges`: "0 resolved calls" there would read as "nothing calls this". A truncated
-    graph is reported as such even where the language is fine: the missing edges could be any."""
+    graph is still `ok`: its resolved list may be incomplete, and the report says so, while the textual block covers the rest."""
     graph = call_graph or {}
     if not graph.get("checked"):
         return "skipped"
@@ -36,8 +36,6 @@ def definition_state(call_graph: dict, path: str) -> str:
         return "failed"
     if language not in (graph.get("languages") or []):
         return "no-edges"
-    if graph.get("truncated"):
-        return "truncated"
     by_language = (graph.get("stats") or {}).get("by_language") or {}
     if by_language and not (by_language.get(language) or {}).get("edges"):
         return "no-edges"

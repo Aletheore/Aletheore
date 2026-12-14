@@ -39,8 +39,9 @@ def test_callee_line_zero_with_two_same_named_defs_is_not_guessed():
     assert out[("a.py", 1)] == [] and out[("a.py", 5)] == []
 
 
-def test_state_truncated_beats_ok():
-    assert definition_state(_graph(["a.py"], [], truncated=True), "a.py") == "truncated"
+def test_a_truncated_graph_still_answers():
+    # the resolved list may be incomplete, but the textual block covers the rest; the report says so (see test_usages_graph)
+    assert definition_state(_graph(["a.py"], [], truncated=True), "a.py") == "ok"
     assert definition_state(_graph(["a.py"], []), "a.py") == "ok"
 
 

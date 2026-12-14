@@ -79,11 +79,12 @@ def test_no_call_graph_answers_like_before_with_a_reason_line(tmp_path: Path):
     assert "call graph unavailable" in text and "no call graph in this scan" in text
 
 
-def test_truncated_graph_falls_back_with_the_reason(tmp_path: Path):
-    repo = _git_repo(tmp_path, {"a.py": "def f():\n    pass\n", "b.py": "from a import f\nf()\n"})
-    ev = _ev_g({"a.py": F(1, 2), "b.py": {}}, _graph(["a.py", "b.py"], [], truncated=True))
+def test_truncated_graph_still_answers_and_warns(tmp_path: Path):
+    repo = _git_repo(tmp_path, {"a.py": "def f():\n    pass\n", "b.py": "from a import f\n\ndef g():\n    f()\n", "c.py": "from a import f\nf()\n"})
+    ev = _ev_g({"a.py": F(1, 2), "b.py": {}, "c.py": {}}, _graph(["a.py", "b.py"], [[1, "g", 4, 0, "f", 1, 0]], truncated=True))
     text = usages_report(ev, repo, "f")
-    assert "truncated" in text and "b.py:2: f()" in text
+    assert "Resolved calls (1, graph truncated: may be incomplete)" in text
+    assert "b.py:4: f()" in text and "c.py:2: f()" in text  # the unresolved call is still listed as a textual match
 
 
 def test_failed_language_falls_back_with_the_reason(tmp_path: Path):
@@ -232,3 +233,34 @@ def test_zero_edge_language_falls_back_with_a_reason(tmp_path: Path):
     ev = _ev_g({"a.rs": F(1, 1), "b.rs": {}}, graph)
     text = usages_report(ev, repo, "f")
     assert "the scan found no call edges for this language" in text and "b.rs:1:" in text
+
+
+def test_left_out_counts_are_per_block(tmp_path: Path):
+    repo, ev = _homonym_repo(tmp_path)
+    data = usages_data(ev, repo, "f", exclude=["c.py"])
+    by_def = {g["definition"]["path"]: g for g in data["groups"]}
+    assert by_def["a.py"]["resolved_left_out"] == 1 and by_def["pkg/b.py"]["resolved_left_out"] == 0
+    assert data["remainder"]["left_out"] == 1  # c.py:1 (the import); c.py:4 is counted by the group it was resolved to
+    text = usages_report(ev, repo, "f", exclude=["c.py"])
+    assert text.count("more left out by --exclude/--under") == 2  # one group + the remainder, each its own number
+
+
+def test_footer_keeps_the_same_name_caveat(tmp_path: Path):
+    repo, ev = _homonym_repo(tmp_path)
+    assert "any unrelated symbol that happens to share this exact name in another scope" in usages_report(ev, repo, "f")
+
+
+def test_a_resolved_line_without_a_text_hit_reads_its_file_once(tmp_path: Path, monkeypatch):
+    repo = _git_repo(tmp_path, {"a.py": "def f():\n    pass\n", "b.py": "from a import f as g\ng()\ng()\ng()\n"})
+    ev = _ev_g({"a.py": F(1, 2), "b.py": {}}, _graph(["a.py", "b.py"], [[1, "-", 2, 0, "f", 1, 0], [1, "-", 3, 0, "f", 1, 0], [1, "-", 4, 0, "f", 1, 0]]))
+    reads = []
+    real = Path.read_text
+
+    def counting(self, *a, **k):
+        reads.append(self.name)
+        return real(self, *a, **k)
+
+    monkeypatch.setattr(Path, "read_text", counting)
+    data = usages_data(ev, repo, "f")
+    assert [x["text"] for x in data["groups"][0]["resolved"]] == ["g()", "g()", "g()"]
+    assert reads.count("b.py") == 1
