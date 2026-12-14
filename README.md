@@ -2,28 +2,21 @@
   <img src="assets/logo.png" alt="Aletheore" width="320">
 </p>
 
-<h3 align="center">Understand your code. Trace the impact of a change.</h3>
+<h3 align="center">See what a change will break before you merge it.</h3>
 
 <p align="center">
-  Scan a repository into structured evidence, inspect its dependencies and ownership,
-  and give coding agents and PR reviews concrete source context.
+  Aletheore scans a repository once into a graph of imports, symbols, tests and owners.
+  You and your coding agent query that graph instead of guessing from a diff.
+  Deterministic, runs locally, no account or model API key. 13 languages.
 </p>
 
 <p align="center">
   <a href="https://github.com/Aletheore/Aletheore/releases/latest"><img src="https://img.shields.io/github/v/release/Aletheore/Aletheore?label=release&amp;color=dd8034" alt="Latest GitHub release"></a>
   <a href="https://pypi.org/project/aletheore/"><img src="https://img.shields.io/pypi/v/aletheore?color=blue" alt="PyPI version"></a>
-  <a href="https://pypi.org/project/aletheore/"><img src="https://img.shields.io/pypi/pyversions/aletheore" alt="Supported Python versions"></a>
+  <a href="https://pepy.tech/projects/aletheore"><img src="https://static.pepy.tech/personalized-badge/aletheore?period=total&amp;units=INTERNATIONAL_SYSTEM&amp;left_color=BLACK&amp;right_color=GREEN&amp;left_text=downloads" alt="PyPI downloads"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-blue" alt="AGPL-3.0 license"></a>
   <a href="https://github.com/Aletheore/Aletheore/actions/workflows/tests.yml"><img src="https://github.com/Aletheore/Aletheore/actions/workflows/tests.yml/badge.svg" alt="Tests"></a>
-  <a href="https://codecov.io/gh/Aletheore/Aletheore"><img src="https://codecov.io/gh/Aletheore/Aletheore/graph/badge.svg" alt="Coverage"></a>
-  <a href="https://securityscorecards.dev/viewer/?uri=github.com/Aletheore/Aletheore"><img src="https://api.securityscorecards.dev/projects/github.com/Aletheore/Aletheore/badge" alt="OpenSSF Scorecard"></a>
-  <a href="https://pepy.tech/projects/aletheore"><img src="https://static.pepy.tech/personalized-badge/aletheore?period=total&amp;units=INTERNATIONAL_SYSTEM&amp;left_color=BLACK&amp;right_color=GREEN&amp;left_text=downloads" alt="PyPI downloads"></a>
-  <a href="https://mcpvault.io/servers/aletheore/health?utm_source=external_badge&amp;utm_medium=referral&amp;utm_campaign=mcp_health_report"><img src="https://mcpvault.io/badge/aletheore.svg" alt="MCPVault status"></a>
-  <a href="https://deepwiki.com/Aletheore/Aletheore"><img src="https://deepwiki.com/badge.svg" alt="Ask DeepWiki"></a>
-</p>
-
-<p align="center">
-  <a href="https://trendshift.io/repositories/221622?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-221622" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/221622/daily?language=Python" alt="Aletheore/Aletheore | Trendshift" width="250" height="55"></a>
+  <a href="https://github.com/Aletheore/Aletheore/stargazers"><img src="https://img.shields.io/github/stars/Aletheore/Aletheore?style=flat&amp;label=stars&amp;color=e3b341" alt="GitHub stars"></a>
 </p>
 
 <p align="center">
@@ -31,14 +24,14 @@
   <a href="https://github.com/apps/aletheore/installations/new"><img src="https://img.shields.io/badge/GitHub_App-Install-dd8034?style=flat-square&amp;logo=github&amp;logoColor=white" alt="Install the GitHub App"></a>
   <a href="https://github.com/marketplace/actions/aletheore"><img src="https://img.shields.io/badge/Marketplace-Action-2088ff?style=flat-square&amp;logo=githubactions&amp;logoColor=white" alt="GitHub Marketplace Action"></a>
   <a href="https://github.com/sponsors/ArihantK15"><img src="https://img.shields.io/badge/Sponsor-Support-ea4aaa?style=flat-square&amp;logo=githubsponsors&amp;logoColor=white" alt="Sponsor development"></a>
-  <a href="https://github.com/Aletheore/Aletheore"><img src="https://img.shields.io/github/stars/Aletheore/Aletheore?style=flat-square&amp;label=Star&amp;color=e3b341" alt="GitHub stars"></a>
 </p>
 
 <p align="center">
-  <a href="#quickstart">Run locally</a> ·
+  <a href="#quickstart">Quickstart</a> ·
   <a href="https://www.aletheore.com/#walkthrough">Watch the walkthrough</a> ·
-  <a href="docs/GLOSSARY.md">Glossary</a> ·
-  <a href="#see-the-evidence">Explore the evidence</a>
+  <a href="#see-the-evidence">Explore the evidence</a> ·
+  <a href="https://github.com/Aletheore/Aletheore/labels/good%20first%20issue">Good first issues</a> ·
+  <a href="CONTRIBUTING.md">Contribute</a>
 </p>
 
 <p align="center">
@@ -78,6 +71,8 @@ need no Aletheore account or model API key. Registry lookups and optional scanne
 can use the network; see [Data and network behavior](#data-and-network-behavior).
 
 Already installed? Update with `pipx upgrade aletheore`.
+Looking for a first contribution? Small, well-scoped tasks are labeled
+[good first issue](https://github.com/Aletheore/Aletheore/labels/good%20first%20issue).
 For a virtual environment or source installation, see the [setup guide](src/README.md#setup).
 
 ### Try the built-in demo
@@ -460,6 +455,19 @@ and sample; they do not guarantee the same result on your code.
 The hosted application is maintained separately from this public repository.
 
 </details>
+
+## Project health
+
+<p>
+  <a href="https://codecov.io/gh/Aletheore/Aletheore"><img src="https://codecov.io/gh/Aletheore/Aletheore/graph/badge.svg" alt="Coverage"></a>
+  <a href="https://securityscorecards.dev/viewer/?uri=github.com/Aletheore/Aletheore"><img src="https://api.securityscorecards.dev/projects/github.com/Aletheore/Aletheore/badge" alt="OpenSSF Scorecard"></a>
+  <a href="https://mcpvault.io/servers/aletheore/health?utm_source=external_badge&amp;utm_medium=referral&amp;utm_campaign=mcp_health_report"><img src="https://mcpvault.io/badge/aletheore.svg" alt="MCPVault status"></a>
+  <a href="https://deepwiki.com/Aletheore/Aletheore"><img src="https://deepwiki.com/badge.svg" alt="Ask DeepWiki"></a>
+</p>
+
+<p>
+  <a href="https://trendshift.io/repositories/221622?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-221622" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/221622/daily?language=Python" alt="Aletheore/Aletheore | Trendshift" width="250" height="55"></a>
+</p>
 
 ## Contributors
 
