@@ -674,6 +674,8 @@ class _Walker:
         p = m.params[i][0] if i < len(m.params) else None
         if p is None:
             return None
+        if p.type == "nullable_type" and p.named_children and not m.params[i][2]:
+            p = p.named_children[0]     # `T?` and `string?` take what `T` and `string` take
         if p.type == "identifier" and _t(self.src if False else (m.file.src if m.file else t.files[0].src), p) in m.tparams:
             return ("P", "object")      # a method type parameter takes any argument (constraints aside)
         if p.type == "array_type" and m.params[i][2]:
@@ -733,7 +735,7 @@ class _Walker:
         # Overloads of one method on one type that the argument types cannot tell apart: they share a name and a file,
         # so name the first as an `inferred` edge instead of dropping the call.
         fitting = [m for m in cands if self.fits(m, len(args))]
-        if len(fitting) >= 2 and len({m.owner for m in fitting}) == 1 and not any(m.tparams for m in fitting):
+        if len(fitting) >= 2 and len({m.owner for m in fitting}) == 1 and (not any(m.tparams for m in fitting) or len({self.sig_key(m) for m in fitting}) == 1):
             return min(fitting, key=lambda m: m.line), "inferred"
         return None
 
@@ -746,7 +748,7 @@ class _Walker:
         fitting = [m for m in cands if self.fits(m, len(args)) and all(any(len(p) > 3 and p[3] == n for p in m.params) for n in names)]
         if len(fitting) == 1:
             return fitting[0], "resolved"
-        if len(fitting) >= 2 and len({m.owner for m in fitting}) == 1 and not any(m.tparams for m in fitting):
+        if len(fitting) >= 2 and len({m.owner for m in fitting}) == 1 and (not any(m.tparams for m in fitting) or len({self.sig_key(m) for m in fitting}) == 1):
             return min(fitting, key=lambda m: m.line), "inferred"
         return None
 
