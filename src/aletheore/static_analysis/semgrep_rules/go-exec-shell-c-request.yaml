@@ -1,0 +1,89 @@
+rules:
+  - id: go-exec-shell-c-request
+    languages: [go]
+    severity: ERROR
+    metadata:
+      category: security
+      cwe: "CWE-78: Improper Neutralization of Special Elements used in an OS Command ('OS Command Injection')"
+      confidence: HIGH
+      references:
+        - https://pkg.go.dev/os/exec
+        - https://owasp.org/www-community/attacks/Command_Injection
+    message: >-
+      Request data flows into a shell command passed to `exec.Command` or
+      `exec.CommandContext` via `sh -c` or `bash -c`. Passing attacker-controlled
+      input through a shell interpreter allows OS command injection. Invoke the
+      target executable directly with `exec.Command("program", arg1, arg2)` and
+      avoid `-c` shell evaluation.
+    mode: taint
+    pattern-sources:
+      - pattern-either:
+          - pattern: '($R : *http.Request).FormValue(...)'
+          - pattern: '($R : *http.Request).PostFormValue(...)'
+          - pattern: '($R : *http.Request).Form'
+          - pattern: '($R : *http.Request).PostForm'
+          - pattern: '($R : *http.Request).URL.Query()'
+          - pattern: '($R : *http.Request).Header.Get(...)'
+          - pattern: '($R : *http.Request).Header.Values(...)'
+          - pattern: '($R : *http.Request).Header'
+          - pattern: '($R : *http.Request).Body'
+          - pattern: '($R : *http.Request).GetBody()'
+          - pattern: '($R : *http.Request).PathValue(...)'
+          - pattern: mux.Vars(...)
+          - pattern: chi.URLParam(...)
+      - by-side-effect: only
+        patterns:
+          - pattern-either:
+              - pattern: 'io.Copy(&$DST, ($R : *http.Request).Body)'
+              - pattern: 'io.Copy($DST, ($R : *http.Request).Body)'
+              - pattern: '($DST : bytes.Buffer).ReadFrom(($R : *http.Request).Body)'
+              - pattern: '($DST : *bytes.Buffer).ReadFrom(($R : *http.Request).Body)'
+          - focus-metavariable: $DST
+    pattern-propagators:
+      - pattern: json.NewDecoder($SRC).Decode(&$DST)
+        from: $SRC
+        to: $DST
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: len(...)
+          - pattern: strconv.Atoi(...)
+          - pattern: strconv.ParseInt(...)
+          - pattern: strconv.ParseUint(...)
+          - pattern: strconv.ParseFloat(...)
+          - pattern: strconv.ParseBool(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: exec.Command($SHELL, $FLAG, $CMD, ...)
+              - pattern: exec.CommandContext($CTX, $SHELL, $FLAG, $CMD, ...)
+              - patterns:
+                  - pattern-either:
+                      - pattern: exec.Command($SHELL, $OPT, $FLAG, $CMD, ...)
+                      - pattern: exec.CommandContext($CTX, $SHELL, $OPT, $FLAG, $CMD, ...)
+                  - metavariable-regex:
+                      metavariable: $OPT
+                      regex: '^(["`])-(?!.*c)[A-Za-z]+\1$'
+              - patterns:
+                  - pattern-either:
+                      - pattern: exec.Command($SHELL, $FLAG, $POST, $CMD, ...)
+                      - pattern: exec.CommandContext($CTX, $SHELL, $FLAG, $POST, $CMD, ...)
+                  - metavariable-regex:
+                      metavariable: $POST
+                      regex: '^(["`])(?:-[A-Za-z]+|--)\1$'
+          - metavariable-pattern:
+              metavariable: $SHELL
+              pattern-either:
+                - pattern: '"sh"'
+                - pattern: '"bash"'
+                - pattern: '"/bin/sh"'
+                - pattern: '"/bin/bash"'
+                - pattern: '"/usr/bin/sh"'
+                - pattern: '"/usr/bin/bash"'
+          - metavariable-regex:
+              metavariable: $FLAG
+              regex: '^(["`])-[A-Za-z]*c\1$'
+          - focus-metavariable: $CMD
+    paths:
+      exclude:
+        - "**/test/**"
+        - "**/tests/**"
