@@ -77,6 +77,11 @@ def _type_text(src: bytes, n: Node | None) -> str | None:
         return ".".join(_t(src, i) for i in ids) if ids else None
     if t == "type_identifier":
         return _t(src, n)
+    if t in ("existential_type", "opaque_type"):   # `any P` / `some P`
+        return _type_text(src, n.named_children[0] if n.named_children else None)
+    if t == "tuple_type" and len(n.named_children) == 1 and n.named_children[0].type == "tuple_type_item":
+        item = n.named_children[0].child_by_field_name("element")   # `(any P)`
+        return _type_text(src, item)
     return None
 
 
@@ -101,7 +106,7 @@ def _label_params(src: bytes, fn_node: Node):
             label = _t(src, names[0])
         has_default = c.child_by_field_name("default_value") is not None
         variadic = any(x.type == "..." for x in c.children)
-        out.append((label, has_default, variadic, next((x for x in c.children if x.type in ("user_type", "optional_type")), None)))
+        out.append((label, has_default, variadic, next((x for x in c.children if x.type in ("user_type", "optional_type", "existential_type", "opaque_type")), None)))
     return out
 
 
@@ -114,7 +119,7 @@ def _payload_params(src: bytes, params: Node):
         if not group:
             return
         label = _t(src, group[0]) if len(group) > 1 and group[0].type == "simple_identifier" and group[1].type == ":" else None
-        ty = next((x for x in group if x.type in ("user_type", "optional_type")), None)
+        ty = next((x for x in group if x.type in ("user_type", "optional_type", "existential_type", "opaque_type")), None)
         out.append((label, any(x.type == "=" for x in group), any(x.type == "..." for x in group), ty))
         group.clear()
 
@@ -207,7 +212,7 @@ class _Ctx:
         for c in fn_node.children:
             if c.type == "->":
                 after_arrow = True
-            elif after_arrow and c.type in ("user_type", "optional_type"):
+            elif after_arrow and c.type in ("user_type", "optional_type", "existential_type", "opaque_type"):
                 return c
         return None
 
@@ -481,7 +486,7 @@ class _Walker:
         env = _Scope(None)
         self.bind_params(n, env)
         env.vars["self"] = ty.name
-        ret = next((c for c in n.children if c.type in ("user_type", "optional_type", "array_type")), None)
+        ret = next((c for c in n.children if c.type in ("user_type", "optional_type", "array_type", "existential_type", "opaque_type")), None)
         if ret is not None:
             env.vars["newValue"] = self.resolve(_type_text(self.src, ret))
             env.vars["#newValue"] = _type_text(self.src, ret)
@@ -504,11 +509,11 @@ class _Walker:
                     bound = names[1]
                 elif names:
                     bound = names[0]
-                tn = next((x for x in c.children if x.type in ("user_type", "optional_type")), None)
+                tn = next((x for x in c.children if x.type in ("user_type", "optional_type", "existential_type", "opaque_type")), None)
                 if bound is not None:
                     env.vars[_t(src, bound)] = self.resolve(_type_text(src, tn))
                     env.vars["#" + _t(src, bound)] = _type_text(src, tn)
-                    pt = next((x for x in c.children if x.type in ("user_type", "optional_type", "array_type")), None)
+                    pt = next((x for x in c.children if x.type in ("user_type", "optional_type", "array_type", "existential_type", "opaque_type")), None)
                     el = self.elem_from_node(pt)
                     if el:
                         env.vars["[]" + _t(src, bound)] = el
@@ -526,7 +531,7 @@ class _Walker:
                     if c.type == "parameter":
                         names = [x for x in c.children if x.type == "simple_identifier"]
                         bound = names[1] if len(names) >= 2 else (names[0] if names else None)
-                        tn = next((x for x in c.children if x.type in ("user_type", "optional_type")), None)
+                        tn = next((x for x in c.children if x.type in ("user_type", "optional_type", "existential_type", "opaque_type")), None)
                         if bound is not None:
                             inner.vars[_t(src, bound)] = self.resolve(_type_text(src, tn))
                 env.vars[_t(src, nm)] = ("F", _Fn(_t(src, nm), self.f.rel, nm.start_point[0] + 1, _label_params(src, n), self.ctx.ret_type(n), None, self.f))
@@ -581,7 +586,7 @@ class _Walker:
                 plist = [x for x in (lp.named_children if lp is not None else []) if x.type == "lambda_parameter"]
             for i, p in enumerate(plist):
                 pn = next((x for x in p.children if x.type == "simple_identifier"), None)
-                pt = next((x for x in p.children if x.type in ("user_type", "optional_type")), None)
+                pt = next((x for x in p.children if x.type in ("user_type", "optional_type", "existential_type", "opaque_type")), None)
                 if pn is not None:
                     declared = self.resolve(_type_text(src, pt)) if pt is not None else None
                     env.vars[_t(src, pn)] = declared or (el if len(plist) == 1 else None)
@@ -604,7 +609,7 @@ class _Walker:
             return None
         inner = None
         if node.type == "array_type":
-            inner = next((x for x in node.named_children if x.type in ("user_type", "optional_type")), None)
+            inner = next((x for x in node.named_children if x.type in ("user_type", "optional_type", "existential_type", "opaque_type")), None)
         elif node.type == "user_type":
             ids = [x for x in node.children if x.type == "type_identifier"]
             ta = next((x for x in node.children if x.type == "type_arguments"), None)
@@ -706,7 +711,7 @@ class _Walker:
             pat = next((y for y in x.children if y.type == "switch_pattern"), None)
             p = next((y for y in pat.children if y.type == "pattern"), None) if pat is not None else None
             if p is not None:
-                ty = next((y for y in p.children if y.type in ("user_type", "optional_type")), None)
+                ty = next((y for y in p.children if y.type in ("user_type", "optional_type", "existential_type", "opaque_type")), None)
                 r = self.resolve(_type_text(self.src, ty)) if ty is not None else None
                 if r in self.ctx.types:
                     bound = next((y for y in p.children if y.type == "pattern"), None)
@@ -728,7 +733,7 @@ class _Walker:
         if t == "tuple_expression" and len(e.named_children) == 1:
             return self.type_of(e.named_children[0], env, depth + 1)
         if t == "as_expression":
-            ty = next((x for x in e.children if x.type in ("user_type", "optional_type")), None)
+            ty = next((x for x in e.children if x.type in ("user_type", "optional_type", "existential_type", "opaque_type")), None)
             r = self.resolve(_type_text(src, ty))
             return r if r in self.ctx.types else None
         if t == "self_expression":

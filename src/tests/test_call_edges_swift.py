@@ -146,3 +146,12 @@ def test_method_declared_only_in_a_library_type_extension_links_for_untyped_rece
         "U.swift": "func f(_ x: Int) {\n    let s = String(x)\n    let t = [s].joined().hangingIndent(by: 2)\n}\n",
     })
     assert [(e.callee, e.confidence) for e in g.edges] == [("String.hangingIndent", "inferred")]
+
+
+def test_existential_and_parenthesised_optional_types_resolve(tmp_path):
+    g = _graph(tmp_path, {"A.swift": (
+        "protocol Mon {\n    func ev(_ r: Int)\n}\n"
+        "class R {\n    let m: (any Mon)?\n    let n: any Mon\n    init(a: any Mon) {\n        m = a\n        n = a\n    }\n"
+        "    func go(_ p: any Mon) {\n        m?.ev(1)\n        n.ev(1)\n        p.ev(1)\n    }\n}\n"
+    )})
+    assert sorted(e.line for e in g.edges if e.callee == "ev") == [11, 12, 13]
