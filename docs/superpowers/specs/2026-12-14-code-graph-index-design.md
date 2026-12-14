@@ -58,6 +58,7 @@ hosted store can follow with the same schema and queries, and so C's new edge ki
 ## Design
 
 **Tables (sketch; exact SQL is the builder's).**
+
 - `code_meta(key, value)`: schema version, scan time, git HEAD sha, evidence version, call-graph version.
 - `code_files(path PK, language, content_hash)`.
 - `code_symbols(id PK = "path::Qualified.name", path, name, qualname, kind, start_line, end_line, is_public)`; plus one
@@ -72,6 +73,7 @@ source file only when that file's symbol-and-edge hash changed; rows for files t
 target cannot be mapped to a stored symbol is kept with its file and name and a null `dst_id`, never dropped.
 
 **Queries.**
+
 - `explain SYMBOL`: definition, kind, visibility, callers and callees with counts by confidence, tests that reach it, churn and owners.
 - `path A B`: shortest chain of edges from A to B (follow edges in their direction by default; `--any-direction` for relatedness),
   every hop with file:line and confidence, then the weakest hop. No path is an answer ("no path found, N edges searched"), not an error.

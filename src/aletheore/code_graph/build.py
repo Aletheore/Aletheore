@@ -13,19 +13,20 @@ MODULE = "<module>"
 _RANK = {"function": 0, "class": 1}
 
 
-def _holding(cands: list[dict], line: int, name: str) -> dict | None:
-    """The innermost definition named `name` whose range holds `line`."""
+def _holding(cands, line: int, name: str) -> dict | None:
+    """The innermost definition named `name` whose range holds `line`. `cands` is a path's definitions or its name index."""
+    if isinstance(cands, dict):
+        cands = cands.get(name, ())
     hit = [c for c in cands if c["start"] <= line <= c["end"] and c["name"] == name]
     return max(hit, key=lambda c: c["start"]) if hit else None
 
 
-def _target(by_file: dict[str, list[dict]], path: str, callee: str, callee_line: int) -> dict | None:
-    cands = by_file.get(path) or []
+def _target(by_file: dict[str, list[dict]], path: str, callee: str, callee_line: int, by_name=None) -> dict | None:
     parts = qualified_parts(callee)
     last = parts[-1] if parts else ""
+    named = ((by_name or {}).get(path) or {}).get(last, []) if by_name is not None else [c for c in (by_file.get(path) or []) if c["name"] == last]
     if callee_line:
-        return _holding(cands, callee_line, last)
-    named = [c for c in cands if c["name"] == last]
+        return _holding(named, callee_line, last)
     return pick_definition(named, 0)
 
 
@@ -43,6 +44,12 @@ def build_rows(modules: list[dict], graph: CallGraph) -> CodeGraphRows:
         items.sort(key=lambda d: (d["start"], -d["end"], d["name"]))
         defs[path] = items
 
+    by_name: dict[str, dict[str, list[dict]]] = {}
+    for path, items in defs.items():
+        idx: dict[str, list[dict]] = defaultdict(list)
+        for d in items:
+            idx[d["name"]].append(d)
+        by_name[path] = idx
     edges = sorted(graph.edges, key=lambda e: (e.caller_file, e.line, e.col, e.callee_file, e.callee_line, e.callee))
     # qualified names: the enclosing class's range, else the qualifier the edges into a receiver method carry (Go, Rust)
     for path, items in defs.items():
@@ -52,7 +59,7 @@ def build_rows(modules: list[dict], graph: CallGraph) -> CodeGraphRows:
             parent = max(enclosing, key=lambda c: c["start"]) if enclosing else None
             d["qual"] = f"{parent.get('qual') or parent['name']}.{d['name']}" if parent else None
     for e in edges:
-        t = _target(defs, e.callee_file, e.callee, e.callee_line)
+        t = _target(defs, e.callee_file, e.callee, e.callee_line, by_name)
         parts = qualified_parts(e.callee)
         if t is not None and not t.get("qual") and len(parts) >= 2 and parts[-1] == t["name"]:
             t["qual"] = ".".join(parts)
@@ -75,9 +82,9 @@ def build_rows(modules: list[dict], graph: CallGraph) -> CodeGraphRows:
             module_files.add(e.caller_file)
         else:
             cl = qualified_parts(e.caller)
-            c = _holding(defs.get(e.caller_file) or [], e.line, cl[-1] if cl else "")
+            c = _holding(by_name.get(e.caller_file) or {}, e.line, cl[-1] if cl else "")
             src = c["id"] if c else f"{e.caller_file}::{e.caller}"
-        t = _target(defs, e.callee_file, e.callee, e.callee_line)
+        t = _target(defs, e.callee_file, e.callee, e.callee_line, by_name)
         out_edges.append(EdgeRow(src, t["id"] if t else None, e.callee_file, e.callee, "calls", e.confidence, e.line, e.col))
     for path in sorted(module_files):
         rows.symbols.append(SymbolRow(f"{path}::{MODULE}", path, MODULE, MODULE, "module", 1, 1, False))

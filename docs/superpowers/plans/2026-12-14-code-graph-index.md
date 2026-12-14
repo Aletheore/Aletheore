@@ -37,10 +37,12 @@
 ### Task 1: Rows and the SQLite store
 
 **Files:**
+
 - Create: `src/aletheore/code_graph/__init__.py`, `model.py`, `store.py`
 - Test: `src/tests/test_code_graph_store.py`
 
 **Interfaces:**
+
 - Produces (`model.py`): frozen dataclasses `SymbolRow(id, path, name, qualname, kind, start_line, end_line, is_public)`, `EdgeRow(src_id, dst_id: str | None, dst_path, dst_name, kind, confidence, line, col)`; `CodeGraphRows(files: dict[str, tuple[str, str]], symbols: list[SymbolRow], edges: list[EdgeRow])` where `files[path] = (language, fingerprint)`; `GraphMeta(scanned_at, head_sha: str | None, evidence_version, call_graph_version: int)`; `ApplyResult(files_written, files_deleted, edges)`.
 - Produces (`store.py`): `SCHEMA_VERSION = 1`; `class CodeGraphStore(Protocol)` with `apply(rows, meta) -> ApplyResult`, `meta() -> GraphMeta | None`, `symbols_named(name) -> list[SymbolRow]`, `symbol(id) -> SymbolRow | None`, `edges_from(ids: list[str], kinds=None) -> list[EdgeRow]`, `edges_to(ids, kinds=None) -> list[EdgeRow]`, `file_signals(path) -> dict | None` (churn and owners read from the existing `file_churn` table when present), `counts() -> dict`, `close()`; `class SQLiteCodeGraphStore(db_path)`; `default_code_graph_path(repo: Path) -> Path` (same file as `default_graph_db_path`).
 
@@ -53,11 +55,13 @@
 ### Task 2: Building rows from a scan
 
 **Files:**
+
 - Create: `src/aletheore/code_graph/build.py`
 - Modify: `src/aletheore/usage_edges.py` (factor the per-edge match out of `resolved_callers` into `match_edge`, behaviour unchanged)
 - Test: `src/tests/test_code_graph_build.py`
 
 **Interfaces:**
+
 - Consumes: `CallGraph`/`CallEdge` from `call_edges.model`; evidence `modules` (each has `path`, `language`, `symbols.functions/classes` with `name`, `start_line`, `end_line`, `is_public`).
 - Produces (`usage_edges.py`): `match_edge(edge: dict, ranges_by_file: dict[str, list[tuple[int, int, str, str]]]) -> tuple[str, int] | None` returning `(path, start_line)` of the definition an edge targets (rule as in `resolved_callers`); `resolved_callers` calls it.
 - Produces (`build.py`): `build_rows(modules: list[dict], graph: CallGraph) -> CodeGraphRows`.
@@ -71,11 +75,13 @@
 ### Task 3: Write the store during the scan
 
 **Files:**
+
 - Modify: `src/aletheore/call_edges/store.py` (add `build_call_section(repo_path, ignored_paths) -> tuple[dict, CallGraph | None]`; `map_call_graph` returns its first element, identical output), `src/aletheore/evidence.py` (near line 827)
 - Create: `src/aletheore/code_graph/refresh.py`
 - Test: `src/tests/test_code_graph_scan.py`
 
 **Interfaces:**
+
 - Produces: `refresh_code_graph(repo_path: Path, modules: list[dict], graph: CallGraph, scanned_at: str, evidence_version: str) -> ApplyResult | None` (None when disabled by `ALETHEORE_NO_CODE_GRAPH` or on any exception).
 
 - [ ] **Step 1: Write failing tests**: `test_map_call_graph_output_is_unchanged` (golden dict on a two-file repo, compared with the pre-change function body saved in the test), `test_scan_writes_the_store` (scan a tmp repo, open the store, symbols and edges present, meta has the scan time), `test_scan_air_json_is_identical_with_and_without_the_store` (set the kill switch, scan twice, `air.json` equal after dropping timestamps; gate 1), `test_store_failure_does_not_fail_the_scan` (monkeypatch `apply` to raise), `test_rescan_unchanged_repo_writes_no_files`, `test_store_holds_more_edges_than_air_json_cap` (monkeypatch `MAX_STORED_EDGES` to 2 on a repo with 5 edges: `air.json` truncated, store complete; gate 2 in miniature).
@@ -87,10 +93,12 @@
 ### Task 4: Queries
 
 **Files:**
+
 - Create: `src/aletheore/code_graph/queries.py`
 - Test: `src/tests/test_code_graph_queries.py`
 
 **Interfaces:**
+
 - Consumes: `CodeGraphStore` (Task 1), `usages.parse_selector`, `tests_for._is_test_path`.
 - Produces: `class GraphQueryError(Exception)`; `resolve_selector(store, selector: str) -> list[SymbolRow]`; `explain(store, symbol: SymbolRow) -> dict` (keys `symbol`, `callers`/`callees` as counts by confidence plus the first 20 rows, `tests` (test files reaching it within 2 reverse hops), `signals` from `file_signals`, `note` when the language has symbols but no edges); `find_path(store, src: str, dst: str, *, any_direction: bool = False, max_hops: int = 12) -> dict` with `found`, `hops` (each `src`, `dst`, `kind`, `confidence`, `path`, `line`), `weakest`, `searched`; `neighbors(store, symbol_id: str, depth: int, direction: str) -> dict`; `freshness(store, evidence: dict | None) -> dict` (`stale: bool`, `reason`).
 
@@ -103,6 +111,7 @@
 ### Task 5: CLI
 
 **Files:**
+
 - Modify: `src/aletheore/cli.py` (new commands `explain`, `path`, `neighbors` beside `usages`; add them wherever the command lists and help text name `usages`, found with `grep -n '"usages"' cli.py`)
 - Test: `src/tests/test_code_graph_cli.py`
 
@@ -117,6 +126,7 @@
 ### Task 6: Measurement and gates
 
 **Files:**
+
 - Create: `docs/code-graph-2026-12-14/gates.py`, `docs/code-graph-2026-12-14/RESULTS.md`
 
 FastAPI and ERPNext checkouts and their `air.json` live in the benchmark scratchpad (`/private/tmp/claude-501/s/259557595586/scratchpad/h2h`, see the `usages-call-graph-and-module-caller-2026-12-14` memory); copy each repo to a fresh temp dir before scanning, because a scan writes `.aletheore/` into the repo.
