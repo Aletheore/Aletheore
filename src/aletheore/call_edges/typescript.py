@@ -189,6 +189,7 @@ def _index(f: _File, resolve) -> None:
                             for p in name.named_children:
                                 if p.type == "shorthand_property_identifier_pattern":
                                     f.bindings[_t(src, p)] = ("sym", target, _t(src, p)) if target else ("ext",)
+                                    f.vars.pop(_t(src, p), None)
                                 elif p.type == "pair_pattern":
                                     k, v = p.child_by_field_name("key"), p.child_by_field_name("value")
                                     if v is not None and v.type == "identifier":
@@ -216,10 +217,22 @@ def _index_cjs_export(f: _File, asg: Node) -> None:
                     k, v = p.child_by_field_name("key"), p.child_by_field_name("value")
                     if v is not None and v.type == "identifier":
                         f.exports[_t(src, k)] = ("local", _t(src, v))
+                    elif v is not None and v.type in _FN_VALUE and k is not None and k.type == "property_identifier":
+                        f.funcs.setdefault(_t(src, k), (k.start_point[0] + 1, v.child_by_field_name("return_type"), False))
+                        f.exports[_t(src, k)] = ("local", _t(src, k))
+                elif p.type == "method_definition":
+                    k = p.child_by_field_name("name")
+                    if k is not None and k.type == "property_identifier":
+                        f.funcs.setdefault(_t(src, k), (k.start_point[0] + 1, p.child_by_field_name("return_type"), False))
+                        f.exports[_t(src, k)] = ("local", _t(src, k))
     else:
         m = re.fullmatch(r"(?:module\.)?exports\.(\w+)", lt)
         if m and right.type == "identifier":
             f.exports[m.group(1)] = ("local", _t(src, right))
+        elif m and right.type in _FN_VALUE:
+            name = m.group(1)
+            f.funcs.setdefault(name, (left.start_point[0] + 1, right.child_by_field_name("return_type"), False))
+            f.exports[name] = ("local", name)
 
 
 def _index_decl(f: _File, decl: Node, exported: bool, is_default: bool) -> None:
@@ -428,6 +441,14 @@ class _Walker:
             return ("ns", b[1])
         return None
 
+    def cjs_self(self, hit, kinds):
+        """`const x = require("./m")` where `module.exports = fnOrClass`: x IS that function or class."""
+        if hit and hit[0] == "ns":
+            d = self.export_lookup(hit[1], "default")
+            if d and d[0] in kinds:
+                return d
+        return hit
+
     def class_of(self, hit):
         return (hit[1], hit[2]) if hit and hit[0] == "class" else None
 
@@ -546,7 +567,7 @@ class _Walker:
             n = _t(self.src, expr)
             if env.lookup(n)[0]:
                 return None
-            hit = self.module_lookup(self.f.rel, n)
+            hit = self.cjs_self(self.module_lookup(self.f.rel, n), ("class",))
             return (hit[1], hit[2]) if hit and hit[0] == "class" else None
         if expr.type == "member_expression":
             hit = self.resolve_member_chain(expr, env)
@@ -710,6 +731,13 @@ class _Walker:
                     self.visit(val, env, (_t(src, name_n) if is_fn and caller == "<module>" and name_n.type == "identifier" else caller), cls, in_fn_expr)
                 if name_n is None:
                     continue
+                if val is not None and val.type == "call_expression" and _t(src, val.child_by_field_name("function")) == "require":
+                    # `const x = require("./m")` is an import: a local variable of the same name would shadow the binding
+                    names = [_t(src, name_n)] if name_n.type == "identifier" else self.pattern_names(name_n)
+                    for nm_ in names:
+                        if nm_ not in self.f.bindings:
+                            env.vars[nm_] = None
+                    continue
                 if name_n.type == "identifier" and is_fn:
                     env.vars[_t(src, name_n)] = ("F", name_n.start_point[0] + 1, val.child_by_field_name("return_type"))
                 elif name_n.type == "identifier":
@@ -799,7 +827,7 @@ class _Walker:
                 if local and local[0] == "F":
                     return (self.f.rel, name, local[1], fn, local[2], self.f.rel)
                 return None
-            hit = self.module_lookup(self.f.rel, name)
+            hit = self.cjs_self(self.module_lookup(self.f.rel, name), ("func",))
             if hit and hit[0] == "func":
                 tf = self.ctx.files[hit[1]]
                 line, ret, _ = tf.funcs[hit[2]]

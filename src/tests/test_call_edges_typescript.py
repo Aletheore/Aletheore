@@ -75,3 +75,27 @@ def test_local_functions_and_new_expressions_resolve(tmp_path):
     pairs = _pairs(g)
     assert ("run", "m.ts", "inner") in pairs
     assert ("run", "m.ts", "A.constructor") in pairs
+
+
+def test_commonjs_require_forms_resolve_calls(tmp_path):
+    g = _graph(tmp_path, {
+        "lib/route.js": "function buildRouting(o) { return o }\nfunction other() {}\nmodule.exports = { buildRouting, other }\n",
+        "lib/one.js": "function one(o) { return o }\nmodule.exports = one\n",
+        "lib/props.js": "module.exports.build = function build(o) { return o }\nexports.arrow = (x) => x\n",
+        "lib/hooks.js": "class Hooks {\n  run() {}\n}\nmodule.exports = Hooks\n",
+        "main.js": (
+            "const { buildRouting } = require('./lib/route')\nconst route = require('./lib/route')\nconst one = require('./lib/one')\n"
+            "const { build, arrow } = require('./lib/props')\nconst Hooks = require('./lib/hooks')\n"
+            "function f(o) {\n  buildRouting(o)\n  route.other()\n  one(o)\n  build(o)\n  arrow(1)\n  new Hooks().run()\n}\n"
+        ),
+    })
+    callees = {(e.callee, e.callee_file) for e in g.edges if e.caller == "f"}
+    assert {c for c, _ in callees} >= {"buildRouting", "other", "one", "build", "arrow", "Hooks.run"}
+
+
+def test_a_local_variable_does_not_shadow_a_required_name(tmp_path):
+    g = _graph(tmp_path, {
+        "lib/a.js": "function helper() {}\nmodule.exports = { helper }\n",
+        "main.js": "const { helper } = require('./lib/a')\nfunction f() {\n  helper()\n}\nfunction g(helper) {\n  helper()\n}\n",
+    })
+    assert {e.caller for e in g.edges if e.callee == "helper"} == {"f"}
