@@ -137,3 +137,11 @@ def test_namespace_members_are_called_like_statics(tmp_path):
         "t.ts": "import { errorUtil } from './e'\nexport function f() { errorUtil.errToObj('a'); return errorUtil.toStr(); }\n",
     })
     assert sorted(e.callee for e in g.edges) == ["errorUtil.errToObj", "errorUtil.toStr"]
+
+
+def test_an_object_spreading_namespace_imports_resolves_through_them(tmp_path):
+    g = _graph(tmp_path, {
+        "a.ts": "export function never() {}\n", "b.ts": "export function min() {}\n", "i.ts": "export function now() {}\n",
+        "u.ts": "import * as _a from './a'\nimport * as _b from './b'\nimport * as _i from './i'\nconst z = { ..._a, ..._b, iso: _i }\nexport function f() { z.never(); z.min(); z.iso.now(); }\n",
+    })
+    assert sorted((e.callee, e.callee_file) for e in g.edges) == [("min", "b.ts"), ("never", "a.ts"), ("now", "i.ts")]

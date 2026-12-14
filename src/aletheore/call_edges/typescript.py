@@ -660,14 +660,57 @@ class _Walker:
             return None
         head = _t(self.src, cur)
         if env.lookup(head)[0]:
-            return None
+            # a module-level `const z = { ...ns }` is in the root scope; anything nearer is a shadowing local
+            root = env
+            while root.parent is not None:
+                root = root.parent
+            nearer = env
+            while nearer is not root and head not in nearer.vars:
+                nearer = nearer.parent
+            if nearer is not root or head not in self.f.vars or self.spread_namespace(self.f.rel, head) is None:
+                return None
         parts.reverse()
         hit = self.module_lookup(self.f.rel, head)
+        if hit and hit[0] == "var":
+            hit = self.spread_namespace(hit[1], hit[2]) or hit
         for p in parts:
+            if hit is not None and hit[0] == "nsm":
+                hit = self.nsm_member(hit, p)
+                continue
             if hit is None or hit[0] != "ns":
                 return None
             hit = self.export_lookup(hit[1], p)
         return hit
+
+    def spread_namespace(self, rel: str, name: str):
+        """`const z = { ...nsA, ...nsB, iso: nsC }` where each is a namespace import: z behaves as those namespaces."""
+        f = self.ctx.files.get(rel)
+        v = f.vars.get(name) if f else None
+        val = v[1] if v else None
+        if val is None or val.type != "object":
+            return None
+        spreads, keys = [], {}
+        for c in val.named_children:
+            if c.type == "spread_element" and c.named_children and c.named_children[0].type == "identifier":
+                h = self.module_lookup(rel, _t(f.src, c.named_children[0]))
+                if h is None or h[0] != "ns":
+                    return None
+                spreads.append(h[1])
+            elif c.type == "pair":
+                k, pv = c.child_by_field_name("key"), c.child_by_field_name("value")
+                h = self.module_lookup(rel, _t(f.src, pv)) if pv is not None and pv.type == "identifier" else None
+                if k is None or h is None or h[0] != "ns":
+                    return None
+                keys[_t(f.src, k)] = h[1]
+            else:
+                return None
+        return ("nsm", spreads, keys) if spreads or keys else None
+
+    def nsm_member(self, hit, name: str):
+        if name in hit[2]:
+            return ("ns", hit[2][name])
+        found = [r for r in (self.export_lookup(rel, name) for rel in hit[1]) if r is not None]
+        return found[0] if len({tuple(x) for x in found}) == 1 else None
 
     # ---------- walk ----------
     def run(self) -> None:
