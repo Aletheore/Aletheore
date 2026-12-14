@@ -9,11 +9,24 @@ from pathlib import Path
 from tree_sitter import Node, Parser
 
 from ..scanner import graph as _g
-from .model import CallEdge, CallGraph, source_files
+from .c import _macro_callees
+from .model import CallEdge, CallGraph, blank_decoration_macros, decoration_macros, parse_with_conditional_repair, source_files, type_parameter_macros
 
 _PARSER = Parser(_g.CPP_LANGUAGE)
 _EXTS = {".cc", ".cpp", ".cxx", ".c++", ".hpp", ".hh", ".hxx", ".h", ".ipp", ".tpp", ".inl"}
+_SEQ = {"vector", "array", "list", "deque", "set", "unordered_set", "span", "initializer_list", "forward_list"}
 _SMART = {"unique_ptr", "shared_ptr", "weak_ptr", "optional", "reference_wrapper"}
+
+
+def _flat_qual(src: bytes, n: Node):
+    """`a::B::m` parses as qualified_identifier(a, qualified_identifier(B, m)): -> ("a::B", m node)."""
+    parts = []
+    while n is not None and n.type == "qualified_identifier":
+        sc = n.child_by_field_name("scope")
+        if sc is not None:
+            parts.append(_t(src, sc).replace(" ", "").split("<")[0] if sc.type != "template_type" else _t(src, sc.child_by_field_name("name")))
+        n = n.child_by_field_name("name")
+    return "::".join(parts), n
 
 
 def _t(src: bytes, n: Node) -> str:
@@ -105,15 +118,23 @@ def _arity(src: bytes, fdecl: Node | None):
 
 def extract_cpp(repo: Path, graph: CallGraph) -> None:
     ctx = _Ctx(graph)
+    sources = []
     for path in source_files(repo, _EXTS):
         try:
-            src = path.read_bytes()
+            sources.append((path, path.read_bytes()))
         except OSError:
             continue
-        root = _PARSER.parse(src).root_node
+    decor = decoration_macros(src for _, src in sources)
+    type_macros = type_parameter_macros(src for _, src in sources)
+    for path, src in sources:
+        src, root = parse_with_conditional_repair(_PARSER, blank_decoration_macros(src, decor), type_macros)
         f = _File(path.relative_to(repo).as_posix(), src, root)
         ctx.files.append(f)
         ctx.index_scope(f, root, "", None)
+    # out-of-line `X::m() {}` definitions can sit in a file read before the one declaring class X
+    ctx.deferring = False
+    for f_, n_, ns_, def_ in ctx.deferred:
+        ctx.index_function(f_, n_, ns_, None, def_)
     ctx.finish()
     for f in ctx.files:
         w = _Walker(ctx, f)
@@ -126,7 +147,10 @@ class _Ctx:
         self.files: list[_File] = []
         self.classes: dict[str, _Cls] = {}
         self.free: dict[str, list[_Fn]] = {}        # fqn -> overloads
+        self.deferring = True
+        self.deferred: list = []
         self.macros: set[str] = set()
+        self.macro_bodies: dict[str, tuple[set[str], str]] = {}
 
     # ---------- indexing ----------
     def index_scope(self, f: _File, container: Node, ns: str, cls: _Cls | None) -> None:
@@ -160,6 +184,10 @@ class _Ctx:
             nm = n.child_by_field_name("name")
             if nm is not None:
                 self.macros.add(_t(src, nm))
+                val = n.child_by_field_name("value")
+                prm = n.child_by_field_name("parameters")
+                if val is not None and _t(src, nm) not in self.macro_bodies:
+                    self.macro_bodies[_t(src, nm)] = ({_t(src, p) for p in (prm.named_children if prm is not None else [])}, _t(src, val))
         elif t in ("class_specifier", "struct_specifier"):
             nm = n.child_by_field_name("name")
             body = n.child_by_field_name("body")
@@ -218,6 +246,9 @@ class _Ctx:
             if nm is None:
                 return
             scope_txt = _t(src, scope).split("<")[0] if scope is not None else ""
+            if self.deferring and scope_txt:
+                self.deferred.append((f, n, ns, is_def))
+                return
             owner_fqn = None
             for cand in self.ns_candidates(ns, scope_txt):
                 if cand in self.classes:
@@ -349,12 +380,32 @@ class _Walker:
             return self.resolve_class(nm, ns, cls)
         if t == "type_descriptor":
             return self.resolve_class(node.child_by_field_name("type"), ns, cls)
+        if t == "qualified_identifier":
+            inner = node.child_by_field_name("name")
+            if inner is not None and inner.type == "template_type":
+                nm = inner.child_by_field_name("name")
+                if nm is not None and _t(src, nm) in _SMART:
+                    return self.resolve_class(inner, ns, cls)  # std::shared_ptr<D>
         if t in ("type_identifier", "qualified_identifier", "namespace_identifier", "identifier"):
             txt = _t(src, node).replace(" ", "")
             if "<" in txt:
                 txt = txt.split("<")[0]
             return self.lookup_class(txt, ns, cls)
         return None
+
+    def elem_class(self, node: Node | None, ns: str, cls: _Cls | None) -> str | None:
+        """Element class of `std::vector<T>` / `array<T,N>` / `list<T>` ...; None for anything else."""
+        while node is not None and node.type in ("qualified_identifier", "type_descriptor"):
+            node = node.child_by_field_name("name" if node.type == "qualified_identifier" else "type")
+        if node is None or node.type != "template_type":
+            return None
+        nm = node.child_by_field_name("name")
+        if nm is None or _t(self.src, nm).split("::")[-1] not in _SEQ:
+            return None
+        args = node.child_by_field_name("arguments")
+        first = args.named_children[0] if args is not None and args.named_children else None
+        inner = first.child_by_field_name("type") if first is not None and first.type == "type_descriptor" else first
+        return self.resolve_class(inner, ns, cls)
 
     def lookup_class(self, name: str, ns: str, cls: _Cls | None) -> str | None:
         c = cls
@@ -474,6 +525,9 @@ class _Walker:
                 pn, _ = _strip_decl(p.child_by_field_name("declarator"))
                 if pn is not None and pn.type == "identifier":
                     env.vars[_t(src, pn)] = self.resolve_class(p.child_by_field_name("type"), fn_ns, owner)
+                    el = self.elem_class(p.child_by_field_name("type"), fn_ns, owner)
+                    if el:
+                        env.vars["[]" + _t(src, pn)] = el
         body = n.child_by_field_name("body")
         if body is not None:
             self.visit(body, env, qual, fn_ns, owner)
@@ -500,7 +554,12 @@ class _Walker:
                         ty = self.type_of(val, env, ns, cls) if val is not None else None
                     else:
                         ty = self.resolve_class(ty_node, ns, cls)
+                        el = self.elem_class(ty_node, ns, cls)
+                        if el:
+                            env.vars["[]" + _t(src, pn)] = el
                     env.vars[_t(src, pn)] = ty
+                    if is_auto and val is not None and val.type == "lambda_expression":
+                        env.vars["()" + _t(src, pn)] = (pn.start_point[0] + 1, pn.start_point[1])
             for c in n.children:
                 if c not in n.children_by_field_name("declarator") and c.type == "argument_list":
                     self.visit(c, env, caller, ns, cls)
@@ -509,11 +568,31 @@ class _Walker:
             d = n.child_by_field_name("declarator")
             pn, _ = _strip_decl(d)
             if pn is not None and pn.type == "identifier":
-                env.vars[_t(src, pn)] = None
+                env.vars[_t(src, pn)] = self.range_elem(n.child_by_field_name("right"), env, ns, cls)
         if t == "call_expression":
             self.one_call(n, env, caller, ns, cls)
         for c in n.children:
             self.visit(c, env, caller, ns, cls)
+
+    def range_elem(self, e: Node | None, env: _Scope, ns: str, cls: _Cls | None) -> str | None:
+        if e is None:
+            return None
+        if e.type == "identifier":
+            found, ty = env.lookup("[]" + _t(self.src, e))
+            if found:
+                return ty
+            if cls is not None:
+                fld = cls.fields.get(_t(self.src, e))
+                if fld is not None:
+                    return _Walker(self.ctx, fld[1]).elem_class(fld[0], cls.ns, cls)
+        if e.type == "field_expression":
+            recv = self.type_of(e.child_by_field_name("argument"), env, ns, cls, 1)
+            fld_n = e.child_by_field_name("field")
+            c = self.ctx.classes.get(recv) if recv else None
+            if c is not None and fld_n is not None and _t(self.src, fld_n) in c.fields:
+                node, f = c.fields[_t(self.src, fld_n)][:2]
+                return _Walker(self.ctx, f).elem_class(node, c.ns, c)
+        return None
 
     # ---------- typing ----------
     def type_of(self, e: Node | None, env: _Scope, ns: str, cls: _Cls | None, depth: int = 0) -> str | None:
@@ -584,6 +663,9 @@ class _Walker:
                 return None
             found, _ = env.lookup(name)
             if found:
+                lam = env.lookup("()" + name)
+                if lam[0]:
+                    return _Fn(name, self.f.rel, lam[1][0], 0, 99, True, True, None, ns, file=self.f)
                 return None
             if cls is not None:
                 cands = self.ctx.method_candidates(cls.fqn, name)
@@ -603,14 +685,14 @@ class _Walker:
                         break
             return _choose(cands, nargs) if cands else None
         if fn.type == "qualified_identifier":
-            scope = fn.child_by_field_name("scope")
-            nm = fn.child_by_field_name("name")
+            scope_txt, nm = _flat_qual(src, fn)
             if nm is None:
                 return None
             if nm.type == "template_function":
                 nm = nm.child_by_field_name("name") or nm
             name = _t(src, nm)
-            scope_txt = _t(src, scope).replace(" ", "").split("<")[0] if scope is not None else ""
+            if fn.child_by_field_name("scope") is None:
+                scope_txt = ""
             cfq = self.lookup_class(scope_txt, ns, cls) if scope_txt else None
             if cfq is not None:
                 return _choose([m for m in self.ctx.method_candidates(cfq, name) if m.static or True], nargs)
@@ -633,6 +715,25 @@ class _Walker:
         g.call_sites += 1
         tgt = self.callee(call, env, ns, cls)
         if tgt is None:
+            fn0 = call.child_by_field_name("function")
+            if fn0 is not None and fn0.type == "identifier" and _t(self.src, fn0) in self.ctx.macro_bodies and not env.lookup(_t(self.src, fn0))[0]:
+                # a function-like macro: the free functions its body calls are what runs here
+                hit = False
+                for callee in _macro_callees(_t(self.src, fn0), self.ctx.macro_bodies, 0, set()):
+                    cands = []
+                    for cand in self.ctx.ns_candidates(ns, callee):
+                        cands = self.ctx.free.get(cand, [])
+                        if cands:
+                            break
+                    keys = {(c.owner, c.ns, c.name, c.sig) for c in cands}
+                    if cands and len(keys) == 1:
+                        defs = [c for c in cands if c.is_def]
+                        pick = defs[0] if len(defs) == 1 else (cands[0] if not defs else None)
+                        if pick is not None:
+                            g.add(CallEdge(self.f.rel, caller, fn0.start_point[0] + 1, pick.rel, pick.name, "inferred", pick.line, fn0.start_point[1]))
+                            hit = True
+                if hit:
+                    return
             g.unresolved += 1
             return
         fn = call.child_by_field_name("function")
@@ -641,7 +742,7 @@ class _Walker:
         if fn.type == "identifier":
             name_n = fn
         elif fn.type == "qualified_identifier":
-            name_n = fn.child_by_field_name("name")
+            name_n = _flat_qual(self.src, fn)[1]
             if name_n is not None and name_n.type == "template_function":
                 name_n = name_n.child_by_field_name("name")
         else:

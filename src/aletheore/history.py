@@ -85,7 +85,8 @@ def _snapshot_sort_key(path: Path) -> tuple[str, int]:
     if scanned_at is not None:
         return (scanned_at, path.stat().st_mtime_ns)
     try:
-        scanned_at = json.loads(path.read_text(encoding="utf-8")).get("scanned_at", "")
+        data = json.loads(path.read_text(encoding="utf-8"))
+        scanned_at = data.get("scanned_at", "") if isinstance(data, dict) else ""
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         # Flash Review finding: read_text() can raise UnicodeDecodeError
         # for a non-UTF-8 *.json file, which this only caught OSError/
@@ -130,6 +131,12 @@ def _save_json_with_rotation(data: dict, directory: Path, timestamp: str, keep: 
 
 def save_snapshot(evidence: dict, repo_path: Path, keep: int = 20) -> Path:
     path = _save_json_with_rotation(evidence, _history_dir(repo_path), evidence["scanned_at"], keep)
+    try:
+        from aletheore.map_layout import save_layout
+
+        save_layout(evidence, repo_path)  # remembers where the map's boxes sit; never lets a scan fail
+    except Exception:  # noqa: BLE001  # nosec B110 - a layout hint is optional and must never fail a scan
+        pass
     # The evidence is in hand, so record the summary the dashboard's History tab needs now rather than have it parse
     # this snapshot (150 MB or more on a big repository) later.
     _remember_summary(path, _summary_entry(evidence))

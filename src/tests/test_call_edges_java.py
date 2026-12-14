@@ -53,3 +53,42 @@ def test_constructors_and_this_super_chains_resolve_but_anonymous_classes_do_not
     assert ("K.K", "K.<init>") in pairs
     assert ("K.make", "K.<init>") in pairs
     assert not any(e.caller == "K.anon" for e in g.edges)
+
+
+def test_calls_inside_nested_classes_are_edges(tmp_path):
+    from aletheore.call_edges import build_call_graph
+    (tmp_path / "p").mkdir()
+    (tmp_path / "p/JR.java").write_text("package p;\npublic class JR { public int peek() { return 1; } }\n")
+    (tmp_path / "p/F.java").write_text("package p;\npublic final class F {\n static class A {\n  void r(JR x) { x.peek(); new B().z(); }\n static class B { void z() {} }\n }\n}\n")
+    g = build_call_graph(tmp_path, ["java"])
+    assert sorted((e.caller, e.callee) for e in g.edges) == [("F.A.r", "F.A.B.z"), ("F.A.r", "JR.peek")]
+
+
+def test_array_arguments_pick_the_array_overload_and_inherited_nested_supertypes_resolve(tmp_path):
+    from aletheore.call_edges import build_call_graph
+    (tmp_path / "p").mkdir()
+    (tmp_path / "p/Hex.java").write_text("package p;\npublic class Hex { public static String enc(byte[] d){return null;} public static String enc(java.nio.ByteBuffer d){return null;} }\n")
+    (tmp_path / "p/DU.java").write_text("package p;\npublic class DU { public static byte[] sha(byte[] d){return d;} public static byte[] sha(String s){return null;}\n public static String hex(byte[] data){ return Hex.enc(sha(data)); } }\n")
+    (tmp_path / "p/N.java").write_text("package p;\npublic abstract class N { public abstract static class AB<T, B extends AB<T,B>> { B setY(int y){return null;} } }\n")
+    (tmp_path / "p/C.java").write_text("package p;\npublic class C extends N { public static class Builder extends AB<C, Builder> { public Builder() { setY(1); } } }\n")
+    g = build_call_graph(tmp_path, ["java"])
+    callees = {e.callee for e in g.edges}
+    assert {"Hex.enc", "DU.sha", "N.AB.setY"} <= callees
+
+
+def test_a_caught_library_exception_picks_the_throwable_constructor(tmp_path):
+    from aletheore.call_edges import build_call_graph
+    (tmp_path / "p").mkdir()
+    (tmp_path / "p/E.java").write_text("package p;\npublic class E extends RuntimeException {\n public E(String m){super(m);}\n public E(Throwable c){super(c);}\n}\n")
+    (tmp_path / "p/U.java").write_text("package p;\nimport java.io.IOException;\npublic class U { void f(){ try { } catch (IOException e) { throw new E(e); } } }\n")
+    g = build_call_graph(tmp_path, ["java"])
+    assert [(e.caller, e.callee, e.callee_line) for e in g.edges if e.caller == "U.f"] == [("U.f", "E.<init>", 4)]
+
+
+def test_overloads_that_cannot_be_told_apart_give_an_inferred_edge_to_the_first(tmp_path):
+    from aletheore.call_edges import build_call_graph
+    (tmp_path / "p").mkdir()
+    (tmp_path / "p/W.java").write_text("package p;\npublic class W { public void write(int a){} public void write(long a){} public void write(String a){} }\n")
+    (tmp_path / "p/U.java").write_text("package p;\npublic class U { void f(W w, Object v){ w.write(v.unknown()); } }\n")
+    g = build_call_graph(tmp_path, ["java"])
+    assert [(e.callee, e.confidence, e.callee_line) for e in g.edges if e.caller == "U.f"] == [("W.write", "inferred", 2)]

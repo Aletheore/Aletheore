@@ -20,6 +20,12 @@
     "docs/**/*.md"
   ],
   "words": [
+    "Alamofire",
+    "clikt",
+    "cxxopts",
+    "kotlinpoet",
+    "nameof",
+    "pluggy",
     "difflib",
     "Akka",
     "Alpas",
@@ -339,6 +345,7 @@
     "scip",
     "Xplugin",
     "Werror",
-    "callbench"
+    "callbench",
+    "Glama"
   ]
 }

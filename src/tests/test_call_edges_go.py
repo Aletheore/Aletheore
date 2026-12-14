@@ -65,3 +65,25 @@ def test_an_unreadable_go_mod_does_not_stop_go_extraction(tmp_path):
     from aletheore.call_edges import build_call_graph
 
     assert any(e.caller == "G" and e.callee == "F" for e in build_call_graph(tmp_path, ["go"]).edges)
+
+
+def test_elements_of_maps_and_slices_type_index_range_and_comma_ok(tmp_path):
+    from aletheore.call_edges import build_call_graph
+    (tmp_path / "go.mod").write_text("module x\n\ngo 1.21\n")
+    (tmp_path / "f.go").write_text(
+        "package x\n\ntype FlagValue interface {\n\tHasChanged() bool\n}\ntype V struct {\n\tpflags map[string]FlagValue\n\tlist []FlagValue\n}\n"
+        "func (v *V) a(k string) {\n\tflag, ok := v.pflags[k]\n\tif ok && flag.HasChanged() {\n\t}\n\tfor _, f := range v.list {\n\t\tf.HasChanged()\n\t}\n\tv.list[0].HasChanged()\n}\n"
+        "func b(xs []FlagValue, m map[int]FlagValue) {\n\txs[1].HasChanged()\n\tm[2].HasChanged()\n\tz := make(map[string]FlagValue)\n\tz[\"a\"].HasChanged()\n}\n"
+    )
+    g = build_call_graph(tmp_path, ["go"])
+    assert sorted(e.line for e in g.edges if e.callee == "FlagValue.HasChanged") == [12, 15, 17, 20, 21, 23]
+
+
+def test_an_alias_to_an_interface_literal_resolves_its_methods(tmp_path):
+    from aletheore.call_edges import build_call_graph
+    (tmp_path / "go.mod").write_text("module x\n\ngo 1.21\n")
+    (tmp_path / "f.go").write_text(
+        "package x\n\ntype tHelper = interface {\n\tHelper()\n}\n\nfunc f(t any) {\n\tif h, ok := t.(tHelper); ok {\n\t\th.Helper()\n\t}\n}\n"
+    )
+    g = build_call_graph(tmp_path, ["go"])
+    assert [(e.caller, e.callee) for e in g.edges] == [("f", "tHelper.Helper")]
