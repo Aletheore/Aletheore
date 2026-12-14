@@ -227,15 +227,19 @@ async def test_meter_records_semantic_code_search_trimming(tmp_path, monkeypatch
     assert events[0].delivered_chars < events[0].original_chars
 
 
-def test_meter_reuses_original_and_final_budget_serializations(tmp_path, monkeypatch):
+def test_meter_measures_sizes_without_verifying_and_serializes_the_returned_result_once(tmp_path, monkeypatch):
     from aletheore import mcp_server
     original = {'items': ['x' * 200] * 100}
     bounded = {'items': ['x'], '_budget': {'trimmed': True}}
-    seen = []
-    encode = mcp_server._toon_result
+    sized, serialized = [], []
+    encode, measure = mcp_server._toon_result, mcp_server._toon_size
+
+    def sizer(value):
+        sized.append(value)
+        return measure(value)
 
     def serializer(value):
-        seen.append(value)
+        serialized.append(value)
         return encode(value)
 
     def budget(value, *, size_of, **options):
@@ -243,11 +247,12 @@ def test_meter_reuses_original_and_final_budget_serializations(tmp_path, monkeyp
         size_of(bounded)
         return bounded
 
+    monkeypatch.setattr(mcp_server, '_toon_size', sizer)
     monkeypatch.setattr(mcp_server, '_toon_result', serializer)
     monkeypatch.setattr(mcp_server, 'apply_budget', budget)
     assert mcp_server._metered_budget(tmp_path, original) == encode(bounded)
-    assert len(seen) == 2
-    assert seen[0] is original and seen[1] is bounded
+    assert sized == [original, bounded]
+    assert serialized == [bounded]
 
 
 @pytest.mark.parametrize('measure_original', [False, True])
@@ -288,15 +293,15 @@ def test_fallback_measurement_failure_cannot_break_response(tmp_path, monkeypatc
     from aletheore import mcp_server
     original = {'items': ['x' * 200] * 100}
     bounded = {'items': ['x'], '_budget': {'trimmed': True}}
-    encode = mcp_server._toon_result
-    def serializer(value):
+    encode, measure = mcp_server._toon_result, mcp_server._toon_size
+    def sizer(value):
         if value is original:
             raise ValueError('controlled fallback failure')
-        return encode(value)
+        return measure(value)
     def budget(value, *, size_of, **kwargs):
         size_of(bounded)
         return bounded
-    monkeypatch.setattr(mcp_server, '_toon_result', serializer)
+    monkeypatch.setattr(mcp_server, '_toon_size', sizer)
     monkeypatch.setattr(mcp_server, 'apply_budget', budget)
     with caplog.at_level('DEBUG', logger='aletheore.mcp_server'):
         assert mcp_server._metered_budget(tmp_path, original) == encode(bounded)
@@ -397,3 +402,32 @@ def test_rejecting_unknown_arguments_never_breaks_server_startup_when_fastmcp_in
         pass
 
     _reject_unknown_arguments(NoManager(), {"aletheore_imports"})  # a server without the private manager: skip, do not raise
+
+
+def test_budgeted_result_only_round_trip_checks_the_small_text_it_delivers(tmp_path, monkeypatch):
+    # Sizing a 300,000-character result must not decode it (the check that guards delivered text); only the bounded
+    # text that is returned is verified.
+    import toon
+
+    from aletheore import mcp_server
+
+    big = {"findings": [{"id": i, "path": f"src/module{i}.py", "message": "m" * 40} for i in range(6000)]}
+    decoded_chars = []
+    real = toon.decode
+    monkeypatch.setattr(toon, "decode", lambda text: (decoded_chars.append(len(text)), real(text))[1])
+    text = mcp_server._metered_budget(tmp_path, big, budget_chars=4000, record=False)
+    assert len(text) <= 8000 and "_budget" in text
+    assert sum(decoded_chars) < 20000, decoded_chars
+
+
+def test_budgeted_result_still_falls_back_to_json_when_the_delivered_text_does_not_round_trip(tmp_path, monkeypatch):
+    import toon
+
+    from aletheore import mcp_server
+
+    def failing_decode(_text):
+        raise ValueError("Expected 2 items, but got 0")
+
+    monkeypatch.setattr(toon, "decode", failing_decode)
+    text = mcp_server._metered_budget(tmp_path, {"nested": [[1, [2, 3]], [4, 5]]}, budget_chars=100000, record=False)
+    assert text.lstrip().startswith("{") and '"nested"' in text

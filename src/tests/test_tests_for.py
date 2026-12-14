@@ -504,3 +504,120 @@ def test_cli_since_end_to_end_and_the_depth_guard(tmp_path: Path):
     assert deep.exit_code == 1 and "--call-depth must be 1 or more" in deep.output
     assert both.exit_code == 1 and "give a file to look up, or --since REF, not both" in both.output
     assert neither.exit_code == 1 and "give a file to look up, or --since" in neither.output
+
+
+# ---- a test file is one the runner collects (#1625) ----
+
+
+def test_a_conftest_that_imports_the_target_is_not_listed_as_a_test(tmp_path: Path):
+    # conftest.py is a pytest plugin file: the runner imports it to give the tests their fixtures, and never
+    # collects it as a test module. Before #1625 its name matched the path rule, so it was listed as one.
+    from aletheore.tests_for import tests_for_data
+
+    graph = {"src/pkg/a.py": ["tests/conftest.py"], "tests/conftest.py": []}
+    data = tests_for_data(_ev(graph), tmp_path, "src/pkg/a.py")
+    assert data["all"] == []
+    assert "tests/conftest.py" not in render_tests_for(_ev(graph), tmp_path, "src/pkg/a.py")
+
+
+def test_a_helper_module_under_tests_is_not_listed_as_a_test(tmp_path: Path):
+    from aletheore.tests_for import tests_for_data
+
+    graph = {
+        "src/pkg/a.py": ["tests/helpers.py", "tests/test_a.py"],
+        "tests/helpers.py": [],
+        "tests/test_a.py": [],
+    }
+    data = tests_for_data(_ev(graph), tmp_path, "src/pkg/a.py")
+    assert data["all"] == ["tests/test_a.py"]
+    assert "tests/helpers.py" not in render_tests_for(_ev(graph), tmp_path, "src/pkg/a.py")
+
+
+def test_a_go_test_file_in_an_ignored_directory_is_not_listed_as_a_test(tmp_path: Path):
+    # The go tool ignores testdata/ and directories whose name starts with "_" or ".", so a _test.go file there
+    # is never compiled by `go test`.
+    from aletheore.tests_for import tests_for_data
+
+    graph = {
+        "pkg/a.go": ["pkg/testdata/fixture_test.go", "pkg/_archive/old_test.go", "pkg/a_test.go"],
+        "pkg/testdata/fixture_test.go": [],
+        "pkg/_archive/old_test.go": [],
+        "pkg/a_test.go": [],
+    }
+    data = tests_for_data(_ev(graph), tmp_path, "pkg/a.go")
+    assert data["all"] == ["pkg/a_test.go"]
+
+
+@pytest.mark.parametrize("path", [
+    "tests/test_a.py",
+    "pkg/a_test.py",
+    "pkg/a_test.go",
+    "src/a.test.ts",
+    "src/a.spec.tsx",
+    "src/a.test.mjs",
+    "x/__tests__/a.js",
+    "src/__tests__/utils/helper.js",
+    "testdata/test_foo.py",
+    "Tests/FooTests.swift",
+    "src/main/java/FooTest.java",
+    "src/main/java/TestParser.java",
+    "spec/a_spec.rb",
+    "test/a_test.exs",
+    "tests/a_test.dart",
+    "tests/integration.rs",
+    "src/AutoMapper.UnitTests/Mappers.cs",
+    "src/IntegrationTests/Setup.cs",
+    "src/Foo/BarTests/Helper.cs",
+])
+def test_a_test_file_the_runner_collects_is_recognised(path: str):
+    from aletheore.tests_for import _is_test_path
+
+    assert _is_test_path(path), path
+
+
+@pytest.mark.parametrize("path", [
+    "tests/conftest.py",
+    "tests/helpers.py",
+    "tests/__init__.py",
+    "tests/typing/typing_options.py",
+    "pkg/testdata/fixture_test.go",
+    "pkg/test_helpers.go",  # the go tool collects only *_test.go, not test_*.go
+    "pkg/testing.py",
+    "src/latest.ts",
+    "src/greatest.py",
+    "src/Contests/Entry.cs",
+    "src/Foo/Bar.cs",
+    "docs/openapi_spec.json",  # a _spec/_test suffix on data, not code, is not a test
+    "fixtures/foo_test.json",
+    "fixtures/foo_tests.yaml",
+    "testdata/golden_spec.txt",
+])
+def test_a_file_the_runner_does_not_collect_is_not_a_test(path: str):
+    from aletheore.tests_for import _is_test_path
+
+    assert not _is_test_path(path), path
+
+
+def test_a_windows_separator_does_not_hide_a_test_file():
+    from aletheore.tests_for import _is_test_path
+
+    assert _is_test_path("tests\\test_a.py")
+    assert not _is_test_path("tests\\conftest.py")
+    assert not _is_test_path("pkg\\testdata\\fixture_test.go")
+
+
+def test_a_naming_match_inside_a_directory_go_skips_is_not_listed(tmp_path: Path):
+    # pkg/_old/a_test.go matches the name convention but `go test ./...` never enters `_old`, so it cannot run.
+    graph = {"pkg/a.go": [], "pkg/a_test.go": [], "pkg/_old/a_test.go": []}
+    text = render_tests_for(_ev(graph), tmp_path, "pkg/a.go")
+    assert "pkg/a_test.go" in text
+    assert "_old/a_test.go" not in text
+
+
+def test_testdata_outside_go_is_still_a_test(tmp_path: Path):
+    # pytest and Jest collect test_*.py and *.test.ts under a testdata directory; only `go test` skips it.
+    from aletheore.tests_for import _is_test_path
+
+    assert _is_test_path("testdata/test_foo.py")
+    assert _is_test_path("web/testdata/a.test.ts")
+    assert not _is_test_path("testdata/foo_test.go")

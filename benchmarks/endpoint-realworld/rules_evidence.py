@@ -106,6 +106,12 @@ T+=[(d,sub,"thinkphp",r"\bRoute::(?:get|post|put|delete|patch|head|options|any|r
 T+=[(d,"","go_zero",r"^\s*Path:\s*[\"`]",(".go",)) for d in (
     "zeromicro_zero-examples","nivin-studio_go-zero-mall","Mikaelemmmm_go-zero-looklook","suyuan32_simple-admin-core","feihua_zero-admin",
     "jackluo2012_datacenter","zhoushuguang_lebron","zhoushuguang_beyond","unitedrhino_things","cherish-chat_xxim-server")]
+# Loco (`Routes::new().prefix("/api/x").add("/y", get(h))`): loco-rs/loco was read while writing the rule; the other fifteen were scored once
+# before any of their code was read. The grep counts `.add("/path", verb(` calls, whatever prefix they sit under.
+T+=[(d,"","loco",r"\.add\(\s*\"[^\"]*\"\s*,\s*(?:get|post|put|delete|patch)\(",(".rs",)) for d in (
+    "loco-rs_loco","Zesuperaker_muy-loco-admin","dsegovia90_loco_nuxt_template","gilcierweb_app-loco-nuxt","sZeta99_GitCrab","decryphe_minventar",
+    "henno_palgagraafik-loco","Fomiller_loco-guide","Rudo2204_northwind-loco-svelte","mateusfg7_blog.rs","MonkeyDLabs_insane","newmizanur_braindrop",
+    "enieber_encurta-ai","hansalves_loco-poc-2fa","Ellops_telemetry-gateway","jhayonline_Founder-Scroll-Backend")]
 only=set(sys.argv[1:])
 for d,sub,fw,rx,suf in T:
     if only and fw not in only: continue

@@ -4,7 +4,7 @@ from pathlib import Path
 
 from tree_sitter import Node, Parser
 
-from aletheore.route_rules import RULES, extract_with_rules
+from aletheore.route_rules import RULES, applicable_rules, extract_with_rules
 from aletheore.contract_routes import extract_openapi_routes, is_contract_file
 from aletheore.convention_routes import extract_cakephp_routes, extract_thinkphp_routes, extract_vapor_route_table, extract_yii2_routes
 from aletheore.more_text_routes import _BY_SUFFIX as _MORE_ROUTE_SUFFIXES, extract_more_routes, volt_routes, yesod_routes, zotonic_routes
@@ -1870,14 +1870,30 @@ _GO_HTTP_METHOD_CONSTANTS = {"MethodGet": "GET", "MethodHead": "HEAD", "MethodPo
 
 
 def _go_http_method(node: Node, source: bytes) -> str | None:
-    """The HTTP method an argument names: a string literal (`"GET"`) or a net/http constant (`http.MethodGet`), else None."""
+    """The HTTP method an argument names: a string literal (`"GET"`) or a net/http or Fiber constant (`http.MethodGet`,
+    `fiber.MethodGet`), else None."""
     if node.type == "interpreted_string_literal":
         return _go_string_literal_text(node, source).upper() or None
     if node.type == "selector_expression":
         operand, field = node.child_by_field_name("operand"), node.child_by_field_name("field")
-        if operand is not None and field is not None and source[operand.start_byte : operand.end_byte] == b"http":
+        if operand is not None and field is not None and source[operand.start_byte : operand.end_byte] in (b"http", b"fiber"):
             return _GO_HTTP_METHOD_CONSTANTS.get(source[field.start_byte : field.end_byte].decode(errors="replace"))
     return None
+
+
+def _go_http_methods(node: Node, source: bytes) -> list[str]:
+    """The methods of a method argument: one method (`"GET"`, `http.MethodGet`) or each element of `[]string{..}`. A string counts
+    only when it is written in capitals, so `cache.Add("key", "value", ttl)` is not a route."""
+    def method(node: Node) -> str | None:
+        if node.type == "interpreted_string_literal":
+            text = _go_string_literal_text(node, source)
+            return text if text.isalpha() and text.isupper() else None
+        return _go_http_method(node, source)
+    if node.type != "composite_literal":
+        return [given] if (given := method(node)) else []
+    body = node.child_by_field_name("body")
+    elements = [e.named_children[0] if e.type == "literal_element" and e.named_children else e for e in (body.named_children if body else [])]
+    return [given for e in elements if (given := method(e))]
 
 
 def _go_is_wrapped_by_methods_chain(call_node: Node, source: bytes) -> bool:
@@ -2236,7 +2252,15 @@ def _extract_go_framework_routes(root: Node, source: bytes, rel_path: str, frame
         if framework == "chi" and name in ("Method", "MethodFunc") and len(named) >= 3 and (given := _go_http_method(named[0], source)):
             method = given
             named = named[1:]
-        if method is None or not named or named[0].type not in _GO_STRING_LITERALS:
+        methods = [method] if method else []
+        generic = framework in ("echo", "fiber") and name in ("Add", "Match") and len(named) >= 3
+        if generic:
+            methods = _go_http_methods(named[0], source)  # Add(method, path, h), Match([]string{..}, path, h), Fiber v3 Add([]string{..}, ..)
+            named = named[1:]
+        if not methods or not named or named[0].type not in _GO_STRING_LITERALS:
+            continue
+        # `cache.Add("KEY", "VALUE", ttl)` has the shape of `Add(method, path, h)`; a route path starts with a slash
+        if generic and not _go_string_literal_text(named[0], source).startswith("/"):
             continue
         path = _go_string_literal_text(named[0], source)
         if framework == "chi":
@@ -2248,18 +2272,19 @@ def _extract_go_framework_routes(root: Node, source: bytes, rel_path: str, frame
             receiver = source[operand.start_byte : operand.end_byte].decode(errors="replace") if operand is not None and operand.type == "identifier" else None
             prefix = _resolve_group_prefix(group_prefixes, n, root, receiver) if receiver else ""
         full_path = f"{prefix.rstrip('/')}/{path.lstrip('/')}" if prefix else path
-        entries.append(
-            {
-                "method": method,
-                "path": full_path or "/",
-                "framework": framework,
-                "file": rel_path,
-                "line": n.start_point[0] + 1,
-                "handler": _go_handler_name(named, source),
-                "unresolved": False,
-                "note": None,
-            }
-        )
+        for method in methods:
+            entries.append(
+                {
+                    "method": method,
+                    "path": full_path or "/",
+                    "framework": framework,
+                    "file": rel_path,
+                    "line": n.start_point[0] + 1,
+                    "handler": _go_handler_name(named, source),
+                    "unresolved": False,
+                    "note": None,
+                }
+            )
     return entries
 
 
@@ -3320,6 +3345,23 @@ def _spring_class_prefix_note(method_node: Node, source: bytes) -> str | None:
 def _spring_join(prefix: str | None, path: str | None) -> str:
     parts = [p.strip("/") for p in (prefix, path) if p and p.strip("/")]
     return "/" + "/".join(parts)
+
+
+_SPRING_ROUTE_NAMES = tuple(name.encode() for name in (*_SPRING_VERB_ANNOTATIONS, "RequestMapping"))
+# Text each non-Spring Java extractor in map_api_endpoints is gated on; a file without any of it cannot reach them.
+_JAVA_FRAMEWORK_MARKERS = (b"ws.rs", b"io.micronaut", b"io.javalin", b"org.nutz.mvc", b"org.rapidoid")
+
+
+def _java_may_hold_routes(source: bytes, rel_path: str) -> bool:
+    """False when no Java route extractor can find anything in this file, so it need not be parsed. Every extractor is
+    gated on text it must contain: a Spring annotation name (matched as written, so it appears in the bytes), a framework
+    package, or a route rule's own gate. Apache Camel has 24,500 Java files and about 50 routes; parsing and walking
+    every one of them cost 40 s on every incremental rebuild."""
+    return (
+        any(name in source for name in _SPRING_ROUTE_NAMES)
+        or any(marker in source for marker in _JAVA_FRAMEWORK_MARKERS)
+        or bool(applicable_rules(source, rel_path, "java"))
+    )
 
 
 def _extract_spring_boot_routes(root: Node, source: bytes, rel_path: str) -> list[dict]:
@@ -6157,6 +6199,31 @@ def _nest_global_prefix(source_paths: list[Path]) -> str:
     return next(iter(found)).strip("/") if len(found) == 1 else ""
 
 
+_LOCO_APP_PREFIX = re.compile(rb"AppRoutes\s*::[^;]*\.(?:prefix|nest_prefix)\(")
+
+
+def _flag_loco_app_prefixes(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
+    """`AppRoutes::..().prefix("/api")` sits in `src/app.rs`, apart from the controllers whose routes it prefixes. Every Loco route
+    under the crate (the nearest `Cargo.toml`) of such a file is marked unresolved: the prefix is not applied, not guessed."""
+    def crate_of(path: Path) -> Path:
+        crate = path.parent
+        while crate != repo_path and not (crate / "Cargo.toml").exists() and crate.parent != crate:
+            crate = crate.parent
+        return crate
+
+    crates: set[Path] = set()
+    for path in source_paths:
+        if path.suffix != ".rs":
+            continue
+        data = read_bytes_or_none(path)
+        if data is not None and b"AppRoutes" in data and _LOCO_APP_PREFIX.search(data):
+            crates.add(crate_of(path))
+    for entry in endpoints:
+        if entry.get("framework") == "loco" and not entry.get("unresolved") and crate_of(repo_path / entry["file"]) in crates:
+            entry["unresolved"] = True
+            entry["note"] = "the application mounts its routes under a prefix (AppRoutes ... .prefix) the rule does not follow; the path may be incomplete"
+
+
 def map_api_endpoints(
     repo_path: Path,
     *,
@@ -6278,7 +6345,7 @@ def map_api_endpoints(
         if php_source is None or not (b"Webman" in php_source or b"support\\Route" in php_source):
             continue
         cross_file_mount_defining_files.add(_rel(repo_path, path))
-        if path.name == "route.php" and b"Route::group" in php_source and b"__DIR__" in php_source:
+        if path.name == "route.php" and b"Route::group" in php_source and (b"__DIR__" in php_source or b"base_path" in php_source):
             found_mounts = webman_require_mounts(php_source.decode(errors="replace"), _rel(repo_path, path))
             for required, prefixes in found_mounts.items():
                 mounted = webman_mounts.setdefault(required, [])
@@ -6549,6 +6616,8 @@ def map_api_endpoints(
             source = read_bytes_or_none(path)
             if source is None:
                 continue
+            if not _java_may_hold_routes(source, rel_path):
+                continue
             tree = parsers["java"].parse(source)
             endpoints.extend(extract_with_rules(tree.root_node, source, rel_path, "java"))
             endpoints.extend(_extract_spring_boot_routes(tree.root_node, source, rel_path))
@@ -6741,6 +6810,9 @@ def map_api_endpoints(
             endpoints, repo_path, parsers["py"], python_source_roots, _collect_viewset_classes(py_trees),
             _collect_view_methods(py_trees),
         )
+
+    if any(e.get("framework") == "loco" for e in endpoints):
+        _flag_loco_app_prefixes(endpoints, repo_path, source_paths)
 
     if len(endpoints) > MAX_ENDPOINTS:  # a generated or minified route table must not bloat every evidence file
         return {"checked": True, "endpoints": endpoints[:MAX_ENDPOINTS], "truncated": True, "total": len(endpoints)}

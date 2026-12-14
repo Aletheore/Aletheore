@@ -1708,6 +1708,8 @@ def _reusable_vectors(index_path: Path) -> tuple[dict[str, list[float]], str | N
     if not index_path.exists():
         return {}, None
     try:
+        import numpy as np  # imported here: lancedb already needs it, and this keeps module import light
+
         table = lancedb.connect(str(index_path)).open_table(TABLE_NAME)
         # Projected to the three columns this needs, not every column in the
         # table (notably "text" - the full chunk source, the largest column
@@ -1715,12 +1717,29 @@ def _reusable_vectors(index_path: Path) -> tuple[dict[str, list[float]], str | N
         # previous table's text just to discard it, doubling the bytes moved
         # for no reason. limit(None) turns off search()'s default top-k cap
         # so this still returns every row, not just the first page.
-        rows = table.search().select(["chunk_hash", "vector", "embedder"]).limit(None).to_list()
-        vectors = {row["chunk_hash"]: row["vector"] for row in rows if row.get("chunk_hash")}
-        embedder = next((row["embedder"] for row in rows if row.get("embedder")), None)
+        #
+        # Read as Arrow, not .to_list(): a Python list of floats costs about 8x the float32 data (1 GB per 40,000
+        # chunks of 768 dimensions: about 4 GB for Apache Camel on every re-index). The vectors stay one float32 block
+        # and each hash maps to a view of its row.
+        arrow = table.search().select(["chunk_hash", "vector", "embedder"]).limit(None).to_arrow()
+        hashes = arrow.column("chunk_hash").to_pylist()
+        embedders = arrow.column("embedder").to_pylist() if "embedder" in arrow.column_names else []
+        vector_column = arrow.column("vector").combine_chunks()
+        count = len(hashes)
+        if count:
+            matrix = np.asarray(vector_column.values, dtype=np.float32).reshape(count, -1)
+        vectors = {chunk_hash: matrix[row] for row, chunk_hash in enumerate(hashes) if chunk_hash}
+        embedder = next((value for value in embedders if value), None)
         return vectors, embedder
     except Exception:  # noqa: BLE001
         return {}, None
+
+
+def _reused_or_fresh(reusable: dict, fresh: dict, chunk_hash: str):
+    """The stored vector for a chunk, else the freshly embedded one. An explicit None test: a stored vector can be a
+    numpy row, whose truth value is an error."""
+    vector = reusable.get(chunk_hash)
+    return fresh[chunk_hash] if vector is None else vector
 
 
 def _embed_stale_by_hash(
@@ -1886,7 +1905,7 @@ def build_index(
     rows = [
         {
             **chunk,
-            "vector": reusable.get(chunk["chunk_hash"]) or fresh[chunk["chunk_hash"]],
+            "vector": _reused_or_fresh(reusable, fresh, chunk["chunk_hash"]),
             "embedder": current_embedder,
         }
         for chunk in chunks

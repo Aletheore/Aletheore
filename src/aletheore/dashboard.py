@@ -4,6 +4,7 @@ from pathlib import Path
 
 from sse_starlette.sse import EventSourceResponse
 from starlette.applications import Starlette
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware import Middleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.responses import FileResponse, HTMLResponse, JSONResponse
@@ -15,7 +16,7 @@ from aletheore.evidence import (
     MalformedEvidenceError,
     load_evidence_file,
 )
-from aletheore.history import list_snapshots
+from aletheore.history import snapshot_summaries
 from aletheore.map_detail import DIRECTIONS, SourceError, node_detail, read_source, subsystem_impact
 from aletheore.map_detail import impact as file_function_impact
 from aletheore.map_layout import prior_for
@@ -125,44 +126,9 @@ def build_evidence_summary(evidence: dict) -> dict:
 
 
 def build_history_summary(repo_path: Path) -> list[dict]:
-    result = []
-    for snapshot_path in list_snapshots(repo_path):
-        try:
-            evidence = json.loads(snapshot_path.read_text(encoding="utf-8"))
-        except json.JSONDecodeError:
-            continue
-        # Real bug found via audit: this indexed straight into
-        # evidence["security"]["dependency_vulnerabilities"]["findings"]
-        # etc. with no schema check - unlike load_evidence_file, imported
-        # into this same file specifically to guard against exactly this.
-        # An older-schema snapshot (a real, reachable shape in this exact
-        # history/ directory - see history.py's own _compute_curated_diff,
-        # which had the identical gap) raised an uncaught KeyError here,
-        # and since this loop has no per-snapshot isolation, one bad
-        # snapshot anywhere in history killed the whole summary - the
-        # History tab's only caller, api_history, has no try/except of
-        # its own, so this propagated as an unhandled 500 for the entire
-        # session, not just that one snapshot's display. Skip a snapshot
-        # missing an expected key or shaped wrong, same "treat as
-        # unavailable" contract load_evidence_file already establishes,
-        # rather than losing every other snapshot's history alongside it.
-        try:
-            entry = {
-                "scanned_at": evidence["scanned_at"],
-                "module_count": len(evidence["repository"]["modules"]),
-                "secrets_findings": len(evidence["security"]["secrets"]["findings"]),
-                # None, not 0, when the scan skipped the check: 0 would read as
-                # "all vulnerabilities fixed" in the trend chart.
-                "vulnerability_findings": (
-                    len(evidence["security"]["dependency_vulnerabilities"]["findings"])
-                    if evidence["security"]["dependency_vulnerabilities"].get("checked", True)
-                    else None
-                ),
-            }
-        except (KeyError, TypeError):
-            continue
-        result.append(entry)
-    return result
+    # A snapshot missing an expected key, shaped wrong or unreadable is skipped, not fatal (an older-schema snapshot
+    # used to take the whole History tab down); see history.snapshot_summaries, which also parses each one only once.
+    return snapshot_summaries(repo_path)
 
 
 async def _sleep_unless_shutting_down(seconds: float, shutdown: asyncio.Event | None) -> bool:
@@ -279,7 +245,9 @@ def build_app(repo_path: Path) -> Starlette:
         return JSONResponse(summary)
 
     async def api_history(request):
-        return JSONResponse(build_history_summary(repo_path))
+        # Off the event loop: the first summary of a large snapshot is a full parse, and a blocked loop stalls the
+        # live-refresh stream and every other request.
+        return JSONResponse(await run_in_threadpool(build_history_summary, repo_path))
 
     async def api_graph(request):
         try:

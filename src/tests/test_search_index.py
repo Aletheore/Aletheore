@@ -3407,3 +3407,46 @@ def test_hosted_embedding_confirmation_is_skipped_when_already_consented(monkeyp
 
     confirm_fn.assert_not_called()
     hosted.assert_called_once()
+
+
+def _write_vector_table(index_path, count, dim):
+    import lancedb
+    import numpy as np
+    import pyarrow as pa
+
+    rng = np.random.default_rng(3)
+    vectors = rng.standard_normal((count, dim)).astype("float32")
+    table = pa.table(
+        {
+            "chunk_hash": [f"h{i}" for i in range(count)],
+            "embedder": ["m"] * count,
+            "vector": pa.FixedSizeListArray.from_arrays(pa.array(vectors.ravel()), dim),
+        }
+    )
+    lancedb.connect(str(index_path)).create_table("chunks", data=table, mode="overwrite")
+    return vectors
+
+
+def test_reusable_vectors_returns_the_stored_vectors_keyed_by_chunk_hash(tmp_path):
+    import numpy as np
+
+    stored = _write_vector_table(tmp_path / "idx", count=50, dim=16)
+    vectors, embedder = _reusable_vectors(tmp_path / "idx")
+    assert embedder == "m" and len(vectors) == 50
+    assert all(len(v) == 16 for v in vectors.values())
+    np.testing.assert_allclose(np.asarray(vectors["h7"]), stored[7], rtol=1e-6)
+
+
+def test_reusable_vectors_keeps_memory_near_the_size_of_the_vectors_themselves(tmp_path):
+    # Python lists of floats cost about 8x the float32 data (1 GB per 40,000 chunks of 768 dimensions, so about 4 GB
+    # for Apache Camel on every re-index just to reuse unchanged vectors).
+    import tracemalloc
+
+    _write_vector_table(tmp_path / "idx", count=4000, dim=64)
+    tracemalloc.start()
+    vectors, _ = _reusable_vectors(tmp_path / "idx")
+    _, peak = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+    assert len(vectors) == 4000
+    raw_bytes = 4000 * 64 * 4
+    assert peak < raw_bytes * 3, f"peak {peak} bytes for {raw_bytes} bytes of vectors"

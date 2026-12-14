@@ -46,7 +46,9 @@ def _sanitize_for_toon(data: object) -> object:
     return data
 
 
-def to_toon(data: object) -> str:
+def to_toon(data: object, *, verify: bool = True) -> str:
+    """TOON text for `data`. `verify` (default) decodes the result and compares it with the input, which doubles the
+    cost: pass False only to measure a size (see toon_length), never for text that is delivered or written."""
     try:
         sanitized = _sanitize_for_toon(data)
         encoded = toon.encode(sanitized)
@@ -64,8 +66,13 @@ def to_toon(data: object) -> str:
         # round trip here, once, means every existing call site's handling
         # also catches this class - not just the shapes where the
         # underlying library happens to raise on encode.
-        if toon.decode(encoded) != sanitized:
+        if verify and toon.decode(encoded) != sanitized:
             raise ValueError("encoded output does not round-trip back to the original data")
         return encoded
     except Exception as exc:
         raise ToonEncodingError(str(exc)) from exc
+
+
+def toon_length(data: object) -> int:
+    """Characters in the TOON encoding of `data`, without the round-trip check (the size is all that is wanted)."""
+    return len(to_toon(data, verify=False))

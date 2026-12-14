@@ -17,6 +17,9 @@ import tomllib
 from functools import lru_cache
 from pathlib import Path
 
+from aletheore import tree_walk
+
+
 _SKIP_DIRS = {"target", ".git", "node_modules", ".aletheore", "vendor", "__pycache__"}
 
 
@@ -72,7 +75,7 @@ def _workspace(repo_str: str) -> tuple[dict[str, Path], dict[str, dict]]:
     """(package name -> lib root file, package dir -> manifest) for every Cargo.toml under the repo."""
     by_name: dict[str, Path] = {}
     manifests: dict[str, dict] = {}
-    for dirpath, dirnames, filenames in os.walk(repo_str):
+    for dirpath, dirnames, filenames in tree_walk.walk(repo_str):
         dirnames[:] = [d for d in dirnames if d not in _SKIP_DIRS]
         if "Cargo.toml" not in filenames:
             continue

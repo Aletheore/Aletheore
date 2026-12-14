@@ -84,6 +84,7 @@ import sqlglot
 from sqlglot import expressions as exp
 from sqlglot.errors import TokenError
 
+from aletheore import tree_walk
 from aletheore.scanner.detect import IGNORED_DIRS
 
 from aletheore.orm_migrations import (
@@ -181,7 +182,7 @@ def _detect_sql_dialect(repo_path: Path) -> str:
     ignores) looking for the first recognized config file with a resolvable
     provider/adapter/URL-scheme value; the first match wins. Returns
     _DEFAULT_SQL_DIALECT when nothing is found."""
-    for dirpath, dirnames, filenames in os.walk(repo_path, followlinks=False):
+    for dirpath, dirnames, filenames in tree_walk.walk(repo_path, followlinks=False):
         dirnames[:] = [d for d in dirnames if d not in IGNORED_DIRS]
         for filename in filenames:
             if filename not in _DIALECT_CONFIG_FILENAMES:

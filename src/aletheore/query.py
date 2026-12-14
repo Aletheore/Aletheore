@@ -1,4 +1,3 @@
-import difflib
 import posixpath
 import re
 from collections import deque
@@ -7,6 +6,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from aletheore.evidence_resolution import resolve_code_evidence
+from aletheore.fuzzy import close_matches
 
 
 class ModuleNotFoundInEvidenceError(Exception):
@@ -71,7 +71,7 @@ def _module_path_suggestions(evidence: dict, wanted: str) -> list[str]:
     paths = [m["path"] for m in evidence["repository"]["modules"] if m.get("path")]
     base = posixpath.basename(wanted)
     same_name = [p for p in paths if base and posixpath.basename(p) == base]
-    close = difflib.get_close_matches(wanted, paths, n=3, cutoff=0.5)
+    close = close_matches(wanted, paths, n=3, cutoff=0.5)
     return list(dict.fromkeys(same_name + close))[:3]
 
 
@@ -270,15 +270,15 @@ def evidence_target_not_found_message(evidence: dict, kind: str, target: str | N
             symbols = module.get("symbols", {})
             for group in ("functions", "classes", "constants", "properties", "fields"):
                 names += [e["name"] for e in symbols.get(group, []) if e.get("name")]
-        close = difflib.get_close_matches(target, list(dict.fromkeys(names)), n=3, cutoff=0.6)
+        close = close_matches(target, list(dict.fromkeys(names)), n=3, cutoff=0.6)
         return _not_found("symbol", target, close)
     if kind == "evidence-for-dependency":
         imports = sorted({i for m in evidence["repository"]["modules"] for i in m.get("imports", [])})
-        close = difflib.get_close_matches(target, imports, n=3, cutoff=0.6)
+        close = close_matches(target, imports, n=3, cutoff=0.6)
         return _not_found("dependency", target, close)
     if kind == "evidence-for-endpoint":
         labels = [f"{(e.get('method') or '?').upper()} {_endpoint_path(e)}" for e in _endpoint_list(evidence)]
-        close = difflib.get_close_matches(target, labels, n=3, cutoff=0.5)
+        close = close_matches(target, labels, n=3, cutoff=0.5)
         message = _not_found("endpoint", target, close)
         return message + (
             "\nExpected 'METHOD /path' (for example 'GET /users') or a bare path (for example '/users')."
@@ -336,7 +336,8 @@ _BLAST_RADIUS_MAX_TRANSITIVE = 50
 # already hardened twice this session for aletheore_search and
 # aletheore_ast_pattern.
 _BLAST_RADIUS_MAX_DIRECT = 50
-# Same shape as tests_for._TEST_PATH, local so the count of test files in a blast radius needs no extra import.
+# The test-LOCATION rule: a blast radius counts a test file as a test wherever it lives, which is broader than
+# tests_for._TEST_PATH, whose question is whether a runner collects the file at all.
 _BLAST_TEST_PATH = re.compile(
     r"(^|/)(tests?|testing|__tests__|spec)/|_test\.|\.test\.|\.spec\.|(^|/)test_[^/]*$|/testdata/|conftest"
     # PascalCase test files and test projects: FooTests.cs, FooTest.java, UnitTests/, Foo.Tests/

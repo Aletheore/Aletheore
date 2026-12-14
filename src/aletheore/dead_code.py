@@ -990,8 +990,15 @@ def _android_manifest_entry_points(repo_path: Path, ignored_paths: list[str] | N
             index.setdefault(p.stem, []).append(p)
         return index
 
-    kt_index = _stem_index("*.kt")
-    java_index = _stem_index("*.java")
+    # Built on first use, not up front: the two globs walk the whole tree, and most repositories have no Android
+    # manifest at all (Apache Camel: 9 s of every rebuild spent indexing files nothing then looked up).
+    indexes: list[dict[str, list[Path]]] = []
+
+    def candidates_for(simple_name: str) -> list[Path]:
+        if not indexes:
+            indexes.extend((_stem_index("*.kt"), _stem_index("*.java")))
+        kt_index, java_index = indexes
+        return kt_index.get(simple_name) or java_index.get(simple_name) or []
 
     for manifest_path in repo_path.rglob("AndroidManifest.xml"):
         rel_manifest = manifest_path.relative_to(repo_path).as_posix()
@@ -1011,7 +1018,7 @@ def _android_manifest_entry_points(repo_path: Path, ignored_paths: list[str] | N
             simple_name = qualified_name.rsplit(".", 1)[-1]
             if not simple_name:
                 continue
-            candidates = kt_index.get(simple_name) or java_index.get(simple_name) or []
+            candidates = candidates_for(simple_name)
             if len(candidates) == 1:
                 entry_points.add(candidates[0].relative_to(repo_path).as_posix())
     return entry_points

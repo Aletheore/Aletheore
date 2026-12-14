@@ -9,7 +9,6 @@ in one call, so it does not need to be re-derived with grep plus a read per hit.
 
 from __future__ import annotations
 
-import difflib
 import os
 import re
 import shutil
@@ -17,6 +16,7 @@ import subprocess
 from datetime import datetime
 from pathlib import Path
 
+from aletheore.fuzzy import close_matches
 from aletheore.scope_filter import normalize_under
 
 USAGES_MAX_HITS = 200
@@ -179,7 +179,7 @@ def usages_data(
     """
     known = _known_symbol_names(evidence)
     if symbol not in known:
-        close = difflib.get_close_matches(symbol, sorted(known), n=3)
+        close = close_matches(symbol, sorted(known), n=3)
         hint = f"; closest: {', '.join(close)}" if close else ""
         raise UsagesError(f"{symbol!r} is not a known function or class name in the scan{hint}")
 

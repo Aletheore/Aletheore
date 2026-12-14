@@ -312,3 +312,61 @@ def test_a_non_utf8_byte_in_a_raw_string_is_percent_encoded_as_in_an_interpreted
     )
     found = sorted((e["method"], e["path"]) for e in map_api_endpoints(tmp_path)["endpoints"])
     assert found == [("GET", "/raw%FF/x"), ("POST", "/esc%FF/x")]
+
+
+def test_echo_add_and_match_take_the_method_as_an_argument(tmp_path):
+    code = """package main
+import (
+	"net/http"
+	"github.com/labstack/echo/v4"
+)
+func main() {
+	e := echo.New()
+	g := e.Group("/api")
+	e.Add("GET", "/lit", h)
+	e.Add(http.MethodPost, "/const", h)
+	g.Match([]string{http.MethodGet, "PUT"}, "/both", h)
+	e.Add(method, "/variable", h)
+	cache.Add("key", "value", ttl)
+}
+"""
+    assert _routes(tmp_path, code) == [
+        ("echo", "GET", "/api/both"),
+        ("echo", "GET", "/lit"),
+        ("echo", "POST", "/const"),
+        ("echo", "PUT", "/api/both"),
+    ]
+
+
+def test_fiber_add_takes_one_method_or_a_list(tmp_path):
+    code = """package main
+import "github.com/gofiber/fiber/v3"
+func main() {
+	app := fiber.New()
+	api := app.Group("/api")
+	app.Add("GET", "/v2", h)
+	api.Add(fiber.MethodDelete, "/const", h)
+	app.Add([]string{fiber.MethodGet, "POST"}, "/many", h)
+	app.Add([]string{method}, "/variable", h)
+}
+"""
+    assert _routes(tmp_path, code) == [
+        ("fiber", "DELETE", "/api/const"),
+        ("fiber", "GET", "/many"),
+        ("fiber", "GET", "/v2"),
+        ("fiber", "POST", "/many"),
+    ]
+
+
+def test_an_add_call_whose_second_argument_is_not_a_path_is_not_a_route(tmp_path):
+    # `Add(method, path, h)` is the shape of any three-argument `Add`: a route path starts with a slash
+    code = """package main
+import "github.com/labstack/echo/v4"
+func main() {
+	e := echo.New()
+	e.Add("GET", "/real", h)
+	cache.Add("KEY", "VALUE", ttl)
+	set.Add("GET", "not-a-path", x)
+}
+"""
+    assert _routes(tmp_path, code) == [("echo", "GET", "/real")]

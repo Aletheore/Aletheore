@@ -14,6 +14,7 @@ import os
 from functools import lru_cache
 from pathlib import Path
 
+from aletheore import tree_walk
 from aletheore.repo_config import is_ignored, load_repo_config
 from aletheore.scanner.detect import IGNORED_DIRS, _nested_git_roots, git_visible_paths
 
@@ -99,7 +100,7 @@ def _collect_named(repo_path: Path, patterns: list[str], matches) -> dict[str, s
     else:
         nested = [str(root) for root in _nested_git_roots(repo_path)]
         root_str = str(repo_path)
-        for dirpath, dirnames, filenames in os.walk(repo_path, followlinks=False):
+        for dirpath, dirnames, filenames in tree_walk.walk(repo_path, followlinks=False):
             rel_dir = "." if dirpath == root_str else Path(dirpath).relative_to(repo_path).as_posix()
             dirnames[:] = [
                 d for d in dirnames

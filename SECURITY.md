@@ -2,7 +2,7 @@
 
 **Purpose:** Define how security issues should be reported and handled.
 **Status:** Active baseline
-**Owner:** TODO
+**Owner:** ArihantK15
 **Related Documents:** [Security tab](https://github.com/Aletheore/Aletheore/security), [docs/operations/DATA-HANDLING.md](docs/operations/DATA-HANDLING.md)
 **Last Updated:** 2026-08-10
 

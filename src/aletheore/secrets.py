@@ -9,6 +9,7 @@ import zlib
 from collections import Counter
 from pathlib import Path
 
+from aletheore import tree_walk
 from aletheore.git_exec import git_executable
 from aletheore.repo_config import is_ignored, load_repo_config
 from aletheore.scanner.detect import IGNORED_DIRS
@@ -316,7 +317,7 @@ def iter_all_files(repo_path: Path, ignored_paths: list[str] | None = None):
 
     patterns = ignored_paths or []
     root_str = str(repo_path)
-    for dirpath, dirnames, filenames in os.walk(repo_path, followlinks=False):
+    for dirpath, dirnames, filenames in tree_walk.walk(repo_path, followlinks=False):
         rel_dir = _rel_dir(repo_path, root_str, dirpath)
         dirnames[:] = [
             d
