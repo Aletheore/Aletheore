@@ -1,0 +1,48 @@
+# SCIP exact edges: stage 1 measurement (2026-12-14)
+
+Tree-sitter alone (`map_call_graph(repo)`) against tree-sitter plus a real SCIP index (`map_call_graph(repo, scip_paths=[...])`),
+scored against compiler truth in `~/dev/callbench/truth` (non-test code). Indexers: scip-typescript 0.6.2, scip-go 0.2.10,
+rust-analyzer 37721d1413 (2026-11-22). Indexes built in scratch copies of the repos.
+
+"Site recall" = share of truth call sites where our edge at that line names the right callee file.
+"P on shared sites" = of the sites where both we and the truth have an answer, how often the file agrees.
+
+| Repo (language) | Site recall, tree-sitter | Site recall, merged | File-pair R / P, tree-sitter | File-pair R / P, merged | Def R / P, tree-sitter | Def R / P, merged | P on shared sites |
+|---|---|---|---|---|---|---|---|
+| hono (TS) | .77 | .77 | .81 / .99 | .82 / .98 | .89 / 1.00 | .90 / .99 | 1.00 |
+| redux (TS) | .97 | .97 | .90 / .60 | .90 / .56 | .68 / .39 | .68 / .38 | 1.00 |
+| uuid (TS) | 1.00 | 1.00 | 1.00 / 1.00 | 1.00 / .93 | .71 / 1.00 | .71 / .94 | 1.00 |
+| chi (Go) | .97 | **1.00** | 1.00 / .38 | 1.00 / .37 | .96 / .72 | **1.00** / .70 | 1.00 |
+| cobra (Go) | .94 | **1.00** | 1.00 / .97 | 1.00 / .97 | .96 / 1.00 | **1.00** / .96 | 1.00 |
+| anyhow (Rust) | .85 | **.97** | .82 / 1.00 | **.91** / 1.00 | .64 / 1.00 | **.80** / .76 | 1.00 |
+
+## Reading it
+
+- **Recall is never below tree-sitter.** Go and Rust gain clearly (cobra and chi reach 1.00 site recall; anyhow .85 to .97).
+  TypeScript is flat: scip-typescript marks arrow functions, class properties and object methods as Property or Variable
+  kinds, so few of its references count as calls on their own, and tree-sitter's edges stay where the index is silent.
+- **Precision on shared sites is 1.00 on every repo.** The raw precision columns dip a little on uuid (.93), cobra (.96)
+  and anyhow (def .76) because merged graphs contain more edges at sites the truth set does not list. A hand check of
+  anyhow's extra edges found function-pointer references (`object_ref: object_ref::<T>,`) and an implicit `deref`: a SCIP
+  reference to a callable is not always a call. The spec's strict "precision never below tree-sitter" is therefore not
+  met on those raw columns; whether this is acceptable is the open decision.
+- **Time:** merging adds under 0.3 s on every repo except hono (9.3 MB index, 327 files): 1.5 s to 2.5 s.
+- **kind reliability:** across all six indexes, zero method symbols had `kind` unset, so the descriptor-suffix fallback never
+  fired. Position encoding: scip-typescript UTF-16, scip-go and rust-analyzer UTF-8.
+
+## Not measured
+
+- **Java.** scip-java did not produce an index: gson's Maven build fails on JDK 25 (`-Werror` with a Unsafe deprecation
+  warning), and commons-csv built but wrote no `.scip` file. So 6 repos across 3 languages were scored, not the 5 repos
+  across 4 languages in the spec.
+- ky and axios: scip-typescript's inferred config indexed only declaration files (axios) or nothing (ky); not scored.
+
+## Bugs real indexes found (fixed, each with a test)
+
+1. Validation rejected every scip-typescript and rust-analyzer document: whole-file ranges end at `(line_count, 0)`.
+2. Go interface calls were dropped: Go uses kind `MethodSpecification` (67), not `Method`.
+3. Per-file replacement collapsed TypeScript recall (hono .77 to .03): replaced by per call site merging.
+
+## Notes
+
+- The SCIP indexers moved to the `scip-code` GitHub organisation (`scip-go`'s module path changed); `sourcegraph/*` URLs redirect.
