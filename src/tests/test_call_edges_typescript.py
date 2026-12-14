@@ -129,3 +129,11 @@ def test_a_jsdoc_typed_field_array_types_its_elements(tmp_path):
         "h.js": "const { Opt } = require('./opt')\nclass H {\n  constructor() {\n    /** @type {Opt[]} */\n    this.opts = []\n  }\n  a() { this.opts.forEach((o) => o.go()) }\n}\nmodule.exports = { H }\n",
     })
     assert [e.caller for e in g.edges if e.callee == "Opt.go"] == ["H.a"]
+
+
+def test_namespace_members_are_called_like_statics(tmp_path):
+    g = _graph(tmp_path, {
+        "e.ts": "export namespace errorUtil {\n  export const errToObj = (m?: string) => ({ m });\n  export function toStr(): string { return '' }\n}\n",
+        "t.ts": "import { errorUtil } from './e'\nexport function f() { errorUtil.errToObj('a'); return errorUtil.toStr(); }\n",
+    })
+    assert sorted(e.callee for e in g.edges) == ["errorUtil.errToObj", "errorUtil.toStr"]

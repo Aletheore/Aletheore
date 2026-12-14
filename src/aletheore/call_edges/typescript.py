@@ -286,6 +286,37 @@ def _index_decl(f: _File, decl: Node, exported: bool, is_default: bool) -> None:
         f.classes[cls.name] = cls
         if exported:
             f.exports["default" if is_default else cls.name] = ("local", cls.name)
+    elif t == "expression_statement" and decl.named_children and decl.named_children[0].type == "internal_module":
+        _index_decl(f, decl.named_children[0], exported, is_default)
+    elif t == "internal_module":
+        # `namespace errorUtil { export const errToObj = ... }`: a bag of static members, called as errorUtil.errToObj().
+        nm = decl.child_by_field_name("name")
+        body = decl.child_by_field_name("body")
+        if nm is None or nm.type != "identifier" or body is None:
+            return
+        cls = _Cls(_t(src, nm), f.rel, nm.start_point[0] + 1)
+        for st in body.named_children:
+            inner = st.child_by_field_name("declaration") if st.type == "export_statement" else None
+            if inner is None:
+                continue
+            if inner.type in ("function_declaration", "generator_function_declaration"):
+                fn_nm = inner.child_by_field_name("name")
+                if fn_nm is not None:
+                    cls.statics[_t(src, fn_nm)] = fn_nm.start_point[0] + 1
+                    rt = inner.child_by_field_name("return_type")
+                    if rt is not None:
+                        cls.rets["s:" + _t(src, fn_nm)] = rt
+            elif inner.type in ("lexical_declaration", "variable_declaration"):
+                for vd in inner.children:
+                    vn, vv = vd.child_by_field_name("name"), vd.child_by_field_name("value")
+                    if vd.type == "variable_declarator" and vn is not None and vn.type == "identifier" and vv is not None and vv.type in _FN_VALUE:
+                        cls.statics[_t(src, vn)] = vn.start_point[0] + 1
+                        rt = vv.child_by_field_name("return_type")
+                        if rt is not None:
+                            cls.rets["s:" + _t(src, vn)] = rt
+        f.classes.setdefault(cls.name, cls)
+        if exported:
+            f.exports["default" if is_default else cls.name] = ("local", cls.name)
     elif t == "type_alias_declaration":
         nm = decl.child_by_field_name("name")
         val = decl.child_by_field_name("value")
