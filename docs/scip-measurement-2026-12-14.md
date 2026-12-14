@@ -59,3 +59,29 @@ the plugin still indexed 12 files.
 ## Notes
 
 - The SCIP indexers moved to the `scip-code` GitHub organisation (`scip-go`'s module path changed); `sourcegraph/*` URLs redirect.
+
+## Update: Python, C and C# (scored 2026-12-14, tools run from the shipped, pinned copies)
+
+Same scorer and truth as above. Site(file) recall is the share of truth call sites whose callee file is found; "line" is the
+share where the callee line also matches; Def P is precision on callee definitions.
+
+| Repo (language) | Site recall own to merged | Site, line match | Def P own to merged |
+|---|---|---|---|
+| flask (Python) | .78 to .85 | .76 to .81 | .93 to .88 |
+| click | .80 to .89 | .74 to .79 | .92 to .88 |
+| requests | .90 to .92 | .83 to .80 | .93 to .89 |
+| jinja | .88 to .97 | .84 to .92 | .90 to .88 |
+| attrs | .79 to .84 | .74 to .79 | .93 to .91 |
+| cJSON (C) | 1.00 to .98 | 1.00 to .98 | 1.00 to 1.00 |
+| parson (C) | 1.00 to 1.00 | 1.00 to 1.00 | 1.00 to 1.00 |
+| AutoMapper (C#) | .82 to .82 | .82 to .81 | .77 to .77 |
+| Dapper | .88 to .88 | .88 to .86 | 1.00 to .99 |
+| Polly | .86 to .85 | .86 to .81 | .75 to .73 |
+
+- Python gains recall on every repo (up to +9 points) at a small cost in definition precision.
+- C gains nothing: Aletheore's own C analysis already finds every call site in these two repos.
+- C# is neutral to slightly worse: file-level recall is unchanged, and callee lines drift on some members.
+- Ruby could not be scored: the benchmark has no Ruby ground truth.
+
+Two bugs found while scoring and fixed: Python indexing failed on folders that are not git repositories, and a reference to
+a type (`new Foo()`) replaced a constructor edge with the type's line (it now leaves a same-file edge alone).

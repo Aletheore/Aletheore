@@ -35,6 +35,9 @@ class ConvertResult:
     # the index resolves to a definition inside the repo, whatever its kind; None when it points outside the repo or at
     # a parameter/local. The merge uses it to override a tree-sitter edge at a call site the indexer resolved differently.
     references: dict[str, dict[tuple[int, int], tuple[str, str, int] | None]] = field(default_factory=dict)
+    # (file, line, col) of references to a type (descriptor ends in "#"), such as the type name in `new Foo()`. The merge
+    # does not let those move a tree-sitter edge to another line of the same file (the constructor is more specific).
+    type_sites: set[tuple[str, int, int]] = field(default_factory=set)
 
 
 @lru_cache(maxsize=None)
@@ -181,6 +184,8 @@ def _convert_document(d: Document, kinds: dict[str, int], definitions: dict[str,
         site = (o.line + 1, _byte_col(lines, o.line, o.col, d.position_encoding))
         local = o.symbol.startswith("local ") or kind in _NOT_A_TARGET_KINDS
         refs[site] = (target[0], qualified_name(o.symbol), target[1] + 1) if target is not None and not local else None
+        if o.symbol.endswith("#"):
+            result.type_sites.add((d.path, site[0], site[1]))
         if not _is_callable(o.symbol, kind) or not _followed_by_call(lines, o, d.position_encoding):
             continue
         result.call_sites += 1

@@ -171,3 +171,23 @@ def test_evidence_reports_sites_replaced_and_kept(tmp_path):
     g.add(CallEdge("a.ts", "foo", 3, "c.ts", "baz", "inferred", 1, 0))
     ev = merge_scip(g, tmp_path, [_write(tmp_path, _index_bytes())])
     assert (ev["indexes"][0]["replaced"], ev["indexes"][0]["kept"]) == (1, 1)
+
+
+def test_a_type_reference_does_not_override_a_constructor_edge_in_the_same_file(tmp_path):
+    """`new Foo()` references the class symbol; the tree-sitter edge points at the constructor inside the same file.
+    Replacing the constructor's line with the class's line is a regression, so the tree-sitter edge stays."""
+    from aletheore.scip.convert import ConvertResult
+    from aletheore.scip.merge import _merge_sites
+    ts = CallEdge("a.cs", "Run", 5, "b.cs", "Foo.Foo", "resolved", 14, 20)
+    result = ConvertResult(references={"a.cs": {(5, 20): ("b.cs", "Foo", 9)}}, type_sites={("a.cs", 5, 20)})
+    merged, replaced, kept = _merge_sites({ts}, result, {"a.cs"})
+    assert merged == {ts} and (replaced, kept) == (0, 1)
+
+
+def test_a_type_reference_still_overrides_when_it_names_a_different_file(tmp_path):
+    from aletheore.scip.convert import ConvertResult
+    from aletheore.scip.merge import _merge_sites
+    ts = CallEdge("a.cs", "Run", 5, "c.cs", "Other.Other", "inferred", 3, 20)
+    result = ConvertResult(references={"a.cs": {(5, 20): ("b.cs", "Foo", 9)}}, type_sites={("a.cs", 5, 20)})
+    merged, replaced, kept = _merge_sites({ts}, result, {"a.cs"})
+    assert merged == {CallEdge("a.cs", "Run", 5, "b.cs", "Foo", "exact", 9, 20)}

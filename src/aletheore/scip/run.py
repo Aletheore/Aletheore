@@ -32,7 +32,7 @@ class IndexerSpec:
 
 INDEXERS: tuple[IndexerSpec, ...] = (
     IndexerSpec("typescript", "scip-typescript", ("index", "--output", "{out}"), ("tsconfig.json", "package.json"), False),
-    IndexerSpec("python", "scip-python", ("index", ".", "--project-name", "{name}", "--output", "{out}"),
+    IndexerSpec("python", "scip-python", ("index", ".", "--project-name", "{name}", "--project-version", "0", "--output", "{out}"),
                 ("pyproject.toml", "setup.py", "setup.cfg", "requirements.txt"), False),
     IndexerSpec("go", "scip-go", ("--output", "{out}"), ("go.mod",), False),
     IndexerSpec("ruby", "scip-ruby", ("--index-file", "{out}", "."), ("Gemfile", "*.gemspec"), False, (0, 100)),

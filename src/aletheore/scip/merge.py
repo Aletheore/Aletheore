@@ -72,6 +72,9 @@ def _merge_sites(edges: set[CallEdge], result, accepted: set[str]) -> tuple[set[
         ref = result.references.get(e.caller_file, {}).get((e.line, e.col))
         if site in exact_sites:
             replaced += 1
+        elif ref is not None and site in getattr(result, "type_sites", ()) and ref[0] == e.callee_file:
+            merged.add(e)
+            kept += 1
         elif ref is not None:
             merged.add(CallEdge(e.caller_file, e.caller, e.line, ref[0], ref[1], "exact", ref[2], e.col))
             replaced += 1

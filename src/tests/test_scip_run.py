@@ -366,3 +366,9 @@ def test_java_with_no_compiler_output_is_a_note(tmp_path):
     runner = lambda argv, **kw: subprocess.CompletedProcess(argv, 1, "", "")  # noqa: E731
     paths, notes = run_indexers(repo, tmp_path / "out", "safe", resolve=_resolve, runtime=_runtime, runner=runner, say=lambda *_: None)
     assert paths == [] and any("java exact analysis produced no index" in n for n in notes)
+
+
+def test_python_does_not_depend_on_git_for_a_project_version(tmp_path):
+    seen = []
+    _run(_repo(tmp_path, "pyproject.toml"), tmp_path, runner=lambda argv, **kw: seen.append(argv) or _writes_output(argv))
+    assert seen[0][seen[0].index("--project-version") + 1] == "0"
