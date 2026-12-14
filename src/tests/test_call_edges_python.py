@@ -138,3 +138,18 @@ def test_ignored_paths_are_scoped_to_one_build_and_restored_afterwards(tmp_path)
     graph = build_call_graph(tmp_path, ["python"], ignored_paths=["skip/"])
     assert {e.caller_file for e in graph.edges} == {"keep.py"}
     assert model.IGNORED_PATHS.get() is None
+
+
+def test_calls_in_parameter_defaults_and_annotations_are_edges(tmp_path):
+    import pathlib
+    from aletheore.call_edges import build_call_graph
+    for k, v in {
+        "typer/__init__.py": "from .params import Argument as Argument\n",
+        "typer/params.py": "def Argument(*a, **k): pass\n",
+        "docs/t.py": "import typer\nfrom typing import Annotated\n\ndef main(name: Annotated[str, typer.Argument()] = typer.Argument('x'), k=typer.Argument(1)):\n    pass\n",
+    }.items():
+        p = pathlib.Path(tmp_path) / k
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(v)
+    g = build_call_graph(tmp_path, ["python"])
+    assert [(e.caller, e.callee) for e in g.edges] == [("main", "Argument")] * 3

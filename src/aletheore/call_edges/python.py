@@ -504,6 +504,14 @@ def _walk_file(f: _File, resolver: _Resolver, graph: CallGraph) -> None:
                     continue
                 if child.type != "parameters" and child.type != "identifier":
                     visit(child, caller, cls, func, ctx)
+            # Calls in a parameter's default value or annotation (`x: int = typer.Option(...)`) happen at definition
+            # time; they are recorded under the function so the edge has a caller.
+            if params is not None:
+                for p_ in params.named_children:
+                    for part in p_.children:
+                        if part.type in ("identifier", ":", "=", ",", "(", ")"):
+                            continue
+                        visit(part, qual, cls, node, new_ctx)
             if body is not None:
                 for child in body.children:
                     visit(child, qual, cls, node, new_ctx)
