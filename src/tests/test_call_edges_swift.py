@@ -154,4 +154,4 @@ def test_existential_and_parenthesised_optional_types_resolve(tmp_path):
         "class R {\n    let m: (any Mon)?\n    let n: any Mon\n    init(a: any Mon) {\n        m = a\n        n = a\n    }\n"
         "    func go(_ p: any Mon) {\n        m?.ev(1)\n        n.ev(1)\n        p.ev(1)\n    }\n}\n"
     )})
-    assert sorted(e.line for e in g.edges if e.callee == "ev") == [11, 12, 13]
+    assert sorted(e.line for e in g.edges if e.callee == "Mon.ev") == [12, 13, 14]
