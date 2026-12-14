@@ -102,3 +102,8 @@ def test_a_preprocessor_conditional_in_the_middle_of_an_expression_keeps_the_fun
         "a.c": "int helper(int x) {\n    return x;\n}\nint run(int w) {\n    int status =\n#ifdef GZIP\n        w == 2 ? 3 :\n#endif\n        4;\n    return helper(status);\n}\n",
     })
     assert {(e.caller, e.callee) for e in g.edges} == {("run", "helper")}
+
+
+def test_cpp_function_like_macro_calls_link_to_the_functions_in_the_body(tmp_path):
+    g = _graph(tmp_path, "cpp", {"a.cpp": "#define MAC(x) real(x)\nint real(int x) { return x; }\nint f() { return MAC(2); }\n"})
+    assert [(e.caller, e.callee, e.confidence) for e in g.edges] == [("f", "real", "inferred")]

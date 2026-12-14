@@ -9,6 +9,7 @@ from pathlib import Path
 from tree_sitter import Node, Parser
 
 from ..scanner import graph as _g
+from .c import _macro_callees
 from .model import CallEdge, CallGraph, blank_decoration_macros, decoration_macros, parse_with_conditional_repair, source_files, type_parameter_macros
 
 _PARSER = Parser(_g.CPP_LANGUAGE)
@@ -131,6 +132,7 @@ class _Ctx:
         self.classes: dict[str, _Cls] = {}
         self.free: dict[str, list[_Fn]] = {}        # fqn -> overloads
         self.macros: set[str] = set()
+        self.macro_bodies: dict[str, tuple[set[str], str]] = {}
 
     # ---------- indexing ----------
     def index_scope(self, f: _File, container: Node, ns: str, cls: _Cls | None) -> None:
@@ -164,6 +166,10 @@ class _Ctx:
             nm = n.child_by_field_name("name")
             if nm is not None:
                 self.macros.add(_t(src, nm))
+                val = n.child_by_field_name("value")
+                prm = n.child_by_field_name("parameters")
+                if val is not None and _t(src, nm) not in self.macro_bodies:
+                    self.macro_bodies[_t(src, nm)] = ({_t(src, p) for p in (prm.named_children if prm is not None else [])}, _t(src, val))
         elif t in ("class_specifier", "struct_specifier"):
             nm = n.child_by_field_name("name")
             body = n.child_by_field_name("body")
@@ -637,6 +643,25 @@ class _Walker:
         g.call_sites += 1
         tgt = self.callee(call, env, ns, cls)
         if tgt is None:
+            fn0 = call.child_by_field_name("function")
+            if fn0 is not None and fn0.type == "identifier" and _t(self.src, fn0) in self.ctx.macro_bodies and not env.lookup(_t(self.src, fn0))[0]:
+                # a function-like macro: the free functions its body calls are what runs here
+                hit = False
+                for callee in _macro_callees(_t(self.src, fn0), self.ctx.macro_bodies, 0, set()):
+                    cands = []
+                    for cand in self.ctx.ns_candidates(ns, callee):
+                        cands = self.ctx.free.get(cand, [])
+                        if cands:
+                            break
+                    keys = {(c.owner, c.ns, c.name, c.sig) for c in cands}
+                    if cands and len(keys) == 1:
+                        defs = [c for c in cands if c.is_def]
+                        pick = defs[0] if len(defs) == 1 else (cands[0] if not defs else None)
+                        if pick is not None:
+                            g.add(CallEdge(self.f.rel, caller, fn0.start_point[0] + 1, pick.rel, pick.name, "inferred", pick.line, fn0.start_point[1]))
+                            hit = True
+                if hit:
+                    return
             g.unresolved += 1
             return
         fn = call.child_by_field_name("function")
