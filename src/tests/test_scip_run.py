@@ -36,13 +36,13 @@ def test_missing_binary_is_silent_in_default_mode_and_a_note_in_all_mode(tmp_pat
     repo = _repo(tmp_path, "go.mod")
     _, quiet = run_indexers(repo, tmp_path / "out", "safe", which=lambda n: None, runner=_boom, say=lambda *_: None)
     _, loud = run_indexers(repo, tmp_path / "out", "all", which=lambda n: None, runner=_boom, say=lambda *_: None)
-    assert quiet == [] and any("scip-go" in n and "not installed" in n for n in loud)
+    assert quiet == [] and any("go exact analysis unavailable" in n for n in loud)
 
 
 def test_project_code_indexer_that_is_installed_is_reported_not_run_in_default_mode(tmp_path):
     repo = _repo(tmp_path, "pom.xml")
     paths, notes = run_indexers(repo, tmp_path / "out", "safe", which=_everything, runner=_boom, say=lambda *_: None)
-    assert paths == [] and any("scip-java" in n and "--scip-auto" in n for n in notes)
+    assert paths == [] and any("java exact analysis not run" in n for n in notes)
 
 
 def _boom(*a, **k):
@@ -86,7 +86,7 @@ def test_nonzero_exit_is_a_note_and_other_indexers_still_run(tmp_path):
             return subprocess.CompletedProcess(argv, 1, "", "boom: bad module")
         return _writes_output(argv)
     paths, notes = run_indexers(_repo(tmp_path, "go.mod", "tsconfig.json"), tmp_path / "out", "safe", which=_everything, runner=runner, say=lambda *_: None)
-    assert [p.name for p in paths] == ["typescript.scip"] and any("scip-go" in n and "exit 1" in n for n in notes)
+    assert [p.name for p in paths] == ["typescript.scip"] and any("go exact analysis failed (exit 1)" in n for n in notes)
 
 
 def test_timeout_is_a_note(tmp_path):
@@ -99,7 +99,7 @@ def test_timeout_is_a_note(tmp_path):
 def test_exit_zero_without_an_output_file_is_a_note(tmp_path):
     runner = lambda argv, **kw: subprocess.CompletedProcess(argv, 0, "", "")  # noqa: E731
     paths, notes = run_indexers(_repo(tmp_path, "go.mod"), tmp_path / "out", "safe", which=_everything, runner=runner, say=lambda *_: None)
-    assert paths == [] and any("no index" in n for n in notes)
+    assert paths == [] and any("produced no index" in n for n in notes)
 
 
 def test_typescript_without_a_tsconfig_infers_one(tmp_path):

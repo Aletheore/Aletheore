@@ -51,10 +51,10 @@ def test_tests_for_follows_exact_edge():
     assert ("a.ts", "test_it") in idx._callers[("b.ts", "bar")]
 
 
-def test_air_schema_accepts_scip_key():
+def test_air_schema_accepts_exact_edges_key():
     from aletheore.air_schema import validate_evidence
     from tests.air_fixtures import minimal_air_evidence
 
     ev = minimal_air_evidence()
-    ev["repository"]["call_graph"] = {**_section([]), "scip": {"indexes": [], "files_covered": 0, "languages": [], "edges_by_source": {"scip": 0, "tree-sitter": 0}}}
+    ev["repository"]["call_graph"] = {**_section([]), "exact_edges": {"indexes": [], "files_covered": 0, "languages": [], "edges_by_source": {"exact": 0, "tree-sitter": 0}}}
     assert validate_evidence(ev, deep=True) == []

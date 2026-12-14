@@ -107,7 +107,7 @@ def test_edges_by_source_counts(tmp_path):
     _repo(tmp_path)
     g = _graph()
     ev = merge_scip(g, tmp_path, [_write(tmp_path, _index_bytes())])
-    assert ev["edges_by_source"] == {"scip": 1, "tree-sitter": 1}
+    assert ev["edges_by_source"] == {"exact": 1, "tree-sitter": 1}
     assert ev["files_covered"] == 2 and ev["indexes"][0]["tool"] == "scip-typescript"
 
 

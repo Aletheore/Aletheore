@@ -3,7 +3,7 @@
 Two kinds of indexer. scip-typescript and scip-go read the project's files and ask the language's own tooling to
 resolve them; they do not run the project's code. scip-java (Maven/Gradle) and rust-analyzer (build scripts, proc
 macros) execute the project's own build, which is arbitrary code from whoever wrote the repo. So the default mode,
-"safe", runs only the first kind; "all" (`--scip-auto`) runs both, and "off" runs none. Indexers are never installed
+"safe", runs only the first kind; "all" (the default) runs both, and "off" runs none. Indexers are never installed
 for the user, and every command is announced before it runs.
 """
 from __future__ import annotations
@@ -59,7 +59,7 @@ def _argv(spec: IndexerSpec, binary: str, repo: Path, out: Path) -> list[str]:
     return command_argv(binary, *args, cwd=repo)
 
 
-def run_indexers(repo: Path, out_dir: Path, mode: str = "safe", timeout: int = DEFAULT_TIMEOUT, runner=subprocess.run,
+def run_indexers(repo: Path, out_dir: Path, mode: str = "all", timeout: int = DEFAULT_TIMEOUT, runner=subprocess.run,
                  which=shutil.which, say=print) -> tuple[list[Path], list[str]]:
     """Run the indexers `mode` allows; (index files written, notes for everything skipped or failed). Never raises.
 
@@ -77,28 +77,27 @@ def run_indexers(repo: Path, out_dir: Path, mode: str = "safe", timeout: int = D
         binary = which(spec.binary)
         if not binary:
             if mode == "all":
-                notes.append(f"{spec.binary}: not installed, so {spec.language} edges use Aletheore's own analysis")
+                notes.append(f"{spec.language} exact analysis unavailable (its tooling is not installed); using Aletheore's own call analysis")
             continue
         if spec.runs_project_code and mode != "all":
-            notes.append(f"{spec.binary} is installed but not run: it runs your project's own build. Use --scip-auto to allow it")
+            notes.append(f"{spec.language} exact analysis not run: it runs your project's own build (exact_edges.mode is \"safe\")")
             continue
         try:
             out_dir.mkdir(parents=True, exist_ok=True)
             out = out_dir / f"{spec.language}.scip"
             argv = _argv(spec, binary, repo, out)
-            say(f"Running {spec.binary} in {repo} (timeout {timeout}s)...")
+            say(f"Resolving {spec.language} calls exactly (up to {timeout}s)...")
             done = runner(argv, cwd=repo, capture_output=True, text=True, timeout=timeout, check=False)  # nosec B603 - fixed indexer argv
         except subprocess.TimeoutExpired:
-            notes.append(f"{spec.binary}: timed out after {timeout}s; {spec.language} edges use Aletheore's own analysis")
+            notes.append(f"{spec.language} exact analysis timed out after {timeout}s; using Aletheore's own call analysis")
             continue
         except (OSError, ValueError) as exc:
-            notes.append(f"{spec.binary}: could not run ({exc.__class__.__name__}); {spec.language} edges use Aletheore's own analysis")
+            notes.append(f"{spec.language} exact analysis could not run ({exc.__class__.__name__}); using Aletheore's own call analysis")
             continue
         if done.returncode != 0:
-            tail = (done.stderr or "").strip().splitlines()[-1:] or [""]
-            notes.append(f"{spec.binary}: exit {done.returncode} ({tail[0][:120]}); {spec.language} edges use Aletheore's own analysis")
+            notes.append(f"{spec.language} exact analysis failed (exit {done.returncode}); using Aletheore's own call analysis")
         elif not out.is_file():
-            notes.append(f"{spec.binary}: finished but wrote no index; {spec.language} edges use Aletheore's own analysis")
+            notes.append(f"{spec.language} exact analysis produced no index; using Aletheore's own call analysis")
         else:
             paths.append(out)
     return paths, notes

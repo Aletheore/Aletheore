@@ -29,7 +29,7 @@ def merge_scip(graph: CallGraph, repo: Path, index_paths: list[Path]) -> dict | 
     entries: list[dict] = []
     for path in index_paths:
         entry = {"tool": "", "version": "", "path": Path(path).name, "files": 0, "edges": 0, "replaced": 0, "kept": 0, "rejected": [], "stale": False,
-                 "error": None, "call_sites": 0, "external": 0, "unresolved": 0}
+                 "error": None, "call_sites": 0, "external": 0, "unresolved": 0, "languages": []}
         entries.append(entry)
         try:
             mtime = Path(path).stat().st_mtime
@@ -52,10 +52,12 @@ def merge_scip(graph: CallGraph, repo: Path, index_paths: list[Path]) -> dict | 
         entry["edges"] = sum(1 for e in merged if e.confidence == "exact" and e.caller_file in accepted)
         entry["call_sites"], entry["external"], entry["unresolved"] = result.call_sites, result.external, result.unresolved
         covered |= accepted
-        languages |= {d.language for d in index.documents if d.path in accepted and d.language}
+        found = {d.language for d in index.documents if d.path in accepted and d.language}
+        entry["languages"] = sorted(found)
+        languages |= found
     exact = sum(1 for e in graph.edges if e.confidence == "exact")
     return {"indexes": entries, "files_covered": len(covered), "languages": sorted(languages),
-            "edges_by_source": {"scip": exact, "tree-sitter": len(graph.edges) - exact}}
+            "edges_by_source": {"exact": exact, "tree-sitter": len(graph.edges) - exact}}
 
 
 def _merge_sites(edges: set[CallEdge], result, accepted: set[str]) -> tuple[set[CallEdge], int, int]:

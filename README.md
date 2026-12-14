@@ -424,19 +424,19 @@ To skip registry and static-scanner checks for a local scan:
 aletheore scan . --no-check-vulnerabilities --no-check-licenses --no-check-static-analysis
 ```
 
-### Exact call edges with SCIP
+### Exact call edges
 
-If a [SCIP](https://github.com/scip-code/scip) indexer is installed, `aletheore scan` uses it to resolve calls exactly
-and falls back to Aletheore's own analysis everywhere the indexer has no answer.
+Where a language's own tooling can resolve calls exactly, `aletheore scan` uses it, and falls back to Aletheore's own
+call analysis everywhere else. Edges resolved this way are marked `exact` in the evidence.
 
-- **On by default** for `scip-typescript` and `scip-go`: they read your files and do not run your project's code.
-- **`--scip-auto`** also runs `scip-java` and `rust-analyzer`. Those execute your project's own build (Maven/Gradle,
-  `build.rs`, proc macros), so they only run when you ask. Each command is printed before it runs.
-- **`--no-scip-auto`** runs none. `scip.auto` in `.aletheore.json` takes `"safe"` (default), `"all"` or `"off"`, and
-  `ALETHEORE_NO_SCIP_AUTO=1` switches it off everywhere.
-- **`--scip FILE`** (or `scip.index` in `.aletheore.json`, paths inside the repo) reads an index you built yourself.
+- **On by default.** For some languages (Java, Rust, C#) this analysis runs your project's own build tooling, so it can
+  execute project code. Use `exact_edges.mode` in `.aletheore.json`: `"all"` (default), `"safe"` (only analysis that does
+  not run project code) or `"off"`.
+- **`--no-exact-edges`** skips it for one scan; `ALETHEORE_NO_EXACT_EDGES=1` switches it off everywhere.
+- **`--exact-index FILE`** (or `exact_edges.index` in `.aletheore.json`, paths inside the repo) reads a prebuilt index
+  you made yourself.
 
-Aletheore never installs an indexer for you. A bad or stale index is reported and ignored; the scan still completes.
+A missing tool, a timeout, or a stale or unreadable index is reported and ignored; the scan still completes.
 
 These scan flags do not configure every other command or service. Review
 [CLI configuration and crash reporting](src/README.md#crash-reporting),

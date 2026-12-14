@@ -725,7 +725,7 @@ def _scan(
         _stderr_console.print(_markup('Scanning {}...', repo))
     scip_notes: list[str] = []
     try:
-        with tempfile.TemporaryDirectory(prefix="aletheore-scip-") as scip_dir:
+        with tempfile.TemporaryDirectory(prefix="aletheore-exact-") as scip_dir:
             auto_paths, scip_notes = _run_scip_indexers(repo, Path(scip_dir), scip_auto)
             evidence = _scan_repository_with(
                 repo, resolved_vulnerabilities, resolved_git_history, resolved_licenses, resolved_endpoints, resolved_schema,
@@ -752,21 +752,21 @@ def _scan(
             "[yellow]Warning: secrets history scan timed out - findings reflect a partial scan[/yellow]"
         )
     result_lines.extend(_scip_result_lines(evidence))
-    result_lines.extend(f"SCIP: {n}" for n in scip_notes)
+    result_lines.extend(f"Exact edges: {n}" for n in scip_notes)
     _print_result("Scan complete", result_lines)
     return 0, evidence, evidence_path
 
 
 def _run_scip_indexers(repo: Path, out_dir: Path, scip_auto: bool | None) -> tuple[list[Path], list[str]]:
-    """Run the installed SCIP indexers the settings allow. --scip-auto means all of them, --no-scip-auto none; with no
-    flag the repo's scip.auto setting applies (default "safe": only indexers that do not run the project's code).
-    ALETHEORE_NO_SCIP_AUTO switches it off whatever else is set."""
+    """Run the exact-edge analysis the settings allow. --exact-edges means all of it, --no-exact-edges none; with no
+    flag the repo's exact_edges.mode applies (default "all"; "safe" skips analysis that runs the project's build).
+    ALETHEORE_NO_EXACT_EDGES switches it off whatever else is set."""
     from aletheore.scip.run import run_indexers
 
-    if os.environ.get("ALETHEORE_NO_SCIP_AUTO"):
+    if os.environ.get("ALETHEORE_NO_EXACT_EDGES"):
         mode = "off"
     elif scip_auto is None:
-        mode = load_repo_config(repo)["scip"]["auto"]
+        mode = load_repo_config(repo)["exact_edges"]["mode"]
     else:
         mode = "all" if scip_auto else "off"
     return run_indexers(repo, out_dir, mode, say=lambda m: _stderr_console.print(m, markup=False))
@@ -791,13 +791,15 @@ def _scan_repository_with(repo, vulnerabilities, git_history, licenses, endpoint
 
 
 def _scip_result_lines(evidence: dict) -> list[str]:
-    """One line per SCIP index the scan read (empty when none was given), so exact-edge coverage is never silent."""
-    scip = (evidence.get("repository", {}).get("call_graph") or {}).get("scip") or {}
+    """One line per index the scan read (empty when none was used), so exact-edge coverage is never silent. Never names
+    the tools that produced it."""
+    scip = (evidence.get("repository", {}).get("call_graph") or {}).get("exact_edges") or {}
     lines = []
     for entry in scip.get("indexes", []):
-        label = f"SCIP {entry.get('path', '')}"
+        langs = ", ".join(entry.get("languages") or []) or "index"
+        label = f"Exact edges ({langs})"
         if entry.get("error"):
-            lines.append(f"{label}: not used ({entry['error']}); tree-sitter edges kept")
+            lines.append(f"{label}: not used ({entry['error']}); Aletheore's own call analysis kept")
             continue
         notes = []
         if entry.get("rejected"):
@@ -2955,23 +2957,23 @@ def scan(
         False, "--explain-network",
         help="show potential network traffic for the resolved scan settings, then exit without scanning",
     ),
-    scip_auto: Optional[bool] = typer.Option(
-        None, "--scip-auto/--no-scip-auto",
-        help="run installed SCIP indexers (scip-typescript, scip-go) to get exact call edges. On by default; "
-        "--scip-auto also allows scip-java and rust-analyzer, which run your project's own build; --no-scip-auto "
-        "runs none. Set scip.auto to safe, all or off in .aletheore.json",
+    exact_edges: Optional[bool] = typer.Option(
+        None, "--exact-edges/--no-exact-edges",
+        help="resolve calls exactly with each language's own tooling (on by default; this analysis runs your "
+        "project's build tooling). --no-exact-edges skips it and uses Aletheore's own call analysis. "
+        "Set exact_edges.mode to all, safe (only analysis that does not run project code) or off in .aletheore.json",
     ),
-    scip: Optional[list[Path]] = typer.Option(
-        None, "--scip",
-        help="a SCIP index file (repeatable) to read exact call edges from; files it covers use its edges, "
-        "every other file keeps Aletheore's own. Also settable as scip.index in .aletheore.json",
+    exact_index: Optional[list[Path]] = typer.Option(
+        None, "--exact-index",
+        help="a prebuilt index file (repeatable) to read exact call edges from; files it covers use its edges, "
+        "every other file keeps Aletheore's own. Also settable as exact_edges.index in .aletheore.json",
     ),
 ) -> None:
     path = _resolve_path(path, path_option)
     _checked_dir(path)
-    for scip_file in scip or []:
+    for scip_file in exact_index or []:
         if not scip_file.is_file():
-            _stderr_console.print(_markup('[bold red]error:[/bold red] SCIP index not found: {}', scip_file))
+            _stderr_console.print(_markup('[bold red]error:[/bold red] exact-edges index not found: {}', scip_file))
             raise typer.Exit(code=1)
     if explain_network:
         from aletheore.network_plan import scan_network_plan
@@ -3000,8 +3002,8 @@ def scan(
     _workspace_guard(path, yes)
     exit_code, _evidence, _evidence_path = _scan(
         path, check_vulnerabilities, scan_git_history, check_licenses, map_endpoints, map_schema,
-        check_static_analysis, check_bearer, check_joern, scip_paths=[p.resolve() for p in scip or []],
-        scip_auto=scip_auto,
+        check_static_analysis, check_bearer, check_joern, scip_paths=[p.resolve() for p in exact_index or []],
+        scip_auto=exact_edges,
     )
     if exit_code == 0:
         _stderr_console.print(_free_pr_review_nudge())

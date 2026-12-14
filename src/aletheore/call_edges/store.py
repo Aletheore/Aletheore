@@ -43,11 +43,11 @@ def map_call_graph(repo_path: Path, ignored_paths: list[str] | None = None, scip
             from ..scip.merge import merge_scip
 
             scip = merge_scip(graph, Path(repo_path), [Path(p) for p in scip_paths])
-        except Exception as exc:  # noqa: BLE001 - a bad SCIP index must never fail the scan; tree-sitter edges stand
-            scip = {"indexes": [], "files_covered": 0, "languages": [], "edges_by_source": {}, "error": f"SCIP merge failed: {exc.__class__.__name__}"}
+        except Exception as exc:  # noqa: BLE001 - a bad exact-edge index must never fail the scan; tree-sitter edges stand
+            scip = {"indexes": [], "files_covered": 0, "languages": [], "edges_by_source": {}, "error": f"exact-edge merge failed: {exc.__class__.__name__}"}
     section = encode_graph(graph, present)
     if scip is not None:
-        section["scip"] = scip
+        section["exact_edges"] = scip
     return section
 
 
