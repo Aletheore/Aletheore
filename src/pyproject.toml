@@ -1,7 +1,7 @@
 [project]
 name = "aletheore"
 version = "0.17.0"
-description = "Evidence-grounded repository audit CLI: deterministic scanner, MCP server, live dashboard, and a GitHub Action that posts PR diffs."
+description = "Open-source code intelligence for AI agents and PR review: scans a repo into evidence-backed context (dependency graph, change impact, vulnerabilities, secrets), with an MCP server, GitHub Action and live dashboard."
 readme = "README.md"
 license = "AGPL-3.0-only"
 license-files = ["LICENSE"]
