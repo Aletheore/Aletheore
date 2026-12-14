@@ -336,7 +336,8 @@ _BLAST_RADIUS_MAX_TRANSITIVE = 50
 # already hardened twice this session for aletheore_search and
 # aletheore_ast_pattern.
 _BLAST_RADIUS_MAX_DIRECT = 50
-# Same shape as tests_for._TEST_PATH, local so the count of test files in a blast radius needs no extra import.
+# The test-LOCATION rule: a blast radius counts a test file as a test wherever it lives, which is broader than
+# tests_for._TEST_PATH, whose question is whether a runner collects the file at all.
 _BLAST_TEST_PATH = re.compile(
     r"(^|/)(tests?|testing|__tests__|spec)/|_test\.|\.test\.|\.spec\.|(^|/)test_[^/]*$|/testdata/|conftest"
     # PascalCase test files and test projects: FooTests.cs, FooTest.java, UnitTests/, Foo.Tests/

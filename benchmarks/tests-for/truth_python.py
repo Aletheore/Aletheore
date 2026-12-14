@@ -33,12 +33,16 @@ def _run(cmd: list[str], cwd: Path, check: bool = True, env: dict | None = None)
 
 
 def collected_files(repo: Path, test_dir: str, extra: list[str]) -> list[str]:
+    # `-qq` prints one `path::test` line per collected item. A single `-q` is not enough: a repository whose
+    # `addopts` carries `-v` (marshmallow's does) nets out to pytest's normal collect listing, which names no paths.
+    # A parametrized id can itself contain "::" (an IPv6 address in marshmallow's tests did), so a line only counts
+    # when its part before "::" is a file.
     result = _run(
-        [sys.executable, "-m", "pytest", test_dir, "--collect-only", "-q", "-p", "no:cacheprovider", *extra],
+        [sys.executable, "-m", "pytest", test_dir, "--collect-only", "-qq", "-p", "no:cacheprovider", *extra],
         repo,
         check=False,
     )
-    files = {line.split("::", 1)[0] for line in result.stdout.splitlines() if "::" in line}
+    files = {line.split("::", 1)[0] for line in result.stdout.splitlines() if "::" in line and line.split("::", 1)[0].endswith(".py")}
     return sorted(files)
 
 
@@ -145,9 +149,9 @@ def main() -> int:
     doc["collected"] = collected
     if not collected:
         doc["status"] = "skipped"
-        doc["reason"] = "pytest collected no tests"
+        doc["reason"] = "pytest collected no test file (or its collect output named none)"
         out.write_text(json.dumps(doc, indent=1))
-        print(f"{repo.name}: no tests collected, wrote {out}")
+        print(f"{repo.name}: no test file collected, wrote {out}")
         return 1
 
     with tempfile.TemporaryDirectory(prefix="tests-for-truth-") as tmp:
