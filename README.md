@@ -16,7 +16,7 @@
   <a href="https://pepy.tech/projects/aletheore"><img src="https://static.pepy.tech/personalized-badge/aletheore?period=total&amp;units=INTERNATIONAL_SYSTEM&amp;left_color=BLACK&amp;right_color=GREEN&amp;left_text=downloads" alt="PyPI downloads"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-blue" alt="AGPL-3.0 license"></a>
   <a href="https://github.com/Aletheore/Aletheore/actions/workflows/tests.yml"><img src="https://github.com/Aletheore/Aletheore/actions/workflows/tests.yml/badge.svg" alt="Tests"></a>
-  <a href="https://github.com/Aletheore/Aletheore/stargazers"><img src="https://img.shields.io/github/stars/Aletheore/Aletheore?style=flat&amp;label=stars&amp;color=e3b341" alt="GitHub stars"></a>
+  <a href="https://github.com/Aletheore/Aletheore"><img src="https://img.shields.io/github/stars/Aletheore/Aletheore?style=flat&amp;label=stars&amp;color=e3b341" alt="GitHub stars"></a>
 </p>
 
 <p align="center">
