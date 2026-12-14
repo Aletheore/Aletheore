@@ -185,6 +185,7 @@ def _collect_usings(f: _File) -> None:
                 stack.append(c)
 
 
+_DELEGATES = {"Func", "Action", "Predicate", "Comparison", "Expression", "Delegate", "Converter"}
 _PRIM_NAMES = {"String": "string", "Int32": "int", "Int64": "long", "Int16": "short", "UInt32": "uint", "UInt64": "ulong", "Double": "double",
                "Single": "float", "Boolean": "bool", "Char": "char", "Byte": "byte", "Decimal": "decimal", "Object": "object"}
 
@@ -370,14 +371,15 @@ def _mparams(src: bytes, pl: Node | None):
         if p.type == "params":
             # `params T[] name` is flattened into the list: type then identifier follow the keyword
             ty = kids[i + 1] if i + 1 < len(kids) else None
-            out.append((ty, False, True))
+            out.append((ty, False, True, _t(src, kids[i + 2]) if i + 2 < len(kids) else ""))
             i += 3
             continue
         if p.type == "parameter":
             mods = [_t(src, x) for x in p.children if x.type == "modifier"]
             has_params = any(x.type == "params" for x in p.children) or "params" in mods
             has_default = any(x.type == "=" for x in p.children) or p.child_by_field_name("default") is not None
-            out.append((p.child_by_field_name("type"), has_default, has_params))
+            pn_ = p.child_by_field_name("name")
+            out.append((p.child_by_field_name("type"), has_default, has_params, _t(src, pn_) if pn_ is not None else ""))
             if "this" in mods and len(out) == 1:
                 is_ext_this = p.child_by_field_name("type")
         i += 1
@@ -672,6 +674,8 @@ class _Walker:
         p = m.params[i][0] if i < len(m.params) else None
         if p is None:
             return None
+        if p.type == "identifier" and _t(self.src if False else (m.file.src if m.file else t.files[0].src), p) in m.tparams:
+            return ("P", "object")      # a method type parameter takes any argument (constraints aside)
         if p.type == "array_type" and m.params[i][2]:
             p = p.child_by_field_name("type") or p
             r = w.local_type(p)
@@ -703,9 +707,9 @@ class _Walker:
         if a[1] in _PRIMS:
             if p[1] in _WIDEN.get(a[1], ()):
                 return True
-            return False if p[1] in _PRIMS or p[1] == "string" else None
+            return False if p[1] in _PRIMS or p[1] == "string" or p[1] in _DELEGATES else None
         if a[1] == "string":
-            return False if p[1] in _PRIMS else None
+            return False if p[1] in _PRIMS or p[1] in _DELEGATES else None
         return None
 
     def more_specific(self, m: _M, o: _M) -> bool:
@@ -720,12 +724,28 @@ class _Walker:
         return req <= n <= total or (has_params and n >= total - 1)
 
     def pick(self, cands: list[_M], args: list[Node], env: "_Scope"):
+        named = [a for a in args if a.type == "argument" and any(c.type == "name_colon" for c in a.children)]
+        if named:
+            return self.pick_named(cands, args, named)
         r = self.pick_exact(cands, args, env)
-        if r is not None or any(a.type == "argument" and any(c.type == "name_colon" for c in a.children) for a in args):
+        if r is not None:
             return r
         # Overloads of one method on one type that the argument types cannot tell apart: they share a name and a file,
         # so name the first as an `inferred` edge instead of dropping the call.
         fitting = [m for m in cands if self.fits(m, len(args))]
+        if len(fitting) >= 2 and len({m.owner for m in fitting}) == 1 and not any(m.tparams for m in fitting):
+            return min(fitting, key=lambda m: m.line), "inferred"
+        return None
+
+    def pick_named(self, cands: list[_M], args: list[Node], named: list[Node]):
+        """Named arguments: keep the overloads that have every named parameter and room for the argument count."""
+        names = []
+        for a in named:
+            nc = next((c for c in a.children if c.type == "name_colon"), None)
+            names.append(_t(self.src, nc).rstrip(":").strip() if nc is not None else "")
+        fitting = [m for m in cands if self.fits(m, len(args)) and all(any(len(p) > 3 and p[3] == n for p in m.params) for n in names)]
+        if len(fitting) == 1:
+            return fitting[0], "resolved"
         if len(fitting) >= 2 and len({m.owner for m in fitting}) == 1 and not any(m.tparams for m in fitting):
             return min(fitting, key=lambda m: m.line), "inferred"
         return None
@@ -797,6 +817,8 @@ class _Walker:
             return ("P", "float" if tx.endswith("f") else "decimal" if tx.endswith("m") else "double")
         if t == "character_literal":
             return ("P", "char")
+        if t == "invocation_expression" and _t(self.src, e.child_by_field_name("function")) == "nameof":
+            return ("P", "string")
         if t == "boolean_literal":
             return ("P", "bool")
         if t == "null_literal":
