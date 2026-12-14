@@ -58,8 +58,8 @@ def main() -> None:
         mods = ev["repository"]["modules"]
         rows = build_rows(mods, graph)
         st = SQLiteCodeGraphStore(default_code_graph_path(copy))
-        stored = list(st._conn.execute("SELECT src_id, dst_id, dst_path, dst_name, kind, confidence, line, col FROM code_edges"))
-        want = [(e.src_id, e.dst_id, e.dst_path, e.dst_name, e.kind, e.confidence, e.line, e.col) for e in rows.edges]
+        stored = list(st._conn.execute("SELECT src_id, dst_id, dst_path, dst_name, kind, confidence, line, col, src_name, dst_line FROM code_edges"))
+        want = [(e.src_id, e.dst_id, e.dst_path, e.dst_name, e.kind, e.confidence, e.line, e.col, e.src_name, e.dst_line) for e in rows.edges]
         sym_store = list(st._conn.execute("SELECT id, path, name, kind, start_line, end_line FROM code_symbols"))
         fn = sum(len(m["symbols"]["functions"]) + len(m["symbols"]["classes"]) for m in mods)
         n_mod = sum(1 for s in sym_store if s[3] == "module")

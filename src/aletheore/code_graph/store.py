@@ -25,7 +25,8 @@ CREATE INDEX IF NOT EXISTS code_symbols_name ON code_symbols(name);
 CREATE INDEX IF NOT EXISTS code_symbols_path ON code_symbols(path);
 CREATE TABLE IF NOT EXISTS code_edges (
     src_id TEXT NOT NULL, src_path TEXT NOT NULL, dst_id TEXT, dst_path TEXT NOT NULL, dst_name TEXT NOT NULL, kind TEXT NOT NULL,
-    confidence TEXT NOT NULL, line INTEGER NOT NULL, col INTEGER NOT NULL);
+    confidence TEXT NOT NULL, line INTEGER NOT NULL, col INTEGER NOT NULL, src_name TEXT NOT NULL DEFAULT '',
+    dst_line INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS code_edges_src ON code_edges(src_id);
 CREATE INDEX IF NOT EXISTS code_edges_src_path ON code_edges(src_path);
 CREATE INDEX IF NOT EXISTS code_edges_dst ON code_edges(dst_id);
@@ -49,6 +50,8 @@ class CodeGraphStore(Protocol):
     def edges_by_language(self) -> dict[str, int]: ...
     def languages(self) -> dict[str, str]: ...
     def counts(self) -> dict: ...
+    def call_graph_summary(self) -> dict: ...
+    def call_edges_into_files(self, paths: list[str]) -> list[dict]: ...
     def snapshot(self): ...
     def close(self) -> None: ...
 
@@ -58,7 +61,7 @@ def default_code_graph_path(repo: Path) -> Path:
 
 
 _SYM_COLS = "id, path, name, qualname, kind, start_line, end_line, is_public"
-_EDGE_COLS = "src_id, dst_id, dst_path, dst_name, kind, confidence, line, col"
+_EDGE_COLS = "src_id, dst_id, dst_path, dst_name, kind, confidence, line, col, src_name, dst_line"
 _CHUNK = 500
 
 
@@ -132,15 +135,17 @@ class SQLiteCodeGraphStore:
                 c.executemany("INSERT INTO code_symbols (id, path, name, qualname, kind, start_line, end_line, is_public) "
                               "VALUES (?,?,?,?,?,?,?,?)",
                               [(s.id, s.path, s.name, s.qualname, s.kind, s.start_line, s.end_line, int(s.is_public)) for s in syms_by[p]])
-                c.executemany(f"INSERT INTO code_edges (src_path, {_EDGE_COLS}) VALUES (?,?,?,?,?,?,?,?,?)",  # nosec B608 - only constant column lists and '?' placeholders are formatted in, values are bound
-                              [(p, e.src_id, e.dst_id, e.dst_path, e.dst_name, e.kind, e.confidence, e.line, e.col) for e in edges_by[p]])
+                c.executemany(f"INSERT INTO code_edges (src_path, {_EDGE_COLS}) VALUES (?,?,?,?,?,?,?,?,?,?,?)",  # nosec B608 - only constant column lists and '?' placeholders are formatted in, values are bound
+                              [(p, e.src_id, e.dst_id, e.dst_path, e.dst_name, e.kind, e.confidence, e.line, e.col, e.src_name, e.dst_line)
+                               for e in edges_by[p]])
             # an unchanged caller's edge keeps the target it was built with (its file fingerprint covers it); only an edge
             # whose target symbol is gone loses its pointer and keeps the file and name it was aimed at
             c.execute("UPDATE code_edges SET dst_id = NULL WHERE dst_id IS NOT NULL AND dst_id NOT IN (SELECT id FROM code_symbols)")
             by_lang = dict(c.execute("SELECT f.language, COUNT(*) FROM code_edges e JOIN code_files f "
                                      "ON f.path = e.src_path GROUP BY f.language").fetchall())
             m = {"edges_by_language": json.dumps(by_lang), "schema_version": str(SCHEMA_VERSION), "scanned_at": meta.scanned_at, "head_sha": json.dumps(meta.head_sha),
-                 "evidence_version": meta.evidence_version, "call_graph_version": str(meta.call_graph_version)}
+                 "evidence_version": meta.evidence_version, "call_graph_version": str(meta.call_graph_version),
+                 "call_summary": json.dumps(meta.call_summary)}
             c.executemany("INSERT OR REPLACE INTO code_meta VALUES (?,?)", list(m.items()))
             n = c.execute("SELECT COUNT(*) FROM code_edges").fetchone()[0]
             c.execute("COMMIT")
@@ -153,7 +158,8 @@ class SQLiteCodeGraphStore:
         m = dict(self._conn.execute("SELECT key, value FROM code_meta").fetchall())
         if "scanned_at" not in m:
             return None
-        return GraphMeta(m["scanned_at"], json.loads(m["head_sha"]), m["evidence_version"], int(m["call_graph_version"]))
+        return GraphMeta(m["scanned_at"], json.loads(m["head_sha"]), m["evidence_version"], int(m["call_graph_version"]),
+                         json.loads(m.get("call_summary") or "{}"))
 
     def symbols_named(self, name: str) -> list[SymbolRow]:
         return [_sym(r) for r in self._conn.execute(f"SELECT {_SYM_COLS} FROM code_symbols WHERE name = ? ORDER BY id", (name,))]  # nosec B608 - only constant column lists and '?' placeholders are formatted in, values are bound
@@ -205,6 +211,21 @@ class SQLiteCodeGraphStore:
 
     def languages(self) -> dict[str, str]:
         return dict(self._conn.execute("SELECT path, language FROM code_files").fetchall())
+
+    def call_graph_summary(self) -> dict:
+        m = self.meta()
+        return dict(m.call_summary) if m else {}
+
+    def call_edges_into_files(self, paths: list[str]) -> list[dict]:
+        """The call edges that target any of `paths`, shaped like `call_edges.store.stored_edges` rows."""
+        out: list[dict] = []
+        for i in range(0, len(paths), _CHUNK):
+            part = paths[i:i + _CHUNK]
+            sql = ("SELECT src_path, src_name, line, dst_path, dst_name, dst_line, confidence FROM code_edges "  # nosec B608 - '?' placeholders only
+                   f"WHERE kind = 'calls' AND dst_path IN ({','.join('?' * len(part))}) ORDER BY src_path, line, col, dst_path, dst_line")
+            out += [{"caller_file": r[0], "caller": r[1], "line": r[2], "callee_file": r[3], "callee": r[4], "callee_line": r[5],
+                     "confidence": r[6]} for r in self._conn.execute(sql, part)]
+        return out
 
     def counts(self) -> dict:
         q = self._conn.execute

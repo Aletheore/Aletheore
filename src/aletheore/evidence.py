@@ -996,7 +996,7 @@ def scan_repository(
         from aletheore.code_graph.refresh import refresh_code_graph
 
         # stamped with the evidence's own scan time, so a long scan does not make a fresh index look old
-        refresh_code_graph(repo_path, modules, uncapped_graph, scanned_at, EVIDENCE_VERSION, state.get("commit"))
+        refresh_code_graph(repo_path, modules, uncapped_graph, scanned_at, EVIDENCE_VERSION, state.get("commit"), call_graph_data)
 
     return {
         "aletheore_version": EVIDENCE_VERSION,
