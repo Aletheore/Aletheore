@@ -436,12 +436,14 @@ call analysis everywhere else. Edges resolved this way are marked `exact` in the
 - **`--exact-index FILE`** (or `exact_edges.index` in `.aletheore.json`, paths inside the repo) reads a prebuilt index
   you made yourself.
 
-The first time a language needs it, Aletheore downloads that language's pinned, checksum-verified tooling from its official
-release page into `~/.aletheore/indexers` (nothing about your repository is sent; see `--explain-network`). The language's
-own runtime (Node, Go, a JDK, Cargo, .NET, Ruby, clang with a `compile_commands.json`) must be installed. Set
-`ALETHEORE_NO_INDEXER_DOWNLOAD=1` to use only what is already cached.
+The first time a language needs it, Aletheore downloads that language's tooling and the runtime it runs on (Node, Go, a
+JDK with Maven and Gradle, the .NET SDK, Rust) into `~/.aletheore/indexers`. Every download is pinned to one version and
+one checksum, comes from the vendor's official release page, and is verified before use, so scans behave the same on every
+machine. Nothing about your repository is sent (see `--explain-network`). The runtimes are large (a Java scan fetches about
+0.7 GB once). C/C++ also needs a `compile_commands.json` in the repo. On macOS, Java analysis needs bash 4.4+
+(`brew install bash`). Set `ALETHEORE_NO_INDEXER_DOWNLOAD=1` to use only what is already cached.
 
-A missing runtime, a failed download, a timeout, or a stale or unreadable index is reported and ignored; the scan still completes.
+A failed download, a timeout, or a stale or unreadable index is reported and ignored; the scan still completes.
 
 These scan flags do not configure every other command or service. Review
 [CLI configuration and crash reporting](src/README.md#crash-reporting),

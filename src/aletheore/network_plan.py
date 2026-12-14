@@ -48,7 +48,8 @@ def scan_network_plan(*, vulnerabilities: bool, licenses: bool, static_analysis:
             "service": "Aletheore exact-edge tooling",
             "enabled": exact_edges,
             "sends": "Nothing about your repository. The first time a language needs it, one pinned, checksum-verified "
-                     "download from the tool's official release page (GitHub, npm or NuGet) into ~/.aletheore/indexers; "
+                     "download of the tool and its language runtime (hundreds of MB) from the vendor's official release page "
+                     "(GitHub, npm, NuGet, nodejs.org, go.dev, Adoptium, Microsoft, rust-lang.org) into ~/.aletheore/indexers; "
                      "after that it runs locally from the cache.",
             "disable": "--no-exact-edges, ALETHEORE_NO_EXACT_EDGES=1, or ALETHEORE_NO_INDEXER_DOWNLOAD=1 to use only what is already cached",
         })

@@ -18,8 +18,12 @@ def _have(name):
     return f"/usr/bin/{name}"
 
 
-def _resolve(tool):
+def _resolve(tool, runtime=None):
     return f"/cache/{tool}"
+
+
+def _runtime(name):
+    return {"PATH": f"/cache/{name}/bin"}
 
 
 def _boom(*a, **k):
@@ -42,10 +46,11 @@ def _writes_output(argv, **kw):
 
 def _run(repo, tmp_path, mode="all", **kw):
     kw.setdefault("runner", _writes_output)
-    return run_indexers(repo, tmp_path / "out", mode, resolve=_resolve, which=_have, say=lambda *_: None, **kw)
+    return run_indexers(repo, tmp_path / "out", mode, resolve=_resolve, runtime=_runtime, say=lambda *_: None, **kw)
 
 
-def test_all_mode_runs_every_language_present(tmp_path):
+def test_all_mode_runs_every_language_present(tmp_path, monkeypatch):
+    monkeypatch.setattr("aletheore.scip.run._modern_bash_dir", lambda: "")
     repo = _repo(tmp_path, "tsconfig.json", "go.mod", "pom.xml", "Cargo.toml", "pyproject.toml", "Gemfile",
                  "compile_commands.json", "App.csproj")
     paths, notes = _run(repo, tmp_path)
@@ -60,7 +65,7 @@ def test_safe_mode_skips_tools_that_run_the_project_build_and_says_so(tmp_path):
 
 
 def test_off_mode_runs_nothing(tmp_path):
-    paths, notes = run_indexers(_repo(tmp_path, "go.mod"), tmp_path / "out", "off", resolve=_boom, which=_boom, runner=_boom)
+    paths, notes = run_indexers(_repo(tmp_path, "go.mod"), tmp_path / "out", "off", resolve=_boom, runtime=_boom, runner=_boom)
     assert paths == [] and notes == []
 
 
@@ -69,29 +74,42 @@ def test_only_languages_with_a_marker_are_run(tmp_path):
     assert [p.stem for p in paths] == ["go"]
 
 
-def test_a_missing_language_runtime_is_a_note_and_nothing_is_downloaded(tmp_path):
-    repo = _repo(tmp_path, "go.mod")
-    paths, notes = run_indexers(repo, tmp_path / "out", "all", resolve=_boom, which=lambda n: None, runner=_boom, say=lambda *_: None)
-    assert paths == [] and any("go exact analysis skipped: go is not installed" in n for n in notes)
+def test_a_runtime_that_cannot_be_fetched_is_a_note_and_the_tool_is_not_fetched(tmp_path):
+    def runtime(name):
+        raise ProvisionError("go runtime could not be fetched (URLError)")
+    paths, notes = run_indexers(_repo(tmp_path, "go.mod"), tmp_path / "out", "all", resolve=_boom, runtime=runtime, runner=_boom, say=lambda *_: None)
+    assert paths == [] and any("go exact analysis unavailable (go runtime could not be fetched" in n for n in notes)
+
+
+def test_each_run_gets_its_managed_runtime_first_on_path(tmp_path):
+    seen = []
+    _run(_repo(tmp_path, "pom.xml"), tmp_path, runner=lambda argv, **kw: seen.append(kw["env"]) or _writes_output(argv))
+    assert seen[0]["PATH"].startswith("/cache/jdk/bin")
+
+
+def test_ruby_and_cpp_need_no_runtime(tmp_path):
+    needed = []
+    run_indexers(_repo(tmp_path, "Gemfile", "compile_commands.json"), tmp_path / "out", "all", resolve=_resolve,
+                 runtime=lambda n: needed.append(n) or {}, runner=_writes_output, say=lambda *_: None)
+    assert needed == []
 
 
 def test_a_tool_that_cannot_be_fetched_is_a_note_and_the_rest_still_run(tmp_path):
-    def resolve(tool):
+    def resolve(tool, runtime=None):
         if tool == "scip-go":
             raise ProvisionError("could not be fetched (URLError)")
         return f"/cache/{tool}"
     repo = _repo(tmp_path, "go.mod", "tsconfig.json")
-    paths, notes = run_indexers(repo, tmp_path / "out", "all", resolve=resolve, which=_have, runner=_writes_output, say=lambda *_: None)
+    paths, notes = run_indexers(repo, tmp_path / "out", "all", resolve=resolve, runtime=_runtime, runner=_writes_output, say=lambda *_: None)
     assert [p.stem for p in paths] == ["typescript"] and any("go exact analysis unavailable (could not be fetched" in n for n in notes)
 
 
 def test_notes_never_name_a_tool(tmp_path):
-    def resolve(tool):
+    def resolve(tool, runtime=None):
         raise ProvisionError("not downloaded yet")
     repo = _repo(tmp_path, "go.mod", "pom.xml", "tsconfig.json")
-    _, notes = run_indexers(repo, tmp_path / "out", "all", resolve=resolve, which=lambda n: None, runner=_boom, say=lambda *_: None)
-    _, notes2 = run_indexers(repo, tmp_path / "out", "all", resolve=resolve, which=_have, runner=_boom, say=lambda *_: None)
-    for n in notes + notes2:
+    _, notes = run_indexers(repo, tmp_path / "out", "all", resolve=resolve, runtime=_runtime, runner=_boom, say=lambda *_: None)
+    for n in notes:
         assert not any(t in n.lower() for t in ("scip", "rust-analyzer", "clang", "dotnet-"))
 
 
@@ -107,7 +125,7 @@ def test_output_dir_is_outside_the_repo_and_runs_in_the_repo(tmp_path):
 
 def test_announces_each_command_before_running_it(tmp_path):
     order = []
-    run_indexers(_repo(tmp_path, "go.mod"), tmp_path / "out", "all", resolve=_resolve, which=_have,
+    run_indexers(_repo(tmp_path, "go.mod"), tmp_path / "out", "all", resolve=_resolve, runtime=_runtime,
                  runner=lambda argv, **kw: order.append("run") or _writes_output(argv), say=lambda *a: order.append("say"))
     assert order == ["say", "run"]
 
@@ -230,3 +248,81 @@ def test_npm_tools_ship_a_lockfile_with_integrity_hashes():
     for name in ("typescript", "python"):
         text = (provision.LOCKS / name / "package-lock.json").read_text()
         assert text.count('"integrity"') >= 10
+
+
+# --- runtimes ---------------------------------------------------------------------------------------------------
+
+def test_every_runtime_is_pinned_for_every_supported_platform():
+    pins = provision._runtime_pins()
+    assert set(pins) == {"node", "go", "jdk", "dotnet", "rust", "maven", "gradle"}
+    for name, pin in pins.items():
+        wanted = {"darwin-arm64", "darwin-x86_64", "linux-x86_64", "linux-arm64"} | ({"windows-x86_64"} if name not in ("rust", "maven") else set())
+        assert wanted <= set(pin["assets"]), name
+        for asset in pin["assets"].values():
+            digest = asset.get("sha256") or asset["sha512"]
+            assert asset["url"].startswith("https://") and len(digest) in (64, 128)
+
+
+def test_every_tool_names_a_pinned_runtime_or_none():
+    for tool in provision.TOOLS.values():
+        assert all(r in provision._runtime_pins() for r in provision.runtimes_for(tool.runtime))
+
+
+def test_runtime_download_is_verified_extracted_and_cached(cache, monkeypatch):
+    import hashlib, io, tarfile
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        data = b"#!/bin/sh\n"
+        info = tarfile.TarInfo("go/bin/go")
+        info.size = len(data)
+        tar.addfile(info, io.BytesIO(data))
+    blob = buf.getvalue()
+    monkeypatch.setattr(provision, "_runtime_pins", lambda: {"go": {"version": "9.9", "assets": {
+        "darwin-arm64": {"url": "https://example.invalid/go.tar.gz", "sha256": hashlib.sha256(blob).hexdigest()}}}})
+    env = provision.ensure_runtime("go", fetch=lambda url, dest: dest.write_bytes(blob))
+    assert env["GOROOT"].endswith("/go") and (Path(env["GOROOT"]) / "bin" / "go").is_file()
+    assert provision.ensure_runtime("go", fetch=_boom) == env
+
+
+def test_runtime_with_a_bad_checksum_is_discarded(cache, monkeypatch):
+    monkeypatch.setattr(provision, "_runtime_pins", lambda: {"go": {"version": "9.9", "assets": {
+        "darwin-arm64": {"url": "https://example.invalid/go.tar.gz", "sha512": "0" * 128}}}})
+    with pytest.raises(ProvisionError, match="checksum"):
+        provision.ensure_runtime("go", fetch=lambda url, dest: dest.write_bytes(b"nope"))
+    assert not list(cache.glob("*runtime*")) and not list(cache.glob(".runtime*"))
+
+
+def test_runtime_archive_with_an_escaping_path_is_refused(cache, monkeypatch):
+    import hashlib, io, zipfile
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("../escape.txt", "x")
+    blob = buf.getvalue()
+    monkeypatch.setattr(provision, "_runtime_pins", lambda: {"go": {"version": "9.9", "assets": {
+        "darwin-arm64": {"url": "https://example.invalid/go.zip", "sha256": hashlib.sha256(blob).hexdigest()}}}})
+    with pytest.raises(ProvisionError, match="unsafe"):
+        provision.ensure_runtime("go", fetch=lambda url, dest: dest.write_bytes(blob))
+    assert not (cache.parent / "escape.txt").exists()
+
+
+def test_merged_env_puts_managed_runtimes_first():
+    env = provision.merged_env({"PATH": "/a", "JAVA_HOME": "/j"}, {"PATH": "/b"}, None)
+    assert env["PATH"].startswith("/a" + __import__("os").pathsep + "/b") and env["JAVA_HOME"] == "/j"
+
+
+def test_java_gets_a_jdk_and_both_build_tools(tmp_path):
+    needed = []
+    run_indexers(_repo(tmp_path, "pom.xml"), tmp_path / "out", "all", resolve=_resolve,
+                 runtime=lambda n: needed.append(n) or {}, runner=_writes_output, say=lambda *_: None)
+    assert needed == ["jdk", "maven", "gradle"]
+
+
+def test_the_dotnet_tool_is_found_under_its_install_folder(cache):
+    assert provision._entry(provision.TOOLS["scip-dotnet"]).parent.name == "bin"
+
+
+def test_java_on_a_mac_without_a_modern_bash_is_a_note_not_a_failed_build(tmp_path, monkeypatch):
+    from aletheore.scip import run as run_mod
+    monkeypatch.setattr(run_mod, "_modern_bash_dir", lambda: None)
+    paths, notes = run_indexers(_repo(tmp_path, "pom.xml"), tmp_path / "out", "all", resolve=_resolve, runtime=_runtime, runner=_boom, say=lambda *_: None)
+    assert paths == [] and any("bash 4.4" in n for n in notes)

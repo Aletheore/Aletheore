@@ -143,6 +143,7 @@ aletheore = [
     "static_analysis/joern_queries/*.sc",
     "skills/**/*",
     "scip/locks/*/*.json",
+    "scip/runtimes.json",
 ]
 
 [tool.pytest.ini_options]
