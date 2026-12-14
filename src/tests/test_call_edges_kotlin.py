@@ -154,3 +154,18 @@ def test_calls_in_property_setters_getters_and_delegates_are_edges(tmp_path):
     )
     g = build_call_graph(tmp_path, ["kotlin"])
     assert {(e.callee, e.line) for e in g.edges} >= {("check", 7), ("Cfg.helper", 9)}
+
+
+def test_super_calls_supertype_constructors_and_negated_receivers(tmp_path):
+    from aletheore.call_edges import build_call_graph
+    (tmp_path / "a.kt").write_text(
+        "class TagMap(val m: Map<String, String>)\n"
+        "abstract class TypeName(val nullable: Boolean, val tags: TagMap) {\n    override fun hashCode(): Int {\n        return 1\n    }\n    fun same(o: TypeName?): Boolean {\n        return true\n    }\n}\n"
+        "class ClassName(val n: String, tags: Map<String, String>) : TypeName(false, TagMap(tags)) {\n"
+        "    override fun hashCode(): Int {\n        return super.hashCode()\n    }\n"
+        "    fun eq(o: TypeName) {\n        if (!o.same(this)) return\n    }\n}\n"
+    )
+    g = build_call_graph(tmp_path, ["kotlin"])
+    got = {(e.caller, e.callee) for e in g.edges}
+    assert ("ClassName.<init>", "TypeName.<init>") in got and ("ClassName.<init>", "TagMap.<init>") in got
+    assert ("ClassName.hashCode", "TypeName.hashCode") in got and ("ClassName.eq", "TypeName.same") in got

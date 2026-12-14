@@ -510,6 +510,7 @@ class _Walker:
                 if c is None:
                     continue
                 self.chain.append(c)
+                self.walk_header(n, c)
                 body = next((x for x in n.children if x.type == "class_body"), None)
                 # property initialisers in the primary constructor are not calls; walk the body
                 for m in (body.children if body is not None else []):
@@ -519,6 +520,35 @@ class _Walker:
                 self.function(n, pkg, None, False)
             elif t == "property_declaration":
                 self.visit(n, _Scope(None), "<init>")
+
+    def walk_header(self, n: Node, c: _Cls) -> None:
+        """`class C(p: T) : Base(p, make())`: the superclass constructor call and the calls in its arguments run in C's constructor."""
+        env = _Scope(None)
+        pc = next((x for x in n.children if x.type == "primary_constructor"), None)
+        cp = next((x for x in (pc.children if pc is not None else []) if x.type == "class_parameters"), None)
+        for p in (cp.children if cp is not None else []):
+            if p.type == "class_parameter":
+                pn = next((x for x in p.children if x.type == "identifier"), None)
+                ty = next((x for x in p.children if x.type in ("user_type", "nullable_type")), None)
+                if pn is not None:
+                    env.vars[_t(self.src, pn)] = self.resolve_type(ty)
+        ds = next((x for x in n.children if x.type == "delegation_specifiers"), None)
+        for spec in (ds.children if ds is not None else []):
+            ci = next((x for x in spec.children if x.type == "constructor_invocation"), None)
+            if ci is None:
+                continue
+            ut = next((x for x in ci.children if x.type == "user_type"), None)
+            base = self.resolve_type(ut) if ut is not None else None
+            g = self.ctx.graph
+            g.call_sites += 1
+            if base in self.ctx.classes and self.ctx.classes[base].kind == "class":
+                b = self.ctx.classes[base]
+                g.add(CallEdge(self.f.rel, f"{c.name}.<init>", ut.start_point[0] + 1, b.rel, f"{b.name}.<init>", "resolved", b.line, ut.start_point[1]))
+            else:
+                g.unresolved += 1
+            for x in ci.children:
+                if x.type == "value_arguments":
+                    self.visit(x, env, f"{c.name}.<init>")
 
     def walk_member(self, m: Node, pkg: str, c: _Cls) -> None:
         t = m.type
@@ -822,6 +852,9 @@ class _Walker:
         if t == "this_expression":
             found, v = env.lookup("this")
             return v[1] if found and v else None
+        if t == "unary_expression" and e.children and e.children[0].type == "!" :
+            # the grammar reads `!a.f()` as `(!a).f()`: the receiver of f is still a
+            return self.type_of(e.child_by_field_name("argument"), env, depth + 1)
         if t == "as_expression":
             ty = next((x for x in e.children if x.type in ("user_type", "nullable_type")), None)
             r = self.resolve_type(ty)
@@ -1018,6 +1051,16 @@ class _Walker:
         if c0.type == "navigation_expression":
             recv, name = self.split_nav(c0)
             if recv is None:
+                return None
+            if recv.type == "super_expression" and self.chain:
+                qual = next((x for x in recv.children if x.type == "user_type"), None)   # super<Base>.m()
+                want = self.resolve_type(qual) if qual is not None else None
+                for b in self.bases_of(self.chain[-1]):
+                    if want is not None and b != want:
+                        continue
+                    m = self.find_methods(b, name)
+                    if m:
+                        return _fit(m, nargs)
                 return None
             # Class.member() / object.member()
             if recv.type == "identifier" and not env.lookup(_t(src, recv))[0] and not any(_t(src, recv) in c.props for c in self.chain):
