@@ -1086,7 +1086,33 @@ class _Walker:
         if recv and recv[0] == "C":
             m = self.find_member((recv[1], recv[2]), prop)
             return (m[0], m[1], m[2], prop_n, m[3], m[4]) if m else None
+        if prop == "init":
+            # `const X = factory("X", ...)`; `X.init(...)`: the class is made by the factory, so the call runs its code.
+            vhit = None
+            if obj.type == "identifier" and self.module_scoped(env, _t(src, obj)):
+                vhit = self.module_lookup(self.f.rel, _t(src, obj))
+            elif obj.type == "member_expression":
+                vhit = self.resolve_member_chain(obj, env)
+            if vhit and vhit[0] == "class" and vhit[2] in self.ctx.files[vhit[1]].vars:
+                vhit = ("var", vhit[1], vhit[2])      # an interface and a const of one name: the const is the value
+            if vhit and vhit[0] == "var":
+                vf = self.ctx.files.get(vhit[1])
+                val = vf.vars.get(vhit[2], (None, None))[1] if vf else None
+                if val is not None and val.type == "call_expression":
+                    w = self if vf is self.f else _Walker(vf, self.ctx)
+                    t2 = w.callee_target(val, _Scope(), depth + 1)
+                    if t2 is not None:
+                        return (t2[0], t2[1], t2[2], prop_n, None, t2[0])
         return None
+
+    def module_scoped(self, env: _Scope, name: str) -> bool:
+        """The name is not shadowed by anything nearer than the module's own scope."""
+        s_ = env
+        while s_ is not None:
+            if name in s_.vars:
+                return s_.parent is None
+            s_ = s_.parent
+        return True
 
     def is_external(self, fn: Node, env: _Scope) -> bool:
         cur = fn

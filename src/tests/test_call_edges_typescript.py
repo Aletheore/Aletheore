@@ -145,3 +145,12 @@ def test_an_object_spreading_namespace_imports_resolves_through_them(tmp_path):
         "u.ts": "import * as _a from './a'\nimport * as _b from './b'\nimport * as _i from './i'\nconst z = { ..._a, ..._b, iso: _i }\nexport function f() { z.never(); z.min(); z.iso.now(); }\n",
     })
     assert sorted((e.callee, e.callee_file) for e in g.edges) == [("min", "b.ts"), ("never", "a.ts"), ("now", "i.ts")]
+
+
+def test_init_on_a_factory_made_const_links_to_the_factory(tmp_path):
+    g = _graph(tmp_path, {
+        "core/core.ts": "export function $constructor<T>(name: string, init: any): any { return class {} }\n",
+        "core/schemas.ts": "import * as core from './core'\nexport interface $A {}\nexport const $A: any = core.$constructor<$A>('A', (inst: any) => {})\n",
+        "s.ts": "import * as core from './core/schemas'\nexport const B: any = core.$constructor<any>('B', (inst: any, def: any) => { core.$A.init(inst, def); })\n",
+    })
+    assert any(e.caller_file == "s.ts" and e.callee == "$constructor" and e.line == 2 for e in g.edges)
