@@ -6,6 +6,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 import posixpath
+import re as _re
 from pathlib import Path
 
 from tree_sitter import Node, Parser
@@ -58,6 +59,7 @@ def _declarator_name(src: bytes, d: Node | None):
 def extract_c(repo: Path, graph: CallGraph) -> None:
     files: dict[str, _File] = {}
     macros: set[str] = set()
+    macro_bodies: dict[str, tuple[set[str], str]] = {}   # function-like macro -> (parameter names, body)
     sources = []
     for path in source_files(repo, {".c", ".h"}):
         try:
@@ -82,6 +84,11 @@ def extract_c(repo: Path, graph: CallGraph) -> None:
                 nm = n.child_by_field_name("name")
                 if nm is not None:
                     macros.add(_t(src, nm))
+                    val = n.child_by_field_name("value")
+                    prm = n.child_by_field_name("parameters")
+                    if val is not None and _t(src, nm) not in macro_bodies:
+                        pnames = {_t(src, p) for p in (prm.named_children if prm is not None else [])}
+                        macro_bodies[_t(src, nm)] = (pnames, _t(src, val))
             elif n.type in ("preproc_if", "preproc_ifdef", "preproc_else", "preproc_elif", "linkage_specification", "declaration_list"):
                 stack.extend((c, cond or n.type.startswith("preproc")) for c in n.children)
             elif n.type == "function_definition":
@@ -139,6 +146,20 @@ def extract_c(repo: Path, graph: CallGraph) -> None:
         closure_cache[rel] = seen
         return seen
 
+    def _pick(name: str, rel: str):
+        cands = by_name.get(name, [])
+        if not cands or any(c.conditional for c in cands):
+            return None
+        inc = includes_of(rel) | {rel}
+        statics = [c for c in cands if c.static and c.rel in inc]
+        if len(statics) == 1:
+            return statics[0]
+        if not statics:
+            globals_ = [c for c in cands if not c.static]
+            if len(globals_) == 1:
+                return globals_[0]
+        return None
+
     for f in files.values():
         for d in f.defs:
             body = d.node.child_by_field_name("body")
@@ -159,6 +180,17 @@ def extract_c(repo: Path, graph: CallGraph) -> None:
                     graph.unresolved += 1
                     continue
                 name = _t(f.src, fn)
+                if name in macros and name not in locals_ and name in macro_bodies:
+                    # The call is a macro: the functions its body calls are what runs here.
+                    hit = False
+                    for callee in _macro_callees(name, macro_bodies, 0, set()):
+                        pick = _pick(callee, f.rel)
+                        if pick is not None:
+                            graph.add(CallEdge(f.rel, d.name, fn.start_point[0] + 1, pick.rel, pick.name, "inferred", pick.line, fn.start_point[1]))
+                            hit = True
+                    if not hit:
+                        graph.unresolved += 1
+                    continue
                 if name in locals_ or name in macros:
                     graph.unresolved += 1
                     continue
@@ -182,6 +214,28 @@ def extract_c(repo: Path, graph: CallGraph) -> None:
                     graph.unresolved += 1
                     continue
                 graph.add(CallEdge(f.rel, d.name, fn.start_point[0] + 1, pick.rel, pick.name, "resolved", pick.line, fn.start_point[1]))
+
+
+_CALL_IN_BODY = _re.compile(r"\b([A-Za-z_]\w*)\s*\(")
+_KEYWORDS = {"if", "while", "for", "switch", "return", "sizeof", "defined", "typeof", "__typeof__", "case"}
+
+
+def _macro_callees(name: str, bodies, depth: int, seen: set) -> list[str]:
+    """Names called inside a function-like macro's body, looking through macros it uses (a few levels)."""
+    if depth > 3 or name in seen:
+        return []
+    seen.add(name)
+    params, body = bodies[name]
+    out: list[str] = []
+    for m in _CALL_IN_BODY.finditer(body):
+        callee = m.group(1)
+        if callee in params or callee in _KEYWORDS:
+            continue
+        if callee in bodies:
+            out.extend(_macro_callees(callee, bodies, depth + 1, seen))
+        else:
+            out.append(callee)
+    return list(dict.fromkeys(out))
 
 
 def _local_names(src: bytes, fn: Node) -> set[str]:

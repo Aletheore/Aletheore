@@ -30,7 +30,9 @@ def test_c_function_pointers_macros_and_conditional_definitions_are_not_linked(t
         "a.c": "#define MAC(x) real(x)\nint real(int x) { return x; }\nint f(int (*real2)(int)) { return real2(1) + MAC(2); }\n"
                "#ifdef X\nstatic int g(void) { return 1; }\n#else\nstatic int g(void) { return 2; }\n#endif\nint h(void) { return g(); }\n",
     })
-    assert not any(e.caller in ("f", "h") for e in g.edges)
+    # a function-pointer call and a conditionally defined function are not linked; the macro call is, through its body
+    assert not any(e.caller == "h" for e in g.edges)
+    assert [(e.callee, e.confidence) for e in g.edges if e.caller == "f"] == [("real", "inferred")]
 
 
 def test_cpp_methods_namespaces_and_declared_receivers(tmp_path):
