@@ -283,10 +283,47 @@ def test_a_claude_failure_with_nothing_on_stderr_reports_the_error_from_its_outp
     assert not res.ok and "usage limit" in res.final_text
 
 
-def test_stderr_still_wins_when_the_agent_wrote_there(tmp_path, monkeypatch):
+def test_the_error_event_wins_over_whatever_the_agent_wrote_on_stderr(tmp_path, monkeypatch):
     out = '{"type":"result","is_error":true,"result":"from stdout"}'
     res = _run_with_output(tmp_path, monkeypatch, out, err="from stderr")
-    assert "from stderr" in res.final_text and "from stdout" not in res.final_text
+    assert "from stdout" in res.final_text and "from stderr" not in res.final_text
+
+
+def test_with_no_error_event_stderr_is_reported_without_the_codex_banner(tmp_path, monkeypatch):
+    err = "Reading additional input from stdin...\nauth token expired, run codex login\n"
+    res = _run_with_output(tmp_path, monkeypatch, "", err=err, kind="codex")
+    assert res.final_text == "auth token expired, run codex login"
+
+
+def test_a_stderr_holding_only_the_codex_banner_falls_back_to_the_exit_code(tmp_path, monkeypatch):
+    res = _run_with_output(tmp_path, monkeypatch, "", err="Reading additional input from stdin...\n", code=1, kind="codex")
+    assert res.final_text == "agent exited with code 1"
+
+
+def test_a_codex_turn_failed_on_a_zero_exit_reports_its_message_not_the_raw_event(tmp_path, monkeypatch):
+    out = '{"type":"turn.failed","error":{"message":"the model refused"}}'
+    res = _run_with_output(tmp_path, monkeypatch, out, code=0, kind="codex")
+    assert not res.ok and res.final_text == "the model refused"
+
+
+@posix_only
+def test_a_codex_usage_limit_reaches_the_room_not_its_stdin_banner(bin_dir, tmp_path, mcp_config):
+    # what codex-cli 0.166.0 does when the account is out of quota: banner on stderr, the reason as JSON on stdout, exit 1
+    fake_agent(bin_dir, "codex", """
+        import json, sys
+        sys.stderr.write("Reading additional input from stdin...\\n")
+        limit = "You've hit your usage limit. Upgrade to Pro or try again later."
+        print(json.dumps({"type": "thread.started", "thread_id": "t1"}))
+        print(json.dumps({"type": "turn.started"}))
+        print(json.dumps({"type": "error", "message": limit}))
+        print(json.dumps({"type": "turn.failed", "error": {"message": limit}}))
+        sys.exit(1)
+    """)
+    wt = tmp_path / "wt"
+    wt.mkdir()
+    res = CodexRunner().run("do it", wt, mcp_config, {"COUNCIL_AGENT": "a"}, timeout_s=20)
+    assert not res.ok and res.exit_code == 1
+    assert "usage limit" in res.final_text and "Reading additional input" not in res.final_text
 
 
 def test_with_no_message_anywhere_the_exit_code_is_reported(tmp_path, monkeypatch):
