@@ -548,7 +548,7 @@ def test_main_unknown_command_still_errors():
     assert result.exit_code != 0
 
 
-def test_mcp_client_configs_cover_the_six_json_targets():
+def test_mcp_client_configs_cover_the_seven_json_targets():
     assert set(_MCP_CLIENT_CONFIGS.keys()) == {
         "claude-code",
         "cursor",
@@ -556,6 +556,7 @@ def test_mcp_client_configs_cover_the_six_json_targets():
         "kiro",
         "opencode",
         "antigravity",
+        "zed",
     }
 
 
@@ -938,6 +939,7 @@ def test_mcp_install_writes_all_json_targets_by_default(tmp_path, monkeypatch):
     assert (tmp_path / ".kiro" / "settings" / "mcp.json").exists()
     assert (tmp_path / "opencode.json").exists()
     assert (tmp_path / ".agents" / "mcp_config.json").exists()
+    assert (tmp_path / ".zed" / "settings.json").exists()
     assert claude_desktop_path.exists()
     assert (tmp_path / "fake-home" / ".config" / "devin" / "mcp_config.json").exists()
 
@@ -956,6 +958,83 @@ def test_mcp_install_writes_antigravity_target(tmp_path, monkeypatch):
     # Same shape as Cursor's entry: no "type" field, verified against
     # Antigravity's own published schema (antigravity.google/docs/ide/mcp/).
     assert entry == {"command": "aletheore", "args": ["mcp", str(install_target.resolve())]}
+
+
+def test_mcp_install_writes_zed_target(tmp_path, monkeypatch):
+    install_target = tmp_path / "install-target"
+    install_target.mkdir()
+    _no_command_resolvable(monkeypatch, tmp_path)
+    result = runner.invoke(app, ["mcp-install", str(install_target), "--target", "zed"])
+
+    assert result.exit_code == 0
+    config_path = install_target / ".zed" / "settings.json"
+    assert config_path.exists()
+    entry = json.loads(config_path.read_text())["context_servers"]["aletheore"]
+    assert entry == {"command": "aletheore", "args": ["mcp", str(install_target.resolve())]}
+
+
+def test_mcp_install_zed_preserves_other_settings(tmp_path, monkeypatch):
+    install_target = tmp_path / "install-target"
+    zed_dir = install_target / ".zed"
+    zed_dir.mkdir(parents=True)
+    config_path = zed_dir / "settings.json"
+    config_path.write_text(
+        json.dumps(
+            {
+                "tab_size": 2,
+                "context_servers": {"other": {"command": "other-mcp", "args": []}},
+            },
+            indent=2,
+        )
+        + "\n"
+    )
+    _no_command_resolvable(monkeypatch, tmp_path)
+
+    result = runner.invoke(app, ["mcp-install", str(install_target), "--target", "zed"])
+
+    assert result.exit_code == 0
+    data = json.loads(config_path.read_text())
+    assert data["tab_size"] == 2
+    assert data["context_servers"]["other"] == {"command": "other-mcp", "args": []}
+    assert data["context_servers"]["aletheore"] == {
+        "command": "aletheore",
+        "args": ["mcp", str(install_target.resolve())],
+    }
+
+
+def test_mcp_install_zed_leaves_jsonc_with_comments_untouched(tmp_path, monkeypatch):
+    install_target = tmp_path / "install-target"
+    zed_dir = install_target / ".zed"
+    zed_dir.mkdir(parents=True)
+    config_path = zed_dir / "settings.json"
+    original = '// project Zed settings\n{\n  "tab_size": 2,\n}\n'
+    config_path.write_text(original)
+    _no_command_resolvable(monkeypatch, tmp_path)
+
+    result = runner.invoke(app, ["mcp-install", str(install_target), "--target", "zed"])
+
+    assert result.exit_code == 1
+    assert config_path.read_text() == original
+    assert "context_servers" in result.output
+
+
+def test_mcp_install_default_run_treats_commented_zed_settings_as_non_fatal_skip(tmp_path, monkeypatch):
+    install_target = tmp_path / "install-target"
+    zed_dir = install_target / ".zed"
+    zed_dir.mkdir(parents=True)
+    config_path = zed_dir / "settings.json"
+    original = "// Folder-specific settings\n{\n  \"tab_size\": 2\n}\n"
+    config_path.write_text(original)
+    _isolate_claude_desktop_home(monkeypatch, tmp_path)
+    _no_command_resolvable(monkeypatch, tmp_path)
+
+    result = runner.invoke(app, ["mcp-install", str(install_target), "--yes"])
+
+    assert result.exit_code == 0
+    assert config_path.read_text() == original
+    assert "context_servers" in result.output
+    assert "not configured:" not in result.output
+    assert (install_target / ".mcp.json").exists()
 
 
 def test_mcp_install_default_now_includes_codex_cli(tmp_path, monkeypatch):

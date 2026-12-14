@@ -451,7 +451,7 @@ _COMMAND_SUMMARIES = [
     ("diff", "compare two evidence snapshots"),
     ("verify", "check a report's file:line citations against a repo's evidence"),
     ("mcp", "run an MCP server so an agent can query a repo directly"),
-    ("mcp-install", "write MCP client config for Claude Code, Cursor, VS Code, Kiro, Opencode, Antigravity, Codex CLI, Claude Desktop, or Windsurf"),
+    ("mcp-install", "write MCP client config for Claude Code, Cursor, VS Code, Kiro, Opencode, Antigravity, Zed, Codex CLI, Claude Desktop, or Windsurf"),
     ("dashboard", "a live local web UI over the same evidence"),
     ("healthcheck", "GET-only live check of mapped API endpoints"),
     ("ingest-traces", "map OpenTelemetry trace files onto endpoints and symbols"),
@@ -1583,6 +1583,11 @@ _MCP_CLIENT_CONFIGS: dict[str, tuple[str, str, Callable[[Path], dict]]] = {
     # "mcpServers", entries shaped {"command", "args"} with no "type" field -
     # identical shape to Cursor's entry, just a different path.
     "antigravity": (".agents/mcp_config.json", "mcpServers", lambda p: _stdio_entry(p, include_type=False)),
+    # Verified against Zed's own docs (zed.dev/docs/ai/mcp and
+    # zed.dev/docs/configuring-zed): project-level settings live at
+    # .zed/settings.json, and custom stdio MCP servers live under
+    # "context_servers" with {"command", "args"} (no "type" field).
+    "zed": (".zed/settings.json", "context_servers", lambda p: _stdio_entry(p, include_type=False)),
 }
 
 
@@ -2050,6 +2055,15 @@ def _mcp_install(path: str, targets: list[str], yes: bool = False) -> int:
         console.print(_markup('[bold green]{}[/bold green]: {}', target, message))
         if message.startswith(("wrote ", "updated ")):
             written.add(target)
+        elif (
+            not targets
+            and target == "zed"
+            and message.startswith("skipped (existing file has comments or trailing commas")
+        ):
+            # Zed creates .zed/settings.json from a template that starts with
+            # // comments; don't fail the default all-targets run when a repo
+            # already has that file (explicit --target zed still fails).
+            pass
         elif not (target in _GLOBAL_MCP_CLIENTS and not targets and _GLOBAL_MCP_CLIENTS[target][1]() is None):
             failed.append(target)
 
