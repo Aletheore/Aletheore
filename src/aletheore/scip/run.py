@@ -150,6 +150,9 @@ def run_indexers(repo: Path, out_dir: Path, mode: str = "all", timeout: int = DE
         except subprocess.TimeoutExpired:
             notes.append(f"{spec.language} exact analysis timed out after {timeout}s; using Aletheore's own call analysis")
             continue
+        except provision.ProvisionError as exc:
+            notes.append(f"{spec.language} exact analysis unavailable ({exc}); using Aletheore's own call analysis")
+            continue
         except (OSError, ValueError) as exc:
             notes.append(f"{spec.language} exact analysis could not run ({exc.__class__.__name__}); using Aletheore's own call analysis")
             continue

@@ -261,7 +261,7 @@ def _runtime_home(name: str, extracted: Path) -> Path:
 
 def _runtime_env(name: str, home: Path) -> dict:
     """Environment additions that make the runtime at `home` the one a child process finds first."""
-    bin_dir = home if name == "dotnet" else home / "bin"
+    bin_dir = home / "bin" if name != "dotnet" and (home / "bin").is_dir() else home
     env = {"PATH": str(bin_dir)}
     if name == "jdk":
         env["JAVA_HOME"] = str(home)

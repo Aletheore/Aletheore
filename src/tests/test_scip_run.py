@@ -372,3 +372,22 @@ def test_python_does_not_depend_on_git_for_a_project_version(tmp_path):
     seen = []
     _run(_repo(tmp_path, "pyproject.toml"), tmp_path, runner=lambda argv, **kw: seen.append(argv) or _writes_output(argv))
     assert seen[0][seen[0].index("--project-version") + 1] == "0"
+
+
+def test_a_java_dependency_that_cannot_be_fetched_is_a_note_not_a_crash(tmp_path):
+    def resolve(tool, runtime=None):
+        if tool == "protobuf-java":
+            raise ProvisionError("could not be fetched (URLError)")
+        return f"/cache/{tool}"
+    (tmp_path / "pom.xml").write_text("<project/>")
+    (tmp_path / "A.java").write_text("class A {}")
+    paths, notes = run_indexers(tmp_path, tmp_path / "out", "all", resolve=resolve, runtime=_runtime, runner=_boom, say=lambda *_: None)
+    assert paths == [] and any("java exact analysis unavailable" in n for n in notes)
+
+
+def test_a_runtime_without_a_bin_folder_puts_its_own_folder_on_path(tmp_path):
+    """The Windows Node archive keeps node.exe and npm.cmd at its top level, with no bin folder."""
+    (tmp_path / "node.exe").write_text("")
+    assert provision._runtime_env("node", tmp_path)["PATH"] == str(tmp_path)
+    (tmp_path / "bin").mkdir()
+    assert provision._runtime_env("node", tmp_path)["PATH"] == str(tmp_path / "bin")
