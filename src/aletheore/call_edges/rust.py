@@ -14,6 +14,17 @@ from .model import CallEdge, CallGraph, source_files
 
 _PARSER = Parser(_g.RUST_LANGUAGE)
 _TRANSPARENT = {"Box", "Arc", "Rc", "Cow"}
+# Collections: the element type of Vec<T>, [T] and sets, the value type of maps.
+_SEQ = {"Vec", "VecDeque", "HashSet", "BTreeSet", "BinaryHeap", "LinkedList", "IndexSet", "SmallVec"}
+_MAPS = {"HashMap", "BTreeMap", "IndexMap"}
+_V_KEEP = {"iter", "iter_mut", "into_iter", "clone", "to_vec", "values", "values_mut", "rev", "filter", "skip", "take", "cloned",
+           "copied", "chain", "by_ref", "as_slice", "as_mut_slice", "drain", "skip_while", "take_while", "peekable", "to_owned"}
+_V_ONE = {"first", "last", "get", "get_mut", "next", "pop", "find", "min_by_key", "max_by_key", "nth", "peek", "next_back", "pop_front",
+          "pop_back", "first_mut", "last_mut", "min_by", "max_by", "last_mut", "front", "back", "front_mut", "back_mut", "choose"}
+_W_KEEP = {"as_ref", "as_mut", "cloned", "copied", "clone", "as_deref", "as_deref_mut", "take", "filter", "or", "or_else"}
+_CLOSURE_FIRST = {"map", "filter", "any", "all", "for_each", "find", "position", "filter_map", "flat_map", "take_while", "skip_while",
+                  "inspect", "max_by_key", "min_by_key", "find_map", "map_while", "partition", "retain", "sort_by_key", "is_some_and",
+                  "and_then", "map_or", "map_or_else", "is_ok_and", "rposition", "sort_unstable_by_key", "dedup_by_key", "binary_search_by_key"}
 _STD_METHODS = {"clone", "borrow", "borrow_mut", "as_ref", "as_mut", "deref", "deref_mut", "into", "from", "to_owned", "to_string", "eq", "ne", "cmp",
                 "partial_cmp", "fmt", "hash", "drop", "default", "try_into", "try_from", "lock", "get", "iter", "len", "is_empty", "unwrap", "expect", "map"}
 
@@ -476,6 +487,35 @@ class _Ctx:
             return it if it is not None and it.kind in ("struct", "enum", "trait") else None
         return None
 
+    def elem_node(self, node: Node | None, src: bytes):
+        """`Vec<T>`, `&[T]`, `[T; N]`, `HashMap<K, V>` -> the node of T (V for a map), else None."""
+        while node is not None and node.type in ("reference_type", "parenthesized_type") and node.named_children:
+            node = node.child_by_field_name("type") or node.named_children[-1]
+        if node is None:
+            return None
+        if node.type == "array_type":
+            return node.child_by_field_name("element")
+        if node.type == "generic_type":
+            base = node.child_by_field_name("type")
+            segs = self.path_segments(base, src) if base is not None else []
+            name = segs[-1] if segs else None
+            args = [c for c in (node.child_by_field_name("type_arguments").named_children if node.child_by_field_name("type_arguments") is not None else []) if c.type != "lifetime"]
+            if name in _SEQ and args:
+                return args[0]
+            if name in _MAPS and len(args) >= 2:
+                return args[1]
+        return None
+
+    def typed(self, mod: _Mod, node: Node | None, src: bytes, self_item=None, generics=None):
+        """A type node -> ("V", item) for a collection of one in-repo type, ("W", item) for Option/Result, ("T", item), or None."""
+        el = self.elem_node(node, src)
+        if el is not None:
+            it = self.resolve_type_item(mod, el, src, self_item, generics)
+            return ("V", it) if it is not None else None
+        inner = self.wrapped_inner(mod, node, src, self_item, generics)
+        it = self.resolve_type_item(mod, inner if inner is not None else node, src, self_item, generics)
+        return ((("W" if inner is not None else "T"), it)) if it is not None else None
+
     def wrapped_inner(self, mod: _Mod, node: Node | None, src: bytes, self_item=None, generics=None):
         """`Result<T, _>` / `Option<T>` (or an in-repo alias of Result) -> the type node of T, else None."""
         if node is None or node.type != "generic_type":
@@ -609,9 +649,9 @@ class _Walker:
                 env.vars["self"] = ("T", self_item) if self_item is not None else None
             elif p.type == "parameter":
                 pat = p.child_by_field_name("pattern")
-                ty = self.ctx.resolve_type_item(self.mod, p.child_by_field_name("type"), self.src, self_item, generics)
+                ty = self.ctx.typed(self.mod, p.child_by_field_name("type"), self.src, self_item, generics)
                 if pat is not None and pat.type == "identifier":
-                    env.vars[_t(self.src, pat)] = ("T", ty) if ty is not None else None
+                    env.vars[_t(self.src, pat)] = ty
                 elif pat is not None:
                     for nm in self.pattern_names(pat):
                         env.vars[nm] = None
@@ -660,10 +700,22 @@ class _Walker:
             ty_node = recv[1].extra["fields"].get(_t(src, fld))
             if ty_node is None:
                 return None
-            it = self.ctx.resolve_type_item(recv[1].mod, ty_node, recv[1].mod.src, recv[1], None)
-            return ("T", it) if it is not None else None
+            return self.ctx.typed(recv[1].mod, ty_node, recv[1].mod.src, recv[1], None)
+        if t == "index_expression":
+            r = self.type_of(e.named_children[0] if e.named_children else None, env, self_item, generics, depth + 1)
+            return ("T", r[1]) if r is not None and r[0] == "V" else None
         if t == "call_expression":
             fn = e.child_by_field_name("function")
+            if fn is not None and fn.type == "field_expression":
+                mname = _t(src, fn.child_by_field_name("field"))
+                r = self.type_of(fn.child_by_field_name("value"), env, self_item, generics, depth + 1) if mname in _V_KEEP | _V_ONE | _W_KEEP else None
+                if r is not None and r[0] == "V":
+                    if mname in _V_KEEP:
+                        return r
+                    if mname in _V_ONE:
+                        return ("W", r[1])
+                elif r is not None and r[0] == "W" and mname in _W_KEEP:
+                    return r
             if fn is not None and fn.type == "field_expression" and _t(src, fn.child_by_field_name("field")) in ("unwrap", "expect", "unwrap_or_default"):
                 inner = self.type_of(fn.child_by_field_name("value"), env, self_item, generics, depth + 1)
                 if inner is not None and inner[0] == "W":
@@ -685,12 +737,7 @@ class _Walker:
             ow_mod = owner.mod if owner is not None else self.ctx_mod_for(tgt[1])
             ow_self = owner.self_item if owner is not None else None
             ow_gen = owner.generics if owner is not None else None
-            inner = self.ctx.wrapped_inner(ow_mod, ret, ow_mod.src, ow_self, ow_gen)
-            if inner is not None:
-                it = self.ctx.resolve_type_item(ow_mod, inner, ow_mod.src, ow_self, ow_gen)
-                return ("W", it) if it is not None else None
-            it = self.ctx.resolve_type_item(ow_mod, ret, ow_mod.src, ow_self, ow_gen)
-            return ("T", it) if it is not None else None
+            return self.ctx.typed(ow_mod, ret, ow_mod.src, ow_self, ow_gen)
         return None
 
     def ctx_mod_for(self, rel: str):
@@ -789,9 +836,7 @@ class _Walker:
             ty_node = n.child_by_field_name("type")
             ty = None
             if ty_node is not None:
-                inner = self.ctx.wrapped_inner(self.mod, ty_node, src, self_item, generics)
-                it = self.ctx.resolve_type_item(self.mod, inner if inner is not None else ty_node, src, self_item, generics)
-                ty = (("W" if inner is not None else "T"), it) if it is not None else None
+                ty = self.ctx.typed(self.mod, ty_node, src, self_item, generics)
             elif val is not None:
                 ty = self.type_of(val, env, self_item, generics)
             if pat is not None and pat.type == "identifier":
@@ -813,6 +858,12 @@ class _Walker:
                     names = self.pattern_names(pat)
                     for nm in names:
                         env.vars[nm] = ty if pat.type == "identifier" else None
+            hint = self.ctx.__dict__.get("closure_hints", {}).get(n.start_byte)
+            first = (params.named_children[0] if params is not None and params.named_children else None)
+            if hint is not None and first is not None and first.type != "parameter":
+                inner_p = first.named_children[-1] if first.type == "reference_pattern" and first.named_children else first
+                if inner_p.type == "identifier":
+                    env.vars[_t(src, inner_p)] = hint
         if t in ("for_expression", "let_condition", "match_arm"):
             pat = n.child_by_field_name("pattern")
             if pat is not None:
@@ -825,12 +876,31 @@ class _Walker:
                         unwrapped = (_t(src, inner_pats[0]), ("T", vt[1]))
                 for nm in self.pattern_names(pat):
                     env.vars[nm] = None
+                if t == "for_expression":
+                    vt = self.type_of(n.child_by_field_name("value"), env, self_item, generics)
+                    inner_p = pat.named_children[-1] if pat.type == "reference_pattern" and pat.named_children else pat
+                    if vt is not None and vt[0] == "V" and inner_p.type == "identifier":
+                        env.vars[_t(src, inner_p)] = ("T", vt[1])
                 if unwrapped is not None:
                     env.vars[unwrapped[0]] = unwrapped[1]
         if t == "call_expression":
             self.one_call(n, env, caller, self_item, generics)
+            self.closure_hint(n, env, self_item, generics)
         for c in n.children:
             self.visit(c, env, caller, self_item, imp, generics)
+
+    def closure_hint(self, call: Node, env: _Scope, self_item, generics) -> None:
+        """`xs.iter().map(|x| ..)`: the closure's first parameter is the element type of xs."""
+        fn = call.child_by_field_name("function")
+        if fn is None or fn.type != "field_expression" or _t(self.src, fn.child_by_field_name("field")) not in _CLOSURE_FIRST:
+            return
+        r = self.type_of(fn.child_by_field_name("value"), env, self_item, generics)
+        if r is None or r[0] not in ("V", "W"):
+            return
+        args = call.child_by_field_name("arguments")
+        for a in (args.named_children if args is not None else []):
+            if a.type == "closure_expression":
+                self.ctx.__dict__.setdefault("closure_hints", {})[a.start_byte] = ("T", r[1])
 
     def one_call(self, call: Node, env: _Scope, caller: str, self_item, generics) -> None:
         g = self.ctx.graph

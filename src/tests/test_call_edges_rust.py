@@ -61,3 +61,20 @@ def test_result_unwrap_and_trait_default_methods(tmp_path):
     })
     pairs = _pairs(g)
     assert ("run", "W::read") in pairs and ("run", "Tr::d") in pairs
+
+
+def test_collection_elements_type_loops_closures_indexing_and_first(tmp_path):
+    from aletheore.call_edges import build_call_graph
+    (tmp_path / "Cargo.toml").write_text('[package]\nname="x"\nversion="0.1.0"\n')
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src/lib.rs").write_text(
+        "pub struct S { pub n: i32 }\nimpl S { pub fn csv(&self) -> i32 { 1 } }\npub struct R { pub items: Vec<S> }\n"
+        "pub fn mk() -> Vec<S> { vec![] }\n"
+        "pub fn a(v: Vec<S>) { for s in &v { s.csv(); } }\n"
+        "pub fn b() { let m = mk(); for s in m.iter() { s.csv(); } m.iter().map(|s| s.csv()).count(); }\n"
+        "pub fn c(r: &R) { r.items.iter().any(|s| s.csv() > 0); }\n"
+        "pub fn d(v: &[S]) { let f = v.first().unwrap(); f.csv(); v[0].csv(); v.iter().for_each(|&s| { s.csv(); }); }\n"
+        "pub fn e(o: Option<S>) { o.map(|s| s.csv()); }\n"
+    )
+    g = build_call_graph(tmp_path, ["rust"])
+    assert sorted(e.caller for e in g.edges if e.callee.endswith("csv")) == ["a", "b", "b", "c", "d", "d", "d", "e"]
