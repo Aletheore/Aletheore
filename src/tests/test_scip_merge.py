@@ -115,3 +115,18 @@ def test_no_indexes_returns_none_and_leaves_graph_unchanged(tmp_path):
     g = _graph()
     before = set(g.edges)
     assert merge_scip(g, tmp_path, []) is None and g.edges == before
+
+
+def test_whole_file_range_ending_after_the_final_newline_is_accepted(tmp_path):
+    # rust-analyzer and scip-typescript emit a module/file range ending at (line_count, 0)
+    _repo(tmp_path)
+    data = encode_index(documents=[doc("a.ts", [occ(0, 9, 12, FOO, ROLE_DEFINITION, enclosing=(0, 0, 3, 0))], [sym(FOO, F)])])
+    accepted, rejected, _ = validate_documents(read_index_bytes(data), tmp_path, 0.0)
+    assert accepted == {"a.ts"} and rejected == []
+
+
+def test_column_past_the_end_of_its_line_rejected(tmp_path):
+    _repo(tmp_path)
+    data = encode_index(documents=[doc("b.ts", [occ(0, 40, 43, BAR)])])  # line 0 of b.ts is 17 bytes long
+    _, rejected, _ = validate_documents(read_index_bytes(data), tmp_path, 0.0)
+    assert rejected[0].reason == "range outside file"

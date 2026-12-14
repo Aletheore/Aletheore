@@ -4,13 +4,22 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from .reader import ScipIndex
+from .reader import Occurrence, ScipIndex
 
 
 @dataclass(frozen=True)
 class Rejection:
     path: str
     reason: str
+
+
+def _inside(lengths: list[int], o: Occurrence) -> bool:
+    """Every position of the occurrence is on a real line, at or before that line's end. A column is compared with the
+    line's byte length: whatever the position encoding, a column beyond it cannot be inside the line."""
+    positions = [(o.line, o.col), (o.end_line, o.end_col)]
+    if o.enclosing:
+        positions += [(o.enclosing[0], o.enclosing[1]), (o.enclosing[2], o.enclosing[3])]
+    return all(0 <= line < len(lengths) and 0 <= col <= lengths[line] for line, col in positions)
 
 
 def validate_documents(index: ScipIndex, repo: Path, index_mtime: float) -> tuple[set[str], list[Rejection], bool]:
@@ -35,13 +44,14 @@ def validate_documents(index: ScipIndex, repo: Path, index_mtime: float) -> tupl
             rejected.append(Rejection(d.path, "missing file"))
             continue
         try:
-            line_count = max(len(full.read_text(encoding="utf-8", errors="replace").splitlines()), 1)
+            # split on "\n" so the empty text after a final newline is a valid position (line N, column 0): indexers end
+            # whole-file and whole-module ranges there
+            lengths = [len(line.rstrip("\r").encode("utf-8")) for line in full.read_text(encoding="utf-8", errors="replace").split("\n")]
             mtime = full.stat().st_mtime
         except OSError:
             rejected.append(Rejection(d.path, "unreadable"))
             continue
-        furthest = max((max(o.line, o.end_line, o.enclosing[2] if o.enclosing else 0) for o in d.occurrences), default=0)
-        if furthest >= line_count:
+        if not all(_inside(lengths, o) for o in d.occurrences):
             rejected.append(Rejection(d.path, "range outside file"))
             continue
         accepted.add(d.path)
