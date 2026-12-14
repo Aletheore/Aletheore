@@ -455,7 +455,22 @@
         },
         "environment_variables": {
           "properties": {
+            "declaration_coverage": {
+              "type": "object"
+            },
+            "declaration_sites": {
+              "type": "array"
+            },
             "declared": {
+              "type": "array"
+            },
+            "matches": {
+              "type": "array"
+            },
+            "read_coverage": {
+              "type": "object"
+            },
+            "reads": {
               "type": "array"
             }
           },
@@ -598,6 +613,9 @@
             },
             "terraform_files": {
               "type": "array"
+            },
+            "terraform_references": {
+              "type": "object"
             }
           },
           "required": [

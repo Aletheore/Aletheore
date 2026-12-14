@@ -969,6 +969,16 @@ replaces the previous one (`.aletheore/otel-traces.json`), and `query observed` 
 scan no longer finds. The mapping is measured against 12 instrumented sample applications (and an HTTP-only variant of one) in
 [`benchmarks/otel-map/`](../benchmarks/otel-map/RESULTS.md).
 
+### Configuration evidence
+
+`aletheore query environment-variables` reports literal configuration reads, declaration sites and matches by name. Add an exact setting name to focus the query, for example `aletheore query environment-variables DATABASE_URL`. The MCP tool `aletheore_environment_variables` accepts the same optional `target`.
+
+Reads cover common environment APIs in Python, JavaScript/TypeScript, Go, Java, Kotlin, Rust, Ruby, PHP, Swift, C#, C and C++, Viper settings and common feature-flag SDK methods. Read sites include the file, line and enclosing symbol where available. These are syntax matches: aliases, dynamic names and shadowed bindings can affect coverage or precision. Environment, setting and flag reads remain separate.
+
+Declarations cover non-ignored `.env*` files, Compose service environments, Kubernetes container `env` and same-namespace literal `envFrom` links, Helm values using common environment keys, and GitHub Actions workflow/job/step environments. Helm values are not rendered. Joins compare environment names, not values, and `no declaration found` only describes the files checked; it is not proof that a value is absent. Ignored, external, generated or unsupported configuration may supply it. No values or secret contents are recorded. Coverage and skipped files are included in the result.
+
+Infrastructure evidence also includes literal Terraform resource-to-resource references within the same module directory. The scan does not run Terraform or evaluate state, plans, variables or templates.
+
 ### `aletheore mcp [path]`
 
 Starts a stdio MCP server scoped to one repository, so a coding agent can query its structure

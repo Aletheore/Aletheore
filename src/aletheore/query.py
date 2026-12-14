@@ -914,7 +914,15 @@ def find_error_handling(evidence: dict, target: str | None) -> dict:
 
 
 def find_environment_variables(evidence: dict, target: str | None) -> dict:
-    return evidence["repository"]["environment_variables"]
+    block = evidence["repository"]["environment_variables"]
+    if not target:
+        return block
+    result = {key: value for key, value in block.items() if key not in {"declared", "reads", "declaration_sites", "matches"}}
+    for key in ("declared", "reads", "declaration_sites", "matches"):
+        if key in block:
+            result[key] = [item for item in block[key] if item.get("name") == target]
+    result["target"] = target
+    return result
 
 
 def find_hotspots(evidence: dict, target: str | None) -> list[dict]:

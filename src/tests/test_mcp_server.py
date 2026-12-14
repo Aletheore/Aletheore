@@ -895,6 +895,18 @@ async def test_aletheore_environment_variables_tool_returns_toon_results(tmp_pat
 
 
 @pytest.mark.asyncio
+async def test_aletheore_environment_variables_supports_exact_name(tmp_path):
+    repo = make_repo_with_evidence(tmp_path)
+    server = build_server(repo)
+
+    result = tool_result_body(await server.call_tool("aletheore_environment_variables", {"target": "FOO"}))["result"]
+    assert result["target"] == "FOO"
+    assert result["declared"] == [{"name": "FOO", "source": ".env.example"}]
+    result = tool_result_body(await server.call_tool("aletheore_environment_variables", {"target": "OTHER"}))["result"]
+    assert result["declared"] == []
+
+
+@pytest.mark.asyncio
 async def test_aletheore_hotspots_tool_returns_toon_results(tmp_path):
     repo = make_repo_with_evidence(tmp_path)
     server = build_server(repo)
@@ -2634,6 +2646,7 @@ TARGET_SWEEP_CASES: dict[str, dict] = {
     "aletheore_branch": {"target": "no/such/module.py"},
     "aletheore_calls": {"file": "no/such/module.py", "symbol": "nonexistent_symbol_xyz"},
     "aletheore_cluster": {"target": "no/such/module.py"},
+    "aletheore_environment_variables": {"target": "NONEXISTENT_ENV_XYZ"},
     "aletheore_find_evidence_for_dependency": {"dependency": "nonexistent-pkg-xyz"},
     "aletheore_find_evidence_for_endpoint": {"method": "GET", "path": "/nonexistent/endpoint/xyz"},
     "aletheore_find_evidence_for_symbol": {"symbol": "nonexistent_symbol_xyz"},
@@ -2670,7 +2683,6 @@ EXEMPT_TOOLS: dict[str, str] = {
     "aletheore_database": "repo-wide database summary without a target parameter",
     "aletheore_dead_code": "repo-wide dead code summary without a target parameter",
     "aletheore_endpoints": "repo-wide endpoint list without a target parameter",
-    "aletheore_environment_variables": "repo-wide env var summary without a target parameter",
     "aletheore_error_handling": "repo-wide error handling summary without a target parameter",
     "aletheore_find_external_skills": "network skill search tool",
     "aletheore_find_skill": "task-description matcher, not a repo target lookup",

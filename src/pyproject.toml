@@ -32,6 +32,7 @@ classifiers = [
 dependencies = [
     "tree-sitter>=0.25,<0.28",
     "tree-sitter-python>=0.25,<0.26",
+    "tree-sitter-hcl>=1.1,<2.0",
     "tree-sitter-javascript>=0.25,<0.26",
     "tree-sitter-typescript>=0.23,<0.24",
     "tree-sitter-go>=0.25,<0.26",
