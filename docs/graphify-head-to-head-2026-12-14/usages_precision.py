@@ -154,7 +154,7 @@ for s in in_repo:
     if p.startswith(PROJECT + "/") and not (nm.startswith("__") and nm.endswith("__")) and len(nm) >= 5:
         by_name[nm].append(s)
 homonyms = sorted(n for n, ss in by_name.items() if len(ss) > 1)
-chosen = sorted(random.Random(args.seed).sample(homonyms, min(args.n, len(homonyms))))
+chosen = sorted(random.Random(args.seed).sample(homonyms, min(args.n, len(homonyms))))  # nosec B311 - benchmark sampling, not security
 
 
 def expand(lines, tol):

@@ -264,3 +264,21 @@ def test_a_resolved_line_without_a_text_hit_reads_its_file_once(tmp_path: Path, 
     data = usages_data(ev, repo, "f")
     assert [x["text"] for x in data["groups"][0]["resolved"]] == ["g()", "g()", "g()"]
     assert reads.count("b.py") == 1
+
+
+def test_resolved_only_still_shows_text_matches_for_a_definition_the_graph_cannot_answer(tmp_path: Path):
+    # A name defined in Python (graph ok) and in Lua (no call-graph support): hiding the textual block would leave the
+    # Lua definition with no usages at all, so --resolved-only must not hide it there.
+    repo = _git_repo(tmp_path, {"a.py": "def f():\n    pass\n", "b.py": "from a import f\n\ndef g():\n    f()\n",
+                                "x.lua": "function f() end\n", "y.lua": "f()\n"})
+    graph = _graph(["a.py", "b.py"], [[1, "g", 4, 0, "f", 1, 0]])
+    ev = _ev_g({"a.py": F(1, 2), "b.py": {}, "x.lua": F(1, 1), "y.lua": {}}, graph)
+    text = usages_report(ev, repo, "f", resolved_only=True)
+    assert "y.lua:1: f()" in text
+    assert "shown despite --resolved-only" in text and "hidden by --resolved-only" not in text
+
+
+def test_resolved_only_hides_the_remainder_when_every_definition_is_answered(tmp_path: Path):
+    repo, ev = _homonym_repo(tmp_path)
+    text = usages_report(ev, repo, "f", resolved_only=True)
+    assert "hidden by --resolved-only" in text and "not attributed" not in text

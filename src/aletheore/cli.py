@@ -3593,7 +3593,8 @@ def usages(
     ),
     under: list[str] = typer.Option([], "--under", help="only show hits below this directory; repeatable"),
     resolved_only: bool = typer.Option(
-        False, "--resolved-only", help="list only the call sites the call graph resolved, not the textual matches"
+        False, "--resolved-only",
+        help="list only the call sites the call graph resolved, not the textual matches (a definition the call graph cannot answer keeps its textual matches)",
     ),
     as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON instead of the text report"),
     path_option: Optional[str] = _PATH_OPTION,

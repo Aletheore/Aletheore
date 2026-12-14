@@ -442,15 +442,19 @@ def usages_report(
         if g["resolved_truncated"]:
             lines.append(f"  ... {g['resolved_truncated']} more not shown; narrow with --exclude/--under")
         lines.append("")
-    if not resolved_only and rest["total"]:
-        single = rest["attributed_to"] is not None and all(g["call_graph"] == "ok" for g in groups)
+    unanswered = sum(1 for g in groups if g["call_graph"] != "ok")
+    hide_text = resolved_only and not unanswered
+    if not hide_text and rest["total"]:
+        single = rest["attributed_to"] is not None and not unanswered
         label = "Textual matches not resolved to a call" if single else "Textual matches not attributed to any definition"
+        if resolved_only:
+            label += f" (shown despite --resolved-only: the call graph cannot answer for {unanswered} definition(s))"
         lines.append(f"{label} ({rest['total']}){_left_out(rest['left_out'])}:")
         lines += [f"  {h['path']}:{h['line']}: {h['text']}" for h in rest["hits"]]
         if rest["truncated"]:
             lines.append(f"  ... {rest['truncated']} more not shown; narrow with --exclude/--under")
         lines.append("")
-    elif resolved_only and rest["total"]:
+    elif hide_text and rest["total"]:
         lines.append(f"({rest['total']} textual matches hidden by --resolved-only)")
         lines.append("")
 

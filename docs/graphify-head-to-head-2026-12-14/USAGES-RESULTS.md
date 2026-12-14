@@ -1,5 +1,7 @@
 # `aletheore usages` on the call graph: homonym benchmark (2026-12-14)
 
+<!-- cspell:ignore scip subclassing erpnext dunder -->
+
 ## Correction and current numbers (read this first)
 
 Two things made the tables below out of date, and one overstated a claim:
@@ -15,7 +17,7 @@ Two things made the tables below out of date, and one overstated a claim:
 Current master edges, references on `def` lines kept (`usages_*_current_master.json`), same 30 names per repo:
 
 | micro | FastAPI old | FastAPI resolved | FastAPI Graphify | ERPNext old | ERPNext resolved | ERPNext Graphify |
-|---|---|---|---|---|---|---|
+| --- | --- | --- | --- | --- | --- | --- |
 | precision | 8.0% | **97.2%** | 91.8% | 10.6% | **97.1%** | 95.4% |
 | recall | 96.3% | 67.7% | 31.9% | 97.8% | 82.3% | 77.1% |
 | call-recall | 97.0% | 76.6% | 36.1% | 98.3% | 85.2% | 79.9% |
@@ -52,14 +54,14 @@ With a +-2 line tolerance Aletheore's rows move by under 1 point; Graphify's rec
 Micro = summed over all definitions (weights big symbols). Median = per definition. Call-recall counts only call-shaped references.
 
 | | FastAPI micro precision | micro recall | micro call-recall | median precision | empty answers |
-|---|---|---|---|---|---|
+| --- | --- | --- | --- | --- | --- |
 | old | 6.0% | 95.1% | 95.9% | 2.3% | 0/84 |
 | **new resolved** | **93.7%** | 38.5% | 44.3% | 100% | 22/84 |
 | new all (resolved + remainder) | 6.3% | 96.8% | 97.9% | 2.7% | 1/84 |
 | Graphify | 80.2% | 36.5% | 42.1% | 100% | 15/84 |
 
 | | ERPNext micro precision | micro recall | micro call-recall | median precision | empty answers |
-|---|---|---|---|---|---|
+| --- | --- | --- | --- | --- | --- |
 | old | 10.6% | 97.8% | 98.3% | 6.4% | 8/93 |
 | **new resolved** | **97.1%** | 82.3% | 85.2% | 100% | 19/93 |
 | new all (resolved + remainder) | 17.5% | 98.1% | 98.5% | 13.0% | 10/93 |
