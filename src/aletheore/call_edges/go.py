@@ -311,6 +311,54 @@ class _Walker:
             return ("T", key, name)
         return None
 
+    def elem_ref(self, node: Node | None, f: _File | None = None):
+        """Element type of a slice, array or map type node (the value type for a map), when it is a named in-repo type."""
+        f = f or self.f
+        while node is not None and node.type in ("parenthesized_type", "pointer_type") and node.named_children:
+            node = node.named_children[0]
+        if node is None:
+            return None
+        if node.type == "map_type":
+            return self.resolve_type(node.child_by_field_name("value"), f)
+        if node.type in ("slice_type", "array_type"):
+            return self.resolve_type(node.child_by_field_name("element"), f)
+        return None
+
+    def bind_elem(self, env, name: str, elem) -> None:
+        if elem is not None and name != "_":
+            env.vars["[]" + name] = elem
+
+    def elem_of(self, expr: Node | None, env, depth: int = 0):
+        if expr is None or depth > 4:
+            return None
+        t = expr.type
+        if t == "parenthesized_expression":
+            return self.elem_of(expr.named_children[0] if expr.named_children else None, env, depth + 1)
+        if t == "identifier":
+            found, ty = env.lookup("[]" + _t(self.src, expr))
+            if found:
+                return ty
+            if env.lookup(_t(self.src, expr))[0]:
+                return None
+            v = self.f.pkg.vars.get(_t(self.src, expr))
+            return self.elem_ref(v[1], v[0]) if v and v[1] is not None and v[0] is not None else None
+        if t == "composite_literal":
+            return self.elem_ref(expr.child_by_field_name("type"))
+        if t == "call_expression":
+            fn = expr.child_by_field_name("function")
+            args = expr.child_by_field_name("arguments")
+            if fn is not None and _t(self.src, fn) in ("make", "new") and args is not None and args.named_children:
+                return self.elem_ref(args.named_children[0])
+            return None
+        if t == "selector_expression":
+            recv = self.type_of(expr.child_by_field_name("operand"), env, depth + 1)
+            if recv is None:
+                return None
+            m = self.lookup_member(recv, _t(self.src, expr.child_by_field_name("field")))
+            if m and m[0] == "field":
+                return self.elem_ref(m[1], m[2])
+        return None
+
     def _file_of(self, td: _Type) -> _File:
         return self.ctx.file_by_rel(td.rel)
 
@@ -376,8 +424,10 @@ class _Walker:
         for p in (plist.named_children if plist is not None else []):
             if p.type in ("parameter_declaration", "variadic_parameter_declaration"):
                 ty = None if p.type == "variadic_parameter_declaration" else self.resolve_type(p.child_by_field_name("type"))
+                elem = self.elem_ref(p.child_by_field_name("type")) if p.type == "parameter_declaration" else None
                 for n in p.children_by_field_name("name"):
                     env.bind(_t(self.src, n), ty)
+                    self.bind_elem(env, _t(self.src, n), elem)
 
     def visit(self, n: Node, env: "_Scope", qual: str) -> None:
         t = n.type
@@ -419,6 +469,8 @@ class _Walker:
                 elif len(rvals) == 1:
                     ty = self.tuple_type(rvals[0], i, len(lnames), env)
                 env.bind(nm, ty)
+                if len(lnames) == len(rvals):
+                    self.bind_elem(env, nm, self.elem_of(rvals[i], env))
             return
         if t == "var_spec":
             val = n.child_by_field_name("value")
@@ -436,15 +488,21 @@ class _Walker:
                 elif len(vals) == 1:
                     ty = self.tuple_type(vals[0], i, len(names), env)
                 env.bind(_t(src, nm), ty)
+                if ty_node is not None:
+                    self.bind_elem(env, _t(src, nm), self.elem_ref(ty_node))
+                elif len(vals) == len(names):
+                    self.bind_elem(env, _t(src, nm), self.elem_of(vals[i], env))
             return
         if t == "range_clause":
             right = n.child_by_field_name("right")
             if right is not None:
                 self.visit(right, env, qual)
             left = n.child_by_field_name("left")
-            for c in (left.named_children if left is not None else []):
+            lcs = list(left.named_children) if left is not None else []
+            relem = self.elem_of(right, env) if len(lcs) == 2 else None
+            for k, c in enumerate(lcs):
                 if c.type == "identifier":
-                    env.bind(_t(src, c), None)
+                    env.bind(_t(src, c), relem if k == 1 else None)
             return
         if t == "call_expression":
             self.one_call(n, qual, env, self.ctx.graph)
@@ -452,6 +510,8 @@ class _Walker:
             self.visit(c, env, qual)
 
     def tuple_type(self, expr: Node, i: int, n: int, env):
+        if expr.type == "index_expression" and i == 0 and n == 2:
+            return self.type_of(expr, env)
         if expr.type == "type_assertion_expression" and i == 0 and n == 2:
             return self.resolve_type(expr.child_by_field_name("type"))
         if expr.type == "call_expression":
@@ -483,6 +543,8 @@ class _Walker:
             return self.pkg_var_type(self.f, self.f.pkg, name, depth)
         if t == "type_assertion_expression":
             return self.resolve_type(expr.child_by_field_name("type"))
+        if t == "index_expression":
+            return self.elem_of(expr.child_by_field_name("operand"), env, depth + 1)
         if t == "selector_expression":
             operand = expr.child_by_field_name("operand")
             fld = _t(src, expr.child_by_field_name("field"))
@@ -643,6 +705,7 @@ class _Scope:
     def bind(self, name: str, ty) -> None:
         if name != "_":
             self.vars[name] = ty
+            self.vars.pop("[]" + name, None)
 
     def has_here(self, name: str) -> bool:
         return name in self.vars
