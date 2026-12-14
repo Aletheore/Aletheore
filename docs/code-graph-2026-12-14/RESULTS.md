@@ -68,3 +68,14 @@ and `change_impact` (22 targets: files and FILE:SYMBOL) and `tests-for` (15 file
 | --- | --- | --- | --- | --- |
 | FastAPI | 7,537 | identical | 22 of 22 | 15 of 15 |
 | ERPNext | 53,572 | identical | 22 of 22 | 15 of 15 |
+
+## Facts: endpoints, errors, dead code, findings (step 5, storage half)
+
+`gate_facts.py`: each section rebuilt from the index equals the scan's section, key for key. The rule is generic: a list
+field whose items all name a file becomes one fact per item (kept in the scan's order, linked to the function or class
+it sits inside); every other field stays in a small summary. A new section is one line in `facts.py`.
+
+| Repo | Endpoints | Error handling | Dead code | Secrets | Static analysis | Facts stored (linked to a symbol) |
+| --- | --- | --- | --- | --- | --- | --- |
+| FastAPI | identical | identical | identical | identical | identical (tools not run) | 3,221 (1,656) |
+| ERPNext | identical | identical | identical | identical | identical (tools not run) | 2,636 (778) |

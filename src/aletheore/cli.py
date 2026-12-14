@@ -3706,6 +3706,12 @@ def explain(
     if data["signals"]:
         owners = ", ".join(o["email"] for o in data["signals"]["owners"][:3])
         print(f"File churn: {data['signals']['churn_count']} changes" + (f"; owners: {owners}" if owners else ""))
+    if data["facts"]["total"]:
+        print(f"\nRecorded inside it ({data['facts']['total']}):")
+        for row in data["facts"]["rows"]:
+            print(f"  {row['kind'].split('.', 1)[1]}  line {row['line']}  {row['name']}".rstrip())
+        if data["facts"]["left_out"]:
+            print(f"  ... {data['facts']['left_out']} more")
     if data["note"]:
         print(f"\nNote: {data['note']}")
 
