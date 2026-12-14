@@ -13,8 +13,10 @@ from pathlib import Path
 from ..call_edges.model import CallEdge
 from .reader import ROLE_DEFINITION, ROLE_IMPORT, Document, Occurrence, ScipIndex
 
-# Constructor, Function, Method, StaticMethod, AbstractMethod, ProtocolMethod (scip.proto SymbolInformation.Kind)
-CALLABLE_KINDS = {9, 17, 26, 80, 66, 68}
+# scip.proto SymbolInformation.Kind: Constructor, Function, Method, StaticMethod, AbstractMethod, ProtocolMethod, plus the
+# per-language method kinds MethodSpecification (Go interfaces), PureVirtualMethod, TraitMethod, TypeClassMethod,
+# SingletonMethod and MethodAlias
+CALLABLE_KINDS = {9, 17, 26, 80, 66, 68, 67, 69, 70, 71, 76, 74}
 _METHOD_SUFFIX = re.compile(r"\)\.$")
 
 

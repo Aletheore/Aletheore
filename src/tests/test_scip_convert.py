@@ -103,3 +103,10 @@ def test_qualified_name_from_symbol_string():
     assert qualified_name("scip-typescript npm pkg 1.0 src/`a.ts`/Foo#bar().") == "Foo.bar"
     assert qualified_name("scip-go gomod example.com/m v1 `example.com/m/pkg`/Handle().") == "Handle"
     assert qualified_name("semanticdb maven . . com/acme/Bar#baz(+1).") == "Bar.baz"
+
+
+def test_go_interface_method_specification_is_callable(tmp_path):
+    # found on chi: a call through an interface refers to a MethodSpecification (kind 67), not a Method
+    _two_files(tmp_path)
+    r = convert_index(_a_calls_bar(bar_kind=67), tmp_path)
+    assert {(e.caller, e.callee) for e in r.edges} == {("foo", "Svc.bar")}
