@@ -14,6 +14,15 @@ from .model import CallEdge, CallGraph, source_files
 _PARSER = Parser(_g.SWIFT_LANGUAGE)
 
 
+# Standard-library collection types whose element type is the single type argument.
+_COLLECTIONS = {"Array", "Set", "ContiguousArray", "ArraySlice"}
+# Calls on a collection that give back a collection of the same element type.
+_KEEP_ELEMENTS = {"filter", "sorted", "reversed", "dropFirst", "dropLast", "prefix", "suffix", "shuffled", "lazy", "drop"}
+# Calls whose closure takes one element of the collection.
+_ELEMENT_CLOSURE = {"forEach", "map", "flatMap", "compactMap", "filter", "first", "firstIndex", "last", "lastIndex", "contains",
+                    "allSatisfy", "sorted", "min", "max", "drop", "prefix", "partition", "removeAll", "compactMap", "contains", "reduce"}
+
+
 def _t(src: bytes, n: Node) -> str:
     return src[n.start_byte:n.end_byte].decode(errors="ignore")
 
@@ -448,6 +457,10 @@ class _Walker:
                 tn = next((x for x in c.children if x.type in ("user_type", "optional_type")), None)
                 if bound is not None:
                     env.vars[_t(src, bound)] = self.resolve(_type_text(src, tn))
+                    pt = next((x for x in c.children if x.type in ("user_type", "optional_type", "array_type")), None)
+                    el = self.elem_from_node(pt)
+                    if el:
+                        env.vars["[]" + _t(src, bound)] = el
         if ty is not None:
             env.vars["self"] = ty.name
         body = n.child_by_field_name("body")
@@ -485,13 +498,23 @@ class _Walker:
                 self.visit(val, env, caller)
             if bound is not None:
                 env.vars[_t(src, bound)] = self.resolve(_type_text(src, tn)) if tn is not None else (self.type_of(val, env, 0) if val is not None else None)
+                el = self.elem_from_node(tn) if tn is not None else (self.elem_of(val, env, 0) if val is not None else None)
+                if el:
+                    env.vars["[]" + _t(src, bound)] = el
             return
         if t == "for_statement":
             item = n.child_by_field_name("item")
             if item is not None:
                 b = item.child_by_field_name("bound_identifier")
                 if b is not None:
-                    env.vars[_t(src, b)] = None
+                    seen_in = False
+                    iterable = None
+                    for x in n.children:
+                        if x.type == "in":
+                            seen_in = True
+                        elif seen_in and iterable is None and x.is_named:
+                            iterable = x
+                    env.vars[_t(src, b)] = self.elem_of(iterable, env, 0)
         if t in ("if_statement", "guard_statement"):
             bound = [c for c in n.children if c.type == "simple_identifier" and n.field_name_for_child(list(n.children).index(c)) == "bound_identifier"]
             conds = [c for c in n.children if n.field_name_for_child(list(n.children).index(c)) == "condition"]
@@ -499,11 +522,149 @@ class _Walker:
                 src_expr = conds[-1] if conds else None
                 env.vars[_t(src, b)] = self.type_of(src_expr, env, 0) if src_expr is not None and src_expr.type != "=" else None
         if t == "lambda_literal":
-            env.vars["$0"] = None
+            el = self.ctx.__dict__.get("closure_hints", {}).get(n.start_byte)
+            env.vars["$0"] = el
+            params = next((x for x in n.children if x.type == "lambda_function_type"), None)
+            plist = []
+            if params is not None:
+                lp = next((x for x in params.children if x.type == "lambda_function_type_parameters"), None)
+                plist = [x for x in (lp.named_children if lp is not None else []) if x.type == "lambda_parameter"]
+            for i, p in enumerate(plist):
+                pn = next((x for x in p.children if x.type == "simple_identifier"), None)
+                pt = next((x for x in p.children if x.type in ("user_type", "optional_type")), None)
+                if pn is not None:
+                    declared = self.resolve(_type_text(src, pt)) if pt is not None else None
+                    env.vars[_t(src, pn)] = declared or (el if len(plist) == 1 else None)
+        if t == "switch_statement":
+            self.visit_switch(n, env, caller)
+            return
         if t == "call_expression":
             self.one_call(n, env, caller)
+            self.closure_hints(n, env)
         for c in n.children:
             self.visit(c, env, caller)
+
+    # ---------- element types of collections ----------
+    def elem_from_node(self, node: Node | None, f: _File | None = None, chain=None) -> str | None:
+        """`[Opt]`, `Set<Opt>`, `Array<Opt>?` -> the element type, when it is a type of this repository."""
+        f = f or self.f
+        while node is not None and node.type == "optional_type":
+            node = node.child_by_field_name("wrapped") or (node.named_children[0] if node.named_children else None)
+        if node is None:
+            return None
+        inner = None
+        if node.type == "array_type":
+            inner = next((x for x in node.named_children if x.type in ("user_type", "optional_type")), None)
+        elif node.type == "user_type":
+            ids = [x for x in node.children if x.type == "type_identifier"]
+            ta = next((x for x in node.children if x.type == "type_arguments"), None)
+            if ids and _t(f.src, ids[-1]) in _COLLECTIONS and ta is not None and len(ta.named_children) == 1:
+                inner = ta.named_children[0]
+        if inner is None:
+            return None
+        r = _Walker(self.ctx, f).resolve(_type_text(f.src, inner), self.chain if chain is None else chain)
+        return r if r in self.ctx.types else None
+
+    def prop_elem(self, tname: str, name: str, depth: int = 0) -> str | None:
+        ty = self.ctx.types.get(tname)
+        if ty is None or depth > 5:
+            return None
+        if name in ty.props:
+            tn, val, f = ty.props[name]
+            return self.elem_from_node(tn, f, self.chain_of(ty)) if tn is not None else None
+        for b in self.bases_of(ty):
+            r = self.prop_elem(b, name, depth + 1)
+            if r:
+                return r
+        return None
+
+    def elem_of(self, e: Node | None, env: _Scope, depth: int = 0) -> str | None:
+        if e is None or depth > 6:
+            return None
+        t = e.type
+        src = self.src
+        if t in ("postfix_expression", "parenthesized_expression", "tuple_expression"):
+            inner = e.child_by_field_name("target") or (e.named_children[0] if len(e.named_children) == 1 else None)
+            return self.elem_of(inner, env, depth + 1)
+        if t == "simple_identifier":
+            n = _t(src, e)
+            found, v = env.lookup("[]" + n)
+            if found:
+                return v
+            if env.lookup(n)[0]:
+                return None
+            for ty in reversed(self.chain):
+                r = self.prop_elem(ty.name, n)
+                if r:
+                    return r
+                if n in ty.props or self.unknown_base(ty):
+                    return None
+            return None
+        if t == "navigation_expression":
+            tgt = e.child_by_field_name("target")
+            suf = e.child_by_field_name("suffix")
+            sname = suf.child_by_field_name("suffix") if suf is not None else None
+            if tgt is None or sname is None:
+                return None
+            rt = self.type_of(tgt, env, depth + 1)
+            return self.prop_elem(rt, _t(src, sname)) if rt else None
+        if t == "call_expression":
+            c0 = e.children[0] if e.children else None
+            if c0 is not None and c0.type == "navigation_expression":
+                tgt = c0.child_by_field_name("target")
+                suf = c0.child_by_field_name("suffix")
+                sname = suf.child_by_field_name("suffix") if suf is not None else None
+                if sname is not None and _t(src, sname) in _KEEP_ELEMENTS and tgt is not None:
+                    return self.elem_of(tgt, env, depth + 1)
+            tgt = self.callee(e, env, depth + 1)
+            if tgt is not None and tgt.ret is not None:
+                ow = self.ctx.types.get(tgt.owner) if tgt.owner else None
+                return self.elem_from_node(tgt.ret, tgt.file, self.chain_of(ow) if ow else [])
+        return None
+
+    def closure_hints(self, call: Node, env: _Scope) -> None:
+        """A closure handed to a collection function sees one element: `$0`, or its one named parameter."""
+        c0 = call.children[0] if call.children else None
+        if c0 is None or c0.type != "navigation_expression":
+            return
+        tgt = c0.child_by_field_name("target")
+        suf = c0.child_by_field_name("suffix")
+        sname = suf.child_by_field_name("suffix") if suf is not None else None
+        if tgt is None or sname is None or _t(self.src, sname) not in _ELEMENT_CLOSURE:
+            return
+        el = self.elem_of(tgt, env, 0)
+        if not el:
+            return
+        hints = self.ctx.__dict__.setdefault("closure_hints", {})
+        stack = [x for x in call.children if x.type in ("call_suffix", "value_arguments")]
+        while stack:
+            x = stack.pop()
+            if x.type == "lambda_literal":
+                hints[x.start_byte] = el
+            elif x.type in ("call_suffix", "value_arguments", "value_argument"):
+                stack.extend(x.named_children)
+
+    def visit_switch(self, n: Node, env: _Scope, caller: str) -> None:
+        """`case let d as Bar:` and `case is Bar:` type the bound name or the switched identifier inside the case."""
+        subject = next((x for x in n.children if x.type == "simple_identifier"), None)
+        subject_name = _t(self.src, subject) if subject is not None else None
+        for x in n.children:
+            if x.type != "switch_entry":
+                self.visit(x, env, caller)
+                continue
+            inner = env.child()
+            pat = next((y for y in x.children if y.type == "switch_pattern"), None)
+            p = next((y for y in pat.children if y.type == "pattern"), None) if pat is not None else None
+            if p is not None:
+                ty = next((y for y in p.children if y.type in ("user_type", "optional_type")), None)
+                r = self.resolve(_type_text(self.src, ty)) if ty is not None else None
+                if r in self.ctx.types:
+                    bound = next((y for y in p.children if y.type == "pattern"), None)
+                    if bound is not None:
+                        inner.vars[_t(self.src, bound).replace("let ", "").replace("var ", "").strip()] = r
+                    elif subject_name and any(y.type == "is" for y in p.children):
+                        inner.vars[subject_name] = r
+            self.visit(x, inner, caller)
 
     # ---------- typing ----------
     def type_of(self, e: Node | None, env: _Scope, depth: int = 0) -> str | None:
@@ -514,6 +675,12 @@ class _Walker:
         if t in ("postfix_expression", "parenthesized_expression", "await_expression", "try_expression"):
             inner = e.child_by_field_name("target") or (e.named_children[0] if e.named_children else None)
             return self.type_of(inner, env, depth + 1)
+        if t == "tuple_expression" and len(e.named_children) == 1:
+            return self.type_of(e.named_children[0], env, depth + 1)
+        if t == "as_expression":
+            ty = next((x for x in e.children if x.type in ("user_type", "optional_type")), None)
+            r = self.resolve(_type_text(src, ty))
+            return r if r in self.ctx.types else None
         if t == "self_expression":
             found, v = env.lookup("self")
             return v if found else (self.chain[-1].name if self.chain else None)

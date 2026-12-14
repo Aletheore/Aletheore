@@ -75,3 +75,45 @@ def test_a_trailing_closure_fills_the_next_parameter(tmp_path):
         "A.swift": "struct R {\n    func append(_ closure: @escaping () -> Void) {}\n    func run(label: String = \"\", work: () -> Void) {}\n    func go() {\n        append { }\n        run { }\n        run(label: \"a\") { }\n    }\n}\n",
     })
     assert {(e.callee, e.callee_line) for e in g.edges if e.caller == "R.go"} == {("R.append", 2), ("R.run", 3)}
+
+
+_SWIFT_HOLDER = """struct Opt {
+    func go() {}
+}
+
+struct Bar {
+    func b() {}
+}
+
+struct H {
+    var opts: [Opt]
+%s
+}
+"""
+
+
+def _swift_callers(tmp_path, body: str, callee: str) -> list[str]:
+    g = _graph(tmp_path, {"A.swift": _SWIFT_HOLDER % body})
+    return sorted(e.caller for e in g.edges if e.callee == callee)
+
+
+def test_a_closure_over_a_collection_types_its_element(tmp_path):
+    body = (
+        "    func a() { opts.forEach { $0.go() } }\n"
+        "    func b(xs: Set<Opt>) { xs.filter { _ in true }.map { x in x.go() } }\n"
+        "    func c(xs: [Opt]) { xs.map { (x: Opt) in x.go() } }"
+    )
+    assert _swift_callers(tmp_path, body, "Opt.go") == ["H.a", "H.b", "H.c"]
+
+
+def test_a_for_in_variable_takes_the_element_type(tmp_path):
+    assert _swift_callers(tmp_path, "    func a() { for o in opts { o.go() } }", "Opt.go") == ["H.a"]
+
+
+def test_casts_and_switch_patterns_type_their_receiver(tmp_path):
+    body = (
+        "    func a(v: Any) { if let x = v as? Bar { x.b() } }\n"
+        "    func b(v: Any) { (v as! Bar).b() }\n"
+        "    func c(v: Any) {\n        switch v {\n        case let z as Bar: z.b()\n        default: break\n        }\n    }"
+    )
+    assert _swift_callers(tmp_path, body, "Bar.b") == ["H.a", "H.b", "H.c"]
