@@ -23,5 +23,10 @@ ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     ALETHEORE_MCP_WATCH=0
 
+# The server talks over stdio and opens no port, so the health check confirms the
+# installed package still imports rather than probing a live endpoint.
+HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \
+  CMD ["python", "-c", "import aletheore"]
+
 ENTRYPOINT ["aletheore", "mcp"]
 CMD ["/workspace"]
