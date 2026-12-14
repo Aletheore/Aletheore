@@ -3584,12 +3584,18 @@ def tests_for(
     )
 )
 def usages(
-    symbol: str = typer.Argument(..., help="function or class name exactly as it appears in the scan"),
+    symbol: str = typer.Argument(
+        ..., help="function or class name as it appears in the scan; FILE:NAME or Class.method picks one definition"
+    ),
     path: str = typer.Argument(".", help="repository path"),
     exclude: list[str] = typer.Option(
         [], "--exclude", help="leave out hits under a directory with this exact name, or in this exact file name; repeatable"
     ),
     under: list[str] = typer.Option([], "--under", help="only show hits below this directory; repeatable"),
+    resolved_only: bool = typer.Option(
+        False, "--resolved-only",
+        help="list only the call sites the call graph resolved, not the textual matches (a definition the call graph cannot answer keeps its textual matches)",
+    ),
     as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON instead of the text report"),
     path_option: Optional[str] = _PATH_OPTION,
 ) -> None:
@@ -3602,7 +3608,7 @@ def usages(
         if as_json:
             typer.echo(json.dumps(usages_data(evidence, repo, symbol, exclude, under), ensure_ascii=False))
         else:
-            print(usages_report(evidence, repo, symbol, exclude, under))
+            print(usages_report(evidence, repo, symbol, exclude, under, resolved_only))
     except UsagesError as exc:
         print(f"error: {exc}", file=sys.stderr)
         raise typer.Exit(code=1)
