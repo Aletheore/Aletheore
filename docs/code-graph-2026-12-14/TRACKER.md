@@ -24,13 +24,14 @@ on FastAPI and ERPNext (results folders next to this file).
 | Item | Branch | State |
 | --- | --- | --- |
 | `usages` reads the index (step 1) | PR 1668, stacked on 1667 | gate passed: 50 of 50 sampled names identical on FastAPI and ERPNext |
-| Import edges in the index; `dependents` and the import walk of `tests-for` read them (step 2) | feat/imports-on-index, stacked on 1668 | gate passed: modules, dependency graph, 30 `dependents` and 30 `tests-for` answers identical on both repos; PR open |
+| Import edges in the index (PR 1669); `dependents` and the import walk of `tests-for` read them (step 2) | feat/imports-on-index, stacked on 1668 | gate passed: modules, dependency graph, 30 `dependents` and 30 `tests-for` answers identical on both repos |
+| `impact` and `tests-for` read call edges from the index (step 3) | feat/calls-on-index, stacked on 1669 | gate passed: rebuilt call-graph section identical to `air.json`'s; 22 `impact` and 15 `tests-for` answers identical on both repos; PR open |
 
 ## Next, in order
 
 1. ~~`usages` onto the index~~ done on its branch; becomes Done when merged. The index is used only when it was written by the same scan as the evidence; `ALETHEORE_NO_CODE_GRAPH_READS=1` forces `air.json`.
 2. ~~Import edges in the index; `dependents` and the `tests-for` import walk onto it~~ done on its branch. Still on `air.json`: `tests-for`'s call-graph reachability, cycles, architecture clusters and layer violations (computed in the scan from the same import data).
-3. Change impact (`impact`) onto the index.
+3. ~~Change impact and `tests-for` call reachability onto the index~~ done on its branch. Still on `air.json`: the MCP server's own evidence reader, `map_detail` (dashboard map), `query` and other commands that read modules directly.
 4. C edge kinds: base classes, type annotations, `isinstance`, value references (about 25 to 40% more links).
 5. Other evidence as nodes and edges: endpoints (route to handler), error raise and handle sites, dead-code flags,
    security findings by file and line, runtime-error frames, schema tables. Each lands in the coverage register first.

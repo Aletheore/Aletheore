@@ -52,6 +52,7 @@ class CodeGraphStore(Protocol):
     def counts(self) -> dict: ...
     def call_graph_summary(self) -> dict: ...
     def import_graph(self) -> dict[str, dict]: ...
+    def call_graph_section(self) -> dict | None: ...
     def call_edges_into_files(self, paths: list[str]) -> list[dict]: ...
     def snapshot(self): ...
     def close(self) -> None: ...
@@ -223,6 +224,29 @@ class SQLiteCodeGraphStore:
         for v in out.values():
             v["imported_by"].sort()
         return out
+
+    def call_graph_section(self) -> dict | None:
+        """The call-graph section as `air.json` stores it (file table and edge rows, in the same order), from every stored
+        edge; None when the index holds no call-graph summary (the scan skipped call edges)."""
+        summary = self.call_graph_summary()
+        if not summary.get("checked"):
+            return None
+        section = {k: v for k, v in summary.items() if k != "air_json_truncated"}
+        files: list[str] = []
+        index: dict[str, int] = {}
+
+        def fid(name: str) -> int:
+            if name not in index:
+                index[name] = len(files)
+                files.append(name)
+            return index[name]
+
+        conf = {"resolved": 0, "inferred": 1, "exact": 2}
+        edges = [[fid(r[0]), r[1], r[2], fid(r[3]), r[4], r[5], conf.get(r[6], 1)] for r in self._conn.execute(
+            "SELECT src_path, src_name, line, dst_path, dst_name, dst_line, confidence FROM code_edges WHERE kind = 'calls' "
+            "ORDER BY src_path, line, col, dst_path, dst_line")]
+        section["files"], section["edges"] = files, edges
+        return section
 
     def call_graph_summary(self) -> dict:
         m = self.meta()
