@@ -178,7 +178,7 @@ def cycles_data(
     else:
         freshness = "stale" if changed else "fresh"
     data: dict = {
-        "count": len(groups),
+        "count": len(shown) if scoped else len(groups),
         "cycles": shown,
         "example_chains": [_example_cycle(adj, g) for g in shown],
         "truncated": 0 if scoped else len(groups) - len(shown),
@@ -187,6 +187,7 @@ def cycles_data(
         "changed_since_scan": changed,
     }
     if scoped:
+        data["repo_count"] = len(groups)
         data["in_scope"] = sorted({p for g in groups for p in g if _scoped(p, exclude, under)})
         data["scope"] = {"exclude": exclude, "under": under}
     return data
