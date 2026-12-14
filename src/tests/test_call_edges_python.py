@@ -138,3 +138,39 @@ def test_ignored_paths_are_scoped_to_one_build_and_restored_afterwards(tmp_path)
     graph = build_call_graph(tmp_path, ["python"], ignored_paths=["skip/"])
     assert {e.caller_file for e in graph.edges} == {"keep.py"}
     assert model.IGNORED_PATHS.get() is None
+
+
+def test_calls_in_parameter_defaults_and_annotations_are_edges(tmp_path):
+    import pathlib
+    from aletheore.call_edges import build_call_graph
+    for k, v in {
+        "typer/__init__.py": "from .params import Argument as Argument\n",
+        "typer/params.py": "def Argument(*a, **k): pass\n",
+        "docs/t.py": "import typer\nfrom typing import Annotated\n\ndef main(name: Annotated[str, typer.Argument()] = typer.Argument('x'), k=typer.Argument(1)):\n    pass\n",
+    }.items():
+        p = pathlib.Path(tmp_path) / k
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(v)
+    g = build_call_graph(tmp_path, ["python"])
+    assert [(e.caller, e.callee) for e in g.edges] == [("main", "Argument")] * 3
+
+
+def test_calling_a_constructor_given_callable_attribute_links_to_its_assignment(tmp_path):
+    from aletheore.call_edges import build_call_graph
+    (tmp_path / "i.py").write_text("class Impl:\n    def __init__(self, function, n):\n        self.function = function\n        self.n = n\n")
+    (tmp_path / "m.py").write_text("from i import Impl\n\ndef run(hook_impl: Impl, x):\n    return hook_impl.function(x)\n")
+    g = build_call_graph(tmp_path, ["python"])
+    assert [(e.callee, e.callee_line) for e in g.edges] == [("Impl.function", 3)]
+
+
+def test_loop_variables_take_the_element_class_of_an_annotated_iterable(tmp_path):
+    from aletheore.call_edges import build_call_graph
+    (tmp_path / "c.py").write_text(
+        "class Impl:\n    def run(self):\n        pass\n\n\nclass Mgr:\n    items: list[Impl]\n\n    def impls(self) -> list[Impl]:\n        return []\n"
+    )
+    (tmp_path / "m.py").write_text(
+        "from typing import Sequence\nfrom c import Impl, Mgr\n\n\ndef a(xs: Sequence[Impl]):\n    for i in reversed(xs):\n        i.run()\n\n\n"
+        "def b(m: Mgr):\n    hs = m.impls()\n    for h in hs:\n        h.run()\n    for j in m.items:\n        j.run()\n"
+    )
+    g = build_call_graph(tmp_path, ["python"])
+    assert sorted(e.line for e in g.edges if e.callee == "Impl.run") == [7, 13, 15]

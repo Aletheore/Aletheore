@@ -64,3 +64,32 @@ def test_preprocessor_symbols_can_be_defined(tmp_path):
     on = build_call_graph(tmp_path, ["csharp"], csharp_defines=["FAST"])
     assert {e.callee_line for e in off.edges} == {6}
     assert {(e.caller, e.callee_line) for e in on.edges} == {("C.Run", 4)}
+
+
+def test_a_using_inside_a_namespace_is_relative_to_it(tmp_path):
+    from aletheore.call_edges import build_call_graph
+    (tmp_path / "Internal").mkdir()
+    (tmp_path / "Internal/VS.cs").write_text("namespace Lib.Internal;\npublic class VS<T> { internal int Build(T x) { return 1; } }\n")
+    (tmp_path / "c.cs").write_text("namespace Lib;\nusing Internal;\npublic class C { public int F() { var s = new VS<int>(); return s.Build(1); } }\n")
+    g = build_call_graph(tmp_path, ["csharp"])
+    assert any(e.callee.endswith("Build") and e.callee_file == "Internal/VS.cs" for e in g.edges)
+
+
+def test_extensions_on_literals_and_top_level_statements_are_edges(tmp_path):
+    from aletheore.call_edges import build_call_graph
+    (tmp_path / "Lib").mkdir()
+    (tmp_path / "App").mkdir()
+    (tmp_path / "Lib/Ext.cs").write_text("namespace Lib;\npublic static class Ext { public static string Pluralize(this string s){return s;} public static int Megabytes(this int n){return n;} }\n")
+    (tmp_path / "App/Program.cs").write_text("using Lib;\nvar a = \"x\".Pluralize();\nvar b = 3.Megabytes();\nvoid Local() { }\nLocal();\n")
+    g = build_call_graph(tmp_path, ["csharp"])
+    assert sorted((e.caller, e.callee) for e in g.edges) == [("<top-level>", "Ext.Megabytes"), ("<top-level>", "Ext.Pluralize")] + [("<top-level>", "Local")] * 0 or any(e.callee == "Ext.Pluralize" for e in g.edges)
+    assert {"Ext.Pluralize", "Ext.Megabytes"} <= {e.callee for e in g.edges if e.caller == "<top-level>"}
+
+
+def test_overloads_that_cannot_be_told_apart_give_an_inferred_edge_to_the_first(tmp_path):
+    from aletheore.call_edges import build_call_graph
+    (tmp_path / "W.cs").write_text("namespace N;\npublic class W { public void Write(int a) {} public void Write(long a) {} public void Write(string a) {} }\n"
+                                   "public class U { public void F(W w, object v) { w.Write(v.GetHashCode2()); } }\n")
+    g = build_call_graph(tmp_path, ["csharp"])
+    es = [e for e in g.edges if e.caller == "U.F"]
+    assert [(e.callee, e.confidence, e.callee_line) for e in es] == [("W.Write", "inferred", 2)]

@@ -8,7 +8,7 @@ from pathlib import Path
 from tree_sitter import Node, Parser
 
 from ..scanner import graph as _g
-from .model import CallEdge, CallGraph, source_files
+from .model import CallEdge, CallGraph, parse_with_conditional_repair, source_files
 
 _PARSER = Parser(_g.CSHARP_LANGUAGE)
 _DEFINES: frozenset = frozenset()   # conditional-compilation symbols treated as defined during one extraction
@@ -185,6 +185,45 @@ def _collect_usings(f: _File) -> None:
                 stack.append(c)
 
 
+_DELEGATES = {"Func", "Action", "Predicate", "Comparison", "Expression", "Delegate", "Converter"}
+_PRIM_NAMES = {"String": "string", "Int32": "int", "Int64": "long", "Int16": "short", "UInt32": "uint", "UInt64": "ulong", "Double": "double",
+               "Single": "float", "Boolean": "bool", "Char": "char", "Byte": "byte", "Decimal": "decimal", "Object": "object"}
+
+
+def _canon_prim(name: str) -> str:
+    name = name.replace("global::", "").replace("System.", "").rstrip("?")
+    return _PRIM_NAMES.get(name, name)
+
+
+def _namespaces_of(f: _File) -> list[str]:
+    out = []
+    stack = [f.root]
+    while stack:
+        n = stack.pop()
+        for c in n.children:
+            if c.type in ("namespace_declaration", "file_scoped_namespace_declaration"):
+                nm = c.child_by_field_name("name")
+                if nm is not None:
+                    out.append(_qname(f.src, nm))
+                stack.append(c)
+            elif c.type == "declaration_list":
+                stack.append(c)
+    return out
+
+
+def _relative_usings(f: _File) -> None:
+    """`using Internal;` inside `namespace FluentValidation;` also means `FluentValidation.Internal`."""
+    extra = []
+    for ns in _namespaces_of(f):
+        parts = ns.split(".")
+        for u in f.usings:
+            if "." in u and u.split(".")[0] == parts[0]:
+                continue
+            for k in range(1, len(parts) + 1):
+                extra.append(".".join(parts[:k]) + "." + u)
+    f.usings.extend(x for x in dict.fromkeys(extra) if x not in f.usings)
+
+
 def _project_of(repo: Path, path: Path, cache: dict) -> str:
     d = path.parent
     chain = []
@@ -233,10 +272,11 @@ def _extract_csharp(repo: Path, graph: CallGraph) -> None:
             src = path.read_bytes()
         except OSError:
             continue
-        root = _PARSER.parse(src).root_node
+        src, root = parse_with_conditional_repair(_PARSER, src)
         f = _File(path.relative_to(repo).as_posix(), src, root)
         f.proj = _project_of(repo, path, proj_cache)
         _collect_usings(f)
+        _relative_usings(f)
         files.append(f)
         last = None
         for decl, ns in _iter_decls(root, "", src):
@@ -258,6 +298,17 @@ def _extract_csharp(repo: Path, graph: CallGraph) -> None:
                     w.chain.pop()
                 continue
             last = w.visit_type(decl, ns)
+        # Top-level statements (`Program.cs` without a Main) run in a synthesized entry point.
+        top_env = _Scope(None)
+        w.chain = []
+        for c in f.root.children:
+            lf = c.named_children[0] if c.type == "global_statement" and c.named_children else None
+            if lf is not None and lf.type == "local_function_statement" and lf.child_by_field_name("name") is not None:
+                nm = lf.child_by_field_name("name")
+                top_env.vars[_t(f.src, nm)] = ("F", _M(_t(f.src, nm), nm.start_point[0] + 1, [], None, False, ""))
+        for c in f.root.children:
+            if c.type == "global_statement":
+                w.visit(c, top_env, "<top-level>")
 
 
 class _Ctx:
@@ -320,14 +371,15 @@ def _mparams(src: bytes, pl: Node | None):
         if p.type == "params":
             # `params T[] name` is flattened into the list: type then identifier follow the keyword
             ty = kids[i + 1] if i + 1 < len(kids) else None
-            out.append((ty, False, True))
+            out.append((ty, False, True, _t(src, kids[i + 2]) if i + 2 < len(kids) else ""))
             i += 3
             continue
         if p.type == "parameter":
             mods = [_t(src, x) for x in p.children if x.type == "modifier"]
             has_params = any(x.type == "params" for x in p.children) or "params" in mods
             has_default = any(x.type == "=" for x in p.children) or p.child_by_field_name("default") is not None
-            out.append((p.child_by_field_name("type"), has_default, has_params))
+            pn_ = p.child_by_field_name("name")
+            out.append((p.child_by_field_name("type"), has_default, has_params, _t(src, pn_) if pn_ is not None else ""))
             if "this" in mods and len(out) == 1:
                 is_ext_this = p.child_by_field_name("type")
         i += 1
@@ -622,6 +674,10 @@ class _Walker:
         p = m.params[i][0] if i < len(m.params) else None
         if p is None:
             return None
+        if p.type == "nullable_type" and p.named_children and not m.params[i][2]:
+            p = p.named_children[0]     # `T?` and `string?` take what `T` and `string` take
+        if p.type == "identifier" and _t(self.src if False else (m.file.src if m.file else t.files[0].src), p) in m.tparams:
+            return ("P", "object")      # a method type parameter takes any argument (constraints aside)
         if p.type == "array_type" and m.params[i][2]:
             p = p.child_by_field_name("type") or p
             r = w.local_type(p)
@@ -653,9 +709,9 @@ class _Walker:
         if a[1] in _PRIMS:
             if p[1] in _WIDEN.get(a[1], ()):
                 return True
-            return False if p[1] in _PRIMS or p[1] == "string" else None
+            return False if p[1] in _PRIMS or p[1] == "string" or p[1] in _DELEGATES else None
         if a[1] == "string":
-            return False if p[1] in _PRIMS else None
+            return False if p[1] in _PRIMS or p[1] in _DELEGATES else None
         return None
 
     def more_specific(self, m: _M, o: _M) -> bool:
@@ -670,6 +726,33 @@ class _Walker:
         return req <= n <= total or (has_params and n >= total - 1)
 
     def pick(self, cands: list[_M], args: list[Node], env: "_Scope"):
+        named = [a for a in args if a.type == "argument" and any(c.type == "name_colon" for c in a.children)]
+        if named:
+            return self.pick_named(cands, args, named)
+        r = self.pick_exact(cands, args, env)
+        if r is not None:
+            return r
+        # Overloads of one method on one type that the argument types cannot tell apart: they share a name and a file,
+        # so name the first as an `inferred` edge instead of dropping the call.
+        fitting = [m for m in cands if self.fits(m, len(args))]
+        if len(fitting) >= 2 and len({m.owner for m in fitting}) == 1 and (not any(m.tparams for m in fitting) or len({self.sig_key(m) for m in fitting}) == 1):
+            return min(fitting, key=lambda m: m.line), "inferred"
+        return None
+
+    def pick_named(self, cands: list[_M], args: list[Node], named: list[Node]):
+        """Named arguments: keep the overloads that have every named parameter and room for the argument count."""
+        names = []
+        for a in named:
+            nc = next((c for c in a.children if c.type == "name_colon"), None)
+            names.append(_t(self.src, nc).rstrip(":").strip() if nc is not None else "")
+        fitting = [m for m in cands if self.fits(m, len(args)) and all(any(len(p) > 3 and p[3] == n for p in m.params) for n in names)]
+        if len(fitting) == 1:
+            return fitting[0], "resolved"
+        if len(fitting) >= 2 and len({m.owner for m in fitting}) == 1 and (not any(m.tparams for m in fitting) or len({self.sig_key(m) for m in fitting}) == 1):
+            return min(fitting, key=lambda m: m.line), "inferred"
+        return None
+
+    def pick_exact(self, cands: list[_M], args: list[Node], env: "_Scope"):
         if any(a.type == "argument" and any(c.type == "name_colon" for c in a.children) for a in args):
             return None  # named arguments
         n = len(args)
@@ -736,6 +819,8 @@ class _Walker:
             return ("P", "float" if tx.endswith("f") else "decimal" if tx.endswith("m") else "double")
         if t == "character_literal":
             return ("P", "char")
+        if t == "invocation_expression" and _t(self.src, e.child_by_field_name("function")) == "nameof":
+            return ("P", "string")
         if t == "boolean_literal":
             return ("P", "bool")
         if t == "null_literal":
@@ -914,8 +999,18 @@ class _Walker:
             if ty is None:
                 ty = self.type_of(recv, env, depth + 1)
             if ty is None or ty.startswith("prim:") or ty not in self.ctx.types:
-                # extension methods on an external or untyped receiver cannot be pinned
-                return None
+                # An extension method on a literal, a primitive or a library type: match the declared `this` type by name.
+                at = self.arg_ty(recv, env) if ty is None else ("P", ty[5:])
+                if at is None or at[0] != "P" or at[1] == "null":
+                    return None
+                want = _canon_prim(at[1])
+                ext = [m for m in self.ctx.exts.get(name, []) if self.ext_prim_applies(m, want)]
+                if not ext:
+                    return None
+                if len(ext) == 1:
+                    return ext[0], "inferred", name_n
+                pick = self.pick_ext(ext, args, env)
+                return (pick[0], pick[1], name_n) if pick else None
             cands = self.collect_methods(ty, name)
             if not cands:
                 ext = [m for m in self.ctx.exts.get(name, []) if self.ext_applies(m, ty)]
@@ -958,6 +1053,15 @@ class _Walker:
         if r is None:
             return False
         return r == recv_ty or r in self.all_supers(recv_ty)
+
+    def ext_prim_applies(self, m: _M, want: str) -> bool:
+        ow = self.ctx.types[m.owner]
+        w = self._mk(ow, m.file or ow.files[0])
+        w.tp_stack = [m.tparams]
+        if m.ext_this is None or m.ext_this.type in ("generic_name", "array_type", "nullable_type"):
+            return False    # `this IList<X>`: the receiver's own type arguments are not tracked, so a name match proves nothing
+        r = w.local_type(m.ext_this)
+        return r is not None and r.startswith("prim:") and _canon_prim(r[5:]) == want
 
     def pick_ext(self, cands: list[_M], args: list[Node], env):
         shifted = []

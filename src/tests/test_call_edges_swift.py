@@ -47,3 +47,131 @@ def test_subscripts_and_local_closures_are_not_calls(tmp_path):
         "A.swift": "struct S {\n    var attributes: [String: Int] = [:]\n    func attributes() -> Int { 1 }\n    func run(go: () -> Void) {\n        _ = attributes[\"a\"]\n        go()\n    }\n}\n",
     })
     assert not any(e.caller == "S.run" for e in g.edges)
+
+
+def test_a_call_that_leaves_out_defaulted_parameters_resolves(tmp_path):
+    g = _graph(tmp_path, {
+        "A.swift": "struct S {\n    func a(x: Int = 1, y: Int) {}\n    func b() { a(y: 2) }\n}\n\nfunc use(_ s: S) {\n    s.a(y: 1)\n}\n",
+    })
+    assert {e.caller for e in g.edges if e.callee == "S.a"} == {"S.b", "use"}
+
+
+def test_a_static_function_from_a_protocol_extension_with_a_defaulted_parameter_resolves(tmp_path):
+    g = _graph(tmp_path, {
+        "A.swift": "protocol P {}\n\nextension P {\n    static func make(_ a: [String]? = nil) -> Self { fatalError() }\n}\n\nstruct S: P {}\n\nfunc use() {\n    _ = S.make()\n}\n",
+    })
+    assert ("use", "P.make") in {(e.caller, e.callee) for e in g.edges}
+
+
+def test_an_enum_case_with_a_payload_is_called_like_a_static_function(tmp_path):
+    g = _graph(tmp_path, {
+        "A.swift": "enum E: Error {\n    case bad(String? = nil)\n    case plain\n    case coded(code: Int, msg: String = \"\")\n}\n\nfunc use() throws {\n    _ = E.coded(code: 1)\n    throw E.bad(\"x\")\n}\n",
+    })
+    assert {(e.callee, e.callee_line) for e in g.edges if e.caller == "use"} == {("E.bad", 2), ("E.coded", 4)}
+
+
+def test_a_trailing_closure_fills_the_next_parameter(tmp_path):
+    g = _graph(tmp_path, {
+        "A.swift": "struct R {\n    func append(_ closure: @escaping () -> Void) {}\n    func run(label: String = \"\", work: () -> Void) {}\n    func go() {\n        append { }\n        run { }\n        run(label: \"a\") { }\n    }\n}\n",
+    })
+    assert {(e.callee, e.callee_line) for e in g.edges if e.caller == "R.go"} == {("R.append", 2), ("R.run", 3)}
+
+
+_SWIFT_HOLDER = """struct Opt {
+    func go() {}
+}
+
+struct Bar {
+    func b() {}
+}
+
+struct H {
+    var opts: [Opt]
+%s
+}
+"""
+
+
+def _swift_callers(tmp_path, body: str, callee: str) -> list[str]:
+    g = _graph(tmp_path, {"A.swift": _SWIFT_HOLDER % body})
+    return sorted(e.caller for e in g.edges if e.callee == callee)
+
+
+def test_a_closure_over_a_collection_types_its_element(tmp_path):
+    body = (
+        "    func a() { opts.forEach { $0.go() } }\n"
+        "    func b(xs: Set<Opt>) { xs.filter { _ in true }.map { x in x.go() } }\n"
+        "    func c(xs: [Opt]) { xs.map { (x: Opt) in x.go() } }"
+    )
+    assert _swift_callers(tmp_path, body, "Opt.go") == ["H.a", "H.b", "H.c"]
+
+
+def test_a_for_in_variable_takes_the_element_type(tmp_path):
+    assert _swift_callers(tmp_path, "    func a() { for o in opts { o.go() } }", "Opt.go") == ["H.a"]
+
+
+def test_casts_and_switch_patterns_type_their_receiver(tmp_path):
+    body = (
+        "    func a(v: Any) { if let x = v as? Bar { x.b() } }\n"
+        "    func b(v: Any) { (v as! Bar).b() }\n"
+        "    func c(v: Any) {\n        switch v {\n        case let z as Bar: z.b()\n        default: break\n        }\n    }"
+    )
+    assert _swift_callers(tmp_path, body, "Bar.b") == ["H.a", "H.b", "H.c"]
+
+
+def test_subscript_accessors_super_calls_and_overloads(tmp_path):
+    g = _graph(tmp_path, {"A.swift": (
+        "class Base {\n    init(id: Int) {}\n    func cancel() {}\n}\n"
+        "final class K: Base {\n"
+        "    func set(_ v: String, key: String) {}\n"
+        "    func set(_ v: Data, key: String) {}\n"
+        "    func info(_ m: String, metadata: [String: String]? = nil) {}\n"
+        "    func info(_ m: String, metadata: Int? = nil) {}\n"
+        "    override init(id: Int) {\n        super.init(id: id)\n    }\n"
+        "    override func cancel() {\n        super.cancel()\n        info(\"x\")\n    }\n"
+        "    subscript(data key: String) -> Data? {\n"
+        "        set {\n            if let value = newValue {\n                set(value, key: key)\n            }\n        }\n    }\n"
+        "}\n"
+    )})
+    got = sorted((e.caller, e.callee, e.callee_line, e.confidence) for e in g.edges)
+    assert ("K.init", "Base.init", 2, "resolved") in got
+    assert ("K.cancel", "Base.cancel", 3, "resolved") in got
+    assert ("K.cancel", "K.info", 8, "inferred") in got
+    assert ("K.subscript", "K.set", 7, "resolved") in got
+
+
+def test_method_declared_only_in_a_library_type_extension_links_for_untyped_receivers(tmp_path):
+    g = _graph(tmp_path, {
+        "E.swift": "extension String {\n    func hangingIndent(by n: Int) -> String { self }\n}\n",
+        "U.swift": "func f(_ x: Int) {\n    let s = String(x)\n    let t = [s].joined().hangingIndent(by: 2)\n}\n",
+    })
+    assert [(e.callee, e.confidence) for e in g.edges] == [("String.hangingIndent", "inferred")]
+
+
+def test_existential_and_parenthesised_optional_types_resolve(tmp_path):
+    g = _graph(tmp_path, {"A.swift": (
+        "protocol Mon {\n    func ev(_ r: Int)\n}\n"
+        "class R {\n    let m: (any Mon)?\n    let n: any Mon\n    init(a: any Mon) {\n        m = a\n        n = a\n    }\n"
+        "    func go(_ p: any Mon) {\n        m?.ev(1)\n        n.ev(1)\n        p.ev(1)\n    }\n}\n"
+    )})
+    assert sorted(e.line for e in g.edges if e.callee == "Mon.ev") == [12, 13, 14]
+
+
+def test_closure_parameters_take_the_types_of_the_declared_function_type(tmp_path):
+    g = _graph(tmp_path, {"A.swift": (
+        "protocol EM {\n    func request(_ r: Int)\n}\nstruct PV {\n    func set(_ x: Int) {}\n}\n"
+        "final class Req {\n    func perform(_ f: (any EM) -> Void) {}\n    func iterate(initial: (Int, PV) -> Void) {}\n"
+        "    func a() {\n        perform { $0.request(1) }\n        iterate(initial: { o, values in values.set(1) })\n    }\n}\n"
+    )})
+    got = {(e.callee, e.line) for e in g.edges}
+    assert ("EM.request", 11) in got and ("PV.set", 12) in got
+
+
+def test_library_types_the_repo_extends_resolve_inits_and_typed_receivers(tmp_path):
+    g = _graph(tmp_path, {
+        "E.swift": "extension URLRequest {\n    init(path: String) {\n        self.init(url: path)\n    }\n    var tag: Tag { Tag() }\n}\nstruct Tag {\n    func value() {}\n}\n",
+        "U.swift": "func f(_ r: URLRequest) {\n    let a = URLRequest(path: \"x\")\n    r.tag.value()\n}\n",
+    })
+    got = {(e.caller, e.callee, e.callee_file) for e in g.edges}
+    assert ("f", "URLRequest.init", "E.swift") in got
+    assert ("f", "Tag.value", "E.swift") in got
