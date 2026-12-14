@@ -175,3 +175,12 @@ def test_explain_names_each_caller_by_its_own_name_not_the_explained_symbol(tmp_
     r = queries.explain(st, st.symbol("b.py::b"))
     assert {row["id"]: row["name"] for row in r["callers"]["rows"]} == {"a.py::a": "a"}
     assert {row["id"]: row["name"] for row in r["callees"]["rows"]} == {"c.py::c": "c"}
+
+def test_explain_lists_facts_recorded_inside_the_symbol(tmp_path):
+    from aletheore.code_graph.model import FactRow
+
+    st = SQLiteCodeGraphStore(tmp_path / "g.db")
+    sy = S("a.py", "f")
+    st.apply(CodeGraphRows({"a.py": ("python", "x")}, [sy], [], [FactRow("a.py", "repository.error_handling.raise_sites", 0, 2, "Boom", "a.py::f", "{}")]), META)
+    r = queries.explain(st, st.symbol("a.py::f"))
+    assert r["facts"]["total"] == 1 and r["facts"]["by_kind"] == {"repository.error_handling.raise_sites": 1}

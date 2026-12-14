@@ -23,12 +23,12 @@ FLAGS = ["--yes", "--no-check-vulnerabilities", "--no-scan-git-history", "--no-c
          "--no-map-endpoints", "--no-check-static-analysis"]
 
 
-def scan(copy: Path, store: bool = True) -> float:
+def scan(copy: Path, store: bool = True, endpoints: bool = False) -> float:
     env = dict(os.environ)
     if not store:
         env["ALETHEORE_NO_CODE_GRAPH"] = "1"
     t = time.time()
-    subprocess.run([*CLI, "scan", str(copy), *FLAGS], env=env, check=True, capture_output=True)  # nosec B603 B607 - benchmark script, fixed arguments
+    subprocess.run([*CLI, "scan", str(copy), *[f for f in FLAGS if not (endpoints and f == "--no-map-endpoints")]], env=env, check=True, capture_output=True)  # nosec B603 B607 - benchmark script, fixed arguments
     return time.time() - t
 
 
@@ -46,7 +46,7 @@ def main() -> None:
     elif cmd == "scan":
         copy = Path(a[0])
         shutil.rmtree(copy / ".aletheore", ignore_errors=True)
-        print(f"{scan(copy, '--no-store' not in a):.1f}s")
+        print(f"{scan(copy, '--no-store' not in a, '--endpoints' in a):.1f}s")
     elif cmd == "edges":
         from aletheore.call_edges.store import build_call_section
         from aletheore.code_graph.build import build_rows
