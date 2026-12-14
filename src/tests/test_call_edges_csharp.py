@@ -64,3 +64,12 @@ def test_preprocessor_symbols_can_be_defined(tmp_path):
     on = build_call_graph(tmp_path, ["csharp"], csharp_defines=["FAST"])
     assert {e.callee_line for e in off.edges} == {6}
     assert {(e.caller, e.callee_line) for e in on.edges} == {("C.Run", 4)}
+
+
+def test_a_using_inside_a_namespace_is_relative_to_it(tmp_path):
+    from aletheore.call_edges import build_call_graph
+    (tmp_path / "Internal").mkdir()
+    (tmp_path / "Internal/VS.cs").write_text("namespace Lib.Internal;\npublic class VS<T> { internal int Build(T x) { return 1; } }\n")
+    (tmp_path / "c.cs").write_text("namespace Lib;\nusing Internal;\npublic class C { public int F() { var s = new VS<int>(); return s.Build(1); } }\n")
+    g = build_call_graph(tmp_path, ["csharp"])
+    assert any(e.callee.endswith("Build") and e.callee_file == "Internal/VS.cs" for e in g.edges)

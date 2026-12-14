@@ -185,6 +185,35 @@ def _collect_usings(f: _File) -> None:
                 stack.append(c)
 
 
+def _namespaces_of(f: _File) -> list[str]:
+    out = []
+    stack = [f.root]
+    while stack:
+        n = stack.pop()
+        for c in n.children:
+            if c.type in ("namespace_declaration", "file_scoped_namespace_declaration"):
+                nm = c.child_by_field_name("name")
+                if nm is not None:
+                    out.append(_qname(f.src, nm))
+                stack.append(c)
+            elif c.type == "declaration_list":
+                stack.append(c)
+    return out
+
+
+def _relative_usings(f: _File) -> None:
+    """`using Internal;` inside `namespace FluentValidation;` also means `FluentValidation.Internal`."""
+    extra = []
+    for ns in _namespaces_of(f):
+        parts = ns.split(".")
+        for u in f.usings:
+            if "." in u and u.split(".")[0] == parts[0]:
+                continue
+            for k in range(1, len(parts) + 1):
+                extra.append(".".join(parts[:k]) + "." + u)
+    f.usings.extend(x for x in dict.fromkeys(extra) if x not in f.usings)
+
+
 def _project_of(repo: Path, path: Path, cache: dict) -> str:
     d = path.parent
     chain = []
@@ -237,6 +266,7 @@ def _extract_csharp(repo: Path, graph: CallGraph) -> None:
         f = _File(path.relative_to(repo).as_posix(), src, root)
         f.proj = _project_of(repo, path, proj_cache)
         _collect_usings(f)
+        _relative_usings(f)
         files.append(f)
         last = None
         for decl, ns in _iter_decls(root, "", src):
