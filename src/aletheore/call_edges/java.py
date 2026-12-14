@@ -125,7 +125,7 @@ def _index_type(f: _File, node: Node, outer: _Type | None, types, pkg_types) -> 
     if nm is None:
         return None
     name = _t(src, nm)
-    fqn = (outer.fqn if outer else (f.pkg + "." if f.pkg else "")) + name
+    fqn = (outer.fqn + "." if outer else (f.pkg + "." if f.pkg else "")) + name
     kind = node.type.replace("_declaration", "")
     t = _Type(fqn, name, f.rel, kind, node, outer.fqn if outer else None, nm.start_point[0] + 1, file=f)
     tp = node.child_by_field_name("type_parameters")

@@ -53,3 +53,12 @@ def test_constructors_and_this_super_chains_resolve_but_anonymous_classes_do_not
     assert ("K.K", "K.<init>") in pairs
     assert ("K.make", "K.<init>") in pairs
     assert not any(e.caller == "K.anon" for e in g.edges)
+
+
+def test_calls_inside_nested_classes_are_edges(tmp_path):
+    from aletheore.call_edges import build_call_graph
+    (tmp_path / "p").mkdir()
+    (tmp_path / "p/JR.java").write_text("package p;\npublic class JR { public int peek() { return 1; } }\n")
+    (tmp_path / "p/F.java").write_text("package p;\npublic final class F {\n static class A {\n  void r(JR x) { x.peek(); new B().z(); }\n static class B { void z() {} }\n }\n}\n")
+    g = build_call_graph(tmp_path, ["java"])
+    assert sorted((e.caller, e.callee) for e in g.edges) == [("F.A.r", "F.A.B.z"), ("F.A.r", "JR.peek")]
