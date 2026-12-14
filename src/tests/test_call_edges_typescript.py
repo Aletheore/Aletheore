@@ -151,6 +151,7 @@ def test_init_on_a_factory_made_const_links_to_the_factory(tmp_path):
     g = _graph(tmp_path, {
         "core/core.ts": "export function $constructor<T>(name: string, init: any): any { return class {} }\n",
         "core/schemas.ts": "import * as core from './core'\nexport interface $A {}\nexport const $A: any = core.$constructor<$A>('A', (inst: any) => {})\n",
-        "s.ts": "import * as core from './core/schemas'\nexport const B: any = core.$constructor<any>('B', (inst: any, def: any) => { core.$A.init(inst, def); })\n",
+        "core/index.ts": "export * from './core'\nexport * from './schemas'\n",
+        "s.ts": "import * as core from './core/index'\nexport const B: any = core.$constructor<any>('B', (inst: any, def: any) => { core.$A.init(inst, def); })\n",
     })
-    assert any(e.caller_file == "s.ts" and e.callee == "$constructor" and e.line == 2 for e in g.edges)
+    assert sum(1 for e in g.edges if e.caller_file == "s.ts" and e.callee == "$constructor") == 2

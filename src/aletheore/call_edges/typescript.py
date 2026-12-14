@@ -1081,7 +1081,10 @@ class _Walker:
             cls_hit = self.resolve_member_chain(obj, env)
         if cls_hit and cls_hit[0] == "class":
             m = self.find_member((cls_hit[1], cls_hit[2]), prop, static=True)
-            return (m[0], m[1], m[2], prop_n, m[3], m[4]) if m else None
+            if m:
+                return (m[0], m[1], m[2], prop_n, m[3], m[4])
+            if prop != "init":
+                return None
         recv = self.type_of(obj, env, None, depth + 1)
         if recv and recv[0] == "C":
             m = self.find_member((recv[1], recv[2]), prop)
