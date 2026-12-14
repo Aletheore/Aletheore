@@ -72,7 +72,13 @@ def _type_text(src: bytes, n: Node | None) -> str | None:
 
 def _label_params(src: bytes, fn_node: Node):
     out = []
+    previous_was_param = False
     for c in fn_node.children:
+        if c.type == "=" and previous_was_param and out:
+            # In a function's parameter list the default value is a sibling of the `parameter` node, not a child.
+            label, _, variadic, ty = out[-1]
+            out[-1] = (label, True, variadic, ty)
+        previous_was_param = c.type == "parameter"
         if c.type != "parameter":
             continue
         ext = c.child_by_field_name("external_name")
@@ -86,6 +92,30 @@ def _label_params(src: bytes, fn_node: Node):
         has_default = c.child_by_field_name("default_value") is not None
         variadic = any(x.type == "..." for x in c.children)
         out.append((label, has_default, variadic, next((x for x in c.children if x.type in ("user_type", "optional_type")), None)))
+    return out
+
+
+def _payload_params(src: bytes, params: Node):
+    """(label|None, has_default, variadic, type node) for each associated value of an enum case."""
+    out = []
+    group: list[Node] = []
+
+    def flush():
+        if not group:
+            return
+        label = _t(src, group[0]) if len(group) > 1 and group[0].type == "simple_identifier" and group[1].type == ":" else None
+        ty = next((x for x in group if x.type in ("user_type", "optional_type")), None)
+        out.append((label, any(x.type == "=" for x in group), any(x.type == "..." for x in group), ty))
+        group.clear()
+
+    for c in params.children:
+        if c.type in ("(", ")"):
+            continue
+        if c.type == ",":
+            flush()
+        else:
+            group.append(c)
+    flush()
     return out
 
 
@@ -185,9 +215,15 @@ class _Ctx:
             elif t in ("class_declaration", "protocol_declaration"):
                 self.index(f, _One(m), ty)
             elif t == "enum_entry":
+                last = None
                 for c in m.children:
                     if c.type == "simple_identifier":
                         ty.cases.add(_t(src, c))
+                        last = c
+                    elif c.type == "enum_type_parameters" and last is not None:
+                        # a case with a payload is called like a static function: `E.bad(code: 1)`
+                        fn = _Fn(_t(src, last), f.rel, last.start_point[0] + 1, _payload_params(src, c), None, ty.name, f, True)
+                        ty.methods.setdefault(fn.name, []).append(fn)
 
     def resolve_extensions(self) -> None:
         for name, f, n, outer in self.extensions:
@@ -207,8 +243,9 @@ class _One:
         self.children = [n]
 
 
-def _fit(fns: list[_Fn], labels: list[str | None]):
-    """Swift labels are part of the name: the call's labels must equal the declaration's, skipping defaulted parameters."""
+def _fit(fns: list[_Fn], labels: list[str | None], trailing: bool = False):
+    """Swift labels are part of the name: the call's labels must equal the declaration's, skipping defaulted parameters.
+    A trailing closure fills the next parameter that still needs a value (its label is not written at the call)."""
     ok = []
     for fn in fns:
         i = 0
@@ -226,6 +263,14 @@ def _fit(fns: list[_Fn], labels: list[str | None]):
                 break
             if not params[pi][2]:
                 pi += 1
+        if good and trailing:
+            # the closure takes the first parameter still waiting for a value, or else a defaulted one
+            rest = [p for p in params[pi:] if not p[2]]
+            if not rest:
+                good = False
+            else:
+                waiting = next((i for i, p in enumerate(params[pi:]) if not p[1] and not p[2]), None)
+                pi += (waiting if waiting is not None else 0) + 1
         if good:
             while pi < len(params):
                 if not params[pi][1] and not params[pi][2]:
@@ -536,10 +581,7 @@ class _Walker:
             return None
 
         def fit(fns):
-            ok = _fit(fns, labels)
-            if ok is None and trailing:
-                ok = None
-            return ok
+            return _fit(fns, labels, bool(trailing))
 
         if c0.type == "simple_identifier":
             name = _t(src, c0)

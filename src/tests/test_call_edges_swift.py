@@ -47,3 +47,31 @@ def test_subscripts_and_local_closures_are_not_calls(tmp_path):
         "A.swift": "struct S {\n    var attributes: [String: Int] = [:]\n    func attributes() -> Int { 1 }\n    func run(go: () -> Void) {\n        _ = attributes[\"a\"]\n        go()\n    }\n}\n",
     })
     assert not any(e.caller == "S.run" for e in g.edges)
+
+
+def test_a_call_that_leaves_out_defaulted_parameters_resolves(tmp_path):
+    g = _graph(tmp_path, {
+        "A.swift": "struct S {\n    func a(x: Int = 1, y: Int) {}\n    func b() { a(y: 2) }\n}\n\nfunc use(_ s: S) {\n    s.a(y: 1)\n}\n",
+    })
+    assert {e.caller for e in g.edges if e.callee == "S.a"} == {"S.b", "use"}
+
+
+def test_a_static_function_from_a_protocol_extension_with_a_defaulted_parameter_resolves(tmp_path):
+    g = _graph(tmp_path, {
+        "A.swift": "protocol P {}\n\nextension P {\n    static func make(_ a: [String]? = nil) -> Self { fatalError() }\n}\n\nstruct S: P {}\n\nfunc use() {\n    _ = S.make()\n}\n",
+    })
+    assert ("use", "P.make") in {(e.caller, e.callee) for e in g.edges}
+
+
+def test_an_enum_case_with_a_payload_is_called_like_a_static_function(tmp_path):
+    g = _graph(tmp_path, {
+        "A.swift": "enum E: Error {\n    case bad(String? = nil)\n    case plain\n    case coded(code: Int, msg: String = \"\")\n}\n\nfunc use() throws {\n    _ = E.coded(code: 1)\n    throw E.bad(\"x\")\n}\n",
+    })
+    assert {(e.callee, e.callee_line) for e in g.edges if e.caller == "use"} == {("E.bad", 2), ("E.coded", 4)}
+
+
+def test_a_trailing_closure_fills_the_next_parameter(tmp_path):
+    g = _graph(tmp_path, {
+        "A.swift": "struct R {\n    func append(_ closure: @escaping () -> Void) {}\n    func run(label: String = \"\", work: () -> Void) {}\n    func go() {\n        append { }\n        run { }\n        run(label: \"a\") { }\n    }\n}\n",
+    })
+    assert {(e.callee, e.callee_line) for e in g.edges if e.caller == "R.go"} == {("R.append", 2), ("R.run", 3)}

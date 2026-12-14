@@ -3,6 +3,7 @@ receivers, lexical scopes and arity-with-defaults overload selection. Lambda par
 receivers are left unresolved."""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -32,6 +33,7 @@ class _Fn:
     file: "_File | None" = None
     ext_recv: Node | None = None
     ptypes: list = field(default_factory=list)
+    private: bool = False           # declared `private`: a top-level one is visible only inside its own file
 
 
 @dataclass
@@ -74,20 +76,50 @@ def _params(src: bytes, pl: Node | None):
     vararg = False
     types = []
     pending_vararg = False
+    counted_required = False    # the last parameter was counted as required; a later "=" sibling gives it a default
     for c in (pl.children if pl is not None else []):
         if c.type == "parameter_modifiers":
             pending_vararg = any(_t(src, m) == "vararg" for m in c.named_children)
+        elif c.type == "=" and counted_required:
+            # In a function's parameter list the default value is a sibling of the `parameter` node, not a child.
+            req -= 1
+            counted_required = False
         elif c.type in ("parameter", "class_parameter"):
             tot += 1
+            counted_required = False
             has_default = any(x.type == "=" for x in c.children)
             if pending_vararg:
                 vararg = True
                 pending_vararg = False
             elif not has_default:
                 req += 1
+                counted_required = True
             ty = next((x for x in c.children if x.type in ("user_type", "nullable_type", "function_type", "parenthesized_type")), None)
             types.append(ty)
     return req, tot, vararg, types
+
+
+# tree-sitter-kotlin cannot read two common spellings; each rewrite keeps the row count and the row of every token
+# that edges name, so edges keep their line numbers. They are tried only on a file that has parse errors, and kept only when
+# the error is gone.
+#   class Foo\n    private constructor(...)   the constructor on the line after the class name
+#   inline = true                            `inline` used as a variable name
+_CTOR_NEXT_LINE = re.compile(rb"(\bclass[ \t]+\w+[^\n{(=]*?)\n([ \t]*)((?:(?:private|internal|protected|public)[ \t]+)?constructor[ \t]*\()")
+_INLINE_VAR = re.compile(rb"\binline(\s*=[^=])")
+
+
+def _parse_kotlin(src: bytes):
+    root = _PARSER.parse(src).root_node
+    if not root.has_error:
+        return src, root
+    fixed = _CTOR_NEXT_LINE.sub(lambda m: m.group(1) + b" " + m.group(2) + m.group(3) + b"\n", src)
+    fixed = _INLINE_VAR.sub(lambda m: b"inlinX" + m.group(1), fixed)
+    if fixed == src:
+        return src, root
+    root2 = _PARSER.parse(fixed).root_node
+    if not root2.has_error:
+        return fixed, root2
+    return src, root
 
 
 def extract_kotlin(repo: Path, graph: CallGraph) -> None:
@@ -97,7 +129,7 @@ def extract_kotlin(repo: Path, graph: CallGraph) -> None:
             src = path.read_bytes()
         except OSError:
             continue
-        root = _PARSER.parse(src).root_node
+        src, root = _parse_kotlin(src)
         f = _File(path.relative_to(repo).as_posix(), src, root)
         for c in root.children:
             if c.type == "package_header":
@@ -234,7 +266,9 @@ class _Ctx:
                 ret = ch
         if seen_dot:
             recv = next((x for x in n.children if x.type in ("user_type", "nullable_type") and x.end_byte <= nm.start_byte), None)
-        fn = _Fn(name, f.rel, nm.start_point[0] + 1, req, tot, var, ret, cls.fqn if cls else None, f, recv, ptypes)
+        mods = next((x for x in n.children if x.type == "modifiers"), None)
+        private = mods is not None and any(_t(src, x) == "private" for x in mods.children + [y for c in mods.children for y in c.children])
+        fn = _Fn(name, f.rel, nm.start_point[0] + 1, req, tot, var, ret, cls.fqn if cls else None, f, recv, ptypes, private)
         if recv is not None:
             self.exts.setdefault(name, []).append(fn)
         elif cls is not None:
@@ -459,11 +493,13 @@ class _Walker:
             for x in (cb.children if cb is not None else []):
                 if x.type == "function_declaration":
                     self.function(x, pkg, c, True)
+                elif x.type in ("property_declaration", "anonymous_initializer"):
+                    self.visit(x, _Scope(None), f"{c.name}.<init>")
         elif t in _CLASS_KINDS:
             self.walk_container(_Wrap(None, [m]), pkg, c)
         elif t == "property_declaration":
             self.visit(m, _Scope(None), f"{c.name}.<init>")
-        elif t == "secondary_constructor":
+        elif t in ("secondary_constructor", "anonymous_initializer"):
             self.visit(m, _Scope(None), f"{c.name}.<init>")
 
     def function(self, n: Node, pkg: str, cls: _Cls | None, static: bool) -> None:
@@ -673,26 +709,32 @@ class _Walker:
                 m = self.find_methods(tv[1], name) + self.find_methods(tv[1], name, True)
                 if m:
                     return _fit(m, nargs)
+                ext = self.implicit_ext(tv[1], name, nargs)
+                if ext is not None:
+                    return ext
                 if self.unknown_base(self.ctx.classes[tv[1]]):
                     return None
             for c in reversed(self.chain):
                 m = self.find_methods(c.fqn, name) + self.find_methods(c.fqn, name, True)
                 if m:
                     return _fit(m, nargs)
+                ext = self.implicit_ext(c.fqn, name, nargs)
+                if ext is not None:
+                    return ext
                 if self.unknown_base(c):
                     return None
             full = (self.pkg + "." if self.pkg else "") + name
-            cands = self.ctx.top.get(full)
+            cands = self._visible(self.ctx.top.get(full))
             if not cands and name in self.f.imports:
                 imp = self.f.imports[name]
-                cands = self.ctx.top.get(imp)
+                cands = self._visible(self.ctx.top.get(imp))
                 if not cands and "." in imp:
                     owner_fq, _, member = imp.rpartition(".")
                     if owner_fq in self.ctx.classes:
                         cands = self.find_methods(owner_fq, member, True)
             if not cands:
                 for w in self.f.wildcards:
-                    cands = self.ctx.top.get(f"{w}.{name}")
+                    cands = self._visible(self.ctx.top.get(f"{w}.{name}"))
                     if cands:
                         break
             return _fit(cands, nargs) if cands else None
@@ -715,6 +757,15 @@ class _Walker:
             ext = [e for e in self.ctx.exts.get(name, []) if self.ext_applies(e, rt)]
             return _fit(ext, nargs) if ext else None
         return None
+
+    def _visible(self, fns):
+        """Top-level functions the current file can call: a `private` one is visible only inside its own file."""
+        return [m for m in fns if not m.private or m.rel == self.f.rel] if fns else fns
+
+    def implicit_ext(self, rt: str, name: str, nargs: int):
+        """A bare call `name(...)` whose implicit receiver is of type `rt` and names an extension function on it."""
+        ext = [e for e in self.ctx.exts.get(name, []) if self.ext_applies(e, rt)]
+        return _fit(ext, nargs) if ext else None
 
     def ext_applies(self, e: _Fn, rt: str) -> bool:
         w = _Walker(self.ctx, e.file)
@@ -757,10 +808,11 @@ class _Walker:
                             cands.append((c.ctor_required, c.ctor_total, False, c.line))
                         cands += [(r, t_, v, ln) for r, t_, v, ln in c.secondary]
                         ok = [x for x in cands if (x[0] <= n <= x[1]) or (x[2] and n >= x[0])]
-                        if len(ok) != 1:
+                        if not ok:
                             g.unresolved += 1
                             return
-                        g.add(CallEdge(self.f.rel, caller, c0.start_point[0] + 1, c.rel, f"{c.name}.<init>", "resolved", ok[0][3], c0.start_point[1]))
+                        # Several constructors fit the argument count: the class is certain, the overload is not.
+                        g.add(CallEdge(self.f.rel, caller, c0.start_point[0] + 1, c.rel, f"{c.name}.<init>", "resolved" if len(ok) == 1 else "inferred", ok[0][3] if len(ok) == 1 else c.line, c0.start_point[1]))
                         return
         if c0.type == "navigation_expression":
             qn = _qname(src, c0)
@@ -775,8 +827,8 @@ class _Walker:
                     ok = [x for x in cands if (x[0] <= n_ <= x[1]) or (x[2] and n_ >= x[0])]
                     kids = [x for x in c0.children if x.type not in (".", "?.", "::")]
                     last = kids[-1].named_children[-1] if kids and kids[-1].type == "navigation_suffix" and kids[-1].named_children else kids[-1]
-                    if len(ok) == 1:
-                        g.add(CallEdge(self.f.rel, caller, last.start_point[0] + 1, c.rel, f"{c.name}.<init>", "resolved", ok[0][3], last.start_point[1]))
+                    if ok:
+                        g.add(CallEdge(self.f.rel, caller, last.start_point[0] + 1, c.rel, f"{c.name}.<init>", "resolved" if len(ok) == 1 else "inferred", ok[0][3] if len(ok) == 1 else c.line, last.start_point[1]))
                     else:
                         g.unresolved += 1
                     return

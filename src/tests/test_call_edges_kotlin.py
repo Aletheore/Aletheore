@@ -43,3 +43,49 @@ def test_a_function_shadowing_a_class_name_and_a_local_variable_are_not_linked(t
         "A.kt": "class Text(val s: String)\n\nfun Text(s: String, w: Int): Text {\n    return Text(s)\n}\n\nfun run(go: () -> Unit) {\n    go()\n}\n",
     })
     assert not any(e.caller == "run" for e in g.edges)
+
+
+def test_a_call_that_leaves_out_defaulted_function_parameters_resolves(tmp_path):
+    g = _graph(tmp_path, {
+        "A.kt": "fun greet(name: String, loud: Boolean = false, times: Int = 1) {}\n\nfun use() {\n    greet(\"a\")\n    greet(\"a\", true)\n}\n",
+    })
+    assert len([e for e in g.edges if e.callee == "greet"]) == 2
+
+
+def test_a_bare_call_to_an_extension_function_on_the_implicit_receiver_resolves(tmp_path):
+    g = _graph(tmp_path, {
+        "Base.kt": "open class Base\n\nclass Child : Base() {\n    fun go() {\n        shout()\n    }\n    init {\n        shout()\n    }\n}\n\nfun Base.shout(force: Boolean = false) {}\n\nfun Base.relay() {\n    shout(true)\n}\n",
+    })
+    callers = {e.caller for e in g.edges if e.callee == "shout"}
+    assert callers == {"Child.go", "Child.<init>", "relay"}
+
+
+def test_a_member_function_beats_an_extension_function_of_the_same_name(tmp_path):
+    g = _graph(tmp_path, {
+        "A.kt": "class C {\n    fun same() {}\n    fun run() {\n        same()\n    }\n}\n\nfun C.same() {}\n",
+    })
+    assert {(e.callee, e.callee_line) for e in g.edges if e.caller == "C.run"} == {("C.same", 2)}
+
+
+def test_several_constructors_of_one_class_that_fit_give_an_inferred_edge_to_the_class(tmp_path):
+    g = _graph(tmp_path, {
+        "A.kt": "class N {\n    constructor(a: String, vararg rest: String)\n    constructor(a: String, rest: List<String>)\n}\n\nfun make() {\n    N(\"a\", \"b\")\n}\n",
+    })
+    [edge] = [e for e in g.edges if e.callee == "N.<init>"]
+    assert (edge.confidence, edge.callee_line) == ("inferred", 1)
+
+
+def test_a_private_top_level_function_in_another_file_is_not_a_candidate(tmp_path):
+    g = _graph(tmp_path, {
+        "a/Pub.kt": "package a\n\nfun split(name: String): String = name\n",
+        "a/Hidden.kt": "package a\n\nprivate fun split(name: String): String = name\n",
+        "a/Use.kt": "package a\n\nfun use() {\n    split(\"x\")\n}\n",
+    })
+    assert {e.callee_file for e in g.edges if e.callee == "split"} == {"a/Pub.kt"}
+
+
+def test_a_constructor_on_the_line_after_the_class_name_keeps_the_class_body_together(tmp_path):
+    g = _graph(tmp_path, {
+        "A.kt": "class Spec\nprivate constructor(val a: Int) {\n    fun helper() {}\n    fun run() {\n        helper()\n    }\n}\n",
+    })
+    assert ("Spec.run", "Spec.helper") in _pairs(g)
