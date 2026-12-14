@@ -58,6 +58,7 @@ def build_rows(modules: list[dict], graph: CallGraph) -> CodeGraphRows:
             enclosing = [c for c in classes if c is not d and c["start"] <= d["start"] and d["end"] <= c["end"]]
             parent = max(enclosing, key=lambda c: c["start"]) if enclosing else None
             d["qual"] = f"{parent.get('qual') or parent['name']}.{d['name']}" if parent else None
+            d["idq"] = d["qual"]
     for e in edges:
         t = _target(defs, e.callee_file, e.callee, e.callee_line, by_name)
         parts = qualified_parts(e.callee)
@@ -68,7 +69,8 @@ def build_rows(modules: list[dict], graph: CallGraph) -> CodeGraphRows:
         seen: set[str] = set()
         for d in items:
             qual = d.get("qual") or d["name"]
-            sid = f"{path}::{qual}"
+            # the id never depends on edges (a receiver method's qualifier comes from its callers), so it is stable
+            sid = f"{path}::{d.get('idq') or d['name']}"
             if sid in seen:
                 base, n = f"{sid}@{d['start']}", 1
                 sid = base

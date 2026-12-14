@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from contextlib import contextmanager
 from collections import defaultdict
 from pathlib import Path
 from typing import Protocol
@@ -32,6 +33,10 @@ CREATE INDEX IF NOT EXISTS code_edges_dst_name ON code_edges(dst_path, dst_name)
 """
 
 
+class CodeGraphUnavailable(Exception):
+    """The index cannot be read: missing, unreadable, or written by a different version."""
+
+
 class CodeGraphStore(Protocol):
     def apply(self, rows: CodeGraphRows, meta: GraphMeta) -> ApplyResult: ...
     def meta(self) -> GraphMeta | None: ...
@@ -44,6 +49,7 @@ class CodeGraphStore(Protocol):
     def edges_by_language(self) -> dict[str, int]: ...
     def languages(self) -> dict[str, str]: ...
     def counts(self) -> dict: ...
+    def snapshot(self): ...
     def close(self) -> None: ...
 
 
@@ -61,13 +67,38 @@ def _sym(r) -> SymbolRow:
 
 
 class SQLiteCodeGraphStore:
-    def __init__(self, db_path: Path):
+    def __init__(self, db_path: Path, read_only: bool = False):
+        if read_only:
+            self._open_read_only(db_path)
+            return
         db_path.parent.mkdir(parents=True, exist_ok=True)
         self._conn = sqlite3.connect(db_path, timeout=30, isolation_level=None)
         self._conn.executescript(_SCHEMA)
         row = self._conn.execute("SELECT value FROM code_meta WHERE key='schema_version'").fetchone()
         if row is not None and row[0] != str(SCHEMA_VERSION):
             self._rebuild()
+
+    def _open_read_only(self, db_path: Path) -> None:
+        """Reading never creates, alters or drops anything: a missing, unreadable or other-version index is reported."""
+        try:
+            if not db_path.exists():
+                raise CodeGraphUnavailable("no code graph index")
+            self._conn = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True, timeout=30, isolation_level=None)
+            row = self._conn.execute("SELECT value FROM code_meta WHERE key='schema_version'").fetchone()
+        except sqlite3.Error as exc:
+            raise CodeGraphUnavailable(f"the code graph index cannot be read ({exc.__class__.__name__})") from exc
+        if row is None or row[0] != str(SCHEMA_VERSION):
+            self._conn.close()
+            raise CodeGraphUnavailable("the code graph index was written by a different version")
+
+    @contextmanager
+    def snapshot(self):
+        """Every read inside the block sees one committed graph, even if a scan commits meanwhile."""
+        self._conn.execute("BEGIN")
+        try:
+            yield
+        finally:
+            self._conn.execute("COMMIT")
 
     def _rebuild(self) -> None:
         for t in _TABLES:
@@ -150,14 +181,20 @@ class SQLiteCodeGraphStore:
         return self._edges("dst_id", ids, kinds)
 
     def file_signals(self, path: str) -> dict | None:
+        """Churn and owners for a file, from the branch the git history was last synced for."""
         try:
-            r = self._conn.execute("SELECT churn_count, owners FROM file_churn WHERE path = ? ORDER BY churn_count DESC LIMIT 1",
-                                   (path,)).fetchone()
+            b = self._conn.execute("SELECT repo_key, branch FROM sync_state ORDER BY last_synced_at DESC LIMIT 1").fetchone()
+            if b is None:
+                return None
+            r = self._conn.execute("SELECT churn_count, owners FROM file_churn WHERE repo_key = ? AND branch = ? AND path = ?",
+                                   (b[0], b[1], path)).fetchone()
         except sqlite3.OperationalError:
             return None
         if r is None:
             return None
-        return {"churn_count": r[0], "owners": json.loads(r[1] or "{}")}
+        owners = [{"email": e, "commit_count": (o or {}).get("commit_count", 0)} for e, o in json.loads(r[1] or "{}").items()]
+        owners.sort(key=lambda o: (-o["commit_count"], o["email"]))
+        return {"churn_count": r[0], "owners": owners}
 
     def names(self) -> list[str]:
         return [r[0] for r in self._conn.execute("SELECT DISTINCT name FROM code_symbols ORDER BY name")]

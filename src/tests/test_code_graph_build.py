@@ -63,8 +63,16 @@ def test_unmappable_target_keeps_file_and_name_with_null_dst_id():
 def test_go_receiver_method_qualname_comes_from_the_edge():
     mods = [mod("s.go", [F("Start", 3, 5)], language="go"), mod("m.go", [F("main", 1, 4)], language="go")]
     r = build_rows(mods, graph(E("m.go", "main", 2, "s.go", "Server.Start", 3)))
-    assert "s.go::Server.Start" in ids(r)
-    assert r.edges[0].dst_id == "s.go::Server.Start"
+    assert "s.go::Start" in ids(r)
+    assert [x.qualname for x in r.symbols if x.name == "Start"] == ["Server.Start"]
+    assert r.edges[0].dst_id == "s.go::Start"
+
+
+def test_ids_do_not_depend_on_whether_anything_calls_a_receiver_method():
+    mods = [mod("s.go", [F("Start", 3, 5)], language="go"), mod("m.go", [F("main", 1, 4)], language="go")]
+    called = build_rows(mods, graph(E("m.go", "main", 2, "s.go", "Server.Start", 3)))
+    alone = build_rows(mods, graph())
+    assert {s.id for s in called.symbols} == {s.id for s in alone.symbols}
 
 
 def test_fingerprint_changes_only_when_symbols_or_outgoing_edges_change():
