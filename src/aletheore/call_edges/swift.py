@@ -151,7 +151,7 @@ def extract_swift(repo: Path, graph: CallGraph) -> None:
     # declare ambiguous: resolve each copy against a world that holds only that copy
     groups: dict[str, list[_File]] = {}
     for f in parsed:
-        groups.setdefault(hashlib.sha1(f.src).hexdigest(), []).append(f)
+        groups.setdefault(hashlib.sha1(f.src, usedforsecurity=False).hexdigest(), []).append(f)
     unique = [g[0] for g in groups.values() if len(g) == 1]
     dups = [g for g in groups.values() if len(g) > 1]
     for k in range(max([1] + [len(g) for g in dups])):

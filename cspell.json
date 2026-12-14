@@ -20,6 +20,12 @@
     "docs/**/*.md"
   ],
   "words": [
+    "Alamofire",
+    "clikt",
+    "cxxopts",
+    "kotlinpoet",
+    "nameof",
+    "pluggy",
     "difflib",
     "Akka",
     "Alpas",
