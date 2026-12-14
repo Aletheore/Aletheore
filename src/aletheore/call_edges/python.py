@@ -1,6 +1,8 @@
 """Python call-edge extraction: scoping + imports + `self`, no name-only guesses."""
 from __future__ import annotations
 
+import re
+
 import builtins
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -37,6 +39,7 @@ class _Class:
     name: str
     methods: set[str] = field(default_factory=set)
     attrs: dict[str, list[tuple]] = field(default_factory=dict)  # attr -> [("ctor"|"ann", text) | ("unknown",)]
+    fn_attrs: dict[str, int] = field(default_factory=dict)   # `self.f = f` where f is a parameter of the method: attr -> line
     enter_self: bool = False        # __enter__/__aenter__ just returns self
     bases: list[str] = field(default_factory=list)   # dotted base expressions as written
 
@@ -125,6 +128,15 @@ def _scan_method_attrs(source: bytes, method: Node, cls: "_Class") -> None:
     first = _text(source, p0 if p0.type == "identifier" else (next((c for c in p0.named_children if c.type == "identifier"), p0)))
     name = _text(source, method.child_by_field_name("name"))
     ann = _param_annotations(method, source)
+    # parameters with no default and no `type[...]` annotation: what a caller hands in is a plain callable, not a class
+    param_names = set()
+    for x in params.named_children[1:]:
+        if x.type == "identifier":
+            param_names.add(_text(source, x))
+        elif x.type == "typed_parameter":
+            ann_t = x.child_by_field_name("type")
+            if ann_t is not None and not re.search(r"\b[Tt]ype\b", _text(source, ann_t)):
+                param_names.add(_text(source, next((c for c in x.named_children if c.type == "identifier"), x)))
     body = method.child_by_field_name("body")
     if body is None:
         return
@@ -150,6 +162,8 @@ def _scan_method_attrs(source: bytes, method: Node, cls: "_Class") -> None:
             if left is not None and left.type == "attribute" and left.child_by_field_name("object") is not None and left.child_by_field_name("object").type == "identifier" and _text(source, left.child_by_field_name("object")) == first:
                 attr = _text(source, left.child_by_field_name("attribute"))
                 declared = n.child_by_field_name("type")
+                if right is not None and right.type == "identifier" and _text(source, right) in param_names and name == "__init__":
+                    cls.fn_attrs.setdefault(attr, left.start_point[0] + 1)
                 if declared is not None:
                     cls.attrs.setdefault(attr, []).append(("ann", _text(source, declared)))
                 elif right is None:
@@ -347,6 +361,10 @@ class _Resolver:
         if c is None:
             return None
         if name in c.methods:
+            return (rel, f"{cls}.{name}")
+        if name in c.fn_attrs:
+            # `self.function = function` in __init__: calling it runs a callable the constructor was given
+            f.lines.setdefault(f"{cls}.{name}", c.fn_attrs[name])
             return (rel, f"{cls}.{name}")
         found = []
         for base in c.bases:

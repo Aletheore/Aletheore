@@ -153,3 +153,11 @@ def test_calls_in_parameter_defaults_and_annotations_are_edges(tmp_path):
         p.write_text(v)
     g = build_call_graph(tmp_path, ["python"])
     assert [(e.caller, e.callee) for e in g.edges] == [("main", "Argument")] * 3
+
+
+def test_calling_a_constructor_given_callable_attribute_links_to_its_assignment(tmp_path):
+    from aletheore.call_edges import build_call_graph
+    (tmp_path / "i.py").write_text("class Impl:\n    def __init__(self, function, n):\n        self.function = function\n        self.n = n\n")
+    (tmp_path / "m.py").write_text("from i import Impl\n\ndef run(hook_impl: Impl, x):\n    return hook_impl.function(x)\n")
+    g = build_call_graph(tmp_path, ["python"])
+    assert [(e.callee, e.callee_line) for e in g.edges] == [("Impl.function", 3)]
