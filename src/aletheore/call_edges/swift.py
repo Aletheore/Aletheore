@@ -37,6 +37,7 @@ class _Fn:
     owner: str | None
     file: "_File | None" = None
     static: bool = False
+    decl: "Node | None" = None
     inferred: bool = False   # one of several overloads the argument types could not tell apart
 
 
@@ -228,7 +229,7 @@ class _Ctx:
                     continue
                 mods = next((x for x in m.children if x.type == "modifiers"), None)
                 static = mods is not None and any(_t(src, x) in ("static", "class") for x in mods.named_children)
-                fn = _Fn(_t(src, nm), f.rel, nm.start_point[0] + 1, _label_params(src, m), self.ret_type(m), ty.name, f, static)
+                fn = _Fn(_t(src, nm), f.rel, nm.start_point[0] + 1, _label_params(src, m), self.ret_type(m), ty.name, f, static, decl=m)
                 ty.methods.setdefault(fn.name, []).append(fn)
             elif t == "init_declaration":
                 ty.inits.append(_Fn("init", f.rel, m.child_by_field_name("name").start_point[0] + 1 if m.child_by_field_name("name") is not None else m.start_point[0] + 1, _label_params(src, m), None, ty.name, f))
@@ -578,7 +579,12 @@ class _Walker:
                         env.vars["#" + _t(src, b)] = raw
         if t == "lambda_literal":
             el = self.ctx.__dict__.get("closure_hints", {}).get(n.start_byte)
-            env.vars["$0"] = el
+            many = el if isinstance(el, list) else None
+            if many is not None:
+                for i, ty_ in enumerate(many):
+                    env.vars[f"${i}"] = ty_
+                el = many[0] if len(many) == 1 else None
+            env.vars["$0"] = el if many is None or len(many) == 1 else many[0]
             params = next((x for x in n.children if x.type == "lambda_function_type"), None)
             plist = []
             if params is not None:
@@ -589,13 +595,14 @@ class _Walker:
                 pt = next((x for x in p.children if x.type in ("user_type", "optional_type", "existential_type", "opaque_type")), None)
                 if pn is not None:
                     declared = self.resolve(_type_text(src, pt)) if pt is not None else None
-                    env.vars[_t(src, pn)] = declared or (el if len(plist) == 1 else None)
+                    env.vars[_t(src, pn)] = declared or (many[i] if many is not None and i < len(many) else (el if len(plist) == 1 else None))
         if t == "switch_statement":
             self.visit_switch(n, env, caller)
             return
         if t == "call_expression":
             self.one_call(n, env, caller)
             self.closure_hints(n, env)
+            self.closure_param_hints(n, env)
         for c in n.children:
             self.visit(c, env, caller)
 
@@ -698,6 +705,55 @@ class _Walker:
                 hints[x.start_byte] = el
             elif x.type in ("call_suffix", "value_arguments", "value_argument"):
                 stack.extend(x.named_children)
+
+    def closure_param_hints(self, call: Node, env: _Scope) -> None:
+        """A closure argument takes the parameter types of the function type its parameter was declared with."""
+        lambdas = []
+        suffix = next((c for c in call.children if c.type == "call_suffix"), None)
+        if suffix is None:
+            return
+        for x in suffix.children:
+            if x.type == "lambda_literal":
+                lambdas.append((None, x))
+            elif x.type == "value_arguments":
+                for a in x.named_children:
+                    v = a.child_by_field_name("value")
+                    if v is not None and v.type == "lambda_literal":
+                        lab = a.child_by_field_name("name")
+                        lambdas.append((_t(self.src, lab.named_children[0]) if lab is not None and lab.named_children else None, v))
+        if not lambdas:
+            return
+        tgt = self.callee(call, env)
+        if tgt is None or tgt.decl is None or tgt.file is None:
+            return
+        fsrc = tgt.file.src
+        fparams = []
+        for c in tgt.decl.children:
+            if c.type != "parameter":
+                continue
+            ext = c.child_by_field_name("external_name")
+            names = [x for x in c.children if x.type == "simple_identifier"]
+            label = (None if _t(fsrc, ext) == "_" else _t(fsrc, ext)) if ext is not None else (_t(fsrc, names[0]) if names else None)
+            ft = next((x for x in c.children if x.type == "function_type"), None)
+            if ft is not None:
+                fparams.append((label, ft))
+        used: set[int] = set()
+        hints = self.ctx.__dict__.setdefault("closure_hints", {})
+        for lab, lam in lambdas:
+            idx = next((i for i, (pl, _) in enumerate(fparams) if i not in used and lab is not None and pl == lab), None)
+            if idx is None:
+                idx = next((i for i in range(len(fparams)) if i not in used), None)
+            if idx is None:
+                continue
+            used.add(idx)
+            tup = fparams[idx][1].child_by_field_name("params")
+            items = [it for it in (tup.named_children if tup is not None else []) if it.type == "tuple_type_item"]
+            tys = []
+            for it in items:
+                tn = next((y for y in it.children if y.type in ("user_type", "optional_type", "existential_type", "opaque_type", "array_type")), None)
+                tys.append(self.resolve(_type_text(fsrc, tn)) if tn is not None else None)
+            if any(tys) and lam.start_byte not in hints:
+                hints[lam.start_byte] = tys
 
     def visit_switch(self, n: Node, env: _Scope, caller: str) -> None:
         """`case let d as Bar:` and `case is Bar:` type the bound name or the switched identifier inside the case."""

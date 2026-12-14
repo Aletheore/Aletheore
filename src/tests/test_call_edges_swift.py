@@ -155,3 +155,13 @@ def test_existential_and_parenthesised_optional_types_resolve(tmp_path):
         "    func go(_ p: any Mon) {\n        m?.ev(1)\n        n.ev(1)\n        p.ev(1)\n    }\n}\n"
     )})
     assert sorted(e.line for e in g.edges if e.callee == "Mon.ev") == [12, 13, 14]
+
+
+def test_closure_parameters_take_the_types_of_the_declared_function_type(tmp_path):
+    g = _graph(tmp_path, {"A.swift": (
+        "protocol EM {\n    func request(_ r: Int)\n}\nstruct PV {\n    func set(_ x: Int) {}\n}\n"
+        "final class Req {\n    func perform(_ f: (any EM) -> Void) {}\n    func iterate(initial: (Int, PV) -> Void) {}\n"
+        "    func a() {\n        perform { $0.request(1) }\n        iterate(initial: { o, values in values.set(1) })\n    }\n}\n"
+    )})
+    got = {(e.callee, e.line) for e in g.edges}
+    assert ("EM.request", 11) in got and ("PV.set", 12) in got
