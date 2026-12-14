@@ -23,9 +23,10 @@ CREATE TABLE IF NOT EXISTS code_symbols (
 CREATE INDEX IF NOT EXISTS code_symbols_name ON code_symbols(name);
 CREATE INDEX IF NOT EXISTS code_symbols_path ON code_symbols(path);
 CREATE TABLE IF NOT EXISTS code_edges (
-    src_id TEXT NOT NULL, dst_id TEXT, dst_path TEXT NOT NULL, dst_name TEXT NOT NULL, kind TEXT NOT NULL,
+    src_id TEXT NOT NULL, src_path TEXT NOT NULL, dst_id TEXT, dst_path TEXT NOT NULL, dst_name TEXT NOT NULL, kind TEXT NOT NULL,
     confidence TEXT NOT NULL, line INTEGER NOT NULL, col INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS code_edges_src ON code_edges(src_id);
+CREATE INDEX IF NOT EXISTS code_edges_src_path ON code_edges(src_path);
 CREATE INDEX IF NOT EXISTS code_edges_dst ON code_edges(dst_id);
 CREATE INDEX IF NOT EXISTS code_edges_dst_name ON code_edges(dst_path, dst_name);
 """
@@ -91,30 +92,22 @@ class SQLiteCodeGraphStore:
             for e in rows.edges:
                 edges_by[src_path.get(e.src_id, e.src_id.split("::", 1)[0])].append(e)
             for p in sorted(changed | gone):
-                ids = [r[0] for r in c.execute("SELECT id FROM code_symbols WHERE path = ?", (p,))]
-                c.execute("DELETE FROM code_edges WHERE src_id IN (SELECT id FROM code_symbols WHERE path = ?)", (p,))
+                c.execute("DELETE FROM code_edges WHERE src_path = ?", (p,))
                 c.execute("DELETE FROM code_symbols WHERE path = ?", (p,))
                 c.execute("DELETE FROM code_files WHERE path = ?", (p,))
-                # inbound edges keep file and name, but no longer point at a symbol that is gone
-                for i in range(0, len(ids), _CHUNK):
-                    part = ids[i:i + _CHUNK]
-                    c.execute(f"UPDATE code_edges SET dst_id = NULL WHERE dst_id IN ({','.join('?' * len(part))})", part)
             for p in sorted(changed):
                 lang, fp = rows.files[p]
                 c.execute("INSERT INTO code_files VALUES (?,?,?)", (p, lang, fp))
                 c.executemany("INSERT INTO code_symbols (id, path, name, qualname, kind, start_line, end_line, is_public) "
                               "VALUES (?,?,?,?,?,?,?,?)",
                               [(s.id, s.path, s.name, s.qualname, s.kind, s.start_line, s.end_line, int(s.is_public)) for s in syms_by[p]])
-                c.executemany(f"INSERT INTO code_edges ({_EDGE_COLS}) VALUES (?,?,?,?,?,?,?,?)",
-                              [(e.src_id, e.dst_id, e.dst_path, e.dst_name, e.kind, e.confidence, e.line, e.col) for e in edges_by[p]])
-            # a changed file may now define a symbol that edges from unchanged files already pointed at by name
-            c.execute("UPDATE code_edges SET dst_id = (SELECT s.id FROM code_symbols s WHERE s.path = code_edges.dst_path "
-                      "AND (s.qualname = code_edges.dst_name OR s.name = code_edges.dst_name) LIMIT 1) "
-                      "WHERE dst_id IS NULL AND dst_path IN (SELECT path FROM code_files)"
-                      " AND (SELECT COUNT(*) FROM code_symbols s WHERE s.path = code_edges.dst_path "
-                      "AND (s.qualname = code_edges.dst_name OR s.name = code_edges.dst_name)) = 1")
+                c.executemany(f"INSERT INTO code_edges (src_path, {_EDGE_COLS}) VALUES (?,?,?,?,?,?,?,?,?)",
+                              [(p, e.src_id, e.dst_id, e.dst_path, e.dst_name, e.kind, e.confidence, e.line, e.col) for e in edges_by[p]])
+            # an unchanged caller's edge keeps the target it was built with (its file fingerprint covers it); only an edge
+            # whose target symbol is gone loses its pointer and keeps the file and name it was aimed at
+            c.execute("UPDATE code_edges SET dst_id = NULL WHERE dst_id IS NOT NULL AND dst_id NOT IN (SELECT id FROM code_symbols)")
             by_lang = dict(c.execute("SELECT f.language, COUNT(*) FROM code_edges e JOIN code_files f "
-                                     "ON f.path = substr(e.src_id, 1, instr(e.src_id, '::') - 1) GROUP BY f.language").fetchall())
+                                     "ON f.path = e.src_path GROUP BY f.language").fetchall())
             m = {"edges_by_language": json.dumps(by_lang), "schema_version": str(SCHEMA_VERSION), "scanned_at": meta.scanned_at, "head_sha": json.dumps(meta.head_sha),
                  "evidence_version": meta.evidence_version, "call_graph_version": str(meta.call_graph_version)}
             c.executemany("INSERT OR REPLACE INTO code_meta VALUES (?,?)", list(m.items()))

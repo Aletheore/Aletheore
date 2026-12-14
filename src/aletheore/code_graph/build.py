@@ -70,7 +70,11 @@ def build_rows(modules: list[dict], graph: CallGraph) -> CodeGraphRows:
             qual = d.get("qual") or d["name"]
             sid = f"{path}::{qual}"
             if sid in seen:
-                sid = f"{sid}@{d['start']}"
+                base, n = f"{sid}@{d['start']}", 1
+                sid = base
+                while sid in seen:
+                    n += 1
+                    sid = f"{base}#{n}"
             seen.add(sid)
             d["id"], d["qualname"] = sid, qual
             rows.symbols.append(SymbolRow(sid, path, d["name"], qual, d["kind"], d["start"], d["end"], bool(d["public"])))

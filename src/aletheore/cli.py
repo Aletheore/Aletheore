@@ -3932,7 +3932,7 @@ def _open_code_graph(repo: Path):
         evidence = load_evidence(repo)
     except (FileNotFoundError, IncompatibleEvidenceVersionError, MalformedEvidenceError):
         evidence = None
-    fresh = queries.freshness(store, evidence)
+    fresh = queries.freshness(store, evidence, repo)
     if fresh["stale"]:
         print(f"warning: the code graph index may be stale ({fresh['reason']}); run 'aletheore scan'", file=sys.stderr)
     return store
@@ -3947,7 +3947,7 @@ def _one_symbol(store, selector: str):
         print(f"error: {exc}", file=sys.stderr)
         raise typer.Exit(code=1)
     if len(found) > 1:
-        print(f"error: '{selector}' names {len(found)} definitions; pick one with FILE:NAME or its full id:", file=sys.stderr)
+        print(f"error: '{selector}' names {len(found)} definitions; pick one by its full id (FILE:NAME can still be ambiguous):", file=sys.stderr)
         for s in found:
             print(f"  {s.id}  ({s.kind}, {s.path}:{s.start_line})", file=sys.stderr)
         raise typer.Exit(code=1)

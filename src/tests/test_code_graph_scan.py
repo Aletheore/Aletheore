@@ -94,3 +94,30 @@ def test_store_holds_more_edges_than_air_json_cap(tmp_path, monkeypatch):
         assert s.counts()["edges"] == ev["repository"]["call_graph"]["stats"]["edges"] > 2
     finally:
         s.close()
+
+
+def test_index_is_stamped_with_the_evidence_scan_time(tmp_path):
+    repo = make(tmp_path)
+    ev = scan(repo)
+    s = SQLiteCodeGraphStore(default_code_graph_path(repo))
+    try:
+        assert s.meta().scanned_at == ev["scanned_at"]
+    finally:
+        s.close()
+
+
+def test_rescans_keep_the_store_equal_to_the_call_graph(tmp_path):
+    repo = make(tmp_path)
+    (repo / "t.py").write_text("class T:\n    def get(self):\n        return 1\n\n\ndef get():\n    return 2\n")
+    (repo / "u.py").write_text("from t import get\n\n\ndef use():\n    return get()\n")
+    scan(repo)
+    (repo / "t.py").write_text((repo / "t.py").read_text() + "\n\ndef extra():\n    return 3\n")
+    ev = scan(repo)
+    (repo / "a.py").write_text((repo / "a.py").read_text() + "\n\ndef more():\n    return f()\n")
+    ev = scan(repo)
+    s = SQLiteCodeGraphStore(default_code_graph_path(repo))
+    try:
+        assert s.counts()["edges"] == ev["repository"]["call_graph"]["stats"]["edges"]
+        assert [e.dst_id for e in s.edges_from(["u.py::use"])] == ["t.py::get"]
+    finally:
+        s.close()
