@@ -117,3 +117,24 @@ def test_casts_and_switch_patterns_type_their_receiver(tmp_path):
         "    func c(v: Any) {\n        switch v {\n        case let z as Bar: z.b()\n        default: break\n        }\n    }"
     )
     assert _swift_callers(tmp_path, body, "Bar.b") == ["H.a", "H.b", "H.c"]
+
+
+def test_subscript_accessors_super_calls_and_overloads(tmp_path):
+    g = _graph(tmp_path, {"A.swift": (
+        "class Base {\n    init(id: Int) {}\n    func cancel() {}\n}\n"
+        "final class K: Base {\n"
+        "    func set(_ v: String, key: String) {}\n"
+        "    func set(_ v: Data, key: String) {}\n"
+        "    func info(_ m: String, metadata: [String: String]? = nil) {}\n"
+        "    func info(_ m: String, metadata: Int? = nil) {}\n"
+        "    override init(id: Int) {\n        super.init(id: id)\n    }\n"
+        "    override func cancel() {\n        super.cancel()\n        info(\"x\")\n    }\n"
+        "    subscript(data key: String) -> Data? {\n"
+        "        set {\n            if let value = newValue {\n                set(value, key: key)\n            }\n        }\n    }\n"
+        "}\n"
+    )})
+    got = sorted((e.caller, e.callee, e.callee_line, e.confidence) for e in g.edges)
+    assert ("K.init", "Base.init", 2, "resolved") in got
+    assert ("K.cancel", "Base.cancel", 3, "resolved") in got
+    assert ("K.cancel", "K.info", 8, "inferred") in got
+    assert ("K.subscript", "K.set", 7, "resolved") in got

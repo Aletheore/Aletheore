@@ -37,6 +37,7 @@ class _Fn:
     owner: str | None
     file: "_File | None" = None
     static: bool = False
+    inferred: bool = False   # one of several overloads the argument types could not tell apart
 
 
 @dataclass
@@ -129,7 +130,8 @@ def _payload_params(src: bytes, params: Node):
 
 
 def extract_swift(repo: Path, graph: CallGraph) -> None:
-    ctx = _Ctx(graph)
+    import hashlib
+    parsed = []
     for path in source_files(repo, {".swift"}):
         if ".build" in path.parts:
             continue
@@ -138,13 +140,24 @@ def extract_swift(repo: Path, graph: CallGraph) -> None:
         except OSError:
             continue
         root = _PARSER.parse(src).root_node
-        f = _File(path.relative_to(repo).as_posix(), src, root)
-        ctx.files.append(f)
-        ctx.index(f, root, None)
-    ctx.resolve_extensions()
-    for f in ctx.files:
-        w = _Walker(ctx, f)
-        w.walk(f.root, None)
+        parsed.append(_File(path.relative_to(repo).as_posix(), src, root))
+    # byte-identical copies of a file (vendored twins, per-platform duplicates) would make every type they
+    # declare ambiguous: resolve each copy against a world that holds only that copy
+    groups: dict[str, list[_File]] = {}
+    for f in parsed:
+        groups.setdefault(hashlib.sha1(f.src).hexdigest(), []).append(f)
+    unique = [g[0] for g in groups.values() if len(g) == 1]
+    dups = [g for g in groups.values() if len(g) > 1]
+    for k in range(max([1] + [len(g) for g in dups])):
+        index_files = unique + [g[k] if k < len(g) else g[0] for g in dups]
+        walk_files = (unique if k == 0 else []) + [g[k] for g in dups if k < len(g)]
+        ctx = _Ctx(graph)
+        for f in index_files:
+            ctx.files.append(f)
+            ctx.index(f, f.root, None)
+        ctx.resolve_extensions()
+        for f in walk_files:
+            _Walker(ctx, f).walk(f.root, None)
 
 
 class _Ctx:
@@ -252,7 +265,7 @@ class _One:
         self.children = [n]
 
 
-def _fit(fns: list[_Fn], labels: list[str | None], trailing: bool = False):
+def _fit(fns: list[_Fn], labels: list[str | None], trailing: bool = False, all_: bool = False):
     """Swift labels are part of the name: the call's labels must equal the declaration's, skipping defaulted parameters.
     A trailing closure fills the next parameter that still needs a value (its label is not written at the call)."""
     ok = []
@@ -289,6 +302,8 @@ def _fit(fns: list[_Fn], labels: list[str | None], trailing: bool = False):
         if good:
             ok.append(fn)
     keys = {(f.owner, f.name, f.rel, f.line) for f in ok}
+    if all_:
+        return ok
     return ok[0] if len(keys) == 1 else None
 
 
@@ -313,6 +328,7 @@ class _Scope:
 
 class _Walker:
     def __init__(self, ctx: _Ctx, f: _File):
+        self.cur_static = False
         self.ctx = ctx
         self.f = f
         self.src = f.src
@@ -434,6 +450,8 @@ class _Walker:
             self.function(m, ty)
         elif t == "init_declaration":
             self.function(m, ty, init=True)
+        elif t == "subscript_declaration":
+            self.subscript(m, ty)
         elif t in ("class_declaration", "protocol_declaration"):
             self.walk(_One(m), ty)
         elif t == "property_declaration":
@@ -444,6 +462,32 @@ class _Walker:
         nm = n.child_by_field_name("name")
         name = "init" if init else (_t(src, nm) if nm is not None else "?")
         env = _Scope(None)
+        self.bind_params(n, env)
+        mods = next((x for x in n.children if x.type == "modifiers"), None)
+        self.cur_static = mods is not None and any(_t(src, x) in ("static", "class") for x in mods.named_children)
+        if ty is not None:
+            env.vars["self"] = ty.name
+        body = n.child_by_field_name("body")
+        if body is not None:
+            self.visit(body, env, f"{ty.name}.{name}" if ty is not None else name)
+
+    def subscript(self, n: Node, ty: _Type) -> None:
+        env = _Scope(None)
+        self.bind_params(n, env)
+        env.vars["self"] = ty.name
+        ret = next((c for c in n.children if c.type in ("user_type", "optional_type", "array_type")), None)
+        if ret is not None:
+            env.vars["newValue"] = self.resolve(_type_text(self.src, ret))
+            env.vars["#newValue"] = _type_text(self.src, ret)
+            el = self.elem_from_node(ret)
+            if el:
+                env.vars["[]newValue"] = el
+        for c in n.children:
+            if c.type == "computed_property":
+                self.visit(c, env, f"{ty.name}.subscript")
+
+    def bind_params(self, n: Node, env: _Scope) -> None:
+        src = self.src
         for c in n.children:
             if c.type == "parameter":
                 names = [x for x in c.children if x.type == "simple_identifier"]
@@ -457,15 +501,11 @@ class _Walker:
                 tn = next((x for x in c.children if x.type in ("user_type", "optional_type")), None)
                 if bound is not None:
                     env.vars[_t(src, bound)] = self.resolve(_type_text(src, tn))
+                    env.vars["#" + _t(src, bound)] = _type_text(src, tn)
                     pt = next((x for x in c.children if x.type in ("user_type", "optional_type", "array_type")), None)
                     el = self.elem_from_node(pt)
                     if el:
                         env.vars["[]" + _t(src, bound)] = el
-        if ty is not None:
-            env.vars["self"] = ty.name
-        body = n.child_by_field_name("body")
-        if body is not None:
-            self.visit(body, env, f"{ty.name}.{name}" if ty is not None else name)
 
     def visit(self, n: Node, env: _Scope, caller: str) -> None:
         t = n.type
@@ -521,6 +561,10 @@ class _Walker:
             for b in bound:
                 src_expr = conds[-1] if conds else None
                 env.vars[_t(src, b)] = self.type_of(src_expr, env, 0) if src_expr is not None and src_expr.type != "=" else None
+                if src_expr is not None and src_expr.type == "simple_identifier":
+                    f_, raw = env.lookup("#" + _t(src, src_expr))
+                    if f_:
+                        env.vars["#" + _t(src, b)] = raw
         if t == "lambda_literal":
             el = self.ctx.__dict__.get("closure_hints", {}).get(n.start_byte)
             env.vars["$0"] = el
@@ -737,6 +781,65 @@ class _Walker:
             out.append("<trailing>")
         return out
 
+    def arg_type_text(self, v: Node | None, env: _Scope) -> str | None:
+        if v is None:
+            return None
+        if v.type == "simple_identifier":
+            f_, raw = env.lookup("#" + _t(self.src, v))
+            if f_ and raw:
+                return raw
+        t = v.type
+        if t in ("line_string_literal", "multi_line_string_literal"):
+            return "String"
+        if t == "integer_literal":
+            return "Int"
+        if t == "boolean_literal":
+            return "Bool"
+        if t == "real_literal":
+            return "Double"
+        return self.type_of(v, env, 1)
+
+    _PRIMS = {"String", "Int", "Bool", "Double", "Float", "Data", "Date", "URL", "UInt", "Int64", "UInt8", "Character"}
+
+    def concrete(self, name: str) -> bool:
+        return name in self._PRIMS or name in self.ctx.types
+
+    def pick_overload(self, ok: list, call: Node, env: _Scope):
+        """Same labels, different parameter types: keep the overloads whose parameter types agree with the known argument types."""
+        suffix = next((c for c in call.children if c.type == "call_suffix"), None)
+        va = next((x for x in (suffix.children if suffix is not None else []) if x.type == "value_arguments"), None)
+        args = [a for a in (va.named_children if va is not None else []) if a.type == "value_argument"]
+        c0 = call.children[0] if call.children else None
+        if c0 is not None and c0.type == "simple_identifier" and len({f.static for f in ok}) > 1:
+            ok = [f for f in ok if f.static == self.cur_static]  # a bare call from a static method sees the static overload, else the instance one
+            if len(ok) == 1:
+                return ok[0]
+        types = [self.arg_type_text(a.child_by_field_name("value"), env) for a in args]
+        good = []
+        if not any(types):
+            good = list(ok)
+            ok = []
+        for fn in ok:
+            if len(fn.params) < len(args):
+                continue
+            fine = True
+            for a_ty, p in zip(types, fn.params):
+                if a_ty is None or p[3] is None:
+                    continue
+                p_ty = _type_text(fn.file.src, p[3]) if fn.file is not None else None
+                if p_ty is not None and p_ty != a_ty and self.concrete(p_ty) and self.concrete(a_ty):
+                    fine = False
+                    break
+            if fine:
+                good.append(fn)
+        keys = {(f.owner, f.name, f.rel, f.line) for f in good}
+        if len(keys) == 1:
+            return good[0]
+        if good and len({(f.owner, f.rel) for f in good}) == 1:
+            import dataclasses
+            return dataclasses.replace(min(good, key=lambda f: f.line), inferred=True)  # same type, same labels: the first overload stands for the set
+        return None
+
     def callee(self, call: Node, env: _Scope, depth: int = 0):
         src = self.src
         c0 = call.children[0] if call.children else None
@@ -748,7 +851,11 @@ class _Walker:
             return None
 
         def fit(fns):
-            return _fit(fns, labels, bool(trailing))
+            r = _fit(fns, labels, bool(trailing))
+            if r is not None:
+                return r
+            ok = _fit(fns, labels, bool(trailing), all_=True)
+            return self.pick_overload(ok, call, env) if len(ok) > 1 else None
 
         if c0.type == "simple_identifier":
             name = _t(src, c0)
@@ -772,6 +879,20 @@ class _Walker:
             if tgt is None or sname is None:
                 return None
             name = _t(src, sname)
+            if tgt.type == "super_expression" and self.chain:
+                todo = list(self.bases_of(self.chain[-1]))
+                seen_b: set[str] = set()
+                while todo:
+                    b = todo.pop(0)
+                    bt = self.ctx.types.get(b)
+                    if bt is None or bt.kind == "protocol" or b in seen_b:
+                        continue
+                    seen_b.add(b)
+                    fns = bt.inits if name == "init" else self.methods_of(b, name)
+                    if fns:
+                        return fit(fns)  # an init-less superclass inherits its own superclass's inits
+                    todo.extend(self.bases_of(bt))
+                return None
             if tgt.type == "simple_identifier" and not env.lookup(_t(src, tgt))[0]:
                 ty = self.resolve(_t(src, tgt))
                 if ty is not None and not any(_t(src, tgt) in t_.props for t_ in self.chain):
@@ -818,4 +939,4 @@ class _Walker:
             g.unresolved += 1
             return
         qual = f"{tgt.owner}.{tgt.name}" if tgt.owner else tgt.name
-        g.add(CallEdge(self.f.rel, caller, name_n.start_point[0] + 1, tgt.rel, qual, "resolved", tgt.line, name_n.start_point[1]))
+        g.add(CallEdge(self.f.rel, caller, name_n.start_point[0] + 1, tgt.rel, qual, "inferred" if tgt.inferred else "resolved", tgt.line, name_n.start_point[1]))
