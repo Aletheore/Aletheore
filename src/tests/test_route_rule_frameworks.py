@@ -1584,12 +1584,14 @@ Router::addGroup($prefix, function () {
     Router::get('/users', 'App\Controller\UserController@index');
 });
 Router::addRoute($methods, '/any', 'App\Controller\IndexController@any');
+Router::addRoute([], '/none', 'App\Controller\IndexController@none');
 Router::get("/hello/{$name}", 'App\Controller\IndexController@hello');
 Router::get($path, 'App\Controller\IndexController@path');
 """,
         "app/Controller/ApiController.php": r"""<?php
 namespace App\Controller;
 
+use Hyperf\HttpServer\Annotation\AutoController;
 use Hyperf\HttpServer\Annotation\Controller;
 use Hyperf\HttpServer\Annotation\GetMapping;
 use Hyperf\HttpServer\Annotation\RequestMapping;
@@ -1608,6 +1610,15 @@ class ApiController
 
     #[RequestMapping(path: "save", methods: self::METHODS)]
     public function save() {}
+
+    #[RequestMapping(path: "empty", methods: "")]
+    public function empty() {}
+}
+
+#[AutoController(defaultMethods: [])]
+class NoneController
+{
+    public function index() {}
 }
 """,
     })
@@ -1617,7 +1628,7 @@ class ApiController
         ("GET", "/items", True),
         (None, "/save", True),
         ("GET", "/users", True),
-    ]
+    ]  # an empty method list registers nothing (`addRoute([], ..)`; Hyperf refuses an empty RequestMapping at boot)
 
 
 @pytest.mark.parametrize("rel, content", [

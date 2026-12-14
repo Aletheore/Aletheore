@@ -523,7 +523,7 @@ def extract_hyperf_routes(root: Node, source: bytes, rel_path: str) -> list[dict
 
     def add(methods: list[str] | None, path: str, line: int, handler: str, notes: list[str | None], unresolved: bool) -> None:
         for full in _fastroute_paths(path):
-            for method in methods or [None]:
+            for method in [None] if methods is None else methods:  # an empty list registers nothing
                 entries.append({"method": method, "path": full if full.startswith("/") else "/" + full, "framework": "hyperf",
                                 "file": rel_path, "line": line, "handler": handler, "unresolved": unresolved or methods is None,
                                 "note": "; ".join(n for n in notes if n) or None})
