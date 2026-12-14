@@ -144,3 +144,13 @@ def test_trailing_lambda_after_arguments_and_extension_function_receivers(tmp_pa
     got = {(e.caller, e.callee) for e in g.edges}
     assert ("Core.run", "P.main") in got and ("Core.run", "Core.helper") in got
     assert ("ext", "Loc.meta") in got
+
+
+def test_calls_in_property_setters_getters_and_delegates_are_edges(tmp_path):
+    from aletheore.call_edges import build_call_graph
+    (tmp_path / "a.kt").write_text(
+        "fun check(n: String) {\n}\nobject Cfg {\n    var level: Int = 1\n        set(value) {\n            field = value\n            check(\"a\")\n        }\n"
+        "    val z: Int by lazy { helper() }\n    fun helper(): Int = 1\n}\n"
+    )
+    g = build_call_graph(tmp_path, ["kotlin"])
+    assert {(e.callee, e.line) for e in g.edges} >= {("check", 7), ("Cfg.helper", 9)}

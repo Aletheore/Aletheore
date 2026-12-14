@@ -619,6 +619,15 @@ class _Walker:
             init = next((x for x in n.children if x.type not in ("variable_declaration", "modifiers", "val", "var", "=", "property_delegate") and x.is_named), None)
             if init is not None:
                 self.visit(init, env, caller)
+            for acc in n.children:
+                if acc.type in ("getter", "setter", "property_delegate") and acc is not init:
+                    # accessors and `by` delegates run code too; a setter's parameter is named in its first identifier
+                    inner = env.child()
+                    if acc.type == "setter":
+                        sp = next((x for x in acc.children if x.type == "identifier"), None)
+                        if sp is not None:
+                            inner.vars[_t(src, sp)] = None
+                    self.visit(acc, inner, caller)
             if vd is not None:
                 pn = next((x for x in vd.children if x.type == "identifier"), None)
                 ty = next((x for x in vd.children if x.type in ("user_type", "nullable_type")), None)
