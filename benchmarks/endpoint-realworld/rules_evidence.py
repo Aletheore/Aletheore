@@ -112,6 +112,13 @@ T+=[(d,"","loco",r"\.add\(\s*\"[^\"]*\"\s*,\s*(?:get|post|put|delete|patch)\(",(
     "loco-rs_loco","Zesuperaker_muy-loco-admin","dsegovia90_loco_nuxt_template","gilcierweb_app-loco-nuxt","sZeta99_GitCrab","decryphe_minventar",
     "henno_palgagraafik-loco","Fomiller_loco-guide","Rudo2204_northwind-loco-svelte","mateusfg7_blog.rs","MonkeyDLabs_insane","newmizanur_braindrop",
     "enieber_encurta-ai","hansalves_loco-poc-2fa","Ellops_telemetry-gateway","jhayonline_Founder-Scroll-Backend")]
+# Hyperf (`Router::get(..)` in config/routes.php, and `Controller` / `AutoController` classes with `GetMapping` .. annotations, as attributes or
+# in docblocks): hyperf-chat, hyperf-ddz and hyperf-api were read while writing the reader; the other nine were scored once before any of their
+# code was read. The grep counts declaration lines (a route call or a mapping annotation); one can register several methods, and an
+# AutoController method has none. hyperf_declarations.py compares them line by line
+T+=[(d,"","hyperf",r"\bRouter::(?:addRoute|get|post|put|delete|patch|head)\s*\(|(?:#\[|@)(?:Request|Get|Post|Put|Patch|Delete)Mapping\b",(".php",)) for d in (
+    "AuroraYolo_hyperf-chat","jxy918_hyperf-ddz","hyperf-cms_hyperf-api","mochat-cloud_mochat","bufanyun_hyperf-iot","penghcheng_hyperf-admin",
+    "Double-Jin_jin-microservices","kvnZero_hyperf-APIJSON","zhlhuang_hcms","AdmUU_Admin.IM","hyperf-admin_hyperf-admin","mineadmin_MineAdmin")]
 only=set(sys.argv[1:])
 for d,sub,fw,rx,suf in T:
     if only and fw not in only: continue
