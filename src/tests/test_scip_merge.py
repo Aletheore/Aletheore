@@ -38,7 +38,7 @@ def _graph():
     return g
 
 
-def test_covered_file_uses_only_scip_edges(tmp_path):
+def test_scip_edge_replaces_the_tree_sitter_edge_at_the_same_site(tmp_path):
     _repo(tmp_path)
     g = _graph()
     merge_scip(g, tmp_path, [_write(tmp_path, _index_bytes())])
@@ -46,7 +46,7 @@ def test_covered_file_uses_only_scip_edges(tmp_path):
     assert a_edges == {CallEdge("a.ts", "foo", 2, "b.ts", "bar", "exact", 1, 2)}
 
 
-def test_uncovered_file_keeps_tree_sitter_edges(tmp_path):
+def test_file_no_index_covers_keeps_tree_sitter_edges(tmp_path):
     _repo(tmp_path)
     g = _graph()
     merge_scip(g, tmp_path, [_write(tmp_path, _index_bytes())])
@@ -130,3 +130,44 @@ def test_column_past_the_end_of_its_line_rejected(tmp_path):
     data = encode_index(documents=[doc("b.ts", [occ(0, 40, 43, BAR)])])  # line 0 of b.ts is 17 bytes long
     _, rejected, _ = validate_documents(read_index_bytes(data), tmp_path, 0.0)
     assert rejected[0].reason == "range outside file"
+
+
+def test_tree_sitter_edge_kept_where_scip_is_silent(tmp_path):
+    _repo(tmp_path)
+    g = _graph()
+    silent = CallEdge("a.ts", "foo", 3, "c.ts", "baz", "inferred", 1, 0)  # line 3 col 0: the index has no reference there
+    g.add(silent)
+    merge_scip(g, tmp_path, [_write(tmp_path, _index_bytes())])
+    assert silent in g.edges
+
+
+def test_scip_reference_overrides_the_target_of_a_tree_sitter_edge(tmp_path):
+    # the reference resolves to a Property-kind symbol (an arrow function in TS): not "callable" by kind, but
+    # tree-sitter says a call happens at this site, so SCIP's resolution is used and tree-sitter's caller name kept
+    _repo(tmp_path)
+    g = CallGraph()
+    g.add(CallEdge("a.ts", "foo", 2, "c.ts", "baz", "resolved", 1, 2))  # tree-sitter guessed baz; the index says bar
+    prop = PKG + "src/`b.ts`/bar."
+    a = doc("a.ts", [occ(1, 2, 5, prop)], [])
+    b = doc("b.ts", [occ(0, 9, 12, prop, ROLE_DEFINITION, enclosing=(0, 0, 0, 17))], [sym(prop, 41)])
+    merge_scip(g, tmp_path, [_write(tmp_path, encode_index(tool="t", documents=[a, b]))])
+    assert g.edges == {CallEdge("a.ts", "foo", 2, "b.ts", "bar", "exact", 1, 2)}
+
+
+def test_scip_reference_outside_the_repo_keeps_the_tree_sitter_edge(tmp_path):
+    _repo(tmp_path)
+    g = CallGraph()
+    edge = CallEdge("a.ts", "foo", 2, "c.ts", "baz", "resolved", 1, 2)
+    g.add(edge)
+    ext = PKG + "node_modules/`lib`/baz()."
+    a = doc("a.ts", [occ(1, 2, 5, ext)], [])
+    merge_scip(g, tmp_path, [_write(tmp_path, encode_index(tool="t", documents=[a]))])
+    assert edge in g.edges
+
+
+def test_evidence_reports_sites_replaced_and_kept(tmp_path):
+    _repo(tmp_path)
+    g = _graph()
+    g.add(CallEdge("a.ts", "foo", 3, "c.ts", "baz", "inferred", 1, 0))
+    ev = merge_scip(g, tmp_path, [_write(tmp_path, _index_bytes())])
+    assert (ev["indexes"][0]["replaced"], ev["indexes"][0]["kept"]) == (1, 1)

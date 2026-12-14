@@ -7,6 +7,7 @@ references and imports are never edges.
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -17,6 +18,8 @@ from .reader import ROLE_DEFINITION, ROLE_IMPORT, Document, Occurrence, ScipInde
 # per-language method kinds MethodSpecification (Go interfaces), PureVirtualMethod, TraitMethod, TypeClassMethod,
 # SingletonMethod and MethodAlias
 CALLABLE_KINDS = {9, 17, 26, 80, 66, 68, 67, 69, 70, 71, 76, 74}
+# Parameter, SelfParameter, ThisParameter, TypeParameter: a reference to one is not a call target inside the repo
+_NOT_A_TARGET_KINDS = {37, 44, 52, 58}
 _METHOD_SUFFIX = re.compile(r"\)\.$")
 
 
@@ -28,8 +31,13 @@ class ConvertResult:
     call_sites: int = 0
     # (file, qualified symbol name, "implements", other symbol string)
     inheritance: list[tuple[str, str, str, str]] = field(default_factory=list)
+    # file -> (1-based line, byte column) -> (callee file, callee qualified name, callee 1-based line) for every reference
+    # the index resolves to a definition inside the repo, whatever its kind; None when it points outside the repo or at
+    # a parameter/local. The merge uses it to override a tree-sitter edge at a call site the indexer resolved differently.
+    references: dict[str, dict[tuple[int, int], tuple[str, str, int] | None]] = field(default_factory=dict)
 
 
+@lru_cache(maxsize=None)
 def qualified_name(symbol: str) -> str:
     """`Class.method` / `func` from a SCIP symbol string: namespace, parameter and type-parameter descriptors dropped."""
     parts = symbol.split(" ", 4)
@@ -132,13 +140,24 @@ def _convert_document(d: Document, kinds: dict[str, int], definitions: dict[str,
         for rel in s.relationships:
             if rel.is_implementation:
                 result.inheritance.append((d.path, qualified_name(s.symbol), "implements", rel.symbol))
+    refs = result.references.setdefault(d.path, {})
     for o in d.occurrences:
         if o.roles & (ROLE_DEFINITION | ROLE_IMPORT) or not o.symbol:
             continue
-        if not _is_callable(o.symbol, kinds.get(o.symbol, 0)):
+        if not loaded:
+            loaded = True
+            try:
+                lines = (repo / d.path).read_text(encoding="utf-8", errors="replace").split("\n")
+            except OSError:
+                lines = None
+        kind = kinds.get(o.symbol, 0)
+        target = definitions.get(o.symbol)
+        site = (o.line + 1, _byte_col(lines, o.line, o.col, d.position_encoding))
+        local = o.symbol.startswith("local ") or kind in _NOT_A_TARGET_KINDS
+        refs[site] = (target[0], qualified_name(o.symbol), target[1] + 1) if target is not None and not local else None
+        if not _is_callable(o.symbol, kind):
             continue
         result.call_sites += 1
-        target = definitions.get(o.symbol)
         if target is None:
             result.external += 1
             continue
@@ -147,10 +166,4 @@ def _convert_document(d: Document, kinds: dict[str, int], definitions: dict[str,
             result.unresolved += 1
             continue
         caller = max(enclosing, key=lambda c: (c.enclosing[0], c.enclosing[1]))  # type: ignore[index]  # innermost = latest start
-        if not loaded:
-            loaded = True
-            try:
-                lines = (repo / d.path).read_text(encoding="utf-8", errors="replace").splitlines()
-            except OSError:
-                lines = None
-        result.edges.add(CallEdge(d.path, qualified_name(caller.symbol), o.line + 1, target[0], qualified_name(o.symbol), "exact", target[1] + 1, _byte_col(lines, o.line, o.col, d.position_encoding)))
+        result.edges.add(CallEdge(d.path, qualified_name(caller.symbol), o.line + 1, target[0], qualified_name(o.symbol), "exact", target[1] + 1, site[1]))

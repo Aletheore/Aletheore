@@ -110,3 +110,17 @@ def test_go_interface_method_specification_is_callable(tmp_path):
     _two_files(tmp_path)
     r = convert_index(_a_calls_bar(bar_kind=67), tmp_path)
     assert {(e.caller, e.callee) for e in r.edges} == {("foo", "Svc.bar")}
+
+
+def test_references_index_records_every_resolved_site_whatever_the_kind(tmp_path):
+    _two_files(tmp_path)
+    r = convert_index(_a_calls_bar(extra_a=[occ(1, 6, 9, CLS)]), tmp_path)
+    assert r.references["a.ts"][(2, 14)] == ("b.ts", "Svc.bar", 2)
+    assert r.references["a.ts"][(2, 6)] == ("b.ts", "Svc", 1)  # a class reference is recorded though it is not an edge
+
+
+def test_references_index_marks_symbols_defined_outside_the_repo_as_none(tmp_path):
+    _two_files(tmp_path)
+    ext = PKG + "node_modules/`lib`/lodash()."
+    idx = _idx(doc("a.ts", [occ(1, 2, 8, ext)], []))
+    assert convert_index(idx, tmp_path).references["a.ts"][(2, 2)] is None
