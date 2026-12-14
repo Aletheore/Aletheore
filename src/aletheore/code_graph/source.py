@@ -35,7 +35,7 @@ def call_edges_for(evidence: dict, repo_path: Path, target_paths: list[str]) -> 
         store.close()
 
 
-def evidence_on_index(evidence: dict, repo_path: Path, calls: bool = False) -> dict:
+def evidence_on_index(evidence: dict, repo_path: Path, calls: bool = False, sections: bool = False) -> dict:
     """The evidence with every module's `imports` and `imported_by` (and the dependency graph's edges) read from the index,
     when the index was written by this very scan. Otherwise the evidence itself, untouched. Commands that walk imports
     call this once and then read the evidence as they always did. With `calls=True` the call-graph section is rebuilt from
@@ -53,6 +53,7 @@ def evidence_on_index(evidence: dict, repo_path: Path, calls: bool = False) -> d
                 return evidence
             graph = store.import_graph()
             call_section = store.call_graph_section() if calls else None
+            fact_sections = store.facts_sections() if sections else {}
     except Exception:  # noqa: BLE001 - an unreadable index means: use the evidence, as before
         return evidence
     finally:
@@ -69,4 +70,11 @@ def evidence_on_index(evidence: dict, repo_path: Path, calls: bool = False) -> d
     repo["dependency_graph"] = dep
     if call_section:
         repo["call_graph"] = call_section
-    return dict(evidence, repository=repo)
+    out = dict(evidence, repository=repo)
+    for name, section in fact_sections.items():
+        top, key = name.split(".")
+        if top == "repository":
+            repo[key] = section
+        else:
+            out[top] = dict(out.get(top) or {}, **{key: section})
+    return out

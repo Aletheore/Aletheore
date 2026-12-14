@@ -43,7 +43,7 @@ def test_apply_then_read_round_trips(store):
     assert [e.dst_id for e in store.edges_from(["b.py::g"])] == ["a.py::f"]
     assert [e.src_id for e in store.edges_to(["a.py::f"])] == ["b.py::g"]
     assert store.meta() == META
-    assert store.counts() == {"files": 2, "symbols": 2, "edges": 1}
+    assert store.counts() == {"files": 2, "symbols": 2, "edges": 1, "facts": 0}
 
 
 def test_unchanged_file_is_not_rewritten(store):
@@ -90,7 +90,7 @@ def test_schema_version_mismatch_rebuilds_only_code_tables(tmp_path: Path):
     con.commit()
     con.close()
     s = SQLiteCodeGraphStore(db)
-    assert s.counts() == {"files": 0, "symbols": 0, "edges": 0} and s.meta() is None
+    assert s.counts() == {"files": 0, "symbols": 0, "edges": 0, "facts": 0} and s.meta() is None
     s.close()
     con = sqlite3.connect(db)
     assert con.execute("SELECT COUNT(*) FROM sync_state").fetchone()[0] == 1
