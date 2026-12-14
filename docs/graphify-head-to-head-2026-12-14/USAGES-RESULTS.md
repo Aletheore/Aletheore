@@ -17,7 +17,9 @@ SCIP index's references to that definition (the same truth as `score_scip.py`; i
 Edges are master's engine only (`ALETHEORE_NO_EXACT_EDGES`): the `.aletheore/air.json` left from the PR 1641 run holds `exact`
 edges built from the same index as the truth, so it was not used. The call graph was rebuilt for this benchmark.
 
-## Results (exact line match; a +-2 line tolerance moves nothing by more than 0.5 points, see the JSON)
+## Results (exact line match)
+
+With a +-2 line tolerance Aletheore's rows move by under 1 point; Graphify's recall rises by 3 to 5 points (ERPNext micro recall 77.1% to 81.9%, FastAPI 36.5% to 40.1%) because its edge lines are less exact. The Graphify comparison on recall is therefore closer under tolerance: ERPNext 82.4% (ours) vs 81.9% (theirs), FastAPI 37.6% vs 40.1% (theirs ahead). Precision comparisons do not change.
 
 Micro = summed over all definitions (weights big symbols). Median = per definition. Call-recall counts only call-shaped references.
 
@@ -42,7 +44,7 @@ Micro = summed over all definitions (weights big symbols). Median = per definiti
 2. **No recall loss: PASS.** For every sampled bare name the resolved groups plus the remainder contain every hit old `usages`
    returned (60 names, 0 violations). For every one of the 177 definitions, `new all` recall is at or above old recall with a selector.
 3. **Target (my proposal): median precision of the resolved list at least 90%: met** (100% of non-empty lists; micro 94.1% and 97.1%).
-   Recall no lower than Graphify on the same set: met on both repos for micro recall (37.6 vs 36.5, 82.3 vs 77.1).
+   Recall no lower than Graphify on the same set: met at exact line match (37.6 vs 36.5, 82.3 vs 77.1); **not met on FastAPI under a +-2 line tolerance** (37.6 vs 40.1).
 4. `<module>` caller: not part of this work (separate PR).
 5. Existing `usages` tests pass unedited; 630 targeted tests pass (Task 3 ledger line).
 
