@@ -53,3 +53,43 @@ def test_callee_line_zero_for_a_different_name_is_not_attributed():
     graph = _graph(["a.py", "b.py"], [[1, "run", 3, 0, "other", 0, 0]])
     out = resolved_callers(graph, [("a.py", "function", 7, 8)], name="f")
     assert out[("a.py", 7)] == []
+
+
+def test_annotated_definition_matches_the_edge_at_its_name_line():
+    # Java/C#/Kotlin: start_line is the annotation line, the extractor's callee_line is the name line.
+    graph = _graph(["A.java", "B.java"], [[1, "run", 9, 0, "A.bar", 4, 0]], languages=("java",))
+    out = resolved_callers(graph, [("A.java", "function", 3, 6)], name="bar")
+    assert out[("A.java", 3)] == [ResolvedSite("B.java", 9, "run", "resolved")]
+
+
+def test_a_different_symbol_starting_on_the_same_line_is_not_attributed():
+    # `class KC(val x: Int) { fun kk() = 1 }` on one line: the constructor edge targets KC, not kk.
+    graph = _graph(["A.kt", "B.kt"], [[1, "mk", 5, 0, "KC", 1, 0]], languages=("kotlin",))
+    out = resolved_callers(graph, [("A.kt", "function", 1, 1)], name="kk")
+    assert out[("A.kt", 1)] == []
+
+
+def test_constructor_edge_goes_to_the_class():
+    graph = _graph(["a.py", "b.py"], [[1, "run", 3, 0, "Cache.__init__", 2, 0], [1, "run", 4, 0, "Other.__init__", 9, 0]])
+    out = resolved_callers(graph, [("a.py", "class", 1, 5)], name="Cache")
+    assert out[("a.py", 1)] == [ResolvedSite("b.py", 3, "run", "resolved")]
+
+
+def test_innermost_same_named_definition_wins_when_ranges_nest():
+    graph = _graph(["a.py", "b.py"], [[1, "run", 3, 0, "f", 4, 0]])
+    out = resolved_callers(graph, [("a.py", "function", 1, 8), ("a.py", "function", 4, 6)], name="f")
+    assert out[("a.py", 4)] == [ResolvedSite("b.py", 3, "run", "resolved")] and out[("a.py", 1)] == []
+
+
+def test_language_present_but_with_zero_edges_is_no_edges():
+    zero = _graph(["a.rs"], [], languages=("rust",))
+    zero["stats"] = {"by_language": {"rust": {"call_sites": 0, "edges": 0, "external": 0, "unresolved": 0}}}
+    assert definition_state(zero, "a.rs") == "no-edges"
+    some = _graph(["a.rs"], [], languages=("rust",))
+    some["stats"] = {"by_language": {"rust": {"call_sites": 4, "edges": 3, "external": 0, "unresolved": 1}}}
+    assert definition_state(some, "a.rs") == "ok"
+
+
+def test_definition_state_does_not_decode_the_edges():
+    graph = _graph(["a.py"], ["not-an-edge-row"])
+    assert definition_state(graph, "a.py") == "ok"

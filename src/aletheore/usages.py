@@ -19,7 +19,7 @@ from pathlib import Path
 from aletheore.call_edges.store import language_for
 from aletheore.fuzzy import close_matches
 from aletheore.scope_filter import normalize_under
-from aletheore.usage_edges import definition_state, resolved_callers
+from aletheore.usage_edges import definition_state, qualified_parts, resolved_callers
 
 USAGES_MAX_HITS = 200
 _GIT_GREP_TIMEOUT_S = 15.0
@@ -157,6 +157,16 @@ def _resolve_selector(evidence: dict, symbol: str, known: set[str]) -> tuple[str
     return name, file, qualifier
 
 
+def _edge_qualifier(found: list, qualifier: str) -> bool:
+    """Whether an edge into this definition names `qualifier` as its owner (`R.Get` for a Go receiver method, which the
+    scan does not record as a class member)."""
+    for x in found:
+        owner = ".".join(qualified_parts(x.callee)[:-1])
+        if owner == qualifier or owner.endswith("." + qualifier):
+            return True
+    return False
+
+
 def _inside_class(evidence: dict, path: str, start: int, qualifier: str) -> bool:
     for module in evidence["repository"]["modules"]:
         if module.get("path") == path:
@@ -225,9 +235,14 @@ def usages_data(
         raise UsagesError(f"{requested!r} is not a known function or class name in the scan{hint}")
 
     all_defs = _symbol_definitions(evidence, symbol)
+    call_graph = (evidence.get("repository") or {}).get("call_graph") or {}
+    states = {(p, st): definition_state(call_graph, p) for p, _k, st, _e in all_defs}
+    sites = resolved_callers(call_graph, all_defs, name=symbol) if "ok" in states.values() else {}
     defs = [
         d for d in all_defs
-        if (want_file is None or d[0] == want_file) and (want_class is None or _inside_class(evidence, d[0], d[2], want_class))
+        if (want_file is None or d[0] == want_file)
+        and (want_class is None or _inside_class(evidence, d[0], d[2], want_class)
+             or _edge_qualifier(sites.get((d[0], d[2]), []), want_class))
     ]
     if not defs:
         where = ", ".join(f"{p}:{s}" for p, _k, s, _e in all_defs[:5])
@@ -259,9 +274,6 @@ def usages_data(
     shown = filtered[:USAGES_MAX_HITS]
     truncated = len(filtered) - len(shown)
 
-    call_graph = (evidence.get("repository") or {}).get("call_graph") or {}
-    states = {(p, st): definition_state(call_graph, p) for p, _k, st, _e in all_defs}
-    sites = resolved_callers(call_graph, all_defs, name=symbol) if "ok" in states.values() else {}
     hit_text = {(p, ln): t.strip() for p, ln, t in hits}
 
     def _kept(path: str) -> bool:

@@ -1,10 +1,14 @@
 """Stored call-graph edges, attributed to the definition each one targets, for `aletheore usages`."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, field
 
-from aletheore.call_edges.store import stored_edges
-from aletheore.tests_for import CallGraphIndex
+from aletheore.call_edges.store import language_for, stored_edges
+
+# The callee name an extractor gives a constructor call: the edge points at the constructor, the class is the usage target.
+_CONSTRUCTORS = {"__init__", "__new__", "<init>", "init", "constructor"}
+_SEPARATORS = re.compile(r"[.:#]+")
 
 
 @dataclass(frozen=True)
@@ -13,16 +17,35 @@ class ResolvedSite:
     line: int
     caller: str
     confidence: str
+    callee: str = field(default="", compare=False)  # the edge's qualified callee name, for `Class.method` selectors
 
 
 def definition_state(call_graph: dict, path: str) -> str:
     """ok | skipped | unsupported | failed | no-edges | truncated: whether the call graph can answer for `path`.
 
-    A truncated graph is reported as such even where the language state is ok: the missing edges could be any."""
-    state = CallGraphIndex(call_graph).state(path)
-    if state == "ok" and (call_graph or {}).get("truncated"):
+    Reads only the stored summary (never the edges), so asking it once per definition costs nothing. A language that is
+    present but produced no edges is `no-edges`: "0 resolved calls" there would read as "nothing calls this". A truncated
+    graph is reported as such even where the language is fine: the missing edges could be any."""
+    graph = call_graph or {}
+    if not graph.get("checked"):
+        return "skipped"
+    language = language_for(path)
+    if language is None:
+        return "unsupported"
+    if language in (graph.get("failed_languages") or []):
+        return "failed"
+    if language not in (graph.get("languages") or []):
+        return "no-edges"
+    if graph.get("truncated"):
         return "truncated"
-    return state
+    by_language = (graph.get("stats") or {}).get("by_language") or {}
+    if by_language and not (by_language.get(language) or {}).get("edges"):
+        return "no-edges"
+    return "ok"
+
+
+def qualified_parts(callee: str) -> list[str]:
+    return [p for p in _SEPARATORS.split(callee) if p]
 
 
 def resolved_callers(
@@ -31,29 +54,39 @@ def resolved_callers(
     """Call sites per definition, keyed (path, start_line). `definitions` are rows (path, kind, start, end) for one
     symbol name.
 
-    An edge belongs to a definition when it targets that file and that definition's start line. An edge with no
-    callee line falls back to the callee's name, and only when exactly one definition in the file carries it, so a
-    homonym is never guessed at. A call inside the definition's own range (recursion) is not a usage."""
+    An edge belongs to a definition when it targets that file, its callee line falls inside the definition's range
+    (the innermost one when ranges nest: extractors point at the name line, the scanner's start line can be an
+    annotation above it), and the callee's own name is the symbol's name. A class is also the target of the
+    constructor edges of its own name (`Cache.__init__`). An edge with no callee line falls back to the name alone,
+    and only when exactly one definition in the file carries it, so a homonym is never guessed at. A call inside the
+    definition's own range (recursion) is not a usage."""
     out: dict[tuple[str, int], list[ResolvedSite]] = {(p, s): [] for p, _k, s, _e in definitions}
-    by_file: dict[str, list[tuple[int, int]]] = {}
-    for path, _kind, start, end in definitions:
-        by_file.setdefault(path, []).append((start, end))
+    by_file: dict[str, list[tuple[int, int, str]]] = {}
+    for path, kind, start, end in definitions:
+        by_file.setdefault(path, []).append((start, end, kind))
     for edge in stored_edges(call_graph or {}):
         target = edge["callee_file"]
-        ranges = by_file.get(target)
-        if not ranges:
+        candidates = by_file.get(target)
+        if not candidates:
             continue
+        parts = qualified_parts(edge["callee"])
+        last = parts[-1] if parts else ""
         if edge["callee_line"]:
-            hit = next(((s, e) for s, e in ranges if s == edge["callee_line"]), None)
+            holding = [c for c in candidates if c[0] <= edge["callee_line"] <= c[1]]
+            hit = max(holding, key=lambda c: c[0]) if holding else None
         else:
-            same_name = name is not None and (edge["callee"] == name or edge["callee"].endswith("." + name))
-            hit = ranges[0] if same_name and len(ranges) == 1 else None
+            hit = candidates[0] if len(candidates) == 1 else None
         if hit is None:
             continue
-        start, end = hit
+        start, end, kind = hit
+        is_constructor = kind == "class" and last in _CONSTRUCTORS and len(parts) >= 2 and parts[-2] == name
+        if name is not None and last != name and not is_constructor:
+            continue
         if edge["caller_file"] == target and start <= edge["line"] <= end:
             continue
-        out[(target, start)].append(ResolvedSite(edge["caller_file"], edge["line"], edge["caller"], edge["confidence"]))
+        out[(target, start)].append(
+            ResolvedSite(edge["caller_file"], edge["line"], edge["caller"], edge["confidence"], edge["callee"])
+        )
     for sites in out.values():
         sites.sort(key=lambda x: (x.path, x.line))
     return out

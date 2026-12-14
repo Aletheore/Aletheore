@@ -55,7 +55,7 @@ def test_method_and_function_with_the_same_name_are_separate(tmp_path: Path):
 
 def test_module_level_call_is_in_the_remainder_not_lost(tmp_path: Path):
     repo = _git_repo(tmp_path, {"a.py": "def f():\n    pass\n", "n.py": "from a import f\nf()\n"})
-    ev = _ev_g({"a.py": F(1, 2), "n.py": {}}, _graph(["a.py", "n.py"], []))
+    ev = _ev_g({"a.py": F(1, 2), "n.py": {}}, _graph(["a.py", "n.py"], [[1, "x", 1, 0, "zzz", 2, 0]]))
     data = usages_data(ev, repo, "f")
     assert data["groups"][0]["resolved"] == []
     assert ("n.py", 2) in {(h["path"], h["line"]) for h in data["remainder"]["hits"]}
@@ -204,3 +204,31 @@ def test_selector_remainder_excludes_lines_resolved_to_a_sibling_definition(tmp_
     lines = {(h["path"], h["line"]) for h in data["remainder"]["hits"]}
     assert ("d.py", 4) not in lines  # resolved to pkg/b.py:f, so not an unattributed match for a.py:f
     assert ("c.py", 1) in lines and ("d.py", 1) in lines
+
+
+def test_go_receiver_method_selector_uses_the_qualified_callee_name(tmp_path: Path):
+    repo = _git_repo(tmp_path, {"r.go": "package p\nfunc (r *R) Get() {}\nfunc (q *Q) Get() {}\nfunc run() { r.Get() }\n"})
+    graph = _graph(["r.go"], [[0, "run", 4, 0, "R.Get", 2, 0], [0, "run", 5, 0, "Q.Get", 3, 0]], languages=("go",))
+    graph["stats"] = {"by_language": {"go": {"call_sites": 2, "edges": 2, "external": 0, "unresolved": 0}}}
+    fn = lambda s, n: {"name": "Get", "start_line": s, "end_line": s}
+    ev = _ev_g({"r.go": {"functions": [fn(2, 2), fn(3, 3)]}}, graph)
+    data = usages_data(ev, repo, "R.Get")
+    assert [g["definition"]["line"] for g in data["groups"]] == [2]
+    assert [x["line"] for x in data["groups"][0]["resolved"]] == [4]
+
+
+def test_python_class_group_lists_constructor_calls(tmp_path: Path):
+    repo = _git_repo(tmp_path, {"c.py": "class Cache:\n    def __init__(self):\n        pass\n", "u.py": "from c import Cache\n\ndef go():\n    return Cache()\n"})
+    graph = _graph(["c.py", "u.py"], [[1, "go", 4, 0, "Cache.__init__", 2, 0]])
+    ev = _ev_g({"c.py": {"classes": [{"name": "Cache", "start_line": 1, "end_line": 3}]}, "u.py": {}}, graph)
+    data = usages_data(ev, repo, "Cache")
+    assert [(x["path"], x["line"]) for x in data["groups"][0]["resolved"]] == [("u.py", 4)]
+
+
+def test_zero_edge_language_falls_back_with_a_reason(tmp_path: Path):
+    repo = _git_repo(tmp_path, {"a.rs": "fn f() {}\n", "b.rs": "fn g() { f(); }\n"})
+    graph = _graph(["a.rs"], [], languages=("rust",))
+    graph["stats"] = {"by_language": {"rust": {"call_sites": 0, "edges": 0, "external": 0, "unresolved": 0}}}
+    ev = _ev_g({"a.rs": F(1, 1), "b.rs": {}}, graph)
+    text = usages_report(ev, repo, "f")
+    assert "the scan found no call edges for this language" in text and "b.rs:1:" in text
