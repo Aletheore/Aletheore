@@ -424,6 +424,20 @@ To skip registry and static-scanner checks for a local scan:
 aletheore scan . --no-check-vulnerabilities --no-check-licenses --no-check-static-analysis
 ```
 
+### Exact call edges with SCIP
+
+If a [SCIP](https://github.com/scip-code/scip) indexer is installed, `aletheore scan` uses it to resolve calls exactly
+and falls back to Aletheore's own analysis everywhere the indexer has no answer.
+
+- **On by default** for `scip-typescript` and `scip-go`: they read your files and do not run your project's code.
+- **`--scip-auto`** also runs `scip-java` and `rust-analyzer`. Those execute your project's own build (Maven/Gradle,
+  `build.rs`, proc macros), so they only run when you ask. Each command is printed before it runs.
+- **`--no-scip-auto`** runs none. `scip.auto` in `.aletheore.json` takes `"safe"` (default), `"all"` or `"off"`, and
+  `ALETHEORE_NO_SCIP_AUTO=1` switches it off everywhere.
+- **`--scip FILE`** (or `scip.index` in `.aletheore.json`, paths inside the repo) reads an index you built yourself.
+
+Aletheore never installs an indexer for you. A bad or stale index is reported and ignored; the scan still completes.
+
 These scan flags do not configure every other command or service. Review
 [CLI configuration and crash reporting](src/README.md#crash-reporting),
 [security information](SECURITY.md), and the hosted [privacy policy](https://www.aletheore.com/privacy)

@@ -94,9 +94,9 @@ def test_config_scip_index_used_when_flag_absent(tmp_path):
 
 def test_config_with_wrong_type_falls_back_to_default(tmp_path):
     (tmp_path / ".aletheore.json").write_text(json.dumps({"scip": ["x"]}))
-    assert load_repo_config(tmp_path)["scip"] == {"index": []}
-    (tmp_path / ".aletheore.json").write_text(json.dumps({"scip": {"index": "a.scip"}}))
-    assert load_repo_config(tmp_path)["scip"] == {"index": []}
+    assert load_repo_config(tmp_path)["scip"] == {"index": [], "auto": "safe"}
+    (tmp_path / ".aletheore.json").write_text(json.dumps({"scip": {"index": "a.scip", "auto": "sometimes"}}))
+    assert load_repo_config(tmp_path)["scip"] == {"index": [], "auto": "safe"}
 
 
 def test_watch_rebuild_unaffected(tmp_path):
@@ -117,3 +117,87 @@ def test_config_scip_path_outside_the_repository_is_ignored_with_a_warning(tmp_p
         evidence = scan_repository(repo, check_vulnerabilities=False, scan_git_history=False, check_licenses=False, map_endpoints=False, map_schema=False, check_static_analysis=False)
     assert "scip" not in evidence["repository"]["call_graph"]
     assert sum("outside the repository" in w for w in evidence["config_warnings"]) == 2
+
+
+# ---- running installed indexers as part of the scan ----
+
+def _spy(monkeypatch, tmp_path, produce=True, notes=()):
+    calls = []
+
+    def fake(repo, out_dir, mode="safe", **kw):
+        calls.append(mode)
+        return ([_index(tmp_path, "from-indexer.scip")] if produce else []), list(notes)
+
+    monkeypatch.setattr("aletheore.scip.run.run_indexers", fake)
+    return calls
+
+
+def _scan_cli(repo, *extra):
+    return CliRunner().invoke(app, ["scan", str(repo), "--yes", *NO_CHECKS, *extra])
+
+
+def test_scan_runs_installed_indexers_by_default(tmp_path, monkeypatch):
+    repo = _repo(tmp_path)
+    calls = _spy(monkeypatch, tmp_path)
+    result = _scan_cli(repo)
+    assert result.exit_code == 0, result.output
+    assert calls == ["safe"]
+    evidence = json.loads((repo / ".aletheore" / "air.json").read_text())
+    assert evidence["repository"]["call_graph"]["scip"]["edges_by_source"]["scip"] == 1
+
+
+def test_no_scip_auto_runs_nothing(tmp_path, monkeypatch):
+    repo = _repo(tmp_path)
+    calls = _spy(monkeypatch, tmp_path)
+    assert _scan_cli(repo, "--no-scip-auto").exit_code == 0
+    assert calls == ["off"]
+
+
+def test_scip_auto_flag_allows_the_indexers_that_run_project_code(tmp_path, monkeypatch):
+    repo = _repo(tmp_path)
+    calls = _spy(monkeypatch, tmp_path)
+    assert _scan_cli(repo, "--scip-auto").exit_code == 0
+    assert calls == ["all"]
+
+
+def test_config_scip_auto_off_is_respected_and_a_flag_beats_it(tmp_path, monkeypatch):
+    repo = _repo(tmp_path)
+    (repo / ".aletheore.json").write_text(json.dumps({"scip": {"auto": "off"}}))
+    calls = _spy(monkeypatch, tmp_path)
+    _scan_cli(repo)
+    _scan_cli(repo, "--scip-auto")
+    assert calls == ["off", "all"]
+
+
+def test_env_kill_switch_beats_everything(tmp_path, monkeypatch):
+    repo = _repo(tmp_path)
+    calls = _spy(monkeypatch, tmp_path)
+    monkeypatch.setenv("ALETHEORE_NO_SCIP_AUTO", "1")
+    _scan_cli(repo, "--scip-auto")
+    assert calls == ["off"]
+
+
+def test_indexer_notes_are_shown_to_the_user(tmp_path, monkeypatch):
+    repo = _repo(tmp_path)
+    _spy(monkeypatch, tmp_path, produce=False, notes=["scip-java is installed but not run: it runs your project's own build"])
+    result = _scan_cli(repo)
+    assert "scip-java is installed but not run" in result.output
+
+
+def test_scan_repository_never_runs_indexers(tmp_path, monkeypatch):
+    # the library entry point (used by watch and by hosted scans) must not start processes
+    repo = _repo(tmp_path)
+    calls = _spy(monkeypatch, tmp_path)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        scan_repository(repo, check_vulnerabilities=False, scan_git_history=False, check_licenses=False, map_endpoints=False, map_schema=False, check_static_analysis=False)
+    assert calls == []
+
+
+def test_explicit_index_and_auto_run_index_both_merge(tmp_path, monkeypatch):
+    repo = _repo(tmp_path)
+    _spy(monkeypatch, tmp_path)
+    result = _scan_cli(repo, "--scip", str(_index(tmp_path, "explicit.scip")))
+    assert result.exit_code == 0
+    evidence = json.loads((repo / ".aletheore" / "air.json").read_text())
+    assert [i["path"] for i in evidence["repository"]["call_graph"]["scip"]["indexes"]] == ["explicit.scip", "from-indexer.scip"]

@@ -4,6 +4,7 @@ import difflib
 import hashlib
 import json
 import os
+import tempfile
 import platform
 import shutil
 import socket
@@ -691,6 +692,7 @@ def _scan(
     edit_gitignore: bool = True,
     progress: Callable[[str], None] | None = None,
     scip_paths: list[Path] | None = None,
+    scip_auto: bool | None = None,
 ) -> tuple[int, dict, Path]:
     repo = Path(repo_path).resolve()
     (
@@ -721,21 +723,14 @@ def _scan(
 
     if progress is None:  # a caller with its own progress (Shield's first scan) keeps the terminal quiet
         _stderr_console.print(_markup('Scanning {}...', repo))
+    scip_notes: list[str] = []
     try:
-        evidence = scan_repository(
-            repo,
-            check_vulnerabilities=resolved_vulnerabilities,
-            scan_git_history=resolved_git_history,
-            check_licenses=resolved_licenses,
-            map_endpoints=resolved_endpoints,
-            map_schema=resolved_schema,
-            check_static_analysis=resolved_static_analysis,
-            run_bearer=resolved_bearer,
-            run_joern=resolved_joern,
-            progress=progress or _make_progress_printer(),
-            edit_gitignore=edit_gitignore,
-            scip_paths=scip_paths,
-        )
+        with tempfile.TemporaryDirectory(prefix="aletheore-scip-") as scip_dir:
+            auto_paths, scip_notes = _run_scip_indexers(repo, Path(scip_dir), scip_auto)
+            evidence = _scan_repository_with(
+                repo, resolved_vulnerabilities, resolved_git_history, resolved_licenses, resolved_endpoints, resolved_schema,
+                resolved_static_analysis, resolved_bearer, resolved_joern, progress, edit_gitignore, [*(scip_paths or []), *auto_paths],
+            )
     except GitAnalysisError as exc:
         console.print(_markup('[bold red]error:[/bold red] {}', exc))
         return GIT_ANALYSIS_RESOURCE_EXIT_CODE, {}, repo
@@ -757,8 +752,42 @@ def _scan(
             "[yellow]Warning: secrets history scan timed out - findings reflect a partial scan[/yellow]"
         )
     result_lines.extend(_scip_result_lines(evidence))
+    result_lines.extend(f"SCIP: {n}" for n in scip_notes)
     _print_result("Scan complete", result_lines)
     return 0, evidence, evidence_path
+
+
+def _run_scip_indexers(repo: Path, out_dir: Path, scip_auto: bool | None) -> tuple[list[Path], list[str]]:
+    """Run the installed SCIP indexers the settings allow. --scip-auto means all of them, --no-scip-auto none; with no
+    flag the repo's scip.auto setting applies (default "safe": only indexers that do not run the project's code).
+    ALETHEORE_NO_SCIP_AUTO switches it off whatever else is set."""
+    from aletheore.scip.run import run_indexers
+
+    if os.environ.get("ALETHEORE_NO_SCIP_AUTO"):
+        mode = "off"
+    elif scip_auto is None:
+        mode = load_repo_config(repo)["scip"]["auto"]
+    else:
+        mode = "all" if scip_auto else "off"
+    return run_indexers(repo, out_dir, mode, say=lambda m: _stderr_console.print(m, markup=False))
+
+
+def _scan_repository_with(repo, vulnerabilities, git_history, licenses, endpoints, schema, static_analysis, bearer, joern, progress,
+                          edit_gitignore, scip_paths):
+    return scan_repository(
+        repo,
+        check_vulnerabilities=vulnerabilities,
+        scan_git_history=git_history,
+        check_licenses=licenses,
+        map_endpoints=endpoints,
+        map_schema=schema,
+        check_static_analysis=static_analysis,
+        run_bearer=bearer,
+        run_joern=joern,
+        progress=progress or _make_progress_printer(),
+        edit_gitignore=edit_gitignore,
+        scip_paths=scip_paths,
+    )
 
 
 def _scip_result_lines(evidence: dict) -> list[str]:
@@ -766,11 +795,9 @@ def _scip_result_lines(evidence: dict) -> list[str]:
     scip = (evidence.get("repository", {}).get("call_graph") or {}).get("scip") or {}
     lines = []
     for entry in scip.get("indexes", []):
-        from rich.markup import escape
-
-        label = f"SCIP {escape(str(entry.get('path', '')))}"
+        label = f"SCIP {entry.get('path', '')}"
         if entry.get("error"):
-            lines.append(f"[yellow]{label}: not used ({escape(str(entry['error']))}); tree-sitter edges kept[/yellow]")
+            lines.append(f"{label}: not used ({entry['error']}); tree-sitter edges kept")
             continue
         notes = []
         if entry.get("rejected"):
@@ -2928,6 +2955,12 @@ def scan(
         False, "--explain-network",
         help="show potential network traffic for the resolved scan settings, then exit without scanning",
     ),
+    scip_auto: Optional[bool] = typer.Option(
+        None, "--scip-auto/--no-scip-auto",
+        help="run installed SCIP indexers (scip-typescript, scip-go) to get exact call edges. On by default; "
+        "--scip-auto also allows scip-java and rust-analyzer, which run your project's own build; --no-scip-auto "
+        "runs none. Set scip.auto to safe, all or off in .aletheore.json",
+    ),
     scip: Optional[list[Path]] = typer.Option(
         None, "--scip",
         help="a SCIP index file (repeatable) to read exact call edges from; files it covers use its edges, "
@@ -2968,6 +3001,7 @@ def scan(
     exit_code, _evidence, _evidence_path = _scan(
         path, check_vulnerabilities, scan_git_history, check_licenses, map_endpoints, map_schema,
         check_static_analysis, check_bearer, check_joern, scip_paths=[p.resolve() for p in scip or []],
+        scip_auto=scip_auto,
     )
     if exit_code == 0:
         _stderr_console.print(_free_pr_review_nudge())

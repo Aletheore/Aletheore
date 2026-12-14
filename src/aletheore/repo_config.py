@@ -13,7 +13,7 @@ DEFAULT_CONFIG = {
     "ignored_paths": [],
     "disabled_checks": [],
     "severity_threshold": None,
-    "scip": {"index": []},
+    "scip": {"index": [], "auto": "safe"},
 }
 
 
@@ -92,10 +92,13 @@ def parse_repo_config(raw_text: str | None) -> dict:
     if isinstance(ignored_paths, list):
         result["ignored_paths"] = [p for p in ignored_paths if isinstance(p, str)]
 
-    result["scip"] = {"index": []}
+    result["scip"] = {"index": [], "auto": "safe"}
     scip = data.get("scip")
-    if isinstance(scip, dict) and isinstance(scip.get("index"), list):
-        result["scip"] = {"index": [p for p in scip["index"] if isinstance(p, str)]}
+    if isinstance(scip, dict):
+        if isinstance(scip.get("index"), list):
+            result["scip"]["index"] = [p for p in scip["index"] if isinstance(p, str)]
+        if scip.get("auto") in ("safe", "all", "off"):
+            result["scip"]["auto"] = scip["auto"]
 
     disabled_checks = data.get("disabled_checks", [])
     if isinstance(disabled_checks, list):
@@ -170,6 +173,8 @@ def validate_repo_config_text(raw_text: str | None) -> list[str]:
         value = data["scip"]
         if not isinstance(value, dict) or not isinstance(value.get("index", []), list):
             problems.append(".aletheore.json: scip must be an object with an index list; ignored")
+        elif value.get("auto", "safe") not in ("safe", "all", "off"):
+            problems.append(f".aletheore.json: scip.auto must be \"safe\", \"all\" or \"off\", got {value['auto']!r}; using \"safe\"")
     if "disabled_checks" in data:
         value = data["disabled_checks"]
         if not isinstance(value, list):

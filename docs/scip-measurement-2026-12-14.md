@@ -30,11 +30,24 @@ rust-analyzer 37721d1413 (2026-11-22). Indexes built in scratch copies of the re
 - **kind reliability:** across all six indexes, zero method symbols had `kind` unset, so the descriptor-suffix fallback never
   fired. Position encoding: scip-typescript UTF-16, scip-go and rust-analyzer UTF-8.
 
-## Not measured
+## Update: after the precision fix and Java
 
-- **Java.** scip-java did not produce an index: gson's Maven build fails on JDK 25 (`-Werror` with a Unsafe deprecation
-  warning), and commons-csv built but wrote no `.scip` file. So 6 repos across 3 languages were scored, not the 5 repos
-  across 4 languages in the spec.
+A SCIP reference now becomes an edge only when the source reads as a call. Same six repos: recall unchanged, raw precision
+restored (uuid file-pair .93 to 1.00, cobra def .96 to 1.00, anyhow def .76 to .98). Java added, indexed with `scip-javac`
+(`-Xplugin:scip`) plus `scip-java aggregate` on JDK 21:
+
+| Repo (language) | Site recall, tree-sitter | Site recall, merged | Def R / P, tree-sitter | Def R / P, merged |
+|---|---|---|---|---|
+| commons-cli (Java) | .82 | **.98** | .78 / 1.00 | **.97** / 1.00 |
+| commons-csv (Java) | .71 | **.88** | .77 / 1.00 | **.97** / .95 |
+
+So 8 repos across 4 languages were scored. commons-csv was compiled with one dependency version off (one compile error);
+the plugin still indexed 12 files.
+
+## Not measured (superseded by the update above for Java)
+
+- **Java via `scip-java index`.** It wrote no index for commons-csv, commons-cli (Apache parent POMs configure the compiler
+  themselves) and fails on gson (`-Werror` under newer JDKs); it works on a plain Maven project. Gson was not scored.
 - ky and axios: scip-typescript's inferred config indexed only declaration files (axios) or nothing (ky); not scored.
 
 ## Bugs real indexes found (fixed, each with a test)

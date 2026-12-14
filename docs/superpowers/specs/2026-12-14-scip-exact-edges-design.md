@@ -111,3 +111,18 @@ before stage 2 starts.
 
 - scip-python license (check the repo LICENSE and its vendored pyright code before depending on it).
 - Whether `kind` is reliably set by current scip-typescript and scip-java; confirm on real indexes in stage 1.
+
+
+## Amendments after stage 1 (2026-12-14)
+
+- **Merge is per call site, not per file.** Real scip-typescript indexes mark arrow functions and class properties as
+  Property/Variable kinds, so per-file replacement collapsed TypeScript recall (hono .77 to .03). SCIP now wins where it has
+  an in-repo answer at a site and tree-sitter edges stay where the index is silent. See `docs/scip-measurement-2026-12-14.md`.
+- **A SCIP reference is an edge only when the source reads as a call** (`(`, optionally after generic arguments), so
+  function-pointer references are not counted.
+- **Auto-run is on by default for indexers that do not run project code** (scip-typescript, scip-go), by the user's decision.
+  scip-java and rust-analyzer run the project's build and stay behind `--scip-auto`. `scip.auto` and
+  `ALETHEORE_NO_SCIP_AUTO` control it. `scan_repository` (the library entry point used by watch and hosted scans) never
+  starts indexers; only the CLI does.
+- **Java:** `scip-java index` works on plain Maven projects but silently writes no index on Apache-style parent POMs.
+  The `scip-javac` compiler plugin plus `scip-java aggregate` works there (commons-cli, commons-csv).
