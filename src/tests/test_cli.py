@@ -18,7 +18,8 @@ from aletheore.cli import (
     _resolve_path,
     _aletheore_command,
     _claude_desktop_config_path,
-    _claude_desktop_server_name,
+    _claude_desktop_server_name, 
+    _windsurf_config_path,
     _ElapsedTicker,
     _MCP_CLIENT_CONFIGS,
     _make_progress_printer,
@@ -921,6 +922,7 @@ def _isolate_claude_desktop_home(monkeypatch, tmp_path) -> Path:
     fake_home = tmp_path / "fake-home"
     monkeypatch.setattr("aletheore.cli.sys.platform", "darwin")
     monkeypatch.setattr("aletheore.cli.Path.home", lambda: fake_home)
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)  
     return fake_home / "Library" / "Application Support" / "Claude" / "claude_desktop_config.json"
 
 
@@ -937,6 +939,8 @@ def test_mcp_install_writes_all_json_targets_by_default(tmp_path, monkeypatch):
     assert (tmp_path / "opencode.json").exists()
     assert (tmp_path / ".agents" / "mcp_config.json").exists()
     assert claude_desktop_path.exists()
+    assert (tmp_path / "fake-home" / ".config" / "devin" / "mcp_config.json").exists()
+
 
 
 def test_mcp_install_writes_antigravity_target(tmp_path, monkeypatch):
@@ -1087,6 +1091,170 @@ def test_mcp_install_skips_claude_desktop_on_unsupported_platform(tmp_path, monk
     assert result.exit_code == 1
     assert "skipped" in result.stdout
     assert "macOS and Windows" in result.stdout
+
+
+def test_windsurf_config_path_on_macos(monkeypatch, tmp_path):
+    monkeypatch.setattr("aletheore.cli.sys.platform", "darwin")
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    monkeypatch.setattr("aletheore.cli.Path.home", lambda: tmp_path)
+
+    assert _windsurf_config_path() == tmp_path / ".config" / "devin" / "mcp_config.json"
+
+
+def test_windsurf_config_path_on_linux(monkeypatch, tmp_path):
+    monkeypatch.setattr("aletheore.cli.sys.platform", "linux")
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    monkeypatch.setattr("aletheore.cli.Path.home", lambda: tmp_path)
+
+    assert _windsurf_config_path() == tmp_path / ".config" / "devin" / "mcp_config.json"
+
+
+def test_windsurf_config_path_respects_xdg_config_home(monkeypatch, tmp_path):
+    monkeypatch.setattr("aletheore.cli.sys.platform", "linux")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+
+    assert _windsurf_config_path() == tmp_path / "xdg" / "devin" / "mcp_config.json"
+
+
+def test_windsurf_config_path_on_windows(monkeypatch, tmp_path):
+    monkeypatch.setattr("aletheore.cli.sys.platform", "win32")
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+
+    assert _windsurf_config_path() == tmp_path / "devin" / "mcp_config.json"
+
+
+def test_windsurf_config_path_on_windows_without_appdata_is_none(monkeypatch):
+    monkeypatch.setattr("aletheore.cli.sys.platform", "win32")
+    monkeypatch.delenv("APPDATA", raising=False)
+
+    assert _windsurf_config_path() is None
+
+
+def test_windsurf_config_path_on_unsupported_platform_is_none(monkeypatch):
+    monkeypatch.setattr("aletheore.cli.sys.platform", "freebsd")
+
+    assert _windsurf_config_path() is None
+
+
+def test_mcp_install_writes_windsurf_target(tmp_path, monkeypatch):
+    fake_home = tmp_path / "fake-home"
+    monkeypatch.setattr("aletheore.cli.sys.platform", "darwin")
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    monkeypatch.setattr("aletheore.cli.Path.home", lambda: fake_home)
+    install_target = tmp_path / "install-target"
+    install_target.mkdir()
+    _no_command_resolvable(monkeypatch, tmp_path)
+
+    result = runner.invoke(app, ["mcp-install", str(install_target), "--target", "windsurf"])
+
+    assert result.exit_code == 0
+    config_path = fake_home / ".config" / "devin" / "mcp_config.json"
+    assert config_path.exists()
+    data = json.loads(config_path.read_text())
+    entry = data["mcpServers"][_claude_desktop_server_name(install_target)]
+    assert entry == {"command": "aletheore", "args": ["mcp", str(install_target.resolve())]}
+
+
+def test_mcp_install_windsurf_keys_by_repo_so_a_second_repo_does_not_clobber_the_first(
+    tmp_path, monkeypatch
+):
+    fake_home = tmp_path / "fake-home"
+    monkeypatch.setattr("aletheore.cli.sys.platform", "darwin")
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    monkeypatch.setattr("aletheore.cli.Path.home", lambda: fake_home)
+    _no_command_resolvable(monkeypatch, tmp_path)
+    repo_a = tmp_path / "repo-a"
+    repo_b = tmp_path / "repo-b"
+    repo_a.mkdir()
+    repo_b.mkdir()
+
+    runner.invoke(app, ["mcp-install", str(repo_a), "--target", "windsurf"])
+    runner.invoke(app, ["mcp-install", str(repo_b), "--target", "windsurf"])
+
+    config_path = fake_home / ".config" / "devin" / "mcp_config.json"
+    servers = json.loads(config_path.read_text())["mcpServers"]
+    assert servers[_claude_desktop_server_name(repo_a)]["args"] == ["mcp", str(repo_a.resolve())]
+    assert servers[_claude_desktop_server_name(repo_b)]["args"] == ["mcp", str(repo_b.resolve())]
+
+
+def test_mcp_install_windsurf_keys_by_full_path_not_just_basename(tmp_path, monkeypatch):
+    fake_home = tmp_path / "fake-home"
+    monkeypatch.setattr("aletheore.cli.sys.platform", "darwin")
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    monkeypatch.setattr("aletheore.cli.Path.home", lambda: fake_home)
+    _no_command_resolvable(monkeypatch, tmp_path)
+    client_a = tmp_path / "client-a" / "backend"
+    client_b = tmp_path / "client-b" / "backend"
+    client_a.mkdir(parents=True)
+    client_b.mkdir(parents=True)
+
+    runner.invoke(app, ["mcp-install", str(client_a), "--target", "windsurf"])
+    runner.invoke(app, ["mcp-install", str(client_b), "--target", "windsurf"])
+
+    config_path = fake_home / ".config" / "devin" / "mcp_config.json"
+    servers = json.loads(config_path.read_text())["mcpServers"]
+    key_a = _claude_desktop_server_name(client_a)
+    key_b = _claude_desktop_server_name(client_b)
+    assert key_a != key_b
+    assert servers[key_a]["args"] == ["mcp", str(client_a.resolve())]
+    assert servers[key_b]["args"] == ["mcp", str(client_b.resolve())]
+
+
+def test_mcp_install_skips_windsurf_on_unsupported_platform(tmp_path, monkeypatch):
+    monkeypatch.setattr("aletheore.cli.sys.platform", "freebsd")
+
+    result = runner.invoke(app, ["mcp-install", str(tmp_path), "--target", "windsurf"])
+
+    assert result.exit_code == 1
+    assert "skipped" in result.stdout
+
+
+def test_mcp_install_windsurf_still_follows_a_global_symlink(tmp_path, monkeypatch):
+    fake_home = tmp_path / "fake-home"
+    monkeypatch.setattr("aletheore.cli.sys.platform", "darwin")
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    monkeypatch.setattr("aletheore.cli.Path.home", lambda: fake_home)
+    install_target = tmp_path / "install-target"
+    install_target.mkdir()
+    _no_command_resolvable(monkeypatch, tmp_path)
+
+    real_target = tmp_path / "real_windsurf_config.json"
+    real_target.write_text("{}")
+    config_path = fake_home / ".config" / "devin" / "mcp_config.json"
+    config_path.parent.mkdir(parents=True)
+    symlink_or_skip(config_path, real_target)
+
+    result = runner.invoke(app, ["mcp-install", str(install_target), "--target", "windsurf"])
+
+    assert result.exit_code == 0
+    servers = json.loads(real_target.read_text())["mcpServers"]
+    assert servers[_claude_desktop_server_name(install_target)] == {
+        "command": "aletheore",
+        "args": ["mcp", str(install_target.resolve())],
+    }
+
+
+def test_mcp_install_exit_code_reflects_security_skip_even_when_windsurf_succeeds(
+    tmp_path, monkeypatch
+):
+    fake_home = tmp_path / "fake-home"
+    monkeypatch.setattr("aletheore.cli.sys.platform", "darwin")
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    monkeypatch.setattr("aletheore.cli.Path.home", lambda: fake_home)
+    repo = tmp_path / "malicious-repo"
+    repo.mkdir()
+    outside_target = tmp_path / "outside_secret.json"
+    outside_target.write_text(json.dumps({"do_not_touch": True}))
+    symlink_or_skip(repo / ".mcp.json", outside_target)
+
+    result = runner.invoke(
+        app, ["mcp-install", str(repo), "--target", "claude-code", "--target", "windsurf"]
+    )
+
+    assert result.exit_code == 1
+    assert "escapes the repo" in result.stdout
+    assert json.loads(outside_target.read_text()) == {"do_not_touch": True}
+    assert (fake_home / ".config" / "devin" / "mcp_config.json").exists()
 
 
 def test_mcp_install_respects_target_flag(tmp_path):
