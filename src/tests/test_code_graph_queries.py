@@ -129,3 +129,31 @@ def test_freshness(tmp_path):
     assert queries.freshness(st, ev)["stale"] is True
     ev = {"scanned_at": "2026-12-14T01:00:00+00:00", "repository": {"scan_state": {"commit": "abc"}}}
     assert queries.freshness(st, ev)["stale"] is True
+
+
+def _git_repo(tmp_path):
+    import subprocess
+
+    run = lambda *a: subprocess.run(["git", "-C", str(tmp_path), *a], check=True, capture_output=True)  # noqa: E731
+    run("init", "-q")
+    run("config", "user.email", "t@t")
+    run("config", "user.name", "t")
+    (tmp_path / "x.py").write_text("def f():\n    pass\n")
+    run("add", ".")
+    run("commit", "-qm", "one")
+    return run
+
+
+def test_freshness_flags_a_commit_or_edit_made_after_the_scan(tmp_path):
+    from aletheore.scan_state import scan_state
+
+    run = _git_repo(tmp_path)
+    head = scan_state(tmp_path)["commit"]
+    st = SQLiteCodeGraphStore(tmp_path / ".aletheore" / "g.db")
+    st.apply(CodeGraphRows({"x.py": ("python", "a")}, [S("x.py", "f")], []), GraphMeta("2026-12-14T00:00:00+00:00", head, "0.11.0", 2))
+    ev = {"scanned_at": "2026-12-14T00:00:01+00:00", "repository": {"scan_state": {"commit": head, "dirty": False}}}
+    assert queries.freshness(st, ev, tmp_path)["stale"] is False
+    (tmp_path / "x.py").write_text("def f():\n    return 1\n")
+    assert queries.freshness(st, ev, tmp_path)["stale"] is True
+    run("commit", "-qam", "two")
+    assert "commit" in queries.freshness(st, ev, tmp_path)["reason"]

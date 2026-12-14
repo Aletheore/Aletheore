@@ -75,3 +75,8 @@ def test_fingerprint_changes_only_when_symbols_or_outgoing_edges_change():
     assert r1.files == r2.files
     r3 = build_rows(base, graph(E("b.py", "h", 3, "a.py", "f", 1)))
     assert r3.files["b.py"] != r1.files["b.py"] and r3.files["a.py"] == r1.files["a.py"]
+
+
+def test_same_name_on_the_same_line_still_gets_unique_ids():
+    r = build_rows([mod("m.js", [F("a", 1, 1), F("a", 1, 1), F("a", 1, 1)])], graph())
+    assert len(set(ids(r))) == 3

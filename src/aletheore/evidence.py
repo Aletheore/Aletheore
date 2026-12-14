@@ -831,11 +831,6 @@ def scan_repository(
     else:
         call_graph_data = {"checked": False, "reason": "skipped"}
 
-    if uncapped_graph is not None:
-        from aletheore.code_graph.refresh import refresh_code_graph
-
-        refresh_code_graph(repo_path, modules, uncapped_graph, datetime.now(timezone.utc).isoformat(), EVIDENCE_VERSION)
-
     report("Detecting dead code")
     # api_endpoints computed just above (not re-parsed here) - dead code's
     # Rails/Laravel route-handler resolvers reuse the same extracted route
@@ -932,6 +927,13 @@ def scan_repository(
 
     report("Done")
 
+    scanned_at = datetime.now(timezone.utc).isoformat()
+    if uncapped_graph is not None:
+        from aletheore.code_graph.refresh import refresh_code_graph
+
+        # stamped with the evidence's own scan time, so a long scan does not make a fresh index look old
+        refresh_code_graph(repo_path, modules, uncapped_graph, scanned_at, EVIDENCE_VERSION)
+
     return {
         "aletheore_version": EVIDENCE_VERSION,
         # The CLI/library version that wrote this file. aletheore_version above
@@ -939,7 +941,7 @@ def scan_repository(
         # compatibility), which is not the same thing.
         "cli_version": __version__,
         "config_warnings": config_warnings,
-        "scanned_at": datetime.now(timezone.utc).isoformat(),
+        "scanned_at": scanned_at,
         # The commit this scan describes and whether the working tree had edits on top of it.
         "scan_state": scan_state(repo_path),
         "repo_path": str(repo_path),

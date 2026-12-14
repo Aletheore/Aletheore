@@ -144,10 +144,19 @@ def neighbors(store: CodeGraphStore, symbol_id: str, depth: int, direction: str,
     return {"symbol": symbol_id, "direction": direction, "depth": depth, "levels": levels}
 
 
-def freshness(store: CodeGraphStore, evidence: dict | None) -> dict:
+def freshness(store: CodeGraphStore, evidence: dict | None, repo_path=None) -> dict:
     meta = store.meta()
     if meta is None:
         return {"stale": True, "reason": "no code graph index"}
+    if repo_path is not None:
+        from aletheore.scan_state import scan_state
+
+        live = scan_state(repo_path)
+        if live.get("commit") and meta.head_sha and live["commit"] != meta.head_sha:
+            return {"stale": True, "reason": "the repository is at a different commit than the one that was scanned"}
+        scanned_dirty = (((evidence or {}).get("repository") or {}).get("scan_state") or {}).get("dirty")
+        if live.get("dirty") and scanned_dirty is False:
+            return {"stale": True, "reason": "files changed in the working tree since the scan"}
     if not evidence:
         return {"stale": False, "reason": None}
     commit = ((evidence.get("repository") or {}).get("scan_state") or {}).get("commit")

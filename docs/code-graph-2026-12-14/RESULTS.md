@@ -31,3 +31,7 @@ scan uses the quick flag set (no vulnerability, licence, schema, endpoint or sta
   reading `air.json` today; the gain is that they work without loading it, and the query itself is small. Loading and
   decoding `air.json` edges takes 0.13 s (FastAPI) and 0.18 s (ERPNext).
 - **Gate 1 on ERPNext was not run;** gate 5 and the paths were checked on FastAPI only.
+
+- **Rescan check (added after review).** The first gate 2 ran on a fresh store only, which hid two rescan bugs. After
+  the fixes, on FastAPI: scan, edit a Python file and a JavaScript file, rescan; stored edges (all columns including
+  the target id) equal a fresh build, 7,537 = 7,537, no duplicates.

@@ -151,3 +151,28 @@ def test_two_connections_apply_without_corruption(tmp_path: Path):
     assert not errs
     con = sqlite3.connect(db)
     assert con.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+
+
+def test_unchanged_caller_keeps_its_edge_when_the_target_file_changes_and_the_name_exists_twice(store):
+    g = [sym("g.py", "get", qual="A.get", start=2, end=3), sym("g.py", "get", start=5, end=6)]
+    caller = sym("f.py", "use")
+    first = CodeGraphRows(files={"g.py": ("python", "g1"), "f.py": ("python", "f1")}, symbols=g + [caller],
+                          edges=[edge("f.py::use", "g.py::get", "g.py", "get")])
+    store.apply(first, META)
+    second = CodeGraphRows(files={"g.py": ("python", "g2"), "f.py": ("python", "f1")}, symbols=g + [sym("g.py", "other", start=8, end=9), caller],
+                           edges=[edge("f.py::use", "g.py::get", "g.py", "get")])
+    assert store.apply(second, META).files_written == 1
+    [e] = store.edges_from(["f.py::use"])
+    assert e.dst_id == "g.py::get"
+
+
+def test_edges_from_a_caller_that_is_not_a_symbol_do_not_duplicate_or_survive_deletion(store):
+    def rows(fp):
+        return CodeGraphRows(files={"t.js": ("typescript", fp)}, symbols=[],
+                             edges=[edge("t.js::Cls.run", None, "t.js", "Cls.init", line=3)])
+
+    store.apply(rows("v1"), META)
+    store.apply(rows("v2"), META)
+    assert store.counts()["edges"] == 1
+    store.apply(CodeGraphRows(), META)
+    assert store.counts()["edges"] == 0 and store.edges_by_language() == {}
