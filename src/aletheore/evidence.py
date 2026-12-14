@@ -593,6 +593,8 @@ def scan_repository(
     analyze_architecture: bool = True,
     check_hotspots: bool = True,
     map_call_edges: bool = True,
+    # SCIP index files (from --scip); `.aletheore.json` scip.index entries are added to them. Used only when map_call_edges.
+    scip_paths: list[Path] | None = None,
     # Why a caller-supplied reason rather than a fixed literal: this section
     # is skipped for two unrelated causes - an explicit --no-map-schema, or
     # an installation without the entitlement - and a reader who sees
@@ -606,7 +608,8 @@ def scan_repository(
 ) -> dict:
     report = progress or _noop_progress
     repo_path = repo_path.resolve()
-    ignored_paths = load_repo_config(repo_path)["ignored_paths"]
+    repo_config = load_repo_config(repo_path)
+    ignored_paths = repo_config["ignored_paths"]
     # A typo in .aletheore.json must not pass silently: each problem is
     # warned on stderr and recorded in the evidence (`config_warnings`); the
     # scan itself carries on with the defaults for whatever was invalid.
@@ -824,7 +827,8 @@ def scan_repository(
         try:
             from aletheore.call_edges.store import map_call_graph
 
-            call_graph_data = map_call_graph(repo_path, ignored_paths)
+            all_scip = [Path(p) for p in (scip_paths or [])] + [repo_path / p for p in repo_config["scip"]["index"]]
+            call_graph_data = map_call_graph(repo_path, ignored_paths, all_scip or None)
         except Exception:  # noqa: BLE001 - an evidence extra must never fail the scan
             call_graph_data = {"checked": False, "reason": "call edge extraction failed"}
     else:

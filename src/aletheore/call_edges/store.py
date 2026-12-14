@@ -21,12 +21,13 @@ def language_for(path: str) -> str | None:
     return _EXT_LANG.get(PurePosixPath(path).suffix.lower())
 
 
-def map_call_graph(repo_path: Path, ignored_paths: list[str] | None = None) -> dict:
+def map_call_graph(repo_path: Path, ignored_paths: list[str] | None = None, scip_paths: list[Path] | None = None) -> dict:
     """Resolved call edges for every supported language present in the repo.
 
     `edges` rows are [caller_file, caller, call_line, callee_file, callee, callee_line, confidence] with the two file
     columns as indexes into `files` (confidence 0 = resolved, 1 = inferred, 2 = exact, from a SCIP index). A call that cannot be pinned to one
-    definition has no row, so absence of an edge is not evidence that nothing calls a symbol."""
+    definition has no row, so absence of an edge is not evidence that nothing calls a symbol. `scip_paths` are SCIP
+    index files whose edges replace the tree-sitter edges of the files they cover."""
     if os.environ.get("ALETHEORE_NO_CALL_GRAPH"):
         return {"checked": False, "reason": "skipped (ALETHEORE_NO_CALL_GRAPH)"}
     from ..scanner.graph import _iter_source_files
@@ -36,7 +37,18 @@ def map_call_graph(repo_path: Path, ignored_paths: list[str] | None = None) -> d
         return {"checked": True, "version": CALL_GRAPH_VERSION, "languages": [], "files": [], "edges": [], "truncated": False,
                 "stats": {"call_sites": 0, "edges": 0, "external": 0, "unresolved": 0}}
     graph = build_call_graph(repo_path, present, ignored_paths=ignored_paths)
-    return encode_graph(graph, present)
+    scip = None
+    if scip_paths:
+        try:
+            from ..scip.merge import merge_scip
+
+            scip = merge_scip(graph, Path(repo_path), [Path(p) for p in scip_paths])
+        except Exception as exc:  # noqa: BLE001 - a bad SCIP index must never fail the scan; tree-sitter edges stand
+            scip = {"indexes": [], "files_covered": 0, "languages": [], "edges_by_source": {}, "error": f"SCIP merge failed: {exc.__class__.__name__}"}
+    section = encode_graph(graph, present)
+    if scip is not None:
+        section["scip"] = scip
+    return section
 
 
 def encode_graph(graph, present: list[str]) -> dict:

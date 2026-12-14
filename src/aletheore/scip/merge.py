@@ -8,6 +8,8 @@ from .convert import convert_index
 from .reader import ScipError, read_index
 from .validate import validate_documents
 
+MAX_INDEX_BYTES = 256 * 1024 * 1024  # a repo-controlled file must not be able to exhaust memory
+
 
 def merge_scip(graph: CallGraph, repo: Path, index_paths: list[Path]) -> dict | None:
     """Replace the tree-sitter edges of every file an accepted SCIP document covers with that document's exact
@@ -23,8 +25,11 @@ def merge_scip(graph: CallGraph, repo: Path, index_paths: list[Path]) -> dict | 
                  "call_sites": 0, "external": 0, "unresolved": 0}
         entries.append(entry)
         try:
-            index = read_index(Path(path))
             mtime = Path(path).stat().st_mtime
+            if Path(path).stat().st_size > MAX_INDEX_BYTES:
+                entry["error"] = "index too large to read"
+                continue
+            index = read_index(Path(path))
         except (ScipError, OSError) as exc:
             entry["error"] = str(exc) or "unreadable index"
             continue

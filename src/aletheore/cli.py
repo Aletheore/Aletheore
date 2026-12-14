@@ -690,6 +690,7 @@ def _scan(
     check_joern: bool | None = None,
     edit_gitignore: bool = True,
     progress: Callable[[str], None] | None = None,
+    scip_paths: list[Path] | None = None,
 ) -> tuple[int, dict, Path]:
     repo = Path(repo_path).resolve()
     (
@@ -733,6 +734,7 @@ def _scan(
             run_joern=resolved_joern,
             progress=progress or _make_progress_printer(),
             edit_gitignore=edit_gitignore,
+            scip_paths=scip_paths,
         )
     except GitAnalysisError as exc:
         console.print(_markup('[bold red]error:[/bold red] {}', exc))
@@ -754,8 +756,29 @@ def _scan(
         result_lines.append(
             "[yellow]Warning: secrets history scan timed out - findings reflect a partial scan[/yellow]"
         )
+    result_lines.extend(_scip_result_lines(evidence))
     _print_result("Scan complete", result_lines)
     return 0, evidence, evidence_path
+
+
+def _scip_result_lines(evidence: dict) -> list[str]:
+    """One line per SCIP index the scan read (empty when none was given), so exact-edge coverage is never silent."""
+    scip = (evidence.get("repository", {}).get("call_graph") or {}).get("scip") or {}
+    lines = []
+    for entry in scip.get("indexes", []):
+        from rich.markup import escape
+
+        label = f"SCIP {escape(str(entry.get('path', '')))}"
+        if entry.get("error"):
+            lines.append(f"[yellow]{label}: not used ({escape(str(entry['error']))}); tree-sitter edges kept[/yellow]")
+            continue
+        notes = []
+        if entry.get("rejected"):
+            notes.append(f"{len(entry['rejected'])} documents rejected")
+        if entry.get("stale"):
+            notes.append("older than the source it covers")
+        lines.append(f"{label}: {entry.get('files', 0)} files, {entry.get('edges', 0)} exact edges" + (f" ({'; '.join(notes)})" if notes else ""))
+    return lines
 
 
 def _audit(
@@ -2905,9 +2928,18 @@ def scan(
         False, "--explain-network",
         help="show potential network traffic for the resolved scan settings, then exit without scanning",
     ),
+    scip: Optional[list[Path]] = typer.Option(
+        None, "--scip",
+        help="a SCIP index file (repeatable) to read exact call edges from; files it covers use its edges, "
+        "every other file keeps Aletheore's own. Also settable as scip.index in .aletheore.json",
+    ),
 ) -> None:
     path = _resolve_path(path, path_option)
     _checked_dir(path)
+    for scip_file in scip or []:
+        if not scip_file.is_file():
+            _stderr_console.print(_markup('[bold red]error:[/bold red] SCIP index not found: {}', scip_file))
+            raise typer.Exit(code=1)
     if explain_network:
         from aletheore.network_plan import scan_network_plan
 
@@ -2935,7 +2967,7 @@ def scan(
     _workspace_guard(path, yes)
     exit_code, _evidence, _evidence_path = _scan(
         path, check_vulnerabilities, scan_git_history, check_licenses, map_endpoints, map_schema,
-        check_static_analysis, check_bearer, check_joern,
+        check_static_analysis, check_bearer, check_joern, scip_paths=[p.resolve() for p in scip or []],
     )
     if exit_code == 0:
         _stderr_console.print(_free_pr_review_nudge())
