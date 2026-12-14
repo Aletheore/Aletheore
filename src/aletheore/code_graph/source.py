@@ -33,3 +33,36 @@ def call_edges_for(evidence: dict, repo_path: Path, target_paths: list[str]) -> 
         return air, None, "evidence"
     finally:
         store.close()
+
+
+def evidence_on_index(evidence: dict, repo_path: Path) -> dict:
+    """The evidence with every module's `imports` and `imported_by` (and the dependency graph's edges) read from the index,
+    when the index was written by this very scan. Otherwise the evidence itself, untouched. Commands that walk imports
+    call this once and then read the evidence as they always did."""
+    if os.environ.get("ALETHEORE_NO_CODE_GRAPH_READS"):
+        return evidence
+    try:
+        store = SQLiteCodeGraphStore(default_code_graph_path(repo_path), read_only=True)
+    except CodeGraphUnavailable:
+        return evidence
+    try:
+        with store.snapshot():
+            meta = store.meta()
+            if meta is None or not evidence.get("scanned_at") or meta.scanned_at != evidence["scanned_at"]:
+                return evidence
+            graph = store.import_graph()
+    except Exception:  # noqa: BLE001 - an unreadable index means: use the evidence, as before
+        return evidence
+    finally:
+        store.close()
+    repo = dict(evidence.get("repository") or {})
+    modules = []
+    for m in repo.get("modules") or []:
+        g = graph.get(m.get("path"), {"imports": [], "imported_by": []})
+        modules.append(dict(m, imports=list(g["imports"]), imported_by=list(g["imported_by"])))
+    repo["modules"] = modules
+    dep = dict(repo.get("dependency_graph") or {})
+    if dep:
+        dep["edges"] = [[m["path"], t] for m in modules for t in m["imports"]]
+    repo["dependency_graph"] = dep
+    return dict(evidence, repository=repo)

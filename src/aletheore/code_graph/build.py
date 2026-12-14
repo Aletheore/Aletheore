@@ -95,6 +95,10 @@ def build_rows(modules: list[dict], graph: CallGraph) -> CodeGraphRows:
                                  e.caller, e.callee_line))
     for path in sorted(module_files):
         rows.symbols.append(SymbolRow(f"{path}::{MODULE}", path, MODULE, MODULE, "module", 1, 1, False))
+    # file-to-file import edges: the file's own path is its node id, the column keeps the order of the import statements
+    for m in modules:
+        for ordinal, target in enumerate(m.get("imports") or []):
+            out_edges.append(EdgeRow(m["path"], target, target, "", "imports", "resolved", 0, ordinal))
     rows.edges = out_edges
     # a file's fingerprint covers its symbols and the edges that start in it
     sym_by: dict[str, list[str]] = defaultdict(list)

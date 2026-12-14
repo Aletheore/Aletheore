@@ -95,3 +95,10 @@ def test_fingerprint_changes_when_only_a_receiver_methods_qualname_changes():
     called = build_rows(mods, graph(E("m.go", "main", 2, "s.go", "Server.Start", 3)))
     alone = build_rows(mods, graph())
     assert called.files["s.go"] != alone.files["s.go"]
+
+def test_import_edges_are_file_to_file_in_source_order():
+    m1 = mod("a.py"); m1["imports"] = ["c.py", "b.py"]
+    r = build_rows([m1, mod("b.py"), mod("c.py")], graph())
+    imp = [e for e in r.edges if e.kind == "imports"]
+    assert [(e.src_id, e.dst_id, e.col) for e in imp] == [("a.py", "c.py", 0), ("a.py", "b.py", 1)]
+    assert all(e.confidence == "resolved" for e in imp)

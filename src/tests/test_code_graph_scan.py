@@ -91,7 +91,7 @@ def test_store_holds_more_edges_than_air_json_cap(tmp_path, monkeypatch):
     assert ev["repository"]["call_graph"]["truncated"] is True and len(ev["repository"]["call_graph"]["edges"]) == 2
     s = SQLiteCodeGraphStore(default_code_graph_path(repo))
     try:
-        assert s.counts()["edges"] == ev["repository"]["call_graph"]["stats"]["edges"] > 2
+        assert len(s.call_edges_into_files(["a.py", "b.py"])) == ev["repository"]["call_graph"]["stats"]["edges"] > 2
     finally:
         s.close()
 
@@ -117,7 +117,7 @@ def test_rescans_keep_the_store_equal_to_the_call_graph(tmp_path):
     ev = scan(repo)
     s = SQLiteCodeGraphStore(default_code_graph_path(repo))
     try:
-        assert s.counts()["edges"] == ev["repository"]["call_graph"]["stats"]["edges"]
+        assert len(s.call_edges_into_files(["a.py", "b.py", "t.py", "u.py"])) == ev["repository"]["call_graph"]["stats"]["edges"]
         assert [e.dst_id for e in s.edges_from(["u.py::use"])] == ["t.py::get"]
     finally:
         s.close()
@@ -150,3 +150,17 @@ def test_summary_says_when_air_json_was_truncated_but_the_index_is_whole(tmp_pat
         assert s.call_graph_summary()["truncated"] is False and s.call_graph_summary()["air_json_truncated"] is True
     finally:
         s.close()
+
+
+def test_store_holds_the_import_graph_exactly(tmp_path):
+    repo = make(tmp_path)
+    ev = scan(repo)
+    s = SQLiteCodeGraphStore(default_code_graph_path(repo))
+    try:
+        got = s.import_graph()
+        # a language with only import edges is not a language with call edges
+        assert s.edges_by_language() == {"python": s.counts()["edges"] - sum(len(v["imports"]) for v in got.values())}
+    finally:
+        s.close()
+    for m in ev["repository"]["modules"]:
+        assert got.get(m["path"], {"imports": [], "imported_by": []}) == {"imports": m["imports"], "imported_by": m["imported_by"]}
