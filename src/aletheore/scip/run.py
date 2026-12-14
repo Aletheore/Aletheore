@@ -13,7 +13,7 @@ import subprocess  # nosec B404 - runs fixed indexer commands with an argument l
 from dataclasses import dataclass
 from pathlib import Path
 
-from ..subprocess_utils import command_argv
+from ..subprocess_utils import command_argv  # nosec B404 - the project's own launcher helper, not the subprocess module
 from . import provision
 
 DEFAULT_TIMEOUT = 600

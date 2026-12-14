@@ -238,10 +238,10 @@ def _extract(blob: Path, dest: Path, url: str) -> None:
     root = dest.resolve()
     if url.endswith(".zip"):
         with zipfile.ZipFile(blob) as zf:
-            for member in zf.namelist():
-                if not (root / member).resolve().is_relative_to(root):
+            for member in zf.infolist():
+                if not (root / member.filename).resolve().is_relative_to(root):
                     raise ProvisionError("archive had an unsafe path; discarded")
-            zf.extractall(dest)
+                zf.extract(member, dest)
         return
     with tarfile.open(blob) as tar:
         for member in tar.getmembers():
