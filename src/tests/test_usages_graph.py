@@ -2,7 +2,6 @@ import json
 from pathlib import Path
 
 from aletheore.usages import usages_data, usages_report
-
 from tests.test_usages import _ev, _git_repo
 
 
