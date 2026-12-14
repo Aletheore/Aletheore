@@ -1,0 +1,95 @@
+"""Rows of the code graph from a scan's symbols and its (uncapped) call graph."""
+from __future__ import annotations
+
+import hashlib
+from collections import defaultdict
+
+from aletheore.call_edges.model import CallGraph
+from aletheore.usage_edges import pick_definition, qualified_parts
+
+from .model import CodeGraphRows, EdgeRow, SymbolRow
+
+MODULE = "<module>"
+_RANK = {"function": 0, "class": 1}
+
+
+def _holding(cands: list[dict], line: int, name: str) -> dict | None:
+    """The innermost definition named `name` whose range holds `line`."""
+    hit = [c for c in cands if c["start"] <= line <= c["end"] and c["name"] == name]
+    return max(hit, key=lambda c: c["start"]) if hit else None
+
+
+def _target(by_file: dict[str, list[dict]], path: str, callee: str, callee_line: int) -> dict | None:
+    cands = by_file.get(path) or []
+    parts = qualified_parts(callee)
+    last = parts[-1] if parts else ""
+    if callee_line:
+        return _holding(cands, callee_line, last)
+    named = [c for c in cands if c["name"] == last]
+    return pick_definition(named, 0)
+
+
+def build_rows(modules: list[dict], graph: CallGraph) -> CodeGraphRows:
+    defs: dict[str, list[dict]] = {}
+    langs: dict[str, str] = {}
+    for m in modules:
+        path = m["path"]
+        langs[path] = m.get("language") or ""
+        sy = m.get("symbols") or {}
+        items = [dict(name=f["name"], start=f["start_line"], end=f["end_line"], kind="function", public=f.get("is_public", True))
+                 for f in sy.get("functions", [])]
+        items += [dict(name=c["name"], start=c["start_line"], end=c["end_line"], kind="class", public=c.get("is_public", True))
+                  for c in sy.get("classes", [])]
+        items.sort(key=lambda d: (d["start"], -d["end"], d["name"]))
+        defs[path] = items
+
+    edges = sorted(graph.edges, key=lambda e: (e.caller_file, e.line, e.col, e.callee_file, e.callee_line, e.callee))
+    # qualified names: the enclosing class's range, else the qualifier the edges into a receiver method carry (Go, Rust)
+    for path, items in defs.items():
+        classes = [d for d in items if d["kind"] == "class"]
+        for d in items:
+            enclosing = [c for c in classes if c is not d and c["start"] <= d["start"] and d["end"] <= c["end"]]
+            parent = max(enclosing, key=lambda c: c["start"]) if enclosing else None
+            d["qual"] = f"{parent.get('qual') or parent['name']}.{d['name']}" if parent else None
+    for e in edges:
+        t = _target(defs, e.callee_file, e.callee, e.callee_line)
+        parts = qualified_parts(e.callee)
+        if t is not None and not t.get("qual") and len(parts) >= 2 and parts[-1] == t["name"]:
+            t["qual"] = ".".join(parts)
+    rows = CodeGraphRows()
+    for path, items in defs.items():
+        seen: set[str] = set()
+        for d in items:
+            qual = d.get("qual") or d["name"]
+            sid = f"{path}::{qual}"
+            if sid in seen:
+                sid = f"{sid}@{d['start']}"
+            seen.add(sid)
+            d["id"], d["qualname"] = sid, qual
+            rows.symbols.append(SymbolRow(sid, path, d["name"], qual, d["kind"], d["start"], d["end"], bool(d["public"])))
+    module_files: set[str] = set()
+    out_edges: list[EdgeRow] = []
+    for e in edges:
+        if e.caller == MODULE:
+            src = f"{e.caller_file}::{MODULE}"
+            module_files.add(e.caller_file)
+        else:
+            cl = qualified_parts(e.caller)
+            c = _holding(defs.get(e.caller_file) or [], e.line, cl[-1] if cl else "")
+            src = c["id"] if c else f"{e.caller_file}::{e.caller}"
+        t = _target(defs, e.callee_file, e.callee, e.callee_line)
+        out_edges.append(EdgeRow(src, t["id"] if t else None, e.callee_file, e.callee, "calls", e.confidence, e.line, e.col))
+    for path in sorted(module_files):
+        rows.symbols.append(SymbolRow(f"{path}::{MODULE}", path, MODULE, MODULE, "module", 1, 1, False))
+    rows.edges = out_edges
+    # a file's fingerprint covers its symbols and the edges that start in it
+    sym_by: dict[str, list[str]] = defaultdict(list)
+    for s in rows.symbols:
+        sym_by[s.path].append(f"{s.id}|{s.kind}|{s.start_line}|{s.end_line}|{int(s.is_public)}")
+    edge_by: dict[str, list[str]] = defaultdict(list)
+    for e in out_edges:
+        edge_by[e.src_id.split("::", 1)[0]].append(f"{e.src_id}|{e.dst_id}|{e.dst_path}|{e.dst_name}|{e.confidence}|{e.line}|{e.col}")
+    for path in set(langs) | set(sym_by) | set(edge_by):
+        h = hashlib.sha256("\n".join(sorted(sym_by[path]) + ["--"] + sorted(edge_by[path])).encode()).hexdigest()
+        rows.files[path] = (langs.get(path, ""), h)
+    return rows

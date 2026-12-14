@@ -46,6 +46,16 @@ def qualified_parts(callee: str) -> list[str]:
     return [p for p in _SEPARATORS.split(callee) if p]
 
 
+def pick_definition(candidates: list, callee_line: int):
+    """The definition an edge's callee line points into: the innermost range holding it (extractors point at the name line,
+    the scanner's start line can be an annotation above it). With no callee line, the only candidate, else None: a homonym
+    is never guessed at. Candidates are tuples whose first two items are (start, end)."""
+    if callee_line:
+        holding = [c for c in candidates if c[0] <= callee_line <= c[1]]
+        return max(holding, key=lambda c: c[0]) if holding else None
+    return candidates[0] if len(candidates) == 1 else None
+
+
 def resolved_callers(
     call_graph: dict, definitions: list[tuple[str, str, int, int]], *, name: str | None = None
 ) -> dict[tuple[str, int], list[ResolvedSite]]:
@@ -69,11 +79,7 @@ def resolved_callers(
             continue
         parts = qualified_parts(edge["callee"])
         last = parts[-1] if parts else ""
-        if edge["callee_line"]:
-            holding = [c for c in candidates if c[0] <= edge["callee_line"] <= c[1]]
-            hit = max(holding, key=lambda c: c[0]) if holding else None
-        else:
-            hit = candidates[0] if len(candidates) == 1 else None
+        hit = pick_definition(candidates, edge["callee_line"])
         if hit is None:
             continue
         start, end, kind = hit
