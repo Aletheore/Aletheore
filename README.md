@@ -429,7 +429,7 @@ aletheore scan . --no-check-vulnerabilities --no-check-licenses --no-check-stati
 Where a language's own tooling can resolve calls exactly, `aletheore scan` uses it, and falls back to Aletheore's own
 call analysis everywhere else. Edges resolved this way are marked `exact` in the evidence.
 
-- **On by default.** For some languages (Java, Rust, C#) this analysis runs your project's own build tooling, so it can
+- **On by default.** For some languages (Rust, C#) this analysis runs your project's own build tooling, so it can
   execute project code. Use `exact_edges.mode` in `.aletheore.json`: `"all"` (default), `"safe"` (only analysis that does
   not run project code) or `"off"`.
 - **`--no-exact-edges`** skips it for one scan; `ALETHEORE_NO_EXACT_EDGES=1` switches it off everywhere.
@@ -437,11 +437,10 @@ call analysis everywhere else. Edges resolved this way are marked `exact` in the
   you made yourself.
 
 The first time a language needs it, Aletheore downloads that language's tooling and the runtime it runs on (Node, Go, a
-JDK with Maven and Gradle, the .NET SDK, Rust) into `~/.aletheore/indexers`. Every download is pinned to one version and
+JDK, the .NET SDK, Rust) into `~/.aletheore/indexers`. Every download is pinned to one version and
 one checksum, comes from the vendor's official release page, and is verified before use, so scans behave the same on every
 machine. Nothing about your repository is sent (see `--explain-network`). The runtimes are large (a Java scan fetches about
-0.7 GB once). C/C++ also needs a `compile_commands.json` in the repo. On macOS, Java analysis needs bash 4.4+
-(`brew install bash`). Set `ALETHEORE_NO_INDEXER_DOWNLOAD=1` to use only what is already cached.
+0.3 GB once). C/C++ also needs a `compile_commands.json` in the repo. Set `ALETHEORE_NO_INDEXER_DOWNLOAD=1` to use only what is already cached.
 
 A failed download, a timeout, or a stale or unreadable index is reported and ignored; the scan still completes.
 

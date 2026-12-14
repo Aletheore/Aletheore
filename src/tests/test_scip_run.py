@@ -50,18 +50,28 @@ def _run(repo, tmp_path, mode="all", **kw):
 
 
 def test_all_mode_runs_every_language_present(tmp_path, monkeypatch):
-    monkeypatch.setattr("aletheore.scip.run._modern_bash_dir", lambda: "")
     repo = _repo(tmp_path, "tsconfig.json", "go.mod", "pom.xml", "Cargo.toml", "pyproject.toml", "Gemfile",
                  "compile_commands.json", "App.csproj")
-    paths, notes = _run(repo, tmp_path)
+    (tmp_path / "A.java").write_text("class A {}")
+
+    def runner(argv, **kw):
+        plugin = [a for a in argv if a.startswith("-Xplugin:scip")]
+        if plugin:
+            Path(plugin[0].split("-targetroot:")[1], "s.semanticdb").write_bytes(b"s")
+            return subprocess.CompletedProcess(argv, 1, "", "")
+        if "aggregate" in argv:
+            Path(argv[argv.index("--output") + 1]).write_bytes(b"x")
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        return _writes_output(argv)
+    paths, notes = _run(repo, tmp_path, runner=runner)
     assert {p.stem for p in paths} == {"typescript", "go", "java", "rust", "python", "ruby", "cpp", "csharp"} and notes == []
 
 
 def test_safe_mode_skips_tools_that_run_the_project_build_and_says_so(tmp_path):
-    repo = _repo(tmp_path, "go.mod", "pom.xml", "Cargo.toml", "App.csproj")
+    repo = _repo(tmp_path, "go.mod", "Cargo.toml", "App.csproj")
     paths, notes = _run(repo, tmp_path, "safe", )
     assert [p.stem for p in paths] == ["go"]
-    assert sum("not run" in n and "build" in n for n in notes) == 3
+    assert sum("not run" in n and "build" in n for n in notes) == 2
 
 
 def test_off_mode_runs_nothing(tmp_path):
@@ -79,12 +89,6 @@ def test_a_runtime_that_cannot_be_fetched_is_a_note_and_the_tool_is_not_fetched(
         raise ProvisionError("go runtime could not be fetched (URLError)")
     paths, notes = run_indexers(_repo(tmp_path, "go.mod"), tmp_path / "out", "all", resolve=_boom, runtime=runtime, runner=_boom, say=lambda *_: None)
     assert paths == [] and any("go exact analysis unavailable (go runtime could not be fetched" in n for n in notes)
-
-
-def test_each_run_gets_its_managed_runtime_first_on_path(tmp_path):
-    seen = []
-    _run(_repo(tmp_path, "pom.xml"), tmp_path, runner=lambda argv, **kw: seen.append(kw["env"]) or _writes_output(argv))
-    assert seen[0]["PATH"].startswith("/cache/jdk/bin")
 
 
 def test_ruby_and_cpp_need_no_runtime(tmp_path):
@@ -254,9 +258,9 @@ def test_npm_tools_ship_a_lockfile_with_integrity_hashes():
 
 def test_every_runtime_is_pinned_for_every_supported_platform():
     pins = provision._runtime_pins()
-    assert set(pins) == {"node", "go", "jdk", "dotnet", "rust", "maven", "gradle"}
+    assert set(pins) == {"node", "go", "jdk", "dotnet", "rust"}
     for name, pin in pins.items():
-        wanted = {"darwin-arm64", "darwin-x86_64", "linux-x86_64", "linux-arm64"} | ({"windows-x86_64"} if name not in ("rust", "maven") else set())
+        wanted = {"darwin-arm64", "darwin-x86_64", "linux-x86_64", "linux-arm64"} | ({"windows-x86_64"} if name != "rust" else set())
         assert wanted <= set(pin["assets"]), name
         for asset in pin["assets"].values():
             digest = asset.get("sha256") or asset["sha512"]
@@ -310,19 +314,55 @@ def test_merged_env_puts_managed_runtimes_first():
     assert env["PATH"].startswith("/a" + __import__("os").pathsep + "/b") and env["JAVA_HOME"] == "/j"
 
 
-def test_java_gets_a_jdk_and_both_build_tools(tmp_path):
-    needed = []
-    run_indexers(_repo(tmp_path, "pom.xml"), tmp_path / "out", "all", resolve=_resolve,
-                 runtime=lambda n: needed.append(n) or {}, runner=_writes_output, say=lambda *_: None)
-    assert needed == ["jdk", "maven", "gradle"]
-
-
 def test_the_dotnet_tool_is_found_under_its_install_folder(cache):
     assert provision._entry(provision.TOOLS["scip-dotnet"]).parent.name == "bin"
 
 
-def test_java_on_a_mac_without_a_modern_bash_is_a_note_not_a_failed_build(tmp_path, monkeypatch):
-    from aletheore.scip import run as run_mod
-    monkeypatch.setattr(run_mod, "_modern_bash_dir", lambda: None)
-    paths, notes = run_indexers(_repo(tmp_path, "pom.xml"), tmp_path / "out", "all", resolve=_resolve, runtime=_runtime, runner=_boom, say=lambda *_: None)
-    assert paths == [] and any("bash 4.4" in n for n in notes)
+
+
+def _java_repo(tmp_path):
+    for rel in ("a/src/main/java/p/A.java", "a/src/test/java/p/ATest.java", "b/src/main/java/q/B.java",
+                "a/target/gen/Gen.java", "a/src/main/java/module-info.java"):
+        f = tmp_path / rel
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text("class X {}")
+    (tmp_path / "pom.xml").write_text("<project/>")
+    return tmp_path
+
+
+def test_java_sources_are_each_modules_main_sources_without_tests_build_output_or_module_info(tmp_path):
+    from aletheore.scip.run import java_sources
+    names = [p.name for p in java_sources(_java_repo(tmp_path))]
+    assert names == ["A.java", "B.java"]
+
+
+def test_java_without_a_main_source_folder_compiles_every_java_file(tmp_path):
+    from aletheore.scip.run import java_sources
+    (tmp_path / "Loose.java").write_text("class L {}")
+    assert [p.name for p in java_sources(tmp_path)] == ["Loose.java"]
+
+
+def test_java_compiles_with_the_plugin_then_combines_the_shards_and_never_runs_a_build(tmp_path):
+    repo = _java_repo(tmp_path / "repo")
+    seen = []
+
+    def runner(argv, **kw):
+        seen.append(argv)
+        if "aggregate" in argv:
+            Path(argv[argv.index("--output") + 1]).write_bytes(b"x")
+        else:
+            shards = Path([a for a in argv if a.startswith("-Xplugin:scip")][0].split("-targetroot:")[1])
+            (shards / "shard.semanticdb").write_bytes(b"s")
+        return subprocess.CompletedProcess(argv, 1 if "aggregate" not in argv else 0, "", "")  # javac exits 1 on missing deps
+    paths, notes = run_indexers(repo, tmp_path / "out", "safe", resolve=_resolve, runtime=_runtime, runner=runner, say=lambda *_: None)
+    assert [p.stem for p in paths] == ["java"] and notes == []
+    javac, agg = seen
+    assert javac[0].endswith("javac") and "-proc:none" in javac and any(a.startswith("@") for a in javac)
+    assert agg[1] == "aggregate" and not any("mvn" in a or "gradle" in a for a in javac + agg)
+
+
+def test_java_with_no_compiler_output_is_a_note(tmp_path):
+    repo = _java_repo(tmp_path / "repo")
+    runner = lambda argv, **kw: subprocess.CompletedProcess(argv, 1, "", "")  # noqa: E731
+    paths, notes = run_indexers(repo, tmp_path / "out", "safe", resolve=_resolve, runtime=_runtime, runner=runner, say=lambda *_: None)
+    assert paths == [] and any("java exact analysis produced no index" in n for n in notes)

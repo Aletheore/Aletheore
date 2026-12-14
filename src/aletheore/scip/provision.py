@@ -67,6 +67,19 @@ TOOLS: dict[str, Tool] = {
         "linux-arm64": Asset(f"{_GH}/rust-lang/rust-analyzer/releases/download/2026-12-14/rust-analyzer-aarch64-unknown-linux-gnu.gz",
                              "f09f3e77c07f928b9dc8d56589fb33104f8fe0a4c2a7ea8cf3984d33f3f34058"),
     }),
+    "scip-javac": Tool("scip-javac", "0.14.2", "raw", "jdk", {
+        "any": Asset("https://repo1.maven.org/maven2/org/scip-code/scip-javac/0.14.2/scip-javac-0.14.2.jar",
+                     "1c7ad1c8361f6ea9f9758e4b55decd4869b0ac7bb8610127aca045173ff590ef")}),
+    # The compiler plugin's dependency closure (from its published POMs), each jar pinned on its own.
+    "scip-shared": Tool("scip-shared", "0.14.2", "raw", "jdk", {"any": Asset(
+        "https://repo1.maven.org/maven2/org/scip-code/scip-shared/0.14.2/scip-shared-0.14.2.jar",
+        "8c58e069af784b178347849f9b0e127781d9070210201ac6617947ace4f895be")}),
+    "scip-java-bindings": Tool("scip-java-bindings", "0.10.0", "raw", "jdk", {"any": Asset(
+        "https://repo1.maven.org/maven2/org/scip-code/scip-java-bindings/0.10.0/scip-java-bindings-0.10.0.jar",
+        "fd3c27dabf59eab60be774ba228d38d94e01379c0790a8a66916d9ca5e8568d8")}),
+    "protobuf-java": Tool("protobuf-java", "4.34.2", "raw", "jdk", {"any": Asset(
+        "https://repo1.maven.org/maven2/com/google/protobuf/protobuf-java/4.34.2/protobuf-java-4.34.2.jar",
+        "780e269712d59ae34b87b702ce26aede7982804299dd56a65aa84bda6c145268")}),
     "scip-clang": Tool("scip-clang", "0.4.3", "raw", None, {
         "darwin-arm64": Asset(f"{_GH}/sourcegraph/scip-clang/releases/download/v0.4.3/scip-clang-arm64-darwin",
                               "5e893be2aaa6af28f23990b843cbb4052e1a16a26204f0d6a4f8b58c45c2b626"),
@@ -254,10 +267,6 @@ def _runtime_env(name: str, home: Path) -> dict:
         env["JAVA_HOME"] = str(home)
     elif name == "go":
         env["GOROOT"] = str(home)
-    elif name == "maven":
-        env["MAVEN_HOME"] = str(home)
-    elif name == "gradle":
-        env["GRADLE_HOME"] = str(home)
     elif name == "dotnet":
         env.update({"DOTNET_ROOT": str(home), "DOTNET_ROLL_FORWARD": "Major", "DOTNET_CLI_TELEMETRY_OPTOUT": "1",
                     "DOTNET_NOLOGO": "1", "DOTNET_SKIP_FIRST_TIME_EXPERIENCE": "1"})
@@ -317,8 +326,8 @@ def ensure_runtime(name: str, fetch=_fetch, run=_run) -> dict:
     return _runtime_env(name, home)
 
 
-# A tool may need several runtimes: Java builds need the JDK and a build tool (Maven or Gradle) when the project ships no wrapper.
-RUNTIME_GROUPS = {"jdk": ("jdk", "maven", "gradle")}
+# A tool may need several runtimes; none does today.
+RUNTIME_GROUPS: dict[str, tuple[str, ...]] = {}
 
 
 def runtimes_for(runtime: str | None) -> tuple[str, ...]:

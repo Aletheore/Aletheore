@@ -1,15 +1,15 @@
 """Run the exact-edge tools Aletheore ships, so a scan resolves calls exactly without extra steps.
 
 The tools (see provision.py) are pinned, checksum-verified and fetched once into the user's home folder. Two kinds:
-some only read the project's files (TypeScript, Python, Go, Ruby, C/C++), others run the project's own build (Java,
-Rust, C#), which is arbitrary code from whoever wrote the repo. Mode "all" (the default) runs both, "safe" only the
+some only read the project's files (TypeScript, Python, Go, Ruby, C/C++, and Java, which is compiled with a compiler
+plugin and no build), others run the project's own build (Rust, C#), which is arbitrary code from whoever wrote the repo. Mode "all" (the default) runs both, "safe" only the
 first kind, "off" none. Every run is announced, output goes outside the repository, and any failure falls back to
 Aletheore's own call analysis.
 """
 from __future__ import annotations
 
+import os
 import subprocess  # nosec B404 - runs fixed indexer commands with an argument list
-import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -38,7 +38,7 @@ INDEXERS: tuple[IndexerSpec, ...] = (
     IndexerSpec("ruby", "scip-ruby", ("--index-file", "{out}", "."), ("Gemfile", "*.gemspec"), False, (0, 100)),
     IndexerSpec("cpp", "scip-clang", ("--compdb-path=compile_commands.json", "--index-output-path={out}"),
                 ("compile_commands.json",), False),
-    IndexerSpec("java", "scip-java", ("index", "--output", "{out}"), ("pom.xml", "build.gradle", "build.gradle.kts"), True),
+    IndexerSpec("java", "scip-javac", (), ("pom.xml", "build.gradle", "build.gradle.kts"), False),
     IndexerSpec("rust", "rust-analyzer", ("scip", ".", "--output", "{out}"), ("Cargo.toml",), True),
     IndexerSpec("csharp", "scip-dotnet", ("index", "--output", "{out}"), ("*.sln", "*.slnx", "*.csproj"), True),
 )
@@ -48,15 +48,57 @@ def _present(repo: Path, spec: IndexerSpec) -> bool:
     return any(next(repo.glob(m), None) is not None for m in spec.markers)
 
 
-def _modern_bash_dir() -> str | None:
-    """Directory of a bash new enough for scip-java's compiler wrapper (4.4+), or None. macOS ships bash 3.2, whose
-    handling of empty arrays under `set -u` breaks that wrapper, so on macOS Java needs a newer bash installed."""
-    if sys.platform != "darwin":
-        return ""
-    for candidate in ("/opt/homebrew/bin/bash", "/usr/local/bin/bash"):
-        if Path(candidate).is_file():
-            return str(Path(candidate).parent)
-    return None
+_JAVAC_DEPENDENCIES = ("scip-shared", "scip-java-bindings", "protobuf-java")
+_SKIP_DIRS = {".git", ".aletheore", "node_modules", "target", "build", "out", ".gradle", ".idea", "dist"}
+
+
+def java_sources(repo: Path) -> list[Path]:
+    """The .java files to compile: every module's src/main/java when the project has them, otherwise every .java file.
+    Test sources are left out because they often redefine classes and add nothing to the call graph of the product."""
+    found = []
+    stack = [repo]
+    while stack:
+        here = stack.pop()
+        try:
+            entries = sorted(here.iterdir())
+        except OSError:
+            continue
+        for entry in entries:
+            if entry.is_dir() and not entry.is_symlink() and entry.name not in _SKIP_DIRS:
+                stack.append(entry)
+            elif entry.suffix == ".java" and entry.name != "module-info.java" and entry.is_file():
+                found.append(entry)
+    main = [f for f in found if "/src/main/java/" in f.as_posix()]
+    return sorted(main or found)
+
+
+def _quote(path: Path) -> str:
+    return '"' + str(path).replace("\\", "/").replace('"', '\\"') + '"'
+
+
+def run_java(repo: Path, out: Path, plugin_jar: str, aggregator: str, env: dict | None, timeout: int, runner) -> str | None:
+    """Index Java by compiling the sources with the semantic-index compiler plugin; no project build runs. Compile errors
+    from missing dependencies are expected and fine: calls inside the project still resolve. Returns a note on failure."""
+    sources = java_sources(repo)
+    if not sources:
+        return "no Java sources found"
+    work = out.parent / "java-work"
+    shards, classes = work / "shards", work / "classes"
+    shards.mkdir(parents=True, exist_ok=True)
+    classes.mkdir(parents=True, exist_ok=True)
+    argfile = work / "sources.txt"
+    argfile.write_text("\n".join(_quote(f) for f in sources), encoding="utf-8")
+    home = (env or {}).get("JAVA_HOME")
+    exe = "javac.exe" if os.name == "nt" else "javac"
+    javac_bin = str(Path(home) / "bin" / exe) if home and (Path(home) / "bin" / exe).is_file() else "javac"
+    javac = command_argv(javac_bin, "-proc:none", "-nowarn", "-Xmaxerrs", "100000", "-cp", plugin_jar,
+                         f"-Xplugin:scip -sourceroot:{repo} -targetroot:{shards}", "-d", str(classes), f"@{argfile}", cwd=repo)
+    runner(javac, cwd=repo, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, check=False)  # nosec B603 - fixed argv
+    if not any(shards.rglob("*")):
+        return "the compiler produced no index"
+    agg = command_argv(aggregator, "aggregate", "--output", str(out), str(shards), cwd=repo)
+    runner(agg, cwd=repo, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, check=False)  # nosec B603 - fixed argv
+    return None if out.is_file() else "could not combine the index"
 
 
 def _argv(spec: IndexerSpec, binary: str, repo: Path, out: Path) -> list[str]:
@@ -87,13 +129,6 @@ def run_indexers(repo: Path, out_dir: Path, mode: str = "all", timeout: int = DE
         try:
             parts = [runtime(r) for r in provision.runtimes_for(needs)]
             runtime_env = provision.merged_env(*parts) if parts else None
-            if spec.language == "java":
-                bash_dir = _modern_bash_dir()
-                if bash_dir is None:
-                    notes.append("java exact analysis needs bash 4.4 or newer on macOS (brew install bash); using Aletheore's own call analysis")
-                    continue
-                if bash_dir:
-                    runtime_env = provision.merged_env(*parts, {"PATH": bash_dir})
             binary = resolve(spec.tool, runtime=runtime_env)
         except provision.ProvisionError as exc:
             notes.append(f"{spec.language} exact analysis unavailable ({exc}); using Aletheore's own call analysis")
@@ -101,8 +136,16 @@ def run_indexers(repo: Path, out_dir: Path, mode: str = "all", timeout: int = DE
         try:
             out_dir.mkdir(parents=True, exist_ok=True)
             out = out_dir / f"{spec.language}.scip"
-            argv = _argv(spec, binary, repo, out)
             say(f"Resolving {spec.language} calls exactly (up to {timeout}s)...")
+            if spec.language == "java":
+                classpath = os.pathsep.join([binary, *(resolve(n, runtime=runtime_env) for n in _JAVAC_DEPENDENCIES)])
+                note = run_java(repo, out, classpath, resolve("scip-java", runtime=runtime_env), runtime_env, timeout, runner)
+                if note:
+                    notes.append(f"java exact analysis produced no index ({note}); using Aletheore's own call analysis")
+                else:
+                    paths.append(out)
+                continue
+            argv = _argv(spec, binary, repo, out)
             done = runner(argv, cwd=repo, env=runtime_env or None, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, check=False)  # nosec B603 - pinned tool argv
         except subprocess.TimeoutExpired:
             notes.append(f"{spec.language} exact analysis timed out after {timeout}s; using Aletheore's own call analysis")

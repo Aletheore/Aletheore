@@ -83,22 +83,8 @@ def rust() -> dict:
     return {"version": version, "assets": assets, "src": {"url": src_url, "sha256": get(src_url + ".sha256").decode().split()[0]}}
 
 
-def maven() -> dict:
-    meta = get("https://repo1.maven.org/maven2/org/apache/maven/apache-maven/maven-metadata.xml").decode()
-    version = re.findall(r"<version>(3\.9\.\d+)</version>", meta)[-1]
-    url = f"https://repo1.maven.org/maven2/org/apache/maven/apache-maven/{version}/apache-maven-{version}-bin.tar.gz"
-    sha = get(url + ".sha512").decode().split()[0]
-    return {"version": version, "assets": {p: {"url": url, "sha512": sha} for p in PLATFORMS if p != "windows-x86_64"}}
-
-
-def gradle() -> dict:
-    cur = json.loads(get("https://services.gradle.org/versions/current"))
-    sha = get(cur["checksumUrl"]).decode().split()[0]
-    return {"version": cur["version"], "assets": {p: {"url": cur["downloadUrl"], "sha256": sha} for p in PLATFORMS}}
-
-
 if __name__ == "__main__":
-    out = {"node": node(), "go": go(), "jdk": jdk(), "dotnet": dotnet(), "rust": rust(), "maven": maven(), "gradle": gradle()}
+    out = {"node": node(), "go": go(), "jdk": jdk(), "dotnet": dotnet(), "rust": rust()}
     path = Path(__file__).resolve().parents[1] / "src" / "aletheore" / "scip" / "runtimes.json"
     path.write_text(json.dumps(out, indent=2) + "\n")
     for k, v in out.items():
