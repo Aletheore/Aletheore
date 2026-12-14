@@ -74,3 +74,12 @@ def test_array_arguments_pick_the_array_overload_and_inherited_nested_supertypes
     g = build_call_graph(tmp_path, ["java"])
     callees = {e.callee for e in g.edges}
     assert {"Hex.enc", "DU.sha", "N.AB.setY"} <= callees
+
+
+def test_a_caught_library_exception_picks_the_throwable_constructor(tmp_path):
+    from aletheore.call_edges import build_call_graph
+    (tmp_path / "p").mkdir()
+    (tmp_path / "p/E.java").write_text("package p;\npublic class E extends RuntimeException {\n public E(String m){super(m);}\n public E(Throwable c){super(c);}\n}\n")
+    (tmp_path / "p/U.java").write_text("package p;\nimport java.io.IOException;\npublic class U { void f(){ try { } catch (IOException e) { throw new E(e); } } }\n")
+    g = build_call_graph(tmp_path, ["java"])
+    assert [(e.caller, e.callee, e.callee_line) for e in g.edges if e.caller == "U.f"] == [("U.f", "E.<init>", 4)]

@@ -512,6 +512,14 @@ class _Walker:
         # both external / primitive simple names
         if a[1] == p[1]:
             return True
+        a_thr = a[1].endswith(("Exception", "Error")) or a[1] == "Throwable"
+        if a_thr and p[1] in ("Throwable", "Exception", "Error", "RuntimeException") or a_thr and p[1].endswith(("Exception", "Error")):
+            # a library exception type: every such type is a Throwable, and further than that its ancestry is unknown
+            return True if p[1] == "Throwable" else (None if p[1] != a[1] else True)
+        if a_thr and (p[1] in _PRIMS or p[1] in ("String", "CharSequence", "Number", "Integer", "Long", "Boolean")):
+            return False
+        if p[1] == "Throwable" and (a[1] in _PRIMS or a[1] == "String"):
+            return False
         if a[1] in _PRIMS:
             if p[1] in self._WIDEN.get(a[1], ()):
                 return True
@@ -570,7 +578,10 @@ class _Walker:
         if t == "parenthesized_expression":
             return self.type_of(e.named_children[0] if e.named_children else None, env, depth + 1)
         if t == "cast_expression":
-            return self.resolve_type(e.child_by_field_name("type"))
+            ct = e.child_by_field_name("type")
+            if ct is not None and ct.type in ("integral_type", "floating_point_type", "boolean_type"):
+                return "prim:" + _t(src, ct)
+            return self.resolve_type(ct)
         if t == "object_creation_expression":
             if any(c.type == "class_body" for c in e.children):
                 return None
@@ -868,7 +879,9 @@ class _Walker:
         if t == "catch_clause":
             for c in n.children:
                 if c.type == "catch_formal_parameter":
-                    env.vars[_t(src, c.child_by_field_name("name"))] = None
+                    ct = next((x for x in c.children if x.type == "catch_type"), None)
+                    kinds = [x for x in ct.named_children] if ct is not None else []
+                    env.vars[_t(src, c.child_by_field_name("name"))] = self.local_type(kinds[0]) if len(kinds) == 1 else None
         if t == "resource":
             nm = n.child_by_field_name("name")
             if nm is not None:
