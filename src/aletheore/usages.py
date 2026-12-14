@@ -16,8 +16,10 @@ import subprocess
 from datetime import datetime
 from pathlib import Path
 
+from aletheore.call_edges.store import language_for
 from aletheore.fuzzy import close_matches
 from aletheore.scope_filter import normalize_under
+from aletheore.usage_edges import definition_state, resolved_callers
 
 USAGES_MAX_HITS = 200
 _GIT_GREP_TIMEOUT_S = 15.0
@@ -122,6 +124,24 @@ def _plain_scan_usages(repo_path: Path, evidence: dict, symbol: str) -> list[tup
     return out
 
 
+_STATE_REASON = {
+    "skipped": "no call graph in this scan",
+    "unsupported": "no call-graph support for this language",
+    "failed": "call-graph extraction failed for this language",
+    "no-edges": "the scan found no call edges for this language",
+    "truncated": "the stored call graph was truncated at its edge cap",
+}
+
+
+def _read_line(repo_path: Path, path: str, lineno: int) -> str:
+    """The source text of one line, for a resolved call site that the text search did not return (an aliased call,
+    for instance). Empty when the file cannot be read."""
+    try:
+        return (Path(repo_path) / path).read_text(encoding="utf-8", errors="replace").split("\n")[lineno - 1].strip()
+    except (OSError, IndexError):
+        return ""
+
+
 def _files_changed_since_scan(repo_path: Path, paths: list[str], scanned_at: object) -> list[str] | None:
     """Files whose mtime is later than the scan, so a stale answer can say so. None when the scan time is missing
     or unreadable: "nothing changed" and "could not check" must never look the same."""
@@ -189,7 +209,48 @@ def usages_data(
     shown = filtered[:USAGES_MAX_HITS]
     truncated = len(filtered) - len(shown)
 
-    all_paths = sorted({p for p, _l, _t in filtered} | {p for p, _k, _s, _e in defs})
+    call_graph = (evidence.get("repository") or {}).get("call_graph") or {}
+    states = {(p, st): definition_state(call_graph, p) for p, _k, st, _e in defs}
+    sites = resolved_callers(call_graph, defs, name=symbol) if "ok" in states.values() else {}
+    hit_text = {(p, ln): t.strip() for p, ln, t in hits}
+
+    def _kept(path: str) -> bool:
+        return not any(_matches(path, e) for e in exclude) and (not under or path.startswith(tuple(under)))
+
+    groups = []
+    resolved_keys: set[tuple[str, int]] = set()
+    resolved_left_out = 0
+    for path, kind, start, _end in defs:
+        state = states[(path, start)]
+        found = [x for x in sites.get((path, start), []) if _kept(x.path)] if state == "ok" else []
+        if state == "ok":
+            resolved_left_out += len(sites.get((path, start), [])) - len(found)
+        resolved_keys |= {(x.path, x.line) for x in found}
+        rows = [
+            {"path": x.path, "line": x.line, "text": hit_text.get((x.path, x.line)) or _read_line(repo_path, x.path, x.line),
+             "caller": x.caller, "confidence": x.confidence}
+            for x in found[:USAGES_MAX_HITS]
+        ]
+        groups.append({
+            "definition": {"path": path, "line": start, "kind": kind},
+            "call_graph": state,
+            **({"reason": _STATE_REASON[state]} if state != "ok" else {}),
+            "resolved": rows,
+            "resolved_total": len(found),
+            "resolved_truncated": len(found) - len(rows),
+        })
+    rest = [h for h in filtered if (h[0], h[1]) not in resolved_keys]
+    rest_shown = rest[:USAGES_MAX_HITS]
+    remainder = {
+        "hits": [{"path": path, "line": lineno, "text": text.strip()} for path, lineno, text in rest_shown],
+        "total": len(rest),
+        "truncated": len(rest) - len(rest_shown),
+        "attributed_to": ({"path": defs[0][0], "line": defs[0][2]} if len(defs) == 1 else None),
+    }
+    ok_languages = {language_for(p) for (p, _s), st in states.items() if st == "ok"}
+    by_language = (call_graph.get("stats") or {}).get("by_language") or {}
+
+    all_paths = sorted({p for p, _l, _t in filtered} | {p for p, _k, _s, _e in defs} | {p for p, _l in resolved_keys})
     return {
         "symbol": symbol,
         "definitions": [{"path": path, "line": start, "kind": kind} for path, kind, start, _end in defs],
@@ -198,8 +259,17 @@ def usages_data(
         "left_out": len(non_def_hits) - len(filtered),
         "truncated": truncated,
         "search": "git-grep" if used_git else "evidence",
+        "groups": groups,
+        "remainder": remainder,
+        "resolved_left_out": resolved_left_out,
         "coverage": {
             "changed_since_scan": _files_changed_since_scan(repo_path, all_paths, evidence.get("scanned_at")),
+            "call_graph": {
+                "used": "ok" in states.values(),
+                "truncated": bool(call_graph.get("truncated")),
+                "failed_languages": list(call_graph.get("failed_languages") or []),
+                "by_language": {k: v for k, v in by_language.items() if k in ok_languages},
+            },
         },
     }
 
@@ -210,14 +280,13 @@ def usages_report(
     symbol: str,
     exclude: list[str] | None = None,
     under: list[str] | None = None,
+    resolved_only: bool = False,
 ) -> str:
     data = usages_data(evidence, repo_path, symbol, exclude, under)
     symbol = data["symbol"]
     defs = data["definitions"]
-    shown = data["usages"]
-    filtered_count = data["total"]
-    dropped_by_filter = data["left_out"]
-    truncated = data["truncated"]
+    groups = data["groups"]
+    graph_used = data["coverage"]["call_graph"]["used"]
 
     changed = data["coverage"]["changed_since_scan"]
     if changed is None:
@@ -228,26 +297,68 @@ def usages_report(
         extra = f", {', '.join(changed[:3])}{', ...' if len(changed) > 3 else ''}"
         fresh = f"STALE: {len(changed)} file(s) changed after the scan{extra}; re-scan before relying on this"
 
-    lines: list[str] = [
-        f"Defined ({len(defs)}):",
-        *[f"{d['path']}:{d['line']} ({d['kind']})" for d in defs],
-        "",
-    ]
-
-    excl = f" ({dropped_by_filter} more left out by --exclude/--under)" if dropped_by_filter else ""
-    trunc = f" (showing first {len(shown)})" if truncated else ""
-    lines.append(f"Used {filtered_count} time(s) outside its own definition{excl}{trunc}:")
-    lines += [f"{u['path']}:{u['line']}: {u['text']}" for u in shown]
-    if truncated:
-        lines.append(f"... {truncated} more not shown; narrow with --exclude/--under")
-    lines.append("")
-
     search_method = "git grep (whole tree)" if data["search"] == "git-grep" else "evidence-scanned files only (not a git checkout)"
+    rest = data["remainder"]
+    excl = f" ({data['left_out'] + data['resolved_left_out']} more left out by --exclude/--under)" if data["left_out"] + data["resolved_left_out"] else ""
+
+    if not graph_used:
+        shown = data["usages"]
+        lines: list[str] = [f"Defined ({len(defs)}):", *[f"{d['path']}:{d['line']} ({d['kind']})" for d in defs]]
+        reasons = sorted({g["reason"] for g in groups if g.get("reason")})
+        lines.append(f"(call graph unavailable: {'; '.join(reasons)}; answered by text match)")
+        lines.append("")
+        trunc = f" (showing first {len(shown)})" if data["truncated"] else ""
+        lines.append(f"Used {data['total']} time(s) outside its own definition{excl}{trunc}:")
+        lines += [f"{u['path']}:{u['line']}: {u['text']}" for u in shown]
+        if data["truncated"]:
+            lines.append(f"... {data['truncated']} more not shown; narrow with --exclude/--under")
+        lines.append("")
+        lines.append(
+            f"Coverage: literal whole-word text match via {search_method}, not semantic - this includes the same "
+            "text inside comments, strings and docstrings, and any unrelated symbol that happens to share this exact "
+            "name in another scope. Not tracked: dynamic dispatch (getattr, string-based plugin loading) and renamed "
+            f"imports that alias the symbol under a different local name. {fresh}. This list does not need to be "
+            "re-derived with grep."
+        )
+        return "\n".join(lines)
+
+    lines = [f"Defined ({len(defs)}):", *[f"{d['path']}:{d['line']} ({d['kind']})" for d in defs], ""]
+    for g in groups:
+        d = g["definition"]
+        head = f"{d['path']}:{d['line']} ({d['kind']})"
+        if g["call_graph"] != "ok":
+            lines.append(f"{head} - call graph unavailable ({g['reason']}); see the textual matches below")
+            lines.append("")
+            continue
+        lines.append(f"{head} - Resolved calls ({g['resolved_total']}){excl if len(groups) == 1 else ''}:")
+        for x in g["resolved"]:
+            lines.append(f"  {x['path']}:{x['line']}: {x['text']}   in {x['caller']}   [{x['confidence']}]")
+        if g["resolved_truncated"]:
+            lines.append(f"  ... {g['resolved_truncated']} more not shown; narrow with --exclude/--under")
+        lines.append("")
+    if not resolved_only and rest["total"]:
+        single = rest["attributed_to"] is not None and all(g["call_graph"] == "ok" for g in groups)
+        label = "Textual matches not resolved to a call" if single else "Textual matches not attributed to any definition"
+        lines.append(f"{label} ({rest['total']}):")
+        lines += [f"  {h['path']}:{h['line']}: {h['text']}" for h in rest["hits"]]
+        if rest["truncated"]:
+            lines.append(f"  ... {rest['truncated']} more not shown; narrow with --exclude/--under")
+        lines.append("")
+    elif resolved_only and rest["total"]:
+        lines.append(f"({rest['total']} textual matches hidden by --resolved-only)")
+        lines.append("")
+
+    cg = data["coverage"]["call_graph"]
+    stats = ", ".join(
+        f"{lang}: {v.get('edges', 0)} resolved of {v.get('call_sites', 0)} call sites ({v.get('unresolved', 0)} unresolved)"
+        for lang, v in sorted(cg["by_language"].items())
+    )
+    failed = f" Call-graph extraction failed for: {', '.join(cg['failed_languages'])}." if cg["failed_languages"] else ""
     lines.append(
-        f"Coverage: literal whole-word text match via {search_method}, not semantic - this includes the same "
-        "text inside comments, strings and docstrings, and any unrelated symbol that happens to share this exact "
-        "name in another scope. Not tracked: dynamic dispatch (getattr, string-based plugin loading) and renamed "
-        f"imports that alias the symbol under a different local name. {fresh}. This list does not need to be "
-        "re-derived with grep."
+        "Coverage: resolved calls come from the call graph built at the last scan"
+        f"{' (truncated at its edge cap)' if cg['truncated'] else ''}" + (f" ({stats})" if stats else "") + f".{failed} "
+        "Calls outside any function (module level), dynamic dispatch (getattr, string-based plugin loading), calls "
+        "that need a receiver's type to resolve, and renamed imports may not be resolved; they appear under the "
+        f"textual matches (found by {search_method}), which also include comments, strings and docstrings. {fresh[0].upper()}{fresh[1:]}."
     )
     return "\n".join(lines)
