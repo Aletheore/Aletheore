@@ -94,6 +94,15 @@ func unsafeScannerAndConstantShell(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func unsafeCombinedClAndUrlFields(w http.ResponseWriter, r *http.Request) {
+	// ruleid: go-exec-shell-c-request
+	_ = exec.Command("bash", "-cl", r.FormValue("x")).Run()
+	// ruleid: go-exec-shell-c-request
+	_ = exec.Command("sh", "-c", "ls "+r.URL.Path).Run()
+	// ruleid: go-exec-shell-c-request
+	_ = exec.Command("sh", "-c", r.URL.RawQuery).Run()
+}
+
 func safeLiteralCommands(w http.ResponseWriter, r *http.Request) {
 	// ok: go-exec-shell-c-request
 	_ = exec.Command("sh", "-c", "ls -la /tmp").Run()

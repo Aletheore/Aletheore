@@ -23,6 +23,11 @@ rules:
           - pattern: '($R : *http.Request).Form'
           - pattern: '($R : *http.Request).PostForm'
           - pattern: '($R : *http.Request).URL.Query()'
+          - pattern: '($R : *http.Request).URL.Path'
+          - pattern: '($R : *http.Request).URL.RawQuery'
+          - pattern: '($R : *http.Request).URL.RawPath'
+          - pattern: '($R : *http.Request).URL.String()'
+          - pattern: '($R : *http.Request).RequestURI'
           - pattern: '($R : *http.Request).Header.Get(...)'
           - pattern: '($R : *http.Request).Header.Values(...)'
           - pattern: '($R : *http.Request).Header'
@@ -62,14 +67,14 @@ rules:
                       - pattern: exec.CommandContext($CTX, $SHELL, $OPT, $FLAG, $CMD, ...)
                   - metavariable-regex:
                       metavariable: $OPT
-                      regex: '^(["`])-(?!.*c)[A-Za-z]+\1$'
+                      regex: '^(?:"-[A-BD-Za-bd-z]+"|`-[A-BD-Za-bd-z]+`)$'
               - patterns:
                   - pattern-either:
                       - pattern: exec.Command($SHELL, $FLAG, $POST, $CMD, ...)
                       - pattern: exec.CommandContext($CTX, $SHELL, $FLAG, $POST, $CMD, ...)
                   - metavariable-regex:
                       metavariable: $POST
-                      regex: '^(["`])(?:-[A-Za-z]+|--)\1$'
+                      regex: '^(?:"(?:-[A-BD-Za-bd-z]+|--)"|`(?:-[A-BD-Za-bd-z]+|--)`)$'
           - metavariable-pattern:
               metavariable: $SHELL
               pattern-either:
@@ -81,7 +86,7 @@ rules:
                 - pattern: '"/usr/bin/bash"'
           - metavariable-regex:
               metavariable: $FLAG
-              regex: '^(["`])-[A-Za-z]*c\1$'
+              regex: '^(?:"-[A-Za-z]*c[A-Za-z]*"|`-[A-Za-z]*c[A-Za-z]*`)$'
           - focus-metavariable: $CMD
     paths:
       exclude:
