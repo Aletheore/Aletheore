@@ -138,11 +138,9 @@ def _scoped(path: str, exclude: list[str], under: list[str]) -> bool:
     return not under or path.startswith(tuple(under))
 
 
-def cycles_report(
-    evidence: dict, repo_path: Path, exclude: list[str] | None = None, under: list[str] | None = None
-) -> str:
-    exclude = exclude or []
-    under = normalize_under(under)
+def _analyse(evidence: dict, repo_path: Path) -> tuple[dict[str, list[str]], list[list[str]], list[str] | None, str]:
+    """The facts both renderings share: the import graph, the cycle groups, the files changed since the scan (None
+    when that cannot be told) and the sentence-ready freshness wording."""
     adj = _build_adjacency(evidence)
     groups = sorted(
         (sorted(comp) for comp in _tarjan_sccs(adj) if len(comp) > 1),
@@ -159,6 +157,47 @@ def cycles_report(
     else:
         extra = f", {', '.join(changed[:3])}{', ...' if len(changed) > 3 else ''}"
         fresh = f"STALE: {len(changed)} file(s) changed after the scan{extra}; re-scan before relying on this"
+    return adj, groups, changed, fresh
+
+
+def cycles_data(
+    evidence: dict, repo_path: Path, exclude: list[str] | None = None, under: list[str] | None = None
+) -> dict:
+    """Structured answer: each cycle group as a list of file paths with one example chain, plus the coverage and
+    staleness facts the text report's footer states. `--json` prints this dict."""
+    exclude = exclude or []
+    under = normalize_under(under)
+    adj, groups, changed, _ = _analyse(evidence, repo_path)
+    runtime = runtime_import_examples({m.get("language") or "" for m in evidence["repository"]["modules"]})
+    scoped = bool(exclude or under)
+    shown = groups if scoped else groups[:CYCLES_MAX_GROUPS]
+    if scoped:
+        shown = [g for g in shown if any(_scoped(p, exclude, under) for p in g)]
+    if changed is None:
+        freshness = "unknown"
+    else:
+        freshness = "stale" if changed else "fresh"
+    data: dict = {
+        "count": len(groups),
+        "cycles": shown,
+        "example_chains": [_example_cycle(adj, g) for g in shown],
+        "truncated": 0 if scoped else len(groups) - len(shown),
+        "coverage": {"static_imports_only": True, "modules": len(adj), "not_tracked": runtime},
+        "freshness": freshness,
+        "changed_since_scan": changed,
+    }
+    if scoped:
+        data["in_scope"] = sorted({p for g in groups for p in g if _scoped(p, exclude, under)})
+        data["scope"] = {"exclude": exclude, "under": under}
+    return data
+
+
+def cycles_report(
+    evidence: dict, repo_path: Path, exclude: list[str] | None = None, under: list[str] | None = None
+) -> str:
+    exclude = exclude or []
+    under = normalize_under(under)
+    adj, groups, _changed, fresh = _analyse(evidence, repo_path)
 
     runtime = runtime_import_examples({m.get("language") or "" for m in evidence["repository"]["modules"]})
 

@@ -3286,14 +3286,18 @@ def cycles(
         [], "--exclude", help="leave out files under a directory with this exact name, or with this exact file name; repeatable"
     ),
     under: list[str] = typer.Option([], "--under", help="only list files below this directory; repeatable"),
+    as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON instead of the text report"),
     path_option: Optional[str] = _PATH_OPTION,
 ) -> None:
-    from aletheore.cycles import cycles_report
+    from aletheore.cycles import cycles_data, cycles_report
 
     repo = Path(_resolve_path(path, path_option)).resolve()
     evidence = _load_evidence_or_exit(repo)
     _warn_unmatched_under(evidence, under)
-    print(cycles_report(evidence, repo, exclude, under))
+    if as_json:
+        typer.echo(json.dumps(cycles_data(evidence, repo, exclude, under), ensure_ascii=False))
+    else:
+        print(cycles_report(evidence, repo, exclude, under))
 
 
 def _print_impact(result: dict) -> None:
