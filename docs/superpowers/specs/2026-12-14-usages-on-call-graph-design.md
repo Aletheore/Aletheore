@@ -69,8 +69,9 @@ is reliable per language is for the builder to check against real edges.
 **Labelled remainder.** Textual matches (existing `git grep` / plain scan) not covered by a resolved edge line and not inside
 a definition range:
 - name has exactly one definition in the repo: listed under "Other textual matches (not resolved to a call)", capped;
-- name has several definitions: counted only ("N textual matches could belong to any of the definitions"), not listed,
-  because attributing them is guessing. `--show-unresolved` lists them for people who want to read them.
+- name has several definitions: listed too, but in a separate block "textual matches not attributed to any definition",
+  capped, because attributing them would be guessing. `--resolved-only` hides the remainder for people who want only the
+  clean list. Resolved list plus remainder always covers every hit the old `usages` returned (no recall loss).
 
 **Fallback.** When the definition's language state is not `ok` (no graph, skipped, failed, no edges), that definition is
 answered exactly as today and says why, in one line, from `state()`.
@@ -98,6 +99,14 @@ against 53.0% and 89.6% on master.
 engine; about 10% of FastAPI call sites. They only appear in the labelled remainder, and only for names with one definition.
 A synthetic `<module>` caller in `call_edges` and `scip/convert.py` would close it; proposed as a separate small PR.
 
+## Acceptance gates (no quality drop; nothing merges if one fails)
+
+1. Call-graph output for FastAPI and ERPNext is byte-identical before and after (this work does not touch extraction).
+2. Homonym benchmark: resolved list precision far above old `usages`; resolved + remainder recall at least old `usages` recall.
+3. The `<module>` caller is a separate PR and merges only if call-site recall rises and precision and pair-level recall do
+   not fall on both repos, rerun before and after.
+4. Existing `test_usages.py` behaviour still holds where the graph is unavailable.
+
 ## Left to the builder
 
 - The edge-to-definition match rule per language (see above).
@@ -108,5 +117,5 @@ A synthetic `<module>` caller in `call_edges` and `scip/convert.py` would close 
 
 ## Open (mine, mark if wrong)
 
-- My call: unresolved matches for homonym names are counted, not listed, by default.
+- My call: homonym remainders are listed under their own label by default, so recall never falls below today's.
 - My call: `exact` edges from PR 1641 will need a one-line mapping once it merges; not handled here.
