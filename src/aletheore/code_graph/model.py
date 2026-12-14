@@ -26,6 +26,8 @@ class EdgeRow:
     confidence: str     # "resolved" | "inferred" | "exact"
     line: int
     col: int
+    src_name: str = ""   # the caller's name as the call graph recorded it ("Class.method", "<module>")
+    dst_line: int = 0     # the line the callee is defined at, as the call graph recorded it
 
 
 @dataclass
@@ -41,6 +43,7 @@ class GraphMeta:
     head_sha: str | None
     evidence_version: str
     call_graph_version: int
+    call_summary: dict = field(default_factory=dict)  # the call-graph section without files and edges
 
 
 @dataclass(frozen=True)

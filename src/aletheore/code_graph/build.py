@@ -91,7 +91,8 @@ def build_rows(modules: list[dict], graph: CallGraph) -> CodeGraphRows:
             c = _holding(by_name.get(e.caller_file) or {}, e.line, cl[-1] if cl else "")
             src = c["id"] if c else f"{e.caller_file}::{e.caller}"
         t = _target(defs, e.callee_file, e.callee, e.callee_line, by_name)
-        out_edges.append(EdgeRow(src, t["id"] if t else None, e.callee_file, e.callee, "calls", e.confidence, e.line, e.col))
+        out_edges.append(EdgeRow(src, t["id"] if t else None, e.callee_file, e.callee, "calls", e.confidence, e.line, e.col,
+                                 e.caller, e.callee_line))
     for path in sorted(module_files):
         rows.symbols.append(SymbolRow(f"{path}::{MODULE}", path, MODULE, MODULE, "module", 1, 1, False))
     rows.edges = out_edges
@@ -101,7 +102,7 @@ def build_rows(modules: list[dict], graph: CallGraph) -> CodeGraphRows:
         sym_by[s.path].append(f"{s.id}|{s.kind}|{s.start_line}|{s.end_line}|{int(s.is_public)}")
     edge_by: dict[str, list[str]] = defaultdict(list)
     for e in out_edges:
-        edge_by[e.src_id.split("::", 1)[0]].append(f"{e.src_id}|{e.dst_id}|{e.dst_path}|{e.dst_name}|{e.confidence}|{e.line}|{e.col}")
+        edge_by[e.src_id.split("::", 1)[0]].append(f"{e.src_id}|{e.dst_id}|{e.dst_path}|{e.dst_name}|{e.confidence}|{e.line}|{e.col}|{e.src_name}|{e.dst_line}")
     for path in set(langs) | set(sym_by) | set(edge_by):
         h = hashlib.sha256("\n".join(sorted(sym_by[path]) + ["--"] + sorted(edge_by[path])).encode()).hexdigest()
         rows.files[path] = (langs.get(path, ""), h)

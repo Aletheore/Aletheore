@@ -1,0 +1,50 @@
+"""Which scan sections the code graph index holds, and which it does not yet.
+
+Every section a scan writes needs a decision here. `tests/test_code_graph_coverage.py` fails when a section appears that
+is not listed, so the index and the evidence cannot drift apart unnoticed. The steps refer to
+`docs/code-graph-2026-12-14/TRACKER.md`.
+
+status: in-index (the index holds all of it), partly (some of it), not-yet (graph-shaped, planned: names a step),
+not-graph (a flag, a list or a score with nothing to link; stays in `air.json`).
+"""
+from __future__ import annotations
+
+UNDECIDED: list[str] = []
+
+
+def _e(status: str, step: str | None = None, note: str = "", optional: bool = False) -> dict:
+    return {"status": status, "step": step, "note": note, "optional": optional}
+
+
+EVIDENCE_COVERAGE: dict[str, dict] = {
+    "aletheore_version": _e("not-graph"), "cli_version": _e("not-graph"), "config_warnings": _e("not-graph"),
+    "scanned_at": _e("in-index", note="code_meta.scanned_at"), "scan_state": _e("in-index", note="code_meta.head_sha"),
+    "repo_path": _e("not-graph"),
+    "repository.languages": _e("not-graph"), "repository.frameworks": _e("not-graph"), "repository.ai_usage": _e("not-graph"),
+    "repository.policy_docs": _e("not-graph"), "repository.build_tools": _e("not-graph"), "repository.monorepo": _e("not-graph"),
+    "repository.infrastructure": _e("not-graph"), "repository.environment_variables": _e("not-graph"),
+    "repository.unparseable_files": _e("not-graph"), "repository.unreadable_files": _e("not-graph"),
+    "repository.database": _e("not-yet", "5", "schema tables as nodes, migrations as edges"),
+    "repository.modules": _e("in-index", note="files and symbols; imports and imported_by are step 2"),
+    "repository.dependency_graph": _e("not-yet", "2", "import edges"),
+    "repository.api_endpoints": _e("not-yet", "5", "route to handler edges"),
+    "repository.error_handling": _e("not-yet", "5", "raise and handle sites linked to symbols"),
+    "repository.call_graph": _e("in-index", note="calls edges with confidence; summary in code_meta"),
+    "repository.dead_code": _e("not-yet", "5", "unreachable flags on file nodes"),
+    "git.available": _e("not-graph"), "git.reason": _e("not-graph", optional=True),
+    "git.branches": _e("not-graph", optional=True), "git.commit_cadence": _e("not-graph", optional=True),
+    "git.repo_age_days": _e("not-graph", optional=True), "git.total_commits": _e("not-graph", optional=True),
+    "git.history_depth_limited": _e("not-graph", optional=True), "git.recently_updated": _e("not-graph", optional=True),
+    "git.ownership": _e("in-index", note="graph.db git tables; `explain` joins owners", optional=True),
+    "git.file_ownership": _e("in-index", note="graph.db git tables", optional=True),
+    "git.hotspots": _e("partly", "5", "churn is joined by `explain`; hotspot scores are not nodes yet", optional=True),
+    "git.high_risk_files": _e("partly", "5", "same", optional=True),
+    "security.secrets": _e("not-yet", "5", "findings by file and line", optional=True),
+    "security.dependency_vulnerabilities": _e("not-graph", note="package-level, not code-level", optional=True),
+    "security.dependency_licenses": _e("not-graph", optional=True),
+    "security.static_analysis": _e("not-yet", "5", "findings by file and line"),
+    "architecture.clusters": _e("not-yet", "2", "derived from import edges; computed from the index later"),
+    "architecture.cross_cluster_edges": _e("not-yet", "2", "derived from import edges"),
+    "architecture.layer_violations": _e("not-yet", "2", "derived from import edges"),
+    "architecture.config_applied": _e("not-graph"),
+}

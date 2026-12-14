@@ -121,3 +121,32 @@ def test_rescans_keep_the_store_equal_to_the_call_graph(tmp_path):
         assert [e.dst_id for e in s.edges_from(["u.py::use"])] == ["t.py::get"]
     finally:
         s.close()
+
+
+def test_store_holds_every_field_air_json_holds_for_each_call_edge(tmp_path):
+    repo = make(tmp_path)
+    ev = scan(repo)
+    from aletheore.call_edges.store import stored_edges
+
+    want = {tuple(sorted(e.items())) for e in stored_edges(ev["repository"]["call_graph"])}
+    s = SQLiteCodeGraphStore(default_code_graph_path(repo))
+    try:
+        got = {tuple(sorted(e.items())) for e in s.call_edges_into_files(["a.py", "b.py"])}
+        summary = s.call_graph_summary()
+    finally:
+        s.close()
+    assert got == want
+    assert summary["checked"] is True and "edges" not in summary and "files" not in summary
+    assert summary["languages"] == ev["repository"]["call_graph"]["languages"]
+    assert summary["truncated"] is False
+
+
+def test_summary_says_when_air_json_was_truncated_but_the_index_is_whole(tmp_path, monkeypatch):
+    repo = make(tmp_path)
+    monkeypatch.setattr(call_store, "MAX_STORED_EDGES", 2)
+    scan(repo)
+    s = SQLiteCodeGraphStore(default_code_graph_path(repo))
+    try:
+        assert s.call_graph_summary()["truncated"] is False and s.call_graph_summary()["air_json_truncated"] is True
+    finally:
+        s.close()
