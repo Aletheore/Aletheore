@@ -8,7 +8,7 @@ from pathlib import Path
 from tree_sitter import Node, Parser
 
 from ..scanner import graph as _g
-from .model import CallEdge, CallGraph, RefEdge, source_files
+from .model import CallEdge, CallGraph, RefEdge, source_files, RefsOnlyGraph
 
 _PARSER = Parser(_g.JAVA_LANGUAGE)
 # Scope key prefix for a block-local type (a class, record, interface or enum declared in a method body), seen by
@@ -213,26 +213,6 @@ def _index_members(f: _File, body: Node, t: _Type, types, pkg_types) -> None:
             nm = m.child_by_field_name("name")
             t.fields[_t(src, nm)] = None  # enum constant: type is the enum itself (set lazily)
             t.fields[_t(src, nm)] = ("enum", t.fqn)
-
-
-class _RefsOnly:
-    """A graph stand-in that keeps references and drops calls, for code the call graph does not walk."""
-
-    def __init__(self, graph) -> None:
-        self._graph = graph
-        self.call_sites = 0
-
-    def add(self, edge) -> None:
-        pass
-
-    def miss(self, external: bool = False) -> None:
-        pass
-
-    def ref(self, edge) -> None:
-        self._graph.ref(edge)
-
-    def ref_miss(self, external: bool = False) -> None:
-        self._graph.ref_miss(external)
 
 
 def _params(src: bytes, m: Node):
@@ -1050,7 +1030,7 @@ class _Walker:
             values = [d.child_by_field_name("value") for d in m.children if d.type == "variable_declarator"]
             values.append(m.child_by_field_name("value"))
             real = self.ctx.graph
-            self.ctx.graph = _RefsOnly(real)
+            self.ctx.graph = RefsOnlyGraph(real)
             try:
                 for v in values:
                     if v is not None:

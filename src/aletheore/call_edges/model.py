@@ -81,6 +81,30 @@ class CallGraph:
             self.unresolved += 1
 
 
+class RefsOnlyGraph:
+    """A stand-in for CallGraph while an extractor walks code its call graph has never walked (an initializer, an
+    attribute argument): references go to the real graph, calls and call counters go nowhere, so the call graph and
+    its counts stay exactly as they were."""
+
+    def __init__(self, graph: CallGraph) -> None:
+        self._graph = graph
+        self.call_sites = 0
+        self.unresolved = 0
+        self.external = 0
+
+    def add(self, edge: CallEdge) -> None:
+        pass
+
+    def miss(self, external: bool = False) -> None:
+        pass
+
+    def ref(self, edge: RefEdge) -> None:
+        self._graph.ref(edge)
+
+    def ref_miss(self, external: bool = False) -> None:
+        self._graph.ref_miss(external)
+
+
 # Paths the scan was told to ignore (.aletheore.json `ignored_paths`); set for the duration of one build_call_graph call.
 # A ContextVar, not a module global, so overlapping builds in different threads cannot reset each other's value.
 IGNORED_PATHS: contextvars.ContextVar[list[str] | None] = contextvars.ContextVar("call_edges_ignored_paths", default=None)

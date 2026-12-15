@@ -32,6 +32,9 @@ ap.add_argument("--pb2-dir", required=True)
 ap.add_argument("--languages", nargs="*", help="call-edge languages to build (default: python)")
 ap.add_argument("--sample", type=int, default=0, help="also write N random false positives per kind for hand checks")
 ap.add_argument("--misses", type=int, default=0, help="also write N random truth sites no edge covers, for hand checks")
+ap.add_argument("--generic-blind", action="store_true",
+                help="the indexer emits no reference for a use of a generic type or method (scip-dotnet): an edge at such a "
+                     "use that the truth lacks is counted apart, not as a false positive")
 ap.add_argument("--out", required=True)
 args = ap.parse_args()
 
@@ -97,8 +100,18 @@ def in_import(path, ln):
             for node in ast.walk(tree) if tree is not None else ():
                 if isinstance(node, (ast.Import, ast.ImportFrom)):
                     rows.update(range(node.lineno, (node.end_lineno or node.lineno) + 1))
+        elif path.endswith(".cs"):
+            # `using X;`, `using static X;`, `using A = X;`, `global using X;` directives (not `using (...)` statements)
+            for i, line in enumerate(line_text_all(path), 1):
+                if re.match(r"\s*(global\s+)?using\s+(static\s+)?[\w.]+(\s*=\s*[\w.<>, ]+)?\s*;", line):
+                    rows.add(i)
         _import_lines[path] = rows
     return ln in _import_lines[path]
+
+
+def line_text_all(path):
+    line_text(path, 1)
+    return _lines[path]
 
 
 
@@ -202,7 +215,7 @@ for sym, sites in refs.items():
     truth[sym] = keep
 
 graph = build_call_graph(repo, args.languages or ["python"])
-CTOR = {"__init__", "__new__", "constructor", "<init>"}
+CTOR = {"__init__", "__new__", "constructor", "<init>", ".ctor"}
 
 
 def class_of_ctor(dst_file, dst):
@@ -262,6 +275,13 @@ def targets(dst_file, dst, dst_line):
 # one prediction per edge: (kind, its targets, site). A constructor edge has two candidate targets (the constructor and
 # its class); it is a hit when the truth has the site for either, and counts once.
 preds = []
+blind = set()      # with --generic-blind: predictions at a generic use, which the truth cannot contain
+
+
+def generic_use(path, ln, col):
+    return args.generic_blind and re.match(r"[A-Za-z_]\w*\s*<", line_text(path, ln)[col:]) is not None
+
+
 unscorable = collections.Counter()
 edges_by_kind = collections.Counter()
 not_indexed = collections.Counter()   # edges whose site is in a file the SCIP index did not cover (outside its tsconfig)
@@ -275,6 +295,8 @@ for e in graph.edges:
         unscorable["calls"] += 1
         continue
     preds.append(("calls", ts, (e.caller_file, e.line)))
+    if generic_use(e.caller_file, e.line, e.col):
+        blind.add(("calls", tuple(ts), (e.caller_file, e.line)))
 for r in graph.refs:
     edges_by_kind[r.kind] += 1
     if r.src_file not in indexed_docs:
@@ -285,6 +307,8 @@ for r in graph.refs:
         unscorable[r.kind] += 1
         continue
     preds.append((r.kind, ts, (r.src_file, r.line)))
+    if generic_use(r.src_file, r.line, r.col):
+        blind.add((r.kind, tuple(ts), (r.src_file, r.line)))
 preds = sorted(set((k, tuple(ts), s) for k, ts, s in preds))
 pred = collections.defaultdict(lambda: collections.defaultdict(set))   # kind -> sym -> {(path, line)} (hits only for recall)
 for k, ts, s in preds:
@@ -300,16 +324,21 @@ result = {"repo": str(repo), "project": args.project, "definitions": len(known),
           "kinds": {}}
 fps = collections.defaultdict(list)
 for k in kinds:
-    tp = n = 0
+    tp = n = nb = 0
     for kk, ts, site in preds:
         if kk != k:
             continue
+        hit = any(site in truth.get(sym, ()) for sym in ts)
+        if not hit and (kk, ts, site) in blind:
+            nb += 1
+            fps["generic:" + k].append((ts[0], site))
+            continue
         n += 1
-        if any(site in truth.get(sym, ()) for sym in ts):
+        if hit:
             tp += 1
         else:
             fps[k].append((ts[0], site))
-    result["kinds"][k] = {"scored_edges": n, "true": tp, "precision": tp / n if n else None}
+    result["kinds"][k] = {"scored_edges": n, "true": tp, "precision": tp / n if n else None, "generic_uses_not_in_truth": nb}
 
 
 def covered(kset):
@@ -357,7 +386,8 @@ f = lambda v: "n/a" if v is None else f"{v:.1%}"
 print(f"{args.project}: {len(known)} definitions, {total} reference lines in the truth ({truth_import} import lines left out)")
 for k in kinds:
     r = result["kinds"][k]
-    print(f"  {k:9s} edges {edges_by_kind[k]:>7}  scored {r['scored_edges']:>7}  precision {f(r['precision']):>6}  unscorable {unscorable[k]}  site not indexed {not_indexed[k]}")
+    print(f"  {k:9s} edges {edges_by_kind[k]:>7}  scored {r['scored_edges']:>7}  precision {f(r['precision']):>6}  unscorable {unscorable[k]}  site not indexed {not_indexed[k]}"
+          + (f"  generic uses not in the truth {r['generic_uses_not_in_truth']}" if args.generic_blind else ""))
 print(f"  calls only           precision {f(result['calls_only']['precision'])}  recall {f(result['calls_only']['recall'])}")
 print(f"  calls and references precision {f(result['calls_and_references']['precision'])}  recall {f(result['calls_and_references']['recall'])}")
 print(f"  reference sites {graph.ref_sites}: external {graph.ref_external}, unresolved {graph.ref_unresolved}")
