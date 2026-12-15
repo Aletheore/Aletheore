@@ -230,8 +230,9 @@ def build_symbol_intent(repo: Path, modules: list[dict], *, ignored_paths=None,
         decisions = []
         for adr in adrs:
             name = symbol["symbol"]
-            explicit_symbol = len(name) >= 5 and re.search(rf"(?<![\w]){re.escape(name)}(?![\w])", adr["text"])
-            explicit_file = re.search(rf"(?<![\w/]){re.escape(symbol['file'])}(?![\w])", adr["text"])
+            # a plain substring test first: the word-boundary regex only runs on documents that contain the text at all
+            explicit_symbol = len(name) >= 5 and name in adr["text"] and re.search(rf"(?<![\w]){re.escape(name)}(?![\w])", adr["text"])
+            explicit_file = symbol["file"] in adr["text"] and re.search(rf"(?<![\w/]){re.escape(symbol['file'])}(?![\w])", adr["text"])
             if explicit_symbol or explicit_file:
                 decisions.append({"id": adr["id"], "title": adr["title"], "path": adr["path"],
                                   "evidence_type": "doc", "confidence": "explicit" if explicit_symbol else "inferred"})
