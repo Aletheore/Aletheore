@@ -348,6 +348,43 @@ def _resolve_url(node, source, fields, seen=frozenset(), constants=None, depth=0
             else:
                 return None, False
         return ''.join(parts), inferred
+    if node.type == 'string_literal':
+        raw_text = _text(node, source)
+        content = raw_text[1:-1] if len(raw_text) >= 2 else ''
+        matches = list(re.finditer(r'(?<!\\)\$(?:\{([^}]+)\}|([A-Za-z_]\w*))', content))
+        if matches:
+            parts, offset, inferred = [], 0, False
+            for match in matches:
+                parts.append(content[offset:match.start()])
+                expression = match.group(1) or match.group(2)
+                key_match = re.search(r'(?:\.([A-Za-z_]\w*)|\[\s*[\'\"]([^\'\"]+)[\'\"]\s*\])$', expression)
+                key = key_match.group(1) or key_match.group(2) if key_match else expression
+                value = constants.get(key) or constants.get(_canonical_config_key(key))
+                parts.append(value if value is not None else '{param}')
+                inferred = True
+                offset = match.end()
+            parts.append(content[offset:])
+            return ''.join(parts), inferred
+    if node.type in {'string', 'line_string_literal', 'multiline_string_literal', 'interpolated_string_expression'} and any(
+            child.type in {'interpolation', 'interpolated_expression'} for child in node.named_children):
+        parts, inferred = [], False
+        for child in node.named_children:
+            if child.type in {'string_content', 'string_fragment', 'line_str_text', 'multiline_str_text'}:
+                value = _text(child, source)
+                if '\\' in value:
+                    return None, False
+                parts.append(value)
+            elif child.type in {'interpolation', 'interpolated_expression'}:
+                expression = next((item for item in reversed(child.named_children)
+                                   if item.type not in {'interpolation_brace'}), None)
+                resolved, _ = _resolve_url(expression, source, fields, seen, constants, depth + 1) if expression else (None, False)
+                if resolved is None:
+                    parts.append('{param}')
+                    inferred = True
+                else:
+                    parts.append(resolved)
+                    inferred = True
+        return ''.join(parts), inferred
     literal = _literal(node, source)
     if literal is not None:
         return literal, False
@@ -1565,7 +1602,7 @@ def _swift_request_calls(root, source):
     return result
 
 
-def _swift_alamofire_call(node, source):
+def _swift_alamofire_call(node, source, external_constants=None):
     if node.type != 'call_expression' or not node.named_children or b'import Alamofire' not in source:
         return None
     function = node.named_children[0]
@@ -1592,7 +1629,8 @@ def _swift_alamofire_call(node, source):
             url = value
     if method not in _METHODS:
         return {'reason': 'dynamic or unsupported method'}
-    location = _normalise_url(_literal(url, source), True)
+    raw, _ = _resolve_url(url, source, {}, constants=external_constants)
+    location = _normalise_url(raw, True)
     return location if 'reason' in location else {'method': method, 'client': name, **location}
 
 
@@ -1702,17 +1740,6 @@ def _extended_client(node, source, language, bindings, external_constants=None):
         if arg is not None and arg.type == 'call' and _text(arg.child_by_field_name('method'), source) in {'URI', 'parse'}:
             wrapped = arg.child_by_field_name('arguments')
             arg = wrapped.named_children[0] if wrapped and wrapped.named_children else None
-        if arg and arg.type == 'string' and any(child.type == 'interpolation' for child in arg.named_children):
-            parts = []
-            for child in arg.named_children:
-                if child.type == 'interpolation':
-                    parts.append('{param}')
-                elif child.type == 'string_content' and '\\' not in _text(child, source):
-                    parts.append(_text(child, source))
-                else:
-                    return {'reason': 'dynamic or unsupported URL'}
-            location = _normalise_url(''.join(parts), True)
-            return location if 'reason' in location else {'method': method, 'client': name, **location}
     elif language == 'php' and node.type == 'scoped_call_expression':
         scope, verb = _text(node.child_by_field_name('scope'), source), _text(node.child_by_field_name('name'), source)
         if scope != 'Http' or verb.lower() not in {'get','post','put','patch','delete','head'}:
@@ -1875,17 +1902,13 @@ def _extended_client(node, source, language, bindings, external_constants=None):
             if not configured or len(set(configured)) != 1 or configured[0] not in _METHODS:
                 return {'reason': 'dynamic or unsupported method'}
             method = configured[0]
-        raw = _literal(arg, source)
-        if arg is not None and arg.type == 'string_literal':
-            text = _text(arg, source)
-            if text.startswith('"') and text.endswith('"') and '\\' not in text:
-                raw = re.sub(r'\$\{[^{}]+\}|\$[A-Za-z_]\w*', '{param}', text[1:-1])
-                if '$' in raw:
-                    raw = None
+        raw, _ = _resolve_url(arg, source, {}, constants=external_constants)
+        if raw is None:
+            raw = _literal(arg, source)
         location = _normalise_url(raw, True)
         return location if 'reason' in location else {'method': method, 'client': name, **location}
     elif language == 'swift' and node.type == 'call_expression':
-        alamofire = _swift_alamofire_call(node, source)
+        alamofire = _swift_alamofire_call(node, source, external_constants)
         if alamofire is not None:
             return alamofire
         if not node.named_children or _text(node.named_children[0], source) not in {'URLSession.shared.data', 'URLSession.shared.dataTask'}:

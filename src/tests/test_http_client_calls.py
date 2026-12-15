@@ -216,6 +216,70 @@ requests.get(settings["API_BASE_URL"] + "/users")
     assert 'one.example' not in str(result) and 'two.example' not in str(result)
 
 
+def test_python_fstring_resolves_config_base_and_keeps_dynamic_path_parameter(tmp_path):
+    (tmp_path / 'config.json').write_text('{"API_BASE_URL": "/api"}')
+    (tmp_path / 'client.py').write_text('''import requests
+requests.get(f"{settings['API_BASE_URL']}/users/{user_id}")
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [ep('GET', '/api/users/{id}', 'api.py', 1)]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [('GET', '/api/users/{param}')]
+    assert [(link['method'], link['endpoint_path']) for link in result['matches']] == [('GET', '/api/users/{id}')]
+    assert result['calls'][0]['confidence'] == 'inferred'
+
+
+def test_csharp_interpolated_url_resolves_config_base_and_dynamic_path(tmp_path):
+    (tmp_path / 'config.json').write_text('{"API_BASE_URL": "/api"}')
+    (tmp_path / 'Client.cs').write_text('''using System.Net.Http;
+class Api {
+  HttpClient client;
+  async Task Load(int id) {
+    await client.GetAsync($"{settings["API_BASE_URL"]}/users/{id}");
+  }
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [ep('GET', '/api/users/{id}', 'api.py', 1)]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [('GET', '/api/users/{param}')]
+    assert [(link['method'], link['endpoint_path']) for link in result['matches']] == [('GET', '/api/users/{id}')]
+    assert result['calls'][0]['confidence'] == 'inferred'
+
+
+def test_ruby_interpolated_urls_resolve_known_base_and_dynamic_segment(tmp_path):
+    (tmp_path / 'config.json').write_text('{"API_BASE_URL": "/api"}')
+    (tmp_path / 'client.rb').write_text('''require 'rest-client'
+RestClient.get("#{settings.apiBaseUrl}/users/#{user_id}")
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [ep('GET', '/api/users/{id}', 'api.py', 1)]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [('GET', '/api/users/{param}')]
+    assert [(link['method'], link['endpoint_path']) for link in result['matches']] == [('GET', '/api/users/{id}')]
+
+
+def test_swift_interpolated_alamofire_url_resolves_known_config_base(tmp_path):
+    (tmp_path / 'config.json').write_text('{"API_BASE_URL": "/api"}')
+    (tmp_path / 'client.swift').write_text('''import Alamofire
+func load(id: Int) {
+  AF.request("\\(settings.apiBaseUrl)/users/\\(id)")
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [ep('GET', '/api/users/{id}', 'api.py', 1)]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [('GET', '/api/users/{param}')]
+    assert [(link['method'], link['endpoint_path']) for link in result['matches']] == [('GET', '/api/users/{id}')]
+
+
+def test_kotlin_string_template_resolves_known_config_base_and_dynamic_path(tmp_path):
+    (tmp_path / 'config.json').write_text('{"API_BASE_URL": "/api"}')
+    (tmp_path / 'Client.kt').write_text('''import io.ktor.client.*
+import io.ktor.client.request.*
+class Client(private val client: HttpClient) {
+  suspend fun load(id: Int) {
+    client.get("${settings.apiBaseUrl}/users/$id")
+  }
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [ep('GET', '/api/users/{id}', 'api.py', 1)]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [('GET', '/api/users/{param}')]
+    assert [(link['method'], link['endpoint_path']) for link in result['matches']] == [('GET', '/api/users/{id}')]
+
+
 def test_kotlin_okhttp_executed_builder_calls_match_and_report_dynamic_url(tmp_path):
     (tmp_path / 'Client.kt').write_text('''import okhttp3.*
 fun load() {
