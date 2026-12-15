@@ -75,6 +75,24 @@ class Client {
     assert 'private.example' not in str(result)
 
 
+def test_apache_httpclient_executes_literal_request_objects(tmp_path):
+    (tmp_path / 'Client.java').write_text('''import org.apache.hc.client5.http.classic.CloseableHttpClient;
+import org.apache.hc.client5.http.classic.methods.HttpGet;
+class Client {
+  CloseableHttpClient client;
+  void load() throws Exception {
+    client.execute(new HttpGet("https://private.example/api/users/7"));
+    client.execute(new HttpGet(dynamicUrl));
+  }
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [ep('GET', '/api/users/{id}', 'api.py', 1)]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [('GET', '/api/users/7')]
+    assert [(link['method'], link['endpoint_path']) for link in result['matches']] == [('GET', '/api/users/{id}')]
+    assert [item['reason'] for item in result['coverage']['unresolved_calls']] == ['dynamic or unsupported URL']
+    assert 'private.example' not in str(result)
+
+
 def test_kotlin_okhttp_executed_builder_calls_match_and_report_dynamic_url(tmp_path):
     (tmp_path / 'Client.kt').write_text('''import okhttp3.*
 fun load() {

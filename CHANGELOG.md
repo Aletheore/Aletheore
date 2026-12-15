@@ -5,6 +5,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Added: Recognize Apache HttpClient 4.x/5.x `execute(new HttpGet(...))` style calls when the client type, request type, verb, and path are statically identifiable. Dynamic request destinations remain unresolved.
 - Added: Recognize C# RestSharp `Execute`/`ExecuteAsync` calls with literal `RestRequest` paths and explicit method enums.
 - Added: Recognize Go `fasthttp` package verb helpers, including import aliases, and join their literal URL arguments to route candidates.
 - Added: Resolve supported environment URL reads from checked-in example dotenv files in the tree-sitter-backed language families. Values remain inferred and origins are discarded; live environment files are not read.
@@ -2493,3 +2494,4 @@ symbols, all functions, with the `Flask` class itself invisible.
   aggregate deltas (module/edge/commit counts).
 - Everything the Action builds on already existed in the CLI before this release: `veridion
   scan`/`audit`/`query`/`diff`, an MCP server (13 tools), and a local live dashboard.
+- Added: Recognize Apache HttpClient 4.x/5.x `execute(new HttpGet(...))` style calls when the client type, request type, verb, and path are statically identifiable. Dynamic request destinations remain unresolved.

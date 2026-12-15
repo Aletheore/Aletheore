@@ -995,7 +995,7 @@ def _csharp_restsharp_request(request, source):
 
 
 def _java_http_clients(root, source):
-    names, stack = {'RestTemplate': set(), 'WebClient': set(), 'RestClient': set(), 'OkHttpClient': set()}, [root]
+    names, stack = {'RestTemplate': set(), 'WebClient': set(), 'RestClient': set(), 'OkHttpClient': set(), 'HttpClient': set(), 'CloseableHttpClient': set()}, [root]
     request_candidates, request_conflicts = {}, set()
     while stack:
         node = stack.pop()
@@ -1626,6 +1626,27 @@ def _extended_client(node, source, language, bindings, external_constants=None):
             return okhttp
         receiver = _text(node.child_by_field_name('object'), source)
         verb = _text(node.child_by_field_name('name'), source)
+        apache_types = {'HttpGet': 'GET', 'HttpPost': 'POST', 'HttpPut': 'PUT', 'HttpPatch': 'PATCH',
+                        'HttpDelete': 'DELETE', 'HttpHead': 'HEAD', 'HttpOptions': 'OPTIONS', 'HttpTrace': 'TRACE'}
+        apache_clients = (bindings or {}).get('HttpClient', set()) | (bindings or {}).get('CloseableHttpClient', set())
+        if (verb == 'execute' and receiver.removeprefix('this.') in apache_clients
+                and (b'org.apache.http' in source or b'org.apache.hc' in source)):
+            args = node.child_by_field_name('arguments')
+            values = args.named_children if args else []
+            request = values[0] if values else None
+            if request is None:
+                return {'reason': 'dynamic or unsupported request object'}
+            type_node = request.child_by_field_name('type') if request.type == 'object_creation_expression' else None
+            request_type = _text(type_node, source).split('.')[-1]
+            method = apache_types.get(request_type)
+            request_args = request.child_by_field_name('arguments') if request.type == 'object_creation_expression' else None
+            request_values = request_args.named_children if request_args else []
+            if method is None or not request_values:
+                return {'reason': 'dynamic or unsupported request object'}
+            location = _normalise_url(_literal(request_values[0], source), True)
+            if 'reason' in location:
+                return location
+            return {'method': method, 'client': receiver + '.execute', **location}
         if verb == 'uri':
             current, found_method = node.child_by_field_name('object'), None
             while current is not None and current.type == 'method_invocation':
@@ -2142,7 +2163,7 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
         # These grammars cannot yield our supported patterns without the
         # corresponding marker. Avoid parsing unrelated large source trees.
         markers = {'c': b'curl_easy_setopt', 'cpp': (b'curl_easy_setopt', b'httplib', b'cpr::'), 'rust': (b'reqwest', b'ureq'),
-                   'php': (b'Http', b'GuzzleHttp'), 'csharp': (b'HttpClient', b'RestClient', b'RestRequest'), 'java': (b'HttpRequest', b'RestTemplate', b'WebClient', b'RestClient', b'FeignClient', b'retrofit', b'HttpExchange', b'web.service.annotation', b'OkHttpClient', b'okhttp3'),
+                   'php': (b'Http', b'GuzzleHttp'), 'csharp': (b'HttpClient', b'RestClient', b'RestRequest'), 'java': (b'HttpRequest', b'RestTemplate', b'WebClient', b'RestClient', b'FeignClient', b'retrofit', b'HttpExchange', b'web.service.annotation', b'OkHttpClient', b'okhttp3', b'org.apache.http', b'org.apache.hc'),
                    'kotlin': (b'io.ktor.client', b'OkHttpClient', b'okhttp3'), 'swift': (b'URLSession', b'Alamofire'),
                    'ruby': (b'Net::HTTP', b'RestClient', b'HTTP.', b'Faraday')}
         marker = markers.get(language)
