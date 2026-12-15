@@ -83,3 +83,34 @@ async def test_aletheore_explain_on_an_empty_index_says_to_scan(tmp_path):
     server = build_server(repo)
     body = tool_result_body(await server.call_tool("aletheore_explain", {"symbol": "a.py:g"}))["result"]
     assert "aletheore scan" in body["error"]
+
+
+def _strip(r):
+    return {k: v for k, v in r.items() if k not in ("source",)}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("args", [{"file": "a.py"}, {"file": "a.py", "symbol": "g"}, {"file": "a.py", "symbol": "f", "direction": "callers"},
+                                  {"file": "a.py", "symbol": "g", "direction": "callees", "limit": 1}, {"file": "nope.py"}])
+async def test_aletheore_calls_from_the_index_equals_the_air_json_answer(tmp_path, monkeypatch, args):
+    repo = _scanned(tmp_path)
+    server = build_server(repo)
+    via = tool_result_body(await server.call_tool("aletheore_calls", args))["result"]
+    monkeypatch.setenv("ALETHEORE_NO_CODE_GRAPH_READS", "1")
+    plain = tool_result_body(await build_server(repo).call_tool("aletheore_calls", args))["result"]
+    assert _strip(via) == _strip(plain)
+    monkeypatch.delenv("ALETHEORE_NO_CODE_GRAPH_READS")
+    assert via["source"].startswith("scan")
+
+
+def test_calls_do_not_load_the_whole_evidence_when_the_index_serves_them(tmp_path, monkeypatch):
+    import asyncio
+
+    import aletheore.mcp_server as m
+
+    repo = _scanned(tmp_path)
+    loaded = []
+    monkeypatch.setattr(m, "read_evidence", lambda *a: loaded.append(a) or {})
+    r = asyncio.run(build_server(repo).call_tool("aletheore_calls", {"file": "a.py", "symbol": "g"}))
+    body = tool_result_body(r)["result"]
+    assert body["total_callees"] == 1 and body["source"].startswith("scan") and loaded == []

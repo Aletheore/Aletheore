@@ -62,6 +62,7 @@ class CodeGraphStore(Protocol):
     def import_graph(self) -> dict[str, dict]: ...
     def call_graph_section(self) -> dict | None: ...
     def call_edges_into_files(self, paths: list[str]) -> list[dict]: ...
+    def calls_matching(self, file: str, symbol: str | None, direction: str) -> list[dict]: ...
     def snapshot(self): ...
     def close(self) -> None: ...
 
@@ -242,6 +243,22 @@ class SQLiteCodeGraphStore:
         for v in out.values():
             v["imported_by"].sort()
         return out
+
+    def calls_matching(self, file: str, symbol: str | None, direction: str) -> list[dict]:
+        """Call edges into ("callers") or out of ("callees") a file, optionally one symbol (qualified name equal, or ending
+        in ".symbol"), as dicts shaped like the call-graph rows the `calls` query reads."""
+        if direction == "callers":
+            path_col, name_col = "dst_path", "dst_name"
+        else:
+            path_col, name_col = "src_path", "src_name"
+        sql = (f"SELECT DISTINCT src_path, src_name, line, dst_path, dst_name, confidence, dst_line FROM code_edges "  # nosec B608
+               f"WHERE kind = 'calls' AND {path_col} = ?")
+        args: list = [file]
+        if symbol:
+            sql += f" AND ({name_col} = ? OR {name_col} LIKE ? ESCAPE '\\')"
+            args += [symbol, "%." + symbol.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")]
+        return [{"caller_file": r[0], "caller": r[1], "line": r[2], "callee_file": r[3], "callee": r[4], "confidence": r[5], "callee_line": r[6]}
+                for r in self._conn.execute(sql, args)]
 
     def call_graph_section(self) -> dict | None:
         """The call-graph section as `air.json` stores it (file table and edge rows, in the same order), from every stored
