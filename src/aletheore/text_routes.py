@@ -351,7 +351,8 @@ def extract_c_routes(text: str, rel_path: str) -> list[dict]:
                 continue
             wildcard = "#" in path
             if wildcard:
-                path = re.sub(r"#+", "{param}", path)
+                path = re.sub(r"#+", "{path}", path)
+            path = re.sub(r"\*+", "{segment}", path)
             entries.append({
                 "method": "ANY", "path": path, "framework": "mongoose",
                 "file": rel_path, "line": clean.count("\n", 0, match.start()) + 1,

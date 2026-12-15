@@ -17,7 +17,7 @@ void routes(struct mg_context *ctx, struct evhttp *http) {
     assert {(e["framework"], e["method"], e["path"]) for e in result["endpoints"]} == {
         ("civetweb", "ANY", "/api/users/*"),
         ("libevent", "ANY", "/health"),
-        ("mongoose", "ANY", "/api/items/{param}"),
+        ("mongoose", "ANY", "/api/items/{path}"),
     }
     assert all("method checks are not resolved" in e["note"] for e in result["endpoints"])
     mongoose = next(e for e in result["endpoints"] if e["framework"] == "mongoose")
