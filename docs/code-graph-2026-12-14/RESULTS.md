@@ -95,3 +95,18 @@ The cache key includes the index file and the kill switch, so a rescan or a swit
 Honest cost: the first read after a scan is slower, because the call graph is rebuilt from rows. It is then cached. Speed
 is not the gain here; one source of truth is. A faster path (serve MCP tools straight from index queries instead of
 rebuilding evidence) is the open item under step 8.
+
+## MCP `aletheore_calls` straight from the index (step 8, second half, first tool)
+
+`gate_mcp_calls.py`: 40 files per repo and the first function of each (80 questions per repo), the index answer against the
+`air.json` answer. One real difference found and fixed: the index holds a repeated edge row that `find_calls` collapsed
+through a set, so the query now returns distinct rows (test first, then fix).
+
+| Repo | Identical | Different | Per call, index | Per call, `air.json` (already in memory) |
+| --- | --- | --- | --- | --- |
+| FastAPI | 80 of 80 | 0 | 0.8 ms | 11.9 ms |
+| ERPNext | 80 of 80 | 0 | 1.5 ms | 114.2 ms |
+
+The `air.json` column leaves out loading the evidence (ERPNext 0.63 s through the index path, once per scan). The index
+path loads nothing. The answer's `source` stays "scan"; it is no longer marked truncated past the `air.json` cap, because
+the index keeps every edge.

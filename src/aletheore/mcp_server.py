@@ -1648,13 +1648,16 @@ def _register_calls_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
     def aletheore_calls(file: str, symbol: str = "", direction: str = "both", limit: int = 50) -> str:
         """Callers and callees of a function, method ("Class.method") or class in file; empty symbol means the whole file.
         direction: callers, callees or both. Resolved edges only (not Ruby/PHP), so an empty list is not proof; see `note`."""
-        from aletheore.call_edges.query import find_calls
+        from aletheore.call_edges.query import calls_from_index, find_calls
 
-        try:
-            evidence = read_evidence(repo_path)
-        except Exception:  # noqa: BLE001 - no scan yet: computed on demand
-            evidence = None
-        result = find_calls(repo_path, file, symbol or None, evidence)
+        # straight from the index when it is the same scan as air.json: no evidence is loaded or rebuilt
+        result = calls_from_index(repo_path, file, symbol or None)
+        if result is None:
+            try:
+                evidence = read_evidence(repo_path)
+            except Exception:  # noqa: BLE001 - no scan yet: computed on demand
+                evidence = None
+            result = find_calls(repo_path, file, symbol or None, evidence)
         if direction == "callers":
             result["callees"] = []
         elif direction == "callees":
