@@ -94,7 +94,15 @@ def read_evidence(repo_path: Path) -> dict:
             "use the scan tool only if it is listed and authorized"
         )
     stat = evidence_path.stat()
-    cache_key = (stat.st_mtime, stat.st_size)
+    from aletheore.code_graph.store import default_code_graph_path
+
+    try:
+        gstat = default_code_graph_path(repo_path).stat()
+        graph_key = (gstat.st_mtime, gstat.st_size)
+    except OSError:
+        graph_key = None
+    # a new scan rewrites both files; the kill switch changes what is read, so it is part of the key
+    cache_key = (stat.st_mtime, stat.st_size, graph_key, bool(os.environ.get("ALETHEORE_NO_CODE_GRAPH_READS")))
     cached = _evidence_cache.get(repo_path)
     if cached is not None and cached[0] == cache_key:
         return cached[1]
@@ -108,6 +116,10 @@ def read_evidence(repo_path: Path) -> dict:
     # both re-exported from aletheore.evidence so callers of either module
     # catch the same exception types).
     evidence = load_evidence_file(evidence_path)
+    # imports, calls and the fact sections come from the code graph index when it was written by this very scan
+    from aletheore.code_graph.source import evidence_on_index
+
+    evidence = evidence_on_index(evidence, repo_path, calls=True, sections=True)
     _evidence_cache[repo_path] = (cache_key, evidence)
     return evidence
 
@@ -1690,6 +1702,31 @@ def _register_change_impact_tool(mcp_instance: MCPServer, repo_path: Path) -> No
         return _toon_result(result)
 
 
+def _register_explain_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
+    @mcp_instance.tool(name="aletheore_explain", annotations=READ_ONLY_ANNOTATIONS)
+    def aletheore_explain(symbol: str) -> str:
+        """One symbol: callers, callees, tests, churn, owners and what the scan found inside it."""
+        from aletheore.code_graph import queries
+        from aletheore.code_graph.store import CodeGraphUnavailable, SQLiteCodeGraphStore, default_code_graph_path
+
+        try:
+            store = SQLiteCodeGraphStore(default_code_graph_path(repo_path), read_only=True)
+        except CodeGraphUnavailable as exc:
+            return _error_result({"error": f"{exc}; ask the user/operator to run 'aletheore scan {repo_path}'", "code": "no_index"})
+        try:
+            with store.snapshot():
+                try:
+                    found = queries.resolve_selector(store, symbol, str(repo_path))
+                except queries.GraphQueryError as exc:
+                    return _error_result({"error": str(exc)})
+                if len(found) > 1:
+                    return _toon_result({"definitions": [{"id": s.id, "kind": s.kind, "line": s.start_line} for s in found[:20]],
+                                         "note": "several definitions; call again with one id"})
+                return _toon_result(queries.explain(store, found[0]))
+        finally:
+            store.close()
+
+
 def _register_runtime_error_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
     @mcp_instance.tool(name="aletheore_runtime_error", annotations=READ_ONLY_ANNOTATIONS)
     @_guard_evidence_read_errors
@@ -2244,6 +2281,7 @@ def build_server(
     _register_verify_citations_tool(mcp_instance, repo_path)
     _register_runtime_error_tool(mcp_instance, repo_path)
     _register_change_impact_tool(mcp_instance, repo_path)
+    _register_explain_tool(mcp_instance, repo_path)
     _register_code_evidence_tools(mcp_instance, repo_path)
 
     withheld: list[str] = []

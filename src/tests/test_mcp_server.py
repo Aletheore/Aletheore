@@ -268,6 +268,7 @@ async def test_build_server_registers_expected_tools(tmp_path):
         "aletheore_locate",
         "aletheore_verify_citations",
         "aletheore_change_impact",
+        "aletheore_explain",
         "aletheore_runtime_error",
         "aletheore_scan",
         "aletheore_healthcheck",
@@ -288,7 +289,7 @@ async def test_build_server_registers_expected_tools(tmp_path):
         "aletheore_remove_custom_skill",
     }
     assert expected.issubset(names)
-    assert len(names) == 50
+    assert len(names) == 51
     assert "aletheore_answer" not in names
 
 
@@ -2580,7 +2581,8 @@ def test_server_instructions_tell_agents_to_search_hallbook_before_specialist_ta
 # aletheore_calls (call edges) adds one tool, 48 in all: 28,182 characters measured.
 # aletheore_runtime_error (stack trace to symbols) adds one more, 49 in all: 28,469 characters measured; its `commit` argument adds 146: 28,615.
 # aletheore_change_impact (callers, endpoints and tests a change reaches) adds one more, 50 in all: 29,214 characters measured.
-FULL_PROFILE_DEFINITION_CHAR_BUDGET = 29_250
+# aletheore_explain (one symbol from the code graph index) adds one more, 51 in all: 29,489 characters measured.
+FULL_PROFILE_DEFINITION_CHAR_BUDGET = 29_500
 
 
 async def _full_profile_tools(tmp_path):
@@ -2661,6 +2663,7 @@ TARGET_SWEEP_CASES: dict[str, dict] = {
     "aletheore_symbols": {"target": "no/such/module.py"},
     "aletheore_verify_citations": {"report_text": "See `no/such/module.py:99` for details."},
     "aletheore_change_impact": {"target": "no/such/module.py"},
+    "aletheore_explain": {"symbol": "no/such/module.py:nothing"},
     "aletheore_runtime_error": {"trace": "not a stack trace"},
 }
 
