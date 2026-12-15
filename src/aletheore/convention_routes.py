@@ -494,6 +494,18 @@ def _hyperf_argument(positional: list, named: dict, key: str, index: int) -> tup
     return (True, positional[index]) if len(positional) > index else (False, None)
 
 
+def _hyperf_callable(node: Node, source: bytes) -> str | None:
+    """`[App\\Controller\\B::class, 'c']` as `App\\Controller\\B@c`, the form annotation routes use; None for any other shape."""
+    items = _php_array(node, source) if node.type == "array_creation_expression" else None
+    if items is None or len(items) != 2 or any(key is not None for key, _v in items):
+        return None
+    owner, method = items[0][1], _php_literal(items[1][1], source)
+    text = re.sub(r"\s+", "", _text(owner, source))
+    if method is None or owner.type != "class_constant_access_expression" or not text.endswith("::class"):
+        return None
+    return text[: -len("::class")].lstrip("\\") + "@" + method
+
+
 def _hyperf_methods(value: str | list | None) -> list[str] | None:
     """`methods="get,post"` or `methods: ["GET", "POST"]`, as RequestMapping normalises them; None when one is not a literal."""
     if isinstance(value, str):
@@ -561,7 +573,7 @@ def extract_hyperf_routes(root: Node, source: bytes, rel_path: str) -> list[dict
             parent = parent.parent
         target = args[2] if name == "addRoute" and len(args) > 2 else args[1] if name != "addRoute" and len(args) > 1 else None
         handler = "unknown" if target is None else "closure" if target.type in ("anonymous_function", "arrow_function") else (
-            _php_literal(target, source) or re.sub(r"\s+", "", _text(target, source))[:80])
+            _php_literal(target, source) or _hyperf_callable(target, source) or re.sub(r"\s+", "", _text(target, source))[:80])
         if dynamic:
             notes.append("declared inside a Router::addGroup whose prefix is not a string literal")
         if methods is None:
@@ -592,6 +604,8 @@ def extract_hyperf_routes(root: Node, source: bytes, rel_path: str) -> list[dict
         else:
             prefix = prefix or _hyperf_default_prefix(qualified)
             prefix = prefix if prefix.startswith("/") else "/" + prefix
+        if kind == "AutoController" and any(c.type == "base_clause" for c in declaration.children):
+            notes.append("the class has a parent: Hyperf also routes the parent's public methods, which are not listed here")
         for method in (m for m in body.named_children if m.type == "method_declaration"):
             method_name = _text(method.child_by_field_name("name"), source)
             handler = f"{qualified}@{method_name}"

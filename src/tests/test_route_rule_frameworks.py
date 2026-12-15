@@ -1435,7 +1435,7 @@ Router::addServer('ws', function () {
     ]
     notes = {e["path"]: e["note"] for e in eps}
     assert notes["/chat"] == "registered on the Hyperf server 'ws', not the http one" and notes["/user/index"] is None
-    assert {e["path"]: e["handler"] for e in eps}["/settings"] == r"[\App\Controller\SettingController::class,'update']"
+    assert {e["path"]: e["handler"] for e in eps}["/settings"] == r"App\Controller\SettingController@update"
 
 
 def test_hyperf_controller_mappings_follow_the_dispatcher_factory(tmp_path):
@@ -1638,3 +1638,28 @@ class NoneController
 ])
 def test_a_router_call_or_mapping_that_is_not_hyperfs_is_not_read_as_one(tmp_path, rel, content):
     assert _hyperf_routes(tmp_path, {rel: content}) == []
+
+
+def test_hyperf_array_callable_handlers_match_annotation_handlers_and_inheriting_auto_controllers_say_so(tmp_path):
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config" / "routes.php").write_text(r"""<?php
+use Hyperf\HttpServer\Router\Router;
+
+Router::get('/b', [App\Controller\B::class, 'c']);
+Router::get('/odd', [$controller, 'c']);
+""")
+    (tmp_path / "app").mkdir()
+    (tmp_path / "app" / "UserController.php").write_text(r"""<?php
+namespace App;
+use Hyperf\HttpServer\Annotation\AutoController;
+
+#[AutoController(prefix: 'user')]
+class UserController extends BaseController
+{
+    public function list() {}
+}
+""")
+    eps = {e["path"]: e for e in map_api_endpoints(tmp_path)["endpoints"] if e["framework"] == "hyperf"}
+    assert eps["/b"]["handler"] == "App\\Controller\\B@c"
+    assert eps["/odd"]["handler"] == "[$controller,'c']"
+    assert "parent" in eps["/user/list"]["note"]
