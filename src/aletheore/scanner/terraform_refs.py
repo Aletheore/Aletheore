@@ -14,6 +14,8 @@ from aletheore.scanner.detect import _iter_source_files
 
 _LANGUAGE = Language(tree_sitter_hcl.language())
 _NAME = re.compile(r'^[A-Za-z_][A-Za-z0-9_-]*$')
+_MAX_SITES = 5
+_MAX_EDGES = 50_000
 _MAX_BYTES = 2 * 1024 * 1024
 
 
@@ -86,7 +88,9 @@ def detect_terraform_references(repo_path, ignored_paths=None):
             if len(parts) < count:
                 continue
             target = '.'.join(parts[:count])
-            sites = resources.get((path.parent, target), [])
+            sites = resources.get((path.parent, target), [])[:_MAX_SITES]  # the same address declared many times
+            if len(edges) >= _MAX_EDGES:
+                break
             for site in sites:
                 edges.append({'from': address, 'to': target, 'source': rel, 'line': node.start_point.row + 1,
                               'target_source': site['source'], 'target_line': site['line'],

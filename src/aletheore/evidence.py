@@ -668,12 +668,21 @@ def scan_repository(
     database = detect_database(repo_path)
     infrastructure = detect_infrastructure(repo_path)
     from aletheore.scanner.terraform_refs import detect_terraform_references
-    infrastructure["terraform_references"] = detect_terraform_references(repo_path, ignored_paths)
+    try:
+        infrastructure["terraform_references"] = detect_terraform_references(repo_path, ignored_paths)
+    except Exception:  # noqa: BLE001 - an evidence extra must never fail the scan
+        infrastructure["terraform_references"] = {"edges": [], "skipped_files": [], "limitations": "Terraform references could not be read."}
     environment_variables = detect_environment_variables(repo_path)
     from aletheore.scanner.env_reads import detect_env_reads
-    environment_variables.update(detect_env_reads(repo_path, ignored_paths))
+    try:
+        environment_variables.update(detect_env_reads(repo_path, ignored_paths))
+    except Exception:  # noqa: BLE001
+        environment_variables.setdefault("reads", [])
     from aletheore.scanner.config_declarations import detect_declarations, join_configuration
-    environment_variables.update(detect_declarations(repo_path, ignored_paths))
+    try:
+        environment_variables.update(detect_declarations(repo_path, ignored_paths))
+    except Exception:  # noqa: BLE001
+        environment_variables.setdefault("declaration_sites", [])
     environment_variables["matches"] = join_configuration(environment_variables["reads"], environment_variables["declaration_sites"])
     from aletheore.event_messaging import extract_event_messaging
     event_messaging = extract_event_messaging(repo_path, ignored_paths)
