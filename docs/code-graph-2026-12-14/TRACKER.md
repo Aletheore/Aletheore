@@ -26,6 +26,7 @@ on FastAPI and ERPNext (results folders next to this file).
 | `usages` reads the index (step 1) | PR 1668, stacked on 1667 | gate passed: 50 of 50 sampled names identical on FastAPI and ERPNext |
 | Import edges in the index (PR 1669); `dependents` and the import walk of `tests-for` read them (step 2) | feat/imports-on-index, stacked on 1668 | gate passed: modules, dependency graph, 30 `dependents` and 30 `tests-for` answers identical on both repos |
 | `impact` and `tests-for` read call edges from the index (step 3) | PR 1670, stacked on 1669 | gate passed: rebuilt call-graph section identical to `air.json`'s; 22 `impact` and 15 `tests-for` answers identical on both repos |
+| MCP server's evidence reader and a new `aletheore_explain` tool read the index (step 8, first half) | feat/mcp-on-index, stacked on 1671 | gate passed: `read_evidence` over the index equals the plain `air.json` read on both repos; first read per scan is slower (ERPNext 0.63 s against 0.11 s), then cached; MCP profile budget raised 29,250 to 29,500 for the one new tool |
 | Endpoints, error sites, dead code, secrets and static-analysis findings stored as facts, linked to symbols, shown by `explain` (step 5, storage half) | feat/facts-on-index, stacked on 1670 | gate passed: all five sections rebuilt from the index equal the scan's on both repos; no consumer reads them from the index yet; static-analysis not exercised (no tools in the benchmark scan) |
 
 ## Next, in order
