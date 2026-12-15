@@ -10,10 +10,12 @@ from __future__ import annotations
 import json
 import posixpath
 import re
-import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import BinaryIO
+
+from defusedxml import ElementTree as ET
+from defusedxml.common import DefusedXmlException
 
 DEFAULT_MAX_REPORT_BYTES = 64 * 1024 * 1024
 DEFAULT_MAX_FILES = 100_000
@@ -770,7 +772,13 @@ def parse_cobertura(
     try:
         with path.open("rb") as stream:
             reader = _BoundedReader(stream, path, max_report_bytes)
-            for event, element in ET.iterparse(reader, events=("start", "end")):
+            for event, element in ET.iterparse(
+                reader,
+                events=("start", "end"),
+                forbid_dtd=True,
+                forbid_entities=True,
+                forbid_external=True,
+            ):
                 tag = element.tag.rsplit("}", 1)[-1] if isinstance(element.tag, str) else ""
                 if event == "start":
                     stack.append(element)
@@ -844,6 +852,8 @@ def parse_cobertura(
                 stack.pop()
     except CoverageReportError:
         raise
+    except DefusedXmlException as exc:
+        raise CoverageReportError(f"{path} contains unsafe Cobertura XML: {exc}") from exc
     except ET.ParseError as exc:
         location = f" at line {exc.position[0]}, column {exc.position[1]}" if getattr(exc, "position", None) else ""
         raise CoverageReportError(f"{path} is malformed or truncated Cobertura XML{location}: {exc}") from exc

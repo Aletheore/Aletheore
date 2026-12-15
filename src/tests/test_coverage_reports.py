@@ -228,6 +228,25 @@ def test_parse_cobertura_uses_source_roots_for_subdirectory_relative_files(tmp_p
     assert report.files[0].missed_lines == (3,)
 
 
+def test_parse_cobertura_rejects_dtd_and_entity_expansion(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    path = tmp_path / "coverage.xml"
+    path.write_text(
+        """<!DOCTYPE coverage [
+<!ENTITY filename "a.py">
+<!ENTITY duplicate "&filename;&filename;">
+]>
+<coverage><packages><package><classes>
+<class filename="&duplicate;"><lines><line number="1" hits="0"/></lines></class>
+</classes></package></packages></coverage>""",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(CoverageReportError, match="unsafe Cobertura XML"):
+        parse_cobertura(path, repo)
+
+
 @pytest.mark.parametrize(
     ("filename", "expected"),
     [

@@ -6,7 +6,8 @@ from __future__ import annotations
 import argparse
 import json
 import platform
-import subprocess
+import shutil
+import subprocess  # nosec B404 - benchmark subprocesses use fixed argv and never invoke a shell
 import sys
 import tempfile
 import time
@@ -137,12 +138,16 @@ def run_synthetic_lcov_benchmark(root: Path, locations: int = 100_000) -> None:
 
 
 def _repo_commit(repo: Path) -> str:
+    git = shutil.which("git")
+    if git is None:
+        raise ValueError("git executable was not found on PATH")
     result = subprocess.run(
-        ["git", "-C", str(repo), "rev-parse", "HEAD"],
+        [str(Path(git).resolve()), "rev-parse", "HEAD"],
+        cwd=repo,
         check=False,
         capture_output=True,
         text=True,
-    )
+    )  # nosec B603 - absolute Git executable with fixed argv; reads HEAD and never invokes a shell
     if result.returncode:
         raise ValueError(f"{repo} is not a readable Git checkout: {result.stderr.strip()}")
     return result.stdout.strip()
@@ -281,8 +286,8 @@ def run_large_input_benchmark(size_mib: int) -> None:
                 block = chunk[: min(remaining, len(chunk))]
                 stream.write(block)
                 remaining -= len(block)
-        result = subprocess.run(
-            [sys.executable, str(Path(__file__).resolve()), "--large-probe", str(path)],
+        result = subprocess.run(  # nosec B603 - this absolute Python interpreter runs this script with a temp input; no shell
+            [str(Path(sys.executable).resolve()), str(Path(__file__).resolve()), "--large-probe", str(path)],
             check=False,
             capture_output=True,
             text=True,

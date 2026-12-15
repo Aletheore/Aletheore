@@ -46,6 +46,7 @@ dependencies = [
     "tree-sitter-swift>=0.7,<0.8",
     "anthropic>=0.40,<3.0",
     "certifi>=2024.0.0",
+    "defusedxml>=0.7,<1.0",
     "httpx>=0.28.1,<1.0",
     "lancedb>=0.15,<1.0",
     "networkx>=3.0,<4.0",
