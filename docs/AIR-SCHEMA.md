@@ -45,7 +45,7 @@ five external deterministic scanners - see the changelog entry below.
 Version `0.7.0` adds `git.recently_updated`, a recency-ranked file list -
 see the changelog entry below.
 
-Version `0.18.0` adds optional `protocol` and `service` fields to API endpoints and maps GraphQL schema operations and Protocol Buffer service methods. Protocol Buffers describe the service interface; the transport is not inferred. Version `0.17.0` adds optional Joern source-to-sink paths to `security.static_analysis.dataflow_paths`. Version `0.16.0` adds optional `git.symbol_intent`, linking current symbols to blame-grounded commits, explicit issue/PR references in commit subjects, and named ADRs. Version `0.15.0` adds optional `repository.event_messaging`, with statically extracted literal destinations and cautious same-name producer/consumer candidates. Version `0.14.0` adds optional OpenAPI operation metadata and contract drift candidates to `repository.api_endpoints`; the comparison reports static unmatched candidates and preserves schema references without reading example values.
+Version `0.19.0` adds optional `consumer` endpoint metadata and imports Pact HTTP interactions as contract expectations, not server routes. Version `0.18.0` adds optional `protocol` and `service` fields to API endpoints and maps GraphQL schema operations and Protocol Buffer service methods. Protocol Buffers describe the service interface; the transport is not inferred. Version `0.17.0` adds optional Joern source-to-sink paths to `security.static_analysis.dataflow_paths`. Version `0.16.0` adds optional `git.symbol_intent`, linking current symbols to blame-grounded commits, explicit issue/PR references in commit subjects, and named ADRs. Version `0.15.0` adds optional `repository.event_messaging`, with statically extracted literal destinations and cautious same-name producer/consumer candidates. Version `0.14.0` adds optional OpenAPI operation metadata and contract drift candidates to `repository.api_endpoints`; the comparison reports static unmatched candidates and preserves schema references without reading example values.
 
 Version `0.9.0` declares the optional fields the scanner gained after `0.8.1`
 (`cli_version`, `config_warnings`, `repository.unreadable_files`, the extra
@@ -58,7 +58,7 @@ A reader normally refuses evidence from a different `(major, minor)`. The one
 exception is a minor whose bump added optional keys and nothing else: such a
 minor is listed in `_READABLE_EARLIER_MINORS` in `src/aletheore/evidence.py`
 under the build that can still read it, and evidence from it loads without a
-re-scan. The current reader is `0.18`, which accepts all previously additive minors through `0.8`. A minor that removes, renames or
+re-scan. The current reader is `0.19`, which accepts all previously additive minors through `0.8`. A minor that removes, renames or
 retypes a key must never be listed there.
 
 ## Migration rules
@@ -127,6 +127,7 @@ architecture config, which is the common case.
 | `0.16.0` | Added optional `git.symbol_intent` with symbol-level commit blame summaries, explicit issue/PR references from commit subjects, ADR references, and caps/time-limit coverage. Uncommitted lines are not attributed to a commit; ADR names are explicit matches while file-only references are inferred. |
 | `0.17.0` | Added optional Joern data-flow paths from common Go HTTP input calls to command execution calls. Paths are graph-reachable evidence, capped at 500, and persisted in `.aletheore/dataflow.json`; the current source/sink catalog is intentionally scoped and does not claim complete Go taint coverage. |
 | `0.18.0` | Added optional endpoint `protocol` and `service` metadata; GraphQL query/mutation/subscription fields and Protocol Buffer service methods are represented as contract endpoints and remain distinct from HTTP routes. A Protocol Buffer service declaration does not prove that gRPC is its transport. |
+| `0.19.0` | Added optional endpoint `consumer` metadata and extracted Pact HTTP interactions from `pacts/*.json`. These are provider expectations and are deliberately excluded from HTTP server-route joins. |
 | `0.15.0` | Added optional `repository.event_messaging` with literal producer and consumer destinations, exact-name candidate links for Kafka, Redis Pub/Sub, and NATS, and explicit coverage for ambiguous or dynamic sites. RabbitMQ queue names and routing keys stay separate because bindings cannot be established from calls alone. No runtime delivery is inferred. |
 | `0.14.0` | Added optional OpenAPI operation metadata and `repository.api_endpoints.contract_drift` candidates.
 | `0.13.0` | Added optional `repository.http_clients` for static HTTP client calls, route-match candidates and coverage. Calls store paths without query strings or fragments; route matches do not establish runtime execution or service identity. Earlier additive evidence versions remain readable. |

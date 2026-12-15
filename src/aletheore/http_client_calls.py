@@ -1877,6 +1877,8 @@ def match_http_calls(calls, endpoints):
     for index, endpoint in enumerate(endpoints.get('endpoints') or []):
         if endpoint.get('unresolved'):
             continue
+        if endpoint.get('protocol') not in (None, 'http'):
+            continue
         shape = parse_template(endpoint.get('path'), preserve_middle_rest=True)
         if shape is not None:
             routes.append((index, endpoint, shape, _optional_segments(endpoint['path'], shape)))

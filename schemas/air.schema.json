@@ -228,6 +228,9 @@
             "endpoints": {
               "items": {
                 "properties": {
+                  "consumer": {
+                    "type": "string"
+                  },
                   "file": {
                     "type": "string"
                   },
