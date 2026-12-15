@@ -175,7 +175,7 @@ repository.environment_variables    - declared names, static reads, deployment d
 repository.modules[]                - {path, imports[], imported_by[], symbols: {functions[]: {name, start_line, end_line}, classes[]: {name, start_line, end_line}}}
 repository.dependency_graph         - {nodes[], edges[]}
 repository.unparseable_files[]      - {path, reason}
-repository.api_endpoints            - {checked, endpoints[]: {method, path, framework, file, line, handler, protocol?, service?, unresolved, note}}. HTTP routes omit protocol; GraphQL and gRPC contracts identify it explicitly.
+repository.api_endpoints            - {checked, endpoints[]: {method, path, framework, file, line, handler, protocol?, service?, consumer?, unresolved, note}}. HTTP routes omit protocol; GraphQL, RPC and Pact contracts identify it explicitly. Pact interactions describe provider expectations, not server routes.
 repository.code_evidence_resolutions - derived resolver objects when present: {file, line, symbol, owner, commit, dependency, risk, confidence, evidence_path}; if absent, resolve claims from the concrete source fields above and say unavailable when unsupported
 repository.dead_code                - {unreachable_modules[]: {path, reason}, unused_dependencies[]: {ecosystem, package}, entry_points_detected[]}
 git.available                       - false if not a git repo

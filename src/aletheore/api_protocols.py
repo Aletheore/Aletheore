@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import json
 
 _TOKEN = re.compile(r'(?P<space>\s+)|(?P<comment>\#[^\n]*|//[^\n]*|/\*[\s\S]*?\*/)|(?P<block>"""[\s\S]*?""")|(?P<string>"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\')|(?P<name>[_A-Za-z][_0-9A-Za-z]*)|(?P<punct>[!$():=@\[\]{}|&;.,])|(?P<other>.)')
 
@@ -147,3 +148,44 @@ def extract_proto_rpc_operations(text: str, rel_path: str) -> list[dict]:
                     return operations
             cursor += 1
     return operations
+
+
+def is_pact_file(rel_path: str) -> bool:
+    parts = [part.casefold() for part in rel_path.replace("\\", "/").split("/")]
+    return parts[-1].endswith(".json") and len(parts[-1]) <= 255 and "pacts" in parts[:-1]
+
+
+def extract_pact_interactions(text: str, rel_path: str) -> list[dict]:
+    try:
+        document = json.loads(text)
+    except (json.JSONDecodeError, TypeError):
+        return []
+    if not isinstance(document, dict) or not isinstance(document.get("interactions"), list):
+        return []
+    consumer = document.get("consumer") or {}
+    provider = document.get("provider") or {}
+    provider_name = provider.get("name") if isinstance(provider, dict) else None
+    consumer_name = consumer.get("name") if isinstance(consumer, dict) else None
+    operations = []
+    for interaction in document["interactions"]:
+        if not isinstance(interaction, dict):
+            continue
+        request = interaction.get("request") or {}
+        method = request.get("method") if isinstance(request, dict) else None
+        path = request.get("path") if isinstance(request, dict) else None
+        if not isinstance(method, str) or not isinstance(path, str) or not path.startswith("/"):
+            continue
+        method = method.upper()
+        if method not in {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "TRACE"}:
+            continue
+        description = interaction.get("description")
+        operations.append({
+            "method": method, "path": path.split("?", 1)[0], "protocol": "pact",
+            "framework": "pact", "file": rel_path, "line": 1,
+            "handler": str(description or "consumer interaction")[:500],
+            "operationId": str(description)[:500] if description else None,
+            "service": str(provider_name)[:200] if provider_name else "unknown provider",
+            "consumer": str(consumer_name)[:200] if consumer_name else "unknown consumer",
+            "evidence_type": "contract", "confidence": "matched",
+        })
+    return operations[:50_000]

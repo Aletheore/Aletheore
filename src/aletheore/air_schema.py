@@ -69,7 +69,7 @@ _ERROR_TYPE = _obj({"name": _STR, "file": _STR, "line": _INT, "bases": _ANY_LIST
 _RAISE_SITE = _obj({"file": _STR, "line": _INT, "error_type": _STR, "function": _STR})
 _HANDLER = _obj({"file": _STR, "line": _INT, "catches": _ANY_LIST, "function": _STR})
 _ERROR_SUMMARY = _obj({"name": _STR, "defined_in": _STR, "raised": _INT, "caught": _INT})
-_ENDPOINT = _with_optional(_obj({"file": _STR, "line": _INT, "method": _STR, "path": _STR, "operationId": {"type": ["string", "null"]}, "protocol": _STR, "service": _STR, "request_schema_refs": _ANY_LIST, "response_schema_refs": _ANY_LIST}), "operationId", "protocol", "service", "request_schema_refs", "response_schema_refs")
+_ENDPOINT = _with_optional(_obj({"file": _STR, "line": _INT, "method": _STR, "path": _STR, "operationId": {"type": ["string", "null"]}, "protocol": _STR, "service": _STR, "consumer": _STR, "request_schema_refs": _ANY_LIST, "response_schema_refs": _ANY_LIST}), "operationId", "protocol", "service", "consumer", "request_schema_refs", "response_schema_refs")
 # One normalized shape across every static-analysis tool (SonarQube,
 # Semgrep, Bearer, gosec, Bandit, Joern, Trivy, PMD) - every downstream consumer (MCP tool,
 # PR-review merge, AIRview) reads this regardless of which tool produced
