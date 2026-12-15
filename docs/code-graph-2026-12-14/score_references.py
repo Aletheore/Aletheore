@@ -35,6 +35,10 @@ ap.add_argument("--misses", type=int, default=0, help="also write N random truth
 ap.add_argument("--generic-blind", action="store_true",
                 help="the indexer emits no reference for a use of a generic type or method (scip-dotnet): an edge at such a "
                      "use that the truth lacks is counted apart, not as a false positive")
+ap.add_argument("--silent-columns", action="store_true",
+                help="the indexer leaves many uses unrecorded (semanticdb-kotlinc: type arguments, casts, annotations, "
+                     "companion receivers): a reference edge that the truth lacks, at a column where the truth records "
+                     "nothing at all, is counted apart, not as a false positive")
 ap.add_argument("--active-lines", help="JSON of the places each file's build reads (clang_to_scip.py --active-out): "
                                        "a prediction at another place of such a file is left unscored, as not compiled")
 ap.add_argument("--out", required=True)
@@ -217,9 +221,14 @@ for doc in idx.documents:            # first pass: which terms are functions, be
         if (o.symbol and o.symbol_roles & DEF and not o.symbol.startswith("local ") and package_of(o.symbol) in PROJECTS
                 and descriptor_kind(o.symbol) == "term" and term_is_function(doc.relative_path, occ_line(o), o.symbol)):
             _function_terms.add(o.symbol)
+occ_cols = {}      # (path, line, column) -> symbols the truth records there, for --silent-columns
 for doc in idx.documents:
     for o in doc.occurrences:
         sym = o.symbol
+        if args.silent_columns and occ_line(o) is not None and not (o.symbol_roles & DEF):
+            col = o.range[1] if o.range else (o.single_line_range.start_character if o.HasField("single_line_range")
+                                              else o.multi_line_range.start_character if o.HasField("multi_line_range") else None)
+            occ_cols.setdefault((doc.relative_path, occ_line(o), col), set()).add(o.symbol)
         if occ_line(o) is None or not sym or sym.startswith("local ") or package_of(sym) not in PROJECTS:
             continue
         kind = descriptor_kind(sym)
@@ -309,6 +318,17 @@ def targets(dst_file, dst, dst_line):
 # its class); it is a hit when the truth has the site for either, and counts once.
 preds = []
 blind = set()      # with --generic-blind: predictions at a generic use, which the truth cannot contain
+silent = set()     # with --silent-columns: predictions at a column where the truth records nothing
+
+
+def silent_at(syms, ts, kind):
+    """The truth says nothing about this use: it records no symbol at the column, or only a member of the target
+    (semanticdb records `Outer.Inner` once, at Outer's column, as Inner), or, for a type, kotlin/Array# (a
+    `vararg x: T` parameter is recorded as its erased Array type, never as T)."""
+    if not syms:
+        return True
+    return all(any(s != t and s.startswith(t) for t in ts) or (kind == "type_ref" and s == "semanticdb maven . . kotlin/Array#")
+               for s in syms)
 
 
 def generic_use(path, ln, col):
@@ -366,6 +386,8 @@ for r in graph.refs:
     preds.append((r.kind, ts, (r.src_file, r.line)))
     if generic_use(r.src_file, r.line, r.col):
         blind.add((r.kind, tuple(ts), (r.src_file, r.line)))
+    if args.silent_columns and silent_at(occ_cols.get((r.src_file, r.line, r.col), ()), ts, r.kind):
+        silent.add((r.kind, tuple(ts), (r.src_file, r.line)))
 preds = sorted(set((k, tuple(ts), s) for k, ts, s in preds))
 pred = collections.defaultdict(lambda: collections.defaultdict(set))   # kind -> sym -> {(path, line)} (hits only for recall)
 for k, ts, s in preds:
@@ -382,7 +404,7 @@ result = {"repo": str(repo), "project": args.project, "definitions": len(known),
           "kinds": {}}
 fps = collections.defaultdict(list)
 for k in kinds:
-    tp = n = nb = 0
+    tp = n = nb = ns = 0
     for kk, ts, site in preds:
         if kk != k:
             continue
@@ -391,12 +413,17 @@ for k in kinds:
             nb += 1
             fps["generic:" + k].append((ts[0], site))
             continue
+        if not hit and (kk, ts, site) in silent:
+            ns += 1
+            fps["silent:" + k].append((ts[0], site))
+            continue
         n += 1
         if hit:
             tp += 1
         else:
             fps[k].append((ts[0], site))
-    result["kinds"][k] = {"scored_edges": n, "true": tp, "precision": tp / n if n else None, "generic_uses_not_in_truth": nb}
+    result["kinds"][k] = {"scored_edges": n, "true": tp, "precision": tp / n if n else None, "generic_uses_not_in_truth": nb,
+                         "truth_silent_at_column": ns}
 
 
 def covered(kset):
@@ -446,7 +473,8 @@ for k in kinds:
     r = result["kinds"][k]
     print(f"  {k:9s} edges {edges_by_kind[k]:>7}  scored {r['scored_edges']:>7}  precision {f(r['precision']):>6}  unscorable {unscorable[k]}  site not indexed {not_indexed[k]}"
           + (f"  not compiled {not_compiled[k]}" if compiled is not None else "")
-          + (f"  generic uses not in the truth {r['generic_uses_not_in_truth']}" if args.generic_blind else ""))
+          + (f"  generic uses not in the truth {r['generic_uses_not_in_truth']}" if args.generic_blind else "")
+          + (f"  truth silent at the column {r['truth_silent_at_column']}" if args.silent_columns else ""))
 print(f"  calls only           precision {f(result['calls_only']['precision'])}  recall {f(result['calls_only']['recall'])}")
 print(f"  calls and references precision {f(result['calls_and_references']['precision'])}  recall {f(result['calls_and_references']['recall'])}")
 print(f"  reference sites {graph.ref_sites}: external {graph.ref_external}, unresolved {graph.ref_unresolved}")

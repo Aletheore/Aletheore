@@ -10,7 +10,7 @@ from pathlib import Path
 from tree_sitter import Node, Parser
 
 from ..scanner import graph as _g
-from .model import CallEdge, CallGraph, source_files
+from .model import CallEdge, CallGraph, RefEdge, source_files
 
 _PARSER = Parser(_g.KOTLIN_LANGUAGE)
 _CLASS_KINDS = ("class_declaration", "object_declaration")
@@ -169,6 +169,12 @@ def extract_kotlin(repo: Path, graph: CallGraph) -> None:
     for f in ctx.files:
         w = _Walker(ctx, f)
         w.walk_container(f.root, f.pkg, None)
+    # The call graph above leaves enum bodies unindexed; reference edges need what is declared there (a nested
+    # `enum class Target` inside `enum class KModifier`). Index them only now, so the call edges stay as they were.
+    for f in ctx.files:
+        _index_enum_bodies(ctx, f, f.root, f.pkg, None)
+    for f in ctx.files:
+        _KtRefs(ctx, f).run()
 
 
 class _Ctx:
@@ -1198,3 +1204,223 @@ class _Walker:
         owner = self.ctx.classes.get(tgt.owner) if tgt.owner else None
         qual = f"{owner.name}.{tgt.name}" if owner else tgt.name
         g.add(CallEdge(self.f.rel, caller, name_n.start_point[0] + 1, tgt.rel, qual, "inferred" if tgt.inferred else "resolved", tgt.line, name_n.start_point[1]))
+
+
+# A class, interface or object named in a type (parameter, return, property, type argument, bound, `is` / `as`, an
+# annotation) or as the receiver of `Foo.member`, `Foo::member`, `Foo::class` is a type_ref; a supertype is inherits.
+# `::f`, `Foo::f` and `this::f` name a function and are value_ref when exactly one function of that name fits. A
+# constructor call `Foo(...)` is already a call edge and gives no reference. Names resolve as the calls do: enclosing
+# classes and their supertypes' nested classes, imports, the package, wildcard imports. Type parameters give no edge.
+def _index_enum_bodies(ctx, f, container, pkg, cls) -> None:
+    for n in container.children:
+        if n.type not in _CLASS_KINDS:
+            continue
+        nm = n.child_by_field_name("name") or next((x for x in n.children if x.type == "identifier"), None)
+        c = ctx.classes.get((cls.fqn + "." if cls else (pkg + "." if pkg else "")) + _t(f.src, nm)) if nm is not None else None
+        if c is None or c.rel != f.rel:
+            continue
+        for body in n.children:
+            if body.type == "enum_class_body":
+                ctx.index_body(f, body, pkg, c)
+            if body.type in ("class_body", "enum_class_body"):
+                _index_enum_bodies(ctx, f, body, pkg, c)
+
+
+class _KtRefs(_Walker):
+    def __init__(self, ctx, f):
+        super().__init__(ctx, f)
+        self.seen: set = set()
+        self.tparams: list[set] = []
+
+    def run(self) -> None:
+        self.container(self.f.root, "<module>")
+
+    def emit(self, node, holder, fq, kind) -> None:
+        c = self.ctx.classes[fq]
+        key = (node.start_byte, fq, kind)
+        if key in self.seen:
+            return
+        self.seen.add(key)
+        self.ctx.graph.ref(RefEdge(self.f.rel, holder, node.start_point[0] + 1, c.rel, c.fqn, kind, "resolved", c.line,
+                                   node.start_point[1]))
+
+    def emit_fn(self, node, holder, fns) -> None:
+        lines = {(fn.rel, fn.line) for fn in fns}
+        if len(lines) != 1:
+            self.ctx.graph.ref_miss(not fns)
+            return
+        fn = fns[0]
+        key = (node.start_byte, fn.rel, fn.line)
+        if key in self.seen:
+            return
+        self.seen.add(key)
+        dst = (self.ctx.classes[fn.owner].name + "." if fn.owner in self.ctx.classes else "") + fn.name
+        self.ctx.graph.ref(RefEdge(self.f.rel, holder, node.start_point[0] + 1, fn.rel, dst, "value_ref", "resolved",
+                                   fn.line, node.start_point[1]))
+
+    def hidden(self, name: str) -> bool:
+        return any(name in ps for ps in self.tparams)
+
+    def user_type(self, n, holder, kind="type_ref") -> None:
+        """Every class along `Outer.Inner<A, B>`, then the type arguments."""
+        ids = [x for x in n.children if x.type == "identifier"]
+        if ids and not self.hidden(_t(self.src, ids[0])):
+            for i, idn in enumerate(ids):
+                fq = self.resolve_name(".".join(_t(self.src, x) for x in ids[:i + 1]), self.f, self.chain, self.pkg)
+                if fq is None:
+                    if i == len(ids) - 1:
+                        self.ctx.graph.ref_miss(True)
+                    continue
+                self.emit(idn, holder, fq, kind if i == len(ids) - 1 else "type_ref")
+        for x in n.children:
+            if x.type == "type_arguments":
+                self.walk(x, holder)
+
+    def type_params(self, n) -> set:
+        tp = next((x for x in n.children if x.type == "type_parameters"), None)
+        out = set()
+        for p in (tp.named_children if tp is not None else []):
+            pn = next((x for x in p.children if x.type == "identifier"), None)
+            if pn is not None:
+                out.add(_t(self.src, pn))
+        return out
+
+    def container(self, node, holder) -> None:
+        for n in node.children:
+            self.decl(n, holder)
+
+    def decl(self, n, holder) -> None:
+        t = n.type
+        if t in ("package_header", "import", "comment", "line_comment", "block_comment"):
+            return
+        if t in _CLASS_KINDS or t == "companion_object":
+            if t == "companion_object":
+                c = None
+            else:
+                nm = n.child_by_field_name("name") or next((x for x in n.children if x.type == "identifier"), None)
+                parent = self.chain[-1].fqn + "." if self.chain else (self.pkg + "." if self.pkg else "")
+                c = self.ctx.classes.get(parent + _t(self.src, nm)) if nm is not None else None
+            if c is not None:
+                self.chain.append(c)
+            self.tparams.append(self.type_params(n))
+            h = c.name if c is not None else holder
+            for x in n.children:
+                if x.type == "delegation_specifiers":
+                    for spec in x.named_children:
+                        for y in spec.children:
+                            if y.type == "user_type":
+                                self.user_type(y, h, "inherits")
+                            elif y.type in ("constructor_invocation", "explicit_delegation"):
+                                ut = next((z for z in y.children if z.type == "user_type"), None)
+                                if ut is not None:
+                                    self.user_type(ut, h, "inherits")
+                                for z in y.children:
+                                    if z is not ut and z.type != "user_type":
+                                        self.walk(z, h)
+                elif x.type == "class_body" or x.type == "enum_class_body":
+                    for m in x.children:
+                        self.decl(m, h)
+                elif x.type not in ("identifier",):
+                    self.walk(x, h)
+            self.tparams.pop()
+            if c is not None:
+                self.chain.pop()
+            return
+        if t == "function_declaration":
+            nm = n.child_by_field_name("name")
+            h = (f"{self.chain[-1].name}.{_t(self.src, nm)}" if self.chain else _t(self.src, nm)) if nm is not None else holder
+            self.tparams.append(self.type_params(n))
+            for x in n.children:
+                if nm is None or x.start_byte != nm.start_byte:
+                    self.walk(x, h)
+            self.tparams.pop()
+            return
+        self.walk(n, holder)
+
+    def walk(self, n, holder) -> None:
+        t = n.type
+        if t in ("comment", "line_comment", "block_comment", "string_content", "import", "package_header"):
+            return
+        if t in _CLASS_KINDS or t in ("function_declaration", "companion_object"):
+            self.decl(n, holder)
+            return
+        if t == "user_type":
+            self.user_type(n, holder)
+            return
+        if t == "call_expression":
+            callee = n.named_children[0] if n.named_children else None
+            for x in n.children:
+                if callee is not None and x.start_byte == callee.start_byte and callee.type == "identifier":
+                    continue                          # `Foo(...)`: a constructor call, already a call edge
+                self.walk(x, holder)
+            return
+        if t == "navigation_expression":
+            self.navigation(n, holder)
+            return
+        if t == "callable_reference":
+            idn = next((x for x in n.children if x.type == "identifier"), None)
+            if idn is not None:
+                self.fn_value(idn, None, holder)
+            return
+        if t == "type_parameter":
+            for x in n.children:
+                if x.type != "identifier":
+                    self.walk(x, holder)
+            return
+        for x in n.children:
+            self.walk(x, holder)
+
+    def navigation(self, n, holder) -> None:
+        kids = n.children
+        recv = kids[0] if kids else None
+        op = kids[1] if len(kids) > 1 else None
+        member = kids[2] if len(kids) > 2 else None
+        cls = None
+        if recv is not None and recv.type == "identifier":
+            name = _t(self.src, recv)
+            if name[:1].isupper() and not self.hidden(name):
+                cls = self.resolve_name(name, self.f, self.chain, self.pkg)
+                if cls is not None:
+                    self.emit(recv, holder, cls, "type_ref")
+        elif recv is not None and recv.type == "navigation_expression" and op is not None and op.type == "::":
+            self.navigation(recv, holder)
+            # `a.b.Foo::m`: a qualified class
+            q = _t(self.src, recv).replace(" ", "")
+            cls = self.resolve_name(q, self.f, self.chain, self.pkg) if q[:1].isalpha() else None
+        elif recv is not None and recv.type == "this_expression":
+            cls = self.chain[-1].fqn if self.chain else None
+        elif recv is not None:
+            self.walk(recv, holder)
+        if op is not None and op.type == "::" and member is not None and member.type == "identifier":
+            if _t(self.src, member) != "class" and cls is not None:
+                self.fn_value(member, cls, holder)
+        elif op is not None and op.type == "." and member is not None and cls is not None and member.type == "identifier":
+            # `Outer.Inner`: a nested class named through its outer class
+            nested = self.ctx.classes[cls].nested.get(_t(self.src, member)) if cls in self.ctx.classes else None
+            if nested is not None:
+                self.emit(member, holder, nested, "type_ref")
+        for x in kids[1:]:
+            if x.type not in ("identifier", ".", "::", "?."):
+                self.walk(x, holder)
+
+    def fn_value(self, idn, cls, holder) -> None:
+        name = _t(self.src, idn)
+        if cls is not None:
+            fns = self.find_methods(cls, name) or self.find_methods(cls, name, statics=True)
+            if fns or name not in self.ctx.classes[cls].props:
+                self.emit_fn(idn, holder, fns)
+            return
+        fns = []
+        for c in reversed(self.chain):                 # `::m` inside a class: a member of an enclosing class
+            fns = self.find_methods(c.fqn, name) or self.find_methods(c.fqn, name, statics=True)
+            if fns:
+                break
+        if not fns:
+            cands = ([self.f.imports[name]] if name in self.f.imports else []) + [(self.pkg + "." if self.pkg else "") + name]
+            cands += [f"{w}.{name}" for w in self.f.wildcards]
+            for q in cands:
+                if q in self.ctx.top:
+                    fns = [fn for fn in self.ctx.top[q] if not fn.private or fn.rel == self.f.rel]
+                    break
+        if fns:
+            self.emit_fn(idn, holder, fns)
