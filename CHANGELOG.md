@@ -5,6 +5,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Map GraphQL schema fields and Protocol Buffer service methods as contract endpoints, with explicit protocol tags to keep them separate from HTTP routes and avoid assuming a transport from the IDL alone.
 - Add an opt-in local infrastructure policy scan to the normalized Aletheore findings. It emits repository-relative, exclusion-filtered findings and skips scanner-managed secrets, dependency, image, and Terraform-plan frameworks; downloaded policy data is disabled.
 - Add structured Go HTTP-input-to-command-execution paths from Joern to the queryable local data-flow evidence store. The current catalog is explicitly scoped; it does not claim complete Go taint coverage.
 

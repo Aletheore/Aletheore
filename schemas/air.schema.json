@@ -246,11 +246,17 @@
                   "path": {
                     "type": "string"
                   },
+                  "protocol": {
+                    "type": "string"
+                  },
                   "request_schema_refs": {
                     "type": "array"
                   },
                   "response_schema_refs": {
                     "type": "array"
+                  },
+                  "service": {
+                    "type": "string"
                   }
                 },
                 "required": [
