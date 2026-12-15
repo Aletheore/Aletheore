@@ -178,9 +178,8 @@ checks. Each skipped check also removes coverage:
 - `--no-check-licenses` skips dependency-license lookups and the repository's
   declared-license check. The report will omit dependency-license
   classifications and findings.
-- `--no-check-static-analysis` skips Semgrep, gosec, and Bandit, plus the
-  opt-in Bearer, Joern, and SonarQube scanners. Their findings will not appear
-  in the scan report.
+- `--no-check-static-analysis` skips the static-analysis scanners, including
+  the opt-in ones. Their findings will not appear in the scan report.
 
 Use these flags only when the omitted coverage is acceptable. To report a scan
 that is still slow, use the [bug report template](../.github/ISSUE_TEMPLATE/bug-report.md)
