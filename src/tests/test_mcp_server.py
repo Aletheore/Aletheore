@@ -290,7 +290,7 @@ async def test_build_server_registers_expected_tools(tmp_path):
         "aletheore_remove_custom_skill",
     }
     assert expected.issubset(names)
-    assert len(names) == 51
+    assert len(names) == 52
     assert "aletheore_answer" not in names
 
 
