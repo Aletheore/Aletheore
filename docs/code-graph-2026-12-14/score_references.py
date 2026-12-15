@@ -31,6 +31,7 @@ ap.add_argument("--project", required=True, help="SCIP package name of the proje
 ap.add_argument("--pb2-dir", required=True)
 ap.add_argument("--languages", nargs="*", help="call-edge languages to build (default: python)")
 ap.add_argument("--sample", type=int, default=0, help="also write N random false positives per kind for hand checks")
+ap.add_argument("--misses", type=int, default=0, help="also write N random truth sites no edge covers, for hand checks")
 ap.add_argument("--out", required=True)
 args = ap.parse_args()
 
@@ -60,13 +61,34 @@ def package_of(sym):
 
 _lines = {}
 _import_lines = {}
+_function_terms = set()
+
+
+_TS_SUFFIX = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
+
+
+def _ts_import_rows(path):
+    """Lines of import statements and of export lists (`export { a, b }`, `export * from`): module plumbing, as in Python."""
+    from aletheore.call_edges.typescript import _parser
+    rows = set()
+    try:
+        root = _parser(Path(path).suffix).parse((repo / path).read_bytes()).root_node
+    except OSError:
+        return rows
+    for top in root.children:
+        if top.type == "import_statement" or (top.type == "export_statement" and top.child_by_field_name("declaration") is None
+                                               and not any(c.type == "default" for c in top.children)):
+            rows.update(range(top.start_point[0] + 1, top.end_point[0] + 2))
+    return rows
 
 
 def in_import(path, ln):
     """True when the line is part of an import statement (a parenthesised import spans several lines)."""
     if path not in _import_lines:
         rows = set()
-        if path.endswith(".py"):
+        if path.endswith(_TS_SUFFIX):
+            rows = _ts_import_rows(path)
+        elif path.endswith(".py"):
             import ast
             try:
                 tree = ast.parse((repo / path).read_text(errors="replace"))
@@ -90,22 +112,67 @@ def line_text(path, ln):
     return ls[ln - 1] if 0 < ln <= len(ls) else ""
 
 
+_fn_term_lines = {}
+_FN_NODES = ("arrow_function", "function_expression", "function", "generator_function")
+
+
+def _ts_function_lines(path):
+    """Lines where a variable or class field is given a function, read from the syntax tree alone."""
+    from aletheore.call_edges.typescript import _parser
+    rows = set()
+    try:
+        root = _parser(Path(path).suffix).parse((repo / path).read_bytes()).root_node
+    except OSError:
+        return rows
+    stack = [root]
+    while stack:
+        n = stack.pop()
+        if n.type in ("variable_declarator", "public_field_definition", "field_definition", "pair"):
+            v = n.child_by_field_name("value")
+            while v is not None and v.type in ("parenthesized_expression", "as_expression", "satisfies_expression"):
+                v = v.named_children[0] if v.named_children else None
+            k = n.child_by_field_name("name") or n.child_by_field_name("key")
+            if v is not None and v.type in _FN_NODES and k is not None:
+                rows.add((k.start_point[0] + 1, (repo / path).read_bytes()[k.start_byte:k.end_byte].decode(errors="replace")))
+        stack.extend(n.children)
+    return rows
+
+
+def term_is_function(path, line1, sym):
+    """scip-typescript names `const f = () => {}` and a class field `m = () => {}` as terms, not functions: count such a
+    term as a function when the syntax tree gives it a function on its definition line."""
+    if not path.endswith(_TS_SUFFIX):
+        return False
+    if path not in _fn_term_lines:
+        _fn_term_lines[path] = _ts_function_lines(path)
+    m = re.search(r"(?:`([^`]+)`|([^\s/#.()`:]+))\.$", sym)
+    return m is not None and (line1, m.group(1) or m.group(2)) in _fn_term_lines[path]
+
+
 defs_at = {}          # (path, line) -> symbol, in-repo fn/cls definitions
 refs = collections.defaultdict(set)
+indexed_docs = {doc.relative_path for doc in idx.documents}
+for doc in idx.documents:            # first pass: which terms are functions, before any reference to them is read
+    for o in doc.occurrences:
+        if (o.symbol and o.symbol_roles & DEF and not o.symbol.startswith("local ") and package_of(o.symbol) == args.project
+                and descriptor_kind(o.symbol) == "term" and term_is_function(doc.relative_path, o.range[0] + 1, o.symbol)):
+            _function_terms.add(o.symbol)
 for doc in idx.documents:
     for o in doc.occurrences:
         sym = o.symbol
         if not sym or sym.startswith("local ") or package_of(sym) != args.project:
             continue
         kind = descriptor_kind(sym)
+        line1 = o.range[0] + 1
+        if kind == "term" and sym in _function_terms:
+            kind = "fn"
         if kind not in ("fn", "cls"):
             continue
-        line1 = o.range[0] + 1
         if o.symbol_roles & DEF:
-            defs_at[(doc.relative_path, line1)] = sym
+            defs_at.setdefault((doc.relative_path, line1), []).append(sym)
         else:
             refs[sym].add((doc.relative_path, line1))
-known = set(defs_at.values())
+known = {x for v in defs_at.values() for x in v}
 truth = {}
 truth_import = 0
 for sym, sites in refs.items():
@@ -121,7 +188,7 @@ for sym, sites in refs.items():
     truth[sym] = keep
 
 graph = build_call_graph(repo, args.languages or ["python"])
-CTOR = {"__init__", "__new__"}
+CTOR = {"__init__", "__new__", "constructor"}
 
 
 def class_of_ctor(dst_file, dst):
@@ -133,22 +200,34 @@ def class_of_ctor(dst_file, dst):
 
 # a class definition by (file, name) for constructor edges
 class_line = {}
-for (p, ln), sym in defs_at.items():
-    if sym.endswith("#"):
-        nm = re.search(r"([^\s/#.()`]+)#$", sym)
-        if nm:
-            class_line.setdefault((p, nm.group(1)), []).append(ln)
+def sym_name(sym):
+    m = re.search(r"(?:`([^`]+)`|([^\s/#.()`:]+))(?:\(\)\.|\(.*?\)\.|#|\.)$", sym)
+    return (m.group(1) or m.group(2)) if m else None
+
+
+for (p, ln), syms in defs_at.items():
+    for sym in syms:
+        if sym.endswith("#"):
+            class_line.setdefault((p, sym_name(sym)), []).append((ln, sym))
+
+
+def pick(syms, name):
+    """The definition on a line whose name is the edge's target name; the only one when the line has one."""
+    if len(syms) == 1:
+        return syms[0]
+    named = [x for x in syms if sym_name(x) == name]
+    return named[0] if len(named) == 1 else None
 
 
 def targets(dst_file, dst, dst_line):
     out = []
-    sym = defs_at.get((dst_file, dst_line))
+    sym = pick(defs_at.get((dst_file, dst_line), []), dst.rsplit(".", 1)[-1])
     if sym:
         out.append(sym)
     cls = class_of_ctor(dst_file, dst)
     if cls:
-        for ln in class_line.get((dst_file, cls), []):
-            out.append(defs_at[(dst_file, ln)])
+        for ln, csym in class_line.get((dst_file, cls), []):
+            out.append(csym)
     return out
 
 
@@ -157,8 +236,12 @@ def targets(dst_file, dst, dst_line):
 preds = []
 unscorable = collections.Counter()
 edges_by_kind = collections.Counter()
+not_indexed = collections.Counter()   # edges whose site is in a file the SCIP index did not cover (outside its tsconfig)
 for e in graph.edges:
     edges_by_kind["calls"] += 1
+    if e.caller_file not in indexed_docs:
+        not_indexed["calls"] += 1
+        continue
     ts = targets(e.callee_file, e.callee, e.callee_line)
     if not ts:
         unscorable["calls"] += 1
@@ -166,6 +249,9 @@ for e in graph.edges:
     preds.append(("calls", ts, (e.caller_file, e.line)))
 for r in graph.refs:
     edges_by_kind[r.kind] += 1
+    if r.src_file not in indexed_docs:
+        not_indexed[r.kind] += 1
+        continue
     ts = targets(r.dst_file, r.dst, r.dst_line)
     if not ts:
         unscorable[r.kind] += 1
@@ -181,7 +267,7 @@ for k, ts, s in preds:
 kinds = ["calls", "inherits", "type_ref", "value_ref"]
 result = {"repo": str(repo), "project": args.project, "definitions": len(known),
           "truth_sites": sum(len(v) for v in truth.values()), "truth_import_lines_left_out": truth_import,
-          "edges": dict(edges_by_kind), "unscorable": dict(unscorable),
+          "edges": dict(edges_by_kind), "unscorable": dict(unscorable), "site_not_indexed": dict(not_indexed),
           "ref_sites": graph.ref_sites, "ref_external": graph.ref_external, "ref_unresolved": graph.ref_unresolved,
           "kinds": {}}
 fps = collections.defaultdict(list)
@@ -219,12 +305,31 @@ if args.sample:
     rnd = random.Random(0)
     result["false_positive_samples"] = {k: [{"target": s, "site": f"{p}:{ln}", "text": line_text(p, ln).strip()[:160]}
                                             for s, (p, ln) in rnd.sample(v, min(args.sample, len(v)))] for k, v in fps.items()}
+if args.misses:
+    import random
+    got_all = collections.defaultdict(set)
+    for k in allk:
+        for sym, sites in pred[k].items():
+            got_all[sym] |= sites
+    missed = sorted((sym, p, ln) for sym, t in truth.items() for (p, ln) in t if (p, ln) not in got_all.get(sym, ()))
+    rnd = random.Random(1)
+    result["miss_samples"] = [{"target": s_, "site": f"{p}:{ln}", "text": line_text(p, ln).strip()[:160]}
+                              for s_, p, ln in rnd.sample(missed, min(args.misses, len(missed)))]
+    result["missed_total"] = len(missed)
+unsc = collections.defaultdict(list)
+for e in list(graph.refs):
+    if e.src_file in indexed_docs and not targets(e.dst_file, e.dst, e.dst_line):
+        unsc[e.kind].append(f"{e.dst_file}:{e.dst_line} {e.dst}")
+for e in graph.edges:
+    if e.caller_file in indexed_docs and not targets(e.callee_file, e.callee, e.callee_line):
+        unsc["calls"].append(f"{e.callee_file}:{e.callee_line} {e.callee}")
+result["unscorable_targets"] = {k: collections.Counter(v).most_common(15) for k, v in unsc.items()}
 Path(args.out).write_text(json.dumps(result, indent=1))
 f = lambda v: "n/a" if v is None else f"{v:.1%}"
 print(f"{args.project}: {len(known)} definitions, {total} reference lines in the truth ({truth_import} import lines left out)")
 for k in kinds:
     r = result["kinds"][k]
-    print(f"  {k:9s} edges {edges_by_kind[k]:>7}  scored {r['scored_edges']:>7}  precision {f(r['precision']):>6}  unscorable {unscorable[k]}")
+    print(f"  {k:9s} edges {edges_by_kind[k]:>7}  scored {r['scored_edges']:>7}  precision {f(r['precision']):>6}  unscorable {unscorable[k]}  site not indexed {not_indexed[k]}")
 print(f"  calls only           precision {f(result['calls_only']['precision'])}  recall {f(result['calls_only']['recall'])}")
 print(f"  calls and references precision {f(result['calls_and_references']['precision'])}  recall {f(result['calls_and_references']['recall'])}")
 print(f"  reference sites {graph.ref_sites}: external {graph.ref_external}, unresolved {graph.ref_unresolved}")
