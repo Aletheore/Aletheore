@@ -183,16 +183,21 @@ been implemented on `research/intelligence-expansion`; none remains queued as a 
 | Area | Implemented behavior | Evidence boundary |
 |---|---|---|
 | Runtime | Separate observed span-to-span call edges and exception events; persisted trace evidence and query/impact integration. | Only supplied trace data is represented; absence does not imply dead code or an unobserved edge. |
-| HTTP and service mapping | Default static clients and route candidates across all 13 scanner grammar families; OpenAPI/Swagger contract drift; AsyncAPI 2.x/3.x send/receive operations; Pact; GraphQL and Protocol Buffer operations; local service catalog and cross-repository HTTP, event and catalog-declaration edges. | Candidate relationships preserve source type and confidence. Dynamic configuration, external refs and runtime service identity are not guessed. |
+| HTTP and service mapping | Default static clients for every source suffix supported by route extraction, including text adapters where a grammar is unavailable; WebSocket clients; OpenAPI/Swagger contract drift; AsyncAPI 2.x/3.x send/receive operations and bounded local `$ref` resolution; Pact; GraphQL and Protocol Buffer operations and client links; local service catalog and cross-repository HTTP, WebSocket, gRPC, GraphQL, event and catalog-declaration candidates. | Coverage records skipped and unresolved evidence. Dynamic configuration, remote refs, runtime service identity and resolver/receiver binding are not guessed. Static links remain candidates. |
 | Data flow | SARIF path import plus opt-in Joern Go source-to-sink paths. | Joern's current source/sink catalog is narrow; this checkout has no Joern binary, so live analysis was not verified here. |
 | Configuration and infrastructure | Static environment reads and deployment declarations, name joins, Terraform resource references, and local opt-in infrastructure policy findings. | Effective runtime values, credentials and cloud state are not resolved. |
 | Intent and language wiring | Blame-grounded symbol intent with ADR and issue/PR references; Kotlin Koin/Hilt and Swift property-wrapper dependency resolution improvements. | Commit text and declarations are evidence, not proof that a workaround remains necessary or a dependency is exercised at runtime. |
 
-The HTTP client grammar table is kept in parity with the repository scanner's 13 language families, including their source
-extensions. Focused checks covered AsyncAPI 2.x/3.x extraction, contract-to-code matching, cross-repository event matching,
-catalog edges and AIR schema compatibility. A full default repository scan could not be run in this checkout because
-`tree_sitter_hcl` is unavailable; no complete-suite result is claimed. These limits are reported in evidence coverage and
-do not represent postponed implementation tasks.
+HTTP client coverage is kept in parity with every source suffix supported by route extraction. Tree-sitter families use
+syntax-aware extraction; additional route-supported suffixes use conservative literal-pattern adapters and are marked as
+inferred evidence. This is extension parity, not a claim that every client library, wrapper or framework is recognized.
+Focused checks cover all adapters, AsyncAPI 2.x/3.x extraction and local references, contract-to-code matching, cross-repo
+HTTP, WebSocket, gRPC, GraphQL and event candidates, catalog edges, ambiguity and AIR schema compatibility. The main
+remaining accuracy limits are dynamic URL/configuration resolution, framework-specific library recall, and lack of a
+representative real-repository precision/recall benchmark. Cross-repository freshness is reported when current scan states
+are supplied; stale or incomplete inputs still limit the graph. A full default repository scan could not be run in this
+checkout because `tree_sitter_hcl` is unavailable; no complete-suite result is claimed. These limitations are surfaced as
+evidence boundaries rather than presented as proven absence.
 
 ## Evidence model (agree with the paste, extend what exists)
 

@@ -3425,7 +3425,7 @@ def _print_impact(result: dict) -> None:
         print(f"  - {line}")
 
 
-@app.command(name="service-graph", help="Map HTTP, gRPC, event and declared catalog dependency candidates between already-scanned repositories.")
+@app.command(name="service-graph", help="Map HTTP, WebSocket, gRPC, GraphQL, event and declared catalog dependency candidates between already-scanned repositories.")
 def service_graph_command(
     repositories: list[str] = typer.Argument(..., help="Paths to two or more scanned repositories"),
     as_json: bool = typer.Option(False, "--json", help="Print machine-readable JSON"),

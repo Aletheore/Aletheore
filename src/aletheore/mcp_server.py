@@ -435,7 +435,7 @@ _QUERY_TOOL_DESCRIPTIONS = {
     "into one shape - {tool, rule_id, severity, type, path, line, message}. Also reports which "
     "tools actually ran and which were skipped, and why. Takes no target.",
     "endpoints": "All API endpoints mapped from source. Takes no target.",
-    "http-clients": "HTTP calls, route candidates and unmatched evidence. Optional target: exact file or route path.",
+    "http-clients": "HTTP and WebSocket calls, route candidates, gRPC and GraphQL contract links, and unmatched evidence. Optional target: exact file or route path.",
     "cluster": "The architecture cluster containing this module. target: file path exactly as it appears in evidence.",
     "layer-violations": "Layer-convention violations detected in the architecture. Takes no target.",
     "dead-code": "Candidates for unreferenced functions/classes and unused dependencies; verify runtime usage. Takes no target.",
