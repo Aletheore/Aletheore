@@ -28,6 +28,7 @@ on FastAPI and ERPNext (results folders next to this file).
 | `impact` and `tests-for` read call edges from the index (step 3) | PR 1670, stacked on 1669 | gate passed: rebuilt call-graph section identical to `air.json`'s; 22 `impact` and 15 `tests-for` answers identical on both repos |
 | MCP server's evidence reader and a new `aletheore_explain` tool read the index (step 8, first half) | feat/mcp-on-index, stacked on 1671 | gate passed: `read_evidence` over the index equals the plain `air.json` read on both repos; first read per scan is slower (ERPNext 0.63 s against 0.11 s), then cached; MCP profile budget raised 29,250 to 29,500 for the one new tool |
 | `aletheore_calls` answers straight from index queries, no evidence loaded (step 8, second half, first tool) | feat/mcp-direct-calls, stacked on 1673 | gate passed: 160 of 160 answers identical to the `air.json` answer on both repos; 0.8 to 1.5 ms per call; unlike `air.json`, complete past the 150,000-edge cap |
+| Every MCP tool has a recorded decision, checked against its code; hotspots, high-risk files and file ownership stored as facts so their two tools read the index (step 8, third part) | feat/mcp-all-on-index, stacked on 1674 | of 52 tools: 2 index-direct, 28 index-fed, 13 not-graph, 1 history, 8 on `air.json` (3 pending below, 5 by design); gate: all eight fact sections identical on both repos |
 | Endpoints, error sites, dead code, secrets and static-analysis findings stored as facts, linked to symbols, shown by `explain` (step 5, storage half) | feat/facts-on-index, stacked on 1670 | gate passed: all five sections rebuilt from the index equal the scan's on both repos; no consumer reads them from the index yet; static-analysis not exercised (no tools in the benchmark scan) |
 
 ## Next, in order
@@ -51,3 +52,11 @@ on FastAPI and ERPNext (results folders next to this file).
 - Kotlin and Swift miss many calls (type inference); 12 languages have no measured accuracy.
 - The full test suite has not been run on any of these branches (about 1 hour).
 - Whether hosted scan workers set `ALETHEORE_NO_CODE_GRAPH`.
+
+## MCP tools still on `air.json` (from `code_graph/mcp_coverage.py`)
+
+| Tool | Why | Step |
+| --- | --- | --- |
+| `aletheore_cluster`, `aletheore_layer_violations` | derived from import edges plus the architecture config and Rails association edges; stored by the scan. Recomputing on every read would cost more than reading the stored copy | 2 |
+| `aletheore_database` | schema tables and migrations as nodes and edges; no benchmark repo has schema data yet, so a gate cannot be run | 5 |
+| `aletheore_infrastructure`, `aletheore_environment_variables`, `aletheore_licenses`, `aletheore_vulnerabilities`, `aletheore_managed_audit` | by design: not graph-shaped (deployment files, declared names, package-level findings, a whole-file upload) | none |

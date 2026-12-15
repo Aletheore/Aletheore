@@ -16,7 +16,13 @@ FACT_SECTIONS = (
     "repository.dead_code",
     "security.secrets",
     "security.static_analysis",
+    "git.hotspots",
+    "git.high_risk_files",
+    "git.file_ownership",
 )
+# sections that are one list of path-bearing items, or a dict keyed by path (the key is the path)
+LIST_SECTIONS = frozenset({"git.hotspots", "git.high_risk_files"})
+KEYED_SECTIONS = frozenset({"git.file_ownership"})
 FACTS_MARKER = "__facts__"
 
 
@@ -31,12 +37,23 @@ def _is_fact_list(value: object) -> bool:
     return isinstance(value, list) and all(_path_of(i) for i in value)
 
 
-def extract(sections: dict[str, dict]) -> tuple[list[tuple[FactRow, str]], dict[str, dict]]:
+def extract(sections: dict[str, object]) -> tuple[list[tuple[FactRow, str]], dict[str, dict]]:
     """([(fact, field)...], summaries). Facts carry no symbol link yet; the builder adds it from the symbol table."""
     facts: list[tuple[FactRow, str]] = []
     summaries: dict[str, dict] = {}
     for name in FACT_SECTIONS:
         section = sections.get(name)
+        if name in LIST_SECTIONS and isinstance(section, list) and _is_fact_list(section):
+            summaries[name] = {"__list__": FACTS_MARKER}
+            for ordinal, item in enumerate(section):
+                line = item.get("line") if isinstance(item.get("line"), int) else 0
+                facts.append((FactRow(_path_of(item) or "", name, ordinal, line, "", None, json.dumps(item)), "__list__"))
+            continue
+        if name in KEYED_SECTIONS and isinstance(section, dict):
+            summaries[name] = {"__keyed__": FACTS_MARKER}
+            for ordinal, (path, value) in enumerate(section.items()):
+                facts.append((FactRow(path, name, ordinal, 0, "", None, json.dumps(value)), "__keyed__"))
+            continue
         if not isinstance(section, dict):
             continue
         summary: dict = {}
@@ -53,17 +70,23 @@ def extract(sections: dict[str, dict]) -> tuple[list[tuple[FactRow, str]], dict[
     return facts, summaries
 
 
-def rebuild_sections(summaries: dict[str, dict], fact_rows: list[tuple[str, int, str]]) -> dict[str, dict]:
-    """Sections as the scan wrote them. `fact_rows` are (kind, ordinal, data json) for every stored fact."""
-    by_kind: dict[str, list[tuple[int, str]]] = {}
-    for kind, ordinal, data in fact_rows:
-        by_kind.setdefault(kind, []).append((ordinal, data))
-    out: dict[str, dict] = {}
+def rebuild_sections(summaries: dict[str, dict], fact_rows: list[tuple[str, int, str, str]]) -> dict[str, object]:
+    """Sections as the scan wrote them. `fact_rows` are (kind, ordinal, data json, path) for every stored fact."""
+    by_kind: dict[str, list[tuple[int, str, str]]] = {}
+    for kind, ordinal, data, path in fact_rows:
+        by_kind.setdefault(kind, []).append((ordinal, data, path))
+    out: dict[str, object] = {}
     for name, summary in summaries.items():
+        if "__list__" in summary:
+            out[name] = [json.loads(d) for _o, d, _p in sorted(by_kind.get(name, []))]
+            continue
+        if "__keyed__" in summary:
+            out[name] = {p: json.loads(d) for _o, d, p in sorted(by_kind.get(name, []))}
+            continue
         section = {}
         for field, value in summary.items():
             if value == FACTS_MARKER:
-                section[field] = [json.loads(d) for _o, d in sorted(by_kind.get(f"{name}.{field}", []))]
+                section[field] = [json.loads(d) for _o, d, _p in sorted(by_kind.get(f"{name}.{field}", []))]
             else:
                 section[field] = value
         out[name] = section

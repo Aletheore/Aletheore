@@ -110,3 +110,22 @@ through a set, so the query now returns distinct rows (test first, then fix).
 The `air.json` column leaves out loading the evidence (ERPNext 0.63 s through the index path, once per scan). The index
 path loads nothing. The answer's `source` stays "scan"; it is no longer marked truncated past the `air.json` cap, because
 the index keeps every edge.
+
+## All MCP tools on a decision (step 8, third part)
+
+`code_graph/mcp_coverage.py` gives each of the 52 registered tools a status, and `tests/test_mcp_index_coverage.py` fails
+on an undecided or stale tool and checks the status against the tool's code (a tool marked as reading evidence must call
+`read_evidence`; a direct tool must use an index query). The server reads the scan file in two places only: the
+index-fed `read_evidence`, and the snapshot comparison of `aletheore_changes`.
+
+| Status | Tools |
+| --- | --- |
+| index-direct (no evidence loaded) | 2: `aletheore_calls`, `aletheore_explain` |
+| index-fed (evidence built from the index) | 28 |
+| not-graph (skills, text search, live analysis, scan) | 13 |
+| history (older scans) | 1 |
+| on `air.json` | 8: 3 pending (cluster, layer violations, database), 5 by design |
+
+New: hotspots, high-risk files and file ownership are stored as facts (a list section and a path-keyed section join the
+generic rule), so `aletheore_hotspots` and `aletheore_ownership` read the index. `gate_facts.py` and `gate_mcp.py` on
+FastAPI and ERPNext: all eight fact sections identical, and the whole evidence (including `git`) identical to the plain read.

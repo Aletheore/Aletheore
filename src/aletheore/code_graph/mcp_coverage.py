@@ -1,0 +1,56 @@
+"""Where each MCP tool gets its data from, and why.
+
+Every registered tool needs a decision here; `tests/test_mcp_index_coverage.py` fails on an undecided or stale tool, and
+checks the decision against what the tool's code actually does. Steps refer to `docs/code-graph-2026-12-14/TRACKER.md`.
+
+status:
+  index-direct  answers from index queries; loads no evidence
+  index-fed     reads evidence through `read_evidence`, whose imports, call graph and fact sections come from the index
+  air-json      reads a section the index does not hold; `step` says when (or why not)
+  history       compares older scans, which only `air.json` snapshots hold
+  not-graph     no scan evidence involved (skills, text search, live analysis, the scan itself)
+"""
+from __future__ import annotations
+
+
+def _t(status: str, note: str = "", step: str | None = None) -> dict:
+    return {"status": status, "note": note, "step": step}
+
+
+_DIRECT, _FED = "index-direct", "index-fed"
+
+MCP_COVERAGE: dict[str, dict] = {
+    "aletheore_calls": _t(_DIRECT, "calls_matching over code_edges"),
+    "aletheore_explain": _t(_DIRECT, "one symbol: edges, tests, signals, facts"),
+    "aletheore_ask": _t(_FED), "aletheore_branch": _t(_FED), "aletheore_change_impact": _t(_FED, "calls from the index"),
+    "aletheore_dead_code": _t(_FED, "facts"), "aletheore_endpoints": _t(_FED, "facts"),
+    "aletheore_error_handling": _t(_FED, "facts"), "aletheore_secrets": _t(_FED, "facts"),
+    "aletheore_static_analysis": _t(_FED, "facts"), "aletheore_find_evidence_for_dependency": _t(_FED),
+    "aletheore_find_evidence_for_endpoint": _t(_FED), "aletheore_find_evidence_for_symbol": _t(_FED),
+    "aletheore_get_blast_radius": _t(_FED, "import edges"), "aletheore_imported_by": _t(_FED, "import edges"),
+    "aletheore_imports": _t(_FED, "import edges"), "aletheore_list": _t(_FED), "aletheore_locate": _t(_FED),
+    "aletheore_neighborhood": _t(_FED), "aletheore_overview": _t(_FED), "aletheore_page": _t(_FED),
+    "aletheore_runtime_error": _t(_FED, "frames resolved against indexed symbols' evidence"),
+    "aletheore_symbol_path": _t(_FED), "aletheore_symbol_source": _t(_FED), "aletheore_symbols": _t(_FED),
+    "aletheore_verify_citations": _t(_FED), "aletheore_index": _t(_FED, "builds the search index from modules"),
+    "aletheore_healthcheck": _t(_FED, "reads the whole evidence; scan state is in the index"),
+    "aletheore_cluster": _t("air-json", "clusters are computed in the scan", "2"),
+    "aletheore_layer_violations": _t("air-json", "derived from import edges, still computed in the scan", "2"),
+    "aletheore_database": _t("air-json", "schema tables not nodes yet", "5"),
+    "aletheore_hotspots": _t(_FED, "git.hotspots and git.high_risk_files as facts"),
+    "aletheore_ownership": _t(_FED, "git.file_ownership as facts"),
+    "aletheore_infrastructure": _t("air-json", "not graph-shaped: deployment files, no code to link"),
+    "aletheore_environment_variables": _t("air-json", "not graph-shaped: a list of declared names"),
+    "aletheore_http_clients": _t("air-json", "client call sites: graph-shaped, not stored yet", "5"),
+    "aletheore_licenses": _t("air-json", "package-level, not code-level"),
+    "aletheore_vulnerabilities": _t("air-json", "package-level, not code-level"),
+    "aletheore_managed_audit": _t("air-json", "uploads the evidence file as a whole"),
+    "aletheore_changes": _t("history", "compares older scan snapshots"),
+    "aletheore_add_custom_skill": _t("not-graph"), "aletheore_remove_custom_skill": _t("not-graph"),
+    "aletheore_ast_pattern": _t("not-graph", "parses source on demand"), "aletheore_find_external_skills": _t("not-graph"),
+    "aletheore_find_skill": _t("not-graph"), "aletheore_get_skill": _t("not-graph"), "aletheore_get_skill_file": _t("not-graph"),
+    "aletheore_list_skills": _t("not-graph"), "aletheore_search_skills": _t("not-graph"),
+    "aletheore_scan": _t("not-graph", "writes the evidence and the index"), "aletheore_search": _t("not-graph", "literal text search"),
+    "aletheore_search_codebase": _t("not-graph", "semantic search over its own store"),
+    "aletheore_lsp_references": _t("not-graph", "live language-server analysis"),
+}
