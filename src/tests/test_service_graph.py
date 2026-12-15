@@ -68,6 +68,28 @@ def test_service_graph_links_grpc_client_calls_to_remote_proto_contracts(tmp_pat
     assert result['dependencies'][0]['evidence_type'] == 'cross-service-grpc-candidate'
 
 
+def test_service_graph_uses_generated_grpc_receiver_type_to_narrow_remote_service(tmp_path):
+    client = evidence()
+    client['repository']['api_protocol_clients'] = {'checked': True, 'grpc_calls': [
+        {'file': 'client.py', 'line': 8, 'column': 12, 'receiver': 'stub', 'method': 'GetUser',
+         'rpc': 'accounts.v1.Accounts.GetUser', 'service_hint': 'accounts.v1.Accounts'}]}
+    first = evidence(routes=[{'protocol': 'rpc', 'framework': 'protobuf', 'method': 'RPC',
+                              'operationId': 'users.v1.Users.GetUser', 'service': 'users.v1.Users',
+                              'file': 'users.proto', 'line': 4}])
+    selected = evidence(routes=[{'protocol': 'rpc', 'framework': 'protobuf', 'method': 'RPC',
+                                 'operationId': 'accounts.v1.Accounts.GetUser', 'service': 'accounts.v1.Accounts',
+                                 'file': 'accounts.proto', 'line': 9}])
+
+    result = build_service_graph([(tmp_path / 'client', client), (tmp_path / 'users', first),
+                                  (tmp_path / 'accounts', selected)])
+
+    candidates = [candidate for candidate in result['candidates']
+                  if candidate['evidence_type'] == 'cross-service-grpc-candidate']
+    assert len(candidates) == 1
+    assert candidates[0]['target_repository'].endswith('/accounts')
+    assert candidates[0]['service_identity'] == 'generated-client-type-candidate'
+
+
 def test_service_graph_links_graphql_and_websocket_calls_to_remote_contracts(tmp_path):
     client = evidence()
     client['repository']['http_clients'].update({

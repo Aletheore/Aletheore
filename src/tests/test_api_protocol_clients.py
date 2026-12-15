@@ -30,6 +30,22 @@ def test_grpc_same_method_across_services_stays_ambiguous(tmp_path):
     assert all(match['ambiguous'] for match in result['grpc_matches'])
 
 
+def test_grpc_generated_receiver_type_narrows_same_method_contract_candidates(tmp_path):
+    proto = 'service First { rpc Lookup (Request) returns (Response); }\nservice Second { rpc Lookup (Request) returns (Response); }\n'
+    endpoints = {'checked': True, 'endpoints': extract_proto_rpc_operations(proto, 'services.proto')}
+    (tmp_path / 'client.py').write_text('''import grpc
+first = FirstStub(channel)
+first.Lookup(request)
+''')
+
+    result = map_grpc_clients(tmp_path, endpoints)
+
+    assert len(result['grpc_matches']) == 1
+    assert result['grpc_matches'][0]['service'] == 'First'
+    assert result['grpc_matches'][0]['ambiguous'] is False
+    assert result['grpc_calls'][0]['service_hint'] == 'First'
+
+
 def test_grpc_client_calls_are_retained_without_a_local_proto_file(tmp_path):
     (tmp_path / 'client.py').write_text('import grpc\nstub.GetUser(request)\n')
 

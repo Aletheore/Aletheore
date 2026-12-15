@@ -86,6 +86,7 @@ def build_service_graph(repositories, current_states=None):
             continue
         for call in protocol_clients.get('grpc_calls') or []:
             method = re.sub(r'[^a-z0-9]', '', str(call.get('method') or '').casefold())
+            service_hint = call.get('service_hint')
             if method.endswith('async'):
                 method = method[:-5]
             if not method:
@@ -100,6 +101,8 @@ def build_service_graph(repositories, current_states=None):
                 for endpoint in target_endpoints.get('endpoints') or []:
                     if endpoint.get('protocol') != 'rpc' or endpoint.get('framework') != 'protobuf':
                         continue
+                    if service_hint and endpoint.get('service') != service_hint:
+                        continue
                     rpc = (endpoint.get('operationId') or endpoint.get('handler') or '').rsplit('.', 1)[-1]
                     rpc_key = re.sub(r'[^a-z0-9]', '', rpc.casefold())
                     if rpc_key == method:
@@ -113,8 +116,10 @@ def build_service_graph(repositories, current_states=None):
                     'service': endpoint.get('service'), 'rpc': endpoint.get('operationId'),
                     'relationship': 'calls-rpc-candidate', 'match_evidence_type': 'contract-candidate',
                     'evidence_type': 'cross-service-grpc-candidate', 'confidence': 'inferred',
-                    'ambiguous': len(found) > 1, 'service_identity': 'not established',
-                    'note': 'generated method-name and Protocol Buffer RPC name match; service identity, receiver binding and runtime communication are not verified',
+                    'ambiguous': len(found) > 1,
+                    'service_identity': 'generated-client-type-candidate' if service_hint else 'not established',
+                    'note': ('generated client receiver type and Protocol Buffer RPC name match; runtime destination and communication are not verified'
+                             if service_hint else 'generated method-name and Protocol Buffer RPC name match; service identity, receiver binding and runtime communication are not verified'),
                 })
     for source_index, (_, source_evidence) in enumerate(repositories):
         protocol_clients = (source_evidence.get('repository') or {}).get('api_protocol_clients') or {}

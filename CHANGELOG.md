@@ -5,6 +5,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Improved: gRPC client-to-contract candidates use recognized generated client receiver types to narrow services that share an RPC method name. Untyped or dynamic receivers remain ambiguous; runtime destinations are not claimed.
 - Added: HTTP client calls can resolve named imports of literal URL constants from repository-local JavaScript, TypeScript, and Python modules, including imported client base URLs. Runtime configuration and nonliteral expressions stay unresolved or inferred.
 - Added: GraphQL documents resolve bounded repository-relative `#import` fragment chains, including nested and cyclic references; unresolved or excluded imports are reported with their reason.
 - Added: HTTP client extraction recognizes Python `urllib3.PoolManager`, `http.client` connections, and `urllib.request.urlopen` alongside existing clients. Only literal request targets and explicit methods are joined; destination origins are discarded.

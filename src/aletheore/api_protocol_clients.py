@@ -24,6 +24,37 @@ def _canonical(name: str) -> str:
     return re.sub(r"[^a-z0-9]", "", name.casefold())
 
 
+def _grpc_receiver_services(source: str, services: set[str]) -> dict[str, str]:
+    """Bind generated client receivers to a unique local protobuf service type."""
+    leaves: dict[str, set[str]] = {}
+    for service in services:
+        leaf = service.rsplit(".", 1)[-1]
+        leaves.setdefault(leaf, set()).add(service)
+    bindings, conflicts = {}, set()
+    for leaf, matches in leaves.items():
+        if len(matches) != 1:
+            continue
+        escaped = re.escape(leaf)
+        generated = rf"(?:{escaped}(?:Grpc\.)?\.(?:new(?:Blocking|Future|Async)?Stub)|{escaped}(?:Grpc)?(?:Blocking|Future|Async)?(?:Stub|Client))"
+        assignment = re.compile(
+            rf"\b(?:var\s+|let\s+(?:mut\s+)?|const\s+|final\s+)?"
+            rf"([A-Za-z_$][\w$]*)\s*(?::\s*[^=;\n]+)?\s*(?::=|=)\s*"
+            rf"(?:new\s+)?(?:[A-Za-z_$][\w$]*\.)*{generated}\s*(?:\(|\{{|::new\b)", re.M)
+        typed = re.compile(
+            rf"\b(?:var|let|final|const)\s+([A-Za-z_$][\w$]*)\s+"
+            rf"(?:\*\s*)?(?:[A-Za-z_$][\w$]*\.)*{escaped}(?:Grpc)?(?:Blocking|Future|Async)?(?:Stub|Client)\b"
+        )
+        for pattern in (assignment, typed):
+            for match in pattern.finditer(source):
+                receiver = match.group(1)
+                if receiver in bindings and bindings[receiver] != next(iter(matches)):
+                    conflicts.add(receiver)
+                bindings[receiver] = next(iter(matches))
+    for receiver in conflicts:
+        bindings.pop(receiver, None)
+    return bindings
+
+
 def map_grpc_clients(repo: Path, endpoints: dict, ignored_paths=None) -> dict:
     contracts = [endpoint for endpoint in endpoints.get("endpoints", [])
                  if endpoint.get("protocol") == "rpc" and endpoint.get("framework") == "protobuf"]
@@ -34,6 +65,7 @@ def map_grpc_clients(repo: Path, endpoints: dict, ignored_paths=None) -> dict:
             by_method.setdefault(_canonical(rpc), []).append(endpoint)
 
     calls, links, skipped = [], [], []
+    service_names = {str(endpoint.get("service")) for endpoint in contracts if endpoint.get("service")}
     candidates_seen, truncated = 0, False
     for path in _iter_source_files(repo, ignored_paths):
         if path.suffix.casefold() == ".proto":
@@ -56,13 +88,18 @@ def map_grpc_clients(repo: Path, endpoints: dict, ignored_paths=None) -> dict:
         text = source.decode("utf-8", "replace")
         if not _CLIENT_MARKER.search(text):
             continue
+        receiver_services = _grpc_receiver_services(text, service_names)
         for match in _RECEIVER.finditer(text):
             key = _canonical(match.group(2))
             # C# generated clients commonly append Async; retain exact RPC name
             # matching after removing only that generated suffix.
             if key.endswith("async"):
                 key = key[:-5]
+            receiver = match.group(1)
+            service_hint = receiver_services.get(receiver)
             targets = by_method.get(key, [])
+            if service_hint:
+                targets = [target for target in targets if target.get("service") == service_hint]
             if not targets and match.group(1).casefold() in {"grpc", "tonic", "proto", "protobuf"}:
                 continue
             if len(links) >= _MAX_LINKS or len(calls) >= _MAX_LINKS:
@@ -70,16 +107,17 @@ def map_grpc_clients(repo: Path, endpoints: dict, ignored_paths=None) -> dict:
                 break
             line = text.count("\n", 0, match.start()) + 1
             call = {"file": rel, "line": line, "column": match.start(2) - text.rfind("\n", 0, match.start(2)),
-                    "receiver": match.group(1), "method": match.group(2),
+                    "receiver": receiver, "method": match.group(2),
                     "rpc": targets[0].get("operationId") if targets else match.group(2),
+                    "service_hint": service_hint,
                     "source": "generated-client-call-candidate", "confidence": "inferred",
-                    "evidence_type": "static", "note": "generated RPC method name suggests this contract operation; receiver binding, service identity and runtime invocation are not verified"}
+                    "evidence_type": "static", "note": "generated RPC method name suggests this contract operation; a recognized generated receiver type narrows the service candidate, but runtime target and invocation are not verified"}
             calls.append(call)
             if not targets:
                 continue
             for endpoint in targets:
                 links.append({"call_file": rel, "call_line": line, "call_column": call["column"],
-                              "receiver": match.group(1), "call_method": match.group(2),
+                              "receiver": receiver, "call_method": match.group(2), "service_hint": service_hint,
                               "contract_file": endpoint["file"], "contract_line": endpoint["line"],
                               "service": endpoint.get("service"), "rpc": endpoint.get("operationId"),
                               "evidence_type": "contract-candidate", "source": call["source"],
@@ -91,7 +129,7 @@ def map_grpc_clients(repo: Path, endpoints: dict, ignored_paths=None) -> dict:
             "coverage": {"contract_operations": len(contracts), "source_files_seen": candidates_seen,
                          "truncated": truncated,
                          "skipped_files": skipped,
-                         "limitations": "Generated method-name matches are static candidates; dynamic dispatch, receiver binding and runtime service identity are not established."}}
+                         "limitations": "Generated method-name matches are static candidates. Recognized local generated client types narrow the service candidate; dynamic dispatch, runtime destination and invocation are not established."}}
 
 
 def _graphql_root_selection(tokens, opening: int, closing: int):
