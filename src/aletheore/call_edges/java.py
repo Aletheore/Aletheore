@@ -8,10 +8,18 @@ from pathlib import Path
 from tree_sitter import Node, Parser
 
 from ..scanner import graph as _g
-from .model import CallEdge, CallGraph, source_files
+from .model import CallEdge, CallGraph, RefEdge, source_files
 
 _PARSER = Parser(_g.JAVA_LANGUAGE)
 _TYPE_DECLS = ("class_declaration", "interface_declaration", "enum_declaration", "record_declaration", "annotation_type_declaration")
+_JAVA_LANG = {"Object", "String", "Integer", "Long", "Short", "Byte", "Character", "Boolean", "Float", "Double", "Number",
+              "Void", "Class", "Enum", "Record", "Iterable", "Comparable", "Runnable", "Thread", "Throwable", "Exception",
+              "Error", "RuntimeException", "IllegalArgumentException", "IllegalStateException", "NullPointerException",
+              "UnsupportedOperationException", "IndexOutOfBoundsException", "ClassCastException", "Override",
+              "Deprecated", "SuppressWarnings", "FunctionalInterface", "SafeVarargs", "StringBuilder", "Math", "System",
+              "CharSequence", "AutoCloseable", "Cloneable", "InterruptedException", "ClassNotFoundException",
+              "CloneNotSupportedException", "ArithmeticException", "NumberFormatException", "StackOverflowError",
+              "OutOfMemoryError", "AssertionError", "Iterable", "ThreadLocal", "Process", "Runtime", "SecurityException"}
 _PRIMS = {"int", "long", "short", "byte", "char", "boolean", "float", "double"}
 
 
@@ -749,6 +757,146 @@ class _Walker:
         qual = f"{owner.fqn.rsplit('.', 1)[-1] if owner.outer is None else owner.fqn[len(owner.file.pkg) + 1 if owner.file.pkg else 0:]}.{m.name}"
         self.ctx.graph.add(CallEdge(self.f.rel, caller, name_n.start_point[0] + 1, owner.rel, qual, conf, m.line, name_n.start_point[1]))
 
+    # ---------- references (kept off the call graph: they read the scope and write graph.refs only) ----------
+    def type_qual(self, t: _Type) -> str:
+        return t.fqn[len(t.file.pkg) + 1:] if t.file.pkg else t.fqn
+
+    def ref_out(self, holder: str, node: Node, rel: str, qual: str, line: int, kind: str) -> None:
+        seen = self.ctx.__dict__.setdefault("ref_seen", set())
+        key = (self.f.rel, node.start_byte, kind)
+        if key in seen:
+            return
+        seen.add(key)
+        self.ctx.graph.ref(RefEdge(self.f.rel, holder, node.start_point[0] + 1, rel, qual, kind, "resolved", line,
+                                   node.start_point[1]))
+
+    def ref_to_type(self, holder: str, node: Node, fqn: str, kind: str) -> None:
+        tt = self.ctx.types.get(fqn)
+        if tt is not None and tt.kind != "anon":
+            self.ref_out(holder, node, tt.rel, self.type_qual(tt), tt.line, kind)
+
+    def ref_miss_type(self, name: str) -> None:
+        if name in self.tparams_in_scope():
+            return
+        self.ctx.graph.ref_miss(name in self.f.singles or name in _JAVA_LANG)
+
+    def ref_walk(self, n: Node | None, env: "_Scope", holder: str, kind: str = "type_ref") -> None:
+        """References in a part of the tree the call walk does not visit: declarations, signatures, local types."""
+        if n is None:
+            return
+        t = n.type
+        if t in ("type_identifier", "scoped_type_identifier"):
+            self.ref_type(n, env, holder, kind)
+            return
+        if t in ("annotation", "marker_annotation"):
+            self.ref_annotation(n, holder)
+        if t == "type_parameter":       # `<T extends B>`: T is declared here, B is referenced
+            for c in n.named_children:
+                if c.type != "type_identifier":
+                    self.ref_walk(c, env, holder)
+            return
+        if t == "type_arguments":
+            kind = "type_ref"            # `extends Base<Arg>`: Arg is a use, not a supertype
+        for c in n.children:
+            self.ref_walk(c, env, holder, kind)
+
+    def ref_type(self, n: Node, env: "_Scope", holder: str, kind: str = "type_ref") -> None:
+        src = self.src
+        if n.type == "type_identifier":
+            p = n.parent
+            if p is not None and p.type == "type_parameter":
+                return
+            name = _t(src, n)
+            if name == "var":
+                return
+            fqn = self.resolve_name(name)
+            if fqn is not None:
+                self.ref_to_type(holder, n, fqn, kind)
+            else:
+                self.ref_miss_type(name)
+            return
+        # scoped_type_identifier `Outer.Inner` / `pkg.Type`: the whole names the last part; a type qualifier is a use too
+        fqn = self.resolve_type(n)
+        last = n.named_children[-1] if n.named_children else n
+        if fqn is not None:
+            self.ref_to_type(holder, last, fqn, kind)
+        else:
+            self.ctx.graph.ref_miss(not _t(src, n)[:1].isupper())
+        q = n.named_children[0] if n.named_children else None
+        if q is not None and q.type in ("type_identifier", "scoped_type_identifier"):
+            qf = self.resolve_type(q)
+            if qf is not None:
+                self.ref_to_type(holder, q if q.type == "type_identifier" else q.named_children[-1], qf, "type_ref")
+
+    def ref_annotation(self, n: Node, holder: str) -> None:
+        nm = n.child_by_field_name("name")
+        if nm is None:
+            return
+        text = _dotted(self.src, nm)
+        fqn = text if text in self.ctx.types else self.resolve_name(text.rsplit(".", 1)[-1]) if "." not in text else None
+        last = nm.named_children[-1] if nm.type == "scoped_identifier" and nm.named_children else nm
+        if fqn is not None:
+            self.ref_to_type(holder, last, fqn, "type_ref")
+        else:
+            self.ref_miss_type(text.rsplit(".", 1)[-1])
+
+    def ref_static_owner(self, obj: Node, env: "_Scope", holder: str) -> None:
+        """`Foo.bar()`, `Foo.CONST`, `Outer.Inner.m()`: the object names a type."""
+        fqn = self.as_type(obj, env)
+        if fqn is None:
+            return
+        node = obj if obj.type == "identifier" else obj.child_by_field_name("field")
+        self.ref_to_type(holder, node, fqn, "type_ref")
+
+    def m_target(self, m: _M, ctor: bool = False):
+        owner = self.ctx.types[m.owner]
+        return owner.rel, f"{self.type_qual(owner)}.{'<init>' if ctor else m.name}", m.line
+
+    def ref_mref(self, n: Node, env: "_Scope", holder: str) -> None:
+        """A method reference `Type::m`, `expr::m`, `this::m`, `super::m`, `Type::new`: a function used as a value."""
+        kids = [c for c in n.children if c.type != "::"]
+        if len(kids) < 2:
+            return
+        recv, name_n = kids[0], kids[-1]
+        graph = self.ctx.graph
+        ty = None
+        rt = recv.type
+        if rt == "this":
+            cur = self.chain[-1] if self.chain else None
+            ty = cur.fqn if cur is not None and cur.kind != "anon" else None
+        elif rt == "super":
+            cur = self.chain[-1] if self.chain else None
+            if cur is not None and cur.kind != "anon" and cur.superclass is not None:
+                sc = [x for x in self.supers(cur) if self.ctx.types[x].kind in ("class", "enum", "record")]
+                ty = sc[0] if len(sc) == 1 else None
+        elif rt in ("type_identifier", "scoped_type_identifier", "generic_type"):
+            ty = self.resolve_type(recv)
+        elif rt in ("identifier", "field_access"):
+            ty = self.as_type(recv, env)
+            if ty is not None:
+                self.ref_static_owner(recv, env, holder)
+            else:
+                ty = self.type_of(recv, env)
+        else:
+            ty = self.type_of(recv, env)
+        if ty is None or ty.startswith("prim:") or ty not in self.ctx.types:
+            graph.ref_miss(ty is not None)
+            return
+        if name_n.type == "new":
+            ctors = self.ctx.types[ty].ctors
+            if len(ctors) == 1:
+                self.ref_out(holder, name_n, *self.m_target(ctors[0], True), "value_ref")
+            elif ctors:
+                graph.ref_miss(False)
+            return
+        name = _t(self.src, name_n)
+        own = self.ctx.types[ty].methods.get(name)        # the nearest declaration wins over the ones it overrides
+        cands = {(m.owner, m.line): m for m in (own if own else self.collect_methods(ty, name))}
+        if len(cands) == 1:
+            self.ref_out(holder, name_n, *self.m_target(next(iter(cands.values()))), "value_ref")
+        else:
+            graph.ref_miss(not cands and self.has_unknown_super(self.ctx.types[ty]))
+
     # ---------- walk ----------
     def visit_type(self, node: Node, outer: _Type | None, env: "_Scope") -> None:
         nm = node.child_by_field_name("name")
@@ -758,9 +906,22 @@ class _Walker:
         if t is None:
             return
         self.chain.append(t)
-        body = node.child_by_field_name("body")
+        holder = self.type_qual(t)
+        self.skip_hier = True       # supertypes resolve before the type's own hierarchy is known
+        sc = node.child_by_field_name("superclass")
+        self.ref_walk(sc, env, holder, "inherits")
+        self.ref_walk(node.child_by_field_name("interfaces"), env, holder, "inherits")
+        for c in node.children:
+            if c.type == "extends_interfaces":
+                self.ref_walk(c, env, holder, "inherits")
+        self.skip_hier = False
+        for c in node.children:
+            if c.type == "modifiers":
+                self.ref_walk(c, env, holder)
+        self.ref_walk(node.child_by_field_name("type_parameters"), env, holder)
         if node.type == "record_declaration":
-            pass
+            self.ref_walk(node.child_by_field_name("parameters"), env, holder)
+        body = node.child_by_field_name("body")
         for c in (body.children if body is not None else []):
             self.visit_member(c, t, env)
         self.chain.pop()
@@ -792,10 +953,21 @@ class _Walker:
             self.bind_params(m, inner)
             body = m.child_by_field_name("body")
             caller = f"{t.fqn[len(t.file.pkg) + 1:] if t.file.pkg else t.fqn}.{nm}"
+            for c in m.children:
+                if c.type in ("modifiers", "throws"):
+                    self.ref_walk(c, env, caller)
+            for key in ("type_parameters", "type", "parameters"):
+                self.ref_walk(m.child_by_field_name(key), env, caller)
             if body is not None:
                 self.visit(body, inner, caller)
             self.tp_stack.pop()
         elif m.type == "field_declaration":
+            first = next((d for d in m.children if d.type == "variable_declarator"), None)
+            fholder = f"{t.name}.{_t(self.src, first.child_by_field_name('name'))}" if first is not None else t.name
+            for c in m.children:
+                if c.type == "modifiers":
+                    self.ref_walk(c, env, fholder)
+            self.ref_walk(m.child_by_field_name("type"), env, fholder)
             for d in m.children:
                 if d.type == "variable_declarator":
                     v = d.child_by_field_name("value")
@@ -850,6 +1022,17 @@ class _Walker:
     def visit(self, n: Node, env: "_Scope", caller: str) -> None:
         t = n.type
         src = self.src
+        if t in ("type_identifier", "scoped_type_identifier"):
+            self.ref_type(n, env, caller)
+            return
+        if t in ("annotation", "marker_annotation"):
+            self.ref_annotation(n, caller)
+        elif t == "method_reference":
+            self.ref_mref(n, env, caller)
+        elif t in ("method_invocation", "field_access"):
+            obj = n.child_by_field_name("object")
+            if obj is not None and obj.type in ("identifier", "field_access"):
+                self.ref_static_owner(obj, env, caller)
         if t in ("block", "constructor_body", "for_statement", "enhanced_for_statement", "switch_block", "catch_clause", "try_with_resources_statement", "switch_expression", "switch_block_statement_group"):
             env = env.child()
         if t == "lambda_expression":
@@ -857,6 +1040,8 @@ class _Walker:
             p = n.child_by_field_name("parameters")
             if p is not None:
                 for x in ([p] if p.type == "identifier" else p.named_children):
+                    if x.type == "formal_parameter":
+                        self.ref_walk(x.child_by_field_name("type"), env, caller)
                     ident = x if x.type == "identifier" else x.child_by_field_name("name")
                     if ident is not None:
                         env.vars[_t(src, ident)] = self.local_type(x.child_by_field_name("type")) if x.type == "formal_parameter" else None
@@ -866,6 +1051,8 @@ class _Walker:
             return
         if t == "local_variable_declaration":
             ty = n.child_by_field_name("type")
+            if ty is not None and not (ty.type == "type_identifier" and _t(src, ty) == "var"):
+                self.ref_walk(ty, env, caller)
             for d in n.children:
                 if d.type != "variable_declarator":
                     continue
@@ -883,6 +1070,8 @@ class _Walker:
             if val is not None:
                 self.visit(val, env, caller)
             ty = n.child_by_field_name("type")
+            if ty is not None and _t(src, ty) != "var":
+                self.ref_walk(ty, env, caller)
             env.vars[_t(src, n.child_by_field_name("name"))] = None if (ty is not None and _t(src, ty) == "var") else self.local_type(ty)
             body = n.child_by_field_name("body")
             if body is not None:
@@ -905,6 +1094,13 @@ class _Walker:
                 env.vars[_t(src, nm)] = self.local_type(right)
         if t == "object_creation_expression":
             body = next((c for c in n.children if c.type == "class_body"), None)
+            ty = n.child_by_field_name("type")
+            if body is not None:
+                self.ref_walk(ty, env, caller, "inherits")     # an anonymous class extends the named type
+            elif ty is not None and ty.type == "generic_type":
+                for c in ty.named_children:                    # `new X<A, B>()`: X is the constructor call; A, B are references
+                    if c.type == "type_arguments":
+                        self.ref_walk(c, env, caller)
             args = n.child_by_field_name("arguments")
             if args is not None:
                 self.visit(args, env, caller)
