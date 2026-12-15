@@ -155,6 +155,8 @@ section. Computing them from the index and dropping them from `air.json` are ste
 
 ## Before and after benchmark (index against `air.json`)
 
+<!-- cspell:ignore nemotron -->
+
 Scripts and raw runs are in `docs/code-graph-2026-12-14/bench/`. Arm "before" is the same code with
 `ALETHEORE_NO_CODE_GRAPH_READS=1` (every tool reads `air.json` the old way); arm "after" uses the index. The agent
 runs use OpenCode with its shell and file tools off, so the Aletheore MCP tools are its only route; model
