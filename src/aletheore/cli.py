@@ -690,6 +690,7 @@ def _scan(
     check_joern: bool | None = None,
     edit_gitignore: bool = True,
     progress: Callable[[str], None] | None = None,
+    check_infrastructure: bool | None = None,
 ) -> tuple[int, dict, Path]:
     repo = Path(repo_path).resolve()
     (
@@ -709,6 +710,7 @@ def _scan(
     # for a capability that's rarely even installed would be more
     # annoying than useful. Plain opt-in flag only.
     resolved_joern = resolved_static_analysis and bool(check_joern)
+    resolved_infrastructure = resolved_static_analysis and bool(check_infrastructure)
 
     if repo.is_dir():
         # A read-only folder fails here, in a second, instead of after the scan.
@@ -731,6 +733,7 @@ def _scan(
             check_static_analysis=resolved_static_analysis,
             run_bearer=resolved_bearer,
             run_joern=resolved_joern,
+            run_infrastructure=resolved_infrastructure,
             progress=progress or _make_progress_printer(),
             edit_gitignore=edit_gitignore,
         )
@@ -769,6 +772,7 @@ def _audit(
     check_static_analysis: bool | None = None,
     check_bearer: bool | None = None,
     check_joern: bool | None = None,
+    check_infrastructure: bool | None = None,
 ) -> int:
     if forced_agent is not None:
         # Fail before the (slow) scan, not after it: a mistyped or missing agent
@@ -787,6 +791,7 @@ def _audit(
     scan_exit_code, _evidence, evidence_path = _scan(
         repo_path, check_vulnerabilities, scan_git_history, check_licenses, map_endpoints, map_schema,
         check_static_analysis, check_bearer, check_joern,
+        check_infrastructure=check_infrastructure,
     )
     if scan_exit_code != 0:
         return scan_exit_code
@@ -856,6 +861,7 @@ def _managed_audit(
     check_static_analysis: bool | None = None,
     check_bearer: bool | None = None,
     check_joern: bool | None = None,
+    check_infrastructure: bool | None = None,
 ) -> int:
     resolved_token = token or get_api_key(
         "ALETHEORE_API_TOKEN", "aletheore-managed-audit", disclosure=HOSTED_EMBEDDINGS_DISCLOSURE
@@ -874,6 +880,7 @@ def _managed_audit(
         check_static_analysis,
         check_bearer,
         check_joern,
+        check_infrastructure=check_infrastructure,
     )
     if scan_exit_code != 0:
         return scan_exit_code
@@ -2851,6 +2858,11 @@ def audit(
         "analysis - opt-in, off by default with no prompt: requires Joern installed "
         "separately, and a CPG build is real per-scan JVM/parsing cost",
     ),
+    check_infrastructure: Optional[bool] = typer.Option(
+        None,
+        "--check-infrastructure/--no-check-infrastructure",
+        help="include deeper local infrastructure policy checks in static analysis (opt-in)",
+    ),
 ) -> None:
     path = _resolve_path(path, path_option)
     _checked_dir(path)
@@ -2873,6 +2885,7 @@ def audit(
                 check_static_analysis,
                 check_bearer,
                 check_joern,
+                check_infrastructure,
             )
         )
     if token is not None:
@@ -2882,6 +2895,7 @@ def audit(
     exit_code = _audit(
         path, agent, check_vulnerabilities, scan_git_history, check_licenses, map_endpoints, map_schema,
         check_static_analysis, check_bearer, check_joern,
+        check_infrastructure,
     )
     if exit_code == 0:
         _stderr_console.print(_free_pr_review_nudge())
@@ -2942,6 +2956,11 @@ def scan(
         "analysis - opt-in, off by default with no prompt: requires Joern installed "
         "separately, and a CPG build is real per-scan JVM/parsing cost",
     ),
+    check_infrastructure: Optional[bool] = typer.Option(
+        None,
+        "--check-infrastructure/--no-check-infrastructure",
+        help="include deeper local infrastructure policy checks in static analysis (opt-in)",
+    ),
     explain_network: bool = typer.Option(
         False, "--explain-network",
         help="show potential network traffic for the resolved scan settings, then exit without scanning",
@@ -2977,6 +2996,7 @@ def scan(
     exit_code, _evidence, _evidence_path = _scan(
         path, check_vulnerabilities, scan_git_history, check_licenses, map_endpoints, map_schema,
         check_static_analysis, check_bearer, check_joern,
+        check_infrastructure=check_infrastructure,
     )
     if exit_code == 0:
         _stderr_console.print(_free_pr_review_nudge())
