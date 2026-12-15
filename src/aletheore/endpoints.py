@@ -6,6 +6,7 @@ from tree_sitter import Node, Parser
 
 from aletheore.route_rules import RULES, applicable_rules, extract_with_rules
 from aletheore.contract_routes import extract_openapi_routes, is_contract_file, parse_contract_document
+from aletheore.api_protocols import extract_proto_rpc_operations, extract_graphql_operations
 from aletheore.convention_routes import (extract_cakephp_routes, extract_hyperf_routes, extract_thinkphp_routes, extract_vapor_route_table,
                                          extract_yii2_routes)
 from aletheore.more_text_routes import _BY_SUFFIX as _MORE_ROUTE_SUFFIXES, extract_more_routes, volt_routes, yesod_routes, zotonic_routes
@@ -6811,6 +6812,7 @@ def map_api_endpoints(
             and rel_path in unchanged_endpoints
             and rel_path not in cross_file_mount_defining_files
             and not is_contract_file(path.name)
+            and path.suffix.lower() not in {".proto", ".graphql", ".graphqls", ".gql"}
             # a SvelteKit or Nuxt route also depends on package.json, which the file's own hash does not cover
             and not _SVELTEKIT_SERVER.search(rel_path)
             and not _NUXT_SERVER.search(rel_path)
@@ -7090,6 +7092,24 @@ def map_api_endpoints(
             if source is None:
                 continue
             endpoints.extend(extract_openapi_routes(source.decode(errors="replace"), rel_path, load_contract_reference))
+        elif suffix.lower() in {".graphql", ".graphqls", ".gql"}:
+            try:
+                if path.stat().st_size > 4_000_000:
+                    continue
+            except OSError:
+                continue
+            source = read_bytes_or_none(path)
+            if source is not None and len(source) <= 4_000_000:
+                endpoints.extend(extract_graphql_operations(source.decode(errors="replace"), rel_path))
+        elif suffix.lower() == ".proto":
+            try:
+                if path.stat().st_size > 4_000_000:
+                    continue
+            except OSError:
+                continue
+            source = read_bytes_or_none(path)
+            if source is not None and len(source) <= 4_000_000:
+                endpoints.extend(extract_proto_rpc_operations(source.decode(errors="replace"), rel_path))
         elif (path.name == "routes" and path.parent.name == "config") or suffix == ".yesodroutes":
             source = read_bytes_or_none(path)
             if source is None:
