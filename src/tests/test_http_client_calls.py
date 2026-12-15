@@ -204,6 +204,26 @@ api.get('/users/7');
     assert 'private.example' not in str(result)
 
 
+def test_rust_surf_and_isahc_direct_verbs_match_routes(tmp_path):
+    (tmp_path / 'client.rs').write_text('''async fn load(dynamic_url: &str) {
+    surf::get("https://private.example/api/users/7").await;
+    isahc::post_async("/api/users").await;
+    surf::delete(dynamic_url).await;
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1), ep('POST', '/api/users', 'api.py', 2),
+    ]})
+    assert {(call['method'], call['path']) for call in result['calls']} == {
+        ('GET', '/api/users/7'), ('POST', '/api/users'),
+    }
+    assert {(link['method'], link['endpoint_path']) for link in result['matches']} == {
+        ('GET', '/api/users/{id}'), ('POST', '/api/users'),
+    }
+    assert [item['reason'] for item in result['coverage']['unresolved_calls']] == ['dynamic or unsupported URL']
+    assert 'private.example' not in str(result)
+
+
 def test_python_client_resolves_literal_urls_from_structured_repo_config(tmp_path):
     (tmp_path / 'settings.yaml').write_text('''service:
   apiBaseUrl: "https://private.example/api"

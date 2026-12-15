@@ -1657,43 +1657,54 @@ def _extended_client(node, source, language, bindings, external_constants=None):
     method, arg, name = None, None, ''
     if language == 'rust' and node.type == 'call_expression':
         name = _text(node.child_by_field_name('function'), source)
-        ureq = re.fullmatch(r'ureq::(get|post|put|patch|delete|head|options|request)', name)
-        if ureq:
+        common_rust_client = re.fullmatch(r'(surf|isahc)::(get|post|put|patch|delete|head|options)(?:_async)?', name)
+        if common_rust_client:
+            method = common_rust_client.group(2).upper()
             args = node.child_by_field_name('arguments')
             values = args.named_children if args else []
-            if ureq.group(1) == 'request':
-                method_value = _literal(values[0], source) if values else None
-                method = method_value.upper() if method_value else None
-                arg = values[1] if len(values) > 1 else None
-            else:
-                method = ureq.group(1).upper()
-                arg = values[0] if values else None
-            name = 'ureq::' + ureq.group(1)
-        elif name != 'reqwest::get':
-            function = node.child_by_field_name('function')
-            if function is None or function.type != 'field_expression':
-                return None
-            receiver = function.child_by_field_name('value')
-            verb = _text(function.child_by_field_name('field'), source)
-            direct = receiver is not None and receiver.type == 'call_expression' and _text(receiver.child_by_field_name('function'), source) in (bindings or {}).get('constructors', set())
-            if verb not in {'get', 'post', 'put', 'patch', 'delete', 'head', 'request'} or not (direct or _text(receiver, source) in (bindings or {}).get('clients', set())):
-                return None
-            if verb == 'request':
+            arg = values[0] if values else None
+            name = common_rust_client.group(1) + '::' + common_rust_client.group(2)
+        elif name == 'reqwest::get':
+            method = 'GET'
+            args = node.child_by_field_name('arguments')
+            values = args.named_children if args else []
+            arg = values[0] if values else None
+        else:
+            ureq = re.fullmatch(r'ureq::(get|post|put|patch|delete|head|options|request)', name)
+            if ureq:
                 args = node.child_by_field_name('arguments')
                 values = args.named_children if args else []
-                method_text = _text(values[0], source) if values else ''
-                match = re.fullmatch(r'(?:reqwest::)?(?:http::)?Method::(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)', method_text)
-                if not match:
-                    return {'reason': 'dynamic or unsupported method'}
-                method = match.group(1)
+                if ureq.group(1) == 'request':
+                    method_value = _literal(values[0], source) if values else None
+                    method = method_value.upper() if method_value else None
+                    arg = values[1] if len(values) > 1 else None
+                else:
+                    method = ureq.group(1).upper()
+                    arg = values[0] if values else None
+                name = 'ureq::' + ureq.group(1)
             else:
-                method = verb.upper()
-        else:
-            method = 'GET'
-        if not ureq:
-            args = node.child_by_field_name('arguments')
-            index = 1 if name.endswith('.request') else 0
-            arg = args.named_children[index] if args and len(args.named_children) > index else None
+                function = node.child_by_field_name('function')
+                if function is None or function.type != 'field_expression':
+                    return None
+                receiver = function.child_by_field_name('value')
+                verb = _text(function.child_by_field_name('field'), source)
+                direct = receiver is not None and receiver.type == 'call_expression' and _text(receiver.child_by_field_name('function'), source) in (bindings or {}).get('constructors', set())
+                if verb not in {'get', 'post', 'put', 'patch', 'delete', 'head', 'request'} or not (direct or _text(receiver, source) in (bindings or {}).get('clients', set())):
+                    return None
+                if verb == 'request':
+                    args = node.child_by_field_name('arguments')
+                    values = args.named_children if args else []
+                    method_text = _text(values[0], source) if values else ''
+                    match = re.fullmatch(r'(?:reqwest::)?(?:http::)?Method::(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)', method_text)
+                    if not match:
+                        return {'reason': 'dynamic or unsupported method'}
+                    method = match.group(1)
+                else:
+                    method = verb.upper()
+                args = node.child_by_field_name('arguments')
+                values = args.named_children if args else []
+                index = 1 if verb == 'request' else 0
+                arg = values[index] if len(values) > index else None
     elif language == 'ruby' and node.type == 'call':
         receiver = _text(node.child_by_field_name('receiver'), source)
         verb = _text(node.child_by_field_name('method'), source)
@@ -2341,7 +2352,7 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
         external_constants = cross_file_constants.get(rel, {})
         # These grammars cannot yield our supported patterns without the
         # corresponding marker. Avoid parsing unrelated large source trees.
-        markers = {'c': b'curl_easy_setopt', 'cpp': (b'curl_easy_setopt', b'httplib', b'cpr::'), 'rust': (b'reqwest', b'ureq'),
+        markers = {'c': b'curl_easy_setopt', 'cpp': (b'curl_easy_setopt', b'httplib', b'cpr::'), 'rust': (b'reqwest', b'ureq', b'surf::', b'isahc::'),
                    'php': (b'Http', b'GuzzleHttp'), 'csharp': (b'HttpClient', b'RestClient', b'RestRequest'), 'java': (b'HttpRequest', b'RestTemplate', b'WebClient', b'RestClient', b'FeignClient', b'retrofit', b'HttpExchange', b'web.service.annotation', b'OkHttpClient', b'okhttp3', b'org.apache.http', b'org.apache.hc'),
                    'kotlin': (b'io.ktor.client', b'OkHttpClient', b'okhttp3'), 'swift': (b'URLSession', b'Alamofire'),
                    'ruby': (b'Net::HTTP', b'RestClient', b'HTTP.', b'Faraday', b'HTTParty'),
