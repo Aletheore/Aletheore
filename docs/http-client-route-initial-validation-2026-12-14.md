@@ -61,3 +61,9 @@ After these additions, the scoped endpoint, HTTP client, runtime-route, query, m
 ## Final focused regression audit
 
 On 2026-12-15, the expanded focused route-intelligence selection passed 883 tests across endpoint extraction and framework rules, Rails and Frappe routing, HTTP clients, runtime-route evidence, query/map integration, service graphs, AIR schema, and the HTTP client MCP tool. The audit added compatibility coverage for repositories without OpenAPI contracts, preserved incomplete status when local OpenAPI references cannot be resolved, and corrected Mongoose `#` and `*` wildcard normalization to distinguish catch-all paths from one-segment parameters. This is a focused selection, not a full-repository green run.
+
+## Cross-service follow-up
+
+The later expansion added local AsyncAPI 2.x and 3.x channel operations as event-contract evidence. Exact protocol, direction and destination matches produce separate contract-to-code candidates; exact producer/consumer destinations across supplied repository scans produce event edges in `service-graph`. These remain static candidates, with ambiguity retained when multiple target repositories subscribe to the same destination. Backstage catalog declarations also contribute explicit cross-repository dependency edges. None of these records are merged into HTTP route matches or represented as proof of runtime communication.
+
+The HTTP client and event-site extractors currently use the same 28 scanner-recognized source extensions across 13 language families. A parity check on the current branch confirmed both extension sets are equal. Focused manual checks covered AsyncAPI 2.x/3.x parsing, channel-to-code links, cross-repository event edges, ambiguity and AIR schema validation. A full scan was unavailable in that checkout because `tree_sitter_hcl` was not installed; the focused checks are not a substitute for a full-suite or representative real-repository recall result.

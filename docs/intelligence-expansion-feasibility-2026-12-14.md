@@ -1,6 +1,6 @@
 # Intelligence expansion: what is possible for Aletheore
 
-Date: 2026-12-14. Status: research note, nothing built. Source: a pasted idea list (five gaps, about 50 upstream repos).
+Date: 2026-12-14. Originally a feasibility note; implementation status updated 2026-12-15. Source: a pasted idea list (five gaps, about 50 upstream repos).
 
 ## How this was produced, and what is not verified
 
@@ -172,6 +172,27 @@ the shipped binary.
 Not checked: Joern frontends' per-language maturity, whether each tool's SARIF or JSON output covers what we need, and any
 trademark constraint. Hosted use of any of these on untrusted repos is a separate sandbox question (see the SCIP design's
 non-goal on running target builds on our servers).
+
+## Implementation status (2026-12-15)
+
+The original ranking and open questions below describe the research state on `origin/master`; they are superseded by the
+implementation and decisions recorded here. The user directed that multi-repository mapping be in scope, that the new
+analysis work by default, and that it ship as Aletheore without third-party product naming. All ten ranked items have now
+been implemented on `research/intelligence-expansion`; none remains queued as a deferred feature.
+
+| Area | Implemented behavior | Evidence boundary |
+|---|---|---|
+| Runtime | Separate observed span-to-span call edges and exception events; persisted trace evidence and query/impact integration. | Only supplied trace data is represented; absence does not imply dead code or an unobserved edge. |
+| HTTP and service mapping | Default static clients and route candidates across all 13 scanner grammar families; OpenAPI/Swagger contract drift; AsyncAPI 2.x/3.x send/receive operations; Pact; GraphQL and Protocol Buffer operations; local service catalog and cross-repository HTTP, event and catalog-declaration edges. | Candidate relationships preserve source type and confidence. Dynamic configuration, external refs and runtime service identity are not guessed. |
+| Data flow | SARIF path import plus opt-in Joern Go source-to-sink paths. | Joern's current source/sink catalog is narrow; this checkout has no Joern binary, so live analysis was not verified here. |
+| Configuration and infrastructure | Static environment reads and deployment declarations, name joins, Terraform resource references, and local opt-in infrastructure policy findings. | Effective runtime values, credentials and cloud state are not resolved. |
+| Intent and language wiring | Blame-grounded symbol intent with ADR and issue/PR references; Kotlin Koin/Hilt and Swift property-wrapper dependency resolution improvements. | Commit text and declarations are evidence, not proof that a workaround remains necessary or a dependency is exercised at runtime. |
+
+The HTTP client grammar table is kept in parity with the repository scanner's 13 language families, including their source
+extensions. Focused checks covered AsyncAPI 2.x/3.x extraction, contract-to-code matching, cross-repository event matching,
+catalog edges and AIR schema compatibility. A full default repository scan could not be run in this checkout because
+`tree_sitter_hcl` is unavailable; no complete-suite result is claimed. These limits are reported in evidence coverage and
+do not represent postponed implementation tasks.
 
 ## Evidence model (agree with the paste, extend what exists)
 
