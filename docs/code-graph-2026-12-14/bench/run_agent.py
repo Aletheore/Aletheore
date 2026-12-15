@@ -3,7 +3,7 @@
 usage: run_agent.py OUT.jsonl REPS [task-id-filter]
 One record per run: wall seconds, answer text, tool calls from the timing proxy, tokens from `opencode export`.
 """
-import json, os, re, subprocess, sys, time
+import json, os, re, subprocess, sys, time  # nosec B404 - benchmark script
 from pathlib import Path
 
 S = "/private/tmp/claude-501/s/193838886750/scratchpad"
@@ -27,7 +27,7 @@ PROMPT = ("You can only use the aletheore_* tools (no shell, no file reading). {
 
 def tokens(session_id):
     try:
-        d = json.loads(subprocess.run(["opencode", "export", session_id], capture_output=True, text=True, timeout=60, env=env_base).stdout)
+        d = json.loads(subprocess.run(["opencode", "export", session_id], capture_output=True, text=True, timeout=60, env=env_base).stdout)  # nosec B603 B607 - benchmark script, fixed arguments
     except Exception:
         return None
     tot = {"input": 0, "output": 0, "reasoning": 0, "cache_read": 0, "cost": 0.0}
@@ -57,7 +57,7 @@ for t, arm, rep in order:
     env = dict(env_base, OPENCODE_CONFIG_CONTENT=cfg.config(repo, arm, log))
     t0 = time.perf_counter()
     try:
-        p = subprocess.run(["opencode", "run", "--pure", "--print-logs", "--log-level", "INFO", "-m", f"openrouter/{cfg.MODEL}",
+        p = subprocess.run(["opencode", "run", "--pure", "--print-logs", "--log-level", "INFO", "-m", f"openrouter/{cfg.MODEL}",  # nosec B603 B607 - benchmark script, fixed arguments
                             PROMPT.format(q=t["q"])], cwd=repo, env=env, capture_output=True, text=True, timeout=240, stdin=subprocess.DEVNULL)
         txt, err, rc = p.stdout, p.stderr, p.returncode
     except subprocess.TimeoutExpired as e:
