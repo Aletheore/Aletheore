@@ -949,6 +949,18 @@ What it reads: OTLP JSON, as written by the OpenTelemetry file exporter (one exp
 server spans, with either the older (`http.method`, `http.target`) or the stable (`http.request.method`, `url.path`)
 attribute names. What it does not read: Jaeger, Zipkin, length-delimited protobuf streams, metrics, logs, and non-HTTP server spans. A malformed protobuf file is reported as unreadable, never partly read. For spans with parent/child IDs and resolvable `code.*` attributes, the stored trace view also reports `OBSERVED_CALLS` edges separately from static call-graph edges. `query observed` shows these edges and exception summaries; `change_impact` includes observed edges touching affected symbols. Exception summaries retain exception type names only; messages and stack traces are discarded. Spans without a unique in-export parent or resolvable symbols remain visible in observed-edge coverage rather than being guessed.
 
+### `aletheore ingest-sarif <report> [--path <repo>]` and `aletheore query-dataflow [file[:line]]`
+
+Import source-to-sink paths from a local SARIF 2.1.0 report, then inspect the stored paths without running the producing scanner:
+
+```bash
+aletheore ingest-sarif results.sarif --path .
+aletheore query-dataflow --path .
+aletheore query-dataflow src/handlers.py --path .
+```
+
+Paths with at least two in-repository locations are stored in `.aletheore/dataflow.json` as source, intermediate hops, and sink, with rule and tool attribution. Absolute paths outside the repository and malformed locations are excluded. Import is bounded to 64 MiB, 100,000 findings, and 2,000 locations per flow. This reads SARIF output only; it does not launch or bundle analysis tools.
+
 Instead of files, `aletheore ingest-traces --listen 4318` receives OTLP/HTTP traces (`POST /v1/traces`, JSON or protobuf, gzip accepted)
 and saves them every few seconds and on exit (ctrl-c or `kill`); point an exporter at it with
 `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318`. It binds to the loopback interface and has no authentication, so keep it there: `--host` can
