@@ -69,7 +69,7 @@ def test_scan_explicit_coverage_overrides_auto_report_and_produces_valid_air(
 
     assert result.exit_code == 0, result.output
     assert "Coverage report: explicit" in result.output
-    assert "custom/report.xml" in result.output
+    assert "custom/report.xml" in "".join(result.output.split()).replace("\\", "/")  # wrapped lines, Windows separators
     evidence = json.loads((tmp_path / ".aletheore" / "air.json").read_text())
     assert evidence["aletheore_version"] == EVIDENCE_VERSION
     assert evidence["coverage"]["format"] == "cobertura"
@@ -87,7 +87,7 @@ def test_scan_auto_selects_conventional_report_and_reports_selection(tmp_path, m
     output = " ".join(result.output.split())
     compact_output = "".join(output.split())
     assert "Coverage report: auto-detected" in output
-    assert "coverage/lcov.info" in compact_output
+    assert "coverage/lcov.info" in compact_output.replace("\\", "/")
     evidence = json.loads((tmp_path / ".aletheore" / "air.json").read_text())
     assert evidence["coverage"]["format"] == "lcov"
     assert evidence["coverage"]["totals"] == {
@@ -154,3 +154,25 @@ def test_malformed_explicit_report_fails_before_writing_evidence(tmp_path, monke
     assert result.exit_code == 1
     assert "malformed or truncated JSON" in " ".join(result.output.split())
     assert not (tmp_path / ".aletheore" / "air.json").exists()
+
+
+def test_a_bad_auto_detected_report_does_not_block_the_scan(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "lcov.info").write_text("SF:a.py\nDA:1,1\nLF:5\nLH:5\nend_of_record\n", encoding="utf-8")  # totals disagree
+    _stub_scan(monkeypatch, repo)
+    result = runner.invoke(cli.app, ["scan", str(repo), "--yes", "--no-check-vulnerabilities", "--no-scan-git-history",
+                                     "--no-check-licenses", "--no-map-endpoints", "--no-map-schema", "--no-check-static-analysis"])
+    assert result.exit_code == 0
+    assert "could not be used" in result.output and "coverage evidence omitted" in result.output
+
+
+def test_a_bad_explicit_report_still_fails_the_scan(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "custom.info").write_text("SF:a.py\nDA:1,1\nLF:5\nLH:5\nend_of_record\n", encoding="utf-8")
+    _stub_scan(monkeypatch, repo)
+    result = runner.invoke(cli.app, ["scan", str(repo), "--yes", "--coverage", "custom.info", "--no-check-vulnerabilities",
+                                     "--no-scan-git-history", "--no-check-licenses", "--no-map-endpoints", "--no-map-schema",
+                                     "--no-check-static-analysis"])
+    assert result.exit_code == 1

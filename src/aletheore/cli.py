@@ -804,8 +804,15 @@ def _coverage_evidence_for_scan(repo: Path, explicit_path: str | None) -> dict |
         _stderr_console.print(
             _markup("Coverage report: other conventional reports not used: {}", ignored)
         )
-    report = parse_coverage_report(path, report_format, repo)
-    return coverage_report_to_evidence(report, path, repo)
+    try:
+        report = parse_coverage_report(path, report_format, repo)
+        return coverage_report_to_evidence(report, path, repo)
+    except (CoverageReportError, OSError, ValueError) as exc:
+        if selection == "explicit":
+            raise  # the user named this file: say what is wrong with it
+        # a report found by convention may be stale, partial or planted in a checkout: it must never block the scan
+        _stderr_console.print(_markup("Coverage report: {} could not be used ({}); coverage evidence omitted.", path, exc))
+        return None
 
 
 def _audit(
