@@ -16,6 +16,8 @@ _CLIENT_MARKER = re.compile(r"grpc|protobuf|tonic|proto\.[A-Za-z_]*Client|\b(?:s
 _GRAPHQL_SUFFIXES = {".graphql", ".graphqls", ".gql"}
 _GRAPHQL_TAG = re.compile(r"\b(?:gql|graphql)\s*`([^`]*)`", re.S)
 _GRAPHQL_CALL = re.compile(r"\b(?:gql|graphql)\s*\(\s*(\"\"\"[\s\S]*?\"\"\"|'''[\s\S]*?'''|\"[^\"\\\\]*\"|'[^'\\\\]*')\s*\)", re.S)
+_GRAPHQL_IMPORT = re.compile(r'''(?m)^\s*#\s*import\s+["']([^"']+)["']''')
+_MAX_GRAPHQL_IMPORTS = 256
 
 
 def _canonical(name: str) -> str:
@@ -144,11 +146,10 @@ def _graphql_root_selection(tokens, opening: int, closing: int):
     return fields, spreads
 
 
-def _graphql_fields(document: str) -> list[tuple[str, str, int]]:
-    """Return root selection fields as (operation type, field, line)."""
+def _graphql_fragment_definitions(document: str):
     tokens = _tokens(document)
     if len(tokens) > 500_000:
-        return []
+        return {}
     fragments = {}
     for fragment_index, token in enumerate(tokens):
         if token[0] != "fragment":
@@ -160,6 +161,16 @@ def _graphql_fields(document: str) -> list[tuple[str, str, int]]:
             continue
         fields, spreads = _graphql_root_selection(tokens, opening, closing)
         fragments[tokens[fragment_index + 1][0]] = (fields, spreads)
+    return fragments
+
+
+def _graphql_fields(document: str, imported_fragments=None) -> list[tuple[str, str, int]]:
+    """Return root selection fields, expanding local and explicitly imported fragments."""
+    tokens = _tokens(document)
+    if len(tokens) > 500_000:
+        return []
+    fragments = dict(imported_fragments or {})
+    fragments.update(_graphql_fragment_definitions(document))
     result = []
     index = 0
     while index < len(tokens):
@@ -236,9 +247,50 @@ def map_graphql_clients(repo: Path, endpoints: dict, ignored_paths=None) -> dict
         field = handler.rsplit(".", 1)[-1]
         by_field.setdefault(((endpoint.get("method") or "QUERY").upper(), field), []).append(endpoint)
 
-    calls, links, skipped = [], [], []
+    calls, links, skipped, unresolved_imports = [], [], [], []
     documents_seen, operations_seen, truncated = 0, 0, False
-    for path in _iter_source_files(repo, ignored_paths):
+    source_files = list(_iter_source_files(repo, ignored_paths))
+    graphql_sources = {}
+    for candidate in source_files:
+        if candidate.suffix.casefold() not in _GRAPHQL_SUFFIXES:
+            continue
+        rel = candidate.relative_to(repo).as_posix()
+        try:
+            if candidate.stat().st_size <= _MAX_BYTES:
+                data = read_bytes_or_none(candidate)
+                if data is not None:
+                    graphql_sources[rel] = data.decode("utf-8", "replace")
+        except OSError:
+            pass
+
+    source_set = set(graphql_sources)
+
+    def imported_fragments(relative, visiting=frozenset(), budget=None):
+        budget = [0] if budget is None else budget
+        fragments = {}
+        text = graphql_sources.get(relative, "")
+        for reference in _GRAPHQL_IMPORT.findall(text):
+            if reference.startswith(("/", "\\")) or "\\" in reference:
+                unresolved_imports.append({"file": relative, "reference": reference, "reason": "import must be repository-relative"})
+                continue
+            target = (Path(relative).parent / reference).as_posix()
+            options = [target] if Path(target).suffix else [target + ext for ext in (".graphql", ".graphqls", ".gql")]
+            target = next((item for item in options if item in source_set), None)
+            if target is None:
+                unresolved_imports.append({"file": relative, "reference": reference, "reason": "imported document is missing or excluded"})
+                continue
+            if target in visiting:
+                unresolved_imports.append({"file": relative, "reference": reference, "reason": "cyclic fragment import"})
+                continue
+            budget[0] += 1
+            if budget[0] > _MAX_GRAPHQL_IMPORTS:
+                unresolved_imports.append({"file": relative, "reference": reference, "reason": "fragment import limit reached"})
+                break
+            fragments.update(imported_fragments(target, visiting | {target}, budget))
+            fragments.update(_graphql_fragment_definitions(graphql_sources[target]))
+        return fragments
+
+    for path in source_files:
         suffix = path.suffix.casefold()
         rel = path.relative_to(repo).as_posix()
         try:
@@ -254,9 +306,10 @@ def map_graphql_clients(repo: Path, endpoints: dict, ignored_paths=None) -> dict
                 skipped.append({"file": rel, "reason": "unreadable"})
             continue
         text = source.decode("utf-8", "replace")
+        imported = imported_fragments(rel, frozenset({rel})) if suffix in _GRAPHQL_SUFFIXES else {}
         for document, line_offset, source_kind in _graphql_documents(text, suffix):
             documents_seen += 1
-            for operation, field, line in _graphql_fields(document):
+            for operation, field, line in _graphql_fields(document, imported):
                 operations_seen += 1
                 targets = by_field.get((operation, field), [])
                 call = {"file": rel, "line": line + line_offset, "operation": operation, "field": field,
@@ -286,4 +339,5 @@ def map_graphql_clients(repo: Path, endpoints: dict, ignored_paths=None) -> dict
             "graphql_coverage": {"contract_operations": len(contracts), "documents_seen": documents_seen,
                                  "operations_seen": operations_seen, "truncated": truncated,
                                  "skipped_files": skipped,
-                                 "limitations": "Only checked-in GraphQL documents and static gql/graphql template tags are read; operation matches do not establish execution, resolver binding or service identity."}}
+                                 "unresolved_imports": unresolved_imports,
+                                 "limitations": "Checked-in GraphQL documents support bounded repository-relative #import fragment composition. Static gql/graphql tags and operations are read; operation matches do not establish execution, resolver binding or service identity."}}

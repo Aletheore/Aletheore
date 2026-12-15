@@ -89,3 +89,25 @@ fragment SharedFields on Query { account ...UserFields }
     assert {(call['operation'], call['field']) for call in result['graphql_calls']} == {
         ('QUERY', 'user'), ('QUERY', 'account')}
     assert {match['field'] for match in result['graphql_matches']} == {'user', 'account'}
+
+
+def test_graphql_imported_fragments_resolve_transitively_and_report_missing_imports(tmp_path):
+    schema = 'type Query { user: User account: Account }'
+    endpoints = {'checked': True, 'endpoints': extract_graphql_operations(schema, 'schema.graphql')}
+    (tmp_path / 'fragments').mkdir()
+    (tmp_path / 'client.graphql').write_text('''#import "fragments/UserFields.graphql"
+#import "missing.graphql"
+query LoadUser { ...UserFields }
+''')
+    (tmp_path / 'fragments' / 'UserFields.graphql').write_text('''#import "Shared.graphql"
+fragment UserFields on Query { user ...SharedFields }
+''')
+    (tmp_path / 'fragments' / 'Shared.graphql').write_text('fragment SharedFields on Query { account }')
+
+    result = map_graphql_clients(tmp_path, endpoints)
+
+    assert {(call['operation'], call['field']) for call in result['graphql_calls']} == {
+        ('QUERY', 'user'), ('QUERY', 'account')}
+    assert {match['field'] for match in result['graphql_matches']} == {'user', 'account'}
+    assert result['graphql_coverage']['unresolved_imports'] == [
+        {'file': 'client.graphql', 'reference': 'missing.graphql', 'reason': 'imported document is missing or excluded'}]
