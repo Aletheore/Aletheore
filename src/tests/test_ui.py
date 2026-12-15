@@ -392,7 +392,7 @@ def test_connect_submenu_passes_the_chosen_agent_and_all_means_no_target(monkeyp
     ran = []
     monkeypatch.setattr(cli, "_run_cli", lambda args: ran.append(args) or 0)
     connect = [i[0] for i in cli._MAIN_MENU].index("connect")
-    agents = len(cli._MCP_CLIENT_CONFIGS) + 2  # plus codex-cli and claude-desktop
+    agents = len(cli._MCP_CLIENT_CONFIGS) + 1 + len(cli._GLOBAL_MCP_CLIENTS)  # plus codex-cli and global clients
     # Enter on the first row must pick ONE agent (claude-code), never fan out to all of them. "All of them" sits
     # below the agents. The menu remembers its place, so the second visit starts on "Connect" already.
     cli._run_menu(
