@@ -27,7 +27,7 @@ cat .aletheore/air.json   # the evidence everything else reads from
 
 That's the whole deterministic path: no LLM call or account. Run
 `aletheore scan . --explain-network` to inspect potential traffic without scanning:
-dependency registries, Semgrep rule downloads and metrics, configured SonarQube analysis
+dependency registries, static-analysis rule downloads and metrics, configured server-based analysis
 submission, and conditional crash reporting. For a scan with those network paths disabled:
 
 ```bash
@@ -211,7 +211,7 @@ aletheore init .
 
 Add `--explain-network` to print the potential network paths and exit without scanning
 or prompting for optional scanners. It honors `.aletheore.json`, explicit CLI check
-overrides, installed Semgrep/SonarScanner binaries, scanner environment toggles, and
+overrides, installed scanner binaries, scanner environment toggles, and
 crash-reporting preferences. Enabled paths are conditional on actual inputs and caches;
 request counts are not predicted. This is a disclosure, not network enforcement or a
 packet trace. External scanner configuration may introduce additional behavior. The
@@ -227,9 +227,9 @@ aletheore scan . --no-check-vulnerabilities   # skip the OSV.dev dependency chec
 aletheore scan . --no-scan-git-history        # skip walking git history for secrets
 aletheore scan . --no-check-licenses          # skip the dependency-license check
 aletheore scan . --no-map-endpoints           # skip static API endpoint mapping
-aletheore scan . --no-check-static-analysis   # skip Semgrep/gosec/Bandit and opt-in Bearer/Joern/SonarQube
-aletheore scan . --check-bearer                # include Bearer without being asked
-aletheore scan . --check-joern                 # include Joern's Go asymmetric-cache-trust query
+aletheore scan . --no-check-static-analysis   # skip the static-analysis scanners, including the opt-in ones
+aletheore scan . --check-bearer                # include the sensitive-data flow scanner without being asked
+aletheore scan . --check-joern                 # include the Go asymmetric-cache-trust query
 ```
 
 The license check reads each pinned PyPI/npm dependency's registry metadata (PyPI's `license`
@@ -243,21 +243,21 @@ what license the repo itself claims to be under - a factual categorization, not 
 compatibility verdict, which is genuinely subjective and outside what a deterministic scanner
 should claim.
 
-The static analysis check runs Semgrep, gosec, and Bandit as subprocess scanners (self-skipping
+The static analysis check runs its default scanners as subprocesses (self-skipping
 with a reason, not an error, for any binary not on `PATH`) and normalizes their findings into
-`security.static_analysis`. Set `ALETHEORE_DISABLE_SEMGREP=1` to skip just Semgrep with a named reason
-(it is the slowest of the three on a large repository, and the hosted scan worker sets it). Bearer, Joern, and SonarQube are each opt-in, for different real
-reasons. Bearer finds real sensitive-data/PII-flow issues nothing else here does, but its
+`security.static_analysis`. Set `ALETHEORE_DISABLE_SEMGREP=1` to skip the slowest default scanner with a named reason
+(it is the slowest on a large repository, and the hosted scan worker sets it). The sensitive-data flow scanner, the Go cache-trust query, and the server-based analysis are each opt-in, for different real
+reasons. The sensitive-data flow scanner finds real PII-flow issues nothing else here does, but its
 full-repo runtime doesn't scale cleanly with repo size, so it's never on by default - pass
 `--check-bearer`/`--no-check-bearer` explicitly, or, with neither passed, `scan`/`audit` on a
 real terminal ask before running it (with the same warning); a non-interactive run (CI, a
-script, the hosted worker) skips it by default rather than hang on an unanswerable prompt. Joern
+script, the hosted worker) skips it by default rather than hang on an unanswerable prompt. The cache-trust query
 runs one real CFG-based query (Go's asymmetric-cache-trust pattern - two cache guards in the
 same function that trust a hit differently, one returning immediately, one re-deriving via a
-fresh lookup on some paths) - `--check-joern`, no prompt, since it needs a separate Joern
+fresh lookup on some paths) - `--check-joern`, no prompt, since it needs a separate
 install (`gosrc2cpg`/`joern` on `PATH`) and a `go.mod` at the scanned root, and a CPG build is
-real per-scan JVM-startup-plus-parsing cost, not a fast subprocess call. SonarQube is opt-in and
-local-only, since a real SonarQube analysis needs a running server, not
+real per-scan JVM-startup-plus-parsing cost, not a fast subprocess call. The server-based analysis is opt-in and
+local-only, since a real analysis needs a running server, not
 just a CLI. Set `SONARQUBE_HOST_URL` (and, for anything but a fully anonymous local instance,
 `SONARQUBE_TOKEN`) to enable it; `SONARQUBE_PROJECT_KEY` defaults to the scanned directory's
 own name. With no `SONARQUBE_HOST_URL` set, it's silently skipped like any other unconfigured
@@ -459,7 +459,7 @@ managed-audit token is saved - who it's logged in as and which plan that install
 
 Reports what Aletheore can find on this machine: the Python version, git, each agent CLI
 (`claude`, `opencode`, `codex`, `mistral-vibe`, `grok-build`, `gemini-cli`) and each optional scanner
-(Semgrep, gosec, Bandit, Trivy, PMD, Bearer, Joern, SonarScanner), with the resolved path of what was
+(the static-analysis scanners and their helpers), with the resolved path of what was
 found and an install hint for each missing scanner. It only locates executables: nothing is run, no
 network calls are made, and the exit code is always 0. `--json` prints the same report as JSON.
 

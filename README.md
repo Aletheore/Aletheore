@@ -401,8 +401,8 @@ The local deterministic scan builds evidence on your machine. Its network behavi
 on enabled checks and integrations:
 
 - Dependency vulnerability and license checks contact OSV and package registries.
-- Semgrep can fetch rules and send its own metrics; optional integrations such as SonarQube
-  have separate submission behavior.
+- The bundled static-analysis scanners can fetch rules and send their own metrics; optional
+  integrations such as the server-based analysis have separate submission behavior.
 - CLI startup can check PyPI for updates. Set `ALETHEORE_NO_UPDATE_CHECK=1` to disable that check.
 - Crash reporting is enabled by default and can be disabled with
   `aletheore config crash-reporting off` or `ALETHEORE_CRASH_REPORTING=0`.
