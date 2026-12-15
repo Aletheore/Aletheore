@@ -1359,9 +1359,15 @@ class _Walker:
                 self.ref_walk(ty, env, caller)
             for d in n.children:
                 if d.type == "variable_declarator":
+                    after_eq = False
                     for c in d.children:
-                        if c.type == "equals_value_clause" and c.named_children:
+                        if c.type == "equals_value_clause" and c.named_children:   # older grammars wrap the value
                             self.ref_value(c.named_children[0], env, caller)
+                        elif c.type == "=":
+                            after_eq = True
+                        elif after_eq and c.is_named:
+                            self.ref_value(c, env, caller)
+                            after_eq = False
         elif t in ("cast_expression", "typeof_expression", "default_expression", "sizeof_expression", "array_creation_expression",
                    "stackalloc_expression", "catch_declaration", "foreach_statement", "declaration_expression"):
             ty = n.child_by_field_name("type")
