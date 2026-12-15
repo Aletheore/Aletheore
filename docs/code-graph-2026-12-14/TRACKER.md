@@ -39,7 +39,7 @@ on FastAPI and ERPNext (results folders next to this file).
 1. ~~`usages` onto the index~~ done on its branch; becomes Done when merged. The index is used only when it was written by the same scan as the evidence; `ALETHEORE_NO_CODE_GRAPH_READS=1` forces `air.json`.
 2. ~~Import edges in the index; `dependents` and the `tests-for` import walk onto it~~ done on its branch. Still on `air.json`: `tests-for`'s call-graph reachability and cycles. Architecture clusters and layer violations are now computed from the index's import edges (branch `feat/architecture-on-index`).
 3. ~~Change impact and `tests-for` call reachability onto the index~~ done on its branch. Still on `air.json`: the MCP server's own evidence reader, `map_detail` (dashboard map), `query` and other commands that read modules directly.
-4. C edge kinds: base classes, type annotations, `isinstance`, value references (about 25 to 40% more links).
+4. C edge kinds: base classes, type annotations, `isinstance`, value references. Design in `STEP4-DESIGN.md`, waiting for sign-off. Measured upper bound: 43% more links than call edges on FastAPI, 2.7% on ERPNext (the earlier "25 to 40%" holds only for heavily typed code).
 5. (Storage done on its branch; consumers and the remaining sections open.) Other evidence as nodes and edges: endpoints (route to handler), error raise and handle sites, dead-code flags,
    security findings by file and line, runtime-error frames, schema tables. Each lands in the coverage register first.
 6. Exact edges from each language's own tooling (PR 1641): the `exact` confidence is already in the schema; check
