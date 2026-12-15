@@ -451,7 +451,7 @@ _COMMAND_SUMMARIES = [
     ("diff", "compare two evidence snapshots"),
     ("verify", "check a report's file:line citations against a repo's evidence"),
     ("mcp", "run an MCP server so an agent can query a repo directly"),
-    ("mcp-install", "write MCP client config for Claude Code, Cursor, VS Code, Kiro, Opencode, Antigravity, Codex CLI, Claude Desktop, or Windsurf"),
+    ("mcp-install", "write MCP client config for Claude Code, Cursor, VS Code, Kiro, Opencode, Antigravity, Zed, Codex CLI, Claude Desktop, or Windsurf"),
     ("dashboard", "a live local web UI over the same evidence"),
     ("healthcheck", "GET-only live check of mapped API endpoints"),
     ("ingest-traces", "map OpenTelemetry trace files onto endpoints and symbols"),
@@ -1583,6 +1583,11 @@ _MCP_CLIENT_CONFIGS: dict[str, tuple[str, str, Callable[[Path], dict]]] = {
     # "mcpServers", entries shaped {"command", "args"} with no "type" field -
     # identical shape to Cursor's entry, just a different path.
     "antigravity": (".agents/mcp_config.json", "mcpServers", lambda p: _stdio_entry(p, include_type=False)),
+    # Verified against Zed's own docs (zed.dev/docs/ai/mcp and
+    # zed.dev/docs/configuring-zed#project-settings): project-level settings
+    # live at .zed/settings.json and read local MCP servers under
+    # "context_servers" with {"command", "args"} (no "type" field).
+    "zed": (".zed/settings.json", "context_servers", lambda p: _stdio_entry(p, include_type=False)),
 }
 
 
