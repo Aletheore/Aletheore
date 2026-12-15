@@ -85,8 +85,9 @@ def test_scan_auto_selects_conventional_report_and_reports_selection(tmp_path, m
 
     assert result.exit_code == 0, result.output
     output = " ".join(result.output.split())
+    compact_output = "".join(output.split())
     assert "Coverage report: auto-detected" in output
-    assert "coverage/lcov.info" in output
+    assert "coverage/lcov.info" in compact_output
     evidence = json.loads((tmp_path / ".aletheore" / "air.json").read_text())
     assert evidence["coverage"]["format"] == "lcov"
     assert evidence["coverage"]["totals"] == {
