@@ -987,6 +987,9 @@
             "checked": {
               "type": "boolean"
             },
+            "dataflow_paths": {
+              "type": "array"
+            },
             "findings": {
               "items": {
                 "properties": {
@@ -1034,6 +1037,7 @@
           },
           "required": [
             "checked",
+            "dataflow_paths",
             "findings",
             "tools_run",
             "tools_skipped"

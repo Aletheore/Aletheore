@@ -156,6 +156,7 @@ def check_static_analysis(
     sonarqube_host_url: str | None = None,
 ) -> dict:
     findings: list[dict] = []
+    dataflow_paths: list[dict] = []
     tools_run: list[str] = []
     tools_skipped: list[dict] = []
     opted_in = {"bearer": run_bearer, "joern": run_joern}
@@ -195,6 +196,7 @@ def check_static_analysis(
             elif result["checked"]:
                 tools_run.append(name)
                 findings.extend(result["findings"])
+                dataflow_paths.extend(result.get("dataflow_paths", []))
             else:
                 tools_skipped.append({"tool": name, "reason": result["reason"]})
         else:
@@ -214,4 +216,5 @@ def check_static_analysis(
         "tools_run": tools_run,
         "tools_skipped": tools_skipped,
         "findings": _add_content_fingerprints(findings, repo_path),
+        "dataflow_paths": dataflow_paths,
     }
