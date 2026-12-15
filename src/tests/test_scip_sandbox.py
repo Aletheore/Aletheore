@@ -43,8 +43,7 @@ def test_the_tool_can_write_in_its_output_folder(box):
 def test_the_tool_cannot_write_anywhere_else(box, tmp_path):
     out, run = box
     victim = tmp_path / "outside.txt"
-    done = run(f"open(r'{victim}', 'w').write('owned')")
-    assert done.returncode != 0
+    run(f"open(r'{victim}', 'w').write('owned')")  # denied, or (bubblewrap) written to a throwaway /tmp the host never sees
     assert not victim.exists()
 
 
