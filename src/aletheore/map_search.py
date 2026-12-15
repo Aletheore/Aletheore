@@ -6,7 +6,7 @@ from __future__ import annotations
 from aletheore.map_model import assign_nodes
 
 DEFAULT_LIMIT = 30
-_KIND_ORDER = {"subsystem": 0, "file": 1, "function": 2, "endpoint": 3}
+_KIND_ORDER = {"subsystem": 0, "file": 1, "function": 2, "endpoint": 3, "http_client": 4}
 
 
 def _rank(query: str, name: str) -> int | None:
@@ -54,6 +54,16 @@ def search_map(evidence: dict, query: str, *, include_tests: bool = False, limit
         if node is None:
             continue
         label = f"{endpoint.get('method', '')} {endpoint.get('path', '')}".strip()
-        add("endpoint", label, label, {"path": endpoint["file"], "subsystem": node, "detail": endpoint["file"]})
+        add("endpoint", label, label, {"path": endpoint["file"], "line": endpoint.get("line"), "subsystem": node, "detail": endpoint["file"]})
+    clients = repository.get('http_clients') or {}
+    if clients.get('checked'):
+        for call in clients.get('calls') or []:
+            path = call.get('file')
+            node = assignment.get(path)
+            if node is None:
+                continue
+            label = f"{call.get('method', '')} {call.get('path', '')}".strip()
+            add('http_client', label, label, {'path': path, 'line': call.get('line'), 'subsystem': node,
+                 'detail': f"{path}:{call.get('line', '?')}", 'confidence': call.get('confidence')})
     scored.sort(key=lambda pair: pair[0])
     return [hit for _, hit in scored[:limit]]

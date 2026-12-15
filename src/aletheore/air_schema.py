@@ -228,7 +228,10 @@ AIR_JSON_SCHEMA: dict = {
                 "unparseable_files": _ANY_LIST,
                 # Files a scan stage could not read, as {path, reason}.
                 "unreadable_files": _arr(_UNREADABLE_FILE),
-                "api_endpoints": _obj({"checked": _BOOL, "endpoints": _arr(_ENDPOINT)}),
+                "api_endpoints": _obj({"checked": _BOOL, "endpoints": _arr(_ENDPOINT), "unresolved_includes": _ANY_LIST,
+                                       "truncated": _BOOL, "total": _INT, "total_is_lower_bound": _BOOL},
+                                      required=["checked", "endpoints"]),
+                "http_clients": _obj({"checked": _BOOL, "routes_checked": _BOOL, "calls": _ANY_LIST, "matches": _ANY_LIST, "coverage": _ANY_OBJECT}),
                 "dead_code": _obj(
                     {
                         "unreachable_modules": _ANY_LIST,
@@ -261,7 +264,7 @@ AIR_JSON_SCHEMA: dict = {
                     required=["checked"],
                 ),
             }
-        ), "error_handling", "unreadable_files", "call_graph"),
+        ), "error_handling", "unreadable_files", "call_graph", "http_clients"),
         # A repo with no commits yields {"available": False} and nothing
         # else, so `available` is the only unconditionally required key here.
         # Consumers must branch on it before reading anything below.

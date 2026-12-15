@@ -90,7 +90,7 @@ class Shape:
         return sum(1 for s in self.segments if s[0] in ("lit", "pat"))
 
 
-def parse_template(template: str) -> Shape | None:
+def parse_template(template: str, *, preserve_middle_rest: bool = False) -> Shape | None:
     """None when the text is not a route template this module understands (a non-string value)."""
     if not isinstance(template, str):
         return None
@@ -106,7 +106,7 @@ def parse_template(template: str) -> Shape | None:
         if not re.fullmatch(r":\w+\(.*\)[?*+]?", part) and not _NAMED_REGEX.fullmatch(part) and not _HONO_PARAM.fullmatch(part):  # these keep their own regex; others may be re_path remnants
             part = part.replace("[^/]+", "{}").replace("[^/]*", "{}").replace("\\d+", "{}")
         seg = _segment(part)
-        if seg[0] == "rest" and i != len(parts) - 1:
+        if seg[0] == "rest" and i != len(parts) - 1 and not preserve_middle_rest:
             seg = ("param", "")
         segments.append(seg)
     return Shape(tuple(segments))

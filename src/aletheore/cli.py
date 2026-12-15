@@ -192,7 +192,7 @@ QUERY_KIND_GROUPS: dict[str, list[str]] = {
         "calls",
     ],
     "Security": ["secrets", "vulnerabilities", "licenses", "static-analysis"],
-    "Runtime": ["endpoints", "observed", "database", "infrastructure", "environment-variables", "error-handling"],
+    "Runtime": ["endpoints", "http-clients", "observed", "database", "infrastructure", "environment-variables", "error-handling"],
     "History": ["branch", "ownership", "hotspots", "changes"],
     "Evidence": [
         "evidence-for-symbol",
@@ -1073,6 +1073,7 @@ _QUERY_TARGET_HINTS = {
     "ast-pattern": "a tree-sitter query",
     "observed": "'METHOD /path' (a template or a concrete path), a function name, or FILE:NAME; omit for the whole picture",
     "environment-variables": "an exact setting name; omit for all settings",
+    "http-clients": "an exact source file or route path; omit for all HTTP evidence",
 }
 
 
@@ -3361,6 +3362,14 @@ def _print_impact(result: dict) -> None:
             seen = f"  [observed: {traffic['spans']} spans]" if traffic.get("observed") else ""
             mapped = "" if endpoint["handler_mapped"] else "  [handler not mapped]"
             print(f"  {endpoint['method']} {endpoint['path']}  {endpoint['file']} {endpoint['handler']}  via {endpoint['via']}{seen}{mapped}")
+    if result.get("http_clients"):
+        print("HTTP client candidates (path matches):")
+        for client in result["http_clients"]:
+            ambiguous = ", ambiguous" if client.get("ambiguous") else ""
+            confidence = client.get("confidence", "matched")
+            note = f"; {client['call_note']}" if client.get("call_note") else ""
+            contract = ", contract" if client.get('evidence_type') == 'contract-candidate' else ""
+            print(f"  {client['method']} {client['literal_path']}  {client['call_file']}:{client['call_line']} -> {client['endpoint_file']}:{client['endpoint_line']} [{confidence}{contract}{ambiguous}{note}]")
     tests = result["tests"]
     if tests["by_call_path"] or tests["candidates"] or tests["untested"]:
         print("tests:")
@@ -3394,6 +3403,40 @@ def _print_impact(result: dict) -> None:
     print("limits:")
     for line in result["limits"]:
         print(f"  - {line}")
+
+
+@app.command(name="service-graph", help="Find possible HTTP dependencies between two or more already-scanned repositories.")
+def service_graph_command(
+    repositories: list[str] = typer.Argument(..., help="Paths to two or more scanned repositories"),
+    as_json: bool = typer.Option(False, "--json", help="Print machine-readable JSON"),
+) -> None:
+    from aletheore.service_graph import build_service_graph
+    from aletheore.scan_state import scan_state
+
+    if len(repositories) < 2:
+        raise typer.BadParameter("provide at least two scanned repositories")
+    pairs = [(Path(path).resolve(), _load_evidence_or_exit(Path(path).resolve())) for path in repositories]
+    try:
+        result = build_service_graph(pairs, current_states=[scan_state(path) for path, _ in pairs])
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    if as_json:
+        print(json.dumps(result, indent=2))
+        return
+    print(f"{len(result['services'])} repositories, {len(result['candidates'])} possible HTTP links:")
+    for service in result['services']:
+        if service['freshness'] != 'same_commit_clean':
+            print(f"  note: {service['path']}: scan freshness {service['freshness'].replace('_', ' ')}")
+    for edge in result['candidates']:
+        ambiguous = ' [ambiguous]' if edge['ambiguous'] else ''
+        contract = ' [contract]' if edge.get('match_evidence_type') == 'contract-candidate' else ''
+        print(f"  {edge['source_repository']}/{edge['call_file']}:{edge['call_line']} -> "
+              f"{edge['target_repository']}/{edge['endpoint_file']}:{edge['endpoint_line']} "
+              f"{edge['method']} {edge['literal_path']} [inferred]{contract}{ambiguous}")
+    if result['unmatched_calls']:
+        print(f"  {len(result['unmatched_calls'])} call sites without cross-repository candidates (see --json for details)")
+    for limit in result['limitations']:
+        print(f"  note: {limit}")
 
 
 @app.command(

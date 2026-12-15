@@ -4,6 +4,7 @@ Everything here is static. It says who calls what and whether a signature change
 behaviour changed, and an absent caller is not proof that none exists.
 """
 
+import re
 import subprocess  # nosec B404 - runs git with literal argument lists, never a shell
 import tempfile
 from collections.abc import Sequence
@@ -163,6 +164,12 @@ def _change_seeds(evidence: dict, repo: Path, change: FileChange, base_commit, h
     warnings: list[str] = []
     old_path = change.old_path or change.path
     if not (_is_source(change.path) or _is_source(old_path)):
+        endpoints = ((evidence.get('repository') or {}).get('api_endpoints') or {}).get('endpoints') or []
+        contract_files = {e.get('file') for e in endpoints if e.get('framework') == 'openapi'}
+        contract_files.update(ref for e in endpoints if e.get('framework') == 'openapi' for ref in e.get('contract_reference_files', []))
+        if old_path in contract_files or change.path in contract_files:
+            file = old_path if old_path in contract_files else change.path
+            return [Seed(file, None, None, 'file', None)], ['Contract changes are reported at file level; operation-level changes are not determined.']
         return seeds, warnings
     if change.status == "renamed":
         warnings.append(f"{old_path} was renamed to {change.path}")
@@ -379,7 +386,26 @@ def _handler_matches(handler: str, qual: str) -> bool:
 def _handler_mapped(endpoint: dict) -> bool:
     """Whether the endpoint's handler is a plain function or method name a call-graph symbol can be matched to."""
     handler = endpoint.get("handler") or ""
-    return bool(handler) and not endpoint.get("unresolved") and "#" not in handler and not handler.startswith("<") and handler != "unknown"
+    return endpoint.get('framework') != 'openapi' and bool(handler) and not endpoint.get("unresolved") and "#" not in handler and not handler.startswith("<") and handler != "unknown"
+
+
+def _rails_handler_target(endpoint: dict, modules: dict[str, dict]) -> tuple[str, str] | None:
+    """Resolve a conventional Rails controller/action only when the scan contains it."""
+    if endpoint.get("framework") != "rails" or endpoint.get("unresolved"):
+        return None
+    handler, route_file = endpoint.get("handler") or "", endpoint.get("file") or ""
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*(?:/[A-Za-z_][A-Za-z0-9_]*)*#[A-Za-z_][A-Za-z0-9_]*", handler):
+        return None
+    parts = route_file.split("/")
+    if "config" not in parts:
+        return None
+    prefix = parts[:parts.index("config")]
+    controller, action = handler.split("#", 1)
+    path = "/".join([*prefix, "app", "controllers", *controller.split("/")]) + "_controller.rb"
+    module = modules.get(path)
+    if not module or not any(fn.get("name") == action for fn in _functions(module)):
+        return None
+    return path, action
 
 
 def affected_endpoints(evidence: dict, repo: Path, seeds: Sequence[Seed], walk: dict) -> list[dict]:
@@ -393,19 +419,26 @@ def affected_endpoints(evidence: dict, repo: Path, seeds: Sequence[Seed], walk: 
     affected_files = {s.file for s in seeds} | {file for file, _q, _d in reached}
     stored, loaded = None, False
     entries = []
+    modules = _modules(evidence)
     for index, endpoint in enumerate(endpoints):
         handler = endpoint.get("handler") or ""
         file = endpoint.get("file")
-        mapped = _handler_mapped(endpoint)
+        target = _rails_handler_target(endpoint, modules)
+        mapped = _handler_mapped(endpoint) or target is not None
+        handler_file, match_handler = target if target else (file, handler)
         via, depth = None, None
         if mapped:
-            if any(f == file and _handler_matches(handler, q) for f, q in changed):
+            if any(f == handler_file and _handler_matches(match_handler, q) for f, q in changed):
                 via, depth = "changed", 0
             else:
-                depths = [d for f, q, d in reached if f == file and _handler_matches(handler, q)]
+                depths = [d for f, q, d in reached if f == handler_file and _handler_matches(match_handler, q)]
                 if depths:
                     via, depth = "caller", min(depths)
-        elif file in affected_files:
+            if via is None and target and any(seed.file == file for seed in seeds):
+                # Route declarations and Rails controller methods live in
+                # different files; editing the former can change the route.
+                via, depth = "route file", 0
+        elif file in affected_files or affected_files.intersection(endpoint.get('contract_reference_files', [])):
             via = "same file"
         if via is None:
             continue
@@ -416,9 +449,12 @@ def affected_endpoints(evidence: dict, repo: Path, seeds: Sequence[Seed], walk: 
                 stored = None
             loaded = True
         entries.append({"method": endpoint.get("method"), "path": endpoint.get("path"), "file": file, "line": endpoint.get("line"),
-                        "handler": handler, "via": via, "depth": depth, "handler_mapped": mapped,
+                        "handler": handler, "handler_file": handler_file if target else None,
+                        "framework": endpoint.get("framework"), "confidence": endpoint.get("confidence"), "note": endpoint.get("note"),
+                        **({'contract_reference_files': endpoint['contract_reference_files']} if endpoint.get('contract_reference_files') else {}),
+                        "via": via, "depth": depth, "handler_mapped": mapped,
                         "observed_traffic": traffic_for_endpoint(stored, evidence, f"repository.api_endpoints.endpoints[{index}]")})
-    order = {"changed": 0, "caller": 1, "same file": 2}
+    order = {"changed": 0, "route file": 1, "caller": 2, "same file": 3}
     return sorted(entries, key=lambda e: (order[e["via"]], e["depth"] if e["depth"] is not None else 0, e["path"] or "", e["method"] or ""))
 
 
@@ -698,12 +734,31 @@ def change_impact(evidence: dict, repo: Path, *, targets: Sequence[str] = (), ch
     seeds = attach_quals(seeds, index)
     walk = walk_callers(index, seeds, depth=depth, limit=limit)
     endpoints = affected_endpoints(evidence, repo, seeds, walk)
+    http_evidence = (evidence.get("repository") or {}).get("http_clients") or {}
+    affected_route_keys = {(e.get("file"), e.get("line"), e.get("path"), e.get("method")) for e in endpoints}
+    http_clients = [link for link in http_evidence.get("matches", [])
+                    if (link.get("endpoint_file"), link.get("endpoint_line"), link.get("endpoint_path"), link.get("endpoint_method")) in affected_route_keys]
     tests = affected_tests(evidence, repo, seeds, walk, depth=depth, candidate_limit=candidate_limit)
     importers = importers_not_reached(evidence, seeds, walk)
     signatures, skipped = signature_changes(repo, changes, base_ref) if changes else ([], 0)
     coverage = coverage_summary(evidence, seed_languages(seeds))
 
     limits = [_STATIC_LIMIT, *notes]
+    if not http_evidence.get("checked"):
+        limits.append("HTTP client-to-route matches are unavailable; rescan to collect them")
+    elif not http_evidence.get("routes_checked"):
+        limits.append("HTTP client-to-route matches are unavailable because endpoint mapping was disabled")
+    else:
+        limits.append("HTTP client links are static path matches; service identity and runtime execution are not established")
+    http_coverage = http_evidence.get("coverage") or {}
+    if http_coverage.get("skipped_files"):
+        limits.append(f"HTTP client analysis was partial for {len(http_coverage['skipped_files'])} files")
+    if http_coverage.get("unresolved_calls"):
+        limits.append(f"{len(http_coverage['unresolved_calls'])} HTTP calls have unresolved URLs or methods")
+    if ((evidence.get("repository") or {}).get("api_endpoints") or {}).get("truncated"):
+        limits.append("endpoint mapping was truncated; some HTTP links may be missing")
+    if ((evidence.get("repository") or {}).get("api_endpoints") or {}).get("unresolved_includes"):
+        limits.append("some route includes could not be resolved; HTTP links may be missing")
     if index.available:
         silent = [f"{s.file}:{s.symbol}" for s in seeds
                   if s.kind in ("symbol", "modified", "removed") and s.qual and not index.callers_of(s.file, s.qual)]
@@ -718,7 +773,9 @@ def change_impact(evidence: dict, repo: Path, *, targets: Sequence[str] = (), ch
                       "are not listed; `aletheore impact --candidates 0` lists them all")
     if walk["depth_capped"]:
         limits.append(f"callers exist beyond depth {depth}; raise --depth to follow them")
-    unmapped = sum(1 for e in ((evidence.get("repository") or {}).get("api_endpoints") or {}).get("endpoints") or [] if not _handler_mapped(e))
+    impact_modules = _modules(evidence)
+    unmapped = sum(1 for e in ((evidence.get("repository") or {}).get("api_endpoints") or {}).get("endpoints") or []
+                   if not _handler_mapped(e) and _rails_handler_target(e, impact_modules) is None)
     if unmapped:
         limits.append(f"{unmapped} endpoints in this repository have a handler that could not be mapped to a symbol, "
                       "so the call graph cannot say whether they are reached")
@@ -727,7 +784,7 @@ def change_impact(evidence: dict, repo: Path, *, targets: Sequence[str] = (), ch
     limits.extend(w for w in coverage["warnings"] if w not in limits)
 
     result = {"changed": [{**asdict(s), "lines": list(s.lines) if s.lines else None} for s in seeds], "callers": walk,
-              "importers": importers, "endpoints": endpoints, "tests": tests,
+              "importers": importers, "endpoints": endpoints, "http_clients": http_clients, "tests": tests,
               "signature_changes": signatures, "coverage": coverage, "limits": limits,
               "lines_added": sum(h.new_len for c in changes for h in c.hunks) if changes is not None else None}
     if not seeds:

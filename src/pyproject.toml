@@ -146,6 +146,9 @@ aletheore = [
     "static_analysis/semgrep_rules/*.yaml",
     "static_analysis/joern_queries/*.sc",
     "skills/**/*",
+    "data/licenses/client-patterns.txt",
+    "data/licenses/http-patterns-apache.txt",
+    "data/licenses/http-patterns-notice.txt",
 ]
 
 [tool.pytest.ini_options]
