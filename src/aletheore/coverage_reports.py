@@ -103,6 +103,9 @@ class _ReportBuilder:
 
     def file(self, raw_path: str) -> tuple[str, _FileData]:
         path = normalize_source_path(raw_path, self.repo_root, report_cwd=self.report_cwd)
+        return self.file_normalized(path)
+
+    def file_normalized(self, path: str) -> tuple[str, _FileData]:
         if path not in self.files:
             if len(self.files) >= self.max_files:
                 raise CoverageReportError(f"coverage report exceeds the {self.max_files} file limit")
@@ -318,11 +321,12 @@ def normalize_source_path(
     raw_absolute, raw_parts = _absolute_parts(raw)
 
     if raw_absolute:
-        try:
-            relative = Path(raw).resolve(strict=False).relative_to(root).as_posix()
-            return relative or "."
-        except (OSError, ValueError):
-            pass
+        if not _WINDOWS_DRIVE.match(raw):
+            try:
+                relative = Path(raw).resolve(strict=False).relative_to(root).as_posix()
+                return relative or "."
+            except (OSError, ValueError):
+                pass
         relative = _root_relative(raw_parts, root_parts[-1:])
         if relative is not None:
             return relative
@@ -678,9 +682,10 @@ def parse_coveragepy_json(
                 actual = totals[field_name]
                 if isinstance(actual, bool) or not isinstance(actual, int) or actual < 0:
                     raise CoverageReportError(f"{path}: totals.{field_name} must be a non-negative integer")
-                if actual != expected:
+                if abs(actual - expected) > branch_tolerance:
                     raise CoverageReportError(
-                        f"{path}: totals.{field_name} is {actual!r}, parsed branch entries yield {expected}"
+                        f"{path}: totals.{field_name} is {actual!r}, parsed branch entries yield "
+                        f"{expected} by more than {branch_tolerance}"
                     )
     return builder.build(
         "coverage.py-json",
@@ -801,7 +806,7 @@ def parse_cobertura(
                             normalized = normalize_source_path(
                                 source_path, builder.repo_root, report_cwd=source_roots[0]
                             )
-                    normalized, data = builder.file(normalized)
+                    normalized, data = builder.file_normalized(normalized)
                     seen_lines: set[int] = set()
                     for line_element in element.findall("lines/line"):
                         number_text = line_element.get("number")
