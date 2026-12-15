@@ -11,6 +11,12 @@ from aletheore.code_graph.facts import FACT_SECTIONS
 from aletheore.code_graph.source import evidence_on_index
 from aletheore.code_graph.store import SQLiteCodeGraphStore, default_code_graph_path
 
+def _items(section):
+    if isinstance(section, list):
+        return len(section)
+    return sum(len(v) for v in section.values() if isinstance(v, list)) or len(section)
+
+
 repo = Path(sys.argv[1])
 ev = json.loads((repo / ".aletheore" / "air.json").read_text())
 on = evidence_on_index(ev, repo, sections=True)
@@ -18,9 +24,12 @@ assert on is not ev, "index not used (not the same scan?)"
 out = {}
 for name in FACT_SECTIONS:
     top, key = name.split(".")
+    if key not in ev[top]:
+        out[name] = {"identical": None, "items": 0, "note": "not in this scan"}
+        continue
     a, b = on[top][key], ev[top][key]
     out[name] = {"identical": json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True),
-                 "items": sum(len(v) for v in b.values() if isinstance(v, list))}
+                 "items": _items(b)}
 st = SQLiteCodeGraphStore(default_code_graph_path(repo))
 c = st._conn
 out["facts_total"] = st.counts()["facts"]

@@ -47,6 +47,9 @@ def test_scan_round_trips_every_fact_section_exactly(tmp_path: Path):
     assert on is not ev
     for name in FACT_SECTIONS:
         top, key = name.split(".")
+        if key not in ev[top]:
+            assert key not in on[top]  # not written by this scan (no git here): not invented
+            continue
         assert json.dumps(on[top][key], sort_keys=True) == json.dumps(ev[top][key], sort_keys=True), name
     s = SQLiteCodeGraphStore(default_code_graph_path(tmp_path))
     try:
@@ -77,3 +80,18 @@ def test_a_refresh_without_sections_keeps_unchanged_files_facts_and_drops_a_chan
         assert st.counts()["facts"] == facts  # handing the sections over again restores the full set
     finally:
         st.close()
+
+
+def test_a_list_section_and_a_path_keyed_section_round_trip_in_order():
+    from aletheore.code_graph.facts import extract, rebuild_sections
+
+    sections = {
+        "git.hotspots": [{"path": "b.py", "risk_score": 0.5}, {"path": "a.py", "risk_score": 0.9}],
+        "git.file_ownership": {"z.py": [{"email": "x@y", "percent": 1.0}], "a.py": [{"email": "q@y", "percent": 0.5}]},
+        "git.high_risk_files": [],
+    }
+    facts, summaries = extract(sections)
+    assert sorted((f.kind, f.path) for f, _ in facts) == [("git.file_ownership", "a.py"), ("git.file_ownership", "z.py"),
+                                                           ("git.hotspots", "a.py"), ("git.hotspots", "b.py")]
+    back = rebuild_sections(summaries, [(f.kind, f.ordinal, f.data, f.path) for f, _ in facts])
+    assert back == sections and list(back["git.file_ownership"]) == ["z.py", "a.py"]  # the scan's order, not sorted
