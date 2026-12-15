@@ -673,8 +673,9 @@ def _rtk_request(node, source):
 
 
 def _client_bindings(root, source, external_constants=None):
-    """Resolve simple local imports and axios.create bindings, without execution."""
-    imports = {'axios'}
+    """Resolve common HTTP client imports and axios.create bindings, without execution."""
+    supported = {'axios', 'got', 'ky', 'superagent'}
+    imports = {module: ({module} if module == 'axios' else set()) for module in supported}
     nodes = [root]
     declarations = []
     while nodes:
@@ -682,21 +683,31 @@ def _client_bindings(root, source, external_constants=None):
         nodes.extend(node.named_children)
         if node.type == 'import_statement':
             module = node.child_by_field_name('source')
-            if _literal(module, source) == 'axios':
+            imported_module = _literal(module, source)
+            if imported_module in supported:
                 clause = next((c for c in node.named_children if c.type == 'import_clause'), None)
                 if clause:
                     for child in clause.named_children:
-                        if child.type == 'identifier':
-                            imports.add(_text(child, source))
+                        aliases = [child] if child.type == 'identifier' else child.named_children if child.type == 'namespace_import' else []
+                        if aliases and aliases[-1].type == 'identifier':
+                            imports[imported_module].add(_text(aliases[-1], source))
         elif node.type == 'variable_declarator':
             declarations.append(node)
-    clients = {name: '' for name in imports}
+            name, value = node.child_by_field_name('name'), node.child_by_field_name('value')
+            if name and name.type == 'identifier' and value and value.type == 'call_expression':
+                if _text(value.child_by_field_name('function'), source) == 'require':
+                    args = value.child_by_field_name('arguments')
+                    values = args.named_children if args else []
+                    required = _literal(values[0], source) if values else None
+                    if required in supported:
+                        imports[required].add(_text(name, source))
+    clients = {name: '' for names in imports.values() for name in names}
     for node in declarations:
         name, value = node.child_by_field_name('name'), node.child_by_field_name('value')
         if not name or name.type != 'identifier' or value is None or value.type != 'call_expression':
             continue
         func = _text(value.child_by_field_name('function'), source)
-        if not any(func == alias + '.create' for alias in imports):
+        if not any(func == alias + '.create' for alias in imports['axios']):
             continue
         args = value.child_by_field_name('arguments')
         config = args.named_children[0] if args and args.named_children else None
@@ -1971,7 +1982,7 @@ def _extract(node, source, language, bindings=None, wrappers=None, external_cons
                 location['note'] = 'HTTP client base URL not statically resolved'
             return {'method': method, 'client': name, **location}
         else:
-            match = re.fullmatch(r'(.+)\.(get|post|put|patch|delete|head|options)', name)
+            match = re.fullmatch(r'(.+)\.(get|post|put|patch|delete|del|head|options)', name)
             if not match:
                 return None
             receiver = match.group(1)
@@ -1980,7 +1991,7 @@ def _extract(node, source, language, bindings=None, wrappers=None, external_cons
                 alias_inferred = receiver != 'axios'
             elif receiver not in {'this.http', 'httpClient'} and receiver not in _angular_receivers(node, source):
                 return None
-            method = match.group(2).upper()
+            method = 'DELETE' if match.group(2) == 'del' else match.group(2).upper()
     elif language == 'python':
         tornado = re.fullmatch(r'([A-Za-z_]\w*)\.fetch', name)
         if tornado and tornado.group(1) in (bindings or {}).get('__tornado_clients__', set()):
