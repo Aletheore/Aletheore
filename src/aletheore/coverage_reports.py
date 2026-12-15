@@ -906,6 +906,423 @@ def parse_cobertura(
     )
 
 
+def _read_go_module_path(repo_root: Path) -> str | None:
+    """Read the Go module directive from go.mod, if present."""
+    go_mod = repo_root / "go.mod"
+    try:
+        text = go_mod.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    match = re.match(r"^module\s+(\S+)", text, re.MULTILINE)
+    return match.group(1) if match else None
+
+
+def parse_jacoco(
+    report_path: str | Path,
+    repo_root: str | Path,
+    *,
+    report_cwd: str | Path | None = None,
+    max_report_bytes: int = DEFAULT_MAX_REPORT_BYTES,
+    max_files: int = DEFAULT_MAX_FILES,
+    max_locations: int = DEFAULT_MAX_LOCATIONS,
+    branch_tolerance: int = 0,
+) -> CoverageReport:
+    """Parse JaCoCo XML with input-size limits and DTD/entity protection."""
+    _validate_limits(max_report_bytes, max_files, max_locations)
+    _validate_branch_tolerance(branch_tolerance)
+    path = Path(report_path)
+    _check_file_size(path, max_report_bytes)
+    builder = _builder(repo_root, report_cwd, max_files, max_locations)
+
+    raw_covered = raw_total = raw_branches_covered = raw_branches_total = 0
+    branches_available = False
+    reported_lines_covered = reported_lines_total = None
+    reported_branches_covered = reported_branches_total = None
+
+    try:
+        with path.open("rb") as stream:
+            raw = _BoundedReader(stream, path, max_report_bytes).read()
+        try:
+            root = ET.fromstring(raw)
+        except UnicodeDecodeError as exc:
+            raise CoverageReportError(f"{path} is not valid UTF-8") from exc
+        except ET.ParseError as exc:
+            raise CoverageReportError(f"{path} is malformed or truncated") from exc
+    except OSError as exc:
+        raise CoverageReportError(f"cannot read JaCoCo report {path}: {exc}") from exc
+
+    root_tag = root.tag.rsplit("}", 1)[-1] if isinstance(root.tag, str) else ""
+    if root_tag != "report":
+        raise CoverageReportError(f"{path} is not JaCoCo XML (root element must be report)")
+
+    for counter in root.findall("counter"):
+        counter_type = counter.get("type")
+        missed = counter.get("missed")
+        covered = counter.get("covered")
+        if counter_type == "LINE" and missed is not None and covered is not None:
+            try:
+                reported_lines_total = int(missed) + int(covered)
+                reported_lines_covered = int(covered)
+            except ValueError as exc:
+                raise CoverageReportError(f"{path}: JaCoCo LINE counter must be integers") from exc
+        elif counter_type == "BRANCH" and missed is not None and covered is not None:
+            try:
+                reported_branches_total = int(missed) + int(covered)
+                reported_branches_covered = int(covered)
+            except ValueError as exc:
+                raise CoverageReportError(f"{path}: JaCoCo BRANCH counter must be integers") from exc
+
+    sourcefiles = root.find("sourcefiles")
+    if sourcefiles is None:
+        raise CoverageReportError(f"{path} is a JaCoCo report without sourcefiles")
+    for sourcefile in sourcefiles.findall("sourcefile"):
+        source_path = sourcefile.get("name")
+        if not source_path:
+            raise CoverageReportError(f"{path}: JaCoCo sourcefile is missing name")
+        normalized, data = builder.file(source_path)
+        seen_lines: set[int] = set()
+        for line_element in sourcefile.findall("line"):
+            number_text = line_element.get("nr")
+            ci_text = line_element.get("ci")
+            mi_text = line_element.get("mi")
+            cb_text = line_element.get("cb")
+            mb_text = line_element.get("mb")
+            try:
+                number = int(number_text) if number_text is not None else 0
+            except (ValueError, TypeError) as exc:
+                raise CoverageReportError(
+                    f"{path}: {source_path}: JaCoCo line number must be an integer"
+                ) from exc
+            if number <= 0 or number in seen_lines:
+                raise CoverageReportError(
+                    f"{path}: {source_path}: invalid or duplicate JaCoCo line entry"
+                )
+            seen_lines.add(number)
+            ci = int(ci_text) if ci_text is not None else 0
+            mi = int(mi_text) if mi_text is not None else 0
+            if ci == 0 and mi == 0:
+                continue  # not instrumented
+            builder.add_line(normalized, data, number, ci > 0)
+            raw_total += 1
+            raw_covered += ci > 0
+            if cb_text is not None or mb_text is not None:
+                branches_available = True
+                try:
+                    cb = int(cb_text) if cb_text is not None else 0
+                    mb = int(mb_text) if mb_text is not None else 0
+                except (ValueError, TypeError) as exc:
+                    raise CoverageReportError(
+                        f"{path}: {source_path}: JaCoCo branch counts must be integers"
+                    ) from exc
+                if cb < 0 or mb < 0:
+                    raise CoverageReportError(
+                        f"{path}: {source_path}: invalid JaCoCo branch counts cb={cb} mb={mb}"
+                    )
+                builder.add_branch_counts(normalized, data, cb, cb + mb)
+                raw_branches_covered += cb
+                raw_branches_total += cb + mb
+
+    totals = CoverageTotals(
+        covered_lines=reported_lines_covered,
+        total_lines=reported_lines_total,
+        covered_branches=reported_branches_covered,
+        total_branches=reported_branches_total,
+    )
+    return builder.build("jacoco", totals, branch_tolerance=branch_tolerance)
+
+
+def parse_go_coverprofile(
+    report_path: str | Path,
+    repo_root: str | Path,
+    *,
+    report_cwd: str | Path | None = None,
+    module_path: str | None = None,
+    max_report_bytes: int = DEFAULT_MAX_REPORT_BYTES,
+    max_files: int = DEFAULT_MAX_FILES,
+    max_locations: int = DEFAULT_MAX_LOCATIONS,
+    branch_tolerance: int = 0,
+) -> CoverageReport:
+    """Parse Go coverprofile output (mode: set/count/atomic) with limits."""
+    _validate_limits(max_report_bytes, max_files, max_locations)
+    _validate_branch_tolerance(branch_tolerance)
+    path = Path(report_path)
+    _check_file_size(path, max_report_bytes)
+    builder = _builder(repo_root, report_cwd, max_files, max_locations)
+
+    if module_path is None:
+        module_path = _read_go_module_path(Path(repo_root))
+
+    raw_covered = raw_total = 0
+    mode: str | None = None
+    file_line_status: dict[str, dict[int, bool]] = {}
+
+    try:
+        with path.open("r", encoding="utf-8") as stream:
+            for line_number, raw_line in enumerate(stream, 1):
+                line = raw_line.rstrip("\r\n")
+                if not line.strip():
+                    continue
+                if line_number == 1:
+                    if not line.startswith("mode:"):
+                        raise CoverageReportError(
+                            f"{path} is not a Go coverprofile (missing mode: header)"
+                        )
+                    mode = line.split(":", 1)[1].strip()
+                    if mode not in ("set", "count", "atomic"):
+                        raise CoverageReportError(
+                            f"{path} unsupported Go coverprofile mode {mode!r}"
+                        )
+                    continue
+                match = re.match(
+                    r"^(?P<source_path>.+):(?P<start>\d+)\.(?P<start_col>\d+),"
+                    r"(?P<end>\d+)\.(?P<end_col>\d+)\s+(?P<count>\d+)",
+                    line,
+                )
+                if not match:
+                    raise CoverageReportError(
+                        f"{path}:{line_number}: malformed Go coverprofile line {line!r}"
+                    )
+                source_path = match.group("source_path")
+                start_line = int(match.group("start"))
+                end_line = int(match.group("end"))
+                count = int(match.group("count"))
+                if start_line <= 0 or end_line < start_line:
+                    raise CoverageReportError(
+                        f"{path}:{line_number}: invalid Go coverprofile line range"
+                    )
+                if module_path and source_path.startswith(module_path + "/"):
+                    source_path = source_path[len(module_path) + 1:]
+                covered = count > 0
+                line_status = file_line_status.setdefault(source_path, {})
+                for ln in range(start_line, end_line + 1):
+                    line_status[ln] = line_status.get(ln, False) or covered
+                    raw_total += 1
+                    raw_covered += covered
+    except CoverageReportError:
+        raise
+    except UnicodeDecodeError as exc:
+        raise CoverageReportError(f"{path} is not valid UTF-8") from exc
+    except (OSError, ValueError) as exc:
+        raise CoverageReportError(f"cannot read Go coverprofile {path}: {exc}") from exc
+
+    if not file_line_status:
+        raise CoverageReportError(f"{path} Go coverprofile contains no source files")
+    for source_path, line_status in file_line_status.items():
+        normalized, data = builder.file(source_path)
+        for ln in sorted(line_status):
+            builder.add_line(normalized, data, ln, line_status[ln])
+
+    observed_covered = sum(
+        1 for status in file_line_status.values() for covered in status.values() if covered
+    )
+    observed_total = sum(len(status) for status in file_line_status.values())
+    totals = CoverageTotals(covered_lines=observed_covered, total_lines=observed_total)
+    return builder.build("go-coverprofile", totals, branch_tolerance=branch_tolerance)
+
+
+def parse_clover(
+    report_path: str | Path,
+    repo_root: str | Path,
+    *,
+    report_cwd: str | Path | None = None,
+    max_report_bytes: int = DEFAULT_MAX_REPORT_BYTES,
+    max_files: int = DEFAULT_MAX_FILES,
+    max_locations: int = DEFAULT_MAX_LOCATIONS,
+    branch_tolerance: int = 0,
+) -> CoverageReport:
+    """Parse Clover XML with input-size limits and DTD/entity protection."""
+    _validate_limits(max_report_bytes, max_files, max_locations)
+    _validate_branch_tolerance(branch_tolerance)
+    path = Path(report_path)
+    _check_file_size(path, max_report_bytes)
+    builder = _builder(repo_root, report_cwd, max_files, max_locations)
+
+    raw_covered = raw_total = raw_branches_covered = raw_branches_total = 0
+    branches_available = False
+    reported_lines_covered = reported_lines_total = None
+    reported_branches_covered = reported_branches_total = None
+
+    try:
+        with path.open("rb") as stream:
+            raw = _BoundedReader(stream, path, max_report_bytes).read()
+        try:
+            root = ET.fromstring(raw)
+        except UnicodeDecodeError as exc:
+            raise CoverageReportError(f"{path} is not valid UTF-8") from exc
+        except ET.ParseError as exc:
+            raise CoverageReportError(f"{path} is malformed or truncated") from exc
+    except OSError as exc:
+        raise CoverageReportError(f"cannot read Clover report {path}: {exc}") from exc
+
+    root_tag = root.tag.rsplit("}", 1)[-1] if isinstance(root.tag, str) else ""
+    if root_tag != "coverage":
+        raise CoverageReportError(f"{path} is not Clover XML (root element must be coverage)")
+
+    project = root.find("project")
+    if project is None:
+        raise CoverageReportError(f"{path} is a Clover report without a project element")
+
+    for metric in project.findall("metric"):
+        name = metric.get("name")
+        count = metric.get("count")
+        covered = metric.get("covered")
+        if count is None or covered is None:
+            continue
+        try:
+            count_i = int(count)
+            covered_i = int(covered)
+        except ValueError as exc:
+            raise CoverageReportError(f"{path}: Clover metric {name!r} must be integers") from exc
+        if name == "lines":
+            reported_lines_total = count_i
+            reported_lines_covered = covered_i
+        elif name == "conditionals":
+            reported_branches_total = count_i
+            reported_branches_covered = covered_i
+
+    for file_element in project.findall("file"):
+        source_path = file_element.get("name")
+        if not source_path:
+            raise CoverageReportError(f"{path}: Clover file is missing name")
+        normalized, data = builder.file(source_path)
+        seen_lines: set[int] = set()
+        for line_element in file_element.findall("line"):
+            num_text = line_element.get("num")
+            count_text = line_element.get("count")
+            line_type = line_element.get("type")
+            try:
+                number = int(num_text) if num_text is not None else 0
+            except (ValueError, TypeError) as exc:
+                raise CoverageReportError(
+                    f"{path}: {source_path}: Clover line number must be an integer"
+                ) from exc
+            if number <= 0 or number in seen_lines:
+                raise CoverageReportError(
+                    f"{path}: {source_path}: invalid or duplicate Clover line entry"
+                )
+            seen_lines.add(number)
+            try:
+                count = int(count_text) if count_text is not None else 0
+            except (ValueError, TypeError) as exc:
+                raise CoverageReportError(
+                    f"{path}: {source_path}: Clover line count must be an integer"
+                ) from exc
+            if count < 0:
+                raise CoverageReportError(
+                    f"{path}: {source_path}: Clover line count cannot be negative"
+                )
+            if line_type == "stmt":
+                builder.add_line(normalized, data, number, count > 0)
+                raw_total += 1
+                raw_covered += count > 0
+            elif line_type == "cond":
+                branches_available = True
+                true_count_text = line_element.get("truecount")
+                false_count_text = line_element.get("falsecount")
+                try:
+                    true_count = int(true_count_text) if true_count_text is not None else 0
+                    false_count = int(false_count_text) if false_count_text is not None else 0
+                except (ValueError, TypeError) as exc:
+                    raise CoverageReportError(
+                        f"{path}: {source_path}: Clover conditional counts must be integers"
+                    ) from exc
+                if true_count < 0 or false_count < 0:
+                    raise CoverageReportError(
+                        f"{path}: {source_path}: invalid Clover conditional counts"
+                    )
+                covered_branches = true_count + false_count
+                # Each conditional has two branches; count covered as those taken
+                builder.add_branch_counts(
+                    normalized, data, covered_branches, 2
+                )
+                raw_branches_covered += covered_branches
+                raw_branches_total += 2
+
+    totals = CoverageTotals(
+        covered_lines=reported_lines_covered,
+        total_lines=reported_lines_total,
+        covered_branches=reported_branches_covered,
+        total_branches=reported_branches_total,
+    )
+    return builder.build("clover", totals, branch_tolerance=branch_tolerance)
+
+
+def parse_simplecov(
+    report_path: str | Path,
+    repo_root: str | Path,
+    *,
+    report_cwd: str | Path | None = None,
+    max_report_bytes: int = DEFAULT_MAX_REPORT_BYTES,
+    max_files: int = DEFAULT_MAX_FILES,
+    max_locations: int = DEFAULT_MAX_LOCATIONS,
+    branch_tolerance: int = 0,
+) -> CoverageReport:
+    """Parse SimpleCov .resultset.json with input-size limits."""
+    _validate_limits(max_report_bytes, max_files, max_locations)
+    _validate_branch_tolerance(branch_tolerance)
+    path = Path(report_path)
+    document = _read_json(path, max_report_bytes)
+    if not isinstance(document, dict) or not isinstance(document.get("resultset"), dict):
+        raise CoverageReportError(
+            f"{path} is not a SimpleCov resultset JSON (expected a top-level resultset object)"
+        )
+    resultset = document["resultset"]
+    if not resultset:
+        raise CoverageReportError(f"{path} SimpleCov report contains no source files")
+
+    builder = _builder(repo_root, report_cwd, max_files, max_locations)
+    raw_covered = raw_total = 0
+
+    for raw_path, file_data in resultset.items():
+        if not isinstance(raw_path, str) or not isinstance(file_data, dict):
+            raise CoverageReportError(
+                f"{path}: each resultset entry must map a path to an object"
+            )
+        source = file_data.get("source")
+        if not isinstance(source, list):
+            raise CoverageReportError(
+                f"{path}: {raw_path!r} source must be an array"
+            )
+        if len(source) > max_locations:
+            raise CoverageReportError(
+                f"{path}: {raw_path!r} source exceeds the {max_locations} location limit"
+            )
+        normalized, data = builder.file(raw_path)
+        seen_lines: set[int] = set()
+        for entry in source:
+            if not isinstance(entry, dict):
+                raise CoverageReportError(
+                    f"{path}: {raw_path!r} source entries must be objects"
+                )
+            line_text = entry.get("line")
+            coverage = entry.get("coverage")
+            try:
+                number = int(line_text) if line_text is not None else 0
+            except (ValueError, TypeError) as exc:
+                raise CoverageReportError(
+                    f"{path}: {raw_path!r}: SimpleCov line must be an integer"
+                ) from exc
+            if number <= 0 or number in seen_lines:
+                raise CoverageReportError(
+                    f"{path}: {raw_path!r}: invalid or duplicate SimpleCov line entry"
+                )
+            seen_lines.add(number)
+            if coverage is None:
+                continue  # not a relevant line (comment, blank, etc.)
+            if isinstance(coverage, bool) or not isinstance(coverage, int) or coverage < 0:
+                raise CoverageReportError(
+                    f"{path}: {raw_path!r}: SimpleCov coverage must be a non-negative integer or null"
+                )
+            builder.add_line(normalized, data, number, coverage > 0)
+            raw_total += 1
+            raw_covered += coverage > 0
+
+    if raw_total == 0:
+        raise CoverageReportError(f"{path} SimpleCov report contains no coverable lines")
+    totals = CoverageTotals(covered_lines=raw_covered, total_lines=raw_total)
+    return builder.build("simplecov", totals, branch_tolerance=branch_tolerance)
+
+
 def parse_coverage_report(
     report_path: str | Path,
     report_format: str,
@@ -923,6 +1340,10 @@ def parse_coverage_report(
         "cobertura": parse_cobertura,
         "coverage.py-json": parse_coveragepy_json,
         "coveragepy-json": parse_coveragepy_json,
+        "jacoco": parse_jacoco,
+        "go-coverprofile": parse_go_coverprofile,
+        "clover": parse_clover,
+        "simplecov": parse_simplecov,
     }
     parser = formats.get(report_format.lower())
     if parser is None:
@@ -948,4 +1369,8 @@ __all__ = [
     "parse_coveragepy_json",
     "parse_cobertura",
     "parse_lcov",
+    "parse_jacoco",
+    "parse_go_coverprofile",
+    "parse_clover",
+    "parse_simplecov",
 ]

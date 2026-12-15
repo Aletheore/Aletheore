@@ -115,8 +115,40 @@ PYTHONPATH=src /Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12
 | Synthetic LCOV | 100,000 lines across 10 files in 118.336 ms (845,050 lines/s); process peak RSS 29.7 MiB |
 | Oversized report | 105,906,176-byte input rejected at the 67,108,864-byte limit in 0.051 ms; isolated-process peak RSS 22.5 MiB |
 
-These are synthetic parser/resource measurements, not real-repository
-accuracy scores.
+These are synthetic parser/resource measurements, not real-repository accuracy scores.
+
+## Issue #1539: multi-format coverage ingestion
+
+Added four parsers to `src/aletheore/coverage_reports.py` — JaCoCo XML (`parse_jacoco`), Go coverprofile `mode: set/count/atomic` (`parse_go_coverprofile`), Clover XML (`parse_clover`), and SimpleCov `.resultset.json` (`parse_simplecov`) — registered in the dispatch table and `__all__`, each with bounded input size, `ET.ParseError`/malformed-input handling, and focused unit tests in `src/tests/test_coverage_reports.py`.
+
+Pinned local-report accuracy gate (all checkouts and reports pre-staged locally; no repositories cloned, no producers invoked):
+
+| Repository (commit) | Format | Role | Files | Covered / total lines | Elapsed |
+|---|---|---|---|---|---|
+| `labstack/echo` `80bfc0b44e47...` | go-coverprofile | held-out | 11 | 429 / 429 | ~2 ms |
+| `gin-gonic/gin` `34dac209ffb6...` | go-coverprofile | development | 50 | 3,326 / 3,327 | ~7 ms |
+| `go-playground/web-server` (gonethttp) `57a13802b1bd...` | go-coverprofile | held-out | 9 | 2,076 / 2,076 | ~3 ms |
+| `go-macaron/macaron` `0d3be5c4096c...` | go-coverprofile | development | 1 | 25 / 25 | ~1 ms |
+| `go-playground/pure` `c277882736af...` | go-coverprofile | development | 7 | 613 / 613 | ~2 ms |
+
+Line totals matched producer totals exactly in every report. Manifest:
+`benchmarks/coverage-ingest/manifests/issue-1539.json` (five repositories, two held-out, full 40-character commit pins verified against `git rev-parse HEAD`).
+
+Parser and resource checks for the new parsers (same harness as above, run against the issue-1539 manifest):
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 python3 benchmarks/coverage-ingest/bench.py --manifest benchmarks/coverage-ingest/manifests/issue-1539.json
+PYTHONDONTWRITEBYTECODE=1 python3 benchmarks/coverage-ingest/bench.py --large-input
+```
+
+| Check | Result |
+|---|---|
+| Path normalization | 33 / 33 passed in 2.004 ms |
+| Synthetic LCOV | 100,000 lines across 10 files in 88.287 ms (1,132,671 lines/s) |
+| Pinned-report gate | 5 repositories, 5 reports; producer line totals exact; commit pins verified |
+| Oversized report | 105,906,176-byte input rejected at the 67,108,864-byte limit in 0.162 ms |
+
+Caveats: Go coverprofile, JaCoCo sourcefiles-structure XML, Clover, and SimpleCov reports were validated against local fixtures/reports. The locally cached JaCoCo XMLs (Kotlin/Spring, Pippo, Spark, Jooby, Nutz checkouts) use JaCoCo's aggregate `<package><class>` structure without per-line numbers, which this parser does not yet consume; scoring them would require line-number synthesis, so they are covered by unit tests only. No Clover (PHP) or SimpleCov (Ruby) producers are available offline in this environment, so those formats are unit-tested against synthetic fixtures.
 
 ## Caveats and reproducibility
 

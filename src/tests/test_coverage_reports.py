@@ -6,9 +6,13 @@ from aletheore.coverage_reports import (
     CoverageReportError,
     normalize_source_path,
     parse_coverage_report,
-    parse_coveragepy_json,
+    parse_clover,
     parse_cobertura,
+    parse_coveragepy_json,
+    parse_go_coverprofile,
+    parse_jacoco,
     parse_lcov,
+    parse_simplecov,
 )
 
 
@@ -337,6 +341,209 @@ def test_cobertura_allows_documented_branch_summary_tolerance(tmp_path):
     )
     with pytest.raises(CoverageReportError, match="branches-valid 4 differs"):
         parse_cobertura(path, repo)
+
+
+def test_parse_jacoco_reads_line_and_branch_counters_and_paths(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    path = tmp_path / "jacoco.xml"
+    path.write_text(
+        """<?xml version="1.0" encoding="UTF-8"?>
+<report>
+  <counter type="LINE" missed="1" covered="2"/>
+  <counter type="BRANCH" missed="2" covered="2"/>
+  <sourcefiles>
+    <sourcefile name="src/mod.py">
+      <line nr="1" ci="1" mi="0" cb="1" mb="1"/>
+      <line nr="2" ci="0" mi="1" cb="0" mb="1"/>
+      <line nr="3" ci="1" mi="0" cb="1" mb="0"/>
+    </sourcefile>
+  </sourcefiles>
+</report>""",
+        encoding="utf-8",
+    )
+    report = parse_jacoco(path, repo)
+    assert report.format == "jacoco"
+    assert report.files[0].path == "src/mod.py"
+    assert report.files[0].covered_lines == (1, 3)
+    assert report.files[0].missed_lines == (2,)
+    assert report.reported_totals.total_lines == 3
+    assert report.reported_totals.covered_lines == 2
+
+
+def test_parse_jacoco_rejects_wrong_root_and_malformed_xml(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    path = tmp_path / "jacoco.xml"
+    path.write_text("<html/>", encoding="utf-8")
+    with pytest.raises(CoverageReportError, match="root element must be report"):
+        parse_jacoco(path, repo)
+
+    path.write_text("not xml", encoding="utf-8")
+    with pytest.raises(CoverageReportError, match="malformed or truncated"):
+        parse_jacoco(path, repo)
+
+
+def test_parse_jacoco_rejects_dtd_and_entities(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    path = tmp_path / "jacoco.xml"
+    path.write_text(
+        """<!DOCTYPE report [
+<!ENTITY filename "src/a.py">
+]>
+<report><sourcefiles>
+<sourcefile name="&filename;"><line nr="1" ci="1" mi="0"/></sourcefile>
+</sourcefiles></report>""",
+        encoding="utf-8",
+    )
+    with pytest.raises(CoverageReportError, match="unsafe JaCoCo XML"):
+        parse_jacoco(path, repo)
+
+
+def test_parse_go_coverprofile_reads_mode_set_and_strips_module(tmp_path):
+    repo = tmp_path / "repo"
+    (repo / "go.mod").write_text("module example.com/hello\n", encoding="utf-8")
+    path = tmp_path / "coverage.out"
+    path.write_text(
+        "mode: set\n"
+        "example.com/hello/src/mod.go:1.2,2.1 1\n"
+        "example.com/hello/src/mod.go:3.1,3.1 0\n"
+        "example.com/hello/other.go:1.2,2.1 5\n",
+        encoding="utf-8",
+    )
+    report = parse_go_coverprofile(path, repo)
+    assert report.format == "go-coverprofile"
+    by_path = {f.path: f for f in report.files}
+    assert by_path["src/mod.go"].covered_lines == (1, 2)
+    assert by_path["src/mod.go"].missed_lines == (3,)
+    assert by_path["other.go"].covered_lines == (1, 2)
+    assert report.reported_totals.total_lines == 5
+
+
+def test_parse_go_coverprofile_rejects_bad_header_and_malformed_line(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    path = tmp_path / "coverage.out"
+    path.write_text("bad header\n", encoding="utf-8")
+    with pytest.raises(CoverageReportError, match="missing mode: header"):
+        parse_go_coverprofile(path, repo)
+
+    path.write_text("mode: set\nexample.com/mod.go:1.2,2.1 nope\n", encoding="utf-8")
+    with pytest.raises(CoverageReportError, match="malformed Go coverprofile line"):
+        parse_go_coverprofile(path, repo)
+
+
+def test_parse_clover_reads_lines_conditionals_and_files(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    path = tmp_path / "clover.xml"
+    path.write_text(
+        """<?xml version="1.0"?>
+<coverage>
+  <project timestamp="0">
+    <metric name="lines" count="3" covered="2"/>
+    <metric name="conditionals" count="2" covered="1"/>
+    <file name="src/mod.py">
+      <line num="1" type="stmt" count="1"/>
+      <line num="2" type="stmt" count="0"/>
+      <line num="3" type="stmt" count="1"/>
+      <line num="4" type="cond" truecount="1" falsecount="0"/>
+    </line>
+  </project>
+</coverage>""",
+        encoding="utf-8",
+    )
+    report = parse_clover(path, repo)
+    assert report.format == "clover"
+    assert report.files[0].path == "src/mod.py"
+    assert report.files[0].covered_lines == (1, 3)
+    assert report.files[0].missed_lines == (2,)
+    assert report.reported_totals.total_lines == 3
+
+
+def test_parse_clover_rejects_wrong_root(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    path = tmp_path / "clover.xml"
+    path.write_text("<html/>", encoding="utf-8")
+    with pytest.raises(CoverageReportError, match="root element must be coverage"):
+        parse_clover(path, repo)
+
+
+def test_parse_simplecov_reads_source_lines_and_null_coverage(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    path = tmp_path / ".resultset.json"
+    path.write_text(
+        json.dumps(
+            {
+                "resultset": {
+                    "app.rb": {
+                        "source": [
+                            {"line": 1, "coverage": 1},
+                            {"line": 2, "coverage": 0},
+                            {"line": 3, "coverage": None},
+                            {"line": 4, "coverage": 1},
+                        ]
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    report = parse_simplecov(path, repo)
+    assert report.format == "simplecov"
+    assert report.files[0].path == "app.rb"
+    assert report.files[0].covered_lines == (1, 4)
+    assert report.files[0].missed_lines == (2,)
+    assert report.reported_totals.total_lines == 3
+
+
+def test_parse_simplecov_rejects_wrong_top_level(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    path = tmp_path / ".resultset.json"
+    path.write_text('{"files": {}}', encoding="utf-8")
+    with pytest.raises(CoverageReportError, match="top-level resultset object"):
+        parse_simplecov(path, repo)
+
+
+def test_parsers_dispatch_new_formats(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    path = tmp_path / "jacoco.xml"
+    path.write_text(
+        '<report><counter type="LINE" missed="0" covered="1"/>'
+        "<sourcefiles><sourcefile name=\"src/a.py\"><line nr=\"1\" ci=\"1\" mi=\"0\"/></sourcefile>"
+        "</sourcefiles></report>",
+        encoding="utf-8",
+    )
+    assert parse_coverage_report(path, "jacoco", repo).format == "jacoco"
+
+    path = tmp_path / "coverage.out"
+    path.write_text("mode: set\nexample.com/mod.go:1.2,1.1 1\n", encoding="utf-8")
+    (repo / "go.mod").write_text("module example.com\n", encoding="utf-8")
+    assert parse_coverage_report(path, "go-coverprofile", repo).format == "go-coverprofile"
+
+    path = tmp_path / "clover.xml"
+    path.write_text(
+        '<coverage><project><metric name="lines" count="1" covered="1"/>'
+        "<file name=\"src/a.py\"><line num=\"1\" type=\"stmt\" count=\"1\"/></file></project></coverage>",
+        encoding="utf-8",
+    )
+    assert parse_coverage_report(path, "clover", repo).format == "clover"
+
+    path = tmp_path / ".resultset.json"
+    path.write_text(
+        json.dumps({"resultset": {"app.rb": {"source": [{"line": 1, "coverage": 1}]}}}
+    ),
+        encoding="utf-8",
+    )
+    assert parse_coverage_report(path, "simplecov", repo).format == "simplecov"
+
+    with pytest.raises(ValueError, match="unsupported coverage report format"):
+        parse_coverage_report(path, "unknown-format", repo)
 
     report = parse_coverage_report(path, "cobertura", repo, branch_tolerance=2)
     assert (report.covered_branches, report.missed_branches) == (1, 1)
