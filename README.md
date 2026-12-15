@@ -429,10 +429,14 @@ aletheore scan . --no-check-vulnerabilities --no-check-licenses --no-check-stati
 Where a language's own tooling can resolve calls exactly, `aletheore scan` uses it, and falls back to Aletheore's own
 call analysis everywhere else. Edges resolved this way are marked `exact` in the evidence.
 
-- **On by default.** For some languages (Rust, C#) this analysis runs your project's own build tooling, so it can
-  execute project code. Use `exact_edges.mode` in `.aletheore.json`: `"all"` (default), `"safe"` (only analysis that does
-  not run project code) or `"off"`.
-- **`--no-exact-edges`** skips it for one scan; `ALETHEORE_NO_EXACT_EDGES=1` switches it off everywhere.
+- **Asked first.** The first scan in a terminal asks once whether to download the language tools (the answer is kept in
+  `~/.aletheore`), and once per repository whether to run analysis that executes the project's own build (Rust, C#).
+  Saying no keeps everything else (Python, TypeScript, Go, Java, Ruby, C/C++) and falls back to Aletheore's own analysis
+  for those two. With no terminal (CI, the GitHub Action, workers, `watch`, the MCP server) a scan uses only tools
+  already downloaded and never runs a project build.
+- **`--exact-edges`** allows downloads and builds for one scan. `--no-exact-edges` skips it;
+  `ALETHEORE_NO_EXACT_EDGES=1` switches it off everywhere. `exact_edges.mode` in `.aletheore.json` (`"safe"` or `"off"`)
+  can lower what is allowed, but a repository cannot raise it.
 - **`--exact-index FILE`** (or `exact_edges.index` in `.aletheore.json`, paths inside the repo) reads a prebuilt index
   you made yourself.
 

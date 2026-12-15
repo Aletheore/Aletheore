@@ -123,7 +123,7 @@ def run_indexers(repo: Path, out_dir: Path, mode: str = "all", timeout: int = DE
         if not _present(repo, spec):
             continue
         if spec.runs_project_code and mode != "all":
-            notes.append(f"{spec.language} exact analysis not run: it runs your project's own build (exact_edges.mode is \"safe\")")
+            notes.append(f"{spec.language} exact analysis not run: it runs your project's own build, which was not allowed (pass --exact-edges to allow it for one scan)")
             continue
         needs = provision.TOOLS[spec.tool].runtime
         try:

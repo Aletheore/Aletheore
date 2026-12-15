@@ -758,18 +758,24 @@ def _scan(
 
 
 def _run_scip_indexers(repo: Path, out_dir: Path, scip_auto: bool | None) -> tuple[list[Path], list[str]]:
-    """Run the exact-edge analysis the settings allow. --exact-edges means all of it, --no-exact-edges none; with no
-    flag the repo's exact_edges.mode applies (default "all"; "safe" skips analysis that runs the project's build).
-    ALETHEORE_NO_EXACT_EDGES switches it off whatever else is set."""
+    """Run the exact-edge analysis the user has allowed. --exact-edges is explicit consent to everything, --no-exact-edges
+    and ALETHEORE_NO_EXACT_EDGES allow nothing. Otherwise a terminal is asked once about downloads and once per
+    repository about running its build; with no terminal, only already-downloaded tools run and no project build does.
+    The repository's exact_edges.mode can lower this, never raise it."""
+    from aletheore.scip import consent, provision
     from aletheore.scip.run import run_indexers
 
-    if os.environ.get("ALETHEORE_NO_EXACT_EDGES"):
-        mode = "off"
-    elif scip_auto is None:
-        mode = load_repo_config(repo)["exact_edges"]["mode"]
-    else:
-        mode = "all" if scip_auto else "off"
-    return run_indexers(repo, out_dir, mode, say=lambda m: _stderr_console.print(m, markup=False))
+    interactive = sys.stdin.isatty() and sys.stderr.isatty()
+    plan = consent.resolve(
+        repo, scip_auto, load_repo_config(repo)["exact_edges"]["mode"], interactive,
+        ask=lambda q: typer.confirm(q, default=False, err=True) if interactive else False,
+    )
+    provision.set_downloads(plan.downloads)
+    try:
+        paths, notes = run_indexers(repo, out_dir, plan.mode, say=lambda m: _stderr_console.print(m, markup=False))
+    finally:
+        provision.set_downloads(None)
+    return paths, [*plan.notes, *notes]
 
 
 def _scan_repository_with(repo, vulnerabilities, git_history, licenses, endpoints, schema, static_analysis, bearer, joern, progress,
@@ -2959,9 +2965,10 @@ def scan(
     ),
     exact_edges: Optional[bool] = typer.Option(
         None, "--exact-edges/--no-exact-edges",
-        help="resolve calls exactly with each language's own tooling (on by default; this analysis runs your "
-        "project's build tooling). --no-exact-edges skips it and uses Aletheore's own call analysis. "
-        "Set exact_edges.mode to all, safe (only analysis that does not run project code) or off in .aletheore.json",
+        help="resolve calls exactly with each language's own tooling. A terminal is asked once to allow downloads and once "
+        "per repository to allow analysis that runs the project's build (Rust, C#); with no terminal only "
+        "already-downloaded tools run and no build does. --exact-edges allows everything for this scan, "
+        "--no-exact-edges skips it. exact_edges.mode in .aletheore.json can lower this (safe or off), never raise it",
     ),
     exact_index: Optional[list[Path]] = typer.Option(
         None, "--exact-index",

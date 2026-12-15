@@ -115,8 +115,19 @@ def cache_root() -> Path:
     return Path(os.environ.get("ALETHEORE_INDEXER_DIR") or Path.home() / ".aletheore" / "indexers")
 
 
+_downloads_override: bool | None = None
+
+
+def set_downloads(allowed: bool | None) -> None:
+    """The scan's own permission to download (None: no opinion). ALETHEORE_NO_INDEXER_DOWNLOAD still wins."""
+    global _downloads_override
+    _downloads_override = allowed
+
+
 def downloads_allowed() -> bool:
-    return not os.environ.get("ALETHEORE_NO_INDEXER_DOWNLOAD")
+    if os.environ.get("ALETHEORE_NO_INDEXER_DOWNLOAD"):
+        return False
+    return True if _downloads_override is None else _downloads_override
 
 
 def _fetch(url: str, dest: Path, timeout: int = 300) -> None:
