@@ -18,7 +18,7 @@ from aletheore.git_exec import git_executable
 from aletheore.scanner.cache_scope import LANGUAGE_BY_SUFFIX
 from aletheore.scanner.graph import build_module_graph
 from aletheore.signature_diff import find_changed_signatures
-from aletheore.tests_for import _is_test_path, candidate_tests
+from aletheore.tests_for import candidate_tests, collected_test_rule
 from aletheore.trace_evidence.query import traffic_for_endpoint
 from aletheore.trace_evidence.store import TraceStoreError
 from aletheore.trace_evidence.store import load as load_traces
@@ -429,14 +429,15 @@ def affected_tests(evidence: dict, repo: Path, seeds: Sequence[Seed], walk: dict
     with no test reaching them within `depth` (`untested`). A call path is not coverage: it says a test can reach the code.
     `candidates` is cut to `candidate_limit` (None lists all), strongest first, with `candidates_total` exact."""
     index = CallIndex.from_evidence(evidence)
+    is_test = collected_test_rule(repo)
     by_call_path = [{"file": c["file"], "symbol": c["symbol"], "depth": c["depth"], "seed": c.get("seed")}
-                    for c in walk.get("callers", []) if _is_test_path(c["file"])]
+                    for c in walk.get("callers", []) if is_test(c["file"])]
     found_files = {t["file"] for t in by_call_path}
 
     candidates: list[dict] = []
     seen = set(found_files)
-    for file in sorted({s.file for s in seeds if not _is_test_path(s.file)}):
-        high, lower = candidate_tests(evidence, file, repo)
+    for file in sorted({s.file for s in seeds if not is_test(s.file)}):
+        high, lower = candidate_tests(evidence, file, repo, is_test)
         for tier, basis in ((high, "imports the changed file, or is named for it"), (lower, "imports it only through other files")):
             for test in tier:
                 if test not in seen:
@@ -445,13 +446,13 @@ def affected_tests(evidence: dict, repo: Path, seeds: Sequence[Seed], walk: dict
 
     considered: list[tuple[str, str, str]] = []
     for seed in seeds:
-        if seed.kind in ("symbol", "modified", "added") and seed.qual is not None and not _is_test_path(seed.file):
+        if seed.kind in ("symbol", "modified", "added") and seed.qual is not None and not is_test(seed.file):
             considered.append((seed.file, seed.qual, "changed"))
     for caller in walk.get("callers", []):
-        if not _is_test_path(caller["file"]):
+        if not is_test(caller["file"]):
             considered.append((caller["file"], caller["symbol"], "caller"))
     # One forward pass from every test function answers "does a test reach this symbol within `depth` calls" for all of them.
-    tested = index.reachable_from(index.callers_matching(_is_test_path), depth)
+    tested = index.reachable_from(index.callers_matching(is_test), depth)
     untested = [{"file": file, "symbol": qual, "kind": kind}
                 for file, qual, kind in dict.fromkeys(considered) if (file, qual) not in tested]
     shown = candidates if candidate_limit is None else candidates[:candidate_limit]

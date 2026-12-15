@@ -15,11 +15,13 @@ files instead of the whole suite. Combines three independent signals as one comp
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 
 from aletheore.fuzzy import close_matches
 from aletheore.call_edges.store import language_for, stored_edges
+from aletheore.mocha_spec import DEFAULT_SPEC_PATH, mocha_default_extensions
 from aletheore.scope_filter import ignored_test_patterns, resolve_target
 
 DEFAULT_CALL_DEPTH = 2
@@ -78,6 +80,31 @@ def _is_test_path(path: str) -> bool:
     return bool(_TEST_PATH.search("/".join(parts)))
 
 
+def collected_test_rule(repo_path: Path | None) -> Callable[[str], bool]:
+    """`_is_test_path`, plus the files only the repository's own configuration shows to be tests.
+
+    Today that is Mocha's default folder (aletheore.mocha_spec). Each package.json is read once per rule, so build
+    one rule per answer and reuse it. Without a repository the path rule is the whole rule.
+    """
+    if repo_path is None:
+        return _is_test_path
+    root = Path(repo_path)
+    collected: dict[str, frozenset[str]] = {}
+
+    def is_test(path: str) -> bool:
+        if _is_test_path(path):
+            return True
+        match = DEFAULT_SPEC_PATH.match(path.replace("\\", "/"))
+        if match is None:
+            return False
+        package = match["package"] or ""
+        if package not in collected:
+            collected[package] = mocha_default_extensions(root, package)
+        return match["extension"] in collected[package]
+
+    return is_test
+
+
 class CallGraphIndex:
     """Resolved call edges, reversed, so a test file can be found from the symbols a file defines.
 
@@ -117,7 +144,9 @@ class CallGraphIndex:
             return "no-edges"
         return "ok"
 
-    def tests_reaching(self, target: str, depth: int) -> dict[str, int]:
+    def tests_reaching(
+        self, target: str, depth: int, is_test: Callable[[str], bool] = _is_test_path
+    ) -> dict[str, int]:
         """Test files whose functions call into a symbol defined in `target`, with the shortest hop count.
 
         Depth 1 is a test function that calls into the file itself. Higher depths follow callers of callers, which
@@ -136,7 +165,7 @@ class CallGraphIndex:
                         continue
                     seen.add(caller)
                     following.add(caller)
-                    if caller[0] != target and _is_test_path(caller[0]):
+                    if caller[0] != target and is_test(caller[0]):
                         found.setdefault(caller[0], hop)
             if not following:
                 break
@@ -208,14 +237,15 @@ def _test_signals(
     target: str,
     graph: CallGraphIndex | None = None,
     depth: int = DEFAULT_CALL_DEPTH,
+    is_test: Callable[[str], bool] = _is_test_path,
 ) -> tuple[set[str], set[str], set[str], dict[str, int]]:
     """(test files importing `target` directly, reaching it transitively, named for it, calling into it).
 
     The call-path result maps each test file to the hop count that found it, so the report can say whether the
     test calls into the file itself or reaches it through a helper.
     """
-    via_imports_direct = {p for p in _direct_importers(by_path, target) if _is_test_path(p)}
-    via_imports_transitive = {p for p in _transitive_importers(by_path, target) if _is_test_path(p)}
+    via_imports_direct = {p for p in _direct_importers(by_path, target) if is_test(p)}
+    via_imports_transitive = {p for p in _transitive_importers(by_path, target) if is_test(p)}
     stem = PurePosixPath(target).stem
     via_naming = {
         m["path"]
@@ -223,10 +253,10 @@ def _test_signals(
         if m.get("path")
         and m["path"] != target
         # A convention-shaped name in a directory the runner skips (pkg/_old/a_test.go for `go test`) is not a test.
-        and _is_test_path(m["path"])
+        and is_test(m["path"])
         and _matches_naming_convention(stem, m["path"])
     }
-    via_calls = graph.tests_reaching(target, depth) if graph is not None else {}
+    via_calls = graph.tests_reaching(target, depth, is_test) if graph is not None else {}
     return via_imports_direct, via_imports_transitive, via_naming, via_calls
 
 
@@ -239,14 +269,18 @@ def _split_confidence(direct: set[str], transitive: set[str], naming: set[str]) 
     return high_confidence, lower_confidence
 
 
-def candidate_tests(evidence: dict, target: str, repo_path: Path | None = None) -> tuple[list[str], list[str]]:
+def candidate_tests(
+    evidence: dict, target: str, repo_path: Path | None = None, is_test: Callable[[str], bool] | None = None
+) -> tuple[list[str], list[str]]:
     """(high_confidence, lower_confidence) test files for `target`; both empty when the scan does not know it."""
     modules = evidence["repository"]["modules"]
     by_path = {m["path"]: m for m in modules if m.get("path")}
     target = resolve_target(target, by_path, repo_path)
     if target not in by_path:
         return [], []
-    direct, transitive, naming, _ = _test_signals(modules, by_path, target, None)
+    direct, transitive, naming, _ = _test_signals(
+        modules, by_path, target, None, is_test=is_test or collected_test_rule(repo_path)
+    )
     return _split_confidence(direct, transitive, naming)
 
 
@@ -291,7 +325,9 @@ def tests_for_data(
         raise TestsForError(f"{target!r} is not a module in the scan{hint}")
 
     index = graph if graph is not None else call_graph_index(evidence)
-    direct, transitive, naming, calls = _test_signals(modules, by_path, target, index, call_depth)
+    direct, transitive, naming, calls = _test_signals(
+        modules, by_path, target, index, call_depth, collected_test_rule(repo_path)
+    )
     high_confidence, lower_confidence = _split_confidence(direct, transitive, naming)
     everything = sorted({*high_confidence, *lower_confidence, *calls})
     labels = _signal_labels(direct, naming, calls, transitive)
@@ -500,6 +536,7 @@ def tests_for_since_data(
     scanned: list[str] = []
     unscanned: list[str] = []
     selected: dict[str, dict] = {}
+    is_test = collected_test_rule(repo_path)
     paths = changed_files(repo_path, ref)
     for path in paths:
         if path not in by_path:
@@ -510,12 +547,12 @@ def tests_for_since_data(
                 unscanned.append(path)
             continue
         scanned.append(path)
-        if _is_test_path(path):
+        if is_test(path):
             entry = selected.setdefault(path, {"for": set(), "signals": set(), "hops": None})
             entry["for"].add(path)
             entry["signals"].add("changed-test")
             continue
-        direct, transitive, naming, calls = _test_signals(modules, by_path, path, index, call_depth)
+        direct, transitive, naming, calls = _test_signals(modules, by_path, path, index, call_depth, is_test)
         labels = _signal_labels(direct, naming, calls, transitive)
         for test, signals in labels.items():
             entry = selected.setdefault(test, {"for": set(), "signals": set(), "hops": None})
@@ -524,7 +561,7 @@ def tests_for_since_data(
             if test in calls:
                 hops = calls[test]
                 entry["hops"] = hops if entry["hops"] is None else min(entry["hops"], hops)
-    suite = sorted(p for p in by_path if _is_test_path(p))
+    suite = sorted(p for p in by_path if is_test(p))
     return {
         "since": ref,
         "changed": len(paths),
