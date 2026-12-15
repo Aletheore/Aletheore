@@ -152,3 +152,14 @@ def test_graphql_duplicate_repository_fragment_names_remain_unresolved(tmp_path)
     assert result['graphql_calls'] == []
     assert result['graphql_coverage']['unresolved_imports'] == [
         {'file': 'client.graphql', 'reference': 'UserFields', 'reason': 'ambiguous fragment name across repository'}]
+
+
+def test_graphql_schema_type_blocks_are_not_reported_as_client_operations(tmp_path):
+    (tmp_path / 'schema.graphql').write_text('''type Query {
+  user: User
+  account: Account
+}
+''')
+    (tmp_path / 'client.graphql').write_text('query LoadUser { user { id } }')
+    result = map_graphql_clients(tmp_path, {'checked': True, 'endpoints': []})
+    assert [(call['file'], call['field']) for call in result['graphql_calls']] == [('client.graphql', 'user')]

@@ -209,18 +209,23 @@ def _graphql_fields(document: str, imported_fragments=None, unresolved_spreads=N
         return []
     fragments = dict(imported_fragments or {})
     fragments.update(_graphql_fragment_definitions(document))
-    fragment_openings = set()
-    for fragment_index, token in enumerate(tokens):
-        if token[0] == "fragment":
-            opening = next((j for j in range(fragment_index + 1, min(fragment_index + 20, len(tokens)))
-                            if tokens[j][0] == "{"), None)
-            if opening is not None:
-                fragment_openings.add(opening)
+    definition_openings = set()
+    for definition_index, token in enumerate(tokens):
+        if token[0] not in {"fragment", "type", "interface", "input", "enum", "schema"}:
+            continue
+        limit = min(definition_index + 20, len(tokens))
+        opening = next((j for j in range(definition_index + 1, limit) if tokens[j][0] == "{"), None)
+        if opening is None:
+            continue
+        if token[0] == "schema" or token[0] == "fragment" or (
+                definition_index + 1 < opening
+                and re.fullmatch(r"[_A-Za-z][_0-9A-Za-z]*", tokens[definition_index + 1][0])):
+            definition_openings.add(opening)
     result = []
     index = 0
     while index < len(tokens):
         value = tokens[index][0]
-        if value == "{" and index in fragment_openings:
+        if value == "{" and index in definition_openings:
             closing = _matching(tokens, index, "{", "}")
             index = closing + 1 if closing is not None else index + 1
             continue
