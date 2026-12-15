@@ -74,3 +74,18 @@ def test_graphql_directives_and_variable_defaults_do_not_become_root_fields(tmp_
     result = map_graphql_clients(tmp_path, endpoints)
 
     assert [(call['operation'], call['field']) for call in result['graphql_calls']] == [('QUERY', 'user')]
+
+
+def test_graphql_root_fields_resolve_local_named_fragments_with_cycle_protection(tmp_path):
+    schema = 'type Query { user: User account: Account status: String }'
+    endpoints = {'checked': True, 'endpoints': extract_graphql_operations(schema, 'schema.graphql')}
+    (tmp_path / 'client.graphql').write_text('''query LoadUser { ...UserFields }
+fragment UserFields on Query { user ...SharedFields }
+fragment SharedFields on Query { account ...UserFields }
+''')
+
+    result = map_graphql_clients(tmp_path, endpoints)
+
+    assert {(call['operation'], call['field']) for call in result['graphql_calls']} == {
+        ('QUERY', 'user'), ('QUERY', 'account')}
+    assert {match['field'] for match in result['graphql_matches']} == {'user', 'account'}

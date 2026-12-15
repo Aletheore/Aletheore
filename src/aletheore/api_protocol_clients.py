@@ -92,11 +92,74 @@ def map_grpc_clients(repo: Path, endpoints: dict, ignored_paths=None) -> dict:
                          "limitations": "Generated method-name matches are static candidates; dynamic dispatch, receiver binding and runtime service identity are not established."}}
 
 
+def _graphql_root_selection(tokens, opening: int, closing: int):
+    """Return direct root fields and named fragment spreads for a selection."""
+    fields, spreads = [], []
+    cursor, depth = opening + 1, 1
+    while cursor < closing:
+        token = tokens[cursor][0]
+        if depth == 1 and token == "@":
+            cursor += 1
+            if cursor < closing and re.fullmatch(r"[_A-Za-z][_0-9A-Za-z]*", tokens[cursor][0]):
+                cursor += 1
+            if cursor < closing and tokens[cursor][0] == "(":
+                end = _matching(tokens, cursor, "(", ")")
+                cursor = end + 1 if end is not None else cursor + 1
+            continue
+        if depth == 1 and token == "(":
+            end = _matching(tokens, cursor, "(", ")")
+            cursor = end + 1 if end is not None else cursor + 1
+            continue
+        if token == "." and cursor + 2 < closing and all(tokens[cursor + offset][0] == "." for offset in range(3)):
+            if cursor + 3 < closing and re.fullmatch(r"[_A-Za-z][_0-9A-Za-z]*", tokens[cursor + 3][0]):
+                spreads.append(tokens[cursor + 3][0])
+                cursor += 4
+            else:
+                cursor += 3
+            continue
+        if token == "{":
+            depth += 1
+            cursor += 1
+            continue
+        if token == "}":
+            depth -= 1
+            cursor += 1
+            continue
+        if depth != 1 or not re.fullmatch(r"[_A-Za-z][_0-9A-Za-z]*", token) or token.startswith("__"):
+            cursor += 1
+            continue
+        field = token
+        if cursor + 2 < closing and tokens[cursor + 1][0] == ":":
+            field = tokens[cursor + 2][0]
+            cursor += 2
+        after = cursor + 1
+        if after < closing and tokens[after][0] == "(":
+            end = _matching(tokens, after, "(", ")")
+            if end is None:
+                cursor += 1
+                continue
+            after = end + 1
+        fields.append((field, tokens[cursor][1]))
+        cursor = after
+    return fields, spreads
+
+
 def _graphql_fields(document: str) -> list[tuple[str, str, int]]:
     """Return root selection fields as (operation type, field, line)."""
     tokens = _tokens(document)
     if len(tokens) > 500_000:
         return []
+    fragments = {}
+    for fragment_index, token in enumerate(tokens):
+        if token[0] != "fragment":
+            continue
+        opening = next((j for j in range(fragment_index + 1, min(fragment_index + 20, len(tokens)))
+                        if tokens[j][0] == "{"), None)
+        closing = _matching(tokens, opening, "{", "}") if opening is not None else None
+        if opening is None or closing is None or fragment_index + 1 >= len(tokens):
+            continue
+        fields, spreads = _graphql_root_selection(tokens, opening, closing)
+        fragments[tokens[fragment_index + 1][0]] = (fields, spreads)
     result = []
     index = 0
     while index < len(tokens):
@@ -132,49 +195,21 @@ def _graphql_fields(document: str) -> list[tuple[str, str, int]]:
         if closing is None:
             index += 1
             continue
-        cursor, depth = opening + 1, 1
-        while cursor < closing:
-            token = tokens[cursor][0]
-            if depth == 1 and token == "@":
-                cursor += 1
-                if cursor < closing and re.fullmatch(r"[_A-Za-z][_0-9A-Za-z]*", tokens[cursor][0]):
-                    cursor += 1
-                if cursor < closing and tokens[cursor][0] == "(":
-                    directive_end = _matching(tokens, cursor, "(", ")")
-                    cursor = directive_end + 1 if directive_end is not None else cursor + 1
+        fields, spreads = _graphql_root_selection(tokens, opening, closing)
+        expanded, visited = [], set()
+        pending = list(spreads)
+        while pending:
+            name = pending.pop()
+            if name in visited:
                 continue
-            if depth == 1 and token == "(":
-                args_end = _matching(tokens, cursor, "(", ")")
-                cursor = args_end + 1 if args_end is not None else cursor + 1
+            visited.add(name)
+            fragment = fragments.get(name)
+            if fragment is None:
                 continue
-            if token == "." and cursor + 2 < closing and all(tokens[cursor + offset][0] == "." for offset in range(3)):
-                cursor += 3
-                continue
-            if token == "{":
-                depth += 1
-                cursor += 1
-                continue
-            if token == "}":
-                depth -= 1
-                cursor += 1
-                continue
-            if depth != 1 or not re.fullmatch(r"[_A-Za-z][_0-9A-Za-z]*", token) or token.startswith("__"):
-                cursor += 1
-                continue
-            # Ignore aliases by retaining the name after `alias:`.
-            field = token
-            if cursor + 2 < closing and tokens[cursor + 1][0] == ":":
-                field = tokens[cursor + 2][0]
-                cursor += 2
-            after = cursor + 1
-            if after < closing and tokens[after][0] == "(":
-                args_end = _matching(tokens, after, "(", ")")
-                if args_end is None:
-                    cursor += 1
-                    continue
-                after = args_end + 1
-            result.append((operation, field, tokens[cursor][1]))
-            cursor = after
+            fragment_fields, nested = fragment
+            expanded.extend(fragment_fields)
+            pending.extend(nested)
+        result.extend((operation, field, line) for field, line in [*fields, *expanded])
         index = closing + 1
     return result
 
