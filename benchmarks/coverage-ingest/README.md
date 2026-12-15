@@ -11,6 +11,9 @@ This harness has two separate jobs:
 No repositories are downloaded. Supply existing local checkouts and reports in
 a JSON manifest:
 
+The Cobertura parser uses the project's `defusedxml` runtime dependency and
+rejects reports containing DTDs or entity declarations.
+
 ```json
 {
   "repositories": [
