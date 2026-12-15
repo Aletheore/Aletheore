@@ -39,10 +39,14 @@ sys.path.insert(0, args.pb2_dir)
 import scip_pb2  # noqa: E402
 
 repo = Path(args.repo).resolve()
+# entity kinds as c-index-test spells them (older releases with spaces, newer with hyphens)
 FN = {"function", "C++ instance method", "C++ static method", "C++ constructor", "C++ destructor", "C++ conversion function",
-      "function template"}
+      "function template", "c++-instance-method", "c++-static-method", "constructor", "destructor", "conversion-function",
+      "function-template", "function-template-spec", "conversion-func", "c++-instance-method-template", "c++-static-method-template", "constructor-template"}
 TYPE = {"struct", "union", "enum", "typedef", "C++ class", "class template", "class template partial specialization",
-        "C++ type alias", "type alias template", "enumerator"}
+        "C++ type alias", "type alias template", "enumerator", "c++-class", "c++-class-template", "type-alias",
+        "type-alias-template", "struct-template", "struct-template-spec", "struct-template-partial-spec",
+        "c++-class-template-spec", "c++-class-template-partial-spec", "union-template", "enum-constant"}
 LINE = re.compile(r"^\[(indexDeclaration|indexEntityReference)\]: kind: ([^|]+?) \| name: ([^|]*?) \| USR: (\S+) \|.*?\| loc: (?:(\S+?):)?(\d+):(\d+) \|")
 
 
@@ -95,6 +99,8 @@ def active(tu: str):
     err = subprocess.run(cmd, cwd=tu_path.parent, capture_output=True, text=True, errors="replace").stderr
     seen = set()
     for line in err.splitlines():
+        if "Loc=</usr/" in line and "Spelling=" not in line:
+            continue                     # a token of a system header
         for rx in (TOKLOC, SPELL):
             m = rx.search(line)
             if m:

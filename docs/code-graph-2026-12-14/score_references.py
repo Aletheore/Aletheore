@@ -267,7 +267,7 @@ def pick(syms, name):
 
 def targets(dst_file, dst, dst_line):
     out = []
-    name = dst.rsplit(".", 1)[-1]
+    name = re.split(r"\.|::", dst)[-1]          # `Foo.bar`, `ns::Enum::NAME`: the last name
     on_line = defs_at.get((dst_file, dst_line), [])
     sym = pick(on_line, name)
     if sym:

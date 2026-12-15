@@ -125,6 +125,7 @@ def source_files(repo, suffixes) -> list:
 import re as _re
 
 _DEFINE = _re.compile(rb"^[ \t]*#[ \t]*define[ \t]+([A-Za-z_]\w*)(?!\w|\()[ \t]*(.*?)[ \t]*$", _re.M)
+_DEFINE_FN = _re.compile(rb"^[ \t]*#[ \t]*define[ \t]+([A-Za-z_]\w*)\(([^)]*)\)[ \t]*(.*?)[ \t]*$", _re.M)
 _DECOR_WORDS = {
     b"inline", b"static", b"extern", b"constexpr", b"consteval", b"noexcept", b"const", b"__inline", b"__inline__",
     b"__forceinline", b"_inline", b"__cdecl", b"__stdcall", b"__fastcall", b"__vectorcall", b"__thiscall", b"_cdecl",
@@ -133,9 +134,12 @@ _DECOR_WORDS = {
 _DECOR_CALLS = _re.compile(rb"extern\s*\"C(?:\+\+)?\"|__attribute__\s*\(\(.*?\)\)|__declspec\s*\([^)]*\)|\[\[[^\]]*\]\]|__attribute\s*\(\(.*?\)\)|_Pragma\s*\([^)]*\)")
 
 
-def decoration_macros(sources) -> set[bytes]:
-    """Names the given sources define only as decoration, across all of them (a name with any other definition is out)."""
+def decoration_macros(sources, through_calls: bool = False) -> set[bytes]:
+    """Names the given sources define only as decoration, across all of them (a name with any other definition is out).
+    With through_calls, a body that only calls another decoration macro is decoration too
+    (`#define LOCKABLE THREAD_ANNOTATION_ATTRIBUTE__(lockable)`)."""
     bodies: dict[bytes, list[bytes]] = {}
+    fbodies: dict[bytes, list[bytes]] = {}
     for src in sources:
         if b"#" not in src:
             continue
@@ -143,10 +147,22 @@ def decoration_macros(sources) -> set[bytes]:
         for m in _DEFINE.finditer(src):
             body = m.group(2).split(b"//")[0].split(b"/*")[0].strip().rstrip(b"\\").strip()
             bodies.setdefault(m.group(1), []).append(body)
+        if through_calls:
+            for m in _DEFINE_FN.finditer(src):
+                body = m.group(3).split(b"//")[0].split(b"/*")[0].strip().rstrip(b"\\").strip()
+                fbodies.setdefault(m.group(1), []).append(body)
     decor: set[bytes] = set()
+    fdecor: set[bytes] = set()      # function-like macros that expand to decoration only (`X(a) __attribute__((a))`)
     changed = True
     while changed:
         changed = False
+        for name, defs in fbodies.items():
+            if name in fdecor or name in bodies:
+                continue
+            strip = _decor_call_re(fdecor | {b"__attribute__", b"__declspec"})
+            if all(not _re.sub(rb"[\s()]+", b"", strip.sub(b" ", d)) for d in defs):
+                fdecor.add(name)
+                changed = True
         for name, defs in bodies.items():
             if name in decor:
                 continue
@@ -154,6 +170,8 @@ def decoration_macros(sources) -> set[bytes]:
             pure = 0
             for body in defs:
                 rest = _DECOR_CALLS.sub(b" ", body)
+                if through_calls and (decor or fdecor):
+                    rest = _decor_call_re(decor | fdecor).sub(b" ", rest)
                 words = _re.findall(rb"[A-Za-z_]\w*", rest)
                 leftover = _re.sub(rb"[A-Za-z_]\w*|[\s()]+", b"", rest)
                 if not leftover and all(w in _DECOR_WORDS or w in decor for w in words):
@@ -166,6 +184,12 @@ def decoration_macros(sources) -> set[bytes]:
                 decor.add(name)
                 changed = True
     return decor
+
+
+def _decor_call_re(names: set[bytes]):
+    """`NAME(...)` for a decoration macro, with one level of nested parentheses."""
+    return _re.compile(rb"(?<![\w])(?:" + b"|".join(_re.escape(n) for n in sorted(names, key=len, reverse=True)) +
+                       rb")\s*\((?:[^()]|\([^()]*\))*\)")
 
 
 def blank_decoration_macros(src: bytes, names: set[bytes]) -> bytes:
