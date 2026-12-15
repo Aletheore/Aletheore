@@ -798,10 +798,12 @@ def _coverage_evidence_for_scan(repo: Path, explicit_path: str | None) -> dict |
         selection = "auto-detected"
         other_reports = reports[1:]
 
-    _stderr_console.print(f"Coverage report: {selection} {path}")
+    _stderr_console.print(_markup("Coverage report: {} {}", selection, path))
     if other_reports:
         ignored = ", ".join(str(candidate) for candidate, _ in other_reports)
-        _stderr_console.print(f"Coverage report: other conventional reports not used: {ignored}")
+        _stderr_console.print(
+            _markup("Coverage report: other conventional reports not used: {}", ignored)
+        )
     report = parse_coverage_report(path, report_format, repo)
     return coverage_report_to_evidence(report, path, repo)
 
