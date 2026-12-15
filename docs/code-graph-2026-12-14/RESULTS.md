@@ -1,6 +1,6 @@
 # Code graph index: gate results (2026-12-14)
 
-<!-- cspell:ignore erpnext fastapi unstored termynal rescan -->
+<!-- cspell:ignore erpnext fastapi unstored termynal rescan nowatch -->
 
 Measured with `gates.py` on copies of FastAPI and ERPNext. The ERPNext copy leaves out locale, data and image files
 (`prepare --lean`: 160 MB instead of 333 MB, because the disk was nearly full); those files hold no symbols or edges. The
@@ -185,3 +185,48 @@ Findings: the index makes `aletheore_calls` 6 to 26 times faster and gives ident
 evidence-reading call of a fresh server 4 to 6 times slower (0.6 s on ERPNext); it changes nothing the agent's answers
 can detect. The cold-call cost is the known gap: `read_evidence` always rebuilds the call graph from the index even for
 tools that never read it. Next: build the call graph lazily, only for the tools that need it, then re-run this benchmark.
+
+## Lazy call graph in `read_evidence` (2026-12-15)
+
+`read_evidence(repo, calls=False)` now builds imports and the fact and whole sections from the index, and rebuilds the call
+graph only when a tool asks for it (`calls=True`), once per scan. The four tools that walk `repository.call_graph` ask:
+`aletheore_change_impact`, `aletheore_ask` (only when it routes to tests-for), the `aletheore_calls` fallback (used only
+when the index is not from this scan) and `aletheore_managed_audit` (it uploads the whole evidence). The dashboard map
+asks too. `READS_CALL_GRAPH` in `code_graph/mcp_coverage.py` lists them and a test checks the list against the tools' code.
+Every other tool gets the call-graph section `air.json` holds, which the step 3 gate found identical to the index's.
+
+Measured on a cloud Linux machine, not the founder's Mac, on fresh copies of FastAPI (commit 96e1f9f) and ERPNext
+(f88544d, `--lean`: 64 MB here). `bench/systems.py` now takes `BENCH_SRC` and `BENCH_PY` and reads `tasks.json` from its
+own folder; the old defaults are kept.
+
+`gate_mcp.py` (now also compares the `calls=True` read):
+
+| Repo | Plain read identical to `air.json` | `calls=True` call graph identical to `air.json`'s | Everything else identical between the two reads | First read, `air.json` / index | Then the call graph |
+| --- | --- | --- | --- | --- | --- |
+| FastAPI | yes | yes | yes | 0.02 s / 0.05 s | 0.01 s |
+| ERPNext | yes | yes | yes | 0.11 s / 0.25 s | 0.22 s |
+
+`bench/systems.py`, 5 repetitions, median ms, same machine; "eager" is the branch before this change
+(`systems_*_eager_cloud.json`), "lazy" is after (`systems_*_lazy_cloud.json`):
+
+| | FastAPI `air.json` / eager / lazy | ERPNext `air.json` / eager / lazy |
+| --- | --- | --- |
+| First evidence-reading call (`aletheore_hotspots`) | 38 / 346 / 196 | 110 / 1,200 / 704 |
+| Second call | 15 / 13 / 14 | 19 / 19 / 21 |
+| Warm `aletheore_calls` | 21 / 4.1 / 10.7 | 143 / 3.5 / 8.5 |
+| Response bytes, every tool | identical | identical |
+
+The cold first call is about 40% cheaper, but still 5 to 6 times the `air.json` read in this benchmark. In process,
+without the server, the first read is 0.25 s against 0.11 s on ERPNext. Much of the gap in the benchmark is the
+background file watcher, which walks the repository on server start while the first call runs: with
+`ALETHEORE_MCP_WATCH=0`, ERPNext's first call is 112 ms (`air.json`) against 312 ms (lazy index), 3 repetitions
+(`systems_erpnext_lazy_cloud_nowatch.json`). The `air.json` arm finishes its first call before the walk gets in the way;
+the index arm runs longer and overlaps it. What is left in process: decoding `air.json` (0.11 s), the fact sections
+(0.05 s) and the import graph (0.02 s).
+
+Warm `aletheore_calls` is answered from index queries in both index columns; its spread (3.5 to 10.7 ms) is run-to-run
+noise on this machine, not this change, which does not touch that path.
+
+Targeted tests: `tests/test_code_graph_*.py tests/test_mcp_*.py tests/test_dashboard*.py tests/test_tool_router*.py`,
+533 passed (392 in the first two groups before the change, all passing). The agent layer (`bench/run_agent.py`) was
+not re-run: it needs the OpenRouter key on the founder's machine and is paid.

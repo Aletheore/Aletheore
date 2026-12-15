@@ -4,15 +4,16 @@ usage: systems.py REPO OUT.json [--reps N]
 Cold: a fresh server process each time; time to initialize, then to the first call of each tool (the first call is where
 the evidence is loaded). Warm: the same process answers the whole question set; per-call latency by tool.
 """
-import json, os, subprocess, sys, time, statistics
+import json, os, subprocess, sys, time, statistics  # nosec B404 - benchmark script
 from pathlib import Path
 
 S = "/private/tmp/claude-501/s/193838886750/scratchpad"
-SRC = "/Users/arihantkaul/dev/aletheore-wt-usages-index/src"
-PY = f"{S}/usagesenv/bin/python"
+# BENCH_SRC and BENCH_PY point the benchmark at another checkout and interpreter; the defaults are the original machine's
+SRC = os.environ.get("BENCH_SRC", "/Users/arihantkaul/dev/aletheore-wt-usages-index/src")
+PY = os.environ.get("BENCH_PY", f"{S}/usagesenv/bin/python")
 repo, out = sys.argv[1], sys.argv[2]
 reps = int(sys.argv[sys.argv.index("--reps") + 1]) if "--reps" in sys.argv else 5
-tasks = [t for t in json.loads(Path(f"{S}/bench/tasks.json").read_text()) if t["repo"] == Path(repo).name]
+tasks = [t for t in json.loads((Path(__file__).parent / "tasks.json").read_text()) if t["repo"] == Path(repo).name]
 
 
 class Server:
@@ -21,7 +22,7 @@ class Server:
         if arm == "before":
             env["ALETHEORE_NO_CODE_GRAPH_READS"] = "1"
         self.t0 = time.perf_counter()
-        self.p = subprocess.Popen([PY, "-c", "from aletheore.cli import app; app()", "mcp", repo], stdin=subprocess.PIPE,
+        self.p = subprocess.Popen([PY, "-c", "from aletheore.cli import app; app()", "mcp", repo], stdin=subprocess.PIPE,  # nosec B603 - benchmark script, fixed arguments
                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, bufsize=0)
         self.n = 0
         self.rpc("initialize", {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "bench", "version": "1"}})

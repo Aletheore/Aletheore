@@ -62,9 +62,10 @@ quality has been measured.
 
 ## Next, in order
 
-1. **Lazy call graph in `read_evidence`.** It rebuilds the whole call graph from the index even for tools that never
-   read it; that is the cold-call regression. Pass `calls=True` only for the tools that read `repository.call_graph`
-   (find them with grep), re-run `bench/systems.py`, then the agent layer.
+1. ~~**Lazy call graph in `read_evidence`.**~~ Done 2026-12-15 (see `RESULTS.md`): `read_evidence(repo, calls=True)` only
+   for the tools in `READS_CALL_GRAPH`. ERPNext cold first call 1,200 to 704 ms; most of what is left is the background
+   watcher's startup walk overlapping the first call. Still open: the agent layer re-run (paid, founder's key), and
+   whether to delay the watcher's walk until after the first call.
 2. Check CI on 1671 to 1677; ask the founder to approve merging the stack.
 3. Step 2: compute clusters and layer violations from the index (the scan still computes them; they are stored whole).
 4. Step 4: new edge kinds (base classes, type annotations, `isinstance`, value references). Design and approval first.

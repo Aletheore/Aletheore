@@ -53,3 +53,8 @@ MCP_COVERAGE: dict[str, dict] = {
     "aletheore_search_codebase": _t("not-graph", "semantic search over its own store"),
     "aletheore_lsp_references": _t("not-graph", "live language-server analysis"),
 }
+
+# Tools that walk `repository.call_graph`, so they read the evidence with `read_evidence(..., calls=True)` (the ask tool only
+# when it routes to tests-for). Every other tool skips rebuilding the call graph from the index, which was most of the
+# first-call cost of a fresh server. `tests/test_mcp_index_coverage.py` checks this list against the tools' code.
+READS_CALL_GRAPH = frozenset({"aletheore_ask", "aletheore_calls", "aletheore_change_impact", "aletheore_managed_audit"})

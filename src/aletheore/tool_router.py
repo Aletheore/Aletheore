@@ -667,6 +667,17 @@ def _semantic_answer(question: str, repo_path: Path, search, allow_hosted: bool)
     ], None
 
 
+# Intents whose runner walks the call graph (`repository.call_graph`): tests-for reaches tests through calls.
+CALL_GRAPH_INTENTS = frozenset({"tests"})
+
+
+def reads_call_graph(question: str, target: str | None, evidence: dict) -> bool:
+    """Whether `answer` would run a query that reads the call graph, so the caller can load it only then."""
+    paths = [m["path"] for m in evidence["repository"]["modules"] if m.get("path")]
+    decision = route(question, target, paths)
+    return decision.confidence not in ("none", "low") and decision.intent in CALL_GRAPH_INTENTS
+
+
 def answer(
     question: str,
     target: str | None,
