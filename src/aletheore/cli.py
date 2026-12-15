@@ -3722,6 +3722,24 @@ def query_dataflow(
             typer.echo(f"   {row['message']}")
 
 
+@app.command(help="show statically matched message producer and consumer destinations")
+def messaging(
+    path: str = typer.Argument(".", help="repository path"),
+    as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON"),
+    path_option: Optional[str] = _PATH_OPTION,
+) -> None:
+    repo = Path(_resolve_path(path, path_option)).resolve()
+    evidence = _load_evidence_or_exit(repo)
+    rows = ((evidence.get("repository") or {}).get("event_messaging") or {})
+    if as_json:
+        typer.echo(json.dumps(rows, ensure_ascii=False))
+        return
+    links = rows.get("links") or []
+    typer.echo(f"{len(links)} statically matched producer/consumer destination(s)")
+    for row in links:
+        typer.echo(f"{row['broker']}:{row['destination']} ({len(row['producers'])} producer(s), {len(row['consumers'])} consumer(s))")
+
+
 @app.command(
     help=(
         "compare two air.json files. Exit codes: 0 = no gate failed, 1 = a --fail-on-new-* gate failed, "

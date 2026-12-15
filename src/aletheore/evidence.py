@@ -57,7 +57,7 @@ from aletheore.static_analysis import check_static_analysis as run_static_analys
 from aletheore.toon_encoding import ToonEncodingError, to_toon
 from aletheore.vulnerabilities import check_vulnerabilities as check_dependency_vulnerabilities
 
-EVIDENCE_VERSION = "0.14.0"
+EVIDENCE_VERSION = "0.15.0"
 
 # Earlier (major, minor) versions this build still reads, keyed by its own (major, minor).
 # A minor goes here only when the bump added optional keys and nothing else: 0.10.0 added the optional
@@ -72,6 +72,7 @@ _READABLE_EARLIER_MINORS: dict[tuple[int, int], frozenset[tuple[int, int]]] = {
     (0, 12): frozenset({(0, 11), (0, 10), (0, 9), (0, 8)}),
     (0, 13): frozenset({(0, 12), (0, 11), (0, 10), (0, 9), (0, 8)}),
     (0, 14): frozenset({(0, 13), (0, 12), (0, 11), (0, 10), (0, 9), (0, 8)}),
+    (0, 15): frozenset({(0, 14), (0, 13), (0, 12), (0, 11), (0, 10), (0, 9), (0, 8)}),
 }
 
 
@@ -665,6 +666,8 @@ def scan_repository(
     from aletheore.scanner.config_declarations import detect_declarations, join_configuration
     environment_variables.update(detect_declarations(repo_path, ignored_paths))
     environment_variables["matches"] = join_configuration(environment_variables["reads"], environment_variables["declaration_sites"])
+    from aletheore.event_messaging import extract_event_messaging
+    event_messaging = extract_event_messaging(repo_path, ignored_paths)
 
     # The hosted worker's own cache (env var) takes priority when set; a
     # plain local `aletheore scan` has no such env var, so it falls back to
@@ -970,6 +973,7 @@ def scan_repository(
             "unreadable_files": collect_unreadable(repo_path),
             "api_endpoints": api_endpoints_data,
             "http_clients": http_clients_data,
+            "event_messaging": event_messaging,
             "error_handling": error_handling_data,
             "call_graph": call_graph_data,
             "dead_code": dead_code_data,
