@@ -271,6 +271,13 @@ def _index_file(repo, roots, abs_path: Path) -> _File | None:
 class _Resolver:
     def __init__(self, files: dict[str, _File]):
         self.files = files
+        self._member_names: set[str] | None = None
+
+    def member_names(self) -> set[str]:
+        """Every name some in-repo class declares as a method or callable attribute: `method` finds nothing else."""
+        if self._member_names is None:
+            self._member_names = {n for f in self.files.values() for c in f.classes.values() for n in (*c.methods, *c.fn_attrs)}
+        return self._member_names
 
     # --- symbol lookup -------------------------------------------------
     def lookup(self, rel: str, name: str, depth: int = 0):
@@ -569,6 +576,10 @@ def _own_names(func: Node, source: bytes) -> tuple[set[str], dict[str, list[Node
     return bound, assigns, counts, withs
 
 
+# Parents whose `name` field binds an identifier (ref_context skips these too)
+_NAME_ONLY_PARENTS = frozenset(("keyword_argument", "named_expression", "default_parameter", "typed_default_parameter"))
+# Every byte a quoted type expression can hold, quotes and string prefixes included
+_TYPE_STRING_BYTES = bytes(sorted(set(b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.[],| \t\n\r'\"")))
 _TYPE_EXPR = re.compile(rb"[A-Za-z_][\w.]*(?:\s*[\[\],|]\s*|[A-Za-z_][\w.]*|\.\.\.)*")
 
 
@@ -604,18 +615,6 @@ def _lambda_names(params: Node) -> set[str]:
     return out
 
 
-def _in_annotation(node: Node) -> bool:
-    """A string inside an annotation (`list["Foo"]`), not inside a call argument there."""
-    cur = node.parent
-    while cur is not None:
-        if cur.type == "type":
-            return True
-        if cur.type in ("call", "argument_list", "block", "module", "expression_statement"):
-            return False
-        cur = cur.parent
-    return False
-
-
 MODULE_CALLER = "<module>"
 
 
@@ -634,8 +633,20 @@ def extract_python(repo: Path, graph: CallGraph) -> None:
 def _walk_file(f: _File, resolver: _Resolver, graph: CallGraph) -> None:
     source = f.source
 
+    # Strings inside an annotation and not inside a call there (the nearest of the two decides), found top down
+    # when the walk reaches each annotation, so the many other strings cost nothing.
+    annotation_strings: set[tuple[int, int]] = set()
+
     def visit(node: Node, caller: str | None, cls: str | None, func: Node | None, ctx: dict | None):
         t = node.type
+        if t == "type":
+            stack = [node]
+            while stack:
+                n = stack.pop()
+                if n.type == "string":
+                    annotation_strings.add((n.start_byte, n.end_byte))
+                if n.type not in ("call", "argument_list"):
+                    stack.extend(n.children)
         if t == "class_definition":
             name = _text(source, node.child_by_field_name("name"))
             qual_cls = name if cls is None else f"{cls}.{name}"
@@ -693,8 +704,12 @@ def _walk_file(f: _File, resolver: _Resolver, graph: CallGraph) -> None:
             return
         if t in ("import_statement", "import_from_statement", "future_import_statement"):
             return
-        if t == "identifier" or t == "dotted_name" or (t == "attribute" and chain_nodes(node) is not None):
+        if t == "identifier" or t == "dotted_name":
             reference(node, caller, cls, func, ctx)
+            return
+        chain = chain_nodes(node) if t == "attribute" else None
+        if chain is not None:
+            reference(node, caller, cls, func, ctx, chain)
             return
         if t == "attribute":
             # `f().x`, `a[0].x`: only the object holds names; the attribute is a member of an unknown value
@@ -703,7 +718,11 @@ def _walk_file(f: _File, resolver: _Resolver, graph: CallGraph) -> None:
                 visit(obj, caller, cls, func, ctx)
             return
         if t == "string":
-            if node.parent is not None and node.parent.type == "type" or _in_annotation(node):
+            # Only a string that reads as a type expression can be a forward reference; testing that first spares the
+            # ancestor walk for docstrings and messages. A plain byte-set test, not _TYPE_EXPR: that regex backtracks badly on
+            # long prose, and string_reference still applies it to the content of the few strings that pass.
+            if node.end_byte - node.start_byte <= 512 and not source[node.start_byte:node.end_byte].translate(
+                    None, _TYPE_STRING_BYTES) and (node.start_byte, node.end_byte) in annotation_strings:
                 string_reference(node, caller, cls, func, ctx)
         if t == "call":
             # Outside any function (module statements, `if __name__ == "__main__"`, decorators, class bodies) the
@@ -904,14 +923,50 @@ def _walk_file(f: _File, resolver: _Resolver, graph: CallGraph) -> None:
             c = c.get("parent")
         return None
 
-    def reference(node: Node, caller, cls, func, ctx: dict):
-        nodes = chain_nodes(node)
-        if not nodes:
+    def reference(node: Node, caller, cls, func, ctx: dict, nodes=None):
+        p = node.parent
+        if node.type == "identifier":
+            if p is not None:
+                pt = p.type
+                if pt == "call" and p.child_by_field_name("function") == node:
+                    return    # a plain call `f(...)`: the call edge is the usage
+                if pt in _NAME_ONLY_PARENTS and p.child_by_field_name("name") == node:
+                    return    # `f(key=...)`, `(x := ...)`: a name being bound, never a reference
+            nodes = [node]
+        else:
+            nodes = nodes or chain_nodes(node)
+            if not nodes:
+                return
+        head = _text(source, nodes[0])
+        # Most names settle without reading the ancestors: a plain local or builtin, `self.x`, `local.x`. Where the
+        # outcome (nothing emitted, nothing counted) cannot depend on the position, stop here; ref_context below is
+        # read only where it decides something.
+        bound = head in ctx["bound"] or head in ctx["outer_bound"]
+        if bound and len(nodes) != 2 and local_def(head, ctx) is None:
             return
-        names = [_text(source, n) for n in nodes]
+        names = [head, *(_text(source, n) for n in nodes[1:])]
         ctx_now[0] = ctx
         ctx_now[1] = func
-        kind, holder_o, role = ref_context(node, names[0], caller, cls, func)
+        early = None
+        method = None
+        if bound:
+            if local_def(head, ctx) is None:
+                if len(names) != 2 or names[1] not in resolver.member_names():
+                    return
+                if head == ctx.get("self"):
+                    if not (ctx.get("cls") and "." not in ctx["cls"]):
+                        return
+                    method = resolver.value_method(f.rel, ctx["cls"], names[1])
+                else:
+                    ref = type_of(nodes[0], ctx)
+                    method = resolver.value_method(ref[0], ref[1], names[1]) if ref else None
+                if not method:
+                    return
+        elif len(names) == 1:
+            early = resolve_ref_chain(names, ctx, cls)
+            if not early[0] and early[1] in ("none", "local"):
+                return
+        kind, holder_o, role = ref_context(node, head, caller, cls, func)
         if role == _SKIP:
             return
         holder = holder_o or ref_holder(caller, cls, func)
@@ -920,11 +975,10 @@ def _walk_file(f: _File, resolver: _Resolver, graph: CallGraph) -> None:
             return            # a plain call: the call edge is the usage
         # `self.m` handed on as a value
         if names[0] == ctx.get("self") and ctx.get("cls") and "." not in ctx["cls"] and len(names) == 2 and role == "value":
-            m = resolver.value_method(f.rel, ctx["cls"], names[1])
+            m = method if method is not None else resolver.value_method(f.rel, ctx["cls"], names[1])
             if m:
                 emit_ref(holder, nodes[1], m, kind)
             return
-        head = names[0]
         if head in ctx["bound"] or head in ctx["outer_bound"]:
             d = local_def(head, ctx)
             if d is not None and (len(names) > 1 or role == "value"):
@@ -935,13 +989,14 @@ def _walk_file(f: _File, resolver: _Resolver, graph: CallGraph) -> None:
                                   nm.start_point[0] + 1, nodes[0].start_point[1]))
                 return
             if len(names) == 2 and role == "value" and head != ctx.get("self"):
-                ref = type_of(nodes[0], ctx)
-                if ref:
-                    m = resolver.value_method(ref[0], ref[1], names[1])
-                    if m:
-                        emit_ref(holder, nodes[1], m, kind, "inferred")
+                m = method
+                if m is None:
+                    ref = type_of(nodes[0], ctx)
+                    m = resolver.value_method(ref[0], ref[1], names[1]) if ref else None
+                if m:
+                    emit_ref(holder, nodes[1], m, kind, "inferred")
             return
-        found, status = resolve_ref_chain(names, ctx, cls)
+        found, status = early or resolve_ref_chain(names, ctx, cls)
         if not found and status == "none" and len(names) == 2 and role == "value" and module_ctx_ref:
             # a module-level instance (`registry = Registry()`) whose method is handed on as a value
             mctx = module_ctx_ref[0]
