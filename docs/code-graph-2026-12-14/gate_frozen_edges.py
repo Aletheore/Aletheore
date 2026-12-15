@@ -70,7 +70,7 @@ def snapshot(copy: Path, out: Path, n: int, seed: int) -> None:
     files = sorted(r[0] for r in con.execute("SELECT path FROM code_files"))
     called = sorted({r[2] for r in raw["calls"] if r[2]} | {r[0] for r in raw["calls"]})
     con.close()
-    rnd = random.Random(seed)
+    rnd = random.Random(seed)  # nosec B311 - benchmark sampling, not security
     sample = sorted(rnd.sample(called, min(n, len(called))))
     st = SQLiteCodeGraphStore(db, read_only=True)
     answers, added = {}, {}

@@ -16,7 +16,7 @@ import argparse
 import glob
 import os
 import re
-import subprocess
+import subprocess  # nosec B404 - benchmark script
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -61,7 +61,7 @@ def rel_of(tu_dir: Path, path: str):
 def index(tu: str):
     tu_path = repo / tu
     cmd = [args.tool, "-index-file", tu_path.name] + list(args.clang_args)
-    out = subprocess.run(cmd, cwd=tu_path.parent, capture_output=True, text=True, errors="replace").stdout
+    out = subprocess.run(cmd, cwd=tu_path.parent, capture_output=True, text=True, errors="replace").stdout  # nosec B603 - benchmark script, fixed tool
     rows = []
     for line in out.splitlines():
         m = LINE.match(line)
@@ -96,7 +96,7 @@ def active(tu: str):
     none of them."""
     tu_path = repo / tu
     cmd = [args.clang, "-fsyntax-only", "-Xclang", "-dump-tokens", tu_path.name] + list(args.clang_args)
-    err = subprocess.run(cmd, cwd=tu_path.parent, capture_output=True, text=True, errors="replace").stderr
+    err = subprocess.run(cmd, cwd=tu_path.parent, capture_output=True, text=True, errors="replace").stderr  # nosec B603 - benchmark script, fixed tool
     seen = set()
     for line in err.splitlines():
         if "Loc=</usr/" in line and "Spelling=" not in line:

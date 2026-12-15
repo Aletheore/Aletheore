@@ -85,12 +85,53 @@ def _default_build(fname: str, head: str) -> bool:
     expr = m.group(1).strip()
     if not re.fullmatch(r"[\w.!&|() \t]+", expr):
         return True
-    py = re.sub(r"[\w.]+", lambda t: "True" if t.group(0) in _BUILD_ON or t.group(0).startswith("go1") else "False", expr)
-    py = py.replace("&&", " and ").replace("||", " or ").replace("!", " not ")
+    value = _eval_build_expr(re.findall(r"[\w.]+|&&|\|\||[!()]", expr))
+    return True if value is None else value
+
+
+def _eval_build_expr(tokens: list[str]) -> bool | None:
+    """Evaluate a `//go:build` expression (`a && !(b || c)`) for the default build; None when it does not parse."""
+    pos = 0
+
+    def atom() -> bool:
+        nonlocal pos
+        if pos >= len(tokens):
+            raise ValueError
+        t = tokens[pos]
+        pos += 1
+        if t == "!":
+            return not atom()
+        if t == "(":
+            v = disj()
+            if pos >= len(tokens) or tokens[pos] != ")":
+                raise ValueError
+            pos += 1
+            return v
+        if t in ("&&", "||", ")"):
+            raise ValueError
+        return t in _BUILD_ON or t.startswith("go1")
+
+    def conj() -> bool:
+        nonlocal pos
+        v = atom()
+        while pos < len(tokens) and tokens[pos] == "&&":
+            pos += 1
+            v = atom() and v
+        return v
+
+    def disj() -> bool:
+        nonlocal pos
+        v = conj()
+        while pos < len(tokens) and tokens[pos] == "||":
+            pos += 1
+            v = conj() or v
+        return v
+
     try:
-        return bool(eval(py, {"__builtins__": {}}, {}))      # only True/False/and/or/not/parens reach here
-    except Exception:
-        return True
+        v = disj()
+    except (ValueError, RecursionError):
+        return None
+    return v if pos == len(tokens) else None
 
 
 def _go_files(repo: Path) -> list[Path]:

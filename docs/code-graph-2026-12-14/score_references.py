@@ -444,7 +444,7 @@ result["calls_only"] = {"precision": result["kinds"]["calls"]["precision"], "rec
 result["calls_and_references"] = {"precision": tp_all / n_all if n_all else None, "recall": covered(allk) / total if total else None}
 if args.sample:
     import random
-    rnd = random.Random(0)
+    rnd = random.Random(0)  # nosec B311 - benchmark sampling, not security
     result["false_positive_samples"] = {k: [{"target": s, "site": f"{p}:{ln}", "text": line_text(p, ln).strip()[:160]}
                                             for s, (p, ln) in rnd.sample(v, min(args.sample, len(v)))] for k, v in fps.items()}
 if args.misses:
@@ -454,7 +454,7 @@ if args.misses:
         for sym, sites in pred[k].items():
             got_all[sym] |= sites
     missed = sorted((sym, p, ln) for sym, t in truth.items() for (p, ln) in t if (p, ln) not in got_all.get(sym, ()))
-    rnd = random.Random(1)
+    rnd = random.Random(1)  # nosec B311 - benchmark sampling, not security
     result["miss_samples"] = [{"target": s_, "site": f"{p}:{ln}", "text": line_text(p, ln).strip()[:160]}
                               for s_, p, ln in rnd.sample(missed, min(args.misses, len(missed)))]
     result["missed_total"] = len(missed)
