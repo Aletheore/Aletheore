@@ -149,21 +149,35 @@ def term_is_function(path, line1, sym):
     return m is not None and (line1, m.group(1) or m.group(2)) in _fn_term_lines[path]
 
 
+def occ_line(o):
+    """1-based start line of an occurrence: the packed `range` (scip-python, scip-typescript) or the typed single or
+    multi-line range newer indexers write (scip-go)."""
+    if o.range:
+        return o.range[0] + 1
+    if o.HasField("single_line_range"):
+        return o.single_line_range.line + 1
+    if o.HasField("multi_line_range"):
+        return o.multi_line_range.start_line + 1
+    return None
+
+
 defs_at = {}          # (path, line) -> symbol, in-repo fn/cls definitions
 refs = collections.defaultdict(set)
 indexed_docs = {doc.relative_path for doc in idx.documents}
 for doc in idx.documents:            # first pass: which terms are functions, before any reference to them is read
     for o in doc.occurrences:
+        if occ_line(o) is None:
+            continue
         if (o.symbol and o.symbol_roles & DEF and not o.symbol.startswith("local ") and package_of(o.symbol) == args.project
-                and descriptor_kind(o.symbol) == "term" and term_is_function(doc.relative_path, o.range[0] + 1, o.symbol)):
+                and descriptor_kind(o.symbol) == "term" and term_is_function(doc.relative_path, occ_line(o), o.symbol)):
             _function_terms.add(o.symbol)
 for doc in idx.documents:
     for o in doc.occurrences:
         sym = o.symbol
-        if not sym or sym.startswith("local ") or package_of(sym) != args.project:
+        if occ_line(o) is None or not sym or sym.startswith("local ") or package_of(sym) != args.project:
             continue
         kind = descriptor_kind(sym)
-        line1 = o.range[0] + 1
+        line1 = occ_line(o)
         if kind == "term" and sym in _function_terms:
             kind = "fn"
         if kind not in ("fn", "cls"):
