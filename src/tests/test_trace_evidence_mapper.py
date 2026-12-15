@@ -278,3 +278,45 @@ def test_a_request_path_is_never_inferred_onto_an_unresolved_endpoint():
     assert _map(_span(path="/articles"), [partial]).status == "unmapped"
     # but a route the framework itself reports is believed
     assert _map(_span(route="/articles", path="/articles"), [partial]).status == "mapped"
+
+
+def test_parent_child_code_spans_create_separate_observed_edges_and_private_exception_summaries():
+    modules = [
+        {"path": "client.py", "symbols": {"functions": [{"name": "load_user", "start_line": 2}], "classes": []}},
+        {"path": "app.py", "symbols": {"functions": [{"name": "get_user", "start_line": 3}], "classes": []}},
+    ]
+    evidence = _ev([_ep("GET", "/users/<int:id>", "get_user", file="app.py")], modules)
+    root = _span(server=False, service="web", code_function="load_user", code_filepath="client.py",
+                 trace_id="a" * 32, span_id="1" * 16)
+    child = _span(route="/users/{id}", path="/users/7", service="api", code_function="get_user", code_filepath="app.py",
+                  trace_id="a" * 32, span_id="2" * 16, parent_span_id="1" * 16,
+                  exception_types=["ValueError", "ValueError"])
+    orphan = _span(server=False, code_function="get_user", code_filepath="app.py",
+                   trace_id="b" * 32, span_id="3" * 16, parent_span_id="4" * 16)
+    observations = build_observations(evidence, [root, child, orphan])
+    edge = observations["observed_call_edges"][0]
+    assert (edge["from"]["symbol"], edge["to"]["symbol"], edge["spans"]) == ("load_user", "get_user", 1)
+    assert (edge["edge_kind"], edge["evidence_type"], edge["source"]) == ("OBSERVED_CALLS", "observed", "otlp")
+    assert observations["observed_call_coverage"]["unlinked_parented_spans"] == 1
+    exception = observations["exception_events"]
+    assert exception["total_events"] == 2
+    assert exception["groups"][0]["endpoint"]["path"] == "/users/<int:id>"
+    assert "password-secret" not in str(exception) and "stacktrace" not in str(exception)
+
+
+def test_observed_query_includes_only_runtime_edges_related_to_target_symbol():
+    from aletheore.trace_evidence.query import find_observed
+    modules = [
+        {"path": "client.py", "symbols": {"functions": [{"name": "load_user", "start_line": 2}], "classes": []}},
+        {"path": "app.py", "symbols": {"functions": [{"name": "get_user", "start_line": 3}], "classes": []}},
+    ]
+    evidence = _ev([_ep("GET", "/users/<int:id>", "get_user", file="app.py")], modules)
+    stored = {"schema_version": 1, "observed_call_edges": [
+        {"from": {"file": "client.py", "symbol": "load_user"}, "to": {"file": "app.py", "symbol": "get_user"},
+         "edge_kind": "OBSERVED_CALLS", "evidence_type": "observed", "source": "otlp", "spans": 2},
+        {"from": {"file": "x.py", "symbol": "other"}, "to": {"file": "y.py", "symbol": "elsewhere"},
+         "edge_kind": "OBSERVED_CALLS", "evidence_type": "observed", "source": "otlp", "spans": 1},
+    ], "exception_events": {"groups": []}}
+    result = find_observed(stored, evidence, "client.py:load_user")
+    assert len(result["observed_call_edges"]) == 1
+    assert result["observed_call_edges"][0]["to"]["symbol"] == "get_user"

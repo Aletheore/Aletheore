@@ -947,7 +947,7 @@ aletheore query observed handle_login           # a function by name, or FILE:NA
 
 What it reads: OTLP JSON, as written by the OpenTelemetry file exporter (one export per line, or one document), and binary OTLP protobuf (one export per `.pb` or `.binpb` file, for example what a collector or exporter wrote with `protobuf` encoding); HTTP
 server spans, with either the older (`http.method`, `http.target`) or the stable (`http.request.method`, `url.path`)
-attribute names. What it does not read: Jaeger, Zipkin, length-delimited protobuf streams, metrics, logs, and non-HTTP server spans. A malformed protobuf file is reported as unreadable, never partly read.
+attribute names. What it does not read: Jaeger, Zipkin, length-delimited protobuf streams, metrics, logs, and non-HTTP server spans. A malformed protobuf file is reported as unreadable, never partly read. For spans with parent/child IDs and resolvable `code.*` attributes, the stored trace view also reports `OBSERVED_CALLS` edges separately from static call-graph edges. `query observed` shows these edges and exception summaries; `change_impact` includes observed edges touching affected symbols. Exception summaries retain exception type names only; messages and stack traces are discarded. Spans without a unique in-export parent or resolvable symbols remain visible in observed-edge coverage rather than being guessed.
 
 Instead of files, `aletheore ingest-traces --listen 4318` receives OTLP/HTTP traces (`POST /v1/traces`, JSON or protobuf, gzip accepted)
 and saves them every few seconds and on exit (ctrl-c or `kill`); point an exporter at it with

@@ -733,6 +733,17 @@ def change_impact(evidence: dict, repo: Path, *, targets: Sequence[str] = (), ch
     seeds = attach_quals(seeds, index)
     walk = walk_callers(index, seeds, depth=depth, limit=limit)
     endpoints = affected_endpoints(evidence, repo, seeds, walk)
+    observed_calls = []
+    try:
+        observed_store = load_traces(repo)
+    except TraceStoreError:
+        observed_store = None
+    if observed_store is not None:
+        affected_symbols = {(seed.file, value) for seed in seeds for value in (seed.qual, seed.symbol) if value}
+        affected_symbols.update((caller.get("file"), caller.get("symbol")) for caller in walk.get("callers", []))
+        observed_calls = [edge for edge in observed_store.get("observed_call_edges", [])
+                          if (edge.get("from", {}).get("file"), edge.get("from", {}).get("symbol")) in affected_symbols
+                          or (edge.get("to", {}).get("file"), edge.get("to", {}).get("symbol")) in affected_symbols]
     http_evidence = (evidence.get("repository") or {}).get("http_clients") or {}
     affected_route_keys = {(e.get("file"), e.get("line"), e.get("path"), e.get("method")) for e in endpoints}
     http_clients = [link for link in http_evidence.get("matches", [])
@@ -783,7 +794,9 @@ def change_impact(evidence: dict, repo: Path, *, targets: Sequence[str] = (), ch
     limits.extend(w for w in coverage["warnings"] if w not in limits)
 
     result = {"changed": [{**asdict(s), "lines": list(s.lines) if s.lines else None} for s in seeds], "callers": walk,
-              "importers": importers, "endpoints": endpoints, "http_clients": http_clients, "tests": tests,
+              "importers": importers, "endpoints": endpoints, "http_clients": http_clients,
+              "observed_calls": observed_calls[:limit], "observed_calls_total": len(observed_calls),
+              "observed_calls_truncated": len(observed_calls) > limit, "tests": tests,
               "signature_changes": signatures, "coverage": coverage, "limits": limits,
               "lines_added": sum(h.new_len for c in changes for h in c.hunks) if changes is not None else None}
     if not seeds:

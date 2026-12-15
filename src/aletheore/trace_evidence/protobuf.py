@@ -93,11 +93,30 @@ def _attributes(items: list[bytes]) -> list[dict]:
     return [_key_value(b) for b in items]
 
 
+def _event(buf: bytes) -> dict:
+    event = {}
+    attrs = []
+    for number, wire, value in _fields(buf):
+        if number == 2 and wire == 2:
+            event["name"] = _text(value)
+        elif number == 3 and wire == 2:
+            attrs.append(value)
+    event["attributes"] = _attributes(attrs)
+    return event
+
+
 def _span(buf: bytes) -> dict:
     span: dict = {"kind": 0}
     attrs: list[bytes] = []
+    events: list[bytes] = []
     for number, wire, value in _fields(buf):
-        if number == 5 and wire == 2:
+        if number == 1 and wire == 2:
+            span["traceId"] = value.hex()
+        elif number == 2 and wire == 2:
+            span["spanId"] = value.hex()
+        elif number == 4 and wire == 2:
+            span["parentSpanId"] = value.hex()
+        elif number == 5 and wire == 2:
             span["name"] = _text(value)
         elif number == 6 and wire == 0:
             span["kind"] = value
@@ -107,7 +126,10 @@ def _span(buf: bytes) -> dict:
             span["endTimeUnixNano"] = str(struct.unpack("<Q", value)[0])
         elif number == 9 and wire == 2:
             attrs.append(value)
+        elif number == 11 and wire == 2:
+            events.append(value)
     span["attributes"] = _attributes(attrs)
+    span["events"] = [_event(event) for event in events]
     return span
 
 

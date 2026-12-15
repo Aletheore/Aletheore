@@ -30,6 +30,10 @@ class Span:
     code_function: str = ""
     code_namespace: str = ""
     code_filepath: str = ""
+    trace_id: str = ""
+    span_id: str = ""
+    parent_span_id: str = ""
+    exception_types: list[str] = field(default_factory=list)
 
     @property
     def is_http_server(self) -> bool:
@@ -100,6 +104,33 @@ def _path_of(attrs: dict) -> str:
     return ""
 
 
+
+def _trace_id(value) -> str:
+    """Keep only standard hexadecimal OTLP IDs; never retain arbitrary exporter values."""
+    if not isinstance(value, str):
+        return ""
+    value = value.lower()
+    return value if value and len(value) <= 64 and all(c in "0123456789abcdef" for c in value) else ""
+
+
+def _exception_types(events) -> list[str]:
+    """Return exception class names only; event messages and stack traces may contain secrets."""
+    found = []
+    for event in events or []:
+        if not isinstance(event, dict):
+            continue
+        attrs = flatten_attributes(event.get("attributes"))
+        if str(event.get("name") or "").lower() == "exception" or "exception.type" in attrs:
+            value = attrs.get("exception.type")
+            if isinstance(value, str) and value:
+                found.append(value[:256])
+            else:
+                found.append("unknown")
+        if len(found) >= 100:
+            break
+    return found
+
+
 def _span(raw: dict, resource: dict, scope: str) -> Span:
     attrs = flatten_attributes(raw.get("attributes"))
     method = attrs.get("http.request.method") or attrs.get("http.method") or ""
@@ -124,6 +155,10 @@ def _span(raw: dict, resource: dict, scope: str) -> Span:
         code_function=str(function),
         code_namespace=str(namespace),
         code_filepath=str(attrs.get("code.filepath") or attrs.get("code.file.path") or ""),
+        trace_id=_trace_id(raw.get("traceId", raw.get("trace_id"))),
+        span_id=_trace_id(raw.get("spanId", raw.get("span_id"))),
+        parent_span_id=_trace_id(raw.get("parentSpanId", raw.get("parent_span_id"))),
+        exception_types=_exception_types(raw.get("events")),
     )
 
 
