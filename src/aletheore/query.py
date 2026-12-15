@@ -935,6 +935,7 @@ def find_http_clients(evidence: dict, target: str | None) -> dict:
     matches = block.get('matches') or []
     websocket_calls = block.get('websocket_calls') or []
     websocket_matches = block.get('websocket_matches') or []
+    protocol_clients = repo.get('api_protocol_clients') or {}
     matched = {(m['call_file'], m['call_line'], m.get('call_column'), m['method'], m['literal_path']) for m in matches}
     matched_routes = {m['endpoint_index'] for m in matches}
     unmatched = [c for c in calls if (c['file'], c['line'], c.get('column'), c['method'], c['path']) not in matched]
@@ -948,9 +949,17 @@ def find_http_clients(evidence: dict, target: str | None) -> dict:
         websocket_matches = [m for m in websocket_matches
                              if target in {m.get('call_file'), m.get('path'), m.get('endpoint_file'), m.get('endpoint_path')}]
         websocket_calls = [c for c in websocket_calls if target in {c.get('file'), c.get('path')}]
+        protocol_clients = {**protocol_clients,
+                            'grpc_calls': [c for c in protocol_clients.get('grpc_calls', []) if target in {c.get('file'), c.get('rpc')}],
+                            'grpc_matches': [m for m in protocol_clients.get('grpc_matches', [])
+                                             if target in {m.get('call_file'), m.get('rpc'), m.get('service'), m.get('contract_file')}],
+                            'graphql_calls': [c for c in protocol_clients.get('graphql_calls', []) if target in {c.get('file'), c.get('operation')}],
+                            'graphql_matches': [m for m in protocol_clients.get('graphql_matches', [])
+                                                if target in {m.get('call_file'), m.get('operation'), m.get('contract_file')} ]}
     return {'checked': True, 'routes_checked': bool(routes.get('checked')), 'target': target,
             'calls': calls, 'matches': matches, 'unmatched_calls': unmatched, 'routes_without_candidates': unreferenced,
             'websocket_calls': websocket_calls, 'websocket_matches': websocket_matches,
+            'api_protocol_clients': protocol_clients,
             'coverage': block.get('coverage'), 'routes_truncated': bool(routes.get('truncated')),
             'limitations': 'No match does not mean a route is unused, or a client is broken. Other services, dynamic paths and incomplete coverage can explain missing links.'}
 

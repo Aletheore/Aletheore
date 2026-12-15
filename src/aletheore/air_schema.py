@@ -234,6 +234,11 @@ AIR_JSON_SCHEMA: dict = {
                                       required=["checked", "endpoints"]),
                 "http_clients": _obj({"checked": _BOOL, "routes_checked": _BOOL, "calls": _ANY_LIST, "matches": _ANY_LIST,
                                        "websocket_calls": _ANY_LIST, "websocket_matches": _ANY_LIST, "coverage": _ANY_OBJECT}),
+                "api_protocol_clients": _obj({"checked": _BOOL, "grpc_calls": _ANY_LIST, "grpc_matches": _ANY_LIST,
+                                               "graphql_calls": _ANY_LIST, "graphql_matches": _ANY_LIST,
+                                               "coverage": _obj({"contract_operations": _INT, "source_files_seen": _INT,
+                                                                  "truncated": _BOOL, "skipped_files": _ANY_LIST,
+                                                                  "limitations": _STR})}),
                 "event_messaging": _obj({"checked": _BOOL, "brokers": _ANY_LIST, "producers": _ANY_LIST, "consumers": _ANY_LIST, "links": _ANY_LIST, "asyncapi_contracts": _ANY_LIST, "contract_links": _ANY_LIST, "asyncapi_coverage": _ANY_OBJECT, "coverage": _ANY_OBJECT}),
                 "dead_code": _obj(
                     {
@@ -267,7 +272,7 @@ AIR_JSON_SCHEMA: dict = {
                     required=["checked"],
                 ),
             }
-        ), "error_handling", "unreadable_files", "call_graph", "http_clients", "event_messaging"),
+        ), "error_handling", "unreadable_files", "call_graph", "http_clients", "api_protocol_clients", "event_messaging"),
         # A repo with no commits yields {"available": False} and nothing
         # else, so `available` is the only unconditionally required key here.
         # Consumers must branch on it before reading anything below.

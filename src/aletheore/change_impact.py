@@ -751,6 +751,9 @@ def change_impact(evidence: dict, repo: Path, *, targets: Sequence[str] = (), ch
                     if (link.get("endpoint_file"), link.get("endpoint_line"), link.get("endpoint_path"), link.get("endpoint_method")) in affected_route_keys]
     websocket_clients = [link for link in http_evidence.get("websocket_matches", [])
                          if (link.get("endpoint_file"), link.get("endpoint_line"), link.get("endpoint_path"), link.get("endpoint_method")) in affected_route_keys]
+    protocol_evidence = (evidence.get("repository") or {}).get("api_protocol_clients") or {}
+    grpc_clients = [link for link in protocol_evidence.get("grpc_matches", [])
+                    if any(endpoint.get("file") == link.get("contract_file") and endpoint.get("line") == link.get("contract_line") for endpoint in endpoints)]
     tests = affected_tests(evidence, repo, seeds, walk, depth=depth, candidate_limit=candidate_limit)
     importers = importers_not_reached(evidence, seeds, walk)
     signatures, skipped = signature_changes(repo, changes, base_ref) if changes else ([], 0)
@@ -774,6 +777,8 @@ def change_impact(evidence: dict, repo: Path, *, targets: Sequence[str] = (), ch
         limits.append("some route includes could not be resolved; HTTP links may be missing")
     if websocket_clients:
         limits.append("WebSocket client links are static path candidates; origin and runtime connection are unverified")
+    if grpc_clients:
+        limits.append("gRPC client links are inferred from generated method names; receiver binding and runtime service identity are unverified")
     if index.available:
         silent = [f"{s.file}:{s.symbol}" for s in seeds
                   if s.kind in ("symbol", "modified", "removed") and s.qual and not index.callers_of(s.file, s.qual)]
@@ -801,6 +806,7 @@ def change_impact(evidence: dict, repo: Path, *, targets: Sequence[str] = (), ch
     result = {"changed": [{**asdict(s), "lines": list(s.lines) if s.lines else None} for s in seeds], "callers": walk,
               "importers": importers, "endpoints": endpoints, "http_clients": http_clients,
               "websocket_clients": websocket_clients,
+              "grpc_clients": grpc_clients,
               "observed_calls": observed_calls[:limit], "observed_calls_total": len(observed_calls),
               "observed_calls_truncated": len(observed_calls) > limit, "tests": tests,
               "signature_changes": signatures, "coverage": coverage, "limits": limits,

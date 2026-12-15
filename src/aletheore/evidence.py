@@ -839,6 +839,8 @@ def scan_repository(
     report("Matching HTTP clients to routes")
     from aletheore.http_client_calls import map_http_clients
     http_clients_data = map_http_clients(repo_path, api_endpoints_data, ignored_paths)
+    from aletheore.api_protocol_clients import map_grpc_clients
+    api_protocol_clients_data = map_grpc_clients(repo_path, api_endpoints_data, ignored_paths)
 
     report("Mapping error handling")
     try:
@@ -996,6 +998,7 @@ def scan_repository(
             "unreadable_files": collect_unreadable(repo_path),
             "api_endpoints": api_endpoints_data,
             "http_clients": http_clients_data,
+            "api_protocol_clients": api_protocol_clients_data,
             "event_messaging": event_messaging,
             "error_handling": error_handling_data,
             "call_graph": call_graph_data,
