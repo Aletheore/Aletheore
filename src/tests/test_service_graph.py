@@ -68,6 +68,34 @@ def test_service_graph_links_grpc_client_calls_to_remote_proto_contracts(tmp_pat
     assert result['dependencies'][0]['evidence_type'] == 'cross-service-grpc-candidate'
 
 
+def test_service_graph_links_graphql_and_websocket_calls_to_remote_contracts(tmp_path):
+    client = evidence()
+    client['repository']['http_clients'].update({
+        'websocket_calls': [
+                {'file': 'client.ts', 'line': 2, 'column': 12, 'path': '/ws/users', 'method': 'WEBSOCKET', 'client': 'WebSocket client', 'source': 'websocket-client-pattern'},
+                {'file': 'client.ts', 'line': 3, 'column': 12, 'path': '/ws/missing', 'method': 'WEBSOCKET', 'client': 'WebSocket client', 'source': 'websocket-client-pattern'},
+        ], 'websocket_matches': [],
+    })
+    client['repository']['api_protocol_clients'] = {'checked': True, 'graphql_calls': [
+        {'file': 'client.ts', 'line': 5, 'operation': 'QUERY', 'field': 'user'},
+        {'file': 'client.ts', 'line': 6, 'operation': 'QUERY', 'field': 'missing'},
+    ], 'graphql_matches': []}
+    graphql_provider = evidence(routes=[{'protocol': 'graphql', 'framework': 'graphql_schema', 'method': 'QUERY',
+                                        'handler': 'Query.user', 'file': 'schema.graphql', 'line': 1}])
+    websocket_provider = evidence(routes=[{'method': 'WEBSOCKET', 'path': '/ws/users', 'framework': 'starlette',
+                                           'file': 'server.py', 'line': 4}])
+
+    result = build_service_graph([(tmp_path / 'client', client), (tmp_path / 'graphql', graphql_provider),
+                                  (tmp_path / 'websocket', websocket_provider)])
+
+    graphql = next(candidate for candidate in result['candidates'] if candidate['evidence_type'] == 'cross-service-graphql-candidate')
+    websocket = next(candidate for candidate in result['candidates'] if candidate['evidence_type'] == 'cross-service-websocket-candidate')
+    assert graphql['field'] == 'user' and graphql['contract_handler'] == 'Query.user'
+    assert websocket['endpoint_path'] == '/ws/users' and websocket['endpoint_method'] == 'WEBSOCKET'
+    assert [call['field'] for call in result['unmatched_graphql_calls']] == ['missing']
+    assert [call['path'] for call in result['unmatched_websocket_calls']] == ['/ws/missing']
+
+
 def test_service_graph_reports_unmatched_calls_and_incomplete_targets(tmp_path):
     call = {'file':'f.js','line':1,'symbol':None,'method':'GET','path':'/users','client':'fetch','source':'tree-sitter','confidence':'matched'}
     route = {'file':'api.py','line':1,'method':'GET','path':'/other'}

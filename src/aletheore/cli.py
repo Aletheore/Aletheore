@@ -3465,6 +3465,16 @@ def service_graph_command(
                   f"{edge['target_repository']}/{edge.get('contract_file')}:{edge.get('contract_line')} "
                   f"{edge.get('service')} {edge.get('rpc')} [inferred][contract]{ambiguous}")
             continue
+        if edge.get('evidence_type') == 'cross-service-graphql-candidate':
+            print(f"  {edge['source_repository']}/{edge.get('call_file')}:{edge.get('call_line')} -> "
+                  f"{edge['target_repository']}/{edge.get('contract_file')}:{edge.get('contract_line')} "
+                  f"{edge.get('operation')} {edge.get('field')} [inferred][contract]{ambiguous}")
+            continue
+        if edge.get('evidence_type') == 'cross-service-websocket-candidate':
+            print(f"  {edge['source_repository']}/{edge.get('call_file')}:{edge.get('call_line')} -> "
+                  f"{edge['target_repository']}/{edge.get('endpoint_file')}:{edge.get('endpoint_line')} "
+                  f"WEBSOCKET {edge.get('endpoint_path')} [inferred]{ambiguous}")
+            continue
         contract = ' [contract]' if edge.get('match_evidence_type') == 'contract-candidate' else ''
         print(f"  {edge['source_repository']}/{edge['call_file']}:{edge['call_line']} -> "
               f"{edge['target_repository']}/{edge['endpoint_file']}:{edge['endpoint_line']} "
@@ -3473,6 +3483,10 @@ def service_graph_command(
         print(f"  {len(result['unmatched_calls'])} call sites without cross-repository candidates (see --json for details)")
     if result.get('unmatched_grpc_calls'):
         print(f"  {len(result['unmatched_grpc_calls'])} gRPC call sites without cross-repository candidates (see --json for details)")
+    if result.get('unmatched_graphql_calls'):
+        print(f"  {len(result['unmatched_graphql_calls'])} GraphQL root fields without cross-repository candidates (see --json for details)")
+    if result.get('unmatched_websocket_calls'):
+        print(f"  {len(result['unmatched_websocket_calls'])} WebSocket call sites without cross-repository candidates (see --json for details)")
     for limit in result['limitations']:
         print(f"  note: {limit}")
 

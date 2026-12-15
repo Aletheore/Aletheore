@@ -7,7 +7,7 @@ from collections import Counter
 from pathlib import Path
 import re
 
-from aletheore.http_client_calls import match_http_calls
+from aletheore.http_client_calls import match_http_calls, match_websocket_calls
 
 
 def build_service_graph(repositories, current_states=None):
@@ -53,6 +53,8 @@ def build_service_graph(repositories, current_states=None):
                          'call_coverage': clients.get('coverage'),
                          'grpc_calls_checked': bool(protocol_clients.get('checked')),
                          'grpc_call_coverage': protocol_clients.get('coverage'),
+                         'graphql_call_coverage': protocol_clients.get('graphql_coverage'),
+                         'websocket_calls_checked': bool('websocket_calls' in clients and clients.get('checked')),
                          'catalog_checked': bool(catalog.get('checked')),
                          'catalog_entities': catalog.get('entities') or []})
     for source_index, (_, source_evidence) in enumerate(repositories):
@@ -71,6 +73,12 @@ def build_service_graph(repositories, current_states=None):
                               'match_confidence': link.get('confidence'), 'confidence': 'inferred',
                               'match_evidence_type': link.get('evidence_type'),
                               'evidence_type': 'cross-service-candidate',
+                              'service_identity': 'not established'})
+            for link in match_websocket_calls(source_clients.get('websocket_calls') or [], endpoints):
+                edges.append({**link, 'source_repository': roots[source_index], 'target_repository': roots[target_index],
+                              'match_confidence': link.get('confidence'), 'confidence': 'inferred',
+                              'match_evidence_type': link.get('evidence_type'),
+                              'evidence_type': 'cross-service-websocket-candidate',
                               'service_identity': 'not established'})
     for source_index, (_, source_evidence) in enumerate(repositories):
         protocol_clients = (source_evidence.get('repository') or {}).get('api_protocol_clients') or {}
@@ -107,6 +115,43 @@ def build_service_graph(repositories, current_states=None):
                     'evidence_type': 'cross-service-grpc-candidate', 'confidence': 'inferred',
                     'ambiguous': len(found) > 1, 'service_identity': 'not established',
                     'note': 'generated method-name and Protocol Buffer RPC name match; service identity, receiver binding and runtime communication are not verified',
+                })
+    for source_index, (_, source_evidence) in enumerate(repositories):
+        protocol_clients = (source_evidence.get('repository') or {}).get('api_protocol_clients') or {}
+        if not protocol_clients.get('checked'):
+            continue
+        for call in protocol_clients.get('graphql_calls') or []:
+            operation = (call.get('operation') or 'QUERY').upper()
+            field = call.get('field')
+            if not field:
+                continue
+            found = []
+            for target_index, (_, target_evidence) in enumerate(repositories):
+                if target_index == source_index:
+                    continue
+                target_endpoints = (target_evidence.get('repository') or {}).get('api_endpoints') or {}
+                if not target_endpoints.get('checked'):
+                    continue
+                for endpoint in target_endpoints.get('endpoints') or []:
+                    if endpoint.get('protocol') != 'graphql' or endpoint.get('framework') != 'graphql_schema':
+                        continue
+                    handler = endpoint.get('handler') or ''
+                    endpoint_field = handler.rsplit('.', 1)[-1]
+                    endpoint_operation = (endpoint.get('method') or 'QUERY').upper()
+                    if endpoint_operation == operation and endpoint_field == field:
+                        found.append((target_index, endpoint))
+            for target_index, endpoint in found:
+                edges.append({
+                    'source_repository': roots[source_index], 'target_repository': roots[target_index],
+                    'call_file': call.get('file'), 'call_line': call.get('line'),
+                    'operation': operation, 'field': field,
+                    'contract_file': endpoint.get('file'), 'contract_line': endpoint.get('line'),
+                    'contract_handler': endpoint.get('handler'),
+                    'relationship': 'calls-graphql-root-field-candidate',
+                    'match_evidence_type': 'contract-candidate',
+                    'evidence_type': 'cross-service-graphql-candidate', 'confidence': 'inferred',
+                    'ambiguous': len(found) > 1, 'service_identity': 'not established',
+                    'note': 'GraphQL operation field matches a remote schema root field; service identity, client execution and resolver binding are not verified',
                 })
     event_candidates = []
     for producer_index, (_, producer_evidence) in enumerate(repositories):
@@ -157,6 +202,18 @@ def build_service_graph(repositories, current_states=None):
     for edge in grpc_edges:
         key = (edge['source_repository'], edge['call_file'], edge['call_line'], edge.get('call_column'), edge.get('call_method'))
         edge['ambiguous'] = edge['ambiguous'] or grpc_counts[key] > 1
+    graphql_edges = [edge for edge in edges if edge.get('evidence_type') == 'cross-service-graphql-candidate']
+    graphql_counts = Counter((e['source_repository'], e['call_file'], e['call_line'], e.get('operation'), e.get('field'))
+                             for e in graphql_edges)
+    for edge in graphql_edges:
+        key = (edge['source_repository'], edge['call_file'], edge['call_line'], edge.get('operation'), edge.get('field'))
+        edge['ambiguous'] = edge['ambiguous'] or graphql_counts[key] > 1
+    websocket_edges = [edge for edge in edges if edge.get('evidence_type') == 'cross-service-websocket-candidate']
+    websocket_counts = Counter((e['source_repository'], e['call_file'], e['call_line'], e.get('call_column'), e.get('path'))
+                               for e in websocket_edges)
+    for edge in websocket_edges:
+        key = (edge['source_repository'], edge['call_file'], edge['call_line'], edge.get('call_column'), edge.get('path'))
+        edge['ambiguous'] = edge['ambiguous'] or websocket_counts[key] > 1
     catalog_by_ref = {}
     for target_index, entity in catalog_entities:
         catalog_by_ref.setdefault(entity['ref'].casefold(), []).append((target_index, entity))
@@ -239,6 +296,45 @@ def build_service_graph(repositories, current_states=None):
                                          'target_repositories_checked': checked,
                                          'target_coverage_incomplete': incomplete,
                                          'reason': 'no candidate in supplied checked target RPC contracts' if checked else 'no target RPC contract scans available'})
+    unmatched_graphql_calls, unmatched_websocket_calls = [], []
+    for source_index, (_, evidence) in enumerate(repositories):
+        repo = evidence.get('repository') or {}
+        protocol_clients = repo.get('api_protocol_clients') or {}
+        clients = repo.get('http_clients') or {}
+        targets = [i for i in range(len(repositories)) if i != source_index]
+        checked_endpoints = sum(bool(((repositories[i][1].get('repository') or {}).get('api_endpoints') or {}).get('checked'))
+                                for i in targets)
+        incomplete_endpoints = any(not (((repositories[i][1].get('repository') or {}).get('api_endpoints') or {}).get('checked'))
+                                   or bool(((repositories[i][1].get('repository') or {}).get('api_endpoints') or {}).get('truncated'))
+                                   for i in targets)
+        if protocol_clients.get('checked'):
+            matched_graphql = {(edge.get('call_file'), edge.get('call_line'), edge.get('operation'), edge.get('field'))
+                               for edge in graphql_edges if edge.get('source_repository') == roots[source_index]}
+            matched_graphql.update((link.get('call_file'), link.get('call_line'), link.get('operation'), link.get('field'))
+                                   for link in protocol_clients.get('graphql_matches') or [])
+            for call in protocol_clients.get('graphql_calls') or []:
+                key = (call.get('file'), call.get('line'), (call.get('operation') or 'QUERY').upper(), call.get('field'))
+                if key in matched_graphql:
+                    continue
+                unmatched_graphql_calls.append({'source_repository': roots[source_index], 'call_file': call.get('file'),
+                                                'call_line': call.get('line'), 'operation': key[2], 'field': key[3],
+                                                'target_repositories_checked': checked_endpoints,
+                                                'target_coverage_incomplete': incomplete_endpoints,
+                                                'reason': 'no candidate in supplied checked target GraphQL schemas' if checked_endpoints else 'no target GraphQL schema scans available'})
+        if clients.get('checked') and 'websocket_calls' in clients:
+            matched_websocket = {(edge.get('call_file'), edge.get('call_line'), edge.get('call_column'), edge.get('path'))
+                                 for edge in websocket_edges if edge.get('source_repository') == roots[source_index]}
+            matched_websocket.update((link.get('call_file'), link.get('call_line'), link.get('call_column'), link.get('path'))
+                                     for link in clients.get('websocket_matches') or [])
+            for call in clients.get('websocket_calls') or []:
+                key = (call.get('file'), call.get('line'), call.get('column'), call.get('path'))
+                if key in matched_websocket:
+                    continue
+                unmatched_websocket_calls.append({'source_repository': roots[source_index], 'call_file': call.get('file'),
+                                                  'call_line': call.get('line'), 'call_column': call.get('column'),
+                                                  'path': call.get('path'), 'target_repositories_checked': checked_endpoints,
+                                                  'target_coverage_incomplete': incomplete_endpoints,
+                                                  'reason': 'no candidate in supplied checked target WebSocket routes' if checked_endpoints else 'no target WebSocket route scans available'})
     edges.sort(key=lambda e: (e['source_repository'], e['target_repository'], e.get('evidence_type', ''),
                               e.get('call_file', ''), e.get('call_line', 0), e.get('source_entity', '')))
     http_pairs = Counter((e['source_repository'], e['target_repository']) for e in edges
@@ -250,6 +346,16 @@ def build_service_graph(repositories, current_states=None):
     dependencies.extend({'source_repository': source, 'target_repository': target, 'candidate_count': count,
                          'confidence': 'inferred', 'evidence_type': 'cross-service-grpc-candidate'}
                         for (source, target), count in sorted(grpc_pairs.items()))
+    graphql_pairs = Counter((e['source_repository'], e['target_repository']) for e in edges
+                            if e.get('evidence_type') == 'cross-service-graphql-candidate')
+    dependencies.extend({'source_repository': source, 'target_repository': target, 'candidate_count': count,
+                         'confidence': 'inferred', 'evidence_type': 'cross-service-graphql-candidate'}
+                        for (source, target), count in sorted(graphql_pairs.items()))
+    websocket_pairs = Counter((e['source_repository'], e['target_repository']) for e in edges
+                              if e.get('evidence_type') == 'cross-service-websocket-candidate')
+    dependencies.extend({'source_repository': source, 'target_repository': target, 'candidate_count': count,
+                         'confidence': 'inferred', 'evidence_type': 'cross-service-websocket-candidate'}
+                        for (source, target), count in sorted(websocket_pairs.items()))
     catalog_pairs = Counter((e['source_repository'], e['target_repository']) for e in edges
                             if e.get('evidence_type') == 'catalog-declaration')
     dependencies.extend({'source_repository': source, 'target_repository': target, 'candidate_count': count,
@@ -262,7 +368,9 @@ def build_service_graph(repositories, current_states=None):
                         for (source, target), count in sorted(event_pairs.items()))
     return {'services': services, 'dependencies': dependencies, 'candidates': edges, 'unmatched_calls': unmatched,
             'unmatched_grpc_calls': unmatched_grpc_calls,
-            'limitations': ['Matching HTTP paths and protocol operation names are candidates, not proof of a service-to-service call.',
+            'unmatched_graphql_calls': unmatched_graphql_calls,
+            'unmatched_websocket_calls': unmatched_websocket_calls,
+            'limitations': ['Matching HTTP and WebSocket paths, GraphQL fields, and RPC names are candidates, not proof of a service-to-service call.',
                             'Catalog edges are explicit declared dependencies, not proof of runtime communication.',
                             'Event destination matches do not prove broker routing or runtime message delivery.',
                             'Only the supplied scans and their stated coverage are included; absence is not proof of no dependency.',
