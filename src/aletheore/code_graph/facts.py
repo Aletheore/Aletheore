@@ -32,9 +32,6 @@ WHOLE_SECTIONS = (
     "repository.http_clients",
     "security.dependency_vulnerabilities",
     "security.dependency_licenses",
-    "architecture.clusters",
-    "architecture.cross_cluster_edges",
-    "architecture.layer_violations",
 )
 FACTS_MARKER = "__facts__"
 

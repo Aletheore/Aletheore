@@ -59,6 +59,7 @@ class CodeGraphStore(Protocol):
     def call_graph_summary(self) -> dict: ...
     def facts_sections(self) -> dict[str, dict]: ...
     def facts_for_symbol(self, symbol_id: str) -> list[dict]: ...
+    def architecture(self) -> dict | None: ...
     def import_graph(self) -> dict[str, dict]: ...
     def call_graph_section(self) -> dict | None: ...
     def call_edges_into_files(self, paths: list[str]) -> list[dict]: ...
@@ -166,9 +167,11 @@ class SQLiteCodeGraphStore:
             m = {"edges_by_language": json.dumps(by_lang), "schema_version": str(SCHEMA_VERSION), "scanned_at": meta.scanned_at, "head_sha": json.dumps(meta.head_sha),
                  "evidence_version": meta.evidence_version, "call_graph_version": str(meta.call_graph_version),
                  "call_summary": json.dumps(meta.call_summary)}
-            if rows.facts_provided:  # a refresh that did not carry the facts leaves the stored facts, summaries and sections alone
+            if rows.facts_provided:  # a refresh that did not carry the facts leaves the stored facts, summaries, sections and architecture alone
                 m["fact_summaries"] = json.dumps(rows.fact_summaries)
-                c.execute("DELETE FROM code_meta WHERE key LIKE 'section:%'")
+                c.execute("DELETE FROM code_meta WHERE key LIKE 'section:%' OR key = 'architecture'")
+                if rows.architecture:
+                    m["architecture"] = json.dumps(rows.architecture)
                 m.update({f"section:{name}": json.dumps(value) for name, value in rows.whole.items()})
             c.executemany("INSERT OR REPLACE INTO code_meta VALUES (?,?)", list(m.items()))
             n = c.execute("SELECT COUNT(*) FROM code_edges").fetchone()[0]
@@ -296,6 +299,12 @@ class SQLiteCodeGraphStore:
         for key, value in self._conn.execute("SELECT key, value FROM code_meta WHERE key LIKE 'section:%'"):
             out[key[len("section:"):]] = json.loads(value)
         return out
+
+    def architecture(self) -> dict | None:
+        """What the architecture sections are computed from (`inputs`), the inputs' `fingerprint` and the sections the
+        scan computed from them; None for an index written before the scan stored them."""
+        row = self._conn.execute("SELECT value FROM code_meta WHERE key = 'architecture'").fetchone()
+        return json.loads(row[0]) if row else None
 
     def facts_for_symbol(self, symbol_id: str) -> list[dict]:
         return [{"kind": k, "line": ln, "name": n, "data": json.loads(d)} for k, ln, n, d in self._conn.execute(
