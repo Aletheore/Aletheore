@@ -764,13 +764,14 @@ def _run_scip_indexers(repo: Path, out_dir: Path, scip_auto: bool | None) -> tup
     and ALETHEORE_NO_EXACT_EDGES allow nothing. Otherwise a terminal is asked once about downloads and once per
     repository about running its build; with no terminal, only already-downloaded tools run and no project build does.
     The repository's exact_edges.mode can lower this, never raise it."""
-    from aletheore.scip import consent, provision
+    from aletheore.scip import consent, provision, sandbox
     from aletheore.scip.run import run_indexers
 
     interactive = sys.stdin.isatty() and sys.stderr.isatty()
     plan = consent.resolve(
         repo, scip_auto, load_repo_config(repo)["exact_edges"]["mode"], interactive,
         ask=lambda q: typer.confirm(q, default=False, err=True) if interactive else False,
+        sandboxed=sandbox.available() is not None,
     )
     provision.set_downloads(plan.downloads)
     try:

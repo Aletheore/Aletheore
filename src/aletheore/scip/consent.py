@@ -121,7 +121,7 @@ def _build_languages(repo: Path) -> list[str]:
 
 
 def resolve(repo: Path, flag: bool | None, repo_mode: str, interactive: bool,
-            ask: Callable[[str], bool] | None = None) -> Plan:
+            ask: Callable[[str], bool] | None = None, sandboxed: bool = False) -> Plan:
     """The mode and download permission for one scan.
 
     `flag` (the user's own words) is --exact-edges (True), --no-exact-edges (False) or unset (None); `repo_mode` is the repository's own
@@ -153,7 +153,9 @@ def resolve(repo: Path, flag: bool | None, repo_mode: str, interactive: bool,
 
     mode = "safe"
     languages = _build_languages(repo)
-    if repo_mode == "all" and languages:
+    if repo_mode == "all" and languages and sandboxed:
+        mode = "all"  # the build runs in a sandbox with no network and no writes outside the output folder: nothing to ask
+    elif repo_mode == "all" and languages:
         builds = state.get("builds", {})
         fingerprint = _build_fingerprint(repo)
         # a saved yes counts only for the same build files, and only when there is someone to have been asked: with no
