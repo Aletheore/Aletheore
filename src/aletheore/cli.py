@@ -3723,6 +3723,48 @@ def locate(
         raise typer.Exit(code=1)
 
 
+@app.command(help="import source-to-sink paths from a SARIF 2.1.0 report")
+def ingest_sarif(
+    report: str = typer.Argument(..., help="SARIF report produced by a local analysis tool"),
+    path: str = typer.Option(".", "--path", help="repository the report refers to"),
+) -> None:
+    from aletheore.dataflow_evidence import DataflowError, import_sarif
+
+    repo = Path(path).resolve()
+    try:
+        result = import_sarif(report, repo)
+    except DataflowError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        raise typer.Exit(code=1)
+    typer.echo(json.dumps({"paths_imported": len(result["paths"]), **result["coverage"],
+                           "stored": ".aletheore/dataflow.json"}, ensure_ascii=False))
+
+
+@app.command(help="show imported source-to-sink paths, optionally filtered by file or line")
+def query_dataflow(
+    target: Optional[str] = typer.Argument(None, help="file path or file:line to match"),
+    path: str = typer.Option(".", "--path", help="repository path"),
+    as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON"),
+) -> None:
+    from aletheore.dataflow_evidence import DataflowError, query_dataflow
+
+    try:
+        result = query_dataflow(Path(path).resolve(), target)
+    except DataflowError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        raise typer.Exit(code=1)
+    if as_json:
+        typer.echo(json.dumps(result, ensure_ascii=False))
+        return
+    typer.echo(f"{len(result['paths'])} source-to-sink path(s)")
+    for index, row in enumerate(result["paths"], 1):
+        hops = [row.get("source", {}), *row.get("hops", []), row.get("sink", {})]
+        chain = " -> ".join(f"{hop.get('file')}:{hop.get('line') or '?'}" for hop in hops)
+        typer.echo(f"{index}. {row.get('tool')}:{row.get('rule_id')} {chain}")
+        if row.get("message"):
+            typer.echo(f"   {row['message']}")
+
+
 @app.command(
     help=(
         "compare two air.json files. Exit codes: 0 = no gate failed, 1 = a --fail-on-new-* gate failed, "
