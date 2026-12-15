@@ -200,6 +200,9 @@
             "checked": {
               "type": "boolean"
             },
+            "contract_drift": {
+              "type": "object"
+            },
             "endpoints": {
               "items": {
                 "properties": {
@@ -212,8 +215,20 @@
                   "method": {
                     "type": "string"
                   },
+                  "operationId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
                   "path": {
                     "type": "string"
+                  },
+                  "request_schema_refs": {
+                    "type": "array"
+                  },
+                  "response_schema_refs": {
+                    "type": "array"
                   }
                 },
                 "required": [

@@ -45,6 +45,8 @@ five external deterministic scanners - see the changelog entry below.
 Version `0.7.0` adds `git.recently_updated`, a recency-ranked file list -
 see the changelog entry below.
 
+Version `0.14.0` adds optional OpenAPI operation metadata and contract drift candidates to `repository.api_endpoints`; the comparison reports static unmatched candidates and preserves schema references without reading example values.
+
 Version `0.9.0` declares the optional fields the scanner gained after `0.8.1`
 (`cli_version`, `config_warnings`, `repository.unreadable_files`, the extra
 `repository.monorepo` and dependency-check fields, `git.reason`) - see the
@@ -56,7 +58,7 @@ A reader normally refuses evidence from a different `(major, minor)`. The one
 exception is a minor whose bump added optional keys and nothing else: such a
 minor is listed in `_READABLE_EARLIER_MINORS` in `src/aletheore/evidence.py`
 under the build that can still read it, and evidence from it loads without a
-re-scan. Today that is `0.9` reading `0.8`. A minor that removes, renames or
+re-scan. The current reader is `0.14`, which accepts all previously additive minors through `0.8`. A minor that removes, renames or
 retypes a key must never be listed there.
 
 ## Migration rules
@@ -122,6 +124,7 @@ architecture config, which is the common case.
 
 | Version | Change |
 | --- | --- |
+| `0.14.0` | Added optional OpenAPI operation metadata and `repository.api_endpoints.contract_drift` candidates.
 | `0.13.0` | Added optional `repository.http_clients` for static HTTP client calls, route-match candidates and coverage. Calls store paths without query strings or fragments; route matches do not establish runtime execution or service identity. Earlier additive evidence versions remain readable. |
 | `0.12.0` | Added optional environment variable syntax reads, deployment declaration sites, name joins, coverage details, and static Terraform resource references. Records names and locations only, not values; static matches are not proof of runtime behavior. The older evidence versions remain readable. |
 | `0.11.0` | Added the optional top-level `scan_state`: `commit` (the HEAD sha the scan describes) and `dirty` (true when tracked files differ from HEAD or an untracked file exists, ignoring `.aletheore/` and the root `.gitignore`, which a scan writes), each `null` when git cannot say (not a repository, no commits). Optional and nothing was removed or retyped, so evidence from `0.10.x`, `0.9.x` and `0.8.x` is still readable (`_READABLE_EARLIER_MINORS`). |

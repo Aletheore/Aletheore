@@ -123,6 +123,23 @@ def parse_contract_document(text: str, rel_path: str):
     return document
 
 
+def _schema_refs(value) -> list[str]:
+    refs, seen, stack = set(), set(), [(value, 0)]
+    while stack and len(seen) < 5000:
+        current, depth = stack.pop()
+        if depth > 32 or not isinstance(current, (dict, list)) or id(current) in seen:
+            continue
+        seen.add(id(current))
+        if isinstance(current, dict):
+            ref = current.get("$ref")
+            if isinstance(ref, str):
+                refs.add(ref[:512])
+            stack.extend((child, depth + 1) for child in current.values())
+        else:
+            stack.extend((child, depth + 1) for child in current)
+    return sorted(refs)
+
+
 def extract_openapi_routes(text: str, rel_path: str, loader=None) -> list[dict]:
     """Paths x methods of an OpenAPI 3 or Swagger 2 document, with declared server paths."""
     document = parse_contract_document(text, rel_path)
@@ -144,10 +161,15 @@ def extract_openapi_routes(text: str, rel_path: str, loader=None) -> list[dict]:
             if operation is None and method not in item:
                 continue
             handler = operation.get("operationId") if isinstance(operation, dict) else None
+            operation = operation if isinstance(operation, dict) else {}
+            request_refs = _schema_refs(operation.get("requestBody"))
+            response_refs = _schema_refs(operation.get("responses"))
             bases = [document['basePath'].rstrip('/')] if isinstance(document.get('basePath'), str) else _server_bases(operation if isinstance(operation, dict) else {}, item, document)
             for base in bases:
                 entries.append({"method": method.upper(), "path": base + path, "framework": "openapi", "file": rel_path, "line": 1,
-                            "handler": handler if isinstance(handler, str) else "unknown", "unresolved": False,
+                            "handler": handler if isinstance(handler, str) else "unknown", "operationId": handler if isinstance(handler, str) else None,
+                            "request_schema_refs": request_refs, "response_schema_refs": response_refs,
+                            "unresolved": False,
                             "note": "from the API contract, not from code: the service may register more or fewer routes",
                             **({'contract_reference_files': references} if references else {})})
     return entries

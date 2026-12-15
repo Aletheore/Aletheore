@@ -69,7 +69,7 @@ _ERROR_TYPE = _obj({"name": _STR, "file": _STR, "line": _INT, "bases": _ANY_LIST
 _RAISE_SITE = _obj({"file": _STR, "line": _INT, "error_type": _STR, "function": _STR})
 _HANDLER = _obj({"file": _STR, "line": _INT, "catches": _ANY_LIST, "function": _STR})
 _ERROR_SUMMARY = _obj({"name": _STR, "defined_in": _STR, "raised": _INT, "caught": _INT})
-_ENDPOINT = _obj({"file": _STR, "line": _INT, "method": _STR, "path": _STR})
+_ENDPOINT = _with_optional(_obj({"file": _STR, "line": _INT, "method": _STR, "path": _STR, "operationId": {"type": ["string", "null"]}, "request_schema_refs": _ANY_LIST, "response_schema_refs": _ANY_LIST}), "operationId", "request_schema_refs", "response_schema_refs")
 # One normalized shape across every static-analysis tool (SonarQube,
 # Semgrep, Bearer, gosec, Bandit, Joern, Trivy, PMD) - every downstream consumer (MCP tool,
 # PR-review merge, AIRview) reads this regardless of which tool produced
@@ -229,7 +229,7 @@ AIR_JSON_SCHEMA: dict = {
                 # Files a scan stage could not read, as {path, reason}.
                 "unreadable_files": _arr(_UNREADABLE_FILE),
                 "api_endpoints": _obj({"checked": _BOOL, "endpoints": _arr(_ENDPOINT), "unresolved_includes": _ANY_LIST,
-                                       "truncated": _BOOL, "total": _INT, "total_is_lower_bound": _BOOL},
+                                       "truncated": _BOOL, "total": _INT, "total_is_lower_bound": _BOOL, "contract_drift": _ANY_OBJECT},
                                       required=["checked", "endpoints"]),
                 "http_clients": _obj({"checked": _BOOL, "routes_checked": _BOOL, "calls": _ANY_LIST, "matches": _ANY_LIST, "coverage": _ANY_OBJECT}),
                 "dead_code": _obj(
