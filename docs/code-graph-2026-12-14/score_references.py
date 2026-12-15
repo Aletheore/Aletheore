@@ -27,7 +27,7 @@ os.environ.setdefault("ALETHEORE_NO_EXACT_EDGES", "1")  # never score exact edge
 ap = argparse.ArgumentParser()
 ap.add_argument("--repo", required=True)
 ap.add_argument("--scip", required=True)
-ap.add_argument("--project", required=True, help="SCIP package name of the project")
+ap.add_argument("--project", required=True, help="SCIP package name of the project; several, comma-separated, for a workspace")
 ap.add_argument("--pb2-dir", required=True)
 ap.add_argument("--languages", nargs="*", help="call-edge languages to build (default: python)")
 ap.add_argument("--sample", type=int, default=0, help="also write N random false positives per kind for hand checks")
@@ -55,6 +55,9 @@ def descriptor_kind(sym):
         return None
     suffix = m.group(3)
     return "fn" if suffix.startswith("(") else "cls" if suffix == "#" else "term"
+
+
+PROJECTS = set(args.project.split(","))
 
 
 def package_of(sym):
@@ -100,6 +103,20 @@ def in_import(path, ln):
             for node in ast.walk(tree) if tree is not None else ():
                 if isinstance(node, (ast.Import, ast.ImportFrom)):
                     rows.update(range(node.lineno, (node.end_lineno or node.lineno) + 1))
+        elif path.endswith(".rs"):
+            # `use` declarations (a braced list spans lines), `mod x;` and `extern crate`, read from the syntax tree so a
+            # line of a doc string that starts with "use" is not taken for one
+            from aletheore.call_edges.rust import _PARSER
+            try:
+                stack = [_PARSER.parse((repo / path).read_bytes()).root_node]
+            except OSError:
+                stack = []
+            while stack:
+                n = stack.pop()
+                if n.type in ("use_declaration", "extern_crate_declaration") or (n.type == "mod_item" and n.child_by_field_name("body") is None):
+                    rows.update(range(n.start_point[0] + 1, n.end_point[0] + 2))
+                elif n.type not in ("string_literal", "raw_string_literal", "line_comment", "block_comment"):
+                    stack.extend(n.children)
         elif path.endswith(".cs"):
             # `using X;`, `using static X;`, `using A = X;`, `global using X;` directives (not `using (...)` statements)
             for i, line in enumerate(line_text_all(path), 1):
@@ -181,13 +198,13 @@ for doc in idx.documents:            # first pass: which terms are functions, be
     for o in doc.occurrences:
         if occ_line(o) is None:
             continue
-        if (o.symbol and o.symbol_roles & DEF and not o.symbol.startswith("local ") and package_of(o.symbol) == args.project
+        if (o.symbol and o.symbol_roles & DEF and not o.symbol.startswith("local ") and package_of(o.symbol) in PROJECTS
                 and descriptor_kind(o.symbol) == "term" and term_is_function(doc.relative_path, occ_line(o), o.symbol)):
             _function_terms.add(o.symbol)
 for doc in idx.documents:
     for o in doc.occurrences:
         sym = o.symbol
-        if occ_line(o) is None or not sym or sym.startswith("local ") or package_of(sym) != args.project:
+        if occ_line(o) is None or not sym or sym.startswith("local ") or package_of(sym) not in PROJECTS:
             continue
         kind = descriptor_kind(sym)
         line1 = occ_line(o)

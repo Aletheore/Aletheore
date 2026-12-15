@@ -10,7 +10,7 @@ from pathlib import Path
 from tree_sitter import Node, Parser
 
 from ..scanner import graph as _g
-from .model import CallEdge, CallGraph, source_files
+from .model import CallEdge, CallGraph, RefEdge, RefsOnlyGraph, source_files
 
 _PARSER = Parser(_g.RUST_LANGUAGE)
 _TRANSPARENT = {"Box", "Arc", "Rc", "Cow"}
@@ -42,6 +42,8 @@ class _Item:
     node: Node | None
     rel: str
     extra: object = None      # struct: fields dict; enum: variants dict; trait: methods dict; mod: _Mod
+    twin: "_Item | None" = None   # a module this item's name hides (`fn search` beside `mod search;`), for references
+    atypes: dict | None = None    # trait: associated type name -> line
 
 
 @dataclass
@@ -77,24 +79,30 @@ class _Impl:
     generics: dict[str, list] = field(default_factory=dict)    # type param -> bound nodes
     self_item: "_Item | None" = None
     trait_item: "_Item | None" = None
+    atypes: dict = field(default_factory=dict)                 # `type Name = ..;` in the impl -> line
 
 
 _CFG_TRUE = {"unix", "test", "debug_assertions", 'target_os="macos"', 'target_family="unix"', 'target_pointer_width="64"', 'target_arch="aarch64"',
              'target_endian="little"', 'panic="unwind"', 'target_vendor="apple"', 'target_has_atomic="64"', 'target_has_atomic="ptr"'}
 
 
-def _cfg_eval(text: str) -> bool:
+# the same build seen on 64-bit Linux: reference edges keep an item a build on either system compiles
+_CFG_TRUE_LINUX = (_CFG_TRUE - {'target_os="macos"', 'target_vendor="apple"', 'target_arch="aarch64"'}) | {
+    'target_os="linux"', 'target_arch="x86_64"', 'target_env="gnu"', 'target_vendor="unknown"'}
+
+
+def _cfg_eval(text: str, true: frozenset | set = _CFG_TRUE) -> bool:
     """Evaluate a cfg predicate the way a macOS debug/test build sees it (feature flags are off)."""
     text = text.strip()
     for name, fn in (("any", any), ("all", all)):
         if text.startswith(name + "(") and text.endswith(")"):
-            return fn(_cfg_eval(x) for x in _split_args(text[len(name) + 1:-1]))
+            return fn(_cfg_eval(x, true) for x in _split_args(text[len(name) + 1:-1]))
     if text.startswith("not(") and text.endswith(")"):
-        return not _cfg_eval(text[4:-1])
+        return not _cfg_eval(text[4:-1], true)
     flat = text.replace(" ", "")
     if flat.startswith("feature="):
         return True  # the oracle (rust-analyzer lsif) analyses with every feature enabled
-    return flat in _CFG_TRUE
+    return flat in true
 
 
 def _split_args(s: str) -> list[str]:
@@ -123,6 +131,16 @@ def _attrs_active(attrs: list[str]) -> bool:
     return True
 
 
+def _attrs_active_anywhere(attrs: list[str]) -> bool:
+    """Active in a macOS build or a 64-bit Linux build (reference edges: an item that is test or OS code still names
+    what it names)."""
+    for true in (_CFG_TRUE, _CFG_TRUE_LINUX):
+        if all(not (a.strip().startswith("#[cfg(") and a.strip().endswith(")]")) or _cfg_eval(a.strip()[6:-2], true)
+               for a in attrs):
+            return True
+    return False
+
+
 def _snake(n: str) -> str:
     return n.replace("-", "_")
 
@@ -133,6 +151,8 @@ def extract_rust(repo: Path, graph: CallGraph) -> None:
     for crate in ctx.crates:
         if crate.root is not None:
             ctx.walk_module(crate.root)
+    ctx.macro_refs()
+    ctx.flush_ctors()
 
 
 class _Ctx:
@@ -145,6 +165,11 @@ class _Ctx:
         self.rs_files = {p.relative_to(repo).as_posix(): p for p in source_files(repo, {".rs"})}
         self.mods_by_file: dict[str, list] = {}
         self._impls_for: dict[int, list] | None = None
+        self.macros: dict[str, list] = {}      # file -> macro invocations met by the walk, read for references afterwards
+        self._mod_items: dict[tuple, _Item] = {}
+        self.refs_mode = False                 # True while a reference is resolved: lets member() follow a hidden module
+        self.ctor_pending: list = []            # constructor calls, kept as references where no call edge covers them
+        self._names: set | None = None
 
     # ---------- loading ----------
     def load(self) -> None:
@@ -215,6 +240,18 @@ class _Ctx:
         return mod
 
     def index_items(self, mod: _Mod, container: Node, src: bytes) -> None:
+        self._index_items(mod, container, src)
+        # a `mod x;` and a `fn x` share a name in different namespaces; mod.items keeps one of them (as the call walk always
+        # has): the module the other hides is kept as that item's twin, which reference resolution follows
+        for name, it in mod.items.items():
+            if it.kind != "mod":
+                for c in container.children:
+                    if c.type == "mod_item":
+                        nm = c.child_by_field_name("name")
+                        if nm is not None and _t(src, nm) == name:
+                            it.twin = self._mod_items.get((mod.rel, c.start_byte))
+
+    def _index_items(self, mod: _Mod, container: Node, src: bytes) -> None:
         pending: list[str] = []
         for n in container.children:
             t = n.type
@@ -249,7 +286,8 @@ class _Ctx:
                 elif tuple_struct:
                     for i, ty in enumerate(c for c in body.children if c.is_named and c.type not in ("visibility_modifier", "attribute_item")):
                         fields[str(i)] = ty
-                mod.items[_t(src, nm)] = _Item("struct", _t(src, nm), mod, nm.start_point[0] + 1, n, mod.rel, {"fields": fields, "tuple": tuple_struct})
+                mod.items[_t(src, nm)] = _Item("struct", _t(src, nm), mod, nm.start_point[0] + 1, n, mod.rel,
+                                               {"fields": fields, "tuple": tuple_struct, "unit": body is None})
             elif t == "enum_item":
                 nm = n.child_by_field_name("name")
                 variants = {}
@@ -261,7 +299,7 @@ class _Ctx:
                 mod.items[_t(src, nm)] = _Item("enum", _t(src, nm), mod, nm.start_point[0] + 1, n, mod.rel, variants)
             elif t == "trait_item":
                 nm = n.child_by_field_name("name")
-                methods = {}
+                methods, atypes = {}, {}
                 body = n.child_by_field_name("body")
                 pend: list[str] = []
                 for m in (body.children if body is not None else []):
@@ -272,7 +310,10 @@ class _Ctx:
                     if m.type in ("function_item", "function_signature_item") and act:
                         mn = m.child_by_field_name("name")
                         methods[_t(src, mn)] = (mn.start_point[0] + 1, m)
-                mod.items[_t(src, nm)] = _Item("trait", _t(src, nm), mod, nm.start_point[0] + 1, n, mod.rel, methods)
+                    elif m.type == "associated_type" and m.child_by_field_name("name") is not None:
+                        an = m.child_by_field_name("name")
+                        atypes[_t(src, an)] = an.start_point[0] + 1
+                mod.items[_t(src, nm)] = _Item("trait", _t(src, nm), mod, nm.start_point[0] + 1, n, mod.rel, methods, atypes=atypes)
             elif t == "type_item":
                 nm = n.child_by_field_name("name")
                 mod.items[_t(src, nm)] = _Item("alias", _t(src, nm), mod, nm.start_point[0] + 1, n, mod.rel)
@@ -283,14 +324,14 @@ class _Ctx:
                 child_dir = mod.dirpath / name
                 if body is not None:
                     child = self.load_module(mod.crate, mod.path + (name,), mod.rel, child_dir, mod, body)
-                    mod.items[name] = _Item("mod", name, mod, nm.start_point[0] + 1, n, mod.rel, child)
+                    mod.items[name] = self._mod_items[(mod.rel, n.start_byte)] = _Item("mod", name, mod, nm.start_point[0] + 1, n, mod.rel, child)
                 else:
                     target = self.mod_file(mod, name, n, src)
                     if target is not None:
                         rel = target.relative_to(self.repo).as_posix()
                         cdir = target.parent if target.name == "mod.rs" else target.parent / target.stem
                         child = self.load_module(mod.crate, mod.path + (name,), rel, cdir, mod, None)
-                        mod.items[name] = _Item("mod", name, mod, nm.start_point[0] + 1, n, mod.rel, child)
+                        mod.items[name] = self._mod_items[(mod.rel, n.start_byte)] = _Item("mod", name, mod, nm.start_point[0] + 1, n, mod.rel, child)
             elif t == "use_declaration":
                 self.index_use(mod, n.child_by_field_name("argument"), (), src)
             elif t == "extern_crate_declaration":
@@ -382,6 +423,9 @@ class _Ctx:
             if m.type == "function_item" and active:
                 mn = m.child_by_field_name("name")
                 imp.methods[_t(src, mn)] = (mn.start_point[0] + 1, m)
+            elif m.type == "type_item" and m.child_by_field_name("name") is not None:
+                an = m.child_by_field_name("name")
+                imp.atypes[_t(src, an)] = an.start_point[0] + 1
         mod.impls.append(imp)
         self.all_impls.append(imp)
 
@@ -398,13 +442,24 @@ class _Ctx:
 
     # ---------- name resolution ----------
     def lookup(self, mod: _Mod, name: str, depth: int = 0, seen=None):
-        if depth > 8:
+        if depth > (16 if self.refs_mode else 8):     # references: deeper, the call graph keeps its own limit
             return None
         seen = seen if seen is not None else set()
         key = (id(mod), name)
         if key in seen:
             return None
         seen.add(key)
+        if self.refs_mode:
+            # references: `seen` guards only the names being looked up now (a cycle), so a second path through the
+            # same module (`crate::flags::X` re-exported as `crate::flags::lowargs::X`) still resolves; the call graph
+            # keeps its first-visit-wins guard
+            try:
+                return self._lookup(mod, name, depth, seen)
+            finally:
+                seen.discard(key)
+        return self._lookup(mod, name, depth, seen)
+
+    def _lookup(self, mod: _Mod, name: str, depth: int, seen):
         it = mod.items.get(name)
         if it is not None:
             return it
@@ -423,6 +478,8 @@ class _Ctx:
         return None
 
     def member(self, container: _Item, name: str, depth: int, seen=None):
+        if container.kind != "mod" and self.refs_mode and container.twin is not None:
+            container = container.twin
         if container.kind == "mod":
             return self.lookup(container.extra, name, depth + 1, seen)
         if container.kind == "enum":
@@ -432,7 +489,7 @@ class _Ctx:
         return None
 
     def resolve_path(self, mod: _Mod, segs: list[str], depth: int = 0, seen=None):
-        if not segs or depth > 8:
+        if not segs or depth > (16 if self.refs_mode else 8):
             return None
         first, rest = segs[0], segs[1:]
         cur: _Item | None
@@ -574,6 +631,94 @@ class _Ctx:
             return (m[0], defaults[0].rel, f"{defaults[0].name}::{name}", m[1], None)
         return None
 
+    def item_names(self) -> set:
+        if self._names is None:
+            names = set()
+            for mods in self.mods_by_file.values():
+                for m in mods:
+                    for nm, it in m.items.items():
+                        names.add(nm)
+                        if it.kind == "enum":
+                            names.update(it.extra)
+            self._names = names
+        return self._names
+
+    def flush_ctors(self) -> None:
+        sites = {(e.caller_file, e.line, getattr(e, "col", None)) for e in self.graph.edges}
+        for w, holder, node, it in self.ctor_pending:
+            if (w.mod.rel, node.start_point[0] + 1, node.start_point[1]) not in sites:
+                w.ref_out(holder, node, it, "value_ref")
+        self.ctor_pending = []
+
+    def macro_refs(self, depth: int = 0) -> None:
+        """References inside macro arguments. tree-sitter leaves a macro's tokens unparsed; rust-analyzer expands them, so
+        its references include the types, variants and paths there. Each file's macro token trees are parsed again as the
+        arguments of calls in one synthetic function, at their own byte offsets so every line and column stays the
+        file's; an argument list that does not parse as Rust (an item list, `[x; n]`) is left out. Calls found there
+        stay out of the call graph, which treats macro bodies as opaque."""
+        pending, self.macros = self.macros, {}
+        for recs in pending.values():
+            by_src: dict[int, list] = {}
+            for r in recs:
+                by_src.setdefault(id(r[1]), []).append(r)
+            for group in by_src.values():
+                self.macro_group(group)
+        if self.macros and depth < 2:
+            self.macro_refs(depth + 1)
+
+    def macro_group(self, recs: list) -> None:
+        src = recs[0][1]
+        trees, last_end = [], -1
+        for r in sorted(recs, key=lambda r: r[2].start_byte):
+            tt = next((c for c in reversed(r[2].children) if c.type == "token_tree"), None)
+            if tt is None or tt.end_byte - tt.start_byte < 2:
+                continue
+            s, e = tt.start_byte, tt.end_byte
+            if s - 2 <= last_end or b"\n" in src[s - 2:s]:
+                continue
+            trees.append((s, e, r))
+            last_end = e
+        if not trees:
+            return
+        buf = bytearray(b" " * len(src))
+        for i, ch in enumerate(src):
+            if ch == 10:
+                buf[i] = 10
+        for s, e, _ in trees:
+            buf[s:e] = src[s:e]
+            buf[s], buf[e - 1] = 40, 41          # ( )
+            buf[s - 2], buf[s - 1] = 59, 95      # ; _
+        # `fn _(){` in the blank space before the first tree: `fn` on two adjacent columns, the rest anywhere after
+        limit = trees[0][0] - 2
+        free = [i for i in range(limit) if src[i] != 10]
+        start = next((k for k in range(len(free) - 1) if free[k + 1] == free[k] + 1), None)
+        rest = [i for i in free if start is not None and i > free[start] + 2]
+        if start is None or len(rest) < 4:
+            return
+        buf[free[start]], buf[free[start] + 1] = 102, 110      # f n
+        for i, ch in zip(rest[:4], b"_(){"):
+            buf[i] = ch
+        syn = bytes(buf) + b"\n}\n"
+        root = _PARSER.parse(syn).root_node
+        fn = next((c for c in root.children if c.type == "function_item"), None)
+        body = fn.child_by_field_name("body") if fn is not None else None
+        calls = {}
+        for st in (body.named_children if body is not None else []):
+            c = st.named_children[0] if st.type == "expression_statement" and st.named_children else st
+            if c.type == "call_expression":
+                a = c.child_by_field_name("arguments")
+                if a is not None and not c.has_error:
+                    calls[a.start_byte] = a
+        for s, e, (mod, _src, _n, env, holder, self_item, generics) in trees:
+            args = calls.get(s)
+            if args is None or args.end_byte != e:
+                continue
+            w = _Walker(self, mod, syn)
+            scope = env.child()
+            for nm in w.bound_names(args):
+                scope.vars[nm] = None
+            w.ref_tree(args, scope, holder, self_item, generics)
+
     # ---------- walk ----------
     def walk_module(self, mod: _Mod, done=None) -> None:
         done = done if done is not None else set()
@@ -582,6 +727,7 @@ class _Ctx:
         done.add(id(mod))
         w = _Walker(self, mod)
         container = mod.root
+        pending: list[str] = []
         for n in container.children:
             t = n.type
             if t == "function_item":
@@ -600,10 +746,25 @@ class _Ctx:
                 it = mod.items.get(_t(mod.src, n.child_by_field_name("name")))
                 if it is not None and it.kind == "mod":
                     self.walk_module(it.extra, done)
+                elif it is not None and it.twin is not None and it.twin.node is not None and it.twin.node.start_byte == n.start_byte:
+                    # a module the call walk never reached (its name is hidden by a same-named fn): its references only
+                    real = self.graph
+                    self.graph = RefsOnlyGraph(real)
+                    try:
+                        self.walk_module(it.twin.extra, done)
+                    finally:
+                        self.graph = real
             elif t in ("const_item", "static_item"):
                 v = n.child_by_field_name("value")
                 if v is not None:
                     w.visit(v, _Scope(None), "<const>", None, None, {})
+            # references in the item's signature, fields and headers (the call walk reads only bodies)
+            if t == "attribute_item":
+                pending.append(_t(mod.src, n))
+            elif t not in ("line_comment", "block_comment"):
+                if _attrs_active_anywhere(pending):     # OS-specific code holds references too; `target_pointer_width="32"` code does not compile here
+                    w.item_refs(n)
+                pending = []
 
 
 class _Scope:
@@ -626,10 +787,13 @@ class _Scope:
 
 
 class _Walker:
-    def __init__(self, ctx: _Ctx, mod: _Mod):
+    def __init__(self, ctx: _Ctx, mod: _Mod, src: bytes | None = None):
         self.ctx = ctx
         self.mod = mod
-        self.src = mod.src
+        self.src = mod.src if src is None else src
+        self.skip = 0          # > 0 inside a subtree that holds no references of its own (attributes, `use`, macro tokens)
+        self.block_decls: dict[int, bool] = {}
+        self.block_views: dict[tuple, _Mod] = {}
 
     def impl_block(self, imp: _Impl) -> None:
         active = {node.start_byte for _, node in imp.methods.values()}
@@ -660,6 +824,11 @@ class _Walker:
                 elif pat is not None:
                     for nm in self.pattern_names(pat):
                         env.vars[nm] = None
+        for key in ("type_parameters", "parameters", "return_type"):
+            self.ref_tree(node.child_by_field_name(key), _Scope(None), qual, self_item, generics)
+        for c in node.children:
+            if c.type == "where_clause":
+                self.ref_tree(c, _Scope(None), qual, self_item, generics)
         body = node.child_by_field_name("body")
         if body is not None:
             self.visit(body, env, qual, self_item, imp, generics)
@@ -828,6 +997,8 @@ class _Walker:
     def visit(self, n: Node, env: _Scope, caller: str, self_item, imp, generics) -> None:
         t = n.type
         src = self.src
+        if self.skip == 0:
+            self.ref_node(n, env, caller, self_item, generics)
         if t in ("block", "match_arm", "if_expression", "while_expression", "for_expression", "closure_expression", "loop_expression", "let_condition"):
             env = env.child()
         if t == "block":
@@ -856,6 +1027,10 @@ class _Walker:
             elif pat is not None:
                 for nm in self.pattern_names(pat):
                     env.vars[nm] = None
+            if self.skip == 0:
+                # the call walk reads only the value: the annotation, the pattern and a `let .. else` block, for references
+                for key in ("type", "pattern", "alternative"):
+                    self.ref_tree(n.child_by_field_name(key), env, caller, self_item, generics)
             return
         if t == "closure_expression":
             params = n.child_by_field_name("parameters")
@@ -906,8 +1081,13 @@ class _Walker:
         if t == "call_expression":
             self.one_call(n, env, caller, self_item, generics)
             self.closure_hint(n, env, self_item, generics)
+        opaque = t in _REF_OPAQUE
+        if opaque:
+            self.skip += 1
         for c in n.children:
             self.visit(c, env, caller, self_item, imp, generics)
+        if opaque:
+            self.skip -= 1
 
     def closure_hint(self, call: Node, env: _Scope, self_item, generics) -> None:
         """`xs.iter().map(|x| ..)`: the closure's first parameter is the element type of xs."""
@@ -962,3 +1142,518 @@ class _Walker:
         if self.ctx.lookup(self.mod, head) is None and head not in ("crate", "self", "super", "Self") and _snake(head) not in self.mod.crate.deps:
             return len(segs) > 1 and head[0].islower()
         return False
+
+    # ---------- references ----------
+    # Types named in signatures, fields, impl headers, bounds, annotations, casts and generic arguments (type_ref); a
+    # trait a type implements or a trait extends (inherits); a function, an enum variant or a unit struct used as a value,
+    # in an expression or a pattern (value_ref). A call stays the call graph's: its callee is never a reference here.
+    def ref_out(self, holder: str, node: Node, tgt, kind: str) -> None:
+        if isinstance(tgt, tuple):          # an associated fn from find_assoc: (line, rel, qual, node, impl)
+            rel, qual, line = tgt[1], tgt[2], tgt[0]
+        elif tgt.kind == "variant":
+            rel, qual, line = tgt.rel, f"{tgt.extra.name}::{tgt.name}", tgt.line
+        else:
+            rel, qual, line = tgt.rel, tgt.name, tgt.line
+        seen = self.ctx.__dict__.setdefault("ref_seen", set())
+        key = (self.mod.rel, node.start_byte, rel, qual, kind)
+        if key in seen:
+            return
+        seen.add(key)
+        self.ctx.graph.ref(RefEdge(self.mod.rel, holder, node.start_point[0] + 1, rel, qual, kind, "resolved", line,
+                                   node.start_point[1]))
+
+    def ref_miss(self, name: str) -> None:
+        """A name that named no in-repo item: external unless some in-repo item has that name."""
+        self.ctx.graph.ref_miss(name not in self.ctx.item_names())
+
+    def ref_tree(self, n: Node | None, env: _Scope, holder: str, self_item, generics) -> None:
+        """References in a subtree the call walk does not read (a signature, a field list, a let annotation)."""
+        if n is None:
+            return
+        stack = [n]
+        while stack:
+            c = stack.pop()
+            self.ref_node(c, env, holder, self_item, generics)
+            if c.type not in _REF_OPAQUE:
+                stack.extend(reversed(c.children))
+
+    def ref_bound(self, n: Node | None, holder: str, self_item, generics, kind: str) -> None:
+        """A trait named as a supertrait or as the trait of an impl: `kind` for the trait, type_ref for its arguments."""
+        if n is None:
+            return
+        head = n.child_by_field_name("type") if n.type == "generic_type" else n
+        if head is not None and head.type in ("type_identifier", "scoped_type_identifier"):
+            self.ref_type_path(head, holder, self_item, generics, kind)
+            args = n.child_by_field_name("type_arguments") if n.type == "generic_type" else None
+            self.ref_tree(args, _Scope(None), holder, self_item, generics)
+        else:
+            self.ref_tree(n, _Scope(None), holder, self_item, generics)
+
+    def path_pairs(self, node: Node | None, src: bytes | None = None) -> list:
+        """(segment, its name node) for a path; [] for one this resolver does not follow (`<T as Tr>::x`, a macro)."""
+        if node is None:
+            return []
+        src = self.src if src is None else src
+        t = node.type
+        if t in ("scoped_identifier", "scoped_type_identifier"):
+            path, name = node.child_by_field_name("path"), node.child_by_field_name("name")
+            if name is None:
+                return []
+            if path is None:
+                return [("::", None), (_t(src, name), name)]     # `::name`: an absolute path
+            head = self.path_pairs(path, src)
+            return head + [(_t(src, name), name)] if head else []
+        if t in ("identifier", "crate", "self", "super", "type_identifier"):
+            return [(_t(src, node), node)]
+        if t == "generic_type":
+            return self.path_pairs(node.child_by_field_name("type"), src)
+        return []
+
+    def ref_chain(self, pairs: list, holder: str, self_item, generics, last_kind, call: bool, types_only: bool = False,
+                  ctor: bool = False) -> None:
+        """A path's segments, left to right: each type segment before the last is a type_ref; the last is `last_kind`
+        (None: decided by what it names), or nothing when it is a call's callee."""
+        names = [p[0] for p in pairs]
+        if names[0] in generics and names[0] != "Self" and len(names) >= 2:
+            if len(names) > 2 or not call:
+                at = self.generic_atype(names[0], names[1], pairs[1][1], generics)     # `S::Error`, S: Sink
+                if at is not None:
+                    self.ref_out(holder, pairs[1][1], at, "type_ref")
+            return
+        if names[0] == "::" or (names[0] in generics and names[0] != "Self" and len(names) > 1):
+            return                          # an absolute path (an external crate) or a generic's associated item
+        if names[0] == "Self":
+            if self_item is None and len(names) >= 2 and (len(names) > 2 or not call):
+                at = self.self_atype(None, names[1], pairs[1][1], True)    # `Self::Error` in `impl Tr for &mut M`
+                if at is not None:
+                    self.ref_out(holder, pairs[1][1], at, "type_ref")
+            if self_item is None or len(names) == 1:
+                return
+            cur, start = self_item, 1
+        else:
+            cur, start = None, 0
+        for i in range(start, len(names)):
+            name, node = pairs[i]
+            last = i == len(names) - 1
+            if cur is None and i == 0:
+                if len(names) == 1 and name in generics:
+                    return
+                nxt = self.ctx.resolve_path(self.mod, [name])
+            elif cur is None:
+                return
+            elif isinstance(cur, _Item) and cur.kind in ("mod", "enum"):
+                nxt = self.ctx.member(cur, name, 0)
+                if nxt is None and cur.kind == "enum":
+                    nxt = self.ctx.find_assoc(cur, name)
+            elif isinstance(cur, _Item) and cur.kind in ("struct", "trait", "alias"):
+                owner = self.alias_target(cur) if cur.kind == "alias" else cur
+                nxt = self.ctx.find_assoc(owner, name) if owner is not None else None
+            else:
+                return
+            if nxt is None and i > 0 and not call and isinstance(cur, _Item) and cur.kind in ("struct", "enum", "trait"):
+                nxt = self.self_atype(cur, name, node, i == 1 and names[0] == "Self")
+            if nxt is None:
+                if i == 0:
+                    if name not in ("crate", "self", "super"):
+                        self.ref_miss(name)
+                    return
+                if last and not call:
+                    self.ctx.graph.ref_miss(False)
+                return
+            if not last:
+                if isinstance(nxt, _Item) and nxt.kind in ("struct", "enum", "trait", "alias"):
+                    self.ref_out(holder, node, nxt, "type_ref")
+            elif call:
+                if isinstance(nxt, _Item) and (nxt.kind == "variant" or nxt.kind == "struct"):
+                    self.ctor_ref(holder, node, nxt, ctor)
+            else:
+                if types_only and (isinstance(nxt, tuple) and len(nxt) != 3 or isinstance(nxt, _Item) and nxt.kind == "fn"):
+                    pass                            # a type position names a type, never a fn of the same name
+                elif isinstance(nxt, tuple):
+                    self.ref_out(holder, node, nxt, "type_ref" if len(nxt) == 3 else "value_ref")
+                elif nxt.kind in ("struct", "enum", "trait", "alias"):
+                    self.ref_out(holder, node, nxt, last_kind or "type_ref")
+                elif nxt.kind in ("variant", "fn"):
+                    self.ref_out(holder, node, nxt, "value_ref")
+            cur = nxt
+
+    def ctor_ref(self, holder: str, node: Node, it: _Item, in_macro: bool) -> None:
+        """`V(..)` / `S(..)`: building a variant or a tuple struct. It is the call graph's edge where the call graph
+        resolved it; where it did not (inside a macro's arguments, or a path its resolver gave up on) it is a value_ref,
+        decided once every call edge is known."""
+        if in_macro:
+            self.ref_out(holder, node, it, "value_ref")
+        else:
+            self.ctx.ctor_pending.append((self, holder, node, it))
+
+    # ---- associated types: (line, rel, qual) of a `type Name` in a trait or an impl ----
+    def trait_atype(self, trait: _Item, name: str, depth: int = 0):
+        """`type name` declared by a trait or, failing that, by one of its supertraits."""
+        if trait.atypes and name in trait.atypes:
+            return (trait.atypes[name], trait.rel, f"{trait.name}::{name}")
+        if depth > 3 or trait.node is None:
+            return None
+        found = []
+        bounds = trait.node.child_by_field_name("bounds")
+        for b in (bounds.named_children if bounds is not None else []):
+            sup = self.bound_trait(b, trait.mod)
+            if sup is not None:
+                at = self.trait_atype(sup, name, depth + 1)
+                if at is not None:
+                    found.append(at)
+        return found[0] if len(set(found)) == 1 else None
+
+    def bound_trait(self, b: Node, mod: _Mod):
+        """The in-repo trait a bound names (`Sink`, `io::Write`, `Matcher<Error = E>`), or None."""
+        head = b.child_by_field_name("type") if b.type == "generic_type" else b
+        if head is None or head.type not in ("type_identifier", "scoped_type_identifier"):
+            return None
+        segs = [nm for nm, _n in self.path_pairs(head, self.src if mod is self.mod else mod.src)]
+        if not segs or segs[0] == "::":
+            return None
+        it = self.ctx.resolve_path(mod, segs)
+        return it if isinstance(it, _Item) and it.kind == "trait" else None
+
+    def generic_atype(self, gen: str, name: str, node: Node, generics: dict):
+        """`G::name` for a type parameter G: the associated type of the one bound trait of G that declares it, looking
+        at G's bounds where it is declared and at the `where` clauses around the use."""
+        bounds = list(generics.get(gen) or [])
+        p = node.parent
+        while p is not None:
+            for c in p.children:
+                if c.type == "where_clause":
+                    for wp in c.named_children:
+                        left = wp.child_by_field_name("left")
+                        if left is not None and left.type == "type_identifier" and _t(self.src, left) == gen:
+                            bl = wp.child_by_field_name("bounds")
+                            bounds.extend(bl.named_children if bl is not None else [])
+            p = p.parent
+        found = []
+        for b in bounds:
+            if b.type == "lifetime":
+                continue
+            tr = self.bound_trait(b, self.mod)
+            if tr is not None:
+                at = self.trait_atype(tr, name)
+                if at is not None:
+                    found.append(at)
+        return found[0] if len(set(found)) == 1 else None
+
+    def self_atype(self, owner: _Item, name: str, node: Node, via_self: bool):
+        """`Owner::name` / `Self::name` naming an associated type. rust-analyzer resolves it to the trait's declaration
+        (`type Err;` in FromStr), not to the impl's `type Err = ..`: so for `Self::` the trait of the impl around the use,
+        for a type the trait of the one impl of it that sets `name`."""
+        if owner is not None and owner.kind == "trait":
+            return self.trait_atype(owner, name)
+        if via_self:
+            p = node.parent
+            while p is not None and p.type != "impl_item":
+                p = p.parent
+            if p is not None:
+                imp = next((i for i in self.ctx.all_impls if i.rel == self.mod.rel and i.node.start_byte == p.start_byte), None)
+                if imp is not None:
+                    return self.trait_atype(imp.trait_item, name) if imp.trait_item is not None else None
+        if owner is None:
+            return None
+        defs = [imp for imp in self.ctx.impls_of(owner) if name in imp.atypes]
+        if len(defs) == 1 and defs[0].trait_item is not None:
+            return self.trait_atype(defs[0].trait_item, name)
+        return None
+
+    def alias_target(self, it: _Item):
+        an = it.node.child_by_field_name("type") if it.node is not None else None
+        return self.ctx.resolve_type_item(it.mod, an, it.mod.src) if an is not None else None
+
+    def ref_type_path(self, n: Node, holder: str, self_item, generics, kind: str = "type_ref") -> None:
+        pairs = self.path_pairs(n)
+        if pairs:
+            self.ref_chain(pairs, holder, self_item, generics, kind, False, types_only=True)
+
+    def pattern_role(self, n: Node) -> str:
+        """"bind" for a name a pattern binds, "path" for the path a pattern matches (`V(x)`, `S { .. }`), else "expr"."""
+        child, p = n, n.parent
+        while p is not None:
+            pt = p.type
+            if pt in _PAT_WRAP:
+                child, p = p, p.parent
+                continue
+            if pt in ("tuple_struct_pattern", "struct_pattern"):
+                ty = p.child_by_field_name("type")
+                if ty is not None and ty.start_byte == child.start_byte and ty.end_byte == child.end_byte:
+                    return "path"
+                child, p = p, p.parent
+                continue
+            if pt == "match_pattern":
+                return "expr" if _same(p.child_by_field_name("condition"), child) else "bind"
+            if pt == "closure_parameters":
+                return "bind"
+            if pt in ("let_declaration", "for_expression", "let_condition", "parameter"):
+                pat = p.child_by_field_name("pattern")
+                return "bind" if pat is not None and pat.start_byte == child.start_byte and pat.end_byte == child.end_byte else "expr"
+            return "expr"
+        return "expr"
+
+    def ref_node(self, n: Node, env: _Scope, holder: str, self_item, generics) -> None:
+        ctx = self.ctx
+        if ctx.refs_mode:
+            self._ref_node(n, env, holder, self_item, generics)
+            return
+        ctx.refs_mode = True
+        outer = self.mod
+        self.mod = self.block_view(n)
+        try:
+            self._ref_node(n, env, holder, self_item, generics)
+        finally:
+            ctx.refs_mode = False
+            self.mod = outer
+
+    def block_view(self, n: Node) -> _Mod:
+        """The module as a name inside n's blocks sees it: `use` items and items (`enum State {..}`) declared in a
+        function body or block come first. The call walk does not read them; only reference resolution goes through
+        this view."""
+        if self.src is not self.mod.src:
+            return self.mod                 # a macro's synthetic parse: its record already holds the view
+        blocks = []
+        p = n.parent
+        while p is not None:
+            if p.type == "block":
+                if p.start_byte not in self.block_decls:
+                    kinds = {c.type for c in p.named_children}
+                    self.block_decls[p.start_byte] = bool(kinds & _BLOCK_DECLS) and "mod_item" not in kinds
+                if self.block_decls[p.start_byte]:
+                    blocks.append(p)
+            p = p.parent
+        if not blocks:
+            return self.mod
+        key = tuple(b.start_byte for b in blocks)
+        view = self.block_views.get(key)
+        if view is None:
+            m, ctx = self.mod, self.ctx
+            items, uses = {}, []
+            for b in reversed(blocks):               # outermost first: an inner block's names win
+                scratch = _Mod(m.crate, m.path, m.rel, m.dirpath, m.parent, {}, [], [], m.src, m.root)
+                n_impls = len(ctx.all_impls)
+                ctx._index_items(scratch, b, m.src)
+                del ctx.all_impls[n_impls:]           # an impl inside a fn body stays out of the shared index
+                items.update(scratch.items)
+                uses[:0] = scratch.uses
+            merged = dict(m.items)
+            merged.update(items)
+            view = _Mod(m.crate, m.path, m.rel, m.dirpath, m.parent, merged, uses + m.uses, m.impls, m.src, m.root)
+            self.block_views[key] = view
+        return view
+
+    def _ref_node(self, n: Node, env: _Scope, holder: str, self_item, generics) -> None:
+        t = n.type
+        p = n.parent
+        pt = p.type if p is not None else ""
+        if t == "macro_invocation":
+            self.ctx.macros.setdefault(self.mod.rel, []).append((self.mod, self.src, n, env, holder, self_item, generics))
+            return
+        if t == "type_identifier":
+            if pt in ("scoped_type_identifier", "type_parameters"):
+                return
+            if pt in _DECL_PARENTS and _same(p.child_by_field_name("name"), n):
+                return
+            if pt == "constrained_type_parameter" and _same(p.child_by_field_name("left"), n):
+                return
+            name = _t(self.src, n)
+            if name == "Self" or name in generics:
+                return
+            self.ref_chain([(name, n)], holder, self_item, generics, None, False, types_only=True)
+            return
+        if t == "scoped_type_identifier":
+            if pt in ("scoped_type_identifier", "scoped_identifier") and _same(p.child_by_field_name("path"), n):
+                return
+            self.ref_type_path(n, holder, self_item, generics)
+            return
+        if t == "scoped_identifier":
+            if pt in ("scoped_type_identifier", "scoped_identifier") and _same(p.child_by_field_name("path"), n):
+                return
+            if pt == "macro_invocation":
+                return
+            pairs = self.path_pairs(n)
+            if pairs:
+                self.ref_chain(pairs, holder, self_item, generics, None, self.is_callee(n), ctor=self.src is not self.mod.src)
+            return
+        if t != "identifier":
+            return
+        if pt in ("scoped_identifier", "scoped_type_identifier", "macro_invocation", "label", "lifetime",
+                  "extern_crate_declaration", "meta_item", "attribute"):
+            return
+        if pt in _DECL_PARENTS and _same(p.child_by_field_name("name"), n):
+            return
+        if self.is_callee(n):
+            if env.lookup(_t(self.src, n))[0] is False:
+                it = self.ctx.lookup(self.mod, _t(self.src, n))
+                if it is not None and (it.kind == "variant" or it.kind == "struct"):
+                    self.ctor_ref(holder, n, it, self.src is not self.mod.src)
+            return
+        role = self.pattern_role(n)
+        name = _t(self.src, n)
+        if role == "bind":
+            # a binding, unless the name is a unit variant or unit struct in scope (`Empty => ..`)
+            it = self.ctx.lookup(self.mod, name) if name[:1].isupper() else None
+            if it is not None and (it.kind == "variant" or it.kind == "struct" and it.extra.get("unit")):
+                self.ref_out(holder, n, it, "value_ref")
+            return
+        if role == "path":
+            self.ref_chain([(name, n)], holder, self_item, generics, None, False)
+            return
+        if pt in ("assignment_expression", "compound_assignment_expr") and _same(p.child_by_field_name("left"), n):
+            return                                  # a place (`x = ..`, and a format argument's name `x = ..`)
+        found, local = env.lookup(name)
+        if found:
+            if isinstance(local, tuple) and local and local[0] == "F":
+                self.ref_out(holder, n, local[1], "value_ref")       # a nested fn passed as a value
+            return
+        it = self.ctx.lookup(self.mod, name)
+        if it is None:
+            self.ref_miss(name)
+        elif it.kind in ("fn", "variant") or it.kind == "struct" and (it.extra.get("unit") or it.extra.get("tuple")):
+            if not self.bound_by_if_let(n, name):
+                self.ref_out(holder, n, it, "value_ref")
+
+    def bound_by_if_let(self, n: Node, name: str) -> bool:
+        """`if let Some(x) = ..` / `while let ..` binds x for its body; the call walk's scopes do not carry that binding
+        past the condition, so a name it binds is looked for here before it is taken for an item."""
+        child, p = n, n.parent
+        while p is not None:
+            if p.type in ("if_expression", "while_expression"):
+                cond = p.child_by_field_name("condition")
+                if cond is not None and not (cond.start_byte <= child.start_byte and child.end_byte <= cond.end_byte):
+                    stack = [cond]
+                    while stack:
+                        c = stack.pop()
+                        if c.type == "let_condition":
+                            pat = c.child_by_field_name("pattern")
+                            if pat is not None and name in self.pattern_names(pat):
+                                return True
+                        elif c.type in ("let_chain", "binary_expression", "parenthesized_expression"):
+                            stack.extend(c.named_children)
+            if p.type in ("function_item", "closure_expression"):
+                return False
+            child, p = p, p.parent
+        return False
+
+    def bound_names(self, n: Node) -> list[str]:
+        """Names a subtree binds (let, closure and match patterns): locals there, not items."""
+        out, stack = [], [n]
+        while stack:
+            c = stack.pop()
+            t = c.type
+            if t in ("let_declaration", "for_expression", "let_condition", "parameter", "match_arm"):
+                pat = c.child_by_field_name("pattern")
+                if pat is not None:
+                    out.extend(self.pattern_names(pat))
+            elif t == "closure_parameters":
+                for q in c.named_children:
+                    out.extend(self.pattern_names(q.child_by_field_name("pattern") or q if q.type == "parameter" else q))
+            stack.extend(c.named_children)
+        return out
+
+    def is_callee(self, n: Node) -> bool:
+        """The function of a call (`f(..)`, `T::f(..)`, `f::<T>(..)`): the call graph's, not a reference."""
+        p = n.parent
+        if p is not None and p.type == "generic_function" and _same(p.child_by_field_name("function"), n):
+            n, p = p, p.parent
+        return p is not None and p.type == "call_expression" and _same(p.child_by_field_name("function"), n)
+
+    def item_refs(self, n: Node) -> None:
+        """References in a module-level item outside any function body."""
+        self.ctx.refs_mode = True
+        try:
+            self._item_refs(n)
+        finally:
+            self.ctx.refs_mode = False
+
+    def _item_refs(self, n: Node) -> None:
+        t = n.type
+        env = _Scope(None)
+        if t in ("struct_item", "union_item", "enum_item", "type_item", "trait_item"):
+            nm = n.child_by_field_name("name")
+            holder = _t(self.src, nm) if nm is not None else "<module>"
+            item = self.mod.items.get(holder)
+            gens = _generics_of(self.src, n.child_by_field_name("type_parameters"))
+            if t == "trait_item":
+                gens["Self"] = []
+                bounds = n.child_by_field_name("bounds")
+                for b in (bounds.named_children if bounds is not None else []):
+                    self.ref_bound(b, holder, item, gens, "inherits")
+                for c in n.children:
+                    if c.type in ("type_parameters", "where_clause"):
+                        self.ref_tree(c, env, holder, item, gens)
+                body = n.child_by_field_name("body")
+                for m in (body.named_children if body is not None else []):
+                    if m.type == "function_item":
+                        continue                    # walked by function()
+                    if m.type == "function_signature_item":
+                        mg = dict(gens)
+                        mg.update(_generics_of(self.src, m.child_by_field_name("type_parameters")))
+                        mn = m.child_by_field_name("name")
+                        mh = f"{holder}::{_t(self.src, mn)}" if mn is not None else holder
+                        for key in ("type_parameters", "parameters", "return_type"):
+                            self.ref_tree(m.child_by_field_name(key), env, mh, item, mg)
+                        for c in m.children:
+                            if c.type == "where_clause":
+                                self.ref_tree(c, env, mh, item, mg)
+                    elif m.type not in _REF_OPAQUE and m.type != "macro_invocation":
+                        self.ref_tree(m, env, holder, item, gens)
+                return
+            for c in n.children:
+                if c.type in ("type_parameters", "where_clause"):
+                    self.ref_tree(c, env, holder, item, gens)
+            for key in ("body", "type"):
+                self.ref_tree(n.child_by_field_name(key), env, holder, item, gens)
+            return
+        if t == "impl_item":
+            imp = next((i for i in self.mod.impls if i.node.start_byte == n.start_byte), None)
+            gens = dict(imp.generics) if imp is not None else _generics_of(self.src, n.child_by_field_name("type_parameters"))
+            self_item = imp.self_item if imp is not None else None
+            ty = n.child_by_field_name("type")
+            holder = self_item.name if self_item is not None else _t(self.src, ty) if ty is not None else "<impl>"
+            self.ref_tree(ty, env, holder, self_item, gens)
+            self.ref_bound(n.child_by_field_name("trait"), holder, self_item, gens, "inherits")
+            for c in n.children:
+                if c.type in ("type_parameters", "where_clause"):
+                    self.ref_tree(c, env, holder, self_item, gens)
+            body = n.child_by_field_name("body")
+            for m in (body.named_children if body is not None else []):
+                if m.type in ("type_item", "associated_type", "const_item"):
+                    self.ref_tree(m, env, holder, self_item, gens)
+            return
+        if t in ("const_item", "static_item"):
+            nm = n.child_by_field_name("name")
+            self.ref_tree(n.child_by_field_name("type"), env, _t(self.src, nm) if nm is not None else "<const>", None, {})
+            return
+        if t == "macro_invocation" or t == "expression_statement" and n.named_children and n.named_children[0].type == "macro_invocation":
+            self.ref_node(n if t == "macro_invocation" else n.named_children[0], env, "<module>", None, {})
+
+
+def _same(a: Node | None, b: Node | None) -> bool:
+    return a is not None and b is not None and a.start_byte == b.start_byte and a.end_byte == b.end_byte and a.type == b.type
+
+
+def _generics_of(src: bytes, tp: Node | None) -> dict:
+    out = {}
+    for p in (tp.named_children if tp is not None else []):
+        nm = p.child_by_field_name("name") or p.child_by_field_name("left")
+        if nm is None and p.type == "type_identifier":
+            nm = p
+        if nm is not None:
+            b = p.child_by_field_name("bounds")
+            out[_t(src, nm)] = list(b.named_children) if b is not None else []
+    return out
+
+
+# subtrees whose names are not references: attributes, `use` items (the file-to-file import edges hold those), macro
+# definitions, and macro token trees (read apart, by macro_refs, where they parse as Rust)
+_BLOCK_DECLS = {"use_declaration", "struct_item", "enum_item", "union_item", "trait_item", "type_item", "const_item",
+                "static_item"}
+_REF_OPAQUE = {"attribute_item", "inner_attribute_item", "use_declaration", "macro_definition", "token_tree",
+               "line_comment", "block_comment"}
+_DECL_PARENTS = {"function_item", "function_signature_item", "const_item", "static_item", "mod_item", "enum_variant",
+                 "struct_item", "enum_item", "union_item", "trait_item", "type_item", "associated_type", "type_parameter",
+                 "optional_type_parameter", "const_parameter", "type_binding", "macro_definition", "field_declaration"}
+_PAT_WRAP = {"tuple_pattern", "slice_pattern", "or_pattern", "ref_pattern", "reference_pattern", "mut_pattern",
+             "captured_pattern", "field_pattern", "remaining_field_pattern", "range_pattern"}
