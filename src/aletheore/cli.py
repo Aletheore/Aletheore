@@ -2055,7 +2055,14 @@ def _mcp_install(path: str, targets: list[str], yes: bool = False) -> int:
         console.print(_markup('[bold green]{}[/bold green]: {}', target, message))
         if message.startswith(("wrote ", "updated ")):
             written.add(target)
-        elif not (target in _GLOBAL_MCP_CLIENTS and not targets and _GLOBAL_MCP_CLIENTS[target][1]() is None):
+        elif not (
+            (target in _GLOBAL_MCP_CLIENTS and not targets and _GLOBAL_MCP_CLIENTS[target][1]() is None)
+            or (
+                target == "zed"
+                and not targets
+                and message.startswith("skipped (existing file has comments")
+            )
+        ):
             failed.append(target)
 
     if not written:

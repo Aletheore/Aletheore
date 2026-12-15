@@ -1021,6 +1021,21 @@ def test_mcp_install_zed_leaves_jsonc_with_comments_untouched(tmp_path, monkeypa
     assert "context_servers" in result.output
 
 
+def test_mcp_install_default_run_treats_commented_zed_settings_as_non_fatal_skip(tmp_path, monkeypatch):
+    _isolate_claude_desktop_home(monkeypatch, tmp_path)
+    zed_dir = tmp_path / ".zed"
+    zed_dir.mkdir(parents=True)
+    config_path = zed_dir / "settings.json"
+    original = "// Folder-specific settings\n{\n}\n"
+    config_path.write_text(original, encoding="utf-8")
+
+    result = runner.invoke(app, ["mcp-install", str(tmp_path), "--yes"])
+
+    assert result.exit_code == 0
+    assert config_path.read_text(encoding="utf-8") == original
+    assert "context_servers" in result.output
+
+
 def test_mcp_install_default_now_includes_codex_cli(tmp_path, monkeypatch):
     _isolate_claude_desktop_home(monkeypatch, tmp_path)
 
