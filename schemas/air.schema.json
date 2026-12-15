@@ -225,6 +225,18 @@
                 "type": "object"
               },
               "type": "array"
+            },
+            "total": {
+              "type": "integer"
+            },
+            "total_is_lower_bound": {
+              "type": "boolean"
+            },
+            "truncated": {
+              "type": "boolean"
+            },
+            "unresolved_includes": {
+              "type": "array"
             }
           },
           "required": [
@@ -599,6 +611,33 @@
         },
         "frameworks": {
           "type": "array"
+        },
+        "http_clients": {
+          "properties": {
+            "calls": {
+              "type": "array"
+            },
+            "checked": {
+              "type": "boolean"
+            },
+            "coverage": {
+              "type": "object"
+            },
+            "matches": {
+              "type": "array"
+            },
+            "routes_checked": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "calls",
+            "checked",
+            "coverage",
+            "matches",
+            "routes_checked"
+          ],
+          "type": "object"
         },
         "infrastructure": {
           "properties": {

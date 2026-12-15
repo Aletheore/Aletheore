@@ -57,7 +57,7 @@ from aletheore.static_analysis import check_static_analysis as run_static_analys
 from aletheore.toon_encoding import ToonEncodingError, to_toon
 from aletheore.vulnerabilities import check_vulnerabilities as check_dependency_vulnerabilities
 
-EVIDENCE_VERSION = "0.12.0"
+EVIDENCE_VERSION = "0.13.0"
 
 # Earlier (major, minor) versions this build still reads, keyed by its own (major, minor).
 # A minor goes here only when the bump added optional keys and nothing else: 0.10.0 added the optional
@@ -70,6 +70,7 @@ _READABLE_EARLIER_MINORS: dict[tuple[int, int], frozenset[tuple[int, int]]] = {
     (0, 10): frozenset({(0, 9), (0, 8)}),
     (0, 11): frozenset({(0, 10), (0, 9), (0, 8)}),
     (0, 12): frozenset({(0, 11), (0, 10), (0, 9), (0, 8)}),
+    (0, 13): frozenset({(0, 12), (0, 11), (0, 10), (0, 9), (0, 8)}),
 }
 
 
@@ -821,6 +822,10 @@ def scan_repository(
             "endpoints": [],
         }
 
+    report("Matching HTTP clients to routes")
+    from aletheore.http_client_calls import map_http_clients
+    http_clients_data = map_http_clients(repo_path, api_endpoints_data, ignored_paths)
+
     report("Mapping error handling")
     try:
         error_handling_data = map_error_handling(repo_path, ignored_paths=ignored_paths)
@@ -963,6 +968,7 @@ def scan_repository(
             # also in unparseable_files above.
             "unreadable_files": collect_unreadable(repo_path),
             "api_endpoints": api_endpoints_data,
+            "http_clients": http_clients_data,
             "error_handling": error_handling_data,
             "call_graph": call_graph_data,
             "dead_code": dead_code_data,

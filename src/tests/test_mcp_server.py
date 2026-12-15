@@ -254,6 +254,7 @@ async def test_build_server_registers_expected_tools(tmp_path):
         "aletheore_database",
         "aletheore_infrastructure",
         "aletheore_environment_variables",
+        "aletheore_http_clients",
         "aletheore_error_handling",
         "aletheore_changes",
         "aletheore_neighborhood",
@@ -288,7 +289,7 @@ async def test_build_server_registers_expected_tools(tmp_path):
         "aletheore_remove_custom_skill",
     }
     assert expected.issubset(names)
-    assert len(names) == 50
+    assert len(names) == 51
     assert "aletheore_answer" not in names
 
 
@@ -904,6 +905,24 @@ async def test_aletheore_environment_variables_supports_exact_name(tmp_path):
     assert result["declared"] == [{"name": "FOO", "source": ".env.example"}]
     result = tool_result_body(await server.call_tool("aletheore_environment_variables", {"target": "OTHER"}))["result"]
     assert result["declared"] == []
+
+
+@pytest.mark.asyncio
+async def test_aletheore_http_clients_supports_exact_path(tmp_path):
+    from aletheore.http_client_calls import map_http_clients
+    repo = make_repo_with_evidence(tmp_path)
+    (repo/'client.js').write_text('fetch("/users"); fetch("/missing");')
+    path = repo/'.aletheore'/'air.json'
+    evidence = json.loads(path.read_text())
+    routes = {'checked':True,'endpoints':[{'method':'GET','path':'/users','file':'api.py','line':1}]}
+    evidence['repository']['api_endpoints'] = routes
+    evidence['repository']['http_clients'] = map_http_clients(repo,routes)
+    path.write_text(json.dumps(evidence))
+    server = build_server(repo)
+    result = tool_result_body(await server.call_tool('aletheore_http_clients', {'target':'/missing'}))['result']
+    assert result['target'] == '/missing'
+    assert result['unmatched_calls'][0]['path'] == '/missing'
+    assert result['matches'] == []
 
 
 @pytest.mark.asyncio
@@ -2592,7 +2611,8 @@ def test_server_instructions_tell_agents_to_search_hallbook_before_specialist_ta
 # aletheore_calls (call edges) adds one tool, 48 in all: 28,182 characters measured.
 # aletheore_runtime_error (stack trace to symbols) adds one more, 49 in all: 28,469 characters measured; its `commit` argument adds 146: 28,615.
 # aletheore_change_impact (callers, endpoints and tests a change reaches) adds one more, 50 in all: 29,214 characters measured.
-FULL_PROFILE_DEFINITION_CHAR_BUDGET = 29_250
+# aletheore_http_clients adds the paged HTTP evidence query, 51 in all: 29,447 measured.
+FULL_PROFILE_DEFINITION_CHAR_BUDGET = 29_500
 
 
 async def _full_profile_tools(tmp_path):
@@ -2647,6 +2667,7 @@ TARGET_SWEEP_CASES: dict[str, dict] = {
     "aletheore_calls": {"file": "no/such/module.py", "symbol": "nonexistent_symbol_xyz"},
     "aletheore_cluster": {"target": "no/such/module.py"},
     "aletheore_environment_variables": {"target": "NONEXISTENT_ENV_XYZ"},
+    "aletheore_http_clients": {"target": "/nonexistent/endpoint/xyz"},
     "aletheore_find_evidence_for_dependency": {"dependency": "nonexistent-pkg-xyz"},
     "aletheore_find_evidence_for_endpoint": {"method": "GET", "path": "/nonexistent/endpoint/xyz"},
     "aletheore_find_evidence_for_symbol": {"symbol": "nonexistent_symbol_xyz"},

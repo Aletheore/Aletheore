@@ -925,6 +925,30 @@ def find_environment_variables(evidence: dict, target: str | None) -> dict:
     return result
 
 
+def find_http_clients(evidence: dict, target: str | None) -> dict:
+    repo = evidence.get('repository') or {}
+    block = repo.get('http_clients') or {}
+    if not block.get('checked'):
+        return {'checked': False, 'reason': 'HTTP client evidence unavailable; rescan the repository'}
+    routes = repo.get('api_endpoints') or {}
+    calls = block.get('calls') or []
+    matches = block.get('matches') or []
+    matched = {(m['call_file'], m['call_line'], m.get('call_column'), m['method'], m['literal_path']) for m in matches}
+    matched_routes = {m['endpoint_index'] for m in matches}
+    unmatched = [c for c in calls if (c['file'], c['line'], c.get('column'), c['method'], c['path']) not in matched]
+    unreferenced = [e for i,e in enumerate(routes.get('endpoints') or []) if i not in matched_routes and not e.get('unresolved')]
+    if target:
+        matches = [m for m in matches if target in {m['call_file'], m['literal_path'], m['endpoint_file'], m['endpoint_path']}]
+        selected = {(m['call_file'], m['call_line'], m.get('call_column'), m['method'], m['literal_path']) for m in matches}
+        calls = [c for c in calls if target in {c['file'], c['path']} or (c['file'], c['line'], c.get('column'), c['method'], c['path']) in selected]
+        unmatched = [c for c in unmatched if target in {c['file'], c['path']}]
+        unreferenced = [e for e in unreferenced if target in {e['file'], e['path']}]
+    return {'checked': True, 'routes_checked': bool(routes.get('checked')), 'target': target,
+            'calls': calls, 'matches': matches, 'unmatched_calls': unmatched, 'routes_without_candidates': unreferenced,
+            'coverage': block.get('coverage'), 'routes_truncated': bool(routes.get('truncated')),
+            'limitations': 'No match does not mean a route is unused, or a client is broken. Other services, dynamic paths and incomplete coverage can explain missing links.'}
+
+
 def find_hotspots(evidence: dict, target: str | None) -> list[dict]:
     return evidence["git"].get("hotspots", [])
 
@@ -957,6 +981,18 @@ def find_repo_overview(evidence: dict) -> dict:
     git = evidence["git"]
     arch = evidence["architecture"]
     dependency_graph = repo["dependency_graph"]
+    clients = repo.get('http_clients') or {}
+    routes = repo.get('api_endpoints') or {}
+    http_summary = {'checked': bool(clients.get('checked')), 'routes_checked': bool(routes.get('checked'))}
+    if http_summary['checked']:
+        calls, links = clients.get('calls') or [], clients.get('matches') or []
+        matched = {(m['call_file'], m['call_line'], m.get('call_column'), m['method'], m['literal_path']) for m in links}
+        coverage = clients.get('coverage') or {}
+        http_summary.update(call_count=len(calls), candidate_count=len(links),
+                            unmatched_call_count=sum((c['file'], c['line'], c.get('column'), c['method'], c['path']) not in matched for c in calls),
+                            unresolved_call_count=len(coverage.get('unresolved_calls') or []),
+                            skipped_file_count=len(coverage.get('skipped_files') or []),
+                            routes_truncated=bool(routes.get('truncated')))
     # A repo with no commits yields git == {"available": False} and nothing
     # else (see air_schema.py). Only `available` is safe to read
     # unconditionally there - signal that honestly instead of indexing into
@@ -982,6 +1018,7 @@ def find_repo_overview(evidence: dict) -> dict:
         "module_count": len(repo["modules"]),
         "cluster_count": len(arch["clusters"]),
         "cross_cluster_edge_count": len(arch["cross_cluster_edges"]),
+        "http_summary": http_summary,
         "git": git_summary,
     }
 
@@ -997,6 +1034,7 @@ QUERY_FUNCTIONS: dict[str, tuple[Callable[[dict, str | None], Any], bool]] = {
     "licenses": (find_licenses, False),
     "static-analysis": (find_static_analysis, False),
     "endpoints": (find_endpoints, False),
+    "http-clients": (find_http_clients, False),
     "cluster": (find_cluster, True),
     "layer-violations": (find_layer_violations, False),
     "dead-code": (find_dead_code_evidence, False),

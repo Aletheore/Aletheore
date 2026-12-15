@@ -49,6 +49,40 @@ def _blank_comments(text: str) -> str:
     return "".join(out)
 
 
+def _quoted_spans(text: str) -> list[tuple[int, int]]:
+    """Offsets occupied by C/C++ ordinary and raw string or char literals."""
+    spans = []
+    i = 0
+    while i < len(text):
+        raw = re.match(r'(?:u8|u|U|L)?R"([^ ()\\\t\r\n]{0,16})\(', text[i:])
+        if raw:
+            start = i
+            terminator = ")" + raw.group(1) + '"'
+            end = text.find(terminator, i + raw.end())
+            i = len(text) if end < 0 else end + len(terminator)
+            spans.append((start, i))
+            continue
+        if text[i] not in "\"'":
+            i += 1
+            continue
+        quote, start = text[i], i
+        i += 1
+        while i < len(text):
+            if text[i] == "\\":
+                i += 2
+            elif text[i] == quote:
+                i += 1
+                break
+            else:
+                i += 1
+        spans.append((start, i))
+    return spans
+
+
+def _inside_quoted(offset: int, spans: list[tuple[int, int]]) -> bool:
+    return any(start <= offset < end for start, end in spans)
+
+
 # ---- Groovy: Ratpack's handler DSL -----------------------------------------------------------------------------------------------
 
 _GROOVY_BLOCK = re.compile(r"""\b(prefix|path)\s*\(\s*(?:"([^"]*)"|'([^']*)')\s*\)\s*\{""")
@@ -206,6 +240,7 @@ def extract_cpp_routes(text: str, rel_path: str) -> list[dict]:
     `ADD_METHOD_TO(Ctl::f, "/x", Get, Post)` / `METHOD_ADD` under the class's `PATH_ADD("/prefix")`."""
     clean = _blank_comments(text)
     entries: list[dict] = []
+    strings = _quoted_spans(clean)
 
     def add(framework: str, method: str, path: str, offset: int, note: str | None = None) -> None:
         entries.append({"method": method, "path": path if path.startswith("/") else "/" + path, "framework": framework, "file": rel_path,
@@ -224,35 +259,105 @@ def extract_cpp_routes(text: str, rel_path: str) -> list[dict]:
             return name in declared_servers or bool(re.search(r"svr|srv|server", lowered))
 
         for m in _CPP_HTTPLIB.finditer(clean):
-            if m.group(3).startswith("/") and is_server(m.group(1)):
+            if not _inside_quoted(m.start(), strings) and m.group(3).startswith("/") and is_server(m.group(1)):
                 add("cpp_httplib", m.group(2).upper(), m.group(3), m.start())
     if "wfrest" in clean:
         for m in re.finditer(r'\b(\w+)\s*(?:\.|->)\s*(GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS)\s*\(\s*"(/[^"]*)"', clean):
-            if re.search(r"svr|srv|server|app", m.group(1).lower()):
+            if not _inside_quoted(m.start(), strings) and re.search(r"svr|srv|server|app", m.group(1).lower()):
                 add("wfrest", m.group(2), m.group(3), m.start())
     if "cinatra" in clean:
         for m in re.finditer(r'set_http_handler\s*<\s*([A-Z,\s]+)>\s*\(\s*"(/[^"]*)"', clean):
+            if _inside_quoted(m.start(), strings):
+                continue
             for verb in re.findall(r"[A-Z]+", m.group(1)):
                 add("cinatra", verb, m.group(2), m.start())
     if "CROW_ROUTE" in clean:
         for m in _CPP_CROW.finditer(clean):
+            if _inside_quoted(m.start(), strings):
+                continue
             verbs = [(a or b).upper() for a, b in _CPP_CROW_METHOD.findall(m.group(2))] or ["GET"]
             for verb in verbs:
                 add("crow", verb, re.sub(r"<[a-z]+>", lambda x: "{" + x.group(0)[1:-1] + "}", m.group(1)), m.start())
     if "ENDPOINT" in clean:
         for m in _CPP_OATPP.finditer(clean):
+            if _inside_quoted(m.start(), strings):
+                continue
             add("oatpp", m.group(1), m.group(2), m.start())
     if "Pistache" in clean or "Routes::" in clean:
         for m in _CPP_PISTACHE.finditer(clean):
+            if _inside_quoted(m.start(), strings):
+                continue
             add("pistache", m.group(1).upper(), m.group(2), m.start())
     if "drogon" in clean.lower():
         prefix = next((p.group(1) for p in _CPP_DROGON_PREFIX.finditer(clean)), "")
         for pattern, relative in ((_CPP_DROGON_ADD, False), (_CPP_DROGON_REL, True)):
             for m in pattern.finditer(clean):
+                if _inside_quoted(m.start(), strings):
+                    continue
                 path = "/".join(p.strip("/") for p in ((prefix if relative else ""), m.group(1)) if p and p.strip("/"))
                 for verb in _CPP_DROGON_VERBS.findall(m.group(2)) or ["Get"]:
                     add("drogon", verb.upper(), "/" + path, m.start(),
                         "path parameters are written `{1}`, `{name}` or a regex by Drogon; listed as declared" if "{" in path else None)
+    return entries
+
+
+# ---- C web frameworks ------------------------------------------------------------------------------------------------------
+
+_C_ROUTE_REGISTRATION = re.compile(
+    r"\b(?P<api>mg_set_request_handler|evhttp_set_cb|kore_route|onion_url_add)"
+    r"\s*\(\s*(?:(?:[^,()]|\([^()]*\))*?,\s*)?"
+    r"(?:\"(?P<dq>[^\"]+)\"|'(?P<sq>[^']+)')"
+)
+_MONGOOSE_URI_MATCH = re.compile(
+    r"\b(?P<api>mg_http_match_uri|mg_match)\s*\(\s*[^,]+,\s*"
+    r"(?:mg_str\s*\(\s*)?(?:\"(?P<dq>[^\"]+)\"|'(?P<sq>[^']+)')"
+)
+
+
+def extract_c_routes(text: str, rel_path: str) -> list[dict]:
+    """Extract routes registered by common C HTTP servers.
+
+    These registration APIs bind a path to a handler but allow the handler to
+    decide which verbs it accepts. Keep that distinction visible as ANY and
+    explain the limitation instead of inventing a verb.
+    """
+    clean = _blank_comments(text)
+    strings = _quoted_spans(clean)
+    frameworks = {
+        "mg_set_request_handler": "civetweb",
+        "evhttp_set_cb": "libevent",
+        "kore_route": "kore",
+        "onion_url_add": "onion",
+    }
+    entries = []
+    for match in _C_ROUTE_REGISTRATION.finditer(clean):
+        if _inside_quoted(match.start("api"), strings):
+            continue
+        path = match.group("dq") or match.group("sq")
+        if not path or not path.startswith("/"):
+            continue
+        entries.append({
+            "method": "ANY", "path": path, "framework": frameworks[match.group("api")],
+            "file": rel_path, "line": clean.count("\n", 0, match.start()) + 1,
+            "handler": "unknown", "unresolved": False,
+            "note": "the registration binds a path; the handler's method checks are not resolved",
+        })
+    if "mg_http_match_uri" in clean or "mg_match" in clean:
+        for match in _MONGOOSE_URI_MATCH.finditer(clean):
+            if _inside_quoted(match.start("api"), strings):
+                continue
+            path = match.group("dq") or match.group("sq")
+            if not path.startswith("/"):
+                continue
+            wildcard = "#" in path
+            if wildcard:
+                path = re.sub(r"#+", "{param}", path)
+            entries.append({
+                "method": "ANY", "path": path, "framework": "mongoose",
+                "file": rel_path, "line": clean.count("\n", 0, match.start()) + 1,
+                "handler": "unknown", "unresolved": False, "confidence": "inferred",
+                "note": "URI guard found; method checks are not resolved" + ("; Mongoose wildcard normalized as a route parameter" if wildcard else ""),
+            })
     return entries
 
 
@@ -545,14 +650,26 @@ def extract_frappe_routes(text: str, rel_path: str) -> list[dict]:
     if parts and parts[-1] == "__init__":
         parts = parts[:-1]
     module = ".".join(parts)
-    clean = re.sub(r"(?m)^\s*#.*$", "", text)
+    clean = re.sub(r"(?m)^[ \t]*#.*$", "", text)
     entries: list[dict] = []
-    for m in re.finditer(r"^@frappe\.whitelist\(([^)]*)\)\s*\n(?:@[^\n]*\n)*def\s+(\w+)\s*\(", clean, re.M):
+    for m in re.finditer(r"^@frappe\.whitelist\(([^)]*)\)[ \t]*(?:\#[^\n]*)?\n(?:@[^\n]*\n)*def\s+(\w+)\s*\(", clean, re.M):
         methods = re.search(r"methods\s*=\s*\[([^\]]*)\]", m.group(1))
         verbs = [v.upper() for v in re.findall(r"[\"'](\w+)[\"']", methods.group(1))] if methods else []
         for verb in (verbs or ["ANY"]):
             entries.append(_entry_at("frappe", verb, f"/api/method/{module}.{m.group(2)}", rel_path, clean, m.start(), m.group(2),
                                      "the module path is inferred from the file location", True))
+    # Frappe's own handler supports legacy shorthand RPC names via
+    # get_attr(cmd) -> globals()[cmd]. These are distinct from dotted
+    # module paths and only inferred when that dispatch is visible.
+    if parts[-2:] == ["frappe", "handler"] and re.search(r"def\s+get_attr\s*\(\s*cmd\s*\)", clean) and "globals()[cmd]" in clean:
+        for m in re.finditer(r"^@frappe\.whitelist\(([^)]*)\)[ \t]*(?:\#[^\n]*)?\n(?:@[^\n]*\n)*def\s+(\w+)\s*\(", clean, re.M):
+            methods = re.search(r"methods\s*=\s*\[([^\]]*)\]", m.group(1))
+            verbs = [v.upper() for v in re.findall(r"[\"'](\w+)[\"']", methods.group(1))] if methods else []
+            for verb in (verbs or ["ANY"]):
+                entry = _entry_at("frappe", verb, f"/api/method/{m.group(2)}", rel_path, clean, m.start(), m.group(2),
+                                  "legacy Frappe shorthand inferred from handler dispatch; may be deprecated", False)
+                entry["confidence"] = "inferred"
+                entries.append(entry)
     return entries
 
 

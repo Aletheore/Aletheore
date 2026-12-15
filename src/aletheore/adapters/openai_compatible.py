@@ -170,6 +170,7 @@ repository.build_tools[]
 repository.monorepo                 - {detected, workspaces[]}
 repository.database                 - {orm_frameworks[]: {name, evidence}, migration_directories[]: {path, file_count}, schema_files[]}
 repository.infrastructure           - {docker_compose_services[]: {file, services[]}, kubernetes_manifests[], terraform_files[], helm_charts[]}
+repository.http_clients             - {checked, routes_checked, calls[], matches[], coverage}; matches include confidence, source locations and code/contract provenance. Unresolved calls and skipped files are in coverage. Path matches do not prove service identity or execution; unmatched calls do not establish broken clients or unused routes.
 repository.environment_variables    - declared names, static reads, deployment declaration sites and name matches; names only, never values. Missing declarations are not proof of absence.
 repository.modules[]                - {path, imports[], imported_by[], symbols: {functions[]: {name, start_line, end_line}, classes[]: {name, start_line, end_line}}}
 repository.dependency_graph         - {nodes[], edges[]}

@@ -969,6 +969,18 @@ replaces the previous one (`.aletheore/otel-traces.json`), and `query observed` 
 scan no longer finds. The mapping is measured against 12 instrumented sample applications (and an HTTP-only variant of one) in
 [`benchmarks/otel-map/`](../benchmarks/otel-map/RESULTS.md).
 
+### HTTP clients and routes
+
+Run `aletheore query http-clients` or the `aletheore_http_clients` MCP tool to inspect calls, potential links, unmatched calls and routes without a client candidate in the current scan. Pass an exact source file or route path to focus the result.
+
+A scan matches HTTP calls with literal or partly resolved paths in JavaScript/TypeScript (`fetch`, Axios, common Angular HTTP client forms and Redux Toolkit Query), Python Requests and HTTPX, Go's `net/http`, common Ruby, Rust, PHP, C#, Java, Kotlin and Swift clients, C/C++ URL configuration, Vue/Svelte script blocks, and literal HTML form actions to mapped routes by method and path. Template segments such as `/users/${id}` can match route parameters. The `repository.http_clients` evidence section retains calls, static-match candidates, ambiguity and coverage. Query strings and fragments are omitted. The `aletheore impact` command and `aletheore_change_impact` MCP tool include candidates for affected endpoints.
+
+These are static path matches: they do not establish a service's identity or that a call runs. Absolute origins and partly resolved URL prefixes yield inferred candidates. Dynamic segments may match fixed route segments; case, trailing slash and negative integer handling can vary by framework, so those uncertain links are inferred. Some configured base URLs, dynamic methods, aliases and dynamic path fragments remain unresolved; catch-all routes are inferred candidates and can represent error handlers. A missing link is not proof that no client exists; route mapping must be enabled.
+
+### Cross-repository service candidates
+
+Run `aletheore scan` in each repository, then run `aletheore service-graph path/to/frontend path/to/backend --json`. The graph uses each scan's HTTP call and route evidence and preserves source locations and scan revisions. Links are inferred candidates: method and path alone do not establish the destination service. The output includes scan coverage, calls without a cross-repository candidate, ambiguous matches, and a comparison of scan and current Git states; a clean matching commit does not establish freshness for ignored files or external configuration. Unmatched calls may be local, external, or outside the available route coverage.
+
 ### Configuration evidence
 
 `aletheore query environment-variables` reports literal configuration reads, declaration sites and matches by name. Add an exact setting name to focus the query, for example `aletheore query environment-variables DATABASE_URL`. The MCP tool `aletheore_environment_variables` accepts the same optional `target`.
