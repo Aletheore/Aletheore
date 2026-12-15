@@ -1717,14 +1717,25 @@ def _register_explain_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
             return _error_result({"error": f"{exc}; ask the user/operator to run 'aletheore scan {repo_path}'", "code": "no_index"})
         try:
             with store.snapshot():
+                if store.meta() is None:
+                    return _error_result({"error": f"the code graph index is empty; ask the user/operator to run 'aletheore scan {repo_path}'", "code": "no_index"})
                 try:
                     found = queries.resolve_selector(store, symbol, str(repo_path))
                 except queries.GraphQueryError as exc:
                     return _error_result({"error": str(exc)})
+                try:
+                    evidence = read_evidence(repo_path)
+                except Exception:  # noqa: BLE001 - freshness is advice; the answer does not depend on it
+                    evidence = None
+                fresh = queries.freshness(store, evidence, repo_path)
                 if len(found) > 1:
                     return _toon_result({"definitions": [{"id": s.id, "kind": s.kind, "line": s.start_line} for s in found[:20]],
-                                         "note": "several definitions; call again with one id"})
-                return _toon_result(queries.explain(store, found[0]))
+                                         "note": "several definitions; call again with one id", "freshness": fresh})
+                answer = dict(queries.explain(store, found[0]))
+                if fresh.get("stale"):
+                    answer["stale"] = True
+                    answer["stale_reason"] = fresh.get("reason")
+                return _toon_result(answer)
         finally:
             store.close()
 
