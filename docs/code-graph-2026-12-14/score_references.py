@@ -119,6 +119,20 @@ def in_import(path, ln):
                     rows.update(range(n.start_point[0] + 1, n.end_point[0] + 2))
                 elif n.type not in ("string_literal", "raw_string_literal", "line_comment", "block_comment"):
                     stack.extend(n.children)
+        elif path.endswith(".php"):
+            # `use Foo\Bar;`, `use function ...;`, grouped `use A\{B, C};` at namespace level (a trait `use` inside a class
+            # body is inheritance, not an import, and stays scored)
+            from aletheore.call_edges.php import _PARSER as _PHP
+            try:
+                stack = [_PHP.parse((repo / path).read_bytes()).root_node]
+            except OSError:
+                stack = []
+            while stack:
+                n = stack.pop()
+                if n.type == "namespace_use_declaration":
+                    rows.update(range(n.start_point[0] + 1, n.end_point[0] + 2))
+                elif n.type in ("program", "namespace_definition", "compound_statement"):
+                    stack.extend(n.children)
         elif path.endswith(".cs"):
             # `using X;`, `using static X;`, `using A = X;`, `global using X;` directives (not `using (...)` statements)
             for i, line in enumerate(line_text_all(path), 1):
@@ -267,7 +281,7 @@ def pick(syms, name):
 
 def targets(dst_file, dst, dst_line):
     out = []
-    name = re.split(r"\.|::", dst)[-1]          # `Foo.bar`, `ns::Enum::NAME`: the last name
+    name = re.split(r"\.|::|\\", dst)[-1]          # `Foo.bar`, `ns::Enum::NAME`, `Ns\\Cls`: the last name
     on_line = defs_at.get((dst_file, dst_line), [])
     sym = pick(on_line, name)
     if sym:
