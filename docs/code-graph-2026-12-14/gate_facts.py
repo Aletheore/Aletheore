@@ -7,7 +7,7 @@ import json
 import sys
 from pathlib import Path
 
-from aletheore.code_graph.facts import FACT_SECTIONS
+from aletheore.code_graph.facts import FACT_SECTIONS, WHOLE_SECTIONS
 from aletheore.code_graph.source import evidence_on_index
 from aletheore.code_graph.store import SQLiteCodeGraphStore, default_code_graph_path
 
@@ -22,7 +22,7 @@ ev = json.loads((repo / ".aletheore" / "air.json").read_text())
 on = evidence_on_index(ev, repo, sections=True)
 assert on is not ev, "index not used (not the same scan?)"
 out = {}
-for name in FACT_SECTIONS:
+for name in (*FACT_SECTIONS, *WHOLE_SECTIONS):
     top, key = name.split(".")
     if key not in ev[top]:
         out[name] = {"identical": None, "items": 0, "note": "not in this scan"}

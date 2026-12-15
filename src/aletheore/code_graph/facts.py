@@ -23,7 +23,24 @@ FACT_SECTIONS = (
 # sections that are one list of path-bearing items, or a dict keyed by path (the key is the path)
 LIST_SECTIONS = frozenset({"git.hotspots", "git.high_risk_files"})
 KEYED_SECTIONS = frozenset({"git.file_ownership"})
+# Sections with nothing to hang on a file or symbol (derived architecture, package-level findings, deployment files, schema):
+# stored whole in the index, exactly as the scan wrote them, so one reader serves every tool.
+WHOLE_SECTIONS = (
+    "repository.database",
+    "repository.infrastructure",
+    "repository.environment_variables",
+    "security.dependency_vulnerabilities",
+    "security.dependency_licenses",
+    "architecture.clusters",
+    "architecture.cross_cluster_edges",
+    "architecture.layer_violations",
+)
 FACTS_MARKER = "__facts__"
+
+
+def whole_sections(sections: dict[str, object]) -> dict[str, object]:
+    """The whole-stored sections this scan wrote (absent or None ones are not invented)."""
+    return {name: sections[name] for name in WHOLE_SECTIONS if sections.get(name) is not None}
 
 
 def _path_of(item: object) -> str | None:

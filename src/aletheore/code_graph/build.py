@@ -7,7 +7,7 @@ from collections import defaultdict
 from aletheore.call_edges.model import CallGraph
 from aletheore.usage_edges import pick_definition, qualified_parts
 
-from .facts import extract
+from .facts import extract, whole_sections
 from .model import CodeGraphRows, EdgeRow, FactRow, SymbolRow
 
 MODULE = "<module>"
@@ -107,6 +107,7 @@ def build_rows(modules: list[dict], graph: CallGraph, sections: dict[str, dict] 
             out_edges.append(EdgeRow(m["path"], target, target, "", "imports", "resolved", 0, ordinal))
     rows.edges = out_edges
     if sections:
+        rows.whole = whole_sections(sections)
         extracted, rows.fact_summaries = extract(sections)
         for fact, _field in extracted:
             within = _innermost(defs.get(fact.path) or [], fact.line) if fact.line else None

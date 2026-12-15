@@ -48,6 +48,7 @@ class CodeGraphRows:
     edges: list[EdgeRow] = field(default_factory=list)
     facts: list[FactRow] = field(default_factory=list)
     fact_summaries: dict = field(default_factory=dict)
+    whole: dict = field(default_factory=dict)  # section name -> the section as the scan wrote it
 
 
 @dataclass(frozen=True)
