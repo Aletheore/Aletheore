@@ -93,6 +93,31 @@ class Client {
     assert 'private.example' not in str(result)
 
 
+def test_ruby_httparty_class_and_included_module_calls_match_routes(tmp_path):
+    (tmp_path / 'client.rb').write_text('''require 'httparty'
+class UsersClient
+  include HTTParty
+  def load
+    get('/api/users/7')
+    HTTParty.post('https://private.example/api/users')
+  end
+end
+def unrelated
+  get('/api/users/8')
+end
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1), ep('POST', '/api/users', 'api.py', 2),
+    ]})
+    assert {(call['method'], call['path']) for call in result['calls']} == {
+        ('GET', '/api/users/7'), ('POST', '/api/users'),
+    }
+    assert {(link['method'], link['endpoint_path']) for link in result['matches']} == {
+        ('GET', '/api/users/{id}'), ('POST', '/api/users'),
+    }
+    assert 'private.example' not in str(result)
+
+
 def test_kotlin_okhttp_executed_builder_calls_match_and_report_dynamic_url(tmp_path):
     (tmp_path / 'Client.kt').write_text('''import okhttp3.*
 fun load() {

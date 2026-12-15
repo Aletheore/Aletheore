@@ -1566,7 +1566,20 @@ def _extended_client(node, source, language, bindings, external_constants=None):
             if method_text not in _METHODS:
                 return {'reason': 'dynamic or unsupported method'}
             method, arg = method_text, options.get('url')
-        elif receiver in {'RestClient', 'HTTP', 'Faraday'} and verb.lower() in {'get','post','put','patch','delete','head'}:
+        elif receiver in {'RestClient', 'HTTP', 'Faraday', 'HTTParty'} and verb.lower() in {'get','post','put','patch','delete','head','options'}:
+            method = verb.upper()
+        elif not receiver and verb.lower() in {'get','post','put','patch','delete','head','options'}:
+            scope = node.parent
+            while scope is not None and scope.type not in {'class', 'module'}:
+                scope = scope.parent
+            has_httparty_include = bool(scope and any(
+                child.type == 'call' and _text(child.child_by_field_name('method'), source) == 'include'
+                and any(_text(value, source) == 'HTTParty' for value in (child.child_by_field_name('arguments').named_children
+                    if child.child_by_field_name('arguments') else []))
+                for child in _walk_nodes(scope)
+            ))
+            if not has_httparty_include:
+                return None
             method = verb.upper()
         else:
             # A receiver introduced by a Net::HTTP.start block is also a
@@ -2165,7 +2178,7 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
         markers = {'c': b'curl_easy_setopt', 'cpp': (b'curl_easy_setopt', b'httplib', b'cpr::'), 'rust': (b'reqwest', b'ureq'),
                    'php': (b'Http', b'GuzzleHttp'), 'csharp': (b'HttpClient', b'RestClient', b'RestRequest'), 'java': (b'HttpRequest', b'RestTemplate', b'WebClient', b'RestClient', b'FeignClient', b'retrofit', b'HttpExchange', b'web.service.annotation', b'OkHttpClient', b'okhttp3', b'org.apache.http', b'org.apache.hc'),
                    'kotlin': (b'io.ktor.client', b'OkHttpClient', b'okhttp3'), 'swift': (b'URLSession', b'Alamofire'),
-                   'ruby': (b'Net::HTTP', b'RestClient', b'HTTP.', b'Faraday')}
+                   'ruby': (b'Net::HTTP', b'RestClient', b'HTTP.', b'Faraday', b'HTTParty')}
         marker = markers.get(language)
         if marker and not any(part in source for part in (marker if isinstance(marker, tuple) else (marker,))):
             continue
