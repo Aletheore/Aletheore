@@ -3425,7 +3425,7 @@ def _print_impact(result: dict) -> None:
         print(f"  - {line}")
 
 
-@app.command(name="service-graph", help="Map HTTP candidates and declared catalog dependencies between already-scanned repositories.")
+@app.command(name="service-graph", help="Map HTTP candidates, event destinations and declared catalog dependencies between already-scanned repositories.")
 def service_graph_command(
     repositories: list[str] = typer.Argument(..., help="Paths to two or more scanned repositories"),
     as_json: bool = typer.Option(False, "--json", help="Print machine-readable JSON"),
@@ -3443,12 +3443,17 @@ def service_graph_command(
     if as_json:
         print(json.dumps(result, indent=2))
         return
-    print(f"{len(result['services'])} repositories, {len(result['candidates'])} cross-repository dependency edges:")
+    print(f"{len(result['services'])} repositories, {len(result['candidates'])} cross-repository dependency candidates:")
     for service in result['services']:
         if service['freshness'] != 'same_commit_clean':
             print(f"  note: {service['path']}: scan freshness {service['freshness'].replace('_', ' ')}")
     for edge in result['candidates']:
         ambiguous = ' [ambiguous]' if edge['ambiguous'] else ''
+        if edge.get('evidence_type') == 'event-destination-candidate':
+            print(f"  {edge['source_repository']}/{edge.get('source_file')}:{edge.get('source_line')} -> "
+                  f"{edge['target_repository']}/{edge.get('target_file')}:{edge.get('target_line')} "
+                  f"[{edge['broker']} {edge['destination_type']} {edge['destination']}][matched]{ambiguous}")
+            continue
         if edge.get('evidence_type') == 'catalog-declaration':
             relation = f" via {edge['api_ref']}" if edge.get('api_ref') else ""
             print(f"  {edge['source_repository']}/{edge.get('source_catalog_file')} ({edge['source_entity']}) -> "

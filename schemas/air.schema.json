@@ -657,6 +657,12 @@
         },
         "event_messaging": {
           "properties": {
+            "asyncapi_contracts": {
+              "type": "array"
+            },
+            "asyncapi_coverage": {
+              "type": "object"
+            },
             "brokers": {
               "type": "array"
             },
@@ -664,6 +670,9 @@
               "type": "boolean"
             },
             "consumers": {
+              "type": "array"
+            },
+            "contract_links": {
               "type": "array"
             },
             "coverage": {
@@ -677,9 +686,12 @@
             }
           },
           "required": [
+            "asyncapi_contracts",
+            "asyncapi_coverage",
             "brokers",
             "checked",
             "consumers",
+            "contract_links",
             "coverage",
             "links",
             "producers"

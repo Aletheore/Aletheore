@@ -1,4 +1,4 @@
-"""Cross-repository HTTP candidates and declared catalog dependencies.
+"""Cross-repository HTTP and event candidates plus declared catalog dependencies.
 
 A matching method and path is not proof that one service calls another.
 No remote APIs, repository builds, or target application code are executed.
@@ -68,10 +68,47 @@ def build_service_graph(repositories, current_states=None):
                               'match_evidence_type': link.get('evidence_type'),
                               'evidence_type': 'cross-service-candidate',
                               'service_identity': 'not established'})
+    event_candidates = []
+    for producer_index, (_, producer_evidence) in enumerate(repositories):
+        producer_section = (producer_evidence.get('repository') or {}).get('event_messaging') or {}
+        if not producer_section.get('checked'):
+            continue
+        for producer in producer_section.get('producers') or []:
+            for consumer_index, (_, consumer_evidence) in enumerate(repositories):
+                if producer_index == consumer_index:
+                    continue
+                consumer_section = (consumer_evidence.get('repository') or {}).get('event_messaging') or {}
+                if not consumer_section.get('checked'):
+                    continue
+                for consumer in consumer_section.get('consumers') or []:
+                    if (producer.get('broker'), producer.get('destination_type'), producer.get('destination')) != (
+                        consumer.get('broker'), consumer.get('destination_type'), consumer.get('destination')
+                    ):
+                        continue
+                    event_candidates.append({
+                        'source_repository': roots[producer_index], 'target_repository': roots[consumer_index],
+                        'source_file': producer.get('file'), 'source_line': producer.get('line'),
+                        'source_symbol': producer.get('symbol'), 'target_file': consumer.get('file'),
+                        'target_line': consumer.get('line'), 'target_symbol': consumer.get('symbol'),
+                        'broker': producer.get('broker'), 'destination_type': producer.get('destination_type'),
+                        'destination': producer.get('destination'), 'relationship': 'publishes-to-subscribed-destination',
+                        'evidence_type': 'event-destination-candidate', 'confidence': 'matched',
+                        'ambiguous': False, 'service_identity': 'not established',
+                        'note': 'literal destination match; broker routing and runtime delivery are not verified',
+                    })
+    event_counts = Counter((edge['source_repository'], edge['source_file'], edge['source_line'],
+                            edge['broker'], edge['destination_type'], edge['destination'])
+                           for edge in event_candidates)
+    for edge in event_candidates:
+        key = (edge['source_repository'], edge['source_file'], edge['source_line'],
+               edge['broker'], edge['destination_type'], edge['destination'])
+        edge['ambiguous'] = event_counts[key] > 1
+    edges.extend(event_candidates)
     # The same path can be served by several repos even when each individual
     # repo has only one candidate. Keep all possibilities and mark ambiguity.
-    counts = Counter((e['source_repository'], e['call_file'], e['call_line'], e.get('call_column'), e['method'], e['literal_path']) for e in edges)
-    for edge in edges:
+    http_edges = [edge for edge in edges if edge.get('evidence_type') == 'cross-service-candidate']
+    counts = Counter((e['source_repository'], e['call_file'], e['call_line'], e.get('call_column'), e['method'], e['literal_path']) for e in http_edges)
+    for edge in http_edges:
         key = (edge['source_repository'], edge['call_file'], edge['call_line'], edge.get('call_column'), edge['method'], edge['literal_path'])
         edge['ambiguous'] = edge['ambiguous'] or counts[key] > 1
     catalog_by_ref = {}
@@ -135,7 +172,7 @@ def build_service_graph(repositories, current_states=None):
     edges.sort(key=lambda e: (e['source_repository'], e['target_repository'], e.get('evidence_type', ''),
                               e.get('call_file', ''), e.get('call_line', 0), e.get('source_entity', '')))
     http_pairs = Counter((e['source_repository'], e['target_repository']) for e in edges
-                         if e.get('evidence_type') != 'catalog-declaration')
+                         if e.get('evidence_type') == 'cross-service-candidate')
     dependencies = [{'source_repository': source, 'target_repository': target, 'candidate_count': count,
                      'confidence': 'inferred'} for (source, target), count in sorted(http_pairs.items())]
     catalog_pairs = Counter((e['source_repository'], e['target_repository']) for e in edges
@@ -143,8 +180,14 @@ def build_service_graph(repositories, current_states=None):
     dependencies.extend({'source_repository': source, 'target_repository': target, 'candidate_count': count,
                          'confidence': 'explicit', 'evidence_type': 'catalog-declaration'}
                         for (source, target), count in sorted(catalog_pairs.items()))
+    event_pairs = Counter((e['source_repository'], e['target_repository']) for e in edges
+                          if e.get('evidence_type') == 'event-destination-candidate')
+    dependencies.extend({'source_repository': source, 'target_repository': target, 'candidate_count': count,
+                         'confidence': 'matched', 'evidence_type': 'event-destination-candidate'}
+                        for (source, target), count in sorted(event_pairs.items()))
     return {'services': services, 'dependencies': dependencies, 'candidates': edges, 'unmatched_calls': unmatched,
             'limitations': ['Matching paths and methods are candidates, not proof of a service-to-service call.',
                             'Catalog edges are explicit declared dependencies, not proof of runtime communication.',
+                            'Event destination matches do not prove broker routing or runtime message delivery.',
                             'Only the supplied scans and their stated coverage are included; absence is not proof of no dependency.',
                             'Commit and working-tree checks do not establish freshness for ignored files or external configuration.']}
