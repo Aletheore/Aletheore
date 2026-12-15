@@ -1,5 +1,7 @@
 from aletheore.api_protocol_clients import map_grpc_clients
 from aletheore.api_protocols import extract_proto_rpc_operations
+from aletheore.api_protocols import extract_graphql_operations
+from aletheore.api_protocol_clients import map_graphql_clients
 
 
 def test_grpc_client_calls_link_to_matching_proto_contracts(tmp_path):
@@ -26,3 +28,30 @@ def test_grpc_same_method_across_services_stays_ambiguous(tmp_path):
 
     assert len(result['grpc_matches']) == 2
     assert all(match['ambiguous'] for match in result['grpc_matches'])
+
+
+def test_graphql_tagged_operations_link_root_fields_to_schema(tmp_path):
+    schema = 'type Query { user(id: ID!): User account: Account }\ntype Mutation { updateUser(id: ID!): User }\n'
+    endpoints = {'checked': True, 'endpoints': extract_graphql_operations(schema, 'schema.graphql')}
+    (tmp_path / 'client.ts').write_text('''import { gql } from "graphql-tag";
+const document = gql`query LoadUser { selected: user(id: "1") { id } account { id } }
+mutation EditUser { updateUser(id: "1") { id } }`;
+''')
+
+    result = map_graphql_clients(tmp_path, endpoints)
+
+    assert {(call['operation'], call['field']) for call in result['graphql_calls']} == {
+        ('QUERY', 'user'), ('QUERY', 'account'), ('MUTATION', 'updateUser')}
+    assert len(result['graphql_matches']) == 3
+    assert all(match['evidence_type'] == 'contract-candidate' for match in result['graphql_matches'])
+    assert {match['source'] for match in result['graphql_matches']} == {'graphql-tag'}
+
+
+def test_graphql_operation_file_links_with_schema_root_renames(tmp_path):
+    schema = 'schema { query: ReadRoot }\ntype ReadRoot { status: String }'
+    endpoints = {'checked': True, 'endpoints': extract_graphql_operations(schema, 'schema.graphql')}
+    (tmp_path / 'client.graphql').write_text('query Status { status }')
+
+    result = map_graphql_clients(tmp_path, endpoints)
+
+    assert result['graphql_matches'][0]['contract_handler'] == 'ReadRoot.status'

@@ -841,6 +841,8 @@ def scan_repository(
     http_clients_data = map_http_clients(repo_path, api_endpoints_data, ignored_paths)
     from aletheore.api_protocol_clients import map_grpc_clients
     api_protocol_clients_data = map_grpc_clients(repo_path, api_endpoints_data, ignored_paths)
+    from aletheore.api_protocol_clients import map_graphql_clients
+    api_protocol_clients_data.update(map_graphql_clients(repo_path, api_endpoints_data, ignored_paths))
 
     report("Mapping error handling")
     try:

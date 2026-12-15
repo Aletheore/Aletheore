@@ -6,12 +6,16 @@ from pathlib import Path
 
 from aletheore.safe_io import read_bytes_or_none
 from aletheore.scanner.detect import _iter_source_files
+from aletheore.api_protocols import _matching, _tokens
 
 _MAX_BYTES = 2 * 1024 * 1024
 _MAX_FILES = 50_000
 _MAX_LINKS = 50_000
 _RECEIVER = re.compile(r"\b([A-Za-z_$][\w$]*)\s*(?:\.|->)\s*([A-Za-z_$][\w$]*)\s*(?:Async)?\s*\(")
 _CLIENT_MARKER = re.compile(r"grpc|protobuf|tonic|proto\.[A-Za-z_]*Client|\b(?:stub|client|blockingStub|futureStub|asyncStub)\b", re.I)
+_GRAPHQL_SUFFIXES = {".graphql", ".graphqls", ".gql"}
+_GRAPHQL_TAG = re.compile(r"\b(?:gql|graphql)\s*`([^`]*)`", re.S)
+_GRAPHQL_CALL = re.compile(r"\b(?:gql|graphql)\s*\(\s*(\"\"\"[\s\S]*?\"\"\"|'''[\s\S]*?'''|\"[^\"\\\\]*\"|'[^'\\\\]*')\s*\)", re.S)
 
 
 def _canonical(name: str) -> str:
@@ -83,3 +87,138 @@ def map_grpc_clients(repo: Path, endpoints: dict, ignored_paths=None) -> dict:
                          "truncated": truncated,
                          "skipped_files": skipped,
                          "limitations": "Generated method-name matches are static candidates; dynamic dispatch, receiver binding and runtime service identity are not established."}}
+
+
+def _graphql_fields(document: str) -> list[tuple[str, str, int]]:
+    """Return root selection fields as (operation type, field, line)."""
+    tokens = _tokens(document)
+    if len(tokens) > 500_000:
+        return []
+    result = []
+    index = 0
+    while index < len(tokens):
+        value = tokens[index][0]
+        if value not in {"query", "mutation", "subscription", "{"}:
+            index += 1
+            continue
+        operation = "QUERY" if value == "{" else value.upper()
+        opening = index if value == "{" else index + 1
+        while value != "{" and opening < len(tokens) and tokens[opening][0] != "{":
+            if tokens[opening][0] in {"query", "mutation", "subscription"}:
+                break
+            opening += 1
+        if opening >= len(tokens) or tokens[opening][0] != "{":
+            index += 1
+            continue
+        closing = _matching(tokens, opening, "{", "}")
+        if closing is None:
+            index += 1
+            continue
+        cursor, depth = opening + 1, 1
+        while cursor < closing:
+            token = tokens[cursor][0]
+            if token == "." and cursor + 2 < closing and all(tokens[cursor + offset][0] == "." for offset in range(3)):
+                cursor += 3
+                continue
+            if token == "{":
+                depth += 1
+                cursor += 1
+                continue
+            if token == "}":
+                depth -= 1
+                cursor += 1
+                continue
+            if depth != 1 or (cursor > 0 and tokens[cursor - 1][0] == "@") or not re.fullmatch(r"[_A-Za-z][_0-9A-Za-z]*", token) or token.startswith("__"):
+                cursor += 1
+                continue
+            # Ignore aliases by retaining the name after `alias:`.
+            field = token
+            if cursor + 2 < closing and tokens[cursor + 1][0] == ":":
+                field = tokens[cursor + 2][0]
+                cursor += 2
+            after = cursor + 1
+            if after < closing and tokens[after][0] == "(":
+                args_end = _matching(tokens, after, "(", ")")
+                if args_end is None:
+                    cursor += 1
+                    continue
+                after = args_end + 1
+            result.append((operation, field, tokens[cursor][1]))
+            cursor = after
+        index = closing + 1
+    return result
+
+
+def _graphql_documents(text: str, suffix: str):
+    if suffix in _GRAPHQL_SUFFIXES:
+        yield text, 0, "graphql-document"
+    for match in _GRAPHQL_TAG.finditer(text):
+        document = match.group(1)
+        if "${" not in document:
+            yield document, text.count("\n", 0, match.start(1)), "graphql-tag"
+    for match in _GRAPHQL_CALL.finditer(text):
+        value = match.group(1)
+        document = value[3:-3] if value.startswith(('"""', "'''")) else value[1:-1]
+        yield document, text.count("\n", 0, match.start(1)), "graphql-call"
+
+
+def map_graphql_clients(repo: Path, endpoints: dict, ignored_paths=None) -> dict:
+    contracts = [endpoint for endpoint in endpoints.get("endpoints", [])
+                 if endpoint.get("protocol") == "graphql" and endpoint.get("framework") == "graphql_schema"]
+    by_field: dict[tuple[str, str], list[dict]] = {}
+    for endpoint in contracts:
+        handler = endpoint.get("handler") or ""
+        field = handler.rsplit(".", 1)[-1]
+        by_field.setdefault(((endpoint.get("method") or "QUERY").upper(), field), []).append(endpoint)
+
+    calls, links, skipped = [], [], []
+    documents_seen, operations_seen, truncated = 0, 0, False
+    for path in _iter_source_files(repo, ignored_paths):
+        suffix = path.suffix.casefold()
+        rel = path.relative_to(repo).as_posix()
+        try:
+            if path.stat().st_size > _MAX_BYTES:
+                if suffix in _GRAPHQL_SUFFIXES:
+                    skipped.append({"file": rel, "reason": "file too large"})
+                continue
+            source = read_bytes_or_none(path)
+        except OSError:
+            source = None
+        if source is None:
+            if suffix in _GRAPHQL_SUFFIXES:
+                skipped.append({"file": rel, "reason": "unreadable"})
+            continue
+        text = source.decode("utf-8", "replace")
+        for document, line_offset, source_kind in _graphql_documents(text, suffix):
+            documents_seen += 1
+            for operation, field, line in _graphql_fields(document):
+                operations_seen += 1
+                targets = by_field.get((operation, field), [])
+                call = {"file": rel, "line": line + line_offset, "operation": operation, "field": field,
+                        "source": source_kind, "evidence_type": "static", "confidence": "matched" if targets else "inferred"}
+                calls.append(call)
+                if not targets:
+                    continue
+                for endpoint in targets:
+                    links.append({"call_file": rel, "call_line": line + line_offset,
+                                  "operation": operation, "field": field,
+                                  "contract_file": endpoint["file"], "contract_line": endpoint["line"],
+                                  "contract_handler": endpoint.get("handler"),
+                                  "evidence_type": "contract-candidate", "source": source_kind,
+                                  "confidence": "matched" if len(targets) == 1 else "inferred",
+                                  "ambiguous": len(targets) > 1,
+                                  "note": "matching GraphQL root field is a static schema candidate; client execution, resolver binding and service identity are not verified"})
+                if operations_seen >= _MAX_LINKS:
+                    truncated = True
+                    break
+            if truncated:
+                break
+        if truncated:
+            break
+    calls.sort(key=lambda row: (row["file"], row["line"], row["operation"], row["field"]))
+    links.sort(key=lambda row: (row["call_file"], row["call_line"], row["contract_file"], row["contract_line"]))
+    return {"graphql_calls": calls, "graphql_matches": links,
+            "graphql_coverage": {"contract_operations": len(contracts), "documents_seen": documents_seen,
+                                 "operations_seen": operations_seen, "truncated": truncated,
+                                 "skipped_files": skipped,
+                                 "limitations": "Only checked-in GraphQL documents and static gql/graphql template tags are read; operation matches do not establish execution, resolver binding or service identity."}}

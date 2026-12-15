@@ -953,9 +953,9 @@ def find_http_clients(evidence: dict, target: str | None) -> dict:
                             'grpc_calls': [c for c in protocol_clients.get('grpc_calls', []) if target in {c.get('file'), c.get('rpc')}],
                             'grpc_matches': [m for m in protocol_clients.get('grpc_matches', [])
                                              if target in {m.get('call_file'), m.get('rpc'), m.get('service'), m.get('contract_file')}],
-                            'graphql_calls': [c for c in protocol_clients.get('graphql_calls', []) if target in {c.get('file'), c.get('operation')}],
+                            'graphql_calls': [c for c in protocol_clients.get('graphql_calls', []) if target in {c.get('file'), c.get('operation'), c.get('field')}],
                             'graphql_matches': [m for m in protocol_clients.get('graphql_matches', [])
-                                                if target in {m.get('call_file'), m.get('operation'), m.get('contract_file')} ]}
+                                                if target in {m.get('call_file'), m.get('operation'), m.get('field'), m.get('contract_file')} ]}
     return {'checked': True, 'routes_checked': bool(routes.get('checked')), 'target': target,
             'calls': calls, 'matches': matches, 'unmatched_calls': unmatched, 'routes_without_candidates': unreferenced,
             'websocket_calls': websocket_calls, 'websocket_matches': websocket_matches,
