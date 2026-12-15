@@ -99,6 +99,26 @@ def build_rows(modules: list[dict], graph: CallGraph, sections: dict[str, dict] 
         t = _target(defs, e.callee_file, e.callee, e.callee_line, by_name)
         out_edges.append(EdgeRow(src, t["id"] if t else None, e.callee_file, e.callee, "calls", e.confidence, e.line, e.col,
                                  e.caller, e.callee_line))
+    # references (inherits, type_ref, value_ref): same source and target mapping as calls, kept apart by kind
+    refs = sorted(getattr(graph, "refs", ()) or (), key=lambda r: (r.src_file, r.line, r.col, r.kind, r.dst_file, r.dst_line, r.dst, r.src))
+    for r in refs:
+        if r.src == MODULE:
+            src = f"{r.src_file}::{MODULE}"
+            module_files.add(r.src_file)
+        else:
+            cl = qualified_parts(r.src)
+            c = _holding(by_name.get(r.src_file) or {}, r.line, cl[-1] if cl else "")
+            src = c["id"] if c else f"{r.src_file}::{r.src}"
+        t = _target(defs, r.dst_file, r.dst, r.dst_line, by_name)
+        out_edges.append(EdgeRow(src, t["id"] if t else None, r.dst_file, r.dst, r.kind, r.confidence, r.line, r.col,
+                                 r.src, r.dst_line))
+    by_kind: dict[str, int] = defaultdict(int)
+    for r in refs:
+        by_kind[r.kind] += 1
+    rows.ref_summary = {"total": len(refs), "by_kind": dict(sorted(by_kind.items())),
+                        "sites": getattr(graph, "ref_sites", 0), "external": getattr(graph, "ref_external", 0),
+                        "unresolved": getattr(graph, "ref_unresolved", 0),
+                        "by_language": dict(sorted((getattr(graph, "refs_by_language", None) or {}).items()))}
     for path in sorted(module_files):
         rows.symbols.append(SymbolRow(f"{path}::{MODULE}", path, MODULE, MODULE, "module", 1, 1, False))
     # file-to-file import edges: the file's own path is its node id, the column keeps the order of the import statements
@@ -119,7 +139,9 @@ def build_rows(modules: list[dict], graph: CallGraph, sections: dict[str, dict] 
         sym_by[s.path].append(f"{s.id}|{s.qualname}|{s.kind}|{s.start_line}|{s.end_line}|{int(s.is_public)}")
     edge_by: dict[str, list[str]] = defaultdict(list)
     for e in out_edges:
-        edge_by[e.src_id.split("::", 1)[0]].append(f"{e.src_id}|{e.dst_id}|{e.dst_path}|{e.dst_name}|{e.confidence}|{e.line}|{e.col}|{e.src_name}|{e.dst_line}")
+        row = f"{e.src_id}|{e.dst_id}|{e.dst_path}|{e.dst_name}|{e.confidence}|{e.line}|{e.col}|{e.src_name}|{e.dst_line}"
+        # the kind joins the string only for references, so a file without any keeps the fingerprint it had before
+        edge_by[e.src_id.split("::", 1)[0]].append(row if e.kind in ("calls", "imports") else f"{row}|{e.kind}")
     fact_by: dict[str, list[str]] = defaultdict(list)
     for f in rows.facts:
         fact_by[f.path].append(f"{f.kind}|{f.ordinal}|{f.line}|{f.name}|{f.symbol_id}|{f.data}")

@@ -261,11 +261,18 @@ def usages_data(
         raise UsagesError(f"{requested!r} is not a known function or class name in the scan{hint}")
 
     all_defs = _symbol_definitions(evidence, symbol)
-    from aletheore.code_graph.source import call_edges_for
+    from aletheore.code_graph.source import call_edges_for, ref_edges_for
 
     call_graph, index_edges, edge_source = call_edges_for(evidence, repo_path, [d[0] for d in all_defs])
     states = {(p, st): definition_state(call_graph, p) for p, _k, st, _e in all_defs}
     sites = resolved_callers(call_graph, all_defs, name=symbol, edges=index_edges) if "ok" in states.values() else {}
+    # References from the index: the places that name a definition without calling it (a subclass, an annotation, a
+    # function handed on as a value). Same attribution rules as calls; each site keeps its kind.
+    ref_edges = ref_edges_for(evidence, repo_path, [d[0] for d in all_defs]) if edge_source == "index" else None
+    ref_sites = resolved_callers({}, all_defs, name=symbol, edges=ref_edges) if ref_edges else {}
+    ref_kind: dict[tuple, set[str]] = {}
+    for e in ref_edges or ():
+        ref_kind.setdefault((e["caller_file"], e["line"], e["caller"], e["callee"]), set()).add(e["kind"])
     defs = [
         d for d in all_defs
         if (want_file is None or d[0] == want_file)
@@ -314,6 +321,7 @@ def usages_data(
     resolved_keys: set[tuple[str, int]] = {
         (x.path, x.line) for (p, st), found in sites.items() if states[(p, st)] == "ok" for x in found if _kept(x.path)
     }
+    resolved_keys |= {(x.path, x.line) for found in ref_sites.values() for x in found if _kept(x.path)}
     resolved_left_out = 0
     for path, kind, start, _end in defs:
         state = states[(path, start)]
@@ -325,6 +333,32 @@ def usages_data(
              "caller": x.caller, "confidence": x.confidence}
             for x in found[:USAGES_MAX_HITS]
         ]
+        called = {(x.path, x.line) for x in found}
+        refs: list[dict] = []
+        by_ref_line: dict[tuple[str, int], dict] = {}
+        for x in ref_sites.get((path, start), []):
+            if not _kept(x.path) or (x.path, x.line) in called:
+                continue
+            kinds = ref_kind.get((x.path, x.line, x.caller, x.callee), set())
+            row = by_ref_line.get((x.path, x.line))
+            if row is None:
+                row = by_ref_line[(x.path, x.line)] = {"path": x.path, "line": x.line, "kinds": set(), "caller": x.caller,
+                                                       "confidence": x.confidence}
+                refs.append(row)
+            row["kinds"] |= kinds
+            if x.confidence == "resolved":
+                row["confidence"] = "resolved"
+        by_kind: dict[str, int] = {}
+        for r in refs:
+            ks = r.pop("kinds")
+            r["kind"] = ",".join(k for k in ("inherits", "type_ref", "value_ref") if k in ks)
+            for k in r["kind"].split(","):
+                by_kind[k] = by_kind.get(k, 0) + 1
+        ref_rows = [
+            {"path": r["path"], "line": r["line"], "text": hit_text.get((r["path"], r["line"])) or _read_line(repo_path, r["path"], r["line"], line_cache),
+             "holder": r["caller"], "kind": r["kind"], "confidence": r["confidence"]}
+            for r in refs[:USAGES_MAX_HITS]
+        ]
         groups.append({
             "definition": {"path": path, "line": start, "kind": kind},
             "call_graph": state,
@@ -333,11 +367,16 @@ def usages_data(
             "resolved_total": len(found),
             "resolved_left_out": group_left_out,
             "resolved_truncated": len(found) - len(rows),
+            # null when the index holds no references for this scan (an older index, or read from air.json)
+            "references": ref_rows if ref_edges is not None else None,
+            "references_total": len(refs),
+            "references_by_kind": dict(sorted(by_kind.items())),
+            "references_truncated": len(refs) - len(ref_rows),
         })
     rest = [h for h in filtered if (h[0], h[1]) not in resolved_keys]
     every_resolved = {
         (x.path, x.line) for (p, st), found in sites.items() if states[(p, st)] == "ok" for x in found
-    }
+    } | {(x.path, x.line) for found in ref_sites.values() for x in found}
     # Hits the filter dropped that no definition's resolved list owns: the remainder's own left-out count.
     filtered_set = set(filtered)
     remainder_left_out = sum(1 for h in non_def_hits if h not in filtered_set and (h[0], h[1]) not in every_resolved)
@@ -444,12 +483,21 @@ def usages_report(
             lines.append(f"  {x['path']}:{x['line']}: {x['text']}   in {x['caller']}   [{x['confidence']}]")
         if g["resolved_truncated"]:
             lines.append(f"  ... {g['resolved_truncated']} more not shown; narrow with --exclude/--under")
+        if g.get("references_total"):
+            kinds = ", ".join(f"{n} {k}" for k, n in g["references_by_kind"].items())
+            lines.append(f"{head} - References, named without a call ({g['references_total']}: {kinds}):")
+            for x in g["references"]:
+                lines.append(f"  {x['path']}:{x['line']}: {x['text']}   in {x['holder']}   [{x['kind']}, {x['confidence']}]")
+            if g["references_truncated"]:
+                lines.append(f"  ... {g['references_truncated']} more not shown; narrow with --exclude/--under")
         lines.append("")
     unanswered = sum(1 for g in groups if g["call_graph"] != "ok")
     hide_text = resolved_only and not unanswered
     if not hide_text and rest["total"]:
         single = rest["attributed_to"] is not None and not unanswered
-        label = "Textual matches not resolved to a call" if single else "Textual matches not attributed to any definition"
+        with_refs = any(g.get("references") is not None for g in groups)
+        label = (("Textual matches not resolved to a call or reference" if with_refs else "Textual matches not resolved to a call")
+                 if single else "Textual matches not attributed to any definition")
         if resolved_only:
             label += f" (shown despite --resolved-only: the call graph cannot answer for {unanswered} definition(s))"
         lines.append(f"{label} ({rest['total']}){_left_out(rest['left_out'])}:")
@@ -474,5 +522,7 @@ def usages_report(
         "that need a receiver's type to resolve, and renamed imports may not be resolved; they appear under the "
         f"textual matches (found by {search_method}), which also include comments, strings and docstrings, "
         f"and any unrelated symbol that happens to share this exact name in another scope. {fresh[0].upper()}{fresh[1:]}."
+        + (" References (a base class, a type annotation, a function or class handed on as a value) come from the same "
+           "scan's code graph index and are listed apart from calls." if any(g.get("references") is not None for g in groups) else "")
     )
     return "\n".join(lines)

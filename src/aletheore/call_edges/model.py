@@ -16,6 +16,28 @@ class CallEdge:
     col: int = 0         # 0-based column of the callee name at the call site
 
 
+# Reference kinds, next to `calls`. A reference names a definition without calling it here:
+#   inherits   a class lists the target as a base (superclass, interface, trait, protocol, mixin)
+#   type_ref   the target is used as a type: an annotation or declared type, a generic argument, a cast, an instance check,
+#              a caught exception type
+#   value_ref  the target is used as a value: a function or class handed on (`Depends(get_db)`, a callback, a decorator,
+#              a method reference), assigned, returned or compared
+REF_KINDS = ("inherits", "type_ref", "value_ref")
+
+
+@dataclass(frozen=True)
+class RefEdge:
+    src_file: str
+    src: str             # qualified name of the definition holding the reference, or "<module>"
+    line: int            # 1-based line of the referring name
+    dst_file: str
+    dst: str             # qualified name inside dst_file
+    kind: str            # one of REF_KINDS
+    confidence: str      # "resolved" | "inferred", with the same meaning as for calls
+    dst_line: int = 0    # 1-based line where the target is defined
+    col: int = 0         # 0-based column of the referring name
+
+
 @dataclass
 class CallGraph:
     edges: set[CallEdge] = field(default_factory=set)
@@ -26,9 +48,29 @@ class CallGraph:
     # Per extractor language (`typescript` covers JavaScript): call_sites, edges, external, unresolved. A language whose
     # extraction raised has no row, and is in failed_languages instead.
     by_language: dict[str, dict[str, int]] = field(default_factory=dict)
+    # References (REF_KINDS). Kept apart from `edges` so the stored call-graph section, and everything that reads calls,
+    # is unchanged. `ref_sites` counts the reference positions an extractor looked at: refs + ref_external + ref_unresolved.
+    refs: set[RefEdge] = field(default_factory=set)
+    ref_sites: int = 0
+    ref_external: int = 0
+    ref_unresolved: int = 0
+    refs_by_language: dict[str, dict[str, int]] = field(default_factory=dict)
 
     def add(self, edge: CallEdge) -> None:
         self.edges.add(edge)
+
+    def ref(self, edge: RefEdge) -> None:
+        self.ref_sites += 1
+        self.refs.add(edge)
+
+    def ref_miss(self, external: bool = False) -> None:
+        """A reference position that produced no edge: outside the repo (a builtin, a library type) or not pinned to one
+        definition (a local, an ambiguous or dynamic name)."""
+        self.ref_sites += 1
+        if external:
+            self.ref_external += 1
+        else:
+            self.ref_unresolved += 1
 
     def miss(self, external: bool = False) -> None:
         """Record a call site that produced no edge. `external` only when the target is provably outside the repo

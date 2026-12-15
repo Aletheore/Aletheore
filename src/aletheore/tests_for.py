@@ -331,6 +331,7 @@ def tests_for_data(
     high_confidence, lower_confidence = _split_confidence(direct, transitive, naming)
     everything = sorted({*high_confidence, *lower_confidence, *calls})
     labels = _signal_labels(direct, naming, calls, transitive)
+    refs = _tests_referencing(evidence, repo_path, target)
     return {
         "target": target,
         "likely": high_confidence,
@@ -349,7 +350,19 @@ def tests_for_data(
             "changed_since_scan": _files_changed_since_scan(repo_path, [target, *everything], evidence.get("scanned_at")),
         },
         "not_covered": ignored_test_patterns(repo_path),
+        # test files that name something in the target without calling it (subclass it, annotate with it, hand it on)
+        # and that no signal above found; null when the code graph index cannot answer for this scan
+        "via_references": None if refs is None else sorted(set(refs) - set(everything)),
     }
+
+
+def _tests_referencing(evidence: dict, repo_path: Path, target: str) -> list[str] | None:
+    from aletheore.code_graph.source import ref_edges_for
+
+    edges = ref_edges_for(evidence, Path(repo_path), [target])
+    if edges is None:
+        return None
+    return sorted({e["caller_file"] for e in edges if e["caller_file"] != target and _is_test_path(e["caller_file"])})
 
 
 _CALL_STATE_NOTES = {
@@ -449,6 +462,12 @@ def tests_for_report(
             "some may not actually run code from this file" + (":" if summary_only else " (see Coverage):")
         )
         lines.extend(lower_shown)
+    ref_only = [p for p in (data.get("via_references") or []) if p not in printed and p not in lower_shown]
+    if ref_only:
+        lines.append("")
+        lines.append(f"{len(ref_only)} more test file(s) name something in it without calling it (a subclass, a type, "
+                     "a function handed on as a value):")
+        lines.extend(ref_only)
     if summary_only:
         if blind_note:
             lines.append(blind_note)
