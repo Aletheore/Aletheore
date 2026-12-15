@@ -127,3 +127,28 @@ fragment UserFields on Query { user ...SharedFields }
     assert {match['field'] for match in result['graphql_matches']} == {'user', 'account'}
     assert result['graphql_coverage']['unresolved_imports'] == [
         {'file': 'client.graphql', 'reference': 'missing.graphql', 'reason': 'imported document is missing or excluded'}]
+
+
+def test_graphql_fragment_spreads_resolve_unique_repository_definitions_without_import_comments(tmp_path):
+    (tmp_path / 'client.graphql').write_text('query LoadUser { ...UserFields }')
+    (tmp_path / 'fragments').mkdir()
+    (tmp_path / 'fragments' / 'user.graphql').write_text('fragment UserFields on Query { user account }')
+    result = map_graphql_clients(tmp_path, {'checked': True, 'endpoints': [
+        {'protocol': 'graphql', 'framework': 'graphql_schema', 'method': 'QUERY', 'handler': 'Query.user', 'file': 'schema.graphql', 'line': 1},
+        {'protocol': 'graphql', 'framework': 'graphql_schema', 'method': 'QUERY', 'handler': 'Query.account', 'file': 'schema.graphql', 'line': 2},
+    ]})
+    assert {(call['field'], call['operation']) for call in result['graphql_calls']} == {
+        ('user', 'QUERY'), ('account', 'QUERY'),
+    }
+    assert len(result['graphql_matches']) == 2
+    assert result['graphql_coverage']['unresolved_imports'] == []
+
+
+def test_graphql_duplicate_repository_fragment_names_remain_unresolved(tmp_path):
+    (tmp_path / 'client.graphql').write_text('query LoadUser { ...UserFields }')
+    (tmp_path / 'one.graphql').write_text('fragment UserFields on Query { user }')
+    (tmp_path / 'two.graphql').write_text('fragment UserFields on Query { account }')
+    result = map_graphql_clients(tmp_path, {'checked': True, 'endpoints': []})
+    assert result['graphql_calls'] == []
+    assert result['graphql_coverage']['unresolved_imports'] == [
+        {'file': 'client.graphql', 'reference': 'UserFields', 'reason': 'ambiguous fragment name across repository'}]

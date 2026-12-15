@@ -202,17 +202,28 @@ def _graphql_fragment_definitions(document: str):
     return fragments
 
 
-def _graphql_fields(document: str, imported_fragments=None) -> list[tuple[str, str, int]]:
-    """Return root selection fields, expanding local and explicitly imported fragments."""
+def _graphql_fields(document: str, imported_fragments=None, unresolved_spreads=None) -> list[tuple[str, str, int]]:
+    """Return root selection fields, expanding local and repository fragment definitions."""
     tokens = _tokens(document)
     if len(tokens) > 500_000:
         return []
     fragments = dict(imported_fragments or {})
     fragments.update(_graphql_fragment_definitions(document))
+    fragment_openings = set()
+    for fragment_index, token in enumerate(tokens):
+        if token[0] == "fragment":
+            opening = next((j for j in range(fragment_index + 1, min(fragment_index + 20, len(tokens)))
+                            if tokens[j][0] == "{"), None)
+            if opening is not None:
+                fragment_openings.add(opening)
     result = []
     index = 0
     while index < len(tokens):
         value = tokens[index][0]
+        if value == "{" and index in fragment_openings:
+            closing = _matching(tokens, index, "{", "}")
+            index = closing + 1 if closing is not None else index + 1
+            continue
         if value not in {"query", "mutation", "subscription", "{"}:
             index += 1
             continue
@@ -254,6 +265,8 @@ def _graphql_fields(document: str, imported_fragments=None) -> list[tuple[str, s
             visited.add(name)
             fragment = fragments.get(name)
             if fragment is None:
+                if unresolved_spreads is not None:
+                    unresolved_spreads.append(name)
                 continue
             fragment_fields, nested = fragment
             expanded.extend(fragment_fields)
@@ -302,6 +315,12 @@ def map_graphql_clients(repo: Path, endpoints: dict, ignored_paths=None) -> dict
             pass
 
     source_set = set(graphql_sources)
+    fragment_candidates = {}
+    for document_text in graphql_sources.values():
+        for name, definition in _graphql_fragment_definitions(document_text).items():
+            fragment_candidates.setdefault(name, []).append(definition)
+    global_fragments = {name: definitions[0] for name, definitions in fragment_candidates.items() if len(definitions) == 1}
+    ambiguous_fragments = {name for name, definitions in fragment_candidates.items() if len(definitions) > 1}
 
     def imported_fragments(relative, visiting=frozenset(), budget=None):
         budget = [0] if budget is None else budget
@@ -344,10 +363,13 @@ def map_graphql_clients(repo: Path, endpoints: dict, ignored_paths=None) -> dict
                 skipped.append({"file": rel, "reason": "unreadable"})
             continue
         text = source.decode("utf-8", "replace")
-        imported = imported_fragments(rel, frozenset({rel})) if suffix in _GRAPHQL_SUFFIXES else {}
+        imported = dict(global_fragments)
+        if suffix in _GRAPHQL_SUFFIXES:
+            imported.update(imported_fragments(rel, frozenset({rel})))
         for document, line_offset, source_kind in _graphql_documents(text, suffix):
             documents_seen += 1
-            for operation, field, line in _graphql_fields(document, imported):
+            unresolved_spreads = []
+            for operation, field, line in _graphql_fields(document, imported, unresolved_spreads):
                 operations_seen += 1
                 targets = by_field.get((operation, field), [])
                 call = {"file": rel, "line": line + line_offset, "operation": operation, "field": field,
@@ -364,6 +386,9 @@ def map_graphql_clients(repo: Path, endpoints: dict, ignored_paths=None) -> dict
                                   "confidence": "matched" if len(targets) == 1 else "inferred",
                                   "ambiguous": len(targets) > 1,
                                   "note": "matching GraphQL root field is a static schema candidate; client execution, resolver binding and service identity are not verified"})
+            for name in unresolved_spreads:
+                reason = "ambiguous fragment name across repository" if name in ambiguous_fragments else "fragment definition is unavailable locally"
+                unresolved_imports.append({"file": rel, "reference": name, "reason": reason})
                 if operations_seen >= _MAX_LINKS:
                     truncated = True
                     break
@@ -378,4 +403,4 @@ def map_graphql_clients(repo: Path, endpoints: dict, ignored_paths=None) -> dict
                                  "operations_seen": operations_seen, "truncated": truncated,
                                  "skipped_files": skipped,
                                  "unresolved_imports": unresolved_imports,
-                                 "limitations": "Checked-in GraphQL documents support bounded repository-relative #import fragment composition. Static gql/graphql tags and operations are read; operation matches do not establish execution, resolver binding or service identity."}}
+                                 "limitations": "Checked-in GraphQL documents resolve unique local fragment names and bounded repository-relative #import chains; duplicate names remain ambiguous. Static gql/graphql tags and operations are read; operation matches do not establish execution, resolver binding or service identity."}}
