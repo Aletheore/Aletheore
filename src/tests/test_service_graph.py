@@ -45,6 +45,29 @@ def test_service_graph_preserves_contract_provenance(tmp_path):
     assert graph['candidates'][0]['endpoint_framework'] == 'openapi'
 
 
+def test_service_graph_links_grpc_client_calls_to_remote_proto_contracts(tmp_path):
+    client = evidence()
+    client['repository']['api_protocol_clients'] = {'checked': True, 'grpc_calls': [
+        {'file': 'client.py', 'line': 8, 'column': 12, 'receiver': 'stub', 'method': 'getUserAsync', 'rpc': 'getUserAsync'}]}
+    provider = evidence(routes=[{'protocol': 'rpc', 'framework': 'protobuf', 'method': 'RPC', 'path': '/users.v1.Users/GetUser',
+                                 'operationId': 'users.v1.Users.GetUser', 'service': 'users.v1.Users',
+                                 'file': 'users.proto', 'line': 4}])
+    second_provider = evidence(routes=[{'protocol': 'rpc', 'framework': 'protobuf', 'method': 'RPC', 'path': '/accounts.v1.Accounts/GetUser',
+                                        'operationId': 'accounts.v1.Accounts.GetUser', 'service': 'accounts.v1.Accounts',
+                                        'file': 'accounts.proto', 'line': 9}])
+    result = build_service_graph([(tmp_path / 'client', client), (tmp_path / 'provider', provider),
+                                  (tmp_path / 'second-provider', second_provider)])
+
+    candidates = [candidate for candidate in result['candidates'] if candidate['evidence_type'] == 'cross-service-grpc-candidate']
+    edge = candidates[0]
+    assert len(candidates) == 2 and all(candidate['ambiguous'] for candidate in candidates)
+    assert edge['call_file'] == 'client.py'
+    assert edge['contract_file'] == 'users.proto'
+    assert edge['rpc'] == 'users.v1.Users.GetUser'
+    assert edge['confidence'] == 'inferred'
+    assert result['dependencies'][0]['evidence_type'] == 'cross-service-grpc-candidate'
+
+
 def test_service_graph_reports_unmatched_calls_and_incomplete_targets(tmp_path):
     call = {'file':'f.js','line':1,'symbol':None,'method':'GET','path':'/users','client':'fetch','source':'tree-sitter','confidence':'matched'}
     route = {'file':'api.py','line':1,'method':'GET','path':'/other'}

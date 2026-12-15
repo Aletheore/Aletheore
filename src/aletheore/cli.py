@@ -3425,7 +3425,7 @@ def _print_impact(result: dict) -> None:
         print(f"  - {line}")
 
 
-@app.command(name="service-graph", help="Map HTTP candidates, event destinations and declared catalog dependencies between already-scanned repositories.")
+@app.command(name="service-graph", help="Map HTTP, gRPC, event and declared catalog dependency candidates between already-scanned repositories.")
 def service_graph_command(
     repositories: list[str] = typer.Argument(..., help="Paths to two or more scanned repositories"),
     as_json: bool = typer.Option(False, "--json", help="Print machine-readable JSON"),
@@ -3460,12 +3460,19 @@ def service_graph_command(
                   f"{edge['target_repository']}/{edge.get('target_catalog_file')} ({edge['target_entity']}) "
                   f"[{edge['relationship']}{relation}]{ambiguous}")
             continue
+        if edge.get('evidence_type') == 'cross-service-grpc-candidate':
+            print(f"  {edge['source_repository']}/{edge.get('call_file')}:{edge.get('call_line')} -> "
+                  f"{edge['target_repository']}/{edge.get('contract_file')}:{edge.get('contract_line')} "
+                  f"{edge.get('service')} {edge.get('rpc')} [inferred][contract]{ambiguous}")
+            continue
         contract = ' [contract]' if edge.get('match_evidence_type') == 'contract-candidate' else ''
         print(f"  {edge['source_repository']}/{edge['call_file']}:{edge['call_line']} -> "
               f"{edge['target_repository']}/{edge['endpoint_file']}:{edge['endpoint_line']} "
               f"{edge['method']} {edge['literal_path']} [inferred]{contract}{ambiguous}")
     if result['unmatched_calls']:
         print(f"  {len(result['unmatched_calls'])} call sites without cross-repository candidates (see --json for details)")
+    if result.get('unmatched_grpc_calls'):
+        print(f"  {len(result['unmatched_grpc_calls'])} gRPC call sites without cross-repository candidates (see --json for details)")
     for limit in result['limitations']:
         print(f"  note: {limit}")
 

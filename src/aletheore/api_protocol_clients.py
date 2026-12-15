@@ -36,7 +36,7 @@ def map_grpc_clients(repo: Path, endpoints: dict, ignored_paths=None) -> dict:
     for path in _iter_source_files(repo, ignored_paths):
         if path.suffix.casefold() == ".proto":
             continue
-        if candidates_seen >= _MAX_FILES or len(links) >= _MAX_LINKS:
+        if candidates_seen >= _MAX_FILES or len(links) >= _MAX_LINKS or len(calls) >= _MAX_LINKS:
             truncated = True
             break
         candidates_seen += 1
@@ -61,17 +61,20 @@ def map_grpc_clients(repo: Path, endpoints: dict, ignored_paths=None) -> dict:
             if key.endswith("async"):
                 key = key[:-5]
             targets = by_method.get(key, [])
-            if not targets:
+            if not targets and match.group(1).casefold() in {"grpc", "tonic", "proto", "protobuf"}:
                 continue
-            if len(links) >= _MAX_LINKS:
+            if len(links) >= _MAX_LINKS or len(calls) >= _MAX_LINKS:
                 truncated = True
                 break
             line = text.count("\n", 0, match.start()) + 1
             call = {"file": rel, "line": line, "column": match.start(2) - text.rfind("\n", 0, match.start(2)),
-                    "receiver": match.group(1), "method": match.group(2), "rpc": targets[0].get("operationId"),
+                    "receiver": match.group(1), "method": match.group(2),
+                    "rpc": targets[0].get("operationId") if targets else match.group(2),
                     "source": "generated-client-call-candidate", "confidence": "inferred",
                     "evidence_type": "static", "note": "generated RPC method name suggests this contract operation; receiver binding, service identity and runtime invocation are not verified"}
             calls.append(call)
+            if not targets:
+                continue
             for endpoint in targets:
                 links.append({"call_file": rel, "call_line": line, "call_column": call["column"],
                               "receiver": match.group(1), "call_method": match.group(2),

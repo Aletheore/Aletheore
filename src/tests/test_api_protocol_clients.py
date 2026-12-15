@@ -30,6 +30,15 @@ def test_grpc_same_method_across_services_stays_ambiguous(tmp_path):
     assert all(match['ambiguous'] for match in result['grpc_matches'])
 
 
+def test_grpc_client_calls_are_retained_without_a_local_proto_file(tmp_path):
+    (tmp_path / 'client.py').write_text('import grpc\nstub.GetUser(request)\n')
+
+    result = map_grpc_clients(tmp_path, {'checked': True, 'endpoints': []})
+
+    assert result['grpc_calls'][0]['method'] == 'GetUser'
+    assert result['grpc_matches'] == []
+
+
 def test_graphql_tagged_operations_link_root_fields_to_schema(tmp_path):
     schema = 'type Query { user(id: ID!): User account: Account }\ntype Mutation { updateUser(id: ID!): User }\n'
     endpoints = {'checked': True, 'endpoints': extract_graphql_operations(schema, 'schema.graphql')}
