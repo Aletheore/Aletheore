@@ -22,8 +22,8 @@ from tests.air_fixtures import minimal_air_evidence
 # stays "compatible" by version check while actually having a different
 # shape - which is exactly the silent drift the version field exists to
 # prevent. See docs/AIR-SCHEMA.md for the migration rules.
-EXPECTED_SCHEMA_FINGERPRINT = "ecbea250571bc26d"
-EXPECTED_EVIDENCE_VERSION = "0.21.0"
+EXPECTED_SCHEMA_FINGERPRINT = "753d207b6c4087b6"
+EXPECTED_EVIDENCE_VERSION = "0.22.0"
 
 
 def test_schema_changes_require_an_evidence_version_bump():
@@ -162,6 +162,16 @@ def test_git_unavailable_repo_is_valid_with_only_the_available_flag():
     assert validate_evidence(_valid_evidence(git={"available": False})) == []
 
 
+def test_previous_evidence_minor_without_new_protocol_fields_stays_readable():
+    evidence = _valid_evidence()
+    evidence["aletheore_version"] = "0.21.0"
+    evidence["repository"].pop("api_protocol_clients", None)
+    evidence["repository"]["http_clients"].pop("websocket_calls", None)
+    evidence["repository"]["http_clients"].pop("websocket_matches", None)
+
+    assert validate_evidence(evidence, deep=True) == []
+
+
 def test_load_evidence_file_rejects_malformed_evidence(tmp_path):
     path = tmp_path / "air.json"
     evidence = _valid_evidence(aletheore_version=EVIDENCE_VERSION, repository="not-an-object")
@@ -182,7 +192,7 @@ def test_load_evidence_file_accepts_a_real_scan(scanned_repo, tmp_path):
     assert load_evidence_file(path)["aletheore_version"] == EVIDENCE_VERSION
 
 
-def test_published_schema_file_matches_the_module(scanned_repo):
+def test_published_schema_file_matches_the_module():
     """The checked-in schema file is what external consumers fetch. If it
     drifts from AIR_JSON_SCHEMA it is worse than not shipping one.
     """

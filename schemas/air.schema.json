@@ -291,6 +291,93 @@
           ],
           "type": "object"
         },
+        "api_protocol_clients": {
+          "properties": {
+            "checked": {
+              "type": "boolean"
+            },
+            "coverage": {
+              "properties": {
+                "contract_operations": {
+                  "type": "integer"
+                },
+                "limitations": {
+                  "type": "string"
+                },
+                "skipped_files": {
+                  "type": "array"
+                },
+                "source_files_seen": {
+                  "type": "integer"
+                },
+                "truncated": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "contract_operations",
+                "limitations",
+                "skipped_files",
+                "source_files_seen",
+                "truncated"
+              ],
+              "type": "object"
+            },
+            "graphql_calls": {
+              "type": "array"
+            },
+            "graphql_coverage": {
+              "properties": {
+                "contract_operations": {
+                  "type": "integer"
+                },
+                "documents_seen": {
+                  "type": "integer"
+                },
+                "limitations": {
+                  "type": "string"
+                },
+                "operations_seen": {
+                  "type": "integer"
+                },
+                "skipped_files": {
+                  "type": "array"
+                },
+                "truncated": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "contract_operations",
+                "documents_seen",
+                "limitations",
+                "operations_seen",
+                "skipped_files",
+                "truncated"
+              ],
+              "type": "object"
+            },
+            "graphql_matches": {
+              "type": "array"
+            },
+            "grpc_calls": {
+              "type": "array"
+            },
+            "grpc_matches": {
+              "type": "array"
+            }
+          },
+          "required": [
+            "checked",
+            "coverage",
+            "graphql_calls",
+            "graphql_coverage",
+            "graphql_matches",
+            "grpc_calls",
+            "grpc_matches"
+          ],
+          "type": "object"
+        },
         "build_tools": {
           "type": "array"
         },
@@ -717,6 +804,12 @@
             },
             "routes_checked": {
               "type": "boolean"
+            },
+            "websocket_calls": {
+              "type": "array"
+            },
+            "websocket_matches": {
+              "type": "array"
             }
           },
           "required": [
