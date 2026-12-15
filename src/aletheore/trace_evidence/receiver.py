@@ -8,10 +8,12 @@ the cap are refused with 429 and counted, never silently dropped.
 from __future__ import annotations
 
 import gzip
+import ipaddress
 import json
 import socket
 import threading
 import zlib
+from itertools import islice
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from .otlp import Span, _spans_of_export
@@ -19,6 +21,9 @@ from .protobuf import decode_export
 
 MAX_BODY_BYTES = 16 * 1024 * 1024
 MAX_SPANS = 250_000
+MAX_SPANS_PER_REQUEST = 50_000  # spans are counted while decoding, so a small compressed body cannot expand into millions
+MAX_CONCURRENT_REQUESTS = 4  # decoding is CPU- and memory-heavy; more than this at once is refused with 503
+_LOCAL_HOSTS = {"localhost", "127.0.0.1", "[::1]", "::1"}
 
 
 class Buffer:
@@ -116,7 +121,25 @@ def _family(host: str, port: int) -> int:
         return socket.AF_INET6 if ":" in host else socket.AF_INET
 
 
+def _host_allowed(header: str | None, bound_host: str) -> bool:
+    """A page in the user's browser can be made to resolve its own name to 127.0.0.1 (DNS rebinding) and post here; the
+    Host header it sends then names that page, not this machine. Only checked when bound to a loopback address."""
+    if bound_host not in ("127.0.0.1", "localhost", "::1"):
+        return True
+    name = (header or "").rsplit(":", 1)[0] if not (header or "").endswith("]") else (header or "")
+    name = name.lower()
+    if name in _LOCAL_HOSTS or "." not in name:  # `localhost`, a container's short name, a bare label
+        return True
+    try:
+        ipaddress.ip_address(name)  # a literal address cannot be a rebinding page's name
+        return True
+    except ValueError:
+        return False  # a dotted domain name: the kind a rebinding page uses
+
+
 def make_server(host: str, port: int, buffer: Buffer) -> ThreadingHTTPServer:
+    slots = threading.BoundedSemaphore(MAX_CONCURRENT_REQUESTS)
+
     class Handler(BaseHTTPRequestHandler):
         timeout = READ_TIMEOUT_SECONDS
 
@@ -131,6 +154,16 @@ def make_server(host: str, port: int, buffer: Buffer) -> ThreadingHTTPServer:
             self.wfile.write(body)
 
         def do_POST(self):  # noqa: N802 - http.server API
+            if not _host_allowed(self.headers.get("Host"), host):
+                return self._reply(403, b'{"error":"unexpected Host header"}')
+            if not slots.acquire(blocking=False):
+                return self._reply(503, b'{"error":"too many exports in flight; retry"}')
+            try:
+                return self._post()
+            finally:
+                slots.release()
+
+        def _post(self):
             if self.path.split("?", 1)[0] != "/v1/traces":
                 return self._reply(404, b'{"error":"only POST /v1/traces is served"}')
             content_type = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
@@ -142,7 +175,9 @@ def make_server(host: str, port: int, buffer: Buffer) -> ThreadingHTTPServer:
                 doc = decode_export(body) if is_protobuf else json.loads(body)
                 if not isinstance(doc, dict):
                     raise ValueError("not an OTLP export")
-                spans = list(_spans_of_export(doc))
+                spans = list(islice(_spans_of_export(doc), MAX_SPANS_PER_REQUEST + 1))
+                if len(spans) > MAX_SPANS_PER_REQUEST:
+                    raise OverflowError(f"more than {MAX_SPANS_PER_REQUEST} spans in one export")
             except OverflowError as exc:
                 buffer.rejected_requests += 1
                 return self._reply(413, json.dumps({"error": str(exc)}).encode())
