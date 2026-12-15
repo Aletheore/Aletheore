@@ -3,6 +3,8 @@ otherwise to the single non-static definition in the repo. Function-like macros,
 are left unresolved."""
 from __future__ import annotations
 
+import bisect
+
 import re
 from dataclasses import dataclass, field
 import posixpath
@@ -12,7 +14,7 @@ from pathlib import Path
 from tree_sitter import Node, Parser
 
 from ..scanner import graph as _g
-from .model import CallEdge, CallGraph, blank_decoration_macros, decoration_macros, parse_with_conditional_repair, source_files, type_parameter_macros
+from .model import CallEdge, CallGraph, RefEdge, blank_decoration_macros, decoration_macros, parse_with_conditional_repair, source_files, type_parameter_macros
 
 _PARSER = Parser(_g.C_LANGUAGE)
 
@@ -38,6 +40,7 @@ class _File:
     root: Node
     includes: list[str] = field(default_factory=list)
     defs: list[_Def] = field(default_factory=list)
+    orig: bytes = b""          # the file as written (decorations blanked) when the parsed reading blanked more
 
 
 def _declarator_name(src: bytes, d: Node | None):
@@ -69,9 +72,10 @@ def extract_c(repo: Path, graph: CallGraph) -> None:
     decor = decoration_macros(src for _, src in sources)
     type_macros = type_parameter_macros(src for _, src in sources)
     for path, src in sources:
-        src, root = parse_with_conditional_repair(_PARSER, blank_decoration_macros(src, decor), type_macros)
+        pre = blank_decoration_macros(src, decor)
+        src, root = parse_with_conditional_repair(_PARSER, pre, type_macros)
         rel = path.relative_to(repo).as_posix()
-        f = _File(rel, src, root)
+        f = _File(rel, src, root, orig=pre if pre != src else b"")
         files[rel] = f
         stack = [(c, False) for c in root.children]
         while stack:
@@ -215,6 +219,8 @@ def extract_c(repo: Path, graph: CallGraph) -> None:
                     continue
                 graph.add(CallEdge(f.rel, d.name, fn.start_point[0] + 1, pick.rel, pick.name, "resolved", pick.line, fn.start_point[1]))
 
+    _CRefs(files, by_name, direct_includes, includes_of, graph).run()
+
 
 _CALL_IN_BODY = _re.compile(r"\b([A-Za-z_]\w*)\s*\(")
 _KEYWORDS = {"if", "while", "for", "switch", "return", "sizeof", "defined", "typeof", "__typeof__", "case"}
@@ -255,3 +261,333 @@ def _local_names(src: bytes, fn: Node) -> set[str]:
                     names.add(_t(src, nm))
         stack.extend(n.children)
     return names
+
+
+# ---------- references ----------
+# A typedef, struct, union or enum named in a declaration, a cast, a sizeof or a field (type_ref); an enumerator or a
+# function named as a value, not called (value_ref). C has no inheritance. A name is looked for among the definitions the
+# file can see: its own, those in the headers it includes, those in what includes it (a header or an included `.c`
+# relies on its includer's earlier includes); failing that, the one definition of that name in the repo. Macros are
+# read for the same names in their bodies, at the place the macro is used, as the compiler sees them after expansion;
+# a call written in a macro body stays the call graph's.
+_TAG_SPEC = {"struct_specifier": "struct", "union_specifier": "union", "enum_specifier": "enum"}
+_DECLARATOR_PARENTS = {"function_declarator", "pointer_declarator", "array_declarator", "init_declarator",
+                       "parenthesized_declarator", "attributed_declarator"}
+_IDENT = _re.compile(r"\b[A-Za-z_]\w*\b")
+
+
+@dataclass
+class _TDef:
+    name: str
+    kind: str          # "struct" | "union" | "enum" | "typedef" | "enumerator"
+    rel: str
+    line: int
+    qual: str
+
+
+class _CRefs:
+    def __init__(self, files, fns_by_name, direct_includes, includes_of, graph):
+        self.files, self.fns, self.graph = files, fns_by_name, graph
+        self.direct_includes, self.includes_of = direct_includes, includes_of
+        self.tags: dict[str, list[_TDef]] = {}        # struct/union/enum tag
+        self.ordinary: dict[str, list[_TDef]] = {}    # typedef names and enumerators (one namespace with functions)
+        self.macros: dict[str, tuple[set[str] | None, str]] = {}   # every macro: (parameters or None, body)
+        self.includers: dict[str, set[str]] = {}
+        self._visible: dict[str, set[str]] = {}
+        self.seen: set = set()
+        self._holders: dict = {}
+
+    # -- index --
+    def index(self) -> None:
+        for f in self.files.values():
+            for inc in self.direct_includes(f.rel):
+                self.includers.setdefault(inc, set()).add(f.rel)
+            # what the file defines as written: a reading that blanked an #else branch would lose its definitions
+            src = f.orig or f.src
+            stack = [_PARSER.parse(f.orig).root_node if f.orig else f.root]
+            while stack:
+                n = stack.pop()
+                t = n.type
+                if t in ("preproc_def", "preproc_function_def"):
+                    nm, val = n.child_by_field_name("name"), n.child_by_field_name("value")
+                    if nm is not None and _t(src, nm) not in self.macros:
+                        prm = n.child_by_field_name("parameters")
+                        params = {_t(src, p) for p in prm.named_children} if prm is not None else None
+                        self.macros[_t(src, nm)] = (params, _t(src, val) if val is not None else "")
+                    continue
+                if t in _TAG_SPEC and n.child_by_field_name("body") is not None:
+                    nm = n.child_by_field_name("name")
+                    if nm is not None:
+                        self.tags.setdefault(_t(src, nm), []).append(
+                            _TDef(_t(src, nm), _TAG_SPEC[t], f.rel, nm.start_point[0] + 1, _t(src, nm)))
+                    if t == "enum_specifier":
+                        body = n.child_by_field_name("body")
+                        owner = _t(src, nm) if nm is not None else None
+                        for e in body.named_children:
+                            if e.type == "enumerator":
+                                en = e.child_by_field_name("name")
+                                q = f"{owner}::{_t(src, en)}" if owner else _t(src, en)
+                                self.ordinary.setdefault(_t(src, en), []).append(
+                                    _TDef(_t(src, en), "enumerator", f.rel, en.start_point[0] + 1, q))
+                elif t == "type_definition":
+                    for d in n.children_by_field_name("declarator"):
+                        nm = _typedef_name(d)
+                        if nm is not None:
+                            self.ordinary.setdefault(_t(src, nm), []).append(
+                                _TDef(_t(src, nm), "typedef", f.rel, nm.start_point[0] + 1, _t(src, nm)))
+                stack.extend(n.children)
+
+    def visible(self, rel: str) -> set[str]:
+        v = self._visible.get(rel)
+        if v is None:
+            v = {rel} | self.includes_of(rel)
+            for inc in self.includers.get(rel, ()):
+                v |= {inc} | self.includes_of(inc)
+                for inc2 in self.includers.get(inc, ()):
+                    v |= {inc2} | self.includes_of(inc2)
+            self._visible[rel] = v
+        return v
+
+    def pick(self, cands: list, rel: str):
+        if not cands:
+            return None
+        if len(cands) == 1:
+            return cands[0]
+        vis = self.visible(rel)
+        near = [c for c in cands if c.rel in vis]
+        here = [c for c in near if c.rel == rel]
+        if len(here) == 1:
+            return here[0]
+        if len({(c.rel, c.line) for c in near}) == 1:
+            return near[0]
+        return None
+
+    def pick_fn(self, name: str, rel: str):
+        cands = self.fns.get(name, [])
+        if not cands:
+            return None
+        vis = self.visible(rel)
+        statics = [c for c in cands if c.static and c.rel in vis]
+        if len(statics) == 1:
+            return statics[0]
+        if not statics:
+            globals_ = [c for c in cands if not c.static]
+            if len(globals_) == 1:
+                return globals_[0]
+        return None
+
+    # -- emit --
+    def out(self, f, holder: str, node: Node, tgt, kind: str, conf: str = "resolved") -> None:
+        if isinstance(tgt, _TDef):
+            dst, line, rel = tgt.qual, tgt.line, tgt.rel
+        else:
+            dst, line, rel = tgt.name, tgt.line, tgt.rel
+        key = (f.rel, node.start_byte, rel, line, dst)
+        if key in self.seen:
+            return
+        self.seen.add(key)
+        self.graph.ref(RefEdge(f.rel, holder, node.start_point[0] + 1, rel, dst, kind, conf, line, node.start_point[1]))
+
+    def run(self) -> None:
+        self.index()
+        for f in self.files.values():
+            self.walk(f)
+
+    def walk(self, f) -> None:
+        self.walk_tree(f, f.root, None)
+        if f.orig:
+            # code the parsed reading blanked (an #else branch, a statement-like macro line) is still code: read it
+            # from the file as written, with the function around it taken from the parsed reading
+            spans, i, n = [], 0, min(len(f.orig), len(f.src))
+            while i < n:
+                if f.src[i] != f.orig[i]:
+                    j = i
+                    while j < n and f.src[j] != f.orig[j]:
+                        j += 1
+                    spans.append((i, j))
+                    i = j
+                else:
+                    i += 1
+            if spans:
+                view = _File(f.rel, f.orig, _PARSER.parse(f.orig).root_node)
+                self.walk_tree(view, view.root, spans, f)
+
+    def holder_at(self, f, byte: int):
+        n = f.root.descendant_for_byte_range(byte, byte)
+        while n is not None and n.type != "function_definition":
+            n = n.parent
+        if n is None:
+            return "<module>", frozenset()
+        key = (f.rel, n.start_byte)
+        hit = self._holders.get(key)
+        if hit is None:
+            nm = _declarator_name(f.src, n.child_by_field_name("declarator"))
+            hit = self._holders[key] = ((_t(f.src, nm) if nm is not None else "<module>"),
+                                        frozenset(_local_names(f.src, n)))
+        return hit
+
+    def walk_tree(self, f, root, spans, parsed=None) -> None:
+        src = f.src
+        ends = [b for _, b in spans] if spans is not None else None
+        stack = [(c, "<module>", frozenset()) for c in reversed(root.children)]
+        while stack:
+            n, holder, local = stack.pop()
+            if spans is not None:
+                # the first span ending after the node starts: the node overlaps it when that span starts before the
+                # node ends
+                k = bisect.bisect_right(ends, n.start_byte)
+                if k == len(spans) or spans[k][0] >= n.end_byte:
+                    continue
+                if n.type in ("type_identifier", "identifier") or n.type in _TAG_SPEC:
+                    if spans[k][0] > n.start_byte:
+                        stack.extend((c, holder, local) for c in reversed(n.children))
+                        continue
+                    holder, local = self.holder_at(parsed, n.start_byte)
+            t = n.type
+            if t in ("comment", "preproc_include", "string_literal", "char_literal", "system_lib_string"):
+                continue
+            if t in ("preproc_def", "preproc_function_def", "preproc_call"):
+                continue                    # a macro's body counts where the macro is used
+            if t in ("preproc_if", "preproc_elif", "preproc_ifdef"):
+                # the condition is the preprocessor's, not code: walk only the branches
+                cond = n.child_by_field_name("condition") or n.child_by_field_name("name")
+                stack.extend((c, holder, local) for c in reversed(n.children) if not _same_node(c, cond))
+                continue
+            if t == "function_definition":
+                nm = _declarator_name(src, n.child_by_field_name("declarator"))
+                if spans is None:
+                    holder = _t(src, nm) if nm is not None else holder
+                    local = frozenset(_local_names(src, n))
+            elif t in ("type_definition",):
+                for d in n.children_by_field_name("declarator"):
+                    nm = _typedef_name(d)
+                    if nm is not None:
+                        holder = _t(src, nm)
+                        break
+            if t in _TAG_SPEC:
+                nm = n.child_by_field_name("name")
+                if nm is not None and n.child_by_field_name("body") is None:
+                    tgt = self.pick(self.tags.get(_t(src, nm), []), f.rel)
+                    if tgt is not None:
+                        self.out(f, holder, nm, tgt, "type_ref")
+                    else:
+                        self.graph.ref_miss(_t(src, nm) not in self.tags)
+                elif nm is not None and holder == "<module>":
+                    holder = _t(src, nm)
+                stack.extend((c, holder, local) for c in reversed(n.children) if not _same_node(c, nm))
+                continue
+            if t == "type_identifier":
+                self.type_name(f, holder, n, local)
+                continue
+            if t == "identifier":
+                self.ident(f, holder, n, local)
+                continue
+            stack.extend((c, holder, local) for c in reversed(n.children))
+
+    def type_name(self, f, holder, n, local) -> None:
+        p = n.parent
+        if p is not None and p.type == "type_definition" or p is not None and p.type in _DECLARATOR_PARENTS and \
+                _same_node(p.child_by_field_name("declarator"), n):
+            return                              # the name a typedef declares
+        name = _t(f.src, n)
+        cands = [d for d in self.ordinary.get(name, []) if d.kind == "typedef"]
+        tgt = self.pick(cands, f.rel)
+        if tgt is not None:
+            self.out(f, holder, n, tgt, "type_ref")
+        elif name in self.macros and name not in local:
+            self.expand(f, holder, n, name, 0, set())
+        else:
+            self.graph.ref_miss(not cands)
+
+    def ident(self, f, holder, n, local) -> None:
+        p = n.parent
+        pt = p.type if p is not None else ""
+        name = _t(f.src, n)
+        if pt in _DECLARATOR_PARENTS or pt in ("parameter_declaration", "declaration", "field_declaration", "enumerator",
+                                               "preproc_def", "preproc_function_def", "preproc_params",
+                                               "labeled_statement", "goto_statement", "field_designator"):
+            if pt not in ("init_declarator",) or _same_node(p.child_by_field_name("declarator"), n):
+                if pt != "enumerator" or _same_node(p.child_by_field_name("name"), n):
+                    return                      # a name being declared
+        if name in local:
+            return
+        if pt == "call_expression" and _same_node(p.child_by_field_name("function"), n):
+            if name in self.macros:
+                self.expand(f, holder, n, name, 0, set(), skip_calls=True)
+            return                              # the call graph's
+        en = self.pick([d for d in self.ordinary.get(name, []) if d.kind == "enumerator"], f.rel)
+        if en is not None:
+            self.out(f, holder, n, en, "value_ref")
+            return
+        fn = self.pick_fn(name, f.rel)
+        if fn is not None:
+            self.out(f, holder, n, fn, "value_ref")
+            return
+        # a type the grammar read as a plain name (a cast inside a macro argument, a declaration it could not parse)
+        td = self.pick([d for d in self.ordinary.get(name, []) if d.kind == "typedef"], f.rel)
+        if td is not None and name not in self.fns:
+            self.out(f, holder, n, td, "type_ref")
+            return
+        if name in self.macros:
+            self.expand(f, holder, n, name, 0, set())
+            return
+        if name in self.ordinary or name in self.fns:
+            self.graph.ref_miss(False)
+
+    def expand(self, f, holder, node, name, depth, seen, skip_calls=False) -> None:
+        """The names a macro's body (and the macros it uses) puts at this place: typedefs, tags, enumerators, and
+        functions named without a call."""
+        if depth > 4 or name in seen:
+            return
+        seen.add(name)
+        params, body = self.macros[name]
+        toks = list(_IDENT.finditer(body))
+        for i, m in enumerate(toks):
+            tok = m.group(0)
+            if params is not None and tok in params or tok in ("struct", "union", "enum", "sizeof", "defined"):
+                continue
+            prev = body[:m.start()].rstrip()
+            if prev.endswith("##") or body[m.end():].lstrip().startswith("##") or prev.endswith("#") and not prev.endswith("##"):
+                continue                        # pasted or stringified: not this name
+            if prev.endswith((".", "->")):
+                continue                        # a field
+            called = body[m.end():].lstrip().startswith("(")
+            tag_kw = re.search(r"\b(struct|union|enum)\s*$", prev)
+            if tag_kw:
+                tgt = self.pick(self.tags.get(tok, []), f.rel)
+                if tgt is not None:
+                    self.out(f, holder, node, tgt, "type_ref", "inferred")
+                continue
+            td = self.pick([d for d in self.ordinary.get(tok, []) if d.kind == "typedef"], f.rel)
+            if td is not None:
+                self.out(f, holder, node, td, "type_ref", "inferred")
+                continue
+            en = self.pick([d for d in self.ordinary.get(tok, []) if d.kind == "enumerator"], f.rel)
+            if en is not None:
+                self.out(f, holder, node, en, "value_ref", "inferred")
+                continue
+            if tok in self.macros:
+                self.expand(f, holder, node, tok, depth + 1, seen)
+                continue
+            if not called:
+                fn = self.pick_fn(tok, f.rel)
+                if fn is not None:
+                    self.out(f, holder, node, fn, "value_ref", "inferred")
+
+
+def _typedef_name(d: Node | None):
+    """The name a typedef declarator declares (`foo_t`, `*foo_p`, `(*cb_t)(int)`)."""
+    while d is not None:
+        if d.type in ("type_identifier", "primitive_type"):
+            return d if d.type == "type_identifier" else None
+        nxt = d.child_by_field_name("declarator")
+        if nxt is None:
+            nxt = next((c for c in d.named_children if c.type in ("type_identifier", "parenthesized_declarator",
+                                                                    "pointer_declarator", "function_declarator",
+                                                                    "array_declarator")), None)
+        d = nxt
+    return None
+
+
+def _same_node(a: Node | None, b: Node | None) -> bool:
+    return a is not None and b is not None and a.start_byte == b.start_byte and a.end_byte == b.end_byte and a.type == b.type

@@ -35,6 +35,8 @@ ap.add_argument("--misses", type=int, default=0, help="also write N random truth
 ap.add_argument("--generic-blind", action="store_true",
                 help="the indexer emits no reference for a use of a generic type or method (scip-dotnet): an edge at such a "
                      "use that the truth lacks is counted apart, not as a false positive")
+ap.add_argument("--active-lines", help="JSON of the places each file's build reads (clang_to_scip.py --active-out): "
+                                       "a prediction at another place of such a file is left unscored, as not compiled")
 ap.add_argument("--out", required=True)
 args = ap.parse_args()
 
@@ -302,10 +304,31 @@ def generic_use(path, ln, col):
 unscorable = collections.Counter()
 edges_by_kind = collections.Counter()
 not_indexed = collections.Counter()   # edges whose site is in a file the SCIP index did not cover (outside its tsconfig)
+not_compiled = collections.Counter()  # edges on a line the truth's build skips (an #if branch it does not compile)
+compiled = json.load(open(args.active_lines)) if args.active_lines else None
+if compiled is not None:
+    compiled = {k: ({int(ln): set(cols) for ln, cols in v.items()} if isinstance(v, dict) else {ln: None for ln in v})
+                for k, v in compiled.items()}
+
+
+def skipped(path, ln, col=None):
+    """True when the truth's build reads no token at this place: the line, or, when the file lists columns, the
+    name's own column (a name inside the arguments of a macro that drops them is on a compiled line)."""
+    if compiled is None or path not in compiled:
+        return False
+    cols = compiled[path].get(ln, False)
+    if cols is False:
+        return True
+    return cols is not None and col is not None and col not in cols
+
+
 for e in graph.edges:
     edges_by_kind["calls"] += 1
     if e.caller_file not in indexed_docs:
         not_indexed["calls"] += 1
+        continue
+    if skipped(e.caller_file, e.line, e.col):
+        not_compiled["calls"] += 1
         continue
     ts = targets(e.callee_file, e.callee, e.callee_line)
     if not ts:
@@ -318,6 +341,9 @@ for r in graph.refs:
     edges_by_kind[r.kind] += 1
     if r.src_file not in indexed_docs:
         not_indexed[r.kind] += 1
+        continue
+    if skipped(r.src_file, r.line, r.col):
+        not_compiled[r.kind] += 1
         continue
     ts = targets(r.dst_file, r.dst, r.dst_line)
     if not ts:
@@ -337,6 +363,7 @@ kinds = ["calls", "inherits", "type_ref", "value_ref"]
 result = {"repo": str(repo), "project": args.project, "definitions": len(known),
           "truth_sites": sum(len(v) for v in truth.values()), "truth_import_lines_left_out": truth_import,
           "edges": dict(edges_by_kind), "unscorable": dict(unscorable), "site_not_indexed": dict(not_indexed),
+          "site_not_compiled": dict(not_compiled),
           "ref_sites": graph.ref_sites, "ref_external": graph.ref_external, "ref_unresolved": graph.ref_unresolved,
           "kinds": {}}
 fps = collections.defaultdict(list)
@@ -404,6 +431,7 @@ print(f"{args.project}: {len(known)} definitions, {total} reference lines in the
 for k in kinds:
     r = result["kinds"][k]
     print(f"  {k:9s} edges {edges_by_kind[k]:>7}  scored {r['scored_edges']:>7}  precision {f(r['precision']):>6}  unscorable {unscorable[k]}  site not indexed {not_indexed[k]}"
+          + (f"  not compiled {not_compiled[k]}" if compiled is not None else "")
           + (f"  generic uses not in the truth {r['generic_uses_not_in_truth']}" if args.generic_blind else ""))
 print(f"  calls only           precision {f(result['calls_only']['precision'])}  recall {f(result['calls_only']['recall'])}")
 print(f"  calls and references precision {f(result['calls_and_references']['precision'])}  recall {f(result['calls_and_references']['recall'])}")
