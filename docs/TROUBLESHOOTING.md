@@ -167,3 +167,21 @@ which overwrites that file. Then run `aletheore scan` from the same project
 and rerun the query.
 Do not edit the version field manually; a different version can have a
 different evidence structure.
+
+## Scan is slow on a large repository
+
+The [scan command reference](../src/README.md) lists options for skipping
+checks. Each skipped check also removes coverage:
+
+- `--no-check-vulnerabilities` skips the OSV.dev dependency-vulnerability check,
+  so the scan will not report vulnerabilities that check would find.
+- `--no-check-licenses` skips dependency-license lookups and the repository's
+  declared-license check. The report will omit dependency-license
+  classifications and findings.
+- `--no-check-static-analysis` skips the static-analysis scanners, including
+  the opt-in ones. Their findings will not appear in the scan report.
+
+Use these flags only when the omitted coverage is acceptable. To report a scan
+that is still slow, use the [bug report template](../.github/ISSUE_TEMPLATE/bug-report.md)
+and include the repository size, language mix, elapsed time, Aletheore version,
+and exact `aletheore scan` command with its flags.
