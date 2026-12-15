@@ -39,14 +39,15 @@ def run(repo: Path, *args: str):
     subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
 
 
-def test_evidence_version_is_0_13_0():
-    # Configuration evidence and Terraform references added optional schema fields.
-    assert EVIDENCE_VERSION == "0.13.0"
+def test_evidence_version_is_0_15_0():
+    # Event messaging links added an optional schema field.
+    assert EVIDENCE_VERSION == "0.15.0"
 
 
 def test_evidence_from_the_previous_additive_minor_is_still_readable():
-    # 0.12.0 adds optional keys, so previous compatible evidence remains readable.
+    # 0.14.0 adds optional keys, so previous compatible evidence remains readable.
     assert is_evidence_version_compatible("0.12.0") is True
+    assert is_evidence_version_compatible("0.14.0") is True
     assert is_evidence_version_compatible("0.11.0") is True
     assert is_evidence_version_compatible("0.10.0") is True
     assert is_evidence_version_compatible("0.9.0") is True
@@ -54,7 +55,7 @@ def test_evidence_from_the_previous_additive_minor_is_still_readable():
     assert is_evidence_version_compatible("0.8.1") is True
     # Anything older, or from a later minor, is still refused.
     assert is_evidence_version_compatible("0.7.0") is False
-    assert is_evidence_version_compatible("0.14.0") is False
+    assert is_evidence_version_compatible("0.16.0") is False
 
 
 def test_a_0_8_evidence_file_loads_under_the_current_schema(tmp_path):

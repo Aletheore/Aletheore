@@ -961,6 +961,10 @@ aletheore query-dataflow src/handlers.py --path .
 
 Paths with at least two in-repository locations are stored in `.aletheore/dataflow.json` as source, intermediate hops, and sink, with rule and tool attribution. Absolute paths outside the repository and malformed locations are excluded. Import is bounded to 64 MiB, 100,000 findings, and 2,000 locations per flow. This reads SARIF output only; it does not launch or bundle analysis tools.
 
+### `aletheore messaging [path] [--json]`
+
+Lists statically matched producer and consumer destinations found in source. The initial adapters recognize literal Kafka, RabbitMQ, Redis Pub/Sub, and NATS destinations across the supported source grammars. RabbitMQ routing keys and queue names are kept separate because a matching binding cannot be established from those calls alone. Matching other destinations does not prove runtime delivery. Dynamic destinations and files using multiple broker libraries are reported as uncovered rather than guessed. Stored sites are capped at 50,000 and links at 20,000, with truncation counts in AIR coverage.
+
 Instead of files, `aletheore ingest-traces --listen 4318` receives OTLP/HTTP traces (`POST /v1/traces`, JSON or protobuf, gzip accepted)
 and saves them every few seconds and on exit (ctrl-c or `kill`); point an exporter at it with
 `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318`. It binds to the loopback interface and has no authentication, so keep it there: `--host` can

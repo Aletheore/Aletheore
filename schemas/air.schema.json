@@ -624,6 +624,37 @@
           ],
           "type": "object"
         },
+        "event_messaging": {
+          "properties": {
+            "brokers": {
+              "type": "array"
+            },
+            "checked": {
+              "type": "boolean"
+            },
+            "consumers": {
+              "type": "array"
+            },
+            "coverage": {
+              "type": "object"
+            },
+            "links": {
+              "type": "array"
+            },
+            "producers": {
+              "type": "array"
+            }
+          },
+          "required": [
+            "brokers",
+            "checked",
+            "consumers",
+            "coverage",
+            "links",
+            "producers"
+          ],
+          "type": "object"
+        },
         "frameworks": {
           "type": "array"
         },
