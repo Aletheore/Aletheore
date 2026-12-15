@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from .facts import KNOWN_SECTIONS
 from .store import CodeGraphUnavailable, SQLiteCodeGraphStore, default_code_graph_path
 
 
@@ -75,6 +76,8 @@ def evidence_on_index(evidence: dict, repo_path: Path, calls: bool = False, sect
         repo["call_graph"] = call_section
     out = dict(evidence, repository=repo)
     for name, section in fact_sections.items():
+        if name not in KNOWN_SECTIONS or not isinstance(section, (dict, list)):
+            continue
         top, key = name.split(".")
         if top == "repository":
             repo[key] = section

@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import stat
+import time
 from contextlib import contextmanager
 from collections import defaultdict
 from pathlib import Path
@@ -81,13 +83,48 @@ def _sym(r) -> SymbolRow:
     return SymbolRow(r[0], r[1], r[2], r[3], r[4], r[5], r[6], bool(r[7]))
 
 
+def _is_plain_file(path: Path) -> bool:
+    """True for a regular file that is not a symlink. A link in the way could send the index's writes elsewhere."""
+    try:
+        st = path.lstat()
+    except FileNotFoundError:
+        return True  # it will be created
+    return stat.S_ISREG(st.st_mode)
+
+
+def _is_plain_dir(path: Path) -> bool:
+    try:
+        return stat.S_ISDIR(path.lstat().st_mode)
+    except FileNotFoundError:
+        return True
+
+
+def _holds_programmable_objects(db_path: Path) -> bool:
+    """A graph index never needs views or triggers; a file that has them was not written by this program."""
+    conn = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True, timeout=5)
+    try:
+        conn.execute("PRAGMA trusted_schema=OFF")
+        t0 = time.monotonic()
+        conn.set_progress_handler(lambda: 1 if time.monotonic() - t0 > 5 else 0, 10_000)
+        return conn.execute("SELECT 1 FROM sqlite_master WHERE type IN ('view','trigger') LIMIT 1").fetchone() is not None
+    except sqlite3.Error:
+        return True  # unreadable or not a database: do not trust it
+    finally:
+        conn.close()
+
+
 class SQLiteCodeGraphStore:
     def __init__(self, db_path: Path, read_only: bool = False):
+        if not _is_plain_file(db_path) or not _is_plain_dir(db_path.parent):
+            raise CodeGraphUnavailable("the code graph index path is a link or not a regular file")
         if read_only:
             self._open_read_only(db_path)
             return
         db_path.parent.mkdir(parents=True, exist_ok=True)
+        if db_path.exists() and _holds_programmable_objects(db_path):
+            db_path.unlink()  # hostile or foreign: start from nothing rather than run what it contains
         self._conn = sqlite3.connect(db_path, timeout=30, isolation_level=None)
+        self._conn.execute("PRAGMA trusted_schema=OFF")
         self._conn.executescript(_SCHEMA)
         row = self._conn.execute("SELECT value FROM code_meta WHERE key='schema_version'").fetchone()
         if row is not None and row[0] != str(SCHEMA_VERSION):
@@ -98,7 +135,11 @@ class SQLiteCodeGraphStore:
         try:
             if not db_path.exists():
                 raise CodeGraphUnavailable("no code graph index")
+            if _holds_programmable_objects(db_path):
+                raise CodeGraphUnavailable("the code graph index holds views or triggers")
             self._conn = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True, timeout=30, isolation_level=None)
+            self._conn.execute("PRAGMA trusted_schema=OFF")
+            self._conn.execute("PRAGMA query_only=ON")
             row = self._conn.execute("SELECT value FROM code_meta WHERE key='schema_version'").fetchone()
         except sqlite3.Error as exc:
             raise CodeGraphUnavailable(f"the code graph index cannot be read ({exc.__class__.__name__})") from exc
@@ -222,7 +263,12 @@ class SQLiteCodeGraphStore:
             return None
         if r is None:
             return None
-        owners = [{"email": e, "commit_count": (o or {}).get("commit_count", 0)} for e, o in json.loads(r[1] or "{}").items()]
+        try:
+            raw = json.loads(r[1] or "{}")
+        except ValueError:
+            return None
+        raw = raw if isinstance(raw, dict) else {}
+        owners = [{"email": e, "commit_count": o.get("commit_count", 0) if isinstance(o, dict) else 0} for e, o in raw.items()]
         owners.sort(key=lambda o: (-o["commit_count"], o["email"]))
         return {"churn_count": r[0], "owners": owners}
 
@@ -292,9 +338,13 @@ class SQLiteCodeGraphStore:
         row = self._conn.execute("SELECT value FROM code_meta WHERE key = 'fact_summaries'").fetchone()
         summaries = json.loads(row[0]) if row else {}
         out = rebuild_sections(summaries, list(self._conn.execute("SELECT kind, ordinal, data, path FROM code_facts")))
+        from .facts import KNOWN_SECTIONS
+
         for key, value in self._conn.execute("SELECT key, value FROM code_meta WHERE key LIKE 'section:%'"):
-            out[key[len("section:"):]] = json.loads(value)
-        return out
+            name = key[len("section:"):]
+            if name in KNOWN_SECTIONS:  # a forged key must not name an arbitrary part of the evidence
+                out[name] = json.loads(value)
+        return {name: section for name, section in out.items() if name in KNOWN_SECTIONS}
 
     def architecture(self) -> dict | None:
         """What the architecture sections are computed from (`inputs`), the inputs' `fingerprint` and the sections the

@@ -33,6 +33,7 @@ WHOLE_SECTIONS = (
     "security.dependency_licenses",
 )
 FACTS_MARKER = "__facts__"
+KNOWN_SECTIONS = frozenset(FACT_SECTIONS) | frozenset(WHOLE_SECTIONS)  # nothing else is ever read back from an index
 
 
 def whole_sections(sections: dict[str, object]) -> dict[str, object]:

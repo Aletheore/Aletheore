@@ -237,3 +237,74 @@ def test_file_signals_use_the_most_recently_synced_branch_and_sort_owners(tmp_pa
     s = SQLiteCodeGraphStore(db)
     sig = s.file_signals("a.py")
     assert sig["churn_count"] == 5 and [o["email"] for o in sig["owners"]] == ["a@x", "b@x"]
+
+
+# ---- findings from the safety audit: an index found in the scanned tree is not trusted ----
+import os as _os
+import sqlite3 as _sqlite3
+import time as _time
+
+import pytest as _pytest
+
+from aletheore.code_graph.store import CodeGraphUnavailable as _Unavailable
+from aletheore.code_graph.store import SQLiteCodeGraphStore as _Store
+
+
+def _hostile_db(path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    c = _sqlite3.connect(path)
+    c.execute("CREATE TABLE code_meta_real (key TEXT PRIMARY KEY, value TEXT)")
+    c.execute("CREATE VIEW code_meta AS SELECT * FROM code_meta")  # recursive
+    c.commit()
+    c.close()
+
+
+def test_a_committed_index_with_a_view_cannot_hang_the_reader(tmp_path):
+    db = tmp_path / ".aletheore" / "graph.db"
+    _hostile_db(db)
+    started = _time.monotonic()
+    with _pytest.raises(_Unavailable):
+        _Store(db, read_only=True)
+    assert _time.monotonic() - started < 10
+
+
+def test_a_committed_index_with_a_view_is_replaced_not_run_by_the_writer(tmp_path):
+    db = tmp_path / ".aletheore" / "graph.db"
+    _hostile_db(db)
+    started = _time.monotonic()
+    store = _Store(db)
+    store.close()
+    assert _time.monotonic() - started < 10
+    c = _sqlite3.connect(db)
+    assert c.execute("SELECT count(*) FROM sqlite_master WHERE type='view'").fetchone()[0] == 0
+    c.close()
+
+
+@_pytest.mark.skipif(_os.name == "nt", reason="symlinks")
+def test_a_symlinked_index_or_folder_is_refused(tmp_path):
+    target = tmp_path / "elsewhere"
+    target.mkdir()
+    (tmp_path / "repo").mkdir()
+    (tmp_path / "repo" / ".aletheore").symlink_to(target)
+    with _pytest.raises(_Unavailable):
+        _Store(tmp_path / "repo" / ".aletheore" / "graph.db")
+    assert not (target / "graph.db").exists()
+    (tmp_path / "r2" / ".aletheore").mkdir(parents=True)
+    (tmp_path / "r2" / ".aletheore" / "graph.db").symlink_to(target / "x.db")
+    with _pytest.raises(_Unavailable):
+        _Store(tmp_path / "r2" / ".aletheore" / "graph.db")
+
+
+def test_a_forged_section_key_in_the_index_is_not_read_back(tmp_path):
+    store = _Store(tmp_path / ".aletheore" / "graph.db")
+    store._conn.execute("INSERT INTO code_meta VALUES ('section:scanned_at.x', '{\"a\": 1}')")
+    store._conn.execute("INSERT INTO code_meta VALUES ('section:repository.database', '{\"tables\": []}')")
+    sections = store.facts_sections()
+    assert "scanned_at.x" not in sections and sections["repository.database"] == {"tables": []}
+    store.close()
+
+
+def test_file_signals_on_an_index_without_git_data_is_none(tmp_path):
+    store = _Store(tmp_path / ".aletheore" / "graph.db")
+    assert store.file_signals("a.py") is None  # no git sync recorded: nothing to read, and nothing to crash on
+    store.close()
