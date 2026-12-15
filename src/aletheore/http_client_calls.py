@@ -797,8 +797,8 @@ def _js_wrappers(root, source, external_constants=None):
 
 
 def _python_clients(root, source):
-    modules = {'requests': '', 'httpx': '', 'aiohttp': ''}
-    pending, clients = [], {}
+    modules = {'requests': '', 'httpx': '', 'aiohttp': '', 'tornado.httpclient': 'tornado'}
+    pending, clients, tornado_clients = [], {}, set()
     stack = [root]
     while stack:
         node = stack.pop()
@@ -807,8 +807,16 @@ def _python_clients(root, source):
             for part in node.named_children:
                 if part.type == 'aliased_import':
                     original, alias = part.child_by_field_name('name'), part.child_by_field_name('alias')
-                    if original and alias and _text(original, source) in {'requests', 'httpx', 'aiohttp'}:
-                        modules[_text(alias, source)] = ''
+                    if original and alias and _text(original, source) in {'requests', 'httpx', 'aiohttp', 'tornado.httpclient'}:
+                        modules[_text(alias, source)] = 'tornado' if _text(original, source) == 'tornado.httpclient' else ''
+        elif node.type == 'import_from_statement' and _text(node.child_by_field_name('module_name'), source) == 'tornado.httpclient':
+            for item in node.named_children:
+                if item.type == 'aliased_import':
+                    original, alias = item.child_by_field_name('name'), item.child_by_field_name('alias')
+                    if original and _text(original, source) in {'AsyncHTTPClient', 'HTTPClient'}:
+                        modules[_text(alias, source) if alias else _text(original, source)] = 'tornado'
+                elif item.type == 'dotted_name' and _text(item, source) in {'AsyncHTTPClient', 'HTTPClient'}:
+                    modules[_text(item, source)] = 'tornado'
         elif node.type == 'assignment':
             left, right = node.child_by_field_name('left'), node.child_by_field_name('right')
             if left and left.type == 'identifier' and right and right.type == 'call':
@@ -823,7 +831,11 @@ def _python_clients(root, source):
     for name, call in pending:
         func = _text(call.child_by_field_name('function'), source)
         receiver, _, constructor = func.rpartition('.')
-        if receiver not in modules or constructor not in {'Session', 'Client', 'AsyncClient', 'ClientSession'}:
+        direct_tornado_constructor = not receiver and modules.get(func) == 'tornado' and func in {'AsyncHTTPClient', 'HTTPClient', 'Client'}
+        if direct_tornado_constructor:
+            receiver, constructor = func, func
+        if (receiver not in modules or constructor not in {'Session', 'Client', 'AsyncClient', 'ClientSession'}
+                and not (modules.get(receiver) == 'tornado' and constructor in {'AsyncHTTPClient', 'HTTPClient', 'Client'})):
             continue
         args = call.child_by_field_name('arguments')
         base, seen = '', False
@@ -838,7 +850,9 @@ def _python_clients(root, source):
                 seen = True
                 base = _literal(item.child_by_field_name('value'), source)
         clients[name] = base
-    return {**modules, **clients}
+        if direct_tornado_constructor or modules.get(receiver) == 'tornado':
+            tornado_clients.add(name)
+    return {**modules, **clients, '__tornado_clients__': tornado_clients}
 
 
 def _go_bindings(root, source):
@@ -1968,20 +1982,32 @@ def _extract(node, source, language, bindings=None, wrappers=None, external_cons
                 return None
             method = match.group(2).upper()
     elif language == 'python':
-        match = re.fullmatch(r'([A-Za-z_][\w]*)\.(get|post|put|patch|delete|head|options|request)', name)
-        if not match or match.group(1) not in (bindings or {}):
-            return None
-        receiver = match.group(1)
-        client_base = bindings[receiver]
-        alias_inferred = receiver not in {'requests', 'httpx', 'aiohttp'}
-        if match.group(2) == 'request':
-            method_value = _literal(args[0], source)
-            method = method_value.upper() if method_value else None
-            url_index = 1
-            if len(args) < 2:
-                return {'reason': 'dynamic or unsupported URL'}
+        tornado = re.fullmatch(r'([A-Za-z_]\w*)\.fetch', name)
+        if tornado and tornado.group(1) in (bindings or {}).get('__tornado_clients__', set()):
+            receiver = tornado.group(1)
+            method = 'GET'
+            for item in args:
+                if item.type == 'keyword_argument' and _text(item.child_by_field_name('name'), source) == 'method':
+                    raw_method = _literal(item.child_by_field_name('value'), source)
+                    method = raw_method.upper() if raw_method else None
+            if method not in _METHODS:
+                return {'reason': 'dynamic or unsupported method'}
+            name = receiver + '.fetch'
         else:
-            method = match.group(2).upper()
+            match = re.fullmatch(r'([A-Za-z_][\w]*)\.(get|post|put|patch|delete|head|options|request)', name)
+            if not match or match.group(1) not in (bindings or {}):
+                return None
+            receiver = match.group(1)
+            client_base = bindings[receiver]
+            alias_inferred = receiver not in {'requests', 'httpx', 'aiohttp'}
+            if match.group(2) == 'request':
+                method_value = _literal(args[0], source)
+                method = method_value.upper() if method_value else None
+                url_index = 1
+                if len(args) < 2:
+                    return {'reason': 'dynamic or unsupported URL'}
+            else:
+                method = match.group(2).upper()
     elif language == 'go':
         resty_match = re.fullmatch(r'(.+)\.R\(\)\.(Get|Post|Put|Patch|Delete|Head|Options|Trace|Connect|Execute)', name)
         if resty_match:

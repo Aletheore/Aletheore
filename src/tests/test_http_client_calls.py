@@ -141,6 +141,30 @@ class Client {
     assert 'private.example' not in str(result)
 
 
+def test_python_tornado_fetch_resolves_imported_and_module_clients(tmp_path):
+    (tmp_path / 'client.py').write_text('''from tornado.httpclient import AsyncHTTPClient as Client
+import tornado.httpclient as hc
+
+async def load(dynamic_url):
+    client = Client()
+    await client.fetch("https://private.example/api/users/7")
+    await client.fetch("/api/users", method="POST")
+    other = hc.AsyncHTTPClient()
+    await other.fetch(dynamic_url)
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1), ep('POST', '/api/users', 'api.py', 2),
+    ]})
+    assert {(call['method'], call['path']) for call in result['calls']} == {
+        ('GET', '/api/users/7'), ('POST', '/api/users'),
+    }
+    assert {(link['method'], link['endpoint_path']) for link in result['matches']} == {
+        ('GET', '/api/users/{id}'), ('POST', '/api/users'),
+    }
+    assert [item['reason'] for item in result['coverage']['unresolved_calls']] == ['dynamic or unsupported URL']
+    assert 'private.example' not in str(result)
+
+
 def test_kotlin_okhttp_executed_builder_calls_match_and_report_dynamic_url(tmp_path):
     (tmp_path / 'Client.kt').write_text('''import okhttp3.*
 fun load() {
