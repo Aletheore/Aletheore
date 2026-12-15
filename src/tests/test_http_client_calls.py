@@ -989,6 +989,29 @@ func run() {
     assert result['coverage']['unresolved_calls'] == [{'file':'client.go','line':8,'column':3,'symbol':'run','reason':'dynamic or unsupported method'}]
 
 
+def test_python_urllib3_and_stdlib_http_clients_match_routes_without_origins(tmp_path):
+    (tmp_path / 'client.py').write_text('''import http.client
+import urllib3
+from urllib.request import urlopen
+
+pool = urllib3.PoolManager()
+connection = http.client.HTTPSConnection("private.example")
+pool.request("GET", "/api/users/1")
+connection.request("POST", "/api/users")
+urlopen("https://private.example/api/users/2")
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1), ep('POST', '/api/users', 'api.py', 2),
+    ]})
+    assert {(call['method'], call['path']) for call in result['calls']} == {
+        ('GET', '/api/users/1'), ('POST', '/api/users'), ('GET', '/api/users/2'),
+    }
+    assert {(link['method'], link['endpoint_path']) for link in result['matches']} == {
+        ('GET', '/api/users/{id}'), ('POST', '/api/users'),
+    }
+    assert 'private.example' not in str(result)
+
+
 
 def test_openapi_contract_drift_candidates_include_schema_refs_and_normalize_paths(tmp_path):
     from aletheore.endpoints import map_api_endpoints

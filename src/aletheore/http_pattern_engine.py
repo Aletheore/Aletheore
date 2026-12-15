@@ -92,9 +92,9 @@ _TEST_FILE = re.compile(
 HTTP_VERBS = {"get", "post", "put", "patch", "delete", "head", "options"}
 #: ``x.request("GET", url)`` / ``client.stream("POST", url)`` / ``_request(...)``.
 _EXPLICIT_METHOD_CALLS = {"request", "_request", "stream", "arequest"}
-_KNOWN_HTTP_LIBS = {"requests", "httpx", "aiohttp", "axios", "ky", "got", "superagent", "urllib"}
+_KNOWN_HTTP_LIBS = {"requests", "httpx", "aiohttp", "axios", "ky", "got", "superagent", "urllib", "urllib3", "http"}
 _HTTP_RECEIVER = re.compile(
-    r"^(requests|httpx|aiohttp|axios|ky|got|superagent|session|client|http|https|api"
+    r"^(requests|httpx|aiohttp|axios|ky|got|superagent|urllib3|urllib|session|client|http|https|api"
     r"|.*(client|session|http|api|axios))$"
 )
 #: Receivers that are HTTP clients by type, not just by a generic name like ``client``
@@ -522,8 +522,8 @@ def _collect_constants(root: Any, language: str) -> dict[str, Any]:
     }
 
 
-_CLIENT_CLASSES = {"AsyncClient", "Client", "Session", "ClientSession"}
-_HTTP_CLIENT_MODULES = {"httpx", "requests", "aiohttp"}
+_CLIENT_CLASSES = {"AsyncClient", "Client", "Session", "ClientSession", "PoolManager", "HTTPConnection", "HTTPSConnection"}
+_HTTP_CLIENT_MODULES = {"httpx", "requests", "aiohttp", "urllib3", "urllib", "http"}
 
 
 def _client_constructor(value: Any, http_imports: bool) -> bool:
