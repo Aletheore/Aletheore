@@ -32,11 +32,20 @@ def validate_documents(index: ScipIndex, repo: Path, index_mtime: float) -> tupl
     accepted: set[str] = set()
     rejected: list[Rejection] = []
     stale = False
+    seen: set[str] = set()
     for d in index.documents:
-        if not d.path or Path(d.path).is_absolute():
+        if d.path in seen:
+            rejected.append(Rejection(d.path, "listed more than once"))
+            continue
+        seen.add(d.path)
+        if not d.path or "\x00" in d.path or Path(d.path).is_absolute():
+            rejected.append(Rejection(d.path.replace("\x00", "?"), "path outside repository"))
+            continue
+        try:
+            full = (root / d.path).resolve()
+        except (OSError, ValueError, RuntimeError):
             rejected.append(Rejection(d.path, "path outside repository"))
             continue
-        full = (root / d.path).resolve()
         if root != full and root not in full.parents:
             rejected.append(Rejection(d.path, "path outside repository"))
             continue

@@ -174,7 +174,7 @@ def test_python_index_is_named_after_the_repo_folder(tmp_path):
     repo = tmp_path / "myproj"
     repo.mkdir()
     _run(_repo(repo, "pyproject.toml"), tmp_path, runner=lambda argv, **kw: seen.append(argv) or _writes_output(argv))
-    assert seen[0][seen[0].index("--project-name") + 1] == "myproj"
+    assert "--project-name=myproj" in seen[0]
 
 
 def test_every_indexer_has_a_pinned_tool():

@@ -7,12 +7,13 @@ references and imports are never edges.
 from __future__ import annotations
 
 import re
+import time
 from functools import lru_cache
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..call_edges.model import CallEdge
-from .reader import ROLE_DEFINITION, ROLE_IMPORT, Document, Occurrence, ScipIndex
+from .reader import ROLE_DEFINITION, ROLE_IMPORT, Document, Occurrence, ScipError, ScipIndex
 
 # scip.proto SymbolInformation.Kind: Constructor, Function, Method, StaticMethod, AbstractMethod, ProtocolMethod, plus the
 # per-language method kinds MethodSpecification (Go interfaces), PureVirtualMethod, TraitMethod, TypeClassMethod,
@@ -100,12 +101,40 @@ def _contains(rng: tuple[int, int, int, int], line: int, col: int) -> bool:
     return (rng[0], rng[1]) <= (line, col) < (rng[2], rng[3])
 
 
-def _byte_col(lines: list[str] | None, line: int, col: int, encoding: int) -> int:
+class _Lines:
+    """The source lines of one document, with the per-line facts conversion keeps asking for computed once, so a long
+    line named by many occurrences costs one pass, not one per occurrence."""
+
+    def __init__(self, lines: list[str]):
+        self._lines = lines
+        self._ascii: dict[int, bool] = {}
+        self._raw: dict[int, bytes] = {}
+
+    def __len__(self) -> int:
+        return len(self._lines)
+
+    def __getitem__(self, i: int) -> str:
+        return self._lines[i]
+
+    def is_ascii(self, i: int) -> bool:
+        if i not in self._ascii:
+            self._ascii[i] = self._lines[i].isascii()
+        return self._ascii[i]
+
+    def raw(self, i: int) -> bytes:
+        if i not in self._raw:
+            self._raw[i] = self._lines[i].rstrip("\r").encode("utf-8")
+        return self._raw[i]
+
+
+def _byte_col(lines, line: int, col: int, encoding: int) -> int:
     """Convert a SCIP column to the UTF-8 byte offset tree-sitter would report."""
     if lines is None or line >= len(lines):
         return col
     text = lines[line]
     if encoding == 1:
+        return col
+    if isinstance(lines, _Lines) and lines.is_ascii(line):
         return col
     # UTF-32 counts code points; UTF-16 (and unspecified) counts 2-byte units
     seen = byte = 0
@@ -123,7 +152,7 @@ def _followed_by_call(lines: list[str] | None, o: Occurrence, encoding: int) -> 
     edge. When the line cannot be read the answer is True: the compiler already resolved the reference."""
     if lines is None or o.end_line != o.line or o.line >= len(lines):
         return True
-    raw = lines[o.line].rstrip("\r").encode("utf-8")
+    raw = lines.raw(o.line) if isinstance(lines, _Lines) else lines[o.line].rstrip("\r").encode("utf-8")
     end = _byte_col(lines, o.line, o.end_col, encoding)
     if end > len(raw):
         return True
@@ -143,7 +172,12 @@ def _followed_by_call(lines: list[str] | None, o: Occurrence, encoding: int) -> 
     return rest.startswith("(")
 
 
-def convert_index(index: ScipIndex, repo: Path, accepted: set[str] | None = None) -> ConvertResult:
+TIME_BUDGET_SECONDS = 120
+
+
+def convert_index(index: ScipIndex, repo: Path, accepted: set[str] | None = None, budget: float = TIME_BUDGET_SECONDS) -> ConvertResult:
+    """Raises ScipError when the conversion runs past its wall-clock budget (an index is repository-controlled input)."""
+    deadline = time.monotonic() + budget
     result = ConvertResult()
     kinds = {s.symbol: s.kind for d in index.documents for s in d.symbols}
     kinds.update({s.symbol: s.kind for s in index.external_symbols if s.symbol not in kinds})
@@ -157,11 +191,12 @@ def convert_index(index: ScipIndex, repo: Path, accepted: set[str] | None = None
     for d in index.documents:
         if accepted is not None and d.path not in accepted:
             continue
-        _convert_document(d, kinds, definitions, repo, result)
+        _convert_document(d, kinds, definitions, repo, result, deadline)
     return result
 
 
-def _convert_document(d: Document, kinds: dict[str, int], definitions: dict[str, tuple[str, int]], repo: Path, result: ConvertResult) -> None:
+def _convert_document(d: Document, kinds: dict[str, int], definitions: dict[str, tuple[str, int]], repo: Path, result: ConvertResult,
+                      deadline: float = float("inf")) -> None:
     callers = [o for o in d.occurrences if o.roles & ROLE_DEFINITION and o.enclosing and _is_callable(o.symbol, kinds.get(o.symbol, 0))]
     lines: list[str] | None = None
     loaded = False
@@ -170,13 +205,15 @@ def _convert_document(d: Document, kinds: dict[str, int], definitions: dict[str,
             if rel.is_implementation:
                 result.inheritance.append((d.path, qualified_name(s.symbol), "implements", rel.symbol))
     refs = result.references.setdefault(d.path, {})
-    for o in d.occurrences:
+    for n, o in enumerate(d.occurrences):
+        if n % 2048 == 0 and time.monotonic() > deadline:
+            raise ScipError("index conversion ran past its time budget")
         if o.roles & (ROLE_DEFINITION | ROLE_IMPORT) or not o.symbol:
             continue
         if not loaded:
             loaded = True
             try:
-                lines = (repo / d.path).read_text(encoding="utf-8", errors="replace").split("\n")
+                lines = _Lines((repo / d.path).read_text(encoding="utf-8", errors="replace").split("\n"))
             except OSError:
                 lines = None
         kind = kinds.get(o.symbol, 0)

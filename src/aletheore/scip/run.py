@@ -9,6 +9,7 @@ Aletheore's own call analysis.
 from __future__ import annotations
 
 import os
+import re
 import subprocess  # nosec B404 - runs fixed indexer commands with an argument list
 from dataclasses import dataclass
 from pathlib import Path
@@ -32,7 +33,7 @@ class IndexerSpec:
 
 INDEXERS: tuple[IndexerSpec, ...] = (
     IndexerSpec("typescript", "scip-typescript", ("index", "--output", "{out}"), ("tsconfig.json", "package.json"), False),
-    IndexerSpec("python", "scip-python", ("index", ".", "--project-name", "{name}", "--project-version", "0", "--output", "{out}"),
+    IndexerSpec("python", "scip-python", ("index", ".", "--project-name={name}", "--project-version", "0", "--output", "{out}"),
                 ("pyproject.toml", "setup.py", "setup.cfg", "requirements.txt"), False),
     IndexerSpec("go", "scip-go", ("--output", "{out}"), ("go.mod",), False),
     IndexerSpec("ruby", "scip-ruby", ("--index-file", "{out}", "."), ("Gemfile", "*.gemspec"), False, (0, 100)),
@@ -66,7 +67,8 @@ def java_sources(repo: Path) -> list[Path]:
         for entry in entries:
             if entry.is_dir() and not entry.is_symlink() and entry.name not in _SKIP_DIRS:
                 stack.append(entry)
-            elif entry.suffix == ".java" and entry.name != "module-info.java" and entry.is_file():
+            elif (entry.suffix == ".java" and entry.name != "module-info.java" and entry.is_file() and not entry.is_symlink()
+                  and not any(ord(c) < 32 for c in entry.name)):
                 found.append(entry)
     main = [f for f in found if "/src/main/java/" in f.as_posix()]
     return sorted(main or found)
@@ -82,6 +84,8 @@ def run_java(repo: Path, out: Path, plugin_jar: str, aggregator: str, env: dict 
     sources = java_sources(repo)
     if not sources:
         return "no Java sources found"
+    if " " in str(repo) or " " in str(out.parent):
+        return "the path contains spaces, which the compiler plugin's options cannot carry"
     work = out.parent / "java-work"
     shards, classes = work / "shards", work / "classes"
     shards.mkdir(parents=True, exist_ok=True)
@@ -102,7 +106,8 @@ def run_java(repo: Path, out: Path, plugin_jar: str, aggregator: str, env: dict 
 
 
 def _argv(spec: IndexerSpec, binary: str, repo: Path, out: Path) -> list[str]:
-    args = [a.replace("{out}", str(out)).replace("{name}", repo.name or "project") for a in spec.argv]
+    name = re.sub(r"[^A-Za-z0-9._]", "_", repo.name).lstrip("-_.") or "project"
+    args = [a.replace("{out}", str(out)).replace("{name}", name) for a in spec.argv]
     if spec.language == "typescript" and not (repo / "tsconfig.json").exists():
         args.append("--infer-tsconfig")  # a JavaScript project or one without a root tsconfig
     return command_argv(binary, *args, cwd=repo)
@@ -128,7 +133,7 @@ def run_indexers(repo: Path, out_dir: Path, mode: str = "all", timeout: int = DE
         needs = provision.TOOLS[spec.tool].runtime
         try:
             parts = [runtime(r) for r in provision.runtimes_for(needs)]
-            runtime_env = provision.merged_env(*parts) if parts else None
+            runtime_env = provision.child_env(*parts)
             binary = resolve(spec.tool, runtime=runtime_env)
         except provision.ProvisionError as exc:
             notes.append(f"{spec.language} exact analysis unavailable ({exc}); using Aletheore's own call analysis")
@@ -146,7 +151,7 @@ def run_indexers(repo: Path, out_dir: Path, mode: str = "all", timeout: int = DE
                     paths.append(out)
                 continue
             argv = _argv(spec, binary, repo, out)
-            done = runner(argv, cwd=repo, env=runtime_env or None, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, check=False)  # nosec B603 - pinned tool argv
+            done = runner(argv, cwd=repo, env=runtime_env or provision.child_env(), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, check=False)  # nosec B603 - pinned tool argv
         except subprocess.TimeoutExpired:
             notes.append(f"{spec.language} exact analysis timed out after {timeout}s; using Aletheore's own call analysis")
             continue

@@ -87,10 +87,20 @@ def test_config_scip_index_used_when_flag_absent(tmp_path):
     assert "exact_edges" not in section
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        evidence = scan_repository(repo, check_vulnerabilities=False, scan_git_history=False, check_licenses=False, map_endpoints=False, map_schema=False, check_static_analysis=False)
+        evidence = scan_repository(repo, check_vulnerabilities=False, scan_git_history=False, check_licenses=False, map_endpoints=False, map_schema=False, check_static_analysis=False, trust_repo_indexes=True)
     scip = evidence["repository"]["call_graph"]["exact_edges"]
     assert scip["files_covered"] == 2
     assert scip["indexes"][1]["error"]  # the missing one is a note, not a failure
+
+
+def test_config_scip_index_is_ignored_unless_the_user_trusts_the_repository(tmp_path):
+    repo = _repo(tmp_path)
+    _index(repo, "idx.scip")
+    (repo / ".aletheore.json").write_text(json.dumps({"exact_edges": {"index": ["idx.scip"]}}))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        evidence = scan_repository(repo, check_vulnerabilities=False, scan_git_history=False, check_licenses=False, map_endpoints=False, map_schema=False, check_static_analysis=False)
+    assert "exact_edges" not in evidence["repository"]["call_graph"]
 
 
 def test_config_with_wrong_type_falls_back_to_default(tmp_path):
@@ -115,7 +125,7 @@ def test_config_scip_path_outside_the_repository_is_ignored_with_a_warning(tmp_p
     (repo / ".aletheore.json").write_text(json.dumps({"exact_edges": {"index": ["../index.scip", str(outside)]}}))
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        evidence = scan_repository(repo, check_vulnerabilities=False, scan_git_history=False, check_licenses=False, map_endpoints=False, map_schema=False, check_static_analysis=False)
+        evidence = scan_repository(repo, check_vulnerabilities=False, scan_git_history=False, check_licenses=False, map_endpoints=False, map_schema=False, check_static_analysis=False, trust_repo_indexes=True)
     assert "exact_edges" not in evidence["repository"]["call_graph"]
     assert sum("outside the repository" in w for w in evidence["config_warnings"]) == 2
 

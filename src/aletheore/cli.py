@@ -692,6 +692,7 @@ def _scan(
     edit_gitignore: bool = True,
     progress: Callable[[str], None] | None = None,
     scip_paths: list[Path] | None = None,
+    trust_repo_indexes: bool = False,
     scip_auto: bool | None = None,
 ) -> tuple[int, dict, Path]:
     repo = Path(repo_path).resolve()
@@ -730,6 +731,7 @@ def _scan(
             evidence = _scan_repository_with(
                 repo, resolved_vulnerabilities, resolved_git_history, resolved_licenses, resolved_endpoints, resolved_schema,
                 resolved_static_analysis, resolved_bearer, resolved_joern, progress, edit_gitignore, [*(scip_paths or []), *auto_paths],
+                trust_repo_indexes,
             )
     except GitAnalysisError as exc:
         console.print(_markup('[bold red]error:[/bold red] {}', exc))
@@ -779,7 +781,7 @@ def _run_scip_indexers(repo: Path, out_dir: Path, scip_auto: bool | None) -> tup
 
 
 def _scan_repository_with(repo, vulnerabilities, git_history, licenses, endpoints, schema, static_analysis, bearer, joern, progress,
-                          edit_gitignore, scip_paths):
+                          edit_gitignore, scip_paths, trust_repo_indexes=False):
     return scan_repository(
         repo,
         check_vulnerabilities=vulnerabilities,
@@ -793,6 +795,7 @@ def _scan_repository_with(repo, vulnerabilities, git_history, licenses, endpoint
         progress=progress or _make_progress_printer(),
         edit_gitignore=edit_gitignore,
         scip_paths=scip_paths,
+        trust_repo_indexes=trust_repo_indexes,
     )
 
 
@@ -2967,8 +2970,9 @@ def scan(
         None, "--exact-edges/--no-exact-edges",
         help="resolve calls exactly with each language's own tooling. A terminal is asked once to allow downloads and once "
         "per repository to allow analysis that runs the project's build (Rust, C#); with no terminal only "
-        "already-downloaded tools run and no build does. --exact-edges allows everything for this scan, "
-        "--no-exact-edges skips it. exact_edges.mode in .aletheore.json can lower this (safe or off), never raise it",
+        "already-downloaded tools run and no build does. --exact-edges allows everything for this scan "
+        "(downloads, project builds, indexes named in .aletheore.json) whatever the repository's own file says, "
+        "--no-exact-edges skips it. Without it, exact_edges.mode in .aletheore.json can only lower what is allowed",
     ),
     exact_index: Optional[list[Path]] = typer.Option(
         None, "--exact-index",
@@ -3011,6 +3015,7 @@ def scan(
     exit_code, _evidence, _evidence_path = _scan(
         path, check_vulnerabilities, scan_git_history, check_licenses, map_endpoints, map_schema,
         check_static_analysis, check_bearer, check_joern, scip_paths=[p.resolve() for p in exact_index or []],
+        trust_repo_indexes=bool(exact_edges) or bool(os.environ.get("ALETHEORE_TRUST_REPO_INDEXES")),
         scip_auto=exact_edges,
     )
     if exit_code == 0:

@@ -113,3 +113,59 @@ def test_download_override_and_env(monkeypatch):
     monkeypatch.setenv("ALETHEORE_NO_INDEXER_DOWNLOAD", "1")
     assert provision.downloads_allowed() is False
     provision.set_downloads(None)
+
+
+# ---- findings from the safety audit ----
+
+def test_a_saved_yes_is_not_honoured_without_a_terminal(tmp_path):
+    repo = _repo(tmp_path, "Cargo.toml")
+    consent.resolve(repo, None, "all", interactive=True, ask=_asker([True, True]))
+    assert consent.resolve(repo, None, "all", interactive=True, ask=_asker([])).mode == "all"
+    assert consent.resolve(repo, None, "all", interactive=False).mode == "safe"
+
+
+def test_a_saved_yes_is_asked_again_when_the_build_files_change(tmp_path):
+    repo = _repo(tmp_path, "Cargo.toml")
+    consent.resolve(repo, None, "all", interactive=True, ask=_asker([True, True]))
+    (repo / "build.rs").write_text("fn main() { /* new */ }")
+    ask = _asker([False])
+    plan = consent.resolve(repo, None, "all", interactive=True, ask=ask)
+    assert plan.mode == "safe" and len(ask.seen) == 1 and ask.seen[0].startswith("This repository's build files changed")
+    (repo / "build.rs").unlink()  # back to what was approved, but the refusal was recorded
+    assert consent.resolve(repo, None, "all", interactive=True, ask=_asker([True])).mode == "all"
+
+
+def test_a_wrong_shaped_state_file_is_ignored_not_a_crash(tmp_path):
+    consent._state_file().parent.mkdir(parents=True, exist_ok=True)
+    consent._state_file().write_text(json.dumps({"downloads": "yes", "builds": ["x"]}))
+    plan = consent.resolve(_repo(tmp_path, "Cargo.toml"), None, "all", interactive=False)
+    assert plan.mode == "safe"
+
+
+@pytest.mark.skipif(__import__("os").name == "nt", reason="POSIX permissions")
+def test_a_state_file_others_can_write_is_not_believed(tmp_path):
+    import os
+    repo = _repo(tmp_path, "Cargo.toml")
+    consent.resolve(repo, None, "all", interactive=True, ask=_asker([True, True]))
+    os.chmod(consent._state_file(), 0o666)
+    ask = _asker([False, False])
+    assert consent.resolve(repo, None, "all", interactive=True, ask=ask).mode == "safe"
+    assert len(ask.seen) == 2  # both questions asked again
+
+
+def test_the_state_file_is_private(tmp_path):
+    import os
+    import stat
+    consent.resolve(_repo(tmp_path, "go.mod"), None, "all", interactive=True, ask=_asker([True]))
+    if os.name != "nt":
+        assert stat.S_IMODE(consent._state_file().stat().st_mode) == 0o600
+
+
+def test_child_processes_do_not_inherit_secrets(monkeypatch):
+    monkeypatch.setenv("GITHUB_TOKEN", "ghs_secret")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "x")
+    monkeypatch.setenv("LC_ALL", "C")
+    env = provision.child_env({"PATH": "/runtime/bin", "JAVA_HOME": "/runtime"})
+    assert "GITHUB_TOKEN" not in env and "AWS_SECRET_ACCESS_KEY" not in env
+    assert env["PATH"].startswith("/runtime/bin") and env["JAVA_HOME"] == "/runtime" and env["LC_ALL"] == "C"
+    assert env["GOTOOLCHAIN"] == "local" and env["npm_config_ignore_scripts"] == "true"

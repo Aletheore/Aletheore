@@ -13,6 +13,11 @@ ROLE_DEFINITION = 0x1
 ROLE_IMPORT = 0x2
 
 
+MAX_DOCUMENTS = 200_000
+MAX_OCCURRENCES = 5_000_000   # an index is repository-controlled input; these bound what decoding it can allocate
+MAX_SYMBOLS = 2_000_000
+
+
 class ScipError(Exception):
     """The bytes are not a readable SCIP index."""
 
@@ -191,14 +196,21 @@ def _symbol_info(data: bytes) -> SymbolInfo:
     return SymbolInfo(symbol, kind, rels, display)
 
 
-def _document(data: bytes) -> Document:
+def _document(data: bytes, budget: list[int]) -> Document:
+    """`budget` is [occurrences left, symbols left] for the whole index."""
     d = Document("")
     for number, _w, value in _fields(data):
         if number == 1:
             d.path = _text(value)
         elif number == 2:
+            budget[0] -= 1
+            if budget[0] < 0:
+                raise ScipError("index has too many occurrences")
             d.occurrences.append(_occurrence(value))
         elif number == 3:
+            budget[1] -= 1
+            if budget[1] < 0:
+                raise ScipError("index has too many symbols")
             d.symbols.append(_symbol_info(value))
         elif number == 4:
             d.language = _text(value)
@@ -209,6 +221,7 @@ def _document(data: bytes) -> Document:
 
 def read_index_bytes(data: bytes) -> ScipIndex:
     index = ScipIndex()
+    budget = [MAX_OCCURRENCES, MAX_SYMBOLS]
     try:
         for number, _w, value in _fields(data):
             if number == 1:
@@ -222,8 +235,13 @@ def read_index_bytes(data: bytes) -> ScipIndex:
                     elif n2 == 3:
                         index.project_root = _text(v2)
             elif number == 2:
-                index.documents.append(_document(value))
+                if len(index.documents) >= MAX_DOCUMENTS:
+                    raise ScipError("index has too many documents")
+                index.documents.append(_document(value, budget))
             elif number == 3:
+                budget[1] -= 1
+                if budget[1] < 0:
+                    raise ScipError("index has too many symbols")
                 index.external_symbols.append(_symbol_info(value))
     except ScipError:
         raise

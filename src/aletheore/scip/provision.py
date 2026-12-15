@@ -115,6 +115,45 @@ def cache_root() -> Path:
     return Path(os.environ.get("ALETHEORE_INDEXER_DIR") or Path.home() / ".aletheore" / "indexers")
 
 
+def _check_cache_dir(root: Path) -> None:
+    """Refuse to run anything from a cache folder another user could have written to: whoever can write there gets to
+    run code on the next scan (a restored CI cache is the realistic route)."""
+    if os.name == "nt" or not root.exists():
+        return
+    st = root.stat()
+    if st.st_uid != os.getuid() or st.st_mode & 0o022:
+        raise ProvisionError("the tool cache folder is not private to this user (owned by someone else or writable by "
+                             "others); not running anything from it")
+
+
+_SAFE_ENV = {"PATH", "HOME", "USER", "LOGNAME", "LANG", "LANGUAGE", "TERM", "TMPDIR", "TEMP", "TMP", "SHELL", "SYSTEMROOT",
+             "SYSTEMDRIVE", "COMSPEC", "PATHEXT", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "HOMEDRIVE", "HOMEPATH", "PROGRAMFILES",
+             "PROGRAMFILES(X86)", "PROGRAMDATA", "WINDIR", "SSL_CERT_FILE", "SSL_CERT_DIR", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY",
+             "http_proxy", "https_proxy", "no_proxy", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR",
+             "CARGO_HOME", "RUSTUP_HOME", "GOPATH", "GOCACHE", "GOMODCACHE", "NUGET_PACKAGES", "DOTNET_ROOT"}
+# Applied on top: a repository's go.mod must not make a scan download a toolchain, and no package script may run.
+_HARDENED_ENV = {"GOTOOLCHAIN": "local", "npm_config_ignore_scripts": "true", "DOTNET_CLI_TELEMETRY_OPTOUT": "1"}
+
+
+def child_env(*parts: dict | None) -> dict:
+    """The environment a tool or build runs in: the few variables a toolchain needs, never the caller's tokens and keys
+    (GITHUB_TOKEN, cloud credentials, API keys). Each runtime's PATH entries go first and its other variables are set."""
+    env = {k: v for k, v in os.environ.items() if k in _SAFE_ENV or k.startswith("LC_")}
+    env.update(_HARDENED_ENV)
+    paths = []
+    for part in parts:
+        if not part:
+            continue
+        for key, value in part.items():
+            if key == "PATH":
+                paths.append(value)
+            else:
+                env[key] = value
+    if paths:
+        env["PATH"] = os.pathsep.join([*paths, env.get("PATH", "")])
+    return env
+
+
 _downloads_override: bool | None = None
 
 
@@ -148,7 +187,7 @@ def _digest(path: Path, expected: str) -> str:
 
 
 def _run(argv: list[str], cwd: Path, timeout: int = 900, env: dict | None = None) -> None:
-    done = subprocess.run(argv, cwd=cwd, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, check=False)  # nosec B603
+    done = subprocess.run(argv, cwd=cwd, env=env if env is not None else child_env(), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, check=False)  # nosec B603
     if done.returncode != 0:
         raise ProvisionError(f"install step failed (exit {done.returncode})")
 
@@ -170,18 +209,32 @@ def _entry(tool: Tool) -> Path:
     return base / tool.name
 
 
+def _entry_verified(tool: Tool, entry: Path) -> bool:
+    """A single-file tool is run only if its bytes still hash to what was installed. Folder installs (npm, nuget) rely on
+    the private cache folder instead."""
+    if tool.kind in ("npm", "nuget"):
+        return True
+    sidecar = entry.parent / f"{tool.name}.sha256"
+    try:
+        return sidecar.read_text(encoding="utf-8").strip() == _digest(entry, "0" * 64)
+    except OSError:
+        return False
+
+
 def ensure(name: str, fetch=_fetch, run=_run, runtime=None) -> str:
     """Path of the pinned tool, downloading and verifying it first if it is not cached. Raises ProvisionError.
 
     `runtime` is the full environment (managed runtimes first on PATH) the install step runs in."""
     tool = TOOLS[name]
     entry = _entry(tool)
-    if entry.is_file():
+    _check_cache_dir(cache_root())
+    if entry.is_file() and _entry_verified(tool, entry):
         return str(entry)
     if not downloads_allowed():
         raise ProvisionError("not downloaded yet and downloads are switched off (ALETHEORE_NO_INDEXER_DOWNLOAD)")
     root = cache_root()
-    root.mkdir(parents=True, exist_ok=True)
+    root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    _check_cache_dir(root)
     staging = Path(tempfile.mkdtemp(prefix=f".{tool.name}-", dir=root))
     try:
         if tool.kind == "npm":
@@ -222,10 +275,16 @@ def ensure(name: str, fetch=_fetch, run=_run, runtime=None) -> str:
                      "--add-source", str(src_dir)], staging, env=runtime)
                 built = staging / "bin" / tool.name
             _make_executable(built)
+            (staging / f"{tool.name}.sha256").write_text(_digest(built, "0" * 64), encoding="utf-8")
         final = tool_dir(tool)
-        if final.exists():
-            shutil.rmtree(final)
-        staging.rename(final)
+        if not (final.exists() and entry.is_file() and _entry_verified(tool, entry)):
+            if final.exists():
+                shutil.rmtree(final)
+            try:
+                staging.rename(final)
+            except OSError:  # another scan installed it first: use theirs if it checks out
+                if not (entry.is_file() and _entry_verified(tool, entry)):
+                    raise
         return str(_entry(tool))
     except ProvisionError:
         raise
@@ -295,10 +354,12 @@ def ensure_runtime(name: str, fetch=_fetch, run=_run) -> dict:
         raise ProvisionError(f"no pinned {name} runtime for {platform_key()}")
     final = cache_root() / f"runtime-{name}-{pin['version'].replace('+', '_')}"
     marker = final / ".ready"
+    _check_cache_dir(cache_root())
     if not marker.is_file():
         if not downloads_allowed():
             raise ProvisionError(f"{name} runtime not downloaded yet and downloads are switched off (ALETHEORE_NO_INDEXER_DOWNLOAD)")
-        cache_root().mkdir(parents=True, exist_ok=True)
+        cache_root().mkdir(parents=True, exist_ok=True, mode=0o700)
+        _check_cache_dir(cache_root())
         staging = Path(tempfile.mkdtemp(prefix=f".runtime-{name}-", dir=cache_root()))
         try:
             blob = staging / "download"
@@ -327,9 +388,10 @@ def ensure_runtime(name: str, fetch=_fetch, run=_run) -> dict:
                 shutil.rmtree(unpacked)
                 unpacked = prefix
             (unpacked / ".ready").write_text(pin["version"], encoding="utf-8")
-            if final.exists():
-                shutil.rmtree(final)
-            unpacked.rename(final)
+            if not marker.is_file():  # another scan may have finished first: keep theirs
+                if final.exists():
+                    shutil.rmtree(final)
+                unpacked.rename(final)
         except ProvisionError:
             raise
         except Exception as exc:  # noqa: BLE001 - network, disk and archive errors mean "unavailable", never a crash
@@ -349,17 +411,5 @@ def runtimes_for(runtime: str | None) -> tuple[str, ...]:
 
 
 def merged_env(*parts: dict | None) -> dict:
-    """os.environ with each runtime's PATH entries put first and its other variables set."""
-    env = dict(os.environ)
-    paths = []
-    for part in parts:
-        if not part:
-            continue
-        for key, value in part.items():
-            if key == "PATH":
-                paths.append(value)
-            else:
-                env[key] = value
-    if paths:
-        env["PATH"] = os.pathsep.join([*paths, env.get("PATH", "")])
-    return env
+    """Kept for callers: see child_env."""
+    return child_env(*parts)

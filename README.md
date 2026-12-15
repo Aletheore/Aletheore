@@ -436,7 +436,8 @@ call analysis everywhere else. Edges resolved this way are marked `exact` in the
   already downloaded and never runs a project build.
 - **`--exact-edges`** allows downloads and builds for one scan. `--no-exact-edges` skips it;
   `ALETHEORE_NO_EXACT_EDGES=1` switches it off everywhere. `exact_edges.mode` in `.aletheore.json` (`"safe"` or `"off"`)
-  can lower what is allowed, but a repository cannot raise it.
+  can lower what is allowed, but a repository cannot raise it. Indexes named in `.aletheore.json` are read only with
+  `--exact-edges` (or `ALETHEORE_TRUST_REPO_INDEXES=1`), because a repository could otherwise plant exact edges.
 - **`--exact-index FILE`** (or `exact_edges.index` in `.aletheore.json`, paths inside the repo) reads a prebuilt index
   you made yourself.
 

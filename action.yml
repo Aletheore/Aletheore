@@ -81,12 +81,18 @@ runs:
       # workflow run), not this action's own trusted content.
       env:
         ALETHEORE_DISABLE_LOCAL_SCAN_CACHE: "1"
+        # Exact edges download tools and can run a project's build, and an index named in the checkout's own
+        # .aletheore.json would be trusted: none of that belongs on an external checkout.
+        ALETHEORE_NO_EXACT_EDGES: "1"
       run: aletheore scan aletheore-base
 
     - name: Scan head
       shell: bash
       env:
         ALETHEORE_DISABLE_LOCAL_SCAN_CACHE: "1"
+        # Exact edges download tools and can run a project's build, and an index named in the checkout's own
+        # .aletheore.json would be trusted: none of that belongs on an external checkout.
+        ALETHEORE_NO_EXACT_EDGES: "1"
       run: aletheore scan aletheore-head
 
     - name: Diff

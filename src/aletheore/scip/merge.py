@@ -46,7 +46,12 @@ def merge_scip(graph: CallGraph, repo: Path, index_paths: list[Path]) -> dict | 
         entry["rejected"] = [{"path": r.path, "reason": r.reason} for r in rejected]
         entry["stale"] = stale
         entry["files"] = len(accepted)
-        result = convert_index(index, repo, accepted)
+        try:
+            result = convert_index(index, repo, accepted)
+        except ScipError as exc:
+            entry["error"] = str(exc)
+            entry["files"] = 0
+            continue
         merged, entry["replaced"], entry["kept"] = _merge_sites(graph.edges, result, accepted)
         graph.edges = merged
         entry["edges"] = sum(1 for e in merged if e.confidence == "exact" and e.caller_file in accepted)

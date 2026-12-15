@@ -27,6 +27,7 @@ def _no_real_exact_edge_tools(tmp_path, monkeypatch):
     monkeypatch.setenv("ALETHEORE_NO_EXACT_EDGES", "1")
     monkeypatch.setenv("ALETHEORE_NO_INDEXER_DOWNLOAD", "1")
     monkeypatch.setenv("ALETHEORE_INDEXER_DIR", str(tmp_path / "indexer-cache"))
+    monkeypatch.setenv("ALETHEORE_CONSENT_FILE", str(tmp_path / "consent" / "exact-edges-consent.json"))
 
 
 @pytest.fixture(autouse=True)

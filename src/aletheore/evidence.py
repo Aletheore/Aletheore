@@ -595,6 +595,7 @@ def scan_repository(
     map_call_edges: bool = True,
     # SCIP index files (from --scip); `.aletheore.json` scip.index entries are added to them. Used only when map_call_edges.
     scip_paths: list[Path] | None = None,
+    trust_repo_indexes: bool = False,
     # Why a caller-supplied reason rather than a fixed literal: this section
     # is skipped for two unrelated causes - an explicit --no-map-schema, or
     # an installation without the entitlement - and a reader who sees
@@ -827,7 +828,9 @@ def scan_repository(
         try:
             from aletheore.call_edges.store import map_call_graph
 
-            all_scip = [Path(p) for p in (scip_paths or [])] + config_scip_paths(repo_path)[0]
+            # an index named by the scanned repository's own .aletheore.json is attacker-controlled input (every edge in it
+            # would be marked exact), so it is read only when the user's own scan asks for it
+            all_scip = [Path(p) for p in (scip_paths or [])] + (config_scip_paths(repo_path)[0] if trust_repo_indexes else [])
             call_graph_data = map_call_graph(repo_path, ignored_paths, all_scip or None)
         except Exception:  # noqa: BLE001 - an evidence extra must never fail the scan
             call_graph_data = {"checked": False, "reason": "call edge extraction failed"}
