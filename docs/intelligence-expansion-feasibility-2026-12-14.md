@@ -199,6 +199,8 @@ because import, scope, and runtime configuration binding are not established; li
 URL origins are discarded. Known bases are composed through common interpolated URL strings in Python, Ruby, Swift,
 Kotlin and C#; common property accessors such as `getProperty`, `getString` and `GetValue` resolve by key. Unknown
 interpolation expressions are retained only as path parameters.
+Axios instances also compose `baseURL` from a unique local config object and recognized settings reads; reassigned,
+spread, computed, or conflicting configuration remains unresolved.
 This is extension parity, not a claim that every client library, wrapper or framework is recognized.
 Focused checks cover all adapters, AsyncAPI 2.x/3.x extraction and local references, contract-to-code matching, cross-repo
 HTTP, WebSocket, gRPC, GraphQL and event candidates, catalog edges, ambiguity and AIR schema compatibility. The main

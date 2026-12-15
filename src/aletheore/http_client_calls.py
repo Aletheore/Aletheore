@@ -799,7 +799,7 @@ def _client_bindings(root, source, external_constants=None):
     supported = {'axios', 'got', 'ky', 'superagent'}
     imports = {module: ({module} if module == 'axios' else set()) for module in supported}
     nodes = [root]
-    declarations = []
+    declarations, object_configs = [], {}
     while nodes:
         node = nodes.pop()
         nodes.extend(node.named_children)
@@ -816,6 +816,8 @@ def _client_bindings(root, source, external_constants=None):
         elif node.type == 'variable_declarator':
             declarations.append(node)
             name, value = node.child_by_field_name('name'), node.child_by_field_name('value')
+            if name and name.type == 'identifier' and value and value.type == 'object':
+                object_configs.setdefault(_text(name, source), []).append(value)
             if name and name.type == 'identifier' and value and value.type == 'call_expression':
                 if _text(value.child_by_field_name('function'), source) == 'require':
                     args = value.child_by_field_name('arguments')
@@ -833,8 +835,11 @@ def _client_bindings(root, source, external_constants=None):
             continue
         args = value.child_by_field_name('arguments')
         config = args.named_children[0] if args and args.named_children else None
+        if config is not None and config.type == 'identifier':
+            candidates = object_configs.get(_text(config, source), [])
+            config = candidates[0] if len(candidates) == 1 else None
         if config is None:
-            base = ''
+            base = '' if not args or not args.named_children else None
         elif config.type != 'object':
             base = None
         else:
@@ -845,7 +850,7 @@ def _client_bindings(root, source, external_constants=None):
                 base = None
             else:
                 field = _object_value(config, source, 'baseURL')
-                base = (_literal(field, source) or (external_constants or {}).get(_text(field, source))) if field else ''
+                base = _resolve_url(field, source, {}, constants=external_constants)[0] if field else ''
         clients[_text(name, source)] = base
     return clients
 

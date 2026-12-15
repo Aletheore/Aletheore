@@ -5,6 +5,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Improved: Resolve Axios `baseURL` through a unique local config object and structured-config accessors, then compose it with request paths.
 - Fixed: Keep GraphQL schema definition blocks out of client-operation extraction while preserving operation documents and fragment expansion.
 - Improved: Resolve URL config keys passed to common accessors such as `getProperty`, `getString`, and `GetValue` across supported languages, including Go configuration libraries.
 - Improved: Resolve known base settings inside Python, Ruby, Swift, Kotlin and C# interpolated request URLs while retaining unknown path expressions as route parameters.
