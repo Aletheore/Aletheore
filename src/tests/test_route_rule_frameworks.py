@@ -1658,8 +1658,15 @@ class UserController extends BaseController
 {
     public function list() {}
 }
+
+#[AutoController(prefix: 'plain')]
+class PlainController implements \Countable
+{
+    public function show() {}
+}
 """)
     eps = {e["path"]: e for e in map_api_endpoints(tmp_path)["endpoints"] if e["framework"] == "hyperf"}
+    assert "parent" not in (eps["/plain/show"]["note"] or "")  # `implements` is not a parent class
     assert eps["/b"]["handler"] == "App\\Controller\\B@c"
     assert eps["/odd"]["handler"] == "[$controller,'c']"
     assert "parent" in eps["/user/list"]["note"]
