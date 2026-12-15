@@ -15,6 +15,7 @@ from urllib.parse import unquote, urlsplit
 _NAME = re.compile(r"^(openapi|swagger)[\w.\-]*\.(jsonc?|ya?ml)$", re.I)
 _METHODS = ("get", "put", "post", "delete", "options", "head", "patch", "trace")
 _MAX_BYTES = 4_000_000
+_MAX_ENTRIES = 20_000
 
 
 def is_contract_file(file_name: str) -> bool:
@@ -149,6 +150,8 @@ def extract_openapi_routes(text: str, rel_path: str, loader=None) -> list[dict]:
         return []
     entries: list[dict] = []
     for path, item in document["paths"].items():
+        if len(entries) >= _MAX_ENTRIES:  # a 4 MB document of aliases can name millions of operations
+            break
         if not isinstance(path, str) or not isinstance(item, dict) or not path.startswith("/"):
             continue
         item, unresolved_ref, references = _local_path_item(document, item, rel_path, loader)

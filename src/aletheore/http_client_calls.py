@@ -249,9 +249,14 @@ def _text(node, source):
     return source[node.start_byte:node.end_byte].decode('utf-8', 'replace') if node else ''
 
 
+_MAX_UP = 400  # enclosing nodes examined per call site; real code nests far less, hostile code can nest without end
+
+
 def _symbol(node, source):
     parent = node.parent
-    while parent:
+    hops = 0
+    while parent and hops < _MAX_UP:
+        hops += 1
         if parent.type in {'arrow_function', 'function_expression'} and parent.parent and parent.parent.type == 'variable_declarator':
             name = parent.parent.child_by_field_name('name')
             if name and name.type == 'identifier':
@@ -300,9 +305,11 @@ def _literal(node, source):
 
 def _class_fields(node):
     parent = node.parent
-    while parent is not None and parent.type not in {'class_declaration', 'class'}:
+    hops = 0
+    while parent is not None and parent.type not in {'class_declaration', 'class'} and hops < _MAX_UP:
         parent = parent.parent
-    if parent is None:
+        hops += 1
+    if parent is None or parent.type not in {'class_declaration', 'class'}:
         return {}
     body = parent.child_by_field_name('body')
     fields = {}
@@ -741,7 +748,9 @@ def _unwrap(node):
 def _rtk_base(node, source):
     """A literal fetchBaseQuery baseUrl in the enclosing createApi call, if visible."""
     current = node.parent
-    while current:
+    hops = 0
+    while current and hops < _MAX_UP:
+        hops += 1
         if current.type == 'call_expression' and _text(current.child_by_field_name('function'), source) == 'createApi':
             args = current.child_by_field_name('arguments')
             config = args.named_children[0] if args and args.named_children else None
