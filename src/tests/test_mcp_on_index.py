@@ -60,3 +60,26 @@ async def test_aletheore_explain_lists_definitions_for_an_ambiguous_name_and_say
     default_code_graph_path(repo).unlink()
     gone = tool_result_body(await server.call_tool("aletheore_explain", {"symbol": "a.py:g"}))["result"]
     assert "aletheore scan" in gone["error"]
+
+
+@pytest.mark.asyncio
+async def test_aletheore_explain_says_when_the_index_is_older_than_the_last_scan(tmp_path):
+    repo = _scanned(tmp_path)
+    air = json.loads((repo / ".aletheore" / "air.json").read_text())
+    air["scanned_at"] = "2099-01-01T00:00:00+00:00"  # a later scan whose index refresh did not happen
+    (repo / ".aletheore" / "air.json").write_text(json.dumps(air))
+    server = build_server(repo)
+    body = tool_result_body(await server.call_tool("aletheore_explain", {"symbol": "a.py:g"}))["result"]
+    assert body["stale"] is True and "older" in body["stale_reason"]
+
+
+@pytest.mark.asyncio
+async def test_aletheore_explain_on_an_empty_index_says_to_scan(tmp_path):
+    repo = _scanned(tmp_path)
+    import sqlite3
+    c = sqlite3.connect(default_code_graph_path(repo))
+    c.execute("DELETE FROM code_meta WHERE key NOT IN ('schema_version')")
+    c.commit(); c.close()
+    server = build_server(repo)
+    body = tool_result_body(await server.call_tool("aletheore_explain", {"symbol": "a.py:g"}))["result"]
+    assert "aletheore scan" in body["error"]
