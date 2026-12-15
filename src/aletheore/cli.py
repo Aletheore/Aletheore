@@ -3584,12 +3584,18 @@ def tests_for(
     )
 )
 def usages(
-    symbol: str = typer.Argument(..., help="function or class name exactly as it appears in the scan"),
+    symbol: str = typer.Argument(
+        ..., help="function or class name as it appears in the scan; FILE:NAME or Class.method picks one definition"
+    ),
     path: str = typer.Argument(".", help="repository path"),
     exclude: list[str] = typer.Option(
         [], "--exclude", help="leave out hits under a directory with this exact name, or in this exact file name; repeatable"
     ),
     under: list[str] = typer.Option([], "--under", help="only show hits below this directory; repeatable"),
+    resolved_only: bool = typer.Option(
+        False, "--resolved-only",
+        help="list only the call sites the call graph resolved, not the textual matches (a definition the call graph cannot answer keeps its textual matches)",
+    ),
     as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON instead of the text report"),
     path_option: Optional[str] = _PATH_OPTION,
 ) -> None:
@@ -3602,7 +3608,7 @@ def usages(
         if as_json:
             typer.echo(json.dumps(usages_data(evidence, repo, symbol, exclude, under), ensure_ascii=False))
         else:
-            print(usages_report(evidence, repo, symbol, exclude, under))
+            print(usages_report(evidence, repo, symbol, exclude, under, resolved_only))
     except UsagesError as exc:
         print(f"error: {exc}", file=sys.stderr)
         raise typer.Exit(code=1)
@@ -3782,9 +3788,21 @@ def dashboard(
     path_option: Optional[str] = _PATH_OPTION,
     yes: bool = _YES_OPTION,
     port: int = typer.Option(8420, "--port", help="port to serve the dashboard on"),
+    export: Optional[str] = typer.Option(None, "--export", help="write the architecture map to one standalone HTML file instead of serving it"),
+    no_source: bool = typer.Option(False, "--no-source", help="with --export, leave the code out so the file is safe to share"),
 ) -> None:
     path = _resolve_path(path, path_option)
     _checked_dir(path)
+    if export:
+        from aletheore.map_export import export_html
+
+        try:
+            written = export_html(Path(path).resolve(), Path(export), include_source=not no_source)
+        except RuntimeError as exc:
+            console.print(_markup("[bold red]error:[/bold red] {}", str(exc)))
+            raise typer.Exit(code=1)
+        console.print(_markup("Wrote {} ({} KB). Open it in any browser; it needs no server.", str(written), written.stat().st_size // 1024))
+        raise typer.Exit(code=0)
     _workspace_guard(path, yes)
     raise typer.Exit(code=_dashboard(path, port))
 

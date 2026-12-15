@@ -138,3 +138,83 @@ def test_ignored_paths_are_scoped_to_one_build_and_restored_afterwards(tmp_path)
     graph = build_call_graph(tmp_path, ["python"], ignored_paths=["skip/"])
     assert {e.caller_file for e in graph.edges} == {"keep.py"}
     assert model.IGNORED_PATHS.get() is None
+
+
+def test_calls_in_parameter_defaults_and_annotations_are_edges(tmp_path):
+    import pathlib
+    from aletheore.call_edges import build_call_graph
+    for k, v in {
+        "typer/__init__.py": "from .params import Argument as Argument\n",
+        "typer/params.py": "def Argument(*a, **k): pass\n",
+        "docs/t.py": "import typer\nfrom typing import Annotated\n\ndef main(name: Annotated[str, typer.Argument()] = typer.Argument('x'), k=typer.Argument(1)):\n    pass\n",
+    }.items():
+        p = pathlib.Path(tmp_path) / k
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(v)
+    g = build_call_graph(tmp_path, ["python"])
+    assert [(e.caller, e.callee) for e in g.edges] == [("main", "Argument")] * 3
+
+
+def test_calling_a_constructor_given_callable_attribute_links_to_its_assignment(tmp_path):
+    from aletheore.call_edges import build_call_graph
+    (tmp_path / "i.py").write_text("class Impl:\n    def __init__(self, function, n):\n        self.function = function\n        self.n = n\n")
+    (tmp_path / "m.py").write_text("from i import Impl\n\ndef run(hook_impl: Impl, x):\n    return hook_impl.function(x)\n")
+    g = build_call_graph(tmp_path, ["python"])
+    assert [(e.callee, e.callee_line) for e in g.edges] == [("Impl.function", 3)]
+
+
+def test_loop_variables_take_the_element_class_of_an_annotated_iterable(tmp_path):
+    from aletheore.call_edges import build_call_graph
+    (tmp_path / "c.py").write_text(
+        "class Impl:\n    def run(self):\n        pass\n\n\nclass Mgr:\n    items: list[Impl]\n\n    def impls(self) -> list[Impl]:\n        return []\n"
+    )
+    (tmp_path / "m.py").write_text(
+        "from typing import Sequence\nfrom c import Impl, Mgr\n\n\ndef a(xs: Sequence[Impl]):\n    for i in reversed(xs):\n        i.run()\n\n\n"
+        "def b(m: Mgr):\n    hs = m.impls()\n    for h in hs:\n        h.run()\n    for j in m.items:\n        j.run()\n"
+    )
+    g = build_call_graph(tmp_path, ["python"])
+    assert sorted(e.line for e in g.edges if e.callee == "Impl.run") == [7, 13, 15]
+
+
+# ---- module-level calls: caller "<module>" (same convention the TypeScript extractor already uses) ----
+
+def test_module_level_call_gets_a_module_caller(tmp_path):
+    g = _graph(tmp_path, {"a.py": "def helper():\n    return 1\n", "b.py": "from a import helper\nhelper()\n"})
+    assert ("<module>", "a.py", "helper", "resolved") in _pairs(g)
+
+
+def test_main_guard_call_is_a_module_call(tmp_path):
+    g = _graph(tmp_path, {"a.py": "def main():\n    pass\n\n\nif __name__ == '__main__':\n    main()\n"})
+    assert ("<module>", "a.py", "main", "resolved") in _pairs(g)
+
+
+def test_decorator_call_on_a_module_variable_resolves_to_the_method(tmp_path):
+    g = _graph(tmp_path, {
+        "m.py": "class App:\n    def get(self, path):\n        return lambda f: f\n\n\napp = App()\n\n\n@app.get('/')\ndef index():\n    pass\n",
+    })
+    assert any(e.caller == "<module>" and e.callee == "App.get" for e in g.edges)
+
+
+def test_class_body_call_belongs_to_the_module(tmp_path):
+    g = _graph(tmp_path, {"a.py": "def helper():\n    return 1\n", "b.py": "from a import helper\n\n\nclass K:\n    x = helper()\n"})
+    assert ("<module>", "a.py", "helper", "resolved") in _pairs(g)
+
+
+def test_a_rebound_module_name_is_not_linked(tmp_path):
+    g = _graph(tmp_path, {"a.py": "def helper():\n    return 1\n", "b.py": "from a import helper\nhelper = None\nhelper()\n"})
+    assert not g.edges
+
+
+def test_a_function_defined_in_the_same_module_resolves_from_module_level(tmp_path):
+    g = _graph(tmp_path, {"m.py": "def a():\n    pass\n\n\na()\n"})
+    assert ("<module>", "m.py", "a", "resolved") in _pairs(g)
+
+
+def test_function_bodies_keep_their_own_caller(tmp_path):
+    g = _graph(tmp_path, {"a.py": "def helper():\n    return 1\n", "b.py": "from a import helper\n\n\ndef run():\n    helper()\n\n\nhelper()\n"})
+    assert {("run", "a.py", "helper", "resolved"), ("<module>", "a.py", "helper", "resolved")} <= _pairs(g)
+
+
+def test_module_level_call_sites_are_counted(tmp_path):
+    g = _graph(tmp_path, {"a.py": "def helper():\n    return 1\n", "b.py": "from a import helper\nhelper()\nhelper()\nmystery()\n"})
+    assert g.call_sites == 3 and g.unresolved + g.external == 1

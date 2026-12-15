@@ -30,7 +30,9 @@ def test_c_function_pointers_macros_and_conditional_definitions_are_not_linked(t
         "a.c": "#define MAC(x) real(x)\nint real(int x) { return x; }\nint f(int (*real2)(int)) { return real2(1) + MAC(2); }\n"
                "#ifdef X\nstatic int g(void) { return 1; }\n#else\nstatic int g(void) { return 2; }\n#endif\nint h(void) { return g(); }\n",
     })
-    assert not any(e.caller in ("f", "h") for e in g.edges)
+    # a function-pointer call and a conditionally defined function are not linked; the macro call is, through its body
+    assert not any(e.caller == "h" for e in g.edges)
+    assert [(e.callee, e.confidence) for e in g.edges if e.caller == "f"] == [("real", "inferred")]
 
 
 def test_cpp_methods_namespaces_and_declared_receivers(tmp_path):
@@ -68,3 +70,64 @@ def test_c_include_cycle_does_not_hide_a_static_helper_from_its_includer(tmp_pat
     pairs = _pairs(g)
     assert ("second", "helper", "c.h") in pairs
     assert ("second", "helper", "other.c") not in pairs
+
+
+def test_a_macro_the_repository_defines_as_decoration_does_not_hide_a_cpp_definition(tmp_path):
+    g = _graph(tmp_path, "cpp", {
+        "App.hpp": "#pragma once\n#define APP_INLINE inline\n#define APP_NODISCARD [[nodiscard]]\nclass App {\n public:\n  APP_NODISCARD App *par() noexcept;\n  bool remove_option(int o);\n  void foo();\n};\n",
+        "App_inl.hpp": "APP_INLINE void App::foo() {\n  remove_option(1);\n  par();\n}\nAPP_INLINE bool App::remove_option(int o) { return true; }\nAPP_INLINE App *App::par() noexcept { return this; }\n",
+    })
+    assert {(e.caller, e.callee) for e in g.edges} == {("App::foo", "App::remove_option"), ("App::foo", "App::par")}
+
+
+def test_a_c_export_macro_defined_two_ways_is_still_decoration(tmp_path):
+    g = _graph(tmp_path, "c", {
+        "zconf.h": "#ifdef WIN\n#  define ZEXPORT WINAPI\n#else\n#  define ZEXPORT\n#endif\n#define ZEXTERN extern\n",
+        "z.h": "ZEXTERN int ZEXPORT helper(int x);\n",
+        "z.c": "int ZEXPORT helper(int x) {\n    return x;\n}\n",
+        "use.c": "int run(void) {\n    return helper(1);\n}\n",
+    })
+    assert {(e.caller, e.callee, e.callee_file) for e in g.edges} == {("run", "helper", "z.c")}
+
+
+def test_a_macro_with_a_real_value_is_not_blanked(tmp_path):
+    g = _graph(tmp_path, "c", {
+        "a.c": "#define LIMIT 10\nint cap(int x) {\n    return x;\n}\nint run(void) {\n    return cap(LIMIT);\n}\n",
+    })
+    assert {(e.caller, e.callee) for e in g.edges} == {("run", "cap")}
+
+
+def test_a_preprocessor_conditional_in_the_middle_of_an_expression_keeps_the_function(tmp_path):
+    g = _graph(tmp_path, "c", {
+        "a.c": "int helper(int x) {\n    return x;\n}\nint run(int w) {\n    int status =\n#ifdef GZIP\n        w == 2 ? 3 :\n#endif\n        4;\n    return helper(status);\n}\n",
+    })
+    assert {(e.caller, e.callee) for e in g.edges} == {("run", "helper")}
+
+
+def test_cpp_function_like_macro_calls_link_to_the_functions_in_the_body(tmp_path):
+    g = _graph(tmp_path, "cpp", {"a.cpp": "#define MAC(x) real(x)\nint real(int x) { return x; }\nint f() { return MAC(2); }\n"})
+    assert [(e.caller, e.callee, e.confidence) for e in g.edges] == [("f", "real", "inferred")]
+
+
+def test_cpp_smart_pointer_params_range_for_and_local_lambdas(tmp_path):
+    src = (
+        "#include <memory>\n#include <vector>\n"
+        "struct D { int hash() const { return 1; } };\n"
+        "int f(std::shared_ptr<D> d, std::vector<D>& vs) {\n"
+        "  auto is_space = [](int x) -> bool { return true; };\n"
+        "  if (is_space(3)) {}\n"
+        "  d->hash();\n"
+        "  for (auto& kv : vs) { kv.hash(); }\n"
+        "  return 0;\n}\n"
+    )
+    g = _graph(tmp_path, "cpp", {"a.cpp": src})
+    assert sorted((e.callee, e.line) for e in g.edges) == [("D::hash", 7), ("D::hash", 8), ("is_space", 6)]
+
+
+def test_cpp_namespace_qualified_static_call_and_out_of_line_defs_in_earlier_file(tmp_path):
+    g = _graph(tmp_path, "cpp", {
+        "a-inl.h": "#include \"b.h\"\nnamespace sp { namespace d {\nR &R::instance() { static R r; return r; }\nvoid R::sd() {}\n} }\n",
+        "b.h": "namespace sp { namespace d {\nclass R { public: static R &instance(); void sd(); };\n} }\n",
+        "m.cpp": "#include \"b.h\"\nnamespace sp { void s() { d::R::instance().sd(); } }\n",
+    })
+    assert sorted((e.callee, e.callee_file, e.callee_line) for e in g.edges) == [("R::instance", "a-inl.h", 3), ("R::sd", "a-inl.h", 4)]

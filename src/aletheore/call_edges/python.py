@@ -1,6 +1,8 @@
 """Python call-edge extraction: scoping + imports + `self`, no name-only guesses."""
 from __future__ import annotations
 
+import re
+
 import builtins
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -32,11 +34,16 @@ def _text(source: bytes, node: Node) -> str:
     return source[node.start_byte:node.end_byte].decode(errors="ignore")
 
 
+_SEQUENCES = {"list", "List", "Sequence", "Iterable", "Iterator", "Collection", "set", "Set", "frozenset", "FrozenSet", "tuple", "Tuple", "deque", "Deque", "MutableSequence", "AbstractSet", "MutableSet", "Generator", "AsyncIterator", "AsyncIterable"}
+_CONTAINERS = _SEQUENCES | {"dict", "Dict", "Mapping", "MutableMapping", "Optional", "Union", "Callable", "type", "Type", "ClassVar", "Final", "Annotated", "Literal", "Awaitable", "Coroutine"}
+
+
 @dataclass
 class _Class:
     name: str
     methods: set[str] = field(default_factory=set)
     attrs: dict[str, list[tuple]] = field(default_factory=dict)  # attr -> [("ctor"|"ann", text) | ("unknown",)]
+    fn_attrs: dict[str, int] = field(default_factory=dict)   # `self.f = f` where f is a parameter of the method: attr -> line
     enter_self: bool = False        # __enter__/__aenter__ just returns self
     bases: list[str] = field(default_factory=list)   # dotted base expressions as written
 
@@ -125,6 +132,15 @@ def _scan_method_attrs(source: bytes, method: Node, cls: "_Class") -> None:
     first = _text(source, p0 if p0.type == "identifier" else (next((c for c in p0.named_children if c.type == "identifier"), p0)))
     name = _text(source, method.child_by_field_name("name"))
     ann = _param_annotations(method, source)
+    # parameters with no default and no `type[...]` annotation: what a caller hands in is a plain callable, not a class
+    param_names = set()
+    for x in params.named_children[1:]:
+        if x.type == "identifier":
+            param_names.add(_text(source, x))
+        elif x.type == "typed_parameter":
+            ann_t = x.child_by_field_name("type")
+            if ann_t is not None and not re.search(r"\b[Tt]ype\b", _text(source, ann_t)):
+                param_names.add(_text(source, next((c for c in x.named_children if c.type == "identifier"), x)))
     body = method.child_by_field_name("body")
     if body is None:
         return
@@ -150,6 +166,8 @@ def _scan_method_attrs(source: bytes, method: Node, cls: "_Class") -> None:
             if left is not None and left.type == "attribute" and left.child_by_field_name("object") is not None and left.child_by_field_name("object").type == "identifier" and _text(source, left.child_by_field_name("object")) == first:
                 attr = _text(source, left.child_by_field_name("attribute"))
                 declared = n.child_by_field_name("type")
+                if right is not None and right.type == "identifier" and _text(source, right) in param_names and name == "__init__":
+                    cls.fn_attrs.setdefault(attr, left.start_point[0] + 1)
                 if declared is not None:
                     cls.attrs.setdefault(attr, []).append(("ann", _text(source, declared)))
                 elif right is None:
@@ -288,8 +306,12 @@ class _Resolver:
         for wrap in ("Optional[", "typing.Optional["):
             if t.startswith(wrap) and t.endswith("]"):
                 t = t[len(wrap):-1]
-        parts = [x.strip() for x in t.split("|")]
+        parts = [x.strip() for x in t.split("|")] if "[" not in t else [t]
         parts = [x for x in parts if x != "None"]
+        if len(parts) == 1 and parts[0].endswith("]") and "[" in parts[0]:
+            base = parts[0].split("[", 1)[0]
+            if base.split(".")[-1] not in _CONTAINERS:
+                parts = [base]   # `Result[T]` is a Result
         if len(parts) != 1 or not parts[0] or any(c in parts[0] for c in "[](), "):
             return None
         names = parts[0].strip("\"'").split(".")
@@ -300,6 +322,25 @@ class _Resolver:
             else:
                 return None
         return (hit[1], hit[2]) if hit and hit[0] == "class" else None
+
+    def elem_ref(self, rel: str, text: str):
+        """`list[X]` / `Sequence[X]` / `Iterable[X] | None` ... -> the in-repo class X."""
+        t = text.strip().strip("\"'")
+        for wrap in ("Optional[", "typing.Optional["):
+            if t.startswith(wrap) and t.endswith("]"):
+                t = t[len(wrap):-1]
+        parts = [x.strip() for x in t.split("|")] if t.count("[") == 0 or t.index("[") > t.find("|") >= 0 else [t]
+        parts = [x for x in parts if x != "None"]
+        if len(parts) != 1:
+            return None
+        m = re.fullmatch(r"(?:typing\.|collections\.abc\.)?(\w+)\[(.*)\]", parts[0])
+        if not m or m.group(1) not in _SEQUENCES:
+            return None
+        inner = m.group(2).strip()
+        if m.group(1) in ("tuple", "Tuple") and not inner.endswith("..."):
+            return None
+        inner = inner.split(",")[0].strip()
+        return self.type_ref(rel, inner)
 
     def attr_type(self, rel: str, cls: str, attr: str, depth: int = 0):
         """Class of `self.<attr>` when every assignment agrees on one in-repo class."""
@@ -348,6 +389,10 @@ class _Resolver:
             return None
         if name in c.methods:
             return (rel, f"{cls}.{name}")
+        if name in c.fn_attrs:
+            # `self.function = function` in __init__: calling it runs a callable the constructor was given
+            f.lines.setdefault(f"{cls}.{name}", c.fn_attrs[name])
+            return (rel, f"{cls}.{name}")
         found = []
         for base in c.bases:
             parts = base.split(".")
@@ -364,12 +409,17 @@ class _Resolver:
 
 
 def _own_names(func: Node, source: bytes) -> tuple[set[str], dict[str, list[Node]], dict[str, int], dict[str, Node]]:
-    """Names bound inside `func` (params + any binding statement) and its plain `x = Call()` assignments."""
+    """Names bound inside `func` (params + any binding statement) and its plain `x = Call()` assignments.
+
+    For the module root the same walk records only what rebinds a name at module level (assignments, loop and `with`
+    targets, walrus): the module's own imports, functions and classes are what the resolver looks names up in, so they
+    must not count as local bindings that hide them."""
+    module = func.type == "module"
     bound: set[str] = set()
     assigns: dict[str, list[Node]] = {}
     counts: dict[str, int] = {}
     withs: dict[str, Node] = {}
-    params = func.child_by_field_name("parameters")
+    params = None if module else func.child_by_field_name("parameters")
     if params is not None:
         for p in params.named_children:
             node = p
@@ -390,9 +440,14 @@ def _own_names(func: Node, source: bytes) -> tuple[set[str], dict[str, list[Node
             for c in n.named_children:
                 targets(c)
 
-    stack = list(func.child_by_field_name("body").children) if func.child_by_field_name("body") else []
+    if module:
+        stack = list(func.children)
+    else:
+        stack = list(func.child_by_field_name("body").children) if func.child_by_field_name("body") else []
     while stack:
         n = stack.pop()
+        if module and n.type in ("function_definition", "class_definition", "decorated_definition"):
+            continue  # resolved through the module's symbol table; their bodies bind their own names
         if n.type in ("function_definition", "class_definition"):
             nm = n.child_by_field_name("name")
             if nm is not None:
@@ -422,6 +477,8 @@ def _own_names(func: Node, source: bytes) -> tuple[set[str], dict[str, list[Node
             left = n.child_by_field_name("left")
             if left is not None:
                 targets(left)
+                if left.type == "identifier" and n.child_by_field_name("right") is not None:
+                    withs["for:" + _text(source, left)] = n.child_by_field_name("right")
         elif n.type == "as_pattern":
             alias = n.child_by_field_name("alias")
             if alias is not None:
@@ -437,7 +494,7 @@ def _own_names(func: Node, source: bytes) -> tuple[set[str], dict[str, list[Node
             nm = n.child_by_field_name("name")
             if nm is not None:
                 targets(nm)
-        elif n.type in ("import_statement", "import_from_statement"):
+        elif n.type in ("import_statement", "import_from_statement") and not module:
             for c in n.named_children:
                 if c.type == "aliased_import":
                     a = c.child_by_field_name("alias")
@@ -447,6 +504,9 @@ def _own_names(func: Node, source: bytes) -> tuple[set[str], dict[str, list[Node
                     bound.add(_text(source, c).split(".")[0])
         stack.extend(n.children)
     return bound, assigns, counts, withs
+
+
+MODULE_CALLER = "<module>"
 
 
 def extract_python(repo: Path, graph: CallGraph) -> None:
@@ -496,6 +556,7 @@ def _walk_file(f: _File, resolver: _Resolver, graph: CallGraph) -> None:
             new_ctx = {
                 "bound": bound, "assigns": assigns, "counts": counts, "withs": withs, "ptypes": ptypes, "fn": node, "self": first if cls is not None and func is None else (ctx or {}).get("self"),
                 "cls": cls if func is None else (ctx or {}).get("cls"), "outer_bound": (ctx or {}).get("bound", set()) | (ctx or {}).get("outer_bound", set()),
+                "parent": ctx if func is not None else None,
             }
             # Decorators and default values are evaluated in the enclosing scope.
             body = node.child_by_field_name("body")
@@ -504,6 +565,14 @@ def _walk_file(f: _File, resolver: _Resolver, graph: CallGraph) -> None:
                     continue
                 if child.type != "parameters" and child.type != "identifier":
                     visit(child, caller, cls, func, ctx)
+            # Calls in a parameter's default value or annotation (`x: int = typer.Option(...)`) happen at definition
+            # time; they are recorded under the function so the edge has a caller.
+            if params is not None:
+                for p_ in params.named_children:
+                    for part in p_.children:
+                        if part.type in ("identifier", ":", "=", ",", "(", ")"):
+                            continue
+                        visit(part, qual, cls, node, new_ctx)
             if body is not None:
                 for child in body.children:
                     visit(child, qual, cls, node, new_ctx)
@@ -512,8 +581,10 @@ def _walk_file(f: _File, resolver: _Resolver, graph: CallGraph) -> None:
             for child in node.children:
                 visit(child, caller, cls, func, ctx)
             return
-        if t == "call" and caller is not None:
-            _handle_call(node, caller, ctx)
+        if t == "call":
+            # Outside any function (module statements, `if __name__ == "__main__"`, decorators, class bodies) the
+            # call runs when the module is imported, so the module is the caller.
+            _handle_call(node, caller if caller is not None else MODULE_CALLER, ctx)
         for child in node.children:
             visit(child, caller, cls, func, ctx)
 
@@ -562,6 +633,63 @@ def _walk_file(f: _File, resolver: _Resolver, graph: CallGraph) -> None:
         parts.reverse()
         return parts
 
+    def elem_type_of(expr: Node, ctx: dict, depth: int = 0):
+        """The in-repo class of the items an iterable expression yields, when its annotation says so."""
+        if depth > 4 or expr is None:
+            return None
+        if expr.type == "identifier":
+            n = _text(source, expr)
+            if n in ctx["ptypes"] and ctx["counts"].get(n, 0) == 0:
+                return resolver.elem_ref(f.rel, ctx["ptypes"][n])
+            if ctx["counts"].get(n, 0) == 1 and len(ctx["assigns"].get(n, [])) == 1:
+                a = ctx["assigns"][n][0]
+                declared = a.child_by_field_name("type")
+                if declared is not None:
+                    return resolver.elem_ref(f.rel, _text(source, declared))
+                return elem_type_of(a.child_by_field_name("right"), ctx, depth + 1)
+            return None
+        if expr.type == "attribute":
+            recv = type_of(expr.child_by_field_name("object"), ctx, depth + 1)
+            if recv is None:
+                return None
+            cf = resolver.files.get(recv[0])
+            c = cf.classes.get(recv[1]) if cf else None
+            attr = _text(source, expr.child_by_field_name("attribute"))
+            descs = c.attrs.get(attr, []) if c else []
+            if descs and all(d[0] == "ann" for d in descs):
+                refs = {resolver.elem_ref(recv[0], d[1]) for d in descs}
+                return refs.pop() if len(refs) == 1 else None
+            return None
+        if expr.type == "call":
+            fn = expr.child_by_field_name("function")
+            args = expr.child_by_field_name("arguments")
+            if fn is None:
+                return None
+            if fn.type == "identifier" and _text(source, fn) in ("reversed", "sorted", "list", "tuple", "set", "iter", "frozenset") and fn_unbound(fn, ctx):
+                a = args.named_children[0] if args is not None and args.named_children else None
+                return elem_type_of(a, ctx, depth + 1) if a is not None else None
+            if fn.type in ("identifier", "attribute"):
+                parts = chain_parts(fn)
+                if parts and (parts[0] in ctx["bound"] or parts[0] in ctx["outer_bound"]):
+                    parts = None
+                if parts:
+                    hit = resolve_chain(parts, ctx)
+                    if hit and hit[0] == "function":
+                        ret = resolver.files[hit[1]].returns.get(hit[2])
+                        return resolver.elem_ref(hit[1], ret) if ret else None
+            if fn.type == "attribute":
+                recv = type_of(fn.child_by_field_name("object"), ctx, depth + 1)
+                if recv:
+                    m = resolver.method(recv[0], recv[1], _text(source, fn.child_by_field_name("attribute")))
+                    if m:
+                        ret = resolver.files[m[0]].returns.get(m[1])
+                        return resolver.elem_ref(m[0], ret) if ret else None
+        return None
+
+    def fn_unbound(fn: Node, ctx: dict) -> bool:
+        n = _text(source, fn)
+        return n not in ctx["bound"] and n not in ctx["outer_bound"] and resolver.lookup(f.rel, n) is None
+
     def type_of(expr: Node, ctx: dict, depth: int = 0):
         """The in-repo class an expression is an instance of, or None. Never guesses."""
         if depth > 4 or expr is None:
@@ -571,11 +699,18 @@ def _walk_file(f: _File, resolver: _Resolver, graph: CallGraph) -> None:
             if ctx.get("self") == n and ctx.get("cls") and "." not in ctx["cls"] and ctx["cls"] in f.classes:
                 return (f.rel, ctx["cls"])
             if n not in ctx["bound"]:
+                par = ctx.get("parent")
+                while par is not None and n not in par["bound"]:
+                    par = par.get("parent")
+                if par is not None and par.get("fn") is not ctx.get("fn"):
+                    return type_of(expr, par, depth + 1)   # a name from the enclosing function (closure)
                 return None
             if ctx["counts"].get(n, 0) == 0 and n in ctx["ptypes"]:
                 return resolver.type_ref(f.rel, ctx["ptypes"][n])
             if ctx["counts"].get(n, 0) != 1 or n in ctx["ptypes"]:
                 return None
+            if "for:" + n in ctx["withs"]:
+                return elem_type_of(ctx["withs"]["for:" + n], ctx, depth + 1)
             if n in ctx["withs"]:
                 ref = type_of(ctx["withs"][n], ctx, depth + 1)
                 if ref:
@@ -707,7 +842,7 @@ def _walk_file(f: _File, resolver: _Resolver, graph: CallGraph) -> None:
             parts.append(_text(source, cur))
             parts.reverse()
             head = parts[0]
-            if head in ctx["bound"] and len(parts) >= 2:
+            if (head in ctx["bound"] or head in ctx["outer_bound"]) and len(parts) >= 2:
                 ref = type_of(obj, ctx)
                 if ref:
                     m = resolver.method(ref[0], ref[1], attr)
@@ -742,8 +877,11 @@ def _walk_file(f: _File, resolver: _Resolver, graph: CallGraph) -> None:
             return
         graph.unresolved += 1
 
+    mod_bound, mod_assigns, mod_counts, mod_withs = _own_names(f.root, source)
+    module_ctx = {"bound": mod_bound, "outer_bound": set(), "assigns": mod_assigns, "counts": mod_counts, "withs": mod_withs,
+                  "ptypes": {}, "self": None, "cls": None}
     for child in f.root.children:
         try:
-            visit(child, None, None, None, {"bound": set(), "outer_bound": set(), "assigns": {}, "counts": {}, "withs": {}, "ptypes": {}, "self": None, "cls": None})
+            visit(child, None, None, None, module_ctx)
         except RecursionError:  # a file nested deeper than the walker can follow: keep the edges found so far, count the rest as unresolved
             graph.unresolved += 1
