@@ -122,6 +122,13 @@ def test_coverage_report_conversion_preserves_normalized_data_and_reported_total
     assert normalized["reported_totals"]["total_lines"] == 2
 
 
+def test_normalize_windows_absolute_path_before_resolving_against_repo_cwd(tmp_path, monkeypatch):
+    root = tmp_path / "repo"
+    root.mkdir()
+    monkeypatch.chdir(root)
+    assert normalize_source_path("C:/agent/work/repo/src/a.py", root) == "src/a.py"
+
+
 def test_parse_lcov_normalizes_paths_and_checks_line_and_branch_totals(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -199,6 +206,40 @@ def test_parse_coveragepy_json_reads_lines_branches_and_embedded_totals(tmp_path
     assert report.reported_totals.total_lines == 3
 
 
+def test_parse_coveragepy_json_allows_documented_branch_summary_tolerance(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    report_path = tmp_path / "coverage.json"
+    report_path.write_text(
+        json.dumps(
+            {
+                "files": {
+                    "src/a.py": {
+                        "executed_lines": [1],
+                        "missing_lines": [],
+                        "executed_branches": [[1, 0]],
+                        "missing_branches": [[1, 1]],
+                    }
+                },
+                "totals": {
+                    "covered_lines": 1,
+                    "num_statements": 1,
+                    "covered_branches": 2,
+                    "num_branches": 3,
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(CoverageReportError):
+        parse_coveragepy_json(report_path, repo)
+
+    report = parse_coveragepy_json(report_path, repo, branch_tolerance=1)
+    assert (report.covered_branches, report.missed_branches) == (1, 1)
+    assert (report.reported_totals.covered_branches, report.reported_totals.total_branches) == (2, 3)
+
+
 def test_parse_cobertura_uses_class_lines_not_method_duplicates_and_reads_conditions(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -241,6 +282,28 @@ def test_parse_cobertura_uses_source_roots_for_subdirectory_relative_files(tmp_p
     report = parse_cobertura(report_path, repo)
     assert report.files[0].path == "src/not-present.py"
     assert report.files[0].missed_lines == (3,)
+
+
+@pytest.mark.parametrize(
+    ("filename", "expected"),
+    [
+        ("a.py", "pkg/a.py"),
+        ("/private/agent/a.py", "external/private/agent/a.py"),
+    ],
+)
+def test_parse_cobertura_does_not_normalize_resolved_paths_twice(tmp_path, filename, expected):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    path = tmp_path / "coverage.xml"
+    path.write_text(
+        '<coverage lines-covered="0" lines-valid="1"><packages><package><classes>'
+        f'<class filename="{filename}"><lines><line number="1" hits="0"/></lines></class>'
+        "</classes></package></packages></coverage>",
+        encoding="utf-8",
+    )
+
+    report = parse_cobertura(path, repo, report_cwd=repo / "pkg")
+    assert report.files[0].path == expected
 
 
 @pytest.mark.parametrize(
