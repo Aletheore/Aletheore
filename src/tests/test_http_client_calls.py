@@ -118,6 +118,29 @@ end
     assert 'private.example' not in str(result)
 
 
+def test_csharp_flurl_literal_url_extensions_match_routes(tmp_path):
+    (tmp_path / 'Client.cs').write_text('''using Flurl.Http;
+class Client {
+  async Task Load(string dynamicUrl) {
+    await "https://private.example/api/users/7".GetAsync();
+    await "/api/users".PostJsonAsync(new { name = "Ada" });
+    await dynamicUrl.GetAsync();
+  }
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1), ep('POST', '/api/users', 'api.py', 2),
+    ]})
+    assert {(call['method'], call['path']) for call in result['calls']} == {
+        ('GET', '/api/users/7'), ('POST', '/api/users'),
+    }
+    assert {(link['method'], link['endpoint_path']) for link in result['matches']} == {
+        ('GET', '/api/users/{id}'), ('POST', '/api/users'),
+    }
+    assert [item['reason'] for item in result['coverage']['unresolved_calls']] == ['dynamic or unsupported URL']
+    assert 'private.example' not in str(result)
+
+
 def test_kotlin_okhttp_executed_builder_calls_match_and_report_dynamic_url(tmp_path):
     (tmp_path / 'Client.kt').write_text('''import okhttp3.*
 fun load() {

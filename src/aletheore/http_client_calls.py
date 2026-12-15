@@ -1853,6 +1853,22 @@ def _extended_client(node, source, language, bindings, external_constants=None):
         return {'reason': 'HTTP method configured separately'}
     elif language == 'csharp' and node.type == 'invocation_expression':
         function = _text(node.child_by_field_name('function'), source)
+        if b'Flurl.Http' in source:
+            member = node.child_by_field_name('function')
+            method_node = member.child_by_field_name('name') if member else None
+            url_node = member.child_by_field_name('expression') if member else None
+            flurl_method = _text(method_node, source)
+            flurl_verbs = {
+                'GetAsync': 'GET', 'GetJsonAsync': 'GET', 'GetStringAsync': 'GET', 'GetBytesAsync': 'GET',
+                'PostAsync': 'POST', 'PostJsonAsync': 'POST', 'PostUrlEncodedAsync': 'POST',
+                'PutAsync': 'PUT', 'PutJsonAsync': 'PUT', 'PatchAsync': 'PATCH', 'PatchJsonAsync': 'PATCH',
+                'DeleteAsync': 'DELETE', 'HeadAsync': 'HEAD',
+            }
+            if flurl_method in flurl_verbs and url_node is not None:
+                location = _normalise_url(_literal(url_node, source), True)
+                return location if 'reason' in location else {
+                    'method': flurl_verbs[flurl_method], 'client': 'Flurl.' + flurl_method, **location,
+                }
         restsharp = re.fullmatch(r'(?:this\.)?([A-Za-z_]\w*)\.(Execute|ExecuteAsync)', function)
         if restsharp and restsharp.group(1) in (bindings or {}).get('restsharp_clients', set()):
             request = _csharp_request_object(node, source)
@@ -2178,7 +2194,8 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
         markers = {'c': b'curl_easy_setopt', 'cpp': (b'curl_easy_setopt', b'httplib', b'cpr::'), 'rust': (b'reqwest', b'ureq'),
                    'php': (b'Http', b'GuzzleHttp'), 'csharp': (b'HttpClient', b'RestClient', b'RestRequest'), 'java': (b'HttpRequest', b'RestTemplate', b'WebClient', b'RestClient', b'FeignClient', b'retrofit', b'HttpExchange', b'web.service.annotation', b'OkHttpClient', b'okhttp3', b'org.apache.http', b'org.apache.hc'),
                    'kotlin': (b'io.ktor.client', b'OkHttpClient', b'okhttp3'), 'swift': (b'URLSession', b'Alamofire'),
-                   'ruby': (b'Net::HTTP', b'RestClient', b'HTTP.', b'Faraday', b'HTTParty')}
+                   'ruby': (b'Net::HTTP', b'RestClient', b'HTTP.', b'Faraday', b'HTTParty'),
+                   'csharp': (b'HttpClient', b'RestClient', b'RestRequest', b'Flurl.Http')}
         marker = markers.get(language)
         if marker and not any(part in source for part in (marker if isinstance(marker, tuple) else (marker,))):
             continue

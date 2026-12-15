@@ -5,6 +5,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Added: Recognize C# Flurl URL extension calls with literal receivers and explicit HTTP verbs, including JSON helpers; computed receivers remain unresolved.
 - Added: Recognize Ruby HTTParty class-level requests and calls from classes that explicitly include the HTTParty module.
 - Added: Recognize Apache HttpClient 4.x/5.x `execute(new HttpGet(...))` style calls when the client type, request type, verb, and path are statically identifiable. Dynamic request destinations remain unresolved.
 - Added: Recognize C# RestSharp `Execute`/`ExecuteAsync` calls with literal `RestRequest` paths and explicit method enums.
