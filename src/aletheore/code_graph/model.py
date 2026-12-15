@@ -49,6 +49,9 @@ class CodeGraphRows:
     facts: list[FactRow] = field(default_factory=list)
     fact_summaries: dict = field(default_factory=dict)
     whole: dict = field(default_factory=dict)  # section name -> the section as the scan wrote it
+    # the architecture inputs (architecture.architecture_inputs), their fingerprint and the sections the scan computed
+    # from them: a reader recomputes the sections from the index's import edges unless the fingerprint still matches
+    architecture: dict = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

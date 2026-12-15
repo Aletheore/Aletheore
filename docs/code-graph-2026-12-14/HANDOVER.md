@@ -38,6 +38,7 @@ the first five PRs (spell check fixed). Check CI on 1671 to 1677 before asking f
 - Facts (`code_graph/facts.py`): list fields whose items name a file, a list section, or a path-keyed dict become one
   row per item, linked to the enclosing symbol; everything else stays in a small summary. A new section is one line.
 - Whole sections (`WHOLE_SECTIONS`): sections with nothing to link are stored as one JSON row each, exactly as written.
+  The architecture sections are computed instead, from stored inputs and the import edges (`architecture_from_index`).
 - Same-scan rule: a command or tool uses the index only when `meta.scanned_at` equals the evidence's `scanned_at`.
   Otherwise, or with `ALETHEORE_NO_CODE_GRAPH_READS=1` or any read problem, it reads `air.json` exactly as before.
   `ALETHEORE_NO_CODE_GRAPH=1` skips the write.
@@ -67,7 +68,9 @@ quality has been measured.
    watcher's startup walk overlapping the first call. Still open: the agent layer re-run (paid, founder's key), and
    whether to delay the watcher's walk until after the first call.
 2. Check CI on 1671 to 1677; ask the founder to approve merging the stack.
-3. Step 2: compute clusters and layer violations from the index (the scan still computes them; they are stored whole).
+3. ~~Step 2: compute clusters and layer violations from the index.~~ Done 2026-12-15 on `feat/architecture-on-index`
+   (stacked on 1677, see `RESULTS.md`): the index stores the inputs and computes the sections from its import edges; the
+   scan's result is reused while a fingerprint matches. The node list still comes from `air.json`'s module list.
 4. Step 4: new edge kinds (base classes, type annotations, `isinstance`, value references). Design and approval first.
 5. Step 5: schema tables as nodes and edges. No benchmark repo has schema data; use one with SQL migrations.
 6. Step 6: exact edges from PR 1641 once it merges (confidence `exact`; never score against the same tooling's truth).

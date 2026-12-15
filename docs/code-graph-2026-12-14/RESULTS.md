@@ -230,3 +230,47 @@ noise on this machine, not this change, which does not touch that path.
 Targeted tests: `tests/test_code_graph_*.py tests/test_mcp_*.py tests/test_dashboard*.py tests/test_tool_router*.py`,
 533 passed (392 in the first two groups before the change, all passing). The agent layer (`bench/run_agent.py`) was
 not re-run: it needs the OpenRouter key on the founder's machine and is paid.
+
+## Architecture sections computed from the index (step 2, 2026-12-15)
+
+Clusters, cross-cluster edges and layer violations are no longer stored as sections. The index stores what they are
+computed from (`architecture.architecture_inputs`: clustering resolution, the repo's own layer markers, the Rails
+association edges read at scan time, and whether the analysis ran), a fingerprint of those inputs and the module graph,
+and the scan's computed sections under that fingerprint. `evidence_on_index(..., sections=True)` rebuilds the module
+graph's edges from the index's import edges, then `architecture_from_index` reuses the stored sections only while the
+fingerprint still matches and otherwise computes them again. The scan and the index call the same function
+(`architecture.analyze_architecture`), so the two cannot disagree. Today the fingerprint always matches, because the index
+is written only by a full scan; the recompute path is there for when the index's edges change without one. The node list
+is still the evidence's (the module list stays in `air.json` for now: the index's file table also holds files that are
+not modules, such as YAML files with dead-code facts).
+
+`gate_architecture.py`, a cold scan by this branch against a saved `air.json` from a cold scan by the previous branch
+(`feat/mcp-sections-on-index`):
+
+| | FastAPI | ERPNext |
+| --- | --- | --- |
+| Scan's architecture sections identical to before | yes | yes |
+| Rest of the evidence identical to before (all but scan time and state) | yes | yes |
+| Architecture rows left among the stored sections | none | none |
+| Index read identical to the scan's sections | yes | yes |
+| Recomputed from the index (stored sections not reused) identical | yes | yes |
+| Clusters / cross-cluster pairs / layer violations | 153 / 24 / 0 | 2,335 / 57 / 15 |
+| Fingerprint check | 1 ms | 4 ms |
+| Recompute, when the fingerprint does not match | 0.12 s | 0.26 s |
+
+`gate_mcp.py` on the same scans: every comparison identical, first read 0.06 s (FastAPI) and 0.22 s (ERPNext).
+`bench/systems.py` (`systems_*_architecture_cloud.json`, 5 repetitions, median): first evidence-reading call 201 ms on
+FastAPI and 700 ms on ERPNext, against 196 and 704 ms before this change; response bytes identical for every tool.
+Cold ERPNext scans, back to back, four of each: 31.3 to 33.4 s before, 31.6 to 35.0 s after, within run-to-run noise
+here. The stored payload is the same size as the three sections it replaces (420 KB on ERPNext, of which 79 bytes are
+inputs); it shrinks only once the stored sections are dropped as a cache.
+
+Why the scan's sections are kept as a cache instead of always recomputing: recomputing costs 0.26 s on ERPNext (0.11 s
+of that is importing networkx), which would have undone half of the cold-call fix above. Per-tool laziness, as for the
+call graph, would help less here: the repo overview (`aletheore_overview`), `aletheore_layer_violations`, the
+cluster lookups and blast radius all read the architecture sections.
+
+Tests: `tests/test_code_graph_architecture.py` (new: inputs stored, index read and recompute equal the scan, the stored
+sections are reused only while the fingerprint matches, a skipped analysis, an index without stored inputs); with
+`tests/test_code_graph_*.py tests/test_mcp_*.py` and the evidence, scan, watch, query, wiki, dashboard and architecture
+tests, 918 passed and 59 skipped. Agent layer not re-run (paid, founder's key).

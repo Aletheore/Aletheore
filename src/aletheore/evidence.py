@@ -14,7 +14,12 @@ from pathlib import Path
 from aletheore import __version__, tree_walk
 from aletheore.air_schema import validate_evidence
 from aletheore.scan_state import scan_state
-from aletheore.architecture import build_clusters, detect_layer_violations, load_architecture_config
+from aletheore.architecture import (
+    analyze_architecture as analyze_architecture_sections,
+    architecture_fingerprint,
+    architecture_inputs,
+    load_architecture_config,
+)
 from aletheore.dead_code import find_dead_code
 from aletheore.endpoints import map_api_endpoints
 from aletheore.error_handling import map_error_handling
@@ -773,33 +778,17 @@ def scan_repository(
     architecture_config = load_architecture_config(repo_path)
     if analyze_architecture:
         report("Clustering modules and checking layer conventions")
-        resolution = architecture_config["cluster_resolution"] if architecture_config else 1.0
-        custom_markers = architecture_config["layer_markers"] if architecture_config else None
         extra_edges = _rails_model_association_edges(repo_path, dependency_graph)
-        clusters, cross_cluster_edges = build_clusters(
-            dependency_graph, resolution=resolution, extra_edges=extra_edges
-        )
-        layer_violations = detect_layer_violations(dependency_graph, custom_markers=custom_markers)
     else:
-        clusters, cross_cluster_edges = [], []
-        # Matches detect_layer_violations' real return shape exactly
-        # (convention_detected/layers/violations - confirmed against its
-        # source, not guessed) plus checked/reason: a shape missing any of
-        # the first three fails validate_evidence's schema check (found by
-        # a first version of this that omitted "layers" - MalformedEvidenceError
-        # on the very next load_evidence call, worse than the KeyError this
-        # was written to avoid). dashboard.py/mcp_server.py read
-        # convention_detected/violations directly - a bare skip marker
-        # missing those would KeyError the next time either reads evidence
-        # written during a watch session, before the next full `aletheore
-        # scan`.
-        layer_violations = {
-            "convention_detected": False,
-            "layers": [],
-            "violations": [],
-            "checked": False,
-            "reason": "skipped (architecture analysis disabled)",
-        }
+        # analyze_architecture writes the skipped shape (convention_detected/layers/violations plus checked/reason):
+        # a shape missing any of the first three fails validate_evidence's schema check, and dashboard.py and
+        # mcp_server.py read convention_detected/violations directly, also in evidence a watch session wrote.
+        extra_edges = []
+    architecture_in = architecture_inputs(architecture_config, extra_edges, analyzed=analyze_architecture)
+    architecture_out = analyze_architecture_sections(dependency_graph, architecture_in)
+    clusters = architecture_out["clusters"]
+    cross_cluster_edges = architecture_out["cross_cluster_edges"]
+    layer_violations = architecture_out["layer_violations"]
 
     if map_endpoints:
         report("Mapping API endpoints")
@@ -938,10 +927,10 @@ def scan_repository(
             "repository.dead_code": dead_code_data, "security.secrets": secrets_data, "security.static_analysis": static_analysis_data,
             "repository.database": {**database, "schema": schema_data}, "repository.infrastructure": infrastructure,
             "repository.environment_variables": environment_variables, "security.dependency_vulnerabilities": vulnerabilities_data,
-            "security.dependency_licenses": licenses_data, "architecture.clusters": clusters,
-            "architecture.cross_cluster_edges": cross_cluster_edges, "architecture.layer_violations": layer_violations,
+            "security.dependency_licenses": licenses_data,
             **{f"git.{k}": git_data[k] for k in ("hotspots", "high_risk_files", "file_ownership") if isinstance(git_data, dict) and k in git_data},
-        })
+        }, architecture={"inputs": architecture_in, "fingerprint": architecture_fingerprint(dependency_graph, architecture_in),
+                         **architecture_out})
 
     return {
         "aletheore_version": EVIDENCE_VERSION,

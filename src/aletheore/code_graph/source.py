@@ -39,7 +39,9 @@ def evidence_on_index(evidence: dict, repo_path: Path, calls: bool = False, sect
     """The evidence with every module's `imports` and `imported_by` (and the dependency graph's edges) read from the index,
     when the index was written by this very scan. Otherwise the evidence itself, untouched. Commands that walk imports
     call this once and then read the evidence as they always did. With `calls=True` the call-graph section is rebuilt from
-    the index too (every edge, in the evidence's order); it costs decoding the edges, so only commands that walk calls ask."""
+    the index too (every edge, in the evidence's order); it costs decoding the edges, so only commands that walk calls ask.
+    With `sections=True` the stored sections come from the index too, and the architecture sections are computed from the
+    index's import edges (see `architecture_from_index`)."""
     if os.environ.get("ALETHEORE_NO_CODE_GRAPH_READS"):
         return evidence
     try:
@@ -54,6 +56,7 @@ def evidence_on_index(evidence: dict, repo_path: Path, calls: bool = False, sect
             graph = store.import_graph()
             call_section = store.call_graph_section() if calls else None
             fact_sections = store.facts_sections() if sections else {}
+            architecture = store.architecture() if sections else None
     except Exception:  # noqa: BLE001 - an unreadable index means: use the evidence, as before
         return evidence
     finally:
@@ -77,7 +80,26 @@ def evidence_on_index(evidence: dict, repo_path: Path, calls: bool = False, sect
             repo[key] = section
         else:
             out[top] = dict(out.get(top) or {}, **{key: section})
+    if architecture and dep.get("nodes") is not None:
+        out["architecture"] = dict(out.get("architecture") or {}, **architecture_from_index(dep, architecture))
     return out
+
+
+ARCHITECTURE_SECTIONS = ("clusters", "cross_cluster_edges", "layer_violations")
+
+
+def architecture_from_index(dependency_graph: dict, stored: dict, use_cache: bool = True) -> dict:
+    """The architecture sections for a module graph whose edges came from the index, computed from the inputs the index
+    stores (`SQLiteCodeGraphStore.architecture`). The sections the scan computed are reused only while the fingerprint
+    of the graph and the inputs still matches theirs, so they cannot go stale if the index's edges change without a full
+    scan; otherwise, or with `use_cache=False`, they are computed again by the same function the scan uses."""
+    from aletheore.architecture import analyze_architecture, architecture_fingerprint
+
+    inputs = stored["inputs"]
+    if use_cache and all(k in stored for k in ARCHITECTURE_SECTIONS) and \
+            stored.get("fingerprint") == architecture_fingerprint(dependency_graph, inputs):
+        return {k: stored[k] for k in ARCHITECTURE_SECTIONS}
+    return analyze_architecture(dependency_graph, inputs)
 
 
 def with_call_graph_on_index(evidence: dict, repo_path: Path) -> dict:
