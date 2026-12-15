@@ -166,8 +166,12 @@ def test_previous_evidence_minor_without_new_protocol_fields_stays_readable():
     evidence = _valid_evidence()
     evidence["aletheore_version"] = "0.21.0"
     evidence["repository"].pop("api_protocol_clients", None)
-    evidence["repository"]["http_clients"].pop("websocket_calls", None)
-    evidence["repository"]["http_clients"].pop("websocket_matches", None)
+    evidence["repository"]["http_clients"] = {
+        "checked": True, "routes_checked": True, "calls": [], "matches": [],
+        "websocket_calls": [], "websocket_matches": [], "coverage": {},
+    }
+    evidence["repository"]["http_clients"].pop("websocket_calls")
+    evidence["repository"]["http_clients"].pop("websocket_matches")
 
     assert validate_evidence(evidence, deep=True) == []
 
