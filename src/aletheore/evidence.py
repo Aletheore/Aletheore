@@ -57,7 +57,7 @@ from aletheore.static_analysis import check_static_analysis as run_static_analys
 from aletheore.toon_encoding import ToonEncodingError, to_toon
 from aletheore.vulnerabilities import check_vulnerabilities as check_dependency_vulnerabilities
 
-EVIDENCE_VERSION = "0.15.0"
+EVIDENCE_VERSION = "0.16.0"
 
 # Earlier (major, minor) versions this build still reads, keyed by its own (major, minor).
 # A minor goes here only when the bump added optional keys and nothing else: 0.10.0 added the optional
@@ -73,6 +73,7 @@ _READABLE_EARLIER_MINORS: dict[tuple[int, int], frozenset[tuple[int, int]]] = {
     (0, 13): frozenset({(0, 12), (0, 11), (0, 10), (0, 9), (0, 8)}),
     (0, 14): frozenset({(0, 13), (0, 12), (0, 11), (0, 10), (0, 9), (0, 8)}),
     (0, 15): frozenset({(0, 14), (0, 13), (0, 12), (0, 11), (0, 10), (0, 9), (0, 8)}),
+    (0, 16): frozenset({(0, 15), (0, 14), (0, 13), (0, 12), (0, 11), (0, 10), (0, 9), (0, 8)}),
 }
 
 
@@ -868,6 +869,17 @@ def scan_repository(
         git_data["hotspots"] = hotspots_from_snapshot(git_prepared["_snapshot"], modules, repo_path, live_risk)
         git_data["high_risk_files"] = high_risk_from_snapshot(git_prepared["_snapshot"], repo_path, live_risk)
         git_data["recently_updated"] = recently_updated_from_snapshot(git_prepared["_snapshot"], repo_path)
+
+    try:
+        from aletheore.symbol_intent import build_symbol_intent
+        git_data["symbol_intent"] = build_symbol_intent(
+            repo_path, modules, ignored_paths=ignored_paths,
+            enabled=bool(scan_git_history and git_data.get("available")),
+            disabled_reason=("git history scan disabled" if not scan_git_history else "git repository is unavailable"),
+        )
+    except Exception:  # noqa: BLE001 - history links are an optional evidence extra
+        git_data["symbol_intent"] = {"checked": False, "reason": "symbol history mapping failed",
+                                     "symbols": [], "coverage": {"symbols_total": 0, "symbols_with_links": 0}}
 
     if check_vulnerabilities:
         report("Checking dependencies for known vulnerabilities (OSV.dev)")

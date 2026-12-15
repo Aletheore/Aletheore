@@ -154,6 +154,28 @@
         "repo_age_days": {
           "type": "integer"
         },
+        "symbol_intent": {
+          "properties": {
+            "checked": {
+              "type": "boolean"
+            },
+            "coverage": {
+              "type": "object"
+            },
+            "reason": {
+              "type": "string"
+            },
+            "symbols": {
+              "type": "array"
+            }
+          },
+          "required": [
+            "checked",
+            "coverage",
+            "symbols"
+          ],
+          "type": "object"
+        },
         "total_commits": {
           "type": "integer"
         }

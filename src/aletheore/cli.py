@@ -3783,6 +3783,38 @@ def messaging(
         typer.echo(f"{row['broker']}:{row['destination']} ({len(row['producers'])} producer(s), {len(row['consumers'])} consumer(s))")
 
 
+@app.command(help="show blame-linked commit and ADR context for current symbols")
+def intent(
+    target: Optional[str] = typer.Argument(None, help="symbol name or file path to filter"),
+    path: str = typer.Option(".", "--path", help="repository path"),
+    as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON"),
+) -> None:
+    evidence = _load_evidence_or_exit(Path(path).resolve())
+    data = ((evidence.get("git") or {}).get("symbol_intent") or
+            {"checked": False, "reason": "symbol intent has not been recorded", "symbols": [], "coverage": {}})
+    if target:
+        needle = target.casefold().replace("\\", "/")
+        symbols = [row for row in data.get("symbols", []) if
+                   needle in row.get("file", "").casefold() or needle in row.get("symbol", "").casefold() or
+                   any(needle in c.get("summary", "").casefold() for c in row.get("commits", [])) or
+                   any(needle in d.get("title", "").casefold() or needle in d.get("id", "").casefold()
+                       for d in row.get("decisions", []))]
+        data = {**data, "symbols": symbols, "query": target}
+    if as_json:
+        typer.echo(json.dumps(data, ensure_ascii=False))
+        return
+    if not data.get("checked"):
+        typer.echo(data.get("reason", "symbol intent was not checked"))
+        return
+    typer.echo(f"{len(data['symbols'])} symbol(s) with history or decision links")
+    for row in data["symbols"]:
+        typer.echo(f"{row['file']}:{row['start_line']} {row['symbol']}")
+        for commit in row.get("commits", []):
+            typer.echo(f"  {commit['sha'][:12]} {commit['summary']}")
+        for adr in row.get("decisions", []):
+            typer.echo(f"  ADR {adr['id']}: {adr['title']} ({adr['confidence']})")
+
+
 @app.command(
     help=(
         "compare two air.json files. Exit codes: 0 = no gate failed, 1 = a --fail-on-new-* gate failed, "

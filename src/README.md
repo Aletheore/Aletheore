@@ -965,6 +965,10 @@ Paths with at least two in-repository locations are stored in `.aletheore/datafl
 
 Lists statically matched producer and consumer destinations found in source. The initial adapters recognize literal Kafka, RabbitMQ, Redis Pub/Sub, and NATS destinations across the supported source grammars. RabbitMQ routing keys and queue names are kept separate because a matching binding cannot be established from those calls alone. Matching other destinations does not prove runtime delivery. Dynamic destinations and files using multiple broker libraries are reported as uncovered rather than guessed. Stored sites are capped at 50,000 and links at 20,000, with truncation counts in AIR coverage.
 
+### `aletheore intent [symbol-or-file] [--path <repo>]`
+
+Shows which commits last touched a symbol's current source lines, issue or PR references written in those commit subjects, and ADR files that explicitly mention the symbol (or infer a file-level reference). It reads local Git history and ADR Markdown only, without network access. Blame analysis is capped at 500 files and 60 seconds; coverage reports skipped history and document limits. An absent link means no explicit link was found in the examined evidence, not that the symbol has no rationale.
+
 Instead of files, `aletheore ingest-traces --listen 4318` receives OTLP/HTTP traces (`POST /v1/traces`, JSON or protobuf, gzip accepted)
 and saves them every few seconds and on exit (ctrl-c or `kill`); point an exporter at it with
 `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318`. It binds to the loopback interface and has no authentication, so keep it there: `--host` can
