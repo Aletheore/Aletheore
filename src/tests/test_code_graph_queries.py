@@ -185,3 +185,11 @@ def test_explain_lists_facts_recorded_inside_the_symbol(tmp_path):
     st.apply(CodeGraphRows({"a.py": ("python", "x")}, [sy], [], [FactRow("a.py", "repository.error_handling.raise_sites", 0, 2, "Boom", "a.py::f", "{}")]), META)
     r = queries.explain(st, st.symbol("a.py::f"))
     assert r["facts"]["total"] == 1 and r["facts"]["by_kind"] == {"repository.error_handling.raise_sites": 1}
+
+
+def test_calls_matching_lists_a_repeated_edge_once_and_filters_by_symbol(tmp_path):
+    st = make(tmp_path, [S("a.py", "f"), S("b.py", "g")], [E("a.py::f", "b.py::g"), E("a.py::f", "b.py::g")])
+    both = st.calls_matching("b.py", None, "callers")
+    assert len(both) == 1 and both[0]["callee"] == "g"
+    assert st.calls_matching("b.py", "g", "callers") == both and st.calls_matching("b.py", "h", "callers") == []
+    assert len(st.calls_matching("a.py", None, "callees")) == 1
