@@ -1171,6 +1171,9 @@ def _php_http_clients(root, source):
             match = re.fullmatch(r'use\s+\\?GuzzleHttp\\(Client|ClientInterface)(?:\s+as\s+(\w+))?\s*;', _text(node, source), re.IGNORECASE)
             if match:
                 types.add(match.group(2) or match.group(1))
+            match = re.fullmatch(r'use\s+\\?Symfony\\Contracts\\HttpClient\\HttpClientInterface(?:\s+as\s+(\w+))?\s*;', _text(node, source), re.IGNORECASE)
+            if match:
+                types.add(match.group(1) or 'HttpClientInterface')
     for node in nodes:
         if node.type == 'simple_parameter':
             typ, name = node.child_by_field_name('type'), node.child_by_field_name('name')
@@ -1399,7 +1402,19 @@ def _extended_client(node, source, language, bindings):
     method, arg, name = None, None, ''
     if language == 'rust' and node.type == 'call_expression':
         name = _text(node.child_by_field_name('function'), source)
-        if name != 'reqwest::get':
+        ureq = re.fullmatch(r'ureq::(get|post|put|patch|delete|head|options|request)', name)
+        if ureq:
+            args = node.child_by_field_name('arguments')
+            values = args.named_children if args else []
+            if ureq.group(1) == 'request':
+                method_value = _literal(values[0], source) if values else None
+                method = method_value.upper() if method_value else None
+                arg = values[1] if len(values) > 1 else None
+            else:
+                method = ureq.group(1).upper()
+                arg = values[0] if values else None
+            name = 'ureq::' + ureq.group(1)
+        elif name != 'reqwest::get':
             function = node.child_by_field_name('function')
             if function is None or function.type != 'field_expression':
                 return None
@@ -1420,9 +1435,10 @@ def _extended_client(node, source, language, bindings):
                 method = verb.upper()
         else:
             method = 'GET'
-        args = node.child_by_field_name('arguments')
-        index = 1 if name.endswith('.request') else 0
-        arg = args.named_children[index] if args and len(args.named_children) > index else None
+        if not ureq:
+            args = node.child_by_field_name('arguments')
+            index = 1 if name.endswith('.request') else 0
+            arg = args.named_children[index] if args and len(args.named_children) > index else None
     elif language == 'ruby' and node.type == 'call':
         receiver = _text(node.child_by_field_name('receiver'), source)
         verb = _text(node.child_by_field_name('method'), source)
@@ -1448,7 +1464,7 @@ def _extended_client(node, source, language, bindings):
             if method_text not in _METHODS:
                 return {'reason': 'dynamic or unsupported method'}
             method, arg = method_text, options.get('url')
-        elif receiver in {'RestClient', 'HTTP'} and verb.lower() in {'get','post','put','patch','delete','head'}:
+        elif receiver in {'RestClient', 'HTTP', 'Faraday'} and verb.lower() in {'get','post','put','patch','delete','head'}:
             method = verb.upper()
         else:
             # A receiver introduced by a Net::HTTP.start block is also a
@@ -1725,6 +1741,8 @@ def _extended_client(node, source, language, bindings):
             arg = args.named_children[0] if args and args.named_children else None
     else:
         return None
+    if method not in _METHODS:
+        return {'reason': 'dynamic or unsupported method'}
     if arg is not None and arg.type in {'argument', 'value_argument'} and len(arg.named_children) == 1:
         arg = arg.named_children[0]
     raw = _literal(arg, source)
@@ -2004,10 +2022,10 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
         external_constants = cross_file_constants.get(rel, {})
         # These grammars cannot yield our supported patterns without the
         # corresponding marker. Avoid parsing unrelated large source trees.
-        markers = {'c': b'curl_easy_setopt', 'cpp': (b'curl_easy_setopt', b'httplib', b'cpr::'), 'rust': b'reqwest',
+        markers = {'c': b'curl_easy_setopt', 'cpp': (b'curl_easy_setopt', b'httplib', b'cpr::'), 'rust': (b'reqwest', b'ureq'),
                    'php': (b'Http', b'GuzzleHttp'), 'csharp': b'HttpClient', 'java': (b'HttpRequest', b'RestTemplate', b'WebClient', b'RestClient', b'FeignClient', b'retrofit', b'HttpExchange', b'web.service.annotation', b'OkHttpClient', b'okhttp3'),
                    'kotlin': (b'io.ktor.client', b'OkHttpClient', b'okhttp3'), 'swift': (b'URLSession', b'Alamofire'),
-                   'ruby': (b'Net::HTTP', b'RestClient', b'HTTP.')}
+                   'ruby': (b'Net::HTTP', b'RestClient', b'HTTP.', b'Faraday')}
         marker = markers.get(language)
         if marker and not any(part in source for part in (marker if isinstance(marker, tuple) else (marker,))):
             continue

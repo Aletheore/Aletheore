@@ -1044,6 +1044,31 @@ requests.get(BASE + "/users/9")
     assert 'private.example' not in str(result)
 
 
+def test_ureq_faraday_and_symfony_http_clients_match_routes(tmp_path):
+    (tmp_path / 'client.rs').write_text('''use ureq;
+fn load() {
+    ureq::get("/api/users/1").call().unwrap();
+    ureq::request("POST", "/api/users").call().unwrap();
+}
+''')
+    (tmp_path / 'client.rb').write_text('''require "faraday"
+Faraday.get("/api/users/2")
+''')
+    (tmp_path / 'client.php').write_text('''<?php
+use Symfony\\Contracts\\HttpClient\\HttpClientInterface;
+function load(HttpClientInterface $client) {
+    $client->request("GET", "/api/users/3");
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1), ep('POST', '/api/users', 'api.py', 2),
+    ]})
+    assert {(call['method'], call['path']) for call in result['calls']} == {
+        ('GET', '/api/users/1'), ('POST', '/api/users'), ('GET', '/api/users/2'), ('GET', '/api/users/3'),
+    }
+    assert len(result['matches']) == 4
+
+
 
 def test_openapi_contract_drift_candidates_include_schema_refs_and_normalize_paths(tmp_path):
     from aletheore.endpoints import map_api_endpoints

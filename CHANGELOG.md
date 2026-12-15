@@ -5,6 +5,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Added: Recognize Rust `ureq`, Ruby `Faraday`, and Symfony HttpClient interface calls alongside the existing adapters; only explicit methods and static targets are joined.
 - Improved: gRPC client-to-contract candidates use recognized generated client receiver types to narrow services that share an RPC method name. Untyped or dynamic receivers remain ambiguous; runtime destinations are not claimed.
 - Added: HTTP client calls can resolve named imports of literal URL constants from repository-local JavaScript, TypeScript, and Python modules, including imported client base URLs. Runtime configuration and nonliteral expressions stay unresolved or inferred.
 - Added: GraphQL documents resolve bounded repository-relative `#import` fragment chains, including nested and cyclic references; unresolved or excluded imports are reported with their reason.
