@@ -1044,6 +1044,36 @@ requests.get(BASE + "/users/9")
     assert 'private.example' not in str(result)
 
 
+def test_environment_url_examples_resolve_across_python_typescript_and_go(tmp_path):
+    (tmp_path / '.env.example').write_text('API_BASE_URL=https://private.example/api\n')
+    (tmp_path / 'client.ts').write_text('fetch(`${process.env.API_BASE_URL}/users/7`);\n')
+    (tmp_path / 'client.py').write_text('''import requests
+import os
+requests.get(os.environ["API_BASE_URL"] + "/users/8")
+''')
+    (tmp_path / 'client.go').write_text('''package client
+import "net/http"
+import "os"
+func load() { http.Get(os.Getenv("API_BASE_URL") + "/users/9") }
+''')
+    (tmp_path / 'client.cs').write_text('''using System.Net.Http;
+class Api {
+  private HttpClient client;
+  async Task Load() { await client.GetAsync(Environment.GetEnvironmentVariable("API_BASE_URL") + "/users/10"); }
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert {(call['file'], call['path']) for call in result['calls']} == {
+        ('client.ts', '/api/users/7'), ('client.py', '/api/users/8'), ('client.go', '/api/users/9'),
+        ('client.cs', '/api/users/10'),
+    }
+    assert len(result['matches']) == 4
+    assert all(call['confidence'] == 'inferred' for call in result['calls'])
+    assert 'private.example' not in str(result)
+
+
 def test_ureq_faraday_and_symfony_http_clients_match_routes(tmp_path):
     (tmp_path / 'client.rs').write_text('''use ureq;
 fn load() {

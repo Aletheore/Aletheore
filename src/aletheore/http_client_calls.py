@@ -56,6 +56,13 @@ _JS_URL_CONSTANT = re.compile(r'''(?m)^[ \t]*(?:export\s+)?const\s+([A-Z][A-Z0-9
 _JS_NAMED_IMPORT = re.compile(r'''\bimport\s*\{([^{}]+)\}\s*from\s*(['"])([^'"]+)\2''', re.S)
 _PY_URL_CONSTANT = re.compile(r'''(?m)^[ \t]*([A-Z][A-Z0-9_]*)[ \t]*=[ \t]*(['"])([^'"\\\r\n]+)\2[ \t]*(?:#.*)?$''')
 _PY_NAMED_IMPORT = re.compile(r'''(?m)^[ \t]*from\s+([.A-Za-z_][.\w]*)\s+import\s+([^\n#]+)''')
+_URL_CONSTANT_NAME = r'(?=[A-Z0-9_]*(?:URL|URI|BASE|ENDPOINT|HOST|ORIGIN))[A-Z][A-Z0-9_]*'
+_URL_CONSTANT_MODIFIERS = r'(?:(?:export|pub|public|private|protected|static|final|const|let|var|val|local|my|readonly|Dim|Const|constexpr|volatile)\s+)*'
+_URL_CONSTANT_TYPE = r'(?:(?:[A-Za-z_]\w*(?:::\w+)*(?:<[^>\n]*>)?[\[\]*&?]*|[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s+)'
+_URL_CONSTANT_PREFIX = rf'''(?m)^[ \t]*{_URL_CONSTANT_MODIFIERS}{_URL_CONSTANT_TYPE}?({_URL_CONSTANT_NAME})(?:[ \t]*:[ \t]*[^=\n]+)?(?:[ \t]+As[ \t]+[A-Za-z_]\w*)?[ \t]*(?:=|:=|<-)'''
+_URL_CONSTANT_LITERAL = re.compile(_URL_CONSTANT_PREFIX + r'''[ \t]*(['"])([^'"\\\r\n]+)\2[ \t]*;?[ \t]*(?:#.*)?$''', re.I)
+_URL_CONSTANT_ASSIGN = re.compile(_URL_CONSTANT_PREFIX, re.I)
+_ENV_URL_CONFIG = re.compile(r'''(?m)^[ \t]*(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*(?:URL|URI|BASE|ENDPOINT|ORIGIN)[A-Za-z0-9_]*)[ \t]*=[ \t]*(['"]?)([^'"\s#]+)''', re.I)
 
 # The route scanner also recognizes these text-adapted languages. Their HTTP
 # clients are intentionally handled with narrow literal-call patterns: no
@@ -90,7 +97,7 @@ _TEXT_CLIENT_PATTERNS = {
 }
 
 
-def _text_http_calls(source: bytes, rel: str, language: str) -> list[dict]:
+def _text_http_calls(source: bytes, rel: str, language: str, constants=None) -> list[dict]:
     """Extract literal calls and unambiguous single-assignment URL aliases."""
     text = source.decode('utf-8', 'replace')
     calls = []
@@ -138,9 +145,14 @@ def _text_http_calls(source: bytes, rel: str, language: str) -> list[dict]:
                     assignments = list(re.finditer(declaration + r'''\s*(?:<-|:=|=(?!=))''', text))
                     literal = re.compile(declaration + r'''\s*(?:<-|:=|=(?!=))\s*@?(['\"])([^'\"\r\n]+)\1\s*[;,]?\s*\)*[ \t]*(?:#.*)?$''')
                 values = [item for item in literal.finditer(text) if item.start() < match.start()]
-                if len(assignments) != 1 or len(values) != 1:
+                if not assignments:
+                    raw_path = (constants or {}).get(raw_path)
+                    if raw_path is None:
+                        continue
+                elif len(assignments) == 1 and len(values) == 1:
+                    raw_path = values[0].group(2)
+                else:
                     continue
-                raw_path = values[0].group(2)
             location = _normalise_url(raw_path, True)
             if 'reason' in location:
                 continue
@@ -307,6 +319,9 @@ def _resolve_url(node, source, fields, seen=frozenset(), constants=None, depth=0
     """Resolve local string composition; unknown class bases remain symbolic."""
     if node is None or depth > 64:
         return None, False
+    env_name = _configured_env_name(node, source)
+    if env_name and constants and 'env:' + env_name in constants:
+        return constants['env:' + env_name], True
     if node.type == 'template_string':
         parts, inferred = [], False
         for child in node.named_children:
@@ -323,6 +338,9 @@ def _resolve_url(node, source, fields, seen=frozenset(), constants=None, depth=0
                     inferred = True
                 elif expr is not None and expr.type == 'identifier' and constants and _text(expr, source) in constants:
                     parts.append(constants[_text(expr, source)])
+                    inferred = True
+                elif expr is not None and constants and (env_name := _configured_env_name(expr, source)) and 'env:' + env_name in constants:
+                    parts.append(constants['env:' + env_name])
                     inferred = True
                 else:
                     parts.append('{param}')
@@ -358,13 +376,53 @@ def _resolve_url(node, source, fields, seen=frozenset(), constants=None, depth=0
     return None, False
 
 
-def _repo_js_url_constants(repo: Path, source_files):
-    """Resolve named imports of literal URL constants from local JS/TS/Python modules."""
+def _configured_env_name(node, source):
+    text = _text(node, source).strip()
+    patterns = (
+        r'process\.env\.([A-Za-z_][\w]*)',
+        r'(?:os\.)?environ\s*\[\s*[\'"]([A-Za-z_][\w]*)[\'"]\s*\]',
+        r'(?:os\.)?getenv\s*\(\s*[\'"]([A-Za-z_][\w]*)[\'"]\s*\)',
+        r'(?:os\.)?Getenv\s*\(\s*[\'"]([A-Za-z_][\w]*)[\'"]\s*\)',
+        r'(?:System\.)?getenv\s*\(\s*[\'"]([A-Za-z_][\w]*)[\'"]\s*\)',
+        r'Environment\.GetEnvironmentVariable\s*\(\s*[\'"]([A-Za-z_][\w]*)[\'"]\s*\)',
+        r'ProcessInfo\.processInfo\.environment\s*\[\s*[\'"]([A-Za-z_][\w]*)[\'"]\s*\]',
+        r'(?:std::env::var|env::var)\s*\(\s*[\'"]([A-Za-z_][\w]*)[\'"]\s*\)',
+        r'ENV\s*\[\s*[\'"]([A-Za-z_][\w]*)[\'"]\s*\]|ENV\.fetch\s*\(\s*[\'"]([A-Za-z_][\w]*)[\'"]',
+        r'\$ENV\s*\{\s*[\'"]?([A-Za-z_][\w]*)[\'"]?\s*\}',
+        r'os:getenv\s*\(\s*[\'"]([A-Za-z_][\w]*)[\'"]\s*\)',
+        r'System/getenv\s+[\'"]([A-Za-z_][\w]*)[\'"]',
+        r'lookupEnv\s+[\'"]([A-Za-z_][\w]*)[\'"]',
+        r'Sys\.getenv\s*\(\s*[\'"]([A-Za-z_][\w]*)[\'"]\s*\)',
+    )
+    for pattern in patterns:
+        match = re.fullmatch(pattern, text, re.I)
+        if match:
+            return next((group for group in match.groups() if group is not None), None)
+    return None
+
+
+def _repo_url_constants_and_env(repo: Path, source_files):
+    """Build bounded URL constants from named imports, unique declarations, and example env files."""
     javascript_suffixes = {'.js', '.jsx', '.mjs', '.cjs', '.ts', '.tsx', '.mts', '.cts'}
-    contents, declarations = {}, {}
+    supported = javascript_suffixes | {'.py'} | set(_TEXT_CLIENT_SUFFIXES) | set(_LANGUAGES)
+    contents, declarations, environment_values = {}, {}, {}
     for path in source_files:
         suffix = path.suffix.casefold()
-        if suffix not in javascript_suffixes | {'.py'}:
+        name = path.name.casefold()
+        is_example_config = ((name.startswith('.env.') and name.endswith(('.example', '.sample', '.defaults', '.template')))
+                             or name in {'env.example', 'example.env', 'sample.env', 'defaults.env'})
+        if is_example_config:
+            try:
+                data = read_bytes_or_none(path) if path.stat().st_size <= _MAX_BYTES else None
+            except OSError:
+                data = None
+            if data is not None:
+                for match in _ENV_URL_CONFIG.finditer(data.decode('utf-8', 'replace')):
+                    env_name, value = match.group(1), match.group(3)
+                    if value.startswith('/') or re.match(r'^https?://', value, re.I):
+                        environment_values.setdefault(env_name, set()).add(value)
+            continue
+        if suffix not in supported:
             continue
         rel = path.relative_to(repo).as_posix()
         try:
@@ -391,11 +449,30 @@ def _repo_js_url_constants(repo: Path, source_files):
             values.pop(name, None)
         declarations[rel] = values
 
+    assignments, literals = {}, {}
+    for rel, text in contents.items():
+        literal_spans = []
+        for match in _URL_CONSTANT_LITERAL.finditer(text):
+            name, value = match.group(1), match.group(3)
+            if name != name.upper() or not (value.startswith('/') or re.match(r'^https?://', value, re.I) or '/' in value):
+                continue
+            assignments[name] = assignments.get(name, 0) + 1
+            literal_spans.append(match.span())
+            literals[name] = value
+        for match in _URL_CONSTANT_ASSIGN.finditer(text):
+            name = match.group(1)
+            if name == name.upper() and not any(start <= match.start() < end for start, end in literal_spans):
+                assignments[name] = assignments.get(name, 0) + 1
+    unique_constants = {name: value for name, value in literals.items() if assignments.get(name) == 1}
+    unique_environment = {'env:' + name: next(iter(values)) for name, values in environment_values.items() if len(values) == 1}
+
     available = set(contents)
     result = {}
     js_suffixes = ('.js', '.jsx', '.mjs', '.cjs', '.ts', '.tsx', '.mts', '.cts')
     for rel, text in contents.items():
-        bindings = {}
+        local_constants = {match.group(1) for match in _URL_CONSTANT_ASSIGN.finditer(text)}
+        bindings = {name: value for name, value in unique_constants.items() if name not in local_constants}
+        bindings.update(unique_environment)
         is_python = Path(rel).suffix.casefold() == '.py'
         imports = _PY_NAMED_IMPORT.finditer(text) if is_python else _JS_NAMED_IMPORT.finditer(text)
         for match in imports:
@@ -1398,7 +1475,7 @@ def _walk_nodes(root):
         stack.extend(node.named_children)
 
 
-def _extended_client(node, source, language, bindings):
+def _extended_client(node, source, language, bindings, external_constants=None):
     method, arg, name = None, None, ''
     if language == 'rust' and node.type == 'call_expression':
         name = _text(node.child_by_field_name('function'), source)
@@ -1745,7 +1822,9 @@ def _extended_client(node, source, language, bindings):
         return {'reason': 'dynamic or unsupported method'}
     if arg is not None and arg.type in {'argument', 'value_argument'} and len(arg.named_children) == 1:
         arg = arg.named_children[0]
-    raw = _literal(arg, source)
+    raw, _inferred = _resolve_url(arg, source, {}, constants=external_constants)
+    if raw is None:
+        raw = _literal(arg, source)
     location = _normalise_url(raw, True)
     if 'reason' in location:
         return location
@@ -1983,7 +2062,7 @@ class _FormParser(HTMLParser):
 def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
     calls, websocket_calls, skipped, exclusions, unresolved = [], [], [], {}, []
     source_files = list(_iter_source_files(repo_path, ignored_paths))
-    cross_file_constants = _repo_js_url_constants(repo_path, source_files)
+    cross_file_constants = _repo_url_constants_and_env(repo_path, source_files)
     for path in source_files:
         entry = _LANGUAGES.get(path.suffix)
         text_language = _TEXT_CLIENT_SUFFIXES.get(path.suffix.lower())
@@ -2004,9 +2083,9 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
         if path.suffix.lower() != '.html' and (entry is not None or text_language is not None):
             websocket_calls.extend(_extract_websocket_calls(source, rel))
         if text_language is not None and entry is None:
-            calls.extend(_text_http_calls(source, rel, text_language))
+            calls.extend(_text_http_calls(source, rel, text_language, cross_file_constants.get(rel)))
             if path.suffix.lower() == '.pl':
-                calls.extend(_text_http_calls(source, rel, 'prolog'))
+                calls.extend(_text_http_calls(source, rel, 'prolog', cross_file_constants.get(rel)))
             continue
         if entry is None:
             text = source.decode('utf-8', 'replace')
@@ -2043,7 +2122,7 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
             stack.extend(reversed(node.named_children))
             if node.type not in {'call', 'call_expression', 'invocation_expression', 'scoped_call_expression', 'member_call_expression', 'method_invocation'} and not (language == 'kotlin' and node.type == 'binary_expression') and not (language == 'java' and node.type == 'method_declaration'):
                 continue
-            extracted = _java_declarative_request(node, source) if language == 'java' and node.type == 'method_declaration' else _extended_client(node, source, language, bindings) if language in {'ruby','rust','php','csharp','java','kotlin','swift','c','cpp'} else _extract(node, source, language, bindings, wrappers, external_constants)
+            extracted = _java_declarative_request(node, source) if language == 'java' and node.type == 'method_declaration' else _extended_client(node, source, language, bindings, external_constants) if language in {'ruby','rust','php','csharp','java','kotlin','swift','c','cpp'} else _extract(node, source, language, bindings, wrappers, external_constants)
             if not extracted:
                 continue
             for record in extracted if isinstance(extracted, list) else [extracted]:

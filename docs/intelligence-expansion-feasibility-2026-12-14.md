@@ -191,7 +191,10 @@ been implemented on `research/intelligence-expansion`; none remains queued as a 
 HTTP client coverage is kept in parity with every source suffix supported by route extraction. Tree-sitter families use
 syntax-aware extraction; additional route-supported suffixes use conservative pattern adapters and resolve direct
 single-assignment literal URL aliases where the language syntax is covered. JavaScript, TypeScript, and Python clients
-also resolve named imports of repository-local literal URL constants. Those links are marked as inferred evidence.
+also resolve named imports of repository-local literal URL constants. A unique repository-wide URL-like constant can be
+resolved by name across supported source families, and common environment URL reads can resolve from checked-in example
+dotenv files. These remain inferred because import, scope, and runtime environment binding are not established; live
+environment files are not read, and URL origins are discarded.
 This is extension parity, not a claim that every client library, wrapper or framework is recognized.
 Focused checks cover all adapters, AsyncAPI 2.x/3.x extraction and local references, contract-to-code matching, cross-repo
 HTTP, WebSocket, gRPC, GraphQL and event candidates, catalog edges, ambiguity and AIR schema compatibility. The main

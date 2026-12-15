@@ -72,6 +72,19 @@ def test_route_adapter_leaves_reassigned_url_variables_unresolved():
     assert _text_http_calls(source.encode(), 'client.src', 'crystal') == []
 
 
+def test_route_adapter_uses_unique_repository_url_constant_across_languages(tmp_path):
+    from aletheore.http_client_calls import map_http_clients
+    (tmp_path / 'settings.py').write_text('API_BASE_URL = "/api/users"\n')
+    (tmp_path / 'client.nim').write_text('client.get(API_BASE_URL)\n')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        {'method': 'GET', 'path': '/api/users', 'file': 'api.py', 'line': 1},
+    ]})
+
+    assert [(call['method'], call['path']) for call in result['calls']] == [('GET', '/api/users')]
+    assert len(result['matches']) == 1
+    assert result['calls'][0]['confidence'] == 'inferred'
+
+
 def test_pl_files_collect_perl_and_prolog_clients_without_origin_leak(tmp_path):
     from aletheore.http_client_calls import map_http_clients
 

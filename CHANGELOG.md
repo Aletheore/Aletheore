@@ -5,6 +5,8 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Added: Resolve supported environment URL reads from checked-in example dotenv files in the tree-sitter-backed language families. Values remain inferred and origins are discarded; live environment files are not read.
+- Added: Recognize unique repository-wide literal URL constants across supported source families when the local call passes the constant by name; mark those cross-file joins inferred because import and scope binding are not established.
 - Added: Recognize Rust `ureq`, Ruby `Faraday`, and Symfony HttpClient interface calls alongside the existing adapters; only explicit methods and static targets are joined.
 - Improved: gRPC client-to-contract candidates use recognized generated client receiver types to narrow services that share an RPC method name. Untyped or dynamic receivers remain ambiguous; runtime destinations are not claimed.
 - Added: HTTP client calls can resolve named imports of literal URL constants from repository-local JavaScript, TypeScript, and Python modules, including imported client base URLs. Runtime configuration and nonliteral expressions stay unresolved or inferred.
