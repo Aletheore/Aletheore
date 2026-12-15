@@ -152,3 +152,34 @@ section. Computing them from the index and dropping them from `air.json` are ste
 | not-graph | 13 |
 | history | 1 |
 | on `air.json` | 0 |
+
+## Before and after benchmark (index against `air.json`)
+
+Scripts and raw runs are in `docs/code-graph-2026-12-14/bench/`. Arm "before" is the same code with
+`ALETHEORE_NO_CODE_GRAPH_READS=1` (every tool reads `air.json` the old way); arm "after" uses the index. The agent
+runs use OpenCode with its shell and file tools off, so the Aletheore MCP tools are its only route; model
+`nvidia/nemotron-3-super-120b-a12b` on OpenRouter with reasoning off; 13 tasks (FastAPI and an ERPNext copy), 3 runs per
+task per arm (78 runs, about $0.75), arms alternated. References are the scan's own lists, so this measures cost, latency
+and agreement with the scan, not truth about the code.
+
+Systems layer (no model, 5 repetitions, median ms):
+
+| | FastAPI before / after | ERPNext before / after |
+| --- | --- | --- |
+| Server start | 812 / 803 | 809 / 813 |
+| First evidence-reading call | 37 / 157 | 111 / 611 |
+| Second call | 17 / 17 | 24 / 25 |
+| Warm `aletheore_calls` | 16.7 / 7.1 | 100.8 / 3.9 |
+| Response bytes, every tool | identical | identical |
+
+Agent layer, 39 runs per arm: wall median 13.2 s before, 11.3 s after; tool calls per run 3.54 / 3.51; tool time per run
+0.93 s / 0.90 s (under 10% of the wall time); mean F1 against the scan 0.56 / 0.50 (noise: tool responses are
+byte-identical, per-task swings go both ways); tool errors 6 / 3; timeouts 0 / 1 (a dead-code run where the model made
+20+ `imported_by` calls). Per-tool latency over all agent calls: `aletheore_calls` 269 ms before, 18.5 ms after;
+evidence-reading tools (`overview`, `hotspots`, `locate`, `find_evidence_for_symbol`) are slower after, 1.3 to 6 times,
+because each agent session starts a fresh server, so its first such call pays the index rebuild.
+
+Findings: the index makes `aletheore_calls` 6 to 26 times faster and gives identical answers; it makes the first
+evidence-reading call of a fresh server 4 to 6 times slower (0.6 s on ERPNext); it changes nothing the agent's answers
+can detect. The cold-call cost is the known gap: `read_evidence` always rebuilds the call graph from the index even for
+tools that never read it. Next: build the call graph lazily, only for the tools that need it, then re-run this benchmark.
