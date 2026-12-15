@@ -127,13 +127,15 @@ baseline is the fifth pinned repository but is not external to this project.
 No before/after parser comparison is available because there was no prior
 coverage-report parser to measure.
 
-Other cached candidates were not counted when local prerequisites were
+Other cached candidates were not scored when local prerequisites were
 missing: offline Gson Maven resolution lacked
 `central-publishing-maven-plugin:0.11.0`, offline Axios installation lacked
-`yocto-queue`, and offline Serde resolution lacked `automod`. ERPNext's
-selected test import was blocked by the installed SQLGlot version lacking
-`TokenType.TRIGGER`. The Jekyll `bundle check` fetched Rubygems metadata,
-found missing gems, and installed none. Flask and Thrift required disabling
+`yocto-queue`, and offline Serde resolution lacked `automod`. ERPNext was not
+scored because the Frappe module was unavailable. A broader Aletheore
+baseline test-module import failed because the installed SQLGlot version
+lacks `TokenType.TRIGGER`; only the focused `test_fuzzy.py` result is counted.
+The Jekyll `bundle check` fetched Rubygems metadata, found missing gems, and
+installed none. Flask and Thrift required disabling
 the installed pytest-randomly plugin after its NumPy seeding failed with
 `ValueError: Seed must be between 0 and 2**32 - 1`. No project repositories
 were cloned. Candidate tooling included gcovr 8.9 in a temporary environment;
