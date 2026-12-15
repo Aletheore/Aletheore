@@ -129,3 +129,26 @@ index-fed `read_evidence`, and the snapshot comparison of `aletheore_changes`.
 New: hotspots, high-risk files and file ownership are stored as facts (a list section and a path-keyed section join the
 generic rule), so `aletheore_hotspots` and `aletheore_ownership` read the index. `gate_facts.py` and `gate_mcp.py` on
 FastAPI and ERPNext: all eight fact sections identical, and the whole evidence (including `git`) identical to the plain read.
+
+## The last eight sections (step 8, done)
+
+Eight sections have nothing to hang on a file or symbol, so they are stored whole in the index (one `section:<name>` row
+in `code_meta`, replaced on every scan), exactly as the scan wrote them: database, infrastructure, environment
+variables, dependency vulnerabilities, dependency licenses, clusters, cross-cluster edges and layer violations.
+`read_evidence` rebuilds them with the rest, so the eight tools that were left on `air.json` read the index now.
+
+`gate_facts.py` on FastAPI and ERPNext: all 16 stored sections (8 as facts, 8 whole) identical to the scan's.
+`gate_mcp.py`: the whole evidence identical to the plain read (first read 0.07 s against 0.02 s on FastAPI, 0.48 s against
+0.10 s on ERPNext). The database section is `skipped` on both benchmark repos, so its round trip with real schema tables
+is a test: a repo with a SQL migration and `map_schema=True`.
+
+What this is not: the scan still computes clusters, layer violations and schema, and `air.json` still holds every
+section. Computing them from the index and dropping them from `air.json` are steps 2 and 10.
+
+| Status | Tools |
+| --- | --- |
+| index-direct | 2 |
+| index-fed | 36 |
+| not-graph | 13 |
+| history | 1 |
+| on `air.json` | 0 |

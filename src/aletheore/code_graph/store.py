@@ -165,8 +165,10 @@ class SQLiteCodeGraphStore:
             m = {"edges_by_language": json.dumps(by_lang), "schema_version": str(SCHEMA_VERSION), "scanned_at": meta.scanned_at, "head_sha": json.dumps(meta.head_sha),
                  "evidence_version": meta.evidence_version, "call_graph_version": str(meta.call_graph_version),
                  "call_summary": json.dumps(meta.call_summary)}
-            if rows.facts_provided:  # a refresh that did not carry the facts leaves the stored ones and their summaries alone
+            if rows.facts_provided:  # a refresh that did not carry the facts leaves the stored facts, summaries and sections alone
                 m["fact_summaries"] = json.dumps(rows.fact_summaries)
+                c.execute("DELETE FROM code_meta WHERE key LIKE 'section:%'")
+                m.update({f"section:{name}": json.dumps(value) for name, value in rows.whole.items()})
             c.executemany("INSERT OR REPLACE INTO code_meta VALUES (?,?)", list(m.items()))
             n = c.execute("SELECT COUNT(*) FROM code_edges").fetchone()[0]
             c.execute("COMMIT")
@@ -289,7 +291,10 @@ class SQLiteCodeGraphStore:
 
         row = self._conn.execute("SELECT value FROM code_meta WHERE key = 'fact_summaries'").fetchone()
         summaries = json.loads(row[0]) if row else {}
-        return rebuild_sections(summaries, list(self._conn.execute("SELECT kind, ordinal, data, path FROM code_facts")))
+        out = rebuild_sections(summaries, list(self._conn.execute("SELECT kind, ordinal, data, path FROM code_facts")))
+        for key, value in self._conn.execute("SELECT key, value FROM code_meta WHERE key LIKE 'section:%'"):
+            out[key[len("section:"):]] = json.loads(value)
+        return out
 
     def facts_for_symbol(self, symbol_id: str) -> list[dict]:
         return [{"kind": k, "line": ln, "name": n, "data": json.loads(d)} for k, ln, n, d in self._conn.execute(
