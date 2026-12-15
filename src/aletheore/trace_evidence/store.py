@@ -18,8 +18,8 @@ SCHEMA_VERSION = 1
 FILE_NAME = "otel-traces.json"
 
 FORMAT = {
-    "read": "OTLP traces as JSON (file exporter, one export per line or one document) or binary protobuf (one export per .pb/.binpb file); HTTP server spans; old and stable HTTP attribute names",
-    "not_read": "Jaeger, Zipkin, length-delimited protobuf streams; metrics and logs; non-HTTP server spans (gRPC, messaging)",
+    "read": "OTLP JSON or binary protobuf; HTTP server spans for endpoint mapping; parent-child spans for code-linked observed edges; exception event type names",
+    "not_read": "Jaeger, Zipkin, length-delimited protobuf streams; metrics and logs; non-HTTP server endpoint mapping (gRPC, messaging)",
 }
 
 
