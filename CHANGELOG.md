@@ -5,6 +5,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Added: Recognize Node `undici.request` calls through namespace and named imports, including explicit methods in options objects.
 - Added: Recognize direct Rust `surf` and `isahc` HTTP verb functions with literal targets; dynamic URLs remain unresolved.
 - Improved: Resolve Axios `baseURL` through a unique local config object and structured-config accessors, then compose it with request paths.
 - Fixed: Keep GraphQL schema definition blocks out of client-operation extraction while preserving operation documents and fragment expansion.

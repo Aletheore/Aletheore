@@ -224,6 +224,28 @@ def test_rust_surf_and_isahc_direct_verbs_match_routes(tmp_path):
     assert 'private.example' not in str(result)
 
 
+def test_undici_request_resolves_named_and_namespace_imports(tmp_path):
+    (tmp_path / 'client.js').write_text('''import { request as send } from 'undici';
+import * as undici from 'undici';
+async function load(dynamicUrl) {
+  await send('/api/users', { method: 'POST' });
+  await undici.request('https://private.example/api/users/7');
+  await undici.request(dynamicUrl);
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1), ep('POST', '/api/users', 'api.py', 2),
+    ]})
+    assert {(call['method'], call['path']) for call in result['calls']} == {
+        ('GET', '/api/users/7'), ('POST', '/api/users'),
+    }
+    assert {(link['method'], link['endpoint_path']) for link in result['matches']} == {
+        ('GET', '/api/users/{id}'), ('POST', '/api/users'),
+    }
+    assert [item['reason'] for item in result['coverage']['unresolved_calls']] == ['dynamic or unsupported URL']
+    assert 'private.example' not in str(result)
+
+
 def test_python_client_resolves_literal_urls_from_structured_repo_config(tmp_path):
     (tmp_path / 'settings.yaml').write_text('''service:
   apiBaseUrl: "https://private.example/api"

@@ -796,8 +796,9 @@ def _rtk_request(node, source):
 
 def _client_bindings(root, source, external_constants=None):
     """Resolve common HTTP client imports and axios.create bindings, without execution."""
-    supported = {'axios', 'got', 'ky', 'superagent'}
+    supported = {'axios', 'got', 'ky', 'superagent', 'undici'}
     imports = {module: ({module} if module == 'axios' else set()) for module in supported}
+    undici_requests = set()
     nodes = [root]
     declarations, object_configs = [], {}
     while nodes:
@@ -813,6 +814,12 @@ def _client_bindings(root, source, external_constants=None):
                         aliases = [child] if child.type == 'identifier' else child.named_children if child.type == 'namespace_import' else []
                         if aliases and aliases[-1].type == 'identifier':
                             imports[imported_module].add(_text(aliases[-1], source))
+                        elif imported_module == 'undici' and child.type == 'named_imports':
+                            for specifier in child.named_children:
+                                if specifier.type != 'import_specifier' or _text(specifier.child_by_field_name('name'), source) != 'request':
+                                    continue
+                                alias = specifier.child_by_field_name('alias')
+                                undici_requests.add(_text(alias, source) if alias else 'request')
         elif node.type == 'variable_declarator':
             declarations.append(node)
             name, value = node.child_by_field_name('name'), node.child_by_field_name('value')
@@ -825,7 +832,10 @@ def _client_bindings(root, source, external_constants=None):
                     required = _literal(values[0], source) if values else None
                     if required in supported:
                         imports[required].add(_text(name, source))
+                        if required == 'undici':
+                            undici_requests.add(_text(name, source) + '.request')
     clients = {name: '' for names in imports.values() for name in names}
+    undici_requests.update(name + '.request' for name in imports['undici'])
     for node in declarations:
         name, value = node.child_by_field_name('name'), node.child_by_field_name('value')
         if not name or name.type != 'identifier' or value is None or value.type != 'call_expression':
@@ -852,6 +862,7 @@ def _client_bindings(root, source, external_constants=None):
                 field = _object_value(config, source, 'baseURL')
                 base = _resolve_url(field, source, {}, constants=external_constants)[0] if field else ''
         clients[_text(name, source)] = base
+    clients['__undici_requests__'] = undici_requests
     return clients
 
 
@@ -2079,7 +2090,16 @@ def _extract(node, source, language, bindings=None, wrappers=None, external_cons
     method, url_index, client_base, alias_inferred = None, 0, '', False
     wrapper_concat = False
     if language in {'javascript', 'typescript'}:
-        if name in (wrappers or {}):
+        if name in (bindings or {}).get('__undici_requests__', set()):
+            if not args:
+                return {'reason': 'dynamic or unsupported URL'}
+            method = _method_option(args[1] if len(args) > 1 else None, source)
+            if method not in _METHODS:
+                return {'reason': 'dynamic or unsupported method'}
+            arg = args[0]
+            name = 'undici.request'
+            alias_inferred = True
+        elif name in (wrappers or {}):
             method, client_base = wrappers[name]
             alias_inferred = True
             wrapper_concat = True
