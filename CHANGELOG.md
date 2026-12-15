@@ -5,6 +5,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Improved: Resolve unique URL-like scalar settings from repository-local JSON, YAML, TOML, INI, properties and `.conf` files when source code reads the setting by key; conflicting config values remain unresolved.
 - Improved: GraphQL client operations resolve uniquely named fragment definitions across local documents, including `gql`/`graphql` tags; duplicate fragment names remain unresolved and are reported.
 - Added: Recognize imported JavaScript and TypeScript `got`, `ky`, and `superagent` verb calls, including ES module aliases and CommonJS `require` bindings; computed targets remain unresolved.
 - Added: Recognize Python Tornado `HTTPClient` and `AsyncHTTPClient.fetch` calls with explicit methods and literal request paths; computed destinations remain unresolved.

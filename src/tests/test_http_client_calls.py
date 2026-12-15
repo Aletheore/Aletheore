@@ -190,6 +190,32 @@ async function load(dynamicUrl: string) {
     assert 'private.example' not in str(result)
 
 
+def test_python_client_resolves_literal_urls_from_structured_repo_config(tmp_path):
+    (tmp_path / 'settings.yaml').write_text('''service:
+  apiBaseUrl: "https://private.example/api"
+''')
+    (tmp_path / 'client.py').write_text('''import httpx
+httpx.get(settings["apiBaseUrl"] + "/users/7")
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [ep('GET', '/api/users/{id}', 'api.py', 1)]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [('GET', '/api/users/7')]
+    assert [(link['method'], link['endpoint_path']) for link in result['matches']] == [('GET', '/api/users/{id}')]
+    assert result['calls'][0]['confidence'] == 'inferred'
+    assert 'private.example' not in str(result)
+
+
+def test_ambiguous_structured_config_urls_stay_unresolved(tmp_path):
+    (tmp_path / 'one.json').write_text('{"API_BASE_URL": "https://one.example/api"}')
+    (tmp_path / 'two.json').write_text('{"API_BASE_URL": "https://two.example/api"}')
+    (tmp_path / 'client.py').write_text('''import requests
+requests.get(settings["API_BASE_URL"] + "/users")
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [ep('GET', '/api/users', 'api.py', 1)]})
+    assert result['calls'] == []
+    assert [item['reason'] for item in result['coverage']['unresolved_calls']] == ['dynamic or unsupported URL']
+    assert 'one.example' not in str(result) and 'two.example' not in str(result)
+
+
 def test_kotlin_okhttp_executed_builder_calls_match_and_report_dynamic_url(tmp_path):
     (tmp_path / 'Client.kt').write_text('''import okhttp3.*
 fun load() {

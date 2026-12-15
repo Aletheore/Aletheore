@@ -8,6 +8,7 @@ fragments and absolute URL origins are never stored.
 from __future__ import annotations
 
 import re
+import json
 from collections import defaultdict
 from pathlib import Path
 from html.parser import HTMLParser
@@ -354,6 +355,10 @@ def _resolve_url(node, source, fields, seen=frozenset(), constants=None, depth=0
         return _resolve_url(node.named_children[0], source, fields, seen, constants, depth + 1)
     if node.type == 'identifier' and constants and _text(node, source) in constants:
         return constants[_text(node, source)], True
+    if constants and not _text(node, source).startswith('this.'):
+        configured_name = _configured_key_name(node, source)
+        if configured_name in constants:
+            return constants[configured_name], True
     if node.type == 'member_expression':
         text = _text(node, source)
         match = re.fullmatch(r'this\.([A-Za-z_$][\w$]*)', text)
@@ -374,6 +379,68 @@ def _resolve_url(node, source, fields, seen=frozenset(), constants=None, depth=0
             if a is not None and b is not None:
                 return a + b, ai or bi
     return None, False
+
+
+def _canonical_config_key(name):
+    name = re.sub(r'([a-z0-9])([A-Z])', r'\1_\2', name)
+    return re.sub(r'[^A-Za-z0-9]+', '_', name).strip('_').upper()
+
+
+def _configured_key_name(node, source):
+    text = _text(node, source).strip()
+    match = re.search(r'(?:\.([A-Za-z_$][\w$]*)|\[\s*[\'\"]([^\'\"]+)[\'\"]\s*\])$', text)
+    if not match:
+        return None
+    key = match.group(1) or match.group(2)
+    canonical = _canonical_config_key(key)
+    if not re.search(r'(?:URL|URI|BASE|ENDPOINT|HOST|ORIGIN)', canonical):
+        return None
+    return canonical
+
+
+def _structured_url_values(text, suffix):
+    """Read only URL-named scalar settings from repository-local data files."""
+    values = {}
+
+    def add(name, value):
+        if not isinstance(name, str) or not isinstance(value, str):
+            return
+        canonical = _canonical_config_key(name)
+        if len(canonical.split('_')) < 2 or not re.search(r'(?:^|_)(?:URL|URI|BASE|ENDPOINT|HOST|ORIGIN)(?:_|$)', canonical):
+            return
+        value = value.strip().strip('\"\'')
+        if value.startswith('/') or re.match(r'^https?://', value, re.I):
+            values.setdefault(canonical, set()).add(value)
+
+    def visit(item, prefix=()):
+        if not isinstance(item, dict):
+            return
+        for key, value in item.items():
+            if isinstance(value, dict):
+                visit(value, (*prefix, str(key)))
+            else:
+                add(key, value)
+                if prefix:
+                    add('_'.join((*prefix, str(key))), value)
+
+    if suffix == '.json':
+        try:
+            visit(json.loads(text))
+        except (ValueError, TypeError):
+            pass
+    elif suffix == '.toml':
+        try:
+            import tomllib
+            visit(tomllib.loads(text))
+        except (ImportError, ValueError, TypeError):
+            pass
+    elif suffix in {'.yaml', '.yml'}:
+        for match in re.finditer(r'''(?m)^[ \t]*([A-Za-z_][\w.-]*)[ \t]*:[ \t]*([^\n#]+)[ \t]*(?:#.*)?$''', text):
+            add(match.group(1), match.group(2))
+    elif suffix in {'.ini', '.properties', '.conf'}:
+        for match in re.finditer(r'''(?m)^[ \t]*([A-Za-z_][\w.-]*)[ \t]*[=:][ \t]*([^\n#;]+)''', text):
+            add(match.group(1), match.group(2))
+    return values
 
 
 def _configured_env_name(node, source):
@@ -405,7 +472,7 @@ def _repo_url_constants_and_env(repo: Path, source_files):
     """Build bounded URL constants from named imports, unique declarations, and example env files."""
     javascript_suffixes = {'.js', '.jsx', '.mjs', '.cjs', '.ts', '.tsx', '.mts', '.cts'}
     supported = javascript_suffixes | {'.py'} | set(_TEXT_CLIENT_SUFFIXES) | set(_LANGUAGES)
-    contents, declarations, environment_values = {}, {}, {}
+    contents, declarations, environment_values, structured_values = {}, {}, {}, {}
     for path in source_files:
         suffix = path.suffix.casefold()
         name = path.name.casefold()
@@ -421,6 +488,15 @@ def _repo_url_constants_and_env(repo: Path, source_files):
                     env_name, value = match.group(1), match.group(3)
                     if value.startswith('/') or re.match(r'^https?://', value, re.I):
                         environment_values.setdefault(env_name, set()).add(value)
+            continue
+        if suffix in {'.json', '.yaml', '.yml', '.toml', '.ini', '.properties', '.conf'}:
+            try:
+                data = read_bytes_or_none(path) if path.stat().st_size <= _MAX_BYTES else None
+            except OSError:
+                data = None
+            if data is not None:
+                for key, values in _structured_url_values(data.decode('utf-8', 'replace'), suffix).items():
+                    structured_values.setdefault(key, set()).update(values)
             continue
         if suffix not in supported:
             continue
@@ -464,6 +540,9 @@ def _repo_url_constants_and_env(repo: Path, source_files):
             if name == name.upper() and not any(start <= match.start() < end for start, end in literal_spans):
                 assignments[name] = assignments.get(name, 0) + 1
     unique_constants = {name: value for name, value in literals.items() if assignments.get(name) == 1}
+    for name, values in structured_values.items():
+        if name not in assignments and len(values) == 1:
+            unique_constants[name] = next(iter(values))
     unique_environment = {'env:' + name: next(iter(values)) for name, values in environment_values.items() if len(values) == 1}
 
     available = set(contents)
@@ -2319,10 +2398,10 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
                     finally:
                         _SOURCE.reset(token)
                 existing = {(c['file'], c['line'], c.get('column'), c['method'], c['path']) for c in calls[file_call_start:]}
-                blocked_methods = {(u['file'], u['line'], u.get('column')) for u in unresolved[file_unresolved_start:] if u['reason'] == 'dynamic or unsupported method'}
+                blocked_sites = {(u['file'], u['line'], u.get('column')) for u in unresolved[file_unresolved_start:]}
                 direct_sites = {(c['file'], c['line'], c.get('column'), c['method']) for c in calls[file_call_start:]}
                 for item in extra.call_sites:
-                    if item.kind != 'http' or item.method not in _METHODS or (rel, item.line, item.column) in blocked_methods:
+                    if item.kind != 'http' or item.method not in _METHODS or (rel, item.line, item.column) in blocked_sites:
                         continue
                     if (rel, item.line, item.column, item.method) in direct_sites:
                         continue

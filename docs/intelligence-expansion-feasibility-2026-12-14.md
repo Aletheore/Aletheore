@@ -193,8 +193,10 @@ syntax-aware extraction; additional route-supported suffixes use conservative pa
 single-assignment literal URL aliases where the language syntax is covered. JavaScript, TypeScript, and Python clients
 also resolve named imports of repository-local literal URL constants. A unique repository-wide URL-like constant can be
 resolved by name across supported source families, and common environment URL reads can resolve from checked-in example
-dotenv files. These remain inferred because import, scope, and runtime environment binding are not established; live
-environment files are not read, and URL origins are discarded.
+dotenv files. Unique URL-like scalar settings from repository-local JSON, YAML, TOML, INI, properties and `.conf` files
+can also resolve when source code reads the setting by key. Conflicting values remain unresolved. These remain inferred
+because import, scope, and runtime configuration binding are not established; live environment files are not read, and
+URL origins are discarded.
 This is extension parity, not a claim that every client library, wrapper or framework is recognized.
 Focused checks cover all adapters, AsyncAPI 2.x/3.x extraction and local references, contract-to-code matching, cross-repo
 HTTP, WebSocket, gRPC, GraphQL and event candidates, catalog edges, ambiguity and AIR schema compatibility. The main
