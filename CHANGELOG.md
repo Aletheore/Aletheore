@@ -5,6 +5,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Extract local AsyncAPI 2.x and 3.x send/receive operations as event contract evidence, with exact channel/code candidates and cross-repository broker destination matches kept separate from HTTP routes.
 - Read local Backstage catalog entities, ownership, systems and explicit dependencies into Aletheore evidence; cross-repository graph edges preserve declared provenance and do not resolve remote catalog locations.
 - Import Pact consumer interactions as contract-only API evidence and keep them out of server-route matching.
 - Map GraphQL schema fields and Protocol Buffer service methods as contract endpoints, with explicit protocol tags to keep them separate from HTTP routes and avoid assuming a transport from the IDL alone.

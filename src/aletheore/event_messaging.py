@@ -73,6 +73,8 @@ def _literal_topic(node, source):
 
 def _receiver_role(broker, method, receiver):
     lowered = receiver.lower()
+    if broker == "kafka" and method.lower() in {"kafkaconsumer", "newconsumer", "consumer"}:
+        return "consumer"
     if any(token in lowered for token in ("producer", "template", "writer")):
         return "producer"
     if any(token in lowered for token in ("consumer", "reader", "subscriber")):
@@ -102,6 +104,23 @@ def _destinations(broker, role, method, args, receiver, source):
         matches = re.findall(r"(?:topics?|topic)\s*[:=]\s*(['\"])([^'\"]+)\1", text, re.I)
         if matches:
             return [value for _, value in matches]
+    if broker == "kafka":
+        for arg in args:
+            if arg.type != "keyword_argument":
+                continue
+            name = arg.child_by_field_name("name")
+            value = arg.child_by_field_name("value")
+            if name is None or value is None or _text(name, source).casefold() not in {"topic", "topics"}:
+                continue
+            if value.type in {"array", "array_creation_expression", "list", "list_literal", "tuple_expression"}:
+                values = [item for node in _walk_nodes(value) if (item := _literal_topic(node, source))]
+            else:
+                values = [_literal_topic(value, source)]
+            return [item for item in values if item]
+        if role == "consumer" and method.casefold() in {"kafkaconsumer", "newconsumer", "consumer"}:
+            if first.type in {"array", "array_creation_expression", "list", "list_literal", "tuple_expression"}:
+                return [value for node in _walk_nodes(first) if (value := _literal_topic(node, source))]
+            return [_literal_topic(first, source)]
     if broker == "kafka" and role == "consumer" and method.lower() in {"subscribe", "subscribetopics"}:
         arg_text = b" ".join(arg.text for arg in args)
         if re.search(rb"topics?\s*=", arg_text):
@@ -150,7 +169,42 @@ def _link(producers, consumers):
     return links
 
 
+def _contract_links(contracts, producers, consumers):
+    protocol_brokers = {
+        "kafka": "kafka", "amqp": "rabbitmq", "amqps": "rabbitmq",
+        "amqp0-9-1": "rabbitmq", "amqp1": "rabbitmq",
+        "redis": "redis", "rediss": "redis", "nats": "nats",
+        "nats-ws": "nats", "nats+tls": "nats",
+    }
+    sites_by_key = {}
+    for role, rows in (("send", producers), ("receive", consumers)):
+        for row in rows:
+            sites_by_key.setdefault((row["broker"], role, row["destination"]), []).append(row)
+    links = []
+    seen = set()
+    for contract in contracts:
+        for protocol in contract.get("protocols") or []:
+            broker = protocol_brokers.get(protocol.casefold())
+            if broker is None:
+                continue
+            for site in sites_by_key.get((broker, contract["action"], contract["channel"]), []):
+                key = (contract["file"], contract["line"], site["file"], site["line"], contract["action"])
+                if key in seen:
+                    continue
+                seen.add(key)
+                links.append({"contract_file": contract["file"], "contract_line": contract["line"],
+                              "operation_id": contract.get("operation_id"), "channel": contract["channel"],
+                              "action": contract["action"], "protocol": protocol, "broker": broker,
+                              "code_file": site["file"], "code_line": site["line"], "symbol": site.get("symbol"),
+                              "evidence_type": "contract-code-candidate", "confidence": "matched",
+                              "note": "exact channel and destination match; runtime delivery is not verified"})
+    return sorted(links, key=lambda row: (row["contract_file"], row["contract_line"], row["code_file"], row["code_line"]))
+
+
 def extract_event_messaging(repo: Path, ignored_paths=None) -> dict:
+    from aletheore.asyncapi_contracts import extract_asyncapi_contracts
+
+    asyncapi = extract_asyncapi_contracts(repo, ignored_paths)
     producers, consumers, skipped, unresolved = [], [], [], []
     checked_files = 0
     broker_names = set()
@@ -251,8 +305,12 @@ def extract_event_messaging(repo: Path, ignored_paths=None) -> dict:
     producers, consumers = unique(producers), unique(consumers)
     unresolved = list({(row["broker"], row["file"], row["line"], row["operation"]): row for row in unresolved}.values())
     links = _link(producers, consumers)
+    contract_links = _contract_links(asyncapi["operations"], producers, consumers)
     return {"checked": True, "brokers": sorted(broker_names),
             "producers": producers, "consumers": consumers, "links": links[:_MAX_LINKS],
+            "asyncapi_contracts": asyncapi["operations"], "contract_links": contract_links[:_MAX_LINKS],
+            "asyncapi_coverage": {**asyncapi["coverage"], "contract_links_found": len(contract_links),
+                                  "contract_links_truncated": len(contract_links) > _MAX_LINKS},
             "coverage": {"files_with_broker_markers": checked_files, "files_skipped": skipped,
                          "producer_sites": len(producers), "consumer_sites": len(consumers),
                          "unresolved_sites": unresolved[:_MAX_LINKS], "unresolved_site_count": len(unresolved),
