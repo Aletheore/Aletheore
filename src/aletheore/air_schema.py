@@ -287,6 +287,8 @@ AIR_JSON_SCHEMA: dict = {
                 "history_depth_limited": _BOOL,
                 "hotspots": _ANY_LIST,
                 "recently_updated": _ANY_LIST,
+                "symbol_intent": _with_optional(_obj({"checked": _BOOL, "symbols": _ANY_LIST,
+                                                        "coverage": _ANY_OBJECT, "reason": _STR}), "reason"),
                 # Why git data is missing when available is false (no repository, no commits yet).
                 "reason": _STR,
             },
