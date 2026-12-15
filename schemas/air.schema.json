@@ -823,6 +823,25 @@
         "policy_docs": {
           "type": "array"
         },
+        "service_catalog": {
+          "properties": {
+            "checked": {
+              "type": "boolean"
+            },
+            "coverage": {
+              "type": "object"
+            },
+            "entities": {
+              "type": "array"
+            }
+          },
+          "required": [
+            "checked",
+            "coverage",
+            "entities"
+          ],
+          "type": "object"
+        },
         "unparseable_files": {
           "type": "array"
         },
@@ -859,6 +878,7 @@
         "modules",
         "monorepo",
         "policy_docs",
+        "service_catalog",
         "unparseable_files"
       ],
       "type": "object"

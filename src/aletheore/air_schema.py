@@ -205,6 +205,7 @@ AIR_JSON_SCHEMA: dict = {
                     },
                     required=["detected", "workspaces"],
                 ),
+                "service_catalog": _obj({"checked": _BOOL, "entities": _ANY_LIST, "coverage": _ANY_OBJECT}),
                 "database": _obj(
                     {
                         "orm_frameworks": _ANY_LIST,
