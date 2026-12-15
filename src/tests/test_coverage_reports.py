@@ -3,7 +3,10 @@ import json
 import pytest
 
 from aletheore.coverage_reports import (
+    coverage_report_to_evidence,
     CoverageReportError,
+    discover_coverage_reports,
+    infer_coverage_format,
     normalize_source_path,
     parse_coverage_report,
     parse_coveragepy_json,
@@ -64,6 +67,59 @@ def test_normalize_source_path_retains_unmatched_absolute_paths_without_escape(t
         "external/private/agent/generated.py"
     )
     assert normalize_source_path("../../outside.py", root) == "external/outside.py"
+
+
+def test_conventional_report_discovery_uses_documented_priority(tmp_path):
+    repo = tmp_path / "repo"
+    (repo / "coverage").mkdir(parents=True)
+    (repo / "lcov.info").write_text("", encoding="utf-8")
+    (repo / "coverage" / "lcov.info").write_text("", encoding="utf-8")
+    (repo / "coverage.xml").write_text("", encoding="utf-8")
+
+    reports = discover_coverage_reports(repo)
+
+    assert [(path.relative_to(repo).as_posix(), kind) for path, kind in reports] == [
+        ("coverage/lcov.info", "lcov"),
+        ("lcov.info", "lcov"),
+        ("coverage.xml", "cobertura"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("lcov.info", "lcov"),
+        ("lcov.lcov", "lcov"),
+        ("coverage.xml", "cobertura"),
+        ("coverage.json", "coverage.py-json"),
+    ],
+)
+def test_infer_coverage_format(name, expected):
+    assert infer_coverage_format(name) == expected
+
+
+def test_coverage_report_conversion_preserves_normalized_data_and_reported_totals(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    report_path = repo / "coverage.xml"
+    report_path.write_text(
+        '<coverage lines-covered="1" lines-valid="2"><packages><package><classes>'
+        '<class filename="src/mod.py"><lines><line number="1" hits="1"/>'
+        '<line number="2" hits="0"/></lines></class></classes></package></packages></coverage>',
+        encoding="utf-8",
+    )
+
+    normalized = coverage_report_to_evidence(
+        parse_cobertura(report_path, repo), report_path, repo
+    )
+
+    assert normalized["format"] == "cobertura"
+    assert normalized["report_path"] == "coverage.xml"
+    assert normalized["files"][0]["path"] == "src/mod.py"
+    assert normalized["files"][0]["covered_lines"] == [1]
+    assert normalized["files"][0]["missed_lines"] == [2]
+    assert normalized["totals"]["line_percent"] == 50.0
+    assert normalized["reported_totals"]["total_lines"] == 2
 
 
 def test_parse_lcov_normalizes_paths_and_checks_line_and_branch_totals(tmp_path):

@@ -79,6 +79,7 @@ from aletheore.history import compute_diff, list_snapshots, save_snapshot, to_sa
 from aletheore.managed_audit_client import ManagedAuditError, run_managed_audit_request
 from aletheore.query import (
     BranchNotFoundInEvidenceError,
+    CoverageTargetError,
     ModuleNotFoundInEvidenceError,
     QUERY_FUNCTIONS,
     SymbolNotFoundInEvidenceError,
@@ -195,6 +196,7 @@ QUERY_KIND_GROUPS: dict[str, list[str]] = {
     "Runtime": ["endpoints", "observed", "database", "infrastructure", "environment-variables", "error-handling"],
     "History": ["branch", "ownership", "hotspots", "changes"],
     "Evidence": [
+        "coverage",
         "evidence-for-symbol",
         "evidence-for-endpoint",
         "evidence-for-dependency",
@@ -690,6 +692,7 @@ def _scan(
     check_joern: bool | None = None,
     edit_gitignore: bool = True,
     progress: Callable[[str], None] | None = None,
+    coverage_path: str | None = None,
 ) -> tuple[int, dict, Path]:
     repo = Path(repo_path).resolve()
     (
@@ -718,6 +721,12 @@ def _scan(
             _stderr_console.print(_markup('[bold red]error:[/bold red] {}', exc))
             return 1, {}, repo
 
+    try:
+        coverage_evidence = _coverage_evidence_for_scan(repo, coverage_path)
+    except (OSError, ValueError) as exc:
+        _stderr_console.print(_markup('[bold red]error:[/bold red] coverage report: {}', exc))
+        return 1, {}, repo
+
     if progress is None:  # a caller with its own progress (Shield's first scan) keeps the terminal quiet
         _stderr_console.print(_markup('Scanning {}...', repo))
     try:
@@ -734,6 +743,8 @@ def _scan(
             progress=progress or _make_progress_printer(),
             edit_gitignore=edit_gitignore,
         )
+        if coverage_evidence is not None:
+            evidence["coverage"] = coverage_evidence
     except GitAnalysisError as exc:
         console.print(_markup('[bold red]error:[/bold red] {}', exc))
         return GIT_ANALYSIS_RESOURCE_EXIT_CODE, {}, repo
@@ -756,6 +767,43 @@ def _scan(
         )
     _print_result("Scan complete", result_lines)
     return 0, evidence, evidence_path
+
+
+def _coverage_evidence_for_scan(repo: Path, explicit_path: str | None) -> dict | None:
+    from aletheore.coverage_reports import (
+        CoverageReportError,
+        coverage_report_to_evidence,
+        discover_coverage_reports,
+        infer_coverage_format,
+        parse_coverage_report,
+    )
+
+    if explicit_path is not None:
+        if not explicit_path.strip():
+            raise CoverageReportError("--coverage path must not be empty")
+        path = Path(explicit_path).expanduser()
+        if not path.is_absolute():
+            path = repo / path
+        report_format = infer_coverage_format(path)
+        selection = "explicit"
+        other_reports: list[tuple[Path, str]] = []
+    else:
+        reports = discover_coverage_reports(repo)
+        if not reports:
+            _stderr_console.print(
+                "Coverage report: none found at conventional paths; coverage evidence omitted."
+            )
+            return None
+        path, report_format = reports[0]
+        selection = "auto-detected"
+        other_reports = reports[1:]
+
+    _stderr_console.print(f"Coverage report: {selection} {path}")
+    if other_reports:
+        ignored = ", ".join(str(candidate) for candidate, _ in other_reports)
+        _stderr_console.print(f"Coverage report: other conventional reports not used: {ignored}")
+    report = parse_coverage_report(path, report_format, repo)
+    return coverage_report_to_evidence(report, path, repo)
 
 
 def _audit(
@@ -1066,6 +1114,7 @@ _QUERY_TARGET_HINTS = {
     "symbols": "a repo-relative file path, e.g. src/app.py",
     "cluster": "a repo-relative file path, e.g. src/app.py (the cluster that file belongs to)",
     "secrets": "a repo-relative file path to filter by, e.g. src/config.py",
+    "coverage": "a repo-relative, absolute, or Windows-style file path, e.g. src/app.py",
     "branch": "a branch name, e.g. main",
     "evidence-for-symbol": "a function or class name",
     "evidence-for-endpoint": "'METHOD /path' such as 'GET /users', or a bare path such as /users",
@@ -1266,7 +1315,7 @@ def _query(
             result = func(evidence, target, repo)
         else:
             result = func(evidence, target)
-    except (ModuleNotFoundInEvidenceError, BranchNotFoundInEvidenceError) as exc:
+    except (ModuleNotFoundInEvidenceError, BranchNotFoundInEvidenceError, CoverageTargetError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
@@ -2940,6 +2989,12 @@ def scan(
         "analysis - opt-in, off by default with no prompt: requires Joern installed "
         "separately, and a CPG build is real per-scan JVM/parsing cost",
     ),
+    coverage: Optional[str] = typer.Option(
+        None,
+        "--coverage",
+        metavar="PATH",
+        help="coverage report path (relative to the repository or absolute); conventional reports are detected automatically",
+    ),
     explain_network: bool = typer.Option(
         False, "--explain-network",
         help="show potential network traffic for the resolved scan settings, then exit without scanning",
@@ -2974,7 +3029,7 @@ def scan(
     _workspace_guard(path, yes)
     exit_code, _evidence, _evidence_path = _scan(
         path, check_vulnerabilities, scan_git_history, check_licenses, map_endpoints, map_schema,
-        check_static_analysis, check_bearer, check_joern,
+        check_static_analysis, check_bearer, check_joern, coverage_path=coverage,
     )
     if exit_code == 0:
         _stderr_console.print(_free_pr_review_nudge())

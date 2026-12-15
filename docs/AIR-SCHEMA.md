@@ -50,14 +50,24 @@ Version `0.9.0` declares the optional fields the scanner gained after `0.8.1`
 `repository.monorepo` and dependency-check fields, `git.reason`) - see the
 changelog entry below.
 
+Version `0.12.0` adds the optional top-level `coverage` section, populated only
+when a valid explicit or conventional report is found. It stores normalized
+per-file covered/missed line numbers, optional branch counts, totals, and the
+selected report format/path. No report leaves the section absent; older `0.11.x`
+evidence remains readable. Automatic discovery checks `coverage/lcov.info`,
+`lcov.info`, `coverage.xml`, `coverage/coverage.xml`, `coverage.json`, then
+`coverage/coverage.json`. If more than one exists, the first is used and other
+conventional reports are named in the scan output; `--coverage PATH` overrides
+that order.
+
 ### Reading older evidence
 
 A reader normally refuses evidence from a different `(major, minor)`. The one
 exception is a minor whose bump added optional keys and nothing else: such a
 minor is listed in `_READABLE_EARLIER_MINORS` in `src/aletheore/evidence.py`
 under the build that can still read it, and evidence from it loads without a
-re-scan. Today that is `0.9` reading `0.8`. A minor that removes, renames or
-retypes a key must never be listed there.
+re-scan. Today `0.12` reads `0.11`, `0.10`, `0.9` and `0.8`. A minor that
+removes, renames or retypes a key must never be listed there.
 
 ## Migration rules
 
@@ -122,6 +132,7 @@ architecture config, which is the common case.
 
 | Version | Change |
 | --- | --- |
+| `0.12.0` | Added optional top-level `coverage` evidence from LCOV, Cobertura, or coverage.py JSON. `aletheore scan --coverage PATH` selects a report explicitly; otherwise conventional report paths are checked in documented priority order and the selection is reported. The section includes normalized per-file line and branch evidence plus aggregate and producer-reported totals. `aletheore query coverage FILE` accepts repository-relative, absolute, and Windows-style paths. No report leaves the section absent, and no existing AIR keys were removed or retyped, so `0.11.x` and earlier readable minors remain compatible. |
 | `0.11.0` | Added the optional top-level `scan_state`: `commit` (the HEAD sha the scan describes) and `dirty` (true when tracked files differ from HEAD or an untracked file exists, ignoring `.aletheore/` and the root `.gitignore`, which a scan writes), each `null` when git cannot say (not a repository, no commits). Optional and nothing was removed or retyped, so evidence from `0.10.x`, `0.9.x` and `0.8.x` is still readable (`_READABLE_EARLIER_MINORS`). |
 | `0.10.0` | Added `repository.call_graph`: resolved symbol-level call edges (Python, Go, TypeScript/JavaScript, Java, C#, Rust, C, C++, Kotlin, Swift, Ruby, PHP); `stats.by_language` carries the same four counts per extractor language. `edges` rows are `[caller_file, caller, call_line, callee_file, callee, callee_line, confidence]` with the file columns indexing `files` and confidence 0 = resolved, 1 = inferred; `stats` carries call sites, edges, external and unresolved counts; `truncated` says when the 150,000-row cap cut the list. Optional (only `checked` is required) and nothing was removed or retyped, so evidence from `0.9.x` and `0.8.x` is still readable (`_READABLE_EARLIER_MINORS`). Skipped with `ALETHEORE_NO_CALL_GRAPH=1`, and by the watcher's incremental rebuild. |
 | `0.9.0` | Declared fields the scanner already emitted, all optional: top-level `cli_version` (the CLI that wrote the file, as opposed to `aletheore_version`, the schema version) and `config_warnings`; `repository.unreadable_files` (`{path, reason}`); `repository.monorepo.packages`, `reason` and `manifests_truncated`; `manifest_dirs`, `unreadable_manifest_dirs`, `note` and `reason` on `security.dependency_vulnerabilities` and `security.dependency_licenses`; and `git.reason` when `git.available` is false. Nothing was removed or retyped, so evidence from `0.8.x` is still readable (`_READABLE_EARLIER_MINORS`); every reader already used `.get()` for these keys. |
