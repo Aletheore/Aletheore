@@ -5,6 +5,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Add an opt-in local infrastructure policy scan to the normalized Aletheore findings. It emits repository-relative, exclusion-filtered findings and skips scanner-managed secrets, dependency, image, and Terraform-plan frameworks; downloaded policy data is disabled.
 - Add structured Go HTTP-input-to-command-execution paths from Joern to the queryable local data-flow evidence store. The current catalog is explicitly scoped; it does not claim complete Go taint coverage.
 
 - Added: `aletheore intent` connects current symbols to the commits that last shaped their lines, explicit issue or PR references in commit subjects, and named ADRs. It uses local Git history, performs no network requests, and reports its file, symbol, ADR, and time caps.

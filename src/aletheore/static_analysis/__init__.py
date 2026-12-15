@@ -4,6 +4,7 @@ from pathlib import Path
 from aletheore.static_analysis.bandit_scanner import check_bandit
 from aletheore.static_analysis.bearer_scanner import check_bearer
 from aletheore.static_analysis.gosec_scanner import check_gosec
+from aletheore.static_analysis.infrastructure_scanner import check_infrastructure
 from aletheore.static_analysis.joern_scanner import check_joern
 from aletheore.static_analysis.pmd_scanner import check_pmd
 from aletheore.static_analysis.semgrep_scanner import check_semgrep
@@ -74,6 +75,11 @@ _OPTIONAL_SCANNERS = (
         "skipped (opt-in - pass --check-joern to include it; requires Joern installed "
         "separately, and a CPG build is real per-scan JVM/parsing cost, not a fast "
         "stateless subprocess call like the other scanners here)",
+    ),
+    (
+        "infrastructure",
+        check_infrastructure,
+        "skipped (opt-in - pass --check-infrastructure to include deeper infrastructure policy checks)",
     ),
 )
 
@@ -154,12 +160,13 @@ def check_static_analysis(
     run_bearer: bool = False,
     run_joern: bool = False,
     sonarqube_host_url: str | None = None,
+    run_infrastructure: bool = False,
 ) -> dict:
     findings: list[dict] = []
     dataflow_paths: list[dict] = []
     tools_run: list[str] = []
     tools_skipped: list[dict] = []
-    opted_in = {"bearer": run_bearer, "joern": run_joern}
+    opted_in = {"bearer": run_bearer, "joern": run_joern, "infrastructure": run_infrastructure}
 
     # The default scanners are independent external processes, so they run
     # side by side (stage time ~ the slowest tool, not the sum). Results are

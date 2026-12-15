@@ -609,6 +609,7 @@ def scan_repository(
     progress: Callable[[str], None] | None = None,
     # Shield's first scan must not edit the user's .gitignore (it hides .aletheore/ through info/exclude instead).
     edit_gitignore: bool = True,
+    run_infrastructure: bool = False,
 ) -> dict:
     report = progress or _noop_progress
     repo_path = repo_path.resolve()
@@ -744,6 +745,7 @@ def scan_repository(
             repo_path,
             run_bearer=run_bearer,
             run_joern=run_joern,
+            run_infrastructure=run_infrastructure,
             sonarqube_host_url=sonarqube_host_url,
         )
 
@@ -925,7 +927,8 @@ def scan_repository(
             static_analysis_data = overlap.result("static_analysis")
         else:
             static_analysis_data = run_static_analysis(
-                repo_path, run_bearer=run_bearer, run_joern=run_joern, sonarqube_host_url=sonarqube_host_url
+                repo_path, run_bearer=run_bearer, run_joern=run_joern,
+                run_infrastructure=run_infrastructure, sonarqube_host_url=sonarqube_host_url
             )
     else:
         static_analysis_data = {
