@@ -1,7 +1,7 @@
 # Code graph index: what is done, what is left, what is next
 
 Single place that says where the move to the index stands. Updated in the same change as the work it records.
-Last updated: 2026-12-15.
+Last updated: 2026-12-15 (lazy call graph).
 
 <!-- cspell:ignore isinstance -->
 
@@ -30,6 +30,7 @@ on FastAPI and ERPNext (results folders next to this file).
 | `aletheore_calls` answers straight from index queries, no evidence loaded (step 8, second half, first tool) | feat/mcp-direct-calls, stacked on 1673 | gate passed: 160 of 160 answers identical to the `air.json` answer on both repos; 0.8 to 1.5 ms per call; unlike `air.json`, complete past the 150,000-edge cap |
 | Every MCP tool has a recorded decision, checked against its code; hotspots, high-risk files and file ownership stored as facts (step 8, third part) | PR 1675, stacked on 1674 | of 52 tools: 2 index-direct, 28 index-fed, 13 not-graph, 1 history, 8 still on `air.json` |
 | The last eight sections stored whole in the index, so no MCP tool reads `air.json` sections around the index (step 8, done) | feat/mcp-sections-on-index, stacked on 1675 | gate passed: all 16 stored sections identical on both repos, database checked with real schema tables in a test; of 52 tools 2 index-direct, 36 index-fed, 13 not-graph, 1 history, 0 on `air.json` |
+| The MCP evidence reader rebuilds the call graph only for the tools that walk calls (cold-call fix) | feat/mcp-sections-on-index | gate passed on both repos: plain read and `calls=True` read identical to `air.json`; first evidence-reading call of a fresh server 1,200 to 704 ms on ERPNext, 346 to 196 ms on FastAPI (cloud machine); `READS_CALL_GRAPH` register checked by test; agent layer not re-run (paid, founder's key) |
 | Endpoints, error sites, dead code, secrets and static-analysis findings stored as facts, linked to symbols, shown by `explain` (step 5, storage half) | feat/facts-on-index, stacked on 1670 | gate passed: all five sections rebuilt from the index equal the scan's on both repos; no consumer reads them from the index yet; static-analysis not exercised (no tools in the benchmark scan) |
 
 ## Next, in order

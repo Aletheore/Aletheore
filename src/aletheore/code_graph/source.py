@@ -78,3 +78,29 @@ def evidence_on_index(evidence: dict, repo_path: Path, calls: bool = False, sect
         else:
             out[top] = dict(out.get(top) or {}, **{key: section})
     return out
+
+
+def with_call_graph_on_index(evidence: dict, repo_path: Path) -> dict:
+    """The evidence with its call-graph section rebuilt from the index, when the index was written by this very scan;
+    otherwise the evidence itself, untouched. The lazy half of `evidence_on_index(..., calls=True)`: a reader that already
+    holds the index-built evidence asks for the call graph only when a tool walks calls, so the others skip decoding the
+    edges. Same rules as `evidence_on_index` (same-scan check, kill switch, any read problem means the evidence as is)."""
+    if os.environ.get("ALETHEORE_NO_CODE_GRAPH_READS"):
+        return evidence
+    try:
+        store = SQLiteCodeGraphStore(default_code_graph_path(repo_path), read_only=True)
+    except CodeGraphUnavailable:
+        return evidence
+    try:
+        with store.snapshot():
+            meta = store.meta()
+            if meta is None or not evidence.get("scanned_at") or meta.scanned_at != evidence["scanned_at"]:
+                return evidence
+            call_section = store.call_graph_section()
+    except Exception:  # noqa: BLE001 - an unreadable index means: use the evidence, as before
+        return evidence
+    finally:
+        store.close()
+    if not call_section:
+        return evidence
+    return dict(evidence, repository=dict(evidence.get("repository") or {}, call_graph=call_section))
