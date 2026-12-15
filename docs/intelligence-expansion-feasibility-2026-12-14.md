@@ -189,11 +189,12 @@ been implemented on `research/intelligence-expansion`; none remains queued as a 
 | Intent and language wiring | Blame-grounded symbol intent with ADR and issue/PR references; Kotlin Koin/Hilt and Swift property-wrapper dependency resolution improvements. | Commit text and declarations are evidence, not proof that a workaround remains necessary or a dependency is exercised at runtime. |
 
 HTTP client coverage is kept in parity with every source suffix supported by route extraction. Tree-sitter families use
-syntax-aware extraction; additional route-supported suffixes use conservative literal-pattern adapters and are marked as
-inferred evidence. This is extension parity, not a claim that every client library, wrapper or framework is recognized.
+syntax-aware extraction; additional route-supported suffixes use conservative pattern adapters and resolve direct
+single-assignment literal URL aliases where the language syntax is covered. Those links are marked as inferred evidence.
+This is extension parity, not a claim that every client library, wrapper or framework is recognized.
 Focused checks cover all adapters, AsyncAPI 2.x/3.x extraction and local references, contract-to-code matching, cross-repo
 HTTP, WebSocket, gRPC, GraphQL and event candidates, catalog edges, ambiguity and AIR schema compatibility. The main
-remaining accuracy limits are dynamic URL/configuration resolution, framework-specific library recall, and lack of a
+remaining accuracy limits are scoped/configuration-driven URL resolution, framework-specific library recall, and lack of a
 representative real-repository precision/recall benchmark. Cross-repository freshness is reported when current scan states
 are supplied; stale or incomplete inputs still limit the graph. A full default repository scan could not be run in this
 checkout because `tree_sitter_hcl` is unavailable; no complete-suite result is claimed. These limitations are surfaced as

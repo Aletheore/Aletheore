@@ -78,7 +78,7 @@ _TEXT_CLIENT_PATTERNS = {
     'clojure': [(r'(?:client|http)\s*/\s*(get|head|post|put|delete)\s+[\'\"]([^\'\"]+)', None)],
     'lua': [(r'(?:http|client)\s*\.\s*request\s*\(\s*[\'\"]([^\'\"]+)', 'GET')],
     'zig': [(r'\.fetch\s*\(\s*\.\s*\{[^}]*?\.location\s*=\s*[\'\"]([^\'\"]+)', 'GET')],
-    'objc': [(r'\bURL(?:WithString|WithStringLiteral)\s*:\s*@[\'\"]([^\'\"]+)', 'GET')],
+    'objc': [(r'\bURL(?:WithString|WithStringLiteral)\s*:\s*@?[\'\"]([^\'\"]+)', 'GET')],
     'pascal': [(r'\b(?:HTTP|Client|IdHTTP\w*)\s*\.\s*(Get|Head|Post|Put|Delete)\s*\(\s*[\'\"]([^\'\"]+)', None)],
     'ada': [(r'\bAWS\s*\.\s*Client\s*\.\s*(Get|Head|Post|Put|Delete)\s*\(\s*[\'\"]([^\'\"]+)', None)],
     'vb': [(r'\b(?:client|[A-Za-z_]\w*(?:HttpClient|Client))\s*\.\s*(GetAsync|PostAsync|PutAsync|DeleteAsync)\s*\(\s*[\'\"]([^\'\"]+)', None)],
@@ -87,33 +87,56 @@ _TEXT_CLIENT_PATTERNS = {
 
 
 def _text_http_calls(source: bytes, rel: str, language: str) -> list[dict]:
-    """Extract literal calls from route-adapter languages lacking a parser client."""
+    """Extract literal calls and unambiguous single-assignment URL aliases."""
     text = source.decode('utf-8', 'replace')
     calls = []
     for pattern, fixed_method in _TEXT_CLIENT_PATTERNS.get(language, ()):
-        for match in re.finditer(pattern, text, re.I):
+        expression = pattern.replace(r"[\'\"]([^\'\"]+)", r"(?:[\'\"]([^\'\"]+)[\'\"]|\$?([A-Za-z_]\w*))")
+        for match in re.finditer(expression, text, re.I):
             if fixed_method:
                 if language == 'haskell' and 'parseRequest' not in pattern:
-                    method, raw_path = match.group(1).upper(), match.group(2)
+                    method, raw_path = match.group(1).upper(), match.group(2) or match.group(3)
                 else:
-                    method, raw_path = fixed_method, match.group(1)
+                    method = fixed_method
+                    raw_path = match.group(1) or match.group(2)
             elif language in {'pascal', 'ada'}:
-                method, raw_path = match.group(1).upper(), match.group(2)
+                method, raw_path = match.group(1).upper(), match.group(2) or match.group(3)
             elif language == 'vb':
                 method = match.group(1).removesuffix('Async').upper()
-                raw_path = match.group(2)
+                raw_path = match.group(2) or match.group(3)
             elif language == 'haskell':
-                method, raw_path = 'GET', match.group(1)
+                if 'parseRequest' in pattern:
+                    method, raw_path = 'GET', match.group(1) or match.group(2)
+                else:
+                    method, raw_path = match.group(1).upper(), match.group(2) or match.group(3)
             elif language == 'lua':
-                method, raw_path = 'GET', match.group(1)
+                method, raw_path = 'GET', match.group(1) or match.group(2)
             elif language == 'zig':
-                method, raw_path = 'GET', match.group(1)
+                method, raw_path = 'GET', match.group(1) or match.group(2)
             elif language == 'objc':
-                method, raw_path = 'GET', match.group(1)
+                method, raw_path = 'GET', match.group(1) or match.group(2)
             else:
-                method, raw_path = match.group(1).upper(), match.group(2)
+                method, raw_path = match.group(1).upper(), match.group(2) or match.group(3)
                 if language == 'nim' and method == 'GETCONTENT':
                     method = 'GET'
+            if raw_path and re.fullmatch(r'\$?[A-Za-z_]\w*', raw_path):
+                name = re.escape(raw_path.lstrip('$'))
+                if language == 'clojure':
+                    declaration = rf'''(?im)^[ \t]*\(\s*def\s+{name}'''
+                    assignments = list(re.finditer(declaration, text))
+                    literal = re.compile(declaration + r'''\s+(['\"])([^'\"\r\n]+)\1\s*\)[ \t]*$''')
+                else:
+                    declaration = (
+                    rf'''(?im)^[ \t]*\(*\s*(?:(?:const|let|var|my|local|final|readonly|static|Dim|def)\s+)?'''
+                    rf'''(?:[A-Za-z_]\w*(?:\s*<[^>\n]+>)?(?:\[\])?(?:\s*[*&])?\s*)?\$?{name}'''
+                    rf'''(?:\s+(?:As\s+)?[A-Za-z_]\w*)?(?:\s*:\s*(?:constant\s+)?[A-Za-z_]\w*)?'''
+                    )
+                    assignments = list(re.finditer(declaration + r'''\s*(?:<-|:=|=(?!=))''', text))
+                    literal = re.compile(declaration + r'''\s*(?:<-|:=|=(?!=))\s*@?(['\"])([^'\"\r\n]+)\1\s*[;,]?\s*\)*[ \t]*(?:#.*)?$''')
+                values = [item for item in literal.finditer(text) if item.start() < match.start()]
+                if len(assignments) != 1 or len(values) != 1:
+                    continue
+                raw_path = values[0].group(2)
             location = _normalise_url(raw_path, True)
             if 'reason' in location:
                 continue
@@ -121,7 +144,7 @@ def _text_http_calls(source: bytes, rel: str, language: str) -> list[dict]:
                           'file': rel, 'line': text.count('\n', 0, match.start()) + 1,
                           'column': match.start() - text.rfind('\n', 0, match.start()), 'symbol': None,
                           'evidence_type': 'static', 'source': 'text-client-adapter', 'confidence': 'inferred',
-                          'note': 'literal client pattern; receiver, URL origin and runtime dispatch are not verified'})
+                          'note': 'literal client pattern or single-assignment URL alias; receiver, lexical scope, URL origin and runtime dispatch are not verified'})
     unique = {}
     for call in calls:
         unique.setdefault((call['line'], call['method'], call['path']), call)
@@ -2030,7 +2053,7 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
             'websocket_calls': websocket_calls, 'websocket_matches': websocket_links,
             'coverage': {'languages': ['javascript', 'typescript', 'python', 'go', 'ruby', 'rust', 'php', 'csharp', 'java', 'kotlin', 'swift', 'c', 'cpp', 'html', 'perl', 'crystal', 'nim', 'julia', 'r', 'haskell', 'ocaml', 'erlang', 'clojure', 'lua', 'zig', 'objective-c', 'pascal', 'ada', 'visual-basic', 'prolog'], 'skipped_files': skipped,
                          'excluded_calls': exclusions, 'unresolved_calls': unresolved,
-                         'limitations': 'Static candidates do not establish service identity or execution. Absolute origins and dynamic bases are inferred; aliases, dynamic paths and methods may be missed; catch-all candidates may be error handlers or unrelated fallbacks.'}}
+                         'limitations': 'Static candidates do not establish service identity or execution. Simple single-assignment URL literals are resolved for text-adapter languages; lexical scope, dynamic configuration, wrappers, aliases, dynamic paths and methods may remain unresolved. Absolute origins are discarded; catch-all candidates may be error handlers or unrelated fallbacks.'}}
 
 
 def match_http_calls(calls, endpoints):

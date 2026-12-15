@@ -41,6 +41,37 @@ def test_route_adapter_language_literal_clients(language, source, method):
     assert 'private.example' not in str(calls)
 
 
+@pytest.mark.parametrize(('language', 'source'), [
+    ('perl', 'my $endpoint = "/api/users";\n$ua->get($endpoint);'),
+    ('crystal', 'endpoint = "/api/users"\nHTTP::Client.get(endpoint)'),
+    ('nim', 'let endpoint = "/api/users"\nclient.get(endpoint)'),
+    ('julia', 'endpoint = "/api/users"\nHTTP.get(endpoint)'),
+    ('r', 'endpoint <- "/api/users"\nhttr::GET(endpoint)'),
+    ('haskell', 'endpoint = "/api/users"\nget endpoint'),
+    ('ocaml', 'let endpoint = "/api/users"\nClient.get endpoint'),
+    ('erlang', 'Endpoint = "/api/users",\nhttpc:request(get, {Endpoint, []}, [], []).'),
+    ('clojure', '(def endpoint "/api/users")\n(client/get endpoint)'),
+    ('lua', 'local endpoint = "/api/users"\nhttp.request(endpoint)'),
+    ('objc', 'NSString *endpoint = @"/api/users";\n[NSURL URLWithString:endpoint];'),
+    ('pascal', 'endpoint := "/api/users";\nIdHTTP1.Get(endpoint);'),
+    ('ada', 'Endpoint : constant String := "/api/users";\nAWS.Client.Get(Endpoint);'),
+    ('vb', 'Dim endpoint As String = "/api/users"\nclient.GetAsync(endpoint)'),
+    ('zig', 'const endpoint = "/api/users";\n.fetch(.{ .location = endpoint });'),
+    ('prolog', 'Endpoint = "/api/users",\nhttp_post(Endpoint, Data, Reply, []).'),
+])
+def test_route_adapter_resolves_single_assignment_literal_urls(language, source):
+    calls = _text_http_calls(source.encode(), 'client.src', language)
+
+    assert len(calls) == 1
+    assert calls[0]['path'] == '/api/users'
+
+
+def test_route_adapter_leaves_reassigned_url_variables_unresolved():
+    source = 'endpoint = "/api/users"\nendpoint = read_config()\nclient.get(endpoint)'
+
+    assert _text_http_calls(source.encode(), 'client.src', 'crystal') == []
+
+
 def test_pl_files_collect_perl_and_prolog_clients_without_origin_leak(tmp_path):
     from aletheore.http_client_calls import map_http_clients
 
