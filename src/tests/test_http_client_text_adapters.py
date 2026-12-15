@@ -1,0 +1,50 @@
+import pytest
+
+from aletheore.http_client_calls import _text_http_calls
+
+
+@pytest.mark.parametrize(('language', 'source', 'method'), [
+    ('perl', "$ua->get('/api/users');", 'GET'),
+    ('crystal', 'HTTP::Client.get("/api/users")', 'GET'),
+    ('nim', 'client.getContent("/api/users")', 'GET'),
+    ('julia', 'HTTP.get("/api/users")', 'GET'),
+    ('r', 'httr::GET("/api/users")', 'GET'),
+    ('haskell', 'parseRequest "/api/users"', 'GET'),
+    ('haskell', 'post "/api/users"', 'POST'),
+    ('ocaml', 'Cohttp_lwt_unix.Client.get (Uri.of_string "/api/users")', 'GET'),
+    ('erlang', 'httpc:request(get, {"https://private.example/api/users", []}, [], [])', 'GET'),
+    ('clojure', 'client/get "/api/users"', 'GET'),
+    ('lua', 'http.request("/api/users")', 'GET'),
+    ('zig', '.fetch(.{ .location = "/api/users" })', 'GET'),
+    ('objc', '[NSURL URLWithString:@"/api/users"]', 'GET'),
+    ('pascal', "IdHTTP1.Get('/api/users')", 'GET'),
+    ('ada', 'AWS.Client.Post("/api/users")', 'POST'),
+    ('vb', 'client.GetAsync("/api/users")', 'GET'),
+    ('prolog', 'http_post("/api/users", Data, Reply, [])', 'POST'),
+])
+def test_route_adapter_language_literal_clients(language, source, method):
+    calls = _text_http_calls(source.encode(), 'client.src', language)
+
+    assert len(calls) == 1
+    assert calls[0]['method'] == method
+    assert calls[0]['path'] == '/api/users'
+    assert calls[0]['confidence'] == 'inferred'
+    assert 'private.example' not in str(calls)
+
+
+def test_pl_files_collect_perl_and_prolog_clients_without_origin_leak(tmp_path):
+    from aletheore.http_client_calls import map_http_clients
+
+    (tmp_path / 'client.pl').write_text('''my $ua = LWP::UserAgent->new;
+$ua->get("https://private.example/api/users");
+http_post("/api/users", Data, Reply, []).
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        {'method': 'GET', 'path': '/api/users', 'file': 'server.py', 'line': 1},
+        {'method': 'POST', 'path': '/api/users', 'file': 'server.py', 'line': 2},
+    ]})
+
+    assert {(call['method'], call['path']) for call in result['calls']} == {
+        ('GET', '/api/users'), ('POST', '/api/users')}
+    assert len(result['matches']) == 2
+    assert 'private.example' not in str(result)

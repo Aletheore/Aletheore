@@ -67,20 +67,22 @@ _TEXT_CLIENT_SUFFIXES = {
 }
 _TEXT_CLIENT_PATTERNS = {
     'perl': [(r'\$\w+\s*->\s*(get|head|post|put|delete)\s*\(\s*[\'\"]([^\'\"]+)', None)],
-    'crystal': [(r'(?:(?:HTTP|client)\s*\.\s*)?(get|head|post|put|delete)\s*\(\s*[\'\"]([^\'\"]+)', None)],
+    'crystal': [(r'(?:HTTP\s*::\s*Client|client)\s*\.\s*(get|head|post|put|delete)\s*\(\s*[\'\"]([^\'\"]+)', None)],
     'nim': [(r'\w+\s*\.\s*(get|getContent|post|put|delete)\s*\(\s*[\'\"]([^\'\"]+)', None)],
     'julia': [(r'(?:HTTP\s*\.\s*)?(get|head|post|put|delete)\s*\(\s*[\'\"]([^\'\"]+)', None)],
     'r': [(r'(?:httr\s*::\s*)?(GET|HEAD|POST|PUT|DELETE)\s*\(\s*[\'\"]([^\'\"]+)', None)],
-    'haskell': [(r'(?:get|head|post|put|delete)\s*[\( ]\s*[\'\"]([^\'\"]+)', 'GET')],
-    'ocaml': [(r'(?:Client|Cohttp_lwt_unix\.Client)\s*\.\s*(get|post|put|delete)\s*\(?\s*[\'\"]([^\'\"]+)', None)],
+    'haskell': [(r'parseRequest\s+[\'\"]([^\'\"]+)', 'GET'),
+                (r'(get|head|post|put|delete)\s*[\( ]\s*[\'\"]([^\'\"]+)', 'GET')],
+    'ocaml': [(r'(?:Client|Cohttp_lwt_unix\.Client)\s*\.\s*(get|post|put|delete)\s*\(?\s*(?:Uri\.of_string\s*)?[\'\"]([^\'\"]+)', None)],
     'erlang': [(r'httpc\s*:\s*request\s*\(\s*(get|post|put|delete)\s*,\s*\{\s*[\'\"]([^\'\"]+)', None)],
     'clojure': [(r'(?:client|http)\s*/\s*(get|head|post|put|delete)\s+[\'\"]([^\'\"]+)', None)],
     'lua': [(r'(?:http|client)\s*\.\s*request\s*\(\s*[\'\"]([^\'\"]+)', 'GET')],
-    'zig': [(r'\.fetch\s*\(\s*\.\s*location\s*=\s*[\'\"]([^\'\"]+)', 'GET')],
+    'zig': [(r'\.fetch\s*\(\s*\.\s*\{[^}]*?\.location\s*=\s*[\'\"]([^\'\"]+)', 'GET')],
     'objc': [(r'\bURL(?:WithString|WithStringLiteral)\s*:\s*@[\'\"]([^\'\"]+)', 'GET')],
-    'pascal': [(r'\b(?:HTTP|Client|IdHTTP)\s*\.\s*(Get|Head|Post|Put|Delete)\s*\(\s*[\'\"]([^\'\"]+)', None)],
+    'pascal': [(r'\b(?:HTTP|Client|IdHTTP\w*)\s*\.\s*(Get|Head|Post|Put|Delete)\s*\(\s*[\'\"]([^\'\"]+)', None)],
     'ada': [(r'\bAWS\s*\.\s*Client\s*\.\s*(Get|Head|Post|Put|Delete)\s*\(\s*[\'\"]([^\'\"]+)', None)],
-    'vb': [(r'\b(GetAsync|PostAsync|PutAsync|DeleteAsync)\s*\(\s*[\'\"]([^\'\"]+)', None)],
+    'vb': [(r'\b(?:client|[A-Za-z_]\w*(?:HttpClient|Client))\s*\.\s*(GetAsync|PostAsync|PutAsync|DeleteAsync)\s*\(\s*[\'\"]([^\'\"]+)', None)],
+    'prolog': [(r'\bhttp_(get|post)\s*\(\s*[\'\"]([^\'\"]+)', None)],
 }
 
 
@@ -91,7 +93,10 @@ def _text_http_calls(source: bytes, rel: str, language: str) -> list[dict]:
     for pattern, fixed_method in _TEXT_CLIENT_PATTERNS.get(language, ()):
         for match in re.finditer(pattern, text, re.I):
             if fixed_method:
-                method, raw_path = fixed_method, match.group(1)
+                if language == 'haskell' and 'parseRequest' not in pattern:
+                    method, raw_path = match.group(1).upper(), match.group(2)
+                else:
+                    method, raw_path = fixed_method, match.group(1)
             elif language in {'pascal', 'ada'}:
                 method, raw_path = match.group(1).upper(), match.group(2)
             elif language == 'vb':
@@ -1876,6 +1881,8 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
             websocket_calls.extend(_extract_websocket_calls(source, rel))
         if text_language is not None and entry is None:
             calls.extend(_text_http_calls(source, rel, text_language))
+            if path.suffix.lower() == '.pl':
+                calls.extend(_text_http_calls(source, rel, 'prolog'))
             continue
         if entry is None:
             text = source.decode('utf-8', 'replace')
@@ -2021,7 +2028,7 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
     websocket_links = match_websocket_calls(websocket_calls, endpoints)
     return {'checked': True, 'routes_checked': bool(endpoints.get('checked')), 'calls': calls, 'matches': links,
             'websocket_calls': websocket_calls, 'websocket_matches': websocket_links,
-            'coverage': {'languages': ['javascript', 'typescript', 'python', 'go', 'ruby', 'rust', 'php', 'csharp', 'java', 'kotlin', 'swift', 'c', 'cpp', 'html', 'perl', 'crystal', 'nim', 'julia', 'r', 'haskell', 'ocaml', 'erlang', 'clojure', 'lua', 'zig', 'objective-c', 'pascal', 'ada', 'visual-basic'], 'skipped_files': skipped,
+            'coverage': {'languages': ['javascript', 'typescript', 'python', 'go', 'ruby', 'rust', 'php', 'csharp', 'java', 'kotlin', 'swift', 'c', 'cpp', 'html', 'perl', 'crystal', 'nim', 'julia', 'r', 'haskell', 'ocaml', 'erlang', 'clojure', 'lua', 'zig', 'objective-c', 'pascal', 'ada', 'visual-basic', 'prolog'], 'skipped_files': skipped,
                          'excluded_calls': exclusions, 'unresolved_calls': unresolved,
                          'limitations': 'Static candidates do not establish service identity or execution. Absolute origins and dynamic bases are inferred; aliases, dynamic paths and methods may be missed; catch-all candidates may be error handlers or unrelated fallbacks.'}}
 
