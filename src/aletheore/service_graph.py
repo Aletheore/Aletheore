@@ -1,4 +1,4 @@
-"""Cross-repository HTTP candidates from already-scanned evidence.
+"""Cross-repository HTTP candidates and declared catalog dependencies.
 
 A matching method and path is not proof that one service calls another.
 No remote APIs, repository builds, or target application code are executed.
@@ -17,12 +17,17 @@ def build_service_graph(repositories, current_states=None):
     if len(set(roots)) != len(roots):
         raise ValueError('each repository must be distinct')
     services, edges = [], []
+    catalog_entities = []
     if current_states is not None and len(current_states) != len(repositories):
         raise ValueError('provide one current state per repository')
     for index, (root, (_, evidence)) in enumerate(zip(roots, repositories)):
         repo = evidence.get('repository') or {}
         clients = repo.get('http_clients') or {}
         routes = repo.get('api_endpoints') or {}
+        catalog = repo.get('service_catalog') or {}
+        for entity in catalog.get('entities') or []:
+            if isinstance(entity, dict) and isinstance(entity.get('ref'), str):
+                catalog_entities.append((index, entity))
         scanned = evidence.get('scan_state') or {}
         current = (current_states[index] or {}) if current_states is not None else {}
         commit, now = scanned.get('commit'), current.get('commit')
@@ -43,7 +48,9 @@ def build_service_graph(repositories, current_states=None):
                          'routes_truncated': bool(routes.get('truncated')),
                          'unresolved_routes': sum(bool(endpoint.get('unresolved')) for endpoint in routes.get('endpoints') or []),
                          'unresolved_route_includes': len(routes.get('unresolved_includes') or []),
-                         'call_coverage': clients.get('coverage')})
+                         'call_coverage': clients.get('coverage'),
+                         'catalog_checked': bool(catalog.get('checked')),
+                         'catalog_entities': catalog.get('entities') or []})
     for source_index, (_, source_evidence) in enumerate(repositories):
         source_clients = (source_evidence.get('repository') or {}).get('http_clients') or {}
         if not source_clients.get('checked'):
@@ -67,6 +74,43 @@ def build_service_graph(repositories, current_states=None):
     for edge in edges:
         key = (edge['source_repository'], edge['call_file'], edge['call_line'], edge.get('call_column'), edge['method'], edge['literal_path'])
         edge['ambiguous'] = edge['ambiguous'] or counts[key] > 1
+    catalog_by_ref = {}
+    for target_index, entity in catalog_entities:
+        catalog_by_ref.setdefault(entity['ref'].casefold(), []).append((target_index, entity))
+    for source_index, source_entity in catalog_entities:
+        for dependency_ref in source_entity.get('depends_on') or []:
+            for target_index, target_entity in catalog_by_ref.get(str(dependency_ref).casefold(), []):
+                if target_index == source_index:
+                    continue
+                edges.append({
+                    'source_repository': roots[source_index], 'target_repository': roots[target_index],
+                    'source_entity': source_entity['ref'], 'target_entity': target_entity['ref'],
+                    'source_catalog_file': source_entity.get('file'), 'target_catalog_file': target_entity.get('file'),
+                    'relationship': 'declared-dependency', 'confidence': 'explicit',
+                    'evidence_type': 'catalog-declaration', 'ambiguous': len(catalog_by_ref.get(str(dependency_ref).casefold(), [])) > 1,
+                })
+    api_providers = {}
+    for target_index, entity in catalog_entities:
+        if entity.get('kind', '').casefold() != 'component':
+            continue
+        for api_ref in entity.get('provides_apis') or []:
+            api_providers.setdefault(str(api_ref).casefold(), []).append((target_index, entity))
+    for source_index, source_entity in catalog_entities:
+        if source_entity.get('kind', '').casefold() != 'component':
+            continue
+        for api_ref in source_entity.get('consumes_apis') or []:
+            providers = api_providers.get(str(api_ref).casefold(), [])
+            for target_index, target_entity in providers:
+                if target_index == source_index:
+                    continue
+                edges.append({
+                    'source_repository': roots[source_index], 'target_repository': roots[target_index],
+                    'source_entity': source_entity['ref'], 'target_entity': target_entity['ref'],
+                    'api_ref': api_ref, 'source_catalog_file': source_entity.get('file'),
+                    'target_catalog_file': target_entity.get('file'),
+                    'relationship': 'consumes-api-provided-by', 'confidence': 'explicit',
+                    'evidence_type': 'catalog-declaration', 'ambiguous': len(providers) > 1,
+                })
     unmatched = []
     for source_index, (_, evidence) in enumerate(repositories):
         clients = (evidence.get('repository') or {}).get('http_clients') or {}
@@ -88,11 +132,19 @@ def build_service_graph(repositories, current_states=None):
                               'local_candidate': key in local, 'target_repositories_checked': checked,
                               'target_coverage_incomplete': incomplete,
                               'reason': 'no candidate in supplied checked target scans' if checked else 'no target route scans available'})
-    edges.sort(key=lambda e: (e['source_repository'], e['call_file'], e['call_line'], e['target_repository'], e['endpoint_file'], e['endpoint_line']))
-    pairs = Counter((e['source_repository'], e['target_repository']) for e in edges)
+    edges.sort(key=lambda e: (e['source_repository'], e['target_repository'], e.get('evidence_type', ''),
+                              e.get('call_file', ''), e.get('call_line', 0), e.get('source_entity', '')))
+    http_pairs = Counter((e['source_repository'], e['target_repository']) for e in edges
+                         if e.get('evidence_type') != 'catalog-declaration')
     dependencies = [{'source_repository': source, 'target_repository': target, 'candidate_count': count,
-                     'confidence': 'inferred'} for (source, target), count in sorted(pairs.items())]
+                     'confidence': 'inferred'} for (source, target), count in sorted(http_pairs.items())]
+    catalog_pairs = Counter((e['source_repository'], e['target_repository']) for e in edges
+                            if e.get('evidence_type') == 'catalog-declaration')
+    dependencies.extend({'source_repository': source, 'target_repository': target, 'candidate_count': count,
+                         'confidence': 'explicit', 'evidence_type': 'catalog-declaration'}
+                        for (source, target), count in sorted(catalog_pairs.items()))
     return {'services': services, 'dependencies': dependencies, 'candidates': edges, 'unmatched_calls': unmatched,
             'limitations': ['Matching paths and methods are candidates, not proof of a service-to-service call.',
+                            'Catalog edges are explicit declared dependencies, not proof of runtime communication.',
                             'Only the supplied scans and their stated coverage are included; absence is not proof of no dependency.',
                             'Commit and working-tree checks do not establish freshness for ignored files or external configuration.']}
