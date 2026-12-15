@@ -16,7 +16,8 @@ def compare_contract_routes(endpoints: list[dict], *, truncated: bool = False) -
     """Report exact method/path gaps as candidates, accounting for incomplete extraction."""
     contracts = [e for e in endpoints if e.get('framework') == 'openapi' and not e.get('unresolved') and e.get('method') != 'UNKNOWN']
     code = [e for e in endpoints if e.get('framework') != 'openapi' and not e.get('unresolved')]
-    files = sorted({e.get('file', '') for e in contracts if e.get('file')})
+    contract_entries = [e for e in endpoints if e.get('framework') == 'openapi']
+    files = sorted({e.get('file', '') for e in contract_entries if e.get('file')})
     code_keys = {(str(e.get('method', '')).upper(), _shape(str(e.get('path', '')))) for e in code}
     code_keys.update((method, shape) for actual, shape in list(code_keys) if actual == 'ANY' for method in ('GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS', 'TRACE'))
     contract_keys = {(str(e.get('method', '')).upper(), _shape(str(e.get('path', '')))) for e in contracts}

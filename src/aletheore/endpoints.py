@@ -7195,14 +7195,18 @@ def map_api_endpoints(
     from aletheore.openapi_drift import compare_contract_routes
     if len(endpoints) > MAX_ENDPOINTS or drawn_truncated:
         result = {"checked": True, "endpoints": endpoints[:MAX_ENDPOINTS], "truncated": True, "total": len(endpoints)}
-        result["contract_drift"] = compare_contract_routes(endpoints, truncated=True)
+        contract_drift = compare_contract_routes(endpoints, truncated=True)
+        if contract_drift.get("contract_files"):
+            result["contract_drift"] = contract_drift
         if drawn_truncated:
             result["total_is_lower_bound"] = True
         if unresolved_route_includes:
             result["unresolved_includes"] = unresolved_route_includes
         return result
-    result = {"checked": True, "endpoints": endpoints,
-              "contract_drift": compare_contract_routes(endpoints)}
+    result = {"checked": True, "endpoints": endpoints}
+    contract_drift = compare_contract_routes(endpoints)
+    if contract_drift.get("contract_files"):
+        result["contract_drift"] = contract_drift
     if unresolved_route_includes:
         result["unresolved_includes"] = unresolved_route_includes
     return result
