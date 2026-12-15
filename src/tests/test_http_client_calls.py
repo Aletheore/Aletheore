@@ -1012,6 +1012,38 @@ urlopen("https://private.example/api/users/2")
     assert 'private.example' not in str(result)
 
 
+def test_typescript_imported_literal_base_urls_resolve_at_http_call_sites(tmp_path):
+    (tmp_path / 'config.ts').write_text('export const API_BASE_URL = "https://private.example/api";\n')
+    (tmp_path / 'client.ts').write_text('''import axios from "axios";
+import { API_BASE_URL as API_BASE } from "./config";
+const api = axios.create({ baseURL: API_BASE });
+api.get("users/7");
+fetch(`${API_BASE}/users/8`);
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert {(call['method'], call['path']) for call in result['calls']} == {
+        ('GET', '/api/users/7'), ('GET', '/api/users/8'),
+    }
+    assert len(result['matches']) == 2
+    assert 'private.example' not in str(result)
+
+
+def test_python_imported_literal_url_constants_resolve_without_leaking_origin(tmp_path):
+    (tmp_path / 'settings.py').write_text('API_BASE_URL = "https://private.example/api"\n')
+    (tmp_path / 'client.py').write_text('''import requests
+from .settings import API_BASE_URL as BASE
+requests.get(BASE + "/users/9")
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [('GET', '/api/users/9')]
+    assert len(result['matches']) == 1
+    assert 'private.example' not in str(result)
+
+
 
 def test_openapi_contract_drift_candidates_include_schema_refs_and_normalize_paths(tmp_path):
     from aletheore.endpoints import map_api_endpoints

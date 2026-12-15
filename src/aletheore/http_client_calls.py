@@ -52,6 +52,10 @@ _LANGUAGES = {
 _METHODS = {'GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS', 'TRACE', 'CONNECT'}
 _MAX_BYTES = 2 * 1024 * 1024
 _SYMBOLS = {'function_definition', 'function_declaration', 'method_definition', 'method_declaration', 'method', 'function_item'}
+_JS_URL_CONSTANT = re.compile(r'''(?m)^[ \t]*(?:export\s+)?const\s+([A-Z][A-Z0-9_]*)\s*=\s*(['"])([^'"\\\r\n]+)\2\s*;?[ \t]*$''')
+_JS_NAMED_IMPORT = re.compile(r'''\bimport\s*\{([^{}]+)\}\s*from\s*(['"])([^'"]+)\2''', re.S)
+_PY_URL_CONSTANT = re.compile(r'''(?m)^[ \t]*([A-Z][A-Z0-9_]*)[ \t]*=[ \t]*(['"])([^'"\\\r\n]+)\2[ \t]*(?:#.*)?$''')
+_PY_NAMED_IMPORT = re.compile(r'''(?m)^[ \t]*from\s+([.A-Za-z_][.\w]*)\s+import\s+([^\n#]+)''')
 
 # The route scanner also recognizes these text-adapted languages. Their HTTP
 # clients are intentionally handled with narrow literal-call patterns: no
@@ -317,6 +321,9 @@ def _resolve_url(node, source, fields, seen=frozenset(), constants=None, depth=0
                     value, _ = _resolve_url(expr, source, fields, seen, constants, depth + 1)
                     parts.append(value if value is not None else '{base}')
                     inferred = True
+                elif expr is not None and expr.type == 'identifier' and constants and _text(expr, source) in constants:
+                    parts.append(constants[_text(expr, source)])
+                    inferred = True
                 else:
                     parts.append('{param}')
             else:
@@ -341,7 +348,7 @@ def _resolve_url(node, source, fields, seen=frozenset(), constants=None, depth=0
                 return '{base}', True
             resolved, _ = _resolve_url(value, source, fields, seen | {name}, constants, depth + 1)
             return (resolved if resolved is not None else '{base}'), True
-    if node.type == 'binary_expression':
+    if node.type in {'binary_expression', 'binary_operator'}:
         left, right = node.child_by_field_name('left'), node.child_by_field_name('right')
         if left and right and source[left.end_byte:right.start_byte].strip() == b'+':
             a, ai = _resolve_url(left, source, fields, seen, constants, depth + 1)
@@ -349,6 +356,79 @@ def _resolve_url(node, source, fields, seen=frozenset(), constants=None, depth=0
             if a is not None and b is not None:
                 return a + b, ai or bi
     return None, False
+
+
+def _repo_js_url_constants(repo: Path, source_files):
+    """Resolve named imports of literal URL constants from local JS/TS/Python modules."""
+    javascript_suffixes = {'.js', '.jsx', '.mjs', '.cjs', '.ts', '.tsx', '.mts', '.cts'}
+    contents, declarations = {}, {}
+    for path in source_files:
+        suffix = path.suffix.casefold()
+        if suffix not in javascript_suffixes | {'.py'}:
+            continue
+        rel = path.relative_to(repo).as_posix()
+        try:
+            if path.stat().st_size > _MAX_BYTES:
+                continue
+            data = read_bytes_or_none(path)
+        except OSError:
+            data = None
+        if data is None:
+            continue
+        text = data.decode('utf-8', 'replace')
+        contents[rel] = text
+        values = {}
+        duplicated = set()
+        pattern = _PY_URL_CONSTANT if suffix == '.py' else _JS_URL_CONSTANT
+        for match in pattern.finditer(text):
+            name, value = match.group(1), match.group(3)
+            if not (value.startswith('/') or re.match(r'^https?://', value, re.I) or '/' in value):
+                continue
+            if name in values:
+                duplicated.add(name)
+            values[name] = value
+        for name in duplicated:
+            values.pop(name, None)
+        declarations[rel] = values
+
+    available = set(contents)
+    result = {}
+    js_suffixes = ('.js', '.jsx', '.mjs', '.cjs', '.ts', '.tsx', '.mts', '.cts')
+    for rel, text in contents.items():
+        bindings = {}
+        is_python = Path(rel).suffix.casefold() == '.py'
+        imports = _PY_NAMED_IMPORT.finditer(text) if is_python else _JS_NAMED_IMPORT.finditer(text)
+        for match in imports:
+            if is_python:
+                reference = match.group(1)
+                leading_dots = len(reference) - len(reference.lstrip('.'))
+                module = reference[leading_dots:]
+                parent = Path(rel).parent
+                for _ in range(max(0, leading_dots - 1)):
+                    parent = parent.parent
+                base = (parent / module.replace('.', '/')).as_posix() if leading_dots else module.replace('.', '/')
+                candidates = [base + '.py', f'{base}/__init__.py']
+                import_list = match.group(2).strip().strip('()')
+            else:
+                reference = match.group(3)
+                if not reference.startswith('.'):
+                    continue
+                base = (Path(rel).parent / reference).as_posix()
+                candidates = [base] if Path(base).suffix else [base + ext for ext in js_suffixes] + [f'{base}/index{ext}' for ext in js_suffixes]
+                import_list = match.group(1)
+            target = next((candidate for candidate in candidates if candidate in available), None)
+            if target is None:
+                continue
+            for item in import_list.split(','):
+                imported = re.fullmatch(r'\s*([A-Za-z_$][\w$]*)(?:\s+(?:as|AS)\s+([A-Za-z_$][\w$]*))?\s*', item)
+                if not imported:
+                    continue
+                original, alias = imported.group(1), imported.group(2) or imported.group(1)
+                value = declarations.get(target, {}).get(original)
+                if value is not None:
+                    bindings[alias] = value
+        result[rel] = bindings
+    return result
 
 
 def _normalise_url(value, inferred=False):
@@ -515,7 +595,7 @@ def _rtk_request(node, source):
     return {'method': method, 'client': function, **location}
 
 
-def _client_bindings(root, source):
+def _client_bindings(root, source, external_constants=None):
     """Resolve simple local imports and axios.create bindings, without execution."""
     imports = {'axios'}
     nodes = [root]
@@ -555,18 +635,18 @@ def _client_bindings(root, source):
                 base = None
             else:
                 field = _object_value(config, source, 'baseURL')
-                base = _literal(field, source) if field else ''
+                base = (_literal(field, source) or (external_constants or {}).get(_text(field, source))) if field else ''
         clients[_text(name, source)] = base
     return clients
 
 
-def _js_wrappers(root, source):
+def _js_wrappers(root, source, external_constants=None):
     """Recognize local object methods forwarding one parameter to an HTTP client.
 
     This deliberately covers only a literal, single-assignment prefix and a
     direct template concatenation; more complex wrappers remain unresolved.
     """
-    declarations, constants, conflicts, stack = [], {}, set(), [root]
+    declarations, constants, conflicts, stack = [], dict(external_constants or {}), set(), [root]
     while stack:
         node = stack.pop()
         stack.extend(node.named_children)
@@ -1656,7 +1736,7 @@ def _extended_client(node, source, language, bindings):
     return {'method': method, 'client': name, **location}
 
 
-def _extract(node, source, language, bindings=None, wrappers=None):
+def _extract(node, source, language, bindings=None, wrappers=None, external_constants=None):
     function = node.child_by_field_name('function')
     arguments = node.child_by_field_name('arguments')
     if not function or not arguments:
@@ -1686,7 +1766,7 @@ def _extract(node, source, language, bindings=None, wrappers=None):
             override = _object_value(args[0], source, 'baseURL')
             if override is not None:
                 base = _literal(override, source)
-            raw, inferred = _resolve_url(url, source, _class_fields(node))
+            raw, inferred = _resolve_url(url, source, _class_fields(node), constants=external_constants)
             inferred = inferred or receiver != 'axios' or base is None
             if raw is not None and base and not (raw.startswith('//') or re.match(r'^[A-Za-z][A-Za-z0-9+.-]*:', raw)):
                 raw = base.rstrip('/') + '/' + raw.lstrip('/')
@@ -1763,7 +1843,9 @@ def _extract(node, source, language, bindings=None, wrappers=None):
                 alias_inferred = True
     if method not in _METHODS:
         return {'reason': 'dynamic or unsupported method'}
-    constants = (bindings or {}).get('constants') if language == 'go' else None
+    constants = dict(external_constants or {})
+    if language == 'go':
+        constants.update((bindings or {}).get('constants') or {})
     raw, inferred = _resolve_url(args[url_index], source, _class_fields(node), constants=constants)
     inferred = inferred or alias_inferred
     if raw is not None and client_base is None:
@@ -1883,6 +1965,7 @@ class _FormParser(HTMLParser):
 def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
     calls, websocket_calls, skipped, exclusions, unresolved = [], [], [], {}, []
     source_files = list(_iter_source_files(repo_path, ignored_paths))
+    cross_file_constants = _repo_js_url_constants(repo_path, source_files)
     for path in source_files:
         entry = _LANGUAGES.get(path.suffix)
         text_language = _TEXT_CLIENT_SUFFIXES.get(path.suffix.lower())
@@ -1918,6 +2001,7 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
                 skipped.append({'path': rel, 'reason': 'invalid HTML; partial results'})
             continue
         language, grammar = entry
+        external_constants = cross_file_constants.get(rel, {})
         # These grammars cannot yield our supported patterns without the
         # corresponding marker. Avoid parsing unrelated large source trees.
         markers = {'c': b'curl_easy_setopt', 'cpp': (b'curl_easy_setopt', b'httplib', b'cpr::'), 'rust': b'reqwest',
@@ -1933,15 +2017,15 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
             skipped.append({'path': rel, 'reason': 'component template expressions not analyzed'})
         elif tree.root_node.has_error:
             skipped.append({'path': rel, 'reason': 'parse errors; partial results'})
-        bindings = None if is_component else _client_bindings(tree.root_node, source) if language in {'javascript', 'typescript'} else _go_bindings(tree.root_node, source) if language == 'go' else _python_clients(tree.root_node, source) if language == 'python' else _csharp_clients(tree.root_node, source) if language == 'csharp' else _java_http_clients(tree.root_node, source) if language == 'java' else _kotlin_okhttp_clients(tree.root_node, source) if language == 'kotlin' else _rust_http_clients(tree.root_node, source) if language == 'rust' else _php_http_clients(tree.root_node, source) if language == 'php' else ({'curl': _curl_configured_urls(tree.root_node, source), 'httplib_clients': _cpp_httplib_clients(tree.root_node, source)} if language == 'cpp' else _curl_configured_urls(tree.root_node, source)) if language in {'c', 'cpp'} else _swift_request_calls(tree.root_node, source) if language == 'swift' else None
-        wrappers = _js_wrappers(tree.root_node, source) if tree is not None and language in {'javascript', 'typescript'} else None
+        bindings = None if is_component else _client_bindings(tree.root_node, source, external_constants) if language in {'javascript', 'typescript'} else _go_bindings(tree.root_node, source) if language == 'go' else _python_clients(tree.root_node, source) if language == 'python' else _csharp_clients(tree.root_node, source) if language == 'csharp' else _java_http_clients(tree.root_node, source) if language == 'java' else _kotlin_okhttp_clients(tree.root_node, source) if language == 'kotlin' else _rust_http_clients(tree.root_node, source) if language == 'rust' else _php_http_clients(tree.root_node, source) if language == 'php' else ({'curl': _curl_configured_urls(tree.root_node, source), 'httplib_clients': _cpp_httplib_clients(tree.root_node, source)} if language == 'cpp' else _curl_configured_urls(tree.root_node, source)) if language in {'c', 'cpp'} else _swift_request_calls(tree.root_node, source) if language == 'swift' else None
+        wrappers = _js_wrappers(tree.root_node, source, external_constants) if tree is not None and language in {'javascript', 'typescript'} else None
         stack = [] if is_component else [tree.root_node]
         while stack:
             node = stack.pop()
             stack.extend(reversed(node.named_children))
             if node.type not in {'call', 'call_expression', 'invocation_expression', 'scoped_call_expression', 'member_call_expression', 'method_invocation'} and not (language == 'kotlin' and node.type == 'binary_expression') and not (language == 'java' and node.type == 'method_declaration'):
                 continue
-            extracted = _java_declarative_request(node, source) if language == 'java' and node.type == 'method_declaration' else _extended_client(node, source, language, bindings) if language in {'ruby','rust','php','csharp','java','kotlin','swift','c','cpp'} else _extract(node, source, language, bindings, wrappers)
+            extracted = _java_declarative_request(node, source) if language == 'java' and node.type == 'method_declaration' else _extended_client(node, source, language, bindings) if language in {'ruby','rust','php','csharp','java','kotlin','swift','c','cpp'} else _extract(node, source, language, bindings, wrappers, external_constants)
             if not extracted:
                 continue
             for record in extracted if isinstance(extracted, list) else [extracted]:
@@ -1973,15 +2057,15 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
                 line_start = text.rfind('\n', 0, start) + 1
                 column_offset = len(text[line_start:start].encode('utf-8'))
                 script = Parser(Language(typescript.language_typescript())).parse(body)
-                script_bindings = _client_bindings(script.root_node, body)
-                script_wrappers = _js_wrappers(script.root_node, body)
+                script_bindings = _client_bindings(script.root_node, body, external_constants)
+                script_wrappers = _js_wrappers(script.root_node, body, external_constants)
                 pending = [script.root_node]
                 while pending:
                     child = pending.pop()
                     pending.extend(reversed(child.named_children))
                     if child.type not in {'call', 'call_expression'}:
                         continue
-                    extracted = _extract(child, body, 'typescript', script_bindings, script_wrappers)
+                    extracted = _extract(child, body, 'typescript', script_bindings, script_wrappers, external_constants)
                     if not extracted:
                         continue
                     line = child.start_point.row + 1 + offset
