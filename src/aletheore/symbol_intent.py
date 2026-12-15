@@ -118,6 +118,9 @@ def _adr_documents(repo: Path, ignored_paths=None) -> tuple[list[dict], dict]:
                 rel = path.relative_to(repo).as_posix()
                 if path.suffix.lower() not in {".md", ".markdown"}:
                     continue
+                if path.is_symlink() or not path.is_file():  # a link could read a file outside the repository
+                    coverage["skipped"].append({"path": rel, "reason": "not a regular file"})
+                    continue
                 if is_ignored(rel, patterns):
                     coverage["skipped"].append({"path": rel, "reason": "ignored by repository config"})
                     continue

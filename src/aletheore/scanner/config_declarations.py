@@ -15,6 +15,20 @@ from aletheore.scanner.detect import _iter_source_files
 _ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _DOTENV = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=")
 _LIMIT = 2 * 1024 * 1024
+_MAX_ENTRIES_PER_FILE = 20_000  # a YAML alias can make one mapping appear under many parents: the output is bounded, not the input
+
+
+def _unique(entries):
+    """One entry per (name, line, format): an aliased node is one declaration however many places refer to it."""
+    seen, out = set(), []
+    for entry in entries:
+        key = (entry["name"], entry["line"], entry["format"])
+        if key not in seen:
+            seen.add(key)
+            out.append(entry)
+            if len(out) >= _MAX_ENTRIES_PER_FILE:
+                break
+    return out
 
 
 def _pairs(node):
@@ -119,6 +133,16 @@ def _yaml_entries(doc, source, format_name):
     return found
 
 
+def _unique_sites(found):
+    seen, out = set(), []
+    for entry in found:
+        key = (entry["source"], entry["line"], entry["name"], entry["format"])
+        if key not in seen:
+            seen.add(key)
+            out.append(entry)
+    return out[:200_000]
+
+
 def detect_declarations(repo_path, ignored_paths=None):
     found, skipped, definitions, references = [], [], [], []
     config_objects = set()
@@ -148,7 +172,7 @@ def detect_declarations(repo_path, ignored_paths=None):
         try:
             docs = yaml.compose_all(data, Loader=yaml.SafeLoader)
             for doc in docs:
-                found.extend(_yaml_entries(doc, rel, fmt))
+                found.extend(_unique(_yaml_entries(doc, rel, fmt)))
                 if fmt == "kubernetes" and _lookup(doc, "apiVersion") is not None:
                     kind_node = _lookup(doc, "kind")
                     kind = kind_node.value if isinstance(kind_node, ScalarNode) else ""
@@ -174,17 +198,18 @@ def detect_declarations(repo_path, ignored_paths=None):
                                     prefix = prefix_node.value if isinstance(prefix_node, ScalarNode) else ""
                                     for field, target_kind in (("configMapRef", "ConfigMap"), ("secretRef", "Secret")):
                                         ref_name = _lookup(_lookup(ref, field), "name")
-                                        if isinstance(ref_name, ScalarNode):
+                                        if isinstance(ref_name, ScalarNode) and len(references) < _MAX_ENTRIES_PER_FILE * 5:
                                             references.append((target_kind, ref_name.value, namespace, prefix, rel, ref))
         except (yaml.YAMLError, UnicodeError, RecursionError):
             # Never record parser messages: they may include secret values.
             skipped.append({"path": rel, "reason": "invalid or unsupported YAML"})
     unresolved = []
+    defs_by_object = {}
+    for def_kind, def_name, def_namespace, def_source, key in definitions:
+        defs_by_object.setdefault((def_kind, def_name, def_namespace), []).append((def_source, key))
     for kind, name, namespace, prefix, rel, ref in references:
         matching_definition = (kind, name, namespace) in config_objects
-        for def_kind, def_name, def_namespace, def_source, key in definitions:
-            if (kind, name, namespace) != (def_kind, def_name, def_namespace):
-                continue
+        for def_source, key in defs_by_object.get((kind, name, namespace), ())[:_MAX_ENTRIES_PER_FILE]:
             entry = _entry(ref, prefix + key.value, rel, "kubernetes-envFrom")
             if entry:
                 entry.update({"confidence": "matched", "definition_source": def_source,
@@ -192,6 +217,7 @@ def detect_declarations(repo_path, ignored_paths=None):
                 found.append(entry)
         if not matching_definition:
             unresolved.append({"source": rel, "line": ref.start_mark.line + 1, "kind": kind, "name": name})
+    found = _unique_sites(found)
     found.sort(key=lambda item: (item["source"], item["line"], item["name"]))
     skipped.sort(key=lambda item: (item["path"], item["reason"]))
     return {"declaration_sites": found, "declaration_coverage": {"formats": ["dotenv", "compose", "kubernetes", "helm-values", "github-actions"],
