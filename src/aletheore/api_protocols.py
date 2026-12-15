@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 import json
 
-_TOKEN = re.compile(r'(?P<space>\s+)|(?P<comment>\#[^\n]*|//[^\n]*|/\*[\s\S]*?\*/)|(?P<block>"""[\s\S]*?""")|(?P<string>"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\')|(?P<name>[_A-Za-z][_0-9A-Za-z]*)|(?P<punct>[!$():=@\[\]{}|&;.,])|(?P<other>.)')
+_TOKEN = re.compile(r'(?P<space>\s+)|(?P<comment>\#[^\n]*|//[^\n]*|/\*[\s\S]*?(?:\*/|\Z))|(?P<block>"""[\s\S]*?""")|(?P<string>"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\')|(?P<name>[_A-Za-z][_0-9A-Za-z]*)|(?P<punct>[!$():=@\[\]{}|&;.,])|(?P<other>.)')
 
 
 def _tokens(text: str) -> list[tuple[str, int]]:

@@ -2457,3 +2457,15 @@ def test_laravel_where_catch_all_constraints_mark_the_parameter(tmp_path=None):
         "/tags/{a:.*}/{b}",
         "/plain/{x}",
     ]
+
+
+def test_unterminated_comment_openers_do_not_make_comment_stripping_quadratic():
+    import time
+    from aletheore.endpoints import _strip_js_comments, _micronaut_blank_comments
+
+    text = "/* x\n" * 60_000
+    start = time.monotonic()
+    out = _strip_js_comments(text)
+    _micronaut_blank_comments(text)
+    assert time.monotonic() - start < 5
+    assert len(out) == len(text) and out.count("\n") == text.count("\n")

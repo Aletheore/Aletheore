@@ -1252,7 +1252,7 @@ def _is_nextjs_project(repo_path: Path, prefix: str) -> bool:
 
 def _strip_js_comments(text: str) -> str:
     """The text with `//` and `/* */` comments blanked (same length, newlines kept)."""
-    return re.sub(r"//[^\n]*|/\*.*?\*/", lambda m: re.sub(r"[^\n]", " ", m.group(0)), text, flags=re.S)
+    return re.sub(r"//[^\n]*|/\*.*?(?:\*/|\Z)", lambda m: re.sub(r"[^\n]", " ", m.group(0)), text, flags=re.S)
 
 
 def _js_http_exports(text: str) -> dict[str, int]:
@@ -4048,7 +4048,7 @@ _MICRONAUT_PLACEHOLDER = re.compile(r"\$\{[^}:]*:([^}]*)\}")
 
 def _micronaut_blank_comments(text: str) -> str:
     """The text with `//`, `/* */` and KDoc/Javadoc comments blanked (same length, newlines kept)."""
-    return re.sub(r"//[^\n]*|/\*.*?\*/", lambda m: re.sub(r"[^\n]", " ", m.group(0)), text, flags=re.S)
+    return re.sub(r"//[^\n]*|/\*.*?(?:\*/|\Z)", lambda m: re.sub(r"[^\n]", " ", m.group(0)), text, flags=re.S)
 
 
 def _micronaut_paths(args: str | None) -> list[str]:
@@ -6313,7 +6313,7 @@ def _nest_global_prefix(source_paths: list[Path]) -> str:
         if path.suffix == ".ts":
             data = read_bytes_or_none(path)
             if data is not None and b"setGlobalPrefix" in data:
-                code = re.sub(r"/\*.*?\*/|//[^\n]*", " ", data.decode(errors="ignore"), flags=re.S)  # not from a comment
+                code = re.sub(r"/\*.*?(?:\*/|\Z)|//[^\n]*", " ", data.decode(errors="ignore"), flags=re.S)  # not from a comment
                 found |= set(_NEST_GLOBAL_PREFIX.findall(code))
     return next(iter(found)).strip("/") if len(found) == 1 else ""
 
@@ -6681,7 +6681,7 @@ def map_api_endpoints(
             continue
         jaxrs_repo = True
         cross_file_mount_defining_files.add(_rel(repo_path, path))
-        uncommented = re.sub(r"/\*.*?\*/|//[^\n]*", " ", jaxrs_source.decode(errors="replace"), flags=re.S)
+        uncommented = re.sub(r"/\*.*?(?:\*/|\Z)|//[^\n]*", " ", jaxrs_source.decode(errors="replace"), flags=re.S)
         jaxrs_application_paths.update(_JAXRS_APPLICATION_PATH.findall(uncommented))
     jaxrs_application_path = next(iter(jaxrs_application_paths)) if len(jaxrs_application_paths) == 1 else ""
     jaxrs_constants: dict[str, str] = {}
@@ -6997,7 +6997,7 @@ def map_api_endpoints(
                 continue
             tree = parsers["rb"].parse(source)
             endpoints.extend(_extract_rails_routes(tree.root_node, source, rel_path))
-            if re.search(rb"^\s*client\s+[\"']/", source, re.M):  # Volt keeps its routes in the same file name
+            if re.search(rb"^[ \t]*client[ \t]+[\"']/", source, re.M):  # Volt keeps its routes in the same file name
                 endpoints.extend(volt_routes(source.decode(errors="replace"), rel_path))
         elif suffix == ".rb":
             source = read_bytes_or_none(path)

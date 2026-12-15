@@ -497,7 +497,7 @@ def extract_nutz_routes(text: str, rel_path: str) -> list[dict]:
     `@GET`/`@POST`/`@PUT`/`@DELETE` annotation; no verb annotation means every method (ANY)."""
     if "org.nutz.mvc" not in text:
         return []
-    clean = re.sub(r"/\*.*?\*/|//[^\n]*", lambda m: re.sub(r"[^\n]", " ", m.group(0)), text, flags=re.S)
+    clean = re.sub(r"/\*.*?(?:\*/|\Z)|//[^\n]*", lambda m: re.sub(r"[^\n]", " ", m.group(0)), text, flags=re.S)
     entries: list[dict] = []
     class_match = re.search(r'@At\s*\(\s*(?:value\s*=\s*)?(?:\{\s*)?"([^"]*)"[^)]*\)\s*(?:@\w+(?:\([^)]*\))?\s*)*(?:public\s+)?class\s+(\w+)', clean)
     prefix = class_match.group(1) if class_match else ""
@@ -519,7 +519,7 @@ def extract_rapidoid_routes(text: str, rel_path: str) -> list[dict]:
     a verb annotation with no path serves `/` + the method name, as Rapidoid does."""
     if "org.rapidoid" not in text:
         return []
-    clean = re.sub(r"/\*.*?\*/|//[^\n]*", lambda m: re.sub(r"[^\n]", " ", m.group(0)), text, flags=re.S)
+    clean = re.sub(r"/\*.*?(?:\*/|\Z)|//[^\n]*", lambda m: re.sub(r"[^\n]", " ", m.group(0)), text, flags=re.S)
     klass = re.search(r'@Controller(?:\s*\(\s*(?:value\s*=\s*)?"([^"]*)"\s*\))?[^{]*?\bclass\s+\w+', clean, re.S)
     prefix = (klass.group(1) or "") if klass else ""
     entries: list[dict] = []
@@ -535,7 +535,7 @@ def extract_alchemy_routes(text: str, rel_path: str) -> list[dict]:
     """Alchemy (Swift) attribute routes: `@GET("/todos")` / `@POST("/hello")` on a method of an `Application` or `Controller`."""
     if "import Alchemy" not in text:
         return []
-    clean = re.sub(r"/\*.*?\*/|//[^\n]*", lambda m: re.sub(r"[^\n]", " ", m.group(0)), text, flags=re.S)
+    clean = re.sub(r"/\*.*?(?:\*/|\Z)|//[^\n]*", lambda m: re.sub(r"[^\n]", " ", m.group(0)), text, flags=re.S)
     entries: list[dict] = []
     for m in re.finditer(r'@(GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS)\(\s*"(/[^"]*)"[^)]*\)', clean):
         entries.append({"method": m.group(1), "path": re.sub(r"/:(\w+)", r"/{\1}", m.group(2)), "framework": "alchemy", "file": rel_path,
@@ -546,7 +546,7 @@ def extract_alchemy_routes(text: str, rel_path: str) -> list[dict]:
 # ---- attribute / annotation routes: Kara, Xitrum, ZKWeb, Grapevine, Simplify.Web, Cutelyst, Frappe -----------------------------
 
 def _no_comments(text: str) -> str:
-    return re.sub(r"/\*.*?\*/|//[^\n]*", lambda m: re.sub(r"[^\n]", " ", m.group(0)), text, flags=re.S)
+    return re.sub(r"/\*.*?(?:\*/|\Z)|//[^\n]*", lambda m: re.sub(r"[^\n]", " ", m.group(0)), text, flags=re.S)
 
 
 def _entry_at(framework: str, method: str, path: str, rel_path: str, clean: str, offset: int, handler: str = "unknown",

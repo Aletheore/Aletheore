@@ -716,7 +716,7 @@ def c_routes(text: str, rel_path: str) -> list[dict]:
     matched without a verb (the handler checks `hm->method`), so routes are ANY; `#` matches the rest of the path and `*` one segment."""
     if "mg_http_match_uri" not in text and "mg_match" not in text:
         return []
-    clean = re.sub(r"/\*.*?\*/|//[^\n]*", lambda m: re.sub(r"[^\n]", " ", m.group(0)), text, flags=re.S)
+    clean = re.sub(r"/\*.*?(?:\*/|\Z)|//[^\n]*", lambda m: re.sub(r"[^\n]", " ", m.group(0)), text, flags=re.S)
     entries: list[dict] = []
     patterns = (r'mg_http_match_uri\(\s*\w+\s*,\s*"(/[^"]*)"\s*\)',
                 r'mg_match\(\s*\w+\s*(?:->|\.)\s*uri\s*,\s*mg_str\(\s*"(/[^"]*)"\s*\)')
@@ -735,7 +735,7 @@ def prolog_routes(text: str, rel_path: str) -> list[dict]:
     `root(.)` is `/`; a `prefix` option serves everything below the path (`/x/{path}`); no method option means every method (ANY)."""
     if "http_handler" not in text:
         return []
-    clean = re.sub(r"/\*.*?\*/", lambda m: re.sub(r"[^\n]", " ", m.group(0)), text, flags=re.S)
+    clean = re.sub(r"/\*.*?(?:\*/|\Z)", lambda m: re.sub(r"[^\n]", " ", m.group(0)), text, flags=re.S)
     clean = _blank_line_comments(clean, "%")
     entries: list[dict] = []
     for m in re.finditer(r"http_handler\(\s*(root\([^)]*\)|'[^']*'|\"[^\"]*\")\s*,", clean):
@@ -846,7 +846,7 @@ def vb_routes(text: str, rel_path: str) -> list[dict]:
 def objc_routes(text: str, rel_path: str) -> list[dict]:
     """GCDWebServer `[server addHandlerForMethod:@"GET" path:@"/hello" requestClass:..]` and Criollo `[server get:@"/hello" block:..]`; a
     `addHandlerForMethod:@"GET" pathRegex:` handler is listed with the regular expression as its path, unresolved."""
-    clean = re.sub(r"/\*.*?\*/|//[^\n]*", lambda m: re.sub(r"[^\n]", " ", m.group(0)), text, flags=re.S)
+    clean = re.sub(r"/\*.*?(?:\*/|\Z)|//[^\n]*", lambda m: re.sub(r"[^\n]", " ", m.group(0)), text, flags=re.S)
     entries: list[dict] = []
     for m in re.finditer(r'addHandlerForMethod:\s*@"(\w+)"\s*(path|pathRegex):\s*@"([^"]*)"', clean):
         regex = m.group(2) == "pathRegex"

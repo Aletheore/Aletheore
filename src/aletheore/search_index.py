@@ -455,7 +455,7 @@ _JAVA_CSHARP_ABSTRACT_CLASS_DECL = re.compile(
     r"(?:(?:public|private|protected|internal|sealed|static|final|partial)\s+)*class\s+\w",
     re.MULTILINE,
 )
-_JAVA_CSHARP_COMMENTS = re.compile(r"/\*.*?\*/|//[^\n]*", re.DOTALL)
+_JAVA_CSHARP_COMMENTS = re.compile(r"/\*.*?(?:\*/|\Z)|//[^\n]*", re.DOTALL)
 
 
 def _has_concrete_implementation(language: str, source: str) -> bool:
