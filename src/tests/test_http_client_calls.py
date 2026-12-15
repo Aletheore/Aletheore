@@ -967,3 +967,57 @@ func run() {
     assert {(m['method'],m['endpoint_path']) for m in result['matches']} == {('GET','/users'),('POST','/users'),('DELETE','/users/{id}')}
     assert all(m['confidence'] == 'inferred' for m in result['matches'])
     assert result['coverage']['unresolved_calls'] == [{'file':'client.go','line':8,'column':3,'symbol':'run','reason':'dynamic or unsupported method'}]
+
+
+
+def test_openapi_contract_drift_candidates_include_schema_refs_and_normalize_paths(tmp_path):
+    from aletheore.endpoints import map_api_endpoints
+    (tmp_path / 'openapi.yaml').write_text("""openapi: 3.1.0
+paths:
+  /users/{id}:
+    get:
+      operationId: getUser
+      responses:
+        '200': {content: {application/json: {schema: {$ref: '#/components/schemas/User'}}}}
+  /missing:
+    post:
+      operationId: createMissing
+      requestBody: {content: {application/json: {schema: {$ref: '#/components/schemas/New'}}}}
+""")
+    (tmp_path / 'routes.py').write_text('''from fastapi import FastAPI
+app=FastAPI()
+@app.get("/users/<int:id>")
+def get_user(id: int): pass
+''')
+    result = map_api_endpoints(tmp_path)
+    drift = result['contract_drift']
+    assert drift['checked'] is True
+    assert [(x['method'], x['path'], x['operation_id']) for x in drift['contract_without_code']] == [('POST', '/missing', 'createMissing')]
+    assert drift['contract_without_code'][0]['request_schema_refs'] == ['#/components/schemas/New']
+    assert drift['contract_without_code'][0]['response_schema_refs'] == []
+    assert drift['code_without_contract'] == []  # Multiple API owners are not guessed.
+
+
+def test_contract_drift_with_multiple_specs_avoids_cross_service_absence_claims(tmp_path):
+    from aletheore.endpoints import map_api_endpoints
+    (tmp_path / 'openapi-public.yaml').write_text('openapi: 3.0.0\npaths:\n  /public: {get: {operationId: public}}\n')
+    (tmp_path / 'openapi-admin.yaml').write_text('openapi: 3.0.0\npaths:\n  /admin: {post: {operationId: admin}}\n')
+    (tmp_path / 'routes.py').write_text('''from fastapi import FastAPI
+app=FastAPI()
+@app.get("/public")
+def public(): pass
+''')
+    drift = map_api_endpoints(tmp_path)['contract_drift']
+    assert drift['checked'] is True
+    assert drift['ambiguous_code_scope'] is True
+    assert drift['code_without_contract'] == []
+    assert [(item['method'], item['path']) for item in drift['contract_without_code']] == [('POST', '/admin')]
+
+
+def test_unresolved_contract_refs_make_drift_status_incomplete(tmp_path):
+    from aletheore.endpoints import map_api_endpoints
+    (tmp_path / 'openapi.yaml').write_text('openapi: 3.0.0\npaths:\n  /users: {$ref: "missing.yaml#/users"}\n')
+    drift = map_api_endpoints(tmp_path)['contract_drift']
+    assert drift['checked'] is False
+    assert drift['reason'] == 'one or more contract references could not be resolved'
+    assert drift['unresolved_contract_references'][0]['unresolved'] is True
