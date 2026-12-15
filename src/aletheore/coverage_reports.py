@@ -21,6 +21,7 @@ DEFAULT_MAX_REPORT_BYTES = 64 * 1024 * 1024
 DEFAULT_MAX_FILES = 100_000
 DEFAULT_MAX_LOCATIONS = 1_000_000
 _MAX_LCOV_LINE_BYTES = 1024 * 1024
+_MAX_COBERTURA_SOURCES = 64
 _CONDITION_COUNTS = re.compile(r"\((\d+)\s*/\s*(\d+)\)")
 _WINDOWS_DRIVE = re.compile(r"^[A-Za-z]:/")
 
@@ -323,7 +324,7 @@ def normalize_source_path(
     raw_absolute, raw_parts = _absolute_parts(raw)
 
     if raw_absolute:
-        if not _WINDOWS_DRIVE.match(raw):
+        if not _WINDOWS_DRIVE.match(raw) and not raw.startswith("//"):  # a UNC path would be fetched over the network
             try:
                 relative = Path(raw).resolve(strict=False).relative_to(root).as_posix()
                 return relative or "."
@@ -339,6 +340,8 @@ def normalize_source_path(
         cwd_relative: str | None = None
         if cwd_absolute:
             try:
+                if cwd_text.startswith("//"):
+                    raise ValueError("network path")
                 cwd_relative = Path(cwd_text).resolve(strict=False).relative_to(root).as_posix()
             except (OSError, ValueError):
                 cwd_relative = _root_relative(cwd_parts, root_parts[-1:])
@@ -487,6 +490,10 @@ def parse_lcov(
                     if source_line <= 0 or hits < 0 or source_line in record_lines:
                         raise CoverageReportError(f"{path}:{line_number}: invalid or duplicate DA line")
                     record_lines[source_line] = hits > 0
+                    if len(record_lines) + len(record_branches) > builder.max_locations:
+                        raise CoverageReportError(
+                            f"coverage report exceeds the {builder.max_locations} line/branch location limit"
+                        )
                 elif line.startswith("BRDA:"):
                     fields = line[5:].split(",")
                     if len(fields) != 4:
@@ -500,6 +507,10 @@ def parse_lcov(
                     if source_line <= 0 or taken < 0 or branch in record_branches:
                         raise CoverageReportError(f"{path}:{line_number}: invalid or duplicate BRDA branch")
                     record_branches[branch] = taken > 0
+                    if len(record_lines) + len(record_branches) > builder.max_locations:
+                        raise CoverageReportError(
+                            f"coverage report exceeds the {builder.max_locations} line/branch location limit"
+                        )
                 elif line.startswith(("LF:", "LH:", "BRF:", "BRH:")):
                     key, value = line.split(":", 1)
                     try:
@@ -730,7 +741,10 @@ def _cobertura_branch_counts(line: ET.Element, path: Path, source_path: str) -> 
             raise CoverageReportError(
                 f"{path}: {source_path}: malformed Cobertura condition-coverage {coverage!r}"
             )
-        covered, total = int(match.group(1)), int(match.group(2))
+        try:
+            covered, total = int(match.group(1)), int(match.group(2))
+        except ValueError as exc:  # a thousand-digit number
+            raise CoverageReportError(f"{path}: {source_path}: malformed Cobertura condition-coverage") from exc
         if covered > total:
             raise CoverageReportError(f"{path}: {source_path}: condition coverage exceeds branch total")
         return covered, total
@@ -767,6 +781,7 @@ def parse_cobertura(
     builder = _builder(repo_root, report_cwd, max_files, max_locations)
     stack: list[ET.Element] = []
     root: ET.Element | None = None
+    source_roots_cache: list[str] | None = None
     raw_covered = raw_total = raw_branches_covered = raw_branches_total = 0
     branches_available = False
     try:
@@ -795,12 +810,13 @@ def parse_cobertura(
                     normalized = normalize_source_path(
                         source_path, builder.repo_root, report_cwd=report_cwd
                     )
-                    source_elements = root.findall("sources/source") if root is not None else []
-                    source_roots = [
-                        source.text.strip()
-                        for source in source_elements
-                        if source.text and source.text.strip()
-                    ]
+                    if source_roots_cache is None:  # once per report: re-reading them per class is quadratic
+                        source_roots_cache = [
+                            source.text.strip()
+                            for source in (root.findall("sources/source") if root is not None else [])[:_MAX_COBERTURA_SOURCES]
+                            if source.text and source.text.strip()
+                        ]
+                    source_roots = source_roots_cache
                     if report_cwd is None and source_roots and not _absolute_parts(
                         source_path.replace("\\", "/")
                     )[0]:
@@ -845,7 +861,9 @@ def parse_cobertura(
                     if len(stack) > 1:
                         stack[-2].remove(element)
                     element.clear()
-                elif tag == "package":
+                elif tag == "package" or (len(stack) == 2 and tag not in ("sources", "packages")):
+                    # a package, or anything else directly under the root: nothing reads it later, and a hostile report
+                    # could otherwise fill memory with elements that are never released
                     if len(stack) > 1:
                         stack[-2].remove(element)
                     element.clear()

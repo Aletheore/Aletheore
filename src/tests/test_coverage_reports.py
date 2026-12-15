@@ -548,3 +548,47 @@ def test_parsers_dispatch_new_formats(tmp_path):
     report = parse_coverage_report(path, "cobertura", repo, branch_tolerance=2)
     assert (report.covered_branches, report.missed_branches) == (1, 1)
     assert (report.reported_totals.covered_branches, report.reported_totals.total_branches) == (2, 4)
+
+
+# ---- findings from the safety audit ----
+
+def test_cobertura_with_many_sources_does_not_cost_a_scan_per_class(tmp_path):
+    import time
+    sources = "".join(f"<source>/nowhere/{i}</source>" for i in range(3000))
+    classes = "".join(
+        f'<class name="c{i}" filename="f{i}.py"><lines><line number="1" hits="1"/></lines></class>' for i in range(3000)
+    )
+    report = tmp_path / "coverage.xml"
+    report.write_text(f'<coverage><sources>{sources}</sources><packages><package name="p"><classes>{classes}</classes></package></packages></coverage>')
+    started = time.monotonic()
+    parse_coverage_report(report, "cobertura", tmp_path)
+    assert time.monotonic() - started < 10
+
+
+def test_cobertura_thousand_digit_condition_coverage_is_a_report_error(tmp_path):
+    report = tmp_path / "coverage.xml"
+    digits = "9" * 5000
+    report.write_text(
+        f'<coverage><packages><package name="p"><classes><class name="c" filename="a.py"><lines>'
+        f'<line number="1" hits="1" branch="true" condition-coverage="50% ({digits}/{digits})"/>'
+        f'</lines></class></classes></package></packages></coverage>'
+    )
+    with pytest.raises(CoverageReportError):
+        parse_coverage_report(report, "cobertura", tmp_path)
+
+
+def test_a_network_path_in_a_report_is_never_resolved(tmp_path, monkeypatch):
+    from pathlib import Path as _Path
+    seen = []
+    real = _Path.resolve
+    monkeypatch.setattr(_Path, "resolve", lambda self, *a, **k: (seen.append(str(self)), real(self, *a, **k))[1])
+    result = normalize_source_path("//attacker.example/share/x.py", tmp_path)
+    assert result.startswith("external/") or result.startswith("external")
+    assert not any(p.startswith("//attacker") or p.startswith("/attacker") for p in seen)
+
+
+def test_lcov_record_that_grows_past_the_location_limit_stops_early(tmp_path):
+    report = tmp_path / "lcov.info"
+    report.write_text("SF:a.py\n" + "".join(f"DA:{i},1\n" for i in range(1, 50)) + "end_of_record\n")
+    with pytest.raises(CoverageReportError, match="location limit"):
+        parse_coverage_report(report, "lcov", tmp_path, max_locations=10)
