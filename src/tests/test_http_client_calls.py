@@ -512,6 +512,28 @@ def test_csharp_send_request_objects(tmp_path):
     assert {u['reason'] for u in result['coverage']['unresolved_calls']} == {'dynamic or unsupported method','dynamic or unsupported request object'}
 
 
+def test_csharp_restsharp_execute_request_matches_literal_route(tmp_path):
+    (tmp_path / 'Client.cs').write_text('''using RestSharp;
+class Client {
+  async Task Load() {
+    var client = new RestClient("https://private.example");
+    var request = new RestRequest("/api/users/7", Method.Get);
+    await client.ExecuteAsync(request);
+    await client.ExecuteAsync(new RestRequest("/api/users", Method.Post));
+  }
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1), ep('POST', '/api/users', 'api.py', 2),
+    ]})
+
+    assert {(call['method'], call['path']) for call in result['calls']} == {
+        ('GET', '/api/users/7'), ('POST', '/api/users'),
+    }
+    assert len(result['matches']) == 2
+    assert 'private.example' not in str(result)
+
+
 def test_ruby_request_objects_sessions_and_interpolation(tmp_path):
     (tmp_path/'client.rb').write_text('''Net::HTTP.post(URI("https://example.com/users"), body)
 Net::HTTP::Delete.new("/users/7")

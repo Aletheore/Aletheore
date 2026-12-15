@@ -922,23 +922,29 @@ def _angular_receivers(node, source):
 
 
 def _csharp_clients(root, source):
-    names, stack = set(), [root]
+    names, restsharp, stack = set(), set(), [root]
     while stack:
         node = stack.pop()
         stack.extend(node.named_children)
         if node.type == 'variable_declaration':
             typ = node.child_by_field_name('type')
-            if typ and _text(typ, source).split('.')[-1] == 'HttpClient':
-                for child in node.named_children:
-                    if child.type == 'variable_declarator':
-                        name = child.child_by_field_name('name')
-                        if name:
-                            names.add(_text(name, source))
+            for child in node.named_children:
+                if child.type != 'variable_declarator':
+                    continue
+                name = child.child_by_field_name('name')
+                value = child.named_children[-1] if len(child.named_children) > 1 else None
+                kind = _text(typ, source).split('.')[-1] if typ else ''
+                if kind == 'var' and value and value.type == 'object_creation_expression':
+                    kind = _text(value.child_by_field_name('type'), source).split('.')[-1]
+                if name and kind in {'HttpClient', 'RestClient'}:
+                    target = restsharp if kind == 'RestClient' else names
+                    target.add(_text(name, source))
         elif node.type == 'parameter':
             typ, name = node.child_by_field_name('type'), node.child_by_field_name('name')
-            if typ and name and _text(typ, source).split('.')[-1] == 'HttpClient':
-                names.add(_text(name, source))
-    return names
+            if typ and name and _text(typ, source).split('.')[-1] in {'HttpClient', 'RestClient'}:
+                target = restsharp if _text(typ, source).split('.')[-1] == 'RestClient' else names
+                target.add(_text(name, source))
+    return {'http_clients': names, 'restsharp_clients': restsharp}
 
 
 def _csharp_request_object(node, source):
@@ -972,6 +978,20 @@ def _csharp_request_object(node, source):
                 if target == name or target.startswith(name + '.'):
                     return None
     return candidates[0] if len(candidates) == 1 else None
+
+
+def _csharp_restsharp_request(request, source):
+    if request is None or _text(request.child_by_field_name('type'), source).split('.')[-1] != 'RestRequest':
+        return None
+    arguments = request.child_by_field_name('arguments')
+    values = arguments.named_children if arguments else []
+    url = values[0].named_children[-1] if values and values[0].named_children else None
+    method = 'GET'
+    if len(values) > 1:
+        method_text = _text(values[1], source).rsplit('.', 1)[-1].strip(')')
+        if method_text in {'Get', 'Post', 'Put', 'Patch', 'Delete', 'Head', 'Options'}:
+            method = method_text.upper()
+    return {'method': method, 'url': url}
 
 
 def _java_http_clients(root, source):
@@ -1799,8 +1819,16 @@ def _extended_client(node, source, language, bindings, external_constants=None):
         return {'reason': 'HTTP method configured separately'}
     elif language == 'csharp' and node.type == 'invocation_expression':
         function = _text(node.child_by_field_name('function'), source)
+        restsharp = re.fullmatch(r'(?:this\.)?([A-Za-z_]\w*)\.(Execute|ExecuteAsync)', function)
+        if restsharp and restsharp.group(1) in (bindings or {}).get('restsharp_clients', set()):
+            request = _csharp_request_object(node, source)
+            record = _csharp_restsharp_request(request, source)
+            if record is None:
+                return {'reason': 'dynamic or unsupported request object'}
+            location = _normalise_url(_literal(record['url'], source), True)
+            return location if 'reason' in location else {'method': record['method'], 'client': function, **location}
         match = re.fullmatch(r'(?:this\.)?([A-Za-z_][\w]*)\.(GetAsync|GetStringAsync|GetByteArrayAsync|GetStreamAsync|PostAsync|PutAsync|PatchAsync|DeleteAsync|SendAsync|Send)', function)
-        if not match or match.group(1) not in (bindings or set()):
+        if not match or match.group(1) not in (bindings or {}).get('http_clients', set()):
             return None
         name = function
         if match.group(2) in {'Send', 'SendAsync'}:
@@ -2114,7 +2142,7 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
         # These grammars cannot yield our supported patterns without the
         # corresponding marker. Avoid parsing unrelated large source trees.
         markers = {'c': b'curl_easy_setopt', 'cpp': (b'curl_easy_setopt', b'httplib', b'cpr::'), 'rust': (b'reqwest', b'ureq'),
-                   'php': (b'Http', b'GuzzleHttp'), 'csharp': b'HttpClient', 'java': (b'HttpRequest', b'RestTemplate', b'WebClient', b'RestClient', b'FeignClient', b'retrofit', b'HttpExchange', b'web.service.annotation', b'OkHttpClient', b'okhttp3'),
+                   'php': (b'Http', b'GuzzleHttp'), 'csharp': (b'HttpClient', b'RestClient', b'RestRequest'), 'java': (b'HttpRequest', b'RestTemplate', b'WebClient', b'RestClient', b'FeignClient', b'retrofit', b'HttpExchange', b'web.service.annotation', b'OkHttpClient', b'okhttp3'),
                    'kotlin': (b'io.ktor.client', b'OkHttpClient', b'okhttp3'), 'swift': (b'URLSession', b'Alamofire'),
                    'ruby': (b'Net::HTTP', b'RestClient', b'HTTP.', b'Faraday')}
         marker = markers.get(language)

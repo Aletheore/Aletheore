@@ -5,6 +5,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Added: Recognize C# RestSharp `Execute`/`ExecuteAsync` calls with literal `RestRequest` paths and explicit method enums.
 - Added: Recognize Go `fasthttp` package verb helpers, including import aliases, and join their literal URL arguments to route candidates.
 - Added: Resolve supported environment URL reads from checked-in example dotenv files in the tree-sitter-backed language families. Values remain inferred and origins are discarded; live environment files are not read.
 - Added: Recognize unique repository-wide literal URL constants across supported source families when the local call passes the constant by name; mark those cross-file joins inferred because import and scope binding are not established.
