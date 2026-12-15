@@ -385,6 +385,262 @@ def extract_thinkphp_routes(root: Node, source: bytes, rel_path: str, app: str |
     return entries
 
 
+# ---- Hyperf: Router:: calls in config/routes.php, and controller annotations ----------------------------------------------------
+
+_HYPERF_VERBS = {"get": "GET", "post": "POST", "put": "PUT", "delete": "DELETE", "patch": "PATCH", "head": "HEAD"}
+_HYPERF_MAPPINGS = {"RequestMapping": None, "GetMapping": ["GET"], "PostMapping": ["POST"], "PutMapping": ["PUT"],
+                    "PatchMapping": ["PATCH"], "DeleteMapping": ["DELETE"]}  # RequestMapping takes its methods, GET and POST by default
+_HYPERF_METHOD_CONSTANTS = {"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}  # `RequestMapping::GET`
+_FASTROUTE_PLACEHOLDER = re.compile(r"\{\s*([A-Za-z_][\w-]*)\s*(?::[^{}]*(?:\{[^{}]*\}[^{}]*)*)?\}")
+_DOC_ANNOTATION = re.compile(r"@(\w+)\s*(?:\(((?:[^()\"]|\"(?:[^\"\\]|\\.)*\")*)\))?")
+_DOC_ARGUMENT = re.compile(r"(?:(\w+)\s*=\s*)?(\"(?:[^\"\\]|\\.)*\"|\{[^{}]*\}|[\w\\:]+)")
+
+
+def _php_literal(node: Node | None, source: bytes) -> str | None:
+    """The text of a PHP string that interpolates nothing, else None."""
+    if node is None or node.type not in ("string", "encapsed_string") or any(c.type != "string_content" for c in node.named_children):
+        return None
+    return _php_string(node, source)
+
+
+def _fastroute_paths(route: str) -> list[str]:
+    """The paths FastRoute's `Std` parser registers for one route: each optional tail (`/user[/{id:\\d+}[/{name}]]`) is one more
+    route, and a placeholder's pattern is dropped (`{id:\\d+}` is `{id}`). A route FastRoute would refuse is listed as written."""
+    trimmed = route.rstrip("]")
+    parts, current, depth = [], "", 0
+    for char in trimmed:
+        depth += (char == "{") - (char == "}")
+        if char == "[" and depth == 0:
+            parts.append(current)
+            current = ""
+        else:
+            current += char
+    parts.append(current)
+    if len(parts) - 1 != len(route) - len(trimmed) or not all(parts[1:]):
+        parts = [route]
+    return [_FASTROUTE_PLACEHOLDER.sub(r"{\1}", "".join(parts[: i + 1])) for i in range(len(parts))]
+
+
+def _hyperf_snake(value: str) -> str:
+    """`Hyperf\\Stringable\\Str::snake`: `getUserInfo` is `get_user_info`."""
+    value = re.sub(r"\s+", "", value[:1].upper() + value[1:])
+    return re.sub(r"(.)(?=[A-Z])", r"\1_", value).lower()
+
+
+def _hyperf_default_prefix(class_name: str) -> str:
+    """The prefix Hyperf gives a controller whose annotation names none (`DispatcherFactory::getPrefix`):
+    `App\\Controller\\Admin\\UserController` is served under `/admin/user`."""
+    marker = "\\Controller\\"
+    name = class_name[class_name.index(marker) + len(marker):] if marker in class_name else class_name
+    name = name.replace("Controller", "", 1).replace("\\", "/")
+    return "/" + _hyperf_snake(name).replace("/_", "/")
+
+
+def _hyperf_annotations(declaration: Node, source: bytes) -> list[tuple[str, list, dict, int]]:
+    """(name, positional values, named values, line) of each annotation on a class or method: PHP 8 attributes
+    (`#[GetMapping(path: "x")]`) and Hyperf 2 docblock annotations (`@GetMapping(path="x")`). A value is a string, a list of strings,
+    or None when it is not a literal."""
+
+    def value_of(node: Node) -> str | list | None:
+        if node.type == "array_creation_expression":
+            return [value_of(item) for _key, item in _php_array(node, source) or []]
+        if node.type == "class_constant_access_expression":  # `RequestMapping::GET`
+            constant = _text(node, source).rsplit("::", 1)[-1]
+            return constant if constant in _HYPERF_METHOD_CONSTANTS else None
+        return _php_literal(node, source)
+
+    found: list[tuple[str, list, dict, int]] = []
+    comment = declaration.prev_named_sibling
+    if comment is not None and comment.type == "comment" and _text(comment, source).startswith("/**"):
+        text = _text(comment, source)
+        for match in _DOC_ANNOTATION.finditer(text):
+            positional: list = []
+            named: dict = {}
+            for key, raw in _DOC_ARGUMENT.findall(re.sub(r"\n\s*\*", " ", match.group(2) or "")):
+                if raw.startswith('"'):
+                    value: str | list | None = raw[1:-1]
+                elif raw.startswith("{"):
+                    value = re.findall(r"\"((?:[^\"\\]|\\.)*)\"", raw)
+                else:
+                    constant = raw.rsplit("::", 1)[-1]
+                    value = constant if "::" in raw and constant in _HYPERF_METHOD_CONSTANTS else None
+                if key:
+                    named[key] = value
+                else:
+                    positional.append(value)
+            found.append((match.group(1), positional, named, comment.start_point[0] + text.count("\n", 0, match.start()) + 1))
+    for attributes in (c for c in declaration.children if c.type == "attribute_list"):
+        for attribute in (n for n in _walk(attributes) if n.type == "attribute"):
+            name = attribute.named_children[0] if attribute.named_children else None
+            if name is None:
+                continue
+            positional, named = [], {}
+            arguments = attribute.child_by_field_name("parameters")
+            for argument in (a for a in (arguments.named_children if arguments is not None else []) if a.type == "argument"):
+                key = argument.child_by_field_name("name")
+                value_node = argument.named_children[-1]
+                if key is not None:
+                    named[_text(key, source)] = value_of(value_node)
+                else:
+                    positional.append(value_of(value_node))
+            found.append((_text(name, source).rsplit("\\", 1)[-1], positional, named, attribute.start_point[0] + 1))
+    return found
+
+
+def _hyperf_argument(positional: list, named: dict, key: str, index: int) -> tuple[bool, str | list | None]:
+    """(whether the argument was given, its value) by name or by position."""
+    if key in named:
+        return True, named[key]
+    return (True, positional[index]) if len(positional) > index else (False, None)
+
+
+def _hyperf_callable(node: Node, source: bytes) -> str | None:
+    """`[App\\Controller\\B::class, 'c']` as `App\\Controller\\B@c`, the form annotation routes use; None for any other shape."""
+    items = _php_array(node, source) if node.type == "array_creation_expression" else None
+    if items is None or len(items) != 2 or any(key is not None for key, _v in items):
+        return None
+    owner, method = items[0][1], _php_literal(items[1][1], source)
+    text = re.sub(r"\s+", "", _text(owner, source))
+    if method is None or owner.type != "class_constant_access_expression" or not text.endswith("::class"):
+        return None
+    return text[: -len("::class")].lstrip("\\") + "@" + method
+
+
+def _hyperf_methods(value: str | list | None) -> list[str] | None:
+    """`methods="get,post"` or `methods: ["GET", "POST"]`, as RequestMapping normalises them; None when one is not a literal."""
+    if isinstance(value, str):
+        value = value.split(",")
+    if value is None or any(v is None for v in value):
+        return None
+    return [v.replace(" ", "").upper() for v in value if v.strip()]
+
+
+def extract_hyperf_routes(root: Node, source: bytes, rel_path: str) -> list[dict]:
+    """Hyperf routes, the two ways the framework registers them.
+
+    Route files: `Router::addRoute(['GET', 'POST'], '/x', h)`, `Router::get('/x', h)` and the other verbs, under the prefixes of the
+    enclosing `Router::addGroup('/api', fn)` calls. Hyperf joins a group prefix and a route by plain concatenation
+    (`RouteCollector::addGroup`), so `addGroup('/user/', ..)` and `get('index', ..)` give `/user/index`.
+
+    Annotations (`DispatcherFactory::handleController` / `handleAutoController`): a `Controller` class's `GetMapping` / `RequestMapping`
+    / .. methods, and every public method of an `AutoController` class (`/prefix/method`, for GET, POST and HEAD unless
+    `defaultMethods` says otherwise; an `index` method answers at the prefix too). A controller without a prefix is served under the
+    one derived from its class name. A mapping path without a slash is relative to the prefix, one with a slash is absolute, and a
+    mapping without a path is the method name in snake case.
+
+    FastRoute's optional tails (`/user[/{id}]`) are one route each. Routes of a server other than `http` (`Router::addServer('ws', ..)`,
+    `server: "ws"`) say so in a note. A group prefix, a controller prefix or a method list that is not a literal is not guessed: the route
+    is listed unresolved. A route whose own path is not a literal is not listed."""
+    entries: list[dict] = []
+
+    def add(methods: list[str] | None, path: str, line: int, handler: str, notes: list[str | None], unresolved: bool) -> None:
+        for full in _fastroute_paths(path):
+            for method in [None] if methods is None else methods:  # an empty list registers nothing
+                entries.append({"method": method, "path": full if full.startswith("/") else "/" + full, "framework": "hyperf",
+                                "file": rel_path, "line": line, "handler": handler, "unresolved": unresolved or methods is None,
+                                "note": "; ".join(n for n in notes if n) or None})
+
+    def router_call(node: Node) -> tuple[str, list[Node]] | None:
+        call = _call_parts(node, source) if node.type == "scoped_call_expression" else None
+        return (call[1], call[2]) if call is not None and call[0].rsplit("\\", 1)[-1] == "Router" and call[2] else None
+
+    def server_note(server: str | list | None) -> str | None:
+        if server in (None, "http"):
+            return None if server else "registered on a server whose name is not a string literal"
+        return f"registered on the Hyperf server '{server}', not the http one"
+
+    for node in _walk(root):
+        name, args = router_call(node) or ("", [])
+        if name not in _HYPERF_VERBS and not (name == "addRoute" and len(args) > 1):
+            continue
+        route = _php_literal(args[1] if name == "addRoute" else args[0], source)
+        if route is None:
+            continue
+        methods: list[str] | None = [_HYPERF_VERBS[name]] if name in _HYPERF_VERBS else None
+        if name == "addRoute":
+            listed = _php_array(args[0], source)
+            methods = _hyperf_methods([_php_literal(v, source) for _k, v in listed] if listed is not None else _php_literal(args[0], source))
+        prefixes, dynamic, notes = [], False, []
+        parent = node.parent
+        while parent is not None:
+            outer, outer_args = router_call(parent) or ("", [])
+            if outer == "addGroup":
+                prefix = _php_literal(outer_args[0], source)
+                dynamic = dynamic or prefix is None
+                prefixes.append(prefix or "")
+            elif outer == "addServer":
+                notes.append(server_note(_php_literal(outer_args[0], source)))
+            parent = parent.parent
+        target = args[2] if name == "addRoute" and len(args) > 2 else args[1] if name != "addRoute" and len(args) > 1 else None
+        handler = "unknown" if target is None else "closure" if target.type in ("anonymous_function", "arrow_function") else (
+            _php_literal(target, source) or _hyperf_callable(target, source) or re.sub(r"\s+", "", _text(target, source))[:80])
+        if dynamic:
+            notes.append("declared inside a Router::addGroup whose prefix is not a string literal")
+        if methods is None:
+            notes.append("the request method is not a string literal")
+        add(methods, "".join(reversed(prefixes)) + route, node.start_point[0] + 1, handler, notes, dynamic)
+
+    if b"Hyperf\\HttpServer\\Annotation" not in source:
+        return entries
+    namespace = next((n for n in _walk(root) if n.type == "namespace_definition"), None)
+    namespace_name = namespace.child_by_field_name("name") if namespace is not None else None
+    for declaration in (n for n in _walk(root) if n.type == "class_declaration"):
+        class_name = declaration.child_by_field_name("name")
+        body = declaration.child_by_field_name("body")
+        if class_name is None or body is None:
+            continue
+        qualified = (_text(namespace_name, source) + "\\" if namespace_name is not None else "") + _text(class_name, source)
+        controllers = [a for a in _hyperf_annotations(declaration, source) if a[0] in ("Controller", "AutoController")]
+        if not controllers:
+            continue
+        kind, positional, named, _line = controllers[0]
+        given, prefix = _hyperf_argument(positional, named, "prefix", 0)
+        server_given, server = _hyperf_argument(positional, named, "server", 1)
+        notes = [server_note(server if server_given else "http")]
+        dynamic = given and not isinstance(prefix, str)
+        if dynamic:  # listed without the prefix, not under the one the class name would give
+            notes.append(f"the {kind} prefix is not a string literal")
+            prefix = ""
+        else:
+            prefix = prefix or _hyperf_default_prefix(qualified)
+            prefix = prefix if prefix.startswith("/") else "/" + prefix
+        if kind == "AutoController" and any(c.type == "base_clause" for c in declaration.children):
+            notes.append("the class has a parent: Hyperf also routes the parent's public methods, which are not listed here")
+        for method in (m for m in body.named_children if m.type == "method_declaration"):
+            method_name = _text(method.child_by_field_name("name"), source)
+            handler = f"{qualified}@{method_name}"
+            if kind == "AutoController":
+                modifiers = {_text(c, source) for c in method.children if c.type == "visibility_modifier"}
+                if method_name.startswith("__") or modifiers - {"public"}:
+                    continue
+                listed, default_methods = _hyperf_argument(positional, named, "defaultMethods", 3)
+                verbs = _hyperf_methods(default_methods) if listed else ["GET", "POST", "HEAD"]
+                for path in [prefix + "/" + method_name] + ([prefix] if method_name == "index" else []):
+                    add(verbs, path, method.start_point[0] + 1, handler, notes, dynamic)
+                continue
+            for mapping, args, keywords, line in _hyperf_annotations(method, source):
+                if mapping not in _HYPERF_MAPPINGS:
+                    continue
+                has_path, path = _hyperf_argument(args, keywords, "path", 0)
+                if has_path and not isinstance(path, str):
+                    continue
+                verbs = _HYPERF_MAPPINGS[mapping]
+                if verbs is None:
+                    listed, given_methods = _hyperf_argument(args, keywords, "methods", 1)
+                    verbs = _hyperf_methods(given_methods) if listed else ["GET", "POST"]
+                if not has_path:
+                    full = prefix + "/" + _hyperf_snake(method_name)
+                elif path == "":
+                    full = prefix
+                elif not path.startswith("/"):
+                    full = prefix.rstrip("/") + "/" + path
+                else:
+                    full = path
+                method_notes = notes + ([] if verbs is not None else ["the request method is not a string literal"])
+                add(verbs, full, line, handler, method_notes, dynamic and not (has_path and path.startswith("/")))
+    return entries
+
+
 # ---- Vapor: route tables -----------------------------------------------------------------------------------------------------
 
 _VAPOR_ENTRY = re.compile(r"\.init\(\s*method:\s*\.(get|post|put|delete|patch|head|options)\s*,\s*paths:\s*\[([^\]]*)\]")

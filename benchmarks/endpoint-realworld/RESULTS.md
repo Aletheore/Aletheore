@@ -393,6 +393,71 @@ routes are declared and never mounted:
 Not read: the verb methods newer Loco versions add to `Routes` (`.get("/x", handler)`), a `routing::get(h)` written with its path, a route added in a loop, the
 prefix of `AppRoutes` (not applied: the routes of the crate are flagged unresolved), the `Routes` of a fork that renames the crate, and a route a controller declares that no `add_route` mounts (listed, as above).
 
+### Hyperf
+Hyperf (PHP, on Swoole) was not read at all. It registers routes two ways, and the scanner listed nothing for either: calls in
+`config/routes.php` (`Router::addRoute(['GET', 'POST'], '/', ..)`, `Router::get(..)`, `Router::addGroup('/user/', fn)`), and annotations on
+controller classes, as PHP 8 attributes (`#[Controller(prefix: "/user")]`, `#[GetMapping(path: "info")]`) or, in Hyperf 2, in docblocks
+(`@Controller(prefix="user")`, `@RequestMapping(path="list", methods="get,post")`). A documentation-style route file and controller gave
+0 routes and now give 15 (6 and 9). `convention_routes.extract_hyperf_routes` reads both, and its rules come from the framework's source, not from the projects:
+
+- a group prefix and a route are joined by plain concatenation (`RouteCollector::addGroup`), so `addGroup('/user/', ..)` and `get('index', ..)`
+  give `/user/index`; FastRoute's optional tails register one route each (`/get[/{tag}]` is `/get` and `/get/{tag}`), and `{id:\d+}` is `{id}`;
+- `DispatcherFactory::handleController`: a mapping path without a slash is relative to the controller prefix, one with a slash is absolute, an empty
+  one is the prefix, and a mapping without a path is the method name in snake case; `RequestMapping` defaults to GET and POST;
+- a controller with no prefix is served under one derived from its class name (`getPrefix`: `App\Controller\Admin\UserAuthController` is
+  `/admin/user_auth`); the cases of `DispatcherFactoryTest` in hyperf/http-server are the unit tests;
+- `handleAutoController`: every public method of an `AutoController` class but the magic ones, at `/prefix/method`, for GET, POST and HEAD unless
+  `defaultMethods` says otherwise, and `index` at the prefix as well. A mapping annotation on such a method is ignored, as Hyperf ignores it.
+
+A routes file is read when it names `Hyperf\HttpServer\`, a controller when it imports from `Hyperf\HttpServer\Annotation`. A group prefix, a
+controller prefix or a method list that is not a literal leaves the route unresolved (a controller's routes are then listed without any prefix,
+not under the one its class name would give), and a route whose own path is not a literal is not listed. Routes of a server other than `http`
+(`Router::addServer('ws', ..)`, `server: 'ws'`) carry a note saying so.
+
+There is no route listing to score against without PHP and Swoole, which this machine does not have, so the check is line by line:
+`python hyperf_declarations.py` finds the declaration lines with a regex of its own (a `Router::` route call, or a `..Mapping` attribute or
+docblock annotation) and reports which of them the scanner lists a route on. `python rules_evidence.py hyperf` gives the route and grep counts.
+Both read the checkouts pinned in `rules-evidence-pins.txt` under `~/dev/rules-evidence/`.
+
+| Project | Listed before | Hyperf routes now | Unresolved | Grep (declaration lines) | Declarations listed |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| AuroraYolo/hyperf-chat | 0 | 58 | 0 | 56 | 56 |
+| jxy918/hyperf-ddz | 0 | 7 | 0 | 3 | 3 |
+| hyperf-cms/hyperf-api | 0 | 141 | 0 | 129 | 129 |
+| **held out:** mochat-cloud/mochat | 0 | 224 | 0 | 214 | 214 |
+| **held out:** bufanyun/hyperf-iot | 0 | 217 | 0 | 118 | 77 |
+| **held out:** penghcheng/hyperf-admin | 0 | 36 | 0 | 34 | 34 |
+| **held out:** Double-Jin/jin-microservices | 0 | 31 | 0 | 25 | 25 |
+| **held out:** kvnZero/hyperf-APIJSON | 0 | 16 | 0 | 7 | 7 |
+| **held out:** zhlhuang/hcms | 0 | 100 | 0 | 92 | 92 |
+| **held out:** AdmUU/Admin.IM | 0 | 335 | 0 | 336 | 332 |
+| **held out:** hyperf-admin/hyperf-admin | 0 | 51 | 17 | 51 | 51 |
+| **held out:** mineadmin/MineAdmin | 0 | 15 | 0 | 15 | 15 |
+
+The first three were read while writing the reader. The other nine were scored once, with both commands, before any of their code was read, and
+the rows above are that first score; reading them afterwards changed nothing in the reader. The scanner listed no route of any kind in any of the
+twelve before. Routes outnumber declaration lines because one declaration can register several methods (`addRoute(['GET', 'POST', 'HEAD'], ..)`
+is three routes, `/get[/{tag}]` two). What the differences are:
+
+- **bufanyun/hyperf-iot, 41 declarations not listed on their line.** 36 are `@RequestMapping` annotations on methods of `AutoController`
+  classes. Hyperf ignores those for an `AutoController` and routes the method by its name, which the scanner lists on the method's own line (the 37
+  lines the regex does not find). The other 5 are in a trait, `Expert`, see below.
+- **AdmUU/Admin.IM, 4 not listed:** `Router::get` calls in a commented-out block of `config/routes.php`. The grep counts them.
+- **hyperf-admin/hyperf-admin, 17 unresolved:** a helper, `register_route($prefix, $controller)`, declares 17 routes inside `Router::addGroup($prefix, ..)`.
+  They are listed without the prefix and marked unresolved.
+- **hyperf-cms/hyperf-api, kvnZero, jxy918:** the extra routes are methods of one declaration, or an `AutoController`'s methods.
+
+Not read, and real routes on these projects:
+
+- **Public methods an `AutoController` inherits.** Hyperf routes every public method of the class, its traits and its parents included. In
+  bufanyun/hyperf-iot, 13 `AutoController` classes use the trait `Expert` (another file), whose 9 public methods give 104 paths the classes do
+  not override, each for GET, POST and HEAD; its `BaseController` also has public methods (`success`, `error`, `getRepositoriesInstance`), which Hyperf serves the same way.
+  None of these is listed.
+- **hyperf/swagger route annotations.** MineAdmin declares its admin API with `Hyperf\Swagger\Annotation\Get` / `Post` .. under
+  `#[HyperfServer(name: 'http')]` (44 such attributes in `app/`), which register routes too. Only its 15 `Router::` and `..Mapping` routes are listed.
+- A route file other than `config/routes.php` that a project loads itself, which is read only if it names `Hyperf\HttpServer\`; routes registered
+  by a component in `vendor/`; and a controller prefix or path held in a constant.
+
 ### What is still not read
 - Every framework below the top of those rankings or not on GitHub, and the ones above that declare nothing in source.
 - Servant `NamedRoutes` records and Catalyst `:Chained` chains that live in other files; Scala (Play sird, Scalatra, Akka) mounts beyond the one-mount

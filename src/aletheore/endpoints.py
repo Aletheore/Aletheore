@@ -6,7 +6,8 @@ from tree_sitter import Node, Parser
 
 from aletheore.route_rules import RULES, applicable_rules, extract_with_rules
 from aletheore.contract_routes import extract_openapi_routes, is_contract_file
-from aletheore.convention_routes import extract_cakephp_routes, extract_thinkphp_routes, extract_vapor_route_table, extract_yii2_routes
+from aletheore.convention_routes import (extract_cakephp_routes, extract_hyperf_routes, extract_thinkphp_routes, extract_vapor_route_table,
+                                         extract_yii2_routes)
 from aletheore.more_text_routes import _BY_SUFFIX as _MORE_ROUTE_SUFFIXES, extract_more_routes, volt_routes, yesod_routes, zotonic_routes
 from aletheore.text_routes import (extract_cpp_routes, extract_dart_shelf, extract_groovy_ratpack, extract_alchemy_routes, extract_cutelyst_routes, extract_dotnet_attribute_routes, extract_frappe_routes, extract_kara_routes,
                                    extract_nutz_routes, extract_xitrum_routes, extract_rapidoid_routes, extract_scala_dsl_routes,
@@ -6672,6 +6673,8 @@ def map_api_endpoints(
             tree = parsers["php"].parse(source)
             endpoints.extend(_extract_laravel_routes(tree.root_node, source, rel_path))
             endpoints.extend(extract_with_rules(tree.root_node, source, rel_path, "php"))
+            if b"Hyperf\\HttpServer\\" in source:
+                endpoints.extend(extract_hyperf_routes(tree.root_node, source, rel_path))
         elif suffix == ".php":
             source = read_bytes_or_none(path)
             if source is None:
@@ -6694,6 +6697,8 @@ def map_api_endpoints(
                     b"\\Route;" not in source and path.parent.name == "route" and (path.parent.parent / "think").is_file())):
                 endpoints.extend(extract_thinkphp_routes(parsers["php"].parse(source).root_node, source, rel_path,
                                                          _thinkphp_app(path, thinkphp_multi_app_projects)))
+            if b"Hyperf\\HttpServer\\" in source:
+                endpoints.extend(extract_hyperf_routes(parsers["php"].parse(source).root_node, source, rel_path))
             if b"->resources(" in source or b"->mapAction(" in source or (b"->connect(" in source and b"Cake" in source) or b"CakeDC\\Api" in source:
                 endpoints.extend(extract_cakephp_routes(parsers["php"].parse(source).root_node, source, rel_path))
             if path.name == "Routes.php" or b"CodeIgniter" in source:
