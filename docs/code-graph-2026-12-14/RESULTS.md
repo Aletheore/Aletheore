@@ -79,3 +79,19 @@ it sits inside); every other field stays in a small summary. A new section is on
 | --- | --- | --- | --- | --- | --- | --- |
 | FastAPI | identical | identical | identical | identical | identical (tools not run) | 3,221 (1,656) |
 | ERPNext | identical | identical | identical | identical | identical (tools not run) | 2,636 (778) |
+
+## MCP server (step 8, first half)
+
+`gate_mcp.py`: the MCP server's `read_evidence` now builds imports, the call graph and the fact sections from the index
+when it was written by the same scan, and falls back to `air.json` otherwise (or with `ALETHEORE_NO_CODE_GRAPH_READS=1`).
+The cache key includes the index file and the kill switch, so a rescan or a switch change is picked up. New tool
+`aletheore_explain` answers one symbol from the index.
+
+| Repo | Modules | Dependency graph | Call graph | Fact sections | Rest of evidence | First read, plain vs index |
+| --- | --- | --- | --- | --- | --- | --- |
+| FastAPI | identical | identical | identical | identical | identical | 0.02 s vs 0.11 s |
+| ERPNext | identical | identical | identical | identical | identical | 0.11 s vs 0.63 s |
+
+Honest cost: the first read after a scan is slower, because the call graph is rebuilt from rows. It is then cached. Speed
+is not the gain here; one source of truth is. A faster path (serve MCP tools straight from index queries instead of
+rebuilding evidence) is the open item under step 8.
