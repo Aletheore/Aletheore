@@ -286,7 +286,7 @@ class SQLiteCodeGraphStore:
 
         row = self._conn.execute("SELECT value FROM code_meta WHERE key = 'fact_summaries'").fetchone()
         summaries = json.loads(row[0]) if row else {}
-        return rebuild_sections(summaries, list(self._conn.execute("SELECT kind, ordinal, data FROM code_facts")))
+        return rebuild_sections(summaries, list(self._conn.execute("SELECT kind, ordinal, data, path FROM code_facts")))
 
     def facts_for_symbol(self, symbol_id: str) -> list[dict]:
         return [{"kind": k, "line": ln, "name": n, "data": json.loads(d)} for k, ln, n, d in self._conn.execute(
