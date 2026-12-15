@@ -11,6 +11,9 @@ from ..scanner import graph as _g
 from .model import CallEdge, CallGraph, RefEdge, source_files
 
 _PARSER = Parser(_g.JAVA_LANGUAGE)
+# Scope key prefix for a block-local type (a class, record, interface or enum declared in a method body), seen by
+# reference resolution only: call resolution never looks up such a key, so its edges are unchanged.
+_LT = "\x00T"
 _TYPE_DECLS = ("class_declaration", "interface_declaration", "enum_declaration", "record_declaration", "annotation_type_declaration")
 _JAVA_LANG = {"Object", "String", "Integer", "Long", "Short", "Byte", "Character", "Boolean", "Float", "Double", "Number",
               "Void", "Class", "Enum", "Record", "Iterable", "Comparable", "Runnable", "Thread", "Throwable", "Exception",
@@ -210,6 +213,26 @@ def _index_members(f: _File, body: Node, t: _Type, types, pkg_types) -> None:
             nm = m.child_by_field_name("name")
             t.fields[_t(src, nm)] = None  # enum constant: type is the enum itself (set lazily)
             t.fields[_t(src, nm)] = ("enum", t.fqn)
+
+
+class _RefsOnly:
+    """A graph stand-in that keeps references and drops calls, for code the call graph does not walk."""
+
+    def __init__(self, graph) -> None:
+        self._graph = graph
+        self.call_sites = 0
+
+    def add(self, edge) -> None:
+        pass
+
+    def miss(self, external: bool = False) -> None:
+        pass
+
+    def ref(self, edge) -> None:
+        self._graph.ref(edge)
+
+    def ref_miss(self, external: bool = False) -> None:
+        self._graph.ref_miss(external)
 
 
 def _params(src: bytes, m: Node):
@@ -809,6 +832,8 @@ class _Walker:
             name = _t(src, n)
             if name == "var":
                 return
+            if self.ref_local_type(holder, n, env, name, kind):
+                return
             fqn = self.resolve_name(name)
             if fqn is not None:
                 self.ref_to_type(holder, n, fqn, kind)
@@ -828,6 +853,40 @@ class _Walker:
             if qf is not None:
                 self.ref_to_type(holder, q if q.type == "type_identifier" else q.named_children[-1], qf, "type_ref")
 
+    def ref_local_type(self, holder: str, n: Node, env: "_Scope", name: str, kind: str) -> bool:
+        """A use of a type declared in an enclosing method body; it shadows a member or imported type of that name."""
+        if name in self.tparams_in_scope():
+            return False
+        hit, loc = env.lookup(_LT + name)
+        if not hit:
+            return False
+        rel, qual, line = loc
+        self.ref_out(holder, n, rel, qual, line, kind)
+        return True
+
+    def bind_local_types(self, n: Node, env: "_Scope", caller: str) -> None:
+        for c in n.named_children:
+            if c.type in _TYPE_DECLS:
+                nm = c.child_by_field_name("name")
+                if nm is not None:
+                    env.vars[_LT + _t(self.src, nm)] = (self.f.rel, f"{caller}.{_t(self.src, nm)}", nm.start_point[0] + 1)
+
+    def visit_local_type(self, n: Node, env: "_Scope", caller: str) -> None:
+        """A type declared in a method body: its supertypes are inherits; the rest is walked as the method's code."""
+        heads = set()
+        for key in ("superclass", "interfaces"):
+            c = n.child_by_field_name(key)
+            if c is not None:
+                heads.add(c.id)
+                self.ref_walk(c, env, caller, "inherits")
+        for c in n.children:
+            if c.type == "extends_interfaces" and c.id not in heads:
+                heads.add(c.id)
+                self.ref_walk(c, env, caller, "inherits")
+        for c in n.children:
+            if c.id not in heads:
+                self.visit(c, env, caller)
+
     def ref_annotation(self, n: Node, holder: str) -> None:
         nm = n.child_by_field_name("name")
         if nm is None:
@@ -842,6 +901,10 @@ class _Walker:
 
     def ref_static_owner(self, obj: Node, env: "_Scope", holder: str) -> None:
         """`Foo.bar()`, `Foo.CONST`, `Outer.Inner.m()`: the object names a type."""
+        if obj.type == "identifier":
+            name = _t(self.src, obj)
+            if not env.lookup(name)[0] and self.ref_local_type(holder, obj, env, name, "type_ref"):
+                return
         fqn = self.as_type(obj, env)
         if fqn is None:
             return
@@ -905,8 +968,12 @@ class _Walker:
         t = self.ctx.types.get(fqn)
         if t is None:
             return
-        self.chain.append(t)
         holder = self.type_qual(t)
+        # annotations on a type are outside its body: its own members are not in scope there
+        for c in node.children:
+            if c.type == "modifiers":
+                self.ref_walk(c, env, holder)
+        self.chain.append(t)
         self.skip_hier = True       # supertypes resolve before the type's own hierarchy is known
         sc = node.child_by_field_name("superclass")
         self.ref_walk(sc, env, holder, "inherits")
@@ -915,9 +982,6 @@ class _Walker:
             if c.type == "extends_interfaces":
                 self.ref_walk(c, env, holder, "inherits")
         self.skip_hier = False
-        for c in node.children:
-            if c.type == "modifiers":
-                self.ref_walk(c, env, holder)
         self.ref_walk(node.child_by_field_name("type_parameters"), env, holder)
         if node.type == "record_declaration":
             self.ref_walk(node.child_by_field_name("parameters"), env, holder)
@@ -973,6 +1037,26 @@ class _Walker:
                     v = d.child_by_field_name("value")
                     if v is not None:
                         self.visit(v, env.child(), f"{t.name}.{_t(self.src, d.child_by_field_name('name'))}")
+        elif m.type in ("constant_declaration", "annotation_type_element_declaration"):
+            # An interface constant or an annotation element. The call graph has never walked these (that stays as it
+            # is: its edges are frozen), so the initializer is walked for references only.
+            first = next((d for d in m.children if d.type == "variable_declarator"), None)
+            name_n = first.child_by_field_name("name") if first is not None else m.child_by_field_name("name")
+            fholder = f"{t.name}.{_t(self.src, name_n)}" if name_n is not None else t.name
+            for c in m.children:
+                if c.type == "modifiers":
+                    self.ref_walk(c, env, fholder)
+            self.ref_walk(m.child_by_field_name("type"), env, fholder)
+            values = [d.child_by_field_name("value") for d in m.children if d.type == "variable_declarator"]
+            values.append(m.child_by_field_name("value"))
+            real = self.ctx.graph
+            self.ctx.graph = _RefsOnly(real)
+            try:
+                for v in values:
+                    if v is not None:
+                        self.visit(v, env.child(), fholder)
+            finally:
+                self.ctx.graph = real
         elif m.type in ("static_initializer", "block"):
             self.visit(m, env.child(), f"{t.name}.<clinit>")
 
@@ -1035,6 +1119,10 @@ class _Walker:
                 self.ref_static_owner(obj, env, caller)
         if t in ("block", "constructor_body", "for_statement", "enhanced_for_statement", "switch_block", "catch_clause", "try_with_resources_statement", "switch_expression", "switch_block_statement_group"):
             env = env.child()
+            self.bind_local_types(n, env, caller)
+        if t in _TYPE_DECLS:
+            self.visit_local_type(n, env, caller)
+            return
         if t == "lambda_expression":
             env = env.child()
             p = n.child_by_field_name("parameters")

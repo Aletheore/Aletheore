@@ -202,7 +202,7 @@ for sym, sites in refs.items():
     truth[sym] = keep
 
 graph = build_call_graph(repo, args.languages or ["python"])
-CTOR = {"__init__", "__new__", "constructor"}
+CTOR = {"__init__", "__new__", "constructor", "<init>"}
 
 
 def class_of_ctor(dst_file, dst):
@@ -235,9 +235,23 @@ def pick(syms, name):
 
 def targets(dst_file, dst, dst_line):
     out = []
-    sym = pick(defs_at.get((dst_file, dst_line), []), dst.rsplit(".", 1)[-1])
+    name = dst.rsplit(".", 1)[-1]
+    on_line = defs_at.get((dst_file, dst_line), [])
+    sym = pick(on_line, name)
     if sym:
         out.append(sym)
+    # scip-java puts an annotated class's definition on its annotation line and only the implicit constructor or the
+    # type parameters on the name line; a reference to that class is scored against their owner class
+    for x in on_line:
+        m = re.match(r"(.*#)(?:`<init>`\(.*\)\.|\[[^\]]+\])$", x)
+        if m and sym_name(m.group(1)) == name and m.group(1) not in out:
+            out.append(m.group(1))
+    if not out:
+        # the same, for an annotated class with no definition at all on its name line: the nearest class definition
+        # of that name on the annotation lines just above
+        above = [(ln, csym) for ln, csym in class_line.get((dst_file, name), []) if 0 <= dst_line - ln <= 15]
+        if above:
+            out.append(max(above)[1])
     cls = class_of_ctor(dst_file, dst)
     if cls:
         for ln, csym in class_line.get((dst_file, cls), []):
