@@ -21,6 +21,31 @@ from aletheore.static_analysis._exclusions import excluded_dir_names, filter_fin
 # corpus).
 DEFAULT_JOERN_TIMEOUT_SECONDS = 300
 _QUERY_SCRIPT = Path(__file__).parent / "joern_queries" / "asymmetric_cache_trust_go.sc"
+_TAINT_SCRIPT = Path(__file__).parent / "joern_queries" / "go_taint_paths.sc"
+
+
+def _store_dataflow_paths(repo_path: Path, paths: list[dict]) -> None:
+    """Keep native paths in the same local evidence store as imported SARIF."""
+    from aletheore.dataflow_evidence import FILE_NAME, SCHEMA_VERSION, load_dataflow
+
+    data = load_dataflow(repo_path)
+    retained = [item for item in data.get("paths", []) if isinstance(item, dict) and item.get("tool") != "joern"]
+    target = repo_path / ".aletheore" / FILE_NAME
+    target.parent.mkdir(parents=True, exist_ok=True)
+    document = {
+        **data,
+        "schema_version": SCHEMA_VERSION,
+        "format": "Aletheore static data-flow evidence",
+        "paths": retained + paths,
+        "coverage": {
+            **data.get("coverage", {}),
+            "joern_paths_imported": len(paths),
+            "joern_scope": "Go HTTP input to command execution; Joern graph-reachable flows only",
+        },
+    }
+    temporary = target.with_suffix(".json.tmp")
+    temporary.write_text(json.dumps(document, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    temporary.replace(target)
 
 
 def check_joern(repo_path: Path, timeout: int = DEFAULT_JOERN_TIMEOUT_SECONDS) -> dict:
@@ -81,6 +106,7 @@ def check_joern(repo_path: Path, timeout: int = DEFAULT_JOERN_TIMEOUT_SECONDS) -
         tmp_path = Path(tmp)
         cpg_path = tmp_path / "cpg.bin"
         output_path = tmp_path / "findings.json"
+        taint_output_path = tmp_path / "taint-paths.json"
 
         try:
             build_result = subprocess.run(
@@ -125,6 +151,55 @@ def check_joern(repo_path: Path, timeout: int = DEFAULT_JOERN_TIMEOUT_SECONDS) -
         except json.JSONDecodeError:
             return {"checked": False, "reason": "joern query produced unparseable output", "findings": []}
 
+        try:
+            taint_result = subprocess.run(
+                [joern, "--script", str(_TAINT_SCRIPT), "--param", f"cpgPath={cpg_path}",
+                 "--param", f"outputPath={taint_output_path}"],
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, cwd=tmp_path,
+            )
+        except subprocess.TimeoutExpired:
+            return {"checked": False, "reason": f"joern data-flow query timed out after {timeout}s", "findings": []}
+        except OSError as exc:
+            return {"checked": False, "reason": f"joern data-flow query failed to run: {exc}", "findings": []}
+        if taint_result.returncode != 0 or not taint_output_path.exists():
+            return {"checked": False, "reason": f"joern data-flow query failed: {(taint_result.stderr or taint_result.stdout)[-500:]}", "findings": []}
+        try:
+            raw_paths = json.loads(taint_output_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            return {"checked": False, "reason": "joern data-flow query produced unparseable output", "findings": []}
+        dataflow_paths = []
+        if isinstance(raw_paths, list):
+            for row in raw_paths[:500]:
+                if not isinstance(row, dict) or not isinstance(row.get("nodes"), list) or len(row["nodes"]) < 2:
+                    continue
+                normalized = []
+                for node in row["nodes"]:
+                    if not isinstance(node, dict) or not isinstance(node.get("file"), str):
+                        continue
+                    source_file = Path(node["file"])
+                    if not source_file.is_absolute():
+                        source_file = repo_path / source_file
+                    try:
+                        relative = source_file.resolve().relative_to(repo_path.resolve()).as_posix()
+                    except (ValueError, OSError):
+                        continue
+                    location = {"file": relative, "message": str(node.get("code", ""))[:1000]}
+                    if isinstance(node.get("line"), int) and node["line"] > 0:
+                        location["line"] = node["line"]
+                    normalized.append(location)
+                if len(normalized) >= 2:
+                    candidate = {
+                        "tool": "joern", "rule_id": row.get("category", "go-http-command-flow"),
+                        "rule_name": "HTTP input reaches command execution", "level": "warning",
+                        "message": "A source-to-sink data-flow path connects an HTTP input to command execution.",
+                        "source": normalized[0], "hops": normalized[1:-1], "sink": normalized[-1],
+                        "confidence": "matched", "evidence_type": "static",
+                    }
+                    locations = [candidate["source"], *candidate["hops"], candidate["sink"]]
+                    safe_paths = filter_findings([{"path": location["file"]} for location in locations], repo_path)
+                    if len(safe_paths) == len(locations):
+                        dataflow_paths.append(candidate)
+
     # Real bug found via audit (2026-09-21): every other scanner in this
     # package (bandit, bearer, gosec, semgrep, sonarqube) ends its return
     # with filter_findings(findings, repo_path) - the "authoritative
@@ -137,4 +212,6 @@ def check_joern(repo_path: Path, timeout: int = DEFAULT_JOERN_TIMEOUT_SECONDS) -
     # could reach the caller unfiltered if that native exclusion didn't
     # hold, exactly the gap filter_findings exists to close for every
     # other scanner here.
-    return {"checked": True, "reason": None, "findings": filter_findings(findings, repo_path)}
+    findings = filter_findings(findings, repo_path)
+    _store_dataflow_paths(repo_path, dataflow_paths)
+    return {"checked": True, "reason": None, "findings": findings, "dataflow_paths": dataflow_paths}

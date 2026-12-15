@@ -318,6 +318,7 @@ AIR_JSON_SCHEMA: dict = {
                         "tools_run": _ANY_LIST,
                         "tools_skipped": _ANY_LIST,
                         "findings": _arr(_STATIC_ANALYSIS_FINDING),
+                        "dataflow_paths": _ANY_LIST,
                     }
                 ),
             }

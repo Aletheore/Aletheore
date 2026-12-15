@@ -2808,7 +2808,7 @@ def audit(
     check_joern: Optional[bool] = typer.Option(
         None,
         "--check-joern/--no-check-joern",
-        help="include Joern's CFG-based asymmetric-cache-trust query (Go only) in static "
+        help="include Go control-flow checks and HTTP-input-to-command data-flow paths in static "
         "analysis - opt-in, off by default with no prompt: requires Joern installed "
         "separately, and a CPG build is real per-scan JVM/parsing cost",
     ),
