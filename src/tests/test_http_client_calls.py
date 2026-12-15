@@ -989,6 +989,25 @@ func run() {
     assert result['coverage']['unresolved_calls'] == [{'file':'client.go','line':8,'column':3,'symbol':'run','reason':'dynamic or unsupported method'}]
 
 
+def test_go_fasthttp_package_calls_match_routes_and_respect_import_aliases(tmp_path):
+    (tmp_path / 'client.go').write_text('''package client
+import fast "github.com/valyala/fasthttp"
+func load() {
+  var body []byte
+  fast.Get(&body, "/api/users/1")
+  fast.Post(&body, "/api/users", []byte("{}"))
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1), ep('POST', '/api/users', 'api.py', 2),
+    ]})
+
+    assert {(call['method'], call['path']) for call in result['calls']} == {
+        ('GET', '/api/users/1'), ('POST', '/api/users'),
+    }
+    assert len(result['matches']) == 2
+
+
 def test_python_urllib3_and_stdlib_http_clients_match_routes_without_origins(tmp_path):
     (tmp_path / 'client.py').write_text('''import http.client
 import urllib3

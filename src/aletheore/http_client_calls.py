@@ -843,7 +843,7 @@ def _python_clients(root, source):
 
 def _go_bindings(root, source):
     """Discover literal Go constants and recognizable HTTP client bindings."""
-    constants, clients, resty_clients, stack, conflicts, aliases, resty_aliases, nodes = {}, set(), set(), [root], set(), {'http'}, set(), []
+    constants, clients, resty_clients, stack, conflicts, aliases, resty_aliases, fasthttp_aliases, nodes = {}, set(), set(), [root], set(), {'http'}, set(), set(), []
     while stack:
         node = stack.pop()
         stack.extend(node.named_children)
@@ -856,6 +856,10 @@ def _go_bindings(root, source):
             alias = _text(node.child_by_field_name('name'), source) or 'resty'
             if alias not in {'.', '_'}:
                 resty_aliases.add(alias)
+        if node.type == 'import_spec' and _literal(node.child_by_field_name('path'), source) == 'github.com/valyala/fasthttp':
+            alias = _text(node.child_by_field_name('name'), source) or 'fasthttp'
+            if alias not in {'.', '_'}:
+                fasthttp_aliases.add(alias)
     client_types = {alias + '.Client' for alias in aliases}
     for node in nodes:
         if node.type == 'const_spec':
@@ -891,7 +895,8 @@ def _go_bindings(root, source):
                     resty_clients.add(_text(name, source))
     for key in conflicts:
         constants.pop(key, None)
-    return {'constants': constants, 'clients': clients, 'aliases': aliases, 'resty_clients': resty_clients, 'resty_aliases': resty_aliases}
+    return {'constants': constants, 'clients': clients, 'aliases': aliases, 'resty_clients': resty_clients,
+            'resty_aliases': resty_aliases, 'fasthttp_aliases': fasthttp_aliases}
 
 
 def _angular_receivers(node, source):
@@ -1916,9 +1921,16 @@ def _extract(node, source, language, bindings=None, wrappers=None, external_cons
             else:
                 method = operation.upper()
         else:
+            fasthttp_match = re.fullmatch(r'([A-Za-z_]\w*)\.(Get|Post|Put|Patch|Delete|Head|Options)', name)
+            if fasthttp_match and fasthttp_match.group(1) in (bindings or {}).get('fasthttp_aliases', set()):
+                method = fasthttp_match.group(2).upper()
+                url_index = 1  # fasthttp verbs take the response buffer before the URL
+                alias_inferred = fasthttp_match.group(1) != 'fasthttp'
             package_call = re.fullmatch(r'([A-Za-z_]\w*)\.(Get|Post|Head|NewRequest|NewRequestWithContext)', name)
             package = package_call.group(1) if package_call and package_call.group(1) in (bindings or {}).get('aliases', {'http'}) else None
-            if package and package_call.group(2) in {'Get', 'Post', 'Head'}:
+            if method:
+                pass
+            elif package and package_call.group(2) in {'Get', 'Post', 'Head'}:
                 method = package_call.group(2).upper()
                 alias_inferred = package != 'http'
             elif package:
