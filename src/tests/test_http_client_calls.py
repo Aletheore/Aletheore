@@ -280,6 +280,19 @@ class Client(private val client: HttpClient) {
     assert [(link['method'], link['endpoint_path']) for link in result['matches']] == [('GET', '/api/users/{id}')]
 
 
+def test_go_configuration_accessor_resolves_structured_url_setting(tmp_path):
+    (tmp_path / 'application.yaml').write_text('apiBaseUrl: "https://private.example/api"\n')
+    (tmp_path / 'client.go').write_text('''package client
+import "net/http"
+func load() { http.Get(viper.GetString("apiBaseUrl") + "/users") }
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [ep('GET', '/api/users', 'api.py', 1)]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [('GET', '/api/users')]
+    assert [(link['method'], link['endpoint_path']) for link in result['matches']] == [('GET', '/api/users')]
+    assert result['calls'][0]['confidence'] == 'inferred'
+    assert 'private.example' not in str(result)
+
+
 def test_kotlin_okhttp_executed_builder_calls_match_and_report_dynamic_url(tmp_path):
     (tmp_path / 'Client.kt').write_text('''import okhttp3.*
 fun load() {

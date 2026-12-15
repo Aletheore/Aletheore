@@ -427,6 +427,12 @@ def _configured_key_name(node, source):
     text = _text(node, source).strip()
     match = re.search(r'(?:\.([A-Za-z_$][\w$]*)|\[\s*[\'\"]([^\'\"]+)[\'\"]\s*\])$', text)
     if not match:
+        accessor = re.search(r'''(?:getString|getProperty|get|GetString|Get|GetValue|GetSection)\s*\(\s*[\'\"]([^\'\"]+)[\'\"]\s*\)\s*$''', text)
+        if accessor:
+            key = accessor.group(1)
+            canonical = _canonical_config_key(key)
+            return canonical if re.search(r'(?:URL|URI|BASE|ENDPOINT|HOST|ORIGIN)', canonical) else None
+    if not match:
         return None
     key = match.group(1) or match.group(2)
     canonical = _canonical_config_key(key)

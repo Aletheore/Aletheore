@@ -197,7 +197,8 @@ dotenv files. Unique URL-like scalar settings from repository-local JSON, YAML, 
 can also resolve when source code reads the setting by key. Conflicting values remain unresolved. These remain inferred
 because import, scope, and runtime configuration binding are not established; live environment files are not read, and
 URL origins are discarded. Known bases are composed through common interpolated URL strings in Python, Ruby, Swift,
-Kotlin and C#; unknown interpolation expressions are retained only as path parameters.
+Kotlin and C#; common property accessors such as `getProperty`, `getString` and `GetValue` resolve by key. Unknown
+interpolation expressions are retained only as path parameters.
 This is extension parity, not a claim that every client library, wrapper or framework is recognized.
 Focused checks cover all adapters, AsyncAPI 2.x/3.x extraction and local references, contract-to-code matching, cross-repo
 HTTP, WebSocket, gRPC, GraphQL and event candidates, catalog edges, ambiguity and AIR schema compatibility. The main

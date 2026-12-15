@@ -5,6 +5,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Improved: Resolve URL config keys passed to common accessors such as `getProperty`, `getString`, and `GetValue` across supported languages, including Go configuration libraries.
 - Improved: Resolve known base settings inside Python, Ruby, Swift, Kotlin and C# interpolated request URLs while retaining unknown path expressions as route parameters.
 - Improved: Resolve unique URL-like scalar settings from repository-local JSON, YAML, TOML, INI, properties and `.conf` files when source code reads the setting by key; conflicting config values remain unresolved.
 - Improved: GraphQL client operations resolve uniquely named fragment definitions across local documents, including `gql`/`graphql` tags; duplicate fragment names remain unresolved and are reported.
