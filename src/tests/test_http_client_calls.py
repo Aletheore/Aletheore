@@ -258,6 +258,26 @@ def test_catchall_routes_are_explicitly_unverified_candidates(tmp_path):
     assert 'catch-all' in link['call_note']
 
 
+def test_websocket_clients_link_only_to_websocket_routes(tmp_path):
+    (tmp_path / 'client.ts').write_text('''
+      const direct = new WebSocket('wss://private.example/ws/users/4');
+      websockets.connect('/ws/users/5');
+      fetch('/ws/users/6');
+    ''')
+    routes = {'checked': True, 'endpoints': [
+        {'method': 'WEBSOCKET', 'path': '/ws/users/{id}', 'file': 'server.py', 'line': 3, 'framework': 'starlette'},
+        ep('GET', '/ws/users/{id}', 'server.py', 4),
+    ]}
+    result = map_http_clients(tmp_path, routes)
+    assert {(call['method'], call['path']) for call in result['websocket_calls']} == {
+        ('WEBSOCKET', '/ws/users/4'), ('WEBSOCKET', '/ws/users/5')}
+    assert len(result['websocket_matches']) == 2
+    assert all(link['endpoint_method'] == 'WEBSOCKET' for link in result['websocket_matches'])
+    assert all(link['confidence'] == 'inferred' and link['evidence_type'] == 'static-candidate'
+               for link in result['websocket_matches'])
+    assert 'private.example' not in str(result)
+
+
 def test_fetch_options_allow_unrelated_shorthand_but_not_dynamic_method(tmp_path):
     (tmp_path / 'client.js').write_text('fetch("/upload", {method: "POST", headers}); fetch("/upload", {method});')
     result = map_http_clients(tmp_path, {'checked':True, 'endpoints':[ep('POST','/upload','api.py',1)]})

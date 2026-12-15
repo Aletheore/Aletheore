@@ -123,6 +123,83 @@ def _text_http_calls(source: bytes, rel: str, language: str) -> list[dict]:
     return list(unique.values())
 
 
+_WEBSOCKET_PATTERNS = (
+    r'\bnew\s+WebSocket\s*\(\s*[\'\"]([^\'\"]+)',
+    r'\b(?:websockets?\s*\.\s*(?:connect|create_connection)|WebSocketApp)\s*\(\s*[\'\"]([^\'\"]+)',
+    r'\bwebsocket\s*\.\s*(?:DefaultDialer\s*\.\s*)?(?:Dial|DialContext)\s*\(\s*[\'\"]([^\'\"]+)',
+    r'\b(?:connect_async|connect)\s*\(\s*[\'\"]((?:wss?|https?)://[^\'\"]+)',
+    r'\bbuildAsync\s*\(\s*URI\s*\.\s*create\s*\(\s*[\'\"]([^\'\"]+)',
+    r'\bConnectAsync\s*\(\s*new\s+Uri\s*\(\s*[\'\"]([^\'\"]+)',
+    r'\bwebSocketTask\s*\(\s*with\s*:\s*URL\s*\(\s*string\s*:\s*[\'\"]([^\'\"]+)',
+    r'\b(?:Pawl\\connect|Ratchet\\Client\\connect)\s*\(\s*[\'\"]([^\'\"]+)',
+)
+
+
+def _normalise_websocket_url(value: str) -> dict:
+    if value.startswith('//'):
+        return {'reason': 'URL is not root-relative'}
+    if re.match(r'^[A-Za-z][A-Za-z0-9+.-]*:', value):
+        try:
+            parsed = urlsplit(value)
+        except ValueError:
+            return {'reason': 'dynamic or unsupported URL'}
+        if parsed.scheme.lower() not in {'ws', 'wss', 'http', 'https'} or not parsed.netloc:
+            return {'reason': 'URL is not a WebSocket URL'}
+        return {'path': parsed.path or '/', 'confidence': 'inferred', 'note': 'WebSocket origin is not verified'}
+    if not value.startswith('/') or value.startswith('//'):
+        return {'reason': 'URL is not root-relative'}
+    return {'path': value.split('?', 1)[0].split('#', 1)[0], 'confidence': 'inferred',
+            'note': 'WebSocket path is static; connection origin and runtime dispatch are not verified'}
+
+
+def _extract_websocket_calls(source: bytes, rel: str) -> list[dict]:
+    text = source.decode('utf-8', 'replace')
+    if b'ClientWebSocket' not in source and b'newWebSocketBuilder' not in source:
+        active_patterns = _WEBSOCKET_PATTERNS[:4] + _WEBSOCKET_PATTERNS[6:]
+    else:
+        active_patterns = _WEBSOCKET_PATTERNS
+    calls, seen = [], set()
+    for pattern in active_patterns:
+        for match in re.finditer(pattern, text):
+            location = _normalise_websocket_url(match.group(1))
+            if 'reason' in location:
+                continue
+            line = text.count('\n', 0, match.start()) + 1
+            key = (line, location['path'])
+            if key in seen:
+                continue
+            seen.add(key)
+            calls.append({'method': 'WEBSOCKET', 'path': location['path'], 'client': 'WebSocket client',
+                          'file': rel, 'line': line, 'column': match.start() - text.rfind('\n', 0, match.start()),
+                          'symbol': None, 'evidence_type': 'static', 'source': 'websocket-client-pattern',
+                          'confidence': 'inferred', 'note': location['note']})
+    return calls
+
+
+def match_websocket_calls(calls, endpoints):
+    routes = []
+    for index, endpoint in enumerate(endpoints.get('endpoints') or []):
+        if (endpoint.get('method') or '').upper() != 'WEBSOCKET' or endpoint.get('unresolved'):
+            continue
+        shape = parse_template(endpoint.get('path'), preserve_middle_rest=True)
+        if shape is not None:
+            routes.append((index, endpoint, shape))
+    links = []
+    for call in calls:
+        found = [(index, endpoint, shape) for index, endpoint, shape in routes
+                 if _compatible(call['path'], shape)]
+        for index, endpoint, _shape in found:
+            links.append({'call_file': call['file'], 'call_line': call['line'], 'call_column': call.get('column'),
+                          'client': call['client'], 'path': call['path'], 'endpoint_index': index,
+                          'endpoint_file': endpoint['file'], 'endpoint_line': endpoint['line'],
+                          'endpoint_path': endpoint['path'], 'endpoint_method': endpoint.get('method'),
+                          'endpoint_framework': endpoint.get('framework'),
+                          'evidence_type': 'static-candidate', 'source': call['source'], 'confidence': 'inferred',
+                          'endpoint_confidence': endpoint.get('confidence'), 'ambiguous': len(found) > 1,
+                          'note': 'matching WebSocket path is a static candidate; origin, upgrade negotiation and runtime connection are unverified'})
+    return links
+
+
 def _text(node, source):
     return source[node.start_byte:node.end_byte].decode('utf-8', 'replace') if node else ''
 
@@ -1776,7 +1853,7 @@ class _FormParser(HTMLParser):
 
 
 def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
-    calls, skipped, exclusions, unresolved = [], [], {}, []
+    calls, websocket_calls, skipped, exclusions, unresolved = [], [], [], {}, []
     source_files = list(_iter_source_files(repo_path, ignored_paths))
     for path in source_files:
         entry = _LANGUAGES.get(path.suffix)
@@ -1795,6 +1872,8 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
         if source is None:
             skipped.append({'path': rel, 'reason': 'unreadable'})
             continue
+        if path.suffix.lower() != '.html' and (entry is not None or text_language is not None):
+            websocket_calls.extend(_extract_websocket_calls(source, rel))
         if text_language is not None and entry is None:
             calls.extend(_text_http_calls(source, rel, text_language))
             continue
@@ -1938,7 +2017,10 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
                 skipped.append({'path': rel, 'reason': 'additional client pattern analysis failed'})
     calls.sort(key=lambda c: (c['file'], c['line'], c.get('column') or 0, c['method'], c['path']))
     links = match_http_calls(calls, endpoints)
+    websocket_calls.sort(key=lambda c: (c['file'], c['line'], c.get('column') or 0, c['path']))
+    websocket_links = match_websocket_calls(websocket_calls, endpoints)
     return {'checked': True, 'routes_checked': bool(endpoints.get('checked')), 'calls': calls, 'matches': links,
+            'websocket_calls': websocket_calls, 'websocket_matches': websocket_links,
             'coverage': {'languages': ['javascript', 'typescript', 'python', 'go', 'ruby', 'rust', 'php', 'csharp', 'java', 'kotlin', 'swift', 'c', 'cpp', 'html', 'perl', 'crystal', 'nim', 'julia', 'r', 'haskell', 'ocaml', 'erlang', 'clojure', 'lua', 'zig', 'objective-c', 'pascal', 'ada', 'visual-basic'], 'skipped_files': skipped,
                          'excluded_calls': exclusions, 'unresolved_calls': unresolved,
                          'limitations': 'Static candidates do not establish service identity or execution. Absolute origins and dynamic bases are inferred; aliases, dynamic paths and methods may be missed; catch-all candidates may be error handlers or unrelated fallbacks.'}}

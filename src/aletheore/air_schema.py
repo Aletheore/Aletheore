@@ -232,7 +232,8 @@ AIR_JSON_SCHEMA: dict = {
                 "api_endpoints": _obj({"checked": _BOOL, "endpoints": _arr(_ENDPOINT), "unresolved_includes": _ANY_LIST,
                                        "truncated": _BOOL, "total": _INT, "total_is_lower_bound": _BOOL, "contract_drift": _ANY_OBJECT},
                                       required=["checked", "endpoints"]),
-                "http_clients": _obj({"checked": _BOOL, "routes_checked": _BOOL, "calls": _ANY_LIST, "matches": _ANY_LIST, "coverage": _ANY_OBJECT}),
+                "http_clients": _obj({"checked": _BOOL, "routes_checked": _BOOL, "calls": _ANY_LIST, "matches": _ANY_LIST,
+                                       "websocket_calls": _ANY_LIST, "websocket_matches": _ANY_LIST, "coverage": _ANY_OBJECT}),
                 "event_messaging": _obj({"checked": _BOOL, "brokers": _ANY_LIST, "producers": _ANY_LIST, "consumers": _ANY_LIST, "links": _ANY_LIST, "asyncapi_contracts": _ANY_LIST, "contract_links": _ANY_LIST, "asyncapi_coverage": _ANY_OBJECT, "coverage": _ANY_OBJECT}),
                 "dead_code": _obj(
                     {
