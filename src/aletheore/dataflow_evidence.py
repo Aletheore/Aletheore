@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
@@ -10,6 +11,8 @@ FILE_NAME = "dataflow.json"
 MAX_FILE_BYTES = 64 * 1024 * 1024
 MAX_RESULTS = 100_000
 MAX_HOPS = 2_000
+MAX_PATHS = 100_000
+MAX_TOTAL_HOPS = 1_000_000  # across all paths: 100k paths of 2k hops each would be 200M locations
 
 
 class DataflowError(ValueError):
@@ -87,19 +90,36 @@ def import_sarif(path: str | Path, repo: str | Path) -> dict:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except DataflowError:
         raise
-    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
-        raise DataflowError(f"cannot read SARIF: {exc}") from exc
+    except (OSError, UnicodeError, ValueError, RecursionError) as exc:
+        raise DataflowError(f"cannot read SARIF: {exc.__class__.__name__}") from exc
+    try:
+        return _import_parsed(raw, repo)
+    except DataflowError:
+        raise
+    except (TypeError, AttributeError, KeyError, ValueError, RecursionError, IndexError) as exc:
+        raise DataflowError(f"the SARIF log has an unexpected shape ({exc.__class__.__name__})") from exc
+
+
+def _list(value) -> list:
+    return value if isinstance(value, list) else []
+
+
+def _import_parsed(raw, repo: Path) -> dict:
     if not isinstance(raw, dict) or raw.get("version") != "2.1.0" or not isinstance(raw.get("runs"), list):
         raise DataflowError("expected a SARIF 2.1.0 log with runs")
     paths, rejected, seen, tools = [], 0, 0, set()
+    total_hops = 0
     for run in raw["runs"]:
         if not isinstance(run, dict):
             continue
-        driver = (run.get("tool") or {}).get("driver") or {}
+        tool_obj = run.get("tool")
+        driver = (tool_obj.get("driver") if isinstance(tool_obj, dict) else None) or {}
+        if not isinstance(driver, dict):
+            driver = {}
         tool = str(driver.get("name") or "unknown")[:200]
         tools.add(tool)
-        rules = {r.get("id"): r for r in driver.get("rules", []) if isinstance(r, dict) and r.get("id")}
-        for result in run.get("results", []):
+        rules = {r.get("id"): r for r in _list(driver.get("rules")) if isinstance(r, dict) and r.get("id")}
+        for result in _list(run.get("results")):
             if not isinstance(result, dict):
                 continue
             seen += 1
@@ -107,11 +127,14 @@ def import_sarif(path: str | Path, repo: str | Path) -> dict:
                 raise DataflowError("SARIF contains more than 100,000 results")
             rule_id = str(result.get("ruleId") or "unknown")[:500]
             rule = rules.get(rule_id, {})
-            for flow in result.get("codeFlows", []):
+            for flow in _list(result.get("codeFlows")):
                 for hops in _thread_flows(flow, repo, run):
                     if len(hops) < 2:
                         rejected += 1
                         continue
+                    total_hops += len(hops)
+                    if len(paths) >= MAX_PATHS or total_hops > MAX_TOTAL_HOPS:
+                        raise DataflowError("SARIF code flows exceed the import limits")
                     short = rule.get("shortDescription") or {}
                     summary = result.get("message") or {}
                     paths.append({"tool": tool, "rule_id": rule_id,
@@ -121,13 +144,23 @@ def import_sarif(path: str | Path, repo: str | Path) -> dict:
                                   "source": hops[0], "hops": hops[1:-1], "sink": hops[-1],
                                   "confidence": "matched", "evidence_type": "static"})
     target = repo / ".aletheore" / FILE_NAME
+    if target.parent.is_symlink() or (target.parent.exists() and not target.parent.is_dir()):
+        raise DataflowError("the .aletheore folder is a link or not a folder; refusing to write through it")
     target.parent.mkdir(parents=True, exist_ok=True)
     document = {"schema_version": SCHEMA_VERSION, "format": "SARIF 2.1.0 code flows",
                 "tools": sorted(tools), "paths": paths,
                 "coverage": {"results_seen": seen, "paths_imported": len(paths), "flows_without_two_repo_locations": rejected}}
-    temp = target.with_suffix(".json.tmp")
-    temp.write_text(json.dumps(document, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    temp.replace(target)
+    temp = target.with_name(f"{FILE_NAME}.{os.getpid()}.tmp")
+    try:
+        if target.is_symlink():
+            raise DataflowError("the stored data-flow file is a link; refusing to replace it")
+        fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o644)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(document, indent=2, ensure_ascii=False) + "\n")
+        temp.replace(target)
+    except OSError as exc:
+        temp.unlink(missing_ok=True)
+        raise DataflowError(f"cannot write data-flow evidence: {exc.__class__.__name__}") from exc
     return document
 
 

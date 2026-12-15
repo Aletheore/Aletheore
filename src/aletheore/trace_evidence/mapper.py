@@ -42,6 +42,10 @@ def _method_ok(endpoint_method: str, span_method: str) -> bool:
 def _slashless(path: str) -> str:
     return "/" + "/".join(p for p in (path or "").split("/") if p).lower()
 
+_MAX_TEXT = 300
+_MAX_CANDIDATES = 20
+_MAX_AMBIGUOUS_ROWS = 500
+
 
 @dataclass
 class Endpoint:
@@ -379,6 +383,7 @@ def build_observations(evidence: dict, spans) -> dict:
     ep_seen: dict[int, _Seen] = {}
     sym_seen: dict[tuple, tuple[_Seen, dict, set]] = {}
     ambiguous: dict[tuple, dict] = {}
+    ambiguous_overflow = 0
     services: set[str] = set()
     low = high = None
     handler_cache: dict[int, dict | None] = {}
@@ -419,11 +424,15 @@ def build_observations(evidence: dict, spans) -> dict:
             note_symbol(handler_cache[ep.index], span, "endpoint_handler", counted)
             note_symbol(code_symbol, span, "code_attributes", counted)
         elif mapping.status == "ambiguous":
-            key = (span.method, span.route or span.path, tuple(c.index for c in mapping.candidates))
+            key = (span.method, (span.route or span.path or "")[:_MAX_TEXT], tuple(c.index for c in mapping.candidates[:_MAX_CANDIDATES]))
+            if key not in ambiguous and len(ambiguous) >= _MAX_AMBIGUOUS_ROWS:
+                ambiguous_overflow += 1  # counted, not listed: a hostile feed of distinct paths must not grow the store
+                note_symbol(code_symbol, span, "code_attributes", counted)
+                continue
             row = ambiguous.setdefault(key, {
-                "method": span.method, "route": span.route, "path": span.path, "spans": 0,
+                "method": span.method, "route": (span.route or "")[:_MAX_TEXT] or span.route, "path": (span.path or "")[:_MAX_TEXT] or span.path, "spans": 0,
                 "candidates": [{"method": c.data.get("method"), "path": c.data.get("path"), "file": c.data.get("file"),
-                                "line": c.data.get("line")} for c in mapping.candidates]})
+                                "line": c.data.get("line")} for c in mapping.candidates[:_MAX_CANDIDATES]]})
             row["spans"] += 1
             note_symbol(code_symbol, span, "code_attributes", counted)
         else:
@@ -452,6 +461,7 @@ def build_observations(evidence: dict, spans) -> dict:
         "unmapped_reasons": dict(sorted(reasons.items())),
         "unmapped_examples": sorted(examples.values(), key=lambda r: (-r["spans"], r["reason"], r["path"] or r["route"])),
         "ambiguous": sorted(ambiguous.values(), key=lambda r: -r["spans"]),
+        "ambiguous_not_listed": ambiguous_overflow,
         "services": sorted(services),
         "window": {"start_unix_nano": low, "end_unix_nano": high},
         "endpoints": ep_rows,

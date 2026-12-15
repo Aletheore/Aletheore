@@ -41,6 +41,8 @@ def _write(repo: Path, observations: dict, sources: list[str], read: dict) -> di
         **observations,
     }
     path = store_path(repo)
+    if path.parent.is_symlink() or path.is_symlink():
+        raise OSError("the .aletheore folder or the trace file is a link; refusing to write through it")
     path.parent.mkdir(parents=True, exist_ok=True)
     _atomic_write_text(path, json.dumps(doc, indent=1) + "\n")
     return doc

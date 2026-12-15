@@ -351,3 +351,11 @@ def test_a_json_log_object_with_a_short_stack_in_these_formats_still_returns_the
     result = parse_stack_trace(_json.dumps(record))
 
     assert result is not None and result["frames"][-1]["line"] in (2, 6)
+
+
+def test_sentry_event_of_an_unexpected_shape_is_none_not_an_exception():
+    from aletheore.runtime_events import parse_sentry_event
+
+    for payload in ({"exception": "x"}, {"exception": {"values": [5]}}, {"exception": {"values": [{"stacktrace": []}]}},
+                    {"exception": {"values": [{"stacktrace": {"frames": ["a"]}}]}}, {"request": 3}):
+        assert parse_sentry_event(payload) is None
