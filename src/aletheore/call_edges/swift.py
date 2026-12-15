@@ -9,7 +9,7 @@ from pathlib import Path
 from tree_sitter import Node, Parser
 
 from ..scanner import graph as _g
-from .model import CallEdge, CallGraph, source_files
+from .model import CallEdge, CallGraph, RefEdge, source_files
 
 _PARSER = Parser(_g.SWIFT_LANGUAGE)
 
@@ -165,6 +165,9 @@ def extract_swift(repo: Path, graph: CallGraph) -> None:
         ctx.finish_externals()
         for f in walk_files:
             _Walker(ctx, f).walk(f.root, None)
+        calls = {(e.caller_file, e.line, e.col) for e in graph.edges}
+        for f in walk_files:
+            _SwiftRefs(ctx, f, calls).run()
 
 
 class _Ctx:
@@ -1033,3 +1036,276 @@ class _Walker:
             return
         qual = f"{tgt.owner}.{tgt.name}" if tgt.owner else tgt.name
         g.add(CallEdge(self.f.rel, caller, name_n.start_point[0] + 1, tgt.rel, qual, "inferred" if tgt.inferred else "resolved", tgt.line, name_n.start_point[1]))
+
+
+
+class _SwiftRefs(_Walker):
+    """Reference edges: superclasses and conformances (inherits), every type named in a type, cast, `X.self`,
+    attribute, extension or static receiver (type_ref), and functions or methods passed as values (value_ref).
+    A name at a place the call graph already resolved is left to the call graph."""
+
+    def __init__(self, ctx, f, calls):
+        super().__init__(ctx, f)
+        self.calls = calls
+        self.seen: set = set()
+        self.tparams: list[set] = []
+        self.locals: list[set] = []
+
+    def run(self) -> None:
+        self.container(self.f.root, "<module>")
+
+    # ---------- emit ----------
+    def emit(self, node, holder, tname, kind) -> None:
+        ty = self.ctx.types.get(tname)
+        if ty is None or ty.kind == "external":
+            return
+        row, col = node.start_point
+        if (self.f.rel, row + 1, col) in self.calls:
+            return
+        key = (node.start_byte, tname, kind)
+        if key in self.seen:
+            return
+        self.seen.add(key)
+        self.ctx.graph.ref(RefEdge(self.f.rel, holder, row + 1, ty.rel, ty.name, kind, "resolved", ty.line, col))
+
+    def emit_fn(self, node, holder, fns) -> None:
+        lines = {(fn.rel, fn.line) for fn in fns}
+        if len(lines) != 1:
+            self.ctx.graph.ref_miss(not fns)
+            return
+        fn = fns[0]
+        row, col = node.start_point
+        if (self.f.rel, row + 1, col) in self.calls:
+            return
+        key = (node.start_byte, fn.rel, fn.line)
+        if key in self.seen:
+            return
+        self.seen.add(key)
+        self.ctx.graph.ref(RefEdge(self.f.rel, holder, row + 1, fn.rel, f"{fn.owner}.{fn.name}" if fn.owner else fn.name,
+                                   "value_ref", "resolved", fn.line, col))
+
+    def hidden(self, name: str) -> bool:
+        return any(name in ps for ps in self.tparams) or any(name in ls for ls in self.locals)
+
+    def type_params(self, n) -> set:
+        tp = next((x for x in n.children if x.type == "type_parameters"), None)
+        out = set()
+        for p in (tp.named_children if tp is not None else []):
+            pn = next((x for x in p.children if x.type == "type_identifier"), None)
+            if pn is not None:
+                out.add(_t(self.src, pn))
+        return out
+
+    def bound_names(self, body) -> set:
+        """Every name a body binds: parameters, let/var (tuples included), if/guard/case/catch bindings, loop and
+        closure variables. Nested type declarations keep their own."""
+        out = set()
+        todo = [body]
+        while todo:
+            n = todo.pop()
+            pat = n.type in ("pattern", "lambda_parameter", "parameter")
+            for i, x in enumerate(n.children):
+                if x.type == "simple_identifier" and (pat or n.field_name_for_child(i) in ("bound_identifier", "name")):
+                    out.add(_t(self.src, x))
+                elif x.type not in ("class_declaration", "protocol_declaration"):
+                    todo.append(x)
+        return out
+
+    # ---------- types ----------
+    def user_type(self, n, holder, kind="type_ref") -> None:
+        """Each type along `Outer.Inner<A, B>`, then the type arguments."""
+        ids = [x for x in n.children if x.type == "type_identifier"]
+        if ids and not self.hidden(_t(self.src, ids[0])) and _t(self.src, ids[0]) != "Self":
+            for i, idn in enumerate(ids):
+                tn = self.resolve(".".join(_t(self.src, x) for x in ids[:i + 1]))
+                if tn is None:
+                    if i == len(ids) - 1:
+                        self.ctx.graph.ref_miss(True)
+                    continue
+                self.emit(idn, holder, tn, kind if i == len(ids) - 1 else "type_ref")
+        for x in n.children:
+            if x.type == "type_arguments":
+                self.walk(x, holder)
+
+    def inherits(self, spec, holder) -> None:
+        for x in spec.children:
+            if x.type == "user_type":
+                self.user_type(x, holder, "inherits")
+            else:
+                self.walk(x, holder)
+
+    # ---------- declarations ----------
+    def container(self, node, holder) -> None:
+        for n in node.children:
+            self.decl(n, holder)
+
+    def decl(self, n, holder) -> None:
+        t = n.type
+        src = self.src
+        if t in ("import_declaration", "comment", "multiline_comment"):
+            return
+        if t in ("class_declaration", "protocol_declaration"):
+            kn = n.child_by_field_name("declaration_kind")
+            kind = _t(src, kn) if kn is not None else "class"
+            nm = n.child_by_field_name("name")
+            outer = self.chain[-1] if self.chain else None
+            if kind == "extension":
+                name = _type_text(src, nm)
+                ty = self.ctx.types.get(name or "") or (self.ctx.types.get(f"{outer.name}.{name}") if outer else None)
+                if nm is not None and nm.type == "user_type":
+                    self.user_type(nm, holder)
+            else:
+                name = _type_text(src, nm) or (_t(src, nm) if nm is not None else None)
+                ty = self.ctx.types.get((outer.name + "." if outer else "") + (name or ""))
+            if ty is not None and ty.kind != "external":
+                self.chain.append(ty)
+            self.tparams.append(self.type_params(n))
+            h = ty.name if ty is not None and ty.kind != "external" else holder
+            for x in n.children:
+                if x.type == "inheritance_specifier":
+                    self.inherits(x, h)
+                elif x.type in ("class_body", "enum_class_body", "protocol_body"):
+                    for m in x.children:
+                        self.decl(m, h)
+                elif x.type not in ("type_identifier", "user_type", "type_parameters") or x.start_byte != (nm.start_byte if nm is not None else -1):
+                    if x.type not in ("type_identifier",):
+                        self.walk(x, h)
+            self.tparams.pop()
+            if ty is not None and ty.kind != "external":
+                self.chain.pop()
+            return
+        if t in ("function_declaration", "init_declaration", "protocol_function_declaration", "subscript_declaration"):
+            nm = n.child_by_field_name("name")
+            name = "init" if t == "init_declaration" else ("subscript" if t == "subscript_declaration" else (_t(src, nm) if nm is not None else "?"))
+            h = f"{self.chain[-1].name}.{name}" if self.chain else name
+            self.tparams.append(self.type_params(n))
+            self.locals.append(self.bound_names(n))
+            for x in n.children:
+                if nm is None or x.start_byte != nm.start_byte:
+                    self.walk(x, h)
+            self.locals.pop()
+            self.tparams.pop()
+            return
+        if t in ("property_declaration", "protocol_property_declaration", "typealias_declaration"):
+            h = f"{self.chain[-1].name}.<init>" if self.chain else "<module>"
+            self.locals.append(self.bound_names(n))
+            self.walk(n, h)
+            self.locals.pop()
+            return
+        self.walk(n, holder)
+
+    # ---------- bodies ----------
+    def walk(self, n, holder) -> None:
+        t = n.type
+        if t in ("comment", "multiline_comment", "line_string_literal", "multi_line_string_literal") and t != "line_string_literal":
+            return
+        if t in ("class_declaration", "protocol_declaration", "function_declaration", "init_declaration"):
+            self.decl(n, holder)
+            return
+        if t == "lambda_literal":
+            self.locals.append(self.bound_names(n))
+            for x in n.children:
+                self.walk(x, holder)
+            self.locals.pop()
+            return
+        if t == "user_type":
+            self.user_type(n, holder)
+            return
+        if t == "navigation_expression":
+            self.navigation(n, holder)
+            return
+        if t == "value_argument":
+            vals = [x for x in n.named_children if x.type != "value_argument_label"]
+            if len(vals) == 1 and vals[0].type == "simple_identifier":
+                self.bare_value(vals[0], holder)
+        if t == "simple_identifier" and n.parent is not None and n.parent.type == "call_expression" and n.parent.children[0].start_byte == n.start_byte:
+            self.bare_type(n, holder)  # `Type(...)` the call graph did not resolve: left to emit's check
+            return
+        for x in n.children:
+            self.walk(x, holder)
+
+    def bare_type(self, n, holder) -> None:
+        name = _t(self.src, n)
+        if not name[:1].isupper() or name == "Self" or self.hidden(name) or any(name in ty.props for ty in self.chain):
+            return
+        tn = self.resolve(name)
+        if tn is not None:
+            self.emit(n, holder, tn, "type_ref")
+
+    def bare_value(self, n, holder) -> None:
+        """`xs.map(transform)`: a function or method of the enclosing type passed by name."""
+        name = _t(self.src, n)
+        if self.hidden(name) or any(name in ty.props for ty in self.chain):
+            return
+        if name[:1].isupper():
+            self.bare_type(n, holder)
+            return
+        for ty in reversed(self.chain):
+            m = self.methods_of(ty.name, name)
+            if m:
+                self.emit_fn(n, holder, m)
+                return
+            if self.unknown_base(ty):
+                return
+        cands = self.ctx.funcs.get(name)
+        if cands:
+            self.emit_fn(n, holder, cands)
+
+    def navigation(self, n, holder) -> None:
+        """`A.B.c`: each leading type, then `.c` as a method value when nothing calls it."""
+        segs = []
+        cur = n
+        while cur is not None and cur.type == "navigation_expression":
+            suf = cur.child_by_field_name("suffix")
+            sname = suf.child_by_field_name("suffix") if suf is not None else None
+            segs.append(sname)
+            cur = cur.child_by_field_name("target")
+        segs.reverse()
+        head = cur
+        owner = None
+        if head is not None and head.type == "simple_identifier":
+            name = _t(self.src, head)
+            if name[:1].isupper() and name != "Self" and not self.hidden(name) and not any(name in ty.props for ty in self.chain):
+                owner = self.resolve(name)
+                if owner is not None:
+                    self.emit(head, holder, owner, "type_ref")
+        elif head is not None and head.type == "self_expression" and self.chain:
+            owner = self.chain[-1].name
+        elif head is not None:
+            self.walk(head, holder)
+        for i, sn in enumerate(segs):
+            if sn is None:
+                break
+            name = _t(self.src, sn)
+            last = i == len(segs) - 1
+            if owner is not None and name[:1].isupper():
+                nxt = self.resolve(f"{owner}.{name}") if f"{owner}.{name}" in self.ctx.types else None
+                if nxt is not None:
+                    self.emit(sn, holder, nxt, "type_ref")
+                    owner = nxt
+                    continue
+            if owner is not None and name not in ("self", "init", "Type") and last and not self.called(n):
+                ty = self.ctx.types.get(owner)
+                if ty is not None and name not in ty.props and name not in ty.cases:
+                    m = self.methods_of(owner, name)
+                    if m:
+                        self.emit_fn(sn, holder, m)
+            owner = None
+        # arguments inside the suffixes (`a[b]`, `.x(of: y)`) and anything else nested
+        cur = n
+        while cur is not None and cur.type == "navigation_expression":
+            for x in cur.children:
+                if x.type == "navigation_suffix":
+                    for y in x.children:
+                        if y.type not in ("simple_identifier", "."):
+                            self.walk(y, holder)
+            cur = cur.child_by_field_name("target")
+
+    def called(self, nav) -> bool:
+        """Applied, not passed: the callee of a call, or followed on its line by `(` or a trailing closure (the
+        grammar can fold `a\n + b.c(x)` into a call of the whole sum)."""
+        p = nav.parent
+        if p is not None and p.type == "call_expression" and p.children[0].start_byte == nav.start_byte:
+            return True
+        rest = self.src[nav.end_byte:self.src.find(b"\n", nav.end_byte) if self.src.find(b"\n", nav.end_byte) >= 0 else len(self.src)]
+        return rest.lstrip()[:1] in (b"(", b"{")
