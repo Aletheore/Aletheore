@@ -70,3 +70,16 @@ channels:
     assert result['operations'] == []
     assert result['coverage']['unresolved_references'] == 2
     assert result['coverage']['remote_references_resolved'] is False
+
+
+def test_asyncapi_malformed_reference_types_are_reported_without_crashing(tmp_path):
+    (tmp_path / 'asyncapi.yaml').write_text('''asyncapi: 2.6.0
+channels:
+  malformed:
+    $ref: []
+''')
+
+    result = extract_asyncapi_contracts(tmp_path)
+
+    assert result['operations'] == []
+    assert result['coverage']['unresolved_references'] == 1

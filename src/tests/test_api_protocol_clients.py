@@ -64,3 +64,13 @@ def test_graphql_operation_file_links_with_schema_root_renames(tmp_path):
     result = map_graphql_clients(tmp_path, endpoints)
 
     assert result['graphql_matches'][0]['contract_handler'] == 'ReadRoot.status'
+
+
+def test_graphql_directives_and_variable_defaults_do_not_become_root_fields(tmp_path):
+    schema = 'type Query { user(id: ID!): User }'
+    endpoints = {'checked': True, 'endpoints': extract_graphql_operations(schema, 'schema.graphql')}
+    (tmp_path / 'client.graphql').write_text('query LoadUser($id: ID! = "1") { user(id: $id) @include(if: true) { id } }')
+
+    result = map_graphql_clients(tmp_path, endpoints)
+
+    assert [(call['operation'], call['field']) for call in result['graphql_calls']] == [('QUERY', 'user')]

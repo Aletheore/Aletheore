@@ -3,6 +3,15 @@ import pytest
 from aletheore.http_client_calls import _text_http_calls
 
 
+def test_every_text_route_suffix_has_an_http_client_adapter():
+    from aletheore.http_client_calls import _LANGUAGES, _TEXT_CLIENT_SUFFIXES
+    from aletheore.more_text_routes import _BY_SUFFIX
+
+    route_only_suffixes = set(_BY_SUFFIX) - set(_LANGUAGES)
+    assert route_only_suffixes <= set(_TEXT_CLIENT_SUFFIXES)
+    assert '.pl' in route_only_suffixes  # Perl and Prolog are both dispatched there.
+
+
 @pytest.mark.parametrize(('language', 'source', 'method'), [
     ('perl', "$ua->get('/api/users');", 'GET'),
     ('crystal', 'HTTP::Client.get("/api/users")', 'GET'),

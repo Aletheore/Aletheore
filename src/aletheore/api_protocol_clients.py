@@ -106,8 +106,23 @@ def _graphql_fields(document: str) -> list[tuple[str, str, int]]:
             continue
         operation = "QUERY" if value == "{" else value.upper()
         opening = index if value == "{" else index + 1
-        while value != "{" and opening < len(tokens) and tokens[opening][0] != "{":
-            if tokens[opening][0] in {"query", "mutation", "subscription"}:
+        while value != "{" and opening < len(tokens):
+            current = tokens[opening][0]
+            if current in {"query", "mutation", "subscription"}:
+                break
+            if current == "(":
+                end = _matching(tokens, opening, "(", ")")
+                opening = end + 1 if end is not None else opening + 1
+                continue
+            if current == "@":
+                opening += 1
+                if opening < len(tokens) and re.fullmatch(r"[_A-Za-z][_0-9A-Za-z]*", tokens[opening][0]):
+                    opening += 1
+                if opening < len(tokens) and tokens[opening][0] == "(":
+                    end = _matching(tokens, opening, "(", ")")
+                    opening = end + 1 if end is not None else opening + 1
+                continue
+            if current == "{":
                 break
             opening += 1
         if opening >= len(tokens) or tokens[opening][0] != "{":
@@ -120,6 +135,18 @@ def _graphql_fields(document: str) -> list[tuple[str, str, int]]:
         cursor, depth = opening + 1, 1
         while cursor < closing:
             token = tokens[cursor][0]
+            if depth == 1 and token == "@":
+                cursor += 1
+                if cursor < closing and re.fullmatch(r"[_A-Za-z][_0-9A-Za-z]*", tokens[cursor][0]):
+                    cursor += 1
+                if cursor < closing and tokens[cursor][0] == "(":
+                    directive_end = _matching(tokens, cursor, "(", ")")
+                    cursor = directive_end + 1 if directive_end is not None else cursor + 1
+                continue
+            if depth == 1 and token == "(":
+                args_end = _matching(tokens, cursor, "(", ")")
+                cursor = args_end + 1 if args_end is not None else cursor + 1
+                continue
             if token == "." and cursor + 2 < closing and all(tokens[cursor + offset][0] == "." for offset in range(3)):
                 cursor += 3
                 continue
@@ -131,7 +158,7 @@ def _graphql_fields(document: str) -> list[tuple[str, str, int]]:
                 depth -= 1
                 cursor += 1
                 continue
-            if depth != 1 or (cursor > 0 and tokens[cursor - 1][0] == "@") or not re.fullmatch(r"[_A-Za-z][_0-9A-Za-z]*", token) or token.startswith("__"):
+            if depth != 1 or not re.fullmatch(r"[_A-Za-z][_0-9A-Za-z]*", token) or token.startswith("__"):
                 cursor += 1
                 continue
             # Ignore aliases by retaining the name after `alias:`.

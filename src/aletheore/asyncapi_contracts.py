@@ -80,7 +80,7 @@ class _LocalReferenceResolver:
             if not resolved_path.is_relative_to(self.repo):
                 self.unresolved_references += 1
                 return None
-        except (OSError, RuntimeError):
+        except (OSError, RuntimeError, ValueError):
             self.unresolved_references += 1
             return None
         document = self.documents.get(target_rel)
@@ -143,9 +143,12 @@ def _resolve_object(resolver: _LocalReferenceResolver, current_rel: str, value: 
     seen = set()
     scope = current_rel
     for _ in range(16):
-        ref = merged.get("$ref")
-        if not ref:
+        if "$ref" not in merged:
             return merged, scope
+        ref = merged["$ref"]
+        if not isinstance(ref, str):
+            resolver.unresolved_references += 1
+            return None
         marker = (scope, ref)
         if marker in seen:
             resolver.unresolved_references += 1
