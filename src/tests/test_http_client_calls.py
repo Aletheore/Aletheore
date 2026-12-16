@@ -1663,6 +1663,44 @@ def test_java_declarative_clients_are_not_server_routes(tmp_path):
     assert all(m['confidence']=='inferred' and 'declarative client interface' in m['call_note'] for m in result['matches'])
 
 
+def test_java_microprofile_rest_client_interfaces_match_jaxrs_paths(tmp_path):
+    (tmp_path/'Client.java').write_text('''import jakarta.ws.rs.DELETE;
+import jakarta.ws.rs.GET;
+import jakarta.ws.rs.POST;
+import jakarta.ws.rs.Path;
+import org.eclipse.microprofile.rest.client.inject.RegisterRestClient;
+
+@Path("/api/v2")
+@RegisterRestClient(configKey = "users")
+interface UsersClient {
+    @GET @Path("/users/{id}") User getUser(String id);
+    @POST @Path("/users") User createUser(User user);
+    @DELETE @Path("/users/{id}") void deleteUser(String id);
+}
+''')
+    routes = {'checked':True,'endpoints':[
+        ep('GET','/api/v2/users/{id}','api.py',1),
+        ep('POST','/api/v2/users','api.py',2),
+        ep('DELETE','/api/v2/users/{id}','api.py',3),
+    ]}
+    result = map_http_clients(tmp_path, routes)
+    assert {(m['method'],m['endpoint_path']) for m in result['matches']} == {
+        ('GET','/api/v2/users/{id}'), ('POST','/api/v2/users'), ('DELETE','/api/v2/users/{id}')}
+    assert all('declarative client interface' in m['call_note'] for m in result['matches'])
+    assert 'configKey' not in str(result)
+
+
+def test_java_microprofile_dynamic_path_is_reported_unresolved(tmp_path):
+    (tmp_path/'Client.java').write_text('''import jakarta.ws.rs.GET;
+import jakarta.ws.rs.Path;
+import org.eclipse.microprofile.rest.client.inject.RegisterRestClient;
+@RegisterRestClient interface Client { @GET @Path(PATH) Object get(); }
+''')
+    result = map_http_clients(tmp_path, {'checked':True,'endpoints':[ep('GET','/users','api.py',1)]})
+    assert result['calls'] == []
+    assert [item['reason'] for item in result['coverage']['unresolved_calls']] == ['dynamic or unsupported URL']
+
+
 def test_java_declarative_client_retains_all_literal_paths_and_methods(tmp_path):
     (tmp_path/'Client.java').write_text('''@FeignClient(name="users", url="https://private.example/v1", path="/api")
 @RequestMapping({"/a", "/b"}) interface Client {
