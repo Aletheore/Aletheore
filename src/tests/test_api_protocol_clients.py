@@ -233,6 +233,52 @@ client.lookup(request);
     ]
 
 
+def test_grpc_cpp_qualified_stub_binds_duplicate_service_names(tmp_path):
+    orders = 'package orders.v1; service Users { rpc Lookup (Request) returns (Response); }'
+    billing = 'package billing.v1; service Users { rpc Lookup (Request) returns (Response); }'
+    endpoints = {'checked': True, 'endpoints':
+        extract_proto_rpc_operations(orders, 'orders.proto')
+        + extract_proto_rpc_operations(billing, 'billing.proto')}
+    (tmp_path / 'client.cpp').write_text('''#include <grpcpp/grpcpp.h>
+#include "orders.grpc.pb.h"
+void load() {
+  auto stub = orders::v1::Users::NewStub(channel);
+  stub->Lookup(request, &response);
+}
+''')
+
+    result = map_grpc_clients(tmp_path, endpoints)
+
+    assert [(call['method'], call['service_hint']) for call in result['grpc_calls']] == [
+        ('Lookup', 'orders.v1.Users'),
+    ]
+    assert [(match['service'], match['ambiguous']) for match in result['grpc_matches']] == [
+        ('orders.v1.Users', False),
+    ]
+
+
+def test_grpc_ruby_generated_stub_binds_duplicate_service_names(tmp_path):
+    orders = 'package orders.v1; service Users { rpc Lookup (Request) returns (Response); }'
+    billing = 'package billing.v1; service Users { rpc Lookup (Request) returns (Response); }'
+    endpoints = {'checked': True, 'endpoints':
+        extract_proto_rpc_operations(orders, 'protos/orders.proto')
+        + extract_proto_rpc_operations(billing, 'protos/billing.proto')}
+    (tmp_path / 'client.rb').write_text('''require 'grpc'
+require 'protos/orders_services_pb'
+client = Orders::V1::Users::Stub.new('localhost:50051', :this_channel_is_insecure)
+client.lookup(request)
+''')
+
+    result = map_grpc_clients(tmp_path, endpoints)
+
+    assert [(call['method'], call['service_hint']) for call in result['grpc_calls']] == [
+        ('lookup', 'orders.v1.Users'),
+    ]
+    assert [(match['service'], match['ambiguous']) for match in result['grpc_matches']] == [
+        ('orders.v1.Users', False),
+    ]
+
+
 def test_grpc_client_calls_are_retained_without_a_local_proto_file(tmp_path):
     (tmp_path / 'client.py').write_text('import grpc\nstub.GetUser(request)\n')
 

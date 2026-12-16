@@ -30,6 +30,11 @@ def _grpc_receiver_services(source: str, services: dict[str, str | None],
                            proto_files: dict[str, set[str]] | None = None) -> dict[str, str]:
     """Bind generated client receivers to a unique local protobuf service type."""
     leaves: dict[str, set[str]] = {}
+    all_proto_files = {proto_file for files in (proto_files or {}).values() for proto_file in files}
+    proto_stem_counts = {}
+    for proto_file in all_proto_files:
+        stem = Path(proto_file).stem
+        proto_stem_counts[stem] = proto_stem_counts.get(stem, 0) + 1
     for service in services:
         leaf = service.rsplit(".", 1)[-1]
         leaves.setdefault(leaf, set()).add(service)
@@ -104,7 +109,8 @@ def _grpc_receiver_services(source: str, services: dict[str, str | None],
             proto_path = Path(proto_file)
             module_parts = [*proto_path.with_suffix('').parts[:-1], proto_path.stem + '_pb2_grpc']
             modules.add('.'.join(module_parts))
-            modules.add(proto_path.stem + '_pb2_grpc')
+            if proto_stem_counts.get(proto_path.stem) == 1:
+                modules.add(proto_path.stem + '_pb2_grpc')
         for match in from_imports:
             module, imported = match.groups()
             if module not in modules:
@@ -157,7 +163,8 @@ def _grpc_receiver_services(source: str, services: dict[str, str | None],
             stem = Path(proto_file).stem
             for suffix in ('_grpc_pb', '_grpc_web_pb', '_grpc', '_pb'):
                 module_paths.add(proto_path + suffix)
-                module_paths.add(stem + suffix)
+                if proto_stem_counts.get(stem) == 1:
+                    module_paths.add(stem + suffix)
         imports = re.finditer(r'''(?m)^\s*import\s*\{([^}]+)\}\s*from\s*["']([^"']+)["']''', source)
         aliases = set()
         for imported in imports:
@@ -179,6 +186,39 @@ def _grpc_receiver_services(source: str, services: dict[str, str | None],
                 if receiver in bindings and bindings[receiver] != service:
                     conflicts.add(receiver)
                 bindings[receiver] = service
+    for service in services:
+        leaf = service.rsplit('.', 1)[-1]
+        package = service.rpartition('.')[0]
+        cpp_type = '::'.join([*package.split('.'), leaf]) if package else leaf
+        constructor = re.compile(
+            rf"\b([A-Za-z_$][\w$]*)\s*=\s*{re.escape(cpp_type)}::NewStub\s*\(")
+        for match in constructor.finditer(source):
+            receiver = match.group(1)
+            if receiver in bindings and bindings[receiver] != service:
+                conflicts.add(receiver)
+            bindings[receiver] = service
+    for service, files in (proto_files or {}).items():
+        leaf = service.rsplit('.', 1)[-1]
+        package_modules = [part[:1].upper() + part[1:] for part in service.rpartition('.')[0].split('.') if part]
+        ruby_type = '::'.join([*package_modules, leaf, 'Stub'])
+        required_modules = set()
+        for proto_file in files:
+            proto_path = Path(proto_file)
+            module_path = proto_path.with_suffix('').as_posix() + '_services_pb'
+            required_modules.add(module_path.removeprefix('./'))
+            if proto_stem_counts.get(proto_path.stem) == 1:
+                required_modules.add(proto_path.stem + '_services_pb')
+        imported = {match.group(1).removeprefix('./').removesuffix('.rb')
+                    for match in re.finditer(r'''(?m)^\s*require\s*["']([^"']+)["']''', source)}
+        if not any(module in imported for module in required_modules):
+            continue
+        constructor = re.compile(
+            rf"\b([A-Za-z_$][\w$]*)\s*=\s*{re.escape(ruby_type)}\.new\s*\(")
+        for match in constructor.finditer(source):
+            receiver = match.group(1)
+            if receiver in bindings and bindings[receiver] != service:
+                conflicts.add(receiver)
+            bindings[receiver] = service
     for leaf, matches in leaves.items():
         if len(matches) != 1:
             continue
@@ -268,7 +308,8 @@ def map_grpc_clients(repo: Path, endpoints: dict, ignored_paths=None) -> dict:
         for match in _RECEIVER.finditer(text):
             if (re.fullmatch(r"New[A-Za-z_$][\w$]*(?:Grpc)?Client", match.group(2))
                     or re.fullmatch(r"new(?:Blocking|Future|Async)?Stub", match.group(2))
-                    or re.fullmatch(r"[A-Za-z_$][\w$]*(?:Grpc)?Client", match.group(2))):
+                    or re.fullmatch(r"[A-Za-z_$][\w$]*(?:Grpc)?Client", match.group(2))
+                    or match.group(2) == 'new'):
                 continue
             key = _canonical(match.group(2))
             # C# generated clients commonly append Async; retain exact RPC name
