@@ -220,6 +220,12 @@ declarative interfaces and relative route paths, and generated Go gRPC clients d
 resolution semantics; only the resulting path is retained. Source-embedded GraphQL fragments join standalone documents
 in the uniqueness index, so duplicate names remain unresolved.
 
+Python `urllib.request.Request` objects retain their explicit method when passed to aliased or direct `urlopen` calls.
+Same-file Python helpers with one direct `requests` or `httpx` call can resolve a literal positional URL at the call site,
+including typed positional parameters; keyword-only or computed URL values do not get guessed. C# RestEase declarative
+interfaces are recognized alongside Refit. These are static candidates: arbitrary wrapper chains, cross-file helper
+execution, and runtime URL or service identity still require evidence the source does not provide.
+
 ## Evidence model (agree with the paste, extend what exists)
 
 The paste's table of edge properties is right, and most of it exists in spirit already (`source` on call edges, "stated
