@@ -5360,6 +5360,7 @@ class _FormParser(HTMLParser):
         self.rel = rel
         self.lines = text.splitlines()
         self.calls = []
+        self.unresolved = []
 
     def handle_starttag(self, tag, attrs):
         tag = tag.lower()
@@ -5375,13 +5376,25 @@ class _FormParser(HTMLParser):
         action = fields.get(key) or ""
         method = (fields.get("method") or "GET").upper() if tag == "form" else "GET"
         path = action.split("?", 1)[0].split("#", 1)[0]
-        if method not in {"GET", "POST"} or not path.startswith("/") or path.startswith("//") or any(c in path for c in "{}<>"):
+        if method not in {"GET", "POST"} or not path.startswith("/") or path.startswith("//"):
             return
         line, column = self.getpos()
         column = len(self.lines[line - 1][:column].encode('utf-8')) + 1 if line <= len(self.lines) else column + 1
+        template_pattern = re.compile(
+            r'\$\{[^{}]+\}|\{\{[^{}]+\}\}|\{[^{}]+\}|<%=?[\s\S]*?%>|:[A-Za-z_][\w-]*')
+        path, substitutions = template_pattern.subn('{param}', path)
+        if any(char in path.replace('{param}', '') for char in "{}<>"):
+            self.unresolved.append({"file": self.rel, "line": line, "column": column,
+                                    "symbol": None, "reason": "dynamic or unsupported URL"})
+            return
+        if substitutions and not path.split('{param}', 1)[0].strip('/'):
+            self.unresolved.append({"file": self.rel, "line": line, "column": column,
+                                    "symbol": None, "reason": "dynamic or unsupported URL"})
+            return
         self.calls.append({"method": method, "path": path, "client": "HTML form" if tag == "form" else "HTML link", "file": self.rel,
                            "line": line, "column": column, "symbol": None, "evidence_type": "static",
-                           "source": "html.parser", "confidence": "matched"})
+                           "source": "html.parser", "confidence": "inferred" if substitutions else "matched",
+                           "note": "HTML path template contains dynamic values" if substitutions else None})
 
 
 def _js_cross_file_wrappers(repo, source_files, external_constants):
@@ -6918,6 +6931,7 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
                 parser.feed(text)
                 parser.close()
                 calls.extend(parser.calls)
+                unresolved.extend(parser.unresolved)
             except (ValueError, RecursionError):
                 skipped.append({'path': rel, 'reason': 'invalid HTML; partial results'})
             continue

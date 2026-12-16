@@ -41,6 +41,39 @@ def test_text_client_adapters_cover_supported_language_families(tmp_path):
     }
 
 
+@pytest.mark.parametrize(('suffix', 'source'), [
+    ('.js', 'const endpoint = "/api/users/" + userId;'),
+    ('.ts', 'const endpoint = "/api/users/" + userId;'),
+    ('.py', 'endpoint = "/api/users/" + user_id'),
+    ('.go', 'endpoint := "/api/users/" + userID'),
+    ('.rb', 'endpoint = "/api/users/" + user_id'),
+    ('.rs', 'let endpoint = "/api/users/" + user_id;'),
+    ('.php', '<?php $endpoint = "/api/users/" . $userId;'),
+    ('.cs', 'var endpoint = "/api/users/" + userId;'),
+    ('.java', 'String endpoint = "/api/users/" + userId;'),
+    ('.kt', 'val endpoint = "/api/users/" + userId'),
+    ('.swift', 'let endpoint = "/api/users/" + userId'),
+    ('.c', 'const char *endpoint = "/api/users/" + user_id;'),
+    ('.cpp', 'auto endpoint = "/api/users/" + user_id;'),
+])
+def test_dynamic_string_concatenation_preserves_static_path_prefix(suffix, source):
+    from tree_sitter import Parser
+    from aletheore.http_client_calls import _LANGUAGES, _resolve_url
+
+    data = source.encode()
+    tree = Parser(_LANGUAGES[suffix][1]).parse(data)
+    pending, expression = [tree.root_node], None
+    while pending:
+        node = pending.pop()
+        if node.type in {'binary_expression', 'binary_operator', 'binary', 'additive_expression'}:
+            expression = node
+            break
+        pending.extend(reversed(node.named_children))
+
+    assert expression is not None
+    assert _resolve_url(expression, data, {}) == ('/api/users/{param}', True)
+
+
 def test_cpp_httplib_clients_are_matched_without_treating_servers_as_clients(tmp_path):
     (tmp_path / 'client.cpp').write_text('''#include <httplib.h>
 httplib::Client client("https://private.example");
@@ -1263,6 +1296,21 @@ def test_static_html_forms_join_without_recording_query_values(tmp_path):
     assert result['matches'][0]['source'] == 'html.parser'
     assert result['matches'][0]['literal_path'] == '/profile'
     assert 'secret' not in str(result)
+
+
+def test_html_form_and_link_templates_match_routes_as_inferred_candidates(tmp_path):
+    (tmp_path / 'view.html').write_text('''<form action="/users/{{ user.id }}" method="post"></form>
+<a href="/users/<%= user_id %>">User</a>
+<form action="/{{ unanchored }}" method="post"></form>''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('POST', '/users/{id}', 'api.py', 1),
+        ep('GET', '/users/{id}', 'api.py', 2),
+    ]})
+
+    assert len(result['matches']) == 2
+    assert all(match['confidence'] == 'inferred' for match in result['matches'])
+    assert len(result['coverage']['unresolved_calls']) == 1
+    assert result['coverage']['unresolved_calls'][0]['reason'] == 'dynamic or unsupported URL'
 
 
 
@@ -4079,35 +4127,3 @@ def test_text_clients_resolve_direct_configured_environment_expressions(tmp_path
     assert any(item['file'] == 'dynamic.R' and item['reason'] == 'dynamic or unsupported URL'
                for item in result['coverage']['unresolved_calls'])
     assert 'API_BASE_URL' not in str(result)
-
-@pytest.mark.parametrize(('suffix', 'source'), [
-    ('.js', 'const endpoint = "/api/users/" + userId;'),
-    ('.ts', 'const endpoint = "/api/users/" + userId;'),
-    ('.py', 'endpoint = "/api/users/" + user_id'),
-    ('.go', 'endpoint := "/api/users/" + userID'),
-    ('.rb', 'endpoint = "/api/users/" + user_id'),
-    ('.rs', 'let endpoint = "/api/users/" + user_id;'),
-    ('.php', '<?php $endpoint = "/api/users/" . $userId;'),
-    ('.cs', 'var endpoint = "/api/users/" + userId;'),
-    ('.java', 'String endpoint = "/api/users/" + userId;'),
-    ('.kt', 'val endpoint = "/api/users/" + userId'),
-    ('.swift', 'let endpoint = "/api/users/" + userId'),
-    ('.c', 'const char *endpoint = "/api/users/" + user_id;'),
-    ('.cpp', 'auto endpoint = "/api/users/" + user_id;'),
-])
-def test_dynamic_string_concatenation_preserves_static_path_prefix(suffix, source):
-    from tree_sitter import Parser
-    from aletheore.http_client_calls import _LANGUAGES, _resolve_url
-
-    data = source.encode()
-    tree = Parser(_LANGUAGES[suffix][1]).parse(data)
-    pending, expression = [tree.root_node], None
-    while pending:
-        node = pending.pop()
-        if node.type in {'binary_expression', 'binary_operator', 'binary', 'additive_expression'}:
-            expression = node
-            break
-        pending.extend(reversed(node.named_children))
-
-    assert expression is not None
-    assert _resolve_url(expression, data, {}) == ('/api/users/{param}', True)
