@@ -179,6 +179,27 @@ def test_graphql_duplicate_repository_fragment_names_remain_unresolved(tmp_path)
         {'file': 'client.graphql', 'reference': 'UserFields', 'reason': 'ambiguous fragment name across repository'}]
 
 
+def test_graphql_fragments_in_source_templates_resolve_across_files(tmp_path):
+    (tmp_path / 'client.ts').write_text('''import { gql } from "graphql-tag";
+import { UserFields } from "./fragments";
+export const query = gql`query LoadUser { ...UserFields }`;
+''')
+    (tmp_path / 'fragments.ts').write_text('''import { gql } from "graphql-tag";
+export const UserFields = gql`fragment UserFields on Query { user account }`;
+''')
+    endpoints = {'checked': True, 'endpoints': [
+        {'protocol': 'graphql', 'framework': 'graphql_schema', 'method': 'QUERY', 'handler': 'Query.user', 'file': 'schema.graphql', 'line': 1},
+        {'protocol': 'graphql', 'framework': 'graphql_schema', 'method': 'QUERY', 'handler': 'Query.account', 'file': 'schema.graphql', 'line': 2},
+    ]}
+
+    result = map_graphql_clients(tmp_path, endpoints)
+
+    assert {(call['file'], call['field'], call['operation']) for call in result['graphql_calls']} == {
+        ('client.ts', 'user', 'QUERY'), ('client.ts', 'account', 'QUERY'),
+    }
+    assert {match['field'] for match in result['graphql_matches']} == {'user', 'account'}
+
+
 def test_graphql_schema_type_blocks_are_not_reported_as_client_operations(tmp_path):
     (tmp_path / 'schema.graphql').write_text('''type Query {
   user: User

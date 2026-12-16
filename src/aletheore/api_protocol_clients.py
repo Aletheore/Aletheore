@@ -329,6 +329,24 @@ def map_graphql_clients(repo: Path, endpoints: dict, ignored_paths=None) -> dict
     for document_text in graphql_sources.values():
         for name, definition in _graphql_fragment_definitions(document_text).items():
             fragment_candidates.setdefault(name, []).append(definition)
+    # GraphQL documents are often kept in gql templates beside application
+    # source rather than in standalone .graphql files. Include those documents
+    # in the same uniqueness index so imported fragment spreads can resolve.
+    for candidate in source_files:
+        if candidate.suffix.casefold() in _GRAPHQL_SUFFIXES:
+            continue
+        try:
+            if candidate.stat().st_size > _MAX_BYTES:
+                continue
+            data = read_bytes_or_none(candidate)
+        except OSError:
+            data = None
+        if data is None:
+            continue
+        text = data.decode('utf-8', 'replace')
+        for document, _, _ in _graphql_documents(text, candidate.suffix.casefold()):
+            for name, definition in _graphql_fragment_definitions(document).items():
+                fragment_candidates.setdefault(name, []).append(definition)
     global_fragments = {name: definitions[0] for name, definitions in fragment_candidates.items() if len(definitions) == 1}
     ambiguous_fragments = {name for name, definitions in fragment_candidates.items() if len(definitions) > 1}
 
