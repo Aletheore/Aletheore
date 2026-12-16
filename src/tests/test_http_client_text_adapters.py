@@ -18,7 +18,7 @@ def test_every_text_route_suffix_has_an_http_client_adapter():
     ('nim', 'client.getContent("/api/users")', 'GET'),
     ('julia', 'HTTP.get("/api/users")', 'GET'),
     ('r', 'httr::GET("/api/users")', 'GET'),
-    ('haskell', 'parseRequest "/api/users"', 'GET'),
+    ('haskell', 'import Network.HTTP.Simple\nrequest <- parseRequest "/api/users"\nhttpLBS request manager', 'GET'),
     ('haskell', 'post "/api/users"', 'POST'),
     ('ocaml', 'Cohttp_lwt_unix.Client.get (Uri.of_string "/api/users")', 'GET'),
     ('erlang', 'httpc:request(get, {"https://private.example/api/users", []}, [], [])', 'GET'),
@@ -51,6 +51,27 @@ def test_vb_httpclient_json_extensions_preserve_patch_method_and_path():
     assert len(calls) == 1
     assert calls[0]['method'] == 'PATCH'
     assert calls[0]['path'] == '/api/users/1'
+
+
+def test_haskell_http_client_requires_request_execution_and_reads_method_prefix():
+    source = '''import Network.HTTP.Simple
+unused <- parseRequest "/api/unused"
+request <- parseRequest "POST /api/users"
+response <- httpLBS request manager
+inline <- httpLBS =<< parseRequest "GET /api/inline"
+'''
+    calls = _text_http_calls(source.encode(), 'client.hs', 'haskell')
+
+    assert [(call['method'], call['path']) for call in calls] == [
+        ('POST', '/api/users'), ('GET', '/api/inline')]
+
+
+def test_haskell_request_construction_without_execution_is_not_reported():
+    calls = _text_http_calls(
+        b'import Network.HTTP.Simple\nrequest <- parseRequest "/api/users"',
+        'client.hs', 'haskell')
+
+    assert calls == []
 
 
 @pytest.mark.parametrize(('language', 'source'), [

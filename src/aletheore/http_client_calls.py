@@ -88,8 +88,7 @@ _TEXT_CLIENT_PATTERNS = {
     'nim': [(r'\w+\s*\.\s*(get|getContent|post|put|delete)\s*\(\s*[\'\"]([^\'\"]+)', None)],
     'julia': [(r'(?:HTTP\s*\.\s*)?(get|head|post|put|delete)\s*\(\s*[\'\"]([^\'\"]+)', None)],
     'r': [(r'(?:httr\s*::\s*)?(GET|HEAD|POST|PUT|DELETE)\s*\(\s*[\'\"]([^\'\"]+)', None)],
-    'haskell': [(r'parseRequest\s+[\'\"]([^\'\"]+)', 'GET'),
-                (r'(get|head|post|put|delete)\s*[\( ]\s*[\'\"]([^\'\"]+)', 'GET')],
+    'haskell': [(r'(get|head|post|put|delete)\s*[\( ]\s*[\'\"]([^\'\"]+)', 'GET')],
     'ocaml': [(r'(?:Client|Cohttp_lwt_unix\.Client)\s*\.\s*(get|post|put|delete)\s*\(?\s*(?:Uri\.of_string\s*)?[\'\"]([^\'\"]+)', None)],
     'erlang': [(r'httpc\s*:\s*request\s*\(\s*(get|post|put|delete)\s*,\s*\{\s*[\'\"]([^\'\"]+)', None)],
     'clojure': [(r'(?:clj-http\.client|aleph\.http|hato\.client|babashka\.http-client|client|http)\s*/\s*(get|head|post|put|delete)\s+[\'\"]([^\'\"]+)', None)],
@@ -358,6 +357,92 @@ def _text_http_calls(source: bytes, rel: str, language: str, constants=None) -> 
                           'evidence_type': 'static', 'source': 'text-client-adapter',
                           'confidence': 'inferred',
                           'note': 'recognized Scala HTTP request and static URI; runtime execution is not verified'})
+    if language == 'haskell':
+        # parseRequest builds a Request value; only an http-client execution
+        # function sends it. Bind the two before reporting an outbound call.
+        imports = list(re.finditer(
+            r'(?m)^\s*import\s+(qualified\s+)?Network\.HTTP\.(?:Client|Simple|Conduit)\b(?:\s+as\s+(\w+))?',
+            text))
+        qualifiers = {match.group(2) for match in imports if match.group(2)}
+        if any(not match.group(1) for match in imports):
+            qualifiers.add(None)
+        request_bindings = {}
+        for qualifier in qualifiers:
+            prefix = (rf'{re.escape(qualifier)}\s*\.\s*' if qualifier else '')
+            binding = re.compile(
+                rf'(?m)^\s*(?:let\s+)?([A-Za-z_]\w*)\s*(?:<-|=)\s*{prefix}parseRequest\s+'
+                r'(?:(?:"([^"]*)"|\'([^\']*)\')|([A-Za-z_]\w*))')
+            for match in binding.finditer(text):
+                raw = match.group(2) if match.group(2) is not None else match.group(3)
+                if raw is None:
+                    raw = match.group(4)
+                request_bindings.setdefault(match.group(1), []).append((match, raw))
+
+        executor_names = r'(?:httpLBS|httpLbs|httpBS|httpJSON|httpJSONEither|httpNoBody|httpSink|httpSource|withResponse|responseOpen)'
+        for qualifier in qualifiers:
+            prefix = (rf'{re.escape(qualifier)}\s*\.\s*' if qualifier else '')
+            execution = re.compile(rf'\b{prefix}{executor_names}\s+(?:\(\s*)?([A-Za-z_]\w*)\b')
+            for match in execution.finditer(text):
+                bindings = request_bindings.get(match.group(1), [])
+                if len(bindings) != 1:
+                    continue
+                _, raw = bindings[0]
+                method = 'GET'
+                verb = re.match(r'^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+', raw or '')
+                if verb:
+                    method, raw = verb.group(1), raw[verb.end():]
+                if raw and re.fullmatch(r'[A-Za-z_]\w*', raw):
+                    raw = ((constants or {}).get(raw)
+                           or _text_environment_alias(raw, text, constants)
+                           or _text_dynamic_url_alias(raw, text, constants, language))
+                elif raw is not None:
+                    raw = _text_dynamic_url_template_expression(
+                        raw, text, constants, language, literal_content=True)
+                line = text.count('\n', 0, match.start()) + 1
+                column = match.start() - text.rfind('\n', 0, match.start())
+                if raw is None:
+                    calls.append({'file': rel, 'line': line, 'column': column, 'symbol': None,
+                                  'reason': 'dynamic or unsupported URL'})
+                    continue
+                location = _normalise_url(raw, True)
+                if 'reason' in location:
+                    calls.append({'file': rel, 'line': line, 'column': column, 'symbol': None,
+                                  'reason': location['reason']})
+                    continue
+                calls.append({'method': method, 'path': location['path'],
+                              'client': 'Haskell http-client', 'file': rel,
+                              'line': line, 'column': column, 'symbol': None,
+                              'evidence_type': 'static', 'source': 'text-client-adapter',
+                              'confidence': 'inferred',
+                              'note': 'Haskell request construction is linked to an http-client execution call'})
+            inline = re.compile(
+                rf'\b{prefix}(?:httpLBS|httpLbs|httpBS|httpJSON|httpJSONEither|httpNoBody|httpSink|httpSource)\s*=<<\s*{prefix}parseRequest\s+'
+                r'(?:(?:"([^"]*)"|\'([^\']*)\'))')
+            for match in inline.finditer(text):
+                raw = match.group(1) if match.group(1) is not None else match.group(2)
+                method = 'GET'
+                verb = re.match(r'^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+', raw)
+                if verb:
+                    method, raw = verb.group(1), raw[verb.end():]
+                raw = _text_dynamic_url_template_expression(
+                    raw, text, constants, language, literal_content=True)
+                line = text.count('\n', 0, match.start()) + 1
+                column = match.start() - text.rfind('\n', 0, match.start())
+                if raw is None:
+                    calls.append({'file': rel, 'line': line, 'column': column, 'symbol': None,
+                                  'reason': 'dynamic or unsupported URL'})
+                    continue
+                location = _normalise_url(raw, True)
+                if 'reason' in location:
+                    calls.append({'file': rel, 'line': line, 'column': column, 'symbol': None,
+                                  'reason': location['reason']})
+                    continue
+                calls.append({'method': method, 'path': location['path'],
+                              'client': 'Haskell http-client', 'file': rel,
+                              'line': line, 'column': column, 'symbol': None,
+                              'evidence_type': 'static', 'source': 'text-client-adapter',
+                              'confidence': 'inferred',
+                              'note': 'Haskell request is executed inline through http-client'})
     embedded_call_rules = {
         'perl': ((r'\$\w+\s*->\s*(get|head|post|put|delete)\s*\(', None),),
         'r': ((r'(?:httr\s*::\s*)?(GET|HEAD|POST|PUT|DELETE)\s*\(', None),),
@@ -555,9 +640,18 @@ def _text_http_calls(source: bytes, rel: str, language: str, constants=None) -> 
                           'line': line, 'column': column, 'symbol': None,
                           'evidence_type': 'static', 'source': 'text-client-adapter', 'confidence': 'inferred',
                           'note': 'AFNetworking method and URL are statically inferred; receiver and runtime dispatch are not verified'})
+    haskell_string_spans = ([match.span() for match in re.finditer(
+        r"\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'", text)]
+        if language == 'haskell' else [])
+
+    def inside_haskell_string(offset):
+        return any(start <= offset < end for start, end in haskell_string_spans)
+
     for pattern, fixed_method in _TEXT_CLIENT_PATTERNS.get(language, ()):
         expression = pattern.replace(r"[\'\"]([^\'\"]+)", r"(?:[\'\"]([^\'\"]+)[\'\"]|\$?([A-Za-z_]\w*))")
         for match in re.finditer(expression, text, re.I):
+            if language == 'haskell' and inside_haskell_string(match.start()):
+                continue
             if language == 'objc' and any(start <= match.start() < end for start, end in request_url_ranges):
                 continue
             if fixed_method:
@@ -666,6 +760,8 @@ def _text_http_calls(source: bytes, rel: str, language: str, constants=None) -> 
     for pattern, fixed_method in _TEXT_CLIENT_PATTERNS.get(language, ()):
         prefix_pattern = pattern.split(r"[\'\"]", 1)[0]
         for prefix_match in re.finditer(prefix_pattern, text, re.I):
+            if language == 'haskell' and inside_haskell_string(prefix_match.start()):
+                continue
             argument = _text_call_argument(text, prefix_match.end())
             if not argument or re.fullmatch(r'''@?(['\"])[^'\"\\\r\n]*\1''', argument, re.S):
                 continue
