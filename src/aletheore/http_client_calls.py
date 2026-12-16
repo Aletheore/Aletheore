@@ -119,9 +119,16 @@ def _text_http_calls(source: bytes, rel: str, language: str, constants=None) -> 
                 r'''(?m)^\s*import\s+['"]package:http/http\.dart['"](?:\s+as\s+(\w+))?''', text):
             http_aliases.add(imported.group(1) or 'http')
         dio_aliases = set()
+        dio_initial_bases = {}
         if re.search(r'''(?m)^\s*import\s+['"]package:dio/dio\.dart['"]''', text):
-            dio_aliases = {match.group(1) for match in re.finditer(
-                r'''(?m)^\s*(?:final|var|late\s+final)\s+(\w+)\s*=\s*Dio\s*\(''', text)}
+            for match in re.finditer(
+                    r'''(?m)^\s*(?:final|var|late\s+final)\s+(\w+)\s*=\s*Dio\s*\(([^\n;]*)''', text):
+                receiver, initializer = match.groups()
+                dio_aliases.add(receiver)
+                options = re.search(r'''\bBaseOptions\s*\((?:(?!\)\s*\)).)*?\bbaseUrl\s*:\s*([^,\n)]+)''', initializer)
+                if options:
+                    expression = options.group(1).strip()
+                    dio_initial_bases[receiver] = _text_configured_url_expression(expression, text, constants)
         io_clients = set()
         if re.search(r'''(?m)^\s*import\s+['"]dart:io['"]''', text):
             io_clients = {match.group(1) for match in re.finditer(
@@ -152,7 +159,8 @@ def _text_http_calls(source: bytes, rel: str, language: str, constants=None) -> 
                 continue
             argument = _text_call_argument(text, match.end())
             raw = dart_url(argument, needs_uri=use_uri) if argument else None
-            dart_calls.append((match, verb_methods[verb], raw, 'Dart ' + ('package:http' if use_uri else 'Dio')))
+            dart_calls.append((match, verb_methods[verb], raw,
+                               'Dart ' + ('package:http' if use_uri else 'Dio'), receiver))
         for receiver in io_clients:
             for match in re.finditer(rf'\b{re.escape(receiver)}\s*\.\s*(getUrl|openUrl)\s*\(', text):
                 if match.group(1) == 'getUrl':
@@ -163,8 +171,8 @@ def _text_http_calls(source: bytes, rel: str, language: str, constants=None) -> 
                     url_expr = (_text_call_argument(text, match.end() + open_url.end())
                                 if open_url else '')
                 raw = dart_url(url_expr, needs_uri=True)
-                dart_calls.append((match, method, raw, 'Dart dart:io HttpClient'))
-        for match, method, raw, client in dart_calls:
+                dart_calls.append((match, method, raw, 'Dart dart:io HttpClient', receiver))
+        for match, method, raw, client, receiver in dart_calls:
             line = text.count('\n', 0, match.start()) + 1
             column = match.start() - text.rfind('\n', 0, match.start())
             if method not in _METHODS:
@@ -175,6 +183,19 @@ def _text_http_calls(source: bytes, rel: str, language: str, constants=None) -> 
                 calls.append({'file': rel, 'line': line, 'column': column, 'symbol': None,
                               'reason': 'dynamic or unsupported URL'})
                 continue
+            if client == 'Dart Dio' and receiver in dio_initial_bases:
+                base = dio_initial_bases[receiver]
+                assignments = list(re.finditer(
+                    rf'''\b{re.escape(receiver)}\s*\.\s*options\s*\.\s*baseUrl\s*=\s*([^;\n]+)''', text))
+                assignments = [item for item in assignments if item.start() < match.start()]
+                if assignments:
+                    base = _text_configured_url_expression(assignments[-1].group(1).strip(), text, constants)
+                if base is None:
+                    calls.append({'file': rel, 'line': line, 'column': column, 'symbol': None,
+                                  'reason': 'dynamic or unsupported URL'})
+                    continue
+                if not re.match(r'^https?://', raw, re.I):
+                    raw = base + raw
             location = _normalise_url(raw, True)
             if 'reason' in location:
                 calls.append({'file': rel, 'line': line, 'column': column, 'symbol': None,

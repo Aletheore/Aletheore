@@ -210,6 +210,8 @@ unbound `.get()` lookalikes and unsupported runtime URL expressions are not matc
 the route scanner supports Dart files without a bundled Dart grammar.
 Dart `Platform.environment['KEY']` reads compose with request paths only when a unique matching value appears in a
 checked-in example environment file; unknown or conflicting keys remain unresolved, and absolute origins are discarded.
+Dio client paths also compose with a statically resolved `BaseOptions(baseUrl: ...)` value or the latest preceding
+`dio.options.baseUrl` assignment. A dynamic base remains unresolved at each affected request site.
 bases are composed through common interpolated URL strings in Python, Ruby, Swift,
 Kotlin and C#; JavaScript `new URL(path, base)` and Python `urljoin(base, path)` are also resolved. Common property
 accessors such as `getProperty`, `getString` and `GetValue` resolve by key. Unknown interpolation expressions are

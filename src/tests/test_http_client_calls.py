@@ -90,6 +90,30 @@ Future<void> load(String id) async {
     assert 'private.example' not in str(result)
 
 
+def test_dart_dio_base_options_and_ordered_base_url_updates_compose_paths(tmp_path):
+    (tmp_path / 'client.dart').write_text('''import 'package:dio/dio.dart';
+final dio = Dio(BaseOptions(baseUrl: 'https://private.example/api'));
+final dynamicDio = Dio(BaseOptions(baseUrl: loadBaseUrl()));
+Future<void> load() async {
+  await dio.get('/users/1');
+  dio.options.baseUrl = 'https://other.example/v2';
+  await dio.post('/users/2');
+  await dynamicDio.get('/users/3');
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.dart', 1),
+        ep('POST', '/v2/users/{id}', 'api.dart', 2),
+    ]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [
+        ('GET', '/api/users/1'), ('POST', '/v2/users/2')]
+    assert len(result['matches']) == 2
+    assert [item['reason'] for item in result['coverage']['unresolved_calls']] == [
+        'dynamic or unsupported URL']
+    assert 'private.example' not in str(result)
+    assert 'other.example' not in str(result)
+
+
 @pytest.mark.parametrize(('suffix', 'source'), [
     ('.js', 'const endpoint = "/api/users/" + userId;'),
     ('.ts', 'const endpoint = "/api/users/" + userId;'),
