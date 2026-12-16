@@ -1085,7 +1085,17 @@ def _angular_receivers(node, source):
 
 
 def _csharp_clients(root, source):
-    names, restsharp, stack = set(), set(), [root]
+    names, restsharp, factories, webclients, stack = set(), set(), set(), set(), [root]
+    # Collect declared factories before walking local variables so source order
+    # does not affect IHttpClientFactory.CreateClient() binding.
+    scan = [root]
+    while scan:
+        current = scan.pop()
+        scan.extend(current.named_children)
+        if current.type == 'parameter':
+            typ, name = current.child_by_field_name('type'), current.child_by_field_name('name')
+            if typ and name and _text(typ, source).split('.')[-1] == 'IHttpClientFactory':
+                factories.add(_text(name, source))
     while stack:
         node = stack.pop()
         stack.extend(node.named_children)
@@ -1099,15 +1109,21 @@ def _csharp_clients(root, source):
                 kind = _text(typ, source).split('.')[-1] if typ else ''
                 if kind == 'var' and value and value.type == 'object_creation_expression':
                     kind = _text(value.child_by_field_name('type'), source).split('.')[-1]
-                if name and kind in {'HttpClient', 'RestClient'}:
-                    target = restsharp if kind == 'RestClient' else names
+                if name and kind in {'HttpClient', 'RestClient', 'IHttpClientFactory', 'WebClient'}:
+                    target = restsharp if kind == 'RestClient' else factories if kind == 'IHttpClientFactory' else webclients if kind == 'WebClient' else names
                     target.add(_text(name, source))
+                elif name and value and value.type == 'invocation_expression':
+                    call = _text(value.child_by_field_name('function'), source)
+                    match = re.fullmatch(r'([A-Za-z_]\w*)\.CreateClient', call)
+                    if match and match.group(1) in factories:
+                        names.add(_text(name, source))
         elif node.type == 'parameter':
             typ, name = node.child_by_field_name('type'), node.child_by_field_name('name')
-            if typ and name and _text(typ, source).split('.')[-1] in {'HttpClient', 'RestClient'}:
-                target = restsharp if _text(typ, source).split('.')[-1] == 'RestClient' else names
+            kind = _text(typ, source).split('.')[-1] if typ else ''
+            if typ and name and kind in {'HttpClient', 'RestClient', 'IHttpClientFactory', 'WebClient'}:
+                target = restsharp if kind == 'RestClient' else factories if kind == 'IHttpClientFactory' else webclients if kind == 'WebClient' else names
                 target.add(_text(name, source))
-    return {'http_clients': names, 'restsharp_clients': restsharp}
+    return {'http_clients': names, 'restsharp_clients': restsharp, 'http_client_factories': factories, 'web_clients': webclients}
 
 
 def _csharp_request_object(node, source):
@@ -2029,6 +2045,20 @@ def _extended_client(node, source, language, bindings, external_constants=None):
                 return location if 'reason' in location else {
                     'method': flurl_verbs[flurl_method], 'client': 'Flurl.' + flurl_method, **location,
                 }
+        webclient = re.fullmatch(r'(?:this\.)?([A-Za-z_]\w*)\.(DownloadString|DownloadData|DownloadFile|UploadString|UploadData|UploadFile|UploadValues)', function)
+        if webclient and webclient.group(1) in (bindings or {}).get('web_clients', set()):
+            args = node.child_by_field_name('arguments')
+            values = args.named_children if args else []
+            method = 'GET' if webclient.group(2).startswith('Download') else 'POST'
+            if method == 'POST' and len(values) > 2:
+                method_arg = values[1].named_children[-1] if values[1].named_children else values[1]
+                method_value = _literal(method_arg, source)
+                method = method_value.upper() if method_value and method_value.upper() in _METHODS else None
+            if method not in _METHODS:
+                return {'reason': 'dynamic or unsupported method'}
+            url_arg = values[0].named_children[-1] if values and values[0].named_children else values[0] if values else None
+            location = _normalise_url(_literal(url_arg, source) if url_arg else None, True)
+            return location if 'reason' in location else {'method': method, 'client': function, **location}
         restsharp = re.fullmatch(r'(?:this\.)?([A-Za-z_]\w*)\.(Execute|ExecuteAsync)', function)
         if restsharp and restsharp.group(1) in (bindings or {}).get('restsharp_clients', set()):
             request = _csharp_request_object(node, source)
@@ -2376,7 +2406,7 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
                    'php': (b'Http', b'GuzzleHttp'), 'csharp': (b'HttpClient', b'RestClient', b'RestRequest'), 'java': (b'HttpRequest', b'RestTemplate', b'WebClient', b'RestClient', b'FeignClient', b'retrofit', b'HttpExchange', b'web.service.annotation', b'OkHttpClient', b'okhttp3', b'org.apache.http', b'org.apache.hc'),
                    'kotlin': (b'io.ktor.client', b'OkHttpClient', b'okhttp3'), 'swift': (b'URLSession', b'Alamofire'),
                    'ruby': (b'Net::HTTP', b'RestClient', b'HTTP.', b'Faraday', b'HTTParty'),
-                   'csharp': (b'HttpClient', b'RestClient', b'RestRequest', b'Flurl.Http')}
+                   'csharp': (b'HttpClient', b'IHttpClientFactory', b'WebClient', b'RestClient', b'RestRequest', b'Flurl.Http')}
         marker = markers.get(language)
         if marker and not any(part in source for part in (marker if isinstance(marker, tuple) else (marker,))):
             continue

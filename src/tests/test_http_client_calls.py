@@ -246,6 +246,29 @@ async function load(dynamicUrl) {
     assert 'private.example' not in str(result)
 
 
+def test_dotnet_httpclient_factory_and_webclient_match_routes(tmp_path):
+    (tmp_path / 'Client.cs').write_text('''using System.Net;
+using System.Net.Http;
+class Api {
+  async Task Load(IHttpClientFactory factory, WebClient legacy) {
+    var client = factory.CreateClient();
+    await client.GetAsync("https://private.example/api/users/7");
+    legacy.DownloadString("/api/users/8");
+  }
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert {(call['method'], call['path']) for call in result['calls']} == {
+        ('GET', '/api/users/7'), ('GET', '/api/users/8'),
+    }
+    assert {(link['method'], link['endpoint_path']) for link in result['matches']} == {
+        ('GET', '/api/users/{id}'),
+    }
+    assert 'private.example' not in str(result)
+
+
 def test_python_client_resolves_literal_urls_from_structured_repo_config(tmp_path):
     (tmp_path / 'settings.yaml').write_text('''service:
   apiBaseUrl: "https://private.example/api"
