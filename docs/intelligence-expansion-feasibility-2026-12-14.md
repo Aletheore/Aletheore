@@ -245,7 +245,8 @@ Same-file helpers and directly imported same-repository Python helpers with one 
 literal or statically resolved positional URLs at their call sites, including typed positional parameters and imported
 aliases; keyword-only parameters and runtime-computed values remain unresolved. Exported JavaScript/TypeScript helpers
 with direct supported HTTP calls resolve through local named imports and aliases when the call-site URL is static; dynamic
-call sites remain unresolved. C# RestEase declarative interfaces are
+call sites remain unresolved. Direct Go `net/http` wrappers resolve within the same package or through local module imports,
+with dynamic call-site evidence retained. C# RestEase declarative interfaces are
 recognized alongside Refit. These are static candidates: arbitrary wrapper chains and runtime URL or service identity
 still require evidence the source does not provide.
 
