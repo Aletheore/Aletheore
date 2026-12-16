@@ -133,7 +133,8 @@ def grant(path: Path, sid: str, write: bool) -> None:
     """Give the container read+execute (or full) access to `path` and everything below it."""
     rights = "(OI)(CI)F" if write else "(OI)(CI)RX"
     done = subprocess.run(["icacls", str(path), "/grant", f"*{sid}:{rights}", "/C", "/Q"],  # nosec B603 B607
-                          capture_output=True, text=True, check=False, timeout=300)
+                          capture_output=True, text=True, encoding="utf-8", errors="replace",
+                          check=False, timeout=300)
     if done.returncode != 0:
         raise WindowsSandboxError(f"could not grant the container access to {path}")
 
