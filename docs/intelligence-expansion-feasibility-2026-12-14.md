@@ -209,6 +209,8 @@ Rust crate-local `use` imports resolve constants by module path, including alias
 module references remain candidates without a guessed base.
 C# namespace and class aliases, static imports, and namespace imports can resolve package-qualified URL constants while
 leaving ambiguous same-name values unresolved.
+PHP class aliases and imported namespace constants resolve through their explicit namespace; unrelated same-name classes
+remain unresolved.
 Axios instances also compose `baseURL` from a unique local config object and recognized settings reads; reassigned,
 spread, computed, or conflicting configuration remains unresolved.
 The supported-language suffix parity is enforced by `test_every_text_route_suffix_has_an_http_client_adapter`, with
