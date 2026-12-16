@@ -964,6 +964,10 @@ def parse_jacoco(
             root = ET.fromstring(raw)
         except UnicodeDecodeError as exc:
             raise CoverageReportError(f"{path} is not valid UTF-8") from exc
+        except DefusedXmlException as exc:
+            raise CoverageReportError(f"{path} contains unsafe JaCoCo XML: {exc}") from exc
+        except DefusedXmlException as exc:
+            raise CoverageReportError(f"{path} contains unsafe XML: {exc}") from exc
         except ET.ParseError as exc:
             raise CoverageReportError(f"{path} is malformed or truncated") from exc
     except OSError as exc:
