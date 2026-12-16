@@ -8,6 +8,37 @@ def test_http_client_extractor_covers_every_scanner_source_extension():
     assert set(_LANGUAGES) == set(LANGUAGE_BY_EXTENSION)
 
 
+def test_text_client_adapters_cover_supported_language_families(tmp_path):
+    fixtures = {
+        'client.pl': ("$ua->post('/api/users/1');", 'POST', '/api/users/1'),
+        'client.cr': ('client.get("/api/users/2")', 'GET', '/api/users/2'),
+        'client.nim': ('client.post("/api/users/3")', 'POST', '/api/users/3'),
+        'client.jl': ('HTTP.put("/api/users/4")', 'PUT', '/api/users/4'),
+        'client.r': ('httr::DELETE("/api/users/5")', 'DELETE', '/api/users/5'),
+        'client.hs': ('parseRequest "/api/users/6"', 'GET', '/api/users/6'),
+        'client.ml': ('Client.post "/api/users/7"', 'POST', '/api/users/7'),
+        'client.erl': ('httpc:request(post, {"/api/users/8", [], []})', 'POST', '/api/users/8'),
+        'client.clj': ('client/post "/api/users/9"', 'POST', '/api/users/9'),
+        'client.lua': ('http.request("/api/users/10")', 'GET', '/api/users/10'),
+        'client.zig': ('.fetch(.{ .location = "/api/users/11" })', 'GET', '/api/users/11'),
+        'client.m': ('NSURL *url = [NSURL URLWithString:@"/api/users/12"]; [session dataTaskWithURL:url];', 'GET', '/api/users/12'),
+        'client.pas': ('HTTP.Get("/api/users/13")', 'GET', '/api/users/13'),
+        'client.adb': ('AWS.Client.Delete("/api/users/14")', 'DELETE', '/api/users/14'),
+        'client.vb': ('client.PostAsync("/api/users/15")', 'POST', '/api/users/15'),
+        'client-prolog.pl': ('http_post("/api/users/16", _, _)', 'POST', '/api/users/16'),
+    }
+    for filename, (source, _, _) in fixtures.items():
+        (tmp_path / filename).write_text(source)
+    (tmp_path / 'unrelated.m').write_text('NSURL *url = [NSURL URLWithString:@"/not-an-http-call"];')
+    endpoints = {'checked': True, 'endpoints': [
+        ep(method, path, 'routes.py', index) for index, (_, method, path) in enumerate(fixtures.values(), 1)
+    ]}
+    result = map_http_clients(tmp_path, endpoints)
+    assert {(call['file'], call['method'], call['path']) for call in result['calls']} == {
+        (filename, method, path) for filename, (_, method, path) in fixtures.items()
+    }
+
+
 def test_cpp_httplib_clients_are_matched_without_treating_servers_as_clients(tmp_path):
     (tmp_path / 'client.cpp').write_text('''#include <httplib.h>
 httplib::Client client("https://private.example");
@@ -93,6 +124,74 @@ class Client {
     assert 'private.example' not in str(result)
 
 
+def test_spring_webclient_and_restclient_compose_configured_base_urls(tmp_path):
+    (tmp_path / 'Client.java').write_text('''import org.springframework.web.reactive.function.client.WebClient;
+import org.springframework.web.client.RestClient;
+class Client {
+  WebClient reactive = WebClient.builder().baseUrl("/api").build();
+  RestClient sync = RestClient.create("https://private.example/api");
+  void load() {
+    reactive.get().uri("/users/7").retrieve();
+    sync.get().uri("/users/8").retrieve();
+  }
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert {(call['method'], call['path']) for call in result['calls']} == {
+        ('GET', '/api/users/7'), ('GET', '/api/users/8'),
+    }
+    assert len(result['matches']) == 2
+    assert 'private.example' not in str(result)
+
+
+def test_spring_webclient_runtime_base_keeps_relative_call_unresolved(tmp_path):
+    (tmp_path / 'Client.java').write_text('''import org.springframework.web.reactive.function.client.WebClient;
+class Client {
+  WebClient api = WebClient.builder().baseUrl(loadRuntimeUrl()).build();
+  void load() { api.get().uri("users").retrieve(); }
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [ep('GET', '/api/users', 'api.py', 1)]})
+    assert result['calls'] == []
+    assert [item['reason'] for item in result['coverage']['unresolved_calls']] == [
+        'dynamic or unsupported URL',
+    ]
+
+
+def test_spring_resttemplate_builder_root_uri_composes_relative_calls(tmp_path):
+    (tmp_path / 'Client.java').write_text('''import org.springframework.web.client.RestTemplate;
+import org.springframework.boot.web.client.RestTemplateBuilder;
+class Client {
+  RestTemplate api = new RestTemplateBuilder().rootUri("/api").build();
+  void load() { api.getForObject("/users/7", String.class); }
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [
+        ('GET', '/api/users/7'),
+    ]
+    assert len(result['matches']) == 1
+
+
+def test_spring_resttemplate_runtime_root_uri_keeps_relative_call_unresolved(tmp_path):
+    (tmp_path / 'Client.java').write_text('''import org.springframework.web.client.RestTemplate;
+import org.springframework.boot.web.client.RestTemplateBuilder;
+class Client {
+  RestTemplate api = new RestTemplateBuilder().rootUri(loadRuntimeUrl()).build();
+  void load() { api.getForObject("/users", String.class); }
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [ep('GET', '/api/users', 'api.py', 1)]})
+    assert result['calls'] == []
+    assert [item['reason'] for item in result['coverage']['unresolved_calls']] == [
+        'dynamic or unsupported URL',
+    ]
+
+
 def test_ruby_httparty_class_and_included_module_calls_match_routes(tmp_path):
     (tmp_path / 'client.rb').write_text('''require 'httparty'
 class UsersClient
@@ -116,6 +215,33 @@ end
         ('GET', '/api/users/{id}'), ('POST', '/api/users'),
     }
     assert 'private.example' not in str(result)
+
+
+def test_ruby_faraday_instance_composes_checked_in_base_url(tmp_path):
+    (tmp_path / '.env.example').write_text('API_BASE_URL=https://private.example/api\n')
+    (tmp_path / 'client.rb').write_text('''require 'faraday'
+client = Faraday.new(url: ENV.fetch('API_BASE_URL'))
+client.get('/users/7')
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [('GET', '/api/users/7')]
+    assert len(result['matches']) == 1
+    assert result['calls'][0]['confidence'] == 'inferred'
+    assert 'private.example' not in str(result)
+
+
+def test_ruby_faraday_runtime_base_keeps_relative_call_unresolved(tmp_path):
+    (tmp_path / 'client.rb').write_text('''require 'faraday'
+client = Faraday.new(url: load_runtime_url)
+client.get('/users')
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [ep('GET', '/api/users', 'api.py', 1)]})
+    assert result['calls'] == []
+    assert [item['reason'] for item in result['coverage']['unresolved_calls']] == [
+        'dynamic or unsupported URL',
+    ]
 
 
 def test_csharp_flurl_literal_url_extensions_match_routes(tmp_path):
@@ -188,6 +314,141 @@ async function load(dynamicUrl: string) {
     }
     assert [item['reason'] for item in result['coverage']['unresolved_calls']] == ['dynamic or unsupported URL']
     assert 'private.example' not in str(result)
+
+
+def test_javascript_ky_and_got_instances_resolve_static_prefix_urls(tmp_path):
+    (tmp_path / 'client.ts').write_text('''import ky from 'ky';
+import got from 'got';
+const api = ky.create({ prefixUrl: '/api' });
+const service = got.extend({ prefixUrl: '/api' });
+api.get('users/7');
+service.post('users');
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1), ep('POST', '/api/users', 'api.py', 2),
+    ]})
+    assert {(call['method'], call['path']) for call in result['calls']} == {
+        ('GET', '/api/users/7'), ('POST', '/api/users'),
+    }
+    assert {(link['method'], link['endpoint_path']) for link in result['matches']} == {
+        ('GET', '/api/users/{id}'), ('POST', '/api/users'),
+    }
+    assert all(call['confidence'] == 'inferred' for call in result['calls'])
+
+
+def test_javascript_superagent_agent_instances_match_routes(tmp_path):
+    (tmp_path / 'client.ts').write_text('''import request from 'superagent';
+const api = request.agent();
+api.get('/api/users/9');
+api.post(dynamicUrl);
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [('GET', '/api/users/9')]
+    assert len(result['matches']) == 1
+    assert [item['reason'] for item in result['coverage']['unresolved_calls']] == ['dynamic or unsupported URL']
+
+
+def test_javascript_ky_spread_configuration_keeps_relative_call_unresolved(tmp_path):
+    (tmp_path / 'client.ts').write_text('''import ky from 'ky';
+const api = ky.create({ prefixUrl: '/api', ...runtimeOptions });
+api.get('users');
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [ep('GET', '/api/users', 'api.py', 1)]})
+    assert result['calls'] == []
+    assert [item['reason'] for item in result['coverage']['unresolved_calls']] == [
+        'URL is not root-relative',
+    ]
+
+
+def test_javascript_ofetch_direct_and_configured_instances_match_routes(tmp_path):
+    (tmp_path / 'client.ts').write_text('''import { ofetch as request } from 'ofetch';
+const api = request.create({ baseURL: '/api' });
+request('/api/users/8');
+api('/users/7');
+api('/users', { method: 'POST' });
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1), ep('POST', '/api/users', 'api.py', 2),
+    ]})
+    assert {(call['method'], call['path']) for call in result['calls']} == {
+        ('GET', '/api/users/8'), ('GET', '/api/users/7'), ('POST', '/api/users'),
+    }
+    assert len(result['matches']) == 3
+    assert all(call['confidence'] == 'inferred' for call in result['calls'])
+
+
+def test_javascript_ofetch_dynamic_base_remains_unresolved(tmp_path):
+    (tmp_path / 'client.ts').write_text('''import { ofetch } from 'ofetch';
+const api = ofetch.create({ baseURL: loadBaseUrl() });
+api('/users');
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [ep('GET', '/api/users', 'api.py', 1)]})
+    assert result['calls'] == []
+    assert [item['reason'] for item in result['coverage']['unresolved_calls']] == [
+        'dynamic or unsupported URL',
+    ]
+
+
+def test_javascript_fetch_polyfill_import_aliases_match_routes(tmp_path):
+    (tmp_path / 'client.ts').write_text('''import nodeFetch from 'node-fetch';
+import { fetch as crossFetch } from 'cross-fetch';
+nodeFetch('/api/users/7');
+crossFetch('/api/users', { method: 'POST' });
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1), ep('POST', '/api/users', 'api.py', 2),
+    ]})
+    assert {(call['method'], call['path']) for call in result['calls']} == {
+        ('GET', '/api/users/7'), ('POST', '/api/users'),
+    }
+    assert len(result['matches']) == 2
+    assert all(call['confidence'] == 'inferred' for call in result['calls'])
+
+
+def test_javascript_fetch_polyfill_dynamic_target_stays_unresolved(tmp_path):
+    (tmp_path / 'client.js').write_text('''const fetcher = require('isomorphic-fetch');
+fetcher(runtimeUrl);
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [ep('GET', '/api/users', 'api.py', 1)]})
+    assert result['calls'] == []
+    assert [item['reason'] for item in result['coverage']['unresolved_calls']] == [
+        'dynamic or unsupported URL',
+    ]
+
+
+def test_javascript_computed_environment_key_resolves_unique_literal_key(tmp_path):
+    (tmp_path / '.env.example').write_text('VITE_API_BASE_URL=https://private.example/api\n')
+    (tmp_path / 'client.ts').write_text('''const envKey = 'VITE_API_BASE_URL';
+fetch(`${import.meta.env[envKey]}/users/7`);
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [('GET', '/api/users/7')]
+    assert len(result['matches']) == 1
+    assert result['calls'][0]['confidence'] == 'inferred'
+    assert 'private.example' not in str(result)
+
+
+def test_javascript_import_meta_environment_property_uses_example_setting(tmp_path):
+    (tmp_path / '.env.example').write_text('VITE_API_BASE_URL=/api\n')
+    (tmp_path / 'client.ts').write_text('fetch(`${import.meta.env.VITE_API_BASE_URL}/users`);\n')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [ep('GET', '/api/users', 'api.py', 1)]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [('GET', '/api/users')]
+
+
+def test_javascript_runtime_computed_environment_key_stays_unresolved(tmp_path):
+    (tmp_path / '.env.example').write_text('VITE_API_BASE_URL=/api\n')
+    (tmp_path / 'client.ts').write_text('''const envKey = chooseKey();
+fetch(`${import.meta.env[envKey]}/users`);
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [ep('GET', '/api/users', 'api.py', 1)]})
+    assert result['calls'] == []
+    assert [item['reason'] for item in result['coverage']['unresolved_calls']] == [
+        'dynamic or unsupported URL',
+    ]
 
 
 def test_axios_base_url_resolves_through_local_config_object_and_key_accessor(tmp_path):
@@ -267,6 +528,49 @@ class Api {
         ('GET', '/api/users/{id}'),
     }
     assert 'private.example' not in str(result)
+
+
+def test_dotnet_named_httpclient_factory_resolves_configured_base_address(tmp_path):
+    (tmp_path / 'appsettings.json').write_text('{"API_BASE_URL":"https://private.example/api/"}')
+    (tmp_path / 'Client.cs').write_text('''using System.Net.Http;
+using System;
+services.AddHttpClient("catalog", client =>
+    client.BaseAddress = new Uri(configuration["API_BASE_URL"]));
+class Api {
+  async Task Load(IHttpClientFactory factory) {
+    var client = factory.CreateClient("catalog");
+    await client.GetAsync("users/61");
+    await client.GetAsync(dynamicPath);
+  }
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [('GET', '/api/users/61')]
+    assert [(link['method'], link['endpoint_path']) for link in result['matches']] == [
+        ('GET', '/api/users/{id}')]
+    assert result['calls'][0]['confidence'] == 'inferred'
+    assert 'private.example' not in str(result)
+    assert any(item['reason'] == 'dynamic or unsupported URL'
+               for item in result['coverage']['unresolved_calls'])
+
+
+def test_dotnet_named_httpclient_with_unknown_base_stays_unresolved(tmp_path):
+    (tmp_path / 'Client.cs').write_text('''using System.Net.Http;
+using System;
+services.AddHttpClient("catalog", client => client.BaseAddress = new Uri(runtimeBase));
+class Api {
+  async Task Load(IHttpClientFactory factory) {
+    var client = factory.CreateClient("catalog");
+    await client.GetAsync("users");
+  }
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [ep('GET', '/users', 'api.py', 1)]})
+    assert result['calls'] == []
+    assert any(item['file'] == 'Client.cs' and item['reason'] == 'dynamic or unsupported URL'
+               for item in result['coverage']['unresolved_calls'])
 
 
 def test_refit_declarative_interface_calls_match_routes(tmp_path):
@@ -494,6 +798,45 @@ class Client(private val client: HttpClient) {
         ('GET', '/api/users/{id}'), ('DELETE', '/api/users/{id}'),
     }
     assert 'private.example' not in str(result)
+
+
+def test_ktor_default_request_uses_checked_in_base_url_configuration(tmp_path):
+    (tmp_path / 'application.yml').write_text('service:\n  apiBaseUrl: "https://private.example/api/"\n')
+    (tmp_path / 'Client.kt').write_text('''import io.ktor.client.*
+import io.ktor.client.plugins.*
+import io.ktor.client.request.*
+val client = HttpClient(CIO) {
+    defaultRequest { url(settings["apiBaseUrl"]) }
+}
+suspend fun load(path: String) {
+    client.get("users/71")
+    client.get(path)
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [('GET', '/api/users/71')]
+    assert [(link['method'], link['endpoint_path']) for link in result['matches']] == [
+        ('GET', '/api/users/{id}')]
+    assert result['calls'][0]['confidence'] == 'inferred'
+    assert 'private.example' not in str(result)
+    assert any(item['reason'] == 'dynamic or unsupported URL'
+               for item in result['coverage']['unresolved_calls'])
+
+
+def test_ktor_default_request_with_runtime_base_keeps_relative_urls_unresolved(tmp_path):
+    (tmp_path / 'Client.kt').write_text('''import io.ktor.client.*
+import io.ktor.client.plugins.*
+val client = HttpClient(CIO) {
+    defaultRequest { url(runtimeBase) }
+}
+fun load() { client.get("users") }
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [ep('GET', '/users', 'api.py', 1)]})
+    assert result['calls'] == []
+    assert any(item['file'] == 'Client.kt' and item['reason'] == 'dynamic or unsupported URL'
+               for item in result['coverage']['unresolved_calls'])
 
 
 def test_ktor_url_builder_encoded_path_matches_route(tmp_path):
@@ -794,6 +1137,102 @@ def test_angular_field_prefix_and_absolute_urls_are_inferred_candidates(tmp_path
     assert all(m['confidence'] == 'inferred' and m['evidence_type'] == 'static-candidate' for m in result['matches'])
     assert {m['literal_path'] for m in result['matches']} == {'/api/users/{param}', '/api/users/2'}
     assert 'example.org' not in str(result) and 'secret' not in str(result)
+
+
+def test_dotnet_httpclient_json_extension_methods_match_routes(tmp_path):
+    (tmp_path / 'Client.cs').write_text('''using System.Net.Http;
+using System.Net.Http.Json;
+class Client {
+  private HttpClient client;
+  async Task Load(User user) {
+    await client.GetFromJsonAsync<User>("/api/users/31");
+    client.GetFromJsonAsAsyncEnumerable<User>("/api/users/32");
+    await client.PostAsJsonAsync("/api/users", user);
+    await client.PutAsJsonAsync("/api/users/31", user);
+    await client.DeleteFromJsonAsync("/api/users/31");
+  }
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1), ep('POST', '/api/users', 'api.py', 2),
+        ep('PUT', '/api/users/{id}', 'api.py', 3), ep('DELETE', '/api/users/{id}', 'api.py', 4),
+    ]})
+    assert {(call['method'], call['path']) for call in result['calls']} == {
+        ('GET', '/api/users/31'), ('GET', '/api/users/32'), ('POST', '/api/users'),
+        ('PUT', '/api/users/31'), ('DELETE', '/api/users/31')}
+    assert len(result['matches']) == 5
+
+
+def test_csharp_imported_httpclient_wrapper_resolves_static_and_dynamic_urls(tmp_path):
+    (tmp_path / 'Api.cs').write_text('''using System.Net.Http;
+namespace Api;
+public static class Client {
+  public static Task<HttpResponseMessage> GetPath(HttpClient client, string path) {
+    return client.GetAsync(path);
+  }
+}
+''')
+    (tmp_path / 'App.cs').write_text('''using System.Net.Http;
+using static Api.Client;
+class App {
+  async Task Load(HttpClient client, string path) {
+    await GetPath(client, "/api/users/41");
+    await GetPath(client, path);
+  }
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert [(call['method'], call['path'], call['file']) for call in result['calls']] == [
+        ('GET', '/api/users/41', 'App.cs')]
+    assert len(result['matches']) == 1
+    assert any(item['file'] == 'App.cs' and item['reason'] == 'dynamic or unsupported URL'
+               for item in result['coverage']['unresolved_calls'])
+
+
+def test_cpp_included_httplib_wrapper_resolves_callsite_url(tmp_path):
+    (tmp_path / 'api.hpp').write_text('''#include <httplib.h>
+#include <string>
+namespace api {
+inline auto get(httplib::Client& client, const std::string& path) {
+    return client.Get(path);
+}
+}
+''')
+    (tmp_path / 'client.cpp').write_text('''#include "api.hpp"
+#include <httplib.h>
+void load(httplib::Client& client) { api::get(client, "/api/users/51"); }
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert [(call['method'], call['path'], call['file']) for call in result['calls']] == [
+        ('GET', '/api/users/51', 'client.cpp')]
+    assert len(result['matches']) == 1
+
+
+def test_c_included_libcurl_wrapper_resolves_callsite_url(tmp_path):
+    (tmp_path / 'api.h').write_text('''#include <curl/curl.h>
+static inline void fetch_user(CURL *client, const char *path) {
+    curl_easy_setopt(client, CURLOPT_URL, path);
+    curl_easy_setopt(client, CURLOPT_HTTPGET, 1L);
+}
+''')
+    (tmp_path / 'client.c').write_text('''#include "api.h"
+void load(CURL *client, const char *path) {
+    fetch_user(client, "/api/users/52");
+    fetch_user(client, path);
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert [(call['method'], call['path'], call['file']) for call in result['calls']] == [
+        ('GET', '/api/users/52', 'client.c')]
+    assert len(result['matches']) == 1
+    assert any(item['file'] == 'client.c' and item['reason'] == 'dynamic or unsupported URL'
+               for item in result['coverage']['unresolved_calls'])
 
 
 def test_axios_object_and_rtk_absolute_origins_are_inferred(tmp_path):
@@ -1396,6 +1835,36 @@ async def load_async():
     assert 'example.org' not in str(result)
 
 
+def test_python_client_instance_resolves_checked_in_base_url_setting(tmp_path):
+    (tmp_path / 'config.yaml').write_text('API_BASE_URL: "https://private.example/api"\n')
+    (tmp_path / 'client.py').write_text('''import httpx
+import settings
+client = httpx.AsyncClient(base_url=settings.API_BASE_URL)
+client.get("users/7")
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [('GET', '/api/users/7')]
+    assert [(match['method'], match['endpoint_path']) for match in result['matches']] == [
+        ('GET', '/api/users/{id}'),
+    ]
+    assert result['calls'][0]['confidence'] == 'inferred'
+    assert 'private.example' not in str(result)
+
+
+def test_python_client_instance_keeps_runtime_base_url_unresolved(tmp_path):
+    (tmp_path / 'client.py').write_text('''import httpx
+client = httpx.AsyncClient(base_url=load_runtime_url())
+client.get("users")
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [ep('GET', '/api/users', 'api.py', 1)]})
+    assert result['calls'] == []
+    assert [item['reason'] for item in result['coverage']['unresolved_calls']] == [
+        'URL is not root-relative',
+    ]
+
+
 def test_catchall_can_be_empty_and_remains_inferred(tmp_path):
     (tmp_path/'client.js').write_text('fetch("/files/");')
     result = map_http_clients(tmp_path, {'checked':True,'endpoints':[ep('GET','/files/*path','api.py',1)]})
@@ -1450,6 +1919,21 @@ requests.get('users');
     assert any(call['path'] == '/apiusers' for call in result['calls'])
 
 
+def test_same_file_http_wrapper_suppresses_its_internal_client_call(tmp_path):
+    (tmp_path / 'client.js').write_text('''const superagent = require('superagent');
+const API_ROOT = 'https://private.example/api';
+const requests = { get: url => superagent.get(`${API_ROOT}${url}`) };
+requests.get('/users');
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [ep('GET', '/api/users', 'api.py', 1)]})
+    assert [(call['method'], call['path'], call['line']) for call in result['calls']] == [
+        ('GET', '/api/users', 4)]
+    assert [(match['method'], match['endpoint_path']) for match in result['matches']] == [
+        ('GET', '/api/users')]
+    assert result['coverage']['unresolved_calls'] == []
+    assert 'private.example' not in str(result)
+
+
 def test_go_resty_clients_and_execute_are_recognized_without_matching_unrelated_r_objects(tmp_path):
     (tmp_path / 'client.go').write_text('''package sample
 import restyAlias "github.com/go-resty/resty/v2"
@@ -1466,6 +1950,44 @@ func run() {
     assert {(m['method'],m['endpoint_path']) for m in result['matches']} == {('GET','/users'),('POST','/users'),('DELETE','/users/{id}')}
     assert all(m['confidence'] == 'inferred' for m in result['matches'])
     assert result['coverage']['unresolved_calls'] == [{'file':'client.go','line':8,'column':3,'symbol':'run','reason':'dynamic or unsupported method'}]
+
+
+def test_go_resty_set_base_url_resolves_configured_relative_calls(tmp_path):
+    (tmp_path / 'settings.json').write_text('{"API_BASE_URL":"https://private.example/api/"}')
+    (tmp_path / 'client.go').write_text('''package sample
+import resty "github.com/go-resty/resty/v2"
+func run(path string) {
+  client := resty.New()
+  client.SetBaseURL(settings.API_BASE_URL)
+  client.R().Get("users/91")
+  client.R().Get(path)
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [('GET', '/api/users/91')]
+    assert [(link['method'], link['endpoint_path']) for link in result['matches']] == [
+        ('GET', '/api/users/{id}')]
+    assert result['calls'][0]['confidence'] == 'inferred'
+    assert 'private.example' not in str(result)
+    assert any(item['reason'] == 'dynamic or unsupported URL'
+               for item in result['coverage']['unresolved_calls'])
+
+
+def test_go_resty_runtime_set_base_url_keeps_relative_calls_unresolved(tmp_path):
+    (tmp_path / 'client.go').write_text('''package sample
+import resty "github.com/go-resty/resty/v2"
+func run() {
+  client := resty.New()
+  client.SetBaseURL(runtimeBase)
+  client.R().Get("users")
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [ep('GET', '/users', 'api.py', 1)]})
+    assert result['calls'] == []
+    assert any(item['file'] == 'client.go' and item['reason'] == 'dynamic or unsupported URL'
+               for item in result['coverage']['unresolved_calls'])
 
 
 def test_go_fasthttp_package_calls_match_routes_and_respect_import_aliases(tmp_path):
@@ -1903,7 +2425,8 @@ $client->get(ApiSettings::API_BASE_URL);
 
 def test_ruby_required_module_url_constant_disambiguates_duplicate_names(tmp_path):
     (tmp_path / 'a.rb').write_text('''module ApiA
-  API_BASE_URL = "https://private-a.example/api/users/12"
+  API_BASE_URL = "https://private-a.example/api"
+  USERS_URL = API_BASE_URL + "/users/12"
 end
 ''')
     (tmp_path / 'b.rb').write_text('''module ApiB
@@ -1912,7 +2435,7 @@ end
 ''')
     (tmp_path / 'client.rb').write_text('''require 'httparty'
 require_relative 'a'
-HTTParty.get(ApiA::API_BASE_URL)
+HTTParty.get(ApiA::USERS_URL)
 ''')
     result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
         ep('GET', '/api/users/12', 'api.py', 1),
@@ -1925,19 +2448,21 @@ HTTParty.get(ApiA::API_BASE_URL)
 def test_cpp_included_header_url_constant_disambiguates_duplicate_names(tmp_path):
     (tmp_path / 'a').mkdir()
     (tmp_path / 'a' / 'settings.hpp').write_text('''namespace api {
-inline constexpr const char* API_BASE_URL = \"https://private-a.example/api/users/13\";
+inline constexpr const char* API_BASE_URL = \"https://private-a.example/api\";
+inline constexpr const char* USERS_URL = API_BASE_URL + \"/users/13\";
 }
 ''')
     (tmp_path / 'b').mkdir()
     (tmp_path / 'b' / 'settings.hpp').write_text('''namespace api {
 inline constexpr const char* API_BASE_URL = \"https://private-b.example/other\";
+inline constexpr const char* USERS_URL = API_BASE_URL + \"/elsewhere\";
 }
 ''')
     (tmp_path / 'client.cpp').write_text('''#include \"a/settings.hpp\"
 #include <httplib.h>
 void load() {
   httplib::Client client(\"https://private.example\");
-  client.Get(api::API_BASE_URL);
+  client.Get(api::USERS_URL);
 }
 ''')
     result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
@@ -2200,6 +2725,79 @@ function runDynamic($path, $client) { loadApiPath($path, $client); }
                for item in result['coverage']['unresolved_calls'])
 
 
+def test_php_guzzle_configured_base_uri_composes_with_relative_path(tmp_path):
+    (tmp_path / 'client.php').write_text('''<?php
+use GuzzleHttp\\Client;
+$client = new Client(['base_uri' => 'https://api.example.test/v1/']);
+$client->get('users/23');
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/v1/users/{id}', 'api.php', 1),
+    ]})
+    assert len(result['calls']) == 1
+    assert result['calls'][0]['path'] == '/v1/users/23'
+    assert len(result['matches']) == 1
+    assert 'configured PHP client base URL' in result['calls'][0]['note']
+
+
+def test_php_guzzle_base_uri_resolves_example_env_and_keeps_dynamic_value_unresolved(tmp_path):
+    (tmp_path / '.env.example').write_text('API_ORIGIN=https://api.example.test/v1/\n')
+    (tmp_path / 'client.php').write_text('''<?php
+use GuzzleHttp\\Client;
+$client = new Client(['base_uri' => getenv('API_ORIGIN')]);
+$client->get('users');
+$other = new Client(['base_uri' => buildApiUrl()]);
+$other->get('users');
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': []})
+    assert [(call['path'], call['client']) for call in result['calls']] == [('/v1/users', '$client->get')]
+    assert len(result['coverage']['unresolved_calls']) == 1
+    assert result['coverage']['unresolved_calls'][0]['reason'] == 'dynamic or unsupported URL'
+
+
+def test_php_symfony_create_for_base_uri_composes_request_path(tmp_path):
+    (tmp_path / 'client.php').write_text('''<?php
+use Symfony\\Contracts\\HttpClient\\HttpClient;
+$client = HttpClient::createForBaseUri('https://api.example.test/v2');
+$client->request('GET', 'accounts');
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/v2/accounts', 'api.py', 1),
+    ]})
+    assert len(result['calls']) == 1
+    assert result['calls'][0]['path'] == '/v2/accounts'
+    assert len(result['matches']) == 1
+
+
+def test_php_psr18_send_request_matches_imported_psr7_request(tmp_path):
+    (tmp_path / 'client.php').write_text('''<?php
+use Psr\\Http\\Client\\ClientInterface as ApiClient;
+use GuzzleHttp\\Psr7\\Request as ApiRequest;
+function loadUsers(ApiClient $client) {
+    return $client->sendRequest(new ApiRequest('GET', '/api/users/24'));
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.php', 1),
+    ]})
+    assert len(result['calls']) == 1
+    assert result['calls'][0]['path'] == '/api/users/24'
+    assert len(result['matches']) == 1
+
+
+def test_php_psr18_dynamic_request_remains_unresolved(tmp_path):
+    (tmp_path / 'client.php').write_text('''<?php
+use Psr\\Http\\Client\\ClientInterface;
+use Nyholm\\Psr7\\Request;
+function load(ClientInterface $client, $url) {
+    return $client->sendRequest(new Request('GET', $url));
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': []})
+    assert result['calls'] == []
+    assert [(call['reason']) for call in result['coverage']['unresolved_calls']] == ['dynamic or unsupported URL']
+
+
 def test_swift_imported_urlsession_wrapper_resolves_callsite(tmp_path):
     api = tmp_path / 'Sources' / 'Api'
     app = tmp_path / 'Sources' / 'App'
@@ -2270,6 +2868,48 @@ class Api {
     }
     assert len(result['matches']) == 4
     assert all(call['confidence'] == 'inferred' for call in result['calls'])
+    assert 'private.example' not in str(result)
+
+
+def test_imported_computed_url_constants_resolve_literal_chains(tmp_path):
+    (tmp_path / 'go.mod').write_text('module example.com/shop\n')
+    go_api = tmp_path / 'api'
+    go_api.mkdir()
+    (go_api / 'api.go').write_text('''package api
+const API_BASE_URL = "https://private.example/api"
+const USERS_URL = API_BASE_URL + "/users/25"
+''')
+    (tmp_path / 'client.go').write_text('''package main
+import (
+    "net/http"
+    "example.com/shop/api"
+)
+func run() { http.Get(api.USERS_URL) }
+''')
+    (tmp_path / 'api.ts').write_text('''export const API_BASE_URL = "https://private.example/api";
+export const USERS_URL = API_BASE_URL + "/users/23";
+export const DYNAMIC_URL = API_BASE_URL + suffix;
+''')
+    (tmp_path / 'client.ts').write_text('''import { USERS_URL } from "./api";
+fetch(USERS_URL);
+fetch(DYNAMIC_URL);
+''')
+    (tmp_path / 'settings.py').write_text('''API_BASE_URL = "https://private.example/api"
+USERS_URL = API_BASE_URL + "/users/24"
+''')
+    (tmp_path / 'python_client.py').write_text('''import requests
+from settings import USERS_URL
+requests.get(USERS_URL)
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert {(call['method'], call['path'], call['file']) for call in result['calls']} == {
+        ('GET', '/api/users/23', 'client.ts'), ('GET', '/api/users/24', 'python_client.py'),
+        ('GET', '/api/users/25', 'client.go')}
+    assert len(result['matches']) == 3
+    assert any(item['file'] == 'client.ts' and item['reason'] == 'dynamic or unsupported URL'
+               for item in result['coverage']['unresolved_calls'])
     assert 'private.example' not in str(result)
 
 

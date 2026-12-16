@@ -102,6 +102,8 @@ _TEXT_CLIENT_PATTERNS = {
 def _text_http_calls(source: bytes, rel: str, language: str, constants=None) -> list[dict]:
     """Extract literal calls and unambiguous single-assignment URL aliases."""
     text = source.decode('utf-8', 'replace')
+    if language == 'objc' and not re.search(r'\b(?:dataTaskWithURL|uploadTaskWithRequest|downloadTaskWithURL)\b', text):
+        return []
     calls = []
     for pattern, fixed_method in _TEXT_CLIENT_PATTERNS.get(language, ()):
         expression = pattern.replace(r"[\'\"]([^\'\"]+)", r"(?:[\'\"]([^\'\"]+)[\'\"]|\$?([A-Za-z_]\w*))")
@@ -150,13 +152,21 @@ def _text_http_calls(source: bytes, rel: str, language: str, constants=None) -> 
                 if not assignments:
                     raw_path = (constants or {}).get(raw_path)
                     if raw_path is None:
-                        continue
+                        raw_path = None
                 elif len(assignments) == 1 and len(values) == 1:
                     raw_path = values[0].group(2)
                 else:
+                    raw_path = None
+                if raw_path is None:
+                    calls.append({'file': rel, 'line': text.count('\n', 0, match.start()) + 1,
+                                  'column': match.start() - text.rfind('\n', 0, match.start()),
+                                  'symbol': None, 'reason': 'dynamic or unsupported URL'})
                     continue
             location = _normalise_url(raw_path, True)
             if 'reason' in location:
+                calls.append({'file': rel, 'line': text.count('\n', 0, match.start()) + 1,
+                              'column': match.start() - text.rfind('\n', 0, match.start()),
+                              'symbol': None, 'reason': location['reason']})
                 continue
             calls.append({'method': method.upper(), 'path': location['path'], 'client': f'{language} HTTP client',
                           'file': rel, 'line': text.count('\n', 0, match.start()) + 1,
@@ -165,7 +175,10 @@ def _text_http_calls(source: bytes, rel: str, language: str, constants=None) -> 
                           'note': 'literal client pattern or single-assignment URL alias; receiver, lexical scope, URL origin and runtime dispatch are not verified'})
     unique = {}
     for call in calls:
-        unique.setdefault((call['line'], call['method'], call['path']), call)
+        if 'reason' in call:
+            unique.setdefault((call['line'], call['column'], call['reason']), call)
+        else:
+            unique.setdefault((call['line'], call['method'], call['path']), call)
     return list(unique.values())
 
 
@@ -370,6 +383,8 @@ def _resolve_url(node, source, fields, seen=frozenset(), constants=None, depth=0
                 elif expr is not None and constants and (env_name := _configured_env_name(expr, source)) and 'env:' + env_name in constants:
                     parts.append(constants['env:' + env_name])
                     inferred = True
+                elif expr is not None and re.fullmatch(r'(?:process\.env|import\.meta\.env)\s*\[.*\]', _text(expr, source)):
+                    return None, False
                 else:
                     parts.append('{param}')
             else:
@@ -641,10 +656,64 @@ def _structured_url_values(text, suffix):
     return values
 
 
+def _static_url_expression(expression, constants):
+    """Evaluate a URL constant expression containing only literals and known names."""
+    tokens, index = [], 0
+    while index < len(expression):
+        if expression[index].isspace():
+            index += 1
+            continue
+        if expression[index] in {'"', "'"}:
+            quote = expression[index]
+            end = expression.find(quote, index + 1)
+            if end < 0 or '\\' in expression[index:end + 1]:
+                return None
+            tokens.append(('value', expression[index + 1:end]))
+            index = end + 1
+            continue
+        if expression[index] in {'+', '.'}:
+            tokens.append(('operator', expression[index]))
+            index += 1
+            continue
+        if expression[index] == ';':
+            if expression[index + 1:].strip():
+                return None
+            break
+        match = re.match(r'[A-Z][A-Z0-9_]*', expression[index:])
+        if match:
+            value = constants.get(match.group(0))
+            if value is None:
+                return None
+            tokens.append(('value', value))
+            index += len(match.group(0))
+            continue
+        return None
+    if not tokens or tokens[0][0] != 'value' or tokens[-1][0] != 'value':
+        return None
+    if any(tokens[pos][0] != 'operator' or tokens[pos + 1][0] != 'value'
+           for pos in range(1, len(tokens) - 1, 2)):
+        return None
+    value = ''.join(token[1] for token in tokens if token[0] == 'value')
+    return value if value.startswith('/') or re.match(r'^https?://', value, re.I) else None
+
+
 def _configured_env_name(node, source):
     text = _text(node, source).strip()
+    computed = re.fullmatch(r'(?:process\.env|import\.meta\.env)\[\s*([A-Za-z_$][\w$]*)\s*\]', text)
+    if computed:
+        key_name = computed.group(1)
+        source_text = source.decode('utf-8', 'replace') if isinstance(source, (bytes, bytearray)) else source
+        declaration = re.compile(
+            rf'''(?m)^[ \t]*(?:export\s+)?(?:const|let|var)\s+{re.escape(key_name)}\s*=\s*(['"])([A-Za-z_][\w]*)\1\s*;?[ \t]*$'''
+        )
+        assignments = re.findall(r"(?m)^[ \t]*(?:(?:export\s+)?(?:const|let|var)\s+)?" + re.escape(key_name) + r"\s*=", source_text)
+        values = list(declaration.finditer(source_text))
+        if len(assignments) == 1 and len(values) == 1:
+            return values[0].group(2)
     patterns = (
         r'process\.env\.([A-Za-z_][\w]*)',
+        r'import\.meta\.env\.([A-Za-z_][\w]*)',
+        r'''(?:process\.env|import\.meta\.env)\[\s*[\'"]([A-Za-z_][\w]*)[\'"]\s*\]''',
         r'(?:os\.)?environ\s*\[\s*[\'"]([A-Za-z_][\w]*)[\'"]\s*\]',
         r'(?:os\.)?getenv\s*\(\s*[\'"]([A-Za-z_][\w]*)[\'"]\s*\)',
         r'(?:os\.)?Getenv\s*\(\s*[\'"]([A-Za-z_][\w]*)[\'"]\s*\)',
@@ -652,7 +721,7 @@ def _configured_env_name(node, source):
         r'Environment\.GetEnvironmentVariable\s*\(\s*[\'"]([A-Za-z_][\w]*)[\'"]\s*\)',
         r'ProcessInfo\.processInfo\.environment\s*\[\s*[\'"]([A-Za-z_][\w]*)[\'"]\s*\]',
         r'(?:std::env::var|env::var)\s*\(\s*[\'"]([A-Za-z_][\w]*)[\'"]\s*\)',
-        r'ENV\s*\[\s*[\'"]([A-Za-z_][\w]*)[\'"]\s*\]|ENV\.fetch\s*\(\s*[\'"]([A-Za-z_][\w]*)[\'"]',
+        r'ENV\s*\[\s*[\'"]([A-Za-z_][\w]*)[\'"]\s*\]|ENV\.fetch\s*\(\s*[\'"]([A-Za-z_][\w]*)[\'"]\s*\)',
         r'\$ENV\s*\{\s*[\'"]?([A-Za-z_][\w]*)[\'"]?\s*\}',
         r'os:getenv\s*\(\s*[\'"]([A-Za-z_][\w]*)[\'"]\s*\)',
         r'System/getenv\s+[\'"]([A-Za-z_][\w]*)[\'"]',
@@ -821,6 +890,89 @@ def _repo_url_constants_and_env(repo: Path, source_files):
         if name not in assignments and len(values) == 1:
             unique_constants[name] = next(iter(values))
     unique_environment = {'env:' + name: next(iter(values)) for name, values in environment_values.items() if len(values) == 1}
+
+    # Resolve unique URL-named constants composed only of quoted literals and
+    # known constants. Unknown identifiers, duplicates, and cycles stay out.
+    expressions, local_assignment_counts = {}, {}
+    for rel, text in contents.items():
+        literal_starts = {match.start() for match in _URL_CONSTANT_LITERAL.finditer(text)}
+        for match in _URL_CONSTANT_ASSIGN.finditer(text):
+            name = match.group(1)
+            if name == name.upper():
+                local_assignment_counts.setdefault(rel, {})[name] = local_assignment_counts.setdefault(rel, {}).get(name, 0) + 1
+            if name != name.upper() or match.start() in literal_starts:
+                continue
+            expression = text[match.end():].splitlines()[0].strip()
+            if expression:
+                expressions.setdefault(rel, {})[name] = expression
+    for _ in range(min(32, sum(map(len, expressions.values())) + 1)):
+        changed = False
+        for rel, names in expressions.items():
+            local_values = {**unique_constants, **declarations.get(rel, {})}
+            for name, expression in names.items():
+                if name in declarations.get(rel, {}) or local_assignment_counts.get(rel, {}).get(name) != 1:
+                    continue
+                value = _static_url_expression(expression, local_values)
+                if value is None:
+                    continue
+                declarations.setdefault(rel, {})[name] = value
+                local_values[name] = value
+                if assignments.get(name) == 1:
+                    unique_constants[name] = value
+                package_match = re.search(r'(?m)^\s*(?:package|namespace)\s+([A-Za-z_][\w.]*)', contents[rel])
+                if package_match:
+                    package = package_match.group(1)
+                    class_name = Path(rel).stem
+                    qualified_declarations[f'{package}.{class_name}.{name}'] = value
+                    qualified_declarations[f'{package}.{name}'] = value
+                suffix = Path(rel).suffix.casefold()
+                source_bytes = contents[rel].encode('utf-8')
+                if suffix == '.rb':
+                    tree = Parser(_LANGUAGES[suffix][1]).parse(source_bytes)
+
+                    def add_ruby_constant(node, scopes=()):
+                        if node.type in {'module', 'class'}:
+                            name_node = node.child_by_field_name('name')
+                            body = node.child_by_field_name('body')
+                            if name_node is not None and body is not None:
+                                add_ruby_constant(body, (*scopes, _text(name_node, source_bytes)))
+                            return
+                        if node.type == 'assignment':
+                            left = node.child_by_field_name('left')
+                            if left is not None and left.type == 'constant' and _text(left, source_bytes) == name:
+                                ruby_declarations.setdefault(rel, {})['::'.join((*scopes, name))] = value
+                        for child in node.named_children:
+                            add_ruby_constant(child, scopes)
+
+                    add_ruby_constant(tree.root_node)
+                elif suffix in {'.c', '.h', '.hh', '.hpp', '.hxx', '.cpp', '.cc', '.cxx'}:
+                    tree = Parser(_LANGUAGES[suffix][1]).parse(source_bytes)
+                    namespace_ranges = []
+
+                    def add_cpp_namespaces(node, scopes=()):
+                        if node.type == 'namespace_definition':
+                            name_node = node.child_by_field_name('name')
+                            body = node.child_by_field_name('body')
+                            if name_node is not None and body is not None:
+                                nested = (*scopes, _text(name_node, source_bytes).replace('::', '::'))
+                                namespace_ranges.append((body.start_byte, body.end_byte, nested))
+                                add_cpp_namespaces(body, nested)
+                            return
+                        for child in node.named_children:
+                            add_cpp_namespaces(child, scopes)
+
+                    add_cpp_namespaces(tree.root_node)
+                    declaration = next((match for match in _URL_CONSTANT_ASSIGN.finditer(contents[rel])
+                                        if match.group(1) == name), None)
+                    if declaration is not None:
+                        offset = len(contents[rel][:declaration.start()].encode('utf-8'))
+                        scopes = [scope for start, end, scope in namespace_ranges if start <= offset < end]
+                        if scopes:
+                            namespace = max(scopes, key=len)
+                            cpp_declarations.setdefault(rel, {})['::'.join((*namespace, name))] = value
+                changed = True
+        if not changed:
+            break
 
     available = set(contents)
     result = {}
@@ -1180,10 +1332,13 @@ def _rtk_request(node, source):
 
 
 def _client_bindings(root, source, external_constants=None):
-    """Resolve common HTTP client imports and axios.create bindings, without execution."""
-    supported = {'axios', 'got', 'ky', 'superagent', 'undici'}
+    """Resolve common HTTP client imports and statically configured instances."""
+    fetch_modules = {'node-fetch', 'cross-fetch', 'isomorphic-fetch', 'undici'}
+    supported = {'axios', 'got', 'ky', 'ofetch', 'superagent', 'undici', *fetch_modules}
     imports = {module: ({module} if module == 'axios' else set()) for module in supported}
     undici_requests = set()
+    ofetch_clients = set()
+    fetch_clients = set()
     nodes = [root]
     declarations, object_configs = [], {}
     while nodes:
@@ -1199,6 +1354,23 @@ def _client_bindings(root, source, external_constants=None):
                         aliases = [child] if child.type == 'identifier' else child.named_children if child.type == 'namespace_import' else []
                         if aliases and aliases[-1].type == 'identifier':
                             imports[imported_module].add(_text(aliases[-1], source))
+                        elif imported_module == 'ofetch' and child.type == 'named_imports':
+                            for specifier in child.named_children:
+                                if specifier.type != 'import_specifier' or _text(specifier.child_by_field_name('name'), source) not in {'ofetch', '$fetch'}:
+                                    continue
+                                alias = specifier.child_by_field_name('alias')
+                                imports['ofetch'].add(_text(alias, source) if alias else _text(specifier.child_by_field_name('name'), source))
+                        elif imported_module in fetch_modules and child.type == 'named_imports':
+                            for specifier in child.named_children:
+                                if specifier.type != 'import_specifier':
+                                    continue
+                                original = _text(specifier.child_by_field_name('name'), source)
+                                alias = specifier.child_by_field_name('alias')
+                                imported_name = _text(alias, source) if alias else original
+                                if original == 'fetch':
+                                    fetch_clients.add(imported_name)
+                                elif imported_module == 'undici' and original == 'request':
+                                    undici_requests.add(imported_name)
                         elif imported_module == 'undici' and child.type == 'named_imports':
                             for specifier in child.named_children:
                                 if specifier.type != 'import_specifier' or _text(specifier.child_by_field_name('name'), source) != 'request':
@@ -1226,9 +1398,16 @@ def _client_bindings(root, source, external_constants=None):
         if not name or name.type != 'identifier' or value is None or value.type != 'call_expression':
             continue
         func = _text(value.child_by_field_name('function'), source)
-        if not any(func == alias + '.create' for alias in imports['axios']):
+        factory = next(((module, alias) for module in ('axios', 'ky', 'got', 'ofetch', 'superagent')
+                        for alias in imports[module]
+                        if func == alias + ('.extend' if module == 'got' else '.agent' if module == 'superagent' else '.create')), None)
+        if factory is None:
             continue
+        module, _alias = factory
         args = value.child_by_field_name('arguments')
+        if module == 'superagent':
+            clients[_text(name, source)] = '' if not args or not args.named_children else None
+            continue
         config = args.named_children[0] if args and args.named_children else None
         if config is not None and config.type == 'identifier':
             candidates = object_configs.get(_text(config, source), [])
@@ -1238,16 +1417,24 @@ def _client_bindings(root, source, external_constants=None):
         elif config.type != 'object':
             base = None
         else:
-            # Computed keys or spreads can overwrite baseURL at runtime.
+            # Computed keys or spreads can overwrite the configured prefix at runtime.
             pairs = [child for child in config.named_children if child.type == 'pair']
-            fields = [child for child in pairs if _text(child.child_by_field_name('key'), source).strip("'\"") == 'baseURL']
+            key = 'prefixUrl' if module in {'ky', 'got'} else 'baseURL'
+            fields = [child for child in pairs if _text(child.child_by_field_name('key'), source).strip("'\"") == key]
             if len(pairs) != len(config.named_children) or len(fields) > 1:
                 base = None
             else:
-                field = _object_value(config, source, 'baseURL')
+                field = _object_value(config, source, key)
                 base = _resolve_url(field, source, {}, constants=external_constants)[0] if field else ''
-        clients[_text(name, source)] = base
+        client_name = _text(name, source)
+        clients[client_name] = base
+        if module == 'ofetch':
+            ofetch_clients.add(client_name)
+    ofetch_clients.update(imports['ofetch'])
+    fetch_clients.update(name for module in fetch_modules for name in imports[module])
     clients['__undici_requests__'] = undici_requests
+    clients['__ofetch_clients__'] = ofetch_clients
+    clients['__fetch_clients__'] = fetch_clients
     return clients
 
 
@@ -1278,7 +1465,7 @@ def _js_wrappers(root, source, external_constants=None):
                 constants[key] = literal
     for name in conflicts:
         constants.pop(name, None)
-    wrappers, duplicates = {}, set()
+    wrappers, duplicates, suppressed, wrapper_sites = {}, set(), set(), {}
     for object_name, obj in declarations:
         for pair in obj.named_children:
             if pair.type != 'pair':
@@ -1318,19 +1505,26 @@ def _js_wrappers(root, source, external_constants=None):
                 if names[1] != param_name or names[0] not in constants:
                     continue
                 method = match.group(1).upper()
-                candidates.append(('DELETE' if method == 'DEL' else method, constants[names[0]]))
+                candidates.append((('DELETE' if method == 'DEL' else method, constants[names[0]]), node.start_byte))
             if len(candidates) != 1:
                 continue
             full_name = object_name + '.' + method_name
+            if full_name in duplicates:
+                continue
             if full_name in wrappers:
                 duplicates.add(full_name)
-            wrappers[full_name] = candidates[0]
+                suppressed.discard(wrapper_sites.pop(full_name))
+                continue
+            wrappers[full_name] = candidates[0][0]
+            suppressed.add(candidates[0][1])
+            wrapper_sites[full_name] = candidates[0][1]
     for name in duplicates:
         wrappers.pop(name, None)
+    wrappers['__suppressed_calls__'] = suppressed
     return wrappers
 
 
-def _python_clients(root, source):
+def _python_clients(root, source, external_constants=None):
     modules = {'requests': '', 'httpx': '', 'aiohttp': '', 'tornado.httpclient': 'tornado'}
     pending, clients, tornado_clients = [], {}, set()
     request_aliases, urlopen_aliases, urllib_requests = set(), set(), {}
@@ -1436,7 +1630,8 @@ def _python_clients(root, source):
                     base = None
                     break
                 seen = True
-                base = _literal(item.child_by_field_name('value'), source)
+                base = _resolve_url(item.child_by_field_name('value'), source, {},
+                                    constants=external_constants)[0]
         clients[name] = base
         if direct_tornado_constructor or modules.get(receiver) == 'tornado':
             tornado_clients.add(name)
@@ -1560,7 +1755,8 @@ def _python_cross_file_wrappers(repo_path, source_files, cross_file_constants=No
         tree = Parser(_LANGUAGES['.py'][1]).parse(source)
         if tree.root_node.has_error:
             continue
-        local = _python_wrappers(tree.root_node, source, _python_clients(tree.root_node, source),
+        local = _python_wrappers(tree.root_node, source, _python_clients(
+            tree.root_node, source, (cross_file_constants or {}).get(path.relative_to(repo_path).as_posix(), {})),
                                  require_call_sites=False)
         functions = {name: (value, set(local.get('__suppressed_by_wrapper__', {}).get(name, set())))
                      for name, value in local.items() if name != '__suppressed_calls__'}
@@ -1663,7 +1859,7 @@ def _python_cross_file_wrappers(repo_path, source_files, cross_file_constants=No
     return wrappers_by_file, suppressed_by_file
 
 
-def _go_bindings(root, source):
+def _go_bindings(root, source, external_constants=None):
     """Discover literal Go constants and recognizable HTTP client bindings."""
     constants, clients, resty_clients, stack, conflicts, aliases, resty_aliases, fasthttp_aliases, nodes = {}, set(), set(), [root], set(), {'http'}, set(), set(), []
     while stack:
@@ -1717,8 +1913,32 @@ def _go_bindings(root, source):
                     resty_clients.add(_text(name, source))
     for key in conflicts:
         constants.pop(key, None)
+    resty_base_values = {}
+    for node in nodes:
+        if node.type != 'call_expression':
+            continue
+        function = node.child_by_field_name('function')
+        match = re.fullmatch(r'(.+)\.SetBaseURL', _text(function, source)) if function else None
+        if not match:
+            continue
+        receiver = match.group(1)
+        if receiver not in resty_clients and not any(receiver == alias + '.New()' for alias in resty_aliases):
+            continue
+        args = node.child_by_field_name('arguments')
+        values = args.named_children if args else []
+        value = values[0] if values else None
+        if value is not None and value.type == 'argument' and value.named_children:
+            value = value.named_children[-1]
+        merged_constants = {**(external_constants or {}), **constants}
+        resolved, _ = _resolve_url(value, source, {}, constants=merged_constants)
+        resty_base_values.setdefault(receiver, []).append(resolved)
+    resty_base_urls = {name: values[0] for name, values in resty_base_values.items()
+                       if len(values) == 1 and values[0] is not None}
+    resty_unknown_bases = {name for name, values in resty_base_values.items()
+                           if len(values) != 1 or values[0] is None}
     return {'constants': constants, 'clients': clients, 'aliases': aliases, 'resty_clients': resty_clients,
-            'resty_aliases': resty_aliases, 'fasthttp_aliases': fasthttp_aliases}
+            'resty_aliases': resty_aliases, 'fasthttp_aliases': fasthttp_aliases,
+            'resty_base_urls': resty_base_urls, 'resty_unknown_bases': resty_unknown_bases}
 
 
 def _angular_receivers(node, source):
@@ -1743,8 +1963,45 @@ def _angular_receivers(node, source):
     return result
 
 
-def _csharp_clients(root, source):
+def _csharp_clients(root, source, external_constants=None):
     names, restsharp, factories, webclients, stack = set(), set(), set(), set(), [root]
+    configured_bases, base_conflicts, registered_names = {}, set(), set()
+    for node in _walk_nodes(root):
+        if node.type != 'invocation_expression':
+            continue
+        function = _text(node.child_by_field_name('function'), source)
+        if not function.endswith('.AddHttpClient'):
+            continue
+        args = node.child_by_field_name('arguments')
+        values = args.named_children if args else []
+        name = _literal(values[0].named_children[-1], source) if values and values[0].named_children else None
+        name = name or ''
+        if name in registered_names:
+            base_conflicts.add(name)
+            configured_bases.pop(name, None)
+            continue
+        registered_names.add(name)
+        lambda_arg = next((value for value in values[1:] if any(child.type == 'lambda_expression'
+                            for child in _walk_nodes(value))), None)
+        lambdas = [child for child in _walk_nodes(lambda_arg) if child.type == 'lambda_expression'] if lambda_arg else []
+        assignments = []
+        for lambda_node in lambdas:
+            for item in _walk_nodes(lambda_node):
+                if item.type != 'assignment_expression':
+                    continue
+                left = item.child_by_field_name('left')
+                if left and _text(left, source).endswith('.BaseAddress'):
+                    value, _ = _resolve_url(item.child_by_field_name('right'), source, {},
+                                            constants=external_constants)
+                    if value is not None:
+                        assignments.append(value)
+        if len(assignments) == 1:
+            configured_bases[name] = assignments[0]
+        else:
+            base_conflicts.add(name)
+    for name in base_conflicts:
+        configured_bases.pop(name, None)
+    client_bases, unknown_client_bases = {}, set()
     # Collect declared factories before walking local variables so source order
     # does not affect IHttpClientFactory.CreateClient() binding.
     scan = [root]
@@ -1775,14 +2032,24 @@ def _csharp_clients(root, source):
                     call = _text(value.child_by_field_name('function'), source)
                     match = re.fullmatch(r'([A-Za-z_]\w*)\.CreateClient', call)
                     if match and match.group(1) in factories:
-                        names.add(_text(name, source))
+                        client_name = _text(name, source)
+                        names.add(client_name)
+                        args = value.child_by_field_name('arguments')
+                        values = args.named_children if args else []
+                        configured_name = _literal(values[0].named_children[-1], source) if values and values[0].named_children else ''
+                        if configured_name in configured_bases:
+                            client_bases[client_name] = configured_bases[configured_name]
+                        elif configured_name in registered_names:
+                            unknown_client_bases.add(client_name)
         elif node.type == 'parameter':
             typ, name = node.child_by_field_name('type'), node.child_by_field_name('name')
             kind = _text(typ, source).split('.')[-1] if typ else ''
             if typ and name and kind in {'HttpClient', 'RestClient', 'IHttpClientFactory', 'WebClient'}:
                 target = restsharp if kind == 'RestClient' else factories if kind == 'IHttpClientFactory' else webclients if kind == 'WebClient' else names
                 target.add(_text(name, source))
-    return {'http_clients': names, 'restsharp_clients': restsharp, 'http_client_factories': factories, 'web_clients': webclients}
+    return {'http_clients': names, 'restsharp_clients': restsharp, 'http_client_factories': factories,
+            'web_clients': webclients, 'http_client_bases': client_bases,
+            'http_client_base_unknown': unknown_client_bases}
 
 
 def _csharp_request_object(node, source):
@@ -1834,7 +2101,7 @@ def _csharp_restsharp_request(request, source):
 
 def _java_http_clients(root, source, external_constants=None):
     names, stack = {'RestTemplate': set(), 'WebClient': set(), 'RestClient': set(), 'OkHttpClient': set(), 'HttpClient': set(), 'CloseableHttpClient': set()}, [root]
-    request_candidates, request_conflicts = {}, set()
+    request_candidates, request_conflicts, client_bases, client_base_conflicts = {}, set(), {}, set()
     while stack:
         node = stack.pop()
         stack.extend(node.named_children)
@@ -1865,9 +2132,38 @@ def _java_http_clients(root, source, external_constants=None):
                 if child.type == 'variable_declarator':
                     name = child.child_by_field_name('name')
                     if name:
-                        names[kind].add(_text(name, source))
+                        client_name = _text(name, source)
+                        names[kind].add(client_name)
+                        value = child.child_by_field_name('value')
+                        if kind in {'WebClient', 'RestClient', 'RestTemplate'} and value is not None:
+                            invocations = [item for item in _walk_nodes(value) if item.type == 'method_invocation']
+                            base_methods = ({'baseUrl', 'baseUri'} if kind in {'WebClient', 'RestClient'}
+                                            else {'rootUri'})
+                            base_calls = [item for item in invocations
+                                          if _text(item.child_by_field_name('name'), source) in base_methods]
+                            if len(base_calls) == 1:
+                                args = base_calls[0].child_by_field_name('arguments')
+                                values = args.named_children if args else []
+                                base = _resolve_url(values[0], source, {}, constants=external_constants)[0] if len(values) == 1 else None
+                                if client_name in client_bases:
+                                    client_base_conflicts.add(client_name)
+                                client_bases[client_name] = base
+                            elif not base_calls:
+                                creates = [item for item in invocations
+                                           if _text(item.child_by_field_name('name'), source) == 'create'
+                                           and _text(item.child_by_field_name('object'), source).split('.')[-1] == kind]
+                                if len(creates) == 1:
+                                    args = creates[0].child_by_field_name('arguments')
+                                    values = args.named_children if args else []
+                                    if values:
+                                        base = _resolve_url(values[0], source, {}, constants=external_constants)[0] if len(values) == 1 else None
+                                        if client_name in client_bases:
+                                            client_base_conflicts.add(client_name)
+                                        client_bases[client_name] = base
     names['OkHttpRequests'] = {key: value for key, value in request_candidates.items() if key not in request_conflicts}
     names['JdkHttpRequests'] = names['OkHttpRequests']
+    names['ClientBases'] = {key: (None if key in client_base_conflicts else value)
+                            for key, value in client_bases.items()}
     return names
 
 
@@ -1968,8 +2264,9 @@ def _java_okhttp_call(node, source, bindings):
             'note': '; '.join(filter(None, (record.get('note'), 'OkHttp request is statically constructed; destination is not verified')))}
 
 
-def _kotlin_okhttp_clients(root, source):
+def _kotlin_okhttp_clients(root, source, external_constants=None):
     clients, requests, duplicates = set(), {}, set()
+    ktor_bases, ktor_duplicates = {}, set()
     for node in _walk_nodes(root):
         if node.type == 'value_parameter':
             name = node.child_by_field_name('name')
@@ -1987,12 +2284,32 @@ def _kotlin_okhttp_clients(root, source):
             continue
         if _kotlin_call_name(initializer, source) == 'OkHttpClient':
             clients.add(name)
+        ktor_constructors = [item for item in _walk_nodes(initializer) if item.type == 'call_expression'
+                             and _kotlin_call_name(item, source) == 'HttpClient']
+        if ktor_constructors:
+            default_requests = [item for item in _walk_nodes(initializer) if item.type == 'call_expression'
+                                and _kotlin_call_name(item, source) == 'defaultRequest']
+            if default_requests:
+                url_calls = [item for item in _walk_nodes(default_requests[0]) if item.type == 'call_expression'
+                             and _kotlin_call_name(item, source) == 'url']
+                base = None
+                if len(url_calls) == 1:
+                    args = _kotlin_call_arguments(url_calls[0])
+                    values = args.named_children if args else []
+                    value = values[0].named_children[-1] if len(values) == 1 and values[0].named_children else (values[0] if len(values) == 1 else None)
+                    base, _ = _resolve_url(value, source, {}, constants=external_constants)
+                if name in ktor_bases:
+                    ktor_duplicates.add(name)
+                ktor_bases[name] = base
         record = _kotlin_okhttp_builder(initializer, source)
         if record is not None:
             if name in requests:
                 duplicates.add(name)
             requests[name] = record
-    return {'clients': clients, 'requests': {name: value for name, value in requests.items() if name not in duplicates}}
+    for name in ktor_duplicates:
+        ktor_bases.pop(name, None)
+    return {'clients': clients, 'requests': {name: value for name, value in requests.items() if name not in duplicates},
+            'ktor_client_bases': ktor_bases}
 
 
 def _kotlin_call_name(node, source):
@@ -2173,9 +2490,11 @@ def _csharp_declarative_request(node, source):
     return results or None
 
 
-def _php_http_clients(root, source):
+def _php_http_clients(root, source, external_constants=None):
     types = {r'GuzzleHttp\Client', r'\GuzzleHttp\Client', r'GuzzleHttp\ClientInterface', r'\GuzzleHttp\ClientInterface'}
-    nodes, stack, names = [], [root], set()
+    request_types = {r'GuzzleHttp\Psr7\Request', r'Nyholm\Psr7\Request',
+                     r'Laminas\Diactoros\Request', r'Slim\Psr7\Request'}
+    nodes, stack, names, bases, unknown_bases = [], [root], set(), {}, set()
     while stack:
         node = stack.pop()
         stack.extend(node.named_children)
@@ -2187,6 +2506,12 @@ def _php_http_clients(root, source):
             match = re.fullmatch(r'use\s+\\?Symfony\\Contracts\\HttpClient\\HttpClientInterface(?:\s+as\s+(\w+))?\s*;', _text(node, source), re.IGNORECASE)
             if match:
                 types.add(match.group(1) or 'HttpClientInterface')
+            match = re.fullmatch(r'use\s+\\?Psr\\Http\\Client\\ClientInterface(?:\s+as\s+(\w+))?\s*;', _text(node, source), re.IGNORECASE)
+            if match:
+                types.add(match.group(1) or 'ClientInterface')
+            match = re.fullmatch(r'use\s+\\?(GuzzleHttp\\Psr7\\Request|Nyholm\\Psr7\\Request|Laminas\\Diactoros\\Request|Slim\\Psr7\\Request)(?:\s+as\s+(\w+))?\s*;', _text(node, source), re.IGNORECASE)
+            if match:
+                request_types.add(match.group(2) or match.group(1))
     for node in nodes:
         if node.type == 'simple_parameter':
             typ, name = node.child_by_field_name('type'), node.child_by_field_name('name')
@@ -2194,10 +2519,37 @@ def _php_http_clients(root, source):
                 names.add(_text(name, source))
         elif node.type == 'assignment_expression':
             name, value = node.child_by_field_name('left'), node.child_by_field_name('right')
-            if name and name.type == 'variable_name' and value and value.type == 'object_creation_expression' and value.named_children:
-                if _text(value.named_children[0], source) in types:
-                    names.add(_text(name, source))
-    return names
+            if not name or name.type != 'variable_name' or value is None:
+                continue
+            client_name = _text(name, source)
+            if value.type == 'object_creation_expression' and value.named_children and _text(value.named_children[0], source) in types:
+                names.add(client_name)
+                args = next((child for child in value.named_children if child.type == 'arguments'), None)
+                options = args.named_children[0].named_children[0] if args and args.named_children and args.named_children[0].named_children else None
+                base_value = None
+                if options and options.type == 'array_creation_expression':
+                    for option in options.named_children:
+                        if option.type != 'array_element_initializer' or len(option.named_children) < 2:
+                            continue
+                        key, candidate = option.named_children[0], option.named_children[-1]
+                        if _literal(key, source) == 'base_uri':
+                            base_value = candidate
+                            break
+                if base_value is not None:
+                    bases[client_name] = _resolve_url(base_value, source, {}, constants=external_constants)[0]
+                    if bases[client_name] is None:
+                        unknown_bases.add(client_name)
+            elif value.type == 'scoped_call_expression' and _text(value.child_by_field_name('name'), source) == 'createForBaseUri':
+                scope = _text(value.child_by_field_name('scope'), source).rsplit('\\', 1)[-1]
+                if scope == 'HttpClient':
+                    names.add(client_name)
+                    args = value.child_by_field_name('arguments')
+                    base_value = args.named_children[0].named_children[-1] if args and args.named_children and args.named_children[0].named_children else None
+                    bases[client_name] = _resolve_url(base_value, source, {}, constants=external_constants)[0]
+                    if bases[client_name] is None:
+                        unknown_bases.add(client_name)
+    return {'php_clients': names, 'php_client_bases': bases, 'php_unknown_bases': unknown_bases,
+            'php_request_types': request_types}
 
 
 def _rust_http_clients(root, source):
@@ -2412,8 +2764,45 @@ def _walk_nodes(root):
         stack.extend(node.named_children)
 
 
+def _ruby_client_bindings(root, source, external_constants=None):
+    clients, conflicts, unknown_bases = {}, set(), set()
+    for node in _walk_nodes(root):
+        if node.type != 'assignment':
+            continue
+        name, value = node.child_by_field_name('left'), node.child_by_field_name('right')
+        if name is None or name.type != 'identifier' or value is None or value.type != 'call':
+            continue
+        if (_text(value.child_by_field_name('receiver'), source) != 'Faraday'
+                or _text(value.child_by_field_name('method'), source) != 'new'):
+            continue
+        client_name = _text(name, source)
+        args = value.child_by_field_name('arguments')
+        values = args.named_children if args else []
+        url_values = [item.child_by_field_name('value') for item in values
+                      if item.type == 'pair' and _text(item.child_by_field_name('key'), source).strip(':') == 'url']
+        if url_values:
+            base = _resolve_url(url_values[0], source, {}, constants=external_constants)[0] if len(url_values) == 1 else None
+            if base is None:
+                unknown_bases.add(client_name)
+        elif values and values[0].type != 'pair':
+            base = _resolve_url(values[0], source, {}, constants=external_constants)[0]
+            if base is None:
+                unknown_bases.add(client_name)
+        else:
+            base = ''
+        if client_name in clients:
+            conflicts.add(client_name)
+        clients[client_name] = base
+    for name in conflicts:
+        clients[name] = None
+        unknown_bases.add(name)
+    return {'faraday_clients': clients, 'faraday_unknown_bases': unknown_bases}
+
+
 def _extended_client(node, source, language, bindings, external_constants=None):
     method, arg, name = None, None, ''
+    client_base = None
+    unknown_client_base = False
     if language == 'rust' and node.type == 'call_expression':
         name = _text(node.child_by_field_name('function'), source)
         common_rust_client = re.fullmatch(r'(surf|isahc)::(get|post|put|patch|delete|head|options)(?:_async)?', name)
@@ -2491,6 +2880,10 @@ def _extended_client(node, source, language, bindings, external_constants=None):
             method, arg = method_text, options.get('url')
         elif receiver in {'RestClient', 'HTTP', 'Faraday', 'HTTParty'} and verb.lower() in {'get','post','put','patch','delete','head','options'}:
             method = verb.upper()
+        elif receiver in (bindings or {}).get('faraday_clients', {}) and verb.lower() in {'get','post','put','patch','delete','head','options'}:
+            method = verb.upper()
+            client_base = (bindings or {}).get('faraday_clients', {}).get(receiver)
+            unknown_client_base = receiver in (bindings or {}).get('faraday_unknown_bases', set())
         elif not receiver and verb.lower() in {'get','post','put','patch','delete','head','options'}:
             scope = node.parent
             while scope is not None and scope.type not in {'class', 'module'}:
@@ -2530,7 +2923,7 @@ def _extended_client(node, source, language, bindings, external_constants=None):
         arg = args.named_children[0] if args and args.named_children else None
     elif language == 'php' and node.type == 'member_call_expression':
         receiver, verb = _text(node.child_by_field_name('object'), source), _text(node.child_by_field_name('name'), source)
-        if receiver not in (bindings or set()) or verb.lower() not in {'get', 'post', 'put', 'patch', 'delete', 'head', 'request'}:
+        if receiver not in (bindings or {}).get('php_clients', set()) or verb.lower() not in {'get', 'post', 'put', 'patch', 'delete', 'head', 'request', 'sendrequest'}:
             return None
         args = node.child_by_field_name('arguments')
         values = args.named_children if args else []
@@ -2545,6 +2938,26 @@ def _extended_client(node, source, language, bindings, external_constants=None):
             method = verb.upper()
         arg = values[index] if len(values) > index else None
         name = receiver + '->' + verb
+        if verb.lower() == 'sendrequest':
+            request = arg.named_children[0] if arg and arg.type == 'argument' and arg.named_children else arg
+            if request is None or request.type != 'object_creation_expression' or not request.named_children:
+                return {'reason': 'dynamic or unsupported URL'}
+            if _text(request.named_children[0], source) not in (bindings or {}).get('php_request_types', set()):
+                return {'reason': 'dynamic or unsupported URL'}
+            request_args = next((child for child in request.named_children if child.type == 'arguments'), None)
+            request_values = request_args.named_children if request_args else []
+            request_values = [value.named_children[0] if value.type == 'argument' and value.named_children else value
+                              for value in request_values]
+            method_value = _literal(request_values[0], source) if request_values else None
+            if method_value is None or method_value.upper() not in _METHODS:
+                return {'reason': 'dynamic or unsupported method'}
+            method = method_value.upper()
+            arg = request_values[1] if len(request_values) > 1 else None
+            if arg is None:
+                return {'reason': 'dynamic or unsupported URL'}
+            name = receiver + '->sendRequest'
+        client_base = (bindings or {}).get('php_client_bases', {}).get(receiver)
+        unknown_client_base = receiver in (bindings or {}).get('php_unknown_bases', set())
     elif language == 'java' and node.type == 'method_invocation':
         okhttp = _java_okhttp_call(node, source, bindings)
         if okhttp is not None:
@@ -2599,6 +3012,9 @@ def _extended_client(node, source, language, bindings, external_constants=None):
                 if found_method == '?':
                     return {'reason': 'dynamic or unsupported method'}
                 method, name = found_method, base + '.' + found_method.lower()
+                configured_bases = (bindings or {}).get('ClientBases', {})
+                client_base = configured_bases.get(base)
+                unknown_client_base = base in configured_bases and client_base is None
                 args = node.child_by_field_name('arguments')
                 arg = args.named_children[0] if args and args.named_children else None
             else:
@@ -2618,11 +3034,19 @@ def _extended_client(node, source, language, bindings, external_constants=None):
             arg = values[0] if values else None
             name = receiver + '.' + verb
             raw, _ = _resolve_url(arg, source, {}, constants=external_constants)
+            rest_bases = (bindings or {}).get('ClientBases', {})
+            client_base = rest_bases.get(receiver.removeprefix('this.'))
+            if receiver.removeprefix('this.') in rest_bases and client_base is None:
+                return {'reason': 'dynamic or unsupported URL'}
+            if raw is not None and client_base and not re.match(r'^(?:[A-Za-z][A-Za-z0-9+.-]*:|//)', raw):
+                raw = client_base.rstrip('/') + '/' + raw.lstrip('/')
             location = _normalise_url(raw, True)
             if 'reason' in location:
                 return location
+            if client_base:
+                location['note'] = 'configured Spring client base URL is statically inferred; runtime binding is not verified'
             if location.get('note') != 'absolute URL origin not verified':
-                location['note'] = 'HTTP client binding or base URL is not statically verified'
+                location['note'] = location.get('note') or 'HTTP client binding or base URL is not statically verified'
             return {'method': method, 'client': name, **location}
         elif _text(node.child_by_field_name('name'), source) != 'build':
             return None
@@ -2738,6 +3162,12 @@ def _extended_client(node, source, language, bindings, external_constants=None):
         raw, _ = _resolve_url(arg, source, {}, constants=external_constants)
         if raw is None:
             raw = _literal(arg, source)
+        if match.group(1) in (bindings or {}).get('ktor_client_bases', {}):
+            base = (bindings or {})['ktor_client_bases'][match.group(1)]
+            if base is None and raw is not None and not re.match(r'^(?:[A-Za-z][A-Za-z0-9+.-]*:|//)', raw):
+                return {'reason': 'dynamic or unsupported URL'}
+            if base and raw is not None and not re.match(r'^(?:[A-Za-z][A-Za-z0-9+.-]*:|//)', raw):
+                raw = urljoin(base.rstrip('/') + '/', raw)
         location = _normalise_url(raw, True)
         return location if 'reason' in location else {'method': method, 'client': name, **location}
     elif language == 'swift' and node.type == 'call_expression':
@@ -2813,6 +3243,7 @@ def _extended_client(node, source, language, bindings, external_constants=None):
         return {'reason': 'HTTP method configured separately'}
     elif language == 'csharp' and node.type == 'invocation_expression':
         function = _text(node.child_by_field_name('function'), source)
+        function = re.sub(r'<[^<>]*>', '', function)
         if b'Flurl.Http' in source:
             member = node.child_by_field_name('function')
             method_node = member.child_by_field_name('name') if member else None
@@ -2851,7 +3282,11 @@ def _extended_client(node, source, language, bindings, external_constants=None):
                 return {'reason': 'dynamic or unsupported request object'}
             location = _normalise_url(_literal(record['url'], source), True)
             return location if 'reason' in location else {'method': record['method'], 'client': function, **location}
-        match = re.fullmatch(r'(?:this\.)?([A-Za-z_][\w]*)\.(GetAsync|GetStringAsync|GetByteArrayAsync|GetStreamAsync|PostAsync|PutAsync|PatchAsync|DeleteAsync|SendAsync|Send)', function)
+        match = re.fullmatch(
+            r'(?:this\.)?([A-Za-z_][\w]*)\.'
+            r'(GetAsync|GetStringAsync|GetByteArrayAsync|GetStreamAsync|GetFromJsonAsync|GetFromJsonAsAsyncEnumerable|'
+            r'PostAsync|PostAsJsonAsync|PutAsync|PutAsJsonAsync|PatchAsync|PatchAsJsonAsync|'
+            r'DeleteAsync|DeleteFromJsonAsync|SendAsync|Send)', function)
         if not match or match.group(1) not in (bindings or {}).get('http_clients', set()):
             return None
         name = function
@@ -2882,10 +3317,27 @@ def _extended_client(node, source, language, bindings, external_constants=None):
     raw, _inferred = _resolve_url(arg, source, {}, constants=external_constants)
     if raw is None:
         raw = _literal(arg, source)
+    if language == 'csharp':
+        client_base = (bindings or {}).get('http_client_bases', {}).get(match.group(1))
+        unknown_client_base = match.group(1) in (bindings or {}).get('http_client_base_unknown', set())
+    if unknown_client_base and raw is not None and not re.match(r'^(?:[A-Za-z][A-Za-z0-9+.-]*:|//)', raw):
+        return {'reason': 'dynamic or unsupported URL'}
+    if raw is not None and client_base and not re.match(r'^(?:[A-Za-z][A-Za-z0-9+.-]*:|//)', raw):
+        if language in {'java', 'ruby', 'php'}:
+            raw = client_base.rstrip('/') + '/' + raw.lstrip('/')
+        else:
+            raw = urljoin(client_base, raw)
     location = _normalise_url(raw, True)
     if 'reason' in location:
         return location
-    if location.get('note') != 'absolute URL origin not verified':
+    if client_base:
+        if language in {'java', 'ruby', 'php'}:
+            location['note'] = 'configured client base URL is statically inferred; runtime binding is not verified'
+            if language == 'php':
+                location['note'] = 'configured PHP client base URL is statically inferred; runtime binding is not verified'
+        else:
+            location['note'] = 'configured HttpClient BaseAddress is statically inferred; runtime binding is not verified'
+    elif location.get('note') != 'absolute URL origin not verified':
         location['note'] = 'HTTP client binding or base URL is not statically verified'
     return {'method': method, 'client': name, **location}
 
@@ -2929,6 +3381,7 @@ def _extract(node, source, language, bindings=None, wrappers=None, external_cons
     if not args:
         return None
     method, url_index, client_base, alias_inferred = None, 0, '', False
+    unknown_client_base = False
     arg_override = None
     wrapper_concat = False
     if language in {'javascript', 'typescript'}:
@@ -2941,12 +3394,35 @@ def _extract(node, source, language, bindings=None, wrappers=None, external_cons
             arg = args[0]
             name = 'undici.request'
             alias_inferred = True
+        elif name in (bindings or {}).get('__ofetch_clients__', set()):
+            if not args:
+                return {'reason': 'dynamic or unsupported URL'}
+            method = _method_option(args[1] if len(args) > 1 else None, source)
+            if method not in _METHODS:
+                return {'reason': 'dynamic or unsupported method'}
+            arg = args[0]
+            base = (bindings or {}).get(name, '')
+            raw, inferred = _resolve_url(arg, source, _class_fields(node), constants=external_constants)
+            if raw is None:
+                return {'reason': 'dynamic or unsupported URL'}
+            if base is None and not (raw.startswith('//') or re.match(r'^[A-Za-z][A-Za-z0-9+.-]*:', raw)):
+                return {'reason': 'dynamic or unsupported URL'}
+            inferred = inferred or base is not None
+            if base and not (raw.startswith('//') or re.match(r'^[A-Za-z][A-Za-z0-9+.-]*:', raw)):
+                raw = base.rstrip('/') + '/' + raw.lstrip('/')
+            location = _normalise_url(raw, inferred)
+            if 'reason' in location:
+                return location
+            if base is None:
+                location['note'] = 'HTTP client base URL not statically resolved'
+            return {'method': method, 'client': name, **location}
         elif name in (wrappers or {}):
             method, client_base = wrappers[name]
             alias_inferred = True
             wrapper_concat = True
-        elif name == 'fetch':
+        elif name == 'fetch' or name in (bindings or {}).get('__fetch_clients__', set()):
             method = _method_option(args[1] if len(args) > 1 else None, source)
+            alias_inferred = name != 'fetch'
         elif args[0].type == 'object' and (name == 'axios' or (name.endswith('.request') and name[:-8] in (bindings or {}))):
             method = _method_option(args[0], source)
             url = _object_value(args[0], source, 'url')
@@ -3026,6 +3502,8 @@ def _extract(node, source, language, bindings=None, wrappers=None, external_cons
             aliases = (bindings or {}).get('resty_aliases', set())
             if receiver not in (bindings or {}).get('resty_clients', set()) and not any(receiver == alias + '.New()' for alias in aliases):
                 return None
+            client_base = (bindings or {}).get('resty_base_urls', {}).get(receiver, '')
+            unknown_client_base = receiver in (bindings or {}).get('resty_unknown_bases', set())
             alias_inferred = True
             if operation == 'Execute':
                 method_value = _literal(args[0], source) if args else None
@@ -3072,13 +3550,16 @@ def _extract(node, source, language, bindings=None, wrappers=None, external_cons
         constants.update((bindings or {}).get('constants') or {})
     url_node = arg_override if arg_override is not None else args[url_index]
     raw, inferred = _resolve_url(url_node, source, _class_fields(node), constants=constants)
+    if language == 'go' and unknown_client_base and raw is not None and not re.match(
+            r'^(?:[A-Za-z][A-Za-z0-9+.-]*:|//)', raw):
+        return {'reason': 'dynamic or unsupported URL'}
     inferred = inferred or alias_inferred
     if raw is not None and client_base is None:
         inferred = True
     elif raw is not None and wrapper_concat:
         raw = client_base + raw
     elif raw is not None and client_base and not (raw.startswith('//') or re.match(r'^[A-Za-z][A-Za-z0-9+.-]*:', raw)):
-        raw = client_base.rstrip('/') + '/' + raw.lstrip('/')
+        raw = urljoin(client_base.rstrip('/') + '/', raw.lstrip('/')) if language == 'go' else client_base.rstrip('/') + '/' + raw.lstrip('/')
     location = _normalise_url(raw, inferred)
     if 'reason' in location:
         return location
@@ -4174,6 +4655,458 @@ def _swift_cross_file_wrappers(repo, source_files, external_constants):
     return calls_by_file, suppressed_offsets, suppressed_sites, unresolved_by_file
 
 
+def _csharp_cross_file_wrappers(repo, source_files, external_constants):
+    """Resolve imported C# static helpers that forward URLs to typed HttpClient methods."""
+    files = {path.relative_to(repo).as_posix(): path for path in source_files if path.suffix.lower() == '.cs'}
+    sources, definitions, owners, conflicts, suppressed_offsets = {}, {}, {}, set(), {}
+    for rel, path in files.items():
+        try:
+            data = read_bytes_or_none(path) if path.stat().st_size <= _MAX_BYTES else None
+        except OSError:
+            data = None
+        if data is None:
+            continue
+        tree = Parser(_LANGUAGES['.cs'][1]).parse(data)
+        if tree.root_node.has_error:
+            continue
+        text = data.decode('utf-8', 'replace')
+        namespace_match = re.search(r'(?m)^\s*namespace\s+([A-Za-z_][\w.]*)\s*[;{]', text)
+        namespace = namespace_match.group(1) if namespace_match else ''
+        sources[rel] = (data, tree)
+        for method_node in (n for n in _walk_nodes(tree.root_node) if n.type == 'method_declaration'):
+            name_node = method_node.child_by_field_name('name')
+            params = method_node.child_by_field_name('parameters')
+            body = method_node.child_by_field_name('body')
+            class_node = method_node.parent.parent if method_node.parent and method_node.parent.parent else None
+            class_name_node = class_node.child_by_field_name('name') if class_node and class_node.type == 'class_declaration' else None
+            if name_node is None or params is None or body is None or class_name_node is None:
+                continue
+            http_params, url_params = set(), {}
+            for param_index, param in enumerate(params.named_children):
+                name = param.child_by_field_name('name')
+                typ = param.child_by_field_name('type')
+                if name is None or typ is None:
+                    continue
+                parameter, type_name = _text(name, data), _text(typ, data).split('.')[-1]
+                if type_name == 'HttpClient':
+                    http_params.add(parameter)
+                elif type_name in {'string', 'String', 'Uri'}:
+                    url_params[parameter] = param_index
+            if not http_params or not url_params:
+                continue
+            found, pending = [], [body]
+            while pending:
+                node = pending.pop()
+                if node is not body and node.type in {'method_declaration', 'local_function_statement', 'lambda_expression'}:
+                    continue
+                pending.extend(node.named_children)
+                if node.type != 'invocation_expression':
+                    continue
+                function = node.child_by_field_name('function')
+                if function is None or function.type != 'member_access_expression':
+                    continue
+                receiver = function.child_by_field_name('expression')
+                method = function.child_by_field_name('name')
+                if receiver is None or method is None or _text(receiver, data) not in http_params:
+                    continue
+                verb_match = re.fullmatch(r'(Get|Post|Put|Patch|Delete|Head|Options)(?:Async|FromJsonAsync|AsJsonAsync|FromJsonAsAsyncEnumerable)', _text(method, data))
+                if not verb_match:
+                    verb_match = re.fullmatch(r'(Get|Post|Put|Patch|Delete|Head|Options)Async', _text(method, data))
+                if not verb_match:
+                    continue
+                args = node.child_by_field_name('arguments')
+                values = args.named_children if args else []
+                values = [value.named_children[-1] if value.named_children else value for value in values]
+                target_index = next((url_params[_text(value, data)] for value in values
+                                     if value.type == 'identifier' and _text(value, data) in url_params), None)
+                if target_index is not None:
+                    found.append((verb_match.group(1).upper(), target_index, node.start_byte))
+            if len(found) != 1:
+                continue
+            class_name = _text(class_name_node, data)
+            fqn = f'{namespace}.{class_name}.{_text(name_node, data)}'.strip('.')
+            if fqn in conflicts:
+                continue
+            if fqn in definitions:
+                old_owner = owners.pop(fqn, None)
+                if old_owner:
+                    suppressed_offsets.get(old_owner, set()).discard(definitions[fqn][2])
+                definitions.pop(fqn, None)
+                conflicts.add(fqn)
+                continue
+            definitions[fqn] = (found[0][0], found[0][1], found[0][2])
+            owners[fqn] = rel
+            suppressed_offsets.setdefault(rel, set()).add(found[0][2])
+
+    calls_by_file, suppressed_sites, unresolved_by_file = {}, {}, {}
+    for rel, (data, tree) in sources.items():
+        text = data.decode('utf-8', 'replace')
+        imports = {}
+        for match in re.finditer(r'(?m)^\s*using\s+(?:(static)\s+)?(?:(\w+)\s*=\s*)?([A-Za-z_][\w.]*)\s*;', text):
+            is_static, alias, imported = match.groups()
+            for fqn, record in definitions.items():
+                if is_static and fqn.startswith(imported + '.'):
+                    imports[fqn[len(imported) + 1:]] = (fqn, record)
+                elif alias and fqn.startswith(imported + '.'):
+                    imports[f'{alias}.{fqn.rsplit(".", 1)[-1]}'] = (fqn, record)
+                elif not is_static and not alias:
+                    namespace, _, rest = fqn.rpartition('.')
+                    if namespace == imported:
+                        parts = fqn.split('.')
+                        if len(parts) >= 3:
+                            imports['.'.join(parts[-2:])] = (fqn, record)
+        if not imports:
+            continue
+        out, unresolved, suppressed = [], [], set()
+        for node in _walk_nodes(tree.root_node):
+            if node.type != 'invocation_expression':
+                continue
+            function = node.child_by_field_name('function')
+            key = _text(function, data) if function is not None else ''
+            record_entry = imports.get(key)
+            if record_entry is None and function is not None and function.type == 'member_access_expression':
+                record_entry = imports.get(_text(function.child_by_field_name('name'), data))
+            if record_entry is None:
+                continue
+            fqn, (method, arg_index, _) = record_entry
+            args = node.child_by_field_name('arguments')
+            values = args.named_children if args else []
+            target = values[arg_index] if len(values) > arg_index else None
+            if target is not None and target.type == 'argument' and target.named_children:
+                target = target.named_children[-1]
+            line, column = node.start_point.row + 1, node.start_point.column + 1
+            suppressed.add((rel, line, column))
+            raw, _ = _resolve_url(target, data, {}, constants=external_constants.get(rel, {}))
+            location = _normalise_url(raw, True)
+            if 'reason' in location:
+                unresolved.append({'file': rel, 'line': line, 'column': column,
+                                   'reason': 'dynamic or unsupported URL', 'client': f'{key} (local HTTP wrapper)'})
+                continue
+            out.append({'method': method, 'path': location['path'], 'client': f'{key} (local HTTP wrapper)',
+                        'file': rel, 'line': line, 'column': column, 'symbol': None,
+                        'evidence_type': 'static', 'source': 'tree-sitter', 'confidence': 'inferred',
+                        'note': 'local C# HTTP wrapper and call-site URL are statically matched'})
+        if out: calls_by_file[rel] = out
+        if unresolved: unresolved_by_file[rel] = unresolved
+        if suppressed: suppressed_sites[rel] = suppressed
+    return calls_by_file, suppressed_offsets, suppressed_sites, unresolved_by_file
+
+
+def _cpp_cross_file_wrappers(repo, source_files, external_constants):
+    """Resolve local C++ wrappers around cpp-httplib and CPR calls."""
+    suffixes = {'.h', '.hpp', '.hh', '.hxx', '.cpp', '.cc', '.cxx'}
+    files = {path.relative_to(repo).as_posix(): path for path in source_files if path.suffix.lower() in suffixes}
+    sources, definitions, owners, conflicts, suppressed_offsets = {}, {}, {}, set(), {}
+    for rel, path in files.items():
+        try:
+            data = read_bytes_or_none(path) if path.stat().st_size <= _MAX_BYTES else None
+        except OSError:
+            data = None
+        if data is None:
+            continue
+        tree = Parser(_LANGUAGES[path.suffix.lower()][1]).parse(data)
+        if tree.root_node.has_error:
+            continue
+        sources[rel] = (data, tree)
+        namespace_ranges = []
+
+        def collect_namespaces(node, scopes=()):
+            if node.type == 'namespace_definition':
+                name = node.child_by_field_name('name')
+                body = node.child_by_field_name('body')
+                if name is not None and body is not None:
+                    nested = (*scopes, _text(name, data))
+                    namespace_ranges.append((body.start_byte, body.end_byte, nested))
+                    collect_namespaces(body, nested)
+                return
+            for child in node.named_children:
+                collect_namespaces(child, scopes)
+
+        collect_namespaces(tree.root_node)
+        for function in (n for n in _walk_nodes(tree.root_node) if n.type == 'function_definition'):
+            declarator = function.child_by_field_name('declarator')
+            body = function.child_by_field_name('body')
+            function_declarator = next((n for n in _walk_nodes(declarator) if n.type == 'function_declarator'), None) if declarator else None
+            parameters = function_declarator.child_by_field_name('parameters') if function_declarator else None
+            name_node = function_declarator.child_by_field_name('declarator') if function_declarator else None
+            if name_node is None or parameters is None or body is None:
+                continue
+            client_params, url_params = set(), set()
+            for parameter in parameters.named_children:
+                if parameter.type != 'parameter_declaration':
+                    continue
+                declarator_node = parameter.child_by_field_name('declarator')
+                type_node = parameter.child_by_field_name('type')
+                if declarator_node is None or type_node is None:
+                    continue
+                param_name = next((n for n in _walk_nodes(declarator_node) if n.type == 'identifier'), None)
+                if param_name is None:
+                    continue
+                pname, ptype = _text(param_name, data), _text(type_node, data)
+                if 'httplib::Client' in ptype:
+                    client_params.add(pname)
+                if 'string' in ptype or 'char' in ptype:
+                    url_params.add(pname)
+            if not url_params:
+                continue
+            found, pending = [], [body]
+            while pending:
+                node = pending.pop()
+                if node is not body and node.type in {'function_definition', 'lambda_expression'}:
+                    continue
+                pending.extend(node.named_children)
+                if node.type != 'call_expression':
+                    continue
+                callee = node.child_by_field_name('function')
+                args = node.child_by_field_name('arguments')
+                values = args.named_children if args else []
+                function_name = _text(callee, data) if callee is not None else ''
+                if callee is not None and callee.type == 'field_expression':
+                    receiver = callee.child_by_field_name('argument') or callee.child_by_field_name('value')
+                    verb_node = callee.child_by_field_name('field')
+                    verb = _text(verb_node, data) if verb_node else ''
+                    if receiver is not None and _text(receiver, data) in client_params and verb in {
+                        'Get', 'Post', 'Put', 'Patch', 'Delete', 'Head', 'Options'} and values:
+                        target = values[0]
+                        if target.type == 'identifier' and _text(target, data) in url_params:
+                            found.append((verb.upper(), next(
+                                i for i, parameter in enumerate(parameters.named_children)
+                                if any(n.type == 'identifier' and _text(n, data) == _text(target, data)
+                                       for n in _walk_nodes(parameter))), node.start_byte))
+                    continue
+                if function_name.startswith('cpr::') and function_name.removeprefix('cpr::').capitalize() in {
+                    'Get', 'Post', 'Put', 'Patch', 'Delete', 'Head', 'Options'} and values:
+                    verb = function_name.rsplit('::', 1)[-1].upper()
+                    nested = values[0]
+                    nested_function = _text(nested.child_by_field_name('function'), data) if nested.type == 'call_expression' else ''
+                    nested_args = nested.child_by_field_name('arguments') if nested.type == 'call_expression' else None
+                    nested_values = nested_args.named_children if nested_args else []
+                    if nested_function == 'cpr::Url' and nested_values and nested_values[0].type == 'identifier':
+                        url_name = _text(nested_values[0], data)
+                        if url_name in url_params:
+                            found.append((verb, next(i for i, parameter in enumerate(parameters.named_children)
+                                                     if any(n.type == 'identifier' and _text(n, data) == url_name
+                                                            for n in _walk_nodes(parameter))), node.start_byte))
+            if len(found) != 1:
+                continue
+            offset = function.start_byte
+            scopes = [scope for start, end, scope in namespace_ranges if start <= offset < end]
+            namespace = max(scopes, key=len) if scopes else ()
+            fqn = '::'.join((*namespace, _text(name_node, data)))
+            if fqn in conflicts:
+                continue
+            if fqn in definitions:
+                old_owner = owners.pop(fqn, None)
+                if old_owner:
+                    suppressed_offsets.get(old_owner, set()).discard(definitions[fqn][2])
+                definitions.pop(fqn, None)
+                conflicts.add(fqn)
+                continue
+            definitions[fqn] = (found[0][0], found[0][1], found[0][2])
+            owners[fqn] = rel
+            suppressed_offsets.setdefault(rel, set()).add(found[0][2])
+
+    calls_by_file, suppressed_sites, unresolved_by_file = {}, {}, {}
+    for rel, (data, tree) in sources.items():
+        text = data.decode('utf-8', 'replace')
+        imported = {}
+        for match in re.finditer(r'(?m)^\s*#\s*include\s*["<]([^">]+)[">]', text):
+            reference = match.group(1)
+            candidates = [(Path(rel).parent / reference).as_posix(), reference]
+            target_file = next((candidate for candidate in candidates if candidate in files), None)
+            if target_file is None:
+                continue
+            for fqn, record in definitions.items():
+                if owners.get(fqn) == target_file:
+                    imported[fqn] = record
+                    if '::' not in fqn:
+                        imported[fqn] = record
+        for match in re.finditer(r'(?m)^\s*using\s+namespace\s+([\w:]+)\s*;', text):
+            namespace = match.group(1)
+            for fqn, record in definitions.items():
+                if fqn.startswith(namespace + '::'):
+                    imported[fqn[len(namespace) + 2:]] = record
+        for match in re.finditer(r'(?m)^\s*using\s+([\w:]+)\s*;', text):
+            qualified = match.group(1)
+            if qualified in definitions:
+                imported[qualified.rsplit('::', 1)[-1]] = definitions[qualified]
+        if not imported:
+            continue
+        out, unresolved, suppressed = [], [], set()
+        for node in _walk_nodes(tree.root_node):
+            if node.type != 'call_expression':
+                continue
+            function = node.child_by_field_name('function')
+            key = _text(function, data) if function is not None else ''
+            record = imported.get(key)
+            if record is None:
+                continue
+            args = node.child_by_field_name('arguments')
+            values = args.named_children if args else []
+            target = values[record[1]] if len(values) > record[1] else None
+            line, column = node.start_point.row + 1, node.start_point.column + 1
+            suppressed.add((rel, line, column))
+            raw, _ = _resolve_url(target, data, {}, constants=external_constants.get(rel, {}))
+            location = _normalise_url(raw, True)
+            if 'reason' in location:
+                unresolved.append({'file': rel, 'line': line, 'column': column,
+                                   'reason': 'dynamic or unsupported URL', 'client': f'{key} (local HTTP wrapper)'})
+                continue
+            out.append({'method': record[0], 'path': location['path'], 'client': f'{key} (local HTTP wrapper)',
+                        'file': rel, 'line': line, 'column': column, 'symbol': None,
+                        'evidence_type': 'static', 'source': 'tree-sitter', 'confidence': 'inferred',
+                        'note': 'local C++ HTTP wrapper and call-site URL are statically matched'})
+        if out: calls_by_file[rel] = out
+        if unresolved: unresolved_by_file[rel] = unresolved
+        if suppressed: suppressed_sites[rel] = suppressed
+    return calls_by_file, suppressed_offsets, suppressed_sites, unresolved_by_file
+
+
+def _c_cross_file_wrappers(repo, source_files, external_constants):
+    """Resolve included C helpers that configure a libcurl URL and method."""
+    suffixes = {'.h', '.hh', '.hpp', '.hxx', '.c'}
+    files = {path.relative_to(repo).as_posix(): path for path in source_files
+             if path.suffix.lower() in suffixes}
+    sources, definitions, owners, conflicts, suppressed_offsets = {}, {}, {}, set(), {}
+    method_options = {
+        'CURLOPT_HTTPGET': ('GET', r'1(?:[uUlL]*)'),
+        'CURLOPT_POST': ('POST', r'1(?:[uUlL]*)'),
+        'CURLOPT_UPLOAD': ('PUT', r'1(?:[uUlL]*)'),
+        'CURLOPT_NOBODY': ('HEAD', r'1(?:[uUlL]*)'),
+        'CURLOPT_CUSTOMREQUEST': (None, None),
+        'CURLOPT_POSTFIELDS': ('POST', None),
+        'CURLOPT_MIMEPOST': ('POST', None),
+        'CURLOPT_HTTPPOST': ('POST', None),
+    }
+    for rel, path in files.items():
+        try:
+            data = read_bytes_or_none(path) if path.stat().st_size <= _MAX_BYTES else None
+        except OSError:
+            data = None
+        if data is None:
+            continue
+        tree = Parser(_LANGUAGES[path.suffix.lower()][1]).parse(data)
+        if tree.root_node.has_error:
+            continue
+        sources[rel] = (data, tree)
+        for function in (n for n in _walk_nodes(tree.root_node) if n.type == 'function_definition'):
+            declarator = function.child_by_field_name('declarator')
+            body = function.child_by_field_name('body')
+            function_declarator = next((n for n in _walk_nodes(declarator)
+                                        if n.type == 'function_declarator'), None) if declarator else None
+            parameters = function_declarator.child_by_field_name('parameters') if function_declarator else None
+            name_node = function_declarator.child_by_field_name('declarator') if function_declarator else None
+            if not name_node or name_node.type != 'identifier' or not parameters or not body:
+                continue
+            client_params, url_params = set(), set()
+            for parameter in parameters.named_children:
+                if parameter.type != 'parameter_declaration':
+                    continue
+                type_node = parameter.child_by_field_name('type')
+                declarator_node = parameter.child_by_field_name('declarator')
+                param_name = next((n for n in _walk_nodes(declarator_node) if n.type == 'identifier'), None) if declarator_node else None
+                if type_node is None or param_name is None:
+                    continue
+                ptype, pname = _text(type_node, data), _text(param_name, data)
+                if re.search(r'\bCURL\b', ptype):
+                    client_params.add(pname)
+                if re.search(r'\b(?:char|URL)\b', ptype):
+                    url_params.add(pname)
+            if not client_params or not url_params:
+                continue
+            urls, methods, unknown_method, pending = [], set(), False, [body]
+            while pending:
+                node = pending.pop()
+                if node is not body and node.type in {'function_definition', 'lambda_expression'}:
+                    continue
+                pending.extend(node.named_children)
+                if node.type != 'call_expression' or _text(node.child_by_field_name('function'), data) != 'curl_easy_setopt':
+                    continue
+                arguments = node.child_by_field_name('arguments')
+                values = arguments.named_children if arguments else []
+                if len(values) < 3 or values[0].type != 'identifier' or _text(values[0], data) not in client_params:
+                    continue
+                option, value = _text(values[1], data), values[2]
+                if option == 'CURLOPT_URL' and value.type == 'identifier' and _text(value, data) in url_params:
+                    index = next((i for i, parameter in enumerate(parameters.named_children)
+                                  if any(n.type == 'identifier' and _text(n, data) == _text(value, data)
+                                         for n in _walk_nodes(parameter))), None)
+                    if index is not None:
+                        urls.append((index, node.start_byte))
+                elif option in method_options:
+                    method, expected = method_options[option]
+                    if expected is None and method is not None:
+                        methods.add(method)
+                    elif option == 'CURLOPT_CUSTOMREQUEST':
+                        method = _literal(value, data)
+                        method = method.upper() if method and method.upper() in _METHODS else None
+                    elif not re.fullmatch(expected, _text(value, data)):
+                        method = None
+                    if method:
+                        methods.add(method)
+                    elif option != 'CURLOPT_CUSTOMREQUEST' and expected is not None:
+                        unknown_method = True
+            if len(urls) != 1 or len(methods) != 1 or unknown_method:
+                continue
+            fqn = _text(name_node, data)
+            if fqn in conflicts:
+                continue
+            if fqn in definitions:
+                previous = owners.pop(fqn, None)
+                if previous:
+                    suppressed_offsets.get(previous, set()).discard(definitions[fqn][2])
+                definitions.pop(fqn, None)
+                conflicts.add(fqn)
+                continue
+            definitions[fqn] = (next(iter(methods)), urls[0][0], urls[0][1])
+            owners[fqn] = rel
+            suppressed_offsets.setdefault(rel, set()).add(urls[0][1])
+
+    calls_by_file, suppressed_sites, unresolved_by_file = {}, {}, {}
+    for rel, (data, tree) in sources.items():
+        imported = {}
+        source_text = data.decode('utf-8', 'replace')
+        for match in re.finditer(r'(?m)^\s*#\s*include\s*["<]([^">]+)[">]', source_text):
+            reference = match.group(1)
+            target = next((candidate for candidate in ((Path(rel).parent / reference).as_posix(), reference)
+                           if candidate in files), None)
+            if target:
+                imported.update({name: record for name, record in definitions.items() if owners.get(name) == target})
+        if not imported:
+            continue
+        calls, unresolved, suppressed = [], [], set()
+        for node in _walk_nodes(tree.root_node):
+            if node.type != 'call_expression':
+                continue
+            function = node.child_by_field_name('function')
+            key = _text(function, data) if function else ''
+            record = imported.get(key)
+            if record is None:
+                continue
+            arguments = node.child_by_field_name('arguments')
+            values = arguments.named_children if arguments else []
+            target = values[record[1]] if len(values) > record[1] else None
+            line, column = node.start_point.row + 1, node.start_point.column + 1
+            suppressed.add((rel, line, column))
+            raw, _ = _resolve_url(target, data, {}, constants=external_constants.get(rel, {}))
+            location = _normalise_url(raw, True)
+            if 'reason' in location:
+                unresolved.append({'file': rel, 'line': line, 'column': column,
+                                   'reason': 'dynamic or unsupported URL', 'client': f'{key} (local HTTP wrapper)'})
+                continue
+            calls.append({'method': record[0], 'path': location['path'], 'client': f'{key} (local HTTP wrapper)',
+                          'file': rel, 'line': line, 'column': column, 'symbol': None,
+                          'evidence_type': 'static', 'source': 'tree-sitter', 'confidence': 'inferred',
+                          'note': 'local C libcurl wrapper and call-site URL are statically matched'})
+        if calls:
+            calls_by_file[rel] = calls
+        if unresolved:
+            unresolved_by_file[rel] = unresolved
+        if suppressed:
+            suppressed_sites[rel] = suppressed
+    return calls_by_file, suppressed_offsets, suppressed_sites, unresolved_by_file
+
+
 def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
     calls, websocket_calls, skipped, exclusions, unresolved = [], [], [], {}, []
     source_files = list(_iter_source_files(repo_path, ignored_paths))
@@ -4193,6 +5126,12 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
     cross_php_calls, cross_php_suppressed, cross_php_suppressed_sites, cross_php_unresolved = _php_cross_file_wrappers(
         repo_path, source_files, cross_file_constants)
     cross_swift_calls, cross_swift_suppressed, cross_swift_suppressed_sites, cross_swift_unresolved = _swift_cross_file_wrappers(
+        repo_path, source_files, cross_file_constants)
+    cross_csharp_calls, cross_csharp_suppressed, cross_csharp_suppressed_sites, cross_csharp_unresolved = _csharp_cross_file_wrappers(
+        repo_path, source_files, cross_file_constants)
+    cross_cpp_calls, cross_cpp_suppressed, cross_cpp_suppressed_sites, cross_cpp_unresolved = _cpp_cross_file_wrappers(
+        repo_path, source_files, cross_file_constants)
+    cross_c_calls, cross_c_suppressed, cross_c_suppressed_sites, cross_c_unresolved = _c_cross_file_wrappers(
         repo_path, source_files, cross_file_constants)
     for path in source_files:
         entry = _LANGUAGES.get(path.suffix)
@@ -4225,12 +5164,24 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
         unresolved.extend(cross_php_unresolved.get(rel, ()))
         calls.extend(cross_swift_calls.get(rel, ()))
         unresolved.extend(cross_swift_unresolved.get(rel, ()))
+        calls.extend(cross_csharp_calls.get(rel, ()))
+        unresolved.extend(cross_csharp_unresolved.get(rel, ()))
+        calls.extend(cross_cpp_calls.get(rel, ()))
+        unresolved.extend(cross_cpp_unresolved.get(rel, ()))
+        calls.extend(cross_c_calls.get(rel, ()))
+        unresolved.extend(cross_c_unresolved.get(rel, ()))
         if path.suffix.lower() != '.html' and (entry is not None or text_language is not None):
             websocket_calls.extend(_extract_websocket_calls(source, rel))
         if text_language is not None and entry is None:
-            calls.extend(_text_http_calls(source, rel, text_language, cross_file_constants.get(rel)))
+            text_calls = _text_http_calls(source, rel, text_language, cross_file_constants.get(rel))
             if path.suffix.lower() == '.pl':
-                calls.extend(_text_http_calls(source, rel, 'prolog', cross_file_constants.get(rel)))
+                text_calls.extend(_text_http_calls(source, rel, 'prolog', cross_file_constants.get(rel)))
+            for item in text_calls:
+                if 'reason' in item:
+                    exclusions[item['reason']] = exclusions.get(item['reason'], 0) + 1
+                    unresolved.append({key: item[key] for key in ('file', 'line', 'column', 'symbol', 'reason')})
+                else:
+                    calls.append(item)
             continue
         if entry is None:
             text = source.decode('utf-8', 'replace')
@@ -4247,7 +5198,7 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
         # These grammars cannot yield our supported patterns without the
         # corresponding marker. Avoid parsing unrelated large source trees.
         markers = {'c': b'curl_easy_setopt', 'cpp': (b'curl_easy_setopt', b'httplib', b'cpr::'), 'rust': (b'reqwest', b'ureq', b'surf::', b'isahc::'),
-                   'php': (b'Http', b'GuzzleHttp'), 'csharp': (b'HttpClient', b'RestClient', b'RestRequest'), 'java': (b'HttpRequest', b'RestTemplate', b'WebClient', b'RestClient', b'FeignClient', b'retrofit', b'HttpExchange', b'web.service.annotation', b'OkHttpClient', b'okhttp3', b'org.apache.http', b'org.apache.hc'),
+                   'php': (b'Http', b'GuzzleHttp', b'Psr\\Http\\Client'), 'csharp': (b'HttpClient', b'RestClient', b'RestRequest'), 'java': (b'HttpRequest', b'RestTemplate', b'WebClient', b'RestClient', b'FeignClient', b'retrofit', b'HttpExchange', b'web.service.annotation', b'OkHttpClient', b'okhttp3', b'org.apache.http', b'org.apache.hc'),
                    'kotlin': (b'io.ktor.client', b'OkHttpClient', b'okhttp3'), 'swift': (b'URLSession', b'Alamofire'),
                    'ruby': (b'Net::HTTP', b'RestClient', b'HTTP.', b'Faraday', b'HTTParty'),
                    'csharp': (b'HttpClient', b'IHttpClientFactory', b'WebClient', b'RestClient', b'RestRequest', b'Flurl.Http', b'Refit', b'RestEase')}
@@ -4260,12 +5211,17 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
             skipped.append({'path': rel, 'reason': 'component template expressions not analyzed'})
         elif tree.root_node.has_error:
             skipped.append({'path': rel, 'reason': 'parse errors; partial results'})
-        bindings = None if is_component else _client_bindings(tree.root_node, source, external_constants) if language in {'javascript', 'typescript'} else _go_bindings(tree.root_node, source) if language == 'go' else _python_clients(tree.root_node, source) if language == 'python' else _csharp_clients(tree.root_node, source) if language == 'csharp' else _java_http_clients(tree.root_node, source, external_constants) if language == 'java' else _kotlin_okhttp_clients(tree.root_node, source) if language == 'kotlin' else _rust_http_clients(tree.root_node, source) if language == 'rust' else _php_http_clients(tree.root_node, source) if language == 'php' else ({'curl': _curl_configured_urls(tree.root_node, source), 'httplib_clients': _cpp_httplib_clients(tree.root_node, source)} if language == 'cpp' else _curl_configured_urls(tree.root_node, source)) if language in {'c', 'cpp'} else _swift_request_calls(tree.root_node, source) if language == 'swift' else None
+        bindings = None if is_component else _client_bindings(tree.root_node, source, external_constants) if language in {'javascript', 'typescript'} else _go_bindings(tree.root_node, source, external_constants) if language == 'go' else _python_clients(tree.root_node, source, external_constants) if language == 'python' else _csharp_clients(tree.root_node, source, external_constants) if language == 'csharp' else _java_http_clients(tree.root_node, source, external_constants) if language == 'java' else _kotlin_okhttp_clients(tree.root_node, source, external_constants) if language == 'kotlin' else _rust_http_clients(tree.root_node, source) if language == 'rust' else _php_http_clients(tree.root_node, source, external_constants) if language == 'php' else ({'curl': _curl_configured_urls(tree.root_node, source), 'httplib_clients': _cpp_httplib_clients(tree.root_node, source)} if language == 'cpp' else _curl_configured_urls(tree.root_node, source)) if language in {'c', 'cpp'} else _swift_request_calls(tree.root_node, source) if language == 'swift' else _ruby_client_bindings(tree.root_node, source, external_constants) if language == 'ruby' else None
         wrappers = _js_wrappers(tree.root_node, source, external_constants) if tree is not None and language in {'javascript', 'typescript'} else _python_wrappers(tree.root_node, source, bindings) if tree is not None and language == 'python' else None
         if language == 'python' and wrappers:
             wrappers.update(cross_python_wrappers.get(rel, {}))
         suppressed_wrapper_sites = set()
         if language == 'python' and wrappers:
+            for offset in wrappers.get('__suppressed_calls__', set()):
+                line = source.count(b'\n', 0, offset) + 1
+                line_start = source.rfind(b'\n', 0, offset) + 1
+                suppressed_wrapper_sites.add((rel, line, offset - line_start + 1))
+        if language in {'javascript', 'typescript'} and wrappers:
             for offset in wrappers.get('__suppressed_calls__', set()):
                 line = source.count(b'\n', 0, offset) + 1
                 line_start = source.rfind(b'\n', 0, offset) + 1
@@ -4310,6 +5266,21 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
                 line = source.count(b'\n', 0, offset) + 1
                 line_start = source.rfind(b'\n', 0, offset) + 1
                 suppressed_wrapper_sites.add((rel, line, offset - line_start + 1))
+        if language == 'csharp':
+            for offset in cross_csharp_suppressed.get(rel, set()):
+                line = source.count(b'\n', 0, offset) + 1
+                line_start = source.rfind(b'\n', 0, offset) + 1
+                suppressed_wrapper_sites.add((rel, line, offset - line_start + 1))
+        if language == 'cpp':
+            for offset in cross_cpp_suppressed.get(rel, set()):
+                line = source.count(b'\n', 0, offset) + 1
+                line_start = source.rfind(b'\n', 0, offset) + 1
+                suppressed_wrapper_sites.add((rel, line, offset - line_start + 1))
+        if language == 'c':
+            for offset in cross_c_suppressed.get(rel, set()):
+                line = source.count(b'\n', 0, offset) + 1
+                line_start = source.rfind(b'\n', 0, offset) + 1
+                suppressed_wrapper_sites.add((rel, line, offset - line_start + 1))
         suppressed_wrapper_sites.update(cross_js_suppressed_sites.get(rel, set()))
         suppressed_wrapper_sites.update(cross_go_suppressed_sites.get(rel, set()))
         suppressed_wrapper_sites.update(cross_rust_suppressed_sites.get(rel, set()))
@@ -4317,6 +5288,9 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
         suppressed_wrapper_sites.update(cross_ruby_suppressed_sites.get(rel, set()))
         suppressed_wrapper_sites.update(cross_php_suppressed_sites.get(rel, set()))
         suppressed_wrapper_sites.update(cross_swift_suppressed_sites.get(rel, set()))
+        suppressed_wrapper_sites.update(cross_csharp_suppressed_sites.get(rel, set()))
+        suppressed_wrapper_sites.update(cross_cpp_suppressed_sites.get(rel, set()))
+        suppressed_wrapper_sites.update(cross_c_suppressed_sites.get(rel, set()))
         stack = [] if is_component else [tree.root_node]
         while stack:
             node = stack.pop()
@@ -4337,6 +5311,12 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
                 continue
             if language == 'swift' and node.start_byte in cross_swift_suppressed.get(rel, set()):
                 continue
+            if language == 'csharp' and node.start_byte in cross_csharp_suppressed.get(rel, set()):
+                continue
+            if language == 'cpp' and node.start_byte in cross_cpp_suppressed.get(rel, set()):
+                continue
+            if language == 'c' and node.start_byte in cross_c_suppressed.get(rel, set()):
+                continue
             if language == 'python' and (rel, node.start_point.row + 1, node.start_point.column + 1) in suppressed_wrapper_sites:
                 continue
             if language == 'ruby' and (rel, node.start_point.row + 1, node.start_point.column + 1) in suppressed_wrapper_sites:
@@ -4345,7 +5325,15 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
                 continue
             if language == 'swift' and (rel, node.start_point.row + 1, node.start_point.column + 1) in suppressed_wrapper_sites:
                 continue
+            if language == 'csharp' and (rel, node.start_point.row + 1, node.start_point.column + 1) in suppressed_wrapper_sites:
+                continue
+            if language == 'cpp' and (rel, node.start_point.row + 1, node.start_point.column + 1) in suppressed_wrapper_sites:
+                continue
+            if language == 'c' and (rel, node.start_point.row + 1, node.start_point.column + 1) in suppressed_wrapper_sites:
+                continue
             if language == 'python' and wrappers and node.start_byte in wrappers.get('__suppressed_calls__', set()):
+                continue
+            if language in {'javascript', 'typescript'} and wrappers and node.start_byte in wrappers.get('__suppressed_calls__', set()):
                 continue
             extracted = (_java_declarative_request(node, source) if language == 'java' else _csharp_declarative_request(node, source)) if node.type == 'method_declaration' and language in {'java', 'csharp'} else _extended_client(node, source, language, bindings, external_constants) if language in {'ruby','rust','php','csharp','java','kotlin','swift','c','cpp'} else _extract(node, source, language, bindings, wrappers, external_constants)
             if not extracted:

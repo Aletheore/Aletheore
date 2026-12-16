@@ -1,0 +1,2 @@
+# name owner/repo commit
+realworld-react-redux gothinkster/react-redux-realworld-example-app ee72eba4056392c95a27bc48d385d3f54ba38a18
