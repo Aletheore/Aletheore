@@ -443,9 +443,11 @@ def test_javascript_environment_alias_and_destructuring_use_example_settings(tmp
     (tmp_path / '.env.example').write_text('VITE_API_BASE_URL=https://private.example/api\nAPI_ORIGIN=https://service.example/service\n')
     (tmp_path / 'client.ts').write_text('''import axios from 'axios';
 const env = import.meta.env;
+const envKey = 'VITE_API_BASE_URL';
 const api = axios.create({ baseURL: env.VITE_API_BASE_URL });
 api.get('users');
 fetch(`${env.VITE_API_BASE_URL}/users/2`);
+fetch(`${env[envKey]}/users/3`);
 const { API_ORIGIN: SERVICE_BASE } = process.env;
 fetch(`${SERVICE_BASE}/health`);
 ''')
@@ -454,11 +456,25 @@ fetch(`${SERVICE_BASE}/health`);
         ep('GET', '/service/health', 'api.py', 3),
     ]})
     assert {(call['method'], call['path']) for call in result['calls']} == {
-        ('GET', '/api/users'), ('GET', '/api/users/2'), ('GET', '/service/health'),
+        ('GET', '/api/users'), ('GET', '/api/users/2'), ('GET', '/api/users/3'), ('GET', '/service/health'),
     }
-    assert len(result['matches']) == 3
+    assert len(result['matches']) == 4
     assert 'private.example' not in str(result)
     assert 'service.example' not in str(result)
+
+
+def test_javascript_reassigned_or_dynamic_environment_aliases_remain_unresolved(tmp_path):
+    (tmp_path / '.env.example').write_text('VITE_API_BASE_URL=/api\n')
+    (tmp_path / 'client.ts').write_text('''let env = import.meta.env;
+env = loadRuntimeConfig();
+fetch(`${env.VITE_API_BASE_URL}/users`);
+const runtime = import.meta.env;
+const envKey = chooseKey();
+fetch(`${runtime[envKey]}/users`);
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [ep('GET', '/api/users', 'api.py', 1)]})
+    assert result['calls'] == []
+    assert len(result['coverage']['unresolved_calls']) == 2
 
 
 def test_javascript_runtime_computed_environment_key_stays_unresolved(tmp_path):

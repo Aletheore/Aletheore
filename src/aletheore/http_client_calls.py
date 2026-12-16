@@ -670,7 +670,7 @@ def _static_url_expression(expression, constants):
 
 
 def _configured_env_name(node, source):
-    text = _text(node, source).strip()
+    text = node.strip() if isinstance(node, str) else _text(node, source).strip()
     source_text = source.decode('utf-8', 'replace') if isinstance(source, (bytes, bytearray)) else source
     computed = re.fullmatch(r'(?:process\.env|import\.meta\.env)\[\s*([A-Za-z_$][\w$]*)\s*\]', text)
     if computed:
