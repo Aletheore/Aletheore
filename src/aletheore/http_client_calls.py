@@ -1523,9 +1523,9 @@ def _java_declarative_request(node, source):
     return results or None
 
 
-def _csharp_refit_request(node, source):
-    """Extract Refit attribute declarations as possible outgoing requests."""
-    if node.type != 'method_declaration' or b'Refit' not in source:
+def _csharp_declarative_request(node, source):
+    """Extract declarative Refit and RestEase interface requests."""
+    if node.type != 'method_declaration' or not any(marker in source for marker in (b'Refit', b'RestEase')):
         return None
     parent = node.parent
     while parent is not None and parent.type not in {'interface_declaration', 'class_declaration'}:
@@ -1548,8 +1548,9 @@ def _csharp_refit_request(node, source):
         if 'reason' in location:
             results.append(location)
         else:
-            results.append({'method': verb, 'client': 'Refit.' + match.group(1), **location,
-                            'note': 'declarative Refit interface; invocation and base URL are not verified'})
+            library = 'RestEase' if b'RestEase' in source and b'Refit' not in source else 'Refit'
+            results.append({'method': verb, 'client': library + '.' + match.group(1), **location,
+                            'note': f'declarative {library} interface; invocation and base URL are not verified'})
     return results or None
 
 
@@ -2551,7 +2552,7 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
                    'php': (b'Http', b'GuzzleHttp'), 'csharp': (b'HttpClient', b'RestClient', b'RestRequest'), 'java': (b'HttpRequest', b'RestTemplate', b'WebClient', b'RestClient', b'FeignClient', b'retrofit', b'HttpExchange', b'web.service.annotation', b'OkHttpClient', b'okhttp3', b'org.apache.http', b'org.apache.hc'),
                    'kotlin': (b'io.ktor.client', b'OkHttpClient', b'okhttp3'), 'swift': (b'URLSession', b'Alamofire'),
                    'ruby': (b'Net::HTTP', b'RestClient', b'HTTP.', b'Faraday', b'HTTParty'),
-                   'csharp': (b'HttpClient', b'IHttpClientFactory', b'WebClient', b'RestClient', b'RestRequest', b'Flurl.Http', b'Refit')}
+                   'csharp': (b'HttpClient', b'IHttpClientFactory', b'WebClient', b'RestClient', b'RestRequest', b'Flurl.Http', b'Refit', b'RestEase')}
         marker = markers.get(language)
         if marker and not any(part in source for part in (marker if isinstance(marker, tuple) else (marker,))):
             continue
@@ -2569,7 +2570,7 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
             stack.extend(reversed(node.named_children))
             if node.type not in {'call', 'call_expression', 'invocation_expression', 'scoped_call_expression', 'member_call_expression', 'method_invocation'} and not (language == 'kotlin' and node.type == 'binary_expression') and not (language in {'java', 'csharp'} and node.type == 'method_declaration'):
                 continue
-            extracted = (_java_declarative_request(node, source) if language == 'java' else _csharp_refit_request(node, source)) if node.type == 'method_declaration' and language in {'java', 'csharp'} else _extended_client(node, source, language, bindings, external_constants) if language in {'ruby','rust','php','csharp','java','kotlin','swift','c','cpp'} else _extract(node, source, language, bindings, wrappers, external_constants)
+            extracted = (_java_declarative_request(node, source) if language == 'java' else _csharp_declarative_request(node, source)) if node.type == 'method_declaration' and language in {'java', 'csharp'} else _extended_client(node, source, language, bindings, external_constants) if language in {'ruby','rust','php','csharp','java','kotlin','swift','c','cpp'} else _extract(node, source, language, bindings, wrappers, external_constants)
             if not extracted:
                 continue
             for record in extracted if isinstance(extracted, list) else [extracted]:

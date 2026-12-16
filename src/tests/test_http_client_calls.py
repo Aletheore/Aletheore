@@ -291,6 +291,25 @@ public interface IUsersApi {
     }
 
 
+def test_restease_declarative_interface_calls_match_routes(tmp_path):
+    (tmp_path / 'AccountsApi.cs').write_text('''using RestEase;
+using System.Threading.Tasks;
+public interface IAccountsApi {
+  [Get("/api/accounts/{id}")]
+  Task<Account> GetAccount(int id);
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/accounts/{id}', 'api.py', 1),
+    ]})
+    assert [(call['client'], call['method'], call['path']) for call in result['calls']] == [
+        ('RestEase.Get', 'GET', '/api/accounts/{id}'),
+    ]
+    assert [(link['method'], link['endpoint_path']) for link in result['matches']] == [
+        ('GET', '/api/accounts/{id}'),
+    ]
+
+
 def test_java_jdk_httpclient_sends_built_request_to_matching_route(tmp_path):
     (tmp_path / 'Client.java').write_text('''import java.net.URI;
 import java.net.http.HttpClient;
