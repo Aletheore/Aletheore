@@ -4319,22 +4319,43 @@ def _curl_configured_urls(root, source, external_constants=None):
 
 
 def _cpp_httplib_clients(root, source):
-    """Names declared as cpp-httplib clients; server instances stay separate."""
-    clients = set()
-    stack = [root]
-    while stack:
-        node = stack.pop()
-        stack.extend(node.named_children)
-        if node.type not in {'declaration', 'field_declaration'}:
-            continue
-        type_node = node.child_by_field_name('type')
-        if not type_node or not re.fullmatch(r'(?:httplib::)?(?:SSL)?Client', _text(type_node, source)):
-            continue
-        declarator = node.child_by_field_name('declarator')
-        while declarator and declarator.type in {'init_declarator', 'pointer_declarator', 'reference_declarator'}:
-            declarator = declarator.child_by_field_name('declarator')
-        if declarator and declarator.type == 'identifier':
-            clients.add(_text(declarator, source))
+    """Names bound to cpp-httplib clients, including smart-pointer aliases."""
+    declarations = [node for node in _walk_nodes(root) if node.type in {'declaration', 'field_declaration'}]
+    clients, changed = set(), True
+    while changed:
+        changed = False
+        for node in declarations:
+            type_node = node.child_by_field_name('type')
+            declarator = node.child_by_field_name('declarator')
+            value = declarator.child_by_field_name('value') if declarator and declarator.type == 'init_declarator' else None
+            target = declarator
+            while target and target.type in {'init_declarator', 'pointer_declarator', 'reference_declarator'}:
+                target = target.child_by_field_name('declarator') or (
+                    target.named_children[-1] if target.named_children else None)
+            if target is None or target.type != 'identifier':
+                continue
+            name = _text(target, source)
+            declared_type = _text(type_node, source) if type_node else ''
+            is_client_type = bool(re.fullmatch(r'(?:httplib::)?(?:SSL)?Client', declared_type))
+            factory_node = value.child_by_field_name('function') if value and value.type == 'call_expression' else None
+            factory = _text(factory_node, source) if factory_node else ''
+            is_client_factory = bool(re.fullmatch(
+                r'(?:std::)?make_(?:unique|shared)\s*<\s*(?:httplib::)?(?:SSL)?Client\s*>', factory))
+            if (is_client_type or is_client_factory) and name not in clients:
+                clients.add(name)
+                changed = True
+                continue
+            # A typed or inferred reference to an existing client remains the same
+            # client binding. Do not treat arbitrary pointers or `Server` instances
+            # as clients.
+            if not value or value.type != 'pointer_expression':
+                continue
+            operand = value.named_children[-1] if value.named_children else None
+            if (operand is not None and operand.type == 'identifier'
+                    and _text(operand, source) in clients
+                    and (declared_type == 'auto' or is_client_type) and name not in clients):
+                clients.add(name)
+                changed = True
     return clients
 
 

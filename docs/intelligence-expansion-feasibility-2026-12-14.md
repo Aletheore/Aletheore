@@ -331,12 +331,14 @@ extension methods. Imported C# static helpers that forward a URL to a typed `Htt
 site; dynamic values remain unresolved. These are static candidates: arbitrary wrapper chains and runtime URL or
 service identity still require evidence the source does not provide.
 
-The pinned repository sample is in `benchmarks/http-client-route/`. It now covers 121 manually reviewed request labels across
-six projects and five language families (JavaScript, TypeScript, Python, Go, and Java): 121/121 exact extraction, 1.000
-weighted precision and recall, and 101/101 sites with a route candidate. Nine additional compatible candidates are retained
-in the reviewed route sets. A table-driven Go call expands to 20 literal method/path variants from its local test table.
-This is still a small selected sample, not a representative estimate across all 30 language families or client frameworks;
-it does not measure server-route extraction completeness, and in-process test calls do not prove cross-service identity.
+The pinned repository sample is in `benchmarks/http-client-route/`. It covers 128 manually reviewed request sites across
+seven projects and six language families (JavaScript, TypeScript, Python, Go, Java, and C++): 121/121 statically
+resolvable calls are exact, weighted precision and recall are 1.000, and all 121 have a route candidate. Ten additional
+compatible candidates are retained in the reviewed route sets. A table-driven Go call expands to 20 literal method/path
+variants from its local test table. Seven MinIO cpp-httplib request sites are recognized through smart-pointer/reference
+aliases and retained as unresolved because their paths are runtime-computed (7/7 unresolved-evidence recall). This is
+still a small selected sample, not a representative estimate across all 30 language families or client frameworks; it
+does not measure server-route extraction completeness, and in-process test calls do not prove cross-service identity.
 
 ## Evidence model (agree with the paste, extend what exists)
 

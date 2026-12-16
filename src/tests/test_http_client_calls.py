@@ -92,6 +92,30 @@ void run() {
     assert 'private.example' not in str(result)
 
 
+def test_cpp_httplib_smart_pointer_and_reference_aliases_are_clients(tmp_path):
+    (tmp_path / 'client.cpp').write_text('''#include <httplib.h>
+#include <memory>
+void run() {
+  auto owned = std::make_unique<httplib::Client>("https://private.example");
+  auto& inferred_alias = *owned;
+  httplib::Client& typed_alias = *owned;
+  inferred_alias.Get("/api/users/11");
+  typed_alias.Post("/api/users/12");
+  httplib::Server server;
+  server.Get("/api/users/13", handler);
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+        ep('POST', '/api/users/{id}', 'api.py', 2),
+    ]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [
+        ('GET', '/api/users/11'), ('POST', '/api/users/12')]
+    assert len(result['matches']) == 2
+    assert all(match['confidence'] == 'inferred' for match in result['matches'])
+    assert 'private.example' not in str(result)
+
+
 def test_cpr_namespace_http_calls_are_matched(tmp_path):
     (tmp_path / 'client.cpp').write_text('''#include <cpr/cpr.h>
 void load() {

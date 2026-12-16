@@ -118,14 +118,12 @@ def score(repo: Path, truth_path: Path, revision: str) -> dict:
         predicted.setdefault(key, []).append(call)
     expected_keys, predicted_keys = set(expected), set(predicted)
     exact = expected_keys & predicted_keys
-    link_sites = {(link['call_file'], link['call_line'], link['method']) for link in result['matches']
-                  if link['call_file'] in sources}
-    expected_sites = {(source, row['line'], row['method']) for (source, _, _, _), row in expected.items()}
-    covered_sites = expected_sites & link_sites
-    expected_edges = {(source, row['line'], row['method'], normalized(row['route']))
+    expected_edges = {(source, row['line'], row['method'], normalized(row['path']), normalized(row['route']))
                       for (source, _, _, _), row in expected.items()}
-    candidate_edges = {(link['call_file'], link['call_line'], link['method'], normalized(link['endpoint_path']))
+    candidate_edges = {(link['call_file'], link['call_line'], link['method'], normalized(link['literal_path']),
+                        normalized(link['endpoint_path']))
                        for link in result['matches'] if link['call_file'] in sources}
+    covered_edges = expected_edges & candidate_edges
     extra_edges = sorted(candidate_edges - expected_edges)
     unresolved = [item for item in result['coverage']['unresolved_calls'] if item['file'] in sources]
     expected_unresolved = {
@@ -142,12 +140,12 @@ def score(repo: Path, truth_path: Path, revision: str) -> dict:
         'reviewed_call_sites': len(expected_keys),
         'detected_call_sites': len(predicted_keys),
         'exact_call_sites': len(exact),
-        'call_precision': len(exact) / len(predicted_keys) if predicted_keys else 0.0,
-        'call_recall': len(exact) / len(expected_keys) if expected_keys else 0.0,
+        'call_precision': len(exact) / len(predicted_keys) if predicted_keys else None,
+        'call_recall': len(exact) / len(expected_keys) if expected_keys else None,
         'missing_calls': [expected[key] for key in sorted(expected_keys - predicted_keys)],
         'extra_calls': [call for key in sorted(predicted_keys - expected_keys) for call in predicted[key]],
-        'reviewed_calls_with_route_candidate': len(covered_sites),
-        'route_candidate_recall': len(covered_sites) / len(expected_sites) if expected_sites else 0.0,
+        'reviewed_calls_with_route_candidate': len(covered_edges),
+        'route_candidate_recall': len(covered_edges) / len(expected_edges) if expected_edges else 0.0,
         'candidate_links': len(candidate_edges),
         'additional_compatible_candidates': extra_edges,
         'unresolved_calls': unresolved,
@@ -190,12 +188,15 @@ def main() -> int:
         result = score(repo, truth_path, sha)
         results.append({'name': name, 'upstream': upstream, **result})
         print(f"{name} @ {sha}")
-        print(f"  call sites: {result['exact_call_sites']}/{result['reviewed_call_sites']} exact; "
-              f"precision {result['call_precision']:.3f}; recall {result['call_recall']:.3f}")
-        print(f"  route candidate recall: {result['reviewed_calls_with_route_candidate']}/"
-              f"{result['reviewed_call_sites']} ({result['route_candidate_recall']:.3f}); "
-              f"candidate links: {result['candidate_links']}; extra compatible: "
-              f"{len(result['additional_compatible_candidates'])}")
+        if result['reviewed_call_sites']:
+            print(f"  call sites: {result['exact_call_sites']}/{result['reviewed_call_sites']} exact; "
+                  f"precision {result['call_precision']:.3f}; recall {result['call_recall']:.3f}")
+            print(f"  route candidate recall: {result['reviewed_calls_with_route_candidate']}/"
+                  f"{result['reviewed_call_sites']} ({result['route_candidate_recall']:.3f}); "
+                  f"candidate links: {result['candidate_links']}; extra compatible: "
+                  f"{len(result['additional_compatible_candidates'])}")
+        else:
+            print('  no statically resolvable call labels; scored only reviewed unresolved evidence')
         print(f"  unresolved: {len(result['unresolved_calls'])}; skipped: {len(result['skipped_files'])}")
         if result['expected_unresolved_sites']:
             print(f"  reviewed dynamic sites retained as unresolved: "
@@ -206,16 +207,23 @@ def main() -> int:
     total_linked = sum(item['reviewed_calls_with_route_candidate'] for item in results)
     total_expected_unresolved = sum(item['expected_unresolved_sites'] for item in results)
     total_visible_unresolved = sum(item['observed_expected_unresolved_sites'] for item in results)
+    aggregate_precision = total_exact / total_predicted if total_predicted else None
+    aggregate_recall = total_exact / total_expected if total_expected else None
+    aggregate_route_recall = total_linked / total_expected if total_expected else None
+    def format_metric(value: float | None) -> str:
+        return f'{value:.3f}' if value is not None else 'n/a'
+
     print(f"aggregate: {total_exact}/{total_expected} exact; "
-          f"precision {total_exact / total_predicted if total_predicted else 0.0:.3f}; "
-          f"recall {total_exact / total_expected if total_expected else 0.0:.3f}; "
-          f"route candidate recall {total_linked / total_expected if total_expected else 0.0:.3f}")
+          f"precision {format_metric(aggregate_precision)}; "
+          f"recall {format_metric(aggregate_recall)}; "
+          f"route candidate recall {format_metric(aggregate_route_recall)}")
     if total_expected_unresolved:
         print(f"reviewed dynamic sites retained as unresolved: "
               f"{total_visible_unresolved}/{total_expected_unresolved}")
     if args.json:
         Path(args.json).write_text(json.dumps({'projects': results}, indent=2) + '\n')
-    return 0 if all(item['call_recall'] == 1.0 for item in results) else 1
+    return 0 if all(item['call_recall'] in {None, 1.0} and item['unresolved_evidence_recall'] == 1.0
+                    for item in results) else 1
 
 
 if __name__ == '__main__':

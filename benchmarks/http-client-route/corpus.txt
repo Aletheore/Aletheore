@@ -5,3 +5,4 @@ realworld-gin realworld-apps/golang-gin-realworld-example-app de2be2ab883217c609
 realworld-masonite vaibhavmule/masonite-realworld-example-app 96d3cd9c12ad518903b5e1c302ab6a3c36d23279 truth-masonite.json
 realworld-micronaut akamanocha/micronaut-realworld-example-app 0f7efa5b7a87ff77c3f09340824fe78593911834 truth-micronaut.json
 realworld-nodeexpress gothinkster/node-express-realworld-example-app 30b68e1e881462b2f4164ea09ab4c4f5699c7b0b truth-nodeexpress.json
+minio-cpp minio/minio-cpp 5d39de018b81ac45fa0645cfc61b275d869ceea1 truth-minio-cpp.json
