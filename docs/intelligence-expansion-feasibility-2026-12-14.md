@@ -249,7 +249,7 @@ modules for duplicate service names; PHP clients use generated service namespace
 and Python `urljoin` follow their standard base/path resolution semantics;
 gRPC method-only matches stay ambiguous even when only one local or remote contract shares the method; recognized
 generated receiver types narrow candidates but still do not establish runtime service identity.
-Micronaut declarative Java interfaces marked with `@Client` resolve literal client prefixes or absolute bases and `@Get`/`@Post`/`@Put`/`@Patch`/`@Delete` methods; runtime service ids and targets remain inferred candidates.
+Micronaut declarative Java interfaces marked with `@Client` resolve literal client prefixes or absolute bases and `@Get`/`@Post`/`@Put`/`@Patch`/`@Delete` methods; a unique checked-in `micronaut.http.services.<id>.url` or same-path `urls` list also resolves service ids, while runtime discovery and conflicting path prefixes remain unresolved.
 Java `HttpURLConnection` calls are also matched when a local `URL` and request method are statically visible; dynamic
 URLs and methods remain unresolved, and multiple response reads from one connection count as one call.
 Jakarta and Javax REST client `Client.target(...).request().<verb>()` calls use the target's static URL and HTTP verb;

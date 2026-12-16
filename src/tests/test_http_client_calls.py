@@ -1828,6 +1828,51 @@ interface UsersClient {
     assert all(match['confidence'] == 'inferred' for match in result['matches'])
 
 
+def test_java_micronaut_service_id_resolves_checked_in_properties(tmp_path):
+    (tmp_path/'Client.java').write_text('''import io.micronaut.http.annotation.Get;
+import io.micronaut.http.client.annotation.Client;
+@Client(id="users") interface UsersClient { @Get("/users") Object get(); }
+''')
+    (tmp_path/'application.properties').write_text('micronaut.http.services.users.url=https://private.example/v2')
+    result = map_http_clients(tmp_path, {'checked':True,'endpoints':[ep('GET','/v2/users','api.py',1)]})
+    assert [(call['method'],call['path']) for call in result['calls']] == [('GET','/v2/users')]
+    assert len(result['matches']) == 1
+    assert 'private.example' not in str(result)
+
+
+def test_java_micronaut_service_yaml_urls_with_same_path_are_safe_candidates(tmp_path):
+    (tmp_path/'Client.java').write_text('''import io.micronaut.http.annotation.Get;
+import io.micronaut.http.client.annotation.Client;
+@Client("users") interface UsersClient { @Get("/users") Object get(); }
+''')
+    (tmp_path/'application.yml').write_text('''micronaut:
+  http:
+    services:
+      users:
+        urls:
+          - https://one.private.example/v2
+          - https://two.private.example/v2
+''')
+    result = map_http_clients(tmp_path, {'checked':True,'endpoints':[ep('GET','/v2/users','api.py',1)]})
+    assert [(call['method'],call['path']) for call in result['calls']] == [('GET','/v2/users')]
+    assert len(result['matches']) == 1
+    assert 'private.example' not in str(result)
+
+
+def test_java_micronaut_multiple_service_paths_remain_unresolved(tmp_path):
+    (tmp_path/'Client.java').write_text('''import io.micronaut.http.annotation.Get;
+import io.micronaut.http.client.annotation.Client;
+@Client("users") interface UsersClient { @Get("/users") Object get(); }
+''')
+    (tmp_path/'application.properties').write_text('''micronaut.http.services.users.urls[0]=https://one.example/v1
+micronaut.http.services.users.urls[1]=https://two.example/v2
+''')
+    result = map_http_clients(tmp_path, {'checked':True,'endpoints':[ep('GET','/v1/users','api.py',1)]})
+    assert result['calls'] == []
+    assert [item['reason'] for item in result['coverage']['unresolved_calls']] == ['dynamic or unsupported URL']
+    assert 'one.example' not in str(result) and 'two.example' not in str(result)
+
+
 def test_java_micronaut_absolute_client_base_discards_origin(tmp_path):
     (tmp_path/'Client.java').write_text('''import io.micronaut.http.annotation.Get;
 import io.micronaut.http.client.annotation.Client;

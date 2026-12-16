@@ -821,18 +821,24 @@ def _structured_url_values(text, suffix):
         if not isinstance(name, str) or not isinstance(value, str):
             return
         canonical = _canonical_config_key(name)
-        if len(canonical.split('_')) < 2 or not re.search(r'(?:^|_)(?:URL|URI|BASE|ENDPOINT|HOST|ORIGIN)(?:_|$)', canonical):
+        if len(canonical.split('_')) < 2 or not re.search(r'(?:^|_)(?:URLS?|URI|BASE|ENDPOINT|HOST|ORIGIN)(?:_|$)', canonical):
             return
         value = value.strip().strip('\"\'')
         if value.startswith('/') or re.match(r'^https?://', value, re.I):
             values.setdefault(canonical, set()).add(value)
 
+    visited = set()
+
     def visit(item, prefix=()):
-        if not isinstance(item, dict):
+        if not isinstance(item, dict) or id(item) in visited:
             return
+        visited.add(id(item))
         for key, value in item.items():
             if isinstance(value, dict):
                 visit(value, (*prefix, str(key)))
+            elif isinstance(value, list):
+                for index, entry in enumerate(value):
+                    add('_'.join((*prefix, str(key), str(index))), entry)
             else:
                 add(key, value)
                 if prefix:
@@ -850,10 +856,33 @@ def _structured_url_values(text, suffix):
         except (ImportError, ValueError, TypeError):
             pass
     elif suffix in {'.yaml', '.yml'}:
-        for match in re.finditer(r'''(?m)^[ \t]*([A-Za-z_][\w.-]*)[ \t]*:[ \t]*([^\n#]+)[ \t]*(?:#.*)?$''', text):
-            add(match.group(1), match.group(2))
+        try:
+            import yaml
+        except ImportError:
+            yaml = None
+        if yaml is None:
+            for match in re.finditer(r'''(?m)^[ \t]*([A-Za-z_][\w.-]*)[ \t]*:[ \t]*([^\n#]+)[ \t]*(?:#.*)?$''', text):
+                add(match.group(1), match.group(2))
+        else:
+            class UniqueKeyLoader(yaml.SafeLoader):
+                pass
+
+            def construct_unique_mapping(loader, node, deep=False):
+                mapping = {}
+                for key_node, value_node in node.value:
+                    key = loader.construct_object(key_node, deep=deep)
+                    if key in mapping:
+                        raise ValueError('duplicate YAML key')
+                    mapping[key] = loader.construct_object(value_node, deep=deep)
+                return mapping
+
+            UniqueKeyLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, construct_unique_mapping)
+            try:
+                visit(yaml.load(text, Loader=UniqueKeyLoader))
+            except (yaml.YAMLError, ValueError, TypeError):
+                pass
     elif suffix in {'.ini', '.properties', '.conf'}:
-        for match in re.finditer(r'''(?m)^[ \t]*([A-Za-z_][\w./-]*)[ \t]*[=:][ \t]*([^\n#;]+)''', text):
+        for match in re.finditer(r'''(?m)^[ \t]*([A-Za-z_][\w./\[\]-]*)[ \t]*[=:][ \t]*([^\n#;]+)''', text):
             add(match.group(1), match.group(2))
     return values
 
@@ -3366,6 +3395,27 @@ def _microprofile_rest_client_base(parent, register_args, source, constants):
     return None
 
 
+def _micronaut_service_base(service_id, constants):
+    prefix = _canonical_config_key(f'micronaut.http.services.{service_id}')
+    keys = {prefix + '_URL', prefix + '_URLS'}
+    keys.update(key for key in constants if key.startswith(prefix + '_URLS_'))
+    ambiguous = constants.get('__ambiguous_config_keys__', set())
+    if keys & ambiguous:
+        return False
+    values = {constants[key] for key in keys if isinstance(constants.get(key), str)}
+    if not values:
+        return None
+    paths = set()
+    for value in values:
+        location = _normalise_url(value, True)
+        if 'reason' in location:
+            return False
+        paths.add(location['path'])
+    if len(paths) != 1:
+        return False
+    return next(iter(values))
+
+
 def _java_declarative_request(node, source, external_constants=None):
     """A declarative interface describes a potential outgoing request."""
     from aletheore.endpoints import _spring_annotations, _spring_paths_from_args, _spring_join, _spring_request_methods
@@ -3426,14 +3476,29 @@ def _java_declarative_request(node, source, external_constants=None):
     elif micronaut:
         arguments = class_annotations.get('Client')
         values = arguments.named_children if arguments else []
-        client_value = None
-        if values:
-            first = values[0]
-            if first.type == 'element_value_pair':
-                if _text(first.child_by_field_name('key'), source) in {'value', 'url'}:
-                    client_value = _literal(first.child_by_field_name('value'), source)
-            else:
-                client_value = _literal(first, source)
+        client_value, client_id = None, None
+        for item in values:
+            if item.type == 'element_value_pair':
+                key = _text(item.child_by_field_name('key'), source)
+                value = _literal(item.child_by_field_name('value'), source)
+                if key in {'value', 'url'}:
+                    client_value = value
+                elif key == 'id':
+                    client_id = value
+            elif client_value is None:
+                client_value = _literal(item, source)
+        if client_value is not None and not client_value.startswith(('/', 'http://', 'https://')):
+            client_id = client_id or client_value
+            client_value = None
+        if client_id:
+            base_url = _micronaut_service_base(client_id, external_constants or {})
+            if base_url is False:
+                return {'reason': 'dynamic or unsupported URL'}
+            if base_url:
+                location = _normalise_url(base_url, True)
+                if 'reason' in location:
+                    return location
+                origin_prefix = location['path']
         if client_value is not None:
             if client_value.startswith(('http://', 'https://')):
                 location = _normalise_url(client_value, True)
