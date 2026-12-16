@@ -1447,6 +1447,18 @@ urlopen("https://private.example/api/users/2")
     assert 'private.example' not in str(result)
 
 
+def test_javascript_url_constructor_resolves_configured_base_and_dynamic_path(tmp_path):
+    (tmp_path / '.env.example').write_text('API_BASE_URL=https://private.example/v1\n')
+    (tmp_path / 'client.js').write_text('''fetch(new URL(`/api/users/${userId}`, process.env.API_BASE_URL));
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [('GET', '/api/users/{param}')]
+    assert [(link['method'], link['endpoint_path']) for link in result['matches']] == [('GET', '/api/users/{id}')]
+    assert 'private.example' not in str(result)
+
+
 def test_typescript_imported_literal_base_urls_resolve_at_http_call_sites(tmp_path):
     (tmp_path / 'config.ts').write_text('export const API_BASE_URL = "https://private.example/api";\n')
     (tmp_path / 'client.ts').write_text('''import axios from "axios";
