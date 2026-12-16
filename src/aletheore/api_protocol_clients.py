@@ -27,6 +27,7 @@ def _canonical(name: str) -> str:
 def _grpc_receiver_services(source: str, services: dict[str, str | None],
                            java_packages: dict[str, str | None] | None = None,
                            csharp_namespaces: dict[str, str | None] | None = None,
+                           php_namespaces: dict[str, str | None] | None = None,
                            proto_files: dict[str, set[str]] | None = None) -> dict[str, str]:
     """Bind generated client receivers to a unique local protobuf service type."""
     leaves: dict[str, set[str]] = {}
@@ -100,6 +101,26 @@ def _grpc_receiver_services(source: str, services: dict[str, str | None],
                 if receiver in bindings and bindings[receiver] != service:
                     conflicts.add(receiver)
                 bindings[receiver] = service
+    imported_php_types = {}
+    for match in re.finditer(r'(?m)^\s*use\s+\\?([\\\\\w]+)(?:\s+as\s+(\w+))?\s*;', source):
+        imported_php_types[match.group(1).lstrip('\\')] = match.group(2)
+    for service, namespace in (php_namespaces or {}).items():
+        if not namespace:
+            continue
+        leaf = service.rsplit('.', 1)[-1]
+        full_type = f"{namespace}\\{leaf}Client"
+        alias = imported_php_types.get(full_type)
+        names = {full_type}
+        if alias:
+            names.add(alias)
+        alternatives = '|'.join(re.escape(name) for name in sorted(names, key=len, reverse=True))
+        constructor = re.compile(
+            rf"\$([A-Za-z_]\w*)\s*=\s*new\s+\\?(?:{alternatives})\s*\(")
+        for match in constructor.finditer(source):
+            receiver = match.group(1)
+            if receiver in bindings and bindings[receiver] != service:
+                conflicts.add(receiver)
+            bindings[receiver] = service
     from_imports = list(re.finditer(r'(?m)^\s*from\s+([\w.]+)\s+import\s+([^\n#]+)', source))
     for service, files in (proto_files or {}).items():
         leaf = service.rsplit('.', 1)[-1]
@@ -276,6 +297,13 @@ def map_grpc_clients(repo: Path, endpoints: dict, ignored_paths=None) -> dict:
             service_csharp_namespaces.setdefault(service, set()).add(endpoint.get("csharp_namespace"))
     service_csharp_namespaces = {service: next(iter(packages)) if len(packages) == 1 else None
                                  for service, packages in service_csharp_namespaces.items()}
+    service_php_namespaces = {}
+    for endpoint in contracts:
+        service = str(endpoint.get("service") or "")
+        if service:
+            service_php_namespaces.setdefault(service, set()).add(endpoint.get("php_namespace"))
+    service_php_namespaces = {service: next(iter(packages)) if len(packages) == 1 else None
+                              for service, packages in service_php_namespaces.items()}
     service_proto_files = {}
     for endpoint in contracts:
         service = str(endpoint.get("service") or "")
@@ -304,7 +332,8 @@ def map_grpc_clients(repo: Path, endpoints: dict, ignored_paths=None) -> dict:
         if not _CLIENT_MARKER.search(text):
             continue
         receiver_services = _grpc_receiver_services(text, service_names, service_java_packages,
-                                                     service_csharp_namespaces, service_proto_files)
+                                                     service_csharp_namespaces, service_php_namespaces,
+                                                     service_proto_files)
         for match in _RECEIVER.finditer(text):
             if (re.fullmatch(r"New[A-Za-z_$][\w$]*(?:Grpc)?Client", match.group(2))
                     or re.fullmatch(r"new(?:Blocking|Future|Async)?Stub", match.group(2))

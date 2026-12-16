@@ -417,3 +417,22 @@ def test_graphql_schema_type_blocks_are_not_reported_as_client_operations(tmp_pa
     (tmp_path / 'client.graphql').write_text('query LoadUser { user { id } }')
     result = map_graphql_clients(tmp_path, {'checked': True, 'endpoints': []})
     assert [(call['file'], call['field']) for call in result['graphql_calls']] == [('client.graphql', 'user')]
+
+
+def test_grpc_php_namespace_import_binds_duplicate_service_names(tmp_path):
+    orders = 'package orders.v1; option php_namespace = "Orders\\\\V1"; service Users { rpc Lookup (Request) returns (Response); }'
+    billing = 'package billing.v1; option php_namespace = "Billing\\\\V1"; service Users { rpc Lookup (Request) returns (Response); }'
+    endpoints = {'checked': True, 'endpoints':
+        extract_proto_rpc_operations(orders, 'orders.proto')
+        + extract_proto_rpc_operations(billing, 'billing.proto')}
+    (tmp_path / 'client.php').write_text('''<?php
+use Grpc\\ChannelCredentials;
+use Orders\\V1\\UsersClient as OrdersUsersClient;
+$client = new OrdersUsersClient($host, $options);
+$client->Lookup($request);
+''')
+    result = map_grpc_clients(tmp_path, endpoints)
+    assert [(call['method'], call['service_hint']) for call in result['grpc_calls']] == [
+        ('Lookup', 'orders.v1.Users')]
+    assert [(match['service'], match['ambiguous']) for match in result['grpc_matches']] == [
+        ('orders.v1.Users', False)]
