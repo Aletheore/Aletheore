@@ -2377,15 +2377,16 @@ from routes import router
 app = FastAPI()
 app.include_router(router, prefix="/api")
 ''')
-    (tmp_path / 'client.py').write_text('''import httpx
-def login(app):
-    return httpx.post(app.url_path_for("auth:login"))
+    (tmp_path / 'client.py').write_text('''from httpx import AsyncClient as HClient
+async def login(client: HClient, app):
+    return await client.post(app.url_path_for("auth:login"))
 ''')
     endpoints = map_api_endpoints(tmp_path)
     route = next(endpoint for endpoint in endpoints['endpoints'] if endpoint.get('route_name') == 'auth:login')
     assert route['path'] == '/api/login'
     result = map_http_clients(tmp_path, endpoints)
     assert [(call['method'], call['path']) for call in result['calls']] == [('POST', '/api/login')]
+    assert 'binding, origin' not in result['calls'][0].get('note', '')
     assert result['matches'][0]['endpoint_path'] == '/api/login'
 
 
@@ -2398,14 +2399,24 @@ def one(): pass
 @router.get("/two", name="same")
 def two(): pass
 ''')
-    (tmp_path / 'client.py').write_text('''import httpx
-def load(app):
-    return httpx.get(app.url_path_for("same"))
+    (tmp_path / 'client.py').write_text('''from httpx import AsyncClient
+async def load(client: AsyncClient, app):
+    return await client.get(app.url_path_for("same"))
 ''')
     endpoints = map_api_endpoints(tmp_path)
     result = map_http_clients(tmp_path, endpoints)
     assert not result['calls']
     assert any(row['reason'] == 'dynamic or unsupported URL' for row in result['coverage']['unresolved_calls'])
+
+
+def test_untyped_python_client_parameter_stays_an_inferred_candidate(tmp_path):
+    (tmp_path / 'client.py').write_text('''def load(client):
+    return client.get("/users")
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [ep('GET', '/users', 'api.py', 1)]})
+    assert len(result['calls']) == 1
+    assert result['calls'][0]['confidence'] == 'inferred'
+    assert 'binding, origin and trailing slash are not verified' in result['calls'][0]['note']
 
 
 def test_removing_last_fastapi_mount_invalidates_cached_route(tmp_path):
