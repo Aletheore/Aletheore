@@ -1934,7 +1934,8 @@ $client->get(ApiSettings::API_BASE_URL);
 
 def test_ruby_required_module_url_constant_disambiguates_duplicate_names(tmp_path):
     (tmp_path / 'a.rb').write_text('''module ApiA
-  API_BASE_URL = "https://private-a.example/api/users/12"
+  API_BASE_URL = "https://private-a.example/api"
+  USERS_URL = API_BASE_URL + "/users/12"
 end
 ''')
     (tmp_path / 'b.rb').write_text('''module ApiB
@@ -1943,7 +1944,7 @@ end
 ''')
     (tmp_path / 'client.rb').write_text('''require 'httparty'
 require_relative 'a'
-HTTParty.get(ApiA::API_BASE_URL)
+HTTParty.get(ApiA::USERS_URL)
 ''')
     result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
         ep('GET', '/api/users/12', 'api.py', 1),
@@ -1956,19 +1957,21 @@ HTTParty.get(ApiA::API_BASE_URL)
 def test_cpp_included_header_url_constant_disambiguates_duplicate_names(tmp_path):
     (tmp_path / 'a').mkdir()
     (tmp_path / 'a' / 'settings.hpp').write_text('''namespace api {
-inline constexpr const char* API_BASE_URL = \"https://private-a.example/api/users/13\";
+inline constexpr const char* API_BASE_URL = \"https://private-a.example/api\";
+inline constexpr const char* USERS_URL = API_BASE_URL + \"/users/13\";
 }
 ''')
     (tmp_path / 'b').mkdir()
     (tmp_path / 'b' / 'settings.hpp').write_text('''namespace api {
 inline constexpr const char* API_BASE_URL = \"https://private-b.example/other\";
+inline constexpr const char* USERS_URL = API_BASE_URL + \"/elsewhere\";
 }
 ''')
     (tmp_path / 'client.cpp').write_text('''#include \"a/settings.hpp\"
 #include <httplib.h>
 void load() {
   httplib::Client client(\"https://private.example\");
-  client.Get(api::API_BASE_URL);
+  client.Get(api::USERS_URL);
 }
 ''')
     result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [

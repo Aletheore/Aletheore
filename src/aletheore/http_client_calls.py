@@ -871,6 +871,51 @@ def _repo_url_constants_and_env(repo: Path, source_files):
                     class_name = Path(rel).stem
                     qualified_declarations[f'{package}.{class_name}.{name}'] = value
                     qualified_declarations[f'{package}.{name}'] = value
+                suffix = Path(rel).suffix.casefold()
+                source_bytes = contents[rel].encode('utf-8')
+                if suffix == '.rb':
+                    tree = Parser(_LANGUAGES[suffix][1]).parse(source_bytes)
+
+                    def add_ruby_constant(node, scopes=()):
+                        if node.type in {'module', 'class'}:
+                            name_node = node.child_by_field_name('name')
+                            body = node.child_by_field_name('body')
+                            if name_node is not None and body is not None:
+                                add_ruby_constant(body, (*scopes, _text(name_node, source_bytes)))
+                            return
+                        if node.type == 'assignment':
+                            left = node.child_by_field_name('left')
+                            if left is not None and left.type == 'constant' and _text(left, source_bytes) == name:
+                                ruby_declarations.setdefault(rel, {})['::'.join((*scopes, name))] = value
+                        for child in node.named_children:
+                            add_ruby_constant(child, scopes)
+
+                    add_ruby_constant(tree.root_node)
+                elif suffix in {'.c', '.h', '.hh', '.hpp', '.hxx', '.cpp', '.cc', '.cxx'}:
+                    tree = Parser(_LANGUAGES[suffix][1]).parse(source_bytes)
+                    namespace_ranges = []
+
+                    def add_cpp_namespaces(node, scopes=()):
+                        if node.type == 'namespace_definition':
+                            name_node = node.child_by_field_name('name')
+                            body = node.child_by_field_name('body')
+                            if name_node is not None and body is not None:
+                                nested = (*scopes, _text(name_node, source_bytes).replace('::', '::'))
+                                namespace_ranges.append((body.start_byte, body.end_byte, nested))
+                                add_cpp_namespaces(body, nested)
+                            return
+                        for child in node.named_children:
+                            add_cpp_namespaces(child, scopes)
+
+                    add_cpp_namespaces(tree.root_node)
+                    declaration = next((match for match in _URL_CONSTANT_ASSIGN.finditer(contents[rel])
+                                        if match.group(1) == name), None)
+                    if declaration is not None:
+                        offset = len(contents[rel][:declaration.start()].encode('utf-8'))
+                        scopes = [scope for start, end, scope in namespace_ranges if start <= offset < end]
+                        if scopes:
+                            namespace = max(scopes, key=len)
+                            cpp_declarations.setdefault(rel, {})['::'.join((*namespace, name))] = value
                 changed = True
         if not changed:
             break
