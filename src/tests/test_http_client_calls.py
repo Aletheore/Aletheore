@@ -439,6 +439,28 @@ def test_javascript_import_meta_environment_property_uses_example_setting(tmp_pa
     assert [(call['method'], call['path']) for call in result['calls']] == [('GET', '/api/users')]
 
 
+def test_javascript_environment_alias_and_destructuring_use_example_settings(tmp_path):
+    (tmp_path / '.env.example').write_text('VITE_API_BASE_URL=https://private.example/api\nAPI_ORIGIN=https://service.example/service\n')
+    (tmp_path / 'client.ts').write_text('''import axios from 'axios';
+const env = import.meta.env;
+const api = axios.create({ baseURL: env.VITE_API_BASE_URL });
+api.get('users');
+fetch(`${env.VITE_API_BASE_URL}/users/2`);
+const { API_ORIGIN: SERVICE_BASE } = process.env;
+fetch(`${SERVICE_BASE}/health`);
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users', 'api.py', 1), ep('GET', '/api/users/{id}', 'api.py', 2),
+        ep('GET', '/service/health', 'api.py', 3),
+    ]})
+    assert {(call['method'], call['path']) for call in result['calls']} == {
+        ('GET', '/api/users'), ('GET', '/api/users/2'), ('GET', '/service/health'),
+    }
+    assert len(result['matches']) == 3
+    assert 'private.example' not in str(result)
+    assert 'service.example' not in str(result)
+
+
 def test_javascript_runtime_computed_environment_key_stays_unresolved(tmp_path):
     (tmp_path / '.env.example').write_text('VITE_API_BASE_URL=/api\n')
     (tmp_path / 'client.ts').write_text('''const envKey = chooseKey();

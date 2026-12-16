@@ -671,6 +671,7 @@ def _static_url_expression(expression, constants):
 
 def _configured_env_name(node, source):
     text = _text(node, source).strip()
+    source_text = source.decode('utf-8', 'replace') if isinstance(source, (bytes, bytearray)) else source
     computed = re.fullmatch(r'(?:process\.env|import\.meta\.env)\[\s*([A-Za-z_$][\w$]*)\s*\]', text)
     if computed:
         key_name = computed.group(1)
@@ -682,6 +683,44 @@ def _configured_env_name(node, source):
         values = list(declaration.finditer(source_text))
         if len(assignments) == 1 and len(values) == 1:
             return values[0].group(2)
+    # Common bundler and Node patterns first bind the environment object or
+    # destructure one key before using it in client configuration.
+    access = re.fullmatch(r'([A-Za-z_$][\w$]*)\.([A-Za-z_][\w$]*)', text)
+    if access:
+        alias, env_name = access.groups()
+        declaration = re.compile(
+            rf'(?m)^[ \t]*(?:export\s+)?(?:const|let|var)\s+{re.escape(alias)}\s*=\s*(import\.meta\.env|process\.env)\s*;?[ \t]*$'
+        )
+        assignments = re.findall(r'(?m)^[ \t]*(?:(?:export\s+)?(?:const|let|var)\s+)?'
+                                  + re.escape(alias) + r'\s*=', source_text)
+        roots = list(declaration.finditer(source_text))
+        if len(assignments) == 1 and len(roots) == 1:
+            return env_name
+    computed_alias = re.fullmatch(r'([A-Za-z_$][\w$]*)(\s*\[.*\])', text)
+    if computed_alias:
+        alias, suffix = computed_alias.groups()
+        declaration = re.compile(
+            rf'(?m)^[ \t]*(?:export\s+)?(?:const|let|var)\s+{re.escape(alias)}\s*=\s*(import\.meta\.env|process\.env)\s*;?[ \t]*$'
+        )
+        assignments = re.findall(r'(?m)^[ \t]*(?:(?:export\s+)?(?:const|let|var)\s+)?'
+                                  + re.escape(alias) + r'\s*=', source_text)
+        roots = list(declaration.finditer(source_text))
+        if len(assignments) == 1 and len(roots) == 1:
+            return _configured_env_name(roots[0].group(1) + suffix, source)
+    if re.fullmatch(r'[A-Za-z_$][\w$]*', text):
+        matches = []
+        destructure = re.compile(
+            r'(?m)^[ \t]*(?:export\s+)?(?:const|let|var)\s*\{([^{}]*)\}\s*=\s*(import\.meta\.env|process\.env)\s*;?[ \t]*$'
+        )
+        for declaration in destructure.finditer(source_text):
+            for item in declaration.group(1).split(','):
+                binding = re.fullmatch(r'\s*([A-Za-z_$][\w$]*)(?:\s*:\s*([A-Za-z_$][\w$]*))?\s*', item)
+                if binding and (binding.group(2) or binding.group(1)) == text:
+                    matches.append(binding.group(1))
+        assignments = re.findall(r'(?m)^[ \t]*(?:(?:export\s+)?(?:const|let|var)\s+)?'
+                                  + re.escape(text) + r'\s*=', source_text)
+        if len(matches) == 1 and len(assignments) == 0:
+            return matches[0]
     patterns = (
         r'process\.env\.([A-Za-z_][\w]*)',
         r'import\.meta\.env\.([A-Za-z_][\w]*)',
