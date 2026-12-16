@@ -143,7 +143,7 @@ def _graphql_root_selection(tokens, opening: int, closing: int):
     cursor, depth = opening + 1, 1
     while cursor < closing:
         token = tokens[cursor][0]
-        if depth == 1 and token == "@":
+        if depth == 1 and token == "@":  # nosec B105 - a parser token, not a password
             cursor += 1
             if cursor < closing and re.fullmatch(r"[_A-Za-z][_0-9A-Za-z]*", tokens[cursor][0]):
                 cursor += 1
@@ -151,22 +151,22 @@ def _graphql_root_selection(tokens, opening: int, closing: int):
                 end = _matching(tokens, cursor, "(", ")")
                 cursor = end + 1 if end is not None else cursor + 1
             continue
-        if depth == 1 and token == "(":
+        if depth == 1 and token == "(":  # nosec B105 - a parser token, not a password
             end = _matching(tokens, cursor, "(", ")")
             cursor = end + 1 if end is not None else cursor + 1
             continue
-        if token == "." and cursor + 2 < closing and all(tokens[cursor + offset][0] == "." for offset in range(3)):
+        if token == "." and cursor + 2 < closing and all(tokens[cursor + offset][0] == "." for offset in range(3)):  # nosec B105 - a parser token, not a password
             if cursor + 3 < closing and re.fullmatch(r"[_A-Za-z][_0-9A-Za-z]*", tokens[cursor + 3][0]):
                 spreads.append(tokens[cursor + 3][0])
                 cursor += 4
             else:
                 cursor += 3
             continue
-        if token == "{":
+        if token == "{":  # nosec B105 - a parser token, not a password
             depth += 1
             cursor += 1
             continue
-        if token == "}":
+        if token == "}":  # nosec B105 - a parser token, not a password
             depth -= 1
             cursor += 1
             continue

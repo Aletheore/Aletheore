@@ -152,7 +152,7 @@ def check_joern(repo_path: Path, timeout: int = DEFAULT_JOERN_TIMEOUT_SECONDS) -
             return {"checked": False, "reason": "joern query produced unparseable output", "findings": []}
 
         try:
-            taint_result = subprocess.run(
+            taint_result = subprocess.run(  # nosec B603 - fixed argv built by Aletheore, no shell
                 [joern, "--script", str(_TAINT_SCRIPT), "--param", f"cpgPath={cpg_path}",
                  "--param", f"outputPath={taint_output_path}"],
                 capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, cwd=tmp_path,

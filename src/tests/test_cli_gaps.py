@@ -115,7 +115,7 @@ def test_confirm_treats_closed_stdin_as_no(monkeypatch):
 
 
 def test_managed_audit_network_error_is_clean(tmp_path, monkeypatch):
-    monkeypatch.setattr(cli, "_scan", lambda *a: (0, {}, tmp_path / "air.json"))
+    monkeypatch.setattr(cli, "_scan", lambda *a, **k: (0, {}, tmp_path / "air.json"))
     monkeypatch.setattr(cli, "infer_repo_full_name_from_cwd_git_remote", lambda cwd: None)
 
     def boom(*a, **k):

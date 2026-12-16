@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
-import subprocess
+import subprocess  # nosec B404 B603 - fixed argv built by Aletheore, no shell
 import tempfile
 from pathlib import Path
 
@@ -66,7 +66,7 @@ def check_infrastructure(repo_path: Path, timeout: int | None = None) -> dict:
         for name in excluded_dir_names(repo_path):
             command.extend(["--skip-path", f"(^|/){name}(/|$)"])
         try:
-            result = subprocess.run(
+            result = subprocess.run(  # nosec B404 B603 - fixed argv built by Aletheore, no shell
                 command, capture_output=True, text=True, encoding="utf-8", errors="replace",
                 timeout=resolved_timeout, cwd=temp_path,
             )

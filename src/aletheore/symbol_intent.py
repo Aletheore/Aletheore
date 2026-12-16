@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import os
 import re
-import subprocess
+import subprocess  # nosec B404 B603 - git with a fixed argv, no shell
 import time
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -91,7 +91,7 @@ def _commit_refs(summary: str, remote: str | None) -> list[dict]:
 
 def _origin_remote(repo: Path) -> str | None:
     try:
-        result = subprocess.run([git_executable(), "remote", "get-url", "origin"], cwd=repo,
+        result = subprocess.run([git_executable(), "remote", "get-url", "origin"], cwd=repo,  # nosec B404 B603 - git with a fixed argv, no shell
                                 capture_output=True, text=True, encoding="utf-8", errors="replace",
                                 timeout=2, check=False)
     except (OSError, subprocess.TimeoutExpired):
@@ -192,7 +192,7 @@ def build_symbol_intent(repo: Path, modules: list[dict], *, ignored_paths=None,
                 args.extend(["-L", f"{start},{end}"])
             args.extend(["--", rel])
             try:
-                result = subprocess.run(args, cwd=repo, capture_output=True, text=True,
+                result = subprocess.run(args, cwd=repo, capture_output=True, text=True,  # nosec B404 B603 - git with a fixed argv, no shell
                                         encoding="utf-8", errors="replace", timeout=min(5.0, remaining), check=False)
             except (OSError, subprocess.TimeoutExpired):
                 failed = True
