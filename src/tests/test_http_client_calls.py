@@ -1510,6 +1510,25 @@ urlopen("https://private.example/api/users/2")
     assert 'private.example' not in str(result)
 
 
+def test_python_urllib_request_objects_keep_explicit_methods(tmp_path):
+    (tmp_path / 'client.py').write_text('''from urllib.request import Request, urlopen as open_url
+request = Request("https://private.example/api/users/3", method="POST")
+open_url(request)
+open_url(Request("/api/users/4", method="DELETE"))
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('POST', '/api/users/{id}', 'api.py', 1),
+        ep('DELETE', '/api/users/{id}', 'api.py', 2),
+    ]})
+    assert {(call['method'], call['path']) for call in result['calls']} == {
+        ('POST', '/api/users/3'), ('DELETE', '/api/users/4'),
+    }
+    assert {(link['method'], link['endpoint_path']) for link in result['matches']} == {
+        ('POST', '/api/users/{id}'), ('DELETE', '/api/users/{id}'),
+    }
+    assert 'private.example' not in str(result)
+
+
 def test_javascript_url_constructor_resolves_configured_base_and_dynamic_path(tmp_path):
     (tmp_path / '.env.example').write_text('API_BASE_URL=https://private.example/v1/\n')
     (tmp_path / 'client.js').write_text('''fetch(new URL(`users/${userId}`, process.env.API_BASE_URL));

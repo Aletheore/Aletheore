@@ -983,6 +983,33 @@ def _js_wrappers(root, source, external_constants=None):
 def _python_clients(root, source):
     modules = {'requests': '', 'httpx': '', 'aiohttp': '', 'tornado.httpclient': 'tornado'}
     pending, clients, tornado_clients = [], {}, set()
+    request_aliases, urlopen_aliases, urllib_requests = set(), set(), {}
+    scan = [root]
+    while scan:
+        current = scan.pop()
+        scan.extend(current.named_children)
+        if current.type == 'import_from_statement' and _text(current.child_by_field_name('module_name'), source) == 'urllib.request':
+            for item in current.named_children:
+                if item.type == 'aliased_import':
+                    original, alias = item.child_by_field_name('name'), item.child_by_field_name('alias')
+                    if original and _text(original, source) == 'Request':
+                        request_aliases.add(_text(alias, source) if alias else 'Request')
+                    if original and _text(original, source) == 'urlopen':
+                        urlopen_aliases.add(_text(alias, source) if alias else 'urlopen')
+                elif item.type == 'dotted_name' and _text(item, source) == 'Request':
+                    request_aliases.add('Request')
+                elif item.type == 'dotted_name' and _text(item, source) == 'urlopen':
+                    urlopen_aliases.add('urlopen')
+        elif current.type == 'import_statement':
+            for item in current.named_children:
+                if item.type == 'aliased_import':
+                    original, alias = item.child_by_field_name('name'), item.child_by_field_name('alias')
+                    if original and alias and _text(original, source) == 'urllib.request':
+                        request_aliases.add(_text(alias, source) + '.Request')
+                        urlopen_aliases.add(_text(alias, source) + '.urlopen')
+                elif item.type == 'dotted_name' and _text(item, source) == 'urllib.request':
+                    request_aliases.add('urllib.request.Request')
+                    urlopen_aliases.add('urllib.request.urlopen')
     stack = [root]
     while stack:
         node = stack.pop()
@@ -993,6 +1020,12 @@ def _python_clients(root, source):
                     original, alias = part.child_by_field_name('name'), part.child_by_field_name('alias')
                     if original and alias and _text(original, source) in {'requests', 'httpx', 'aiohttp', 'tornado.httpclient'}:
                         modules[_text(alias, source)] = 'tornado' if _text(original, source) == 'tornado.httpclient' else ''
+                    elif original and alias and _text(original, source) == 'urllib.request':
+                        request_aliases.add(_text(alias, source) + '.Request')
+                        urlopen_aliases.add(_text(alias, source) + '.urlopen')
+                elif part.type == 'dotted_name' and _text(part, source) == 'urllib.request':
+                    request_aliases.add('urllib.request.Request')
+                    urlopen_aliases.add('urllib.request.urlopen')
         elif node.type == 'import_from_statement' and _text(node.child_by_field_name('module_name'), source) == 'tornado.httpclient':
             for item in node.named_children:
                 if item.type == 'aliased_import':
@@ -1001,8 +1034,29 @@ def _python_clients(root, source):
                         modules[_text(alias, source) if alias else _text(original, source)] = 'tornado'
                 elif item.type == 'dotted_name' and _text(item, source) in {'AsyncHTTPClient', 'HTTPClient'}:
                     modules[_text(item, source)] = 'tornado'
+        elif node.type == 'import_from_statement' and _text(node.child_by_field_name('module_name'), source) == 'urllib.request':
+            for item in node.named_children:
+                if item.type == 'aliased_import':
+                    original, alias = item.child_by_field_name('name'), item.child_by_field_name('alias')
+                    if original and _text(original, source) == 'Request':
+                        request_aliases.add(_text(alias, source) if alias else 'Request')
+                    if original and _text(original, source) == 'urlopen':
+                        urlopen_aliases.add(_text(alias, source) if alias else 'urlopen')
+                elif item.type == 'dotted_name':
+                    if _text(item, source) == 'Request':
+                        request_aliases.add('Request')
+                    elif _text(item, source) == 'urlopen':
+                        urlopen_aliases.add('urlopen')
         elif node.type == 'assignment':
             left, right = node.child_by_field_name('left'), node.child_by_field_name('right')
+            if left and left.type == 'identifier' and right and right.type == 'call' and _text(right.child_by_field_name('function'), source) in request_aliases:
+                args = right.child_by_field_name('arguments')
+                values = args.named_children if args else []
+                raw_method, url_node = 'GET', values[0] if values else None
+                for value in values:
+                    if value.type == 'keyword_argument' and _text(value.child_by_field_name('name'), source) == 'method':
+                        raw_method = _literal(value.child_by_field_name('value'), source)
+                urllib_requests[_text(left, source)] = {'method': raw_method.upper() if raw_method else None, 'url': url_node}
             if left and left.type == 'identifier' and right and right.type == 'call':
                 pending.append((_text(left, source), right))
         elif node.type == 'as_pattern':
@@ -1036,7 +1090,9 @@ def _python_clients(root, source):
         clients[name] = base
         if direct_tornado_constructor or modules.get(receiver) == 'tornado':
             tornado_clients.add(name)
-    return {**modules, **clients, '__tornado_clients__': tornado_clients}
+    return {**modules, **clients, '__tornado_clients__': tornado_clients,
+            '__urllib_request_aliases__': request_aliases, '__urllib_urlopen_aliases__': urlopen_aliases,
+            '__urllib_requests__': urllib_requests}
 
 
 def _go_bindings(root, source):
@@ -2252,6 +2308,33 @@ def _extended_client(node, source, language, bindings, external_constants=None):
     return {'method': method, 'client': name, **location}
 
 
+def _python_urllib_request(node, source, bindings):
+    args = node.child_by_field_name('arguments')
+    values = args.named_children if args else []
+    if not values:
+        return {'reason': 'dynamic or unsupported URL'}
+    target = values[0]
+    record = None
+    if target.type == 'identifier':
+        record = (bindings or {}).get('__urllib_requests__', {}).get(_text(target, source))
+    elif target.type == 'call' and _text(target.child_by_field_name('function'), source) in (bindings or {}).get('__urllib_request_aliases__', set()):
+        request_args = target.child_by_field_name('arguments')
+        request_values = request_args.named_children if request_args else []
+        url_node = request_values[0] if request_values else None
+        method = 'GET'
+        for value in request_values:
+            if value.type == 'keyword_argument' and _text(value.child_by_field_name('name'), source) == 'method':
+                raw_method = _literal(value.child_by_field_name('value'), source)
+                method = raw_method.upper() if raw_method else None
+        record = {'method': method, 'url': url_node}
+    if record is not None:
+        if record['method'] not in _METHODS:
+            return {'reason': 'dynamic or unsupported method'}
+        return {'method': record['method'], 'url': record['url']}
+    method = 'POST' if len(values) > 1 and values[1].type != 'none' else 'GET'
+    return {'method': method, 'url': target}
+
+
 def _extract(node, source, language, bindings=None, wrappers=None, external_constants=None):
     function = node.child_by_field_name('function')
     arguments = node.child_by_field_name('arguments')
@@ -2264,6 +2347,7 @@ def _extract(node, source, language, bindings=None, wrappers=None, external_cons
     if not args:
         return None
     method, url_index, client_base, alias_inferred = None, 0, '', False
+    arg_override = None
     wrapper_concat = False
     if language in {'javascript', 'typescript'}:
         if name in (bindings or {}).get('__undici_requests__', set()):
@@ -2313,32 +2397,40 @@ def _extract(node, source, language, bindings=None, wrappers=None, external_cons
                 return None
             method = 'DELETE' if match.group(2) == 'del' else match.group(2).upper()
     elif language == 'python':
-        tornado = re.fullmatch(r'([A-Za-z_]\w*)\.fetch', name)
-        if tornado and tornado.group(1) in (bindings or {}).get('__tornado_clients__', set()):
-            receiver = tornado.group(1)
-            method = 'GET'
-            for item in args:
-                if item.type == 'keyword_argument' and _text(item.child_by_field_name('name'), source) == 'method':
-                    raw_method = _literal(item.child_by_field_name('value'), source)
-                    method = raw_method.upper() if raw_method else None
-            if method not in _METHODS:
-                return {'reason': 'dynamic or unsupported method'}
-            name = receiver + '.fetch'
+        if name in (bindings or {}).get('__urllib_urlopen_aliases__', set()):
+            request = _python_urllib_request(node, source, bindings)
+            if 'reason' in request:
+                return request
+            method, arg_override = request['method'], request['url']
+            alias_inferred = True
+            name = 'urllib.request.urlopen'
         else:
-            match = re.fullmatch(r'([A-Za-z_][\w]*)\.(get|post|put|patch|delete|head|options|request)', name)
-            if not match or match.group(1) not in (bindings or {}):
-                return None
-            receiver = match.group(1)
-            client_base = bindings[receiver]
-            alias_inferred = receiver not in {'requests', 'httpx', 'aiohttp'}
-            if match.group(2) == 'request':
-                method_value = _literal(args[0], source)
-                method = method_value.upper() if method_value else None
-                url_index = 1
-                if len(args) < 2:
-                    return {'reason': 'dynamic or unsupported URL'}
+            tornado = re.fullmatch(r'([A-Za-z_]\w*)\.fetch', name)
+            if tornado and tornado.group(1) in (bindings or {}).get('__tornado_clients__', set()):
+                receiver = tornado.group(1)
+                method = 'GET'
+                for item in args:
+                    if item.type == 'keyword_argument' and _text(item.child_by_field_name('name'), source) == 'method':
+                        raw_method = _literal(item.child_by_field_name('value'), source)
+                        method = raw_method.upper() if raw_method else None
+                if method not in _METHODS:
+                    return {'reason': 'dynamic or unsupported method'}
+                name = receiver + '.fetch'
             else:
-                method = match.group(2).upper()
+                match = re.fullmatch(r'([A-Za-z_][\w]*)\.(get|post|put|patch|delete|head|options|request)', name)
+                if not match or match.group(1) not in (bindings or {}):
+                    return None
+                receiver = match.group(1)
+                client_base = bindings[receiver]
+                alias_inferred = receiver not in {'requests', 'httpx', 'aiohttp'}
+                if match.group(2) == 'request':
+                    method_value = _literal(args[0], source)
+                    method = method_value.upper() if method_value else None
+                    url_index = 1
+                    if len(args) < 2:
+                        return {'reason': 'dynamic or unsupported URL'}
+                else:
+                    method = match.group(2).upper()
     elif language == 'go':
         resty_match = re.fullmatch(r'(.+)\.R\(\)\.(Get|Post|Put|Patch|Delete|Head|Options|Trace|Connect|Execute)', name)
         if resty_match:
@@ -2390,7 +2482,8 @@ def _extract(node, source, language, bindings=None, wrappers=None, external_cons
     constants = dict(external_constants or {})
     if language == 'go':
         constants.update((bindings or {}).get('constants') or {})
-    raw, inferred = _resolve_url(args[url_index], source, _class_fields(node), constants=constants)
+    url_node = arg_override if arg_override is not None else args[url_index]
+    raw, inferred = _resolve_url(url_node, source, _class_fields(node), constants=constants)
     inferred = inferred or alias_inferred
     if raw is not None and client_base is None:
         inferred = True
