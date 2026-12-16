@@ -130,6 +130,8 @@ def _text_http_calls(source: bytes, rel: str, language: str, constants=None) -> 
             column = call_match.start() - text.rfind('\n', 0, call_match.start())
             raw_url = _text_configured_url_expression(argument, text, constants)
             if raw_url is None:
+                raw_url = _text_dynamic_url_template_expression(argument, text, constants, language)
+            if raw_url is None:
                 calls.append({'file': rel, 'line': line, 'column': column, 'symbol': None,
                               'reason': 'dynamic or unsupported URL'})
                 continue
@@ -333,6 +335,27 @@ def _text_http_calls(source: bytes, rel: str, language: str, constants=None) -> 
                 method, raw_path = match.group(1).upper(), match.group(2) or match.group(3)
                 if language == 'nim' and method == 'GETCONTENT':
                     method = 'GET'
+            prefix_pattern = pattern.split(r"[\'\"]", 1)[0]
+            prefix_match = re.match(prefix_pattern, text[match.start():], re.I)
+            argument = (_text_call_argument(text, match.start() + prefix_match.end())
+                        if prefix_match else None)
+            simple_argument = (argument is not None and (
+                re.fullmatch(r'''@?(['\"])[^'\"\\\r\n]*\1''', argument, re.S)
+                or re.fullmatch(r'\$?[A-Za-z_]\w*', argument)))
+            literal_argument = (argument is not None and re.fullmatch(
+                r'''@?(['\"])[^'\"\\\r\n]*\1''', argument, re.S))
+            if literal_argument:
+                template_path = _text_dynamic_url_template_expression(argument, text, constants, language)
+                if template_path is not None:
+                    raw_path = template_path
+            elif argument is not None and not simple_argument:
+                dynamic_path = _text_dynamic_url_template_expression(argument, text, constants, language)
+                if dynamic_path is None:
+                    calls.append({'file': rel, 'line': text.count('\n', 0, match.start()) + 1,
+                                  'column': match.start() - text.rfind('\n', 0, match.start()),
+                                  'symbol': None, 'reason': 'dynamic or unsupported URL'})
+                    continue
+                raw_path = dynamic_path
             if raw_path and re.fullmatch(r'\$?[A-Za-z_]\w*', raw_path):
                 name = re.escape(raw_path.lstrip('$'))
                 if language == 'clojure':
@@ -388,6 +411,43 @@ def _text_http_calls(source: bytes, rel: str, language: str, constants=None) -> 
                           'column': match.start() - text.rfind('\n', 0, match.start()), 'symbol': None,
                           'evidence_type': 'static', 'source': 'text-client-adapter', 'confidence': 'inferred',
                           'note': 'literal client pattern or single-assignment URL alias; receiver, lexical scope, URL origin and runtime dispatch are not verified'})
+    for pattern, fixed_method in _TEXT_CLIENT_PATTERNS.get(language, ()):
+        prefix_pattern = pattern.split(r"[\'\"]", 1)[0]
+        for prefix_match in re.finditer(prefix_pattern, text, re.I):
+            argument = _text_call_argument(text, prefix_match.end())
+            if not argument or re.fullmatch(r'''@?(['\"])[^'\"\\\r\n]*\1''', argument, re.S):
+                continue
+            if re.fullmatch(r'\$?[A-Za-z_]\w*', argument):
+                continue
+            template_path = _text_dynamic_url_template_expression(argument, text, constants, language)
+            if template_path is None:
+                calls.append({'file': rel, 'line': text.count('\n', 0, prefix_match.start()) + 1,
+                              'column': prefix_match.start() - text.rfind('\n', 0, prefix_match.start()),
+                              'symbol': None, 'reason': 'dynamic or unsupported URL'})
+                continue
+            if fixed_method:
+                method = (prefix_match.group(1).upper()
+                          if language == 'haskell' and 'parseRequest' not in pattern else fixed_method)
+            elif language in {'pascal', 'ada'}:
+                method = prefix_match.group(1).upper()
+            elif language == 'vb':
+                method = prefix_match.group(1).removesuffix('Async').upper()
+            else:
+                method = prefix_match.group(1).upper()
+            if language == 'nim' and method == 'GETCONTENT':
+                method = 'GET'
+            location = _normalise_url(template_path, True)
+            if 'reason' in location:
+                calls.append({'file': rel, 'line': text.count('\n', 0, prefix_match.start()) + 1,
+                              'column': prefix_match.start() - text.rfind('\n', 0, prefix_match.start()),
+                              'symbol': None, 'reason': location['reason']})
+                continue
+            calls.append({'method': method, 'path': location['path'], 'client': f'{language} HTTP client',
+                          'file': rel, 'line': text.count('\n', 0, prefix_match.start()) + 1,
+                          'column': prefix_match.start() - text.rfind('\n', 0, prefix_match.start()),
+                          'symbol': None, 'evidence_type': 'static', 'source': 'text-client-adapter',
+                          'confidence': 'inferred',
+                          'note': 'statically anchored URL expression; dynamic components are inferred parameters'})
     unique = {}
     for call in calls:
         if 'reason' in call:
@@ -683,7 +743,10 @@ def _resolve_url(node, source, fields, seen=frozenset(), constants=None, depth=0
                 if b is None:
                     b = '{param}'
                     bi = True
-                return a + b, ai or bi
+                combined = a + b
+                if not combined.startswith('/') and not re.match(r'^https?://', combined, re.I):
+                    return None, False
+                return combined, ai or bi
     if node.type == 'method_invocation':
         method = _text(node.child_by_field_name('name'), source)
         receiver = node.child_by_field_name('object')
@@ -1282,6 +1345,8 @@ def _text_configured_url_expression(expression, source, constants):
 def _text_dynamic_url_template_expression(expression, source, constants, language, literal_content=False, quote=None):
     """Keep anchored path literals and mark dynamic text-adapter values as parameters."""
     value = expression.strip()
+    if language != 'clojure' and value.startswith('(') and value.endswith(')'):
+        value = value[1:-1].strip()
     if literal_content:
         content = value
         quote = quote or '"'
@@ -1294,14 +1359,14 @@ def _text_dynamic_url_template_expression(expression, source, constants, languag
             content = re.sub(r'\$(?:\{[^}]+\}|[A-Za-z_]\w*)', '{param}', content)
             if '{param}' in content:
                 value = content
-                if value.startswith('/'):
-                    return value if value.split('{param}', 1)[0].strip('/') else None
+                if _text_has_static_url_anchor(value):
+                    return value
         if literal_content and (content.startswith('/') or re.match(r'^https?://', content, re.I)):
             return content
         if language == 'vb' and value.startswith('$"') and value.endswith('"'):
             content = re.sub(r'\{[^{}]+\}', '{param}', value[2:-1])
             if '{param}' in content:
-                return content if content.startswith('/') and content.split('{param}', 1)[0].strip('/') else None
+                return content if _text_has_static_url_anchor(content) else None
     configured = _text_configured_url_expression(expression, source, constants)
     if configured is not None:
         return configured
@@ -1312,7 +1377,7 @@ def _text_dynamic_url_template_expression(expression, source, constants, languag
     if language == 'zig' and zig_format:
         template = zig_format.group(2)
         template = re.sub(r'(?<!\{)\{[sdcxXbuo]?(?:\:[^{}]+)?\}(?!\})', '{param}', template)
-        if '{param}' in template and template.startswith('/') and template.split('{param}', 1)[0].strip('/'):
+        if '{param}' in template and _text_has_static_url_anchor(template):
             return template
         return None
 
@@ -1353,9 +1418,18 @@ def _text_dynamic_url_template_expression(expression, source, constants, languag
             continue
         return None
     result = ''.join(resolved)
-    if not had_dynamic or not result.startswith('/') or not result.split('{param}', 1)[0].strip('/'):
+    if not had_dynamic or not _text_has_static_url_anchor(result):
         return None
     return result
+
+
+def _text_has_static_url_anchor(value):
+    if not value.startswith('/'):
+        return False
+    prefix = value.split('{param}', 1)[0]
+    if prefix.endswith('/'):
+        return bool(prefix.strip('/'))
+    return len(prefix.strip('/').split('/')) >= 2
 
 
 def _repo_url_constants_and_env(repo: Path, source_files):

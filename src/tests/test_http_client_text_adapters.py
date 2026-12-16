@@ -104,6 +104,32 @@ NSString *endpoint = [@"/api/users/" stringByAppendingString:userId];
 
 
 @pytest.mark.parametrize(('language', 'source'), [
+    ('perl', '$ua->get("/api/users/" . $userId);'),
+    ('crystal', 'HTTP::Client.get("/api/users/" + userId)'),
+    ('nim', 'client.get("/api/users/" & userId)'),
+    ('julia', 'HTTP.get("/api/users/$userId")'),
+    ('r', 'httr::GET(paste0("/api/users/", user_id))'),
+    ('haskell', 'get ("/api/users/" ++ userId)'),
+    ('ocaml', 'Client.get ("/api/users/" ^ userId)'),
+    ('erlang', 'httpc:request(get, {"/api/users/" ++ UserId, []}, [], []).'),
+    ('clojure', '(client/get (str "/api/users/" user-id))'),
+    ('lua', 'http.request("/api/users/" .. user_id)'),
+    ('zig', '.fetch(.{ .location = std.fmt.allocPrint(allocator, "/api/users/{s}", .{userId}) });'),
+    ('objc', '[[NSURLSession sharedSession] dataTaskWithURL:[NSURL URLWithString:[@"/api/users/" stringByAppendingString:userId]]];'),
+    ('pascal', "HTTP.Get('/api/users/' + userId)"),
+    ('ada', 'AWS.Client.Get("/api/users/" & User_Id)'),
+    ('vb', 'client.GetAsync("/api/users/" & userId)'),
+    ('prolog', 'string_concat("/api/users/", UserId, Endpoint), http_post(Endpoint, Data, Reply, []).'),
+])
+def test_route_adapters_infer_dynamic_direct_url_expressions(language, source):
+    calls = _text_http_calls(source.encode(), 'client.src', language)
+
+    assert len(calls) == 1
+    assert calls[0]['path'] == '/api/users/{param}'
+    assert calls[0]['confidence'] == 'inferred'
+
+
+@pytest.mark.parametrize(('language', 'source'), [
     ('perl', '$ua->get(runtime_endpoint);'),
     ('crystal', 'HTTP::Client.get(runtime_endpoint)'),
     ('nim', 'client.get(runtime_endpoint)'),
