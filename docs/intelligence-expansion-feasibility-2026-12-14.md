@@ -302,7 +302,9 @@ unresolved. Typed PSR-18 clients match direct Guzzle, Nyholm, Laminas or Slim PS
 the method and URI are static; dynamic request objects remain unresolved. Go Resty `SetBaseURL` settings compose with relative calls
 when the base is statically resolvable; dynamic bases and paths remain unresolved. Only normalized paths are retained and absolute origins are discarded. Source-embedded GraphQL fragments,
 including `graphql-tag` template documents composed with `${Fragment}` expressions, join standalone documents in the
-uniqueness index, so duplicate names remain unresolved.
+uniqueness index. Named local JavaScript/TypeScript imports now scope fragment definitions to their defining module,
+so they can disambiguate duplicate fragment names elsewhere in the repository. Unimported duplicate names remain
+unresolved, and remote, re-exported or dynamic module references are not followed.
 Laravel's imported `Illuminate\Support\Facades\Http` facade supports direct verb calls and chained `baseUrl(...)->get(...)`
 requests, including aliases; dynamic bases remain visible as unresolved evidence.
 
