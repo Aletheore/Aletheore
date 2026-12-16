@@ -1888,6 +1888,22 @@ fun load(runtimeMethod: String) {
                for item in result['coverage']['unresolved_calls'])
 
 
+def test_kotlin_jdk_httpurlconnection_does_not_cross_function_scopes(tmp_path):
+    (tmp_path/'Client.kt').write_text('''import java.net.URL
+import java.net.HttpURLConnection
+fun prepare() { val url = URL("/api/users") }
+fun load() {
+ val connection = url.openConnection() as HttpURLConnection
+ connection.getResponseCode()
+}''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users', 'api.java', 1),
+    ]})
+    assert result['matches'] == []
+    assert any(item['file'] == 'Client.kt' and item['reason'] == 'dynamic or unsupported URL'
+               for item in result['coverage']['unresolved_calls'])
+
+
 def test_dynamic_literal_case_slash_and_integer_route_candidates(tmp_path):
     (tmp_path/'client.js').write_text('''
 fetch(`/${section}/users`);

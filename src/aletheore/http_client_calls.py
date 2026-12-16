@@ -2661,6 +2661,13 @@ def _kotlin_jdk_url_connections(root, source, external_constants=None):
         return {}
     urls, connections, methods, result = {}, {}, {}, {}
     nodes = list(_walk_nodes(root))
+
+    def scope_of(node):
+        parent = node.parent
+        while parent is not None and parent.type != 'function_declaration':
+            parent = parent.parent
+        return parent.start_byte if parent is not None else None
+
     for node in nodes:
         if node.type != 'property_declaration':
             continue
@@ -2676,13 +2683,13 @@ def _kotlin_jdk_url_connections(root, source, external_constants=None):
             values = args.named_children if args else []
             value = values[0].named_children[-1] if values and values[0].named_children else (values[0] if values else None)
             raw = _resolve_url(value, source, {}, constants=external_constants)[0] if value is not None else None
-            urls.setdefault(name, []).append(raw)
+            urls.setdefault((scope_of(node), name), []).append(raw)
             continue
         connection_call = next((item for item in calls if _kotlin_call_name(item, source) == 'openConnection'), None)
         if connection_call and 'HttpURLConnection' in (_text(variable, source) + _text(initializer, source)):
             function = connection_call.named_children[0] if connection_call.named_children else None
             receiver = _text(function.named_children[0], source) if function and function.type == 'navigation_expression' and function.named_children else ''
-            connections.setdefault(name, []).append(receiver)
+            connections.setdefault((scope_of(node), name), []).append(receiver)
     unique_urls = {name: values[0] for name, values in urls.items() if len(values) == 1}
     unique_connections = {name: values[0] for name, values in connections.items() if len(values) == 1}
     for node in nodes:
@@ -2691,7 +2698,7 @@ def _kotlin_jdk_url_connections(root, source, external_constants=None):
             match = re.fullmatch(r'([A-Za-z_]\w*)\.requestMethod', _text(target, source))
             if match:
                 literal = _literal(value, source)
-                methods.setdefault(match.group(1), []).append(literal.upper() if literal else None)
+                methods.setdefault((scope_of(node), match.group(1)), []).append(literal.upper() if literal else None)
         elif node.type == 'call_expression' and _kotlin_call_name(node, source) == 'setRequestMethod':
             function = node.named_children[0] if node.named_children else None
             receiver = _text(function.named_children[0], source) if function and function.type == 'navigation_expression' and function.named_children else ''
@@ -2699,7 +2706,7 @@ def _kotlin_jdk_url_connections(root, source, external_constants=None):
             values = args.named_children if args else []
             value = values[0].named_children[-1] if values and values[0].named_children else (values[0] if values else None)
             literal = _literal(value, source) if value is not None else None
-            methods.setdefault(receiver, []).append(literal.upper() if literal else None)
+            methods.setdefault((scope_of(node), receiver), []).append(literal.upper() if literal else None)
     sinks = {'getResponseCode', 'getInputStream', 'getOutputStream', 'connect', 'inputStream', 'outputStream'}
     for node in nodes:
         if node.type == 'call_expression':
@@ -2712,11 +2719,13 @@ def _kotlin_jdk_url_connections(root, source, external_constants=None):
             receiver = _text(node.named_children[0], source) if node.named_children else ''
         else:
             continue
-        if operation not in sinks or receiver not in unique_connections:
+        scope = scope_of(node)
+        connection_key = (scope, receiver)
+        if operation not in sinks or connection_key not in unique_connections:
             continue
-        url_name = unique_connections[receiver]
-        raw = unique_urls.get(url_name)
-        configured = methods.get(receiver, [])
+        url_name = unique_connections[connection_key]
+        raw = unique_urls.get((scope, url_name))
+        configured = methods.get(connection_key, [])
         method = configured[0] if len(configured) == 1 else None
         if raw is None:
             result[node.start_byte] = {'reason': 'dynamic or unsupported URL'}
