@@ -205,6 +205,8 @@ Explicit Java static imports and Kotlin aliased imports can resolve package-qual
 including when multiple packages define the same constant name. Unimported duplicate constants stay unresolved.
 Go package imports also resolve local module constants by import path, including nested modules; conflicting package values
 remain unresolved.
+Rust crate-local `use` imports resolve constants by module path, including aliased imports; unresolved or conflicting
+module references remain candidates without a guessed base.
 Axios instances also compose `baseURL` from a unique local config object and recognized settings reads; reassigned,
 spread, computed, or conflicting configuration remains unresolved.
 The supported-language suffix parity is enforced by `test_every_text_route_suffix_has_an_http_client_adapter`, with
