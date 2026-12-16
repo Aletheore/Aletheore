@@ -1854,6 +1854,40 @@ def test_swift_urlcomponents_static_path_resolves_urlsession_request(tmp_path):
     assert 'private.example' not in str(result)
 
 
+def test_kotlin_jdk_httpurlconnection_static_url_and_method_match_routes(tmp_path):
+    (tmp_path/'Client.kt').write_text('''import java.net.URL
+import java.net.HttpURLConnection
+fun load() {
+ val url = URL("https://private.example/api/users/14")
+ val connection = url.openConnection() as HttpURLConnection
+ connection.requestMethod = "POST"
+ connection.getResponseCode()
+}''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('POST', '/api/users/{id}', 'api.java', 1),
+    ]})
+    assert len(result['matches']) == 1
+    assert result['matches'][0]['endpoint_path'] == '/api/users/{id}'
+    assert 'private.example' not in str(result)
+
+
+def test_kotlin_jdk_httpurlconnection_runtime_method_is_unresolved(tmp_path):
+    (tmp_path/'Client.kt').write_text('''import java.net.URL
+import java.net.HttpURLConnection
+fun load(runtimeMethod: String) {
+ val url = URL("/api/users")
+ val connection = url.openConnection() as HttpURLConnection
+ connection.requestMethod = runtimeMethod
+ connection.getInputStream()
+}''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users', 'api.java', 1),
+    ]})
+    assert result['matches'] == []
+    assert any(item['file'] == 'Client.kt' and item['reason'] == 'dynamic or unsupported method'
+               for item in result['coverage']['unresolved_calls'])
+
+
 def test_dynamic_literal_case_slash_and_integer_route_candidates(tmp_path):
     (tmp_path/'client.js').write_text('''
 fetch(`/${section}/users`);

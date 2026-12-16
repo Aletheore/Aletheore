@@ -2655,6 +2655,79 @@ def _kotlin_okhttp_clients(root, source, external_constants=None):
             'ktor_client_bases': ktor_bases}
 
 
+def _kotlin_jdk_url_connections(root, source, external_constants=None):
+    """Resolve literal java.net.URL values used through HttpURLConnection in Kotlin."""
+    if b'HttpURLConnection' not in source:
+        return {}
+    urls, connections, methods, result = {}, {}, {}, {}
+    nodes = list(_walk_nodes(root))
+    for node in nodes:
+        if node.type != 'property_declaration':
+            continue
+        variable = next((child for child in node.named_children if child.type == 'variable_declaration'), None)
+        initializer = next((child for child in node.named_children if child is not variable), None)
+        if variable is None or not variable.named_children or initializer is None:
+            continue
+        name = _text(variable.named_children[0], source)
+        calls = [item for item in _walk_nodes(initializer) if item.type == 'call_expression']
+        url_call = next((item for item in calls if _kotlin_call_name(item, source).split('.')[-1] == 'URL'), None)
+        if url_call:
+            args = _kotlin_call_arguments(url_call)
+            values = args.named_children if args else []
+            value = values[0].named_children[-1] if values and values[0].named_children else (values[0] if values else None)
+            raw = _resolve_url(value, source, {}, constants=external_constants)[0] if value is not None else None
+            urls.setdefault(name, []).append(raw)
+            continue
+        connection_call = next((item for item in calls if _kotlin_call_name(item, source) == 'openConnection'), None)
+        if connection_call and 'HttpURLConnection' in (_text(variable, source) + _text(initializer, source)):
+            function = connection_call.named_children[0] if connection_call.named_children else None
+            receiver = _text(function.named_children[0], source) if function and function.type == 'navigation_expression' and function.named_children else ''
+            connections.setdefault(name, []).append(receiver)
+    unique_urls = {name: values[0] for name, values in urls.items() if len(values) == 1}
+    unique_connections = {name: values[0] for name, values in connections.items() if len(values) == 1}
+    for node in nodes:
+        if node.type == 'assignment':
+            target, value = node.child_by_field_name('left'), node.child_by_field_name('right')
+            match = re.fullmatch(r'([A-Za-z_]\w*)\.requestMethod', _text(target, source))
+            if match:
+                literal = _literal(value, source)
+                methods.setdefault(match.group(1), []).append(literal.upper() if literal else None)
+        elif node.type == 'call_expression' and _kotlin_call_name(node, source) == 'setRequestMethod':
+            function = node.named_children[0] if node.named_children else None
+            receiver = _text(function.named_children[0], source) if function and function.type == 'navigation_expression' and function.named_children else ''
+            args = _kotlin_call_arguments(node)
+            values = args.named_children if args else []
+            value = values[0].named_children[-1] if values and values[0].named_children else (values[0] if values else None)
+            literal = _literal(value, source) if value is not None else None
+            methods.setdefault(receiver, []).append(literal.upper() if literal else None)
+    sinks = {'getResponseCode', 'getInputStream', 'getOutputStream', 'connect', 'inputStream', 'outputStream'}
+    for node in nodes:
+        if node.type == 'call_expression':
+            member = node.named_children[0] if node.named_children else None
+            operation = _kotlin_call_name(node, source)
+            receiver = _text(member.named_children[0], source) if member and member.type == 'navigation_expression' and member.named_children else ''
+        elif node.type == 'navigation_expression':
+            member = node.named_children[-1] if node.named_children else None
+            operation = _text(member, source)
+            receiver = _text(node.named_children[0], source) if node.named_children else ''
+        else:
+            continue
+        if operation not in sinks or receiver not in unique_connections:
+            continue
+        url_name = unique_connections[receiver]
+        raw = unique_urls.get(url_name)
+        configured = methods.get(receiver, [])
+        method = configured[0] if len(configured) == 1 else None
+        if raw is None:
+            result[node.start_byte] = {'reason': 'dynamic or unsupported URL'}
+        elif configured and (len(configured) != 1 or method not in _METHODS):
+            result[node.start_byte] = {'reason': 'dynamic or unsupported method'}
+        else:
+            result[node.start_byte] = {'method': method or 'GET', 'url': raw,
+                                       'client': 'java.net.HttpURLConnection'}
+    return result
+
+
 def _kotlin_call_name(node, source):
     if node is None or node.type != 'call_expression' or not node.named_children:
         return ''
@@ -3672,12 +3745,22 @@ def _extended_client(node, source, language, bindings, external_constants=None):
             if method not in _METHODS:
                 return {'reason': 'dynamic or unsupported method'}
             name = 'HttpRequest.Builder'
-    elif language == 'kotlin' and node.type in {'call_expression', 'binary_expression'}:
+    elif language == 'kotlin' and node.type in {'call_expression', 'binary_expression', 'navigation_expression'}:
+        jdk_connection = (bindings or {}).get('kotlin_jdk_connections', {}).get(node.start_byte)
+        if jdk_connection is not None:
+            if 'reason' in jdk_connection:
+                return jdk_connection
+            location = _normalise_url(jdk_connection['url'], True)
+            return location if 'reason' in location else {
+                'method': jdk_connection['method'], 'client': jdk_connection['client'], **location,
+            }
         if b'OkHttpClient' in source and node.type == 'call_expression':
             okhttp = _kotlin_okhttp_call(node, source, bindings)
             if okhttp is not None:
                 return okhttp
         if b'io.ktor.client' not in source or not node.named_children:
+            return None
+        if node.type == 'navigation_expression':
             return None
         if node.type == 'binary_expression':
             # The Kotlin grammar sometimes parses a generic call without a
@@ -5801,7 +5884,7 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
         # corresponding marker. Avoid parsing unrelated large source trees.
         markers = {'c': b'curl_easy_setopt', 'cpp': (b'curl_easy_setopt', b'httplib', b'cpr::'), 'rust': (b'reqwest', b'ureq', b'surf::', b'isahc::', b'hyper::', b'hyper_util::'),
                    'php': (b'Http', b'GuzzleHttp', b'Psr\\Http\\Client'), 'csharp': (b'HttpClient', b'RestClient', b'RestRequest'), 'java': (b'HttpURLConnection', b'HttpRequest', b'RestTemplate', b'WebClient', b'RestClient', b'FeignClient', b'retrofit', b'HttpExchange', b'web.service.annotation', b'OkHttpClient', b'okhttp3', b'org.apache.http', b'org.apache.hc', b'ws.rs.client.'),
-                   'kotlin': (b'io.ktor.client', b'OkHttpClient', b'okhttp3', b'retrofit2.http', b'retrofit.http'), 'swift': (b'URLSession', b'Alamofire'),
+                   'kotlin': (b'io.ktor.client', b'OkHttpClient', b'okhttp3', b'retrofit2.http', b'retrofit.http', b'HttpURLConnection'), 'swift': (b'URLSession', b'Alamofire'),
                    'ruby': (b'Net::HTTP', b'RestClient', b'HTTP.', b'Faraday', b'HTTParty'),
                    'csharp': (b'HttpClient', b'IHttpClientFactory', b'WebClient', b'RestClient', b'RestRequest', b'Flurl.Http', b'Refit', b'RestEase', b'HttpWebRequest', b'WebRequest.Create')}
         marker = markers.get(language)
@@ -5813,7 +5896,7 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
             skipped.append({'path': rel, 'reason': 'component template expressions not analyzed'})
         elif tree.root_node.has_error:
             skipped.append({'path': rel, 'reason': 'parse errors; partial results'})
-        bindings = None if is_component else _client_bindings(tree.root_node, source, external_constants) if language in {'javascript', 'typescript'} else _go_bindings(tree.root_node, source, external_constants) if language == 'go' else _python_clients(tree.root_node, source, external_constants) if language == 'python' else _csharp_clients(tree.root_node, source, external_constants) if language == 'csharp' else _java_http_clients(tree.root_node, source, external_constants) if language == 'java' else _kotlin_okhttp_clients(tree.root_node, source, external_constants) if language == 'kotlin' else _rust_http_clients(tree.root_node, source) if language == 'rust' else _php_http_clients(tree.root_node, source, external_constants) if language == 'php' else ({'curl': _curl_configured_urls(tree.root_node, source), 'httplib_clients': _cpp_httplib_clients(tree.root_node, source)} if language == 'cpp' else _curl_configured_urls(tree.root_node, source)) if language in {'c', 'cpp'} else _swift_request_calls(tree.root_node, source) if language == 'swift' else _ruby_client_bindings(tree.root_node, source, external_constants) if language == 'ruby' else None
+        bindings = None if is_component else _client_bindings(tree.root_node, source, external_constants) if language in {'javascript', 'typescript'} else _go_bindings(tree.root_node, source, external_constants) if language == 'go' else _python_clients(tree.root_node, source, external_constants) if language == 'python' else _csharp_clients(tree.root_node, source, external_constants) if language == 'csharp' else _java_http_clients(tree.root_node, source, external_constants) if language == 'java' else ({**_kotlin_okhttp_clients(tree.root_node, source, external_constants), 'kotlin_jdk_connections': _kotlin_jdk_url_connections(tree.root_node, source, external_constants)} if language == 'kotlin' else _kotlin_okhttp_clients(tree.root_node, source, external_constants)) if language == 'kotlin' else _rust_http_clients(tree.root_node, source) if language == 'rust' else _php_http_clients(tree.root_node, source, external_constants) if language == 'php' else ({'curl': _curl_configured_urls(tree.root_node, source), 'httplib_clients': _cpp_httplib_clients(tree.root_node, source)} if language == 'cpp' else _curl_configured_urls(tree.root_node, source)) if language in {'c', 'cpp'} else _swift_request_calls(tree.root_node, source) if language == 'swift' else _ruby_client_bindings(tree.root_node, source, external_constants) if language == 'ruby' else None
         wrappers = _js_wrappers(tree.root_node, source, external_constants) if tree is not None and language in {'javascript', 'typescript'} else _python_wrappers(tree.root_node, source, bindings) if tree is not None and language == 'python' else None
         if language == 'python' and wrappers:
             wrappers.update(cross_python_wrappers.get(rel, {}))
@@ -5897,7 +5980,11 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
         while stack:
             node = stack.pop()
             stack.extend(reversed(node.named_children))
-            if node.type not in {'call', 'call_expression', 'invocation_expression', 'scoped_call_expression', 'member_call_expression', 'method_invocation'} and not (language == 'kotlin' and node.type in {'binary_expression', 'function_declaration'}) and not (language in {'java', 'csharp'} and node.type == 'method_declaration'):
+            if node.type not in {'call', 'call_expression', 'invocation_expression', 'scoped_call_expression', 'member_call_expression', 'method_invocation'} and not (language == 'kotlin' and node.type in {'binary_expression', 'function_declaration', 'navigation_expression'}) and not (language in {'java', 'csharp'} and node.type == 'method_declaration'):
+                continue
+            if (language == 'kotlin' and node.type == 'navigation_expression' and node.parent is not None
+                    and node.parent.type == 'call_expression' and node.parent.named_children
+                    and node.parent.named_children[0].start_byte == node.start_byte):
                 continue
             if language in {'javascript', 'typescript'} and node.start_byte in cross_js_suppressed.get(rel, set()):
                 continue
