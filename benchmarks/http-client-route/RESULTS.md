@@ -1,17 +1,19 @@
 # Results
 
-Pinned client revision: `ee72eba4056392c95a27bc48d385d3f54ba38a18`.
+Scored against the pinned revisions and reviewed source files in `corpus.txt` on 2026-12-16.
 
-| Measure | Result |
-| --- | ---: |
-| Reviewed HTTP call sites | 22 |
-| Exact extracted call sites | 22 / 22 |
-| Call-site precision / recall | 1.000 / 1.000 |
-| Calls with at least one contract candidate | 22 / 22 |
-| Candidate links | 24 |
-| Unresolved calls | 0 |
-| Skipped files | 0 |
+| Project | Language | Reviewed sites | Exact | Call precision / recall | Route-candidate recall | Extra compatible candidates |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| React Redux RealWorld | JavaScript | 22 | 22 | 1.000 / 1.000 | 1.000 | 2 |
+| Drash RealWorld | JavaScript | 15 | 15 | 1.000 / 1.000 | 1.000 | 0 |
+| Gin RealWorld | Go | 60 | 60 | 1.000 / 1.000 | 1.000 | 7 |
+| Masonite RealWorld | Python | 2 | 2 | 1.000 / 1.000 | 1.000 | 0 |
+| Micronaut RealWorld | Java | 1 | 1 | 1.000 / 1.000 | 1.000 | 0 |
+| Node Express RealWorld | TypeScript | 1 | 1 | 1.000 / 1.000 | 1.000 | 0 |
+| **Total** | **5 language families** | **101** | **101** | **1.000 / 1.000** | **1.000** | **9** |
 
-Two additional compatible candidates remain: `GET /api/articles/feed` can also fit the parameterized article route, and `GET /api/articles/{slug}` can also fit the literal feed route. The static matcher retains both because source alone does not establish framework dispatch precedence. These candidates do not show that the client communicates with any particular backend.
+The Gin sample contains one reviewed table-driven request at line 674 whose method and URL come from `testData` fields. It remains unresolved and is reported as unresolved evidence (1/1); the scanner does not invent a route for it. The other 23 dynamic Go URLs in this source file are resolved to inferred path templates from `fmt.Sprintf` or string concatenation.
 
-This single pinned JavaScript client is a repeatable baseline, not a representative precision/recall estimate across supported client languages or frameworks. Extend the reviewed corpus before generalizing from this score.
+The benchmark scores only the manually reviewed source files. It uses synthetic route sets built from the independently labeled expected routes, so these figures measure call extraction and matching against known method/path pairs; they do not measure server-route extraction completeness, and the extra-candidate count is limited to that reviewed route set. Several samples are integration tests that invoke the service in-process. Matching those calls to routes does not prove a cross-service connection.
+
+This is an expanded, reproducible sample, not a statistically representative estimate across all 30 supported language families or all client libraries. Existing per-language adapter fixtures check suffix coverage; add more pinned projects before generalizing these repository scores.

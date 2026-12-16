@@ -1,6 +1,6 @@
 # Intelligence expansion: what is possible for Aletheore
 
-Date: 2026-12-14. Originally a feasibility note; implementation status updated 2026-12-15. Source: a pasted idea list (five gaps, about 50 upstream repos).
+Date: 2026-12-14. Originally a feasibility note; implementation status updated through 2026-12-16. Source: a pasted idea list (five gaps, about 50 upstream repos).
 
 ## How this was produced, and what is not verified
 
@@ -210,6 +210,8 @@ retained only as path parameters. Java's JDK `HttpRequest` builders and Ktor req
 declared methods and paths as candidates.
 Python HTTPX `Client` and `AsyncClient` calls through parameters annotated with an imported HTTPX client type are
 recognized; untyped `client.get(...)` calls remain lower-confidence candidates with binding uncertainty stated.
+Go `fmt.Sprintf` URL formats and literal-plus-dynamic URL concatenations retain the literal route structure and mark
+dynamic segments as inferred parameters. A loop that obtains both method and URL from a data record remains unresolved.
 Explicit Java static imports and Kotlin aliased imports can resolve package-qualified URL constants across files,
 including when multiple packages define the same constant name. Unimported duplicate constants stay unresolved.
 Go package imports also resolve local module constants by import path, including nested modules; conflicting package values
@@ -236,8 +238,8 @@ FastAPI routes with explicit names are preserved as route evidence so a unique `
 resolve to its declared path. Duplicate names or multiple mounted paths remain unresolved rather than selecting one.
 Focused checks cover all adapters, AsyncAPI 2.x/3.x extraction and local references, contract-to-code matching, cross-repo
 HTTP, WebSocket, gRPC, GraphQL and event candidates, catalog edges, ambiguity and AIR schema compatibility. The main
-remaining accuracy limits are scoped/configuration-driven URL resolution, framework-specific library recall, and lack of a
-representative real-repository precision/recall benchmark. The default HTTP client query also emits bounded, inferred method-mismatch and near-path route candidates for unmatched calls; these remain hints because framework behavior, route ownership, and cross-service identity are not proved. Cross-repository freshness is reported when current scan states
+remaining accuracy limits are scoped/configuration-driven URL resolution, framework-specific library recall, and the small
+size of the real-repository precision/recall sample. The default HTTP client query also emits bounded, inferred method-mismatch and near-path route candidates for unmatched calls; these remain hints because framework behavior, route ownership, and cross-service identity are not proved. Cross-repository freshness is reported when current scan states
 are supplied; stale or incomplete inputs still limit the graph. A full default repository scan could not be run in this
 checkout because `tree_sitter_hcl` is unavailable; no complete-suite result is claimed. These limitations are surfaced as
 evidence boundaries rather than presented as proven absence.
@@ -323,10 +325,12 @@ extension methods. Imported C# static helpers that forward a URL to a typed `Htt
 site; dynamic values remain unresolved. These are static candidates: arbitrary wrapper chains and runtime URL or
 service identity still require evidence the source does not provide.
 
-The pinned RealWorld frontend client baseline is in `benchmarks/http-client-route/`. Its 22 manually reviewed HTTP call
-sites currently extract exactly (22/22 precision and recall) and each receives at least one contract candidate; 2 extra
-compatible route candidates are retained for the feed and parameterized article routes. This is a single JavaScript
-client, not a representative estimate across languages or frameworks.
+The pinned repository sample is in `benchmarks/http-client-route/`. It now covers 101 manually reviewed call sites across
+six projects and five language families (JavaScript, TypeScript, Python, Go, and Java): 101/101 exact extraction, 1.000
+weighted precision and recall, and 101/101 sites with a route candidate. Nine additional compatible candidates are retained
+in the reviewed route sets. One table-driven Go request whose method and URL are both dynamic remains visible as unresolved.
+This is still a small selected sample, not a representative estimate across all 30 language families or client frameworks;
+it does not measure server-route extraction completeness, and in-process test calls do not prove cross-service identity.
 
 ## Evidence model (agree with the paste, extend what exists)
 

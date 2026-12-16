@@ -1,0 +1,22 @@
+{
+  "revision": "65dee2478207ab855f099a8feb747a2d874df613",
+  "sources": ["src/vue/store/actions.js"],
+  "source_blobs": {"src/vue/store/actions.js": "8bb0b2792ff50b9f4f17e578da934a9e9ae10b5e"},
+  "calls": [
+    {"line": 17, "method": "POST", "path": "/users/login", "route": "/users/login"},
+    {"line": 47, "method": "POST", "path": "/articles", "route": "/articles"},
+    {"line": 63, "method": "POST", "path": "/articles/{param}/comments", "route": "/articles/:id/comments"},
+    {"line": 91, "method": "DELETE", "path": "/articles/{param}", "route": "/articles/:id"},
+    {"line": 128, "method": "DELETE", "path": "/articles/comment/{param}", "route": "/articles/comment/:id"},
+    {"line": 153, "method": "GET", "path": "/articles/{param}", "route": "/articles/:id"},
+    {"line": 173, "method": "GET", "path": "/articles/{param}/comments", "route": "/articles/:id/comments"},
+    {"line": 187, "method": "GET", "path": "/articles", "route": "/articles"},
+    {"line": 211, "method": "GET", "path": "/profiles/{param}", "route": "/profiles/:username"},
+    {"line": 227, "method": "GET", "path": "/tags", "route": "/tags"},
+    {"line": 241, "method": "POST", "path": "/users/login", "route": "/users/login"},
+    {"line": 264, "method": "POST", "path": "/users", "route": "/users"},
+    {"line": 343, "method": "POST", "path": "/articles/{param}/favorite", "route": "/articles/:id/favorite"},
+    {"line": 381, "method": "PUT", "path": "/articles", "route": "/articles"},
+    {"line": 408, "method": "POST", "path": "/user", "route": "/user"}
+  ]
+}

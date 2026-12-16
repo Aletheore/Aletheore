@@ -1,0 +1,9 @@
+{
+  "revision": "96d3cd9c12ad518903b5e1c302ab6a3c36d23279",
+  "sources": ["tests/unit/test_article.py"],
+  "source_blobs": {"tests/unit/test_article.py": "b4ba9c5839d154ec267380d6016c29184b64fade"},
+  "calls": [
+    {"line": 61, "method": "GET", "path": "/api/articles", "route": "/api/articles"},
+    {"line": 116, "method": "DELETE", "path": "/api/articles/delete-this-article", "route": "/api/articles/{slug}"}
+  ]
+}
