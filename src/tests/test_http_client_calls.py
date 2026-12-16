@@ -851,6 +851,34 @@ class Client {
     assert len(result['matches']) == 5
 
 
+def test_csharp_imported_httpclient_wrapper_resolves_static_and_dynamic_urls(tmp_path):
+    (tmp_path / 'Api.cs').write_text('''using System.Net.Http;
+namespace Api;
+public static class Client {
+  public static Task<HttpResponseMessage> GetPath(HttpClient client, string path) {
+    return client.GetAsync(path);
+  }
+}
+''')
+    (tmp_path / 'App.cs').write_text('''using System.Net.Http;
+using static Api.Client;
+class App {
+  async Task Load(HttpClient client, string path) {
+    await GetPath(client, "/api/users/41");
+    await GetPath(client, path);
+  }
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert [(call['method'], call['path'], call['file']) for call in result['calls']] == [
+        ('GET', '/api/users/41', 'App.cs')]
+    assert len(result['matches']) == 1
+    assert any(item['file'] == 'App.cs' and item['reason'] == 'dynamic or unsupported URL'
+               for item in result['coverage']['unresolved_calls'])
+
+
 def test_axios_object_and_rtk_absolute_origins_are_inferred(tmp_path):
     (tmp_path / 'client.ts').write_text('''axios({url: '//service.example/api/users', method: 'GET'});
 const api = createApi({baseQuery: fetchBaseQuery({baseUrl: 'https://service.example/api'}),
