@@ -60,7 +60,7 @@ def _profile(writable: list[Path], home: Path) -> str:
 
 
 def _bwrap_args(bwrap: str, writable: list[Path], home: Path) -> list[str]:
-    args = [bwrap, "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp",
+    args = [bwrap, "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp",  # nosec B108 - a private tmpfs inside the sandbox, not a host path
             "--unshare-net", "--unshare-pid", "--unshare-ipc", "--die-with-parent", "--new-session"]
     for path in writable:
         real = str(Path(os.path.realpath(path)))
