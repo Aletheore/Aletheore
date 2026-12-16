@@ -8,6 +8,37 @@ def test_http_client_extractor_covers_every_scanner_source_extension():
     assert set(_LANGUAGES) == set(LANGUAGE_BY_EXTENSION)
 
 
+def test_text_client_adapters_cover_supported_language_families(tmp_path):
+    fixtures = {
+        'client.pl': ("$ua->post('/api/users/1');", 'POST', '/api/users/1'),
+        'client.cr': ('client.get("/api/users/2")', 'GET', '/api/users/2'),
+        'client.nim': ('client.post("/api/users/3")', 'POST', '/api/users/3'),
+        'client.jl': ('HTTP.put("/api/users/4")', 'PUT', '/api/users/4'),
+        'client.r': ('httr::DELETE("/api/users/5")', 'DELETE', '/api/users/5'),
+        'client.hs': ('parseRequest "/api/users/6"', 'GET', '/api/users/6'),
+        'client.ml': ('Client.post "/api/users/7"', 'POST', '/api/users/7'),
+        'client.erl': ('httpc:request(post, {"/api/users/8", [], []})', 'POST', '/api/users/8'),
+        'client.clj': ('client/post "/api/users/9"', 'POST', '/api/users/9'),
+        'client.lua': ('http.request("/api/users/10")', 'GET', '/api/users/10'),
+        'client.zig': ('.fetch(.{ .location = "/api/users/11" })', 'GET', '/api/users/11'),
+        'client.m': ('NSURL *url = [NSURL URLWithString:@"/api/users/12"]; [session dataTaskWithURL:url];', 'GET', '/api/users/12'),
+        'client.pas': ('HTTP.Get("/api/users/13")', 'GET', '/api/users/13'),
+        'client.adb': ('AWS.Client.Delete("/api/users/14")', 'DELETE', '/api/users/14'),
+        'client.vb': ('client.PostAsync("/api/users/15")', 'POST', '/api/users/15'),
+        'client-prolog.pl': ('http_post("/api/users/16", _, _)', 'POST', '/api/users/16'),
+    }
+    for filename, (source, _, _) in fixtures.items():
+        (tmp_path / filename).write_text(source)
+    (tmp_path / 'unrelated.m').write_text('NSURL *url = [NSURL URLWithString:@"/not-an-http-call"];')
+    endpoints = {'checked': True, 'endpoints': [
+        ep(method, path, 'routes.py', index) for index, (_, method, path) in enumerate(fixtures.values(), 1)
+    ]}
+    result = map_http_clients(tmp_path, endpoints)
+    assert {(call['file'], call['method'], call['path']) for call in result['calls']} == {
+        (filename, method, path) for filename, (_, method, path) in fixtures.items()
+    }
+
+
 def test_cpp_httplib_clients_are_matched_without_treating_servers_as_clients(tmp_path):
     (tmp_path / 'client.cpp').write_text('''#include <httplib.h>
 httplib::Client client("https://private.example");

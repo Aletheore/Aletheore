@@ -101,6 +101,8 @@ _TEXT_CLIENT_PATTERNS = {
 def _text_http_calls(source: bytes, rel: str, language: str, constants=None) -> list[dict]:
     """Extract literal calls and unambiguous single-assignment URL aliases."""
     text = source.decode('utf-8', 'replace')
+    if language == 'objc' and not re.search(r'\b(?:dataTaskWithURL|uploadTaskWithRequest|downloadTaskWithURL)\b', text):
+        return []
     calls = []
     for pattern, fixed_method in _TEXT_CLIENT_PATTERNS.get(language, ()):
         expression = pattern.replace(r"[\'\"]([^\'\"]+)", r"(?:[\'\"]([^\'\"]+)[\'\"]|\$?([A-Za-z_]\w*))")
