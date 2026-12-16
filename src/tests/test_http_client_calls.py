@@ -1476,6 +1476,30 @@ class Api {
     assert any(item['reason'] == 'dynamic or unsupported URL' for item in result['coverage']['unresolved_calls'])
 
 
+def test_java_apache_uribuilder_paths_resolve_in_http_request_constructors(tmp_path):
+    (tmp_path/'Client.java').write_text('''import org.apache.http.client.methods.HttpGet;
+import org.apache.http.impl.client.CloseableHttpClient;
+import org.apache.http.client.utils.URIBuilder;
+class Api {
+  CloseableHttpClient client;
+  void load(String dynamicPath) throws Exception {
+    client.execute(new HttpGet(new URIBuilder("https://private.example/v1")
+      .setPath("/api/users/14").build()));
+    client.execute(new HttpGet(new URIBuilder().setPathSegments("api", "users", "15").build()));
+    client.execute(new HttpGet(new URIBuilder().setPath(dynamicPath).build()));
+  }
+}''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.java', 1),
+    ]})
+    assert {(call['method'], call['path']) for call in result['calls']} == {
+        ('GET', '/api/users/14'), ('GET', '/api/users/15'),
+    }
+    assert len(result['matches']) == 2
+    assert any(item['reason'] == 'dynamic or unsupported URL' for item in result['coverage']['unresolved_calls'])
+    assert 'private.example' not in str(result)
+
+
 def test_kotlin_generic_and_configured_request_calls(tmp_path):
     (tmp_path/'client.kt').write_text('''import io.ktor.client.*
 fun run() {

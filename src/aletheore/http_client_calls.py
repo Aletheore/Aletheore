@@ -454,8 +454,29 @@ def _resolve_url(node, source, fields, seen=frozenset(), constants=None, depth=0
             relative, _ = _resolve_url(values[0], source, fields, seen, constants, depth + 1)
             if base is not None and relative is not None:
                 return urljoin(base, relative), True
+        if b'URIBuilder' in source and method in {'setPath', 'setPathSegments'} and values:
+            base, _ = _resolve_url(receiver, source, fields, seen, constants, depth + 1)
+            resolved = [_resolve_url(value, source, fields, seen, constants, depth + 1)[0] for value in values]
+            if all(value is not None for value in resolved):
+                path = '/'.join(str(value).strip('/') for value in resolved) if method == 'setPathSegments' else resolved[0]
+                if not path.startswith('/'):
+                    path = '/' + path
+                if base:
+                    parts = urlsplit(base)
+                    if parts.scheme and parts.netloc:
+                        return parts._replace(path=path, query='', fragment='').geturl(), True
+                return path, True
+        if b'URIBuilder' in source and method == 'build':
+            return _resolve_url(receiver, source, fields, seen, constants, depth + 1)
     if node.type == 'object_creation_expression':
         uri_type = _text(node.child_by_field_name('type'), source)
+        if uri_type.split('.')[-1] == 'URIBuilder' and b'URIBuilder' in source:
+            arguments = node.child_by_field_name('arguments')
+            values = arguments.named_children if arguments else []
+            if values:
+                value = values[0].named_children[-1] if values[0].type == 'argument' and values[0].named_children else values[0]
+                return _resolve_url(value, source, fields, seen, constants, depth + 1)
+            return None, False
         uri_names = {'Uri', 'System.Uri'}
         if uri_type not in uri_names and 'Uri' in uri_type and b'using' in source:
             source_text = source.decode('utf-8', 'replace') if isinstance(source, (bytes, bytearray)) else source
@@ -3216,7 +3237,8 @@ def _extended_client(node, source, language, bindings, external_constants=None):
             request_values = request_args.named_children if request_args else []
             if method is None or not request_values:
                 return {'reason': 'dynamic or unsupported request object'}
-            location = _normalise_url(_literal(request_values[0], source), True)
+            raw, _ = _resolve_url(request_values[0], source, {}, constants=external_constants)
+            location = _normalise_url(raw, True)
             if 'reason' in location:
                 return location
             return {'method': method, 'client': receiver + '.execute', **location}

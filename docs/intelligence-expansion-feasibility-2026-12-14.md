@@ -253,6 +253,8 @@ Java `HttpURLConnection` calls are also matched when a local `URL` and request m
 URLs and methods remain unresolved, and multiple response reads from one connection count as one call.
 Jakarta and Javax REST client `Client.target(...).request().<verb>()` calls use the target's static URL and HTTP verb;
 dynamic targets remain unresolved.
+Apache HttpComponents `URIBuilder` chains resolve literal `setPath` and `setPathSegments` values inside request
+constructors; computed paths remain unresolved.
 C# `HttpWebRequest` calls are matched when the `WebRequest.Create` URL and optional `Method` assignment are statically
 visible; response and request-stream reads from one request count as one call, while dynamic URLs or methods remain
 unresolved.
