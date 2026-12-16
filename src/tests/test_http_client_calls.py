@@ -1948,6 +1948,26 @@ void load() {
     assert 'private-a.example' not in str(result) and 'private-b.example' not in str(result)
 
 
+def test_swift_imported_module_url_constant_disambiguates_duplicate_names(tmp_path):
+    (tmp_path / 'Sources' / 'ApiA').mkdir(parents=True)
+    (tmp_path / 'Sources' / 'ApiA' / 'Settings.swift').write_text('''public let API_BASE_URL = "https://private-a.example/api/users/14"
+''')
+    (tmp_path / 'Sources' / 'ApiB').mkdir(parents=True)
+    (tmp_path / 'Sources' / 'ApiB' / 'Settings.swift').write_text('''public let API_BASE_URL = "https://private-b.example/other"
+''')
+    (tmp_path / 'Sources' / 'Client' / 'Client.swift').parent.mkdir(parents=True)
+    (tmp_path / 'Sources' / 'Client' / 'Client.swift').write_text('''import Alamofire
+import ApiA
+func load() { AF.request(ApiA.API_BASE_URL) }
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/14', 'api.py', 1),
+    ]})
+    assert any(call['path'] == '/api/users/14' and call['file'] == 'Sources/Client/Client.swift' for call in result['calls'])
+    assert result['matches']
+    assert 'private-a.example' not in str(result) and 'private-b.example' not in str(result)
+
+
 def test_environment_url_examples_resolve_across_python_typescript_and_go(tmp_path):
     (tmp_path / '.env.example').write_text('API_BASE_URL=https://private.example/api\n')
     (tmp_path / 'client.ts').write_text('fetch(`${process.env.API_BASE_URL}/users/7`);\n')

@@ -798,6 +798,7 @@ def _repo_url_constants_and_env(repo: Path, source_files):
     result = {}
     go_package_constants = {}
     rust_module_constants = {}
+    swift_module_constants = {}
     for rel, values in declarations.items():
         if Path(rel).suffix.casefold() == '.rs':
             module_path = Path(rel).with_suffix('')
@@ -809,6 +810,11 @@ def _repo_url_constants_and_env(repo: Path, source_files):
             rust_module = 'crate' + ('::' + '::'.join(parts) if parts else '')
             rust_module_constants[rust_module] = values
         if Path(rel).suffix.casefold() != '.go':
+            if Path(rel).suffix.casefold() == '.swift':
+                parts = Path(rel).parts
+                if len(parts) >= 3 and parts[0] == 'Sources':
+                    module = parts[1]
+                    swift_module_constants.setdefault(module, []).append(values)
             continue
         abs_path = repo / rel
         roots = [root for root in go_modules if abs_path == root or root in abs_path.parents]
@@ -942,6 +948,21 @@ def _repo_url_constants_and_env(repo: Path, source_files):
                 value = rust_module_constants.get(module_path, {}).get(constant_name) if separator else None
                 if value is not None:
                     bindings[alias or constant_name] = value
+        if Path(rel).suffix.casefold() == '.swift':
+            imported_modules = set(re.findall(r'(?m)^\s*(?:@testable\s+)?import\s+([A-Za-z_]\w*)', text))
+            values_by_name = {}
+            for module in imported_modules:
+                module_values = swift_module_constants.get(module, [])
+                names = set.union(*(set(values) for values in module_values)) if module_values else set()
+                for name in names:
+                    candidates = {value[name] for value in module_values if name in value}
+                    if len(candidates) == 1:
+                        value = next(iter(candidates))
+                        bindings[f'{module}.{name}'] = value
+                        values_by_name.setdefault(name, set()).add(value)
+            for name, values in values_by_name.items():
+                if len(values) == 1 and name not in local_constants:
+                    bindings[name] = next(iter(values))
         result[rel] = bindings
         if Path(rel).suffix.casefold() == '.go':
             go_imports = {}
