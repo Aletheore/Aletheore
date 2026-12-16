@@ -196,7 +196,8 @@ and `.create({ baseURL })` instances resolve their URL and method options; impor
 `isomorphic-fetch`, and `undici` fetch aliases use the standard fetch URL/method shape. JavaScript, TypeScript, and Python clients
 also resolve named imports of repository-local literal URL constants. A unique repository-wide URL-like constant can be
 resolved by name across supported source families, and common environment URL reads can resolve from checked-in example
-dotenv files. Unique URL-like scalar settings from repository-local JSON, YAML, TOML, INI, properties and `.conf` files
+dotenv files, including JavaScript/TypeScript `import.meta.env` properties and computed keys whose local string binding is
+unique. Unique URL-like scalar settings from repository-local JSON, YAML, TOML, INI, properties and `.conf` files
 can also resolve when source code reads the setting by key. Conflicting values remain unresolved. These remain inferred
 because import, scope, and runtime configuration binding are not established; live environment files are not read, and
 URL origins are discarded. Unique URL-named constants composed only of string literals and other known constants now

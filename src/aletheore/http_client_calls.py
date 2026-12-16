@@ -356,6 +356,8 @@ def _resolve_url(node, source, fields, seen=frozenset(), constants=None, depth=0
                 elif expr is not None and constants and (env_name := _configured_env_name(expr, source)) and 'env:' + env_name in constants:
                     parts.append(constants['env:' + env_name])
                     inferred = True
+                elif expr is not None and re.fullmatch(r'(?:process\.env|import\.meta\.env)\s*\[.*\]', _text(expr, source)):
+                    return None, False
                 else:
                     parts.append('{param}')
             else:
@@ -669,8 +671,21 @@ def _static_url_expression(expression, constants):
 
 def _configured_env_name(node, source):
     text = _text(node, source).strip()
+    computed = re.fullmatch(r'(?:process\.env|import\.meta\.env)\[\s*([A-Za-z_$][\w$]*)\s*\]', text)
+    if computed:
+        key_name = computed.group(1)
+        source_text = source.decode('utf-8', 'replace') if isinstance(source, (bytes, bytearray)) else source
+        declaration = re.compile(
+            rf'''(?m)^[ \t]*(?:export\s+)?(?:const|let|var)\s+{re.escape(key_name)}\s*=\s*(['"])([A-Za-z_][\w]*)\1\s*;?[ \t]*$'''
+        )
+        assignments = re.findall(r"(?m)^[ \t]*(?:(?:export\s+)?(?:const|let|var)\s+)?" + re.escape(key_name) + r"\s*=", source_text)
+        values = list(declaration.finditer(source_text))
+        if len(assignments) == 1 and len(values) == 1:
+            return values[0].group(2)
     patterns = (
         r'process\.env\.([A-Za-z_][\w]*)',
+        r'import\.meta\.env\.([A-Za-z_][\w]*)',
+        r'''(?:process\.env|import\.meta\.env)\[\s*[\'"]([A-Za-z_][\w]*)[\'"]\s*\]''',
         r'(?:os\.)?environ\s*\[\s*[\'"]([A-Za-z_][\w]*)[\'"]\s*\]',
         r'(?:os\.)?getenv\s*\(\s*[\'"]([A-Za-z_][\w]*)[\'"]\s*\)',
         r'(?:os\.)?Getenv\s*\(\s*[\'"]([A-Za-z_][\w]*)[\'"]\s*\)',

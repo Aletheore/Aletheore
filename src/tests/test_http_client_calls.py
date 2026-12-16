@@ -377,6 +377,39 @@ fetcher(runtimeUrl);
     ]
 
 
+def test_javascript_computed_environment_key_resolves_unique_literal_key(tmp_path):
+    (tmp_path / '.env.example').write_text('VITE_API_BASE_URL=https://private.example/api\n')
+    (tmp_path / 'client.ts').write_text('''const envKey = 'VITE_API_BASE_URL';
+fetch(`${import.meta.env[envKey]}/users/7`);
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [('GET', '/api/users/7')]
+    assert len(result['matches']) == 1
+    assert result['calls'][0]['confidence'] == 'inferred'
+    assert 'private.example' not in str(result)
+
+
+def test_javascript_import_meta_environment_property_uses_example_setting(tmp_path):
+    (tmp_path / '.env.example').write_text('VITE_API_BASE_URL=/api\n')
+    (tmp_path / 'client.ts').write_text('fetch(`${import.meta.env.VITE_API_BASE_URL}/users`);\n')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [ep('GET', '/api/users', 'api.py', 1)]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [('GET', '/api/users')]
+
+
+def test_javascript_runtime_computed_environment_key_stays_unresolved(tmp_path):
+    (tmp_path / '.env.example').write_text('VITE_API_BASE_URL=/api\n')
+    (tmp_path / 'client.ts').write_text('''const envKey = chooseKey();
+fetch(`${import.meta.env[envKey]}/users`);
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [ep('GET', '/api/users', 'api.py', 1)]})
+    assert result['calls'] == []
+    assert [item['reason'] for item in result['coverage']['unresolved_calls']] == [
+        'dynamic or unsupported URL',
+    ]
+
+
 def test_axios_base_url_resolves_through_local_config_object_and_key_accessor(tmp_path):
     (tmp_path / 'config.yaml').write_text('apiBaseUrl: "https://private.example/api"\n')
     (tmp_path / 'client.ts').write_text('''import axios from 'axios';
