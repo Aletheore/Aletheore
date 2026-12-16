@@ -1455,6 +1455,27 @@ def test_java_kotlin_swift_and_c_client_evidence(tmp_path):
     assert 'x.example' not in str(result)
 
 
+def test_java_jaxrs_client_target_requests_and_dynamic_paths(tmp_path):
+    (tmp_path/'Client.java').write_text('''import jakarta.ws.rs.client.Client;
+import jakarta.ws.rs.client.Entity;
+class Api {
+  void load(Client client, String runtimePath) {
+    client.target("/api/users/12").request().get();
+    client.target("/api/users").request().post(Entity.json("{}"));
+    client.target(runtimePath).request().get();
+    unrelated.target("/api/users/13").request().get();
+  }
+}''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.java', 1), ep('POST', '/api/users', 'api.java', 2),
+    ]})
+    assert {(call['method'], call['path']) for call in result['calls']} == {
+        ('GET', '/api/users/12'), ('POST', '/api/users'),
+    }
+    assert len(result['matches']) == 2
+    assert any(item['reason'] == 'dynamic or unsupported URL' for item in result['coverage']['unresolved_calls'])
+
+
 def test_kotlin_generic_and_configured_request_calls(tmp_path):
     (tmp_path/'client.kt').write_text('''import io.ktor.client.*
 fun run() {

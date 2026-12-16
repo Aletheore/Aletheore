@@ -2171,7 +2171,8 @@ def _csharp_restsharp_request(request, source):
 
 
 def _java_http_clients(root, source, external_constants=None):
-    names, stack = {'RestTemplate': set(), 'WebClient': set(), 'RestClient': set(), 'OkHttpClient': set(), 'HttpClient': set(), 'CloseableHttpClient': set(), 'HttpURLConnection': set()}, [root]
+    names, stack = {'RestTemplate': set(), 'WebClient': set(), 'RestClient': set(), 'OkHttpClient': set(), 'HttpClient': set(), 'CloseableHttpClient': set(), 'HttpURLConnection': set(), 'JaxRsClient': set()}, [root]
+    has_jaxrs_client = bool(re.search(rb'(?m)^\s*import\s+(?:jakarta|javax)\.ws\.rs\.client\.(?:Client|\*)\s*;', source))
     request_candidates, request_conflicts, client_bases, client_base_conflicts = {}, set(), {}, set()
     url_values, url_value_counts, url_connection_candidates = {}, defaultdict(int), {}
     for declaration in _walk_nodes(root):
@@ -2203,6 +2204,8 @@ def _java_http_clients(root, source, external_constants=None):
         if node.type in {'field_declaration', 'local_variable_declaration', 'formal_parameter'}:
             typ = node.child_by_field_name('type')
             kind = _text(typ, source).split('.')[-1]
+            if kind == 'Client' and has_jaxrs_client:
+                kind = 'JaxRsClient'
             if kind == 'URL' and node.type == 'local_variable_declaration':
                 continue
             if kind not in names:
@@ -3157,6 +3160,23 @@ def _extended_client(node, source, language, bindings, external_constants=None):
             return okhttp
         receiver = _text(node.child_by_field_name('object'), source)
         verb = _text(node.child_by_field_name('name'), source)
+        if verb in {'get', 'post', 'put', 'delete', 'head', 'options'} and re.search(rb'(?:jakarta|javax)\.ws\.rs\.client\.', source):
+            receiver_node = node.child_by_field_name('object')
+            target_calls = [item for item in _walk_nodes(receiver_node)
+                            if item.type == 'method_invocation'
+                            and _text(item.child_by_field_name('name'), source) == 'target']
+            target = target_calls[0] if len(target_calls) == 1 else None
+            if target is not None:
+                target_client = _text(target.child_by_field_name('object'), source).removeprefix('this.')
+                if target_client in (bindings or {}).get('JaxRsClient', set()):
+                    args = target.child_by_field_name('arguments')
+                    values = args.named_children if args else []
+                    arg = values[0].named_children[-1] if values and values[0].type == 'argument' and values[0].named_children else values[0] if values else None
+                    raw, _ = _resolve_url(arg, source, {}, constants=external_constants)
+                    location = _normalise_url(raw, True)
+                    if 'reason' in location:
+                        return location
+                    return {'method': verb.upper(), 'client': target_client + '.target', **location}
         connection = (bindings or {}).get('UrlConnections', {}).get(receiver.removeprefix('this.'))
         if (receiver.removeprefix('this.') in (bindings or {}).get('HttpURLConnection', set())
                 and verb in {'getResponseCode', 'getInputStream', 'connect', 'getOutputStream'}
@@ -5409,7 +5429,7 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
         # These grammars cannot yield our supported patterns without the
         # corresponding marker. Avoid parsing unrelated large source trees.
         markers = {'c': b'curl_easy_setopt', 'cpp': (b'curl_easy_setopt', b'httplib', b'cpr::'), 'rust': (b'reqwest', b'ureq', b'surf::', b'isahc::'),
-                   'php': (b'Http', b'GuzzleHttp', b'Psr\\Http\\Client'), 'csharp': (b'HttpClient', b'RestClient', b'RestRequest'), 'java': (b'HttpURLConnection', b'HttpRequest', b'RestTemplate', b'WebClient', b'RestClient', b'FeignClient', b'retrofit', b'HttpExchange', b'web.service.annotation', b'OkHttpClient', b'okhttp3', b'org.apache.http', b'org.apache.hc'),
+                   'php': (b'Http', b'GuzzleHttp', b'Psr\\Http\\Client'), 'csharp': (b'HttpClient', b'RestClient', b'RestRequest'), 'java': (b'HttpURLConnection', b'HttpRequest', b'RestTemplate', b'WebClient', b'RestClient', b'FeignClient', b'retrofit', b'HttpExchange', b'web.service.annotation', b'OkHttpClient', b'okhttp3', b'org.apache.http', b'org.apache.hc', b'ws.rs.client.'),
                    'kotlin': (b'io.ktor.client', b'OkHttpClient', b'okhttp3'), 'swift': (b'URLSession', b'Alamofire'),
                    'ruby': (b'Net::HTTP', b'RestClient', b'HTTP.', b'Faraday', b'HTTParty'),
                    'csharp': (b'HttpClient', b'IHttpClientFactory', b'WebClient', b'RestClient', b'RestRequest', b'Flurl.Http', b'Refit', b'RestEase', b'HttpWebRequest', b'WebRequest.Create')}
