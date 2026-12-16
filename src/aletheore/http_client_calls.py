@@ -1617,7 +1617,7 @@ def _js_wrappers(root, source, external_constants=None):
 
 
 def _python_clients(root, source, external_constants=None):
-    modules = {'requests': '', 'httpx': '', 'aiohttp': '', 'tornado.httpclient': 'tornado'}
+    modules = {'requests': '', 'httpx': '', 'aiohttp': '', 'urllib3': '', 'tornado.httpclient': 'tornado'}
     pending, clients, tornado_clients = [], {}, set()
     request_aliases, urlopen_aliases, urllib_requests = set(), set(), {}
     scan = [root]
@@ -1654,7 +1654,7 @@ def _python_clients(root, source, external_constants=None):
             for part in node.named_children:
                 if part.type == 'aliased_import':
                     original, alias = part.child_by_field_name('name'), part.child_by_field_name('alias')
-                    if original and alias and _text(original, source) in {'requests', 'httpx', 'aiohttp', 'tornado.httpclient'}:
+                    if original and alias and _text(original, source) in {'requests', 'httpx', 'aiohttp', 'urllib3', 'tornado.httpclient'}:
                         modules[_text(alias, source)] = 'tornado' if _text(original, source) == 'tornado.httpclient' else ''
                     elif original and alias and _text(original, source) == 'urllib.request':
                         request_aliases.add(_text(alias, source) + '.Request')
@@ -1662,6 +1662,8 @@ def _python_clients(root, source, external_constants=None):
                 elif part.type == 'dotted_name' and _text(part, source) == 'urllib.request':
                     request_aliases.add('urllib.request.Request')
                     urlopen_aliases.add('urllib.request.urlopen')
+                elif part.type == 'dotted_name' and _text(part, source) == 'urllib3':
+                    modules['urllib3'] = ''
         elif node.type == 'import_from_statement' and _text(node.child_by_field_name('module_name'), source) == 'tornado.httpclient':
             for item in node.named_children:
                 if item.type == 'aliased_import':
@@ -1683,6 +1685,14 @@ def _python_clients(root, source, external_constants=None):
                         request_aliases.add('Request')
                     elif _text(item, source) == 'urlopen':
                         urlopen_aliases.add('urlopen')
+        elif node.type == 'import_from_statement' and _text(node.child_by_field_name('module_name'), source) == 'urllib3':
+            for item in node.named_children:
+                if item.type == 'aliased_import':
+                    original, alias = item.child_by_field_name('name'), item.child_by_field_name('alias')
+                    if original and _text(original, source) in {'PoolManager', 'ProxyManager'}:
+                        modules[_text(alias, source) if alias else _text(original, source)] = ''
+                elif item.type == 'dotted_name' and _text(item, source) in {'PoolManager', 'ProxyManager'}:
+                    modules[_text(item, source)] = ''
         elif node.type == 'assignment':
             left, right = node.child_by_field_name('left'), node.child_by_field_name('right')
             if left and left.type == 'identifier' and right and right.type == 'call' and _text(right.child_by_field_name('function'), source) in request_aliases:
@@ -1708,7 +1718,10 @@ def _python_clients(root, source, external_constants=None):
         direct_tornado_constructor = not receiver and modules.get(func) == 'tornado' and func in {'AsyncHTTPClient', 'HTTPClient', 'Client'}
         if direct_tornado_constructor:
             receiver, constructor = func, func
-        if (receiver not in modules or constructor not in {'Session', 'Client', 'AsyncClient', 'ClientSession'}
+        direct_urllib3_constructor = not receiver and func in {'PoolManager', 'ProxyManager'} and func in modules
+        if direct_urllib3_constructor:
+            receiver, constructor = func, func
+        if (receiver not in modules or constructor not in {'Session', 'Client', 'AsyncClient', 'ClientSession', 'PoolManager', 'ProxyManager'}
                 and not (modules.get(receiver) == 'tornado' and constructor in {'AsyncHTTPClient', 'HTTPClient', 'Client'})):
             continue
         args = call.child_by_field_name('arguments')
@@ -1842,7 +1855,7 @@ def _python_cross_file_wrappers(repo_path, source_files, cross_file_constants=No
             source = None
         if source is None or len(source) > _MAX_BYTES:
             continue
-        if not re.search(rb'\b(?:requests|httpx|aiohttp|tornado\.httpclient)\b', source):
+        if not re.search(rb'\b(?:requests|httpx|aiohttp|urllib3|tornado\.httpclient)\b', source):
             continue
         tree = Parser(_LANGUAGES['.py'][1]).parse(source)
         if tree.root_node.has_error:

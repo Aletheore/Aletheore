@@ -287,6 +287,7 @@ Laravel's imported `Illuminate\Support\Facades\Http` facade supports direct verb
 requests, including aliases; dynamic bases remain visible as unresolved evidence.
 
 Python `urllib.request.Request` objects retain their explicit method when passed to aliased or direct `urlopen` calls.
+Python `urllib3` module aliases and imported `PoolManager`/`ProxyManager` constructors resolve their `request(method, url)` calls; runtime-generated pools or URLs stay outside static matching.
 Same-file helpers and directly imported same-repository Python helpers with one direct `requests` or `httpx` call resolve
 literal or statically resolved positional URLs at their call sites, including typed positional parameters and imported
 aliases; keyword-only parameters and runtime-computed values remain unresolved. Exported JavaScript/TypeScript helpers

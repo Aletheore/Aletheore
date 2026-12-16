@@ -3478,3 +3478,23 @@ def test_unresolved_contract_refs_make_drift_status_incomplete(tmp_path):
     assert drift['checked'] is False
     assert drift['reason'] == 'one or more contract references could not be resolved'
     assert drift['unresolved_contract_references'][0]['unresolved'] is True
+
+
+def test_python_urllib3_pool_manager_and_module_requests_match_routes(tmp_path):
+    (tmp_path / 'client.py').write_text('''import urllib3 as transport
+from urllib3 import PoolManager as Pool
+pool = Pool()
+pool.request("GET", "/api/users/7")
+transport.request("POST", "/api/users")
+pool.request("GET", configured_url)
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1), ep('POST', '/api/users', 'api.py', 2),
+    ]})
+    assert {(call['method'], call['path']) for call in result['calls']} == {
+        ('GET', '/api/users/7'), ('POST', '/api/users'),
+    }
+    assert {(match['method'], match['endpoint_path']) for match in result['matches']} == {
+        ('GET', '/api/users/{id}'), ('POST', '/api/users'),
+    }
+    assert not any(call.get('path') == 'configured_url' for call in result['calls'])
