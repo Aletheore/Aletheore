@@ -693,7 +693,7 @@ def _configured_env_name(node, source):
         r'Environment\.GetEnvironmentVariable\s*\(\s*[\'"]([A-Za-z_][\w]*)[\'"]\s*\)',
         r'ProcessInfo\.processInfo\.environment\s*\[\s*[\'"]([A-Za-z_][\w]*)[\'"]\s*\]',
         r'(?:std::env::var|env::var)\s*\(\s*[\'"]([A-Za-z_][\w]*)[\'"]\s*\)',
-        r'ENV\s*\[\s*[\'"]([A-Za-z_][\w]*)[\'"]\s*\]|ENV\.fetch\s*\(\s*[\'"]([A-Za-z_][\w]*)[\'"]',
+        r'ENV\s*\[\s*[\'"]([A-Za-z_][\w]*)[\'"]\s*\]|ENV\.fetch\s*\(\s*[\'"]([A-Za-z_][\w]*)[\'"]\s*\)',
         r'\$ENV\s*\{\s*[\'"]?([A-Za-z_][\w]*)[\'"]?\s*\}',
         r'os:getenv\s*\(\s*[\'"]([A-Za-z_][\w]*)[\'"]\s*\)',
         r'System/getenv\s+[\'"]([A-Za-z_][\w]*)[\'"]',
@@ -2693,6 +2693,41 @@ def _walk_nodes(root):
         stack.extend(node.named_children)
 
 
+def _ruby_client_bindings(root, source, external_constants=None):
+    clients, conflicts, unknown_bases = {}, set(), set()
+    for node in _walk_nodes(root):
+        if node.type != 'assignment':
+            continue
+        name, value = node.child_by_field_name('left'), node.child_by_field_name('right')
+        if name is None or name.type != 'identifier' or value is None or value.type != 'call':
+            continue
+        if (_text(value.child_by_field_name('receiver'), source) != 'Faraday'
+                or _text(value.child_by_field_name('method'), source) != 'new'):
+            continue
+        client_name = _text(name, source)
+        args = value.child_by_field_name('arguments')
+        values = args.named_children if args else []
+        url_values = [item.child_by_field_name('value') for item in values
+                      if item.type == 'pair' and _text(item.child_by_field_name('key'), source).strip(':') == 'url']
+        if url_values:
+            base = _resolve_url(url_values[0], source, {}, constants=external_constants)[0] if len(url_values) == 1 else None
+            if base is None:
+                unknown_bases.add(client_name)
+        elif values and values[0].type != 'pair':
+            base = _resolve_url(values[0], source, {}, constants=external_constants)[0]
+            if base is None:
+                unknown_bases.add(client_name)
+        else:
+            base = ''
+        if client_name in clients:
+            conflicts.add(client_name)
+        clients[client_name] = base
+    for name in conflicts:
+        clients[name] = None
+        unknown_bases.add(name)
+    return {'faraday_clients': clients, 'faraday_unknown_bases': unknown_bases}
+
+
 def _extended_client(node, source, language, bindings, external_constants=None):
     method, arg, name = None, None, ''
     client_base = None
@@ -2774,6 +2809,10 @@ def _extended_client(node, source, language, bindings, external_constants=None):
             method, arg = method_text, options.get('url')
         elif receiver in {'RestClient', 'HTTP', 'Faraday', 'HTTParty'} and verb.lower() in {'get','post','put','patch','delete','head','options'}:
             method = verb.upper()
+        elif receiver in (bindings or {}).get('faraday_clients', {}) and verb.lower() in {'get','post','put','patch','delete','head','options'}:
+            method = verb.upper()
+            client_base = (bindings or {}).get('faraday_clients', {}).get(receiver)
+            unknown_client_base = receiver in (bindings or {}).get('faraday_unknown_bases', set())
         elif not receiver and verb.lower() in {'get','post','put','patch','delete','head','options'}:
             scope = node.parent
             while scope is not None and scope.type not in {'class', 'module'}:
@@ -3193,7 +3232,7 @@ def _extended_client(node, source, language, bindings, external_constants=None):
     if unknown_client_base and raw is not None and not re.match(r'^(?:[A-Za-z][A-Za-z0-9+.-]*:|//)', raw):
         return {'reason': 'dynamic or unsupported URL'}
     if raw is not None and client_base and not re.match(r'^(?:[A-Za-z][A-Za-z0-9+.-]*:|//)', raw):
-        if language == 'java':
+        if language in {'java', 'ruby'}:
             raw = client_base.rstrip('/') + '/' + raw.lstrip('/')
         else:
             raw = urljoin(client_base, raw)
@@ -3201,9 +3240,10 @@ def _extended_client(node, source, language, bindings, external_constants=None):
     if 'reason' in location:
         return location
     if client_base:
-        location['note'] = ('configured client base URL is statically inferred; runtime binding is not verified'
-                            if language == 'java' else
-                            'configured HttpClient BaseAddress is statically inferred; runtime binding is not verified')
+        if language in {'java', 'ruby'}:
+            location['note'] = 'configured client base URL is statically inferred; runtime binding is not verified'
+        else:
+            location['note'] = 'configured HttpClient BaseAddress is statically inferred; runtime binding is not verified'
     elif location.get('note') != 'absolute URL origin not verified':
         location['note'] = 'HTTP client binding or base URL is not statically verified'
     return {'method': method, 'client': name, **location}
@@ -5074,7 +5114,7 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
             skipped.append({'path': rel, 'reason': 'component template expressions not analyzed'})
         elif tree.root_node.has_error:
             skipped.append({'path': rel, 'reason': 'parse errors; partial results'})
-        bindings = None if is_component else _client_bindings(tree.root_node, source, external_constants) if language in {'javascript', 'typescript'} else _go_bindings(tree.root_node, source, external_constants) if language == 'go' else _python_clients(tree.root_node, source, external_constants) if language == 'python' else _csharp_clients(tree.root_node, source, external_constants) if language == 'csharp' else _java_http_clients(tree.root_node, source, external_constants) if language == 'java' else _kotlin_okhttp_clients(tree.root_node, source, external_constants) if language == 'kotlin' else _rust_http_clients(tree.root_node, source) if language == 'rust' else _php_http_clients(tree.root_node, source) if language == 'php' else ({'curl': _curl_configured_urls(tree.root_node, source), 'httplib_clients': _cpp_httplib_clients(tree.root_node, source)} if language == 'cpp' else _curl_configured_urls(tree.root_node, source)) if language in {'c', 'cpp'} else _swift_request_calls(tree.root_node, source) if language == 'swift' else None
+        bindings = None if is_component else _client_bindings(tree.root_node, source, external_constants) if language in {'javascript', 'typescript'} else _go_bindings(tree.root_node, source, external_constants) if language == 'go' else _python_clients(tree.root_node, source, external_constants) if language == 'python' else _csharp_clients(tree.root_node, source, external_constants) if language == 'csharp' else _java_http_clients(tree.root_node, source, external_constants) if language == 'java' else _kotlin_okhttp_clients(tree.root_node, source, external_constants) if language == 'kotlin' else _rust_http_clients(tree.root_node, source) if language == 'rust' else _php_http_clients(tree.root_node, source) if language == 'php' else ({'curl': _curl_configured_urls(tree.root_node, source), 'httplib_clients': _cpp_httplib_clients(tree.root_node, source)} if language == 'cpp' else _curl_configured_urls(tree.root_node, source)) if language in {'c', 'cpp'} else _swift_request_calls(tree.root_node, source) if language == 'swift' else _ruby_client_bindings(tree.root_node, source, external_constants) if language == 'ruby' else None
         wrappers = _js_wrappers(tree.root_node, source, external_constants) if tree is not None and language in {'javascript', 'typescript'} else _python_wrappers(tree.root_node, source, bindings) if tree is not None and language == 'python' else None
         if language == 'python' and wrappers:
             wrappers.update(cross_python_wrappers.get(rel, {}))
