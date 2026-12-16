@@ -1487,6 +1487,42 @@ def test_csharp_send_request_objects(tmp_path):
     assert {u['reason'] for u in result['coverage']['unresolved_calls']} == {'dynamic or unsupported method','dynamic or unsupported request object'}
 
 
+def test_csharp_httpwebrequest_static_method_and_single_sink(tmp_path):
+    (tmp_path/'client.cs').write_text('''using System.Net;
+class Client {
+  void Load() {
+    HttpWebRequest request = (HttpWebRequest)WebRequest.Create("https://private.example/api/users/28");
+    request.Method = "POST";
+    request.GetRequestStream();
+    request.GetResponse();
+  }
+}''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('POST', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [('POST', '/api/users/28')]
+    assert len(result['matches']) == 1
+    assert 'private.example' not in str(result)
+
+
+def test_csharp_httpwebrequest_keeps_dynamic_values_unresolved(tmp_path):
+    (tmp_path/'client.cs').write_text('''using System.Net;
+class Client {
+  void Load(string address, string method) {
+    HttpWebRequest dynamicUrl = (HttpWebRequest)WebRequest.Create(address);
+    dynamicUrl.GetResponse();
+    HttpWebRequest dynamicMethod = (HttpWebRequest)WebRequest.Create("/users");
+    dynamicMethod.Method = method;
+    dynamicMethod.GetResponse();
+  }
+}''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [ep('GET', '/users', 'api.py', 1)]})
+    assert not result['calls']
+    assert {item['reason'] for item in result['coverage']['unresolved_calls']} == {
+        'dynamic or unsupported URL', 'dynamic or unsupported method',
+    }
+
+
 def test_csharp_restsharp_execute_request_matches_literal_route(tmp_path):
     (tmp_path / 'Client.cs').write_text('''using RestSharp;
 class Client {

@@ -1971,6 +1971,7 @@ def _angular_receivers(node, source):
 
 def _csharp_clients(root, source, external_constants=None):
     names, restsharp, factories, webclients, stack = set(), set(), set(), set(), [root]
+    webrequests = {}
     configured_bases, base_conflicts, registered_names = {}, set(), set()
     for node in _walk_nodes(root):
         if node.type != 'invocation_expression':
@@ -2007,6 +2008,70 @@ def _csharp_clients(root, source, external_constants=None):
             base_conflicts.add(name)
     for name in base_conflicts:
         configured_bases.pop(name, None)
+    # HttpWebRequest exposes the request URL at construction and the HTTP
+    # method through a separate property assignment. Keep only one observation
+    # per request object even when both response and stream APIs are called.
+    request_urls, request_methods = {}, {}
+    for node in _walk_nodes(root):
+        if node.type == 'variable_declaration':
+            typ = node.child_by_field_name('type')
+            for child in node.named_children:
+                if child.type != 'variable_declarator':
+                    continue
+                name = child.child_by_field_name('name')
+                value = child.named_children[-1] if len(child.named_children) > 1 else None
+                if not name or value is None:
+                    continue
+                kind = _text(typ, source).split('.')[-1] if typ else ''
+                if kind not in {'HttpWebRequest', 'var'}:
+                    continue
+                create = next((item for item in _walk_nodes(value) if item.type == 'invocation_expression'
+                               and re.fullmatch(r'(?:System\.Net\.)?WebRequest\.Create',
+                                                _text(item.child_by_field_name('function'), source))), None)
+                if create is None:
+                    continue
+                args = create.child_by_field_name('arguments')
+                values = args.named_children if args else []
+                arg = values[0].named_children[-1] if values and values[0].named_children else values[0] if values else None
+                url, _ = _resolve_url(arg, source, {}, constants=external_constants)
+                request_urls[_text(name, source)] = url
+    for node in _walk_nodes(root):
+        if node.type == 'assignment_expression':
+            left = node.child_by_field_name('left')
+            right = node.child_by_field_name('right')
+            if left and right and left.type == 'member_access_expression':
+                field = left.child_by_field_name('name')
+                receiver = left.child_by_field_name('expression')
+                if field and receiver and _text(field, source) == 'Method' and _text(receiver, source) in request_urls:
+                    request_methods[_text(receiver, source)] = _literal(right, source)
+    request_sinks = {}
+    sink_rank = {'GetResponse': 0, 'GetResponseAsync': 0,
+                 'GetRequestStream': 1, 'GetRequestStreamAsync': 1}
+    for node in _walk_nodes(root):
+        if node.type != 'invocation_expression':
+            continue
+        function = node.child_by_field_name('function')
+        if function is None or function.type != 'member_access_expression':
+            continue
+        field, receiver = function.child_by_field_name('name'), function.child_by_field_name('expression')
+        if not field or not receiver or _text(field, source) not in sink_rank:
+            continue
+        name = _text(receiver, source)
+        if name not in request_urls:
+            continue
+        candidate = (sink_rank[_text(field, source)], node)
+        if name not in request_sinks or candidate[0] < request_sinks[name][0]:
+            request_sinks[name] = candidate
+    for request, (_, sink) in request_sinks.items():
+        method = request_methods.get(request, 'GET')
+        if method is None or method.upper() not in _METHODS:
+            webrequests[sink.start_byte] = {'reason': 'dynamic or unsupported method'}
+        else:
+            webrequests[sink.start_byte] = {
+                'method': method.upper(), 'client': 'HttpWebRequest.' + _text(
+                    sink.child_by_field_name('function').child_by_field_name('name'), source),
+                'url': request_urls[request],
+            }
     client_bases, unknown_client_bases = {}, set()
     # Collect declared factories before walking local variables so source order
     # does not affect IHttpClientFactory.CreateClient() binding.
@@ -2055,7 +2120,7 @@ def _csharp_clients(root, source, external_constants=None):
                 target.add(_text(name, source))
     return {'http_clients': names, 'restsharp_clients': restsharp, 'http_client_factories': factories,
             'web_clients': webclients, 'http_client_bases': client_bases,
-            'http_client_base_unknown': unknown_client_bases}
+            'http_client_base_unknown': unknown_client_bases, 'http_webrequest_calls': webrequests}
 
 
 def _csharp_request_object(node, source):
@@ -3341,6 +3406,14 @@ def _extended_client(node, source, language, bindings, external_constants=None):
             return curl_bindings[node.start_byte]
         return {'reason': 'HTTP method configured separately'}
     elif language == 'csharp' and node.type == 'invocation_expression':
+        webrequest = (bindings or {}).get('http_webrequest_calls', {}).get(node.start_byte)
+        if webrequest is not None:
+            if 'reason' in webrequest:
+                return webrequest
+            location = _normalise_url(webrequest['url'], True)
+            return location if 'reason' in location else {
+                'method': webrequest['method'], 'client': webrequest['client'], **location,
+            }
         function = _text(node.child_by_field_name('function'), source)
         function = re.sub(r'<[^<>]*>', '', function)
         if b'Flurl.Http' in source:
@@ -5296,7 +5369,7 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
                    'php': (b'Http', b'GuzzleHttp', b'Psr\\Http\\Client'), 'csharp': (b'HttpClient', b'RestClient', b'RestRequest'), 'java': (b'HttpURLConnection', b'HttpRequest', b'RestTemplate', b'WebClient', b'RestClient', b'FeignClient', b'retrofit', b'HttpExchange', b'web.service.annotation', b'OkHttpClient', b'okhttp3', b'org.apache.http', b'org.apache.hc'),
                    'kotlin': (b'io.ktor.client', b'OkHttpClient', b'okhttp3'), 'swift': (b'URLSession', b'Alamofire'),
                    'ruby': (b'Net::HTTP', b'RestClient', b'HTTP.', b'Faraday', b'HTTParty'),
-                   'csharp': (b'HttpClient', b'IHttpClientFactory', b'WebClient', b'RestClient', b'RestRequest', b'Flurl.Http', b'Refit', b'RestEase')}
+                   'csharp': (b'HttpClient', b'IHttpClientFactory', b'WebClient', b'RestClient', b'RestRequest', b'Flurl.Http', b'Refit', b'RestEase', b'HttpWebRequest', b'WebRequest.Create')}
         marker = markers.get(language)
         if marker and not any(part in source for part in (marker if isinstance(marker, tuple) else (marker,))):
             continue
