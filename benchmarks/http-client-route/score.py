@@ -45,8 +45,8 @@ def ensure_checkout(root: Path, name: str, repo: str, sha: str) -> Path:
     if not path.exists():
         subprocess.run([git, 'clone', '-q', '--filter=blob:none', f'https://github.com/{repo}.git', str(path)],
                        check=True)  # nosec B603 - validated repository slug, fixed arguments
-    subprocess.run([git, '-C', str(path), 'checkout', '-q', '--detach', sha], check=True)
-    actual = subprocess.run([git, '-C', str(path), 'rev-parse', 'HEAD'], check=True, capture_output=True,
+    subprocess.run([git, '-C', str(path), 'checkout', '-q', '--detach', sha], check=True)  # nosec B603 - fixed git arguments, pinned sha
+    actual = subprocess.run([git, '-C', str(path), 'rev-parse', 'HEAD'], check=True, capture_output=True,  # nosec B603 - fixed git arguments
                             text=True).stdout.strip()
     if actual != sha:
         raise SystemExit(f'{name}: checkout {actual} does not match pinned {sha}')

@@ -556,6 +556,21 @@ class Api {
                for item in result['coverage']['unresolved_calls'])
 
 
+def test_dotnet_unnamed_httpclient_factory_lambda_resolves_configured_base_address(tmp_path):
+    (tmp_path / 'Client.cs').write_text('''using System.Net.Http;
+using System;
+services.AddHttpClient(c => c.BaseAddress = new Uri("https://api.example.test/v1/"));
+class Api {
+  async Task Load(IHttpClientFactory factory) {
+    var client = factory.CreateClient();
+    await client.GetAsync("users/61");
+  }
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': []})
+    assert [(call['method'], call['path']) for call in result['calls']] == [('GET', '/v1/users/61')]
+
+
 def test_dotnet_named_httpclient_with_unknown_base_stays_unresolved(tmp_path):
     (tmp_path / 'Client.cs').write_text('''using System.Net.Http;
 using System;

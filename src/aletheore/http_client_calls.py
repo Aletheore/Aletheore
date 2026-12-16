@@ -1981,7 +1981,7 @@ def _csharp_clients(root, source, external_constants=None):
             configured_bases.pop(name, None)
             continue
         registered_names.add(name)
-        lambda_arg = next((value for value in values[1:] if any(child.type == 'lambda_expression'
+        lambda_arg = next((value for value in values if any(child.type == 'lambda_expression'
                             for child in _walk_nodes(value))), None)
         lambdas = [child for child in _walk_nodes(lambda_arg) if child.type == 'lambda_expression'] if lambda_arg else []
         assignments = []
