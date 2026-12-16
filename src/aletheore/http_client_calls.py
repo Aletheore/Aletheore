@@ -1542,6 +1542,8 @@ def _csharp_refit_request(node, source):
             raw = json.loads(match.group(2))
         except (json.JSONDecodeError, TypeError):
             raw = None
+        if isinstance(raw, str) and raw and not raw.startswith(('/', 'http://', 'https://', '//')):
+            raw = '/' + raw
         location = _normalise_url(raw, True)
         if 'reason' in location:
             results.append(location)

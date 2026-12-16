@@ -275,7 +275,7 @@ using System.Threading.Tasks;
 public interface IUsersApi {
   [Get("/api/users/{id}")]
   Task<User> GetUser(int id);
-  [Post(url: "/api/users")]
+  [Post(url: "api/users")]
   Task<User> CreateUser(User user);
 }
 ''')
