@@ -2633,6 +2633,76 @@ def _java_declarative_request(node, source):
     return results or None
 
 
+def _kotlin_retrofit_declarative_request(node, source, external_constants=None):
+    """Extract Retrofit method annotations from a Kotlin API interface."""
+    if node.type != 'function_declaration':
+        return None
+    parent = node.parent
+    while parent is not None and parent.type != 'class_declaration':
+        parent = parent.parent
+    if parent is None or not re.match(r'\s*interface\b', _text(parent, source)):
+        return None
+    imports = {}
+    for match in re.finditer(r'(?m)^\s*import\s+retrofit2?\.http\.([A-Za-z_]\w*)(?:\s+as\s+([A-Za-z_]\w*))?',
+                             source.decode('utf-8', 'replace')):
+        imports[match.group(2) or match.group(1)] = match.group(1)
+    wildcard = bool(re.search(rb'(?m)^\s*import\s+retrofit2?\.http\.\*', source))
+    if not imports and not wildcard:
+        return None
+    modifiers = next((child for child in node.named_children if child.type == 'modifiers'), None)
+    annotations = [child for child in _walk_nodes(modifiers) if child.type == 'annotation'] if modifiers else []
+    method_map = {'GET': 'GET', 'POST': 'POST', 'PUT': 'PUT', 'PATCH': 'PATCH',
+                  'DELETE': 'DELETE', 'HEAD': 'HEAD', 'OPTIONS': 'OPTIONS'}
+    results = []
+    for annotation in annotations:
+        text = _text(annotation, source)
+        match = re.match(r'@([A-Za-z_]\w*)\s*(?:\((.*)\))?\s*$', text, re.S)
+        if not match:
+            continue
+        annotation_name, argument_text = match.group(1), match.group(2) or ''
+        imported_name = imports.get(annotation_name, annotation_name if wildcard else None)
+        if imported_name is None:
+            continue
+        if imported_name in method_map:
+            method = method_map[imported_name]
+            value_args = next((item for item in _walk_nodes(annotation) if item.type == 'value_arguments'), None)
+            first_arg = value_args.named_children[0] if value_args and value_args.named_children else None
+            value = first_arg.named_children[-1] if first_arg and first_arg.named_children else None
+        elif imported_name == 'HTTP':
+            value_args = next((item for item in _walk_nodes(annotation) if item.type == 'value_arguments'), None)
+            named_values = {(_text(item.named_children[0], source) if item.named_children else ''): item.named_children[-1]
+                            for item in (value_args.named_children if value_args else []) if item.named_children}
+            method_value, _ = _resolve_url(named_values.get('method'), source, {}, constants=external_constants)
+            if not method_value or method_value.upper() not in _METHODS:
+                return {'reason': 'dynamic or unsupported method'}
+            method = method_value.upper()
+            value = named_values.get('path')
+        else:
+            continue
+        url_names = {alias for alias, original in imports.items() if original == 'Url'} | ({'Url'} if wildcard else set())
+        if any(item.type == 'annotation' and (ann_match := re.match(r'@(?:[\w.]+\.)?([A-Za-z_]\w*)\b', _text(item, source)))
+               and ann_match.group(1) in url_names for item in _walk_nodes(node)):
+            results.append({'reason': 'dynamic or unsupported URL'})
+            continue
+        raw, _ = _resolve_url(value, source, {}, constants=external_constants) if value is not None else (None, False)
+        if raw is None:
+            if not argument_text and imported_name in method_map:
+                raw = '/'
+            else:
+                results.append({'reason': 'dynamic or unsupported URL'})
+                continue
+        raw = re.sub(r'\{[A-Za-z_]\w*\}', '{param}', raw)
+        if not raw.startswith('/') and not re.match(r'^[A-Za-z][A-Za-z0-9+.-]*:', raw):
+            raw = '/' + raw
+        location = _normalise_url(raw, True)
+        if 'reason' in location:
+            results.append(location)
+            continue
+        location['note'] = 'declarative Retrofit interface; invocation and base URL are not verified'
+        results.append({**location, 'method': method, 'client': 'Retrofit.' + annotation_name})
+    return results or None
+
+
 def _csharp_declarative_request(node, source):
     """Extract declarative Refit and RestEase interface requests."""
     if node.type != 'method_declaration' or not any(marker in source for marker in (b'Refit', b'RestEase')):
@@ -5452,7 +5522,7 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
         # corresponding marker. Avoid parsing unrelated large source trees.
         markers = {'c': b'curl_easy_setopt', 'cpp': (b'curl_easy_setopt', b'httplib', b'cpr::'), 'rust': (b'reqwest', b'ureq', b'surf::', b'isahc::'),
                    'php': (b'Http', b'GuzzleHttp', b'Psr\\Http\\Client'), 'csharp': (b'HttpClient', b'RestClient', b'RestRequest'), 'java': (b'HttpURLConnection', b'HttpRequest', b'RestTemplate', b'WebClient', b'RestClient', b'FeignClient', b'retrofit', b'HttpExchange', b'web.service.annotation', b'OkHttpClient', b'okhttp3', b'org.apache.http', b'org.apache.hc', b'ws.rs.client.'),
-                   'kotlin': (b'io.ktor.client', b'OkHttpClient', b'okhttp3'), 'swift': (b'URLSession', b'Alamofire'),
+                   'kotlin': (b'io.ktor.client', b'OkHttpClient', b'okhttp3', b'retrofit2.http', b'retrofit.http'), 'swift': (b'URLSession', b'Alamofire'),
                    'ruby': (b'Net::HTTP', b'RestClient', b'HTTP.', b'Faraday', b'HTTParty'),
                    'csharp': (b'HttpClient', b'IHttpClientFactory', b'WebClient', b'RestClient', b'RestRequest', b'Flurl.Http', b'Refit', b'RestEase', b'HttpWebRequest', b'WebRequest.Create')}
         marker = markers.get(language)
@@ -5548,7 +5618,7 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
         while stack:
             node = stack.pop()
             stack.extend(reversed(node.named_children))
-            if node.type not in {'call', 'call_expression', 'invocation_expression', 'scoped_call_expression', 'member_call_expression', 'method_invocation'} and not (language == 'kotlin' and node.type == 'binary_expression') and not (language in {'java', 'csharp'} and node.type == 'method_declaration'):
+            if node.type not in {'call', 'call_expression', 'invocation_expression', 'scoped_call_expression', 'member_call_expression', 'method_invocation'} and not (language == 'kotlin' and node.type in {'binary_expression', 'function_declaration'}) and not (language in {'java', 'csharp'} and node.type == 'method_declaration'):
                 continue
             if language in {'javascript', 'typescript'} and node.start_byte in cross_js_suppressed.get(rel, set()):
                 continue
@@ -5588,7 +5658,12 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
                 continue
             if language in {'javascript', 'typescript'} and wrappers and node.start_byte in wrappers.get('__suppressed_calls__', set()):
                 continue
-            extracted = (_java_declarative_request(node, source) if language == 'java' else _csharp_declarative_request(node, source)) if node.type == 'method_declaration' and language in {'java', 'csharp'} else _extended_client(node, source, language, bindings, external_constants) if language in {'ruby','rust','php','csharp','java','kotlin','swift','c','cpp'} else _extract(node, source, language, bindings, wrappers, external_constants)
+            if node.type == 'method_declaration' and language in {'java', 'csharp'}:
+                extracted = _java_declarative_request(node, source) if language == 'java' else _csharp_declarative_request(node, source)
+            elif language == 'kotlin' and node.type == 'function_declaration':
+                extracted = _kotlin_retrofit_declarative_request(node, source, external_constants)
+            else:
+                extracted = _extended_client(node, source, language, bindings, external_constants) if language in {'ruby','rust','php','csharp','java','kotlin','swift','c','cpp'} else _extract(node, source, language, bindings, wrappers, external_constants)
             if not extracted:
                 continue
             for record in extracted if isinstance(extracted, list) else [extracted]:

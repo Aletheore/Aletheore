@@ -255,6 +255,8 @@ Jakarta and Javax REST client `Client.target(...).request().<verb>()` calls use 
 dynamic targets remain unresolved.
 Apache HttpComponents `URIBuilder` chains resolve literal `setPath` and `setPathSegments` values inside request
 constructors; computed paths remain unresolved.
+Kotlin Retrofit API interfaces resolve imported verb annotations and `@HTTP` method/path declarations; `@Url`
+parameters and other runtime URL values remain unresolved.
 C# `HttpWebRequest` calls are matched when the `WebRequest.Create` URL and optional `Method` assignment are statically
 visible; response and request-stream reads from one request count as one call, while dynamic URLs or methods remain
 unresolved.

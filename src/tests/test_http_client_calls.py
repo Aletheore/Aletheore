@@ -1515,6 +1515,25 @@ fun run() {
     assert any(u['reason']=='dynamic or unsupported method' for u in result['coverage']['unresolved_calls'])
 
 
+def test_kotlin_retrofit_interface_annotations_match_and_keep_dynamic_urls_unresolved(tmp_path):
+    (tmp_path/'Api.kt').write_text('''import retrofit2.http.GET as Fetch
+import retrofit2.http.HTTP
+import retrofit2.http.Url
+interface Api {
+  @Fetch("api/users/{id}") suspend fun user(id: String): User
+  @HTTP(method = "POST", path = "api/users") suspend fun create(): User
+  @Fetch suspend fun dynamic(@Url url: String): User
+}''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.kt', 1), ep('POST', '/api/users', 'api.kt', 2),
+    ]})
+    assert {(call['method'], call['path']) for call in result['calls']} == {
+        ('GET', '/api/users/{param}'), ('POST', '/api/users'),
+    }
+    assert len(result['matches']) == 2
+    assert any(item['reason'] == 'dynamic or unsupported URL' for item in result['coverage']['unresolved_calls'])
+
+
 def test_csharp_send_request_objects(tmp_path):
     (tmp_path/'client.cs').write_text('''class A { HttpClient client;
  void Run() {
