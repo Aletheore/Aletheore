@@ -382,6 +382,7 @@
     "viewset",
     "vitali",
     "ktor",
-    "urljoin"
+    "urljoin",
+    "reqwest"
   ]
 }
