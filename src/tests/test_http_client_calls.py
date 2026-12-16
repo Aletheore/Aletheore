@@ -3087,6 +3087,32 @@ requests.get(BASE + "/users/9")
     ]})
     assert [(call['method'], call['path']) for call in result['calls']] == [('GET', '/api/users/9')]
     assert len(result['matches']) == 1
+
+
+def test_go_fmt_sprintf_and_literal_concat_paths_resolve_parameters(tmp_path):
+    (tmp_path / 'client.go').write_text('''package api
+import (
+    "fmt"
+    "net/http"
+)
+func load(slug string, commentID int) {
+    http.NewRequest("GET", fmt.Sprintf("/api/articles/%s/comments/%d", slug, commentID), nil)
+    http.NewRequest("DELETE", "/api/articles/" + slug + "/favorite", nil)
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/articles/{slug}/comments/{id}', 'articles.go', 1),
+        ep('DELETE', '/api/articles/{slug}/favorite', 'articles.go', 2),
+    ]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [
+        ('GET', '/api/articles/{param}/comments/{param}'),
+        ('DELETE', '/api/articles/{param}/favorite'),
+    ]
+    assert {(match['method'], match['endpoint_path']) for match in result['matches']} == {
+        ('GET', '/api/articles/{slug}/comments/{id}'),
+        ('DELETE', '/api/articles/{slug}/favorite'),
+    }
+    assert all(call['confidence'] == 'inferred' for call in result['calls'])
     assert 'private.example' not in str(result)
 
 
