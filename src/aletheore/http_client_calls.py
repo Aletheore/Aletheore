@@ -4012,6 +4012,131 @@ def _php_cross_file_wrappers(repo, source_files, external_constants):
     return calls_by_file, suppressed_offsets, suppressed_sites, unresolved_by_file
 
 
+def _swift_cross_file_wrappers(repo, source_files, external_constants):
+    """Resolve SwiftPM-imported helpers that pass a URL to URLSession.data(from:)."""
+    files = {path.relative_to(repo).as_posix(): path for path in source_files if path.suffix.lower() == '.swift'}
+    modules = {}
+    for rel in files:
+        parts = Path(rel).parts
+        if len(parts) > 2 and parts[0] == 'Sources':
+            modules[rel] = parts[1]
+    sources, definitions, owners, conflicts, suppressed_offsets = {}, {}, {}, set(), {}
+    for rel, path in files.items():
+        try:
+            data = read_bytes_or_none(path) if path.stat().st_size <= _MAX_BYTES else None
+        except OSError:
+            data = None
+        if data is None:
+            continue
+        tree = Parser(_LANGUAGES['.swift'][1]).parse(data)
+        if tree.root_node.has_error:
+            continue
+        sources[rel] = (data, tree)
+        module = modules.get(rel)
+        if not module or b'URLSession' not in data:
+            continue
+        for function in (n for n in _walk_nodes(tree.root_node) if n.type == 'function_declaration'):
+            children = function.named_children
+            name_node = next((c for c in children if c.type == 'simple_identifier'), None)
+            body = next((c for c in children if c.type == 'function_body'), None)
+            params = [c for c in children if c.type == 'parameter']
+            if name_node is None or body is None:
+                continue
+            url_params, session_params = [], set()
+            for index, param in enumerate(params):
+                identifiers = [c for c in param.named_children if c.type == 'simple_identifier']
+                type_node = next((c for c in param.named_children if c.type == 'user_type'), None)
+                if not identifiers or type_node is None:
+                    continue
+                type_name = _text(type_node, data).split('.')[-1]
+                if type_name == 'URL' or type_name == 'String':
+                    url_params.append((identifiers[-1], index, type_name))
+                elif type_name == 'URLSession':
+                    session_params.add(_text(identifiers[-1], data))
+            if not url_params or not session_params:
+                continue
+            found, pending = [], [body]
+            while pending:
+                node = pending.pop()
+                if node is not body and node.type in {'function_declaration', 'closure_expression'}:
+                    continue
+                pending.extend(node.named_children)
+                if node.type != 'call_expression':
+                    continue
+                callee = node.named_children[0] if node.named_children else None
+                if callee is None or callee.type != 'navigation_expression':
+                    continue
+                callee_text = _text(callee, data)
+                method_match = re.fullmatch(r'([A-Za-z_]\w*)\.data', callee_text)
+                if not method_match or method_match.group(1) not in session_params:
+                    continue
+                suffix = next((c for c in node.named_children if c.type == 'call_suffix'), None)
+                args = next((c for c in suffix.named_children if c.type == 'value_arguments'), None) if suffix else None
+                values = args.named_children if args else []
+                for url_node, index, type_name in url_params:
+                    name = _text(url_node, data)
+                    if any(name in _text(arg, data) for arg in values) and (type_name == 'URL' or any('URL(string:' + name in _text(arg, data).replace(' ', '') for arg in values)):
+                        found.append((index, node.start_byte))
+            if len(found) != 1:
+                continue
+            fqn = f'{module}.{_text(name_node, data)}'
+            if fqn in conflicts:
+                continue
+            if fqn in definitions:
+                previous = owners.pop(fqn, None)
+                if previous:
+                    suppressed_offsets.get(previous, set()).discard(definitions[fqn][2])
+                definitions.pop(fqn, None)
+                conflicts.add(fqn)
+                continue
+            definitions[fqn] = ('GET', found[0][0], found[0][1])
+            owners[fqn] = rel
+            suppressed_offsets.setdefault(rel, set()).add(found[0][1])
+
+    calls_by_file, suppressed_sites, unresolved_by_file = {}, {}, {}
+    for rel, (data, tree) in sources.items():
+        text = data.decode('utf-8', 'replace')
+        imports = {}
+        for match in re.finditer(r'(?m)^\s*import\s+([A-Za-z_]\w*)\s*$', text):
+            module = match.group(1)
+            for fqn, record in definitions.items():
+                if fqn.startswith(module + '.'):
+                    imports[fqn.split('.', 1)[1]] = (fqn, record)
+        if not imports:
+            continue
+        out, unresolved, suppressed = [], [], set()
+        for node in _walk_nodes(tree.root_node):
+            if node.type != 'call_expression' or not node.named_children:
+                continue
+            callee = node.named_children[0]
+            name = _text(callee, data)
+            if name not in imports:
+                continue
+            fqn, (method, arg_index, _) = imports[name]
+            suffix = next((c for c in node.named_children if c.type == 'call_suffix'), None)
+            args = next((c for c in suffix.named_children if c.type == 'value_arguments'), None) if suffix else None
+            values = args.named_children if args else []
+            target = values[arg_index] if len(values) > arg_index else None
+            if target is not None and target.type == 'value_argument' and target.named_children:
+                target = target.named_children[-1]
+            line, column = node.start_point.row + 1, node.start_point.column + 1
+            suppressed.add((rel, line, column))
+            raw, _ = _resolve_url(target, data, {}, constants=external_constants.get(rel, {}))
+            location = _normalise_url(raw, True)
+            if 'reason' in location:
+                unresolved.append({'file': rel, 'line': line, 'column': column,
+                                   'reason': 'dynamic or unsupported URL', 'client': f'{name} (local HTTP wrapper)'})
+                continue
+            out.append({'method': method, 'path': location['path'], 'client': f'{name} (local HTTP wrapper)',
+                        'file': rel, 'line': line, 'column': column, 'symbol': None,
+                        'evidence_type': 'static', 'source': 'tree-sitter', 'confidence': 'inferred',
+                        'note': 'local Swift URLSession wrapper and call-site URL are statically matched'})
+        if out: calls_by_file[rel] = out
+        if unresolved: unresolved_by_file[rel] = unresolved
+        if suppressed: suppressed_sites[rel] = suppressed
+    return calls_by_file, suppressed_offsets, suppressed_sites, unresolved_by_file
+
+
 def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
     calls, websocket_calls, skipped, exclusions, unresolved = [], [], [], {}, []
     source_files = list(_iter_source_files(repo_path, ignored_paths))
@@ -4029,6 +4154,8 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
     cross_ruby_calls, cross_ruby_suppressed, cross_ruby_suppressed_sites, cross_ruby_unresolved = _ruby_cross_file_wrappers(
         repo_path, source_files, cross_file_constants)
     cross_php_calls, cross_php_suppressed, cross_php_suppressed_sites, cross_php_unresolved = _php_cross_file_wrappers(
+        repo_path, source_files, cross_file_constants)
+    cross_swift_calls, cross_swift_suppressed, cross_swift_suppressed_sites, cross_swift_unresolved = _swift_cross_file_wrappers(
         repo_path, source_files, cross_file_constants)
     for path in source_files:
         entry = _LANGUAGES.get(path.suffix)
@@ -4059,6 +4186,8 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
         unresolved.extend(cross_ruby_unresolved.get(rel, ()))
         calls.extend(cross_php_calls.get(rel, ()))
         unresolved.extend(cross_php_unresolved.get(rel, ()))
+        calls.extend(cross_swift_calls.get(rel, ()))
+        unresolved.extend(cross_swift_unresolved.get(rel, ()))
         if path.suffix.lower() != '.html' and (entry is not None or text_language is not None):
             websocket_calls.extend(_extract_websocket_calls(source, rel))
         if text_language is not None and entry is None:
@@ -4139,12 +4268,18 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
                 line = source.count(b'\n', 0, offset) + 1
                 line_start = source.rfind(b'\n', 0, offset) + 1
                 suppressed_wrapper_sites.add((rel, line, offset - line_start + 1))
+        if language == 'swift':
+            for offset in cross_swift_suppressed.get(rel, set()):
+                line = source.count(b'\n', 0, offset) + 1
+                line_start = source.rfind(b'\n', 0, offset) + 1
+                suppressed_wrapper_sites.add((rel, line, offset - line_start + 1))
         suppressed_wrapper_sites.update(cross_js_suppressed_sites.get(rel, set()))
         suppressed_wrapper_sites.update(cross_go_suppressed_sites.get(rel, set()))
         suppressed_wrapper_sites.update(cross_rust_suppressed_sites.get(rel, set()))
         suppressed_wrapper_sites.update(cross_jvm_suppressed_sites.get(rel, set()))
         suppressed_wrapper_sites.update(cross_ruby_suppressed_sites.get(rel, set()))
         suppressed_wrapper_sites.update(cross_php_suppressed_sites.get(rel, set()))
+        suppressed_wrapper_sites.update(cross_swift_suppressed_sites.get(rel, set()))
         stack = [] if is_component else [tree.root_node]
         while stack:
             node = stack.pop()
@@ -4163,11 +4298,15 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
                 continue
             if language == 'php' and node.start_byte in cross_php_suppressed.get(rel, set()):
                 continue
+            if language == 'swift' and node.start_byte in cross_swift_suppressed.get(rel, set()):
+                continue
             if language == 'python' and (rel, node.start_point.row + 1, node.start_point.column + 1) in suppressed_wrapper_sites:
                 continue
             if language == 'ruby' and (rel, node.start_point.row + 1, node.start_point.column + 1) in suppressed_wrapper_sites:
                 continue
             if language == 'php' and (rel, node.start_point.row + 1, node.start_point.column + 1) in suppressed_wrapper_sites:
+                continue
+            if language == 'swift' and (rel, node.start_point.row + 1, node.start_point.column + 1) in suppressed_wrapper_sites:
                 continue
             if language == 'python' and wrappers and node.start_byte in wrappers.get('__suppressed_calls__', set()):
                 continue

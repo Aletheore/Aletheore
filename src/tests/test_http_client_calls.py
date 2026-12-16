@@ -2200,6 +2200,49 @@ function runDynamic($path, $client) { loadApiPath($path, $client); }
                for item in result['coverage']['unresolved_calls'])
 
 
+def test_swift_imported_urlsession_wrapper_resolves_callsite(tmp_path):
+    api = tmp_path / 'Sources' / 'Api'
+    app = tmp_path / 'Sources' / 'App'
+    api.mkdir(parents=True)
+    app.mkdir(parents=True)
+    (api / 'Api.swift').write_text('''import Foundation
+public func load(_ path: String, session: URLSession) async throws {
+    _ = try await session.data(from: URL(string: path)!)
+}
+''')
+    (app / 'App.swift').write_text('''import Foundation
+import Api
+func run(session: URLSession) async { try? await load("/api/users/22", session: session) }
+func runDynamic(_ path: String, session: URLSession) async { try? await load(path, session: session) }
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert any(call['method'] == 'GET' and call['path'] == '/api/users/22' and call['file'] == 'Sources/App/App.swift'
+               for call in result['calls'])
+    assert len(result['matches']) == 1
+
+
+def test_swift_imported_urlsession_wrapper_keeps_dynamic_callsite_unresolved(tmp_path):
+    api = tmp_path / 'Sources' / 'Api'
+    app = tmp_path / 'Sources' / 'App'
+    api.mkdir(parents=True)
+    app.mkdir(parents=True)
+    (api / 'Api.swift').write_text('''import Foundation
+public func load(_ path: String, session: URLSession) async throws {
+    _ = try await session.data(from: URL(string: path)!)
+}
+''')
+    (app / 'App.swift').write_text('''import Foundation
+import Api
+func run(_ path: String, session: URLSession) async { try? await load(path, session: session) }
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': []})
+    assert result['calls'] == []
+    assert any(item['file'] == 'Sources/App/App.swift' and item['reason'] == 'dynamic or unsupported URL'
+               for item in result['coverage']['unresolved_calls'])
+
+
 def test_environment_url_examples_resolve_across_python_typescript_and_go(tmp_path):
     (tmp_path / '.env.example').write_text('API_BASE_URL=https://private.example/api\n')
     (tmp_path / 'client.ts').write_text('fetch(`${process.env.API_BASE_URL}/users/7`);\n')
