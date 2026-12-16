@@ -3095,7 +3095,7 @@ def _php_http_clients(root, source, external_constants=None):
 
 
 def _rust_http_clients(root, source):
-    names, types, hyper_clients, hyper_types, hyper_request_types, stack = set(), {'reqwest::Client', 'reqwest::blocking::Client'}, set(), set(), set(), [root]
+    names, types, hyper_clients, hyper_types, hyper_request_types, awc_types, awc_clients, stack = set(), {'reqwest::Client', 'reqwest::blocking::Client'}, set(), set(), set(), set(), set(), [root]
     nodes = []
     while stack:
         node = stack.pop()
@@ -3104,6 +3104,15 @@ def _rust_http_clients(root, source):
         if node.type != 'use_declaration':
             continue
         text = _text(node, source)
+        match = re.fullmatch(r'use\s+awc::Client(?:\s+as\s+([A-Za-z_]\w*))?\s*;', text)
+        if match:
+            awc_types.add(match.group(1) or 'Client')
+        match = re.fullmatch(r'use\s+awc::\{([^{}]*)\}\s*;', text, re.DOTALL)
+        if match:
+            for item in match.group(1).split(','):
+                alias = re.fullmatch(r'\s*Client(?:\s+as\s+([A-Za-z_]\w*))?\s*', item)
+                if alias:
+                    awc_types.add(alias.group(1) or 'Client')
         match = re.fullmatch(r'use\s+reqwest::(?:blocking::)?Client(?:\s+as\s+([A-Za-z_]\w*))?\s*;', text)
         if match:
             types.add(match.group(1) or 'Client')
@@ -3139,6 +3148,8 @@ def _rust_http_clients(root, source):
                 names.add(_text(pattern, source))
             if pattern and pattern.type == 'identifier' and _text(typ, source).lstrip('&').strip() in hyper_types:
                 hyper_clients.add(_text(pattern, source))
+            if pattern and pattern.type == 'identifier' and _text(typ, source).lstrip('&').strip() in awc_types:
+                awc_clients.add(_text(pattern, source))
         if node.type != 'let_declaration':
             continue
         name, value = node.child_by_field_name('pattern'), node.child_by_field_name('value')
@@ -3147,6 +3158,8 @@ def _rust_http_clients(root, source):
                 names.add(_text(name, source))
             if _text(value.child_by_field_name('function'), source) in {typ + '::new' for typ in hyper_types}:
                 hyper_clients.add(_text(name, source))
+            if _text(value.child_by_field_name('function'), source) in {typ + '::new' for typ in awc_types} | {typ + '::default' for typ in awc_types}:
+                awc_clients.add(_text(name, source))
     hyper_requests, request_conflicts = {}, set()
     for node in nodes:
         if node.type != 'let_declaration':
@@ -3164,7 +3177,7 @@ def _rust_http_clients(root, source):
     for name in request_conflicts:
         hyper_requests.pop(name, None)
     return {'clients': names, 'constructors': constructors, 'hyper_clients': hyper_clients,
-            'hyper_requests': hyper_requests}
+            'hyper_requests': hyper_requests, 'awc_clients': awc_clients}
 
 
 def _rust_hyper_request_builder(request, source, request_types):
@@ -3432,8 +3445,19 @@ def _extended_client(node, source, language, bindings, external_constants=None):
     unknown_client_base = False
     if language == 'rust' and node.type == 'call_expression':
         name = _text(node.child_by_field_name('function'), source)
+        awc_call = re.fullmatch(r'([A-Za-z_]\w*)\.(get|post|put|patch|delete|head|options)', name)
+        if awc_call and awc_call.group(1) in (bindings or {}).get('awc_clients', set()):
+            method = awc_call.group(2).upper()
+            args = node.child_by_field_name('arguments')
+            values = args.named_children if args else []
+            arg = values[0] if values else None
+            name = 'awc::Client.' + awc_call.group(2)
+        else:
+            awc_call = None
         common_rust_client = re.fullmatch(r'(surf|isahc)::(get|post|put|patch|delete|head|options)(?:_async)?', name)
-        if common_rust_client:
+        if awc_call:
+            pass
+        elif common_rust_client:
             method = common_rust_client.group(2).upper()
             args = node.child_by_field_name('arguments')
             values = args.named_children if args else []
@@ -5971,7 +5995,7 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
         external_constants = cross_file_constants.get(rel, {})
         # These grammars cannot yield our supported patterns without the
         # corresponding marker. Avoid parsing unrelated large source trees.
-        markers = {'c': b'curl_easy_setopt', 'cpp': (b'curl_easy_setopt', b'httplib', b'cpr::'), 'rust': (b'reqwest', b'ureq', b'surf::', b'isahc::', b'hyper::', b'hyper_util::'),
+        markers = {'c': b'curl_easy_setopt', 'cpp': (b'curl_easy_setopt', b'httplib', b'cpr::'), 'rust': (b'reqwest', b'ureq', b'surf::', b'isahc::', b'hyper::', b'hyper_util::', b'awc::'),
                    'php': (b'Http', b'GuzzleHttp', b'Psr\\Http\\Client'), 'csharp': (b'HttpClient', b'RestClient', b'RestRequest'), 'java': (b'HttpURLConnection', b'HttpRequest', b'RestTemplate', b'WebClient', b'RestClient', b'FeignClient', b'retrofit', b'HttpExchange', b'web.service.annotation', b'OkHttpClient', b'okhttp3', b'org.apache.http', b'org.apache.hc', b'ws.rs.client.', b'java.net.URL', b'openStream', b'kong.unirest'),
                    'kotlin': (b'io.ktor.client', b'OkHttpClient', b'okhttp3', b'retrofit2.http', b'retrofit.http', b'HttpURLConnection', b'openStream'), 'swift': (b'URLSession', b'Alamofire'),
                    'ruby': (b'Net::HTTP', b'RestClient', b'HTTP.', b'Faraday', b'HTTParty'),

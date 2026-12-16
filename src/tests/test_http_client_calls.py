@@ -2001,6 +2001,32 @@ class Client { void load(String runtimeBase) {
                for item in result['coverage']['unresolved_calls'])
 
 
+def test_rust_awc_client_methods_match_routes_without_classifying_other_getters(tmp_path):
+    (tmp_path/'client.rs').write_text('''use awc::Client;
+async fn load(client: Client) {
+ client.get("/api/users/31").send().await.unwrap();
+ unrelated.get("/not-http");
+}''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.rs', 1),
+    ]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [('GET', '/api/users/31')]
+    assert len(result['matches']) == 1
+
+
+def test_rust_awc_dynamic_url_remains_unresolved(tmp_path):
+    (tmp_path/'client.rs').write_text('''use awc::Client;
+async fn load(client: Client, url: &str) {
+ client.post(url).send().await.unwrap();
+}''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('POST', '/api/users', 'api.rs', 1),
+    ]})
+    assert result['matches'] == []
+    assert any(item['file'] == 'client.rs' and item['reason'] == 'dynamic or unsupported URL'
+               for item in result['coverage']['unresolved_calls'])
+
+
 def test_dynamic_literal_case_slash_and_integer_route_candidates(tmp_path):
     (tmp_path/'client.js').write_text('''
 fetch(`/${section}/users`);
