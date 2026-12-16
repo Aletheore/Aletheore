@@ -2060,7 +2060,10 @@ def _mcp_install(path: str, targets: list[str], yes: bool = False) -> int:
             or (
                 target == "zed"
                 and not targets
-                and message.startswith("skipped (existing file has comments")
+                and message.startswith((
+                    "skipped (existing file has comments",
+                    "skipped (existing file is not valid JSON",
+                ))
             )
         ):
             failed.append(target)
