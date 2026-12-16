@@ -52,13 +52,23 @@ Version `0.9.0` declares the optional fields the scanner gained after `0.8.1`
 `repository.monorepo` and dependency-check fields, `git.reason`) - see the
 changelog entry below.
 
+Version `0.12.0` adds the optional top-level `coverage` section, populated only
+when a valid explicit or conventional report is found. It stores normalized
+per-file covered/missed line numbers, optional branch counts, totals, and the
+selected report format/path. No report leaves the section absent; older `0.11.x`
+evidence remains readable. Automatic discovery checks `coverage/lcov.info`,
+`lcov.info`, `coverage.xml`, `coverage/coverage.xml`, `coverage.json`, then
+`coverage/coverage.json`. If more than one exists, the first is used and other
+conventional reports are named in the scan output; `--coverage PATH` overrides
+that order.
+
 ### Reading older evidence
 
 A reader normally refuses evidence from a different `(major, minor)`. The one
 exception is a minor whose bump added optional keys and nothing else: such a
 minor is listed in `_READABLE_EARLIER_MINORS` in `src/aletheore/evidence.py`
 under the build that can still read it, and evidence from it loads without a
-re-scan. The current reader is `0.21`, which accepts all previously additive minors through `0.8`. A minor that removes, renames or
+re-scan. The current reader is `0.23`, which accepts all previously additive minors through `0.8`. A minor that removes, renames or
 retypes a key must never be listed there.
 
 ## Migration rules
@@ -124,6 +134,7 @@ architecture config, which is the common case.
 
 | Version | Change |
 | --- | --- |
+| `0.23.0` | Added optional top-level `coverage` evidence from LCOV, Cobertura, or coverage.py JSON. `aletheore scan --coverage PATH` selects a report explicitly; otherwise conventional report paths are checked in documented priority order and the selection is reported. The section includes normalized per-file line and branch evidence plus aggregate and producer-reported totals. `aletheore query coverage FILE` accepts repository-relative, absolute, and Windows-style paths. No report leaves the section absent, and no existing AIR keys were removed or retyped, so `0.11.x` and earlier readable minors remain compatible. |
 | `0.22.0` | Added separate WebSocket client and route candidates, protocol-client evidence for gRPC and GraphQL, and bounded repository-local AsyncAPI references. Remote references, execution, service identity and delivery are not inferred. |
 | `0.16.0` | Added optional `git.symbol_intent` with symbol-level commit blame summaries, explicit issue/PR references from commit subjects, ADR references, and caps/time-limit coverage. Uncommitted lines are not attributed to a commit; ADR names are explicit matches while file-only references are inferred. |
 | `0.21.0` | Added AsyncAPI 2.x and 3.x `send`/`receive` operations under `repository.event_messaging.asyncapi_contracts`, with exact channel-to-destination candidates in `contract_links`. Contract claims stay separate from code sites; remote references are not fetched and delivery is not verified. |
