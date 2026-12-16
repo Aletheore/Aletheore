@@ -58,7 +58,7 @@ _JS_NAMED_IMPORT = re.compile(r'''\bimport\s*\{([^{}]+)\}\s*from\s*(['"])([^'"]+
 _PY_URL_CONSTANT = re.compile(r'''(?m)^[ \t]*([A-Z][A-Z0-9_]*)[ \t]*=[ \t]*(['"])([^'"\\\r\n]+)\2[ \t]*(?:#.*)?$''')
 _PY_NAMED_IMPORT = re.compile(r'''(?m)^[ \t]*from\s+([.A-Za-z_][.\w]*)\s+import\s+([^\n#]+)''')
 _URL_CONSTANT_NAME = r'(?=[A-Z0-9_]*(?:URL|URI|BASE|ENDPOINT|HOST|ORIGIN))[A-Z][A-Z0-9_]*'
-_URL_CONSTANT_MODIFIERS = r'(?:(?:export|pub|public|private|protected|static|final|const|let|var|val|local|my|readonly|Dim|Const|constexpr|volatile)\s+)*'
+_URL_CONSTANT_MODIFIERS = r'(?:(?:export|pub|public|private|protected|static|final|const|let|var|val|local|my|readonly|Dim|Const|constexpr|volatile|inline)\s+)*'
 _URL_CONSTANT_TYPE = r'(?:(?:[A-Za-z_]\w*(?:::\w+)*(?:<[^>\n]*>)?[\[\]*&?]*|[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s+)'
 _URL_CONSTANT_PREFIX = rf'''(?m)^[ \t]*{_URL_CONSTANT_MODIFIERS}{_URL_CONSTANT_TYPE}?({_URL_CONSTANT_NAME})(?:[ \t]*:[ \t]*[^=\n]+)?(?:[ \t]+As[ \t]+[A-Za-z_]\w*)?[ \t]*(?:=|:=|<-)'''
 _URL_CONSTANT_LITERAL = re.compile(_URL_CONSTANT_PREFIX + r'''[ \t]*(['"])([^'"\\\r\n]+)\2[ \t]*;?[ \t]*(?:#.*)?$''', re.I)
@@ -644,6 +644,7 @@ def _repo_url_constants_and_env(repo: Path, source_files):
     supported = javascript_suffixes | {'.py'} | set(_TEXT_CLIENT_SUFFIXES) | set(_LANGUAGES)
     contents, declarations, environment_values, structured_values, qualified_declarations = {}, {}, {}, {}, {}
     ruby_declarations = {}
+    cpp_declarations = {}
     go_modules = {}
     go_roots = {repo}
     for path in source_files:
@@ -744,6 +745,34 @@ def _repo_url_constants_and_env(repo: Path, source_files):
 
             collect_ruby_constants(tree.root_node)
             ruby_declarations[rel] = scoped_values
+        if suffix in {'.c', '.h', '.hh', '.hpp', '.hxx', '.cpp', '.cc', '.cxx'}:
+            tree = Parser(_LANGUAGES[suffix][1]).parse(data)
+            namespaces = []
+
+            def collect_cpp_namespaces(node, scopes=()):
+                if node.type == 'namespace_definition':
+                    name_node = node.child_by_field_name('name')
+                    body = node.child_by_field_name('body')
+                    if name_node is not None and body is not None:
+                        nested = (*scopes, _text(name_node, data).replace('::', '::'))
+                        namespaces.append((body.start_byte, body.end_byte, nested))
+                        collect_cpp_namespaces(body, nested)
+                    return
+                for child in node.named_children:
+                    collect_cpp_namespaces(child, scopes)
+
+            collect_cpp_namespaces(tree.root_node)
+            scoped_values = {}
+            for match in _URL_CONSTANT_LITERAL.finditer(text):
+                constant_name, value = match.group(1), match.group(3)
+                if not (value.startswith('/') or re.match(r'^https?://', value, re.I) or '/' in value):
+                    continue
+                byte_offset = len(text[:match.start()].encode('utf-8'))
+                scopes = [scope for start, end, scope in namespaces if start <= byte_offset < end]
+                if scopes:
+                    namespace = max(scopes, key=len)
+                    scoped_values['::'.join((*namespace, constant_name))] = value
+            cpp_declarations[rel] = scoped_values
 
     assignments, literals = {}, {}
     for rel, text in contents.items():
@@ -894,6 +923,18 @@ def _repo_url_constants_and_env(repo: Path, source_files):
                 target = next((candidate for candidate in candidates if candidate in ruby_declarations), None)
                 if target is not None:
                     bindings.update(ruby_declarations[target])
+        if Path(rel).suffix.casefold() in {'.c', '.h', '.hh', '.hpp', '.hxx', '.cpp', '.cc', '.cxx'}:
+            for match in re.finditer(r'(?m)^\s*#\s*include\s*\"([^\"]+)\"', text):
+                include = match.group(1)
+                base = (Path(rel).parent / include).as_posix()
+                target = base if base in cpp_declarations else None
+                if target is None:
+                    suffix_matches = [candidate for candidate in cpp_declarations
+                                      if candidate.endswith('/' + include) or candidate == include]
+                    if len(suffix_matches) == 1:
+                        target = suffix_matches[0]
+                if target is not None:
+                    bindings.update(cpp_declarations[target])
         if Path(rel).suffix.casefold() == '.rs':
             for match in re.finditer(r'(?m)^\s*(?:pub\s+)?use\s+([\w:]+)(?:\s+as\s+(\w+))?\s*;', text):
                 qualified, alias = match.groups()
@@ -2684,13 +2725,13 @@ def _extended_client(node, source, language, bindings, external_constants=None):
                     type_node = url.named_children[0] if url.named_children else None
                     initializer = url.named_children[-1] if len(url.named_children) > 1 else None
                     if _text(type_node, source) == 'cpr::Url' and initializer and initializer.type == 'initializer_list' and len(initializer.named_children) == 1:
-                        raw = _literal(initializer.named_children[0], source)
+                        raw = _resolve_url(initializer.named_children[0], source, {}, constants=external_constants)[0]
                 elif url is not None and url.type == 'call_expression':
                     constructor = url.child_by_field_name('function')
                     constructor_args = url.child_by_field_name('arguments')
                     url_values = constructor_args.named_children if constructor_args else []
                     if _text(constructor, source) == 'cpr::Url' and len(url_values) == 1:
-                        raw = _literal(url_values[0], source)
+                        raw = _resolve_url(url_values[0], source, {}, constants=external_constants)[0]
                 location = _normalise_url(raw, True)
                 if 'reason' in location:
                     return location
@@ -2699,7 +2740,7 @@ def _extended_client(node, source, language, bindings, external_constants=None):
             if match and match.group(1) in (bindings or {}).get('httplib_clients', set()):
                 args = node.child_by_field_name('arguments')
                 values = args.named_children if args else []
-                raw = _literal(values[0], source) if values else None
+                raw = _resolve_url(values[0], source, {}, constants=external_constants)[0] if values else None
                 location = _normalise_url(raw, True)
                 if 'reason' in location:
                     return location

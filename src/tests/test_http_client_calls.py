@@ -1922,6 +1922,32 @@ HTTParty.get(ApiA::API_BASE_URL)
     assert 'private-a.example' not in str(result) and 'private-b.example' not in str(result)
 
 
+def test_cpp_included_header_url_constant_disambiguates_duplicate_names(tmp_path):
+    (tmp_path / 'a').mkdir()
+    (tmp_path / 'a' / 'settings.hpp').write_text('''namespace api {
+inline constexpr const char* API_BASE_URL = \"https://private-a.example/api/users/13\";
+}
+''')
+    (tmp_path / 'b').mkdir()
+    (tmp_path / 'b' / 'settings.hpp').write_text('''namespace api {
+inline constexpr const char* API_BASE_URL = \"https://private-b.example/other\";
+}
+''')
+    (tmp_path / 'client.cpp').write_text('''#include \"a/settings.hpp\"
+#include <httplib.h>
+void load() {
+  httplib::Client client(\"https://private.example\");
+  client.Get(api::API_BASE_URL);
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/13', 'api.py', 1),
+    ]})
+    assert any(call['path'] == '/api/users/13' and call['file'] == 'client.cpp' for call in result['calls'])
+    assert result['matches']
+    assert 'private-a.example' not in str(result) and 'private-b.example' not in str(result)
+
+
 def test_environment_url_examples_resolve_across_python_typescript_and_go(tmp_path):
     (tmp_path / '.env.example').write_text('API_BASE_URL=https://private.example/api\n')
     (tmp_path / 'client.ts').write_text('fetch(`${process.env.API_BASE_URL}/users/7`);\n')
