@@ -741,7 +741,17 @@ def _repo_url_constants_and_env(repo: Path, source_files):
     available = set(contents)
     result = {}
     go_package_constants = {}
+    rust_module_constants = {}
     for rel, values in declarations.items():
+        if Path(rel).suffix.casefold() == '.rs':
+            module_path = Path(rel).with_suffix('')
+            parts = list(module_path.parts)
+            if parts and parts[0] == 'src':
+                parts.pop(0)
+            if parts and parts[-1] in {'lib', 'main', 'mod'}:
+                parts.pop()
+            rust_module = 'crate' + ('::' + '::'.join(parts) if parts else '')
+            rust_module_constants[rust_module] = values
         if Path(rel).suffix.casefold() != '.go':
             continue
         abs_path = repo / rel
@@ -801,6 +811,13 @@ def _repo_url_constants_and_env(repo: Path, source_files):
                     value = qualified_declarations.get(qualified)
                 if value is not None:
                     bindings[alias or qualified.rsplit('.', 1)[-1]] = value
+        if Path(rel).suffix.casefold() == '.rs':
+            for match in re.finditer(r'(?m)^\s*(?:pub\s+)?use\s+([\w:]+)(?:\s+as\s+(\w+))?\s*;', text):
+                qualified, alias = match.groups()
+                module_path, separator, constant_name = qualified.rpartition('::')
+                value = rust_module_constants.get(module_path, {}).get(constant_name) if separator else None
+                if value is not None:
+                    bindings[alias or constant_name] = value
         result[rel] = bindings
         if Path(rel).suffix.casefold() == '.go':
             go_imports = {}

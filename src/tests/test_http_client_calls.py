@@ -1827,6 +1827,23 @@ func load() { http.Get(settings.API_BASE_URL + "/users/7") }
     assert 'private-a.example' not in str(result) and 'private-b.example' not in str(result)
 
 
+def test_rust_module_url_constant_import_disambiguates_duplicate_names(tmp_path):
+    (tmp_path / 'src').mkdir()
+    (tmp_path / 'src' / 'settings.rs').write_text('''pub const API_BASE_URL: &str = "https://private-a.example/api/users/9";
+''')
+    (tmp_path / 'src' / 'other.rs').write_text('''pub const API_BASE_URL: &str = "https://private-b.example/other";
+''')
+    (tmp_path / 'src' / 'main.rs').write_text('''use crate::settings::API_BASE_URL as SERVICE_URL;
+fn load() { reqwest::get(SERVICE_URL); }
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/9', 'api.py', 1),
+    ]})
+    assert any(call['path'] == '/api/users/9' and call['file'] == 'src/main.rs' for call in result['calls'])
+    assert result['matches']
+    assert 'private-a.example' not in str(result) and 'private-b.example' not in str(result)
+
+
 def test_environment_url_examples_resolve_across_python_typescript_and_go(tmp_path):
     (tmp_path / '.env.example').write_text('API_BASE_URL=https://private.example/api\n')
     (tmp_path / 'client.ts').write_text('fetch(`${process.env.API_BASE_URL}/users/7`);\n')
