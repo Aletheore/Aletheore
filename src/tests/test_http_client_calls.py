@@ -408,6 +408,32 @@ class Client(private val client: HttpClient) {
     assert [(link['method'], link['endpoint_path']) for link in result['matches']] == [('GET', '/api/users/{id}')]
 
 
+def test_ktor_lambda_urls_and_request_method_match_routes(tmp_path):
+    (tmp_path / 'Client.kt').write_text('''import io.ktor.client.*
+import io.ktor.client.request.*
+class Client(private val client: HttpClient) {
+  suspend fun load() {
+    client.get { url("https://private.example/api/users/7") }
+    client.request {
+      url("/api/users/8")
+      method = HttpMethod.Delete
+    }
+  }
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+        ep('DELETE', '/api/users/{id}', 'api.py', 2),
+    ]})
+    assert {(call['method'], call['path']) for call in result['calls']} == {
+        ('GET', '/api/users/7'), ('DELETE', '/api/users/8'),
+    }
+    assert {(link['method'], link['endpoint_path']) for link in result['matches']} == {
+        ('GET', '/api/users/{id}'), ('DELETE', '/api/users/{id}'),
+    }
+    assert 'private.example' not in str(result)
+
+
 def test_go_configuration_accessor_resolves_structured_url_setting(tmp_path):
     (tmp_path / 'application.yaml').write_text('apiBaseUrl: "https://private.example/api"\n')
     (tmp_path / 'client.go').write_text('''package client

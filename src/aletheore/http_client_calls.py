@@ -1986,7 +1986,7 @@ def _extended_client(node, source, language, bindings, external_constants=None):
         else:
             function = _text(node.named_children[0], source)
             values = next((c for c in node.named_children if c.type == 'value_arguments'), None)
-            arg = values.named_children[0] if values and values.named_children else None
+            arg = values.named_children[0] if values and values.named_children else next((child for child in node.named_children if child.type in {'annotated_lambda', 'lambda_literal'}), None)
             if arg and arg.type == 'value_argument':
                 arg = arg.named_children[-1] if arg.named_children else None
         match = re.fullmatch(r'([A-Za-z_][\w.]*)\.(get|post|put|patch|delete|head|options|request)', function)
@@ -1996,16 +1996,24 @@ def _extended_client(node, source, language, bindings, external_constants=None):
         if method == 'REQUEST':
             parent = node.parent
             configured = []
-            if parent and parent.type == 'call_expression' and parent.named_children[0] == node:
-                for child in parent.named_children[1:]:
-                    for item in _walk_nodes(child):
-                        if item.type == 'assignment' and _text(item.child_by_field_name('left'), source) == 'method':
-                            value = _text(item.child_by_field_name('right'), source)
-                            verb = re.fullmatch(r'HttpMethod\.(Get|Post|Put|Patch|Delete|Head|Options|Trace|Connect)', value)
-                            configured.append(verb.group(1).upper() if verb else None)
+            method_nodes = _walk_nodes(arg) if arg is not None and arg.type in {'annotated_lambda', 'lambda_literal'} else (
+                _walk_nodes(parent) if parent and parent.type == 'call_expression' and parent.named_children[0] == node else ())
+            for item in method_nodes:
+                if item.type == 'assignment' and _text(item.child_by_field_name('left'), source) == 'method':
+                    value = _text(item.child_by_field_name('right'), source)
+                    verb = re.fullmatch(r'HttpMethod\.(Get|Post|Put|Patch|Delete|Head|Options|Trace|Connect)', value)
+                    configured.append(verb.group(1).upper() if verb else None)
             if not configured or len(set(configured)) != 1 or configured[0] not in _METHODS:
                 return {'reason': 'dynamic or unsupported method'}
             method = configured[0]
+        if arg is not None and arg.type in {'annotated_lambda', 'lambda_literal'}:
+            url_calls = [item for item in _walk_nodes(arg) if item.type == 'call_expression'
+                         and _text(item.named_children[0], source).split('.')[-1] == 'url']
+            if len(url_calls) != 1:
+                return {'reason': 'dynamic or unsupported URL'}
+            url_values = next((child for child in url_calls[0].named_children if child.type == 'value_arguments'), None)
+            url_args = url_values.named_children if url_values else []
+            arg = url_args[0].named_children[-1] if url_args and url_args[0].named_children else url_args[0] if url_args else None
         raw, _ = _resolve_url(arg, source, {}, constants=external_constants)
         if raw is None:
             raw = _literal(arg, source)
