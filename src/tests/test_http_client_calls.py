@@ -321,6 +321,35 @@ api.get('users');
     ]
 
 
+def test_javascript_ofetch_direct_and_configured_instances_match_routes(tmp_path):
+    (tmp_path / 'client.ts').write_text('''import { ofetch as request } from 'ofetch';
+const api = request.create({ baseURL: '/api' });
+request('/api/users/8');
+api('/users/7');
+api('/users', { method: 'POST' });
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1), ep('POST', '/api/users', 'api.py', 2),
+    ]})
+    assert {(call['method'], call['path']) for call in result['calls']} == {
+        ('GET', '/api/users/8'), ('GET', '/api/users/7'), ('POST', '/api/users'),
+    }
+    assert len(result['matches']) == 3
+    assert all(call['confidence'] == 'inferred' for call in result['calls'])
+
+
+def test_javascript_ofetch_dynamic_base_remains_unresolved(tmp_path):
+    (tmp_path / 'client.ts').write_text('''import { ofetch } from 'ofetch';
+const api = ofetch.create({ baseURL: loadBaseUrl() });
+api('/users');
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [ep('GET', '/api/users', 'api.py', 1)]})
+    assert result['calls'] == []
+    assert [item['reason'] for item in result['coverage']['unresolved_calls']] == [
+        'dynamic or unsupported URL',
+    ]
+
+
 def test_axios_base_url_resolves_through_local_config_object_and_key_accessor(tmp_path):
     (tmp_path / 'config.yaml').write_text('apiBaseUrl: "https://private.example/api"\n')
     (tmp_path / 'client.ts').write_text('''import axios from 'axios';

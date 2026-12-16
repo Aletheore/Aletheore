@@ -1285,9 +1285,10 @@ def _rtk_request(node, source):
 
 def _client_bindings(root, source, external_constants=None):
     """Resolve common HTTP client imports and statically configured instances."""
-    supported = {'axios', 'got', 'ky', 'superagent', 'undici'}
+    supported = {'axios', 'got', 'ky', 'ofetch', 'superagent', 'undici'}
     imports = {module: ({module} if module == 'axios' else set()) for module in supported}
     undici_requests = set()
+    ofetch_clients = set()
     nodes = [root]
     declarations, object_configs = [], {}
     while nodes:
@@ -1303,6 +1304,12 @@ def _client_bindings(root, source, external_constants=None):
                         aliases = [child] if child.type == 'identifier' else child.named_children if child.type == 'namespace_import' else []
                         if aliases and aliases[-1].type == 'identifier':
                             imports[imported_module].add(_text(aliases[-1], source))
+                        elif imported_module == 'ofetch' and child.type == 'named_imports':
+                            for specifier in child.named_children:
+                                if specifier.type != 'import_specifier' or _text(specifier.child_by_field_name('name'), source) not in {'ofetch', '$fetch'}:
+                                    continue
+                                alias = specifier.child_by_field_name('alias')
+                                imports['ofetch'].add(_text(alias, source) if alias else _text(specifier.child_by_field_name('name'), source))
                         elif imported_module == 'undici' and child.type == 'named_imports':
                             for specifier in child.named_children:
                                 if specifier.type != 'import_specifier' or _text(specifier.child_by_field_name('name'), source) != 'request':
@@ -1330,7 +1337,7 @@ def _client_bindings(root, source, external_constants=None):
         if not name or name.type != 'identifier' or value is None or value.type != 'call_expression':
             continue
         func = _text(value.child_by_field_name('function'), source)
-        factory = next(((module, alias) for module in ('axios', 'ky', 'got')
+        factory = next(((module, alias) for module in ('axios', 'ky', 'got', 'ofetch')
                         for alias in imports[module]
                         if func == alias + ('.extend' if module == 'got' else '.create')), None)
         if factory is None:
@@ -1348,15 +1355,20 @@ def _client_bindings(root, source, external_constants=None):
         else:
             # Computed keys or spreads can overwrite the configured prefix at runtime.
             pairs = [child for child in config.named_children if child.type == 'pair']
-            key = 'baseURL' if module == 'axios' else 'prefixUrl'
+            key = 'prefixUrl' if module in {'ky', 'got'} else 'baseURL'
             fields = [child for child in pairs if _text(child.child_by_field_name('key'), source).strip("'\"") == key]
             if len(pairs) != len(config.named_children) or len(fields) > 1:
                 base = None
             else:
                 field = _object_value(config, source, key)
                 base = _resolve_url(field, source, {}, constants=external_constants)[0] if field else ''
-        clients[_text(name, source)] = base
+        client_name = _text(name, source)
+        clients[client_name] = base
+        if module == 'ofetch':
+            ofetch_clients.add(client_name)
+    ofetch_clients.update(imports['ofetch'])
     clients['__undici_requests__'] = undici_requests
+    clients['__ofetch_clients__'] = ofetch_clients
     return clients
 
 
@@ -3219,6 +3231,28 @@ def _extract(node, source, language, bindings=None, wrappers=None, external_cons
             arg = args[0]
             name = 'undici.request'
             alias_inferred = True
+        elif name in (bindings or {}).get('__ofetch_clients__', set()):
+            if not args:
+                return {'reason': 'dynamic or unsupported URL'}
+            method = _method_option(args[1] if len(args) > 1 else None, source)
+            if method not in _METHODS:
+                return {'reason': 'dynamic or unsupported method'}
+            arg = args[0]
+            base = (bindings or {}).get(name, '')
+            raw, inferred = _resolve_url(arg, source, _class_fields(node), constants=external_constants)
+            if raw is None:
+                return {'reason': 'dynamic or unsupported URL'}
+            if base is None and not (raw.startswith('//') or re.match(r'^[A-Za-z][A-Za-z0-9+.-]*:', raw)):
+                return {'reason': 'dynamic or unsupported URL'}
+            inferred = inferred or base is not None
+            if base and not (raw.startswith('//') or re.match(r'^[A-Za-z][A-Za-z0-9+.-]*:', raw)):
+                raw = base.rstrip('/') + '/' + raw.lstrip('/')
+            location = _normalise_url(raw, inferred)
+            if 'reason' in location:
+                return location
+            if base is None:
+                location['note'] = 'HTTP client base URL not statically resolved'
+            return {'method': method, 'client': name, **location}
         elif name in (wrappers or {}):
             method, client_base = wrappers[name]
             alias_inferred = True
