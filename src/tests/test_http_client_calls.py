@@ -2273,6 +2273,48 @@ class Api {
     assert 'private.example' not in str(result)
 
 
+def test_imported_computed_url_constants_resolve_literal_chains(tmp_path):
+    (tmp_path / 'go.mod').write_text('module example.com/shop\n')
+    go_api = tmp_path / 'api'
+    go_api.mkdir()
+    (go_api / 'api.go').write_text('''package api
+const API_BASE_URL = "https://private.example/api"
+const USERS_URL = API_BASE_URL + "/users/25"
+''')
+    (tmp_path / 'client.go').write_text('''package main
+import (
+    "net/http"
+    "example.com/shop/api"
+)
+func run() { http.Get(api.USERS_URL) }
+''')
+    (tmp_path / 'api.ts').write_text('''export const API_BASE_URL = "https://private.example/api";
+export const USERS_URL = API_BASE_URL + "/users/23";
+export const DYNAMIC_URL = API_BASE_URL + suffix;
+''')
+    (tmp_path / 'client.ts').write_text('''import { USERS_URL } from "./api";
+fetch(USERS_URL);
+fetch(DYNAMIC_URL);
+''')
+    (tmp_path / 'settings.py').write_text('''API_BASE_URL = "https://private.example/api"
+USERS_URL = API_BASE_URL + "/users/24"
+''')
+    (tmp_path / 'python_client.py').write_text('''import requests
+from settings import USERS_URL
+requests.get(USERS_URL)
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert {(call['method'], call['path'], call['file']) for call in result['calls']} == {
+        ('GET', '/api/users/23', 'client.ts'), ('GET', '/api/users/24', 'python_client.py'),
+        ('GET', '/api/users/25', 'client.go')}
+    assert len(result['matches']) == 3
+    assert any(item['file'] == 'client.ts' and item['reason'] == 'dynamic or unsupported URL'
+               for item in result['coverage']['unresolved_calls'])
+    assert 'private.example' not in str(result)
+
+
 def test_ureq_faraday_and_symfony_http_clients_match_routes(tmp_path):
     (tmp_path / 'client.rs').write_text('''use ureq;
 fn load() {

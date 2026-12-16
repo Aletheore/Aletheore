@@ -613,6 +613,47 @@ def _structured_url_values(text, suffix):
     return values
 
 
+def _static_url_expression(expression, constants):
+    """Evaluate a URL constant expression containing only literals and known names."""
+    tokens, index = [], 0
+    while index < len(expression):
+        if expression[index].isspace():
+            index += 1
+            continue
+        if expression[index] in {'"', "'"}:
+            quote = expression[index]
+            end = expression.find(quote, index + 1)
+            if end < 0 or '\\' in expression[index:end + 1]:
+                return None
+            tokens.append(('value', expression[index + 1:end]))
+            index = end + 1
+            continue
+        if expression[index] in {'+', '.'}:
+            tokens.append(('operator', expression[index]))
+            index += 1
+            continue
+        if expression[index] == ';':
+            if expression[index + 1:].strip():
+                return None
+            break
+        match = re.match(r'[A-Z][A-Z0-9_]*', expression[index:])
+        if match:
+            value = constants.get(match.group(0))
+            if value is None:
+                return None
+            tokens.append(('value', value))
+            index += len(match.group(0))
+            continue
+        return None
+    if not tokens or tokens[0][0] != 'value' or tokens[-1][0] != 'value':
+        return None
+    if any(tokens[pos][0] != 'operator' or tokens[pos + 1][0] != 'value'
+           for pos in range(1, len(tokens) - 1, 2)):
+        return None
+    value = ''.join(token[1] for token in tokens if token[0] == 'value')
+    return value if value.startswith('/') or re.match(r'^https?://', value, re.I) else None
+
+
 def _configured_env_name(node, source):
     text = _text(node, source).strip()
     patterns = (
@@ -793,6 +834,44 @@ def _repo_url_constants_and_env(repo: Path, source_files):
         if name not in assignments and len(values) == 1:
             unique_constants[name] = next(iter(values))
     unique_environment = {'env:' + name: next(iter(values)) for name, values in environment_values.items() if len(values) == 1}
+
+    # Resolve unique URL-named constants composed only of quoted literals and
+    # known constants. Unknown identifiers, duplicates, and cycles stay out.
+    expressions, local_assignment_counts = {}, {}
+    for rel, text in contents.items():
+        literal_starts = {match.start() for match in _URL_CONSTANT_LITERAL.finditer(text)}
+        for match in _URL_CONSTANT_ASSIGN.finditer(text):
+            name = match.group(1)
+            if name == name.upper():
+                local_assignment_counts.setdefault(rel, {})[name] = local_assignment_counts.setdefault(rel, {}).get(name, 0) + 1
+            if name != name.upper() or match.start() in literal_starts:
+                continue
+            expression = text[match.end():].splitlines()[0].strip()
+            if expression:
+                expressions.setdefault(rel, {})[name] = expression
+    for _ in range(min(32, sum(map(len, expressions.values())) + 1)):
+        changed = False
+        for rel, names in expressions.items():
+            local_values = {**unique_constants, **declarations.get(rel, {})}
+            for name, expression in names.items():
+                if name in declarations.get(rel, {}) or local_assignment_counts.get(rel, {}).get(name) != 1:
+                    continue
+                value = _static_url_expression(expression, local_values)
+                if value is None:
+                    continue
+                declarations.setdefault(rel, {})[name] = value
+                local_values[name] = value
+                if assignments.get(name) == 1:
+                    unique_constants[name] = value
+                package_match = re.search(r'(?m)^\s*(?:package|namespace)\s+([A-Za-z_][\w.]*)', contents[rel])
+                if package_match:
+                    package = package_match.group(1)
+                    class_name = Path(rel).stem
+                    qualified_declarations[f'{package}.{class_name}.{name}'] = value
+                    qualified_declarations[f'{package}.{name}'] = value
+                changed = True
+        if not changed:
+            break
 
     available = set(contents)
     result = {}
