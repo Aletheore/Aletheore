@@ -26,7 +26,8 @@ def _canonical(name: str) -> str:
 
 def _grpc_receiver_services(source: str, services: dict[str, str | None],
                            java_packages: dict[str, str | None] | None = None,
-                           csharp_namespaces: dict[str, str | None] | None = None) -> dict[str, str]:
+                           csharp_namespaces: dict[str, str | None] | None = None,
+                           proto_files: dict[str, set[str]] | None = None) -> dict[str, str]:
     """Bind generated client receivers to a unique local protobuf service type."""
     leaves: dict[str, set[str]] = {}
     for service in services:
@@ -94,6 +95,31 @@ def _grpc_receiver_services(source: str, services: dict[str, str | None],
                 if receiver in bindings and bindings[receiver] != service:
                     conflicts.add(receiver)
                 bindings[receiver] = service
+    from_imports = list(re.finditer(r'(?m)^\s*from\s+([\w.]+)\s+import\s+([^\n#]+)', source))
+    for service, files in (proto_files or {}).items():
+        leaf = service.rsplit('.', 1)[-1]
+        stub = f"{leaf}Stub"
+        modules = set()
+        for proto_file in files:
+            proto_path = Path(proto_file)
+            module_parts = [*proto_path.with_suffix('').parts[:-1], proto_path.stem + '_pb2_grpc']
+            modules.add('.'.join(module_parts))
+            modules.add(proto_path.stem + '_pb2_grpc')
+        for match in from_imports:
+            module, imported = match.groups()
+            if module not in modules:
+                continue
+            for symbol in imported.strip().strip('()').split(','):
+                symbol_match = re.fullmatch(r'\s*([A-Za-z_]\w*)(?:\s+as\s+([A-Za-z_]\w*))?\s*', symbol)
+                if not symbol_match or symbol_match.group(1) != stub:
+                    continue
+                constructor_name = symbol_match.group(2) or stub
+                constructor = re.compile(rf"\b([A-Za-z_$][\w$]*)\s*=\s*{re.escape(constructor_name)}\s*\(")
+                for call in constructor.finditer(source):
+                    receiver = call.group(1)
+                    if receiver in bindings and bindings[receiver] != service:
+                        conflicts.add(receiver)
+                    bindings[receiver] = service
     for leaf, matches in leaves.items():
         if len(matches) != 1:
             continue
@@ -151,6 +177,11 @@ def map_grpc_clients(repo: Path, endpoints: dict, ignored_paths=None) -> dict:
             service_csharp_namespaces.setdefault(service, set()).add(endpoint.get("csharp_namespace"))
     service_csharp_namespaces = {service: next(iter(packages)) if len(packages) == 1 else None
                                  for service, packages in service_csharp_namespaces.items()}
+    service_proto_files = {}
+    for endpoint in contracts:
+        service = str(endpoint.get("service") or "")
+        if service and endpoint.get("file"):
+            service_proto_files.setdefault(service, set()).add(str(endpoint["file"]))
     candidates_seen, truncated = 0, False
     for path in _iter_source_files(repo, ignored_paths):
         if path.suffix.casefold() == ".proto":
@@ -174,7 +205,7 @@ def map_grpc_clients(repo: Path, endpoints: dict, ignored_paths=None) -> dict:
         if not _CLIENT_MARKER.search(text):
             continue
         receiver_services = _grpc_receiver_services(text, service_names, service_java_packages,
-                                                     service_csharp_namespaces)
+                                                     service_csharp_namespaces, service_proto_files)
         for match in _RECEIVER.finditer(text):
             if (re.fullmatch(r"New[A-Za-z_$][\w$]*(?:Grpc)?Client", match.group(2))
                     or re.fullmatch(r"new(?:Blocking|Future|Async)?Stub", match.group(2))
