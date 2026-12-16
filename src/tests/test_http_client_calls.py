@@ -1872,6 +1872,35 @@ class Client {
     assert 'private-a.example' not in str(result) and 'private-b.example' not in str(result)
 
 
+def test_php_imported_url_constant_class_alias_disambiguates_duplicate_names(tmp_path):
+    (tmp_path / 'a').mkdir()
+    (tmp_path / 'a' / 'Settings.php').write_text('''<?php
+namespace A;
+class Settings {
+    public const API_BASE_URL = \"https://private-a.example/api/users/11\";
+}
+''')
+    (tmp_path / 'b').mkdir()
+    (tmp_path / 'b' / 'Settings.php').write_text('''<?php
+namespace B;
+class Settings {
+    public const API_BASE_URL = \"https://private-b.example/other\";
+}
+''')
+    (tmp_path / 'Client.php').write_text('''<?php
+use GuzzleHttp\\Client;
+use A\\Settings as ApiSettings;
+$client = new Client();
+$client->get(ApiSettings::API_BASE_URL);
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/11', 'api.py', 1),
+    ]})
+    assert any(call['path'] == '/api/users/11' and call['file'] == 'Client.php' for call in result['calls'])
+    assert result['matches']
+    assert 'private-a.example' not in str(result) and 'private-b.example' not in str(result)
+
+
 def test_environment_url_examples_resolve_across_python_typescript_and_go(tmp_path):
     (tmp_path / '.env.example').write_text('API_BASE_URL=https://private.example/api\n')
     (tmp_path / 'client.ts').write_text('fetch(`${process.env.API_BASE_URL}/users/7`);\n')

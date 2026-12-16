@@ -388,6 +388,9 @@ def _resolve_url(node, source, fields, seen=frozenset(), constants=None, depth=0
     literal = _literal(node, source)
     if literal is not None:
         return literal, False
+    reference = _text(node, source).strip().lstrip('$')
+    if constants and reference in constants:
+        return constants[reference], True
     if node.type == 'parenthesized_expression' and len(node.named_children) == 1:
         return _resolve_url(node.named_children[0], source, fields, seen, constants, depth + 1)
     if node.type in {'try_expression', 'await_expression'} and node.named_children:
@@ -549,7 +552,7 @@ def _canonical_config_key(name):
 
 def _configured_key_name(node, source):
     text = _text(node, source).strip()
-    match = re.search(r'(?:\.([A-Za-z_$][\w$]*)|\[\s*[\'\"]([^\'\"]+)[\'\"]\s*\])$', text)
+    match = re.search(r'(?:\.|::|->)([A-Za-z_$][\w$]*)$|\[\s*[\'\"]([^\'\"]+)[\'\"]\s*\]$', text)
     if not match:
         accessor = re.search(r'''(?:getString|getProperty|get|GetString|Get|GetValue|GetSection)\s*\(\s*[\'\"]([^\'\"]+)[\'\"]\s*\)\s*$''', text)
         if accessor:
@@ -815,31 +818,51 @@ def _repo_url_constants_and_env(repo: Path, source_files):
             imported_types = []
             for match in re.finditer(r'(?m)^\s*using\s+(static\s+)?(?:(\w+)\s*=\s*)?([A-Za-z_][\w.]*)\s*;', text):
                 is_static, alias, imported_path = match.groups()
-                if is_static or alias:
-                    imported_types.append(imported_path)
-                else:
-                    imported_types.append(imported_path + '.')
+                imported_types.append((imported_path, alias, bool(is_static)))
             candidates_by_name = {}
             for qualified, value in qualified_declarations.items():
-                for imported_path in imported_types:
-                    if imported_path.endswith('.'):
-                        if not qualified.startswith(imported_path):
+                for imported_path, alias, is_static in imported_types:
+                    if is_static or alias:
+                        prefix = imported_path + '.'
+                        if not qualified.startswith(prefix):
                             continue
-                        suffix = qualified[len(imported_path):].split('.')
+                        suffix = qualified[len(prefix):]
+                        if '.' in suffix:
+                            continue
+                        name = suffix
+                        reference = f'{alias}.{name}' if alias else name
+                    else:
+                        prefix = imported_path + '.'
+                        if not qualified.startswith(prefix):
+                            continue
+                        suffix = qualified[len(prefix):].split('.')
                         if len(suffix) != 2:
                             continue
-                        name = suffix[-1]
-                    else:
-                        if not qualified.startswith(imported_path + '.'):
-                            continue
-                        suffix = qualified[len(imported_path) + 1:].split('.')
-                        if len(suffix) != 1:
-                            continue
-                        name = suffix[0]
-                    candidates_by_name.setdefault(name, set()).add(value)
-            for name, values in candidates_by_name.items():
-                if len(values) == 1 and name not in local_constants:
-                    bindings[name] = next(iter(values))
+                        reference = f'{suffix[0]}.{suffix[1]}'
+                    candidates_by_name.setdefault(reference, set()).add(value)
+            for reference, values in candidates_by_name.items():
+                if len(values) == 1 and reference.split('.')[-1] not in local_constants:
+                    bindings[reference] = next(iter(values))
+        if Path(rel).suffix.casefold() == '.php':
+            imported_values = {}
+            for match in re.finditer(r'(?m)^\s*use\s+(const\s+)?([A-Za-z_\\][\w\\]*)(?:\s+as\s+(\w+))?\s*;', text):
+                is_const, imported_path, alias = match.groups()
+                normalized = imported_path.strip('\\').replace('\\', '.')
+                if is_const:
+                    value = qualified_declarations.get(normalized)
+                    name = alias or imported_path.rsplit('\\', 1)[-1]
+                    if value is not None:
+                        imported_values.setdefault(name, set()).add(value)
+                else:
+                    class_alias = alias or imported_path.rsplit('\\', 1)[-1]
+                    for qualified, value in qualified_declarations.items():
+                        if qualified.startswith(normalized + '.'):
+                            name = qualified[len(normalized) + 1:]
+                            if '.' not in name:
+                                imported_values.setdefault(f'{class_alias}::{name}', set()).add(value)
+            for reference, values in imported_values.items():
+                if len(values) == 1 and reference.split('::')[-1] not in local_constants:
+                    bindings[reference] = next(iter(values))
         if Path(rel).suffix.casefold() == '.rs':
             for match in re.finditer(r'(?m)^\s*(?:pub\s+)?use\s+([\w:]+)(?:\s+as\s+(\w+))?\s*;', text):
                 qualified, alias = match.groups()
@@ -861,7 +884,7 @@ def _repo_url_constants_and_env(repo: Path, source_files):
                 for name in names:
                     values = {value[name] for value in package_values}
                     if len(values) == 1:
-                        local_go_constants[name] = next(iter(values))
+                        local_go_constants[f'{alias}.{name}'] = next(iter(values))
             result[rel].update(local_go_constants)
     return result
 
