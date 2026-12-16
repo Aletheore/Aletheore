@@ -46,6 +46,31 @@ first.Lookup(request)
     assert result['grpc_calls'][0]['service_hint'] == 'First'
 
 
+def test_grpc_go_generated_constructor_binds_service_with_same_method_names(tmp_path):
+    catalog_proto = 'package catalog.v1; service Catalog { rpc Lookup (Request) returns (Response); }'
+    identity_proto = 'package identity.v1; service Identity { rpc Lookup (Request) returns (Response); }'
+    endpoints = {'checked': True, 'endpoints':
+        extract_proto_rpc_operations(catalog_proto, 'catalog.proto')
+        + extract_proto_rpc_operations(identity_proto, 'identity.proto')}
+    (tmp_path / 'client.go').write_text('''package client
+import (
+  "google.golang.org/grpc"
+  catalogpb "example.com/gen/catalog/v1"
+)
+func load(conn *grpc.ClientConn) {
+  catalog := catalogpb.NewCatalogClient(conn)
+  catalog.Lookup(ctx, request)
+}
+''')
+
+    result = map_grpc_clients(tmp_path, endpoints)
+
+    assert len(result['grpc_matches']) == 1
+    assert result['grpc_matches'][0]['service'] == 'catalog.v1.Catalog'
+    assert result['grpc_matches'][0]['ambiguous'] is False
+    assert result['grpc_calls'][0]['service_hint'] == 'catalog.v1.Catalog'
+
+
 def test_grpc_client_calls_are_retained_without_a_local_proto_file(tmp_path):
     (tmp_path / 'client.py').write_text('import grpc\nstub.GetUser(request)\n')
 

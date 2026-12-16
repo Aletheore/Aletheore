@@ -44,7 +44,10 @@ def _grpc_receiver_services(source: str, services: set[str]) -> dict[str, str]:
             rf"\b(?:var|let|final|const)\s+([A-Za-z_$][\w$]*)\s+"
             rf"(?:\*\s*)?(?:[A-Za-z_$][\w$]*\.)*{escaped}(?:Grpc)?(?:Blocking|Future|Async)?(?:Stub|Client)\b"
         )
-        for pattern in (assignment, typed):
+        go_constructor = re.compile(
+            rf"\b([A-Za-z_$][\w$]*)\s*:?=\s*(?:[A-Za-z_$][\w$]*\.)?"
+            rf"New{escaped}(?:Grpc)?Client\s*\(", re.M)
+        for pattern in (assignment, typed, go_constructor):
             for match in pattern.finditer(source):
                 receiver = match.group(1)
                 if receiver in bindings and bindings[receiver] != next(iter(matches)):
@@ -90,6 +93,8 @@ def map_grpc_clients(repo: Path, endpoints: dict, ignored_paths=None) -> dict:
             continue
         receiver_services = _grpc_receiver_services(text, service_names)
         for match in _RECEIVER.finditer(text):
+            if re.fullmatch(r"New[A-Za-z_$][\w$]*(?:Grpc)?Client", match.group(2)):
+                continue
             key = _canonical(match.group(2))
             # C# generated clients commonly append Async; retain exact RPC name
             # matching after removing only that generated suffix.
