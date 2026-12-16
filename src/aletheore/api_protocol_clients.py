@@ -196,6 +196,20 @@ def _grpc_receiver_services(source: str, services: dict[str, str | None],
             if receiver in bindings and bindings[receiver] != service:
                 conflicts.add(receiver)
             bindings[receiver] = service
+    # gRPC Swift 2 generates a service-scoped `Service.Client` and wraps the
+    # raw client with `Client(wrapping:)`; bind only unique service leaves.
+    if re.search(r'(?m)^\s*import\s+GRPCCore\b', source):
+        for leaf, matches in leaves.items():
+            if len(matches) != 1:
+                continue
+            service = next(iter(matches))
+            constructor = re.compile(
+                rf'\b(?:let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*{re.escape(leaf)}\.Client\s*\(\s*wrapping\s*:')
+            for match in constructor.finditer(source):
+                receiver = match.group(1)
+                if receiver in bindings and bindings[receiver] != service:
+                    conflicts.add(receiver)
+                bindings[receiver] = service
     for service, files in (proto_files or {}).items():
         leaf = service.rsplit('.', 1)[-1]
         client_type = f"{leaf}Client"
@@ -360,6 +374,8 @@ def map_grpc_clients(repo: Path, endpoints: dict, ignored_paths=None) -> dict:
             if (re.fullmatch(r"New[A-Za-z_$][\w$]*(?:Grpc)?Client", match.group(2))
                     or re.fullmatch(r"new(?:Blocking|Future|Async)?Stub", match.group(2))
                     or re.fullmatch(r"[A-Za-z_$][\w$]*(?:Grpc)?Client", match.group(2))
+                    or (match.group(2) == 'Client' and re.match(
+                        r'[A-Za-z_$][\w$]*\.Client\s*\(\s*wrapping\s*:', text[match.start():]))
                     or match.group(2) == 'new'):
                 continue
             key = _canonical(match.group(2))

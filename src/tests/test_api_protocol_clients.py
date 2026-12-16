@@ -164,6 +164,29 @@ fun load(channel: Channel, request: Request) {
     ]
 
 
+def test_grpc_swift_service_client_type_narrows_rpc_candidates(tmp_path):
+    greeting = 'package greeting.v1; service GreetingService { rpc SayHello (Request) returns (Response); }'
+    status = 'package status.v1; service StatusService { rpc SayHello (Request) returns (Response); }'
+    endpoints = {'checked': True, 'endpoints':
+        extract_proto_rpc_operations(greeting, 'greeting.proto')
+        + extract_proto_rpc_operations(status, 'status.proto')}
+    (tmp_path / 'Client.swift').write_text('''import GRPCCore
+func load(raw: GRPCClient, request: Request) async throws {
+    let greeting = GreetingService.Client(wrapping: raw)
+    try await greeting.sayHello(request)
+}
+''')
+
+    result = map_grpc_clients(tmp_path, endpoints)
+
+    assert [(call['method'], call['service_hint']) for call in result['grpc_calls']] == [
+        ('sayHello', 'greeting.v1.GreetingService'),
+    ]
+    assert [(match['service'], match['ambiguous']) for match in result['grpc_matches']] == [
+        ('greeting.v1.GreetingService', False),
+    ]
+
+
 def test_grpc_csharp_namespace_import_disambiguates_same_service_and_rpc_names(tmp_path):
     orders = '''package orders.v1;
 option csharp_namespace = "Example.Orders";
