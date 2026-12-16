@@ -1878,7 +1878,7 @@ fun load(runtimeMethod: String) {
  val url = URL("/api/users")
  val connection = url.openConnection() as HttpURLConnection
  connection.requestMethod = runtimeMethod
- connection.getInputStream()
+ connection.inputStream
 }''')
     result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
         ep('GET', '/api/users', 'api.java', 1),
