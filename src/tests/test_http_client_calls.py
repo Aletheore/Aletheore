@@ -2149,6 +2149,29 @@ func run() {
     assert result['coverage']['unresolved_calls'] == [{'file':'client.go','line':8,'column':3,'symbol':'run','reason':'dynamic or unsupported method'}]
 
 
+def test_go_retryablehttp_package_and_client_calls_resolve_without_origins(tmp_path):
+    (tmp_path/'client.go').write_text('''package client
+import retry "github.com/hashicorp/go-retryablehttp"
+func load(dynamicURL string) {
+  client := retry.NewClient()
+  client.Get("https://private.example/api/users/21")
+  retry.Post("/api/users", "application/json", nil)
+  retry.NewRequest("DELETE", "/api/users/22", nil)
+  client.Get(dynamicURL)
+  other.Get("/api/users/23")
+}''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.go', 1), ep('POST', '/api/users', 'api.go', 2),
+        ep('DELETE', '/api/users/{id}', 'api.go', 3),
+    ]})
+    assert {(call['method'], call['path']) for call in result['calls']} == {
+        ('GET', '/api/users/21'), ('POST', '/api/users'), ('DELETE', '/api/users/22'),
+    }
+    assert len(result['matches']) == 3
+    assert any(item['reason'] == 'dynamic or unsupported URL' for item in result['coverage']['unresolved_calls'])
+    assert 'private.example' not in str(result)
+
+
 def test_go_resty_set_base_url_resolves_configured_relative_calls(tmp_path):
     (tmp_path / 'settings.json').write_text('{"API_BASE_URL":"https://private.example/api/"}')
     (tmp_path / 'client.go').write_text('''package sample

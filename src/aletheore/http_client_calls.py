@@ -1888,7 +1888,7 @@ def _python_cross_file_wrappers(repo_path, source_files, cross_file_constants=No
 
 def _go_bindings(root, source, external_constants=None):
     """Discover literal Go constants and recognizable HTTP client bindings."""
-    constants, clients, resty_clients, stack, conflicts, aliases, resty_aliases, fasthttp_aliases, nodes = {}, set(), set(), [root], set(), {'http'}, set(), set(), []
+    constants, clients, resty_clients, stack, conflicts, aliases, resty_aliases, fasthttp_aliases, retryable_aliases, nodes = {}, set(), set(), [root], set(), {'http'}, set(), set(), set(), []
     while stack:
         node = stack.pop()
         stack.extend(node.named_children)
@@ -1905,7 +1905,11 @@ def _go_bindings(root, source, external_constants=None):
             alias = _text(node.child_by_field_name('name'), source) or 'fasthttp'
             if alias not in {'.', '_'}:
                 fasthttp_aliases.add(alias)
-    client_types = {alias + '.Client' for alias in aliases}
+        if node.type == 'import_spec' and _literal(node.child_by_field_name('path'), source) == 'github.com/hashicorp/go-retryablehttp':
+            alias = _text(node.child_by_field_name('name'), source) or 'retryablehttp'
+            if alias not in {'.', '_'}:
+                retryable_aliases.add(alias)
+    client_types = {alias + '.Client' for alias in aliases | retryable_aliases}
     for node in nodes:
         if node.type == 'const_spec':
             name, value = node.child_by_field_name('name'), node.child_by_field_name('value')
@@ -1938,6 +1942,8 @@ def _go_bindings(root, source, external_constants=None):
                     clients.add(_text(name, source))
                 if name.type == 'identifier' and any(re.fullmatch(re.escape(alias) + r'\.New\(\)', value) for alias in resty_aliases):
                     resty_clients.add(_text(name, source))
+                if name.type == 'identifier' and any(re.fullmatch(re.escape(alias) + r'\.NewClient\(\)', value) for alias in retryable_aliases):
+                    clients.add(_text(name, source))
     for key in conflicts:
         constants.pop(key, None)
     resty_base_values = {}
@@ -1964,7 +1970,7 @@ def _go_bindings(root, source, external_constants=None):
     resty_unknown_bases = {name for name, values in resty_base_values.items()
                            if len(values) != 1 or values[0] is None}
     return {'constants': constants, 'clients': clients, 'aliases': aliases, 'resty_clients': resty_clients,
-            'resty_aliases': resty_aliases, 'fasthttp_aliases': fasthttp_aliases,
+            'retryable_aliases': retryable_aliases, 'resty_aliases': resty_aliases, 'fasthttp_aliases': fasthttp_aliases,
             'resty_base_urls': resty_base_urls, 'resty_unknown_bases': resty_unknown_bases}
 
 
@@ -3847,7 +3853,8 @@ def _extract(node, source, language, bindings=None, wrappers=None, external_cons
                 url_index = 1  # fasthttp verbs take the response buffer before the URL
                 alias_inferred = fasthttp_match.group(1) != 'fasthttp'
             package_call = re.fullmatch(r'([A-Za-z_]\w*)\.(Get|Post|Head|NewRequest|NewRequestWithContext)', name)
-            package = package_call.group(1) if package_call and package_call.group(1) in (bindings or {}).get('aliases', {'http'}) else None
+            valid_packages = (bindings or {}).get('aliases', {'http'}) | (bindings or {}).get('retryable_aliases', set())
+            package = package_call.group(1) if package_call and package_call.group(1) in valid_packages else None
             if method:
                 pass
             elif package and package_call.group(2) in {'Get', 'Post', 'Head'}:

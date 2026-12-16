@@ -257,6 +257,8 @@ Apache HttpComponents `URIBuilder` chains resolve literal `setPath` and `setPath
 constructors; computed paths remain unresolved.
 Kotlin Retrofit API interfaces resolve imported verb annotations and `@HTTP` method/path declarations; `@Url`
 parameters and other runtime URL values remain unresolved.
+Go's HashiCorp `go-retryablehttp` package calls and typed `Client` verb methods are recognized alongside `net/http`,
+Resty and fasthttp; dynamic targets remain unresolved.
 C# `HttpWebRequest` calls are matched when the `WebRequest.Create` URL and optional `Method` assignment are statically
 visible; response and request-stream reads from one request count as one call, while dynamic URLs or methods remain
 unresolved.
