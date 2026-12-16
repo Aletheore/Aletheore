@@ -19,6 +19,8 @@ _GRAPHQL_TAG = re.compile(r"\b(?:gql|graphql)\s*`([^`]*)`", re.S)
 _GRAPHQL_CALL = re.compile(r"\b(?:gql|graphql)\s*\(\s*(\"\"\"[\s\S]*?\"\"\"|'''[\s\S]*?'''|\"[^\"\\\\]*\"|'[^'\\\\]*')\s*\)", re.S)
 _GRAPHQL_IMPORT = re.compile(r'''(?m)^\s*#\s*import\s+["']([^"']+)["']''')
 _GRAPHQL_JS_IMPORT = re.compile(r'''(?m)^\s*import\s*\{([^{}]+)\}\s*from\s*["']([^"']+)["']''')
+_GRAPHQL_JS_REEXPORT = re.compile(r'''(?m)^\s*export\s*\{([^{}]+)\}\s*from\s*["']([^"']+)["']''')
+_GRAPHQL_JS_EXPORT_ALL = re.compile(r'''(?m)^\s*export\s*\*\s*from\s*["']([^"']+)["']''')
 _MAX_GRAPHQL_IMPORTS = 256
 
 
@@ -619,6 +621,8 @@ def map_graphql_clients(repo: Path, endpoints: dict, ignored_paths=None) -> dict
     source_set = set(graphql_sources)
     fragment_candidates = {}
     source_fragment_candidates = {}
+    # Make standalone GraphQL documents importable from JS/TS modules too.
+    source_texts = dict(graphql_sources)
     for relative, document_text in graphql_sources.items():
         for name, definition in _graphql_fragment_definitions(document_text).items():
             fragment_candidates.setdefault(name, []).append(definition)
@@ -639,6 +643,7 @@ def map_graphql_clients(repo: Path, endpoints: dict, ignored_paths=None) -> dict
             continue
         text = data.decode('utf-8', 'replace')
         rel = candidate.relative_to(repo).as_posix()
+        source_texts[rel] = text
         for document, _, _ in _graphql_documents(text, candidate.suffix.casefold()):
             for name, definition in _graphql_fragment_definitions(document).items():
                 fragment_candidates.setdefault(name, []).append(definition)
@@ -650,8 +655,55 @@ def map_graphql_clients(repo: Path, endpoints: dict, ignored_paths=None) -> dict
         for relative, definitions_by_name in source_fragment_candidates.items()
     }
 
+    def resolve_source_fragment(relative, name, visiting=frozenset(), budget=None):
+        """Follow bounded, repository-local ES module re-exports to one definition."""
+        key = (relative, name)
+        if key in visiting:
+            return None
+        definition = source_fragments.get(relative, {}).get(name)
+        if definition is not None:
+            return definition
+        budget = [0] if budget is None else budget
+        budget[0] += 1
+        if budget[0] > _MAX_GRAPHQL_IMPORTS:
+            return None
+        extensions = ('.js', '.jsx', '.mjs', '.cjs', '.ts', '.tsx', '.mts', '.cts',
+                      '.vue', '.svelte', '.graphql', '.graphqls', '.gql')
+        found = []
+
+        def local_target(reference):
+            if not reference.startswith('.') or '\\' in reference:
+                return None
+            base = posixpath.normpath(posixpath.join(posixpath.dirname(relative), reference))
+            if base == '..' or base.startswith('../'):
+                return None
+            options = [base] if Path(base).suffix else [base + ext for ext in extensions]
+            options.extend(f'{base}/index{ext}' for ext in extensions)
+            return next((item for item in options if item in source_texts), None)
+
+        source_text = source_texts.get(relative, '')
+        for match in _GRAPHQL_JS_REEXPORT.finditer(source_text):
+            members, reference = match.groups()
+            target = local_target(reference)
+            if target is None:
+                continue
+            for member in members.split(','):
+                parsed = re.fullmatch(r'\s*([A-Za-z_$][\w$]*)(?:\s+as\s+([A-Za-z_$][\w$]*))?\s*', member)
+                if parsed and (parsed.group(2) or parsed.group(1)) == name:
+                    item = resolve_source_fragment(target, parsed.group(1), visiting | {key}, budget)
+                    if item is not None:
+                        found.append(item)
+        for match in _GRAPHQL_JS_EXPORT_ALL.finditer(source_text):
+            target = local_target(match.group(1))
+            if target is not None:
+                item = resolve_source_fragment(target, name, visiting | {key}, budget)
+                if item is not None:
+                    found.append(item)
+        unique = {repr(item): item for item in found}
+        return next(iter(unique.values())) if len(unique) == 1 else None
+
     def imported_source_fragments(relative, source_text):
-        """Resolve named local JS/TS fragment imports to their defining module."""
+        """Resolve named local JS/TS imports through local barrel re-exports."""
         fragments = {}
         extensions = ('.js', '.jsx', '.mjs', '.cjs', '.ts', '.tsx', '.mts', '.cts',
                       '.vue', '.svelte', '.graphql', '.graphqls', '.gql')
@@ -664,17 +716,16 @@ def map_graphql_clients(repo: Path, endpoints: dict, ignored_paths=None) -> dict
                 continue
             options = [base] if Path(base).suffix else [base + ext for ext in extensions]
             options.extend(f'{base}/index{ext}' for ext in extensions)
-            target = next((item for item in options if item in source_fragments), None)
+            target = next((item for item in options if item in source_texts), None)
             if target is None:
                 continue
             for item in module.split(','):
                 imported = re.fullmatch(r'\s*([A-Za-z_$][\w$]*)(?:\s+as\s+([A-Za-z_$][\w$]*))?\s*', item)
-                if not imported:
-                    continue
-                original, local = imported.group(1), imported.group(2) or imported.group(1)
-                definition = source_fragments[target].get(original)
-                if definition is not None:
-                    fragments[local] = definition
+                if imported:
+                    original, local = imported.group(1), imported.group(2) or imported.group(1)
+                    definition = resolve_source_fragment(target, original)
+                    if definition is not None:
+                        fragments[local] = definition
         return fragments
 
     def imported_fragments(relative, visiting=frozenset(), budget=None):

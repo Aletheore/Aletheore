@@ -188,7 +188,8 @@ been implemented on `research/intelligence-expansion`; none remains queued as a 
 | Configuration and infrastructure | Static environment reads and deployment declarations, name joins, Terraform resource references, and local opt-in infrastructure policy findings. | Effective runtime values, credentials and cloud state are not resolved. |
 | Intent and language wiring | Blame-grounded symbol intent with ADR and issue/PR references; Kotlin Koin/Hilt and Swift property-wrapper dependency resolution improvements. | Commit text and declarations are evidence, not proof that a workaround remains necessary or a dependency is exercised at runtime. |
 
-HTTP client coverage is kept in parity with every source suffix supported by route extraction. Tree-sitter families use
+HTTP client coverage is kept in parity with every source suffix supported by route extraction, including Dart, Elixir,
+and Scala adapters. Tree-sitter families use
 syntax-aware extraction; additional route-supported suffixes use conservative pattern adapters and resolve direct
 single-assignment literal URL aliases where the language syntax is covered. Dynamic or reassigned identifier targets in
 these adapters remain visible as unresolved evidence rather than disappearing. JavaScript/TypeScript `ofetch` imports
@@ -313,8 +314,10 @@ the method and URI are static; dynamic request objects remain unresolved. Go Res
 when the base is statically resolvable; dynamic bases and paths remain unresolved. Only normalized paths are retained and absolute origins are discarded. Source-embedded GraphQL fragments,
 including `graphql-tag` template documents composed with `${Fragment}` expressions, join standalone documents in the
 uniqueness index. Named local JavaScript/TypeScript imports now scope fragment definitions to their defining module,
-so they can disambiguate duplicate fragment names elsewhere in the repository. Unimported duplicate names remain
-unresolved, and remote, re-exported or dynamic module references are not followed.
+so they can disambiguate duplicate fragment names elsewhere in the repository, including imports of standalone
+`.graphql` documents. Local named and wildcard ES module re-exports are followed within the repository under a bounded
+traversal; cycles, path escapes, and conflicting exported definitions remain unresolved. Remote and dynamic module
+references are not followed.
 Laravel's imported `Illuminate\Support\Facades\Http` facade supports direct verb calls and chained `baseUrl(...)->get(...)`
 requests, including aliases; dynamic bases remain visible as unresolved evidence.
 
