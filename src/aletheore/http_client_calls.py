@@ -1183,7 +1183,7 @@ def _java_http_clients(root, source):
             typ = node.child_by_field_name('type')
             kind = _text(typ, source).split('.')[-1]
             if kind not in names:
-                if kind == 'Request':
+                if kind in {'Request', 'HttpRequest'}:
                     for child in node.named_children:
                         if child.type != 'variable_declarator':
                             continue
@@ -1191,7 +1191,7 @@ def _java_http_clients(root, source):
                         value = child.child_by_field_name('value')
                         if variable is None or value is None:
                             continue
-                        record = _java_okhttp_builder(value, source)
+                        record = _java_jdk_http_request_builder(value, source) if kind == 'HttpRequest' else _java_okhttp_builder(value, source)
                         if record is None:
                             continue
                         key = _text(variable, source)
@@ -1208,6 +1208,7 @@ def _java_http_clients(root, source):
                     if name:
                         names[kind].add(_text(name, source))
     names['OkHttpRequests'] = {key: value for key, value in request_candidates.items() if key not in request_conflicts}
+    names['JdkHttpRequests'] = names['OkHttpRequests']
     return names
 
 
@@ -1238,6 +1239,52 @@ def _java_okhttp_builder(request, source):
             if value is None or value.upper() not in _METHODS:
                 return {'reason': 'dynamic or unsupported method'}
             method = value.upper()
+    return {'method': method, 'path': location['path'], 'note': location.get('note')}
+
+
+def _java_jdk_http_request_builder(request, source):
+    if request is None or not re.search(r'\bHttpRequest\.newBuilder\s*\(', _text(request, source)):
+        return None
+    chain = [node for node in _walk_nodes(request) if node.type == 'method_invocation']
+    if not any(_text(node.child_by_field_name('name'), source) == 'build' for node in chain):
+        return None
+    builders = [node for node in chain if _text(node.child_by_field_name('name'), source) == 'newBuilder']
+    if len(builders) != 1:
+        return {'reason': 'dynamic or unsupported URL'}
+    args = builders[0].child_by_field_name('arguments')
+    values = args.named_children if args else []
+    uri = values[0] if values else None
+    if uri is None:
+        uri_calls = [node for node in chain if _text(node.child_by_field_name('name'), source) == 'uri']
+        if len(uri_calls) != 1:
+            return {'reason': 'dynamic or unsupported URL'}
+        uri_args = uri_calls[0].child_by_field_name('arguments')
+        uri_values = uri_args.named_children if uri_args else []
+        uri = uri_values[0] if uri_values else None
+    if uri is not None and uri.type == 'argument' and uri.named_children:
+        uri = uri.named_children[-1]
+    if uri is not None and uri.type == 'method_invocation' and _text(uri.child_by_field_name('object'), source) == 'URI' and _text(uri.child_by_field_name('name'), source) == 'create':
+        uri_args = uri.child_by_field_name('arguments')
+        uri_values = uri_args.named_children if uri_args else []
+        uri = uri_values[0] if uri_values else None
+        if uri is not None and uri.type == 'argument' and uri.named_children:
+            uri = uri.named_children[-1]
+    location = _normalise_url(_literal(uri, source), True)
+    if 'reason' in location:
+        return location
+    method = 'GET'
+    for call in sorted(chain, key=lambda node: node.start_byte):
+        name = _text(call.child_by_field_name('name'), source)
+        if name in _METHODS:
+            method = name
+        elif name == 'method':
+            method_args = call.child_by_field_name('arguments')
+            method_values = method_args.named_children if method_args else []
+            method_arg = method_values[0].named_children[-1] if method_values and method_values[0].named_children else method_values[0] if method_values else None
+            raw = _literal(method_arg, source) if method_arg is not None else None
+            if not raw or raw.upper() not in _METHODS:
+                return {'reason': 'dynamic or unsupported method'}
+            method = raw.upper()
     return {'method': method, 'path': location['path'], 'note': location.get('note')}
 
 
@@ -1819,6 +1866,14 @@ def _extended_client(node, source, language, bindings, external_constants=None):
             return okhttp
         receiver = _text(node.child_by_field_name('object'), source)
         verb = _text(node.child_by_field_name('name'), source)
+        if verb in {'send', 'sendAsync'} and receiver.removeprefix('this.') in (bindings or {}).get('HttpClient', set()):
+            args = node.child_by_field_name('arguments')
+            values = args.named_children if args else []
+            request_name = _text(values[0], source) if values else ''
+            request = (bindings or {}).get('JdkHttpRequests', {}).get(request_name)
+            if request is None:
+                return {'reason': 'dynamic or unsupported request object'}
+            return {'method': request['method'], 'client': receiver + '.' + verb, **{key: value for key, value in request.items() if key != 'method'}}
         apache_types = {'HttpGet': 'GET', 'HttpPost': 'POST', 'HttpPut': 'PUT', 'HttpPatch': 'PATCH',
                         'HttpDelete': 'DELETE', 'HttpHead': 'HEAD', 'HttpOptions': 'OPTIONS', 'HttpTrace': 'TRACE'}
         apache_clients = (bindings or {}).get('HttpClient', set()) | (bindings or {}).get('CloseableHttpClient', set())

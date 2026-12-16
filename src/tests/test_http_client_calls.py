@@ -269,6 +269,55 @@ class Api {
     assert 'private.example' not in str(result)
 
 
+def test_java_jdk_httpclient_sends_built_request_to_matching_route(tmp_path):
+    (tmp_path / 'Client.java').write_text('''import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+class Client {
+  void load(HttpClient client) throws Exception {
+    HttpRequest request = HttpRequest.newBuilder(URI.create("https://private.example/api/users/7"))
+        .GET().build();
+    client.send(request, HttpResponse.BodyHandlers.ofString());
+  }
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert {(call['method'], call['path']) for call in result['calls']} == {
+        ('GET', '/api/users/7'),
+    }
+    assert {(link['method'], link['endpoint_path']) for link in result['matches']} == {
+        ('GET', '/api/users/{id}'),
+    }
+    assert 'private.example' not in str(result)
+
+
+def test_java_jdk_httpclient_resolves_uri_set_after_builder_creation(tmp_path):
+    (tmp_path / 'Client.java').write_text('''import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+class Client {
+  void load(HttpClient client) {
+    HttpRequest request = HttpRequest.newBuilder()
+        .uri(URI.create("https://private.example/api/users/8"))
+        .DELETE().build();
+    client.sendAsync(request, null);
+  }
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('DELETE', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert {(call['method'], call['path']) for call in result['calls']} == {
+        ('DELETE', '/api/users/8'),
+    }
+    assert {(link['method'], link['endpoint_path']) for link in result['matches']} == {
+        ('DELETE', '/api/users/{id}'),
+    }
+
+
 def test_python_client_resolves_literal_urls_from_structured_repo_config(tmp_path):
     (tmp_path / 'settings.yaml').write_text('''service:
   apiBaseUrl: "https://private.example/api"
