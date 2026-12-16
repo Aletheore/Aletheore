@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import sys
 from datetime import timezone
 from pathlib import Path
@@ -211,10 +212,19 @@ _NOTE_HINTS = {
 }
 
 
-def _status(repo: Path) -> None:
+def _status(repo: Path, *, as_json: bool = False) -> None:
     from aletheore.shield import setup
 
     status = setup.shield_status(repo)
+    if as_json:
+        payload = {
+            "enabled": status.enabled,
+            "checkpoints": status.checkpoints,
+            "latest_receipt": _rel(repo, status.latest_receipt) if status.latest_receipt is not None else None,
+            "notes": list(status.notes),
+        }
+        _out(json.dumps(payload, indent=2))
+        return
     if not status.enabled:
         _out(f"Shield is off in {_safe(repo)}.")
         _out("  aletheore shield setup   set it up (shows every change first)")
@@ -271,9 +281,10 @@ def setup_command(
 def status_command(
     ctx: typer.Context,
     path: Path = typer.Option(None, "--path", help="repository (default: current directory)"),
+    as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON"),
 ) -> None:
     path, _ = _opts(ctx, path, False)
-    _status(_resolve_repo(path))
+    _status(_resolve_repo(path), as_json=as_json)
 
 
 def _setup(repo: Path, yes: bool, *, already_on: bool = False) -> None:
