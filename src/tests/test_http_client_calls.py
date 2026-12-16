@@ -350,6 +350,33 @@ api('/users');
     ]
 
 
+def test_javascript_fetch_polyfill_import_aliases_match_routes(tmp_path):
+    (tmp_path / 'client.ts').write_text('''import nodeFetch from 'node-fetch';
+import { fetch as crossFetch } from 'cross-fetch';
+nodeFetch('/api/users/7');
+crossFetch('/api/users', { method: 'POST' });
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1), ep('POST', '/api/users', 'api.py', 2),
+    ]})
+    assert {(call['method'], call['path']) for call in result['calls']} == {
+        ('GET', '/api/users/7'), ('POST', '/api/users'),
+    }
+    assert len(result['matches']) == 2
+    assert all(call['confidence'] == 'inferred' for call in result['calls'])
+
+
+def test_javascript_fetch_polyfill_dynamic_target_stays_unresolved(tmp_path):
+    (tmp_path / 'client.js').write_text('''const fetcher = require('isomorphic-fetch');
+fetcher(runtimeUrl);
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [ep('GET', '/api/users', 'api.py', 1)]})
+    assert result['calls'] == []
+    assert [item['reason'] for item in result['coverage']['unresolved_calls']] == [
+        'dynamic or unsupported URL',
+    ]
+
+
 def test_axios_base_url_resolves_through_local_config_object_and_key_accessor(tmp_path):
     (tmp_path / 'config.yaml').write_text('apiBaseUrl: "https://private.example/api"\n')
     (tmp_path / 'client.ts').write_text('''import axios from 'axios';

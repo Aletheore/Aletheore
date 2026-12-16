@@ -1285,10 +1285,12 @@ def _rtk_request(node, source):
 
 def _client_bindings(root, source, external_constants=None):
     """Resolve common HTTP client imports and statically configured instances."""
-    supported = {'axios', 'got', 'ky', 'ofetch', 'superagent', 'undici'}
+    fetch_modules = {'node-fetch', 'cross-fetch', 'isomorphic-fetch', 'undici'}
+    supported = {'axios', 'got', 'ky', 'ofetch', 'superagent', 'undici', *fetch_modules}
     imports = {module: ({module} if module == 'axios' else set()) for module in supported}
     undici_requests = set()
     ofetch_clients = set()
+    fetch_clients = set()
     nodes = [root]
     declarations, object_configs = [], {}
     while nodes:
@@ -1310,6 +1312,17 @@ def _client_bindings(root, source, external_constants=None):
                                     continue
                                 alias = specifier.child_by_field_name('alias')
                                 imports['ofetch'].add(_text(alias, source) if alias else _text(specifier.child_by_field_name('name'), source))
+                        elif imported_module in fetch_modules and child.type == 'named_imports':
+                            for specifier in child.named_children:
+                                if specifier.type != 'import_specifier':
+                                    continue
+                                original = _text(specifier.child_by_field_name('name'), source)
+                                alias = specifier.child_by_field_name('alias')
+                                imported_name = _text(alias, source) if alias else original
+                                if original == 'fetch':
+                                    fetch_clients.add(imported_name)
+                                elif imported_module == 'undici' and original == 'request':
+                                    undici_requests.add(imported_name)
                         elif imported_module == 'undici' and child.type == 'named_imports':
                             for specifier in child.named_children:
                                 if specifier.type != 'import_specifier' or _text(specifier.child_by_field_name('name'), source) != 'request':
@@ -1367,8 +1380,10 @@ def _client_bindings(root, source, external_constants=None):
         if module == 'ofetch':
             ofetch_clients.add(client_name)
     ofetch_clients.update(imports['ofetch'])
+    fetch_clients.update(name for module in fetch_modules for name in imports[module])
     clients['__undici_requests__'] = undici_requests
     clients['__ofetch_clients__'] = ofetch_clients
+    clients['__fetch_clients__'] = fetch_clients
     return clients
 
 
@@ -3257,8 +3272,9 @@ def _extract(node, source, language, bindings=None, wrappers=None, external_cons
             method, client_base = wrappers[name]
             alias_inferred = True
             wrapper_concat = True
-        elif name == 'fetch':
+        elif name == 'fetch' or name in (bindings or {}).get('__fetch_clients__', set()):
             method = _method_option(args[1] if len(args) > 1 else None, source)
+            alias_inferred = name != 'fetch'
         elif args[0].type == 'object' and (name == 'axios' or (name.endswith('.request') and name[:-8] in (bindings or {}))):
             method = _method_option(args[0], source)
             url = _object_value(args[0], source, 'url')

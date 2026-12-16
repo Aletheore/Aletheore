@@ -192,7 +192,8 @@ HTTP client coverage is kept in parity with every source suffix supported by rou
 syntax-aware extraction; additional route-supported suffixes use conservative pattern adapters and resolve direct
 single-assignment literal URL aliases where the language syntax is covered. Dynamic or reassigned identifier targets in
 these adapters remain visible as unresolved evidence rather than disappearing. JavaScript/TypeScript `ofetch` imports
-and `.create({ baseURL })` instances resolve their URL and method options. JavaScript, TypeScript, and Python clients
+and `.create({ baseURL })` instances resolve their URL and method options; imported `node-fetch`, `cross-fetch`,
+`isomorphic-fetch`, and `undici` fetch aliases use the standard fetch URL/method shape. JavaScript, TypeScript, and Python clients
 also resolve named imports of repository-local literal URL constants. A unique repository-wide URL-like constant can be
 resolved by name across supported source families, and common environment URL reads can resolve from checked-in example
 dotenv files. Unique URL-like scalar settings from repository-local JSON, YAML, TOML, INI, properties and `.conf` files
