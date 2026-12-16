@@ -1659,6 +1659,21 @@ requests.get('users');
     assert any(call['path'] == '/apiusers' for call in result['calls'])
 
 
+def test_same_file_http_wrapper_suppresses_its_internal_client_call(tmp_path):
+    (tmp_path / 'client.js').write_text('''const superagent = require('superagent');
+const API_ROOT = 'https://private.example/api';
+const requests = { get: url => superagent.get(`${API_ROOT}${url}`) };
+requests.get('/users');
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [ep('GET', '/api/users', 'api.py', 1)]})
+    assert [(call['method'], call['path'], call['line']) for call in result['calls']] == [
+        ('GET', '/api/users', 4)]
+    assert [(match['method'], match['endpoint_path']) for match in result['matches']] == [
+        ('GET', '/api/users')]
+    assert result['coverage']['unresolved_calls'] == []
+    assert 'private.example' not in str(result)
+
+
 def test_go_resty_clients_and_execute_are_recognized_without_matching_unrelated_r_objects(tmp_path):
     (tmp_path / 'client.go').write_text('''package sample
 import restyAlias "github.com/go-resty/resty/v2"

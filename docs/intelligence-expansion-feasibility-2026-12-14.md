@@ -254,7 +254,9 @@ Same-file helpers and directly imported same-repository Python helpers with one 
 literal or statically resolved positional URLs at their call sites, including typed positional parameters and imported
 aliases; keyword-only parameters and runtime-computed values remain unresolved. Exported JavaScript/TypeScript helpers
 with direct supported HTTP calls resolve through local named imports and aliases when the call-site URL is static; dynamic
-call sites remain unresolved. Direct Go `net/http` wrappers resolve within the same package or through local module imports,
+call sites remain unresolved. Same-file JavaScript object helpers that forward a URL to `superagent` or `axios` resolve at
+their call sites, and helper-body client calls are suppressed to avoid duplicate unresolved evidence. Direct Go
+`net/http` wrappers resolve within the same package or through local module imports,
 with dynamic call-site evidence retained. Rust `reqwest` and `ureq` wrappers resolve through crate-local `use` imports,
 with dynamic call-site evidence retained. Java Spring `RestTemplate` wrappers and Kotlin Ktor top-level wrappers resolve
 through local imports. Ruby module wrappers that call a recognized Faraday, HTTParty, RestClient, or HTTP method resolve
@@ -266,6 +268,11 @@ interfaces are recognized alongside Refit, and typed .NET `HttpClient` calls inc
 extension methods. Imported C# static helpers that forward a URL to a typed `HttpClient` method resolve at the call
 site; dynamic values remain unresolved. These are static candidates: arbitrary wrapper chains and runtime URL or
 service identity still require evidence the source does not provide.
+
+The pinned RealWorld frontend client baseline is in `benchmarks/http-client-route/`. Its 22 manually reviewed HTTP call
+sites currently extract exactly (22/22 precision and recall) and each receives at least one contract candidate; 2 extra
+compatible route candidates are retained for the feed and parameterized article routes. This is a single JavaScript
+client, not a representative estimate across languages or frameworks.
 
 ## Evidence model (agree with the paste, extend what exists)
 

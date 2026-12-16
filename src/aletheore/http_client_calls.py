@@ -1371,7 +1371,7 @@ def _js_wrappers(root, source, external_constants=None):
                 constants[key] = literal
     for name in conflicts:
         constants.pop(name, None)
-    wrappers, duplicates = {}, set()
+    wrappers, duplicates, suppressed, wrapper_sites = {}, set(), set(), {}
     for object_name, obj in declarations:
         for pair in obj.named_children:
             if pair.type != 'pair':
@@ -1411,15 +1411,22 @@ def _js_wrappers(root, source, external_constants=None):
                 if names[1] != param_name or names[0] not in constants:
                     continue
                 method = match.group(1).upper()
-                candidates.append(('DELETE' if method == 'DEL' else method, constants[names[0]]))
+                candidates.append((('DELETE' if method == 'DEL' else method, constants[names[0]]), node.start_byte))
             if len(candidates) != 1:
                 continue
             full_name = object_name + '.' + method_name
+            if full_name in duplicates:
+                continue
             if full_name in wrappers:
                 duplicates.add(full_name)
-            wrappers[full_name] = candidates[0]
+                suppressed.discard(wrapper_sites.pop(full_name))
+                continue
+            wrappers[full_name] = candidates[0][0]
+            suppressed.add(candidates[0][1])
+            wrapper_sites[full_name] = candidates[0][1]
     for name in duplicates:
         wrappers.pop(name, None)
+    wrappers['__suppressed_calls__'] = suppressed
     return wrappers
 
 
@@ -4941,6 +4948,11 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
                 line = source.count(b'\n', 0, offset) + 1
                 line_start = source.rfind(b'\n', 0, offset) + 1
                 suppressed_wrapper_sites.add((rel, line, offset - line_start + 1))
+        if language in {'javascript', 'typescript'} and wrappers:
+            for offset in wrappers.get('__suppressed_calls__', set()):
+                line = source.count(b'\n', 0, offset) + 1
+                line_start = source.rfind(b'\n', 0, offset) + 1
+                suppressed_wrapper_sites.add((rel, line, offset - line_start + 1))
         if language == 'python':
             for offset in cross_python_suppressed.get(path, set()):
                 line = source.count(b'\n', 0, offset) + 1
@@ -5047,6 +5059,8 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
             if language == 'c' and (rel, node.start_point.row + 1, node.start_point.column + 1) in suppressed_wrapper_sites:
                 continue
             if language == 'python' and wrappers and node.start_byte in wrappers.get('__suppressed_calls__', set()):
+                continue
+            if language in {'javascript', 'typescript'} and wrappers and node.start_byte in wrappers.get('__suppressed_calls__', set()):
                 continue
             extracted = (_java_declarative_request(node, source) if language == 'java' else _csharp_declarative_request(node, source)) if node.type == 'method_declaration' and language in {'java', 'csharp'} else _extended_client(node, source, language, bindings, external_constants) if language in {'ruby','rust','php','csharp','java','kotlin','swift','c','cpp'} else _extract(node, source, language, bindings, wrappers, external_constants)
             if not extracted:
