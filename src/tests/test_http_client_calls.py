@@ -1637,6 +1637,36 @@ async def load_async():
     assert 'example.org' not in str(result)
 
 
+def test_python_client_instance_resolves_checked_in_base_url_setting(tmp_path):
+    (tmp_path / 'config.yaml').write_text('API_BASE_URL: "https://private.example/api"\n')
+    (tmp_path / 'client.py').write_text('''import httpx
+import settings
+client = httpx.AsyncClient(base_url=settings.API_BASE_URL)
+client.get("users/7")
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [('GET', '/api/users/7')]
+    assert [(match['method'], match['endpoint_path']) for match in result['matches']] == [
+        ('GET', '/api/users/{id}'),
+    ]
+    assert result['calls'][0]['confidence'] == 'inferred'
+    assert 'private.example' not in str(result)
+
+
+def test_python_client_instance_keeps_runtime_base_url_unresolved(tmp_path):
+    (tmp_path / 'client.py').write_text('''import httpx
+client = httpx.AsyncClient(base_url=load_runtime_url())
+client.get("users")
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [ep('GET', '/api/users', 'api.py', 1)]})
+    assert result['calls'] == []
+    assert [item['reason'] for item in result['coverage']['unresolved_calls']] == [
+        'URL is not root-relative',
+    ]
+
+
 def test_catchall_can_be_empty_and_remains_inferred(tmp_path):
     (tmp_path/'client.js').write_text('fetch("/files/");')
     result = map_http_clients(tmp_path, {'checked':True,'endpoints':[ep('GET','/files/*path','api.py',1)]})

@@ -1435,7 +1435,7 @@ def _js_wrappers(root, source, external_constants=None):
     return wrappers
 
 
-def _python_clients(root, source):
+def _python_clients(root, source, external_constants=None):
     modules = {'requests': '', 'httpx': '', 'aiohttp': '', 'tornado.httpclient': 'tornado'}
     pending, clients, tornado_clients = [], {}, set()
     request_aliases, urlopen_aliases, urllib_requests = set(), set(), {}
@@ -1541,7 +1541,8 @@ def _python_clients(root, source):
                     base = None
                     break
                 seen = True
-                base = _literal(item.child_by_field_name('value'), source)
+                base = _resolve_url(item.child_by_field_name('value'), source, {},
+                                    constants=external_constants)[0]
         clients[name] = base
         if direct_tornado_constructor or modules.get(receiver) == 'tornado':
             tornado_clients.add(name)
@@ -1665,7 +1666,8 @@ def _python_cross_file_wrappers(repo_path, source_files, cross_file_constants=No
         tree = Parser(_LANGUAGES['.py'][1]).parse(source)
         if tree.root_node.has_error:
             continue
-        local = _python_wrappers(tree.root_node, source, _python_clients(tree.root_node, source),
+        local = _python_wrappers(tree.root_node, source, _python_clients(
+            tree.root_node, source, (cross_file_constants or {}).get(path.relative_to(repo_path).as_posix(), {})),
                                  require_call_sites=False)
         functions = {name: (value, set(local.get('__suppressed_by_wrapper__', {}).get(name, set())))
                      for name, value in local.items() if name != '__suppressed_calls__'}
@@ -4943,7 +4945,7 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
             skipped.append({'path': rel, 'reason': 'component template expressions not analyzed'})
         elif tree.root_node.has_error:
             skipped.append({'path': rel, 'reason': 'parse errors; partial results'})
-        bindings = None if is_component else _client_bindings(tree.root_node, source, external_constants) if language in {'javascript', 'typescript'} else _go_bindings(tree.root_node, source, external_constants) if language == 'go' else _python_clients(tree.root_node, source) if language == 'python' else _csharp_clients(tree.root_node, source, external_constants) if language == 'csharp' else _java_http_clients(tree.root_node, source, external_constants) if language == 'java' else _kotlin_okhttp_clients(tree.root_node, source, external_constants) if language == 'kotlin' else _rust_http_clients(tree.root_node, source) if language == 'rust' else _php_http_clients(tree.root_node, source) if language == 'php' else ({'curl': _curl_configured_urls(tree.root_node, source), 'httplib_clients': _cpp_httplib_clients(tree.root_node, source)} if language == 'cpp' else _curl_configured_urls(tree.root_node, source)) if language in {'c', 'cpp'} else _swift_request_calls(tree.root_node, source) if language == 'swift' else None
+        bindings = None if is_component else _client_bindings(tree.root_node, source, external_constants) if language in {'javascript', 'typescript'} else _go_bindings(tree.root_node, source, external_constants) if language == 'go' else _python_clients(tree.root_node, source, external_constants) if language == 'python' else _csharp_clients(tree.root_node, source, external_constants) if language == 'csharp' else _java_http_clients(tree.root_node, source, external_constants) if language == 'java' else _kotlin_okhttp_clients(tree.root_node, source, external_constants) if language == 'kotlin' else _rust_http_clients(tree.root_node, source) if language == 'rust' else _php_http_clients(tree.root_node, source) if language == 'php' else ({'curl': _curl_configured_urls(tree.root_node, source), 'httplib_clients': _cpp_httplib_clients(tree.root_node, source)} if language == 'cpp' else _curl_configured_urls(tree.root_node, source)) if language in {'c', 'cpp'} else _swift_request_calls(tree.root_node, source) if language == 'swift' else None
         wrappers = _js_wrappers(tree.root_node, source, external_constants) if tree is not None and language in {'javascript', 'typescript'} else _python_wrappers(tree.root_node, source, bindings) if tree is not None and language == 'python' else None
         if language == 'python' and wrappers:
             wrappers.update(cross_python_wrappers.get(rel, {}))
