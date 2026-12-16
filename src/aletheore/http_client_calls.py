@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 import json
+import posixpath
 from collections import defaultdict
 from pathlib import Path
 from html.parser import HTMLParser
@@ -247,6 +248,11 @@ def match_websocket_calls(calls, endpoints):
 
 def _text(node, source):
     return source[node.start_byte:node.end_byte].decode('utf-8', 'replace') if node else ''
+
+
+def _relative_reference(rel, reference):
+    """Resolve an import reference such as '../api/client' against the importing file, as a normalised repository path."""
+    return posixpath.normpath(posixpath.join(posixpath.dirname(rel), reference))
 
 
 _MAX_RUBY_REQUIRES = 500  # require_relative lines examined per Ruby file
@@ -871,7 +877,7 @@ def _repo_url_constants_and_env(repo: Path, source_files):
                 reference = match.group(3)
                 if not reference.startswith('.'):
                     continue
-                base = (Path(rel).parent / reference).as_posix()
+                base = _relative_reference(rel, reference)
                 candidates = [base] if Path(base).suffix else [base + ext for ext in js_suffixes] + [f'{base}/index{ext}' for ext in js_suffixes]
                 import_list = match.group(1)
             target = next((candidate for candidate in candidates if candidate in available), None)
@@ -946,7 +952,7 @@ def _repo_url_constants_and_env(repo: Path, source_files):
                     bindings[reference] = next(iter(values))
         if Path(rel).suffix.casefold() == '.rb':
             for match in re.finditer(r'''(?m)^\s*require_relative\s*\(?\s*['"]([^'"]+)['"]\s*\)?''', text):
-                base = (Path(rel).parent / match.group(1)).as_posix()
+                base = _relative_reference(rel, match.group(1))
                 candidates = [base] if Path(base).suffix else [base + '.rb']
                 target = next((candidate for candidate in candidates if candidate in ruby_declarations), None)
                 if target is not None:
@@ -954,7 +960,7 @@ def _repo_url_constants_and_env(repo: Path, source_files):
         if Path(rel).suffix.casefold() in {'.c', '.h', '.hh', '.hpp', '.hxx', '.cpp', '.cc', '.cxx'}:
             for match in re.finditer(r'(?m)^\s*#\s*include\s*\"([^\"]+)\"', text):
                 include = match.group(1)
-                base = (Path(rel).parent / include).as_posix()
+                base = _relative_reference(rel, include)
                 target = base if base in cpp_declarations else None
                 if target is None:
                     suffix_matches = [candidate for candidate in cpp_declarations
@@ -995,9 +1001,10 @@ def _repo_url_constants_and_env(repo: Path, source_files):
             local_go_constants = {}
             for alias, import_path in go_imports.items():
                 package_values = [values for _, values in go_package_constants.get(import_path, [])]
-                names = set.intersection(*(set(values) for values in package_values)) if package_values else set()
+                # A constant is usable when every file that declares it agrees on its value; declaring it in only one file of the package is normal.
+                names = set().union(*(set(values) for values in package_values)) if package_values else set()
                 for name in names:
-                    values = {value[name] for value in package_values}
+                    values = {value[name] for value in package_values if name in value}
                     if len(values) == 1:
                         local_go_constants[f'{alias}.{name}'] = next(iter(values))
             result[rel].update(local_go_constants)
@@ -3288,7 +3295,7 @@ def _js_cross_file_wrappers(repo, source_files, external_constants):
             reference = match.group(3)
             if not reference.startswith('.'):
                 continue
-            base = (Path(rel).parent / reference).as_posix()
+            base = _relative_reference(rel, reference)
             candidates = [base] if Path(base).suffix else [base + ext for ext in suffixes] + [f'{base}/index{ext}' for ext in suffixes]
             target_module = next((candidate for candidate in candidates if candidate in definitions), None)
             if target_module is None:
@@ -3868,7 +3875,7 @@ def _ruby_cross_file_wrappers(repo, source_files, external_constants):
         for required, match in enumerate(re.finditer(r"(?m)^\s*require_relative\s+['\"]([^'\"]+)['\"]", text)):
             if required >= _MAX_RUBY_REQUIRES:
                 break
-            base = (Path(rel).parent / match.group(1)).with_suffix('.rb').as_posix()
+            base = Path(_relative_reference(rel, match.group(1))).with_suffix('.rb').as_posix()
             if base not in files:
                 continue
             if base not in ruby_module_cache:

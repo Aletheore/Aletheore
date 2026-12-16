@@ -2397,3 +2397,59 @@ def test_ruby_module_name_never_reads_past_the_size_limit(tmp_path):
     big = tmp_path / "big.rb"
     big.write_text("#" * (_MAX_BYTES + 10) + "\nmodule Late\nend\n", encoding="utf-8")
     assert _ruby_module_name(big) is None
+
+
+def test_go_imported_package_constants_declared_in_different_files_both_resolve(tmp_path):
+    (tmp_path / 'go.mod').write_text('module example.com/app\n')
+    (tmp_path / 'settings').mkdir()
+    (tmp_path / 'settings' / 'base.go').write_text('package settings\nconst API_BASE_URL = "https://private-a.example/api"\n')
+    (tmp_path / 'settings' / 'other.go').write_text('package settings\nconst LEGACY_BASE_URL = "https://private-b.example/old"\n')
+    # The same name in another package makes the repository-wide fallback ambiguous, so only the import can disambiguate.
+    (tmp_path / 'other').mkdir()
+    (tmp_path / 'other' / 'settings.go').write_text('package other\nconst API_BASE_URL = "https://private-c.example/elsewhere"\n')
+    (tmp_path / 'client.go').write_text('''package client
+import (
+    "net/http"
+    settings "example.com/app/settings"
+)
+func load() { http.Get(settings.API_BASE_URL + "/users/7") }
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [ep('GET', '/api/users/{id}', 'api.py', 1)]})
+    assert any(call['path'] == '/api/users/7' and call['file'] == 'client.go' for call in result['calls'])
+    assert 'private-a.example' not in str(result) and 'private-c.example' not in str(result)
+
+
+def test_go_imported_package_constant_with_conflicting_values_stays_unresolved(tmp_path):
+    (tmp_path / 'go.mod').write_text('module example.com/app\n')
+    (tmp_path / 'settings').mkdir()
+    (tmp_path / 'settings' / 'a.go').write_text('package settings\nconst API_BASE_URL = "https://private-a.example/api"\n')
+    (tmp_path / 'settings' / 'b.go').write_text('package settings\nconst API_BASE_URL = "https://private-b.example/other"\n')
+    (tmp_path / 'client.go').write_text('''package client
+import (
+    "net/http"
+    settings "example.com/app/settings"
+)
+func load() { http.Get(settings.API_BASE_URL + "/users/7") }
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [ep('GET', '/api/users/{id}', 'api.py', 1)]})
+    assert not any(call['path'] == '/api/users/7' for call in result['calls'])
+
+
+def test_javascript_wrapper_imported_through_a_parent_directory_resolves(tmp_path):
+    (tmp_path / 'src' / 'api').mkdir(parents=True)
+    (tmp_path / 'src' / 'components').mkdir()
+    (tmp_path / 'src' / 'api' / 'client.js').write_text('export function getData(path) { return fetch(path); }\n')
+    (tmp_path / 'src' / 'components' / 'App.js').write_text(
+        "import { getData } from '../api/client';\nexport function load() { return getData('/users/15'); }\n")
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [ep('GET', '/users/{id}', 'api.py', 1)]})
+    assert [(call['path'], call['file']) for call in result['calls']] == [('/users/15', 'src/components/App.js')]
+
+
+def test_javascript_url_constant_imported_through_a_parent_directory_resolves(tmp_path):
+    (tmp_path / 'src' / 'config').mkdir(parents=True)
+    (tmp_path / 'src' / 'components').mkdir()
+    (tmp_path / 'src' / 'config' / 'urls.js').write_text("export const USERS_URL = '/users/15';\n")
+    (tmp_path / 'src' / 'components' / 'App.js').write_text(
+        "import { USERS_URL } from '../config/urls';\nexport function load() { return fetch(USERS_URL); }\n")
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [ep('GET', '/users/{id}', 'api.py', 1)]})
+    assert [(call['path'], call['file']) for call in result['calls']] == [('/users/15', 'src/components/App.js')]
