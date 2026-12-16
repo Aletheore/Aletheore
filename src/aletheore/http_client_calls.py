@@ -2046,10 +2046,12 @@ def _java_http_clients(root, source, external_constants=None):
                         client_name = _text(name, source)
                         names[kind].add(client_name)
                         value = child.child_by_field_name('value')
-                        if kind in {'WebClient', 'RestClient'} and value is not None:
+                        if kind in {'WebClient', 'RestClient', 'RestTemplate'} and value is not None:
                             invocations = [item for item in _walk_nodes(value) if item.type == 'method_invocation']
+                            base_methods = ({'baseUrl', 'baseUri'} if kind in {'WebClient', 'RestClient'}
+                                            else {'rootUri'})
                             base_calls = [item for item in invocations
-                                          if _text(item.child_by_field_name('name'), source) in {'baseUrl', 'baseUri'}]
+                                          if _text(item.child_by_field_name('name'), source) in base_methods]
                             if len(base_calls) == 1:
                                 args = base_calls[0].child_by_field_name('arguments')
                                 values = args.named_children if args else []
@@ -2849,11 +2851,19 @@ def _extended_client(node, source, language, bindings, external_constants=None):
             arg = values[0] if values else None
             name = receiver + '.' + verb
             raw, _ = _resolve_url(arg, source, {}, constants=external_constants)
+            rest_bases = (bindings or {}).get('ClientBases', {})
+            client_base = rest_bases.get(receiver.removeprefix('this.'))
+            if receiver.removeprefix('this.') in rest_bases and client_base is None:
+                return {'reason': 'dynamic or unsupported URL'}
+            if raw is not None and client_base and not re.match(r'^(?:[A-Za-z][A-Za-z0-9+.-]*:|//)', raw):
+                raw = client_base.rstrip('/') + '/' + raw.lstrip('/')
             location = _normalise_url(raw, True)
             if 'reason' in location:
                 return location
+            if client_base:
+                location['note'] = 'configured Spring client base URL is statically inferred; runtime binding is not verified'
             if location.get('note') != 'absolute URL origin not verified':
-                location['note'] = 'HTTP client binding or base URL is not statically verified'
+                location['note'] = location.get('note') or 'HTTP client binding or base URL is not statically verified'
             return {'method': method, 'client': name, **location}
         elif _text(node.child_by_field_name('name'), source) != 'build':
             return None

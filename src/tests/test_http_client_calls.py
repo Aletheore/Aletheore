@@ -160,6 +160,38 @@ class Client {
     ]
 
 
+def test_spring_resttemplate_builder_root_uri_composes_relative_calls(tmp_path):
+    (tmp_path / 'Client.java').write_text('''import org.springframework.web.client.RestTemplate;
+import org.springframework.boot.web.client.RestTemplateBuilder;
+class Client {
+  RestTemplate api = new RestTemplateBuilder().rootUri("/api").build();
+  void load() { api.getForObject("/users/7", String.class); }
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [
+        ('GET', '/api/users/7'),
+    ]
+    assert len(result['matches']) == 1
+
+
+def test_spring_resttemplate_runtime_root_uri_keeps_relative_call_unresolved(tmp_path):
+    (tmp_path / 'Client.java').write_text('''import org.springframework.web.client.RestTemplate;
+import org.springframework.boot.web.client.RestTemplateBuilder;
+class Client {
+  RestTemplate api = new RestTemplateBuilder().rootUri(loadRuntimeUrl()).build();
+  void load() { api.getForObject("/users", String.class); }
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [ep('GET', '/api/users', 'api.py', 1)]})
+    assert result['calls'] == []
+    assert [item['reason'] for item in result['coverage']['unresolved_calls']] == [
+        'dynamic or unsupported URL',
+    ]
+
+
 def test_ruby_httparty_class_and_included_module_calls_match_routes(tmp_path):
     (tmp_path / 'client.rb').write_text('''require 'httparty'
 class UsersClient

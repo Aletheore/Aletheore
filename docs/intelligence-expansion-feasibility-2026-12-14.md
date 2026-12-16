@@ -248,8 +248,9 @@ example settings. Ktor `defaultRequest` URL bases also compose with relative cli
 checked-in URL setting; runtime-only bases remain unresolved. Python `requests`/`httpx`/`aiohttp` client `base_url`
 arguments resolve through the same checked-in settings map as call-site URLs. JavaScript/TypeScript `ky.create({ prefixUrl })` and
 `got.extend({ prefixUrl })` instances compose statically resolved prefixes with relative calls; spreads, computed keys,
-and runtime-only prefixes stay unresolved. Spring `WebClient` and `RestClient` base URL builders compose with relative
-`.uri(...)` paths when statically resolved; runtime-only bases stay unresolved. Go Resty `SetBaseURL` settings compose with relative calls
+and runtime-only prefixes stay unresolved. Spring `WebClient` and `RestClient` base URL builders and
+`RestTemplateBuilder.rootUri(...)` compose with relative paths when statically resolved; runtime-only bases stay
+unresolved. Go Resty `SetBaseURL` settings compose with relative calls
 when the base is statically resolvable; dynamic bases and paths remain unresolved. Only normalized paths are retained and absolute origins are discarded. Source-embedded GraphQL fragments
 join standalone documents in the uniqueness index, so duplicate names remain unresolved.
 
