@@ -216,8 +216,9 @@ Dio client paths also compose with a statically resolved `BaseOptions(baseUrl: .
 Elixir `.ex` and `.exs` files now recognize direct Req, HTTPoison and Tesla verb calls plus Req/Tesla keyword-style
 requests, including explicit `alias` bindings and anchored interpolated paths. Runtime-only URLs remain unresolved.
 Scala `.scala` files now use a bounded text adapter for executed scalaj-http and sttp requests; sttp request
-definitions are included only when followed by `.send(...)`. The suffix parity regression now includes source files
-without a bundled grammar as well as tree-sitter language suffixes.
+definitions are included only when followed by `.send(...)`. Play WS calls require a locally typed `WSClient` receiver,
+and Akka HTTP requests are linked only when an inline `HttpRequest` is passed to `singleRequest`. The suffix parity
+regression includes source files without a bundled grammar as well as tree-sitter language suffixes.
 bases are composed through common interpolated URL strings in Python, Ruby, Swift,
 Kotlin and C#; JavaScript `new URL(path, base)` and Python `urljoin(base, path)` are also resolved. Common property
 accessors such as `getProperty`, `getString` and `GetValue` resolve by key. Unknown interpolation expressions are

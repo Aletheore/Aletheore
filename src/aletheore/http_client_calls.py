@@ -304,6 +304,41 @@ def _text_http_calls(source: bytes, rel: str, language: str, constants=None) -> 
                 raw = re.sub(r'\$\{?([A-Za-z_]\w*)\}?', '{param}', match.group(2))
                 scala_calls.append((match, scala_methods[match.group(1)], raw, 'sttp'))
 
+        if re.search(r'(?m)^\s*import\s+play\.api\.libs\.ws\.', text):
+            play_receivers = set(re.findall(
+                r'\b(?:val|var)\s+([A-Za-z_]\w*)\s*:\s*(?:play\.api\.libs\.ws\.)?WSClient\b', text))
+            pattern = re.compile(
+                r'\b\w+\s*\.\s*url\s*\(\s*(?:"([^"]*)"|\'([^\']*)\'|([A-Za-z_]\w*))\s*\)'
+                r'(?:\s*\.\s*\w+\s*\([^()\n]*\))*\s*\.\s*(get|post|put|patch|delete|head|options)\s*\(',
+                re.I)
+            for match in pattern.finditer(text):
+                receiver = re.match(r'\b([A-Za-z_]\w*)\s*\.\s*url\b', text[match.start():])
+                if not receiver or receiver.group(1) not in play_receivers:
+                    continue
+                raw = next((group for group in match.groups()[:3] if group is not None), None)
+                if raw and re.fullmatch(r'[A-Za-z_]\w*', raw):
+                    raw = ((constants or {}).get(raw)
+                           or _text_environment_alias(raw, text, constants))
+                if raw is not None:
+                    raw = re.sub(r'\$\{?([A-Za-z_]\w*)\}?', '{param}', raw)
+                scala_calls.append((match, scala_methods[match.group(4).lower()], raw, 'Play WS'))
+
+        if re.search(r'(?m)^\s*import\s+akka\.http\.scaladsl\.model(?:\.|\s*\{)', text):
+            pattern = re.compile(r'\bHttpRequest\s*\(([^()\n]{1,2000})\)')
+            for match in pattern.finditer(text):
+                context = text[max(0, match.start() - 160):match.start()]
+                if not re.search(r'\bsingleRequest\s*\(\s*$', context):
+                    continue
+                arguments = match.group(1)
+                uri = re.search(r'\buri\s*=\s*(?:"([^"]*)"|\'([^\']*)\')', arguments)
+                if not uri:
+                    continue
+                raw = uri.group(1) if uri.group(1) is not None else uri.group(2)
+                method = re.search(r'\bmethod\s*=\s*(?:HttpMethods\s*\.\s*)?(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\b', arguments, re.I)
+                verb = method.group(1).upper() if method else 'GET'
+                raw = re.sub(r'\$\{?([A-Za-z_]\w*)\}?', '{param}', raw)
+                scala_calls.append((match, verb, raw, 'Akka HTTP'))
+
         for match, method, raw, library in scala_calls:
             line = text.count('\n', 0, match.start()) + 1
             column = match.start() - text.rfind('\n', 0, match.start())

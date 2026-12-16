@@ -34,6 +34,23 @@ Unrelated.get(uri"/api/users/4").send(backend)
     assert 'Unrelated' not in str(result)
 
 
+def test_scala_play_ws_and_akka_http_clients_resolve_executed_requests(tmp_path):
+    (tmp_path / 'client.scala').write_text('''import play.api.libs.ws.WSClient
+import akka.http.scaladsl.model.{HttpMethods, HttpRequest}
+val ws: WSClient = injectedClient
+val read = ws.url("/api/users").withHttpHeaders("Accept" -> "application/json").get()
+val write = Http().singleRequest(HttpRequest(uri = "/api/users", method = HttpMethods.POST))
+val unrelated = other.url("/api/users/3").get()
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users', 'api.scala', 1),
+        ep('POST', '/api/users', 'api.scala', 2),
+    ]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [
+        ('GET', '/api/users'), ('POST', '/api/users')]
+    assert [call['client'] for call in result['calls']] == ['Scala Play WS', 'Scala Akka HTTP']
+
+
 def test_text_client_adapters_cover_supported_language_families(tmp_path):
     fixtures = {
         'client.pl': ("$ua->post('/api/users/1');", 'POST', '/api/users/1'),
