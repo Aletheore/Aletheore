@@ -400,6 +400,7 @@ def map_grpc_clients(repo: Path, endpoints: dict, ignored_paths=None) -> dict:
                     "receiver": receiver, "method": match.group(2),
                     "rpc": targets[0].get("operationId") if targets else match.group(2),
                     "service_hint": service_hint,
+                    "service_identity": "generated-client-type-candidate" if service_hint else "not-established",
                     "source": "generated-client-call-candidate", "confidence": "inferred",
                     "evidence_type": "static", "note": "generated RPC method name suggests this contract operation; a recognized generated receiver type narrows the service candidate, but runtime target and invocation are not verified"}
             calls.append(call)

@@ -1,3 +1,5 @@
+import pytest
+
 from aletheore.api_protocol_clients import map_grpc_clients
 from aletheore.api_protocols import extract_proto_rpc_operations
 from aletheore.api_protocols import extract_graphql_operations
@@ -43,6 +45,38 @@ func call(client *Client) { client.Lookup(ctx, request) }
     assert result['grpc_matches'][0]['ambiguous'] is True
     assert result['grpc_matches'][0]['service_identity'] == 'not-established'
     assert result['grpc_matches'][0]['confidence'] == 'inferred'
+
+
+@pytest.mark.parametrize(('suffix', 'source'), [
+    ('.py', 'import grpc\nclient.Lookup(request)\n'),
+    ('.js', "const grpc = require('grpc');\nclient.Lookup(request);\n"),
+    ('.ts', "import { Client } from 'grpc';\nclient.Lookup(request);\n"),
+    ('.go', 'import "google.golang.org/grpc"\nclient.Lookup(ctx, request)\n'),
+    ('.java', 'import io.grpc.Channel;\nclient.Lookup(request);\n'),
+    ('.kt', 'import io.grpc.Channel\nclient.Lookup(request)\n'),
+    ('.rs', 'use tonic::Request;\nclient.Lookup(request);\n'),
+    ('.rb', "require 'grpc'\nclient.Lookup(request)\n"),
+    ('.cs', 'using Grpc.Core;\nclient.LookupAsync(request);\n'),
+    ('.swift', 'import GRPC\nclient.Lookup(request)\n'),
+    ('.cpp', '#include <grpcpp/grpcpp.h>\nclient->Lookup(request);\n'),
+    ('.dart', "import 'package:grpc/grpc.dart';\nclient.Lookup(request);\n"),
+])
+def test_grpc_method_only_candidates_never_establish_service_identity(tmp_path, suffix, source):
+    (tmp_path / ('client' + suffix)).write_text(source)
+    endpoints = {'checked': True, 'endpoints': [
+        {'protocol': 'rpc', 'framework': 'protobuf', 'method': 'RPC',
+         'handler': 'first.v1.Users.Lookup', 'operationId': 'first.v1.Users.Lookup',
+         'service': 'first.v1.Users', 'file': 'first.proto', 'line': 1},
+        {'protocol': 'rpc', 'framework': 'protobuf', 'method': 'RPC',
+         'handler': 'second.v1.Users.Lookup', 'operationId': 'second.v1.Users.Lookup',
+         'service': 'second.v1.Users', 'file': 'second.proto', 'line': 1},
+    ]}
+    result = map_grpc_clients(tmp_path, endpoints)
+    assert len(result['grpc_calls']) == 1
+    assert result['grpc_calls'][0]['service_identity'] == 'not-established'
+    assert len(result['grpc_matches']) == 2
+    assert all(match['ambiguous'] is True for match in result['grpc_matches'])
+    assert all(match['service_identity'] == 'not-established' for match in result['grpc_matches'])
 
 
 def test_grpc_generated_receiver_type_narrows_same_method_contract_candidates(tmp_path):
