@@ -62,9 +62,27 @@
     {"line": 1852, "method": "POST", "path": "/api/articles/{param}/comments", "route": "/api/articles/:slug/comments"},
     {"line": 1860, "method": "POST", "path": "/api/articles/{param}/comments", "route": "/api/articles/:slug/comments"},
     {"line": 1874, "method": "DELETE", "path": "/api/articles/{param}/comments/{param}", "route": "/api/articles/:slug/comments/:id"},
-    {"line": 1976, "method": "PUT", "path": "/api/articles/{param}", "route": "/api/articles/:slug"}
+    {"line": 1976, "method": "PUT", "path": "/api/articles/{param}", "route": "/api/articles/:slug"},
+    {"line": 674, "method": "DELETE", "path": "/api/articles/non-existent", "route": "/api/articles/:slug"},
+    {"line": 674, "method": "DELETE", "path": "/api/articles/non-existent/favorite", "route": "/api/articles/:slug/favorite"},
+    {"line": 674, "method": "DELETE", "path": "/api/articles/test/comments/invalid", "route": "/api/articles/:slug/comments/:id"},
+    {"line": 674, "method": "DELETE", "path": "/api/articles/updated-title", "route": "/api/articles/:slug"},
+    {"line": 674, "method": "DELETE", "path": "/api/articles/updated-title/comments/1", "route": "/api/articles/:slug/comments/:id"},
+    {"line": 674, "method": "DELETE", "path": "/api/articles/updated-title/favorite", "route": "/api/articles/:slug/favorite"},
+    {"line": 674, "method": "GET", "path": "/api/articles/", "route": "/api/articles"},
+    {"line": 674, "method": "GET", "path": "/api/articles/feed", "route": "/api/articles/feed"},
+    {"line": 674, "method": "GET", "path": "/api/articles/non-existent/comments", "route": "/api/articles/:slug/comments"},
+    {"line": 674, "method": "GET", "path": "/api/articles/test-article", "route": "/api/articles/:slug"},
+    {"line": 674, "method": "GET", "path": "/api/articles/updated-title", "route": "/api/articles/:slug"},
+    {"line": 674, "method": "GET", "path": "/api/articles/updated-title/comments", "route": "/api/articles/:slug/comments"},
+    {"line": 674, "method": "GET", "path": "/api/tags/", "route": "/api/tags"},
+    {"line": 674, "method": "POST", "path": "/api/articles/", "route": "/api/articles"},
+    {"line": 674, "method": "POST", "path": "/api/articles/non-existent/comments", "route": "/api/articles/:slug/comments"},
+    {"line": 674, "method": "POST", "path": "/api/articles/non-existent/favorite", "route": "/api/articles/:slug/favorite"},
+    {"line": 674, "method": "POST", "path": "/api/articles/updated-title/comments", "route": "/api/articles/:slug/comments"},
+    {"line": 674, "method": "POST", "path": "/api/articles/updated-title/favorite", "route": "/api/articles/:slug/favorite"},
+    {"line": 674, "method": "PUT", "path": "/api/articles/non-existent", "route": "/api/articles/:slug"},
+    {"line": 674, "method": "PUT", "path": "/api/articles/test-article", "route": "/api/articles/:slug"}
   ],
-  "expected_unresolved": [
-    {"line": 674, "reason": "loop request uses a dynamic method and URL from testData fields"}
-  ]
+  "expected_unresolved": []
 }

@@ -2414,6 +2414,116 @@ def _go_format_path(format_string):
     return ''.join(parts), dynamic
 
 
+def _go_table_request_candidates(call, root, source):
+    """Expand a Go NewRequest call over literal rows in its local table-driven range."""
+    arguments = call.child_by_field_name('arguments')
+    args = arguments.named_children if arguments else []
+    if len(args) < 2:
+        return []
+
+    def field_reference(node):
+        if node is None or node.type != 'selector_expression':
+            return None, None
+        receiver, field = node.child_by_field_name('operand'), node.child_by_field_name('field')
+        if receiver is None or field is None or receiver.type != 'identifier':
+            return None, None
+        return _text(receiver, source), _text(field, source)
+
+    row_variable, method_field = field_reference(args[0])
+    url_variable, url_field = field_reference(args[1])
+    if not row_variable or row_variable != url_variable:
+        return []
+
+    table_name = None
+    parent = call.parent
+    while parent is not None:
+        if parent.type == 'for_statement':
+            clause = next((child for child in parent.named_children if child.type == 'range_clause'), None)
+            if clause is None:
+                return []
+            left, right = clause.child_by_field_name('left'), clause.child_by_field_name('right')
+            names = [_text(item, source) for item in left.named_children] if left else []
+            variables = [name for name in names if name != '_']
+            if not variables or variables[-1] != row_variable or right is None or right.type != 'identifier':
+                return []
+            table_name = _text(right, source)
+            break
+        parent = parent.parent
+    if table_name is None:
+        return []
+
+    pending, table = [root], None
+    while pending:
+        current = pending.pop()
+        pending.extend(current.named_children)
+        if current.type != 'composite_literal':
+            continue
+        type_node = current.child_by_field_name('type')
+        slice_element = type_node.child_by_field_name('element') if type_node and type_node.type == 'slice_type' else None
+        struct_fields = next((child for child in slice_element.named_children if child.type == 'field_declaration_list'), None) if slice_element and slice_element.type == 'struct_type' else None
+        if struct_fields is None:
+            continue
+        owner = current.parent
+        while owner is not None and owner.type not in {'var_spec', 'short_var_declaration'}:
+            owner = owner.parent
+        if owner is None:
+            continue
+        declared_name = owner.child_by_field_name('name')
+        left_names = owner.child_by_field_name('left')
+        names = ([_text(declared_name, source)] if declared_name else
+                 [_text(item, source) for item in left_names.named_children] if left_names else [])
+        if table_name not in names:
+            continue
+        fields = []
+        for field in struct_fields.named_children:
+            fields.extend(_text(child, source) for child in field.named_children if child.type == 'field_identifier')
+        if method_field not in fields or url_field not in fields:
+            continue
+        table = (current.child_by_field_name('body'), fields)
+        break
+    if table is None or table[0] is None:
+        return []
+
+    body, fields = table
+    method_index, url_index = fields.index(method_field), fields.index(url_field)
+    candidates, seen = [], set()
+    for row in body.named_children[:256]:
+        row_value = row.named_children[0] if row.named_children else None
+        if row_value is None:
+            continue
+        values = {}
+        if row_value.type == 'literal_value':
+            items = row_value.named_children
+            positional = 0
+            for item in items:
+                value = item.named_children[0] if item.named_children else None
+                if value is None:
+                    continue
+                if value.type == 'keyed_element':
+                    key, keyed_value = value.child_by_field_name('key'), value.child_by_field_name('value')
+                    if key is not None and keyed_value is not None:
+                        values[_text(key, source).strip()] = keyed_value
+                elif positional < len(fields):
+                    values[fields[positional]] = value
+                    positional += 1
+        method_node, url_node = values.get(method_field), values.get(url_field)
+        method = _literal(method_node, source) if method_node is not None else None
+        raw_url, _ = _resolve_go_url(url_node, source, {}, depth=0) if url_node is not None else (None, False)
+        if method is None or method.upper() not in _METHODS or raw_url is None:
+            continue
+        location = _normalise_url(raw_url, True)
+        if 'reason' in location:
+            continue
+        key = (method.upper(), location['path'])
+        if key in seen:
+            continue
+        seen.add(key)
+        candidates.append({'method': key[0], 'path': key[1], 'client': 'http.NewRequest',
+                           'confidence': 'inferred',
+                           'note': 'method and URL are literal values in a local table-driven request loop'})
+    return candidates
+
+
 def _resolve_go_url(node, source, fields, constants=None, depth=0):
     """Resolve Go `fmt.Sprintf` path templates and literal-plus-dynamic segments."""
     if node is None or depth > 32:
@@ -7087,6 +7197,10 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
                 extracted = _kotlin_retrofit_declarative_request(node, source, external_constants)
             else:
                 extracted = _extended_client(node, source, language, bindings, external_constants) if language in {'ruby','rust','php','csharp','java','kotlin','swift','c','cpp'} else _extract(node, source, language, bindings, wrappers, external_constants)
+            if language == 'go' and node.type == 'call_expression' and extracted:
+                variants = _go_table_request_candidates(node, tree.root_node, source)
+                if variants:
+                    extracted = variants
             if not extracted:
                 continue
             for record in extracted if isinstance(extracted, list) else [extracted]:

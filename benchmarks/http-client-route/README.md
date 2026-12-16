@@ -1,6 +1,6 @@
 # HTTP client route benchmark
 
-This benchmark measures client-call extraction against manually reviewed call sites in pinned, real repositories. The corpus currently covers JavaScript, TypeScript, Python, Go, and Java, including a browser client, test clients, and a declarative Java client. Each `truth-*.json` records reviewed source files, exact call-site lines, methods, paths, and expected routes for its pinned revision. Test clients are labeled as in-process integration-test traffic where that is how the project uses them.
+This benchmark measures client-call extraction against 121 manually reviewed request labels in pinned, real repositories. The corpus currently covers JavaScript, TypeScript, Python, Go, and Java, including a browser client, test clients, and a declarative Java client. Each `truth-*.json` records reviewed source files, exact call-site lines, methods, paths, and expected routes for its pinned revision. Test clients are labeled as in-process integration-test traffic where that is how the project uses them. A table-driven Go call contributes one reviewed request label for each distinct literal method/path pair in its local test-data table.
 
 Run it with an existing checkout:
 

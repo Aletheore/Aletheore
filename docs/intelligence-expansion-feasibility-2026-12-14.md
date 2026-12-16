@@ -211,7 +211,8 @@ declared methods and paths as candidates.
 Python HTTPX `Client` and `AsyncClient` calls through parameters annotated with an imported HTTPX client type are
 recognized; untyped `client.get(...)` calls remain lower-confidence candidates with binding uncertainty stated.
 Go `fmt.Sprintf` URL formats and literal-plus-dynamic URL concatenations retain the literal route structure and mark
-dynamic segments as inferred parameters. A loop that obtains both method and URL from a data record remains unresolved.
+dynamic segments as inferred parameters. Table-driven `http.NewRequest` calls expand over literal method and URL fields
+in a local anonymous-struct slice; computed rows and nonliteral method or URL values remain unresolved.
 Across every tree-sitter client language family, literal string concatenation with request data likewise keeps the
 statically anchored path and marks unknown values as inferred parameters; dynamic values containing slashes can still
 change the runtime route, so these are candidates rather than proven matches.
@@ -330,10 +331,10 @@ extension methods. Imported C# static helpers that forward a URL to a typed `Htt
 site; dynamic values remain unresolved. These are static candidates: arbitrary wrapper chains and runtime URL or
 service identity still require evidence the source does not provide.
 
-The pinned repository sample is in `benchmarks/http-client-route/`. It now covers 101 manually reviewed call sites across
-six projects and five language families (JavaScript, TypeScript, Python, Go, and Java): 101/101 exact extraction, 1.000
+The pinned repository sample is in `benchmarks/http-client-route/`. It now covers 121 manually reviewed request labels across
+six projects and five language families (JavaScript, TypeScript, Python, Go, and Java): 121/121 exact extraction, 1.000
 weighted precision and recall, and 101/101 sites with a route candidate. Nine additional compatible candidates are retained
-in the reviewed route sets. One table-driven Go request whose method and URL are both dynamic remains visible as unresolved.
+in the reviewed route sets. A table-driven Go call expands to 20 literal method/path variants from its local test table.
 This is still a small selected sample, not a representative estimate across all 30 language families or client frameworks;
 it does not measure server-route extraction completeness, and in-process test calls do not prove cross-service identity.
 

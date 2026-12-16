@@ -3166,6 +3166,31 @@ func load(slug string, commentID int) {
     assert 'private.example' not in str(result)
 
 
+def test_go_table_driven_new_requests_resolve_static_method_and_url_fields(tmp_path):
+    (tmp_path / 'client.go').write_text('''package api
+var requests = []struct { url string; method string; body string }{
+    {"/api/articles/", "GET", ""},
+    {"/api/articles/7", "PUT", ""},
+}
+func run() {
+    for _, testData := range requests {
+        request, err := http.NewRequest(testData.method, testData.url, nil)
+        _, _ = request, err
+    }
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/articles', 'articles.go', 1),
+        ep('PUT', '/api/articles/{id}', 'articles.go', 2),
+    ]})
+
+    assert {(call['method'], call['path']) for call in result['calls']} == {
+        ('GET', '/api/articles/'), ('PUT', '/api/articles/7'),
+    }
+    assert len(result['matches']) == 2
+    assert all(match['confidence'] == 'inferred' for match in result['matches'])
+
+
 def test_java_static_url_constant_import_disambiguates_duplicate_names(tmp_path):
     (tmp_path / 'a' / 'Settings.java').parent.mkdir()
     (tmp_path / 'a' / 'Settings.java').write_text('''package a;
