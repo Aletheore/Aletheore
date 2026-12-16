@@ -257,7 +257,8 @@ and runtime-only prefixes stay unresolved. Spring `WebClient` and `RestClient` b
 `RestTemplateBuilder.rootUri(...)` compose with relative paths when statically resolved; runtime-only bases stay
 unresolved. PHP Guzzle `Client` `base_uri` settings and Symfony `HttpClient::createForBaseUri(...)` compose with
 relative request paths when statically resolved, including unique checked-in environment examples; dynamic bases stay
-unresolved. Go Resty `SetBaseURL` settings compose with relative calls
+unresolved. Typed PSR-18 clients match direct Guzzle, Nyholm, Laminas or Slim PSR-7 request constructions when both
+the method and URI are static; dynamic request objects remain unresolved. Go Resty `SetBaseURL` settings compose with relative calls
 when the base is statically resolvable; dynamic bases and paths remain unresolved. Only normalized paths are retained and absolute origins are discarded. Source-embedded GraphQL fragments
 join standalone documents in the uniqueness index, so duplicate names remain unresolved.
 

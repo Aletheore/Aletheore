@@ -2456,6 +2456,8 @@ def _csharp_declarative_request(node, source):
 
 def _php_http_clients(root, source, external_constants=None):
     types = {r'GuzzleHttp\Client', r'\GuzzleHttp\Client', r'GuzzleHttp\ClientInterface', r'\GuzzleHttp\ClientInterface'}
+    request_types = {r'GuzzleHttp\Psr7\Request', r'Nyholm\Psr7\Request',
+                     r'Laminas\Diactoros\Request', r'Slim\Psr7\Request'}
     nodes, stack, names, bases, unknown_bases = [], [root], set(), {}, set()
     while stack:
         node = stack.pop()
@@ -2468,6 +2470,12 @@ def _php_http_clients(root, source, external_constants=None):
             match = re.fullmatch(r'use\s+\\?Symfony\\Contracts\\HttpClient\\HttpClientInterface(?:\s+as\s+(\w+))?\s*;', _text(node, source), re.IGNORECASE)
             if match:
                 types.add(match.group(1) or 'HttpClientInterface')
+            match = re.fullmatch(r'use\s+\\?Psr\\Http\\Client\\ClientInterface(?:\s+as\s+(\w+))?\s*;', _text(node, source), re.IGNORECASE)
+            if match:
+                types.add(match.group(1) or 'ClientInterface')
+            match = re.fullmatch(r'use\s+\\?(GuzzleHttp\\Psr7\\Request|Nyholm\\Psr7\\Request|Laminas\\Diactoros\\Request|Slim\\Psr7\\Request)(?:\s+as\s+(\w+))?\s*;', _text(node, source), re.IGNORECASE)
+            if match:
+                request_types.add(match.group(2) or match.group(1))
     for node in nodes:
         if node.type == 'simple_parameter':
             typ, name = node.child_by_field_name('type'), node.child_by_field_name('name')
@@ -2504,7 +2512,8 @@ def _php_http_clients(root, source, external_constants=None):
                     bases[client_name] = _resolve_url(base_value, source, {}, constants=external_constants)[0]
                     if bases[client_name] is None:
                         unknown_bases.add(client_name)
-    return {'php_clients': names, 'php_client_bases': bases, 'php_unknown_bases': unknown_bases}
+    return {'php_clients': names, 'php_client_bases': bases, 'php_unknown_bases': unknown_bases,
+            'php_request_types': request_types}
 
 
 def _rust_http_clients(root, source):
@@ -2878,7 +2887,7 @@ def _extended_client(node, source, language, bindings, external_constants=None):
         arg = args.named_children[0] if args and args.named_children else None
     elif language == 'php' and node.type == 'member_call_expression':
         receiver, verb = _text(node.child_by_field_name('object'), source), _text(node.child_by_field_name('name'), source)
-        if receiver not in (bindings or {}).get('php_clients', set()) or verb.lower() not in {'get', 'post', 'put', 'patch', 'delete', 'head', 'request'}:
+        if receiver not in (bindings or {}).get('php_clients', set()) or verb.lower() not in {'get', 'post', 'put', 'patch', 'delete', 'head', 'request', 'sendrequest'}:
             return None
         args = node.child_by_field_name('arguments')
         values = args.named_children if args else []
@@ -2893,6 +2902,24 @@ def _extended_client(node, source, language, bindings, external_constants=None):
             method = verb.upper()
         arg = values[index] if len(values) > index else None
         name = receiver + '->' + verb
+        if verb.lower() == 'sendrequest':
+            request = arg.named_children[0] if arg and arg.type == 'argument' and arg.named_children else arg
+            if request is None or request.type != 'object_creation_expression' or not request.named_children:
+                return {'reason': 'dynamic or unsupported URL'}
+            if _text(request.named_children[0], source) not in (bindings or {}).get('php_request_types', set()):
+                return {'reason': 'dynamic or unsupported URL'}
+            request_args = next((child for child in request.named_children if child.type == 'arguments'), None)
+            request_values = request_args.named_children if request_args else []
+            request_values = [value.named_children[0] if value.type == 'argument' and value.named_children else value
+                              for value in request_values]
+            method_value = _literal(request_values[0], source) if request_values else None
+            if method_value is None or method_value.upper() not in _METHODS:
+                return {'reason': 'dynamic or unsupported method'}
+            method = method_value.upper()
+            arg = request_values[1] if len(request_values) > 1 else None
+            if arg is None:
+                return {'reason': 'dynamic or unsupported URL'}
+            name = receiver + '->sendRequest'
         client_base = (bindings or {}).get('php_client_bases', {}).get(receiver)
         unknown_client_base = receiver in (bindings or {}).get('php_unknown_bases', set())
     elif language == 'java' and node.type == 'method_invocation':
@@ -5131,7 +5158,7 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
         # These grammars cannot yield our supported patterns without the
         # corresponding marker. Avoid parsing unrelated large source trees.
         markers = {'c': b'curl_easy_setopt', 'cpp': (b'curl_easy_setopt', b'httplib', b'cpr::'), 'rust': (b'reqwest', b'ureq', b'surf::', b'isahc::'),
-                   'php': (b'Http', b'GuzzleHttp'), 'csharp': (b'HttpClient', b'RestClient', b'RestRequest'), 'java': (b'HttpRequest', b'RestTemplate', b'WebClient', b'RestClient', b'FeignClient', b'retrofit', b'HttpExchange', b'web.service.annotation', b'OkHttpClient', b'okhttp3', b'org.apache.http', b'org.apache.hc'),
+                   'php': (b'Http', b'GuzzleHttp', b'Psr\\Http\\Client'), 'csharp': (b'HttpClient', b'RestClient', b'RestRequest'), 'java': (b'HttpRequest', b'RestTemplate', b'WebClient', b'RestClient', b'FeignClient', b'retrofit', b'HttpExchange', b'web.service.annotation', b'OkHttpClient', b'okhttp3', b'org.apache.http', b'org.apache.hc'),
                    'kotlin': (b'io.ktor.client', b'OkHttpClient', b'okhttp3'), 'swift': (b'URLSession', b'Alamofire'),
                    'ruby': (b'Net::HTTP', b'RestClient', b'HTTP.', b'Faraday', b'HTTParty'),
                    'csharp': (b'HttpClient', b'IHttpClientFactory', b'WebClient', b'RestClient', b'RestRequest', b'Flurl.Http', b'Refit', b'RestEase')}

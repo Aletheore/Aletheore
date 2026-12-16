@@ -2755,6 +2755,35 @@ $client->request('GET', 'accounts');
     assert len(result['matches']) == 1
 
 
+def test_php_psr18_send_request_matches_imported_psr7_request(tmp_path):
+    (tmp_path / 'client.php').write_text('''<?php
+use Psr\\Http\\Client\\ClientInterface as ApiClient;
+use GuzzleHttp\\Psr7\\Request as ApiRequest;
+function loadUsers(ApiClient $client) {
+    return $client->sendRequest(new ApiRequest('GET', '/api/users/24'));
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.php', 1),
+    ]})
+    assert len(result['calls']) == 1
+    assert result['calls'][0]['path'] == '/api/users/24'
+    assert len(result['matches']) == 1
+
+
+def test_php_psr18_dynamic_request_remains_unresolved(tmp_path):
+    (tmp_path / 'client.php').write_text('''<?php
+use Psr\\Http\\Client\\ClientInterface;
+use Nyholm\\Psr7\\Request;
+function load(ClientInterface $client, $url) {
+    return $client->sendRequest(new Request('GET', $url));
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': []})
+    assert result['calls'] == []
+    assert [(call['reason']) for call in result['coverage']['unresolved_calls']] == ['dynamic or unsupported URL']
+
+
 def test_swift_imported_urlsession_wrapper_resolves_callsite(tmp_path):
     api = tmp_path / 'Sources' / 'Api'
     app = tmp_path / 'Sources' / 'App'
