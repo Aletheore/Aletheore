@@ -3563,6 +3563,198 @@ def _rust_cross_file_wrappers(repo, source_files, external_constants):
     return calls_by_file, suppressed_offsets, suppressed_sites, unresolved_by_file
 
 
+def _jvm_cross_file_wrappers(repo, source_files, external_constants):
+    """Resolve simple Spring and Ktor URL-forwarding functions through local imports."""
+    paths = {path.relative_to(repo).as_posix(): path for path in source_files
+             if path.suffix.casefold() in {'.java', '.kt', '.kts'}}
+    metadata, source_data, definitions, owners, conflicts = {}, {}, {}, {}, set()
+    suppressed_offsets = {}
+    for rel, path in paths.items():
+        try:
+            data = read_bytes_or_none(path) if path.stat().st_size <= _MAX_BYTES else None
+        except OSError:
+            data = None
+        if data is None:
+            continue
+        language = 'java' if path.suffix.casefold() == '.java' else 'kotlin'
+        grammar = _LANGUAGES[path.suffix.casefold()][1]
+        tree = Parser(grammar).parse(data)
+        if tree.root_node.has_error:
+            continue
+        text = data.decode('utf-8', 'replace')
+        package_match = re.search(r'(?m)^\s*package\s+([A-Za-z_][\w.]*)', text)
+        package = package_match.group(1) if package_match else ''
+        class_name = path.stem
+        metadata[rel] = (language, package, class_name)
+        source_data[rel] = (data, tree)
+        candidates = []
+        if language == 'java':
+            nodes = (n for n in _walk_nodes(tree.root_node) if n.type == 'method_declaration')
+            for node in nodes:
+                name_node = node.child_by_field_name('name')
+                params, body = node.child_by_field_name('parameters'), node.child_by_field_name('body')
+                if name_node is None or params is None or body is None:
+                    continue
+                method_name = _text(name_node, data)
+                http_params = {}
+                for param in params.named_children:
+                    param_name, param_type = param.child_by_field_name('name'), param.child_by_field_name('type')
+                    if param_name is not None and param_type is not None and _text(param_type, data).split('.')[-1] == 'String':
+                        http_params[_text(param_name, data)] = 0
+                if not http_params:
+                    continue
+                calls, pending = [], [body]
+                while pending:
+                    item = pending.pop()
+                    if item is not body and item.type in {'method_declaration', 'lambda_expression'}:
+                        continue
+                    pending.extend(item.named_children)
+                    if item.type != 'method_invocation':
+                        continue
+                    receiver = _text(item.child_by_field_name('object'), data)
+                    method = _text(item.child_by_field_name('name'), data)
+                    verb = {'getForObject': 'GET', 'getForEntity': 'GET', 'postForObject': 'POST',
+                            'postForEntity': 'POST', 'put': 'PUT', 'delete': 'DELETE'}.get(method)
+                    if verb is None:
+                        continue
+                    # A RestTemplate type in the signature anchors this as HTTP.
+                    resttemplate = any(param.child_by_field_name('type') is not None
+                                       and _text(param.child_by_field_name('type'), data).split('.')[-1] == 'RestTemplate'
+                                       and _text(param.child_by_field_name('name'), data) == receiver
+                                       for param in params.named_children)
+                    if not resttemplate:
+                        continue
+                    args = item.child_by_field_name('arguments')
+                    values = args.named_children if args else []
+                    if values and values[0].type == 'identifier' and _text(values[0], data) in http_params:
+                        calls.append((verb, 0, item.start_byte))
+                if len(calls) == 1:
+                    candidates.append((f'{package}.{class_name}.{method_name}'.strip('.'), calls[0]))
+        else:
+            nodes = (n for n in _walk_nodes(tree.root_node) if n.type == 'function_declaration')
+            for node in nodes:
+                name_node = node.child_by_field_name('name')
+                params = next((child for child in node.named_children if child.type == 'function_value_parameters'), None)
+                body = next((child for child in node.named_children if child.type == 'function_body'), None)
+                if name_node is None or params is None or body is None:
+                    continue
+                function_name = _text(name_node, data)
+                http_params = set()
+                client_params = set()
+                for param in params.named_children:
+                    param_name = next((child for child in param.named_children if child.type == 'identifier'), None)
+                    param_type = next((child for child in param.named_children if child.type in {'user_type', 'type_identifier'}), None)
+                    if param_name is None or param_type is None:
+                        continue
+                    type_name = _text(param_type, data).split('.')[-1]
+                    if type_name == 'String':
+                        http_params.add(_text(param_name, data))
+                    elif type_name == 'HttpClient':
+                        client_params.add(_text(param_name, data))
+                if not http_params or not client_params or b'io.ktor.client' not in data:
+                    continue
+                calls, pending = [], [body]
+                while pending:
+                    item = pending.pop()
+                    pending.extend(item.named_children)
+                    if item.type != 'call_expression':
+                        continue
+                    callee_node = item.child_by_field_name('function') or (item.named_children[0] if item.named_children else None)
+                    callee = _text(callee_node, data)
+                    match = re.fullmatch(r'([A-Za-z_]\w*)\.(get|post|put|patch|delete|head|options)', callee)
+                    if not match or match.group(1) not in client_params:
+                        continue
+                    args = item.child_by_field_name('arguments') or next((child for child in item.named_children if child.type == 'value_arguments'), None)
+                    values = args.named_children if args else []
+                    if values and values[0].type == 'value_argument':
+                        value = values[0].named_children[-1] if values[0].named_children else None
+                    else:
+                        value = values[0] if values else None
+                    if value is not None and value.type == 'identifier' and _text(value, data) in http_params:
+                        calls.append((match.group(2).upper(), 0, item.start_byte))
+                if len(calls) == 1:
+                    candidates.append((f'{package}.{function_name}'.strip('.'), calls[0]))
+        for fqn, record in candidates:
+            if fqn in conflicts:
+                continue
+            if fqn in definitions:
+                previous_owner = owners.pop(fqn, None)
+                if previous_owner:
+                    suppressed_offsets.get(previous_owner, set()).discard(definitions[fqn][2])
+                definitions.pop(fqn, None)
+                conflicts.add(fqn)
+                continue
+            definitions[fqn] = record
+            owners[fqn] = rel
+            suppressed_offsets.setdefault(rel, set()).add(record[2])
+
+    calls_by_file, suppressed_sites, unresolved_by_file = {}, {}, {}
+    for rel, (data, tree) in source_data.items():
+        language, package, class_name = metadata[rel]
+        imports = {}
+        if language == 'java':
+            for match in re.finditer(r'(?m)^\s*import\s+(static\s+)?([A-Za-z_][\w.]*)\s*;', data.decode('utf-8', 'replace')):
+                is_static, fqn = match.groups()
+                if is_static:
+                    function = fqn.rsplit('.', 1)[-1]
+                    if fqn in definitions:
+                        imports[function] = (fqn, definitions[fqn])
+                else:
+                    alias = fqn.rsplit('.', 1)[-1]
+                    for target, record in definitions.items():
+                        if target.startswith(fqn + '.'):
+                            method = target[len(fqn) + 1:]
+                            if '.' not in method:
+                                imports[f'{alias}.{method}'] = (target, record)
+        else:
+            for match in re.finditer(r'(?m)^\s*import\s+([A-Za-z_][\w.]*)\s*(?:as\s+(\w+))?', data.decode('utf-8', 'replace')):
+                fqn, alias = match.groups()
+                if fqn in definitions:
+                    imports[alias or fqn.rsplit('.', 1)[-1]] = (fqn, definitions[fqn])
+        if not imports:
+            continue
+        out, unresolved, suppressed = [], [], set()
+        for node in _walk_nodes(tree.root_node):
+            if language == 'java' and node.type == 'method_invocation':
+                function = _text(node.child_by_field_name('name'), data)
+                receiver = _text(node.child_by_field_name('object'), data)
+                key = f'{receiver}.{function}' if receiver else function
+                args = node.child_by_field_name('arguments')
+            elif language == 'kotlin' and node.type == 'call_expression':
+                function_node = node.child_by_field_name('function') or (node.named_children[0] if node.named_children else None)
+                function = _text(function_node, data)
+                key = function
+                args = node.child_by_field_name('arguments') or next((child for child in node.named_children if child.type == 'value_arguments'), None)
+            else:
+                continue
+            if key not in imports:
+                continue
+            fqn, (method, arg_index, _) = imports[key]
+            values = args.named_children if args else []
+            value = values[arg_index] if len(values) > arg_index else None
+            if language == 'kotlin' and value is not None and value.type == 'value_argument':
+                value = value.named_children[-1] if value.named_children else None
+            line, column = node.start_point.row + 1, node.start_point.column + 1
+            suppressed.add((rel, line, column))
+            raw, _ = _resolve_url(value, data, {}, constants=external_constants.get(rel, {}))
+            location = _normalise_url(raw, True)
+            if 'reason' in location:
+                unresolved.append({'file': rel, 'line': line, 'column': column,
+                                   'reason': 'dynamic or unsupported URL', 'client': f'{key} (local HTTP wrapper)'})
+                continue
+            out.append({'method': method, 'path': location['path'], 'client': f'{key} (local HTTP wrapper)',
+                        'file': rel, 'line': line, 'column': column, 'symbol': None,
+                        'evidence_type': 'static', 'source': 'tree-sitter', 'confidence': 'inferred',
+                        'note': 'local JVM HTTP wrapper and call-site URL are statically matched'})
+        if out:
+            calls_by_file[rel] = out
+        if unresolved:
+            unresolved_by_file[rel] = unresolved
+        if suppressed:
+            suppressed_sites[rel] = suppressed
+    return calls_by_file, suppressed_offsets, suppressed_sites, unresolved_by_file
+
+
 def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
     calls, websocket_calls, skipped, exclusions, unresolved = [], [], [], {}, []
     source_files = list(_iter_source_files(repo_path, ignored_paths))
@@ -3574,6 +3766,8 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
     cross_go_calls, cross_go_suppressed, cross_go_suppressed_sites, cross_go_unresolved = _go_cross_file_wrappers(
         repo_path, source_files, cross_file_constants)
     cross_rust_calls, cross_rust_suppressed, cross_rust_suppressed_sites, cross_rust_unresolved = _rust_cross_file_wrappers(
+        repo_path, source_files, cross_file_constants)
+    cross_jvm_calls, cross_jvm_suppressed, cross_jvm_suppressed_sites, cross_jvm_unresolved = _jvm_cross_file_wrappers(
         repo_path, source_files, cross_file_constants)
     for path in source_files:
         entry = _LANGUAGES.get(path.suffix)
@@ -3598,6 +3792,8 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
         unresolved.extend(cross_go_unresolved.get(rel, ()))
         calls.extend(cross_rust_calls.get(rel, ()))
         unresolved.extend(cross_rust_unresolved.get(rel, ()))
+        calls.extend(cross_jvm_calls.get(rel, ()))
+        unresolved.extend(cross_jvm_unresolved.get(rel, ()))
         if path.suffix.lower() != '.html' and (entry is not None or text_language is not None):
             websocket_calls.extend(_extract_websocket_calls(source, rel))
         if text_language is not None and entry is None:
@@ -3663,9 +3859,15 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
                 line = source.count(b'\n', 0, offset) + 1
                 line_start = source.rfind(b'\n', 0, offset) + 1
                 suppressed_wrapper_sites.add((rel, line, offset - line_start + 1))
+        if language in {'java', 'kotlin'}:
+            for offset in cross_jvm_suppressed.get(rel, set()):
+                line = source.count(b'\n', 0, offset) + 1
+                line_start = source.rfind(b'\n', 0, offset) + 1
+                suppressed_wrapper_sites.add((rel, line, offset - line_start + 1))
         suppressed_wrapper_sites.update(cross_js_suppressed_sites.get(rel, set()))
         suppressed_wrapper_sites.update(cross_go_suppressed_sites.get(rel, set()))
         suppressed_wrapper_sites.update(cross_rust_suppressed_sites.get(rel, set()))
+        suppressed_wrapper_sites.update(cross_jvm_suppressed_sites.get(rel, set()))
         stack = [] if is_component else [tree.root_node]
         while stack:
             node = stack.pop()
@@ -3677,6 +3879,8 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
             if language == 'go' and node.start_byte in cross_go_suppressed.get(rel, set()):
                 continue
             if language == 'rust' and node.start_byte in cross_rust_suppressed.get(rel, set()):
+                continue
+            if language in {'java', 'kotlin'} and node.start_byte in cross_jvm_suppressed.get(rel, set()):
                 continue
             if language == 'python' and (rel, node.start_point.row + 1, node.start_point.column + 1) in suppressed_wrapper_sites:
                 continue

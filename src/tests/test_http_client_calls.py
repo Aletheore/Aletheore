@@ -2081,6 +2081,68 @@ async fn main() { fetch_path(configured_path).await; }
     ]
 
 
+def test_java_imported_resttemplate_wrapper_resolves_static_callsite(tmp_path):
+    (tmp_path / 'Api.java').write_text('''package api;
+import org.springframework.web.client.RestTemplate;
+public class Api {
+  public static Object load(String path, RestTemplate client) {
+    return client.getForObject(path, Object.class);
+  }
+}
+''')
+    (tmp_path / 'App.java').write_text('''package app;
+import static api.Api.load;
+import org.springframework.web.client.RestTemplate;
+class App {
+  void run(RestTemplate client) { load("/api/users/18", client); }
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert any(call['method'] == 'GET' and call['path'] == '/api/users/18' and call['file'] == 'App.java'
+               for call in result['calls'])
+    assert len(result['matches']) == 1
+    assert result['coverage']['unresolved_calls'] == []
+
+
+def test_kotlin_imported_ktor_wrapper_resolves_static_callsite(tmp_path):
+    (tmp_path / 'Api.kt').write_text('''package api
+import io.ktor.client.HttpClient
+import io.ktor.client.request.get
+suspend fun loadPath(path: String, client: HttpClient) { client.get(path) }
+''')
+    (tmp_path / 'App.kt').write_text('''package app
+import api.loadPath
+import io.ktor.client.HttpClient
+suspend fun run(client: HttpClient) { loadPath("/api/users/19", client) }
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert any(call['method'] == 'GET' and call['path'] == '/api/users/19' and call['file'] == 'App.kt'
+               for call in result['calls'])
+    assert len(result['matches']) == 1
+    assert result['coverage']['unresolved_calls'] == []
+
+
+def test_kotlin_imported_ktor_wrapper_retains_dynamic_callsite_as_unresolved(tmp_path):
+    (tmp_path / 'Api.kt').write_text('''package api
+import io.ktor.client.HttpClient
+import io.ktor.client.request.get
+suspend fun loadPath(path: String, client: HttpClient) { client.get(path) }
+''')
+    (tmp_path / 'App.kt').write_text('''package app
+import api.loadPath
+import io.ktor.client.HttpClient
+suspend fun run(path: String, client: HttpClient) { loadPath(path, client) }
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': []})
+    assert result['calls'] == []
+    assert [(item['file'], item['reason']) for item in result['coverage']['unresolved_calls']] == [
+        ('App.kt', 'dynamic or unsupported URL')]
+
+
 def test_environment_url_examples_resolve_across_python_typescript_and_go(tmp_path):
     (tmp_path / '.env.example').write_text('API_BASE_URL=https://private.example/api\n')
     (tmp_path / 'client.ts').write_text('fetch(`${process.env.API_BASE_URL}/users/7`);\n')
