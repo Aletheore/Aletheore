@@ -2612,7 +2612,8 @@ def test_server_instructions_tell_agents_to_search_hallbook_before_specialist_ta
 # aletheore_runtime_error (stack trace to symbols) adds one more, 49 in all: 28,469 characters measured; its `commit` argument adds 146: 28,615.
 # aletheore_change_impact (callers, endpoints and tests a change reaches) adds one more, 50 in all: 29,214 characters measured.
 # aletheore_http_clients adds the paged HTTP evidence query, 51 in all: 29,447 measured.
-FULL_PROFILE_DEFINITION_CHAR_BUDGET = 29_500
+# The environment-variables and http-clients targets are now described: 29,541 plus the longest wording change.
+FULL_PROFILE_DEFINITION_CHAR_BUDGET = 29_650
 
 
 async def _full_profile_tools(tmp_path):
