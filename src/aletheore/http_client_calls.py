@@ -2076,7 +2076,24 @@ def _extended_client(node, source, language, bindings, external_constants=None):
                 return {'reason': 'dynamic or unsupported URL'}
             url_values = next((child for child in url_calls[0].named_children if child.type == 'value_arguments'), None)
             url_args = url_values.named_children if url_values else []
-            arg = url_args[0].named_children[-1] if url_args and url_args[0].named_children else url_args[0] if url_args else None
+            if url_args:
+                arg = url_args[0].named_children[-1] if url_args[0].named_children else url_args[0]
+            else:
+                builder = next((item for item in _walk_nodes(url_calls[0]) if item.type == 'lambda_literal'), None)
+                if builder is None:
+                    return {'reason': 'dynamic or unsupported URL'}
+                path_values = []
+                for item in _walk_nodes(builder):
+                    if item.type == 'assignment' and _text(item.child_by_field_name('left'), source) in {'encodedPath', 'path'}:
+                        value, _ = _resolve_url(item.child_by_field_name('right'), source, {}, constants=external_constants)
+                        if value is None:
+                            return {'reason': 'dynamic or unsupported URL'}
+                        path_values.append(value)
+                if len(path_values) != 1:
+                    return {'reason': 'dynamic or unsupported URL'}
+                raw, _ = path_values[0], True
+                location = _normalise_url(raw, True)
+                return location if 'reason' in location else {'method': method, 'client': name, **location}
         raw, _ = _resolve_url(arg, source, {}, constants=external_constants)
         if raw is None:
             raw = _literal(arg, source)

@@ -471,6 +471,29 @@ class Client(private val client: HttpClient) {
     assert 'private.example' not in str(result)
 
 
+def test_ktor_url_builder_encoded_path_matches_route(tmp_path):
+    (tmp_path / 'Client.kt').write_text('''import io.ktor.client.*
+import io.ktor.client.request.*
+class Client(private val client: HttpClient) {
+  suspend fun load(id: Int) {
+    client.get {
+      url {
+        protocol = URLProtocol.HTTPS
+        host = "private.example"
+        encodedPath = "/api/users/$id"
+      }
+    }
+  }
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [('GET', '/api/users/{param}')]
+    assert [(link['method'], link['endpoint_path']) for link in result['matches']] == [('GET', '/api/users/{id}')]
+    assert 'private.example' not in str(result)
+
+
 def test_go_configuration_accessor_resolves_structured_url_setting(tmp_path):
     (tmp_path / 'application.yaml').write_text('apiBaseUrl: "https://private.example/api"\n')
     (tmp_path / 'client.go').write_text('''package client
