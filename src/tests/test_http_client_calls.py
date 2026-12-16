@@ -1968,6 +1968,41 @@ func load() { AF.request(ApiA.API_BASE_URL) }
     assert 'private-a.example' not in str(result) and 'private-b.example' not in str(result)
 
 
+def test_typescript_imported_http_wrapper_resolves_callsite_and_suppresses_helper_body(tmp_path):
+    (tmp_path / 'client_lib.ts').write_text('''import axios from "axios";
+export function getPath(path: string) {
+  return axios.get(path);
+}
+''')
+    (tmp_path / 'app.ts').write_text('''import { getPath as load } from "./client_lib";
+load("/api/users/15");
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert [(call['method'], call['path'], call['file'], call['line']) for call in result['calls']] == [
+        ('GET', '/api/users/15', 'app.ts', 2),
+    ]
+    assert len(result['matches']) == 1
+    assert result['coverage']['unresolved_calls'] == []
+
+
+def test_typescript_imported_http_wrapper_retains_dynamic_callsite_evidence(tmp_path):
+    (tmp_path / 'client_lib.ts').write_text('''import axios from "axios";
+export function getPath(path: string) { return axios.get(path); }
+''')
+    (tmp_path / 'app.ts').write_text('''import { getPath } from "./client_lib";
+getPath(configuredPath);
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert result['calls'] == []
+    assert [(item['file'], item['reason']) for item in result['coverage']['unresolved_calls']] == [
+        ('app.ts', 'dynamic or unsupported URL'),
+    ]
+
+
 def test_environment_url_examples_resolve_across_python_typescript_and_go(tmp_path):
     (tmp_path / '.env.example').write_text('API_BASE_URL=https://private.example/api\n')
     (tmp_path / 'client.ts').write_text('fetch(`${process.env.API_BASE_URL}/users/7`);\n')
