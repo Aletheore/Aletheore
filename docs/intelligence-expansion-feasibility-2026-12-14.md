@@ -257,8 +257,9 @@ evidence, and helper-body candidates are suppressed to avoid duplicates. PHP nam
 resolve when functions forward URL parameters through typed Guzzle or Symfony clients. SwiftPM module imports resolve
 URLSession `data(from:)` wrappers that construct a URL from the forwarded string parameter. C# RestEase declarative
 interfaces are recognized alongside Refit, and typed .NET `HttpClient` calls include the `System.Net.Http.Json`
-extension methods. These are static candidates: arbitrary wrapper chains and runtime URL or service identity still
-require evidence the source does not provide.
+extension methods. Imported C# static helpers that forward a URL to a typed `HttpClient` method resolve at the call
+site; dynamic values remain unresolved. These are static candidates: arbitrary wrapper chains and runtime URL or
+service identity still require evidence the source does not provide.
 
 ## Evidence model (agree with the paste, extend what exists)
 
