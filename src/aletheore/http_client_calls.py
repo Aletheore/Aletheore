@@ -2454,9 +2454,9 @@ def _csharp_declarative_request(node, source):
     return results or None
 
 
-def _php_http_clients(root, source):
+def _php_http_clients(root, source, external_constants=None):
     types = {r'GuzzleHttp\Client', r'\GuzzleHttp\Client', r'GuzzleHttp\ClientInterface', r'\GuzzleHttp\ClientInterface'}
-    nodes, stack, names = [], [root], set()
+    nodes, stack, names, bases, unknown_bases = [], [root], set(), {}, set()
     while stack:
         node = stack.pop()
         stack.extend(node.named_children)
@@ -2475,10 +2475,36 @@ def _php_http_clients(root, source):
                 names.add(_text(name, source))
         elif node.type == 'assignment_expression':
             name, value = node.child_by_field_name('left'), node.child_by_field_name('right')
-            if name and name.type == 'variable_name' and value and value.type == 'object_creation_expression' and value.named_children:
-                if _text(value.named_children[0], source) in types:
-                    names.add(_text(name, source))
-    return names
+            if not name or name.type != 'variable_name' or value is None:
+                continue
+            client_name = _text(name, source)
+            if value.type == 'object_creation_expression' and value.named_children and _text(value.named_children[0], source) in types:
+                names.add(client_name)
+                args = next((child for child in value.named_children if child.type == 'arguments'), None)
+                options = args.named_children[0].named_children[0] if args and args.named_children and args.named_children[0].named_children else None
+                base_value = None
+                if options and options.type == 'array_creation_expression':
+                    for option in options.named_children:
+                        if option.type != 'array_element_initializer' or len(option.named_children) < 2:
+                            continue
+                        key, candidate = option.named_children[0], option.named_children[-1]
+                        if _literal(key, source) == 'base_uri':
+                            base_value = candidate
+                            break
+                if base_value is not None:
+                    bases[client_name] = _resolve_url(base_value, source, {}, constants=external_constants)[0]
+                    if bases[client_name] is None:
+                        unknown_bases.add(client_name)
+            elif value.type == 'scoped_call_expression' and _text(value.child_by_field_name('name'), source) == 'createForBaseUri':
+                scope = _text(value.child_by_field_name('scope'), source).rsplit('\\', 1)[-1]
+                if scope == 'HttpClient':
+                    names.add(client_name)
+                    args = value.child_by_field_name('arguments')
+                    base_value = args.named_children[0].named_children[-1] if args and args.named_children and args.named_children[0].named_children else None
+                    bases[client_name] = _resolve_url(base_value, source, {}, constants=external_constants)[0]
+                    if bases[client_name] is None:
+                        unknown_bases.add(client_name)
+    return {'php_clients': names, 'php_client_bases': bases, 'php_unknown_bases': unknown_bases}
 
 
 def _rust_http_clients(root, source):
@@ -2852,7 +2878,7 @@ def _extended_client(node, source, language, bindings, external_constants=None):
         arg = args.named_children[0] if args and args.named_children else None
     elif language == 'php' and node.type == 'member_call_expression':
         receiver, verb = _text(node.child_by_field_name('object'), source), _text(node.child_by_field_name('name'), source)
-        if receiver not in (bindings or set()) or verb.lower() not in {'get', 'post', 'put', 'patch', 'delete', 'head', 'request'}:
+        if receiver not in (bindings or {}).get('php_clients', set()) or verb.lower() not in {'get', 'post', 'put', 'patch', 'delete', 'head', 'request'}:
             return None
         args = node.child_by_field_name('arguments')
         values = args.named_children if args else []
@@ -2867,6 +2893,8 @@ def _extended_client(node, source, language, bindings, external_constants=None):
             method = verb.upper()
         arg = values[index] if len(values) > index else None
         name = receiver + '->' + verb
+        client_base = (bindings or {}).get('php_client_bases', {}).get(receiver)
+        unknown_client_base = receiver in (bindings or {}).get('php_unknown_bases', set())
     elif language == 'java' and node.type == 'method_invocation':
         okhttp = _java_okhttp_call(node, source, bindings)
         if okhttp is not None:
@@ -3232,7 +3260,7 @@ def _extended_client(node, source, language, bindings, external_constants=None):
     if unknown_client_base and raw is not None and not re.match(r'^(?:[A-Za-z][A-Za-z0-9+.-]*:|//)', raw):
         return {'reason': 'dynamic or unsupported URL'}
     if raw is not None and client_base and not re.match(r'^(?:[A-Za-z][A-Za-z0-9+.-]*:|//)', raw):
-        if language in {'java', 'ruby'}:
+        if language in {'java', 'ruby', 'php'}:
             raw = client_base.rstrip('/') + '/' + raw.lstrip('/')
         else:
             raw = urljoin(client_base, raw)
@@ -3240,8 +3268,10 @@ def _extended_client(node, source, language, bindings, external_constants=None):
     if 'reason' in location:
         return location
     if client_base:
-        if language in {'java', 'ruby'}:
+        if language in {'java', 'ruby', 'php'}:
             location['note'] = 'configured client base URL is statically inferred; runtime binding is not verified'
+            if language == 'php':
+                location['note'] = 'configured PHP client base URL is statically inferred; runtime binding is not verified'
         else:
             location['note'] = 'configured HttpClient BaseAddress is statically inferred; runtime binding is not verified'
     elif location.get('note') != 'absolute URL origin not verified':
@@ -5114,7 +5144,7 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
             skipped.append({'path': rel, 'reason': 'component template expressions not analyzed'})
         elif tree.root_node.has_error:
             skipped.append({'path': rel, 'reason': 'parse errors; partial results'})
-        bindings = None if is_component else _client_bindings(tree.root_node, source, external_constants) if language in {'javascript', 'typescript'} else _go_bindings(tree.root_node, source, external_constants) if language == 'go' else _python_clients(tree.root_node, source, external_constants) if language == 'python' else _csharp_clients(tree.root_node, source, external_constants) if language == 'csharp' else _java_http_clients(tree.root_node, source, external_constants) if language == 'java' else _kotlin_okhttp_clients(tree.root_node, source, external_constants) if language == 'kotlin' else _rust_http_clients(tree.root_node, source) if language == 'rust' else _php_http_clients(tree.root_node, source) if language == 'php' else ({'curl': _curl_configured_urls(tree.root_node, source), 'httplib_clients': _cpp_httplib_clients(tree.root_node, source)} if language == 'cpp' else _curl_configured_urls(tree.root_node, source)) if language in {'c', 'cpp'} else _swift_request_calls(tree.root_node, source) if language == 'swift' else _ruby_client_bindings(tree.root_node, source, external_constants) if language == 'ruby' else None
+        bindings = None if is_component else _client_bindings(tree.root_node, source, external_constants) if language in {'javascript', 'typescript'} else _go_bindings(tree.root_node, source, external_constants) if language == 'go' else _python_clients(tree.root_node, source, external_constants) if language == 'python' else _csharp_clients(tree.root_node, source, external_constants) if language == 'csharp' else _java_http_clients(tree.root_node, source, external_constants) if language == 'java' else _kotlin_okhttp_clients(tree.root_node, source, external_constants) if language == 'kotlin' else _rust_http_clients(tree.root_node, source) if language == 'rust' else _php_http_clients(tree.root_node, source, external_constants) if language == 'php' else ({'curl': _curl_configured_urls(tree.root_node, source), 'httplib_clients': _cpp_httplib_clients(tree.root_node, source)} if language == 'cpp' else _curl_configured_urls(tree.root_node, source)) if language in {'c', 'cpp'} else _swift_request_calls(tree.root_node, source) if language == 'swift' else _ruby_client_bindings(tree.root_node, source, external_constants) if language == 'ruby' else None
         wrappers = _js_wrappers(tree.root_node, source, external_constants) if tree is not None and language in {'javascript', 'typescript'} else _python_wrappers(tree.root_node, source, bindings) if tree is not None and language == 'python' else None
         if language == 'python' and wrappers:
             wrappers.update(cross_python_wrappers.get(rel, {}))

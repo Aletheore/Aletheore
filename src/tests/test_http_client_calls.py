@@ -2711,6 +2711,50 @@ function runDynamic($path, $client) { loadApiPath($path, $client); }
                for item in result['coverage']['unresolved_calls'])
 
 
+def test_php_guzzle_configured_base_uri_composes_with_relative_path(tmp_path):
+    (tmp_path / 'client.php').write_text('''<?php
+use GuzzleHttp\\Client;
+$client = new Client(['base_uri' => 'https://api.example.test/v1/']);
+$client->get('users/23');
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/v1/users/{id}', 'api.php', 1),
+    ]})
+    assert len(result['calls']) == 1
+    assert result['calls'][0]['path'] == '/v1/users/23'
+    assert len(result['matches']) == 1
+    assert 'configured PHP client base URL' in result['calls'][0]['note']
+
+
+def test_php_guzzle_base_uri_resolves_example_env_and_keeps_dynamic_value_unresolved(tmp_path):
+    (tmp_path / '.env.example').write_text('API_ORIGIN=https://api.example.test/v1/\n')
+    (tmp_path / 'client.php').write_text('''<?php
+use GuzzleHttp\\Client;
+$client = new Client(['base_uri' => getenv('API_ORIGIN')]);
+$client->get('users');
+$other = new Client(['base_uri' => buildApiUrl()]);
+$other->get('users');
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': []})
+    assert [(call['path'], call['client']) for call in result['calls']] == [('/v1/users', '$client->get')]
+    assert len(result['coverage']['unresolved_calls']) == 1
+    assert result['coverage']['unresolved_calls'][0]['reason'] == 'dynamic or unsupported URL'
+
+
+def test_php_symfony_create_for_base_uri_composes_request_path(tmp_path):
+    (tmp_path / 'client.php').write_text('''<?php
+use Symfony\\Contracts\\HttpClient\\HttpClient;
+$client = HttpClient::createForBaseUri('https://api.example.test/v2');
+$client->request('GET', 'accounts');
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/v2/accounts', 'api.py', 1),
+    ]})
+    assert len(result['calls']) == 1
+    assert result['calls'][0]['path'] == '/v2/accounts'
+    assert len(result['matches']) == 1
+
+
 def test_swift_imported_urlsession_wrapper_resolves_callsite(tmp_path):
     api = tmp_path / 'Sources' / 'Api'
     app = tmp_path / 'Sources' / 'App'

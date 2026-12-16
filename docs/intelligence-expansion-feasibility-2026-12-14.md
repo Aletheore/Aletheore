@@ -255,6 +255,8 @@ statically resolved `url:` base with relative calls; runtime-only bases remain u
 `got.extend({ prefixUrl })` instances compose statically resolved prefixes with relative calls; spreads, computed keys,
 and runtime-only prefixes stay unresolved. Spring `WebClient` and `RestClient` base URL builders and
 `RestTemplateBuilder.rootUri(...)` compose with relative paths when statically resolved; runtime-only bases stay
+unresolved. PHP Guzzle `Client` `base_uri` settings and Symfony `HttpClient::createForBaseUri(...)` compose with
+relative request paths when statically resolved, including unique checked-in environment examples; dynamic bases stay
 unresolved. Go Resty `SetBaseURL` settings compose with relative calls
 when the base is statically resolvable; dynamic bases and paths remain unresolved. Only normalized paths are retained and absolute origins are discarded. Source-embedded GraphQL fragments
 join standalone documents in the uniqueness index, so duplicate names remain unresolved.
