@@ -250,7 +250,6 @@ with dynamic call-site evidence retained. Rust `reqwest` and `ureq` wrappers res
 with dynamic call-site evidence retained. Java Spring `RestTemplate` wrappers and Kotlin Ktor top-level wrappers resolve
 through local imports. Ruby module wrappers that call a recognized Faraday, HTTParty, RestClient, or HTTP method resolve
 through `require_relative`. Static call-site URLs are attributed to the caller; dynamic values stay visible as unresolved
-evidence, and helper-body candidates are suppressed to avoid duplicates. C# RestEase declarative interfaces are
 evidence, and helper-body candidates are suppressed to avoid duplicates. PHP namespaced function imports and aliases
 resolve when functions forward URL parameters through typed Guzzle or Symfony clients. SwiftPM module imports resolve
 URLSession `data(from:)` wrappers that construct a URL from the forwarded string parameter. C# RestEase declarative
