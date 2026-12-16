@@ -300,14 +300,15 @@ requests, including aliases; dynamic bases remain visible as unresolved evidence
 
 Python `urllib.request.Request` objects retain their explicit method when passed to aliased or direct `urlopen` calls.
 Python `urllib3` module aliases and imported `PoolManager`/`ProxyManager` constructors resolve their `request(method, url)` calls; runtime-generated pools or URLs stay outside static matching.
-Objective-C AFNetworking `AFHTTPSessionManager` and `AFHTTPRequestOperationManager` verb calls retain literal methods and paths; dynamic URLs remain unresolved evidence and origins are discarded.
+Objective-C AFNetworking `AFHTTPSessionManager` and `AFHTTPRequestOperationManager` verb calls retain literal methods and paths; dynamic URL components are represented as inferred path parameters when a static path anchor remains, and origins are discarded.
 R `httr2` request pipelines resolve literal URLs and statically chained `req_method` values through `req_perform`; computed URL arguments remain unresolved.
 Clojure `clj-http`, Hato, and Aleph qualified verb calls resolve literal URLs through the text adapter, with origins discarded.
-Perl LWP::UserAgent, HTTP::Tiny, and Mojo::UserAgent constructor-to-verb chains resolve static URLs; dynamic targets remain unresolved.
+Perl LWP::UserAgent, HTTP::Tiny, and Mojo::UserAgent constructor-to-verb chains resolve static URLs and statically anchored concatenations; unknown components remain inferred path parameters.
 Lua OpenResty `resty.http` clients resolve `request_uri` URLs and literal `method` options only after a matching module/client binding; computed targets remain unresolved.
 All 16 text-adapted language families (Perl, Crystal, Nim, Julia, R, Haskell, OCaml, Erlang, Clojure, Lua, Zig, Objective-C, Pascal, Ada, Visual Basic, and Prolog) resolve recognized unique environment accessor aliases from checked-in example files; conflicting or runtime-only values remain unresolved.
 Tree-sitter HTTP client adapters also resolve checked-in environment URL values through recognized accessors in JavaScript, TypeScript, Python, Go, Ruby, Rust, PHP, C#, Java, Kotlin, Swift, C, and C++.
-Text client adapters statically compose checked-in environment bases with literal suffixes using each tested language's common string operators or builder form; computed parts and ambiguous settings stay unresolved.
+All 16 text-adapted language families preserve statically anchored path segments through a representative language-specific interpolation, formatting, builder, or concatenation form; dynamic components become inferred path parameters and remain candidates because they can contain slashes at runtime. A 16-language regression matrix covers these forms. Unsupported expressions, unanchored dynamic bases, and ambiguous settings remain unresolved.
+Text client adapters also statically compose checked-in environment bases with literal suffixes using each tested language's common string operators or builder form; ambiguous settings stay unresolved.
 Direct nested environment expressions are also resolved for common R `paste0`, Perl concatenation, Lua concatenation, and Clojure `str` request arguments; unknown expression terms remain unresolved.
 Same-file helpers and directly imported same-repository Python helpers with one direct `requests` or `httpx` call resolve
 literal or statically resolved positional URLs at their call sites, including typed positional parameters and imported

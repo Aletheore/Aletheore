@@ -284,6 +284,8 @@ def _text_http_calls(source: bytes, rel: str, language: str, constants=None) -> 
             raw_url = match.group(3)
             if raw_url is None and match.group(4) is not None:
                 raw_url = _text_environment_alias(match.group(4), text, constants)
+                if raw_url is None:
+                    raw_url = _text_dynamic_url_alias(match.group(4), text, constants, language)
             line = text.count('\n', 0, match.start()) + 1
             column = match.start() - text.rfind('\n', 0, match.start())
             if raw_url is None:
@@ -349,13 +351,24 @@ def _text_http_calls(source: bytes, rel: str, language: str, constants=None) -> 
                 if not assignments:
                     raw_path = ((constants or {}).get(raw_path)
                                 or _text_environment_alias(raw_path, text, constants))
+                    if raw_path is None and language == 'prolog':
+                        concat = re.search(
+                            rf'''\bstring_concat\s*\(\s*(['"])([^'"\\\r\n]+)\1\s*,\s*([A-Za-z_]\w*)\s*,\s*{name}\s*\)''',
+                            text, re.I)
+                        if concat:
+                            raw_path = concat.group(2) + '{param}'
                     if raw_path is None:
                         raw_path = None
                 elif len(assignments) == 1 and len(values) == 1:
                     raw_path = values[0].group(2)
+                    raw_path = _text_dynamic_url_template_expression(
+                        raw_path, text, constants, language, literal_content=True)
                 elif len(assignments) == 1:
                     assigned_expression = _text_assignment_expression(text, assignments[0].end())
                     raw_path = _text_configured_url_expression(assigned_expression, text, constants)
+                    if raw_path is None:
+                        raw_path = _text_dynamic_url_template_expression(
+                            assigned_expression, text, constants, language)
                 else:
                     raw_path = None
                 if raw_path is None:
@@ -1104,6 +1117,21 @@ def _text_environment_alias(name, source, constants):
     return _text_configured_url_expression(expression, source, constants)
 
 
+def _text_dynamic_url_alias(name, source, constants, language):
+    """Resolve a unique local URL alias when dynamic pieces have a static path anchor."""
+    variable = re.escape(name.lstrip('$'))
+    declaration = re.compile(rf'''(?m)^[^\n;]*\b{variable}\s*(?:<-|:=|=(?!=))''')
+    assignments = list(declaration.finditer(source))
+    if len(assignments) != 1:
+        return None
+    expression = _text_assignment_expression(source, assignments[0].end())
+    literal = re.fullmatch(r'''@?(['"])(.*?)\1''', expression, re.S)
+    if literal:
+        return _text_dynamic_url_template_expression(
+            expression, source, constants, language)
+    return _text_dynamic_url_template_expression(expression, source, constants, language)
+
+
 def _split_text_url_expression(expression):
     """Split a small concatenation expression without splitting inside literals or calls."""
     parts, start, index, depth, quote, escaped = [], 0, 0, 0, None, False
@@ -1248,6 +1276,83 @@ def _text_configured_url_expression(expression, source, constants):
         return None
     result = ''.join(resolved)
     return result if result.startswith('/') or re.match(r'^https?://', result, re.I) else None
+
+
+def _text_dynamic_url_template_expression(expression, source, constants, language, literal_content=False):
+    """Keep anchored path literals and mark dynamic text-adapter values as parameters."""
+    value = expression.strip()
+    if literal_content:
+        content = value
+        quote = '"'
+    else:
+        match = re.fullmatch(r'''@?(['"])(.*?)\1''', value, re.S)
+        content = match.group(2) if match else None
+        quote = match.group(1) if match else None
+    if content is not None:
+        if language in {'perl', 'julia'} and quote == '"':
+            content = re.sub(r'\$(?:\{[^}]+\}|[A-Za-z_]\w*)', '{param}', content)
+            if '{param}' in content:
+                value = content
+                if value.startswith('/'):
+                    return value if value.split('{param}', 1)[0].strip('/') else None
+        if language == 'vb' and value.startswith('$"') and value.endswith('"'):
+            content = re.sub(r'\{[^{}]+\}', '{param}', value[2:-1])
+            if '{param}' in content:
+                return content if content.startswith('/') and content.split('{param}', 1)[0].strip('/') else None
+    configured = _text_configured_url_expression(expression, source, constants)
+    if configured is not None:
+        return configured
+
+    zig_format = re.fullmatch(
+        r'''(?:std\s*\.\s*)?fmt\s*\.\s*allocPrint\s*\(\s*[^,]+,\s*(['"])(.*?)\1\s*,\s*\.\s*\{([\s\S]*)\}\s*\)''',
+        value)
+    if language == 'zig' and zig_format:
+        template = zig_format.group(2)
+        template = re.sub(r'(?<!\{)\{[sdcxXbuo]?(?:\:[^{}]+)?\}(?!\})', '{param}', template)
+        if '{param}' in template and template.startswith('/') and template.split('{param}', 1)[0].strip('/'):
+            return template
+        return None
+
+    wrapper = re.fullmatch(r'(paste0|str)\s*\((.*)\)', value, re.S)
+    clojure_str = re.fullmatch(r'\(\s*str\s+([\s\S]*)\)', value)
+    if clojure_str:
+        terms = _split_text_space_arguments(clojure_str.group(1))
+    elif wrapper:
+        terms = (_split_text_arguments(wrapper.group(2)) if wrapper.group(1) == 'paste0'
+                 else _split_text_space_arguments(wrapper.group(2)))
+    else:
+        append = re.fullmatch(r'\[\s*(.*?)\s+stringByAppendingString\s*:\s*(.*?)\s*\]', value, re.S)
+        if append:
+            terms = [append.group(1), append.group(2)]
+        else:
+            terms = _split_text_url_expression(value)
+    resolved, had_dynamic = [], False
+    for term in terms:
+        term = term.strip()
+        known = _text_configured_url_expression(term, source, constants)
+        if known is not None:
+            resolved.append(known)
+            continue
+        quoted = re.fullmatch(r'''@?(['"])(.*?)\1''', term, re.S)
+        if quoted:
+            content = quoted.group(2)
+            if language in {'perl', 'julia'} and quoted.group(1) == '"':
+                content = re.sub(r'\$(?:\{[^}]+\}|[A-Za-z_]\w*)', '{param}', content)
+            if '{param}' not in content:
+                return None
+            resolved.append(content)
+            had_dynamic = True
+            continue
+        if (re.fullmatch(r'\$?[A-Za-z_][\w!?*-]*(?:(?:->|::|\.)[A-Za-z_]\w*|\[[^\]\n]+\])*', term)
+                or re.fullmatch(r'\$?[A-Za-z_][\w!?*-]*\s*\([^;\n]*\)', term)):
+            resolved.append('{param}')
+            had_dynamic = True
+            continue
+        return None
+    result = ''.join(resolved)
+    if not had_dynamic or not result.startswith('/') or not result.split('{param}', 1)[0].strip('/'):
+        return None
+    return result
 
 
 def _repo_url_constants_and_env(repo: Path, source_files):
