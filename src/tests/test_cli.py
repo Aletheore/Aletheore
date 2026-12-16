@@ -3115,6 +3115,51 @@ def test_status_shows_skill_hub_not_logged_in(monkeypatch):
     assert "hallbook: not logged in" in result.output.lower()
 
 
+def test_status_json_shape_when_logged_in(tmp_path, monkeypatch):
+    import aletheore.credentials as credentials
+
+    creds_path = tmp_path / "creds.json"
+    creds_path.write_text(json.dumps({"aletheore-managed-audit": "real-token", "aletheore-personal": "personal-token"}))
+    monkeypatch.setattr(credentials, "DEFAULT_CREDENTIALS_PATH", creds_path)
+    monkeypatch.delenv("ALETHEORE_API_TOKEN", raising=False)
+    monkeypatch.delenv("ALETHEORE_PERSONAL_TOKEN", raising=False)
+    monkeypatch.setenv("ALETHEORE_CRASH_REPORTING", "0")
+
+    with patch("aletheore.cli._installed_version", return_value="1.2.3"), \
+         patch("aletheore.cli._check_for_update", return_value="update available: 1.2.4"), \
+         patch("aletheore.cli._fetch_whoami", return_value={"account_login": "acme", "plan": "pro"}):
+        result = runner.invoke(app, ["status", "--json"])
+
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output) == {
+        "version": "1.2.3",
+        "update": "update available: 1.2.4",
+        "crash_reporting": {"enabled": False, "env_override": "0"},
+        "managed_audit": {"logged_in": True, "verified": True, "account_login": "acme", "plan": "pro"},
+        "hallbook": {"logged_in": True},
+    }
+    assert "real-token" not in result.output
+    assert "personal-token" not in result.output
+
+
+def test_status_json_when_not_logged_in(monkeypatch):
+    import aletheore.credentials as credentials
+
+    monkeypatch.delenv("ALETHEORE_API_TOKEN", raising=False)
+    monkeypatch.delenv("ALETHEORE_PERSONAL_TOKEN", raising=False)
+    monkeypatch.setattr(credentials, "DEFAULT_CREDENTIALS_PATH", Path("/nonexistent/creds.json"))
+
+    with patch("aletheore.cli._check_for_update", return_value="up to date"), \
+         patch("aletheore.cli._fetch_whoami") as mock_whoami:
+        result = runner.invoke(app, ["status", "--json"])
+
+    mock_whoami.assert_not_called()
+    assert result.exit_code == 0, result.output
+    report = json.loads(result.output)
+    assert report["managed_audit"] == {"logged_in": False, "verified": False, "account_login": None, "plan": None}
+    assert report["hallbook"] == {"logged_in": False}
+
+
 def test_main_query_imports_prints_result(tmp_path):
     repo = tmp_path
     (repo / "app").mkdir()
