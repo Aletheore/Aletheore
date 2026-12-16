@@ -415,6 +415,18 @@ def _resolve_url(node, source, fields, seen=frozenset(), constants=None, depth=0
             b, bi = _resolve_url(right, source, fields, seen, constants, depth + 1)
             if a is not None and b is not None:
                 return a + b, ai or bi
+    if node.type == 'call' and _text(node.child_by_field_name('function'), source) in {'urljoin', 'url.join', 'urllib.parse.urljoin'}:
+        args = node.child_by_field_name('arguments')
+        values = args.named_children if args else []
+        if len(values) >= 2:
+            base_node = values[0].named_children[-1] if values[0].type == 'argument' and values[0].named_children else values[0]
+            path_node = values[1].named_children[-1] if values[1].type == 'argument' and values[1].named_children else values[1]
+            base, _ = _resolve_url(base_node, source, fields, seen, constants, depth + 1)
+            path, _ = _resolve_url(path_node, source, fields, seen, constants, depth + 1)
+            if path is not None and path.startswith('/'):
+                return path, True
+            if base is not None and path is not None:
+                return urljoin(base.rstrip('/') + '/', path), True
     if node.type == 'new_expression' and _text(node.child_by_field_name('constructor'), source).split('.')[-1] == 'URL':
         args = node.child_by_field_name('arguments')
         values = args.named_children if args else []
