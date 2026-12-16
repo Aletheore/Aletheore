@@ -639,7 +639,7 @@ def _repo_url_constants_and_env(repo: Path, source_files):
     """Build bounded URL constants from named imports, unique declarations, and example env files."""
     javascript_suffixes = {'.js', '.jsx', '.mjs', '.cjs', '.ts', '.tsx', '.mts', '.cts'}
     supported = javascript_suffixes | {'.py'} | set(_TEXT_CLIENT_SUFFIXES) | set(_LANGUAGES)
-    contents, declarations, environment_values, structured_values = {}, {}, {}, {}
+    contents, declarations, environment_values, structured_values, qualified_declarations = {}, {}, {}, {}, {}
     for path in source_files:
         suffix = path.suffix.casefold()
         name = path.name.casefold()
@@ -688,9 +688,20 @@ def _repo_url_constants_and_env(repo: Path, source_files):
             if name in values:
                 duplicated.add(name)
             values[name] = value
+        for match in _URL_CONSTANT_LITERAL.finditer(text):
+            name, value = match.group(1), match.group(3)
+            if name not in values and (value.startswith('/') or re.match(r'^https?://', value, re.I) or '/' in value):
+                values[name] = value
         for name in duplicated:
             values.pop(name, None)
         declarations[rel] = values
+        package_match = re.search(r'(?m)^\s*package\s+([A-Za-z_][\w.]*)', text)
+        package = package_match.group(1) if package_match else ''
+        class_name = Path(rel).stem
+        for constant_name, constant_value in values.items():
+            if package:
+                qualified_declarations[f'{package}.{class_name}.{constant_name}'] = constant_value
+                qualified_declarations[f'{package}.{constant_name}'] = constant_value
 
     assignments, literals = {}, {}
     for rel, text in contents.items():
@@ -750,6 +761,16 @@ def _repo_url_constants_and_env(repo: Path, source_files):
                 value = declarations.get(target, {}).get(original)
                 if value is not None:
                     bindings[alias] = value
+        if Path(rel).suffix.casefold() in {'.java', '.kt', '.kts'}:
+            for match in re.finditer(
+                    r'(?m)^\s*import\s+(static\s+)?([A-Za-z_][\w.]*)'
+                    r'(?:\s+as\s+([A-Za-z_][\w]*))?\s*;?', text):
+                is_static, qualified, alias = match.groups()
+                value = qualified_declarations.get(qualified)
+                if value is None and not is_static:
+                    value = qualified_declarations.get(qualified)
+                if value is not None:
+                    bindings[alias or qualified.rsplit('.', 1)[-1]] = value
         result[rel] = bindings
     return result
 

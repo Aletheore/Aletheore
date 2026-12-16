@@ -1749,6 +1749,59 @@ requests.get(BASE + "/users/9")
     assert 'private.example' not in str(result)
 
 
+def test_java_static_url_constant_import_disambiguates_duplicate_names(tmp_path):
+    (tmp_path / 'a' / 'Settings.java').parent.mkdir()
+    (tmp_path / 'a' / 'Settings.java').write_text('''package a;
+public class Settings {
+  public static final String API_BASE_URL = "https://private-a.example/api";
+}
+''')
+    (tmp_path / 'b').mkdir()
+    (tmp_path / 'b' / 'Settings.java').write_text('''package b;
+public class Settings {
+  public static final String API_BASE_URL = "https://private-b.example/other";
+}
+''')
+    (tmp_path / 'Client.java').write_text('''import static a.Settings.API_BASE_URL;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+class Client {
+  void load(HttpClient client) {
+    HttpRequest request = HttpRequest.newBuilder(URI.create(API_BASE_URL + "/users/5")).GET().build();
+    client.send(request, null);
+  }
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert {(call['path'], call['file']) for call in result['calls']} == {('/api/users/5', 'Client.java')}
+    assert result['matches']
+    assert 'private-a.example' not in str(result) and 'private-b.example' not in str(result)
+
+
+def test_kotlin_imported_url_constant_alias_disambiguates_duplicate_names(tmp_path):
+    (tmp_path / 'a').mkdir()
+    (tmp_path / 'a' / 'Settings.kt').write_text('''package a
+const val API_BASE_URL: String = "https://private-a.example/api"
+''')
+    (tmp_path / 'b').mkdir()
+    (tmp_path / 'b' / 'Settings.kt').write_text('''package b
+const val API_BASE_URL: String = "https://private-b.example/other"
+''')
+    (tmp_path / 'Client.kt').write_text('''import a.API_BASE_URL as SERVICE_BASE
+import io.ktor.client.*
+suspend fun load(client: HttpClient) { client.get(SERVICE_BASE + "/users/6") }
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert any(call['path'] == '/api/users/6' and call['file'] == 'Client.kt' for call in result['calls'])
+    assert result['matches']
+    assert 'private-a.example' not in str(result) and 'private-b.example' not in str(result)
+
+
 def test_environment_url_examples_resolve_across_python_typescript_and_go(tmp_path):
     (tmp_path / '.env.example').write_text('API_BASE_URL=https://private.example/api\n')
     (tmp_path / 'client.ts').write_text('fetch(`${process.env.API_BASE_URL}/users/7`);\n')
