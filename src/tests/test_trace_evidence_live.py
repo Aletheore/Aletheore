@@ -306,3 +306,27 @@ def test_a_name_resolving_to_both_families_binds_ipv4(monkeypatch):
     both = [(socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("::1", 0, 0, 0)), (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 0))]
     monkeypatch.setattr(receiver.socket, "getaddrinfo", lambda *a, **k: both)
     assert receiver._family("localhost", 4318) == socket.AF_INET
+
+
+def test_receiver_refuses_a_foreign_host_header_and_oversized_exports():
+    import http.client
+    import json
+    import threading
+
+    from aletheore.trace_evidence import receiver
+
+    buf = receiver.Buffer()
+    server = receiver.make_server("127.0.0.1", 0, buf)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        port = server.server_address[1]
+        c = http.client.HTTPConnection("127.0.0.1", port)
+        c.request("POST", "/v1/traces", b"{}", {"Content-Type": "application/json", "Host": "evil.example"})
+        assert c.getresponse().status == 403
+        spans = [{"traceId": "a" * 32, "spanId": "b" * 16, "name": "s"}] * (receiver.MAX_SPANS_PER_REQUEST + 1)
+        body = json.dumps({"resourceSpans": [{"scopeSpans": [{"spans": spans}]}]}).encode()
+        c = http.client.HTTPConnection("127.0.0.1", port)
+        c.request("POST", "/v1/traces", body, {"Content-Type": "application/json"})
+        assert c.getresponse().status == 413
+    finally:
+        server.shutdown()

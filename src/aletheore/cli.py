@@ -193,7 +193,7 @@ QUERY_KIND_GROUPS: dict[str, list[str]] = {
         "calls",
     ],
     "Security": ["secrets", "vulnerabilities", "licenses", "static-analysis"],
-    "Runtime": ["endpoints", "observed", "database", "infrastructure", "environment-variables", "error-handling"],
+    "Runtime": ["endpoints", "http-clients", "observed", "database", "infrastructure", "environment-variables", "error-handling"],
     "History": ["branch", "ownership", "hotspots", "changes"],
     "Evidence": [
         "evidence-for-symbol",
@@ -452,7 +452,7 @@ _COMMAND_SUMMARIES = [
     ("diff", "compare two evidence snapshots"),
     ("verify", "check a report's file:line citations against a repo's evidence"),
     ("mcp", "run an MCP server so an agent can query a repo directly"),
-    ("mcp-install", "write MCP client config for Claude Code, Cursor, VS Code, Kiro, Opencode, Antigravity, Codex CLI, or Claude Desktop"),
+    ("mcp-install", "write MCP client config for Claude Code, Cursor, VS Code, Kiro, Opencode, Antigravity, Codex CLI, Claude Desktop, or Windsurf"),
     ("dashboard", "a live local web UI over the same evidence"),
     ("healthcheck", "GET-only live check of mapped API endpoints"),
     ("ingest-traces", "map OpenTelemetry trace files onto endpoints and symbols"),
@@ -477,6 +477,11 @@ _PICKER_ONLY_SUMMARIES = [
     ("hallbook", "browse, search and read the licences of the library of vetted agent skills"),
     ("config", "manage local CLI preferences, such as crash reporting"),
     ("skill-hub", "alias for the Hallbook skills command group"),
+    ("ingest-sarif", "import source-to-sink paths from a SARIF 2.1.0 report"),
+    ("query-dataflow", "show imported source-to-sink paths, optionally filtered by file or line"),
+    ("intent", "show blame-linked commit and ADR context for current symbols"),
+    ("messaging", "show statically matched message producer and consumer destinations"),
+    ("service-graph", "map dependencies between already-scanned repositories"),
 ]
 _COMMAND_DESCRIPTIONS = dict(_COMMAND_SUMMARIES + _PICKER_ONLY_SUMMARIES)
 # The picker groups every command above by task, each exactly once.
@@ -485,6 +490,7 @@ _COMMAND_GROUPS = [
         "Scan and explore",
         ["scan", "demo", "index", "query", "locate", "usages", "dependents", "tests-for", "cycles", "diff", "verify", "healthcheck", "ingest-traces", "runtime-error", "impact"],
     ),
+    ("Dataflow, intent and services", ["ingest-sarif", "query-dataflow", "intent", "messaging", "service-graph"]),
     ("Agents and skills", ["mcp", "mcp-install", "audit", "hallbook", "skill-hub", "hook", "tokens", "shield", "council"]),
     ("Dashboard and watch", ["dashboard", "watch", "init"]),
     ("Account", ["login", "logout", "status", "doctor", "config"]),
@@ -691,6 +697,7 @@ def _scan(
     check_joern: bool | None = None,
     edit_gitignore: bool = True,
     progress: Callable[[str], None] | None = None,
+    check_infrastructure: bool | None = None,
     scip_paths: list[Path] | None = None,
     trust_repo_indexes: bool = False,
     scip_auto: bool | None = None,
@@ -713,6 +720,7 @@ def _scan(
     # for a capability that's rarely even installed would be more
     # annoying than useful. Plain opt-in flag only.
     resolved_joern = resolved_static_analysis and bool(check_joern)
+    resolved_infrastructure = resolved_static_analysis and bool(check_infrastructure)
 
     if repo.is_dir():
         # A read-only folder fails here, in a second, instead of after the scan.
@@ -731,7 +739,7 @@ def _scan(
             evidence = _scan_repository_with(
                 repo, resolved_vulnerabilities, resolved_git_history, resolved_licenses, resolved_endpoints, resolved_schema,
                 resolved_static_analysis, resolved_bearer, resolved_joern, progress, edit_gitignore, [*(scip_paths or []), *auto_paths],
-                trust_repo_indexes,
+                trust_repo_indexes, resolved_infrastructure,
             )
     except GitAnalysisError as exc:
         console.print(_markup('[bold red]error:[/bold red] {}', exc))
@@ -782,7 +790,7 @@ def _run_scip_indexers(repo: Path, out_dir: Path, scip_auto: bool | None) -> tup
 
 
 def _scan_repository_with(repo, vulnerabilities, git_history, licenses, endpoints, schema, static_analysis, bearer, joern, progress,
-                          edit_gitignore, scip_paths, trust_repo_indexes=False):
+                          edit_gitignore, scip_paths, trust_repo_indexes=False, infrastructure=False):
     return scan_repository(
         repo,
         check_vulnerabilities=vulnerabilities,
@@ -793,6 +801,7 @@ def _scan_repository_with(repo, vulnerabilities, git_history, licenses, endpoint
         check_static_analysis=static_analysis,
         run_bearer=bearer,
         run_joern=joern,
+        run_infrastructure=infrastructure,
         progress=progress or _make_progress_printer(),
         edit_gitignore=edit_gitignore,
         scip_paths=scip_paths,
@@ -831,6 +840,7 @@ def _audit(
     check_static_analysis: bool | None = None,
     check_bearer: bool | None = None,
     check_joern: bool | None = None,
+    check_infrastructure: bool | None = None,
 ) -> int:
     if forced_agent is not None:
         # Fail before the (slow) scan, not after it: a mistyped or missing agent
@@ -849,6 +859,7 @@ def _audit(
     scan_exit_code, _evidence, evidence_path = _scan(
         repo_path, check_vulnerabilities, scan_git_history, check_licenses, map_endpoints, map_schema,
         check_static_analysis, check_bearer, check_joern,
+        check_infrastructure=check_infrastructure,
     )
     if scan_exit_code != 0:
         return scan_exit_code
@@ -918,6 +929,7 @@ def _managed_audit(
     check_static_analysis: bool | None = None,
     check_bearer: bool | None = None,
     check_joern: bool | None = None,
+    check_infrastructure: bool | None = None,
 ) -> int:
     resolved_token = token or get_api_key(
         "ALETHEORE_API_TOKEN", "aletheore-managed-audit", disclosure=HOSTED_EMBEDDINGS_DISCLOSURE
@@ -936,6 +948,7 @@ def _managed_audit(
         check_static_analysis,
         check_bearer,
         check_joern,
+        check_infrastructure=check_infrastructure,
     )
     if scan_exit_code != 0:
         return scan_exit_code
@@ -1134,6 +1147,8 @@ _QUERY_TARGET_HINTS = {
     "evidence-for-dependency": "an import or package name, e.g. flask",
     "ast-pattern": "a tree-sitter query",
     "observed": "'METHOD /path' (a template or a concrete path), a function name, or FILE:NAME; omit for the whole picture",
+    "environment-variables": "an exact setting name; omit for all settings",
+    "http-clients": "an exact source file or route path; omit for all HTTP evidence",
 }
 
 
@@ -1673,6 +1688,30 @@ def _claude_desktop_config_path() -> Path | None:
     return None
 
 
+def _windsurf_config_path() -> Path | None:
+    """Windsurf's Cascade MCP config, verified against Windsurf's own docs
+    (docs.devin.ai/windsurf/plugins/cascade/mcp#mcp_config-json) - like
+    Claude Desktop, it's a single user-level global file, not scoped under
+    the repo being installed into. Docs specify ~/.config/devin/mcp_config.json
+    (or $XDG_CONFIG_HOME/devin/mcp_config.json) on macOS and Linux, and
+    %APPDATA%/devin/mcp_config.json on Windows; returns None on any other
+    platform or if APPDATA is unset on Windows.
+    """
+    if sys.platform in ("darwin", "linux"):
+        xdg = os.environ.get("XDG_CONFIG_HOME")
+        base = Path(xdg) if xdg else user_home() / ".config"
+        return base / "devin" / "mcp_config.json"
+    if sys.platform == "win32":
+        appdata = os.environ.get("APPDATA")
+        return Path(appdata) / "devin" / "mcp_config.json" if appdata else None
+    return None
+
+
+def _global_mcp_server_name(repo_path: Path) -> str:
+    digest = hashlib.sha256(str(repo_path.resolve()).encode("utf-8")).hexdigest()[:16]
+    return f"aletheore-{repo_path.name}-{digest}"
+
+
 def _claude_desktop_server_name(repo_path: Path) -> str:
     """A key for this repo's entry in Claude Desktop's one global,
     shared-across-every-project config file.
@@ -1686,8 +1725,21 @@ def _claude_desktop_server_name(repo_path: Path) -> str:
     resolved path guarantees uniqueness regardless of basename, same
     convention search_index.py's own per-repo cache key already uses.
     """
-    digest = hashlib.sha256(str(repo_path.resolve()).encode("utf-8")).hexdigest()[:16]
-    return f"aletheore-{repo_path.name}-{digest}"
+    return _global_mcp_server_name(repo_path)
+
+
+_GLOBAL_MCP_CLIENTS: dict[str, tuple[str, Callable[[], Path | None], str]] = {
+    "claude-desktop": (
+        "Claude Desktop",
+        _claude_desktop_config_path,
+        "Claude Desktop is only available on macOS and Windows",
+    ),
+    "windsurf": (
+        "Windsurf",
+        _windsurf_config_path,
+        "Windsurf's MCP config path is only documented for macOS, Linux, and Windows",
+    ),
+}
 
 
 def _config_path_escapes_repo(config_path: Path, repo_path: Path) -> bool:
@@ -1993,8 +2045,8 @@ def _write_toml_mcp_client_config(
 def _mcp_target_path(target: str, repo_path: Path) -> Path | None:
     if target == "codex-cli":
         return repo_path / ".codex" / "config.toml"
-    if target == "claude-desktop":
-        return _claude_desktop_config_path()
+    if target in _GLOBAL_MCP_CLIENTS:
+        return _GLOBAL_MCP_CLIENTS[target][1]()
     return repo_path / _MCP_CLIENT_CONFIGS[target][0]
 
 
@@ -2002,7 +2054,7 @@ def _mcp_install(path: str, targets: list[str], yes: bool = False) -> int:
     from aletheore import ui
 
     repo_path = Path(path).resolve()
-    all_targets = [*_MCP_CLIENT_CONFIGS.keys(), "codex-cli", "claude-desktop"]
+    all_targets = [*_MCP_CLIENT_CONFIGS.keys(), "codex-cli", *_GLOBAL_MCP_CLIENTS.keys()]
     selected = targets or all_targets
     unknown = [target for target in selected if target not in all_targets]
     if unknown:
@@ -2017,7 +2069,7 @@ def _mcp_install(path: str, targets: list[str], yes: bool = False) -> int:
             target_path = _mcp_target_path(target, repo_path)
             if target_path is None:
                 continue
-            suffix = "   (machine-global: shared by every project)" if target == "claude-desktop" else ""
+            suffix = "   (machine-global: shared by every project)" if target in _GLOBAL_MCP_CLIENTS else ""
             console.print(f"  {target_path}{suffix}", markup=False, soft_wrap=True)
         try:
             answer = input("Write these? [y/N] ").strip().lower()
@@ -2045,20 +2097,21 @@ def _mcp_install(path: str, targets: list[str], yes: bool = False) -> int:
                 message, security_skip = _write_toml_mcp_client_config(
                     config_path, "mcp_servers", entry, repo_path=repo_path
                 )
-            elif target == "claude-desktop":
-                config_path = _claude_desktop_config_path()
+            elif target in _GLOBAL_MCP_CLIENTS:
+                _, path_getter, unsupported_reason = _GLOBAL_MCP_CLIENTS[target]
+                config_path = path_getter()
                 if config_path is None:
-                    message, security_skip = "skipped (Claude Desktop is only available on macOS and Windows)", False
+                    message, security_skip = f"skipped ({unsupported_reason})", False
                 else:
                     entry = _stdio_entry(repo_path, include_type=False)
                     # Global file shared across every project on this machine -
                     # unlike every other target's per-repo file, keying this
                     # entry as plain "aletheore" would mean installing for a
                     # second repo silently overwrites the first repo's entry
-                    # under the same key. See _claude_desktop_server_name.
+                    # under the same key. See _global_mcp_server_name.
                     message, security_skip = _write_json_mcp_client_config(
                         config_path, "mcpServers", entry,
-                        server_name=_claude_desktop_server_name(repo_path),
+                        server_name=_global_mcp_server_name(repo_path),
                     )
             else:
                 relative_path, top_level_key, entry_builder = _MCP_CLIENT_CONFIGS[target]
@@ -2074,7 +2127,7 @@ def _mcp_install(path: str, targets: list[str], yes: bool = False) -> int:
         console.print(_markup('[bold green]{}[/bold green]: {}', target, message))
         if message.startswith(("wrote ", "updated ")):
             written.add(target)
-        elif not (target == "claude-desktop" and not targets and _claude_desktop_config_path() is None):
+        elif not (target in _GLOBAL_MCP_CLIENTS and not targets and _GLOBAL_MCP_CLIENTS[target][1]() is None):
             failed.append(target)
 
     if not written:
@@ -2122,10 +2175,11 @@ def _mcp_install(path: str, targets: list[str], yes: bool = False) -> int:
             "Also note: writing .codex/config.toml reformats it - any hand-written comments are not "
             "preserved; the original is kept as config.toml.bak."
         )
-    if "claude-desktop" in written:
-        console.print(
-            _markup('[bold]Claude Desktop:[/bold] wrote a config shared across every project on this machine, keyed as "{}" so installing for a different repo later won\'t overwrite this one. Fully quit and reopen Claude Desktop to pick it up - MCP servers only load at startup.', _claude_desktop_server_name(repo_path))
-        )
+    for target, (display_name, _, _) in _GLOBAL_MCP_CLIENTS.items():
+        if target in written:
+            console.print(
+                _markup('[bold]{}:[/bold] wrote a config shared across every project on this machine, keyed as "{}" so installing for a different repo later won\'t overwrite this one. Fully quit and reopen {} to pick it up - MCP servers only load at startup.', display_name, _global_mcp_server_name(repo_path), display_name)
+            )
     if any_security_skip:
         _stderr_console.print(
             "\n[bold red]error:[/bold red] at least one target was skipped because its config path "
@@ -2392,11 +2446,12 @@ _COMMAND_PROMPTS = {
     "usages": ["Symbol to find usages of"],
     "dependents": ["File to find dependents of"],
     "tests-for": ["File to find candidate tests for"],
+    "ingest-sarif": ["SARIF 2.1.0 report file (run `aletheore scan` first)"],
     "ingest-traces": ["OTLP trace file (JSON or protobuf) or directory (run `aletheore scan` first)"],
     "runtime-error": ["Repository path (run `aletheore scan` first); the stack trace comes from --file or stdin"],
     "impact": ["File, or FILE:SYMBOL, to trace (run `aletheore scan` first); none with --diff"],
 }
-_COMMAND_HELP = ("mcp", "council")
+_COMMAND_HELP = ("mcp", "council", "query-dataflow", "intent", "messaging", "service-graph")
 
 
 def _click_command(path: list[str]):
@@ -2541,12 +2596,12 @@ def _connect_flow(kwargs: dict) -> bool:
     """Pick one coding agent to connect to this folder. True when something ran."""
     from aletheore import ui
 
-    targets = [*_MCP_CLIENT_CONFIGS.keys(), "codex-cli", "claude-desktop"]
+    targets = [*_MCP_CLIENT_CONFIGS.keys(), "codex-cli", *_GLOBAL_MCP_CLIENTS.keys()]
     # Single agents first: Enter on the first row must not fan out to every agent. Claude Desktop keeps one
     # global config outside the folder, so say so.
-    sub = [ui.MenuItem(name, name, "global config, outside this folder" if name == "claude-desktop" else "")
+    sub = [ui.MenuItem(name, name, "global config, outside this folder" if name in _GLOBAL_MCP_CLIENTS else "")
            for name in targets]
-    sub.append(ui.MenuItem("all", "All of them", f"writes config for all {len(targets)} above, including Claude Desktop's global one"))
+    sub.append(ui.MenuItem("all", "All of them", f"writes config for all {len(targets)} above, including machine-global ones"))
     sub.append(ui.MenuItem("back", "Back"))
     choice = ui.choose(sub, console, header=ui.command_header("Connect your coding agent",
                        width=console.width, height=console.height, subtitle=str(Path.cwd())),
@@ -2868,9 +2923,14 @@ def audit(
     check_joern: Optional[bool] = typer.Option(
         None,
         "--check-joern/--no-check-joern",
-        help="include Joern's CFG-based asymmetric-cache-trust query (Go only) in static "
+        help="include Go control-flow checks and HTTP-input-to-command data-flow paths in static "
         "analysis - opt-in, off by default with no prompt: requires Joern installed "
         "separately, and a CPG build is real per-scan JVM/parsing cost",
+    ),
+    check_infrastructure: Optional[bool] = typer.Option(
+        None,
+        "--check-infrastructure/--no-check-infrastructure",
+        help="include deeper local infrastructure policy checks in static analysis (opt-in)",
     ),
 ) -> None:
     path = _resolve_path(path, path_option)
@@ -2894,6 +2954,7 @@ def audit(
                 check_static_analysis,
                 check_bearer,
                 check_joern,
+                check_infrastructure,
             )
         )
     if token is not None:
@@ -2903,6 +2964,7 @@ def audit(
     exit_code = _audit(
         path, agent, check_vulnerabilities, scan_git_history, check_licenses, map_endpoints, map_schema,
         check_static_analysis, check_bearer, check_joern,
+        check_infrastructure,
     )
     if exit_code == 0:
         _stderr_console.print(_free_pr_review_nudge())
@@ -2963,6 +3025,11 @@ def scan(
         "analysis - opt-in, off by default with no prompt: requires Joern installed "
         "separately, and a CPG build is real per-scan JVM/parsing cost",
     ),
+    check_infrastructure: Optional[bool] = typer.Option(
+        None,
+        "--check-infrastructure/--no-check-infrastructure",
+        help="include deeper local infrastructure policy checks in static analysis (opt-in)",
+    ),
     explain_network: bool = typer.Option(
         False, "--explain-network",
         help="show potential network traffic for the resolved scan settings, then exit without scanning",
@@ -3015,7 +3082,9 @@ def scan(
     _workspace_guard(path, yes)
     exit_code, _evidence, _evidence_path = _scan(
         path, check_vulnerabilities, scan_git_history, check_licenses, map_endpoints, map_schema,
-        check_static_analysis, check_bearer, check_joern, scip_paths=[p.resolve() for p in exact_index or []],
+        check_static_analysis, check_bearer, check_joern,
+        check_infrastructure=check_infrastructure,
+        scip_paths=[p.resolve() for p in exact_index or []],
         trust_repo_indexes=bool(exact_edges) or bool(os.environ.get("ALETHEORE_TRUST_REPO_INDEXES")),
         scip_auto=exact_edges,
     )
@@ -3368,14 +3437,18 @@ def cycles(
         [], "--exclude", help="leave out files under a directory with this exact name, or with this exact file name; repeatable"
     ),
     under: list[str] = typer.Option([], "--under", help="only list files below this directory; repeatable"),
+    as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON instead of the text report"),
     path_option: Optional[str] = _PATH_OPTION,
 ) -> None:
-    from aletheore.cycles import cycles_report
+    from aletheore.cycles import cycles_data, cycles_report
 
     repo = Path(_resolve_path(path, path_option)).resolve()
     evidence = _load_evidence_or_exit(repo)
     _warn_unmatched_under(evidence, under)
-    print(cycles_report(evidence, repo, exclude, under))
+    if as_json:
+        typer.echo(json.dumps(cycles_data(evidence, repo, exclude, under), ensure_ascii=False))
+    else:
+        print(cycles_report(evidence, repo, exclude, under))
 
 
 def _print_impact(result: dict) -> None:
@@ -3399,6 +3472,14 @@ def _print_impact(result: dict) -> None:
             seen = f"  [observed: {traffic['spans']} spans]" if traffic.get("observed") else ""
             mapped = "" if endpoint["handler_mapped"] else "  [handler not mapped]"
             print(f"  {endpoint['method']} {endpoint['path']}  {endpoint['file']} {endpoint['handler']}  via {endpoint['via']}{seen}{mapped}")
+    if result.get("http_clients"):
+        print("HTTP client candidates (path matches):")
+        for client in result["http_clients"]:
+            ambiguous = ", ambiguous" if client.get("ambiguous") else ""
+            confidence = client.get("confidence", "matched")
+            note = f"; {client['call_note']}" if client.get("call_note") else ""
+            contract = ", contract" if client.get('evidence_type') == 'contract-candidate' else ""
+            print(f"  {client['method']} {client['literal_path']}  {client['call_file']}:{client['call_line']} -> {client['endpoint_file']}:{client['endpoint_line']} [{confidence}{contract}{ambiguous}{note}]")
     tests = result["tests"]
     if tests["by_call_path"] or tests["candidates"] or tests["untested"]:
         print("tests:")
@@ -3432,6 +3513,72 @@ def _print_impact(result: dict) -> None:
     print("limits:")
     for line in result["limits"]:
         print(f"  - {line}")
+
+
+@app.command(name="service-graph", help="Map HTTP, WebSocket, gRPC, GraphQL, event and declared catalog dependency candidates between already-scanned repositories.")
+def service_graph_command(
+    repositories: list[str] = typer.Argument(..., help="Paths to two or more scanned repositories"),
+    as_json: bool = typer.Option(False, "--json", help="Print machine-readable JSON"),
+) -> None:
+    from aletheore.service_graph import build_service_graph
+    from aletheore.scan_state import scan_state
+
+    if len(repositories) < 2:
+        raise typer.BadParameter("provide at least two scanned repositories")
+    pairs = [(Path(path).resolve(), _load_evidence_or_exit(Path(path).resolve())) for path in repositories]
+    try:
+        result = build_service_graph(pairs, current_states=[scan_state(path) for path, _ in pairs])
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    if as_json:
+        print(json.dumps(result, indent=2))
+        return
+    print(f"{len(result['services'])} repositories, {len(result['candidates'])} cross-repository dependency candidates:")
+    for service in result['services']:
+        if service['freshness'] != 'same_commit_clean':
+            print(f"  note: {service['path']}: scan freshness {service['freshness'].replace('_', ' ')}")
+    for edge in result['candidates']:
+        ambiguous = ' [ambiguous]' if edge['ambiguous'] else ''
+        if edge.get('evidence_type') == 'event-destination-candidate':
+            print(f"  {edge['source_repository']}/{edge.get('source_file')}:{edge.get('source_line')} -> "
+                  f"{edge['target_repository']}/{edge.get('target_file')}:{edge.get('target_line')} "
+                  f"[{edge['broker']} {edge['destination_type']} {edge['destination']}][matched]{ambiguous}")
+            continue
+        if edge.get('evidence_type') == 'catalog-declaration':
+            relation = f" via {edge['api_ref']}" if edge.get('api_ref') else ""
+            print(f"  {edge['source_repository']}/{edge.get('source_catalog_file')} ({edge['source_entity']}) -> "
+                  f"{edge['target_repository']}/{edge.get('target_catalog_file')} ({edge['target_entity']}) "
+                  f"[{edge['relationship']}{relation}]{ambiguous}")
+            continue
+        if edge.get('evidence_type') == 'cross-service-grpc-candidate':
+            print(f"  {edge['source_repository']}/{edge.get('call_file')}:{edge.get('call_line')} -> "
+                  f"{edge['target_repository']}/{edge.get('contract_file')}:{edge.get('contract_line')} "
+                  f"{edge.get('service')} {edge.get('rpc')} [inferred][contract]{ambiguous}")
+            continue
+        if edge.get('evidence_type') == 'cross-service-graphql-candidate':
+            print(f"  {edge['source_repository']}/{edge.get('call_file')}:{edge.get('call_line')} -> "
+                  f"{edge['target_repository']}/{edge.get('contract_file')}:{edge.get('contract_line')} "
+                  f"{edge.get('operation')} {edge.get('field')} [inferred][contract]{ambiguous}")
+            continue
+        if edge.get('evidence_type') == 'cross-service-websocket-candidate':
+            print(f"  {edge['source_repository']}/{edge.get('call_file')}:{edge.get('call_line')} -> "
+                  f"{edge['target_repository']}/{edge.get('endpoint_file')}:{edge.get('endpoint_line')} "
+                  f"WEBSOCKET {edge.get('endpoint_path')} [inferred]{ambiguous}")
+            continue
+        contract = ' [contract]' if edge.get('match_evidence_type') == 'contract-candidate' else ''
+        print(f"  {edge['source_repository']}/{edge['call_file']}:{edge['call_line']} -> "
+              f"{edge['target_repository']}/{edge['endpoint_file']}:{edge['endpoint_line']} "
+              f"{edge['method']} {edge['literal_path']} [inferred]{contract}{ambiguous}")
+    if result['unmatched_calls']:
+        print(f"  {len(result['unmatched_calls'])} call sites without cross-repository candidates (see --json for details)")
+    if result.get('unmatched_grpc_calls'):
+        print(f"  {len(result['unmatched_grpc_calls'])} gRPC call sites without cross-repository candidates (see --json for details)")
+    if result.get('unmatched_graphql_calls'):
+        print(f"  {len(result['unmatched_graphql_calls'])} GraphQL root fields without cross-repository candidates (see --json for details)")
+    if result.get('unmatched_websocket_calls'):
+        print(f"  {len(result['unmatched_websocket_calls'])} WebSocket call sites without cross-repository candidates (see --json for details)")
+    for limit in result['limitations']:
+        print(f"  note: {limit}")
 
 
 @app.command(
@@ -3666,12 +3813,18 @@ def tests_for(
     )
 )
 def usages(
-    symbol: str = typer.Argument(..., help="function or class name exactly as it appears in the scan"),
+    symbol: str = typer.Argument(
+        ..., help="function or class name as it appears in the scan; FILE:NAME or Class.method picks one definition"
+    ),
     path: str = typer.Argument(".", help="repository path"),
     exclude: list[str] = typer.Option(
         [], "--exclude", help="leave out hits under a directory with this exact name, or in this exact file name; repeatable"
     ),
     under: list[str] = typer.Option([], "--under", help="only show hits below this directory; repeatable"),
+    resolved_only: bool = typer.Option(
+        False, "--resolved-only",
+        help="list only the call sites the call graph resolved, not the textual matches (a definition the call graph cannot answer keeps its textual matches)",
+    ),
     as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON instead of the text report"),
     path_option: Optional[str] = _PATH_OPTION,
 ) -> None:
@@ -3684,7 +3837,7 @@ def usages(
         if as_json:
             typer.echo(json.dumps(usages_data(evidence, repo, symbol, exclude, under), ensure_ascii=False))
         else:
-            print(usages_report(evidence, repo, symbol, exclude, under))
+            print(usages_report(evidence, repo, symbol, exclude, under, resolved_only))
     except UsagesError as exc:
         print(f"error: {exc}", file=sys.stderr)
         raise typer.Exit(code=1)
@@ -3710,6 +3863,98 @@ def locate(
     if not matched:
         # Same convention as `usages`: nothing found is a non-zero exit.
         raise typer.Exit(code=1)
+
+
+@app.command(help="import source-to-sink paths from a SARIF 2.1.0 report")
+def ingest_sarif(
+    report: str = typer.Argument(..., help="SARIF report produced by a local analysis tool"),
+    path: str = typer.Option(".", "--path", help="repository the report refers to"),
+) -> None:
+    from aletheore.dataflow_evidence import DataflowError, import_sarif
+
+    repo = Path(path).resolve()
+    try:
+        result = import_sarif(report, repo)
+    except DataflowError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        raise typer.Exit(code=1)
+    typer.echo(json.dumps({"paths_imported": len(result["paths"]), **result["coverage"],
+                           "stored": ".aletheore/dataflow.json"}, ensure_ascii=False))
+
+
+@app.command(help="show imported source-to-sink paths, optionally filtered by file or line")
+def query_dataflow(
+    target: Optional[str] = typer.Argument(None, help="file path or file:line to match"),
+    path: str = typer.Option(".", "--path", help="repository path"),
+    as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON"),
+) -> None:
+    from aletheore.dataflow_evidence import DataflowError, query_dataflow
+
+    try:
+        result = query_dataflow(Path(path).resolve(), target)
+    except DataflowError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        raise typer.Exit(code=1)
+    if as_json:
+        typer.echo(json.dumps(result, ensure_ascii=False))
+        return
+    typer.echo(f"{len(result['paths'])} source-to-sink path(s)")
+    for index, row in enumerate(result["paths"], 1):
+        hops = [row.get("source", {}), *row.get("hops", []), row.get("sink", {})]
+        chain = " -> ".join(f"{hop.get('file')}:{hop.get('line') or '?'}" for hop in hops)
+        typer.echo(f"{index}. {row.get('tool')}:{row.get('rule_id')} {chain}")
+        if row.get("message"):
+            typer.echo(f"   {row['message']}")
+
+
+@app.command(help="show statically matched message producer and consumer destinations")
+def messaging(
+    path: str = typer.Argument(".", help="repository path"),
+    as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON"),
+    path_option: Optional[str] = _PATH_OPTION,
+) -> None:
+    repo = Path(_resolve_path(path, path_option)).resolve()
+    evidence = _load_evidence_or_exit(repo)
+    rows = ((evidence.get("repository") or {}).get("event_messaging") or {})
+    if as_json:
+        typer.echo(json.dumps(rows, ensure_ascii=False))
+        return
+    links = rows.get("links") or []
+    typer.echo(f"{len(links)} statically matched producer/consumer destination(s)")
+    for row in links:
+        typer.echo(f"{row['broker']}:{row['destination']} ({len(row['producers'])} producer(s), {len(row['consumers'])} consumer(s))")
+
+
+@app.command(help="show blame-linked commit and ADR context for current symbols")
+def intent(
+    target: Optional[str] = typer.Argument(None, help="symbol name or file path to filter"),
+    path: str = typer.Option(".", "--path", help="repository path"),
+    as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON"),
+) -> None:
+    evidence = _load_evidence_or_exit(Path(path).resolve())
+    data = ((evidence.get("git") or {}).get("symbol_intent") or
+            {"checked": False, "reason": "symbol intent has not been recorded", "symbols": [], "coverage": {}})
+    if target:
+        needle = target.casefold().replace("\\", "/")
+        symbols = [row for row in data.get("symbols", []) if
+                   needle in row.get("file", "").casefold() or needle in row.get("symbol", "").casefold() or
+                   any(needle in c.get("summary", "").casefold() for c in row.get("commits", [])) or
+                   any(needle in d.get("title", "").casefold() or needle in d.get("id", "").casefold()
+                       for d in row.get("decisions", []))]
+        data = {**data, "symbols": symbols, "query": target}
+    if as_json:
+        typer.echo(json.dumps(data, ensure_ascii=False))
+        return
+    if not data.get("checked"):
+        typer.echo(data.get("reason", "symbol intent was not checked"))
+        return
+    typer.echo(f"{len(data['symbols'])} symbol(s) with history or decision links")
+    for row in data["symbols"]:
+        typer.echo(f"{row['file']}:{row['start_line']} {row['symbol']}")
+        for commit in row.get("commits", []):
+            typer.echo(f"  {commit['sha'][:12]} {commit['summary']}")
+        for adr in row.get("decisions", []):
+            typer.echo(f"  ADR {adr['id']}: {adr['title']} ({adr['confidence']})")
 
 
 @app.command(
@@ -3848,7 +4093,7 @@ def mcp_install(
         "--target",
         help=(
             "which client(s) to configure (default: all); one of: "
-            f"{', '.join([*_MCP_CLIENT_CONFIGS.keys(), 'codex-cli', 'claude-desktop'])}"
+            f"{', '.join([*_MCP_CLIENT_CONFIGS.keys(), 'codex-cli', *_GLOBAL_MCP_CLIENTS.keys()])}"
         ),
     ),
 ) -> None:
@@ -4771,6 +5016,7 @@ _DOCTOR_SCANNERS: tuple[tuple[str, tuple[str, ...], str], ...] = (
     ("pmd", ("pmd",), "see https://docs.pmd-code.org/latest/pmd_userdocs_installation.html"),
     ("bearer", ("bearer",), "see https://docs.bearer.com/reference/installation/"),
     ("joern", ("joern", "gosrc2cpg"), "see https://docs.joern.io/installation/"),
+    ("checkov", ("checkov",), "pipx install checkov"),
     (
         "sonar-scanner",
         ("sonar-scanner",),

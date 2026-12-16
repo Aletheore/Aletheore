@@ -200,3 +200,21 @@ def test_a_cut_candidate_list_says_so_in_limits_and_the_total_stays_exact(projec
 
     assert len(result["tests"]["candidates"]) == 2 and result["tests"]["candidates_total"] == 5
     assert any("3 more candidate tests" in line for line in result["limits"])
+
+
+def test_change_impact_keeps_observed_trace_edges_separate_from_static_callers(project):
+    repo, evidence = project
+    trace_path = repo / ".aletheore" / "otel-traces.json"
+    trace_path.parent.mkdir(exist_ok=True)
+    trace_path.write_text(json.dumps({"schema_version": 1, "observed_call_edges": [
+        {"from": {"file": "app/main.py", "symbol": "get_order"},
+         "to": {"file": "app/svc.py", "symbol": "total"}, "spans": 4,
+         "edge_kind": "OBSERVED_CALLS", "evidence_type": "observed", "source": "otlp"},
+        {"from": {"file": "other.py", "symbol": "unrelated"},
+         "to": {"file": "x.py", "symbol": "elsewhere"}, "spans": 1,
+         "edge_kind": "OBSERVED_CALLS", "evidence_type": "observed", "source": "otlp"},
+    ]}))
+    result = change_impact(evidence, repo, targets=["app/svc.py:total"])
+    assert len(result["observed_calls"]) == 1
+    assert result["observed_calls"][0]["evidence_type"] == "observed"
+    assert result["callers"]["callers"]  # Static call graph remains a separate section.

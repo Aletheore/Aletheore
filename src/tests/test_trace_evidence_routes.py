@@ -133,3 +133,14 @@ def test_hono_regex_parameters_keep_their_constraint():
     assert matches(digits, path_segments("/users/12")) and not matches(digits, path_segments("/users/abc"))
     assert parse_template("/files/:path{.+}").segments == (("lit", "files"), ("rest",))
     assert parse_template("/api/:id{\\d+}/x").segments[1] == ("param", "int")
+
+
+def test_many_adjacent_parameters_do_not_backtrack():
+    import time
+    from aletheore.trace_evidence import routes
+
+    start = time.monotonic()
+    shape = routes.parse_shape("/x/" + "{a}" * 40 + "z") if hasattr(routes, "parse_shape") else None
+    assert time.monotonic() - start < 2
+    assert routes._segment("{a}" * 40 + "z") == ("param", "")
+    assert routes._segment("x" * 500) == ("param", "")

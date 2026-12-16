@@ -914,7 +914,54 @@ def find_error_handling(evidence: dict, target: str | None) -> dict:
 
 
 def find_environment_variables(evidence: dict, target: str | None) -> dict:
-    return evidence["repository"]["environment_variables"]
+    block = evidence["repository"]["environment_variables"]
+    if not target:
+        return block
+    result = {key: value for key, value in block.items() if key not in {"declared", "reads", "declaration_sites", "matches"}}
+    for key in ("declared", "reads", "declaration_sites", "matches"):
+        if key in block:
+            result[key] = [item for item in block[key] if item.get("name") == target]
+    result["target"] = target
+    return result
+
+
+def find_http_clients(evidence: dict, target: str | None) -> dict:
+    repo = evidence.get('repository') or {}
+    block = repo.get('http_clients') or {}
+    if not block.get('checked'):
+        return {'checked': False, 'reason': 'HTTP client evidence unavailable; rescan the repository'}
+    routes = repo.get('api_endpoints') or {}
+    calls = block.get('calls') or []
+    matches = block.get('matches') or []
+    websocket_calls = block.get('websocket_calls') or []
+    websocket_matches = block.get('websocket_matches') or []
+    protocol_clients = repo.get('api_protocol_clients') or {}
+    matched = {(m['call_file'], m['call_line'], m.get('call_column'), m['method'], m['literal_path']) for m in matches}
+    matched_routes = {m['endpoint_index'] for m in matches}
+    unmatched = [c for c in calls if (c['file'], c['line'], c.get('column'), c['method'], c['path']) not in matched]
+    unreferenced = [e for i,e in enumerate(routes.get('endpoints') or []) if i not in matched_routes and not e.get('unresolved')]
+    if target:
+        matches = [m for m in matches if target in {m['call_file'], m['literal_path'], m['endpoint_file'], m['endpoint_path']}]
+        selected = {(m['call_file'], m['call_line'], m.get('call_column'), m['method'], m['literal_path']) for m in matches}
+        calls = [c for c in calls if target in {c['file'], c['path']} or (c['file'], c['line'], c.get('column'), c['method'], c['path']) in selected]
+        unmatched = [c for c in unmatched if target in {c['file'], c['path']}]
+        unreferenced = [e for e in unreferenced if target in {e['file'], e['path']}]
+        websocket_matches = [m for m in websocket_matches
+                             if target in {m.get('call_file'), m.get('path'), m.get('endpoint_file'), m.get('endpoint_path')}]
+        websocket_calls = [c for c in websocket_calls if target in {c.get('file'), c.get('path')}]
+        protocol_clients = {**protocol_clients,
+                            'grpc_calls': [c for c in protocol_clients.get('grpc_calls', []) if target in {c.get('file'), c.get('rpc')}],
+                            'grpc_matches': [m for m in protocol_clients.get('grpc_matches', [])
+                                             if target in {m.get('call_file'), m.get('rpc'), m.get('service'), m.get('contract_file')}],
+                            'graphql_calls': [c for c in protocol_clients.get('graphql_calls', []) if target in {c.get('file'), c.get('operation'), c.get('field')}],
+                            'graphql_matches': [m for m in protocol_clients.get('graphql_matches', [])
+                                                if target in {m.get('call_file'), m.get('operation'), m.get('field'), m.get('contract_file')} ]}
+    return {'checked': True, 'routes_checked': bool(routes.get('checked')), 'target': target,
+            'calls': calls, 'matches': matches, 'unmatched_calls': unmatched, 'routes_without_candidates': unreferenced,
+            'websocket_calls': websocket_calls, 'websocket_matches': websocket_matches,
+            'api_protocol_clients': protocol_clients,
+            'coverage': block.get('coverage'), 'routes_truncated': bool(routes.get('truncated')),
+            'limitations': 'No match does not mean a route is unused, or a client is broken. Other services, dynamic paths and incomplete coverage can explain missing links.'}
 
 
 def find_hotspots(evidence: dict, target: str | None) -> list[dict]:
@@ -949,6 +996,18 @@ def find_repo_overview(evidence: dict) -> dict:
     git = evidence["git"]
     arch = evidence["architecture"]
     dependency_graph = repo["dependency_graph"]
+    clients = repo.get('http_clients') or {}
+    routes = repo.get('api_endpoints') or {}
+    http_summary = {'checked': bool(clients.get('checked')), 'routes_checked': bool(routes.get('checked'))}
+    if http_summary['checked']:
+        calls, links = clients.get('calls') or [], clients.get('matches') or []
+        matched = {(m['call_file'], m['call_line'], m.get('call_column'), m['method'], m['literal_path']) for m in links}
+        coverage = clients.get('coverage') or {}
+        http_summary.update(call_count=len(calls), candidate_count=len(links),
+                            unmatched_call_count=sum((c['file'], c['line'], c.get('column'), c['method'], c['path']) not in matched for c in calls),
+                            unresolved_call_count=len(coverage.get('unresolved_calls') or []),
+                            skipped_file_count=len(coverage.get('skipped_files') or []),
+                            routes_truncated=bool(routes.get('truncated')))
     # A repo with no commits yields git == {"available": False} and nothing
     # else (see air_schema.py). Only `available` is safe to read
     # unconditionally there - signal that honestly instead of indexing into
@@ -974,6 +1033,7 @@ def find_repo_overview(evidence: dict) -> dict:
         "module_count": len(repo["modules"]),
         "cluster_count": len(arch["clusters"]),
         "cross_cluster_edge_count": len(arch["cross_cluster_edges"]),
+        "http_summary": http_summary,
         "git": git_summary,
     }
 
@@ -989,6 +1049,7 @@ QUERY_FUNCTIONS: dict[str, tuple[Callable[[dict, str | None], Any], bool]] = {
     "licenses": (find_licenses, False),
     "static-analysis": (find_static_analysis, False),
     "endpoints": (find_endpoints, False),
+    "http-clients": (find_http_clients, False),
     "cluster": (find_cluster, True),
     "layer-violations": (find_layer_violations, False),
     "dead-code": (find_dead_code_evidence, False),

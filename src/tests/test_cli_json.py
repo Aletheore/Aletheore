@@ -1,4 +1,4 @@
-"""`--json` on dependents, tests-for and usages.
+"""`--json` on dependents, tests-for, usages and cycles.
 
 Two things are pinned here: the flag prints the structured answer the text report renders from, and
 the text mode is unchanged by its presence (the report functions keep their own renderer).
@@ -11,6 +11,7 @@ from unittest.mock import patch
 from typer.testing import CliRunner
 
 from aletheore.cli import app
+from aletheore.cycles import cycles_data, cycles_report
 from aletheore.dependents import dependents_data as dep_data, dependents_report as dep_report
 from aletheore.tests_for import tests_for_data as tf_data, tests_for_report as tf_report
 from aletheore.usages import usages_data as us_data, usages_report as us_report
@@ -101,3 +102,81 @@ def test_json_error_still_exits_nonzero_without_payload(tmp_path: Path):
     assert res.exit_code == 1 and "error:" in res.output and not res.output.strip().startswith("{")
     res = _invoke("usages", "nope", str(tmp_path), "--json", evidence=_ev(GRAPH))
     assert res.exit_code == 1 and "error:" in res.output
+
+
+def _cycle_ev(scanned_at: str = "2999-01-01T00:00:00+00:00") -> dict:
+    mods = {"pkg/a.py": ["pkg/b.py"], "pkg/b.py": ["other/c.py"], "other/c.py": ["pkg/a.py"], "pkg/d.py": []}
+    return {
+        "scanned_at": scanned_at,
+        "repository": {"modules": [{"path": p, "language": "python", "imports": i} for p, i in mods.items()]},
+    }
+
+
+def test_cycles_json_is_the_data_the_text_report_describes(tmp_path: Path):
+    ev = _cycle_ev()
+    res = _invoke("cycles", str(tmp_path), "--json", evidence=ev)
+    assert res.exit_code == 0, res.output
+    payload = json.loads(res.output)
+    assert payload == cycles_data(ev, tmp_path)
+    assert payload["cycles"] == [["other/c.py", "pkg/a.py", "pkg/b.py"]] and payload["count"] == 1
+    assert payload["count"] == len(payload["cycles"]) + payload["truncated"] and "repo_count" not in payload
+    assert payload["example_chains"] == [["other/c.py", "pkg/a.py", "pkg/b.py", "other/c.py"]]
+    text = cycles_report(ev, tmp_path)
+    assert ", ".join(payload["cycles"][0]) in text
+    assert " -> ".join(payload["example_chains"][0]) in text
+    assert f"{payload['coverage']['modules']} modules considered" in text
+
+
+def test_cycles_json_without_a_cycle_is_empty_not_an_error(tmp_path: Path):
+    ev = _ev({"a.py": [], "b.py": []})
+    for m in ev["repository"]["modules"]:
+        m["imports"] = []
+    res = _invoke("cycles", str(tmp_path), "--json", evidence=ev)
+    assert res.exit_code == 0, res.output
+    payload = json.loads(res.output)
+    assert payload["cycles"] == [] and payload["example_chains"] == [] and payload["count"] == 0
+    assert payload["count"] == len(payload["cycles"]) + payload["truncated"]
+    assert payload["freshness"] == "fresh" and "No circular import" in cycles_report(ev, tmp_path)
+
+
+def test_cycles_json_carries_coverage_and_staleness(tmp_path: Path):
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "a.py").write_text("x")
+    payload = json.loads(_invoke("cycles", str(tmp_path), "--json", evidence=_cycle_ev("2000-01-01T00:00:00+00:00")).output)
+    assert payload["freshness"] == "stale" and "pkg/a.py" in payload["changed_since_scan"]
+    assert payload["coverage"]["static_imports_only"] is True and payload["coverage"]["not_tracked"]
+    ev = _cycle_ev()
+    del ev["scanned_at"]
+    payload = json.loads(_invoke("cycles", str(tmp_path), "--json", evidence=ev).output)
+    assert payload["freshness"] == "unknown" and payload["changed_since_scan"] is None
+
+
+def test_cycles_json_honours_scope_flags(tmp_path: Path):
+    ev = _cycle_ev()
+    payload = json.loads(_invoke("cycles", str(tmp_path), "--under", "pkg", "--json", evidence=ev).output)
+    assert payload["in_scope"] == ["pkg/a.py", "pkg/b.py"]
+    assert payload["cycles"] == [["other/c.py", "pkg/a.py", "pkg/b.py"]]
+    assert payload["count"] == len(payload["cycles"]) + payload["truncated"] == 1 and payload["repo_count"] == 1
+    out = json.loads(_invoke("cycles", str(tmp_path), "--exclude", "pkg", "--exclude", "other", "--json", evidence=ev).output)
+    assert out["cycles"] == [] and out["count"] == 0 and out["truncated"] == 0 and out["repo_count"] == 1
+
+
+def test_cycles_json_counts_groups_past_the_display_cap(tmp_path: Path, monkeypatch):
+    import aletheore.cycles as cycles_mod
+
+    monkeypatch.setattr(cycles_mod, "CYCLES_MAX_GROUPS", 1)
+    mods = {"a.py": ["b.py"], "b.py": ["a.py"], "c.py": ["d.py"], "d.py": ["c.py"]}
+    ev = {
+        "scanned_at": "2999-01-01T00:00:00+00:00",
+        "repository": {"modules": [{"path": p, "language": "python", "imports": i} for p, i in mods.items()]},
+    }
+    payload = json.loads(_invoke("cycles", str(tmp_path), "--json", evidence=ev).output)
+    assert payload["count"] == 2 and len(payload["cycles"]) == 1 and payload["truncated"] == 1
+    assert payload["count"] == len(payload["cycles"]) + payload["truncated"]
+    assert "2 circular dependency group(s) found (showing first 1)" in cycles_mod.cycles_report(ev, tmp_path)
+
+
+def test_cycles_text_output_is_unchanged_by_the_json_option(tmp_path: Path):
+    ev = _cycle_ev()
+    plain = _invoke("cycles", str(tmp_path), evidence=ev)
+    assert plain.exit_code == 0 and plain.output.strip() == cycles_report(ev, tmp_path)

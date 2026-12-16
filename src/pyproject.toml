@@ -32,6 +32,7 @@ classifiers = [
 dependencies = [
     "tree-sitter>=0.25,<0.28",
     "tree-sitter-python>=0.25,<0.26",
+    "tree-sitter-hcl>=1.1,<2.0",
     "tree-sitter-javascript>=0.25,<0.26",
     "tree-sitter-typescript>=0.23,<0.24",
     "tree-sitter-go>=0.25,<0.26",
@@ -100,7 +101,7 @@ dependencies = [
     # one statement, not the whole file.
     "sqlglot>=30.0,<31.0",
     # `aletheore council`: a sealed room where people and their coding agents work together. Part of every install, not an extra.
-    "fastapi>=0.143,<0.166",
+    "fastapi>=0.143,<0.168",
     "uvicorn>=0.53,<1.0",
     "textual>=8,<9",
     "psycopg[binary,pool]>=3.2,<4",
@@ -147,6 +148,9 @@ aletheore = [
     "skills/**/*",
     "scip/locks/*/*.json",
     "scip/runtimes.json",
+    "data/licenses/client-patterns.txt",
+    "data/licenses/http-patterns-apache.txt",
+    "data/licenses/http-patterns-notice.txt",
 ]
 
 [tool.pytest.ini_options]

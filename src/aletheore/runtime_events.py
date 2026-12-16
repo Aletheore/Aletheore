@@ -45,6 +45,14 @@ def _last_frame_and_source(exception_values: list[dict]) -> tuple[dict, dict] | 
 
 
 def parse_sentry_event(payload: dict) -> dict | None:
+    """A Sentry event's innermost application frame, or None. A payload of an unexpected shape is None, never an exception."""
+    try:
+        return _parse_sentry_event(payload)
+    except (AttributeError, TypeError, ValueError, KeyError, IndexError):
+        return None
+
+
+def _parse_sentry_event(payload: dict) -> dict | None:
     """Returns None when there's no usable stack frame to resolve against
     - never a partially-filled result a caller might mistake for real
     data."""

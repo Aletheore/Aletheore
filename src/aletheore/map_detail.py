@@ -134,7 +134,19 @@ def node_detail(
             # A route whose handler the scan could not name is unresolved: it exists, but what runs is a guess.
             endpoints_by_file[ep["file"]].append({
                 "method": ep.get("method") or "", "path": ep.get("path") or "", "handler": ep.get("handler") or "",
-                "confidence": "exact" if ep.get("handler") else "unresolved"})
+                "confidence": "unresolved" if ep.get('unresolved') or not ep.get('handler') else "approximate" if ep.get('confidence') == 'inferred' or ep.get('framework') == 'openapi' else "exact"})
+
+    http = (evidence.get('repository') or {}).get('http_clients') or {}
+    http_by_file = defaultdict(list)
+    if http.get('checked'):
+        for link in http.get('matches') or []:
+            for direction, own, other, line in (
+                ('outgoing', link['call_file'], link['endpoint_file'], link['endpoint_line']),
+                ('incoming', link['endpoint_file'], link['call_file'], link['call_line']),
+            ):
+                http_by_file[own].append({'direction': direction, 'method': link['method'], 'path': link['literal_path'],
+                                          'other_file': other, 'other_line': line, 'confidence': link.get('confidence'),
+                                          'ambiguous': bool(link.get('ambiguous')), 'contract': link.get('evidence_type') == 'contract-candidate'})
 
     files = []
     for path in paths:
@@ -149,6 +161,8 @@ def node_detail(
                 "owner": _owner_name(ownership.get(path)),
                 "owner_confidence": "known" if _owner_name(ownership.get(path)) else "unknown",
                 "endpoints": endpoints_by_file.get(path, []),
+                "http_candidates": http_by_file[path][:50],
+                "http_candidate_count": len(http_by_file[path]),
                 "imports": len(module.get("imports") or []),
                 "imported_by": len(module.get("imported_by") or []),
                 "funcs": spans,

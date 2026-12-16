@@ -409,12 +409,17 @@ class _Resolver:
 
 
 def _own_names(func: Node, source: bytes) -> tuple[set[str], dict[str, list[Node]], dict[str, int], dict[str, Node]]:
-    """Names bound inside `func` (params + any binding statement) and its plain `x = Call()` assignments."""
+    """Names bound inside `func` (params + any binding statement) and its plain `x = Call()` assignments.
+
+    For the module root the same walk records only what rebinds a name at module level (assignments, loop and `with`
+    targets, walrus): the module's own imports, functions and classes are what the resolver looks names up in, so they
+    must not count as local bindings that hide them."""
+    module = func.type == "module"
     bound: set[str] = set()
     assigns: dict[str, list[Node]] = {}
     counts: dict[str, int] = {}
     withs: dict[str, Node] = {}
-    params = func.child_by_field_name("parameters")
+    params = None if module else func.child_by_field_name("parameters")
     if params is not None:
         for p in params.named_children:
             node = p
@@ -435,9 +440,14 @@ def _own_names(func: Node, source: bytes) -> tuple[set[str], dict[str, list[Node
             for c in n.named_children:
                 targets(c)
 
-    stack = list(func.child_by_field_name("body").children) if func.child_by_field_name("body") else []
+    if module:
+        stack = list(func.children)
+    else:
+        stack = list(func.child_by_field_name("body").children) if func.child_by_field_name("body") else []
     while stack:
         n = stack.pop()
+        if module and n.type in ("function_definition", "class_definition", "decorated_definition"):
+            continue  # resolved through the module's symbol table; their bodies bind their own names
         if n.type in ("function_definition", "class_definition"):
             nm = n.child_by_field_name("name")
             if nm is not None:
@@ -484,7 +494,7 @@ def _own_names(func: Node, source: bytes) -> tuple[set[str], dict[str, list[Node
             nm = n.child_by_field_name("name")
             if nm is not None:
                 targets(nm)
-        elif n.type in ("import_statement", "import_from_statement"):
+        elif n.type in ("import_statement", "import_from_statement") and not module:
             for c in n.named_children:
                 if c.type == "aliased_import":
                     a = c.child_by_field_name("alias")
@@ -494,6 +504,9 @@ def _own_names(func: Node, source: bytes) -> tuple[set[str], dict[str, list[Node
                     bound.add(_text(source, c).split(".")[0])
         stack.extend(n.children)
     return bound, assigns, counts, withs
+
+
+MODULE_CALLER = "<module>"
 
 
 def extract_python(repo: Path, graph: CallGraph) -> None:
@@ -568,8 +581,10 @@ def _walk_file(f: _File, resolver: _Resolver, graph: CallGraph) -> None:
             for child in node.children:
                 visit(child, caller, cls, func, ctx)
             return
-        if t == "call" and caller is not None:
-            _handle_call(node, caller, ctx)
+        if t == "call":
+            # Outside any function (module statements, `if __name__ == "__main__"`, decorators, class bodies) the
+            # call runs when the module is imported, so the module is the caller.
+            _handle_call(node, caller if caller is not None else MODULE_CALLER, ctx)
         for child in node.children:
             visit(child, caller, cls, func, ctx)
 
@@ -862,8 +877,11 @@ def _walk_file(f: _File, resolver: _Resolver, graph: CallGraph) -> None:
             return
         graph.unresolved += 1
 
+    mod_bound, mod_assigns, mod_counts, mod_withs = _own_names(f.root, source)
+    module_ctx = {"bound": mod_bound, "outer_bound": set(), "assigns": mod_assigns, "counts": mod_counts, "withs": mod_withs,
+                  "ptypes": {}, "self": None, "cls": None}
     for child in f.root.children:
         try:
-            visit(child, None, None, None, {"bound": set(), "outer_bound": set(), "assigns": {}, "counts": {}, "withs": {}, "ptypes": {}, "self": None, "cls": None})
+            visit(child, None, None, None, module_ctx)
         except RecursionError:  # a file nested deeper than the walker can follow: keep the edges found so far, count the rest as unresolved
             graph.unresolved += 1

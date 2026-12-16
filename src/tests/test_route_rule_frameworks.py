@@ -1390,3 +1390,283 @@ def test_thinkphp_route_file_is_not_reused_from_the_cache_when_composer_json_cha
     _write_thinkphp_multi_app(tmp_path, multi_app=False)  # the route file itself is unchanged
     again = map_api_endpoints(tmp_path, unchanged_endpoints={"app/admin/route/app.php": cached})["endpoints"]
     assert sorted(e["path"] for e in again if e["file"] == "app/admin/route/app.php") == ["/cms/article", "/cms/article/relation/{id}"]
+
+
+
+def _hyperf_routes(tmp_path, files):
+    for rel, content in files.items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(content)
+    eps = map_api_endpoints(tmp_path)["endpoints"]
+    assert {e["framework"] for e in eps} <= {"hyperf"}  # no other reader lists the same routes
+    return sorted(((e["method"], e["path"], e["unresolved"]) for e in eps), key=lambda route: (route[1], route[0] or ""))
+
+
+def test_hyperf_route_file_verbs_add_route_groups_and_servers(tmp_path):
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config" / "routes.php").write_text(r"""<?php
+use Hyperf\HttpServer\Router\Router;
+
+Router::addRoute(['GET', 'POST', 'HEAD'], '/', 'App\Controller\IndexController@index');
+Router::addRoute('patch', '/settings', [\App\Controller\SettingController::class, 'update']);
+Router::get('/favicon.ico', function () { return ''; });
+Router::addGroup('/user/', function () {
+    Router::get('index', 'App\Controller\UserController@index');
+    Router::addGroup('{id:\d+}', function () {
+        Router::delete('', 'App\Controller\UserController@delete');
+        Router::put('/name[/{name:[a-z]+}]', 'App\Controller\UserController@rename');
+    });
+}, ['middleware' => [AuthMiddleware::class]]);
+Router::addServer('ws', function () {
+    Router::get('/chat', 'App\Controller\WebSocketController');
+});
+""")
+    eps = map_api_endpoints(tmp_path)["endpoints"]
+    assert {e["framework"] for e in eps} == {"hyperf"}
+    assert sorted(((e["method"], e["path"], e["unresolved"]) for e in eps), key=lambda r: (r[1], r[0])) == [
+        ("GET", "/", False), ("HEAD", "/", False), ("POST", "/", False),
+        ("GET", "/chat", False),
+        ("GET", "/favicon.ico", False),
+        ("PATCH", "/settings", False),
+        ("GET", "/user/index", False),
+        ("DELETE", "/user/{id}", False),
+        ("PUT", "/user/{id}/name", False),  # FastRoute registers the route with and without its optional tail
+        ("PUT", "/user/{id}/name/{name}", False),
+    ]
+    notes = {e["path"]: e["note"] for e in eps}
+    assert notes["/chat"] == "registered on the Hyperf server 'ws', not the http one" and notes["/user/index"] is None
+    assert {e["path"]: e["handler"] for e in eps}["/settings"] == r"App\Controller\SettingController@update"
+
+
+def test_hyperf_controller_mappings_follow_the_dispatcher_factory(tmp_path):
+    # the cases of hyperf/http-server's own DispatcherFactoryTest, written as annotations
+    got = _hyperf_routes(tmp_path, {"app/Controller/Admin/UserAuthController.php": r"""<?php
+namespace App\Controller\Admin;
+
+use Hyperf\HttpServer\Annotation\Controller;
+use Hyperf\HttpServer\Annotation\GetMapping;
+use Hyperf\HttpServer\Annotation\PostMapping;
+use Hyperf\HttpServer\Annotation\PutMapping;
+use Hyperf\HttpServer\Annotation\RequestMapping;
+
+#[Controller]
+class UserAuthController
+{
+    #[GetMapping(path: "list")]
+    public function list() {}
+
+    #[RequestMapping(path: "save", methods: "post, put")]
+    public function save() {}
+
+    #[RequestMapping("any")]
+    public function any() {}
+
+    #[RequestMapping(path: "find", methods: [RequestMapping::GET, "delete"])]
+    public function find() {}
+
+    public function helper() {}
+}
+
+#[Controller('/')]
+class SlashController
+{
+    #[GetMapping('')]
+    #[PostMapping('demo2')]
+    #[PutMapping('/demo')]
+    public function demo() {}
+}
+
+#[Controller(prefix: 'test', server: 'admin')]
+class TestController
+{
+    #[GetMapping]
+    public function userInfo() {}
+
+    #[GetMapping()]
+    public function BookInfo() {}
+}
+"""})
+    assert got == [
+        ("GET", "/", False),
+        ("GET", "/admin/user_auth/any", False), ("POST", "/admin/user_auth/any", False),  # a controller without a prefix: its class name
+        ("DELETE", "/admin/user_auth/find", False), ("GET", "/admin/user_auth/find", False),
+        ("GET", "/admin/user_auth/list", False),
+        ("POST", "/admin/user_auth/save", False), ("PUT", "/admin/user_auth/save", False),
+        ("PUT", "/demo", False), ("POST", "/demo2", False),
+        ("GET", "/test/book_info", False), ("GET", "/test/user_info", False),
+    ]
+    notes = {e["path"]: e["note"] for e in map_api_endpoints(tmp_path)["endpoints"]}
+    assert notes["/test/user_info"] == "registered on the Hyperf server 'admin', not the http one" and notes["/demo"] is None
+
+
+def test_hyperf_docblock_annotations_and_auto_controllers(tmp_path):
+    got = _hyperf_routes(tmp_path, {
+        "app/Controller/Auth/UserController.php": r"""<?php
+namespace App\Controller\Auth;
+
+use Hyperf\HttpServer\Annotation\Controller;
+use Hyperf\HttpServer\Annotation\Middleware;
+use Hyperf\HttpServer\Annotation\Middlewares;
+use Hyperf\HttpServer\Annotation\RequestMapping;
+use Hyperf\HttpServer\Annotation\GetMapping;
+
+/**
+ * Class UserController
+ * @Controller(prefix="setting/user")
+ */
+class UserController
+{
+    /**
+     * @RequestMapping(path="list", methods="get")
+     * @Middlewares({
+     *     @Middleware(RequestMiddleware::class),
+     *     @Middleware(PermissionMiddleware::class)
+     * })
+     */
+    public function index() {}
+
+    /**
+     * @RequestMapping(path="update/{id}", methods={"PUT", "PATCH"})
+     */
+    public function update(int $id) {}
+
+    /**
+     * @GetMapping(path="/home")
+     */
+    public function home() {}
+}
+""",
+        "app/Controller/IndexController.php": r"""<?php
+namespace App\Controller;
+
+use Hyperf\HttpServer\Annotation\AutoController;
+
+/**
+ * @AutoController(prefix="game")
+ */
+class IndexController
+{
+    public function __construct() {}
+
+    public function index() {}
+
+    public static function rank() {}
+
+    protected function helper() {}
+
+    private function secret() {}
+}
+
+#[AutoController(defaultMethods: ['GET'])]
+class PingController
+{
+    function ping() {}
+}
+""",
+    })
+    assert got == [
+        ("GET", "/game", False), ("HEAD", "/game", False), ("POST", "/game", False),  # `index` answers at the prefix too
+        ("GET", "/game/index", False), ("HEAD", "/game/index", False), ("POST", "/game/index", False),
+        ("GET", "/game/rank", False), ("HEAD", "/game/rank", False), ("POST", "/game/rank", False),
+        ("GET", "/home", False),
+        ("GET", "/ping/ping", False),
+        ("GET", "/setting/user/list", False),
+        ("PATCH", "/setting/user/update/{id}", False), ("PUT", "/setting/user/update/{id}", False),
+    ]
+
+
+def test_hyperf_values_that_are_not_string_literals_are_not_guessed(tmp_path):
+    got = _hyperf_routes(tmp_path, {
+        "config/routes.php": r"""<?php
+use Hyperf\HttpServer\Router\Router;
+
+Router::addGroup($prefix, function () {
+    Router::get('/users', 'App\Controller\UserController@index');
+});
+Router::addRoute($methods, '/any', 'App\Controller\IndexController@any');
+Router::addRoute([], '/none', 'App\Controller\IndexController@none');
+Router::get("/hello/{$name}", 'App\Controller\IndexController@hello');
+Router::get($path, 'App\Controller\IndexController@path');
+""",
+        "app/Controller/ApiController.php": r"""<?php
+namespace App\Controller;
+
+use Hyperf\HttpServer\Annotation\AutoController;
+use Hyperf\HttpServer\Annotation\Controller;
+use Hyperf\HttpServer\Annotation\GetMapping;
+use Hyperf\HttpServer\Annotation\RequestMapping;
+
+#[Controller(prefix: self::PREFIX)]
+class ApiController
+{
+    #[GetMapping(path: "items")]
+    public function items() {}
+
+    #[GetMapping(path: "/health")]
+    public function health() {}
+
+    #[GetMapping(path: self::DETAIL)]
+    public function detail() {}
+
+    #[RequestMapping(path: "save", methods: self::METHODS)]
+    public function save() {}
+
+    #[RequestMapping(path: "empty", methods: "")]
+    public function empty() {}
+}
+
+#[AutoController(defaultMethods: [])]
+class NoneController
+{
+    public function index() {}
+}
+""",
+    })
+    assert got == [
+        (None, "/any", True),
+        ("GET", "/health", False),  # an absolute mapping path does not use the prefix
+        ("GET", "/items", True),
+        (None, "/save", True),
+        ("GET", "/users", True),
+    ]  # an empty method list registers nothing (`addRoute([], ..)`; Hyperf refuses an empty RequestMapping at boot)
+
+
+@pytest.mark.parametrize("rel, content", [
+    ("config/routes.php", "<?php\nuse Some\\Other\\Router;\nRouter::get('/x', 'h');\n"),
+    ("app/Controller/A.php", ("<?php\nnamespace App\\Controller;\nuse Other\\Annotation\\Controller;\nuse Other\\Annotation\\GetMapping;\n"
+                              "#[Controller(prefix: '/a')]\nclass A { #[GetMapping(path: 'b')] public function b() {} }\n")),
+])
+def test_a_router_call_or_mapping_that_is_not_hyperfs_is_not_read_as_one(tmp_path, rel, content):
+    assert _hyperf_routes(tmp_path, {rel: content}) == []
+
+
+def test_hyperf_array_callable_handlers_match_annotation_handlers_and_inheriting_auto_controllers_say_so(tmp_path):
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config" / "routes.php").write_text(r"""<?php
+use Hyperf\HttpServer\Router\Router;
+
+Router::get('/b', [App\Controller\B::class, 'c']);
+Router::get('/odd', [$controller, 'c']);
+""")
+    (tmp_path / "app").mkdir()
+    (tmp_path / "app" / "UserController.php").write_text(r"""<?php
+namespace App;
+use Hyperf\HttpServer\Annotation\AutoController;
+
+#[AutoController(prefix: 'user')]
+class UserController extends BaseController
+{
+    public function list() {}
+}
+
+#[AutoController(prefix: 'plain')]
+class PlainController implements \Countable
+{
+    public function show() {}
+}
+""")
+    eps = {e["path"]: e for e in map_api_endpoints(tmp_path)["endpoints"] if e["framework"] == "hyperf"}
+    assert "parent" not in (eps["/plain/show"]["note"] or "")  # `implements` is not a parent class
+    assert eps["/b"]["handler"] == "App\\Controller\\B@c"
+    assert eps["/odd"]["handler"] == "[$controller,'c']"
+    assert "parent" in eps["/user/list"]["note"]

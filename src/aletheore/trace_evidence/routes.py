@@ -42,8 +42,14 @@ _NAMED_REGEX = re.compile(r"\{\w+:([^{}]*[\\\[\]()*+?.^$|][^{}]*)\}")  # aiohttp
 _HONO_PARAM = re.compile(r":\w+\{(.+)\}\??")  # Hono `:id{[0-9]+}`, `:path{.+}`
 
 
+_MAX_SEGMENT = 200  # a route segment longer than this is not a route: it is matched as any one segment
+_MAX_PARAMS_IN_SEGMENT = 6  # `[^/]+` repeated many times in one pattern backtracks exponentially
+
+
 def _segment(seg: str) -> Segment:
     seg = _unwrap(seg)
+    if len(seg) > _MAX_SEGMENT:
+        return ("param", "")
     hono = _HONO_PARAM.fullmatch(seg)
     if hono:
         body = hono.group(1)
@@ -66,8 +72,14 @@ def _segment(seg: str) -> Segment:
     if re.fullmatch(r"\{[^{}]*\}|<[^<>]*>|:\w+\??|\[\w+\]|\$\w+", seg):
         return ("param", _param_type(seg))
     if re.search(r"\{[^{}]*\}|<[^<>]*>|:\w+", seg):
+        matches = list(re.finditer(r"\{[^{}]*\}|<[^<>]*>|:\w+", seg))
+        if len(matches) > _MAX_PARAMS_IN_SEGMENT:
+            return ("param", "")
         pieces, last = [], 0
-        for m in re.finditer(r"\{[^{}]*\}|<[^<>]*>|:\w+", seg):
+        for m in matches:
+            if m.start() == last and pieces:  # two parameters back to back: one is enough, and the pair would backtrack
+                last = m.end()
+                continue
             pieces.append(re.escape(seg[last : m.start()]))
             pieces.append("[^/]+")
             last = m.end()
@@ -90,7 +102,7 @@ class Shape:
         return sum(1 for s in self.segments if s[0] in ("lit", "pat"))
 
 
-def parse_template(template: str) -> Shape | None:
+def parse_template(template: str, *, preserve_middle_rest: bool = False) -> Shape | None:
     """None when the text is not a route template this module understands (a non-string value)."""
     if not isinstance(template, str):
         return None
@@ -106,7 +118,7 @@ def parse_template(template: str) -> Shape | None:
         if not re.fullmatch(r":\w+\(.*\)[?*+]?", part) and not _NAMED_REGEX.fullmatch(part) and not _HONO_PARAM.fullmatch(part):  # these keep their own regex; others may be re_path remnants
             part = part.replace("[^/]+", "{}").replace("[^/]*", "{}").replace("\\d+", "{}")
         seg = _segment(part)
-        if seg[0] == "rest" and i != len(parts) - 1:
+        if seg[0] == "rest" and i != len(parts) - 1 and not preserve_middle_rest:
             seg = ("param", "")
         segments.append(seg)
     return Shape(tuple(segments))

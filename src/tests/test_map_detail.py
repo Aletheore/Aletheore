@@ -91,6 +91,17 @@ def test_node_detail_lists_files_ranked_by_churn():
     assert detail["files"][0]["imported_by"] == 1
 
 
+def test_node_detail_preserves_http_candidate_directions():
+    evidence = detail_evidence()
+    evidence['repository']['http_clients'] = {'checked':True, 'matches':[{'call_file':'app/web/views.py','call_line':8,'endpoint_file':'app/web/urls.py','endpoint_line':12,'method':'GET','literal_path':'/users','confidence':'inferred','ambiguous':True,'evidence_type':'contract-candidate'}]}
+    files = {f['path']:f for f in node_detail(evidence,'app/web')['files']}
+    outgoing = files['app/web/views.py']['http_candidates'][0]
+    incoming = files['app/web/urls.py']['http_candidates'][0]
+    assert outgoing['direction']=='outgoing' and outgoing['other_file']=='app/web/urls.py'
+    assert incoming['direction']=='incoming' and incoming['other_line']==8
+    assert outgoing['contract'] and outgoing['ambiguous'] and outgoing['confidence']=='inferred'
+
+
 def test_findings_pinned_to_the_innermost_function_by_line_range():
     views = node_detail(detail_evidence(), "app/web")["files"][0]
     secret = [f for f in views["findings"] if f["kind"] == "secret"]

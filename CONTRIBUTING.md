@@ -21,7 +21,7 @@ These parts of the code take small, self-contained contributions, each with a
 test next to an existing example you can copy:
 
 - **Semgrep security rules**: `src/aletheore/static_analysis/semgrep_rules/`, one
-  YAML file per rule, with a test in `src/tests/semgrep_rules/`. Thirteen rules
+  YAML file per rule, with a test in `src/tests/semgrep_rules/`. Seventeen rules
   exist today across Go, Java, Kotlin, JS, PHP, Ruby, Rust, Swift and C#.
 - **MCP client targets** for `aletheore mcp-install`: `_MCP_CLIENT_CONFIGS` in
   `src/aletheore/cli.py`. Most targets are one entry plus a test; cite the client's

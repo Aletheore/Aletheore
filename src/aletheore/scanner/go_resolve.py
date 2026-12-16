@@ -511,7 +511,7 @@ def _eval_plus_build_line(line: str, platform: tuple[str, str] | None = None) ->
 
 _GO_BUILD_LINE = re.compile(r"(?m)^[ \t]*//go:build[ \t]+(.*)$")
 _PLUS_BUILD_LINE = re.compile(r"(?m)^[ \t]*//[ \t]*\+build[ \t]+(.*)$")
-_BLOCK_COMMENT = re.compile(r"/\*.*?\*/", re.S)
+_BLOCK_COMMENT = re.compile(r"/\*.*?(?:\*/|\Z)", re.S)
 
 
 def build_state(filename: str, head: str) -> str:

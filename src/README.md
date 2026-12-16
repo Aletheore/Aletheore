@@ -947,7 +947,27 @@ aletheore query observed handle_login           # a function by name, or FILE:NA
 
 What it reads: OTLP JSON, as written by the OpenTelemetry file exporter (one export per line, or one document), and binary OTLP protobuf (one export per `.pb` or `.binpb` file, for example what a collector or exporter wrote with `protobuf` encoding); HTTP
 server spans, with either the older (`http.method`, `http.target`) or the stable (`http.request.method`, `url.path`)
-attribute names. What it does not read: Jaeger, Zipkin, length-delimited protobuf streams, metrics, logs, and non-HTTP server spans. A malformed protobuf file is reported as unreadable, never partly read.
+attribute names. What it does not read: Jaeger, Zipkin, length-delimited protobuf streams, metrics, logs, and non-HTTP server spans. A malformed protobuf file is reported as unreadable, never partly read. For spans with parent/child IDs and resolvable `code.*` attributes, the stored trace view also reports `OBSERVED_CALLS` edges separately from static call-graph edges. `query observed` shows these edges and exception summaries; `change_impact` includes observed edges touching affected symbols. Exception summaries retain exception type names only; messages and stack traces are discarded. Spans without a unique in-export parent or resolvable symbols remain visible in observed-edge coverage rather than being guessed.
+
+### `aletheore ingest-sarif <report> [--path <repo>]` and `aletheore query-dataflow [file[:line]]`
+
+Import source-to-sink paths from a local SARIF 2.1.0 report, then inspect the stored paths without running the producing scanner:
+
+```bash
+aletheore ingest-sarif results.sarif --path .
+aletheore query-dataflow --path .
+aletheore query-dataflow src/handlers.py --path .
+```
+
+Paths with at least two in-repository locations are stored in `.aletheore/dataflow.json` as source, intermediate hops, and sink, with rule and tool attribution. Absolute paths outside the repository and malformed locations are excluded. Import is bounded to 64 MiB, 100,000 findings, and 2,000 locations per flow. This reads SARIF output only; it does not launch or bundle analysis tools.
+
+### `aletheore messaging [path] [--json]`
+
+Lists statically matched producer and consumer destinations found in source. The initial adapters recognize literal Kafka, RabbitMQ, Redis Pub/Sub, and NATS destinations across the supported source grammars. RabbitMQ routing keys and queue names are kept separate because a matching binding cannot be established from those calls alone. Matching other destinations does not prove runtime delivery. Dynamic destinations and files using multiple broker libraries are reported as uncovered rather than guessed. Stored sites are capped at 50,000 and links at 20,000, with truncation counts in AIR coverage.
+
+### `aletheore intent [symbol-or-file] [--path <repo>]`
+
+Shows which commits last touched a symbol's current source lines, issue or PR references written in those commit subjects, and ADR files that explicitly mention the symbol (or infer a file-level reference). It reads local Git history and ADR Markdown only, without network access. Blame analysis is capped at 500 files and 60 seconds; coverage reports skipped history and document limits. An absent link means no explicit link was found in the examined evidence, not that the symbol has no rationale.
 
 Instead of files, `aletheore ingest-traces --listen 4318` receives OTLP/HTTP traces (`POST /v1/traces`, JSON or protobuf, gzip accepted)
 and saves them every few seconds and on exit (ctrl-c or `kill`); point an exporter at it with
@@ -968,6 +988,28 @@ is listed as ambiguous with its candidates. Nothing is guessed. Spans with `code
 replaces the previous one (`.aletheore/otel-traces.json`), and `query observed` flags observations of endpoints a later
 scan no longer finds. The mapping is measured against 12 instrumented sample applications (and an HTTP-only variant of one) in
 [`benchmarks/otel-map/`](../benchmarks/otel-map/RESULTS.md).
+
+### HTTP clients and routes
+
+Run `aletheore query http-clients` or the `aletheore_http_clients` MCP tool to inspect calls, potential links, unmatched calls and routes without a client candidate in the current scan. Pass an exact source file or route path to focus the result.
+
+A scan matches HTTP calls with literal or partly resolved paths in JavaScript/TypeScript (`fetch`, Axios, common Angular HTTP client forms and Redux Toolkit Query), Python Requests and HTTPX, Go's `net/http`, common Ruby, Rust, PHP, C#, Java, Kotlin and Swift clients, C/C++ URL configuration, Vue/Svelte script blocks, and literal HTML form actions to mapped routes by method and path. Template segments such as `/users/${id}` can match route parameters. The `repository.http_clients` evidence section retains calls, static-match candidates, ambiguity and coverage. Query strings and fragments are omitted. The `aletheore impact` command and `aletheore_change_impact` MCP tool include candidates for affected endpoints.
+
+These are static path matches: they do not establish a service's identity or that a call runs. Absolute origins and partly resolved URL prefixes yield inferred candidates. Dynamic segments may match fixed route segments; case, trailing slash and negative integer handling can vary by framework, so those uncertain links are inferred. Some configured base URLs, dynamic methods, aliases and dynamic path fragments remain unresolved; catch-all routes are inferred candidates and can represent error handlers. A missing link is not proof that no client exists; route mapping must be enabled.
+
+### Cross-repository service candidates
+
+Run `aletheore scan` in each repository, then run `aletheore service-graph path/to/frontend path/to/backend --json`. The graph uses each scan's HTTP call and route evidence and preserves source locations and scan revisions. Links are inferred candidates: method and path alone do not establish the destination service. The output includes scan coverage, calls without a cross-repository candidate, ambiguous matches, and a comparison of scan and current Git states; a clean matching commit does not establish freshness for ignored files or external configuration. Unmatched calls may be local, external, or outside the available route coverage.
+
+### Configuration evidence
+
+`aletheore query environment-variables` reports literal configuration reads, declaration sites and matches by name. Add an exact setting name to focus the query, for example `aletheore query environment-variables DATABASE_URL`. The MCP tool `aletheore_environment_variables` accepts the same optional `target`.
+
+Reads cover common environment APIs in Python, JavaScript/TypeScript, Go, Java, Kotlin, Rust, Ruby, PHP, Swift, C#, C and C++, Viper settings and common feature-flag SDK methods. Read sites include the file, line and enclosing symbol where available. These are syntax matches: aliases, dynamic names and shadowed bindings can affect coverage or precision. Environment, setting and flag reads remain separate.
+
+Declarations cover non-ignored `.env*` files, Compose service environments, Kubernetes container `env` and same-namespace literal `envFrom` links, Helm values using common environment keys, and GitHub Actions workflow/job/step environments. Helm values are not rendered. Joins compare environment names, not values, and `no declaration found` only describes the files checked; it is not proof that a value is absent. Ignored, external, generated or unsupported configuration may supply it. No values or secret contents are recorded. Coverage and skipped files are included in the result.
+
+Infrastructure evidence also includes literal Terraform resource-to-resource references within the same module directory. The scan does not run Terraform or evaluate state, plans, variables or templates.
 
 ### `aletheore mcp [path]`
 
