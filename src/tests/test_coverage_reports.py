@@ -459,6 +459,7 @@ def test_parse_jacoco_rejects_dtd_and_entities(tmp_path):
 
 def test_parse_go_coverprofile_reads_mode_set_and_strips_module(tmp_path):
     repo = tmp_path / "repo"
+    repo.mkdir()
     (repo / "go.mod").write_text("module example.com/hello\n", encoding="utf-8")
     path = tmp_path / "coverage.out"
     path.write_text(
@@ -505,7 +506,7 @@ def test_parse_clover_reads_lines_conditionals_and_files(tmp_path):
       <line num="2" type="stmt" count="0"/>
       <line num="3" type="stmt" count="1"/>
       <line num="4" type="cond" truecount="1" falsecount="0"/>
-    </line>
+    </file>
   </project>
 </coverage>""",
         encoding="utf-8",
@@ -601,6 +602,13 @@ def test_parsers_dispatch_new_formats(tmp_path):
     with pytest.raises(ValueError, match="unsupported coverage report format"):
         parse_coverage_report(path, "unknown-format", repo)
 
+    path = tmp_path / "cobertura.xml"
+    path.write_text(
+        '<coverage branches-covered="2" branches-valid="4"><packages><package><classes>'
+        '<class filename="src/a.py"><lines><line number="1" hits="1" branch="true" condition-coverage="50% (1/2)"/>'
+        "</lines></class></classes></package></packages></coverage>",
+        encoding="utf-8",
+    )
     report = parse_coverage_report(path, "cobertura", repo, branch_tolerance=2)
     assert (report.covered_branches, report.missed_branches) == (1, 1)
     assert (report.reported_totals.covered_branches, report.reported_totals.total_branches) == (2, 4)
