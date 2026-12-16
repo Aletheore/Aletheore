@@ -476,13 +476,18 @@ _PICKER_ONLY_SUMMARIES = [
     ("hallbook", "browse, search and read the licences of the library of vetted agent skills"),
     ("config", "manage local CLI preferences, such as crash reporting"),
     ("skill-hub", "alias for the Hallbook skills command group"),
+    ("ingest-sarif", "import source-to-sink paths from a SARIF 2.1.0 report"),
+    ("query-dataflow", "show imported source-to-sink paths, optionally filtered by file or line"),
+    ("intent", "show blame-linked commit and ADR context for current symbols"),
+    ("messaging", "show statically matched message producer and consumer destinations"),
+    ("service-graph", "map dependencies between already-scanned repositories"),
 ]
 _COMMAND_DESCRIPTIONS = dict(_COMMAND_SUMMARIES + _PICKER_ONLY_SUMMARIES)
 # The picker groups every command above by task, each exactly once.
 _COMMAND_GROUPS = [
     (
         "Scan and explore",
-        ["scan", "demo", "index", "query", "locate", "usages", "dependents", "tests-for", "cycles", "diff", "verify", "healthcheck", "ingest-traces", "runtime-error", "impact"],
+        ["scan", "demo", "index", "query", "locate", "usages", "dependents", "tests-for", "cycles", "diff", "verify", "healthcheck", "ingest-traces", "ingest-sarif", "query-dataflow", "runtime-error", "impact", "intent", "messaging", "service-graph"],
     ),
     ("Agents and skills", ["mcp", "mcp-install", "audit", "hallbook", "skill-hub", "hook", "tokens", "shield", "council"]),
     ("Dashboard and watch", ["dashboard", "watch", "init"]),

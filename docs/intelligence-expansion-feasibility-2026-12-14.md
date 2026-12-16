@@ -25,7 +25,7 @@ product decision. The pasted text's claims about `code-graph-rag` were not check
 ## Where Aletheore already stands, per gap
 
 | Gap | What exists on master | What is missing |
-|---|---|---|
+| --- | --- | --- |
 | 1. Runtime | `trace_evidence/` reads OTLP JSON and protobuf, maps HTTP server spans to endpoints and `code.*` attributes to symbols, stores `.aletheore/otel-traces.json`, `aletheore query observed`, `query_observed`-style lookups feed `change_impact`. `runtime_events.py` parses Sentry events. Stack-trace resolver planned (`docs/superpowers/plans/2026-12-11-runtime-ingestion.md`). | Non-HTTP spans (gRPC, messaging), exception span events, profiles, call-to-call observed edges (only endpoint and symbol hits today), reflective and injected edges. |
 | 2. Cross-service | `contract_routes.py` reads OpenAPI and Swagger files as endpoints, `endpoints.py` maps routes for about 12 frameworks, `call_edges/` covers 13 languages, SCIP import designed (`2026-12-14-scip-exact-edges-design.md`). | Client-side calls (a `fetch("/api/users/1")` joined to a backend route), AsyncAPI and any event or queue link, gRPC and GraphQL, Pact, service catalog and ownership across repos. |
 | 3. Data flow | Semgrep, Bandit, gosec, PMD, Bearer (opt-in), Joern (opt-in, one Go query), Trivy, SonarQube. Findings carry tool, rule, path, line. | A source-to-sink graph stored as evidence. Today a taint result is a finding, not a path you can query. |
@@ -129,6 +129,7 @@ Feasible and mostly an extension of `trace_evidence/`.
 
 The paste is right that parsers alone are not the fix, and our own gap analysis agrees: the misses are type inference, with a
 unique-name fallback capped near 28% (Kotlin) and 14% (Swift). The practical routes are:
+
 - Kotlin: the compiler-grade route is the Kotlin Analysis API or `scip-java` on a Gradle build. Both run the user's build,
   so local and opt-in only (same untrusted-build constraint as the SCIP design).
 - Swift: `sourcekit-lsp` needs a built index store, so again a local opt-in. SwiftSyntax gives syntax, not types, so it adds
@@ -142,7 +143,7 @@ Checked via the GitHub API on 2026-12-14. "Engine terms" means the licence on th
 the shipped binary.
 
 | Repo | Licence | Last push | Note |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | github/codeql | MIT (queries) | 2026-12-14 | Engine/CLI terms differ **(verify)** |
 | joernio/joern | Apache-2.0 | 2026-12-14 | Already integrated, opt-in |
 | bridgecrewio/checkov | Apache-2.0 | 2026-12-13 | |
@@ -181,7 +182,7 @@ analysis work by default, and that it ship as Aletheore without third-party prod
 been implemented on `research/intelligence-expansion`; none remains queued as a deferred feature.
 
 | Area | Implemented behavior | Evidence boundary |
-|---|---|---|
+| --- | --- | --- |
 | Runtime | Separate observed span-to-span call edges and exception events; persisted trace evidence and query/impact integration. | Only supplied trace data is represented; absence does not imply dead code or an unobserved edge. |
 | HTTP and service mapping | Default static clients for every source suffix supported by route extraction, including text adapters where a grammar is unavailable; JavaScript/TypeScript `undici`, `got`, `ky` and `superagent`; Python Tornado, `urllib3` and standard-library HTTP clients; Go `fasthttp`; Java Apache HttpClient; Rust `surf`, `isahc` and `ureq`; Ruby `Faraday` and HTTParty; C# Flurl and RestSharp; Symfony HttpClient interfaces; WebSocket clients; OpenAPI/Swagger contract drift; AsyncAPI 2.x/3.x send/receive operations and bounded local `$ref` resolution; Pact; GraphQL and Protocol Buffer operations and client links, including unique repository-wide local fragment definitions and bounded repository-relative `#import` chains; local service catalog and cross-repository HTTP, WebSocket, gRPC, GraphQL, event and catalog-declaration candidates. | Coverage records skipped and unresolved evidence. Dynamic configuration, remote refs and runtime service identity are not guessed. Recognized generated gRPC client types narrow same-method service candidates; untyped receivers remain ambiguous. Static links remain candidates. |
 | Data flow | SARIF path import plus opt-in Joern Go source-to-sink paths. | Joern's current source/sink catalog is narrow; this checkout has no Joern binary, so live analysis was not verified here. |
@@ -216,7 +217,7 @@ The paste's table of edge properties is right, and most of it exists in spirit a
 scope" blocks in module docstrings). Make it one schema across sections:
 
 | Field | Values |
-|---|---|
+| --- | --- |
 | `evidence_type` | `static`, `observed`, `contract`, `declared-config`, `history`, `doc` |
 | `source` | tool or parser that produced it (`tree-sitter`, `scip`, `otlp`, `joern`, `openapi`, `git`) |
 | `location` | file and line, symbol, or span id |
@@ -232,7 +233,7 @@ reports what was and was not checked.
 Ranked by gain per effort, with the gate each one must pass.
 
 | # | Item | Effort | Gate |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | 1 | Env var and flag reads in code, joined to deploy files (declared only) | small | Hand-checked precision on 5 repos |
 | 2 | Frontend URL call to backend route join | medium | Precision/recall on 5 full-stack repos with known pairs |
 | 3 | OpenAPI contract-versus-code drift | small | Real drift found on public repos |
