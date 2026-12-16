@@ -247,7 +247,10 @@ aliases; keyword-only parameters and runtime-computed values remain unresolved. 
 with direct supported HTTP calls resolve through local named imports and aliases when the call-site URL is static; dynamic
 call sites remain unresolved. Direct Go `net/http` wrappers resolve within the same package or through local module imports,
 with dynamic call-site evidence retained. Rust `reqwest` and `ureq` wrappers resolve through crate-local `use` imports,
-with dynamic call-site evidence retained. C# RestEase declarative interfaces are
+with dynamic call-site evidence retained. Java Spring `RestTemplate` wrappers and Kotlin Ktor top-level wrappers resolve
+through local imports. Ruby module wrappers that call a recognized Faraday, HTTParty, RestClient, or HTTP method resolve
+through `require_relative`. Static call-site URLs are attributed to the caller; dynamic values stay visible as unresolved
+evidence, and helper-body candidates are suppressed to avoid duplicates. C# RestEase declarative interfaces are
 recognized alongside Refit. These are static candidates: arbitrary wrapper chains and runtime URL or service identity
 still require evidence the source does not provide.
 
