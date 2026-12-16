@@ -574,6 +574,11 @@ def _graphql_documents(text: str, suffix: str):
         yield text, 0, "graphql-document"
     for match in _GRAPHQL_TAG.finditer(text):
         document = match.group(1)
+        # graphql-tag composes documents through JavaScript template
+        # interpolations such as `${UserFields}`. The GraphQL text still
+        # contains the fragment spread; remove only the JS expression so the
+        # repository fragment index can resolve that spread.
+        document = re.sub(r'\$\{[^{}]*\}', '', document)
         if "${" not in document:
             yield document, text.count("\n", 0, match.start(1)), "graphql-tag"
     for match in _GRAPHQL_CALL.finditer(text):

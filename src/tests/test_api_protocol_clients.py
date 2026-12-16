@@ -442,7 +442,7 @@ def test_graphql_duplicate_repository_fragment_names_remain_unresolved(tmp_path)
 def test_graphql_fragments_in_source_templates_resolve_across_files(tmp_path):
     (tmp_path / 'client.ts').write_text('''import { gql } from "graphql-tag";
 import { UserFields } from "./fragments";
-export const query = gql`query LoadUser { ...UserFields }`;
+export const query = gql`query LoadUser { ...UserFields } ${UserFields}`;
 ''')
     (tmp_path / 'fragments.ts').write_text('''import { gql } from "graphql-tag";
 export const UserFields = gql`fragment UserFields on Query { user account }`;

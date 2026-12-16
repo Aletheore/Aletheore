@@ -260,8 +260,9 @@ unresolved. PHP Guzzle `Client` `base_uri` settings and Symfony `HttpClient::cre
 relative request paths when statically resolved, including unique checked-in environment examples; dynamic bases stay
 unresolved. Typed PSR-18 clients match direct Guzzle, Nyholm, Laminas or Slim PSR-7 request constructions when both
 the method and URI are static; dynamic request objects remain unresolved. Go Resty `SetBaseURL` settings compose with relative calls
-when the base is statically resolvable; dynamic bases and paths remain unresolved. Only normalized paths are retained and absolute origins are discarded. Source-embedded GraphQL fragments
-join standalone documents in the uniqueness index, so duplicate names remain unresolved.
+when the base is statically resolvable; dynamic bases and paths remain unresolved. Only normalized paths are retained and absolute origins are discarded. Source-embedded GraphQL fragments,
+including `graphql-tag` template documents composed with `${Fragment}` expressions, join standalone documents in the
+uniqueness index, so duplicate names remain unresolved.
 
 Python `urllib.request.Request` objects retain their explicit method when passed to aliased or direct `urlopen` calls.
 Same-file helpers and directly imported same-repository Python helpers with one direct `requests` or `httpx` call resolve
