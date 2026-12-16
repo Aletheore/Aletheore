@@ -271,6 +271,8 @@ the method and URI are static; dynamic request objects remain unresolved. Go Res
 when the base is statically resolvable; dynamic bases and paths remain unresolved. Only normalized paths are retained and absolute origins are discarded. Source-embedded GraphQL fragments,
 including `graphql-tag` template documents composed with `${Fragment}` expressions, join standalone documents in the
 uniqueness index, so duplicate names remain unresolved.
+Laravel's imported `Illuminate\Support\Facades\Http` facade supports direct verb calls and chained `baseUrl(...)->get(...)`
+requests, including aliases; dynamic bases remain visible as unresolved evidence.
 
 Python `urllib.request.Request` objects retain their explicit method when passed to aliased or direct `urlopen` calls.
 Same-file helpers and directly imported same-repository Python helpers with one direct `requests` or `httpx` call resolve

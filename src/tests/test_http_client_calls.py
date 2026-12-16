@@ -1669,6 +1669,24 @@ function run(Transport $injected, $method) {
     assert 'private.example' not in str(result)
 
 
+def test_laravel_http_facade_resolves_import_alias_and_base_url(tmp_path):
+    (tmp_path/'client.php').write_text(r'''<?php
+use Illuminate\Support\Facades\Http as Api;
+function load() {
+  Api::baseUrl('https://private.example/v2')->withToken('not-retained')->get('/users/7');
+  Api::baseUrl(runtimeBase)->post('/users');
+  Unrelated::baseUrl('/ignored')->get('/users');
+}''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/v2/users/{id}', 'api.php', 1), ep('POST', '/users', 'api.php', 2),
+    ]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [('GET', '/v2/users/7')]
+    assert len(result['matches']) == 1
+    assert any(item['reason'] == 'dynamic or unsupported URL' for item in result['coverage']['unresolved_calls'])
+    assert 'private.example' not in str(result)
+    assert 'not-retained' not in str(result)
+
+
 def test_java_chained_clients_and_dynamic_method(tmp_path):
     (tmp_path/'client.java').write_text('''class A {
  WebClient api;

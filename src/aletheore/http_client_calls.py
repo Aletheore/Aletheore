@@ -2644,7 +2644,7 @@ def _php_http_clients(root, source, external_constants=None):
     types = {r'GuzzleHttp\Client', r'\GuzzleHttp\Client', r'GuzzleHttp\ClientInterface', r'\GuzzleHttp\ClientInterface'}
     request_types = {r'GuzzleHttp\Psr7\Request', r'Nyholm\Psr7\Request',
                      r'Laminas\Diactoros\Request', r'Slim\Psr7\Request'}
-    nodes, stack, names, bases, unknown_bases = [], [root], set(), {}, set()
+    nodes, stack, names, bases, unknown_bases, facades = [], [root], set(), {}, set(), {'Http'}
     while stack:
         node = stack.pop()
         stack.extend(node.named_children)
@@ -2659,6 +2659,9 @@ def _php_http_clients(root, source, external_constants=None):
             match = re.fullmatch(r'use\s+\\?Psr\\Http\\Client\\ClientInterface(?:\s+as\s+(\w+))?\s*;', _text(node, source), re.IGNORECASE)
             if match:
                 types.add(match.group(1) or 'ClientInterface')
+            match = re.fullmatch(r'use\s+\\?Illuminate\\Support\\Facades\\Http(?:\s+as\s+(\w+))?\s*;', _text(node, source), re.IGNORECASE)
+            if match:
+                facades.add(match.group(1) or 'Http')
             match = re.fullmatch(r'use\s+\\?(GuzzleHttp\\Psr7\\Request|Nyholm\\Psr7\\Request|Laminas\\Diactoros\\Request|Slim\\Psr7\\Request)(?:\s+as\s+(\w+))?\s*;', _text(node, source), re.IGNORECASE)
             if match:
                 request_types.add(match.group(2) or match.group(1))
@@ -2699,7 +2702,7 @@ def _php_http_clients(root, source, external_constants=None):
                     if bases[client_name] is None:
                         unknown_bases.add(client_name)
     return {'php_clients': names, 'php_client_bases': bases, 'php_unknown_bases': unknown_bases,
-            'php_request_types': request_types}
+            'php_request_types': request_types, 'php_http_facades': facades}
 
 
 def _rust_http_clients(root, source):
@@ -3066,48 +3069,88 @@ def _extended_client(node, source, language, bindings, external_constants=None):
             arg = wrapped.named_children[0] if wrapped and wrapped.named_children else None
     elif language == 'php' and node.type == 'scoped_call_expression':
         scope, verb = _text(node.child_by_field_name('scope'), source), _text(node.child_by_field_name('name'), source)
-        if scope != 'Http' or verb.lower() not in {'get','post','put','patch','delete','head'}:
+        facade_names = (bindings or {}).get('php_http_facades', {'Http'})
+        is_facade = scope in facade_names or scope.lstrip('\\') == 'Illuminate\\Support\\Facades\\Http'
+        if not is_facade or verb.lower() not in {'get','post','put','patch','delete','head','options','request','send'}:
             return None
         name, method = scope + '::' + verb, verb.upper()
         args = node.child_by_field_name('arguments')
-        arg = args.named_children[0] if args and args.named_children else None
-    elif language == 'php' and node.type == 'member_call_expression':
-        receiver, verb = _text(node.child_by_field_name('object'), source), _text(node.child_by_field_name('name'), source)
-        if receiver not in (bindings or {}).get('php_clients', set()) or verb.lower() not in {'get', 'post', 'put', 'patch', 'delete', 'head', 'request', 'sendrequest'}:
-            return None
-        args = node.child_by_field_name('arguments')
         values = args.named_children if args else []
-        index = 0
-        if verb.lower() == 'request':
-            method_arg = values[0].named_children[0] if values and values[0].type == 'argument' and values[0].named_children else None
+        if verb.lower() in {'request', 'send'}:
+            method_arg = values[0].named_children[0] if values and values[0].type == 'argument' and values[0].named_children else values[0] if values else None
             literal_method = _literal(method_arg, source)
             if literal_method is None or literal_method.upper() not in _METHODS:
                 return {'reason': 'dynamic or unsupported method'}
             method, index = literal_method.upper(), 1
+            arg = values[index] if len(values) > index else None
         else:
+            arg = values[0] if values else None
+    elif language == 'php' and node.type == 'member_call_expression':
+        receiver_node = node.child_by_field_name('object')
+        receiver, verb = _text(receiver_node, source), _text(node.child_by_field_name('name'), source)
+        args = node.child_by_field_name('arguments')
+        values = args.named_children if args else []
+        index = 0
+        facade_names = (bindings or {}).get('php_http_facades', {'Http'})
+        facade_calls = [item for item in _walk_nodes(receiver_node) if item.type == 'scoped_call_expression']
+        facade_call = next((item for item in facade_calls
+                            if (_text(item.child_by_field_name('scope'), source) in facade_names
+                                or _text(item.child_by_field_name('scope'), source).lstrip('\\') == 'Illuminate\\Support\\Facades\\Http')), None)
+        if facade_call is not None and verb.lower() in {'get', 'post', 'put', 'patch', 'delete', 'head', 'options', 'request', 'send'}:
             method = verb.upper()
-        arg = values[index] if len(values) > index else None
-        name = receiver + '->' + verb
-        if verb.lower() == 'sendrequest':
-            request = arg.named_children[0] if arg and arg.type == 'argument' and arg.named_children else arg
-            if request is None or request.type != 'object_creation_expression' or not request.named_children:
-                return {'reason': 'dynamic or unsupported URL'}
-            if _text(request.named_children[0], source) not in (bindings or {}).get('php_request_types', set()):
-                return {'reason': 'dynamic or unsupported URL'}
-            request_args = next((child for child in request.named_children if child.type == 'arguments'), None)
-            request_values = request_args.named_children if request_args else []
-            request_values = [value.named_children[0] if value.type == 'argument' and value.named_children else value
-                              for value in request_values]
-            method_value = _literal(request_values[0], source) if request_values else None
-            if method_value is None or method_value.upper() not in _METHODS:
-                return {'reason': 'dynamic or unsupported method'}
-            method = method_value.upper()
-            arg = request_values[1] if len(request_values) > 1 else None
-            if arg is None:
-                return {'reason': 'dynamic or unsupported URL'}
-            name = receiver + '->sendRequest'
-        client_base = (bindings or {}).get('php_client_bases', {}).get(receiver)
-        unknown_client_base = receiver in (bindings or {}).get('php_unknown_bases', set())
+            if verb.lower() in {'request', 'send'}:
+                method_arg = values[0].named_children[0] if values and values[0].type == 'argument' and values[0].named_children else values[0] if values else None
+                literal_method = _literal(method_arg, source)
+                if literal_method is None or literal_method.upper() not in _METHODS:
+                    return {'reason': 'dynamic or unsupported method'}
+                method, index = literal_method.upper(), 1
+            arg = values[index] if len(values) > index else None
+            base_calls = [item for item in facade_calls if _text(item.child_by_field_name('name'), source).lower() == 'baseurl']
+            base_values = []
+            for item in base_calls:
+                base_args = item.child_by_field_name('arguments')
+                base_values_from_call = base_args.named_children if base_args else []
+                base_arg = (base_values_from_call[0].named_children[0]
+                            if base_values_from_call and base_values_from_call[0].type == 'argument'
+                            and base_values_from_call[0].named_children
+                            else base_values_from_call[0] if base_values_from_call else None)
+                base_values.append(_resolve_url(base_arg, source, {}, constants=external_constants)[0])
+            client_base = base_values[0] if len(base_values) == 1 else None
+            unknown_client_base = bool(base_calls) and (len(base_values) != 1 or client_base is None)
+            name = _text(facade_call.child_by_field_name('scope'), source) + '::' + verb
+        else:
+            if receiver not in (bindings or {}).get('php_clients', set()) or verb.lower() not in {'get', 'post', 'put', 'patch', 'delete', 'head', 'request', 'sendrequest'}:
+                return None
+            if verb.lower() == 'request':
+                method_arg = values[0].named_children[0] if values and values[0].type == 'argument' and values[0].named_children else None
+                literal_method = _literal(method_arg, source)
+                if literal_method is None or literal_method.upper() not in _METHODS:
+                    return {'reason': 'dynamic or unsupported method'}
+                method, index = literal_method.upper(), 1
+            else:
+                method = verb.upper()
+            arg = values[index] if len(values) > index else None
+            name = receiver + '->' + verb
+            if verb.lower() == 'sendrequest':
+                request = arg.named_children[0] if arg and arg.type == 'argument' and arg.named_children else arg
+                if request is None or request.type != 'object_creation_expression' or not request.named_children:
+                    return {'reason': 'dynamic or unsupported URL'}
+                if _text(request.named_children[0], source) not in (bindings or {}).get('php_request_types', set()):
+                    return {'reason': 'dynamic or unsupported URL'}
+                request_args = next((child for child in request.named_children if child.type == 'arguments'), None)
+                request_values = request_args.named_children if request_args else []
+                request_values = [value.named_children[0] if value.type == 'argument' and value.named_children else value
+                                  for value in request_values]
+                method_value = _literal(request_values[0], source) if request_values else None
+                if method_value is None or method_value.upper() not in _METHODS:
+                    return {'reason': 'dynamic or unsupported method'}
+                method = method_value.upper()
+                arg = request_values[1] if len(request_values) > 1 else None
+                if arg is None:
+                    return {'reason': 'dynamic or unsupported URL'}
+                name = receiver + '->sendRequest'
+            client_base = (bindings or {}).get('php_client_bases', {}).get(receiver)
+            unknown_client_base = receiver in (bindings or {}).get('php_unknown_bases', set())
     elif language == 'java' and node.type == 'method_invocation':
         okhttp = _java_okhttp_call(node, source, bindings)
         if okhttp is not None:
