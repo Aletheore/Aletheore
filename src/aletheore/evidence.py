@@ -957,6 +957,7 @@ def scan_repository(
             "tools_run": [],
             "tools_skipped": [],
             "findings": [],
+            "dataflow_paths": [],
         }
 
     if map_schema:
