@@ -535,6 +535,17 @@ def _resolve_url(node, source, fields, seen=frozenset(), constants=None, depth=0
     """Resolve local string composition; unknown class bases remain symbolic."""
     if node is None or depth > 64:
         return None, False
+    # FastAPI's reverse router lookup is resolvable only when the checked
+    # repository has one route with this explicit name.
+    if node.type == 'call' and constants:
+        function = node.child_by_field_name('function')
+        if function is not None and _text(function, source).endswith('.url_path_for'):
+            arguments = node.child_by_field_name('arguments')
+            values = arguments.named_children if arguments else []
+            route_name = _literal(values[0], source) if values else None
+            resolved = constants.get('__route_name__:' + str(route_name)) if route_name else None
+            if resolved:
+                return resolved, True
     env_name = _configured_env_name(node, source)
     if env_name and constants and 'env:' + env_name in constants:
         return constants['env:' + env_name], True
@@ -6589,6 +6600,22 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
     calls, websocket_calls, skipped, exclusions, unresolved = [], [], [], {}, []
     source_files = list(_iter_source_files(repo_path, ignored_paths))
     cross_file_constants = _repo_url_constants_and_env(repo_path, source_files)
+    route_names: dict[str, set[str]] = {}
+    for endpoint in endpoints.get('endpoints', []):
+        name, path = endpoint.get('route_name'), endpoint.get('path')
+        if name and isinstance(path, str) and not endpoint.get('unresolved'):
+            route_names.setdefault(name, set()).add(path)
+    unique_route_names = {
+        '__route_name__:' + name: next(iter(paths))
+        for name, paths in route_names.items() if len(paths) == 1
+    }
+    if unique_route_names:
+        cross_file_constants = {
+            rel: {**values, **unique_route_names}
+            for rel, values in cross_file_constants.items()
+        }
+        for path in source_files:
+            cross_file_constants.setdefault(path.relative_to(repo_path).as_posix(), unique_route_names)
     cross_python_wrappers, cross_python_suppressed = _python_cross_file_wrappers(
         repo_path, source_files, cross_file_constants)
     cross_js_calls, cross_js_suppressed, cross_js_suppressed_sites, cross_js_unresolved = _js_cross_file_wrappers(
