@@ -135,6 +135,35 @@ class Client {
     ]
 
 
+def test_grpc_kotlin_coroutine_stub_import_disambiguates_same_service_and_rpc_names(tmp_path):
+    orders = '''package orders.v1;
+option java_package = "com.example.orders";
+service Users { rpc Lookup (Request) returns (Response); }
+'''
+    billing = '''package billing.v1;
+option java_package = "com.example.billing";
+service Users { rpc Lookup (Request) returns (Response); }
+'''
+    endpoints = {'checked': True, 'endpoints':
+        extract_proto_rpc_operations(orders, 'orders.proto')
+        + extract_proto_rpc_operations(billing, 'billing.proto')}
+    (tmp_path / 'Client.kt').write_text('''import com.example.orders.UsersGrpcKt.UsersCoroutineStub as OrdersClient
+fun load(channel: Channel, request: Request) {
+    val client = OrdersClient(channel)
+    client.lookup(request)
+}
+''')
+
+    result = map_grpc_clients(tmp_path, endpoints)
+
+    assert [(call['method'], call['service_hint']) for call in result['grpc_calls']] == [
+        ('lookup', 'orders.v1.Users'),
+    ]
+    assert [(match['service'], match['ambiguous']) for match in result['grpc_matches']] == [
+        ('orders.v1.Users', False),
+    ]
+
+
 def test_grpc_csharp_namespace_import_disambiguates_same_service_and_rpc_names(tmp_path):
     orders = '''package orders.v1;
 option csharp_namespace = "Example.Orders";
@@ -436,3 +465,19 @@ $client->Lookup($request);
         ('Lookup', 'orders.v1.Users')]
     assert [(match['service'], match['ambiguous']) for match in result['grpc_matches']] == [
         ('orders.v1.Users', False)]
+
+
+def test_graphql_import_through_a_parent_directory_disambiguates_duplicate_fragment_names(tmp_path):
+    schema = 'type Query { user: User account: Account }'
+    endpoints = {'checked': True, 'endpoints': extract_graphql_operations(schema, 'schema.graphql')}
+    (tmp_path / 'queries').mkdir()
+    (tmp_path / 'fragments').mkdir()
+    (tmp_path / 'legacy').mkdir()
+    (tmp_path / 'queries' / 'client.graphql').write_text('#import "../fragments/UserFields.graphql"\nquery LoadUser { ...UserFields }\n')
+    (tmp_path / 'fragments' / 'UserFields.graphql').write_text('fragment UserFields on Query { user }')
+    (tmp_path / 'legacy' / 'UserFields.graphql').write_text('fragment UserFields on Query { account }')
+
+    result = map_graphql_clients(tmp_path, endpoints)
+
+    assert {(call['operation'], call['field']) for call in result['graphql_calls']} == {('QUERY', 'user')}
+    assert result['graphql_coverage']['unresolved_imports'] == []

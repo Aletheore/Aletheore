@@ -1,6 +1,7 @@
 """Static links from generated protocol client calls to contract operations."""
 from __future__ import annotations
 
+import posixpath
 import re
 from pathlib import Path
 
@@ -74,6 +75,28 @@ def _grpc_receiver_services(source: str, services: dict[str, str | None],
         constructor = re.compile(
             rf"\b([A-Za-z_$][\w$]*)\s*=\s*(?:{re.escape(leaf)}Grpc|"
             rf"{re.escape(generated_type)})\.new(?:Blocking|Future|Async)?Stub\s*\(")
+        for match in constructor.finditer(source):
+            receiver = match.group(1)
+            if receiver in bindings and bindings[receiver] != service:
+                conflicts.add(receiver)
+            bindings[receiver] = service
+    # grpc-kotlin generates FooGrpcKt.FooCoroutineStub alongside Java stubs.
+    # Bind only when the generated type is imported from this service's unique
+    # java_package, so same-named services retain their package identity.
+    kotlin_imported_types = {}
+    for match in re.finditer(r'(?m)^\s*import\s+([\w.]+)(?:\s+as\s+(\w+))?', source):
+        imported_type, alias = match.groups()
+        kotlin_imported_types[imported_type] = alias or imported_type.rsplit('.', 1)[-1]
+    for service, java_package in (java_packages or {}).items():
+        if not java_package:
+            continue
+        leaf = service.rsplit('.', 1)[-1]
+        generated = f'{java_package}.{leaf}GrpcKt.{leaf}CoroutineStub'
+        alias = kotlin_imported_types.get(generated)
+        if not alias:
+            continue
+        constructor = re.compile(
+            rf'\b(?:val|var)\s+([A-Za-z_$][\w$]*)\s*=\s*{re.escape(alias)}\s*\(')
         for match in constructor.finditer(source):
             receiver = match.group(1)
             if receiver in bindings and bindings[receiver] != service:
@@ -603,7 +626,7 @@ def map_graphql_clients(repo: Path, endpoints: dict, ignored_paths=None) -> dict
             if reference.startswith(("/", "\\")) or "\\" in reference:
                 unresolved_imports.append({"file": relative, "reference": reference, "reason": "import must be repository-relative"})
                 continue
-            target = (Path(relative).parent / reference).as_posix()
+            target = posixpath.normpath(posixpath.join(posixpath.dirname(relative), reference))
             options = [target] if Path(target).suffix else [target + ext for ext in (".graphql", ".graphqls", ".gql")]
             target = next((item for item in options if item in source_set), None)
             if target is None:
