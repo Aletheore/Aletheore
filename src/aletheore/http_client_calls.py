@@ -2361,8 +2361,10 @@ def _csharp_restsharp_request(request, source):
 
 
 def _java_http_clients(root, source, external_constants=None):
-    names, stack = {'RestTemplate': set(), 'WebClient': set(), 'RestClient': set(), 'OkHttpClient': set(), 'HttpClient': set(), 'CloseableHttpClient': set(), 'HttpURLConnection': set(), 'JaxRsClient': set()}, [root]
+    names, stack = {'RestTemplate': set(), 'WebClient': set(), 'VertxWebClient': set(), 'RestClient': set(), 'OkHttpClient': set(), 'HttpClient': set(), 'CloseableHttpClient': set(), 'HttpURLConnection': set(), 'JaxRsClient': set()}, [root]
     has_jaxrs_client = bool(re.search(rb'(?m)^\s*import\s+(?:jakarta|javax)\.ws\.rs\.client\.(?:Client|\*)\s*;', source))
+    has_vertx_webclient = bool(re.search(rb'(?m)^\s*import\s+io\.vertx\.ext\.web\.client\.WebClient\s*;', source))
+    has_spring_webclient = bool(re.search(rb'(?m)^\s*import\s+org\.springframework\.web\.(?:reactive\.)?function\.client\.WebClient\s*;', source))
     request_candidates, request_conflicts, client_bases, client_base_conflicts = {}, set(), {}, set()
     url_values, url_value_counts, url_connection_candidates = {}, defaultdict(int), {}
     for declaration in _walk_nodes(root):
@@ -2422,6 +2424,8 @@ def _java_http_clients(root, source, external_constants=None):
             kind = _text(typ, source).split('.')[-1]
             if kind == 'Client' and has_jaxrs_client:
                 kind = 'JaxRsClient'
+            if kind == 'WebClient' and has_vertx_webclient and not has_spring_webclient:
+                kind = 'VertxWebClient'
             if kind == 'URL' and node.type == 'local_variable_declaration':
                 continue
             if kind not in names:
@@ -3715,6 +3719,27 @@ def _extended_client(node, source, language, bindings, external_constants=None):
             return okhttp
         receiver = _text(node.child_by_field_name('object'), source)
         verb = _text(node.child_by_field_name('name'), source)
+        if receiver.removeprefix('this.') in (bindings or {}).get('VertxWebClient', set()):
+            vertx_methods = {'get': 'GET', 'getAbs': 'GET', 'post': 'POST', 'postAbs': 'POST',
+                             'put': 'PUT', 'putAbs': 'PUT', 'delete': 'DELETE', 'deleteAbs': 'DELETE',
+                             'patch': 'PATCH', 'patchAbs': 'PATCH', 'head': 'HEAD', 'headAbs': 'HEAD',
+                             'options': 'OPTIONS', 'optionsAbs': 'OPTIONS'}
+            if verb in vertx_methods:
+                args = node.child_by_field_name('arguments')
+                values = args.named_children if args else []
+                values = [value.named_children[-1] if value.type == 'argument' and value.named_children else value
+                          for value in values]
+                if verb.endswith('Abs') and values:
+                    url_arg = values[0]
+                elif verb in {'get', 'post', 'put', 'delete', 'patch', 'head', 'options'} and len(values) == 3:
+                    url_arg = values[2]
+                else:
+                    return {'reason': 'dynamic or unsupported URL'}
+                raw, _ = _resolve_url(url_arg, source, {}, constants=external_constants)
+                location = _normalise_url(raw, True)
+                return location if 'reason' in location else {
+                    'method': vertx_methods[verb], 'client': 'Vertx.WebClient.' + verb, **location,
+                }
         if verb in {'get', 'post', 'put', 'delete', 'head', 'options'} and re.search(rb'(?:jakarta|javax)\.ws\.rs\.client\.', source):
             receiver_node = node.child_by_field_name('object')
             target_calls = [item for item in _walk_nodes(receiver_node)
@@ -5996,7 +6021,7 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
         # These grammars cannot yield our supported patterns without the
         # corresponding marker. Avoid parsing unrelated large source trees.
         markers = {'c': b'curl_easy_setopt', 'cpp': (b'curl_easy_setopt', b'httplib', b'cpr::'), 'rust': (b'reqwest', b'ureq', b'surf::', b'isahc::', b'hyper::', b'hyper_util::', b'awc::'),
-                   'php': (b'Http', b'GuzzleHttp', b'Psr\\Http\\Client'), 'csharp': (b'HttpClient', b'RestClient', b'RestRequest'), 'java': (b'HttpURLConnection', b'HttpRequest', b'RestTemplate', b'WebClient', b'RestClient', b'FeignClient', b'retrofit', b'HttpExchange', b'web.service.annotation', b'OkHttpClient', b'okhttp3', b'org.apache.http', b'org.apache.hc', b'ws.rs.client.', b'java.net.URL', b'openStream', b'kong.unirest'),
+                   'php': (b'Http', b'GuzzleHttp', b'Psr\\Http\\Client'), 'csharp': (b'HttpClient', b'RestClient', b'RestRequest'), 'java': (b'HttpURLConnection', b'HttpRequest', b'RestTemplate', b'WebClient', b'RestClient', b'FeignClient', b'retrofit', b'HttpExchange', b'web.service.annotation', b'OkHttpClient', b'okhttp3', b'org.apache.http', b'org.apache.hc', b'ws.rs.client.', b'java.net.URL', b'openStream', b'kong.unirest', b'io.vertx.ext.web.client'),
                    'kotlin': (b'io.ktor.client', b'OkHttpClient', b'okhttp3', b'retrofit2.http', b'retrofit.http', b'HttpURLConnection', b'openStream'), 'swift': (b'URLSession', b'Alamofire'),
                    'ruby': (b'Net::HTTP', b'RestClient', b'HTTP.', b'Faraday', b'HTTParty'),
                    'csharp': (b'HttpClient', b'IHttpClientFactory', b'WebClient', b'RestClient', b'RestRequest', b'Flurl.Http', b'Refit', b'RestEase', b'HttpWebRequest', b'WebRequest.Create')}

@@ -2027,6 +2027,37 @@ async fn load(client: Client, url: &str) {
                for item in result['coverage']['unresolved_calls'])
 
 
+def test_java_vertx_webclient_absolute_and_host_path_calls_match_routes(tmp_path):
+    (tmp_path/'Client.java').write_text('''import io.vertx.ext.web.client.WebClient;
+class Client { WebClient client;
+ void load() {
+  client.getAbs("https://private.example/api/users/41").send();
+  client.post(8080, "localhost", "/api/users").send();
+ }
+}''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.java', 1), ep('POST', '/api/users', 'api.java', 2),
+    ]})
+    assert {(call['method'], call['path']) for call in result['calls']} == {
+        ('GET', '/api/users/41'), ('POST', '/api/users'),
+    }
+    assert len(result['matches']) == 2
+    assert 'private.example' not in str(result)
+
+
+def test_java_vertx_webclient_dynamic_target_stays_unresolved(tmp_path):
+    (tmp_path/'Client.java').write_text('''import io.vertx.ext.web.client.WebClient;
+class Client { WebClient client;
+ void load(String url) { client.getAbs(url).send(); }
+}''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users', 'api.java', 1),
+    ]})
+    assert result['matches'] == []
+    assert any(item['file'] == 'Client.java' and item['reason'] == 'dynamic or unsupported URL'
+               for item in result['coverage']['unresolved_calls'])
+
+
 def test_dynamic_literal_case_slash_and_integer_route_candidates(tmp_path):
     (tmp_path/'client.js').write_text('''
 fetch(`/${section}/users`);
