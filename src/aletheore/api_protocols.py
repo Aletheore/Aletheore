@@ -109,6 +109,8 @@ def extract_proto_rpc_operations(text: str, rel_path: str) -> list[dict]:
         return []
     go_package_match = re.search(r'(?m)\boption\s+go_package\s*=\s*"([^"\r\n]+)"\s*;', text)
     go_package = go_package_match.group(1) if go_package_match else None
+    java_package_match = re.search(r'(?m)\boption\s+java_package\s*=\s*"([^"\r\n]+)"\s*;', text)
+    java_package = java_package_match.group(1) if java_package_match else None
     package = ""
     for index in range(len(tokens) - 2):
         if tokens[index][0] == "package":
@@ -146,6 +148,7 @@ def extract_proto_rpc_operations(text: str, rel_path: str) -> list[dict]:
                     "handler": f"{qualified}.{rpc}", "operationId": f"{qualified}.{rpc}",
                     "service": qualified, "evidence_type": "contract", "confidence": "matched",
                     **({"go_package": go_package} if go_package else {}),
+                    **({"java_package": java_package} if java_package else {}),
                 })
                 if len(operations) >= 50_000:
                     return operations
