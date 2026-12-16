@@ -3584,3 +3584,28 @@ Mojo::UserAgent->new->delete(configured_url);
     assert any(item['file'] == 'client.pl' and item['reason'] == 'dynamic or unsupported URL'
                for item in result['coverage']['unresolved_calls'])
     assert 'private.example' not in str(result)
+
+
+def test_lua_resty_http_request_uri_uses_options_method_and_client_binding(tmp_path):
+    (tmp_path / 'client.lua').write_text('''local resty_http = require("resty.http")
+local httpc = resty_http.new()
+httpc:request_uri("https://private.example/api/users/6")
+httpc:request_uri("/api/users", { method = "POST" })
+httpc:request_uri(configured_url, { method = "DELETE" })
+local unrelated = require("other.http")
+local other_client = unrelated.new()
+other_client:request_uri("/not-a-request")
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1), ep('POST', '/api/users', 'api.py', 2),
+    ]})
+    assert {(call['method'], call['path']) for call in result['calls']} == {
+        ('GET', '/api/users/6'), ('POST', '/api/users'),
+    }
+    assert {(match['method'], match['endpoint_path']) for match in result['matches']} == {
+        ('GET', '/api/users/{id}'), ('POST', '/api/users'),
+    }
+    assert any(item['file'] == 'client.lua' and item['reason'] == 'dynamic or unsupported URL'
+               for item in result['coverage']['unresolved_calls'])
+    assert '/not-a-request' not in str(result)
+    assert 'private.example' not in str(result)

@@ -107,6 +107,39 @@ def _text_http_calls(source: bytes, rel: str, language: str, constants=None) -> 
         return []
     calls = []
     request_url_ranges = []
+    if language == 'lua':
+        modules = {match.group(1) for match in re.finditer(
+            r'''(?m)^\s*(?:local\s+)?([A-Za-z_]\w*)\s*=\s*require\s*\(?\s*['"]resty\.http['"]\s*\)?''', text)}
+        clients = {match.group(1) for module in modules for match in re.finditer(
+            rf'''(?m)^\s*(?:local\s+)?([A-Za-z_]\w*)\s*=\s*{re.escape(module)}\.new\s*\(\s*\)''', text)}
+        request_uri = re.compile(
+            r'''\b([A-Za-z_]\w*)\s*:\s*request_uri\s*\(\s*(?:['"]([^'"]+)['"]|([A-Za-z_]\w*))\s*(?:,\s*\{([^}]*)\})?''')
+        for match in request_uri.finditer(text):
+            if match.group(1) not in clients:
+                continue
+            raw_url = match.group(2)
+            options = match.group(4) or ''
+            configured_method = re.search(r'''\bmethod\s*=\s*['"]([^'"]+)['"]''', options)
+            method = configured_method.group(1).upper() if configured_method else 'GET'
+            line = text.count('\n', 0, match.start()) + 1
+            column = match.start() - text.rfind('\n', 0, match.start())
+            if method not in _METHODS:
+                calls.append({'file': rel, 'line': line, 'column': column, 'symbol': None,
+                              'reason': 'dynamic or unsupported method'})
+                continue
+            if raw_url is None:
+                calls.append({'file': rel, 'line': line, 'column': column, 'symbol': None,
+                              'reason': 'dynamic or unsupported URL'})
+                continue
+            location = _normalise_url(raw_url, True)
+            if 'reason' in location:
+                calls.append({'file': rel, 'line': line, 'column': column, 'symbol': None,
+                              'reason': location['reason']})
+                continue
+            calls.append({'method': method, 'path': location['path'], 'client': 'Lua resty.http',
+                          'file': rel, 'line': line, 'column': column, 'symbol': None,
+                          'evidence_type': 'static', 'source': 'text-client-adapter', 'confidence': 'inferred',
+                          'note': 'resty.http request URI and optional method are statically inferred; runtime dispatch is not verified'})
     if language == 'r' and re.search(r'(?m)^\s*(?:library|require)\s*\(\s*httr2\s*\)|\bhttr2::', text):
         request_pattern = re.compile(r"\b(?:httr2::)?request\s*\(\s*(?:url\s*=\s*)?(?:(['\"])(.*?)\1|([^,\)\s]+))")
         for request in request_pattern.finditer(text):
