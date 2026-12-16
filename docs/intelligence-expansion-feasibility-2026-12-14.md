@@ -216,10 +216,11 @@ evidence boundaries rather than presented as proven absence.
 
 Additional coverage now includes Java's JDK `HttpClient`, Kotlin Ktor URL-builder lambdas (including `encodedPath`), C# Refit
 declarative interfaces and relative route paths, and generated Go gRPC clients disambiguated through matching protobuf
-`go_package` imports when that metadata is unique. Generated Java gRPC clients also use a matching `java_package` import
-to narrow duplicate service and RPC names, and C# clients use `csharp_namespace` imports. JavaScript `new URL` and Python
-`urljoin` follow their standard base/path resolution semantics; only the resulting path is retained. Source-embedded
-GraphQL fragments join standalone documents in the uniqueness index, so duplicate names remain unresolved.
+`go_package` imports when that metadata is unique. Generated Python gRPC clients use the matching imported `ServiceStub`
+module, Java clients use a matching `java_package` import, and C# clients use `csharp_namespace` imports to narrow
+duplicate service and RPC names. JavaScript `new URL` and Python `urljoin` follow their standard base/path resolution
+semantics; only the resulting path is retained. Source-embedded GraphQL fragments join standalone documents in the
+uniqueness index, so duplicate names remain unresolved.
 
 Python `urllib.request.Request` objects retain their explicit method when passed to aliased or direct `urlopen` calls.
 Same-file helpers and directly imported same-repository Python helpers with one direct `requests` or `httpx` call resolve
