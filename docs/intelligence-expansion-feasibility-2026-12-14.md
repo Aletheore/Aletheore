@@ -212,6 +212,7 @@ leaving ambiguous same-name values unresolved.
 PHP class aliases and imported namespace constants resolve through their explicit namespace; unrelated same-name classes
 remain unresolved.
 Ruby module-scoped URL constants resolve only when the source explicitly requires the local file that defines them.
+C and C++ constants resolve by namespace only when their defining local header is included.
 Axios instances also compose `baseURL` from a unique local config object and recognized settings reads; reassigned,
 spread, computed, or conflicting configuration remains unresolved.
 The supported-language suffix parity is enforced by `test_every_text_route_suffix_has_an_http_client_adapter`, with
