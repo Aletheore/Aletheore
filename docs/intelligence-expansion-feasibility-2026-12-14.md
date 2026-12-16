@@ -252,7 +252,8 @@ through local imports. Ruby module wrappers that call a recognized Faraday, HTTP
 through `require_relative`. Static call-site URLs are attributed to the caller; dynamic values stay visible as unresolved
 evidence, and helper-body candidates are suppressed to avoid duplicates. C# RestEase declarative interfaces are
 evidence, and helper-body candidates are suppressed to avoid duplicates. PHP namespaced function imports and aliases
-resolve when functions forward URL parameters through typed Guzzle or Symfony clients. C# RestEase declarative
+resolve when functions forward URL parameters through typed Guzzle or Symfony clients. SwiftPM module imports resolve
+URLSession `data(from:)` wrappers that construct a URL from the forwarded string parameter. C# RestEase declarative
 interfaces are recognized alongside Refit. These are static candidates: arbitrary wrapper chains and runtime URL or
 service identity still require evidence the source does not provide.
 
