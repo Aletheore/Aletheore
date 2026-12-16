@@ -193,7 +193,7 @@ syntax-aware extraction; additional route-supported suffixes use conservative pa
 single-assignment literal URL aliases where the language syntax is covered. Dynamic or reassigned identifier targets in
 these adapters remain visible as unresolved evidence rather than disappearing. JavaScript/TypeScript `ofetch` imports
 and `.create({ baseURL })` instances resolve their URL and method options; imported `node-fetch`, `cross-fetch`,
-`isomorphic-fetch`, and `undici` fetch aliases use the standard fetch URL/method shape. JavaScript, TypeScript, and Python clients
+`isomorphic-fetch`, and `undici` fetch aliases use the standard fetch URL/method shape; Wretch fluent `get`/`post`/`put`/`patch`/`delete`/`head`/`options` calls resolve literal factory and `.url(...)` targets, with dynamic targets left unresolved. JavaScript, TypeScript, and Python clients
 also resolve named imports of repository-local literal URL constants. A unique repository-wide URL-like constant can be
 resolved by name across supported source families, and common environment URL reads can resolve from checked-in example
 dotenv files, including JavaScript/TypeScript `import.meta.env` properties and computed keys whose local string binding is

@@ -1791,13 +1791,77 @@ def _rtk_request(node, source):
     return {'method': method, 'client': function, **location}
 
 
+def _wretch_rooted(expression, source, client_names):
+    if expression is None or expression.type != 'call_expression':
+        return False
+    function = expression.child_by_field_name('function')
+    if function is None:
+        return False
+    if function.type == 'identifier':
+        return _text(function, source) in client_names
+    if function.type == 'member_expression':
+        prop = function.child_by_field_name('property')
+        return bool(prop and _text(prop, source) == 'url' and
+                    _wretch_rooted(function.child_by_field_name('object'), source, client_names))
+    return False
+
+
+def _wretch_base(expression, source, client_names, external_constants=None):
+    """Resolve a direct Wretch factory or URL builder to its static target."""
+    if expression is None or expression.type != 'call_expression':
+        return False, None
+    function = expression.child_by_field_name('function')
+    arguments = expression.child_by_field_name('arguments')
+    values = arguments.named_children if arguments else []
+    if function and function.type == 'identifier' and _text(function, source) in client_names:
+        if not values:
+            return True, None
+        return True, _resolve_url(values[0], source, {}, constants=external_constants)[0]
+    if function and function.type == 'member_expression':
+        prop = function.child_by_field_name('property')
+        if (prop and _text(prop, source) == 'url' and
+                _wretch_rooted(function.child_by_field_name('object'), source, client_names)):
+            if not values:
+                return True, None
+            return True, _resolve_url(values[0], source, {}, constants=external_constants)[0]
+    return False, None
+
+
+def _wretch_request(node, source, bindings, external_constants=None):
+    """Extract Wretch's fluent request call from a statically known URL chain."""
+    function = node.child_by_field_name('function')
+    if function is None or function.type != 'member_expression':
+        return None
+    prop = function.child_by_field_name('property')
+    method_name = _text(prop, source).lower() if prop else ''
+    if method_name not in {'get', 'post', 'put', 'patch', 'delete', 'head', 'options'}:
+        return None
+    receiver = function.child_by_field_name('object')
+    instances = (bindings or {}).get('__wretch_instances__', {})
+    clients = (bindings or {}).get('__wretch_clients__', set())
+    if receiver and receiver.type == 'identifier' and _text(receiver, source) in instances:
+        raw = instances[_text(receiver, source)]
+    else:
+        recognized, raw = _wretch_base(receiver, source, clients, external_constants)
+        if not recognized:
+            return None
+    if raw is None:
+        return {'reason': 'dynamic or unsupported URL'}
+    location = _normalise_url(raw, True)
+    if 'reason' in location:
+        return location
+    return {'method': method_name.upper(), 'client': 'wretch.' + method_name, **location}
+
+
 def _client_bindings(root, source, external_constants=None):
     """Resolve common HTTP client imports and statically configured instances."""
     fetch_modules = {'node-fetch', 'cross-fetch', 'isomorphic-fetch', 'undici'}
-    supported = {'axios', 'got', 'ky', 'ofetch', 'superagent', 'undici', *fetch_modules}
+    supported = {'axios', 'got', 'ky', 'ofetch', 'superagent', 'undici', 'wretch', *fetch_modules}
     imports = {module: ({module} if module == 'axios' else set()) for module in supported}
     undici_requests = set()
     ofetch_clients = set()
+    wretch_clients = set()
+    wretch_instances = {}
     fetch_clients = set()
     nodes = [root]
     declarations, object_configs = [], {}
@@ -1813,7 +1877,12 @@ def _client_bindings(root, source, external_constants=None):
                     for child in clause.named_children:
                         aliases = [child] if child.type == 'identifier' else child.named_children if child.type == 'namespace_import' else []
                         if aliases and aliases[-1].type == 'identifier':
-                            imports[imported_module].add(_text(aliases[-1], source))
+                            imported_name = _text(aliases[-1], source)
+                            imports[imported_module].add(imported_name)
+                            if imported_module == 'wretch':
+                                wretch_clients.add(imported_name)
+                        elif imported_module == 'wretch':
+                            wretch_clients.update(_text(alias, source) for alias in aliases[-1:])
                         elif imported_module == 'ofetch' and child.type == 'named_imports':
                             for specifier in child.named_children:
                                 if specifier.type != 'import_specifier' or _text(specifier.child_by_field_name('name'), source) not in {'ofetch', '$fetch'}:
@@ -1849,6 +1918,8 @@ def _client_bindings(root, source, external_constants=None):
                     required = _literal(values[0], source) if values else None
                     if required in supported:
                         imports[required].add(_text(name, source))
+                        if required == 'wretch':
+                            wretch_clients.add(_text(name, source))
                         if required == 'undici':
                             undici_requests.add(_text(name, source) + '.request')
     clients = {name: '' for names in imports.values() for name in names}
@@ -1857,6 +1928,9 @@ def _client_bindings(root, source, external_constants=None):
         name, value = node.child_by_field_name('name'), node.child_by_field_name('value')
         if not name or name.type != 'identifier' or value is None or value.type != 'call_expression':
             continue
+        instance, base = _wretch_base(value, source, wretch_clients, external_constants)
+        if instance:
+            wretch_instances[_text(name, source)] = base
         func = _text(value.child_by_field_name('function'), source)
         factory = next(((module, alias) for module in ('axios', 'ky', 'got', 'ofetch', 'superagent')
                         for alias in imports[module]
@@ -1893,6 +1967,8 @@ def _client_bindings(root, source, external_constants=None):
     ofetch_clients.update(imports['ofetch'])
     fetch_clients.update(name for module in fetch_modules for name in imports[module])
     clients['__undici_requests__'] = undici_requests
+    clients['__wretch_clients__'] = wretch_clients
+    clients['__wretch_instances__'] = wretch_instances
     clients['__ofetch_clients__'] = ofetch_clients
     clients['__fetch_clients__'] = fetch_clients
     return clients
@@ -4597,6 +4673,10 @@ def _extract(node, source, language, bindings=None, wrappers=None, external_cons
     if language in {'javascript', 'typescript'} and _rtk_builder(node, source, name):
         return _rtk_request(node, source)
     args = arguments.named_children
+    if language in {'javascript', 'typescript'}:
+        wretch = _wretch_request(node, source, bindings, external_constants)
+        if wretch is not None:
+            return wretch
     if not args:
         return None
     method, url_index, client_base, alias_inferred = None, 0, '', False

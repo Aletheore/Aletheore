@@ -403,6 +403,47 @@ api.get('users');
     ]
 
 
+def test_javascript_wretch_fluent_calls_and_url_builders_match_routes(tmp_path):
+    (tmp_path/'client.ts').write_text('''import wretch from 'wretch';
+import request from 'wretch';
+wretch('https://private.example/api/users/7').get().json();
+const api = request().url('/api');
+api.post({ name: 'Ada' }).json();
+request('/api/users/8').delete();
+''')
+    result = map_http_clients(tmp_path, {'checked':True,'endpoints':[
+        ep('GET','/api/users/{id}','api.py',1),
+        ep('POST','/api','api.py',2),
+        ep('DELETE','/api/users/{id}','api.py',3),
+    ]})
+    assert {(call['method'],call['path']) for call in result['calls']} == {
+        ('GET','/api/users/7'), ('POST','/api'), ('DELETE','/api/users/8')}
+    assert {(link['method'],link['endpoint_path']) for link in result['matches']} == {
+        ('GET','/api/users/{id}'), ('POST','/api'), ('DELETE','/api/users/{id}')}
+    assert 'private.example' not in str(result)
+
+
+def test_javascript_unrelated_url_builder_is_not_mistaken_for_wretch(tmp_path):
+    (tmp_path/'client.js').write_text('''const custom = { url(path) { return { get() { return path; } }; };
+custom.url('/users').get();
+''')
+    result = map_http_clients(tmp_path, {'checked':True,'endpoints':[ep('GET','/users','api.py',1)]})
+    assert result['calls'] == []
+    assert result['coverage']['unresolved_calls'] == []
+
+
+def test_javascript_wretch_dynamic_target_stays_unresolved(tmp_path):
+    (tmp_path/'client.js').write_text('''import wretch from 'wretch';
+wretch(loadApiUrl()).get().json();
+const api = wretch().url(configuredUrl);
+api.post({});
+''')
+    result = map_http_clients(tmp_path, {'checked':True,'endpoints':[ep('GET','/api/users','api.py',1)]})
+    assert result['calls'] == []
+    assert [item['reason'] for item in result['coverage']['unresolved_calls']] == [
+        'dynamic or unsupported URL', 'dynamic or unsupported URL']
+
+
 def test_javascript_ofetch_direct_and_configured_instances_match_routes(tmp_path):
     (tmp_path / 'client.ts').write_text('''import { ofetch as request } from 'ofetch';
 const api = request.create({ baseURL: '/api' });
