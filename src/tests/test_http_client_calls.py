@@ -879,6 +879,27 @@ class App {
                for item in result['coverage']['unresolved_calls'])
 
 
+def test_cpp_included_httplib_wrapper_resolves_callsite_url(tmp_path):
+    (tmp_path / 'api.hpp').write_text('''#include <httplib.h>
+#include <string>
+namespace api {
+inline auto get(httplib::Client& client, const std::string& path) {
+    return client.Get(path);
+}
+}
+''')
+    (tmp_path / 'client.cpp').write_text('''#include "api.hpp"
+#include <httplib.h>
+void load(httplib::Client& client) { api::get(client, "/api/users/51"); }
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert [(call['method'], call['path'], call['file']) for call in result['calls']] == [
+        ('GET', '/api/users/51', 'client.cpp')]
+    assert len(result['matches']) == 1
+
+
 def test_axios_object_and_rtk_absolute_origins_are_inferred(tmp_path):
     (tmp_path / 'client.ts').write_text('''axios({url: '//service.example/api/users', method: 'GET'});
 const api = createApi({baseQuery: fetchBaseQuery({baseUrl: 'https://service.example/api'}),

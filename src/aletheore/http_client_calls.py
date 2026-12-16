@@ -4405,6 +4405,176 @@ def _csharp_cross_file_wrappers(repo, source_files, external_constants):
     return calls_by_file, suppressed_offsets, suppressed_sites, unresolved_by_file
 
 
+def _cpp_cross_file_wrappers(repo, source_files, external_constants):
+    """Resolve local C++ wrappers around cpp-httplib and CPR calls."""
+    suffixes = {'.h', '.hpp', '.hh', '.hxx', '.cpp', '.cc', '.cxx'}
+    files = {path.relative_to(repo).as_posix(): path for path in source_files if path.suffix.lower() in suffixes}
+    sources, definitions, owners, conflicts, suppressed_offsets = {}, {}, {}, set(), {}
+    for rel, path in files.items():
+        try:
+            data = read_bytes_or_none(path) if path.stat().st_size <= _MAX_BYTES else None
+        except OSError:
+            data = None
+        if data is None:
+            continue
+        tree = Parser(_LANGUAGES[path.suffix.lower()][1]).parse(data)
+        if tree.root_node.has_error:
+            continue
+        sources[rel] = (data, tree)
+        namespace_ranges = []
+
+        def collect_namespaces(node, scopes=()):
+            if node.type == 'namespace_definition':
+                name = node.child_by_field_name('name')
+                body = node.child_by_field_name('body')
+                if name is not None and body is not None:
+                    nested = (*scopes, _text(name, data))
+                    namespace_ranges.append((body.start_byte, body.end_byte, nested))
+                    collect_namespaces(body, nested)
+                return
+            for child in node.named_children:
+                collect_namespaces(child, scopes)
+
+        collect_namespaces(tree.root_node)
+        for function in (n for n in _walk_nodes(tree.root_node) if n.type == 'function_definition'):
+            declarator = function.child_by_field_name('declarator')
+            body = function.child_by_field_name('body')
+            function_declarator = next((n for n in _walk_nodes(declarator) if n.type == 'function_declarator'), None) if declarator else None
+            parameters = function_declarator.child_by_field_name('parameters') if function_declarator else None
+            name_node = function_declarator.child_by_field_name('declarator') if function_declarator else None
+            if name_node is None or parameters is None or body is None:
+                continue
+            client_params, url_params = set(), set()
+            for parameter in parameters.named_children:
+                if parameter.type != 'parameter_declaration':
+                    continue
+                declarator_node = parameter.child_by_field_name('declarator')
+                type_node = parameter.child_by_field_name('type')
+                if declarator_node is None or type_node is None:
+                    continue
+                param_name = next((n for n in _walk_nodes(declarator_node) if n.type == 'identifier'), None)
+                if param_name is None:
+                    continue
+                pname, ptype = _text(param_name, data), _text(type_node, data)
+                if 'httplib::Client' in ptype:
+                    client_params.add(pname)
+                if 'string' in ptype or 'char' in ptype:
+                    url_params.add(pname)
+            if not url_params:
+                continue
+            found, pending = [], [body]
+            while pending:
+                node = pending.pop()
+                if node is not body and node.type in {'function_definition', 'lambda_expression'}:
+                    continue
+                pending.extend(node.named_children)
+                if node.type != 'call_expression':
+                    continue
+                callee = node.child_by_field_name('function')
+                args = node.child_by_field_name('arguments')
+                values = args.named_children if args else []
+                function_name = _text(callee, data) if callee is not None else ''
+                if callee is not None and callee.type == 'field_expression':
+                    receiver = callee.child_by_field_name('argument') or callee.child_by_field_name('value')
+                    verb_node = callee.child_by_field_name('field')
+                    verb = _text(verb_node, data) if verb_node else ''
+                    if receiver is not None and _text(receiver, data) in client_params and verb in {
+                        'Get', 'Post', 'Put', 'Patch', 'Delete', 'Head', 'Options'} and values:
+                        target = values[0]
+                        if target.type == 'identifier' and _text(target, data) in url_params:
+                            found.append((verb.upper(), next(
+                                i for i, parameter in enumerate(parameters.named_children)
+                                if any(n.type == 'identifier' and _text(n, data) == _text(target, data)
+                                       for n in _walk_nodes(parameter))), node.start_byte))
+                    continue
+                if function_name.startswith('cpr::') and function_name.removeprefix('cpr::').capitalize() in {
+                    'Get', 'Post', 'Put', 'Patch', 'Delete', 'Head', 'Options'} and values:
+                    verb = function_name.rsplit('::', 1)[-1].upper()
+                    nested = values[0]
+                    nested_function = _text(nested.child_by_field_name('function'), data) if nested.type == 'call_expression' else ''
+                    nested_args = nested.child_by_field_name('arguments') if nested.type == 'call_expression' else None
+                    nested_values = nested_args.named_children if nested_args else []
+                    if nested_function == 'cpr::Url' and nested_values and nested_values[0].type == 'identifier':
+                        url_name = _text(nested_values[0], data)
+                        if url_name in url_params:
+                            found.append((verb, next(i for i, parameter in enumerate(parameters.named_children)
+                                                     if any(n.type == 'identifier' and _text(n, data) == url_name
+                                                            for n in _walk_nodes(parameter))), node.start_byte))
+            if len(found) != 1:
+                continue
+            offset = function.start_byte
+            scopes = [scope for start, end, scope in namespace_ranges if start <= offset < end]
+            namespace = max(scopes, key=len) if scopes else ()
+            fqn = '::'.join((*namespace, _text(name_node, data)))
+            if fqn in conflicts:
+                continue
+            if fqn in definitions:
+                old_owner = owners.pop(fqn, None)
+                if old_owner:
+                    suppressed_offsets.get(old_owner, set()).discard(definitions[fqn][2])
+                definitions.pop(fqn, None)
+                conflicts.add(fqn)
+                continue
+            definitions[fqn] = (found[0][0], found[0][1], found[0][2])
+            owners[fqn] = rel
+            suppressed_offsets.setdefault(rel, set()).add(found[0][2])
+
+    calls_by_file, suppressed_sites, unresolved_by_file = {}, {}, {}
+    for rel, (data, tree) in sources.items():
+        text = data.decode('utf-8', 'replace')
+        imported = {}
+        for match in re.finditer(r'(?m)^\s*#\s*include\s*["<]([^">]+)[">]', text):
+            reference = match.group(1)
+            candidates = [(Path(rel).parent / reference).as_posix(), reference]
+            target_file = next((candidate for candidate in candidates if candidate in files), None)
+            if target_file is None:
+                continue
+            for fqn, record in definitions.items():
+                if owners.get(fqn) == target_file:
+                    imported[fqn] = record
+                    if '::' not in fqn:
+                        imported[fqn] = record
+        for match in re.finditer(r'(?m)^\s*using\s+namespace\s+([\w:]+)\s*;', text):
+            namespace = match.group(1)
+            for fqn, record in definitions.items():
+                if fqn.startswith(namespace + '::'):
+                    imported[fqn[len(namespace) + 2:]] = record
+        for match in re.finditer(r'(?m)^\s*using\s+([\w:]+)\s*;', text):
+            qualified = match.group(1)
+            if qualified in definitions:
+                imported[qualified.rsplit('::', 1)[-1]] = definitions[qualified]
+        if not imported:
+            continue
+        out, unresolved, suppressed = [], [], set()
+        for node in _walk_nodes(tree.root_node):
+            if node.type != 'call_expression':
+                continue
+            function = node.child_by_field_name('function')
+            key = _text(function, data) if function is not None else ''
+            record = imported.get(key)
+            if record is None:
+                continue
+            args = node.child_by_field_name('arguments')
+            values = args.named_children if args else []
+            target = values[record[1]] if len(values) > record[1] else None
+            line, column = node.start_point.row + 1, node.start_point.column + 1
+            suppressed.add((rel, line, column))
+            raw, _ = _resolve_url(target, data, {}, constants=external_constants.get(rel, {}))
+            location = _normalise_url(raw, True)
+            if 'reason' in location:
+                unresolved.append({'file': rel, 'line': line, 'column': column,
+                                   'reason': 'dynamic or unsupported URL', 'client': f'{key} (local HTTP wrapper)'})
+                continue
+            out.append({'method': record[0], 'path': location['path'], 'client': f'{key} (local HTTP wrapper)',
+                        'file': rel, 'line': line, 'column': column, 'symbol': None,
+                        'evidence_type': 'static', 'source': 'tree-sitter', 'confidence': 'inferred',
+                        'note': 'local C++ HTTP wrapper and call-site URL are statically matched'})
+        if out: calls_by_file[rel] = out
+        if unresolved: unresolved_by_file[rel] = unresolved
+        if suppressed: suppressed_sites[rel] = suppressed
+    return calls_by_file, suppressed_offsets, suppressed_sites, unresolved_by_file
+
+
 def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
     calls, websocket_calls, skipped, exclusions, unresolved = [], [], [], {}, []
     source_files = list(_iter_source_files(repo_path, ignored_paths))
@@ -4426,6 +4596,8 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
     cross_swift_calls, cross_swift_suppressed, cross_swift_suppressed_sites, cross_swift_unresolved = _swift_cross_file_wrappers(
         repo_path, source_files, cross_file_constants)
     cross_csharp_calls, cross_csharp_suppressed, cross_csharp_suppressed_sites, cross_csharp_unresolved = _csharp_cross_file_wrappers(
+        repo_path, source_files, cross_file_constants)
+    cross_cpp_calls, cross_cpp_suppressed, cross_cpp_suppressed_sites, cross_cpp_unresolved = _cpp_cross_file_wrappers(
         repo_path, source_files, cross_file_constants)
     for path in source_files:
         entry = _LANGUAGES.get(path.suffix)
@@ -4460,6 +4632,8 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
         unresolved.extend(cross_swift_unresolved.get(rel, ()))
         calls.extend(cross_csharp_calls.get(rel, ()))
         unresolved.extend(cross_csharp_unresolved.get(rel, ()))
+        calls.extend(cross_cpp_calls.get(rel, ()))
+        unresolved.extend(cross_cpp_unresolved.get(rel, ()))
         if path.suffix.lower() != '.html' and (entry is not None or text_language is not None):
             websocket_calls.extend(_extract_websocket_calls(source, rel))
         if text_language is not None and entry is None:
@@ -4550,6 +4724,11 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
                 line = source.count(b'\n', 0, offset) + 1
                 line_start = source.rfind(b'\n', 0, offset) + 1
                 suppressed_wrapper_sites.add((rel, line, offset - line_start + 1))
+        if language == 'cpp':
+            for offset in cross_cpp_suppressed.get(rel, set()):
+                line = source.count(b'\n', 0, offset) + 1
+                line_start = source.rfind(b'\n', 0, offset) + 1
+                suppressed_wrapper_sites.add((rel, line, offset - line_start + 1))
         suppressed_wrapper_sites.update(cross_js_suppressed_sites.get(rel, set()))
         suppressed_wrapper_sites.update(cross_go_suppressed_sites.get(rel, set()))
         suppressed_wrapper_sites.update(cross_rust_suppressed_sites.get(rel, set()))
@@ -4558,6 +4737,7 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
         suppressed_wrapper_sites.update(cross_php_suppressed_sites.get(rel, set()))
         suppressed_wrapper_sites.update(cross_swift_suppressed_sites.get(rel, set()))
         suppressed_wrapper_sites.update(cross_csharp_suppressed_sites.get(rel, set()))
+        suppressed_wrapper_sites.update(cross_cpp_suppressed_sites.get(rel, set()))
         stack = [] if is_component else [tree.root_node]
         while stack:
             node = stack.pop()
@@ -4580,6 +4760,8 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
                 continue
             if language == 'csharp' and node.start_byte in cross_csharp_suppressed.get(rel, set()):
                 continue
+            if language == 'cpp' and node.start_byte in cross_cpp_suppressed.get(rel, set()):
+                continue
             if language == 'python' and (rel, node.start_point.row + 1, node.start_point.column + 1) in suppressed_wrapper_sites:
                 continue
             if language == 'ruby' and (rel, node.start_point.row + 1, node.start_point.column + 1) in suppressed_wrapper_sites:
@@ -4589,6 +4771,8 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
             if language == 'swift' and (rel, node.start_point.row + 1, node.start_point.column + 1) in suppressed_wrapper_sites:
                 continue
             if language == 'csharp' and (rel, node.start_point.row + 1, node.start_point.column + 1) in suppressed_wrapper_sites:
+                continue
+            if language == 'cpp' and (rel, node.start_point.row + 1, node.start_point.column + 1) in suppressed_wrapper_sites:
                 continue
             if language == 'python' and wrappers and node.start_byte in wrappers.get('__suppressed_calls__', set()):
                 continue
