@@ -39,9 +39,9 @@ def run(repo: Path, *args: str):
     subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
 
 
-def test_evidence_version_is_0_22_0():
-    # Symbol history and ADR links added an optional schema field.
-    assert EVIDENCE_VERSION == "0.22.0"
+def test_evidence_version_is_0_23_0():
+    # Optional coverage evidence added a schema field (docs/AIR-SCHEMA.md migration rules).
+    assert EVIDENCE_VERSION == "0.23.0"
 
 
 def test_evidence_from_the_previous_additive_minor_is_still_readable():
@@ -56,8 +56,8 @@ def test_evidence_from_the_previous_additive_minor_is_still_readable():
     assert is_evidence_version_compatible("0.8.1") is True
     # Anything older, or from a later minor, is still refused.
     assert is_evidence_version_compatible("0.7.0") is False
-    assert is_evidence_version_compatible("0.21.0") is True
-    assert is_evidence_version_compatible("0.23.0") is False
+    assert is_evidence_version_compatible("0.22.0") is True
+    assert is_evidence_version_compatible("0.24.0") is False
 
 
 def test_a_0_8_evidence_file_loads_under_the_current_schema(tmp_path):

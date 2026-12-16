@@ -72,6 +72,141 @@
       },
       "type": "array"
     },
+    "coverage": {
+      "properties": {
+        "files": {
+          "items": {
+            "properties": {
+              "covered_branches": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "covered_lines": {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              "missed_branches": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "missed_lines": {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "covered_branches",
+              "covered_lines",
+              "missed_branches",
+              "missed_lines",
+              "path"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "format": {
+          "type": "string"
+        },
+        "report_path": {
+          "type": "string"
+        },
+        "reported_totals": {
+          "properties": {
+            "covered_branches": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "covered_lines": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "total_branches": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "total_lines": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "covered_branches",
+            "covered_lines",
+            "total_branches",
+            "total_lines"
+          ],
+          "type": "object"
+        },
+        "totals": {
+          "properties": {
+            "branch_percent": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "covered_branches": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "covered_lines": {
+              "type": "integer"
+            },
+            "line_percent": {
+              "type": "number"
+            },
+            "total_branches": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "total_lines": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "branch_percent",
+            "covered_branches",
+            "covered_lines",
+            "line_percent",
+            "total_branches",
+            "total_lines"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "files",
+        "format",
+        "report_path",
+        "reported_totals",
+        "totals"
+      ],
+      "type": "object"
+    },
     "git": {
       "properties": {
         "available": {

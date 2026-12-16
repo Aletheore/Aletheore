@@ -33,6 +33,8 @@ _STR: dict = {"type": "string"}
 _INT: dict = {"type": "integer"}
 _NUM: dict = {"type": "number"}
 _BOOL: dict = {"type": "boolean"}
+_NULLABLE_INT: dict = {"type": ["integer", "null"]}
+_NULLABLE_NUM: dict = {"type": ["number", "null"]}
 _ANY_LIST: dict = {"type": "array"}
 _ANY_OBJECT: dict = {"type": "object"}
 
@@ -151,6 +153,33 @@ _LANGUAGE = _obj({"name": _STR, "file_count": _INT, "loc": _INT})
 _OWNERSHIP = _obj({"email": _STR, "commit_count": _INT, "percent": _NUM})
 _BRANCH = _obj({"name": _STR, "type": _STR})
 _CLUSTER = _obj({"id": _INT, "modules": _ANY_LIST})
+_COVERAGE_FILE = _obj(
+    {
+        "path": _STR,
+        "covered_lines": _arr(_INT),
+        "missed_lines": _arr(_INT),
+        "covered_branches": _NULLABLE_INT,
+        "missed_branches": _NULLABLE_INT,
+    }
+)
+_COVERAGE_TOTALS = _obj(
+    {
+        "covered_lines": _INT,
+        "total_lines": _INT,
+        "line_percent": _NUM,
+        "covered_branches": _NULLABLE_INT,
+        "total_branches": _NULLABLE_INT,
+        "branch_percent": _NULLABLE_NUM,
+    }
+)
+_COVERAGE_REPORTED_TOTALS = _obj(
+    {
+        "covered_lines": _NULLABLE_INT,
+        "total_lines": _NULLABLE_INT,
+        "covered_branches": _NULLABLE_INT,
+        "total_branches": _NULLABLE_INT,
+    }
+)
 
 AIR_JSON_SCHEMA: dict = {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -169,6 +198,15 @@ AIR_JSON_SCHEMA: dict = {
     ],
     "properties": {
         "aletheore_version": _STR,
+        "coverage": _obj(
+            {
+                "format": _STR,
+                "report_path": _STR,
+                "files": _arr(_COVERAGE_FILE),
+                "totals": _COVERAGE_TOTALS,
+                "reported_totals": _COVERAGE_REPORTED_TOTALS,
+            }
+        ),
         # The CLI/library version that wrote the file (aletheore_version above is the schema version).
         "cli_version": _STR,
         # Problems found in .aletheore.json while scanning, as readable sentences.

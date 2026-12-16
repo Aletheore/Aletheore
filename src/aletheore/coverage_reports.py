@@ -24,10 +24,43 @@ _MAX_LCOV_LINE_BYTES = 1024 * 1024
 _MAX_COBERTURA_SOURCES = 64
 _CONDITION_COUNTS = re.compile(r"\((\d+)\s*/\s*(\d+)\)")
 _WINDOWS_DRIVE = re.compile(r"^[A-Za-z]:/")
+CONVENTIONAL_REPORT_PATHS = (
+    "coverage/lcov.info",
+    "lcov.info",
+    "coverage.xml",
+    "coverage/coverage.xml",
+    "coverage.json",
+    "coverage/coverage.json",
+)
 
 
 class CoverageReportError(ValueError):
     """A coverage report is malformed, unsupported, or exceeds configured limits."""
+
+
+def infer_coverage_format(report_path: str | Path) -> str:
+    """Infer a supported report format from its conventional filename suffix."""
+    suffix = Path(report_path).suffix.lower()
+    if suffix in (".info", ".lcov"):
+        return "lcov"
+    if suffix == ".xml":
+        return "cobertura"
+    if suffix == ".json":
+        return "coverage.py-json"
+    raise CoverageReportError(
+        f"cannot infer coverage report format from {report_path}; use .info, .lcov, .xml, or .json"
+    )
+
+
+def discover_coverage_reports(repo_root: str | Path) -> list[tuple[Path, str]]:
+    """Return conventional reports in deterministic preference order."""
+    root = Path(repo_root)
+    reports = []
+    for relative_path in CONVENTIONAL_REPORT_PATHS:
+        candidate = root / relative_path
+        if candidate.is_file():
+            reports.append((candidate, infer_coverage_format(candidate)))
+    return reports
 
 
 @dataclass(frozen=True)
@@ -1381,11 +1414,70 @@ def parse_coverage_report(
     )
 
 
+def coverage_report_to_evidence(
+    report: CoverageReport, report_path: str | Path, repo_root: str | Path
+) -> dict:
+    """Convert parser output to the stable, JSON-ready AIR coverage section."""
+    path = Path(report_path)
+    root = Path(repo_root).resolve()
+    try:
+        display_path = path.resolve().relative_to(root).as_posix()
+    except (OSError, ValueError):
+        display_path = path.name
+
+    covered_branches = report.covered_branches
+    missed_branches = report.missed_branches
+    total_lines = report.covered_lines + report.missed_lines
+    total_branches = (
+        None
+        if covered_branches is None or missed_branches is None
+        else covered_branches + missed_branches
+    )
+    return {
+        "format": report.format,
+        "report_path": display_path,
+        "files": [
+            {
+                "path": file.path,
+                "covered_lines": list(file.covered_lines),
+                "missed_lines": list(file.missed_lines),
+                "covered_branches": file.covered_branches,
+                "missed_branches": file.missed_branches,
+            }
+            for file in report.files
+        ],
+        "totals": {
+            "covered_lines": report.covered_lines,
+            "total_lines": total_lines,
+            "line_percent": (
+                round(report.covered_lines * 100 / total_lines, 2) if total_lines else 0.0
+            ),
+            "covered_branches": covered_branches,
+            "total_branches": total_branches,
+            "branch_percent": (
+                round(covered_branches * 100 / total_branches, 2)
+                if covered_branches is not None and total_branches
+                else None
+            ),
+        },
+        "reported_totals": {
+            "covered_lines": report.reported_totals.covered_lines,
+            "total_lines": report.reported_totals.total_lines,
+            "covered_branches": report.reported_totals.covered_branches,
+            "total_branches": report.reported_totals.total_branches,
+        },
+    }
+
+
 __all__ = [
+    "CONVENTIONAL_REPORT_PATHS",
     "CoverageFile",
     "CoverageReport",
     "CoverageReportError",
     "CoverageTotals",
+    "coverage_report_to_evidence",
+    "discover_coverage_reports",
+    "infer_coverage_format",
     "normalize_source_path",
     "parse_coverage_report",
     "parse_coveragepy_json",
