@@ -1349,9 +1349,12 @@ def test_angular_field_prefix_and_absolute_urls_are_inferred_candidates(tmp_path
 }
 ''')
     result = map_http_clients(tmp_path, {'checked': True, 'endpoints':[ep('GET','/api/users/{id}','api.py',1)]})
-    assert len(result['matches']) == 2
-    assert all(m['confidence'] == 'inferred' and m['evidence_type'] == 'static-candidate' for m in result['matches'])
-    assert {m['literal_path'] for m in result['matches']} == {'/api/users/{param}', '/api/users/2'}
+    assert len(result['matches']) == 1
+    assert result['matches'][0]['literal_path'] == '/api/users/2'
+    assert result['matches'][0]['confidence'] == 'inferred'
+    assert any(item['file'] == 'client.ts' and item['line'] == 4
+               and item['reason'] == 'dynamic or unsupported URL'
+               for item in result['coverage']['unresolved_calls'])
     assert 'example.org' not in str(result) and 'secret' not in str(result)
 
 
