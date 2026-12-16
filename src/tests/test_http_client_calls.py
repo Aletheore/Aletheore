@@ -67,6 +67,29 @@ Future<void> load(String id) async {
     assert 'unrelated' not in str(result['calls'])
 
 
+def test_dart_client_resolves_only_unique_checked_in_environment_base(tmp_path):
+    (tmp_path / '.env.example').write_text('API_BASE_URL=https://private.example/api\n')
+    (tmp_path / 'client.dart').write_text('''import 'package:dio/dio.dart';
+import 'dart:io';
+final dio = Dio();
+final ioClient = HttpClient();
+Future<void> load(String id) async {
+  await dio.get(Platform.environment['API_BASE_URL']! + '/users/$id');
+  await ioClient.getUrl(Uri.parse(Platform.environment['UNKNOWN_API_URL']! + '/health'));
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.dart', 1),
+        ep('GET', '/health', 'api.dart', 2),
+    ]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [
+        ('GET', '/api/users/{param}')]
+    assert len(result['matches']) == 1
+    assert [item['reason'] for item in result['coverage']['unresolved_calls']] == [
+        'dynamic or unsupported URL']
+    assert 'private.example' not in str(result)
+
+
 @pytest.mark.parametrize(('suffix', 'source'), [
     ('.js', 'const endpoint = "/api/users/" + userId;'),
     ('.ts', 'const endpoint = "/api/users/" + userId;'),

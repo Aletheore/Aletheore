@@ -1157,6 +1157,7 @@ def _configured_env_name(node, source):
         if len(matches) == 1 and len(assignments) == 0:
             return matches[0]
     patterns = (
+        r'''Platform\.environment\s*\[\s*['"]([A-Za-z_][\w]*)['"]\s*\]\s*!?''',
         r'process\.env\.([A-Za-z_][\w]*)',
         r'import\.meta\.env\.([A-Za-z_][\w]*)',
         r'''(?:process\.env|import\.meta\.env)\[\s*[\'"]([A-Za-z_][\w]*)[\'"]\s*\]''',
@@ -1447,6 +1448,8 @@ def _text_dynamic_url_template_expression(expression, source, constants, languag
                 return content if _text_has_static_url_anchor(content) else None
     configured = _text_configured_url_expression(expression, source, constants)
     if configured is not None:
+        if language == 'dart':
+            configured = re.sub(r'\$\{?([A-Za-z_]\w*)\}?', '{param}', configured)
         return configured
 
     zig_format = re.fullmatch(
@@ -1482,7 +1485,7 @@ def _text_dynamic_url_template_expression(expression, source, constants, languag
         quoted = re.fullmatch(r'''@?(['"])(.*?)\1''', term, re.S)
         if quoted:
             content = quoted.group(2)
-            if language in {'perl', 'julia'} and quoted.group(1) == '"':
+            if language in {'perl', 'julia', 'dart'} and quoted.group(1) == '"':
                 content = re.sub(r'\$(?:\{[^}]+\}|[A-Za-z_]\w*)', '{param}', content)
             if '{param}' not in content:
                 return None
