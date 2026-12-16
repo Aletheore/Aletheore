@@ -230,6 +230,8 @@ bases leave relative calls unresolved. Dynamic call-site URLs remain visible as 
 The supported-language suffix parity is enforced by `test_every_text_route_suffix_has_an_http_client_adapter`, with
 per-language literal and single-assignment adapter fixtures. Library recognition remains pattern-based; custom wrappers,
 arbitrary source execution and runtime service identity cannot be established from source alone.
+FastAPI routes with explicit names are preserved as route evidence so a unique `app.url_path_for("name")` client target can
+resolve to its declared path. Duplicate names or multiple mounted paths remain unresolved rather than selecting one.
 Focused checks cover all adapters, AsyncAPI 2.x/3.x extraction and local references, contract-to-code matching, cross-repo
 HTTP, WebSocket, gRPC, GraphQL and event candidates, catalog edges, ambiguity and AIR schema compatibility. The main
 remaining accuracy limits are scoped/configuration-driven URL resolution, framework-specific library recall, and lack of a
