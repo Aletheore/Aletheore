@@ -2106,14 +2106,40 @@ def _csharp_restsharp_request(request, source):
 
 
 def _java_http_clients(root, source, external_constants=None):
-    names, stack = {'RestTemplate': set(), 'WebClient': set(), 'RestClient': set(), 'OkHttpClient': set(), 'HttpClient': set(), 'CloseableHttpClient': set()}, [root]
+    names, stack = {'RestTemplate': set(), 'WebClient': set(), 'RestClient': set(), 'OkHttpClient': set(), 'HttpClient': set(), 'CloseableHttpClient': set(), 'HttpURLConnection': set()}, [root]
     request_candidates, request_conflicts, client_bases, client_base_conflicts = {}, set(), {}, set()
+    url_values, url_value_counts, url_connection_candidates = {}, defaultdict(int), {}
+    for declaration in _walk_nodes(root):
+        if declaration.type != 'local_variable_declaration' or _text(
+                declaration.child_by_field_name('type'), source).split('.')[-1] != 'URL':
+            continue
+        for child in declaration.named_children:
+            if child.type != 'variable_declarator':
+                continue
+            variable, value = child.child_by_field_name('name'), child.child_by_field_name('value')
+            if variable is None or value is None:
+                continue
+            created = next((item for item in _walk_nodes(value)
+                            if item.type == 'object_creation_expression'
+                            and _text(item.child_by_field_name('type'), source).split('.')[-1] == 'URL'), None)
+            args = created.child_by_field_name('arguments') if created else None
+            values = args.named_children if args else []
+            url_name = _text(variable, source)
+            url_value_counts[url_name] += 1
+            url_values[url_name] = (
+                _resolve_url(values[0].named_children[-1] if values and values[0].type == 'argument' else values[0],
+                             source, {}, constants=external_constants)[0] if values else None)
+    for name, count in url_value_counts.items():
+        if count != 1:
+            url_values.pop(name, None)
     while stack:
         node = stack.pop()
         stack.extend(node.named_children)
         if node.type in {'field_declaration', 'local_variable_declaration', 'formal_parameter'}:
             typ = node.child_by_field_name('type')
             kind = _text(typ, source).split('.')[-1]
+            if kind == 'URL' and node.type == 'local_variable_declaration':
+                continue
             if kind not in names:
                 if kind in {'Request', 'HttpRequest'}:
                     for child in node.named_children:
@@ -2166,10 +2192,63 @@ def _java_http_clients(root, source, external_constants=None):
                                         if client_name in client_bases:
                                             client_base_conflicts.add(client_name)
                                         client_bases[client_name] = base
+                        if kind == 'HttpURLConnection' and value is not None:
+                            invocation = next((item for item in _walk_nodes(value)
+                                               if item.type == 'method_invocation'
+                                               and _text(item.child_by_field_name('name'), source) == 'openConnection'), None)
+                            if invocation is not None:
+                                receiver = invocation.child_by_field_name('object')
+                                url_node = None
+                                if receiver is not None and receiver.type == 'object_creation_expression' and _text(
+                                        receiver.child_by_field_name('type'), source).split('.')[-1] == 'URL':
+                                    args = receiver.child_by_field_name('arguments')
+                                    values = args.named_children if args else []
+                                    url_node = (values[0].named_children[-1] if values and values[0].type == 'argument'
+                                                and values[0].named_children else values[0] if values else None)
+                                elif receiver is not None and receiver.type == 'identifier':
+                                    url_node_value = url_values.get(_text(receiver, source))
+                                else:
+                                    url_node_value = None
+                                if url_node is not None:
+                                    url_node_value = _resolve_url(url_node, source, {}, constants=external_constants)[0]
+                                url_connection_candidates.setdefault(client_name, []).append(url_node_value)
+    url_connection_urls = {name: values[0] for name, values in url_connection_candidates.items()
+                           if len(values) == 1}
+    setters, sinks = {}, {}
+    for item in _walk_nodes(root):
+        if item.type != 'method_invocation':
+            continue
+        receiver = _text(item.child_by_field_name('object'), source).removeprefix('this.')
+        verb = _text(item.child_by_field_name('name'), source)
+        if receiver not in url_connection_urls:
+            continue
+        if verb == 'setRequestMethod':
+            args = item.child_by_field_name('arguments')
+            values = args.named_children if args else []
+            method_node = values[0].named_children[-1] if values and values[0].type == 'argument' and values[0].named_children else values[0] if values else None
+            method = _literal(method_node, source)
+            setters.setdefault(receiver, []).append(method.upper() if method and method.upper() in _METHODS else None)
+        elif verb in {'getResponseCode', 'getInputStream', 'connect', 'getOutputStream'}:
+            sinks.setdefault(receiver, []).append((item.start_byte, verb))
+    url_connection_calls = {}
+    for receiver, url in url_connection_urls.items():
+        methods = setters.get(receiver, [])
+        method_values = {method for method in methods if method is not None}
+        method = next(iter(method_values)) if len(method_values) == 1 and all(methods) else 'GET' if not methods else None
+        available_sinks = sinks.get(receiver, [])
+        # One request can read its status and body; keep a single outbound call site.
+        selected = next((item for item in available_sinks if item[1] == 'getResponseCode'), None)
+        selected = selected or next((item for item in available_sinks if item[1] == 'getInputStream'), None)
+        selected = selected or next((item for item in available_sinks if item[1] == 'connect'), None)
+        if selected is None:
+            selected = next((item for item in available_sinks if item[1] == 'getOutputStream' and methods), None)
+        if selected is not None:
+            url_connection_calls[receiver] = {'url': url, 'method': method, 'sink': selected[0]}
     names['OkHttpRequests'] = {key: value for key, value in request_candidates.items() if key not in request_conflicts}
     names['JdkHttpRequests'] = names['OkHttpRequests']
     names['ClientBases'] = {key: (None if key in client_base_conflicts else value)
                             for key, value in client_bases.items()}
+    names['UrlConnections'] = url_connection_calls
     return names
 
 
@@ -2970,6 +3049,20 @@ def _extended_client(node, source, language, bindings, external_constants=None):
             return okhttp
         receiver = _text(node.child_by_field_name('object'), source)
         verb = _text(node.child_by_field_name('name'), source)
+        connection = (bindings or {}).get('UrlConnections', {}).get(receiver.removeprefix('this.'))
+        if (receiver.removeprefix('this.') in (bindings or {}).get('HttpURLConnection', set())
+                and verb in {'getResponseCode', 'getInputStream', 'connect', 'getOutputStream'}
+                and connection is None):
+            return {'reason': 'dynamic or unsupported URL'}
+        if connection and connection.get('sink') == node.start_byte:
+            if connection.get('method') is None:
+                return {'reason': 'dynamic or unsupported method'}
+            if connection.get('url') is None:
+                return {'reason': 'dynamic or unsupported URL'}
+            location = _normalise_url(connection['url'], True)
+            if 'reason' in location:
+                return location
+            return {'method': connection['method'], 'client': receiver + '.' + verb, **location}
         if verb in {'send', 'sendAsync'} and receiver.removeprefix('this.') in (bindings or {}).get('HttpClient', set()):
             args = node.child_by_field_name('arguments')
             values = args.named_children if args else []
@@ -5200,7 +5293,7 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
         # These grammars cannot yield our supported patterns without the
         # corresponding marker. Avoid parsing unrelated large source trees.
         markers = {'c': b'curl_easy_setopt', 'cpp': (b'curl_easy_setopt', b'httplib', b'cpr::'), 'rust': (b'reqwest', b'ureq', b'surf::', b'isahc::'),
-                   'php': (b'Http', b'GuzzleHttp', b'Psr\\Http\\Client'), 'csharp': (b'HttpClient', b'RestClient', b'RestRequest'), 'java': (b'HttpRequest', b'RestTemplate', b'WebClient', b'RestClient', b'FeignClient', b'retrofit', b'HttpExchange', b'web.service.annotation', b'OkHttpClient', b'okhttp3', b'org.apache.http', b'org.apache.hc'),
+                   'php': (b'Http', b'GuzzleHttp', b'Psr\\Http\\Client'), 'csharp': (b'HttpClient', b'RestClient', b'RestRequest'), 'java': (b'HttpURLConnection', b'HttpRequest', b'RestTemplate', b'WebClient', b'RestClient', b'FeignClient', b'retrofit', b'HttpExchange', b'web.service.annotation', b'OkHttpClient', b'okhttp3', b'org.apache.http', b'org.apache.hc'),
                    'kotlin': (b'io.ktor.client', b'OkHttpClient', b'okhttp3'), 'swift': (b'URLSession', b'Alamofire'),
                    'ruby': (b'Net::HTTP', b'RestClient', b'HTTP.', b'Faraday', b'HTTParty'),
                    'csharp': (b'HttpClient', b'IHttpClientFactory', b'WebClient', b'RestClient', b'RestRequest', b'Flurl.Http', b'Refit', b'RestEase')}

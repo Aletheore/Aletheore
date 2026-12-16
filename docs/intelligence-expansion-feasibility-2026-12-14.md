@@ -249,6 +249,8 @@ modules for duplicate service names; PHP clients use generated service namespace
 and Python `urljoin` follow their standard base/path resolution semantics;
 gRPC method-only matches stay ambiguous even when only one local or remote contract shares the method; recognized
 generated receiver types narrow candidates but still do not establish runtime service identity.
+Java `HttpURLConnection` calls are also matched when a local `URL` and request method are statically visible; dynamic
+URLs and methods remain unresolved, and multiple response reads from one connection count as one call.
 Java `URI.resolve`, .NET `Uri` constructors, Go `url.JoinPath`, and Rust `Url::join` are also resolved, and
 Ktor builder bases compose with appended path segments. Configured PHP URL concatenation is resolved from checked-in
 example settings. Ktor `defaultRequest` URL bases also compose with relative client paths when resolved from a unique

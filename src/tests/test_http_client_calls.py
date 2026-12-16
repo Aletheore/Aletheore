@@ -124,6 +124,47 @@ class Client {
     assert 'private.example' not in str(result)
 
 
+def test_java_http_url_connection_matches_request_method_and_url_once(tmp_path):
+    (tmp_path / 'Client.java').write_text('''import java.net.HttpURLConnection;
+import java.net.URL;
+class Client {
+  void load() throws Exception {
+    URL target = new URL("https://private.example/api/users/27");
+    HttpURLConnection connection = (HttpURLConnection) target.openConnection();
+    connection.setRequestMethod("POST");
+    connection.getResponseCode();
+    connection.getInputStream();
+  }
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('POST', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [('POST', '/api/users/27')]
+    assert len(result['matches']) == 1
+    assert 'private.example' not in str(result)
+
+
+def test_java_http_url_connection_dynamic_method_or_url_stays_unresolved(tmp_path):
+    (tmp_path / 'Client.java').write_text('''import java.net.HttpURLConnection;
+import java.net.URL;
+class Client {
+  void load(String runtimeUrl, String runtimeMethod) throws Exception {
+    HttpURLConnection connection = (HttpURLConnection) new URL(runtimeUrl).openConnection();
+    connection.setRequestMethod(runtimeMethod);
+    connection.getInputStream();
+    HttpURLConnection other = (HttpURLConnection) new URL(runtimeUrl).openConnection();
+    other.getInputStream();
+  }
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [ep('GET', '/api/users', 'api.py', 1)]})
+    assert result['calls'] == []
+    assert {item['reason'] for item in result['coverage']['unresolved_calls']} == {
+        'dynamic or unsupported method', 'dynamic or unsupported URL',
+    }
+
+
 def test_spring_webclient_and_restclient_compose_configured_base_urls(tmp_path):
     (tmp_path / 'Client.java').write_text('''import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.client.RestClient;
