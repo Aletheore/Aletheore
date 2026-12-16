@@ -2103,7 +2103,7 @@ def _js_wrappers(root, source, external_constants=None):
 
 def _python_clients(root, source, external_constants=None):
     modules = {'requests': '', 'httpx': '', 'aiohttp': '', 'urllib3': '', 'tornado.httpclient': 'tornado'}
-    pending, clients, tornado_clients = [], {}, set()
+    pending, clients, tornado_clients, httpx_client_types = [], {}, set(), set()
     request_aliases, urlopen_aliases, urllib_requests = set(), set(), {}
     scan = [root]
     while scan:
@@ -2141,6 +2141,9 @@ def _python_clients(root, source, external_constants=None):
                     original, alias = part.child_by_field_name('name'), part.child_by_field_name('alias')
                     if original and alias and _text(original, source) in {'requests', 'httpx', 'aiohttp', 'urllib3', 'tornado.httpclient'}:
                         modules[_text(alias, source)] = 'tornado' if _text(original, source) == 'tornado.httpclient' else ''
+                        if _text(original, source) == 'httpx':
+                            prefix = _text(alias, source)
+                            httpx_client_types.update({prefix + '.AsyncClient', prefix + '.Client'})
                     elif original and alias and _text(original, source) == 'urllib.request':
                         request_aliases.add(_text(alias, source) + '.Request')
                         urlopen_aliases.add(_text(alias, source) + '.urlopen')
@@ -2149,6 +2152,8 @@ def _python_clients(root, source, external_constants=None):
                     urlopen_aliases.add('urllib.request.urlopen')
                 elif part.type == 'dotted_name' and _text(part, source) == 'urllib3':
                     modules['urllib3'] = ''
+                elif part.type == 'dotted_name' and _text(part, source) == 'httpx':
+                    httpx_client_types.update({'httpx.AsyncClient', 'httpx.Client'})
         elif node.type == 'import_from_statement' and _text(node.child_by_field_name('module_name'), source) == 'tornado.httpclient':
             for item in node.named_children:
                 if item.type == 'aliased_import':
@@ -2157,6 +2162,16 @@ def _python_clients(root, source, external_constants=None):
                         modules[_text(alias, source) if alias else _text(original, source)] = 'tornado'
                 elif item.type == 'dotted_name' and _text(item, source) in {'AsyncHTTPClient', 'HTTPClient'}:
                     modules[_text(item, source)] = 'tornado'
+        elif node.type == 'import_from_statement' and _text(node.child_by_field_name('module_name'), source) == 'httpx':
+            for item in node.named_children:
+                original = item.child_by_field_name('name') if item.type == 'aliased_import' else item
+                alias = item.child_by_field_name('alias') if item.type == 'aliased_import' else None
+                if original is None:
+                    continue
+                original_name = _text(original, source)
+                if original_name in {'AsyncClient', 'Client'}:
+                    local_name = _text(alias, source) if alias else original_name
+                    httpx_client_types.add(local_name)
         elif node.type == 'import_from_statement' and _text(node.child_by_field_name('module_name'), source) == 'urllib.request':
             for item in node.named_children:
                 if item.type == 'aliased_import':
@@ -2206,7 +2221,11 @@ def _python_clients(root, source, external_constants=None):
         direct_urllib3_constructor = not receiver and func in {'PoolManager', 'ProxyManager'} and func in modules
         if direct_urllib3_constructor:
             receiver, constructor = func, func
-        if (receiver not in modules or constructor not in {'Session', 'Client', 'AsyncClient', 'ClientSession', 'PoolManager', 'ProxyManager'}
+        direct_httpx_constructor = not receiver and modules.get(func) == 'httpx' and func in httpx_client_types
+        if direct_httpx_constructor:
+            receiver, constructor = func, func
+        if ((receiver not in modules and not direct_httpx_constructor)
+                or constructor not in {'Session', 'Client', 'AsyncClient', 'ClientSession', 'PoolManager', 'ProxyManager'}
                 and not (modules.get(receiver) == 'tornado' and constructor in {'AsyncHTTPClient', 'HTTPClient', 'Client'})):
             continue
         args = call.child_by_field_name('arguments')
@@ -2227,7 +2246,30 @@ def _python_clients(root, source, external_constants=None):
             tornado_clients.add(name)
     return {**modules, **clients, '__tornado_clients__': tornado_clients,
             '__urllib_request_aliases__': request_aliases, '__urllib_urlopen_aliases__': urlopen_aliases,
-            '__urllib_requests__': urllib_requests}
+            '__urllib_requests__': urllib_requests, '__httpx_client_types__': httpx_client_types}
+
+
+def _python_httpx_typed_parameter(node, source, bindings, receiver):
+    """Return whether `receiver` is an explicitly HTTPX-typed parameter."""
+    function = node
+    while function is not None and function.type != 'function_definition':
+        function = function.parent
+    if function is None:
+        return False
+    parameters = function.child_by_field_name('parameters')
+    client_types = (bindings or {}).get('__httpx_client_types__', set())
+    for parameter in parameters.named_children if parameters else ():
+        if parameter.type not in {'typed_parameter', 'typed_default_parameter'}:
+            continue
+        name = next((child for child in parameter.named_children if child.type == 'identifier'), None)
+        annotation = parameter.child_by_field_name('type')
+        if name is None or annotation is None or _text(name, source) != receiver:
+            continue
+        annotation_text = _text(annotation, source)
+        if any(re.search(r'(?<![\w])' + re.escape(client_type) + r'(?![\w])', annotation_text)
+               for client_type in client_types):
+            return True
+    return False
 
 
 def _python_wrappers(root, source, bindings, require_call_sites=True):
@@ -4974,11 +5016,17 @@ def _extract(node, source, language, bindings=None, wrappers=None, external_cons
                 name = receiver + '.fetch'
             else:
                 match = re.fullmatch(r'([A-Za-z_][\w]*)\.(get|post|put|patch|delete|head|options|request)', name)
-                if not match or match.group(1) not in (bindings or {}):
+                if not match:
                     return None
                 receiver = match.group(1)
-                client_base = bindings[receiver]
-                alias_inferred = receiver not in {'requests', 'httpx', 'aiohttp'}
+                if receiver not in (bindings or {}):
+                    if not _python_httpx_typed_parameter(node, source, bindings, receiver):
+                        return None
+                    client_base = ''
+                    alias_inferred = True
+                else:
+                    client_base = bindings[receiver]
+                    alias_inferred = receiver not in {'requests', 'httpx', 'aiohttp'}
                 if match.group(2) == 'request':
                     method_value = _literal(args[0], source)
                     method = method_value.upper() if method_value else None
