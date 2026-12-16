@@ -710,7 +710,7 @@ def _repo_url_constants_and_env(repo: Path, source_files):
         for name in duplicated:
             values.pop(name, None)
         declarations[rel] = values
-        package_match = re.search(r'(?m)^\s*package\s+([A-Za-z_][\w.]*)', text)
+        package_match = re.search(r'(?m)^\s*(?:package|namespace)\s+([A-Za-z_][\w.]*)', text)
         package = package_match.group(1) if package_match else ''
         class_name = Path(rel).stem
         for constant_name, constant_value in values.items():
@@ -811,6 +811,35 @@ def _repo_url_constants_and_env(repo: Path, source_files):
                     value = qualified_declarations.get(qualified)
                 if value is not None:
                     bindings[alias or qualified.rsplit('.', 1)[-1]] = value
+        if Path(rel).suffix.casefold() == '.cs':
+            imported_types = []
+            for match in re.finditer(r'(?m)^\s*using\s+(static\s+)?(?:(\w+)\s*=\s*)?([A-Za-z_][\w.]*)\s*;', text):
+                is_static, alias, imported_path = match.groups()
+                if is_static or alias:
+                    imported_types.append(imported_path)
+                else:
+                    imported_types.append(imported_path + '.')
+            candidates_by_name = {}
+            for qualified, value in qualified_declarations.items():
+                for imported_path in imported_types:
+                    if imported_path.endswith('.'):
+                        if not qualified.startswith(imported_path):
+                            continue
+                        suffix = qualified[len(imported_path):].split('.')
+                        if len(suffix) != 2:
+                            continue
+                        name = suffix[-1]
+                    else:
+                        if not qualified.startswith(imported_path + '.'):
+                            continue
+                        suffix = qualified[len(imported_path) + 1:].split('.')
+                        if len(suffix) != 1:
+                            continue
+                        name = suffix[0]
+                    candidates_by_name.setdefault(name, set()).add(value)
+            for name, values in candidates_by_name.items():
+                if len(values) == 1 and name not in local_constants:
+                    bindings[name] = next(iter(values))
         if Path(rel).suffix.casefold() == '.rs':
             for match in re.finditer(r'(?m)^\s*(?:pub\s+)?use\s+([\w:]+)(?:\s+as\s+(\w+))?\s*;', text):
                 qualified, alias = match.groups()

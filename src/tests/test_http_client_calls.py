@@ -1844,6 +1844,34 @@ fn load() { reqwest::get(SERVICE_URL); }
     assert 'private-a.example' not in str(result) and 'private-b.example' not in str(result)
 
 
+def test_csharp_imported_url_constant_alias_disambiguates_duplicate_names(tmp_path):
+    (tmp_path / 'a').mkdir()
+    (tmp_path / 'a' / 'Settings.cs').write_text('''namespace A;
+public class Settings {
+  public const string API_BASE_URL = "https://private-a.example/api/users/10";
+}
+''')
+    (tmp_path / 'b').mkdir()
+    (tmp_path / 'b' / 'Settings.cs').write_text('''namespace B;
+public class Settings {
+  public const string API_BASE_URL = "https://private-b.example/other";
+}
+''')
+    (tmp_path / 'Client.cs').write_text('''using System.Net.Http;
+using Settings = A.Settings;
+class Client {
+  private HttpClient client;
+  async Task Load() { await client.GetAsync(Settings.API_BASE_URL); }
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/10', 'api.py', 1),
+    ]})
+    assert any(call['path'] == '/api/users/10' and call['file'] == 'Client.cs' for call in result['calls'])
+    assert result['matches']
+    assert 'private-a.example' not in str(result) and 'private-b.example' not in str(result)
+
+
 def test_environment_url_examples_resolve_across_python_typescript_and_go(tmp_path):
     (tmp_path / '.env.example').write_text('API_BASE_URL=https://private.example/api\n')
     (tmp_path / 'client.ts').write_text('fetch(`${process.env.API_BASE_URL}/users/7`);\n')
