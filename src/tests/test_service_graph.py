@@ -86,7 +86,7 @@ def test_service_graph_uses_generated_grpc_receiver_type_to_narrow_remote_servic
     candidates = [candidate for candidate in result['candidates']
                   if candidate['evidence_type'] == 'cross-service-grpc-candidate']
     assert len(candidates) == 1
-    assert candidates[0]['target_repository'].endswith('/accounts')
+    assert candidates[0]['target_repository'].replace('\\', '/').endswith('/accounts')
     assert candidates[0]['service_identity'] == 'generated-client-type-candidate'
 
 

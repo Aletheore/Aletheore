@@ -645,6 +645,7 @@ def extract_frappe_routes(text: str, rel_path: str) -> list[dict]:
     module path is taken from the file's location (without a leading `apps/<app>/`), so each route says it is inferred."""
     if "frappe.whitelist" not in text:
         return []
+    text = text.replace("\r\n", "\n")  # files written on Windows
     parts = [p for p in rel_path.replace("\\", "/").rsplit(".", 1)[0].split("/") if p]
     if len(parts) > 2 and parts[0] == "apps":
         parts = parts[2:]
