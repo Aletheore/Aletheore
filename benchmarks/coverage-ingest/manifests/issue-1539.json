@@ -1,0 +1,74 @@
+{
+  "repositories": [
+    {
+      "name": "echo",
+      "path": "/Users/arihantkaul/dev/endpoint-realworld-corpus/echo",
+      "role": "held-out",
+      "commit": "80bfc0b44e47fb50f5815b05ce2f5c86a521692f",
+      "reports": [
+        {
+          "path": "/Users/arihantkaul/.aletheore-bench/issue-1539-corpus/reports/go/echo/coverage.out",
+          "format": "go-coverprofile",
+          "producer_command": "cd /Users/arihantkaul/dev/endpoint-realworld-corpus/echo && GOWORK=off GOPROXY=off go test -coverprofile=reports/go/echo/coverage.out ./...",
+          "producer_totals": { "covered_lines": 429, "total_lines": 429 }
+        }
+      ]
+    },
+    {
+      "name": "gin",
+      "path": "/Users/arihantkaul/.aletheore-bench/multi-gin",
+      "role": "development",
+      "commit": "34dac209ffb6ef85cc78c5d217bbb7ad001d68fd",
+      "reports": [
+        {
+          "path": "/Users/arihantkaul/.aletheore-bench/issue-1539-corpus/reports/go/gin/coverage.out",
+          "format": "go-coverprofile",
+          "producer_command": "cd /Users/arihantkaul/work/bench/gin && GOWORK=off GOPROXY=off go test -coverprofile=reports/go/gin/coverage.out ./...",
+          "producer_totals": { "covered_lines": 3326, "total_lines": 3327 }
+        }
+      ]
+    },
+    {
+      "name": "gonethttp",
+      "path": "/Users/arihantkaul/dev/endpoint-realworld-corpus/gonethttp",
+      "role": "held-out",
+      "commit": "57a13802b1bdbc97190fe753745490fa3fa0cbc8",
+      "reports": [
+        {
+          "path": "/Users/arihantkaul/.aletheore-bench/issue-1539-corpus/reports/go/gonethttp/coverage.out",
+          "format": "go-coverprofile",
+          "producer_command": "cd /Users/arihantkaul/dev/endpoint-realworld-corpus/gonethttp && GOWORK=off GOPROXY=off go test -coverprofile=reports/go/gonethttp/coverage.out ./...",
+          "producer_totals": { "covered_lines": 2076, "total_lines": 2076 }
+        }
+      ]
+    },
+    {
+      "name": "macaron",
+      "path": "/Users/arihantkaul/dev/rules-evidence/go-macaron_macaron",
+      "role": "development",
+      "commit": "0d3be5c4096c5b2a69c1c67c00e27ba3604f1562",
+      "reports": [
+        {
+          "path": "/Users/arihantkaul/.aletheore-bench/issue-1539-corpus/reports/go/macaron/coverage.out",
+          "format": "go-coverprofile",
+          "producer_command": "cd /Users/arihantkaul/dev/rules-evidence/go-macaron_macaron && GOWORK=off GOPROXY=off go test -coverprofile=reports/go/macaron/coverage.out ./...",
+          "producer_totals": { "covered_lines": 25, "total_lines": 25 }
+        }
+      ]
+    },
+    {
+      "name": "pure",
+      "path": "/Users/arihantkaul/dev/rules-evidence/go-playground_pure",
+      "role": "development",
+      "commit": "c277882736af847c71a4df88fc93ac1bb0c5ac0c",
+      "reports": [
+        {
+          "path": "/Users/arihantkaul/.aletheore-bench/issue-1539-corpus/reports/go/pure/coverage.out",
+          "format": "go-coverprofile",
+          "producer_command": "cd /Users/arihantkaul/dev/rules-evidence/go-playground_pure && GOWORK=off GOPROXY=off go test -coverprofile=reports/go/pure/coverage.out ./...",
+          "producer_totals": { "covered_lines": 613, "total_lines": 613 }
+        }
+      ]
+    }
+  ]
+}
