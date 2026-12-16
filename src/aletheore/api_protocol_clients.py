@@ -120,6 +120,65 @@ def _grpc_receiver_services(source: str, services: dict[str, str | None],
                     if receiver in bindings and bindings[receiver] != service:
                         conflicts.add(receiver)
                     bindings[receiver] = service
+    for service, files in (proto_files or {}).items():
+        leaf = service.rsplit('.', 1)[-1]
+        package = service.rpartition('.')[0]
+        rust_package = package.replace('.', '::')
+        snake_leaf = re.sub(r'(?<!^)(?=[A-Z])', '_', leaf).lower()
+        rust_module = f"{rust_package}::{snake_leaf}_client::{leaf}Client" if rust_package else f"{snake_leaf}_client::{leaf}Client"
+        aliases = {rust_module.rsplit('::', 1)[-1]}
+        imported = re.search(rf'(?m)^\s*use\s+{re.escape(rust_module)}(?:\s+as\s+(\w+))?\s*;', source)
+        if imported:
+            aliases.add(imported.group(1) or aliases.copy().pop())
+        for alias in aliases:
+            constructor = re.compile(
+                rf"\b(?:let\s+(?:mut\s+)?)?([A-Za-z_$][\w$]*)\s*=\s*"
+                rf"{re.escape(alias)}::new\s*\(")
+            for match in constructor.finditer(source):
+                receiver = match.group(1)
+                if receiver in bindings and bindings[receiver] != service:
+                    conflicts.add(receiver)
+                bindings[receiver] = service
+        full_constructor = re.compile(
+            rf"\b(?:let\s+(?:mut\s+)?)?([A-Za-z_$][\w$]*)\s*=\s*"
+            rf"{re.escape(rust_module)}::new\s*\(")
+        for match in full_constructor.finditer(source):
+            receiver = match.group(1)
+            if receiver in bindings and bindings[receiver] != service:
+                conflicts.add(receiver)
+            bindings[receiver] = service
+    for service, files in (proto_files or {}).items():
+        leaf = service.rsplit('.', 1)[-1]
+        client_type = f"{leaf}Client"
+        module_paths = set()
+        for proto_file in files:
+            proto_path = Path(proto_file).with_suffix('').as_posix()
+            proto_path = proto_path.removeprefix('./')
+            stem = Path(proto_file).stem
+            for suffix in ('_grpc_pb', '_grpc_web_pb', '_grpc', '_pb'):
+                module_paths.add(proto_path + suffix)
+                module_paths.add(stem + suffix)
+        imports = re.finditer(r'''(?m)^\s*import\s*\{([^}]+)\}\s*from\s*["']([^"']+)["']''', source)
+        aliases = set()
+        for imported in imports:
+            symbols, module_path = imported.groups()
+            normalized_path = module_path.removeprefix('./').removesuffix('.js').removesuffix('.ts')
+            if not any(normalized_path == expected or normalized_path.endswith('/' + expected)
+                       for expected in module_paths):
+                continue
+            for symbol in symbols.split(','):
+                match = re.fullmatch(rf"\s*{re.escape(client_type)}(?:\s+as\s+(\w+))?\s*", symbol)
+                if match:
+                    aliases.add(match.group(1) or client_type)
+        for alias in aliases:
+            constructor = re.compile(
+                rf"\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*new\s+"
+                rf"{re.escape(alias)}\s*\(")
+            for match in constructor.finditer(source):
+                receiver = match.group(1)
+                if receiver in bindings and bindings[receiver] != service:
+                    conflicts.add(receiver)
+                bindings[receiver] = service
     for leaf, matches in leaves.items():
         if len(matches) != 1:
             continue

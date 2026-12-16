@@ -188,6 +188,51 @@ client.Lookup(request)
     ]
 
 
+def test_grpc_rust_tonic_module_import_disambiguates_same_service_names(tmp_path):
+    orders = 'package orders.v1; service Users { rpc Lookup (Request) returns (Response); }'
+    billing = 'package billing.v1; service Users { rpc Lookup (Request) returns (Response); }'
+    endpoints = {'checked': True, 'endpoints':
+        extract_proto_rpc_operations(orders, 'orders.proto')
+        + extract_proto_rpc_operations(billing, 'billing.proto')}
+    (tmp_path / 'client.rs').write_text('''use tonic::transport::Channel;
+use orders::v1::users_client::UsersClient as OrdersClient;
+fn load(channel: Channel) {
+    let client = OrdersClient::new(channel);
+    client.lookup(request);
+}
+''')
+
+    result = map_grpc_clients(tmp_path, endpoints)
+
+    assert [(call['method'], call['service_hint']) for call in result['grpc_calls']] == [
+        ('lookup', 'orders.v1.Users'),
+    ]
+    assert [(match['service'], match['ambiguous']) for match in result['grpc_matches']] == [
+        ('orders.v1.Users', False),
+    ]
+
+
+def test_grpc_typescript_generated_import_disambiguates_same_service_names(tmp_path):
+    orders = 'package orders.v1; service Users { rpc Lookup (Request) returns (Response); }'
+    billing = 'package billing.v1; service Users { rpc Lookup (Request) returns (Response); }'
+    endpoints = {'checked': True, 'endpoints':
+        extract_proto_rpc_operations(orders, 'protos/orders.proto')
+        + extract_proto_rpc_operations(billing, 'protos/billing.proto')}
+    (tmp_path / 'client.ts').write_text('''import { UsersClient as OrdersClient } from "./protos/orders_grpc_pb";
+const client = new OrdersClient("localhost:50051", credentials);
+client.lookup(request);
+''')
+
+    result = map_grpc_clients(tmp_path, endpoints)
+
+    assert [(call['method'], call['service_hint']) for call in result['grpc_calls']] == [
+        ('lookup', 'orders.v1.Users'),
+    ]
+    assert [(match['service'], match['ambiguous']) for match in result['grpc_matches']] == [
+        ('orders.v1.Users', False),
+    ]
+
+
 def test_grpc_client_calls_are_retained_without_a_local_proto_file(tmp_path):
     (tmp_path / 'client.py').write_text('import grpc\nstub.GetUser(request)\n')
 
