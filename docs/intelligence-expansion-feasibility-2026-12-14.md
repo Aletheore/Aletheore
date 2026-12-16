@@ -201,6 +201,8 @@ Kotlin and C#; JavaScript `new URL(path, base)` and Python `urljoin(base, path)`
 accessors such as `getProperty`, `getString` and `GetValue` resolve by key. Unknown interpolation expressions are
 retained only as path parameters. Java's JDK `HttpRequest` builders and Ktor request lambdas retain their statically
 declared methods and paths as candidates.
+Explicit Java static imports and Kotlin aliased imports can resolve package-qualified URL constants across files,
+including when multiple packages define the same constant name. Unimported duplicate constants stay unresolved.
 Axios instances also compose `baseURL` from a unique local config object and recognized settings reads; reassigned,
 spread, computed, or conflicting configuration remains unresolved.
 The supported-language suffix parity is enforced by `test_every_text_route_suffix_has_an_http_client_adapter`, with
