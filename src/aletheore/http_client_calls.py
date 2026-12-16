@@ -853,7 +853,7 @@ def _structured_url_values(text, suffix):
         for match in re.finditer(r'''(?m)^[ \t]*([A-Za-z_][\w.-]*)[ \t]*:[ \t]*([^\n#]+)[ \t]*(?:#.*)?$''', text):
             add(match.group(1), match.group(2))
     elif suffix in {'.ini', '.properties', '.conf'}:
-        for match in re.finditer(r'''(?m)^[ \t]*([A-Za-z_][\w.-]*)[ \t]*[=:][ \t]*([^\n#;]+)''', text):
+        for match in re.finditer(r'''(?m)^[ \t]*([A-Za-z_][\w./-]*)[ \t]*[=:][ \t]*([^\n#;]+)''', text):
             add(match.group(1), match.group(2))
     return values
 
@@ -1351,6 +1351,7 @@ def _repo_url_constants_and_env(repo: Path, source_files):
             if name == name.upper() and not any(start <= match.start() < end for start, end in literal_spans):
                 assignments[name] = assignments.get(name, 0) + 1
     unique_constants = {name: value for name, value in literals.items() if assignments.get(name) == 1}
+    unique_constants['__ambiguous_config_keys__'] = {name for name, values in structured_values.items() if len(values) > 1}
     for name, values in structured_values.items():
         if name not in assignments and len(values) == 1:
             unique_constants[name] = next(iter(values))
@@ -3313,7 +3314,31 @@ def _kotlin_okhttp_call(node, source, bindings):
             'note': '; '.join(filter(None, (record.get('note'), 'OkHttp request is statically constructed; destination is not verified')))}
 
 
-def _java_declarative_request(node, source):
+def _microprofile_rest_client_base(parent, register_args, source, constants):
+    if not constants:
+        return None
+    config_key = None
+    for pair in register_args.named_children if register_args else []:
+        if pair.type != 'element_value_pair' or _text(pair.child_by_field_name('key'), source) != 'configKey':
+            continue
+        config_key = _literal(pair.child_by_field_name('value'), source)
+        break
+    if not config_key:
+        package = re.search(rb'(?m)^\s*package\s+([A-Za-z_][\w.]*)\s*;', source)
+        type_name = _text(parent.child_by_field_name('name'), source)
+        config_key = (package.group(1).decode('ascii', 'ignore') + '.' if package else '') + type_name
+    # The MicroProfile spec gives `uri` precedence over `url` when both exist.
+    for setting in ('uri', 'url'):
+        key = _canonical_config_key(f'{config_key}/mp-rest/{setting}')
+        if key in constants.get('__ambiguous_config_keys__', set()):
+            return False
+        value = constants.get(key)
+        if value:
+            return value
+    return None
+
+
+def _java_declarative_request(node, source, external_constants=None):
     """A declarative interface describes a potential outgoing request."""
     from aletheore.endpoints import _spring_annotations, _spring_paths_from_args, _spring_join, _spring_request_methods
 
@@ -3356,11 +3381,20 @@ def _java_declarative_request(node, source):
         if present and not paths:
             return {'reason': 'dynamic or unsupported URL'}
         prefixes = paths or ['']
-    elif microprofile and 'Path' in class_annotations:
-        paths, present = _spring_paths_from_args(class_annotations['Path'], source)
-        if present and not paths:
+    elif microprofile:
+        base_url = _microprofile_rest_client_base(
+            parent, class_annotations.get('RegisterRestClient'), source, external_constants)
+        if base_url is False:
             return {'reason': 'dynamic or unsupported URL'}
-        prefixes = paths or ['']
+        if base_url:
+            location = _normalise_url(base_url, True)
+            if 'reason' not in location:
+                origin_prefix = location['path']
+        if 'Path' in class_annotations:
+            paths, present = _spring_paths_from_args(class_annotations['Path'], source)
+            if present and not paths:
+                return {'reason': 'dynamic or unsupported URL'}
+            prefixes = paths or ['']
     if feign and 'RequestMapping' in class_annotations:
         paths, present = _spring_paths_from_args(class_annotations['RequestMapping'], source)
         if present and not paths:
@@ -6654,7 +6688,7 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
             if language in {'javascript', 'typescript'} and wrappers and node.start_byte in wrappers.get('__suppressed_calls__', set()):
                 continue
             if node.type == 'method_declaration' and language in {'java', 'csharp'}:
-                extracted = _java_declarative_request(node, source) if language == 'java' else _csharp_declarative_request(node, source)
+                extracted = _java_declarative_request(node, source, external_constants) if language == 'java' else _csharp_declarative_request(node, source)
             elif language == 'kotlin' and node.type == 'function_declaration':
                 extracted = _kotlin_retrofit_declarative_request(node, source, external_constants)
             else:

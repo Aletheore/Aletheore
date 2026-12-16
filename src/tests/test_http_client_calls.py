@@ -1777,6 +1777,52 @@ interface UsersClient {
     assert 'configKey' not in str(result)
 
 
+def test_java_microprofile_configured_uri_prefixes_interface_and_method_paths(tmp_path):
+    (tmp_path/'Client.java').write_text('''import jakarta.ws.rs.GET;
+import jakarta.ws.rs.Path;
+import org.eclipse.microprofile.rest.client.inject.RegisterRestClient;
+@Path("/api") @RegisterRestClient(configKey="users")
+interface UsersClient { @GET @Path("/users/{id}") Object get(String id); }
+''')
+    (tmp_path/'application.properties').write_text('''users/mp-rest/url=https://private.example/v1
+users/mp-rest/uri=https://private.example/v2
+''')
+    result = map_http_clients(tmp_path, {'checked':True,'endpoints':[ep('GET','/v2/api/users/{id}','api.py',1)]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [('GET','/v2/api/users/{param}')]
+    assert len(result['matches']) == 1
+    assert 'private.example' not in str(result)
+
+
+def test_java_microprofile_default_config_key_resolves_packaged_interface(tmp_path):
+    (tmp_path/'Client.java').write_text('''package com.example;
+import jakarta.ws.rs.GET;
+import jakarta.ws.rs.Path;
+import org.eclipse.microprofile.rest.client.inject.RegisterRestClient;
+@Path("/api") @RegisterRestClient
+interface UsersClient { @GET @Path("/users") Object get(); }
+''')
+    (tmp_path/'application.properties').write_text('com.example.UsersClient/mp-rest/url=https://private.example/service')
+    result = map_http_clients(tmp_path, {'checked':True,'endpoints':[ep('GET','/service/api/users','api.py',1)]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [('GET','/service/api/users')]
+    assert len(result['matches']) == 1
+    assert 'private.example' not in str(result)
+
+
+def test_java_microprofile_conflicting_checked_in_bases_remain_unresolved(tmp_path):
+    (tmp_path/'Client.java').write_text('''import jakarta.ws.rs.GET;
+import jakarta.ws.rs.Path;
+import org.eclipse.microprofile.rest.client.inject.RegisterRestClient;
+@Path("/api") @RegisterRestClient(configKey="users")
+interface UsersClient { @GET @Path("/users") Object get(); }
+''')
+    (tmp_path/'one.properties').write_text('users/mp-rest/uri=https://one.example/v1')
+    (tmp_path/'two.properties').write_text('users/mp-rest/uri=https://two.example/v2')
+    result = map_http_clients(tmp_path, {'checked':True,'endpoints':[ep('GET','/api/users','api.py',1)]})
+    assert result['calls'] == []
+    assert [item['reason'] for item in result['coverage']['unresolved_calls']] == ['dynamic or unsupported URL']
+    assert 'one.example' not in str(result) and 'two.example' not in str(result)
+
+
 def test_java_microprofile_dynamic_path_is_reported_unresolved(tmp_path):
     (tmp_path/'Client.java').write_text('''import jakarta.ws.rs.GET;
 import jakarta.ws.rs.Path;
