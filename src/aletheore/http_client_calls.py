@@ -2388,6 +2388,24 @@ def _java_http_clients(root, source, external_constants=None):
     for name, count in url_value_counts.items():
         if count != 1:
             url_values.pop(name, None)
+    url_open_streams = {}
+    for item in _walk_nodes(root):
+        if item.type != 'method_invocation' or _text(item.child_by_field_name('name'), source) != 'openStream':
+            continue
+        receiver = item.child_by_field_name('object')
+        raw = None
+        if receiver is not None and receiver.type == 'object_creation_expression' and _text(
+                receiver.child_by_field_name('type'), source).split('.')[-1] == 'URL':
+            args = receiver.child_by_field_name('arguments')
+            values = args.named_children if args else []
+            value = values[0].named_children[-1] if values and values[0].type == 'argument' and values[0].named_children else values[0] if values else None
+            raw = _resolve_url(value, source, {}, constants=external_constants)[0] if value is not None else None
+        elif receiver is not None and receiver.type == 'identifier' and _text(receiver, source) in url_value_counts:
+            key = _text(receiver, source)
+            raw = url_values.get(key)
+        else:
+            continue
+        url_open_streams[item.start_byte] = {'method': 'GET', 'url': raw, 'client': 'java.net.URL.openStream'}
     while stack:
         node = stack.pop()
         stack.extend(node.named_children)
@@ -2507,6 +2525,7 @@ def _java_http_clients(root, source, external_constants=None):
     names['ClientBases'] = {key: (None if key in client_base_conflicts else value)
                             for key, value in client_bases.items()}
     names['UrlConnections'] = url_connection_calls
+    names['UrlOpenStreams'] = url_open_streams
     return names
 
 
@@ -2657,7 +2676,7 @@ def _kotlin_okhttp_clients(root, source, external_constants=None):
 
 def _kotlin_jdk_url_connections(root, source, external_constants=None):
     """Resolve literal java.net.URL values used through HttpURLConnection in Kotlin."""
-    if b'HttpURLConnection' not in source:
+    if b'HttpURLConnection' not in source and b'openStream' not in source:
         return {}
     urls, connections, methods, result = {}, {}, {}, {}
     nodes = list(_walk_nodes(root))
@@ -2707,7 +2726,7 @@ def _kotlin_jdk_url_connections(root, source, external_constants=None):
             value = values[0].named_children[-1] if values and values[0].named_children else (values[0] if values else None)
             literal = _literal(value, source) if value is not None else None
             methods.setdefault((scope_of(node), receiver), []).append(literal.upper() if literal else None)
-    sinks = {'getResponseCode', 'getInputStream', 'getOutputStream', 'connect', 'inputStream', 'outputStream'}
+    sinks = {'getResponseCode', 'getInputStream', 'getOutputStream', 'connect', 'inputStream', 'outputStream', 'openStream'}
     for node in nodes:
         if node.type == 'call_expression':
             member = node.named_children[0] if node.named_children else None
@@ -2720,6 +2739,21 @@ def _kotlin_jdk_url_connections(root, source, external_constants=None):
         else:
             continue
         scope = scope_of(node)
+        if operation == 'openStream':
+            target = member.named_children[0] if member and member.type == 'navigation_expression' and member.named_children else None
+            if target is not None and target.type == 'call_expression' and _kotlin_call_name(target, source).split('.')[-1] == 'URL':
+                args = _kotlin_call_arguments(target)
+                values = args.named_children if args else []
+                value = values[0].named_children[-1] if values and values[0].named_children else (values[0] if values else None)
+                raw = _resolve_url(value, source, {}, constants=external_constants)[0] if value is not None else None
+            elif target is not None and target.type == 'identifier':
+                raw = unique_urls.get((scope, _text(target, source)))
+            else:
+                continue
+            result[node.start_byte] = {'reason': 'dynamic or unsupported URL'} if raw is None else {
+                'method': 'GET', 'url': raw, 'client': 'java.net.URL.openStream',
+            }
+            continue
         connection_key = (scope, receiver)
         if operation not in sinks or connection_key not in unique_connections:
             continue
@@ -3606,6 +3640,14 @@ def _extended_client(node, source, language, bindings, external_constants=None):
             client_base = (bindings or {}).get('php_client_bases', {}).get(receiver)
             unknown_client_base = receiver in (bindings or {}).get('php_unknown_bases', set())
     elif language == 'java' and node.type == 'method_invocation':
+        url_stream = (bindings or {}).get('UrlOpenStreams', {}).get(node.start_byte)
+        if url_stream is not None:
+            if url_stream.get('url') is None:
+                return {'reason': 'dynamic or unsupported URL'}
+            location = _normalise_url(url_stream['url'], True)
+            return location if 'reason' in location else {
+                'method': 'GET', 'client': url_stream['client'], **location,
+            }
         okhttp = _java_okhttp_call(node, source, bindings)
         if okhttp is not None:
             return okhttp
@@ -5892,8 +5934,8 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
         # These grammars cannot yield our supported patterns without the
         # corresponding marker. Avoid parsing unrelated large source trees.
         markers = {'c': b'curl_easy_setopt', 'cpp': (b'curl_easy_setopt', b'httplib', b'cpr::'), 'rust': (b'reqwest', b'ureq', b'surf::', b'isahc::', b'hyper::', b'hyper_util::'),
-                   'php': (b'Http', b'GuzzleHttp', b'Psr\\Http\\Client'), 'csharp': (b'HttpClient', b'RestClient', b'RestRequest'), 'java': (b'HttpURLConnection', b'HttpRequest', b'RestTemplate', b'WebClient', b'RestClient', b'FeignClient', b'retrofit', b'HttpExchange', b'web.service.annotation', b'OkHttpClient', b'okhttp3', b'org.apache.http', b'org.apache.hc', b'ws.rs.client.'),
-                   'kotlin': (b'io.ktor.client', b'OkHttpClient', b'okhttp3', b'retrofit2.http', b'retrofit.http', b'HttpURLConnection'), 'swift': (b'URLSession', b'Alamofire'),
+                   'php': (b'Http', b'GuzzleHttp', b'Psr\\Http\\Client'), 'csharp': (b'HttpClient', b'RestClient', b'RestRequest'), 'java': (b'HttpURLConnection', b'HttpRequest', b'RestTemplate', b'WebClient', b'RestClient', b'FeignClient', b'retrofit', b'HttpExchange', b'web.service.annotation', b'OkHttpClient', b'okhttp3', b'org.apache.http', b'org.apache.hc', b'ws.rs.client.', b'java.net.URL', b'openStream'),
+                   'kotlin': (b'io.ktor.client', b'OkHttpClient', b'okhttp3', b'retrofit2.http', b'retrofit.http', b'HttpURLConnection', b'openStream'), 'swift': (b'URLSession', b'Alamofire'),
                    'ruby': (b'Net::HTTP', b'RestClient', b'HTTP.', b'Faraday', b'HTTParty'),
                    'csharp': (b'HttpClient', b'IHttpClientFactory', b'WebClient', b'RestClient', b'RestRequest', b'Flurl.Http', b'Refit', b'RestEase', b'HttpWebRequest', b'WebRequest.Create')}
         marker = markers.get(language)

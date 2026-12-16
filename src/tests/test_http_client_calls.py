@@ -1904,6 +1904,46 @@ fun load() {
                for item in result['coverage']['unresolved_calls'])
 
 
+def test_java_and_kotlin_url_openstream_calls_match_routes(tmp_path):
+    (tmp_path/'JavaClient.java').write_text('''import java.net.URL;
+class JavaClient { void load() throws Exception {
+ URL url = new URL("https://private.example/api/users/11");
+ url.openStream();
+} }''')
+    (tmp_path/'KotlinClient.kt').write_text('''import java.net.URL
+fun load() {
+ val url = URL("https://private.example/api/users/12")
+ url.openStream()
+}''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.java', 1),
+    ]})
+    assert {(call['file'], call['path']) for call in result['calls']} == {
+        ('JavaClient.java', '/api/users/11'), ('KotlinClient.kt', '/api/users/12'),
+    }
+    assert len(result['matches']) == 2
+    assert 'private.example' not in str(result)
+
+
+def test_java_and_kotlin_url_openstream_keep_runtime_urls_unresolved(tmp_path):
+    (tmp_path/'JavaClient.java').write_text('''import java.net.URL;
+class JavaClient { void load(String target) throws Exception {
+ URL url = new URL(target);
+ url.openStream();
+} }''')
+    (tmp_path/'KotlinClient.kt').write_text('''import java.net.URL
+fun load(target: String) {
+ val url = URL(target)
+ url.openStream()
+}''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users', 'api.java', 1),
+    ]})
+    assert result['matches'] == []
+    assert {item['file'] for item in result['coverage']['unresolved_calls']
+            if item['reason'] == 'dynamic or unsupported URL'} == {'JavaClient.java', 'KotlinClient.kt'}
+
+
 def test_dynamic_literal_case_slash_and_integer_route_candidates(tmp_path):
     (tmp_path/'client.js').write_text('''
 fetch(`/${section}/users`);
