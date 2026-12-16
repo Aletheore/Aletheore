@@ -217,9 +217,10 @@ evidence boundaries rather than presented as proven absence.
 Additional coverage now includes Java's JDK `HttpClient`, Kotlin Ktor URL-builder lambdas (including `encodedPath`), C# Refit
 declarative interfaces and relative route paths, and generated Go gRPC clients disambiguated through matching protobuf
 `go_package` imports when that metadata is unique. Generated Python gRPC clients use the matching imported `ServiceStub`
-module, Java clients use a matching `java_package` import, and C# clients use `csharp_namespace` imports to narrow
-duplicate service and RPC names. JavaScript `new URL` and Python `urljoin` follow their standard base/path resolution
-semantics; Java `URI.resolve`, .NET `Uri` constructors, Go `url.JoinPath`, and Rust `Url::join` are also resolved, and
+module, Java clients use a matching `java_package` import, C# clients use `csharp_namespace` imports, Rust tonic clients
+use their generated package module, and TypeScript clients use the imported generated client module to narrow duplicate
+service and RPC names. JavaScript `new URL` and Python `urljoin` follow their standard base/path resolution semantics;
+Java `URI.resolve`, .NET `Uri` constructors, Go `url.JoinPath`, and Rust `Url::join` are also resolved, and
 Ktor builder bases compose with appended path segments. Configured PHP URL concatenation is resolved from checked-in
 example settings. Only normalized paths are retained and absolute origins are discarded. Source-embedded GraphQL fragments
 join standalone documents in the uniqueness index, so duplicate names remain unresolved.
