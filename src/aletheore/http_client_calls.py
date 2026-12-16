@@ -653,12 +653,22 @@ def _resolve_url(node, source, fields, seen=frozenset(), constants=None, depth=0
         if receiver is not None and receiver.type == 'object_creation_expression':
             resolved = _csharp_uri_builder_from_creation(receiver, source, constants)
             return resolved, resolved is not None
-    if node.type in {'binary_expression', 'binary_operator'}:
-        left, right = node.child_by_field_name('left'), node.child_by_field_name('right')
+    if node.type in {'binary_expression', 'binary_operator', 'binary', 'additive_expression'}:
+        left = node.child_by_field_name('left') or node.child_by_field_name('lhs')
+        right = node.child_by_field_name('right') or node.child_by_field_name('rhs')
         if left and right and source[left.end_byte:right.start_byte].strip() in {b'+', b'.'}:
             a, ai = _resolve_url(left, source, fields, seen, constants, depth + 1)
             b, bi = _resolve_url(right, source, fields, seen, constants, depth + 1)
-            if a is not None and b is not None:
+            # Keep a statically anchored path when one side is request data.
+            # The unknown value may contain a slash at runtime, so the result
+            # is only an inferred candidate and never proof of route identity.
+            if a is not None or b is not None:
+                if a is None:
+                    a = '{param}'
+                    ai = True
+                if b is None:
+                    b = '{param}'
+                    bi = True
                 return a + b, ai or bi
     if node.type == 'method_invocation':
         method = _text(node.child_by_field_name('name'), source)

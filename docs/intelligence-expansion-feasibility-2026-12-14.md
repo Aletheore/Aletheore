@@ -212,6 +212,9 @@ Python HTTPX `Client` and `AsyncClient` calls through parameters annotated with 
 recognized; untyped `client.get(...)` calls remain lower-confidence candidates with binding uncertainty stated.
 Go `fmt.Sprintf` URL formats and literal-plus-dynamic URL concatenations retain the literal route structure and mark
 dynamic segments as inferred parameters. A loop that obtains both method and URL from a data record remains unresolved.
+Across every tree-sitter client language family, literal string concatenation with request data likewise keeps the
+statically anchored path and marks unknown values as inferred parameters; dynamic values containing slashes can still
+change the runtime route, so these are candidates rather than proven matches.
 Explicit Java static imports and Kotlin aliased imports can resolve package-qualified URL constants across files,
 including when multiple packages define the same constant name. Unimported duplicate constants stay unresolved.
 Go package imports also resolve local module constants by import path, including nested modules; conflicting package values
