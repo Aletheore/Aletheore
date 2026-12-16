@@ -3498,3 +3498,25 @@ pool.request("GET", configured_url)
         ('GET', '/api/users/{id}'), ('POST', '/api/users'),
     }
     assert not any(call.get('path') == 'configured_url' for call in result['calls'])
+
+
+def test_objc_afnetworking_methods_match_and_report_dynamic_urls(tmp_path):
+    (tmp_path / 'Client.m').write_text('''#import <AFNetworking/AFNetworking.h>
+void load(AFHTTPSessionManager *manager, NSString *configuredURL) {
+  [manager GET:@"https://private.example/api/users/7" parameters:nil headers:nil progress:nil success:nil failure:nil];
+  [manager POST:@"/api/users" parameters:nil headers:nil progress:nil success:nil failure:nil];
+  [manager GET:configuredURL parameters:nil headers:nil progress:nil success:nil failure:nil];
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1), ep('POST', '/api/users', 'api.py', 2),
+    ]})
+    assert {(call['method'], call['path']) for call in result['calls']} == {
+        ('GET', '/api/users/7'), ('POST', '/api/users'),
+    }
+    assert {(match['method'], match['endpoint_path']) for match in result['matches']} == {
+        ('GET', '/api/users/{id}'), ('POST', '/api/users'),
+    }
+    assert any(item['file'] == 'Client.m' and item['reason'] == 'dynamic or unsupported URL'
+               for item in result['coverage']['unresolved_calls'])
+    assert 'private.example' not in str(result)

@@ -101,7 +101,8 @@ _TEXT_CLIENT_PATTERNS = {
 def _text_http_calls(source: bytes, rel: str, language: str, constants=None) -> list[dict]:
     """Extract literal calls and unambiguous single-assignment URL aliases."""
     text = source.decode('utf-8', 'replace')
-    if language == 'objc' and not re.search(r'\b(?:dataTaskWithURL|dataTaskWithRequest|uploadTaskWithRequest|downloadTaskWithURL)\b', text):
+    if language == 'objc' and not re.search(
+            r'\b(?:dataTaskWithURL|dataTaskWithRequest|uploadTaskWithRequest|downloadTaskWithURL|AFHTTPSessionManager|AFHTTPRequestOperationManager)\b', text):
         return []
     calls = []
     request_url_ranges = []
@@ -162,6 +163,27 @@ def _text_http_calls(source: bytes, rel: str, language: str, constants=None) -> 
                           'column': task.start() - text.rfind('\n', 0, task.start()), 'symbol': None,
                           'evidence_type': 'static', 'source': 'text-client-adapter', 'confidence': 'inferred',
                           'note': 'URLRequest URL and optional HTTP method are statically inferred; receiver and runtime dispatch are not verified'})
+    if language == 'objc' and re.search(r'\b(?:AFHTTPSessionManager|AFHTTPRequestOperationManager)\b', text):
+        af_call = re.compile(r"\[\s*(?:\[[^\]\n]*\]|[A-Za-z_$][\w$]*)\s+(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s*:\s*(?:@?(['\"])(.*?)\2|([A-Za-z_$][\w$]*))", re.S)
+        for match in af_call.finditer(text):
+            method = match.group(1).upper()
+            raw_url = match.group(3)
+            line = text.count('\n', 0, match.start()) + 1
+            column = match.start() - text.rfind('\n', 0, match.start())
+            if raw_url is None:
+                calls.append({'file': rel, 'line': line, 'column': column, 'symbol': None,
+                              'reason': 'dynamic or unsupported URL'})
+                continue
+            location = _normalise_url(raw_url, True)
+            if 'reason' in location:
+                calls.append({'file': rel, 'line': line, 'column': column, 'symbol': None,
+                              'reason': location['reason']})
+                continue
+            calls.append({'method': method, 'path': location['path'],
+                          'client': 'objc AFNetworking', 'file': rel,
+                          'line': line, 'column': column, 'symbol': None,
+                          'evidence_type': 'static', 'source': 'text-client-adapter', 'confidence': 'inferred',
+                          'note': 'AFNetworking method and URL are statically inferred; receiver and runtime dispatch are not verified'})
     for pattern, fixed_method in _TEXT_CLIENT_PATTERNS.get(language, ()):
         expression = pattern.replace(r"[\'\"]([^\'\"]+)", r"(?:[\'\"]([^\'\"]+)[\'\"]|\$?([A-Za-z_]\w*))")
         for match in re.finditer(expression, text, re.I):
