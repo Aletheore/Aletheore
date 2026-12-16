@@ -2003,6 +2003,47 @@ getPath(configuredPath);
     ]
 
 
+def test_go_imported_http_wrapper_resolves_literal_callsite_and_suppresses_helper_body(tmp_path):
+    (tmp_path / 'go.mod').write_text('module example.com/app\n')
+    (tmp_path / 'clientlib').mkdir()
+    (tmp_path / 'clientlib' / 'client.go').write_text('''package clientlib
+import "net/http"
+func FetchPath(path string) { http.Get(path) }
+''')
+    (tmp_path / 'main.go').write_text('''package main
+import clientlib "example.com/app/clientlib"
+func main() { clientlib.FetchPath("/api/users/16") }
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert [(call['method'], call['path'], call['file']) for call in result['calls']] == [
+        ('GET', '/api/users/16', 'main.go'),
+    ]
+    assert len(result['matches']) == 1
+    assert result['coverage']['unresolved_calls'] == []
+
+
+def test_go_imported_http_wrapper_retains_dynamic_callsite_evidence(tmp_path):
+    (tmp_path / 'go.mod').write_text('module example.com/app\n')
+    (tmp_path / 'clientlib').mkdir()
+    (tmp_path / 'clientlib' / 'client.go').write_text('''package clientlib
+import "net/http"
+func FetchPath(path string) { http.Get(path) }
+''')
+    (tmp_path / 'main.go').write_text('''package main
+import clientlib "example.com/app/clientlib"
+func main() { clientlib.FetchPath(configuredPath) }
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert result['calls'] == []
+    assert [(item['file'], item['reason']) for item in result['coverage']['unresolved_calls']] == [
+        ('main.go', 'dynamic or unsupported URL'),
+    ]
+
+
 def test_environment_url_examples_resolve_across_python_typescript_and_go(tmp_path):
     (tmp_path / '.env.example').write_text('API_BASE_URL=https://private.example/api\n')
     (tmp_path / 'client.ts').write_text('fetch(`${process.env.API_BASE_URL}/users/7`);\n')

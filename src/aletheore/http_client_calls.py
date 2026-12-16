@@ -3309,6 +3309,142 @@ def _js_cross_file_wrappers(repo, source_files, external_constants):
     return calls_by_file, suppressed, suppressed_by_file, unresolved_by_file
 
 
+def _go_cross_file_wrappers(repo, source_files, external_constants):
+    """Resolve direct net/http wrappers across local Go packages and files."""
+    go_paths = {path.relative_to(repo).as_posix(): path for path in source_files if path.suffix.lower() == '.go'}
+    modules = {}
+    roots = {repo}
+    for path in go_paths.values():
+        roots.update(parent for parent in path.parents if parent == repo or repo in parent.parents)
+    for root in roots:
+        manifest = root / 'go.mod'
+        try:
+            data = read_bytes_or_none(manifest) if manifest.stat().st_size <= _MAX_BYTES else None
+        except OSError:
+            data = None
+        match = re.search(r'(?m)^\s*module\s+([^\s]+)', data.decode('utf-8', 'replace')) if data else None
+        if match:
+            modules[root] = match.group(1)
+
+    package_by_file, source_by_file, wrappers, wrapper_owners, wrapper_conflicts = {}, {}, {}, {}, set()
+    suppressed_offsets = {}
+    for rel, path in go_paths.items():
+        try:
+            data = read_bytes_or_none(path) if path.stat().st_size <= _MAX_BYTES else None
+        except OSError:
+            data = None
+        if data is None:
+            continue
+        tree = Parser(_LANGUAGES['.go'][1]).parse(data)
+        if tree.root_node.has_error:
+            continue
+        abs_path = repo / rel
+        roots_for_file = [root for root in modules if root == abs_path or root in abs_path.parents]
+        if not roots_for_file:
+            continue
+        root = max(roots_for_file, key=lambda item: len(item.parts))
+        module_path = modules[root]
+        subdir = abs_path.parent.relative_to(root).as_posix()
+        package_path = module_path if subdir == '.' else module_path.rstrip('/') + '/' + subdir
+        package_node = next((n for n in tree.root_node.named_children if n.type == 'package_clause'), None)
+        package_name = _text(package_node.named_children[0], data) if package_node and package_node.named_children else ''
+        package_by_file[rel] = (package_path, package_name)
+        source_by_file[rel] = (data, tree)
+        for function in (node for node in _walk_nodes(tree.root_node) if node.type == 'function_declaration'):
+            name_node = function.child_by_field_name('name')
+            params, body = function.child_by_field_name('parameters'), function.child_by_field_name('body')
+            if name_node is None or params is None or body is None or not params.named_children:
+                continue
+            first_param = params.named_children[0]
+            param_node = first_param.child_by_field_name('name')
+            if param_node is None:
+                continue
+            param_name = _text(param_node, data)
+            calls, pending = [], [body]
+            while pending:
+                node = pending.pop()
+                if node is not body and node.type in {'function_declaration', 'func_literal'}:
+                    continue
+                pending.extend(node.named_children)
+                if node.type != 'call_expression':
+                    continue
+                callee = _text(node.child_by_field_name('function'), data)
+                match = re.fullmatch(r'http\.(Get|Post|Head)', callee)
+                if not match:
+                    continue
+                arguments = node.child_by_field_name('arguments')
+                values = arguments.named_children if arguments else []
+                if values and values[0].type == 'identifier' and _text(values[0], data) == param_name:
+                    method = match.group(1).upper()
+                    calls.append((method, node.start_byte))
+            if len(calls) != 1:
+                continue
+            name = _text(name_node, data)
+            record = (calls[0][0], 0, calls[0][1])
+            items = wrappers.setdefault(package_path, {})
+            key = (package_path, name)
+            if key in wrapper_conflicts:
+                continue
+            if name in items:
+                items.pop(name, None)
+                wrapper_owners.pop(key, None)
+                wrapper_conflicts.add(key)
+                continue
+            items[name] = record
+            wrapper_owners[key] = rel
+
+    for package_path, package_wrappers in wrappers.items():
+        for name, record in package_wrappers.items():
+            owner = wrapper_owners.get((package_path, name))
+            if owner:
+                suppressed_offsets.setdefault(owner, set()).add(record[2])
+
+    calls_by_file, suppressed_sites, unresolved_by_file = {}, {}, {}
+    for rel, (data, tree) in source_by_file.items():
+        package_path, _ = package_by_file[rel]
+        imports = {}
+        for match in re.finditer(r'''(?m)^\s*(?:import\s+)?(?:(\w+)\s+)?["']([^"']+)["']''', data.decode('utf-8', 'replace')):
+            explicit, imported_path = match.groups()
+            package = next((name for file, (path, name) in package_by_file.items() if path == imported_path and name), None)
+            imports[explicit or package or imported_path.rsplit('/', 1)[-1]] = imported_path
+        call_targets = {name: record for name, record in wrappers.get(package_path, {}).items()}
+        for alias, imported_path in imports.items():
+            for name, record in wrappers.get(imported_path, {}).items():
+                call_targets[f'{alias}.{name}'] = record
+        if not call_targets:
+            continue
+        out, unresolved, suppressed = [], [], set()
+        for node in _walk_nodes(tree.root_node):
+            if node.type != 'call_expression':
+                continue
+            callee = _text(node.child_by_field_name('function'), data)
+            if callee not in call_targets:
+                continue
+            method, arg_index, _ = call_targets[callee]
+            args = node.child_by_field_name('arguments')
+            values = args.named_children if args else []
+            target = values[arg_index] if len(values) > arg_index else None
+            line, column = node.start_point.row + 1, node.start_point.column + 1
+            suppressed.add((rel, line, column))
+            raw, _ = _resolve_url(target, data, {}, constants=external_constants.get(rel, {}))
+            location = _normalise_url(raw, True)
+            if 'reason' in location:
+                unresolved.append({'file': rel, 'line': line, 'column': column,
+                                   'reason': 'dynamic or unsupported URL', 'client': f'{callee} (local HTTP wrapper)'})
+                continue
+            out.append({'method': method, 'path': location['path'], 'client': f'{callee} (local HTTP wrapper)',
+                        'file': rel, 'line': line, 'column': column, 'symbol': None,
+                        'evidence_type': 'static', 'source': 'tree-sitter', 'confidence': 'inferred',
+                        'note': 'local Go HTTP wrapper and call-site URL are statically matched'})
+        if out:
+            calls_by_file[rel] = out
+        if unresolved:
+            unresolved_by_file[rel] = unresolved
+        if suppressed:
+            suppressed_sites[rel] = suppressed
+    return calls_by_file, suppressed_offsets, suppressed_sites, unresolved_by_file
+
+
 def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
     calls, websocket_calls, skipped, exclusions, unresolved = [], [], [], {}, []
     source_files = list(_iter_source_files(repo_path, ignored_paths))
@@ -3316,6 +3452,8 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
     cross_python_wrappers, cross_python_suppressed = _python_cross_file_wrappers(
         repo_path, source_files, cross_file_constants)
     cross_js_calls, cross_js_suppressed, cross_js_suppressed_sites, cross_js_unresolved = _js_cross_file_wrappers(
+        repo_path, source_files, cross_file_constants)
+    cross_go_calls, cross_go_suppressed, cross_go_suppressed_sites, cross_go_unresolved = _go_cross_file_wrappers(
         repo_path, source_files, cross_file_constants)
     for path in source_files:
         entry = _LANGUAGES.get(path.suffix)
@@ -3336,6 +3474,8 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
             continue
         calls.extend(cross_js_calls.get(rel, ()))
         unresolved.extend(cross_js_unresolved.get(rel, ()))
+        calls.extend(cross_go_calls.get(rel, ()))
+        unresolved.extend(cross_go_unresolved.get(rel, ()))
         if path.suffix.lower() != '.html' and (entry is not None or text_language is not None):
             websocket_calls.extend(_extract_websocket_calls(source, rel))
         if text_language is not None and entry is None:
@@ -3391,7 +3531,13 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
                 line = source.count(b'\n', 0, offset) + 1
                 line_start = source.rfind(b'\n', 0, offset) + 1
                 suppressed_wrapper_sites.add((rel, line, offset - line_start + 1))
+        if language == 'go':
+            for offset in cross_go_suppressed.get(rel, set()):
+                line = source.count(b'\n', 0, offset) + 1
+                line_start = source.rfind(b'\n', 0, offset) + 1
+                suppressed_wrapper_sites.add((rel, line, offset - line_start + 1))
         suppressed_wrapper_sites.update(cross_js_suppressed_sites.get(rel, set()))
+        suppressed_wrapper_sites.update(cross_go_suppressed_sites.get(rel, set()))
         stack = [] if is_component else [tree.root_node]
         while stack:
             node = stack.pop()
@@ -3399,6 +3545,8 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
             if node.type not in {'call', 'call_expression', 'invocation_expression', 'scoped_call_expression', 'member_call_expression', 'method_invocation'} and not (language == 'kotlin' and node.type == 'binary_expression') and not (language in {'java', 'csharp'} and node.type == 'method_declaration'):
                 continue
             if language in {'javascript', 'typescript'} and node.start_byte in cross_js_suppressed.get(rel, set()):
+                continue
+            if language == 'go' and node.start_byte in cross_go_suppressed.get(rel, set()):
                 continue
             if language == 'python' and (rel, node.start_point.row + 1, node.start_point.column + 1) in suppressed_wrapper_sites:
                 continue
