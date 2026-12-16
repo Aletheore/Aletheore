@@ -269,6 +269,28 @@ class Api {
     assert 'private.example' not in str(result)
 
 
+def test_refit_declarative_interface_calls_match_routes(tmp_path):
+    (tmp_path / 'UsersApi.cs').write_text('''using Refit;
+using System.Threading.Tasks;
+public interface IUsersApi {
+  [Get("/api/users/{id}")]
+  Task<User> GetUser(int id);
+  [Post(url: "/api/users")]
+  Task<User> CreateUser(User user);
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+        ep('POST', '/api/users', 'api.py', 2),
+    ]})
+    assert {(call['method'], call['path']) for call in result['calls']} == {
+        ('GET', '/api/users/{id}'), ('POST', '/api/users'),
+    }
+    assert {(link['method'], link['endpoint_path']) for link in result['matches']} == {
+        ('GET', '/api/users/{id}'), ('POST', '/api/users'),
+    }
+
+
 def test_java_jdk_httpclient_sends_built_request_to_matching_route(tmp_path):
     (tmp_path / 'Client.java').write_text('''import java.net.URI;
 import java.net.http.HttpClient;
