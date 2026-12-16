@@ -87,6 +87,21 @@ def test_scan_output_conforms_to_the_schema(scanned_repo):
     assert validate_evidence(evidence, deep=True) == []
 
 
+def test_scan_without_static_analysis_keeps_the_schema_shape(tmp_path):
+    evidence = scan_repository(
+        tmp_path,
+        check_vulnerabilities=False,
+        check_licenses=False,
+        check_static_analysis=False,
+        scan_git_history=False,
+    )
+
+    assert validate_evidence(evidence, deep=True) == []
+    static_analysis = evidence['security']['static_analysis']
+    assert static_analysis['checked'] is False
+    assert static_analysis['dataflow_paths'] == []
+
+
 def test_schema_covers_every_path_consumers_index(scanned_repo):
     """Guards the other direction: a schema that omitted a key consumers
     depend on would pass every conformance check while protecting nothing.
