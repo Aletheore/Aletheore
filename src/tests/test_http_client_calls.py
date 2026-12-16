@@ -1529,6 +1529,24 @@ open_url(Request("/api/users/4", method="DELETE"))
     assert 'private.example' not in str(result)
 
 
+def test_python_http_wrapper_resolves_literal_callsite_arguments(tmp_path):
+    (tmp_path / 'client.py').write_text('''import requests
+def load_user(path: str, *, cache: bool = True):
+    return requests.get(path)
+load_user("/api/users/7")
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert [(call['method'], call['path'], call['line']) for call in result['calls']] == [
+        ('GET', '/api/users/7', 4),
+    ]
+    assert [(link['method'], link['endpoint_path']) for link in result['matches']] == [
+        ('GET', '/api/users/{id}'),
+    ]
+    assert result['coverage']['unresolved_calls'] == []
+
+
 def test_javascript_url_constructor_resolves_configured_base_and_dynamic_path(tmp_path):
     (tmp_path / '.env.example').write_text('API_BASE_URL=https://private.example/v1/\n')
     (tmp_path / 'client.js').write_text('''fetch(new URL(`users/${userId}`, process.env.API_BASE_URL));

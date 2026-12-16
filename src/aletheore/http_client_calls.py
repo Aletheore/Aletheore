@@ -1095,6 +1095,89 @@ def _python_clients(root, source):
             '__urllib_requests__': urllib_requests}
 
 
+def _python_wrappers(root, source, bindings):
+    """Resolve simple local functions that forward one URL parameter to HTTP."""
+    wrappers, duplicates, suppressed = {}, set(), set()
+    for function in (node for node in _walk_nodes(root) if node.type == 'function_definition'):
+        name_node = function.child_by_field_name('name')
+        params = function.child_by_field_name('parameters')
+        if name_node is None or params is None:
+            continue
+        parameter_indexes = {}
+        positional_index = 0
+        positional = True
+        for item in params.named_children:
+            if item.type in {'keyword_separator', 'list_splat_pattern'}:
+                positional = False
+                continue
+            if item.type in {'identifier', 'typed_parameter', 'default_parameter', 'typed_default_parameter'}:
+                if positional:
+                    name = item if item.type == 'identifier' else item.child_by_field_name('name')
+                    if name is None and item.type == 'typed_parameter':
+                        name = next((child for child in item.named_children if child.type == 'identifier'), None)
+                    if name is not None:
+                        parameter_indexes[_text(name, source)] = positional_index
+                positional_index += 1
+        calls, pending = [], list(function.named_children)
+        while pending:
+            node = pending.pop()
+            if node is not function and node.type == 'function_definition':
+                continue
+            pending.extend(node.named_children)
+            if node.type != 'call':
+                continue
+            call_name = _text(node.child_by_field_name('function'), source)
+            args = node.child_by_field_name('arguments')
+            values = args.named_children if args else []
+            match = re.fullmatch(r'([A-Za-z_]\w*)\.(get|post|put|patch|delete|head|options|request)', call_name)
+            if not match or match.group(1) not in (bindings or {}):
+                continue
+            if match.group(2) == 'request':
+                method_value = _literal(values[0], source) if values else None
+                method = method_value.upper() if method_value else None
+                url_arg = values[1] if len(values) > 1 else None
+            else:
+                method = match.group(2).upper()
+                url_arg = values[0] if values else None
+            if url_arg is not None and url_arg.type in {'argument', 'value_argument'} and url_arg.named_children:
+                url_arg = url_arg.named_children[-1]
+            if method in _METHODS and url_arg is not None and url_arg.type == 'identifier' and _text(url_arg, source) in parameter_indexes:
+                calls.append((node, method, parameter_indexes[_text(url_arg, source)]))
+        if len(calls) != 1:
+            continue
+        call, method, argument_index = calls[0]
+        wrapper_name = _text(name_node, source)
+        if wrapper_name in wrappers:
+            duplicates.add(wrapper_name)
+        wrappers[wrapper_name] = (method, argument_index)
+        suppressed.add(call.start_byte)
+    for name in duplicates:
+        wrappers.pop(name, None)
+    # Only transfer the helper body to call sites where the URL argument is
+    # statically resolvable. Otherwise preserve its unresolved evidence.
+    resolved_wrappers, resolved_suppressed = {}, set()
+    for name, (method, argument_index) in wrappers.items():
+        call_sites = []
+        for candidate in _walk_nodes(root):
+            if candidate.type != 'call' or _text(candidate.child_by_field_name('function'), source) != name:
+                continue
+            args = candidate.child_by_field_name('arguments')
+            values = args.named_children if args else []
+            if argument_index >= len(values):
+                continue
+            url_arg = values[argument_index]
+            if url_arg.type in {'argument', 'value_argument'} and url_arg.named_children:
+                url_arg = url_arg.named_children[-1]
+            location = _resolve_url(url_arg, source, {})
+            if 'reason' not in location:
+                call_sites.append(candidate)
+        if call_sites:
+            resolved_wrappers[name] = (method, argument_index)
+            resolved_suppressed.update(suppressed)
+    resolved_wrappers['__suppressed_calls__'] = resolved_suppressed
+    return resolved_wrappers
+
+
 def _go_bindings(root, source):
     """Discover literal Go constants and recognizable HTTP client bindings."""
     constants, clients, resty_clients, stack, conflicts, aliases, resty_aliases, fasthttp_aliases, nodes = {}, set(), set(), [root], set(), {'http'}, set(), set(), []
@@ -2397,7 +2480,13 @@ def _extract(node, source, language, bindings=None, wrappers=None, external_cons
                 return None
             method = 'DELETE' if match.group(2) == 'del' else match.group(2).upper()
     elif language == 'python':
-        if name in (bindings or {}).get('__urllib_urlopen_aliases__', set()):
+        if name in (wrappers or {}) and name != '__suppressed_calls__':
+            method, url_index = wrappers[name]
+            if url_index >= len(args):
+                return {'reason': 'dynamic or unsupported URL'}
+            arg_override = args[url_index]
+            alias_inferred = True
+        elif name in (bindings or {}).get('__urllib_urlopen_aliases__', set()):
             request = _python_urllib_request(node, source, bindings)
             if 'reason' in request:
                 return request
@@ -2656,12 +2745,20 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
         elif tree.root_node.has_error:
             skipped.append({'path': rel, 'reason': 'parse errors; partial results'})
         bindings = None if is_component else _client_bindings(tree.root_node, source, external_constants) if language in {'javascript', 'typescript'} else _go_bindings(tree.root_node, source) if language == 'go' else _python_clients(tree.root_node, source) if language == 'python' else _csharp_clients(tree.root_node, source) if language == 'csharp' else _java_http_clients(tree.root_node, source) if language == 'java' else _kotlin_okhttp_clients(tree.root_node, source) if language == 'kotlin' else _rust_http_clients(tree.root_node, source) if language == 'rust' else _php_http_clients(tree.root_node, source) if language == 'php' else ({'curl': _curl_configured_urls(tree.root_node, source), 'httplib_clients': _cpp_httplib_clients(tree.root_node, source)} if language == 'cpp' else _curl_configured_urls(tree.root_node, source)) if language in {'c', 'cpp'} else _swift_request_calls(tree.root_node, source) if language == 'swift' else None
-        wrappers = _js_wrappers(tree.root_node, source, external_constants) if tree is not None and language in {'javascript', 'typescript'} else None
+        wrappers = _js_wrappers(tree.root_node, source, external_constants) if tree is not None and language in {'javascript', 'typescript'} else _python_wrappers(tree.root_node, source, bindings) if tree is not None and language == 'python' else None
+        suppressed_wrapper_sites = set()
+        if language == 'python' and wrappers:
+            for offset in wrappers.get('__suppressed_calls__', set()):
+                line = source.count(b'\n', 0, offset) + 1
+                line_start = source.rfind(b'\n', 0, offset) + 1
+                suppressed_wrapper_sites.add((rel, line, offset - line_start + 1))
         stack = [] if is_component else [tree.root_node]
         while stack:
             node = stack.pop()
             stack.extend(reversed(node.named_children))
             if node.type not in {'call', 'call_expression', 'invocation_expression', 'scoped_call_expression', 'member_call_expression', 'method_invocation'} and not (language == 'kotlin' and node.type == 'binary_expression') and not (language in {'java', 'csharp'} and node.type == 'method_declaration'):
+                continue
+            if language == 'python' and wrappers and node.start_byte in wrappers.get('__suppressed_calls__', set()):
                 continue
             extracted = (_java_declarative_request(node, source) if language == 'java' else _csharp_declarative_request(node, source)) if node.type == 'method_declaration' and language in {'java', 'csharp'} else _extended_client(node, source, language, bindings, external_constants) if language in {'ruby','rust','php','csharp','java','kotlin','swift','c','cpp'} else _extract(node, source, language, bindings, wrappers, external_constants)
             if not extracted:
@@ -2732,7 +2829,7 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
                     finally:
                         _SOURCE.reset(token)
                 existing = {(c['file'], c['line'], c.get('column'), c['method'], c['path']) for c in calls[file_call_start:]}
-                blocked_sites = {(u['file'], u['line'], u.get('column')) for u in unresolved[file_unresolved_start:]}
+                blocked_sites = {(u['file'], u['line'], u.get('column')) for u in unresolved[file_unresolved_start:]} | suppressed_wrapper_sites
                 direct_sites = {(c['file'], c['line'], c.get('column'), c['method']) for c in calls[file_call_start:]}
                 for item in extra.call_sites:
                     if item.kind != 'http' or item.method not in _METHODS or (rel, item.line, item.column) in blocked_sites:
@@ -2754,7 +2851,7 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
                                   'file': rel, 'line': item.line, 'column': item.column, 'symbol': item.symbol,
                                   'evidence_type': 'static', 'source': 'tree-sitter', 'confidence': 'inferred',
                                   'note': 'additional client pattern; binding, origin and trailing slash are not verified'})
-                existing_unresolved = {(u['file'], u['line'], u.get('column')) for u in unresolved[file_unresolved_start:]}
+                existing_unresolved = {(u['file'], u['line'], u.get('column')) for u in unresolved[file_unresolved_start:]} | suppressed_wrapper_sites
                 resolved_sites = {key[:3] for key in existing}
                 for item in extra.unresolved:
                     if item.kind != 'http':
