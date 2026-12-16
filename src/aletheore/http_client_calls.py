@@ -362,7 +362,8 @@ def _text_http_calls(source: bytes, rel: str, language: str, constants=None) -> 
                 elif len(assignments) == 1 and len(values) == 1:
                     raw_path = values[0].group(2)
                     raw_path = _text_dynamic_url_template_expression(
-                        raw_path, text, constants, language, literal_content=True)
+                        raw_path, text, constants, language, literal_content=True,
+                        quote=values[0].group(1))
                 elif len(assignments) == 1:
                     assigned_expression = _text_assignment_expression(text, assignments[0].end())
                     raw_path = _text_configured_url_expression(assigned_expression, text, constants)
@@ -1278,12 +1279,12 @@ def _text_configured_url_expression(expression, source, constants):
     return result if result.startswith('/') or re.match(r'^https?://', result, re.I) else None
 
 
-def _text_dynamic_url_template_expression(expression, source, constants, language, literal_content=False):
+def _text_dynamic_url_template_expression(expression, source, constants, language, literal_content=False, quote=None):
     """Keep anchored path literals and mark dynamic text-adapter values as parameters."""
     value = expression.strip()
     if literal_content:
         content = value
-        quote = '"'
+        quote = quote or '"'
     else:
         match = re.fullmatch(r'''@?(['"])(.*?)\1''', value, re.S)
         content = match.group(2) if match else None
@@ -1295,6 +1296,8 @@ def _text_dynamic_url_template_expression(expression, source, constants, languag
                 value = content
                 if value.startswith('/'):
                     return value if value.split('{param}', 1)[0].strip('/') else None
+        if literal_content and (content.startswith('/') or re.match(r'^https?://', content, re.I)):
+            return content
         if language == 'vb' and value.startswith('$"') and value.endswith('"'):
             content = re.sub(r'\{[^{}]+\}', '{param}', value[2:-1])
             if '{param}' in content:
