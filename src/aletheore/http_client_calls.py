@@ -106,6 +106,45 @@ def _text_http_calls(source: bytes, rel: str, language: str, constants=None) -> 
         return []
     calls = []
     request_url_ranges = []
+    if language == 'r' and re.search(r'(?m)^\s*(?:library|require)\s*\(\s*httr2\s*\)|\bhttr2::', text):
+        request_pattern = re.compile(r"\b(?:httr2::)?request\s*\(\s*(?:url\s*=\s*)?(?:(['\"])(.*?)\1|([^,\)\s]+))")
+        for request in request_pattern.finditer(text):
+            tail_lines = text[request.end():request.end() + 1200].splitlines(keepends=True)
+            chain_lines = []
+            for line_part in tail_lines[:16]:
+                if not line_part.strip():
+                    break
+                chain_lines.append(line_part)
+                stripped = line_part.rstrip()
+                if not stripped.endswith(('|>', '%>%')) and not line_part.lstrip().startswith(('|>', '%>%')):
+                    break
+            tail = ''.join(chain_lines)
+            performed = re.search(r'\breq_perform\s*\(', tail)
+            if performed is None:
+                continue
+            chain = tail[:performed.start()]
+            method_match = re.search(r"\breq_method\s*\(\s*(['\"])(.*?)\1\s*\)", chain)
+            method = method_match.group(2).upper() if method_match else 'GET'
+            line = text.count('\n', 0, request.start()) + 1
+            column = request.start() - text.rfind('\n', 0, request.start())
+            raw_url = request.group(2)
+            if method not in _METHODS:
+                calls.append({'file': rel, 'line': line, 'column': column, 'symbol': None,
+                              'reason': 'dynamic or unsupported method'})
+                continue
+            if raw_url is None:
+                calls.append({'file': rel, 'line': line, 'column': column, 'symbol': None,
+                              'reason': 'dynamic or unsupported URL'})
+                continue
+            location = _normalise_url(raw_url, True)
+            if 'reason' in location:
+                calls.append({'file': rel, 'line': line, 'column': column, 'symbol': None,
+                              'reason': location['reason']})
+                continue
+            calls.append({'method': method, 'path': location['path'], 'client': 'R httr2',
+                          'file': rel, 'line': line, 'column': column, 'symbol': None,
+                          'evidence_type': 'static', 'source': 'text-client-adapter', 'confidence': 'inferred',
+                          'note': 'httr2 request URL and optional method are statically inferred; execution and runtime dispatch are not verified'})
     if language == 'objc' and re.search(r'\bdataTaskWithRequest\s*:', text):
         url_values = {}
         url_declarations = {}

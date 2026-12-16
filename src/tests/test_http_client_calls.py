@@ -3520,3 +3520,29 @@ void load(AFHTTPSessionManager *manager, NSString *configuredURL) {
     assert any(item['file'] == 'Client.m' and item['reason'] == 'dynamic or unsupported URL'
                for item in result['coverage']['unresolved_calls'])
     assert 'private.example' not in str(result)
+
+
+def test_r_httr2_request_pipelines_match_static_paths_and_surface_dynamic_urls(tmp_path):
+    (tmp_path / 'client.R').write_text('''library(httr2)
+request("https://private.example/api/users/8") |> req_perform()
+request(configured_url) |> req_method("POST") |> req_perform()
+request("/api/users") |> req_method("POST") |> req_perform()
+request("/api/users/9") |>
+  req_method("PUT") |>
+  req_perform()
+request("/api/not-performed")
+req_perform(other_request)
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1), ep('POST', '/api/users', 'api.py', 2),
+        ep('PUT', '/api/users/{id}', 'api.py', 3),
+    ]})
+    assert {(call['method'], call['path']) for call in result['calls']} == {
+        ('GET', '/api/users/8'), ('POST', '/api/users'), ('PUT', '/api/users/9'),
+    }
+    assert {(match['method'], match['endpoint_path']) for match in result['matches']} == {
+        ('GET', '/api/users/{id}'), ('POST', '/api/users'), ('PUT', '/api/users/{id}'),
+    }
+    assert len([item for item in result['coverage']['unresolved_calls']
+                if item['file'] == 'client.R' and item['reason'] == 'dynamic or unsupported URL']) == 1
+    assert 'private.example' not in str(result)
