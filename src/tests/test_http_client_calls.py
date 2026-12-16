@@ -1541,10 +1541,49 @@ load_user("/api/users/7")
     assert [(call['method'], call['path'], call['line']) for call in result['calls']] == [
         ('GET', '/api/users/7', 4),
     ]
-    assert [(link['method'], link['endpoint_path']) for link in result['matches']] == [
+    assert {(link['method'], link['endpoint_path']) for link in result['matches']} == {
         ('GET', '/api/users/{id}'),
-    ]
+    }
     assert result['coverage']['unresolved_calls'] == []
+
+
+def test_python_imported_http_wrapper_resolves_literal_callsite_arguments(tmp_path):
+    (tmp_path / 'client_lib.py').write_text('''import requests
+def fetch(path: str):
+    return requests.get(path)
+''')
+    (tmp_path / 'app.py').write_text('''from client_lib import fetch as load
+import client_lib as api
+load("/api/users/8")
+api.fetch("/api/users/9")
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert [(call['method'], call['path'], call['file'], call['line']) for call in result['calls']] == [
+        ('GET', '/api/users/8', 'app.py', 3),
+        ('GET', '/api/users/9', 'app.py', 4),
+    ]
+    assert {(link['method'], link['endpoint_path']) for link in result['matches']} == {
+        ('GET', '/api/users/{id}'),
+    }
+    assert result['coverage']['unresolved_calls'] == []
+
+
+def test_python_imported_http_wrapper_keeps_dynamic_helper_unresolved(tmp_path):
+    (tmp_path / 'client_lib.py').write_text('''import requests
+def fetch(path):
+    return requests.get(path)
+''')
+    (tmp_path / 'app.py').write_text('''from client_lib import fetch
+fetch(configured_path)
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert result['calls'] == []
+    assert any(item['file'] == 'app.py' and item['reason'] == 'dynamic or unsupported URL'
+               for item in result['coverage']['unresolved_calls'])
 
 
 def test_javascript_url_constructor_resolves_configured_base_and_dynamic_path(tmp_path):

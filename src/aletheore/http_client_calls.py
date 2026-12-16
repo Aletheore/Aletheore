@@ -1095,9 +1095,10 @@ def _python_clients(root, source):
             '__urllib_requests__': urllib_requests}
 
 
-def _python_wrappers(root, source, bindings):
+def _python_wrappers(root, source, bindings, require_call_sites=True):
     """Resolve simple local functions that forward one URL parameter to HTTP."""
     wrappers, duplicates, suppressed = {}, set(), set()
+    suppressed_by_wrapper = {}
     for function in (node for node in _walk_nodes(root) if node.type == 'function_definition'):
         name_node = function.child_by_field_name('name')
         params = function.child_by_field_name('parameters')
@@ -1151,31 +1152,165 @@ def _python_wrappers(root, source, bindings):
             duplicates.add(wrapper_name)
         wrappers[wrapper_name] = (method, argument_index)
         suppressed.add(call.start_byte)
+        suppressed_by_wrapper.setdefault(wrapper_name, set()).add(call.start_byte)
     for name in duplicates:
         wrappers.pop(name, None)
+        suppressed_by_wrapper.pop(name, None)
     # Only transfer the helper body to call sites where the URL argument is
     # statically resolvable. Otherwise preserve its unresolved evidence.
     resolved_wrappers, resolved_suppressed = {}, set()
     for name, (method, argument_index) in wrappers.items():
         call_sites = []
-        for candidate in _walk_nodes(root):
-            if candidate.type != 'call' or _text(candidate.child_by_field_name('function'), source) != name:
+        if require_call_sites:
+            for candidate in _walk_nodes(root):
+                if candidate.type != 'call' or _text(candidate.child_by_field_name('function'), source) != name:
+                    continue
+                args = candidate.child_by_field_name('arguments')
+                values = args.named_children if args else []
+                if argument_index >= len(values):
+                    continue
+                url_arg = values[argument_index]
+                if url_arg.type in {'argument', 'value_argument'} and url_arg.named_children:
+                    url_arg = url_arg.named_children[-1]
+                location = _resolve_url(url_arg, source, {})
+                if 'reason' not in location:
+                    call_sites.append(candidate)
+        if call_sites or not require_call_sites:
+            resolved_wrappers[name] = (method, argument_index)
+            resolved_suppressed.update(suppressed_by_wrapper.get(name, set()))
+    resolved_wrappers['__suppressed_calls__'] = resolved_suppressed
+    resolved_wrappers['__suppressed_by_wrapper__'] = {
+        name: offsets for name, offsets in suppressed_by_wrapper.items()
+        if name in resolved_wrappers
+    }
+    return resolved_wrappers
+
+
+def _python_module_name(path, repo_path):
+    relative = path.relative_to(repo_path).with_suffix('')
+    parts = list(relative.parts)
+    if parts and parts[-1] == '__init__':
+        parts.pop()
+    return '.'.join(parts)
+
+
+def _python_cross_file_wrappers(repo_path, source_files, cross_file_constants=None):
+    """Resolve direct Python HTTP wrappers imported from another local module."""
+    from_by_module, definition_sources = {}, {}
+    python_files = [path for path in source_files if path.suffix.lower() == '.py']
+    for path in python_files:
+        try:
+            source = read_bytes_or_none(path)
+        except OSError:
+            source = None
+        if source is None or len(source) > _MAX_BYTES:
+            continue
+        if not re.search(rb'\b(?:requests|httpx|aiohttp|tornado\.httpclient)\b', source):
+            continue
+        tree = Parser(_LANGUAGES['.py'][1]).parse(source)
+        if tree.root_node.has_error:
+            continue
+        local = _python_wrappers(tree.root_node, source, _python_clients(tree.root_node, source),
+                                 require_call_sites=False)
+        functions = {name: (value, set(local.get('__suppressed_by_wrapper__', {}).get(name, set())))
+                     for name, value in local.items() if name != '__suppressed_calls__'}
+        functions.pop('__suppressed_by_wrapper__', None)
+        if functions:
+            from_by_module[_python_module_name(path, repo_path)] = (path, functions)
+            definition_sources[path] = source
+
+    wrappers_by_file, suppressed_by_file = {}, {}
+    if not from_by_module:
+        return wrappers_by_file, suppressed_by_file
+    module_markers = {part for module in from_by_module for part in (module, module.rsplit('.', 1)[-1]) if part}
+    for path in python_files:
+        source = definition_sources.get(path)
+        if source is None:
+            try:
+                source = read_bytes_or_none(path)
+            except OSError:
+                source = None
+        if source is None or len(source) > _MAX_BYTES:
+            continue
+        if not any(marker.encode('utf-8') in source for marker in module_markers):
+            continue
+        module = _python_module_name(path, repo_path)
+        package_parts = module.split('.') if path.name == '__init__.py' else module.split('.')[:-1]
+        imported = {}
+        ambiguous = set()
+
+        def bind(local_name, target_module, function_name=None):
+            target = from_by_module.get(target_module)
+            if not target:
+                return
+            if function_name is not None:
+                if function_name not in target[1]:
+                    return
+                item = (target_module, function_name, target[1][function_name])
+            else:
+                item = (target_module, None, target[1])
+            if local_name in imported and imported[local_name] != item:
+                ambiguous.add(local_name)
+            imported[local_name] = item
+
+        from_re = re.compile(r'(?m)^\s*from\s+([.\w]+)\s+import\s+([A-Za-z_]\w*)(?:\s+as\s+([A-Za-z_]\w*))?')
+        for match in from_re.finditer(source.decode('utf-8', 'replace')):
+            module_ref, imported_name, alias = match.groups()
+            dots = len(module_ref) - len(module_ref.lstrip('.'))
+            module_tail = module_ref[dots:]
+            if dots:
+                base = package_parts[:max(0, len(package_parts) - dots + 1)]
+                target_module = '.'.join([*base, *([module_tail] if module_tail else [])])
+            else:
+                target_module = module_tail
+            local_name = alias or imported_name
+            bind(local_name, target_module, imported_name)
+            bind(local_name, '.'.join(filter(None, (target_module, imported_name))))
+
+        import_re = re.compile(r'(?m)^\s*import\s+([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)(?:\s+as\s+([A-Za-z_]\w*))?')
+        for match in import_re.finditer(source.decode('utf-8', 'replace')):
+            target_module, alias = match.groups()
+            if alias:
+                bind(alias, target_module)
+            else:
+                bind(target_module, target_module)
+
+        if not imported:
+            continue
+        tree = Parser(_LANGUAGES['.py'][1]).parse(source)
+        wrappers, suppressed = {}, set()
+        for call in (node for node in _walk_nodes(tree.root_node) if node.type == 'call'):
+            name = _text(call.child_by_field_name('function'), source)
+            if name in ambiguous:
                 continue
-            args = candidate.child_by_field_name('arguments')
+            target = imported.get(name)
+            if target is None and '.' in name:
+                prefix, _, function_name = name.rpartition('.')
+                imported_module = imported.get(prefix)
+                if imported_module and imported_module[1] is None:
+                    target = (imported_module[0], function_name,
+                              imported_module[2].get(function_name))
+                    if target[2] is None:
+                        target = None
+            if not target or target[1] is None:
+                continue
+            (method, argument_index), definition_offsets = target[2]
+            args = call.child_by_field_name('arguments')
             values = args.named_children if args else []
             if argument_index >= len(values):
                 continue
             url_arg = values[argument_index]
             if url_arg.type in {'argument', 'value_argument'} and url_arg.named_children:
                 url_arg = url_arg.named_children[-1]
-            location = _resolve_url(url_arg, source, {})
-            if 'reason' not in location:
-                call_sites.append(candidate)
-        if call_sites:
-            resolved_wrappers[name] = (method, argument_index)
-            resolved_suppressed.update(suppressed)
-    resolved_wrappers['__suppressed_calls__'] = resolved_suppressed
-    return resolved_wrappers
+            constants = (cross_file_constants or {}).get(path.relative_to(repo_path).as_posix(), {})
+            if 'reason' in _resolve_url(url_arg, source, {}, constants=constants):
+                continue
+            wrappers[name] = (method, argument_index)
+            definition_path = from_by_module[target[0]][0]
+            suppressed_by_file.setdefault(definition_path, set()).update(definition_offsets)
+        if wrappers:
+            wrappers_by_file[path.relative_to(repo_path).as_posix()] = wrappers
+    return wrappers_by_file, suppressed_by_file
 
 
 def _go_bindings(root, source):
@@ -2692,6 +2827,8 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
     calls, websocket_calls, skipped, exclusions, unresolved = [], [], [], {}, []
     source_files = list(_iter_source_files(repo_path, ignored_paths))
     cross_file_constants = _repo_url_constants_and_env(repo_path, source_files)
+    cross_python_wrappers, cross_python_suppressed = _python_cross_file_wrappers(
+        repo_path, source_files, cross_file_constants)
     for path in source_files:
         entry = _LANGUAGES.get(path.suffix)
         text_language = _TEXT_CLIENT_SUFFIXES.get(path.suffix.lower())
@@ -2746,9 +2883,16 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
             skipped.append({'path': rel, 'reason': 'parse errors; partial results'})
         bindings = None if is_component else _client_bindings(tree.root_node, source, external_constants) if language in {'javascript', 'typescript'} else _go_bindings(tree.root_node, source) if language == 'go' else _python_clients(tree.root_node, source) if language == 'python' else _csharp_clients(tree.root_node, source) if language == 'csharp' else _java_http_clients(tree.root_node, source) if language == 'java' else _kotlin_okhttp_clients(tree.root_node, source) if language == 'kotlin' else _rust_http_clients(tree.root_node, source) if language == 'rust' else _php_http_clients(tree.root_node, source) if language == 'php' else ({'curl': _curl_configured_urls(tree.root_node, source), 'httplib_clients': _cpp_httplib_clients(tree.root_node, source)} if language == 'cpp' else _curl_configured_urls(tree.root_node, source)) if language in {'c', 'cpp'} else _swift_request_calls(tree.root_node, source) if language == 'swift' else None
         wrappers = _js_wrappers(tree.root_node, source, external_constants) if tree is not None and language in {'javascript', 'typescript'} else _python_wrappers(tree.root_node, source, bindings) if tree is not None and language == 'python' else None
+        if language == 'python' and wrappers:
+            wrappers.update(cross_python_wrappers.get(rel, {}))
         suppressed_wrapper_sites = set()
         if language == 'python' and wrappers:
             for offset in wrappers.get('__suppressed_calls__', set()):
+                line = source.count(b'\n', 0, offset) + 1
+                line_start = source.rfind(b'\n', 0, offset) + 1
+                suppressed_wrapper_sites.add((rel, line, offset - line_start + 1))
+        if language == 'python':
+            for offset in cross_python_suppressed.get(path, set()):
                 line = source.count(b'\n', 0, offset) + 1
                 line_start = source.rfind(b'\n', 0, offset) + 1
                 suppressed_wrapper_sites.add((rel, line, offset - line_start + 1))
@@ -2757,6 +2901,8 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
             node = stack.pop()
             stack.extend(reversed(node.named_children))
             if node.type not in {'call', 'call_expression', 'invocation_expression', 'scoped_call_expression', 'member_call_expression', 'method_invocation'} and not (language == 'kotlin' and node.type == 'binary_expression') and not (language in {'java', 'csharp'} and node.type == 'method_declaration'):
+                continue
+            if language == 'python' and (rel, node.start_point.row + 1, node.start_point.column + 1) in suppressed_wrapper_sites:
                 continue
             if language == 'python' and wrappers and node.start_byte in wrappers.get('__suppressed_calls__', set()):
                 continue
