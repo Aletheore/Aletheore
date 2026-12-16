@@ -2906,6 +2906,7 @@ def _extended_client(node, source, language, bindings, external_constants=None):
         return {'reason': 'HTTP method configured separately'}
     elif language == 'csharp' and node.type == 'invocation_expression':
         function = _text(node.child_by_field_name('function'), source)
+        function = re.sub(r'<[^<>]*>', '', function)
         if b'Flurl.Http' in source:
             member = node.child_by_field_name('function')
             method_node = member.child_by_field_name('name') if member else None
@@ -2944,7 +2945,11 @@ def _extended_client(node, source, language, bindings, external_constants=None):
                 return {'reason': 'dynamic or unsupported request object'}
             location = _normalise_url(_literal(record['url'], source), True)
             return location if 'reason' in location else {'method': record['method'], 'client': function, **location}
-        match = re.fullmatch(r'(?:this\.)?([A-Za-z_][\w]*)\.(GetAsync|GetStringAsync|GetByteArrayAsync|GetStreamAsync|PostAsync|PutAsync|PatchAsync|DeleteAsync|SendAsync|Send)', function)
+        match = re.fullmatch(
+            r'(?:this\.)?([A-Za-z_][\w]*)\.'
+            r'(GetAsync|GetStringAsync|GetByteArrayAsync|GetStreamAsync|GetFromJsonAsync|GetFromJsonAsAsyncEnumerable|'
+            r'PostAsync|PostAsJsonAsync|PutAsync|PutAsJsonAsync|PatchAsync|PatchAsJsonAsync|'
+            r'DeleteAsync|DeleteFromJsonAsync|SendAsync|Send)', function)
         if not match or match.group(1) not in (bindings or {}).get('http_clients', set()):
             return None
         name = function

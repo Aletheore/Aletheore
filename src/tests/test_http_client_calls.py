@@ -827,6 +827,30 @@ def test_angular_field_prefix_and_absolute_urls_are_inferred_candidates(tmp_path
     assert 'example.org' not in str(result) and 'secret' not in str(result)
 
 
+def test_dotnet_httpclient_json_extension_methods_match_routes(tmp_path):
+    (tmp_path / 'Client.cs').write_text('''using System.Net.Http;
+using System.Net.Http.Json;
+class Client {
+  private HttpClient client;
+  async Task Load(User user) {
+    await client.GetFromJsonAsync<User>("/api/users/31");
+    client.GetFromJsonAsAsyncEnumerable<User>("/api/users/32");
+    await client.PostAsJsonAsync("/api/users", user);
+    await client.PutAsJsonAsync("/api/users/31", user);
+    await client.DeleteFromJsonAsync("/api/users/31");
+  }
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1), ep('POST', '/api/users', 'api.py', 2),
+        ep('PUT', '/api/users/{id}', 'api.py', 3), ep('DELETE', '/api/users/{id}', 'api.py', 4),
+    ]})
+    assert {(call['method'], call['path']) for call in result['calls']} == {
+        ('GET', '/api/users/31'), ('GET', '/api/users/32'), ('POST', '/api/users'),
+        ('PUT', '/api/users/31'), ('DELETE', '/api/users/31')}
+    assert len(result['matches']) == 5
+
+
 def test_axios_object_and_rtk_absolute_origins_are_inferred(tmp_path):
     (tmp_path / 'client.ts').write_text('''axios({url: '//service.example/api/users', method: 'GET'});
 const api = createApi({baseQuery: fetchBaseQuery({baseUrl: 'https://service.example/api'}),
