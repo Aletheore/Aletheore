@@ -211,6 +211,7 @@ C# namespace and class aliases, static imports, and namespace imports can resolv
 leaving ambiguous same-name values unresolved.
 PHP class aliases and imported namespace constants resolve through their explicit namespace; unrelated same-name classes
 remain unresolved.
+Ruby module-scoped URL constants resolve only when the source explicitly requires the local file that defines them.
 Axios instances also compose `baseURL` from a unique local config object and recognized settings reads; reassigned,
 spread, computed, or conflicting configuration remains unresolved.
 The supported-language suffix parity is enforced by `test_every_text_route_suffix_has_an_http_client_adapter`, with
