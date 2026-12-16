@@ -98,7 +98,7 @@ _TEXT_CLIENT_PATTERNS = {
     'objc': [(r'\bURL(?:WithString|WithStringLiteral)\s*:\s*@?[\'\"]([^\'\"]+)', 'GET')],
     'pascal': [(r'\b(?:HTTP|Client|IdHTTP\w*)\s*\.\s*(Get|Head|Post|Put|Delete)\s*\(\s*[\'\"]([^\'\"]+)', None)],
     'ada': [(r'\bAWS\s*\.\s*Client\s*\.\s*(Get|Head|Post|Put|Delete)\s*\(\s*[\'\"]([^\'\"]+)', None)],
-    'vb': [(r'\b(?:client|[A-Za-z_]\w*(?:HttpClient|Client))\s*\.\s*(GetAsync|PostAsync|PutAsync|DeleteAsync)\s*\(\s*[\'\"]([^\'\"]+)', None)],
+    'vb': [(r'\b(?:client|[A-Za-z_]\w*(?:HttpClient|Client))\s*\.\s*(Get(?:Async|StringAsync|ByteArrayAsync|StreamAsync|FromJsonAsync)|Post(?:Async|AsJsonAsync|AsXmlAsync)|Put(?:Async|AsJsonAsync|AsXmlAsync)|Patch(?:Async|AsJsonAsync)|DeleteAsync)(?:\s*\(\s*Of\s+[^)]*\))?\s*\(\s*[\'\"]([^\'\"]+)', None)],
     'prolog': [(r'\bhttp_(get|post)\s*\(\s*[\'\"]([^\'\"]+)', None)],
 }
 
@@ -533,7 +533,8 @@ def _text_http_calls(source: bytes, rel: str, language: str, constants=None) -> 
             elif language in {'pascal', 'ada'}:
                 method, raw_path = match.group(1).upper(), match.group(2) or match.group(3)
             elif language == 'vb':
-                method = match.group(1).removesuffix('Async').upper()
+                verb = re.match(r'^(GET|POST|PUT|PATCH|DELETE)', match.group(1), re.I)
+                method = verb.group(1).upper() if verb else None
                 raw_path = match.group(2) or match.group(3)
             elif language == 'haskell':
                 if 'parseRequest' in pattern:
@@ -646,7 +647,8 @@ def _text_http_calls(source: bytes, rel: str, language: str, constants=None) -> 
             elif language in {'pascal', 'ada'}:
                 method = prefix_match.group(1).upper()
             elif language == 'vb':
-                method = prefix_match.group(1).removesuffix('Async').upper()
+                verb = re.match(r'^(GET|POST|PUT|PATCH|DELETE)', prefix_match.group(1), re.I)
+                method = verb.group(1).upper() if verb else None
             else:
                 method = prefix_match.group(1).upper()
             if language == 'nim' and method == 'GETCONTENT':

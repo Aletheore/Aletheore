@@ -29,6 +29,8 @@ def test_every_text_route_suffix_has_an_http_client_adapter():
     ('pascal', "IdHTTP1.Get('/api/users')", 'GET'),
     ('ada', 'AWS.Client.Post("/api/users")', 'POST'),
     ('vb', 'client.GetAsync("/api/users")', 'GET'),
+    ('vb', 'client.GetFromJsonAsync(Of User)("/api/users")', 'GET'),
+    ('vb', 'client.PostAsJsonAsync("/api/users", user)', 'POST'),
     ('prolog', 'http_post("/api/users", Data, Reply, [])', 'POST'),
 ])
 def test_route_adapter_language_literal_clients(language, source, method):
@@ -39,6 +41,15 @@ def test_route_adapter_language_literal_clients(language, source, method):
     assert calls[0]['path'] == '/api/users'
     assert calls[0]['confidence'] == 'inferred'
     assert 'private.example' not in str(calls)
+
+
+def test_vb_httpclient_json_extensions_preserve_patch_method_and_path():
+    calls = _text_http_calls(
+        b'apiHttpClient.PatchAsJsonAsync("/api/users/1", user)', 'client.vb', 'vb')
+
+    assert len(calls) == 1
+    assert calls[0]['method'] == 'PATCH'
+    assert calls[0]['path'] == '/api/users/1'
 
 
 @pytest.mark.parametrize(('language', 'source'), [
