@@ -1802,6 +1802,31 @@ suspend fun load(client: HttpClient) { client.get(SERVICE_BASE + "/users/6") }
     assert 'private-a.example' not in str(result) and 'private-b.example' not in str(result)
 
 
+def test_go_imported_package_url_constant_disambiguates_duplicate_names(tmp_path):
+    (tmp_path / 'go.mod').write_text('module example.com/app\n')
+    (tmp_path / 'settings').mkdir()
+    (tmp_path / 'settings' / 'settings.go').write_text('''package settings
+const API_BASE_URL = "https://private-a.example/api"
+''')
+    (tmp_path / 'other').mkdir()
+    (tmp_path / 'other' / 'settings.go').write_text('''package settings
+const API_BASE_URL = "https://private-b.example/other"
+''')
+    (tmp_path / 'client.go').write_text('''package client
+import (
+    "net/http"
+    settings "example.com/app/settings"
+)
+func load() { http.Get(settings.API_BASE_URL + "/users/7") }
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert any(call['path'] == '/api/users/7' and call['file'] == 'client.go' for call in result['calls'])
+    assert result['matches']
+    assert 'private-a.example' not in str(result) and 'private-b.example' not in str(result)
+
+
 def test_environment_url_examples_resolve_across_python_typescript_and_go(tmp_path):
     (tmp_path / '.env.example').write_text('API_BASE_URL=https://private.example/api\n')
     (tmp_path / 'client.ts').write_text('fetch(`${process.env.API_BASE_URL}/users/7`);\n')

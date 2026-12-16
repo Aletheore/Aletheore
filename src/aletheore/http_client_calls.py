@@ -640,6 +640,21 @@ def _repo_url_constants_and_env(repo: Path, source_files):
     javascript_suffixes = {'.js', '.jsx', '.mjs', '.cjs', '.ts', '.tsx', '.mts', '.cts'}
     supported = javascript_suffixes | {'.py'} | set(_TEXT_CLIENT_SUFFIXES) | set(_LANGUAGES)
     contents, declarations, environment_values, structured_values, qualified_declarations = {}, {}, {}, {}, {}
+    go_modules = {}
+    go_roots = {repo}
+    for path in source_files:
+        if path.suffix.casefold() == '.go':
+            go_roots.update(parent for parent in path.parents if parent == repo or repo in parent.parents)
+    for root in go_roots:
+        go_mod_path = root / 'go.mod'
+        try:
+            data = read_bytes_or_none(go_mod_path) if go_mod_path.stat().st_size <= _MAX_BYTES else None
+        except OSError:
+            data = None
+        if data is not None:
+            match = re.search(r'(?m)^\s*module\s+([^\s]+)', data.decode('utf-8', 'replace'))
+            if match:
+                go_modules[root] = match.group(1)
     for path in source_files:
         suffix = path.suffix.casefold()
         name = path.name.casefold()
@@ -725,6 +740,21 @@ def _repo_url_constants_and_env(repo: Path, source_files):
 
     available = set(contents)
     result = {}
+    go_package_constants = {}
+    for rel, values in declarations.items():
+        if Path(rel).suffix.casefold() != '.go':
+            continue
+        abs_path = repo / rel
+        roots = [root for root in go_modules if abs_path == root or root in abs_path.parents]
+        if not roots:
+            continue
+        root = max(roots, key=lambda item: len(item.parts))
+        package_path = go_modules[root]
+        relative_dir = abs_path.parent.relative_to(root).as_posix()
+        if relative_dir != '.':
+            package_path = package_path.rstrip('/') + '/' + relative_dir
+        package = re.search(r'(?m)^\s*package\s+([A-Za-z_]\w*)', contents.get(rel, ''))
+        go_package_constants.setdefault(package_path, []).append((package.group(1) if package else None, values))
     js_suffixes = ('.js', '.jsx', '.mjs', '.cjs', '.ts', '.tsx', '.mts', '.cts')
     for rel, text in contents.items():
         local_constants = {match.group(1) for match in _URL_CONSTANT_ASSIGN.finditer(text)}
@@ -772,6 +802,21 @@ def _repo_url_constants_and_env(repo: Path, source_files):
                 if value is not None:
                     bindings[alias or qualified.rsplit('.', 1)[-1]] = value
         result[rel] = bindings
+        if Path(rel).suffix.casefold() == '.go':
+            go_imports = {}
+            for match in re.finditer(r'''(?m)^\s*(?:(\w+)\s+)?["']([^"']+)["']''', text):
+                import_path = match.group(2)
+                package_alias = match.group(1) or import_path.rsplit('/', 1)[-1]
+                go_imports[package_alias] = import_path
+            local_go_constants = {}
+            for alias, import_path in go_imports.items():
+                package_values = [values for _, values in go_package_constants.get(import_path, [])]
+                names = set.intersection(*(set(values) for values in package_values)) if package_values else set()
+                for name in names:
+                    values = {value[name] for value in package_values}
+                    if len(values) == 1:
+                        local_go_constants[name] = next(iter(values))
+            result[rel].update(local_go_constants)
     return result
 
 
