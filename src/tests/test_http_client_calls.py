@@ -1804,6 +1804,40 @@ interface UsersClient { @GetMapping("/users") Object get(); }
     assert 'one.example' not in str(result) and 'two.example' not in str(result)
 
 
+def test_java_micronaut_declarative_clients_resolve_client_prefix_and_verbs(tmp_path):
+    (tmp_path/'Client.java').write_text('''import io.micronaut.http.annotation.Delete;
+import io.micronaut.http.annotation.Get;
+import io.micronaut.http.annotation.Post;
+import io.micronaut.http.client.annotation.Client;
+
+@Client("/api")
+interface UsersClient {
+    @Get("/users/{id}") Object get(String id);
+    @Post("/users") Object create();
+    @Delete("/users/{id}") void delete(String id);
+}
+''')
+    result = map_http_clients(tmp_path, {'checked':True,'endpoints':[
+        ep('GET','/api/users/{id}','api.py',1), ep('POST','/api/users','api.py',2),
+        ep('DELETE','/api/users/{id}','api.py',3),
+    ]})
+    assert {(call['method'],call['path']) for call in result['calls']} == {
+        ('GET','/api/users/{param}'), ('POST','/api/users'), ('DELETE','/api/users/{param}')}
+    assert {(match['method'],match['endpoint_path']) for match in result['matches']} == {
+        ('GET','/api/users/{id}'), ('POST','/api/users'), ('DELETE','/api/users/{id}')}
+    assert all(match['confidence'] == 'inferred' for match in result['matches'])
+
+
+def test_java_micronaut_absolute_client_base_discards_origin(tmp_path):
+    (tmp_path/'Client.java').write_text('''import io.micronaut.http.annotation.Get;
+import io.micronaut.http.client.annotation.Client;
+@Client("https://private.example/v1") interface UsersClient { @Get("/users") Object get(); }
+''')
+    result = map_http_clients(tmp_path, {'checked':True,'endpoints':[ep('GET','/v1/users','api.py',1)]})
+    assert [(call['method'],call['path']) for call in result['calls']] == [('GET','/v1/users')]
+    assert 'private.example' not in str(result)
+
+
 def test_java_microprofile_configured_uri_prefixes_interface_and_method_paths(tmp_path):
     (tmp_path/'Client.java').write_text('''import jakarta.ws.rs.GET;
 import jakarta.ws.rs.Path;

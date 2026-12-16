@@ -3384,7 +3384,9 @@ def _java_declarative_request(node, source, external_constants=None):
     retrofit = b'retrofit2.http' in source or b'retrofit.http' in source
     exchange = 'HttpExchange' in class_annotations or b'org.springframework.web.service.annotation' in source
     microprofile = 'RegisterRestClient' in class_annotations or b'RegisterRestClient' in source
-    if not (feign or retrofit or exchange or microprofile):
+    micronaut = ('Client' in class_annotations and
+                 b'io.micronaut.http.client.annotation' in source)
+    if not (feign or retrofit or exchange or microprofile or micronaut):
         return None
     prefixes = ['']
     origin_prefix = ''
@@ -3421,6 +3423,27 @@ def _java_declarative_request(node, source, external_constants=None):
         if present and not paths:
             return {'reason': 'dynamic or unsupported URL'}
         prefixes = paths or ['']
+    elif micronaut:
+        arguments = class_annotations.get('Client')
+        values = arguments.named_children if arguments else []
+        client_value = None
+        if values:
+            first = values[0]
+            if first.type == 'element_value_pair':
+                if _text(first.child_by_field_name('key'), source) in {'value', 'url'}:
+                    client_value = _literal(first.child_by_field_name('value'), source)
+            else:
+                client_value = _literal(first, source)
+        if client_value is not None:
+            if client_value.startswith(('http://', 'https://')):
+                location = _normalise_url(client_value, True)
+                if 'reason' in location:
+                    return location
+                origin_prefix = location['path']
+            elif client_value.startswith('/'):
+                prefixes = [client_value]
+            else:
+                return {'reason': 'dynamic or unsupported URL'}
     elif microprofile:
         base_url = _microprofile_rest_client_base(
             parent, class_annotations.get('RegisterRestClient'), source, external_constants)
@@ -3449,6 +3472,8 @@ def _java_declarative_request(node, source, external_constants=None):
             methods = [ann]
         elif microprofile and ann in _METHODS:
             methods = [ann]
+        elif micronaut and ann.upper() in _METHODS:
+            methods = [ann.upper()]
         elif verb:
             methods = [verb.group(1).upper()]
         elif feign and ann == 'RequestMapping':
@@ -6586,7 +6611,7 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
         # These grammars cannot yield our supported patterns without the
         # corresponding marker. Avoid parsing unrelated large source trees.
         markers = {'c': b'curl_easy_setopt', 'cpp': (b'curl_easy_setopt', b'httplib', b'cpr::'), 'rust': (b'reqwest', b'ureq', b'surf::', b'isahc::', b'hyper::', b'hyper_util::', b'awc::'),
-                   'php': (b'Http', b'GuzzleHttp', b'Psr\\Http\\Client'), 'csharp': (b'HttpClient', b'RestClient', b'RestRequest'), 'java': (b'HttpURLConnection', b'HttpRequest', b'RestTemplate', b'WebClient', b'RestClient', b'FeignClient', b'retrofit', b'HttpExchange', b'web.service.annotation', b'OkHttpClient', b'okhttp3', b'org.apache.http', b'org.apache.hc', b'ws.rs.client.', b'java.net.URL', b'openStream', b'kong.unirest', b'io.vertx.ext.web.client', b'RegisterRestClient'),
+                   'php': (b'Http', b'GuzzleHttp', b'Psr\\Http\\Client'), 'csharp': (b'HttpClient', b'RestClient', b'RestRequest'), 'java': (b'HttpURLConnection', b'HttpRequest', b'RestTemplate', b'WebClient', b'RestClient', b'FeignClient', b'retrofit', b'HttpExchange', b'web.service.annotation', b'OkHttpClient', b'okhttp3', b'org.apache.http', b'org.apache.hc', b'ws.rs.client.', b'java.net.URL', b'openStream', b'kong.unirest', b'io.vertx.ext.web.client', b'RegisterRestClient', b'io.micronaut.http.client.annotation'),
                    'kotlin': (b'io.ktor.client', b'OkHttpClient', b'okhttp3', b'retrofit2.http', b'retrofit.http', b'HttpURLConnection', b'openStream'), 'swift': (b'URLSession', b'Alamofire'),
                    'ruby': (b'Net::HTTP', b'RestClient', b'HTTP.', b'HTTPX', b'Faraday', b'HTTParty'),
                    'csharp': (b'HttpClient', b'IHttpClientFactory', b'WebClient', b'RestClient', b'RestRequest', b'Flurl.Http', b'Refit', b'RestEase', b'HttpWebRequest', b'WebRequest.Create')}
