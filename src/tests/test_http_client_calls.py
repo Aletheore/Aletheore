@@ -1692,6 +1692,28 @@ async fn run(injected: &HttpClient, dynamic: Method) {
     assert all('unrelated' not in c['client'] for c in result['calls'])
 
 
+def test_rust_hyper_clients_and_request_builders_resolve_static_calls(tmp_path):
+    (tmp_path/'client.rs').write_text('''use hyper::{Client as HyperClient, Request, Body, Method};
+async fn run(client: &HyperClient, dynamic: &str) {
+    client.get("/api/users/31").await;
+    let local = HyperClient::new();
+    local.get("/api/users/32").await;
+    let request = Request::builder().method(Method::POST).uri("/api/users").body(Body::empty()).unwrap();
+    client.request(request).await;
+    let dynamic_request = Request::builder().uri(dynamic).body(Body::empty()).unwrap();
+    client.request(dynamic_request).await;
+    unrelated.get("/api/users/33").await;
+}''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.rs', 1), ep('POST', '/api/users', 'api.rs', 2),
+    ]})
+    assert {(call['method'], call['path']) for call in result['calls']} == {
+        ('GET', '/api/users/31'), ('GET', '/api/users/32'), ('POST', '/api/users'),
+    }
+    assert len(result['matches']) == 3
+    assert any(item['reason'] == 'dynamic or unsupported URL' for item in result['coverage']['unresolved_calls'])
+
+
 def test_curl_handle_options_join_only_with_explicit_unambiguous_method(tmp_path):
     (tmp_path/'client.c').write_text('''void run(CURL *a, CURL *b, CURL *c) {
       curl_easy_setopt(a, CURLOPT_URL, "https://secret.example/api/users");

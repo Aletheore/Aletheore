@@ -259,6 +259,8 @@ Kotlin Retrofit API interfaces resolve imported verb annotations and `@HTTP` met
 parameters and other runtime URL values remain unresolved.
 Go's HashiCorp `go-retryablehttp` package calls and typed `Client` verb methods are recognized alongside `net/http`,
 Resty and fasthttp; dynamic targets remain unresolved.
+Rust Hyper clients resolve imported `Client::get` calls and `Client::request` calls backed by a local `Request::builder`
+with static method and URI; dynamic request targets remain unresolved.
 C# `HttpWebRequest` calls are matched when the `WebRequest.Create` URL and optional `Method` assignment are statically
 visible; response and request-stream reads from one request count as one call, while dynamic URLs or methods remain
 unresolved.

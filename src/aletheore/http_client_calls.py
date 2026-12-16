@@ -2806,7 +2806,7 @@ def _php_http_clients(root, source, external_constants=None):
 
 
 def _rust_http_clients(root, source):
-    names, types, stack = set(), {'reqwest::Client', 'reqwest::blocking::Client'}, [root]
+    names, types, hyper_clients, hyper_types, hyper_request_types, stack = set(), {'reqwest::Client', 'reqwest::blocking::Client'}, set(), set(), set(), [root]
     nodes = []
     while stack:
         node = stack.pop()
@@ -2824,19 +2824,92 @@ def _rust_http_clients(root, source):
                 alias = re.fullmatch(r'\s*Client(?:\s+as\s+([A-Za-z_]\w*))?\s*', item)
                 if alias:
                     types.add(alias.group(1) or 'Client')
+        match = re.fullmatch(r'use\s+hyper::(?:client::)?Client(?:\s+as\s+([A-Za-z_]\w*))?\s*;', text)
+        if match:
+            hyper_types.add(match.group(1) or 'Client')
+        match = re.fullmatch(r'use\s+hyper::\{([^{}]*)\}\s*;', text, re.DOTALL)
+        if match:
+            for item in match.group(1).split(','):
+                alias = re.fullmatch(r'\s*Client(?:\s+as\s+([A-Za-z_]\w*))?\s*', item)
+                if alias:
+                    hyper_types.add(alias.group(1) or 'Client')
+                request_alias = re.fullmatch(r'\s*Request(?:\s+as\s+([A-Za-z_]\w*))?\s*', item)
+                if request_alias:
+                    hyper_request_types.add(request_alias.group(1) or 'Request')
+        request_match = re.fullmatch(r'use\s+hyper::Request(?:\s+as\s+([A-Za-z_]\w*))?\s*;', text)
+        if request_match:
+            hyper_request_types.add(request_match.group(1) or 'Request')
+        match = re.fullmatch(r'use\s+hyper_util::client::legacy::Client(?:\s+as\s+([A-Za-z_]\w*))?\s*;', text)
+        if match:
+            hyper_types.add(match.group(1) or 'Client')
     constructors = {name + '::new' for name in types}
     for node in nodes:
         if node.type == 'parameter':
             pattern, typ = node.child_by_field_name('pattern'), node.child_by_field_name('type')
             if pattern and pattern.type == 'identifier' and _text(typ, source).lstrip('&').strip() in types:
                 names.add(_text(pattern, source))
+            if pattern and pattern.type == 'identifier' and _text(typ, source).lstrip('&').strip() in hyper_types:
+                hyper_clients.add(_text(pattern, source))
         if node.type != 'let_declaration':
             continue
         name, value = node.child_by_field_name('pattern'), node.child_by_field_name('value')
         if name and name.type == 'identifier' and value and value.type == 'call_expression':
             if _text(value.child_by_field_name('function'), source) in constructors:
                 names.add(_text(name, source))
-    return {'clients': names, 'constructors': constructors}
+            if _text(value.child_by_field_name('function'), source) in {typ + '::new' for typ in hyper_types}:
+                hyper_clients.add(_text(name, source))
+    hyper_requests, request_conflicts = {}, set()
+    for node in nodes:
+        if node.type != 'let_declaration':
+            continue
+        name, value = node.child_by_field_name('pattern'), node.child_by_field_name('value')
+        if not name or name.type != 'identifier' or value is None or not hyper_request_types:
+            continue
+        record = _rust_hyper_request_builder(value, source, hyper_request_types)
+        if record is None:
+            continue
+        key = _text(name, source)
+        if key in hyper_requests:
+            request_conflicts.add(key)
+        hyper_requests[key] = record
+    for name in request_conflicts:
+        hyper_requests.pop(name, None)
+    return {'clients': names, 'constructors': constructors, 'hyper_clients': hyper_clients,
+            'hyper_requests': hyper_requests}
+
+
+def _rust_hyper_request_builder(request, source, request_types):
+    if request is None:
+        return None
+    chain = [node for node in _walk_nodes(request) if node.type == 'call_expression']
+    builders = [node for node in chain if (match := re.fullmatch(r'([A-Za-z_]\w*)::builder',
+                                                                  _text(node.child_by_field_name('function'), source)))
+                and match.group(1) in request_types]
+    if len(builders) != 1:
+        return None
+    uri_calls = [node for node in chain if _text(node.child_by_field_name('function'), source).endswith('.uri')]
+    if len(uri_calls) != 1:
+        return {'reason': 'dynamic or unsupported URL'}
+    uri_args = uri_calls[0].child_by_field_name('arguments')
+    uri_values = uri_args.named_children if uri_args else []
+    uri = uri_values[0] if uri_values else None
+    if uri is not None and uri.type == 'argument' and uri.named_children:
+        uri = uri.named_children[-1]
+    raw, _ = _resolve_url(uri, source, {})
+    method = 'GET'
+    method_calls = [node for node in chain if _text(node.child_by_field_name('function'), source).endswith('.method')]
+    if len(method_calls) > 1:
+        return {'reason': 'dynamic or unsupported method'}
+    if method_calls:
+        args = method_calls[0].child_by_field_name('arguments')
+        values = args.named_children if args else []
+        value = _text(values[0], source) if values else ''
+        match = re.fullmatch(r'(?:hyper::)?Method::(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|TRACE|CONNECT)', value)
+        literal = _literal(values[0], source) if values else None
+        method = (literal.upper() if literal else match.group(1) if match else None)
+        if method not in _METHODS:
+            return {'reason': 'dynamic or unsupported method'}
+    return {'method': method, 'url': raw}
 
 
 def _curl_configured_urls(root, source):
@@ -3090,9 +3163,32 @@ def _extended_client(node, source, language, bindings, external_constants=None):
                 receiver = function.child_by_field_name('value')
                 verb = _text(function.child_by_field_name('field'), source)
                 direct = receiver is not None and receiver.type == 'call_expression' and _text(receiver.child_by_field_name('function'), source) in (bindings or {}).get('constructors', set())
-                if verb not in {'get', 'post', 'put', 'patch', 'delete', 'head', 'request'} or not (direct or _text(receiver, source) in (bindings or {}).get('clients', set())):
+                hyper_client = _text(receiver, source) in (bindings or {}).get('hyper_clients', set())
+                if hyper_client:
+                    if verb == 'request':
+                        args = node.child_by_field_name('arguments')
+                        values = args.named_children if args else []
+                        request_name = _text(values[0], source) if values else ''
+                        record = (bindings or {}).get('hyper_requests', {}).get(request_name)
+                        if record is None:
+                            return {'reason': 'dynamic or unsupported request object'}
+                        if 'reason' in record:
+                            return record
+                        location = _normalise_url(record.get('url'), True)
+                        return location if 'reason' in location else {
+                            'method': record['method'], 'client': 'hyper.Client.request', **location,
+                        }
+                    elif verb == 'get':
+                        method = 'GET'
+                        args = node.child_by_field_name('arguments')
+                        values = args.named_children if args else []
+                        arg = values[0] if values else None
+                    else:
+                        return None
+                    name = 'hyper.Client.' + verb
+                elif verb not in {'get', 'post', 'put', 'patch', 'delete', 'head', 'request'} or not (direct or _text(receiver, source) in (bindings or {}).get('clients', set())):
                     return None
-                if verb == 'request':
+                elif verb == 'request':
                     args = node.child_by_field_name('arguments')
                     values = args.named_children if args else []
                     method_text = _text(values[0], source) if values else ''
@@ -3102,10 +3198,11 @@ def _extended_client(node, source, language, bindings, external_constants=None):
                     method = match.group(1)
                 else:
                     method = verb.upper()
-                args = node.child_by_field_name('arguments')
-                values = args.named_children if args else []
-                index = 1 if verb == 'request' else 0
-                arg = values[index] if len(values) > index else None
+                if not hyper_client:
+                    args = node.child_by_field_name('arguments')
+                    values = args.named_children if args else []
+                    index = 1 if verb == 'request' else 0
+                    arg = values[index] if len(values) > index else None
     elif language == 'ruby' and node.type == 'call':
         receiver = _text(node.child_by_field_name('receiver'), source)
         verb = _text(node.child_by_field_name('method'), source)
@@ -5527,7 +5624,7 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
         external_constants = cross_file_constants.get(rel, {})
         # These grammars cannot yield our supported patterns without the
         # corresponding marker. Avoid parsing unrelated large source trees.
-        markers = {'c': b'curl_easy_setopt', 'cpp': (b'curl_easy_setopt', b'httplib', b'cpr::'), 'rust': (b'reqwest', b'ureq', b'surf::', b'isahc::'),
+        markers = {'c': b'curl_easy_setopt', 'cpp': (b'curl_easy_setopt', b'httplib', b'cpr::'), 'rust': (b'reqwest', b'ureq', b'surf::', b'isahc::', b'hyper::', b'hyper_util::'),
                    'php': (b'Http', b'GuzzleHttp', b'Psr\\Http\\Client'), 'csharp': (b'HttpClient', b'RestClient', b'RestRequest'), 'java': (b'HttpURLConnection', b'HttpRequest', b'RestTemplate', b'WebClient', b'RestClient', b'FeignClient', b'retrofit', b'HttpExchange', b'web.service.annotation', b'OkHttpClient', b'okhttp3', b'org.apache.http', b'org.apache.hc', b'ws.rs.client.'),
                    'kotlin': (b'io.ktor.client', b'OkHttpClient', b'okhttp3', b'retrofit2.http', b'retrofit.http'), 'swift': (b'URLSession', b'Alamofire'),
                    'ruby': (b'Net::HTTP', b'RestClient', b'HTTP.', b'Faraday', b'HTTParty'),
