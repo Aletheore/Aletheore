@@ -271,7 +271,7 @@ Java `URI.resolve`, .NET `Uri` constructors, Go `url.JoinPath`, and Rust `Url::j
 Ktor builder bases compose with appended path segments. Configured PHP URL concatenation is resolved from checked-in
 example settings. Ktor `defaultRequest` URL bases also compose with relative client paths when resolved from a unique
 checked-in URL setting; runtime-only bases remain unresolved. Python `requests`/`httpx`/`aiohttp` client `base_url`
-arguments resolve through the same checked-in settings map as call-site URLs. Ruby Faraday instances compose a
+arguments resolve through the same checked-in settings map as call-site URLs. Ruby HTTPX direct `HTTPX.<verb>` and `HTTPX.request(method, url)` calls are recognized only when the file requires the gem; configured runtime bases remain unresolved. Ruby Faraday instances compose a
 statically resolved `url:` base with relative calls; runtime-only bases remain unresolved. JavaScript/TypeScript `ky.create({ prefixUrl })` and
 `got.extend({ prefixUrl })` instances compose statically resolved prefixes with relative calls; spreads, computed keys,
 and runtime-only prefixes stay unresolved. `superagent.agent()` instances retain direct request calls with the same

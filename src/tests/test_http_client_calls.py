@@ -233,6 +233,33 @@ class Client {
     ]
 
 
+def test_ruby_httpx_direct_and_configured_fluent_calls_match_routes(tmp_path):
+    (tmp_path/'client.rb').write_text('''require "httpx"
+HTTPX.get("https://private.example/api/users/7")
+HTTPX.post("/api/users")
+HTTPX.with(timeout: 5).delete("/api/users/7")
+HTTPX.request(:put, "/api/users/8")
+''')
+    result = map_http_clients(tmp_path, {'checked':True,'endpoints':[
+        ep('GET','/api/users/{id}','api.py',1), ep('POST','/api/users','api.py',2),
+        ep('DELETE','/api/users/{id}','api.py',3), ep('PUT','/api/users/{id}','api.py',4),
+    ]})
+    assert {(call['method'],call['path']) for call in result['calls']} == {
+        ('GET','/api/users/7'), ('POST','/api/users'), ('DELETE','/api/users/7'), ('PUT','/api/users/8')}
+    assert len(result['matches']) == 4
+    assert 'private.example' not in str(result)
+
+
+def test_ruby_httpx_requires_import_and_keeps_configured_base_ambiguous(tmp_path):
+    (tmp_path/'unimported.rb').write_text('HTTPX.get("/users")')
+    (tmp_path/'configured.rb').write_text('''require 'httpx'
+HTTPX.with(base_uri: runtime_uri).get('/users')
+''')
+    result = map_http_clients(tmp_path, {'checked':True,'endpoints':[ep('GET','/users','api.py',1)]})
+    assert result['calls'] == []
+    assert [item['reason'] for item in result['coverage']['unresolved_calls']] == ['dynamic or unsupported URL']
+
+
 def test_ruby_httparty_class_and_included_module_calls_match_routes(tmp_path):
     (tmp_path / 'client.rb').write_text('''require 'httparty'
 class UsersClient

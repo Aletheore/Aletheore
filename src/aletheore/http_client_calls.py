@@ -3916,6 +3916,9 @@ def _extended_client(node, source, language, bindings, external_constants=None):
     method, arg, name = None, None, ''
     client_base = None
     unknown_client_base = False
+    ruby_httpx_loaded = (language == 'ruby' and
+                         bool(re.search(r'''(?m)^\s*require\s+['"]httpx['"]''',
+                                        source.decode('utf-8', 'replace'))))
     if language == 'rust' and node.type == 'call_expression':
         name = _text(node.child_by_field_name('function'), source)
         awc_call = re.fullmatch(r'([A-Za-z_]\w*)\.(get|post|put|patch|delete|head|options)', name)
@@ -4026,6 +4029,21 @@ def _extended_client(node, source, language, bindings, external_constants=None):
             if method_text not in _METHODS:
                 return {'reason': 'dynamic or unsupported method'}
             method, arg = method_text, options.get('url')
+        elif ((receiver == 'HTTPX' or re.fullmatch(r'HTTPX\.with\(.*\)', receiver, re.S))
+              and ruby_httpx_loaded
+              and verb.lower() in {'get','post','put','patch','delete','head','options','trace','connect','request'}):
+            if verb.lower() == 'request':
+                raw_method = (_text(values[0], source).strip(':').upper() if values and values[0].type == 'simple_symbol'
+                              else (_literal(values[0], source) or '').upper() if values else '')
+                if raw_method not in _METHODS or len(values) < 2:
+                    return {'reason': 'dynamic or unsupported method'}
+                method, arg = raw_method, values[1]
+            else:
+                method = verb.upper()
+            if 'HTTPX.with' in receiver and re.search(r'''(?i)(?:base_url|base_uri)\s*[:=]''', receiver):
+                raw, _ = _resolve_url(arg, source, {}, constants=external_constants)
+                if raw is None or not (raw.startswith('//') or re.match(r'^[A-Za-z][A-Za-z0-9+.-]*:', raw)):
+                    return {'reason': 'dynamic or unsupported URL'}
         elif receiver in {'RestClient', 'HTTP', 'Faraday', 'HTTParty'} and verb.lower() in {'get','post','put','patch','delete','head','options'}:
             method = verb.upper()
         elif receiver in (bindings or {}).get('faraday_clients', {}) and verb.lower() in {'get','post','put','patch','delete','head','options'}:
@@ -6496,7 +6514,7 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
         markers = {'c': b'curl_easy_setopt', 'cpp': (b'curl_easy_setopt', b'httplib', b'cpr::'), 'rust': (b'reqwest', b'ureq', b'surf::', b'isahc::', b'hyper::', b'hyper_util::', b'awc::'),
                    'php': (b'Http', b'GuzzleHttp', b'Psr\\Http\\Client'), 'csharp': (b'HttpClient', b'RestClient', b'RestRequest'), 'java': (b'HttpURLConnection', b'HttpRequest', b'RestTemplate', b'WebClient', b'RestClient', b'FeignClient', b'retrofit', b'HttpExchange', b'web.service.annotation', b'OkHttpClient', b'okhttp3', b'org.apache.http', b'org.apache.hc', b'ws.rs.client.', b'java.net.URL', b'openStream', b'kong.unirest', b'io.vertx.ext.web.client', b'RegisterRestClient'),
                    'kotlin': (b'io.ktor.client', b'OkHttpClient', b'okhttp3', b'retrofit2.http', b'retrofit.http', b'HttpURLConnection', b'openStream'), 'swift': (b'URLSession', b'Alamofire'),
-                   'ruby': (b'Net::HTTP', b'RestClient', b'HTTP.', b'Faraday', b'HTTParty'),
+                   'ruby': (b'Net::HTTP', b'RestClient', b'HTTP.', b'HTTPX', b'Faraday', b'HTTParty'),
                    'csharp': (b'HttpClient', b'IHttpClientFactory', b'WebClient', b'RestClient', b'RestRequest', b'Flurl.Http', b'Refit', b'RestEase', b'HttpWebRequest', b'WebRequest.Create')}
         marker = markers.get(language)
         if marker and not any(part in source for part in (marker if isinstance(marker, tuple) else (marker,))):
