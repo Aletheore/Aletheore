@@ -13,6 +13,7 @@ DEFAULT_CONFIG = {
     "ignored_paths": [],
     "disabled_checks": [],
     "severity_threshold": None,
+    "exact_edges": {"index": [], "mode": "all"},
 }
 
 
@@ -91,6 +92,14 @@ def parse_repo_config(raw_text: str | None) -> dict:
     if isinstance(ignored_paths, list):
         result["ignored_paths"] = [p for p in ignored_paths if isinstance(p, str)]
 
+    result["exact_edges"] = {"index": [], "mode": "all"}
+    exact = data.get("exact_edges")
+    if isinstance(exact, dict):
+        if isinstance(exact.get("index"), list):
+            result["exact_edges"]["index"] = [p for p in exact["index"] if isinstance(p, str)]
+        if exact.get("mode") in ("safe", "all", "off"):
+            result["exact_edges"]["mode"] = exact["mode"]
+
     disabled_checks = data.get("disabled_checks", [])
     if isinstance(disabled_checks, list):
         result["disabled_checks"] = [c for c in disabled_checks if isinstance(c, str) and c in DISABLEABLE_CHECKS]
@@ -160,6 +169,12 @@ def validate_repo_config_text(raw_text: str | None) -> list[str]:
                     f".aletheore.json: {key} has {bad} entr{'y' if bad == 1 else 'ies'} that "
                     f"{'is' if bad == 1 else 'are'} not {'a string' if item_type is str else 'an object'}; ignored"
                 )
+    if "exact_edges" in data:
+        value = data["exact_edges"]
+        if not isinstance(value, dict) or not isinstance(value.get("index", []), list):
+            problems.append(".aletheore.json: exact_edges must be an object with an index list; ignored")
+        elif value.get("mode", "all") not in ("safe", "all", "off"):
+            problems.append(f".aletheore.json: exact_edges.mode must be \"all\", \"safe\" or \"off\", got {value['mode']!r}; using \"all\"")
     if "disabled_checks" in data:
         value = data["disabled_checks"]
         if not isinstance(value, list):
@@ -181,6 +196,22 @@ def validate_repo_config_text(raw_text: str | None) -> list[str]:
     return problems
 
 
+def config_scip_paths(repo_path: Path) -> tuple[list[Path], list[str]]:
+    """(index files named by exact_edges.index that lie inside the repository, a problem line for each that does not).
+    A checked-in config must not be able to point the scanner at a file elsewhere on the machine, and the hosted
+    worker reads the same config."""
+    root = repo_path.resolve()
+    inside: list[Path] = []
+    problems: list[str] = []
+    for entry in load_repo_config(repo_path)["exact_edges"]["index"]:
+        full = (root / entry).resolve()
+        if full == root or root in full.parents:
+            inside.append(full)
+        else:
+            problems.append(f".aletheore.json: exact_edges.index entry {entry!r} is outside the repository; ignored")
+    return inside, problems
+
+
 def load_repo_config_warnings(repo_path: Path) -> list[str]:
     """validate_repo_config_text for the repository's own .aletheore.json."""
     config_file = repo_path / ".aletheore.json"
@@ -190,7 +221,7 @@ def load_repo_config_warnings(repo_path: Path) -> list[str]:
         text = config_file.read_text(encoding="utf-8", errors="ignore")
     except OSError as exc:
         return [f".aletheore.json could not be read ({exc.strerror or exc.__class__.__name__}); every setting falls back to its default"]
-    return validate_repo_config_text(text)
+    return validate_repo_config_text(text) + config_scip_paths(repo_path)[1]
 
 
 def _segments_match(pattern_segments: list[str], candidate_segments: list[str]) -> bool:

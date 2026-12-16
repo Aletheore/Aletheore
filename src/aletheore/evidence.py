@@ -30,7 +30,7 @@ from aletheore.git_intel.analyzer import (
 from aletheore.licenses import check_dependency_licenses
 from aletheore.model_associations import rails_model_association_edges
 from aletheore.manifests import clear_manifest_cache
-from aletheore.repo_config import load_repo_config, load_repo_config_warnings
+from aletheore.repo_config import config_scip_paths, load_repo_config, load_repo_config_warnings
 from aletheore.safe_io import collect_unreadable, reset_unreadable
 from aletheore.schema_map import extract_schema, skipped_schema
 from aletheore.scanner.detect import (
@@ -606,6 +606,9 @@ def scan_repository(
     analyze_architecture: bool = True,
     check_hotspots: bool = True,
     map_call_edges: bool = True,
+    # SCIP index files (from --scip); `.aletheore.json` scip.index entries are added to them. Used only when map_call_edges.
+    scip_paths: list[Path] | None = None,
+    trust_repo_indexes: bool = False,
     # Why a caller-supplied reason rather than a fixed literal: this section
     # is skipped for two unrelated causes - an explicit --no-map-schema, or
     # an installation without the entitlement - and a reader who sees
@@ -620,7 +623,8 @@ def scan_repository(
 ) -> dict:
     report = progress or _noop_progress
     repo_path = repo_path.resolve()
-    ignored_paths = load_repo_config(repo_path)["ignored_paths"]
+    repo_config = load_repo_config(repo_path)
+    ignored_paths = repo_config["ignored_paths"]
     # A typo in .aletheore.json must not pass silently: each problem is
     # warned on stderr and recorded in the evidence (`config_warnings`); the
     # scan itself carries on with the defaults for whatever was invalid.
@@ -867,7 +871,10 @@ def scan_repository(
         try:
             from aletheore.call_edges.store import map_call_graph
 
-            call_graph_data = map_call_graph(repo_path, ignored_paths)
+            # an index named by the scanned repository's own .aletheore.json is attacker-controlled input (every edge in it
+            # would be marked exact), so it is read only when the user's own scan asks for it
+            all_scip = [Path(p) for p in (scip_paths or [])] + (config_scip_paths(repo_path)[0] if trust_repo_indexes else [])
+            call_graph_data = map_call_graph(repo_path, ignored_paths, all_scip or None)
         except Exception:  # noqa: BLE001 - an evidence extra must never fail the scan
             call_graph_data = {"checked": False, "reason": "call edge extraction failed"}
     else:

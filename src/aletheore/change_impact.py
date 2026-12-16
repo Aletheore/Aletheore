@@ -249,11 +249,12 @@ def resolve_seeds(evidence: dict, repo: Path, *, targets: Sequence[str] = (), ch
 
 # ---------------------------------------------------------------- the caller index and the walk
 
-_CONFIDENCE_RANK = {"resolved": 0, "inferred": 1}
+# Higher rank = weaker evidence. "exact" is a compiler-grade SCIP edge.
+_CONFIDENCE_RANK = {"exact": 0, "resolved": 1, "inferred": 2}
 
 
 def _weaker(a: str, b: str) -> str:
-    return a if _CONFIDENCE_RANK.get(a, 1) >= _CONFIDENCE_RANK.get(b, 1) else b
+    return a if _CONFIDENCE_RANK.get(a, 2) >= _CONFIDENCE_RANK.get(b, 2) else b
 
 
 class CallIndex:
@@ -343,7 +344,7 @@ def walk_callers(index: CallIndex, seeds: Sequence[Seed], *, depth: int = 3, lim
     for seed in seeds:
         if seed.qual is not None and (seed.file, seed.qual) not in seed_keys:
             seed_keys.add((seed.file, seed.qual))
-            frontier.append((seed.file, seed.qual, "resolved", f"{seed.file}:{seed.qual}"))
+            frontier.append((seed.file, seed.qual, "exact", f"{seed.file}:{seed.qual}"))
     found: dict[tuple[str, str], dict] = {}
     reached = 0
     capped = False

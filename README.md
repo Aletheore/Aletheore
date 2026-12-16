@@ -424,6 +424,31 @@ To skip registry and static-scanner checks for a local scan:
 aletheore scan . --no-check-vulnerabilities --no-check-licenses --no-check-static-analysis
 ```
 
+### Exact call edges
+
+Where a language's own tooling can resolve calls exactly, `aletheore scan` uses it, and falls back to Aletheore's own
+call analysis everywhere else. Edges resolved this way are marked `exact` in the evidence.
+
+- **Asked first.** The first scan in a terminal asks once whether to download the language tools (the answer is kept in
+  `~/.aletheore`), and once per repository whether to run analysis that executes the project's own build (Rust, C#).
+  Saying no keeps everything else (Python, TypeScript, Go, Java, Ruby, C/C++) and falls back to Aletheore's own analysis
+  for those two. With no terminal (CI, the GitHub Action, workers, `watch`, the MCP server) a scan uses only tools
+  already downloaded and never runs a project build.
+- **`--exact-edges`** allows downloads and builds for one scan. `--no-exact-edges` skips it;
+  `ALETHEORE_NO_EXACT_EDGES=1` switches it off everywhere. `exact_edges.mode` in `.aletheore.json` (`"safe"` or `"off"`)
+  can lower what is allowed, but a repository cannot raise it. Indexes named in `.aletheore.json` are read only with
+  `--exact-edges` (or `ALETHEORE_TRUST_REPO_INDEXES=1`), because a repository could otherwise plant exact edges.
+- **`--exact-index FILE`** (or `exact_edges.index` in `.aletheore.json`, paths inside the repo) reads a prebuilt index
+  you made yourself.
+
+The first time a language needs it, Aletheore downloads that language's tooling and the runtime it runs on (Node, Go, a
+JDK, the .NET SDK, Rust) into `~/.aletheore/indexers`. Every download is pinned to one version and
+one checksum, comes from the vendor's official release page, and is verified before use, so scans behave the same on every
+machine. Nothing about your repository is sent (see `--explain-network`). The runtimes are large (a Java scan fetches about
+0.3 GB once). C/C++ also needs a `compile_commands.json` in the repo. Set `ALETHEORE_NO_INDEXER_DOWNLOAD=1` to use only what is already cached.
+
+A failed download, a timeout, or a stale or unreadable index is reported and ignored; the scan still completes.
+
 These scan flags do not configure every other command or service. Review
 [CLI configuration and crash reporting](src/README.md#crash-reporting),
 [security information](SECURITY.md), and the hosted [privacy policy](https://www.aletheore.com/privacy)

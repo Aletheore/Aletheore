@@ -4,6 +4,7 @@ import difflib
 import hashlib
 import json
 import os
+import tempfile
 import platform
 import shutil
 import socket
@@ -700,6 +701,9 @@ def _scan(
     progress: Callable[[str], None] | None = None,
     check_infrastructure: bool | None = None,
     coverage_path: str | None = None,
+    scip_paths: list[Path] | None = None,
+    trust_repo_indexes: bool = False,
+    scip_auto: bool | None = None,
 ) -> tuple[int, dict, Path]:
     repo = Path(repo_path).resolve()
     (
@@ -737,21 +741,15 @@ def _scan(
 
     if progress is None:  # a caller with its own progress (Shield's first scan) keeps the terminal quiet
         _stderr_console.print(_markup('Scanning {}...', repo))
+    scip_notes: list[str] = []
     try:
-        evidence = scan_repository(
-            repo,
-            check_vulnerabilities=resolved_vulnerabilities,
-            scan_git_history=resolved_git_history,
-            check_licenses=resolved_licenses,
-            map_endpoints=resolved_endpoints,
-            map_schema=resolved_schema,
-            check_static_analysis=resolved_static_analysis,
-            run_bearer=resolved_bearer,
-            run_joern=resolved_joern,
-            run_infrastructure=resolved_infrastructure,
-            progress=progress or _make_progress_printer(),
-            edit_gitignore=edit_gitignore,
-        )
+        with tempfile.TemporaryDirectory(prefix="aletheore-exact-") as scip_dir:
+            auto_paths, scip_notes = _run_scip_indexers(repo, Path(scip_dir), scip_auto)
+            evidence = _scan_repository_with(
+                repo, resolved_vulnerabilities, resolved_git_history, resolved_licenses, resolved_endpoints, resolved_schema,
+                resolved_static_analysis, resolved_bearer, resolved_joern, progress, edit_gitignore, [*(scip_paths or []), *auto_paths],
+                trust_repo_indexes, resolved_infrastructure,
+            )
         if coverage_evidence is not None:
             evidence["coverage"] = coverage_evidence
     except GitAnalysisError as exc:
@@ -774,8 +772,72 @@ def _scan(
         result_lines.append(
             "[yellow]Warning: secrets history scan timed out - findings reflect a partial scan[/yellow]"
         )
+    result_lines.extend(_scip_result_lines(evidence))
+    result_lines.extend(f"Exact edges: {n}" for n in scip_notes)
     _print_result("Scan complete", result_lines)
     return 0, evidence, evidence_path
+
+
+def _run_scip_indexers(repo: Path, out_dir: Path, scip_auto: bool | None) -> tuple[list[Path], list[str]]:
+    """Run the exact-edge analysis the user has allowed. --exact-edges is explicit consent to everything, --no-exact-edges
+    and ALETHEORE_NO_EXACT_EDGES allow nothing. Otherwise a terminal is asked once about downloads and once per
+    repository about running its build; with no terminal, only already-downloaded tools run and no project build does.
+    The repository's exact_edges.mode can lower this, never raise it."""
+    from aletheore.scip import consent, provision, sandbox
+    from aletheore.scip.run import run_indexers
+
+    interactive = sys.stdin.isatty() and sys.stderr.isatty()
+    plan = consent.resolve(
+        repo, scip_auto, load_repo_config(repo)["exact_edges"]["mode"], interactive,
+        ask=lambda q: typer.confirm(q, default=False, err=True) if interactive else False,
+        sandboxed=sandbox.available() is not None,
+    )
+    provision.set_downloads(plan.downloads)
+    try:
+        paths, notes = run_indexers(repo, out_dir, plan.mode, say=lambda m: _stderr_console.print(m, markup=False))
+    finally:
+        provision.set_downloads(None)
+    return paths, [*plan.notes, *notes]
+
+
+def _scan_repository_with(repo, vulnerabilities, git_history, licenses, endpoints, schema, static_analysis, bearer, joern, progress,
+                          edit_gitignore, scip_paths, trust_repo_indexes=False, infrastructure=False):
+    return scan_repository(
+        repo,
+        check_vulnerabilities=vulnerabilities,
+        scan_git_history=git_history,
+        check_licenses=licenses,
+        map_endpoints=endpoints,
+        map_schema=schema,
+        check_static_analysis=static_analysis,
+        run_bearer=bearer,
+        run_joern=joern,
+        run_infrastructure=infrastructure,
+        progress=progress or _make_progress_printer(),
+        edit_gitignore=edit_gitignore,
+        scip_paths=scip_paths,
+        trust_repo_indexes=trust_repo_indexes,
+    )
+
+
+def _scip_result_lines(evidence: dict) -> list[str]:
+    """One line per index the scan read (empty when none was used), so exact-edge coverage is never silent. Never names
+    the tools that produced it."""
+    scip = (evidence.get("repository", {}).get("call_graph") or {}).get("exact_edges") or {}
+    lines = []
+    for entry in scip.get("indexes", []):
+        langs = ", ".join(entry.get("languages") or []) or Path(entry.get("path") or "index").stem
+        label = f"Exact edges ({langs})"
+        if entry.get("error"):
+            lines.append(f"{label}: not used ({entry['error']}); Aletheore's own call analysis kept")
+            continue
+        notes = []
+        if entry.get("rejected"):
+            notes.append(f"{len(entry['rejected'])} documents rejected")
+        if entry.get("stale"):
+            notes.append("older than the source it covers")
+        lines.append(f"{label}: {entry.get('files', 0)} files, {entry.get('edges', 0)} exact edges" + (f" ({'; '.join(notes)})" if notes else ""))
+    return lines
 
 
 def _coverage_evidence_for_scan(repo: Path, explicit_path: str | None) -> dict | None:
@@ -3036,9 +3098,26 @@ def scan(
         False, "--explain-network",
         help="show potential network traffic for the resolved scan settings, then exit without scanning",
     ),
+    exact_edges: Optional[bool] = typer.Option(
+        None, "--exact-edges/--no-exact-edges",
+        help="resolve calls exactly with each language's own tooling. A terminal is asked once to allow downloads and once "
+        "per repository to allow analysis that runs the project's build (Rust, C#); with no terminal only "
+        "already-downloaded tools run and no build does. --exact-edges allows everything for this scan "
+        "(downloads, project builds, indexes named in .aletheore.json) whatever the repository's own file says, "
+        "--no-exact-edges skips it. Without it, exact_edges.mode in .aletheore.json can only lower what is allowed",
+    ),
+    exact_index: Optional[list[Path]] = typer.Option(
+        None, "--exact-index",
+        help="a prebuilt index file (repeatable) to read exact call edges from; files it covers use its edges, "
+        "every other file keeps Aletheore's own. Also settable as exact_edges.index in .aletheore.json",
+    ),
 ) -> None:
     path = _resolve_path(path, path_option)
     _checked_dir(path)
+    for scip_file in exact_index or []:
+        if not scip_file.is_file():
+            _stderr_console.print(_markup('[bold red]error:[/bold red] exact-edges index not found: {}', scip_file))
+            raise typer.Exit(code=1)
     if explain_network:
         from aletheore.network_plan import scan_network_plan
 
@@ -3048,6 +3127,7 @@ def scan(
         )
         plan = scan_network_plan(
             vulnerabilities=toggles[0], licenses=toggles[2], static_analysis=toggles[5],
+            exact_edges=exact_edges is not False and not os.environ.get("ALETHEORE_NO_EXACT_EDGES"),
         )
         console.print("[bold]Potential scan network traffic[/bold] (explanation only; no scan runs)")
         for entry in plan:
@@ -3068,6 +3148,9 @@ def scan(
         path, check_vulnerabilities, scan_git_history, check_licenses, map_endpoints, map_schema,
         check_static_analysis, check_bearer, check_joern,
         check_infrastructure=check_infrastructure, coverage_path=coverage,
+        scip_paths=[p.resolve() for p in exact_index or []],
+        trust_repo_indexes=bool(exact_edges) or bool(os.environ.get("ALETHEORE_TRUST_REPO_INDEXES")),
+        scip_auto=exact_edges,
     )
     if exit_code == 0:
         _stderr_console.print(_free_pr_review_nudge())

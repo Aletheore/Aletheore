@@ -147,6 +147,8 @@ aletheore = [
     "static_analysis/semgrep_rules/*.yaml",
     "static_analysis/joern_queries/*.sc",
     "skills/**/*",
+    "scip/locks/*/*.json",
+    "scip/runtimes.json",
     "data/licenses/client-patterns.txt",
     "data/licenses/http-patterns-apache.txt",
     "data/licenses/http-patterns-notice.txt",
