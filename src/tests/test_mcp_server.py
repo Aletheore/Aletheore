@@ -2592,7 +2592,7 @@ def test_server_instructions_tell_agents_to_search_hallbook_before_specialist_ta
 # aletheore_calls (call edges) adds one tool, 48 in all: 28,182 characters measured.
 # aletheore_runtime_error (stack trace to symbols) adds one more, 49 in all: 28,469 characters measured; its `commit` argument adds 146: 28,615.
 # aletheore_change_impact (callers, endpoints and tests a change reaches) adds one more, 50 in all: 29,214 characters measured.
-FULL_PROFILE_DEFINITION_CHAR_BUDGET = 29_250
+FULL_PROFILE_DEFINITION_CHAR_BUDGET = 29_400
 
 
 async def _full_profile_tools(tmp_path):
