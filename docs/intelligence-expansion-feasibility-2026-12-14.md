@@ -254,6 +254,7 @@ URLs and methods remain unresolved, and multiple response reads from one connect
 Jakarta and Javax REST client `Client.target(...).request().<verb>()` calls use the target's static URL and HTTP verb;
 dynamic targets remain unresolved.
 Java MicroProfile REST Client interfaces marked with `@RegisterRestClient` resolve JAX-RS `@Path` prefixes and `@GET`/`@POST`/`@PUT`/`@DELETE` methods; unique checked-in `configKey/mp-rest/uri` or `/url` settings compose into paths (`uri` takes precedence), while runtime-only configuration and dynamic paths remain unresolved.
+Spring Cloud OpenFeign `url` placeholders resolve through unique checked-in properties or literal defaults; missing runtime-only and conflicting values stay unresolved.
 Apache HttpComponents `URIBuilder` chains resolve literal `setPath` and `setPathSegments` values inside request
 constructors; computed paths remain unresolved.
 Kotlin Retrofit API interfaces resolve imported verb annotations and `@HTTP` method/path declarations; `@Url`

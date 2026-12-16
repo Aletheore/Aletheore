@@ -3314,6 +3314,34 @@ def _kotlin_okhttp_call(node, source, bindings):
             'note': '; '.join(filter(None, (record.get('note'), 'OkHttp request is statically constructed; destination is not verified')))}
 
 
+def _resolve_checked_property_placeholders(value, constants, depth=0):
+    if not isinstance(value, str) or depth > 4:
+        return None
+    pattern = re.compile(r'\$\{([^{}]+)\}')
+    matches = list(pattern.finditer(value))
+    if not matches:
+        return value
+    result = value
+    for match in reversed(matches):
+        expression = match.group(1)
+        key, separator, fallback = expression.partition(':')
+        canonical = _canonical_config_key(key)
+        if canonical in constants.get('__ambiguous_config_keys__', set()):
+            return None
+        configured = constants.get(canonical)
+        if configured is None and key in constants:
+            configured = constants[key]
+        if configured is None and ('env:' + key) in constants:
+            configured = constants['env:' + key]
+        if configured is None and separator:
+            configured = fallback
+        resolved = _resolve_checked_property_placeholders(configured, constants, depth + 1)
+        if resolved is None:
+            return None
+        result = result[:match.start()] + resolved + result[match.end():]
+    return result
+
+
 def _microprofile_rest_client_base(parent, register_args, source, constants):
     if not constants:
         return None
@@ -3372,10 +3400,22 @@ def _java_declarative_request(node, source, external_constants=None):
                     return {'reason': 'dynamic or unsupported URL'}
                 prefixes = [prefix]
             elif key == 'url':
-                url = _literal(pair.child_by_field_name('value'), source)
+                value_node = pair.child_by_field_name('value')
+                url = _literal(value_node, source)
+                if url is None and value_node is not None and value_node.type == 'string_literal':
+                    raw = _text(value_node, source)
+                    if len(raw) >= 2 and raw[0] == raw[-1] == '"' and '\\' not in raw:
+                        url = raw[1:-1]
+                if url is None:
+                    return {'reason': 'dynamic or unsupported URL'}
+                if '${' in url:
+                    url = _resolve_checked_property_placeholders(url, external_constants or {})
+                if url is None:
+                    return {'reason': 'dynamic or unsupported URL'}
                 location = _normalise_url(url, True)
-                if 'path' in location:
-                    origin_prefix = location['path']
+                if 'reason' in location:
+                    return location
+                origin_prefix = location['path']
     elif exchange and 'HttpExchange' in class_annotations:
         paths, present = _spring_paths_from_args(class_annotations['HttpExchange'], source)
         if present and not paths:

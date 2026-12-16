@@ -1777,6 +1777,33 @@ interface UsersClient {
     assert 'configKey' not in str(result)
 
 
+def test_java_feign_resolves_checked_in_property_placeholders_and_defaults(tmp_path):
+    (tmp_path/'Client.java').write_text('''import org.springframework.cloud.openfeign.FeignClient;
+import org.springframework.web.bind.annotation.GetMapping;
+@FeignClient(name="users", url="${users.base-url:https://private.example/v1}", path="/api")
+interface UsersClient { @GetMapping("/users") Object get(); }
+''')
+    (tmp_path/'application.properties').write_text('users.base-url=https://private.example/v2')
+    result = map_http_clients(tmp_path, {'checked':True,'endpoints':[ep('GET','/v2/api/users','api.py',1)]})
+    assert [(call['method'],call['path']) for call in result['calls']] == [('GET','/v2/api/users')]
+    assert len(result['matches']) == 1
+    assert 'private.example' not in str(result)
+
+
+def test_java_feign_conflicting_property_placeholder_stays_unresolved(tmp_path):
+    (tmp_path/'Client.java').write_text('''import org.springframework.cloud.openfeign.FeignClient;
+import org.springframework.web.bind.annotation.GetMapping;
+@FeignClient(name="users", url="${users.base-url}", path="/api")
+interface UsersClient { @GetMapping("/users") Object get(); }
+''')
+    (tmp_path/'one.properties').write_text('users.base-url=https://one.example/v1')
+    (tmp_path/'two.properties').write_text('users.base-url=https://two.example/v2')
+    result = map_http_clients(tmp_path, {'checked':True,'endpoints':[ep('GET','/api/users','api.py',1)]})
+    assert result['calls'] == []
+    assert [item['reason'] for item in result['coverage']['unresolved_calls']] == ['dynamic or unsupported URL']
+    assert 'one.example' not in str(result) and 'two.example' not in str(result)
+
+
 def test_java_microprofile_configured_uri_prefixes_interface_and_method_paths(tmp_path):
     (tmp_path/'Client.java').write_text('''import jakarta.ws.rs.GET;
 import jakarta.ws.rs.Path;
