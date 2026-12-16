@@ -457,7 +457,7 @@ _COMMAND_SUMMARIES = [
     ("diff", "compare two evidence snapshots"),
     ("verify", "check a report's file:line citations against a repo's evidence"),
     ("mcp", "run an MCP server so an agent can query a repo directly"),
-    ("mcp-install", "write MCP client config for Claude Code, Cursor, VS Code, Kiro, Opencode, Antigravity, Roo Code, Zed, Codex CLI, Claude Desktop, or Windsurf"),
+    ("mcp-install", "write MCP client config for Claude Code, Cursor, VS Code, Kiro, Opencode, Antigravity, Roo Code, Zed, Gemini CLI, Codex CLI, Claude Desktop, or Windsurf"),
     ("dashboard", "a live local web UI over the same evidence"),
     ("healthcheck", "GET-only live check of mapped API endpoints"),
     ("ingest-traces", "map OpenTelemetry trace files onto endpoints and symbols"),
@@ -1731,6 +1731,11 @@ _MCP_CLIENT_CONFIGS: dict[str, tuple[str, str, Callable[[Path], dict]]] = {
     # live at .zed/settings.json and read local MCP servers under
     # "context_servers" with {"command", "args"} (no "type" field).
     "zed": (".zed/settings.json", "context_servers", lambda p: _stdio_entry(p, include_type=False)),
+    # Verified against Gemini CLI's own docs (geminicli.com/docs/tools/mcp-server):
+    # project config lives at .gemini/settings.json under "mcpServers", entries
+    # shaped {"command", "args"} with no "type" field. The same file holds Gemini
+    # CLI's other settings, which the merge in _write_json_mcp_client_config keeps.
+    "gemini-cli": (".gemini/settings.json", "mcpServers", lambda p: _stdio_entry(p, include_type=False)),
 }
 
 
