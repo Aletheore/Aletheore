@@ -204,6 +204,17 @@ retained only as path parameters. Java's JDK `HttpRequest` builders and Ktor req
 declared methods and paths as candidates.
 Explicit Java static imports and Kotlin aliased imports can resolve package-qualified URL constants across files,
 including when multiple packages define the same constant name. Unimported duplicate constants stay unresolved.
+Go package imports also resolve local module constants by import path, including nested modules; conflicting package values
+remain unresolved.
+Rust crate-local `use` imports resolve constants by module path, including aliased imports; unresolved or conflicting
+module references remain candidates without a guessed base.
+C# namespace and class aliases, static imports, and namespace imports can resolve package-qualified URL constants while
+leaving ambiguous same-name values unresolved.
+PHP class aliases and imported namespace constants resolve through their explicit namespace; unrelated same-name classes
+remain unresolved.
+Ruby module-scoped URL constants resolve only when the source explicitly requires the local file that defines them.
+C and C++ constants resolve by namespace only when their defining local header is included.
+SwiftPM `Sources/<Module>` constants resolve only for modules imported by the client, with conflicting imported values left unresolved.
 Axios instances also compose `baseURL` from a unique local config object and recognized settings reads; reassigned,
 spread, computed, or conflicting configuration remains unresolved.
 The supported-language suffix parity is enforced by `test_every_text_route_suffix_has_an_http_client_adapter`, with
@@ -233,9 +244,18 @@ join standalone documents in the uniqueness index, so duplicate names remain unr
 Python `urllib.request.Request` objects retain their explicit method when passed to aliased or direct `urlopen` calls.
 Same-file helpers and directly imported same-repository Python helpers with one direct `requests` or `httpx` call resolve
 literal or statically resolved positional URLs at their call sites, including typed positional parameters and imported
-aliases; keyword-only parameters and runtime-computed values remain unresolved. C# RestEase declarative interfaces are
-recognized alongside Refit. These are static candidates: arbitrary wrapper chains and runtime URL or service identity
-still require evidence the source does not provide.
+aliases; keyword-only parameters and runtime-computed values remain unresolved. Exported JavaScript/TypeScript helpers
+with direct supported HTTP calls resolve through local named imports and aliases when the call-site URL is static; dynamic
+call sites remain unresolved. Direct Go `net/http` wrappers resolve within the same package or through local module imports,
+with dynamic call-site evidence retained. Rust `reqwest` and `ureq` wrappers resolve through crate-local `use` imports,
+with dynamic call-site evidence retained. Java Spring `RestTemplate` wrappers and Kotlin Ktor top-level wrappers resolve
+through local imports. Ruby module wrappers that call a recognized Faraday, HTTParty, RestClient, or HTTP method resolve
+through `require_relative`. Static call-site URLs are attributed to the caller; dynamic values stay visible as unresolved
+evidence, and helper-body candidates are suppressed to avoid duplicates. PHP namespaced function imports and aliases
+resolve when functions forward URL parameters through typed Guzzle or Symfony clients. SwiftPM module imports resolve
+URLSession `data(from:)` wrappers that construct a URL from the forwarded string parameter. C# RestEase declarative
+interfaces are recognized alongside Refit. These are static candidates: arbitrary wrapper chains and runtime URL or
+service identity still require evidence the source does not provide.
 
 ## Evidence model (agree with the paste, extend what exists)
 

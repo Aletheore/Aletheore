@@ -79,6 +79,28 @@ def _grpc_receiver_services(source: str, services: dict[str, str | None],
             if receiver in bindings and bindings[receiver] != service:
                 conflicts.add(receiver)
             bindings[receiver] = service
+    # grpc-kotlin generates FooGrpcKt.FooCoroutineStub alongside Java stubs.
+    # Bind only when the generated type is imported from this service's unique
+    # java_package, so same-named services retain their package identity.
+    kotlin_imported_types = {}
+    for match in re.finditer(r'(?m)^\s*import\s+([\w.]+)(?:\s+as\s+(\w+))?', source):
+        imported_type, alias = match.groups()
+        kotlin_imported_types[imported_type] = alias or imported_type.rsplit('.', 1)[-1]
+    for service, java_package in (java_packages or {}).items():
+        if not java_package:
+            continue
+        leaf = service.rsplit('.', 1)[-1]
+        generated = f'{java_package}.{leaf}GrpcKt.{leaf}CoroutineStub'
+        alias = kotlin_imported_types.get(generated)
+        if not alias:
+            continue
+        constructor = re.compile(
+            rf'\b(?:val|var)\s+([A-Za-z_$][\w$]*)\s*=\s*{re.escape(alias)}\s*\(')
+        for match in constructor.finditer(source):
+            receiver = match.group(1)
+            if receiver in bindings and bindings[receiver] != service:
+                conflicts.add(receiver)
+            bindings[receiver] = service
     imported_csharp_namespaces = {}
     for match in re.finditer(r'(?m)^\s*using\s+(?:(\w+)\s*=\s*)?([\w.]+)\s*;', source):
         imported_csharp_namespaces[match.group(2)] = match.group(1)
