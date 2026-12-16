@@ -5,9 +5,33 @@ from aletheore.http_client_calls import map_http_clients
 
 def test_http_client_extractor_covers_every_scanner_source_extension():
     from aletheore.http_client_calls import _LANGUAGES
-    from aletheore.scanner.graph import LANGUAGE_BY_EXTENSION
+    from aletheore.http_client_calls import _TEXT_CLIENT_SUFFIXES
+    from aletheore.scanner.graph import KNOWN_SOURCE_EXTENSIONS_WITHOUT_GRAMMAR, LANGUAGE_BY_EXTENSION
 
     assert set(_LANGUAGES) == set(LANGUAGE_BY_EXTENSION)
+    assert set(LANGUAGE_BY_EXTENSION) | set(_TEXT_CLIENT_SUFFIXES) >= (
+        set(LANGUAGE_BY_EXTENSION) | KNOWN_SOURCE_EXTENSIONS_WITHOUT_GRAMMAR)
+
+
+def test_scala_scalaj_and_sttp_clients_resolve_static_requests(tmp_path):
+    (tmp_path / 'client.scala').write_text('''import scalaj.http.Http
+import sttp.client3._
+val get = Http("/api/users/1").asString
+val post = Http("/api/users").postForm(Seq("name" -> "A")).asString
+val lookup = quickRequest.get(uri"/api/users/$userId").send(backend)
+Unrelated.get(uri"/api/users/4").send(backend)
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.scala', 1),
+        ep('POST', '/api/users', 'api.scala', 2),
+    ]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [
+        ('GET', '/api/users/1'), ('POST', '/api/users'),
+        ('GET', '/api/users/{param}')]
+    assert [call['client'] for call in result['calls']] == [
+        'Scala scalaj-http', 'Scala scalaj-http', 'Scala sttp']
+    assert len(result['matches']) == 3
+    assert 'Unrelated' not in str(result)
 
 
 def test_text_client_adapters_cover_supported_language_families(tmp_path):

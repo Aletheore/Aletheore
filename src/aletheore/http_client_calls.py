@@ -79,7 +79,7 @@ _TEXT_CLIENT_SUFFIXES = {
     # Dart is a route-scanned source language without a tree-sitter grammar in
     # this package. Keep client extraction in the same bounded text adapter.
     '.dart': 'dart',
-    '.ex': 'elixir', '.exs': 'elixir',
+    '.ex': 'elixir', '.exs': 'elixir', '.scala': 'scala',
 }
 _TEXT_CLIENT_PATTERNS = {
     'perl': [(r'\$\w+\s*->\s*(get|head|post|put|delete)\s*\(\s*[\'\"]([^\'\"]+)', None),
@@ -262,6 +262,66 @@ def _text_http_calls(source: bytes, rel: str, language: str, constants=None) -> 
                           'evidence_type': 'static', 'source': 'text-client-adapter',
                           'confidence': 'inferred',
                           'note': 'recognized Elixir HTTP client call with a static path; runtime dispatch is not verified'})
+    if language == 'scala':
+        scalaj_names = set()
+        for imported in re.finditer(r'(?m)^\s*import\s+scalaj\.http\.(?:Http|_)(?:\s*=>\s*(\w+))?', text):
+            scalaj_names.add(imported.group(1) or 'Http')
+        sttp_names = set()
+        for imported in re.finditer(r'(?m)^\s*import\s+sttp\.client3\.(?:\{([^}]+)\}|([A-Za-z_*][\w*]*))', text):
+            symbols = (imported.group(1) or imported.group(2) or '').split(',')
+            for symbol in symbols:
+                binding = re.fullmatch(r'\s*(basicRequest|quickRequest)(?:\s*=>\s*(\w+))?\s*', symbol)
+                if binding:
+                    sttp_names.add(binding.group(2) or binding.group(1))
+                elif symbol.strip() == '_':
+                    sttp_names.update({'basicRequest', 'quickRequest'})
+
+        scala_calls = []
+        scala_methods = {'get': 'GET', 'post': 'POST', 'put': 'PUT', 'patch': 'PATCH',
+                         'delete': 'DELETE', 'head': 'HEAD', 'options': 'OPTIONS'}
+        for name in scalaj_names:
+            pattern = re.compile(
+                rf'\b{re.escape(name)}\s*\(\s*(?:"([^"]*)"|\'([^\']*)\'|([A-Za-z_]\w*))\s*\)([^;\n]*)'
+                r'\.(?:asString|asBytes|asToken|asParams|asXml|execute)\b')
+            for match in pattern.finditer(text):
+                raw = next((group for group in match.groups()[:3] if group is not None), None)
+                if raw and re.fullmatch(r'[A-Za-z_]\w*', raw):
+                    raw = ((constants or {}).get(raw)
+                           or _text_environment_alias(raw, text, constants))
+                tail = match.group(4)
+                explicit = re.search(r'\.method\s*\(\s*"([A-Za-z]+)"\s*\)', tail)
+                method = explicit.group(1).upper() if explicit else (
+                    'POST' if re.search(r'\.(?:postForm|postData|postMulti)\s*\(', tail) else 'GET')
+                if raw is not None:
+                    raw = re.sub(r'\$\{?([A-Za-z_]\w*)\}?', '{param}', raw)
+                scala_calls.append((match, method, raw, 'scalaj-http'))
+
+        for name in sttp_names:
+            pattern = re.compile(
+                rf'\b{re.escape(name)}\s*\.\s*(get|post|put|patch|delete|head|options)\s*\(\s*uri"([^"]*)"'
+                r'[^;\n]*?\.send\s*\(', re.S)
+            for match in pattern.finditer(text):
+                raw = re.sub(r'\$\{?([A-Za-z_]\w*)\}?', '{param}', match.group(2))
+                scala_calls.append((match, scala_methods[match.group(1)], raw, 'sttp'))
+
+        for match, method, raw, library in scala_calls:
+            line = text.count('\n', 0, match.start()) + 1
+            column = match.start() - text.rfind('\n', 0, match.start())
+            if raw is None:
+                calls.append({'file': rel, 'line': line, 'column': column, 'symbol': None,
+                              'reason': 'dynamic or unsupported URL'})
+                continue
+            location = _normalise_url(raw, True)
+            if 'reason' in location:
+                calls.append({'file': rel, 'line': line, 'column': column, 'symbol': None,
+                              'reason': location['reason']})
+                continue
+            calls.append({'method': method, 'path': location['path'],
+                          'client': f'Scala {library}', 'file': rel,
+                          'line': line, 'column': column, 'symbol': None,
+                          'evidence_type': 'static', 'source': 'text-client-adapter',
+                          'confidence': 'inferred',
+                          'note': 'recognized Scala HTTP request and static URI; runtime execution is not verified'})
     embedded_call_rules = {
         'perl': ((r'\$\w+\s*->\s*(get|head|post|put|delete)\s*\(', None),),
         'r': ((r'(?:httr\s*::\s*)?(GET|HEAD|POST|PUT|DELETE)\s*\(', None),),
