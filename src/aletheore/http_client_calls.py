@@ -2108,8 +2108,9 @@ def _java_okhttp_call(node, source, bindings):
             'note': '; '.join(filter(None, (record.get('note'), 'OkHttp request is statically constructed; destination is not verified')))}
 
 
-def _kotlin_okhttp_clients(root, source):
+def _kotlin_okhttp_clients(root, source, external_constants=None):
     clients, requests, duplicates = set(), {}, set()
+    ktor_bases, ktor_duplicates = {}, set()
     for node in _walk_nodes(root):
         if node.type == 'value_parameter':
             name = node.child_by_field_name('name')
@@ -2127,12 +2128,32 @@ def _kotlin_okhttp_clients(root, source):
             continue
         if _kotlin_call_name(initializer, source) == 'OkHttpClient':
             clients.add(name)
+        ktor_constructors = [item for item in _walk_nodes(initializer) if item.type == 'call_expression'
+                             and _kotlin_call_name(item, source) == 'HttpClient']
+        if ktor_constructors:
+            default_requests = [item for item in _walk_nodes(initializer) if item.type == 'call_expression'
+                                and _kotlin_call_name(item, source) == 'defaultRequest']
+            if default_requests:
+                url_calls = [item for item in _walk_nodes(default_requests[0]) if item.type == 'call_expression'
+                             and _kotlin_call_name(item, source) == 'url']
+                base = None
+                if len(url_calls) == 1:
+                    args = _kotlin_call_arguments(url_calls[0])
+                    values = args.named_children if args else []
+                    value = values[0].named_children[-1] if len(values) == 1 and values[0].named_children else (values[0] if len(values) == 1 else None)
+                    base, _ = _resolve_url(value, source, {}, constants=external_constants)
+                if name in ktor_bases:
+                    ktor_duplicates.add(name)
+                ktor_bases[name] = base
         record = _kotlin_okhttp_builder(initializer, source)
         if record is not None:
             if name in requests:
                 duplicates.add(name)
             requests[name] = record
-    return {'clients': clients, 'requests': {name: value for name, value in requests.items() if name not in duplicates}}
+    for name in ktor_duplicates:
+        ktor_bases.pop(name, None)
+    return {'clients': clients, 'requests': {name: value for name, value in requests.items() if name not in duplicates},
+            'ktor_client_bases': ktor_bases}
 
 
 def _kotlin_call_name(node, source):
@@ -2878,6 +2899,12 @@ def _extended_client(node, source, language, bindings, external_constants=None):
         raw, _ = _resolve_url(arg, source, {}, constants=external_constants)
         if raw is None:
             raw = _literal(arg, source)
+        if match.group(1) in (bindings or {}).get('ktor_client_bases', {}):
+            base = (bindings or {})['ktor_client_bases'][match.group(1)]
+            if base is None and raw is not None and not re.match(r'^(?:[A-Za-z][A-Za-z0-9+.-]*:|//)', raw):
+                return {'reason': 'dynamic or unsupported URL'}
+            if base and raw is not None and not re.match(r'^(?:[A-Za-z][A-Za-z0-9+.-]*:|//)', raw):
+                raw = urljoin(base.rstrip('/') + '/', raw)
         location = _normalise_url(raw, True)
         return location if 'reason' in location else {'method': method, 'client': name, **location}
     elif language == 'swift' and node.type == 'call_expression':
@@ -4874,7 +4901,7 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
             skipped.append({'path': rel, 'reason': 'component template expressions not analyzed'})
         elif tree.root_node.has_error:
             skipped.append({'path': rel, 'reason': 'parse errors; partial results'})
-        bindings = None if is_component else _client_bindings(tree.root_node, source, external_constants) if language in {'javascript', 'typescript'} else _go_bindings(tree.root_node, source) if language == 'go' else _python_clients(tree.root_node, source) if language == 'python' else _csharp_clients(tree.root_node, source, external_constants) if language == 'csharp' else _java_http_clients(tree.root_node, source, external_constants) if language == 'java' else _kotlin_okhttp_clients(tree.root_node, source) if language == 'kotlin' else _rust_http_clients(tree.root_node, source) if language == 'rust' else _php_http_clients(tree.root_node, source) if language == 'php' else ({'curl': _curl_configured_urls(tree.root_node, source), 'httplib_clients': _cpp_httplib_clients(tree.root_node, source)} if language == 'cpp' else _curl_configured_urls(tree.root_node, source)) if language in {'c', 'cpp'} else _swift_request_calls(tree.root_node, source) if language == 'swift' else None
+        bindings = None if is_component else _client_bindings(tree.root_node, source, external_constants) if language in {'javascript', 'typescript'} else _go_bindings(tree.root_node, source) if language == 'go' else _python_clients(tree.root_node, source) if language == 'python' else _csharp_clients(tree.root_node, source, external_constants) if language == 'csharp' else _java_http_clients(tree.root_node, source, external_constants) if language == 'java' else _kotlin_okhttp_clients(tree.root_node, source, external_constants) if language == 'kotlin' else _rust_http_clients(tree.root_node, source) if language == 'rust' else _php_http_clients(tree.root_node, source) if language == 'php' else ({'curl': _curl_configured_urls(tree.root_node, source), 'httplib_clients': _cpp_httplib_clients(tree.root_node, source)} if language == 'cpp' else _curl_configured_urls(tree.root_node, source)) if language in {'c', 'cpp'} else _swift_request_calls(tree.root_node, source) if language == 'swift' else None
         wrappers = _js_wrappers(tree.root_node, source, external_constants) if tree is not None and language in {'javascript', 'typescript'} else _python_wrappers(tree.root_node, source, bindings) if tree is not None and language == 'python' else None
         if language == 'python' and wrappers:
             wrappers.update(cross_python_wrappers.get(rel, {}))

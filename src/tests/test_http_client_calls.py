@@ -570,6 +570,45 @@ class Client(private val client: HttpClient) {
     assert 'private.example' not in str(result)
 
 
+def test_ktor_default_request_uses_checked_in_base_url_configuration(tmp_path):
+    (tmp_path / 'application.yml').write_text('service:\n  apiBaseUrl: "https://private.example/api/"\n')
+    (tmp_path / 'Client.kt').write_text('''import io.ktor.client.*
+import io.ktor.client.plugins.*
+import io.ktor.client.request.*
+val client = HttpClient(CIO) {
+    defaultRequest { url(settings["apiBaseUrl"]) }
+}
+suspend fun load(path: String) {
+    client.get("users/71")
+    client.get(path)
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [('GET', '/api/users/71')]
+    assert [(link['method'], link['endpoint_path']) for link in result['matches']] == [
+        ('GET', '/api/users/{id}')]
+    assert result['calls'][0]['confidence'] == 'inferred'
+    assert 'private.example' not in str(result)
+    assert any(item['reason'] == 'dynamic or unsupported URL'
+               for item in result['coverage']['unresolved_calls'])
+
+
+def test_ktor_default_request_with_runtime_base_keeps_relative_urls_unresolved(tmp_path):
+    (tmp_path / 'Client.kt').write_text('''import io.ktor.client.*
+import io.ktor.client.plugins.*
+val client = HttpClient(CIO) {
+    defaultRequest { url(runtimeBase) }
+}
+fun load() { client.get("users") }
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [ep('GET', '/users', 'api.py', 1)]})
+    assert result['calls'] == []
+    assert any(item['file'] == 'Client.kt' and item['reason'] == 'dynamic or unsupported URL'
+               for item in result['coverage']['unresolved_calls'])
+
+
 def test_ktor_url_builder_encoded_path_matches_route(tmp_path):
     (tmp_path / 'Client.kt').write_text('''import io.ktor.client.*
 import io.ktor.client.request.*
