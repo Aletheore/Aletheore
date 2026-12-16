@@ -300,6 +300,49 @@ class Api {
     assert 'private.example' not in str(result)
 
 
+def test_dotnet_named_httpclient_factory_resolves_configured_base_address(tmp_path):
+    (tmp_path / 'appsettings.json').write_text('{"API_BASE_URL":"https://private.example/api/"}')
+    (tmp_path / 'Client.cs').write_text('''using System.Net.Http;
+using System;
+services.AddHttpClient("catalog", client =>
+    client.BaseAddress = new Uri(configuration["API_BASE_URL"]));
+class Api {
+  async Task Load(IHttpClientFactory factory) {
+    var client = factory.CreateClient("catalog");
+    await client.GetAsync("users/61");
+    await client.GetAsync(dynamicPath);
+  }
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [('GET', '/api/users/61')]
+    assert [(link['method'], link['endpoint_path']) for link in result['matches']] == [
+        ('GET', '/api/users/{id}')]
+    assert result['calls'][0]['confidence'] == 'inferred'
+    assert 'private.example' not in str(result)
+    assert any(item['reason'] == 'dynamic or unsupported URL'
+               for item in result['coverage']['unresolved_calls'])
+
+
+def test_dotnet_named_httpclient_with_unknown_base_stays_unresolved(tmp_path):
+    (tmp_path / 'Client.cs').write_text('''using System.Net.Http;
+using System;
+services.AddHttpClient("catalog", client => client.BaseAddress = new Uri(runtimeBase));
+class Api {
+  async Task Load(IHttpClientFactory factory) {
+    var client = factory.CreateClient("catalog");
+    await client.GetAsync("users");
+  }
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [ep('GET', '/users', 'api.py', 1)]})
+    assert result['calls'] == []
+    assert any(item['file'] == 'Client.cs' and item['reason'] == 'dynamic or unsupported URL'
+               for item in result['coverage']['unresolved_calls'])
+
+
 def test_refit_declarative_interface_calls_match_routes(tmp_path):
     (tmp_path / 'UsersApi.cs').write_text('''using Refit;
 using System.Threading.Tasks;

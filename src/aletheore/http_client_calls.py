@@ -1836,8 +1836,45 @@ def _angular_receivers(node, source):
     return result
 
 
-def _csharp_clients(root, source):
+def _csharp_clients(root, source, external_constants=None):
     names, restsharp, factories, webclients, stack = set(), set(), set(), set(), [root]
+    configured_bases, base_conflicts, registered_names = {}, set(), set()
+    for node in _walk_nodes(root):
+        if node.type != 'invocation_expression':
+            continue
+        function = _text(node.child_by_field_name('function'), source)
+        if not function.endswith('.AddHttpClient'):
+            continue
+        args = node.child_by_field_name('arguments')
+        values = args.named_children if args else []
+        name = _literal(values[0].named_children[-1], source) if values and values[0].named_children else None
+        name = name or ''
+        if name in registered_names:
+            base_conflicts.add(name)
+            configured_bases.pop(name, None)
+            continue
+        registered_names.add(name)
+        lambda_arg = next((value for value in values[1:] if any(child.type == 'lambda_expression'
+                            for child in _walk_nodes(value))), None)
+        lambdas = [child for child in _walk_nodes(lambda_arg) if child.type == 'lambda_expression'] if lambda_arg else []
+        assignments = []
+        for lambda_node in lambdas:
+            for item in _walk_nodes(lambda_node):
+                if item.type != 'assignment_expression':
+                    continue
+                left = item.child_by_field_name('left')
+                if left and _text(left, source).endswith('.BaseAddress'):
+                    value, _ = _resolve_url(item.child_by_field_name('right'), source, {},
+                                            constants=external_constants)
+                    if value is not None:
+                        assignments.append(value)
+        if len(assignments) == 1:
+            configured_bases[name] = assignments[0]
+        else:
+            base_conflicts.add(name)
+    for name in base_conflicts:
+        configured_bases.pop(name, None)
+    client_bases, unknown_client_bases = {}, set()
     # Collect declared factories before walking local variables so source order
     # does not affect IHttpClientFactory.CreateClient() binding.
     scan = [root]
@@ -1868,14 +1905,24 @@ def _csharp_clients(root, source):
                     call = _text(value.child_by_field_name('function'), source)
                     match = re.fullmatch(r'([A-Za-z_]\w*)\.CreateClient', call)
                     if match and match.group(1) in factories:
-                        names.add(_text(name, source))
+                        client_name = _text(name, source)
+                        names.add(client_name)
+                        args = value.child_by_field_name('arguments')
+                        values = args.named_children if args else []
+                        configured_name = _literal(values[0].named_children[-1], source) if values and values[0].named_children else ''
+                        if configured_name in configured_bases:
+                            client_bases[client_name] = configured_bases[configured_name]
+                        elif configured_name in registered_names:
+                            unknown_client_bases.add(client_name)
         elif node.type == 'parameter':
             typ, name = node.child_by_field_name('type'), node.child_by_field_name('name')
             kind = _text(typ, source).split('.')[-1] if typ else ''
             if typ and name and kind in {'HttpClient', 'RestClient', 'IHttpClientFactory', 'WebClient'}:
                 target = restsharp if kind == 'RestClient' else factories if kind == 'IHttpClientFactory' else webclients if kind == 'WebClient' else names
                 target.add(_text(name, source))
-    return {'http_clients': names, 'restsharp_clients': restsharp, 'http_client_factories': factories, 'web_clients': webclients}
+    return {'http_clients': names, 'restsharp_clients': restsharp, 'http_client_factories': factories,
+            'web_clients': webclients, 'http_client_bases': client_bases,
+            'http_client_base_unknown': unknown_client_bases}
 
 
 def _csharp_request_object(node, source):
@@ -2980,10 +3027,19 @@ def _extended_client(node, source, language, bindings, external_constants=None):
     raw, _inferred = _resolve_url(arg, source, {}, constants=external_constants)
     if raw is None:
         raw = _literal(arg, source)
+    client_base = (bindings or {}).get('http_client_bases', {}).get(match.group(1)) if language == 'csharp' else None
+    unknown_client_base = (language == 'csharp'
+                           and match.group(1) in (bindings or {}).get('http_client_base_unknown', set()))
+    if unknown_client_base and raw is not None and not re.match(r'^(?:[A-Za-z][A-Za-z0-9+.-]*:|//)', raw):
+        return {'reason': 'dynamic or unsupported URL'}
+    if raw is not None and client_base and not re.match(r'^(?:[A-Za-z][A-Za-z0-9+.-]*:|//)', raw):
+        raw = urljoin(client_base, raw)
     location = _normalise_url(raw, True)
     if 'reason' in location:
         return location
-    if location.get('note') != 'absolute URL origin not verified':
+    if client_base:
+        location['note'] = 'configured HttpClient BaseAddress is statically inferred; runtime binding is not verified'
+    elif location.get('note') != 'absolute URL origin not verified':
         location['note'] = 'HTTP client binding or base URL is not statically verified'
     return {'method': method, 'client': name, **location}
 
@@ -4818,7 +4874,7 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
             skipped.append({'path': rel, 'reason': 'component template expressions not analyzed'})
         elif tree.root_node.has_error:
             skipped.append({'path': rel, 'reason': 'parse errors; partial results'})
-        bindings = None if is_component else _client_bindings(tree.root_node, source, external_constants) if language in {'javascript', 'typescript'} else _go_bindings(tree.root_node, source) if language == 'go' else _python_clients(tree.root_node, source) if language == 'python' else _csharp_clients(tree.root_node, source) if language == 'csharp' else _java_http_clients(tree.root_node, source, external_constants) if language == 'java' else _kotlin_okhttp_clients(tree.root_node, source) if language == 'kotlin' else _rust_http_clients(tree.root_node, source) if language == 'rust' else _php_http_clients(tree.root_node, source) if language == 'php' else ({'curl': _curl_configured_urls(tree.root_node, source), 'httplib_clients': _cpp_httplib_clients(tree.root_node, source)} if language == 'cpp' else _curl_configured_urls(tree.root_node, source)) if language in {'c', 'cpp'} else _swift_request_calls(tree.root_node, source) if language == 'swift' else None
+        bindings = None if is_component else _client_bindings(tree.root_node, source, external_constants) if language in {'javascript', 'typescript'} else _go_bindings(tree.root_node, source) if language == 'go' else _python_clients(tree.root_node, source) if language == 'python' else _csharp_clients(tree.root_node, source, external_constants) if language == 'csharp' else _java_http_clients(tree.root_node, source, external_constants) if language == 'java' else _kotlin_okhttp_clients(tree.root_node, source) if language == 'kotlin' else _rust_http_clients(tree.root_node, source) if language == 'rust' else _php_http_clients(tree.root_node, source) if language == 'php' else ({'curl': _curl_configured_urls(tree.root_node, source), 'httplib_clients': _cpp_httplib_clients(tree.root_node, source)} if language == 'cpp' else _curl_configured_urls(tree.root_node, source)) if language in {'c', 'cpp'} else _swift_request_calls(tree.root_node, source) if language == 'swift' else None
         wrappers = _js_wrappers(tree.root_node, source, external_constants) if tree is not None and language in {'javascript', 'typescript'} else _python_wrappers(tree.root_node, source, bindings) if tree is not None and language == 'python' else None
         if language == 'python' and wrappers:
             wrappers.update(cross_python_wrappers.get(rel, {}))
