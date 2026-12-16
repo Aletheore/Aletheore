@@ -1944,6 +1944,63 @@ fun load(target: String) {
             if item['reason'] == 'dynamic or unsupported URL'} == {'JavaClient.java', 'KotlinClient.kt'}
 
 
+def test_java_unirest_methods_match_literal_routes(tmp_path):
+    (tmp_path/'Client.java').write_text('''import kong.unirest.Unirest;
+class Client { void load() {
+ Unirest.get("/api/users/21").asString();
+ Unirest.request("POST", "/api/users").asString();
+} }''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.java', 1), ep('POST', '/api/users', 'api.java', 2),
+    ]})
+    assert {(call['method'], call['path']) for call in result['calls']} == {
+        ('GET', '/api/users/21'), ('POST', '/api/users'),
+    }
+    assert len(result['matches']) == 2
+
+
+def test_java_unirest_keeps_dynamic_request_method_and_url_unresolved(tmp_path):
+    (tmp_path/'Client.java').write_text('''import kong.unirest.Unirest;
+class Client { void load(String method, String path) {
+ Unirest.request(method, path).asString();
+ Unirest.get(path).asString();
+} }''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users', 'api.java', 1),
+    ]})
+    assert result['matches'] == []
+    assert sum(item['reason'] in {'dynamic or unsupported URL', 'dynamic or unsupported method'}
+               for item in result['coverage']['unresolved_calls']) >= 2
+
+
+def test_java_unirest_default_base_url_composes_with_relative_routes(tmp_path):
+    (tmp_path/'Client.java').write_text('''import kong.unirest.Unirest;
+class Client { void load() {
+ Unirest.config().defaultBaseUrl("https://private.example/api");
+ Unirest.get("users/23").asString();
+} }''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.java', 1),
+    ]})
+    assert len(result['matches']) == 1
+    assert result['calls'][0]['path'] == '/api/users/23'
+    assert 'private.example' not in str(result)
+
+
+def test_java_unirest_runtime_default_base_keeps_relative_route_unresolved(tmp_path):
+    (tmp_path/'Client.java').write_text('''import kong.unirest.Unirest;
+class Client { void load(String runtimeBase) {
+ Unirest.config().defaultBaseUrl(runtimeBase);
+ Unirest.get("users/23").asString();
+} }''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.java', 1),
+    ]})
+    assert result['matches'] == []
+    assert any(item['file'] == 'Client.java' and item['reason'] == 'dynamic or unsupported URL'
+               for item in result['coverage']['unresolved_calls'])
+
+
 def test_dynamic_literal_case_slash_and_integer_route_candidates(tmp_path):
     (tmp_path/'client.js').write_text('''
 fetch(`/${section}/users`);

@@ -2389,7 +2389,15 @@ def _java_http_clients(root, source, external_constants=None):
         if count != 1:
             url_values.pop(name, None)
     url_open_streams = {}
+    unirest_base_calls = []
     for item in _walk_nodes(root):
+        if item.type == 'method_invocation' and _text(item.child_by_field_name('name'), source) == 'defaultBaseUrl':
+            receiver = item.child_by_field_name('object')
+            if receiver is not None and _text(receiver, source) == 'Unirest.config()':
+                args = item.child_by_field_name('arguments')
+                values = args.named_children if args else []
+                value = values[0].named_children[-1] if values and values[0].type == 'argument' and values[0].named_children else values[0] if values else None
+                unirest_base_calls.append(_resolve_url(value, source, {}, constants=external_constants)[0] if value is not None and len(values) == 1 else None)
         if item.type != 'method_invocation' or _text(item.child_by_field_name('name'), source) != 'openStream':
             continue
         receiver = item.child_by_field_name('object')
@@ -2526,6 +2534,8 @@ def _java_http_clients(root, source, external_constants=None):
                             for key, value in client_bases.items()}
     names['UrlConnections'] = url_connection_calls
     names['UrlOpenStreams'] = url_open_streams
+    names['UnirestBaseConfigured'] = bool(unirest_base_calls)
+    names['UnirestBaseURL'] = unirest_base_calls[0] if len(unirest_base_calls) == 1 else None
     return names
 
 
@@ -3648,6 +3658,34 @@ def _extended_client(node, source, language, bindings, external_constants=None):
             return location if 'reason' in location else {
                 'method': 'GET', 'client': url_stream['client'], **location,
             }
+        unirest_imported = bool(re.search(rb'(?m)^\s*import\s+(?:static\s+)?kong\.unirest\.Unirest(?:\.|\s*;)', source))
+        unirest_receiver = _text(node.child_by_field_name('object'), source)
+        unirest_method = _text(node.child_by_field_name('name'), source).lower()
+        if unirest_imported and unirest_receiver in {'Unirest', 'kong.unirest.Unirest'}:
+            args = node.child_by_field_name('arguments')
+            values = args.named_children if args else []
+            values = [value.named_children[-1] if value.type == 'argument' and value.named_children else value
+                      for value in values]
+            if unirest_method in {'get', 'post', 'put', 'patch', 'delete', 'head', 'options', 'trace'}:
+                method, url_arg = unirest_method.upper(), values[0] if values else None
+            elif unirest_method == 'request':
+                request_method = _literal(values[0], source) if values else None
+                method = request_method.upper() if request_method and request_method.upper() in _METHODS else None
+                url_arg = values[1] if len(values) > 1 else None
+                if method is None:
+                    return {'reason': 'dynamic or unsupported method'}
+            else:
+                method = url_arg = None
+            if method is not None:
+                raw, _ = _resolve_url(url_arg, source, {}, constants=external_constants)
+                configured_base = (bindings or {}).get('UnirestBaseURL')
+                if ((bindings or {}).get('UnirestBaseConfigured') and raw is not None
+                        and not re.match(r'^(?:[A-Za-z][A-Za-z0-9+.-]*:|//)', raw)):
+                    if configured_base is None:
+                        return {'reason': 'dynamic or unsupported URL'}
+                    raw = urljoin(configured_base.rstrip('/') + '/', raw)
+                location = _normalise_url(raw, True)
+                return location if 'reason' in location else {'method': method, 'client': 'Unirest.' + unirest_method, **location}
         okhttp = _java_okhttp_call(node, source, bindings)
         if okhttp is not None:
             return okhttp
@@ -5934,7 +5972,7 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
         # These grammars cannot yield our supported patterns without the
         # corresponding marker. Avoid parsing unrelated large source trees.
         markers = {'c': b'curl_easy_setopt', 'cpp': (b'curl_easy_setopt', b'httplib', b'cpr::'), 'rust': (b'reqwest', b'ureq', b'surf::', b'isahc::', b'hyper::', b'hyper_util::'),
-                   'php': (b'Http', b'GuzzleHttp', b'Psr\\Http\\Client'), 'csharp': (b'HttpClient', b'RestClient', b'RestRequest'), 'java': (b'HttpURLConnection', b'HttpRequest', b'RestTemplate', b'WebClient', b'RestClient', b'FeignClient', b'retrofit', b'HttpExchange', b'web.service.annotation', b'OkHttpClient', b'okhttp3', b'org.apache.http', b'org.apache.hc', b'ws.rs.client.', b'java.net.URL', b'openStream'),
+                   'php': (b'Http', b'GuzzleHttp', b'Psr\\Http\\Client'), 'csharp': (b'HttpClient', b'RestClient', b'RestRequest'), 'java': (b'HttpURLConnection', b'HttpRequest', b'RestTemplate', b'WebClient', b'RestClient', b'FeignClient', b'retrofit', b'HttpExchange', b'web.service.annotation', b'OkHttpClient', b'okhttp3', b'org.apache.http', b'org.apache.hc', b'ws.rs.client.', b'java.net.URL', b'openStream', b'kong.unirest'),
                    'kotlin': (b'io.ktor.client', b'OkHttpClient', b'okhttp3', b'retrofit2.http', b'retrofit.http', b'HttpURLConnection', b'openStream'), 'swift': (b'URLSession', b'Alamofire'),
                    'ruby': (b'Net::HTTP', b'RestClient', b'HTTP.', b'Faraday', b'HTTParty'),
                    'csharp': (b'HttpClient', b'IHttpClientFactory', b'WebClient', b'RestClient', b'RestRequest', b'Flurl.Http', b'Refit', b'RestEase', b'HttpWebRequest', b'WebRequest.Create')}
