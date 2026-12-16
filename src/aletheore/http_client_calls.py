@@ -79,6 +79,7 @@ _TEXT_CLIENT_SUFFIXES = {
     # Dart is a route-scanned source language without a tree-sitter grammar in
     # this package. Keep client extraction in the same bounded text adapter.
     '.dart': 'dart',
+    '.ex': 'elixir', '.exs': 'elixir',
 }
 _TEXT_CLIENT_PATTERNS = {
     'perl': [(r'\$\w+\s*->\s*(get|head|post|put|delete)\s*\(\s*[\'\"]([^\'\"]+)', None),
@@ -206,6 +207,61 @@ def _text_http_calls(source: bytes, rel: str, language: str, constants=None) -> 
                           'evidence_type': 'static', 'source': 'text-client-adapter',
                           'confidence': 'inferred',
                           'note': 'Dart HTTP client and request path are statically inferred; runtime dispatch is not verified'})
+    if language == 'elixir':
+        known_clients = {'Req', 'HTTPoison', 'Tesla'}
+        client_aliases = {name: name for name in known_clients}
+        for alias_match in re.finditer(
+                r'(?m)^\s*alias\s+(Req|HTTPoison|Tesla)(?:\s*,\s*as:\s*([A-Z]\w*))?', text):
+            original, alias = alias_match.groups()
+            client_aliases[alias or original] = original
+
+        elixir_calls = []
+        methods = {'get': 'GET', 'post': 'POST', 'put': 'PUT', 'patch': 'PATCH',
+                   'delete': 'DELETE', 'head': 'HEAD', 'options': 'OPTIONS'}
+        for receiver in client_aliases:
+            for match in re.finditer(
+                    rf'\b{re.escape(receiver)}\s*\.\s*(get|post|put|patch|delete|head|options)\s*!?\s*\(', text):
+                argument = _text_call_argument(text, match.end())
+                raw = None
+                literal = re.fullmatch(r'''(['"])(.*?)\1''', argument or '', re.S)
+                if literal:
+                    raw = re.sub(r'#\{[^{}]*\}', '{param}', literal.group(2))
+                elif argument:
+                    raw = ((constants or {}).get(argument.strip())
+                           or _text_environment_alias(argument.strip(), text, constants)
+                           or _text_dynamic_url_template_expression(argument, text, constants, 'elixir'))
+                elixir_calls.append((match, methods[match.group(1)], raw, client_aliases[receiver]))
+
+            request = re.compile(
+                rf'\b{re.escape(receiver)}\s*\.\s*request!?\s*\(\s*method:\s*:([a-z]+)\s*,\s*url:\s*'
+                r'''(['"])(.*?)\2''', re.S)
+            for match in request.finditer(text):
+                method = methods.get(match.group(1))
+                raw = re.sub(r'#\{[^{}]*\}', '{param}', match.group(3))
+                elixir_calls.append((match, method, raw, client_aliases[receiver]))
+
+        for match, method, raw, library in elixir_calls:
+            line = text.count('\n', 0, match.start()) + 1
+            column = match.start() - text.rfind('\n', 0, match.start())
+            if method not in _METHODS:
+                calls.append({'file': rel, 'line': line, 'column': column, 'symbol': None,
+                              'reason': 'dynamic or unsupported method'})
+                continue
+            if raw is None:
+                calls.append({'file': rel, 'line': line, 'column': column, 'symbol': None,
+                              'reason': 'dynamic or unsupported URL'})
+                continue
+            location = _normalise_url(raw, True)
+            if 'reason' in location:
+                calls.append({'file': rel, 'line': line, 'column': column, 'symbol': None,
+                              'reason': location['reason']})
+                continue
+            calls.append({'method': method, 'path': location['path'],
+                          'client': f'Elixir {library}', 'file': rel,
+                          'line': line, 'column': column, 'symbol': None,
+                          'evidence_type': 'static', 'source': 'text-client-adapter',
+                          'confidence': 'inferred',
+                          'note': 'recognized Elixir HTTP client call with a static path; runtime dispatch is not verified'})
     embedded_call_rules = {
         'perl': ((r'\$\w+\s*->\s*(get|head|post|put|delete)\s*\(', None),),
         'r': ((r'(?:httr\s*::\s*)?(GET|HEAD|POST|PUT|DELETE)\s*\(', None),),

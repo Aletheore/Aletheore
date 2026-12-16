@@ -114,6 +114,30 @@ Future<void> load() async {
     assert 'other.example' not in str(result)
 
 
+def test_elixir_http_client_modules_and_aliases_resolve_static_requests(tmp_path):
+    (tmp_path / 'client.ex').write_text('''alias Req, as: API
+API.get("/api/users/#{id}")
+HTTPoison.post("/api/users/2")
+Tesla.request(method: :delete, url: "/api/users/3")
+Unrelated.get("/api/users/4")
+API.get(runtime_url)
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.ex', 1),
+        ep('POST', '/api/users/{id}', 'api.ex', 2),
+        ep('DELETE', '/api/users/{id}', 'api.ex', 3),
+    ]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [
+        ('GET', '/api/users/{param}'), ('POST', '/api/users/2'),
+        ('DELETE', '/api/users/3')]
+    assert [call['client'] for call in result['calls']] == [
+        'Elixir Req', 'Elixir HTTPoison', 'Elixir Tesla']
+    assert len(result['matches']) == 3
+    assert [item['reason'] for item in result['coverage']['unresolved_calls']] == [
+        'dynamic or unsupported URL']
+    assert 'Unrelated' not in str(result)
+
+
 @pytest.mark.parametrize(('suffix', 'source'), [
     ('.js', 'const endpoint = "/api/users/" + userId;'),
     ('.ts', 'const endpoint = "/api/users/" + userId;'),
