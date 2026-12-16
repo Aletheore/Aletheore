@@ -217,8 +217,9 @@ Ruby module-scoped URL constants resolve only when the source explicitly require
 C and C++ constants resolve by namespace only when their defining local header is included.
 SwiftPM `Sources/<Module>` constants resolve only for modules imported by the client, with conflicting imported values left unresolved.
 Axios instances also compose `baseURL` from a unique local config object and recognized settings reads; reassigned,
-spread, computed, or conflicting configuration remains unresolved. C++ HTTP wrappers around cpp-httplib and CPR are
-resolved when the helper is declared in an included local header and the helper call supplies a statically resolvable URL.
+spread, computed, or conflicting configuration remains unresolved. C libcurl and C++ HTTP wrappers are resolved when
+the helper is declared in an included local header, its method and URL configuration are unambiguous, and the helper
+call supplies a statically resolvable URL. Dynamic call-site URLs remain visible as unresolved evidence.
 The supported-language suffix parity is enforced by `test_every_text_route_suffix_has_an_http_client_adapter`, with
 per-language literal and single-assignment adapter fixtures. Library recognition remains pattern-based; custom wrappers,
 arbitrary source execution and runtime service identity cannot be established from source alone.

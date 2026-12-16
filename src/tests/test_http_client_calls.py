@@ -900,6 +900,29 @@ void load(httplib::Client& client) { api::get(client, "/api/users/51"); }
     assert len(result['matches']) == 1
 
 
+def test_c_included_libcurl_wrapper_resolves_callsite_url(tmp_path):
+    (tmp_path / 'api.h').write_text('''#include <curl/curl.h>
+static inline void fetch_user(CURL *client, const char *path) {
+    curl_easy_setopt(client, CURLOPT_URL, path);
+    curl_easy_setopt(client, CURLOPT_HTTPGET, 1L);
+}
+''')
+    (tmp_path / 'client.c').write_text('''#include "api.h"
+void load(CURL *client, const char *path) {
+    fetch_user(client, "/api/users/52");
+    fetch_user(client, path);
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert [(call['method'], call['path'], call['file']) for call in result['calls']] == [
+        ('GET', '/api/users/52', 'client.c')]
+    assert len(result['matches']) == 1
+    assert any(item['file'] == 'client.c' and item['reason'] == 'dynamic or unsupported URL'
+               for item in result['coverage']['unresolved_calls'])
+
+
 def test_axios_object_and_rtk_absolute_origins_are_inferred(tmp_path):
     (tmp_path / 'client.ts').write_text('''axios({url: '//service.example/api/users', method: 'GET'});
 const api = createApi({baseQuery: fetchBaseQuery({baseUrl: 'https://service.example/api'}),
