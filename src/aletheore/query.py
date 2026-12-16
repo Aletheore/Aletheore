@@ -925,6 +925,74 @@ def find_environment_variables(evidence: dict, target: str | None) -> dict:
     return result
 
 
+def _http_route_drift_candidates(unmatched_calls: list[dict], endpoints: list[dict]) -> list[dict]:
+    """Suggest nearby route candidates without turning repository-wide hints into drift claims."""
+    from difflib import SequenceMatcher
+    from aletheore.trace_evidence.routes import matches as route_matches, parse_template, path_segments
+
+    candidates = []
+    prepared = []
+    comparisons = 0
+    comparison_limit = 100_000
+    candidates_truncated = False
+    for endpoint in endpoints:
+        if endpoint.get('unresolved') or endpoint.get('protocol') not in (None, 'http'):
+            continue
+        shape = parse_template(endpoint.get('path'))
+        if shape is None:
+            continue
+        method = str(endpoint.get('method') or '').upper()
+        if method in {'', '*', 'ALL'}:
+            method = 'ANY'
+        prepared.append((endpoint, shape, method))
+    for call in unmatched_calls:
+        call_path = str(call.get('path') or '')
+        call_parts = path_segments(call_path)
+        method_hints = []
+        path_hints = []
+        for endpoint, shape, route_method in prepared:
+            comparisons += 1
+            if comparisons > comparison_limit:
+                candidates_truncated = True
+                return candidates, candidates_truncated
+            if route_matches(shape, call_parts):
+                if route_method not in {call.get('method'), 'ANY'}:
+                    method_hints.append((endpoint, route_method))
+                continue
+            if route_method != call.get('method') or len(shape.segments) != len(call_parts):
+                continue
+            scores = []
+            literal_changes = 0
+            for value, segment in zip(call_parts, shape.segments):
+                kind, route_value = segment
+                if kind != 'lit':
+                    scores.append(1.0)
+                    continue
+                score = SequenceMatcher(None, value.lower(), route_value.lower()).ratio()
+                scores.append(score)
+                literal_changes += value.lower() != route_value.lower()
+            score = sum(scores) / len(scores) if scores else 0.0
+            if literal_changes and score >= 0.68:
+                path_hints.append((score, endpoint, route_method))
+        for endpoint, route_method in method_hints:
+            candidates.append({'kind': 'method_mismatch_candidate', 'call_file': call.get('file'),
+                               'call_line': call.get('line'), 'call_method': call.get('method'),
+                               'call_path': call_path, 'route_file': endpoint.get('file'),
+                               'route_line': endpoint.get('line'), 'route_method': route_method,
+                               'route_path': endpoint.get('path'), 'score': 1.0, 'confidence': 'inferred',
+                               'note': 'same path has a different method; service ownership and runtime dispatch are unverified'})
+        path_hints.sort(key=lambda item: (-item[0], item[1].get('file') or '', item[1].get('path') or ''))
+        for score, endpoint, route_method in path_hints[:3]:
+            candidates.append({'kind': 'near_path_candidate', 'call_file': call.get('file'),
+                               'call_line': call.get('line'), 'call_method': call.get('method'),
+                               'call_path': call_path, 'route_file': endpoint.get('file'),
+                               'route_line': endpoint.get('line'), 'route_method': route_method,
+                               'route_path': endpoint.get('path'), 'score': round(score, 3),
+                               'confidence': 'inferred',
+                               'note': 'similar path candidate only; service ownership and runtime dispatch are unverified'})
+    return candidates, candidates_truncated
+
+
 def find_http_clients(evidence: dict, target: str | None) -> dict:
     repo = evidence.get('repository') or {}
     block = repo.get('http_clients') or {}
@@ -940,12 +1008,18 @@ def find_http_clients(evidence: dict, target: str | None) -> dict:
     matched_routes = {m['endpoint_index'] for m in matches}
     unmatched = [c for c in calls if (c['file'], c['line'], c.get('column'), c['method'], c['path']) not in matched]
     unreferenced = [e for i,e in enumerate(routes.get('endpoints') or []) if i not in matched_routes and not e.get('unresolved')]
+    drift_candidates, drift_candidates_truncated = (
+        _http_route_drift_candidates(unmatched, routes.get('endpoints') or [])
+        if routes.get('checked') else ([], False))
     if target:
         matches = [m for m in matches if target in {m['call_file'], m['literal_path'], m['endpoint_file'], m['endpoint_path']}]
         selected = {(m['call_file'], m['call_line'], m.get('call_column'), m['method'], m['literal_path']) for m in matches}
         calls = [c for c in calls if target in {c['file'], c['path']} or (c['file'], c['line'], c.get('column'), c['method'], c['path']) in selected]
         unmatched = [c for c in unmatched if target in {c['file'], c['path']}]
         unreferenced = [e for e in unreferenced if target in {e['file'], e['path']}]
+        drift_candidates = [candidate for candidate in drift_candidates
+                            if target in {candidate.get('call_file'), candidate.get('call_path'),
+                                          candidate.get('route_file'), candidate.get('route_path')}]
         websocket_matches = [m for m in websocket_matches
                              if target in {m.get('call_file'), m.get('path'), m.get('endpoint_file'), m.get('endpoint_path')}]
         websocket_calls = [c for c in websocket_calls if target in {c.get('file'), c.get('path')}]
@@ -958,6 +1032,7 @@ def find_http_clients(evidence: dict, target: str | None) -> dict:
                                                 if target in {m.get('call_file'), m.get('operation'), m.get('field'), m.get('contract_file')} ]}
     return {'checked': True, 'routes_checked': bool(routes.get('checked')), 'target': target,
             'calls': calls, 'matches': matches, 'unmatched_calls': unmatched, 'routes_without_candidates': unreferenced,
+            'drift_candidates': drift_candidates, 'drift_candidates_truncated': drift_candidates_truncated,
             'websocket_calls': websocket_calls, 'websocket_matches': websocket_matches,
             'api_protocol_clients': protocol_clients,
             'coverage': block.get('coverage'), 'routes_truncated': bool(routes.get('truncated')),

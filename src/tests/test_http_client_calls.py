@@ -1152,6 +1152,25 @@ def test_http_client_query_reports_unmatched_and_unreferenced(tmp_path):
     assert not find_http_clients({'repository':{}},None)['checked']
 
 
+def test_http_client_query_surfaces_method_and_near_path_hints_as_candidates(tmp_path):
+    from aletheore.query import find_http_clients
+    (tmp_path/'client.js').write_text('fetch("/users/7", {method: "POST"}); fetch("/user/8");')
+    routes = {'checked':True,'endpoints':[
+        ep('GET','/users/{id}','api.py',1),
+        ep('GET','/users/7','api.py',2),
+    ]}
+    evidence = {'repository':{'api_endpoints':routes,'http_clients':map_http_clients(tmp_path,routes)}}
+    result = find_http_clients(evidence, None)
+    assert {(item['kind'], item['call_method'], item['route_method'], item['route_path'])
+            for item in result['drift_candidates']} == {
+        ('method_mismatch_candidate','POST','GET','/users/7'),
+        ('method_mismatch_candidate','POST','GET','/users/{id}'),
+        ('near_path_candidate','GET','GET','/users/{id}')}
+    assert all(item['confidence'] == 'inferred' for item in result['drift_candidates'])
+    scoped = find_http_clients(evidence, '/user/8')
+    assert all(item['call_path'] == '/user/8' for item in scoped['drift_candidates'])
+
+
 def test_overview_surfaces_http_candidate_coverage(tmp_path):
     from aletheore.evidence import scan_repository
     from aletheore.query import find_repo_overview

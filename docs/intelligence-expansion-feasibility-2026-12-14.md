@@ -233,7 +233,7 @@ arbitrary source execution and runtime service identity cannot be established fr
 Focused checks cover all adapters, AsyncAPI 2.x/3.x extraction and local references, contract-to-code matching, cross-repo
 HTTP, WebSocket, gRPC, GraphQL and event candidates, catalog edges, ambiguity and AIR schema compatibility. The main
 remaining accuracy limits are scoped/configuration-driven URL resolution, framework-specific library recall, and lack of a
-representative real-repository precision/recall benchmark. Cross-repository freshness is reported when current scan states
+representative real-repository precision/recall benchmark. The default HTTP client query also emits bounded, inferred method-mismatch and near-path route candidates for unmatched calls; these remain hints because framework behavior, route ownership, and cross-service identity are not proved. Cross-repository freshness is reported when current scan states
 are supplied; stale or incomplete inputs still limit the graph. A full default repository scan could not be run in this
 checkout because `tree_sitter_hcl` is unavailable; no complete-suite result is claimed. These limitations are surfaced as
 evidence boundaries rather than presented as proven absence.
