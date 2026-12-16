@@ -433,6 +433,11 @@ def _resolve_url(node, source, fields, seen=frozenset(), constants=None, depth=0
                 return '{base}', True
             resolved, _ = _resolve_url(value, source, fields, seen | {name}, constants, depth + 1)
             return (resolved if resolved is not None else '{base}'), True
+    if node.type == 'member_access_expression' and _text(node.child_by_field_name('name'), source) == 'Uri':
+        receiver = node.child_by_field_name('expression')
+        if receiver is not None and receiver.type == 'object_creation_expression':
+            resolved = _csharp_uri_builder_from_creation(receiver, source, constants)
+            return resolved, resolved is not None
     if node.type in {'binary_expression', 'binary_operator'}:
         left, right = node.child_by_field_name('left'), node.child_by_field_name('right')
         if left and right and source[left.end_byte:right.start_byte].strip() in {b'+', b'.'}:
@@ -1996,9 +2001,106 @@ def _angular_receivers(node, source):
     return result
 
 
+def _csharp_uri_builder_from_creation(node, source, constants=None):
+    if node is None or node.type != 'object_creation_expression':
+        return None
+    type_node = node.child_by_field_name('type')
+    if not type_node or _text(type_node, source).split('.')[-1] != 'UriBuilder':
+        return None
+    args = node.child_by_field_name('arguments')
+    values = args.named_children if args else []
+    base = None
+    if values:
+        first = values[0].named_children[-1] if values[0].type == 'argument' and values[0].named_children else values[0]
+        base, _ = _resolve_url(first, source, {}, constants=constants)
+    initializer = node.child_by_field_name('initializer')
+    path = None
+    if initializer is not None:
+        for item in initializer.named_children:
+            if item.type != 'assignment_expression' or _text(item.child_by_field_name('left'), source) != 'Path':
+                continue
+            path, _ = _resolve_url(item.child_by_field_name('right'), source, {}, constants=constants)
+            break
+    return _compose_uri_builder_path(base, path) if path is not None else base
+
+
+def _compose_uri_builder_path(base, path):
+    if path is None:
+        return None
+    if not path.startswith('/'):
+        path = '/' + path
+    if base and re.match(r'^[A-Za-z][A-Za-z0-9+.-]*://', base):
+        parts = urlsplit(base)
+        return parts._replace(path=path, query='', fragment='').geturl()
+    return path
+
+
+def _csharp_uri_builder_bindings(root, source, external_constants=None):
+    declarations = {}
+    assignments = defaultdict(list)
+    for node in sorted(_walk_nodes(root), key=lambda item: item.start_byte):
+        if node.type == 'variable_declaration':
+            declared_type = node.child_by_field_name('type')
+            for item in node.named_children:
+                if item.type != 'variable_declarator':
+                    continue
+                name = item.child_by_field_name('name')
+                value = item.named_children[-1] if len(item.named_children) > 1 else None
+                if not name or value is None:
+                    continue
+                value_node = value
+                while value_node.type in {'parenthesized_expression', 'cast_expression'} and value_node.named_children:
+                    value_node = value_node.named_children[-1]
+                object_node = value_node if value_node.type == 'object_creation_expression' else None
+                type_text = _text(declared_type, source).split('.')[-1] if declared_type else ''
+                if object_node is None or _text(object_node.child_by_field_name('type'), source).split('.')[-1] != 'UriBuilder':
+                    continue
+                if type_text not in {'UriBuilder', 'var', 'implicit_type'}:
+                    continue
+                key = _text(name, source)
+                declarations.setdefault(key, []).append(_csharp_uri_builder_from_creation(object_node, source, external_constants))
+        elif node.type == 'assignment_expression':
+            left, right = node.child_by_field_name('left'), node.child_by_field_name('right')
+            if not left or not right or left.type != 'member_access_expression':
+                continue
+            if _text(left.child_by_field_name('name'), source) != 'Path':
+                continue
+            receiver = left.child_by_field_name('expression')
+            if receiver is None or receiver.type != 'identifier':
+                continue
+            path, _ = _resolve_url(right, source, {}, constants=external_constants)
+            assignments[_text(receiver, source)].append((node.start_byte, path))
+    bases, ambiguous = {}, set()
+    for name, values in declarations.items():
+        if len(values) != 1:
+            ambiguous.add(name)
+        else:
+            bases[name] = values[0]
+    return {'uri_builder_bases': bases, 'uri_builder_paths': dict(assignments), 'uri_builder_ambiguous': ambiguous}
+
+
+def _resolve_csharp_url(node, source, bindings, external_constants=None, at_byte=None):
+    if node is not None and node.type == 'member_access_expression' and _text(node.child_by_field_name('name'), source) == 'Uri':
+        receiver = node.child_by_field_name('expression')
+        if receiver is not None and receiver.type == 'identifier':
+            name = _text(receiver, source)
+            if name in (bindings or {}).get('uri_builder_ambiguous', set()):
+                return None
+            bases = (bindings or {}).get('uri_builder_bases', {})
+            paths = (bindings or {}).get('uri_builder_paths', {}).get(name, [])
+            if name in bases:
+                base = bases[name]
+                eligible = [path for offset, path in paths if at_byte is None or offset < at_byte]
+                if eligible:
+                    return _compose_uri_builder_path(base, eligible[-1])
+                return base
+    return _resolve_url(node, source, {}, constants=external_constants)[0]
+
+
 def _csharp_clients(root, source, external_constants=None):
     names, restsharp, factories, webclients, stack = set(), set(), set(), set(), [root]
     webrequests = {}
+    uri_builder_bindings = _csharp_uri_builder_bindings(root, source, external_constants)
     configured_bases, base_conflicts, registered_names = {}, set(), set()
     for node in _walk_nodes(root):
         if node.type != 'invocation_expression':
@@ -2060,7 +2162,7 @@ def _csharp_clients(root, source, external_constants=None):
                 args = create.child_by_field_name('arguments')
                 values = args.named_children if args else []
                 arg = values[0].named_children[-1] if values and values[0].named_children else values[0] if values else None
-                url, _ = _resolve_url(arg, source, {}, constants=external_constants)
+                url = _resolve_csharp_url(arg, source, uri_builder_bindings, external_constants, create.start_byte)
                 request_urls[_text(name, source)] = url
     for node in _walk_nodes(root):
         if node.type == 'assignment_expression':
@@ -2147,7 +2249,8 @@ def _csharp_clients(root, source, external_constants=None):
                 target.add(_text(name, source))
     return {'http_clients': names, 'restsharp_clients': restsharp, 'http_client_factories': factories,
             'web_clients': webclients, 'http_client_bases': client_bases,
-            'http_client_base_unknown': unknown_client_bases, 'http_webrequest_calls': webrequests}
+            'http_client_base_unknown': unknown_client_bases, 'http_webrequest_calls': webrequests,
+            **uri_builder_bindings}
 
 
 def _csharp_request_object(node, source):
@@ -3744,7 +3847,7 @@ def _extended_client(node, source, language, bindings, external_constants=None):
         return {'reason': 'dynamic or unsupported method'}
     if arg is not None and arg.type in {'argument', 'value_argument'} and len(arg.named_children) == 1:
         arg = arg.named_children[0]
-    raw, _inferred = _resolve_url(arg, source, {}, constants=external_constants)
+    raw = _resolve_csharp_url(arg, source, bindings, external_constants, node.start_byte) if language == 'csharp' else _resolve_url(arg, source, {}, constants=external_constants)[0]
     if raw is None:
         raw = _literal(arg, source)
     if language == 'csharp':

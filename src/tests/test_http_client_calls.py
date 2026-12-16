@@ -1587,6 +1587,33 @@ class Client {
     }
 
 
+def test_csharp_uribuilder_initializer_and_path_assignment_resolve_request_urls(tmp_path):
+    (tmp_path/'client.cs').write_text('''using System.Net;
+class Client {
+  HttpClient client;
+  void Load(string runtimeBase, string runtimePath) {
+    client.GetAsync(new UriBuilder("https://private.example/v1") { Path = "/api/users/41" }.Uri);
+    var builder = new UriBuilder("https://private.example/v1");
+    builder.Path = "/api/users/42";
+    client.GetAsync(builder.Uri);
+    var runtimeBuilder = new UriBuilder(runtimeBase);
+    runtimeBuilder.Path = runtimePath;
+    client.GetAsync(runtimeBuilder.Uri);
+    HttpWebRequest request = (HttpWebRequest)WebRequest.Create(builder.Uri);
+    request.GetResponse();
+  }
+}''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert {(call['method'], call['path']) for call in result['calls']} == {
+        ('GET', '/api/users/41'), ('GET', '/api/users/42'), ('GET', '/api/users/42'),
+    }
+    assert len(result['matches']) == 3
+    assert any(item['reason'] == 'dynamic or unsupported URL' for item in result['coverage']['unresolved_calls'])
+    assert 'private.example' not in str(result)
+
+
 def test_csharp_restsharp_execute_request_matches_literal_route(tmp_path):
     (tmp_path / 'Client.cs').write_text('''using RestSharp;
 class Client {
