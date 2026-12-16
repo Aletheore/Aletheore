@@ -336,6 +336,20 @@ service.post('users');
     assert all(call['confidence'] == 'inferred' for call in result['calls'])
 
 
+def test_javascript_superagent_agent_instances_match_routes(tmp_path):
+    (tmp_path / 'client.ts').write_text('''import request from 'superagent';
+const api = request.agent();
+api.get('/api/users/9');
+api.post(dynamicUrl);
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [('GET', '/api/users/9')]
+    assert len(result['matches']) == 1
+    assert [item['reason'] for item in result['coverage']['unresolved_calls']] == ['dynamic or unsupported URL']
+
+
 def test_javascript_ky_spread_configuration_keeps_relative_call_unresolved(tmp_path):
     (tmp_path / 'client.ts').write_text('''import ky from 'ky';
 const api = ky.create({ prefixUrl: '/api', ...runtimeOptions });

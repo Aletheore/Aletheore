@@ -1365,13 +1365,16 @@ def _client_bindings(root, source, external_constants=None):
         if not name or name.type != 'identifier' or value is None or value.type != 'call_expression':
             continue
         func = _text(value.child_by_field_name('function'), source)
-        factory = next(((module, alias) for module in ('axios', 'ky', 'got', 'ofetch')
+        factory = next(((module, alias) for module in ('axios', 'ky', 'got', 'ofetch', 'superagent')
                         for alias in imports[module]
-                        if func == alias + ('.extend' if module == 'got' else '.create')), None)
+                        if func == alias + ('.extend' if module == 'got' else '.agent' if module == 'superagent' else '.create')), None)
         if factory is None:
             continue
         module, _alias = factory
         args = value.child_by_field_name('arguments')
+        if module == 'superagent':
+            clients[_text(name, source)] = '' if not args or not args.named_children else None
+            continue
         config = args.named_children[0] if args and args.named_children else None
         if config is not None and config.type == 'identifier':
             candidates = object_configs.get(_text(config, source), [])

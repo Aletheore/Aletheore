@@ -253,7 +253,8 @@ checked-in URL setting; runtime-only bases remain unresolved. Python `requests`/
 arguments resolve through the same checked-in settings map as call-site URLs. Ruby Faraday instances compose a
 statically resolved `url:` base with relative calls; runtime-only bases remain unresolved. JavaScript/TypeScript `ky.create({ prefixUrl })` and
 `got.extend({ prefixUrl })` instances compose statically resolved prefixes with relative calls; spreads, computed keys,
-and runtime-only prefixes stay unresolved. Spring `WebClient` and `RestClient` base URL builders and
+and runtime-only prefixes stay unresolved. `superagent.agent()` instances retain direct request calls with the same
+URL evidence as the imported client. Spring `WebClient` and `RestClient` base URL builders and
 `RestTemplateBuilder.rootUri(...)` compose with relative paths when statically resolved; runtime-only bases stay
 unresolved. PHP Guzzle `Client` `base_uri` settings and Symfony `HttpClient::createForBaseUri(...)` compose with
 relative request paths when statically resolved, including unique checked-in environment examples; dynamic bases stay
