@@ -196,7 +196,9 @@ resolved by name across supported source families, and common environment URL re
 dotenv files. Unique URL-like scalar settings from repository-local JSON, YAML, TOML, INI, properties and `.conf` files
 can also resolve when source code reads the setting by key. Conflicting values remain unresolved. These remain inferred
 because import, scope, and runtime configuration binding are not established; live environment files are not read, and
-URL origins are discarded. Known bases are composed through common interpolated URL strings in Python, Ruby, Swift,
+URL origins are discarded. Unique URL-named constants composed only of string literals and other known constants now
+resolve through local module imports; duplicate declarations and computed runtime expressions remain unresolved. Known
+bases are composed through common interpolated URL strings in Python, Ruby, Swift,
 Kotlin and C#; JavaScript `new URL(path, base)` and Python `urljoin(base, path)` are also resolved. Common property
 accessors such as `getProperty`, `getString` and `GetValue` resolve by key. Unknown interpolation expressions are
 retained only as path parameters. Java's JDK `HttpRequest` builders and Ktor request lambdas retain their statically
