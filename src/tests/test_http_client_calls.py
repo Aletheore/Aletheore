@@ -2143,6 +2143,42 @@ suspend fun run(path: String, client: HttpClient) { loadPath(path, client) }
         ('App.kt', 'dynamic or unsupported URL')]
 
 
+def test_ruby_required_module_faraday_wrapper_resolves_callsite(tmp_path):
+    (tmp_path / 'api.rb').write_text('''require 'faraday'
+module Api
+  def self.load(path)
+    Faraday.get(path)
+  end
+end
+''')
+    (tmp_path / 'client.rb').write_text('''require_relative 'api'
+Api.load('/api/users/20')
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert any(call['method'] == 'GET' and call['path'] == '/api/users/20' and call['file'] == 'client.rb'
+               for call in result['calls'])
+    assert len(result['matches']) == 1
+
+
+def test_ruby_required_module_faraday_wrapper_keeps_dynamic_callsite_unresolved(tmp_path):
+    (tmp_path / 'api.rb').write_text('''require 'faraday'
+module Api
+  def self.load(path)
+    Faraday.get(path)
+  end
+end
+''')
+    (tmp_path / 'client.rb').write_text('''require_relative 'api'
+Api.load(configured_path)
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': []})
+    assert result['calls'] == []
+    assert [(item['file'], item['reason']) for item in result['coverage']['unresolved_calls']] == [
+        ('client.rb', 'dynamic or unsupported URL')]
+
+
 def test_environment_url_examples_resolve_across_python_typescript_and_go(tmp_path):
     (tmp_path / '.env.example').write_text('API_BASE_URL=https://private.example/api\n')
     (tmp_path / 'client.ts').write_text('fetch(`${process.env.API_BASE_URL}/users/7`);\n')

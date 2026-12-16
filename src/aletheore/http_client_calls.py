@@ -3755,6 +3755,135 @@ def _jvm_cross_file_wrappers(repo, source_files, external_constants):
     return calls_by_file, suppressed_offsets, suppressed_sites, unresolved_by_file
 
 
+def _ruby_cross_file_wrappers(repo, source_files, external_constants):
+    """Resolve module methods forwarding URLs to recognizable Ruby HTTP libraries."""
+    files = {path.relative_to(repo).as_posix(): path for path in source_files if path.suffix.lower() == '.rb'}
+    definitions, owners, conflicts, sources, suppressed_offsets = {}, {}, set(), {}, {}
+    for rel, path in files.items():
+        try:
+            data = read_bytes_or_none(path) if path.stat().st_size <= _MAX_BYTES else None
+        except OSError:
+            data = None
+        if data is None:
+            continue
+        tree = Parser(_LANGUAGES['.rb'][1]).parse(data)
+        if tree.root_node.has_error:
+            continue
+        text = data.decode('utf-8', 'replace')
+        sources[rel] = (data, tree)
+        libraries = set()
+        if re.search(r"(?m)^\s*require\s+['\"]faraday['\"]", text): libraries.add('Faraday')
+        if re.search(r"(?m)^\s*require\s+['\"]httparty['\"]", text): libraries.add('HTTParty')
+        if re.search(r"(?m)^\s*require\s+['\"]rest-client['\"]", text): libraries.add('RestClient')
+        if re.search(r"(?m)^\s*require\s+['\"]http['\"]", text): libraries.add('HTTP')
+        if not libraries:
+            continue
+        modules = {}
+        for node in _walk_nodes(tree.root_node):
+            if node.type == 'module':
+                name = next((c for c in node.named_children if c.type == 'constant'), None)
+                if name is not None:
+                    modules[node.start_byte] = _text(name, data)
+        for node in _walk_nodes(tree.root_node):
+            if node.type not in {'method', 'singleton_method'}:
+                continue
+            named = node.named_children
+            name_node = next((c for c in named if c.type in {'identifier', 'constant'}), None)
+            params = next((c for c in named if c.type == 'method_parameters'), None)
+            body = next((c for c in named if c.type == 'body_statement'), None)
+            if name_node is None or params is None or body is None:
+                continue
+            parameters = [c for c in params.named_children if c.type == 'identifier']
+            if not parameters:
+                continue
+            url_param = _text(parameters[0], data)
+            calls, pending = [], [body]
+            while pending:
+                child = pending.pop()
+                if child is not body and child.type in {'method', 'singleton_method', 'block'}:
+                    continue
+                pending.extend(child.named_children)
+                if child.type != 'call':
+                    continue
+                receiver = child.child_by_field_name('receiver')
+                method = child.child_by_field_name('method')
+                if receiver is None or method is None or _text(receiver, data) not in libraries:
+                    continue
+                verb = _text(method, data).lower()
+                if verb not in {'get', 'post', 'put', 'patch', 'delete', 'head', 'options'}:
+                    continue
+                args = next((c for c in child.named_children if c.type == 'argument_list'), None)
+                values = args.named_children if args else []
+                if values and values[0].type == 'identifier' and _text(values[0], data) == url_param:
+                    calls.append((verb.upper(), child.start_byte))
+            if len(calls) != 1:
+                continue
+            module = next((name for offset, name in sorted(modules.items(), reverse=True) if offset < node.start_byte), '')
+            fqn = f'{module}.{_text(name_node, data)}'.strip('.')
+            key = (rel, fqn)
+            if fqn in conflicts:
+                continue
+            if fqn in definitions:
+                old_owner = owners.pop(fqn, None)
+                if old_owner:
+                    suppressed_offsets.get(old_owner, set()).discard(definitions[fqn][2])
+                definitions.pop(fqn, None)
+                conflicts.add(fqn)
+                continue
+            definitions[fqn] = (calls[0][0], 0, calls[0][1])
+            owners[fqn] = rel
+            suppressed_offsets.setdefault(rel, set()).add(calls[0][1])
+
+    calls_by_file, suppressed_sites, unresolved_by_file = {}, {}, {}
+    for rel, (data, tree) in sources.items():
+        text = data.decode('utf-8', 'replace')
+        imported = {}
+        for match in re.finditer(r"(?m)^\s*require_relative\s+['\"]([^'\"]+)['\"]", text):
+            base = (Path(rel).parent / match.group(1)).with_suffix('.rb').as_posix()
+            if base not in files:
+                continue
+            target_text = files[base].read_text(errors='replace')
+            module_match = re.search(r'(?m)^\s*module\s+([A-Z]\w*)', target_text)
+            if not module_match:
+                continue
+            module = module_match.group(1)
+            for fqn, record in definitions.items():
+                if owners.get(fqn) == base and fqn.startswith(module + '.'):
+                    imported[f'{module}.{fqn.split(".")[-1]}'] = record
+                    imported[fqn.split('.')[-1]] = record
+        if not imported:
+            continue
+        out, unresolved, suppressed = [], [], set()
+        for node in _walk_nodes(tree.root_node):
+            if node.type != 'call':
+                continue
+            method = node.child_by_field_name('method')
+            receiver = node.child_by_field_name('receiver')
+            key = (f'{_text(receiver, data)}.' if receiver is not None else '') + (_text(method, data) if method else '')
+            record = imported.get(key)
+            if record is None:
+                continue
+            args = next((c for c in node.named_children if c.type == 'argument_list'), None)
+            values = args.named_children if args else []
+            target = values[record[1]] if len(values) > record[1] else None
+            line, column = node.start_point.row + 1, node.start_point.column + 1
+            suppressed.add((rel, line, column))
+            raw, _ = _resolve_url(target, data, {}, constants=external_constants.get(rel, {}))
+            location = _normalise_url(raw, True)
+            if 'reason' in location:
+                unresolved.append({'file': rel, 'line': line, 'column': column,
+                                   'reason': 'dynamic or unsupported URL', 'client': f'{key} (local HTTP wrapper)'})
+                continue
+            out.append({'method': record[0], 'path': location['path'], 'client': f'{key} (local HTTP wrapper)',
+                        'file': rel, 'line': line, 'column': column, 'symbol': None,
+                        'evidence_type': 'static', 'source': 'tree-sitter', 'confidence': 'inferred',
+                        'note': 'local Ruby HTTP wrapper and call-site URL are statically matched'})
+        if out: calls_by_file[rel] = out
+        if unresolved: unresolved_by_file[rel] = unresolved
+        if suppressed: suppressed_sites[rel] = suppressed
+    return calls_by_file, suppressed_offsets, suppressed_sites, unresolved_by_file
+
+
 def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
     calls, websocket_calls, skipped, exclusions, unresolved = [], [], [], {}, []
     source_files = list(_iter_source_files(repo_path, ignored_paths))
@@ -3768,6 +3897,8 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
     cross_rust_calls, cross_rust_suppressed, cross_rust_suppressed_sites, cross_rust_unresolved = _rust_cross_file_wrappers(
         repo_path, source_files, cross_file_constants)
     cross_jvm_calls, cross_jvm_suppressed, cross_jvm_suppressed_sites, cross_jvm_unresolved = _jvm_cross_file_wrappers(
+        repo_path, source_files, cross_file_constants)
+    cross_ruby_calls, cross_ruby_suppressed, cross_ruby_suppressed_sites, cross_ruby_unresolved = _ruby_cross_file_wrappers(
         repo_path, source_files, cross_file_constants)
     for path in source_files:
         entry = _LANGUAGES.get(path.suffix)
@@ -3794,6 +3925,8 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
         unresolved.extend(cross_rust_unresolved.get(rel, ()))
         calls.extend(cross_jvm_calls.get(rel, ()))
         unresolved.extend(cross_jvm_unresolved.get(rel, ()))
+        calls.extend(cross_ruby_calls.get(rel, ()))
+        unresolved.extend(cross_ruby_unresolved.get(rel, ()))
         if path.suffix.lower() != '.html' and (entry is not None or text_language is not None):
             websocket_calls.extend(_extract_websocket_calls(source, rel))
         if text_language is not None and entry is None:
@@ -3864,10 +3997,16 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
                 line = source.count(b'\n', 0, offset) + 1
                 line_start = source.rfind(b'\n', 0, offset) + 1
                 suppressed_wrapper_sites.add((rel, line, offset - line_start + 1))
+        if language == 'ruby':
+            for offset in cross_ruby_suppressed.get(rel, set()):
+                line = source.count(b'\n', 0, offset) + 1
+                line_start = source.rfind(b'\n', 0, offset) + 1
+                suppressed_wrapper_sites.add((rel, line, offset - line_start + 1))
         suppressed_wrapper_sites.update(cross_js_suppressed_sites.get(rel, set()))
         suppressed_wrapper_sites.update(cross_go_suppressed_sites.get(rel, set()))
         suppressed_wrapper_sites.update(cross_rust_suppressed_sites.get(rel, set()))
         suppressed_wrapper_sites.update(cross_jvm_suppressed_sites.get(rel, set()))
+        suppressed_wrapper_sites.update(cross_ruby_suppressed_sites.get(rel, set()))
         stack = [] if is_component else [tree.root_node]
         while stack:
             node = stack.pop()
@@ -3882,7 +4021,11 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
                 continue
             if language in {'java', 'kotlin'} and node.start_byte in cross_jvm_suppressed.get(rel, set()):
                 continue
+            if language == 'ruby' and node.start_byte in cross_ruby_suppressed.get(rel, set()):
+                continue
             if language == 'python' and (rel, node.start_point.row + 1, node.start_point.column + 1) in suppressed_wrapper_sites:
+                continue
+            if language == 'ruby' and (rel, node.start_point.row + 1, node.start_point.column + 1) in suppressed_wrapper_sites:
                 continue
             if language == 'python' and wrappers and node.start_byte in wrappers.get('__suppressed_calls__', set()):
                 continue
