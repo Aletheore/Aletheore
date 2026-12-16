@@ -78,7 +78,8 @@ _TEXT_CLIENT_SUFFIXES = {
     '.adb': 'ada', '.ads': 'ada', '.vb': 'vb',
 }
 _TEXT_CLIENT_PATTERNS = {
-    'perl': [(r'\$\w+\s*->\s*(get|head|post|put|delete)\s*\(\s*[\'\"]([^\'\"]+)', None)],
+    'perl': [(r'\$\w+\s*->\s*(get|head|post|put|delete)\s*\(\s*[\'\"]([^\'\"]+)', None),
+             (r'\b(?:LWP::UserAgent|HTTP::Tiny|Mojo::UserAgent)\s*->\s*new\s*->\s*(get|head|post|put|delete)\s*\(\s*[\'\"]([^\'\"]+)', None)],
     'crystal': [(r'(?:HTTP\s*::\s*Client|client)\s*\.\s*(get|head|post|put|delete)\s*\(\s*[\'\"]([^\'\"]+)', None)],
     'nim': [(r'\w+\s*\.\s*(get|getContent|post|put|delete)\s*\(\s*[\'\"]([^\'\"]+)', None)],
     'julia': [(r'(?:HTTP\s*\.\s*)?(get|head|post|put|delete)\s*\(\s*[\'\"]([^\'\"]+)', None)],

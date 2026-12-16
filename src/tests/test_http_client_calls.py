@@ -3564,3 +3564,23 @@ def test_clojure_http_client_namespaces_match_static_calls(tmp_path):
         ('GET', '/api/users/{id}'), ('POST', '/api/users'), ('DELETE', '/api/users/{id}'),
     }
     assert 'private.example' not in str(result)
+
+
+def test_perl_user_agent_constructor_chains_match_static_methods(tmp_path):
+    (tmp_path / 'client.pl').write_text('''use LWP::UserAgent;
+LWP::UserAgent->new->get("https://private.example/api/users/5");
+HTTP::Tiny->new->post("/api/users");
+Mojo::UserAgent->new->delete(configured_url);
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1), ep('POST', '/api/users', 'api.py', 2),
+    ]})
+    assert {(call['method'], call['path']) for call in result['calls']} == {
+        ('GET', '/api/users/5'), ('POST', '/api/users'),
+    }
+    assert {(match['method'], match['endpoint_path']) for match in result['matches']} == {
+        ('GET', '/api/users/{id}'), ('POST', '/api/users'),
+    }
+    assert any(item['file'] == 'client.pl' and item['reason'] == 'dynamic or unsupported URL'
+               for item in result['coverage']['unresolved_calls'])
+    assert 'private.example' not in str(result)

@@ -291,6 +291,7 @@ Python `urllib3` module aliases and imported `PoolManager`/`ProxyManager` constr
 Objective-C AFNetworking `AFHTTPSessionManager` and `AFHTTPRequestOperationManager` verb calls retain literal methods and paths; dynamic URLs remain unresolved evidence and origins are discarded.
 R `httr2` request pipelines resolve literal URLs and statically chained `req_method` values through `req_perform`; computed URL arguments remain unresolved.
 Clojure `clj-http`, Hato, and Aleph qualified verb calls resolve literal URLs through the text adapter, with origins discarded.
+Perl LWP::UserAgent, HTTP::Tiny, and Mojo::UserAgent constructor-to-verb chains resolve static URLs; dynamic targets remain unresolved.
 Same-file helpers and directly imported same-repository Python helpers with one direct `requests` or `httpx` call resolve
 literal or statically resolved positional URLs at their call sites, including typed positional parameters and imported
 aliases; keyword-only parameters and runtime-computed values remain unresolved. Exported JavaScript/TypeScript helpers
