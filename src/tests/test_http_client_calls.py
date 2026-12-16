@@ -2365,6 +2365,49 @@ def test_fastapi_nested_router_mounts_reach_client(tmp_path):
     assert {m['endpoint_path'] for m in result['matches']} == {'/api/internal/accounts/v1/users', '/admin/internal/accounts/v1/users'}
 
 
+def test_fastapi_url_path_for_resolves_unique_named_route(tmp_path):
+    from aletheore.endpoints import map_api_endpoints
+    (tmp_path / 'routes.py').write_text('''from fastapi import APIRouter
+router = APIRouter()
+@router.post("/login", name="auth:login")
+def login(): pass
+''')
+    (tmp_path / 'main.py').write_text('''from fastapi import FastAPI
+from routes import router
+app = FastAPI()
+app.include_router(router, prefix="/api")
+''')
+    (tmp_path / 'client.py').write_text('''import httpx
+def login(app):
+    return httpx.post(app.url_path_for("auth:login"))
+''')
+    endpoints = map_api_endpoints(tmp_path)
+    route = next(endpoint for endpoint in endpoints['endpoints'] if endpoint.get('route_name') == 'auth:login')
+    assert route['path'] == '/api/login'
+    result = map_http_clients(tmp_path, endpoints)
+    assert [(call['method'], call['path']) for call in result['calls']] == [('POST', '/api/login')]
+    assert result['matches'][0]['endpoint_path'] == '/api/login'
+
+
+def test_fastapi_duplicate_named_routes_remain_unresolved(tmp_path):
+    from aletheore.endpoints import map_api_endpoints
+    (tmp_path / 'routes.py').write_text('''from fastapi import APIRouter
+router = APIRouter()
+@router.get("/one", name="same")
+def one(): pass
+@router.get("/two", name="same")
+def two(): pass
+''')
+    (tmp_path / 'client.py').write_text('''import httpx
+def load(app):
+    return httpx.get(app.url_path_for("same"))
+''')
+    endpoints = map_api_endpoints(tmp_path)
+    result = map_http_clients(tmp_path, endpoints)
+    assert not result['calls']
+    assert any(row['reason'] == 'dynamic or unsupported URL' for row in result['coverage']['unresolved_calls'])
+
+
 def test_removing_last_fastapi_mount_invalidates_cached_route(tmp_path):
     from aletheore.endpoints import map_api_endpoints
     (tmp_path/'routes.py').write_text('router = APIRouter()\n@router.get("/users")\ndef users(): pass\n')
