@@ -107,6 +107,41 @@ def _text_http_calls(source: bytes, rel: str, language: str, constants=None) -> 
         return []
     calls = []
     request_url_ranges = []
+    embedded_call_rules = {
+        'perl': ((r'\$\w+\s*->\s*(get|head|post|put|delete)\s*\(', None),),
+        'r': ((r'(?:httr\s*::\s*)?(GET|HEAD|POST|PUT|DELETE)\s*\(', None),),
+        'lua': ((r'(?:http|client)\s*\.\s*request\s*\(', 'GET'),),
+        'clojure': (
+            (r'\(\s*(?:clj-http\.client|aleph\.http|hato\.client|babashka\.http-client|client|http)\s*/'
+             r'\s*(get|head|post|put|delete)\s+', None),
+        ),
+    }
+    for prefix_pattern, fixed_method in embedded_call_rules.get(language, ()):
+        for call_match in re.finditer(prefix_pattern, text, re.I):
+            argument_start = call_match.end()
+            argument = _text_call_argument(text, argument_start)
+            configured_expression = re.search(
+                r'(?:getenv|environ|ENV\s*\[|\$ENV\s*\{|ProcessInfo|System/getenv|process\.env|'
+                r'paste0\s*\(|\bstr\s*\(|[+&^]|\.\.)', argument, re.I)
+            if not argument or configured_expression is None:
+                continue
+            method = fixed_method or call_match.group(1).upper()
+            line = text.count('\n', 0, call_match.start()) + 1
+            column = call_match.start() - text.rfind('\n', 0, call_match.start())
+            raw_url = _text_configured_url_expression(argument, text, constants)
+            if raw_url is None:
+                calls.append({'file': rel, 'line': line, 'column': column, 'symbol': None,
+                              'reason': 'dynamic or unsupported URL'})
+                continue
+            location = _normalise_url(raw_url, True)
+            if 'reason' in location:
+                calls.append({'file': rel, 'line': line, 'column': column, 'symbol': None,
+                              'reason': location['reason']})
+                continue
+            calls.append({'method': method, 'path': location['path'], 'client': f'{language} HTTP client',
+                          'file': rel, 'line': line, 'column': column, 'symbol': None,
+                          'evidence_type': 'static', 'source': 'text-client-adapter', 'confidence': 'inferred',
+                          'note': 'configured URL expression is statically composed from a checked-in example and literals; runtime configuration is not verified'})
     if language == 'lua':
         modules = {match.group(1) for match in re.finditer(
             r'''(?m)^\s*(?:local\s+)?([A-Za-z_]\w*)\s*=\s*require\s*\(?\s*['"]resty\.http['"]\s*\)?''', text)}
@@ -320,10 +355,7 @@ def _text_http_calls(source: bytes, rel: str, language: str, constants=None) -> 
                     raw_path = values[0].group(2)
                 elif len(assignments) == 1:
                     assigned_expression = _text_assignment_expression(text, assignments[0].end())
-                    env_name = _configured_env_name(assigned_expression, text)
-                    if env_name is None:
-                        env_name = _configured_env_name(assigned_expression.strip().strip('()').strip(), text)
-                    raw_path = (constants or {}).get('env:' + env_name) if env_name else None
+                    raw_path = _text_configured_url_expression(assigned_expression, text, constants)
                 else:
                     raw_path = None
                 if raw_path is None:
@@ -950,6 +982,33 @@ def _configured_env_name(node, source):
     return None
 
 
+def _text_call_argument(source, start):
+    """Read a call's first argument without evaluating nested expressions."""
+    depth, quote, escaped = 0, None, False
+    index = start
+    while index < len(source):
+        char = source[index]
+        if quote:
+            if escaped:
+                escaped = False
+            elif char == '\\':
+                escaped = True
+            elif char == quote:
+                quote = None
+        elif char in {'"', "'", '`'}:
+            quote = char
+        elif char in '([{':
+            depth += 1
+        elif char in ')]}':
+            if depth == 0:
+                break
+            depth -= 1
+        elif depth == 0 and char == ',':
+            break
+        index += 1
+    return source[start:index].strip()
+
+
 def _text_assignment_expression(source, start):
     """Read one assignment expression up to a top-level delimiter."""
     depth, quote, escaped = 0, None, False
@@ -992,10 +1051,153 @@ def _text_environment_alias(name, source, constants):
     if len(assignments) != 1:
         return None
     expression = _text_assignment_expression(source, assignments[0].end())
-    env_name = _configured_env_name(expression, source)
-    if env_name is None:
-        env_name = _configured_env_name(expression.strip().strip('()').strip(), source)
-    return constants.get('env:' + env_name) if env_name else None
+    return _text_configured_url_expression(expression, source, constants)
+
+
+def _split_text_url_expression(expression):
+    """Split a small concatenation expression without splitting inside literals or calls."""
+    parts, start, index, depth, quote, escaped = [], 0, 0, 0, None, False
+    while index < len(expression):
+        char = expression[index]
+        if quote:
+            if escaped:
+                escaped = False
+            elif char == '\\':
+                escaped = True
+            elif char == quote:
+                quote = None
+            index += 1
+            continue
+        if char in {'"', "'", '`'}:
+            quote = char
+        elif char in '([{':
+            depth += 1
+        elif char in ')]}':
+            depth = max(0, depth - 1)
+        elif depth == 0 and char in '+&^' and not (char == '+' and expression[index:index + 2] == '++'):
+            parts.append(expression[start:index].strip())
+            start = index + 1
+        elif depth == 0 and expression[index:index + 2] in {'<>', '++'}:
+            parts.append(expression[start:index].strip())
+            index += 1
+            start = index + 1
+        elif depth == 0 and char == '.' and (
+                index + 1 < len(expression) and expression[index + 1] == '.'
+                or index > 0 and expression[index - 1] == '.'
+                or index > 0 and expression[index - 1].isspace()
+                or index + 1 < len(expression) and expression[index + 1].isspace()):
+            parts.append(expression[start:index].strip())
+            if index + 1 < len(expression) and expression[index + 1] == '.':
+                index += 1
+            start = index + 1
+        index += 1
+    if parts:
+        parts.append(expression[start:].strip())
+        return parts
+    return [expression.strip()]
+
+
+def _split_text_arguments(expression):
+    parts, start, index, depth, quote, escaped = [], 0, 0, 0, None, False
+    while index < len(expression):
+        char = expression[index]
+        if quote:
+            if escaped:
+                escaped = False
+            elif char == '\\':
+                escaped = True
+            elif char == quote:
+                quote = None
+        elif char in {'"', "'", '`'}:
+            quote = char
+        elif char in '([{':
+            depth += 1
+        elif char in ')]}':
+            depth = max(0, depth - 1)
+        elif char == ',' and depth == 0:
+            parts.append(expression[start:index].strip())
+            start = index + 1
+        index += 1
+    parts.append(expression[start:].strip())
+    return parts
+
+
+def _split_text_space_arguments(expression):
+    parts, start, index, depth, quote, escaped = [], 0, 0, 0, None, False
+    while index < len(expression):
+        char = expression[index]
+        if quote:
+            if escaped:
+                escaped = False
+            elif char == '\\':
+                escaped = True
+            elif char == quote:
+                quote = None
+        elif char in {'"', "'", '`'}:
+            quote = char
+        elif char in '([{':
+            depth += 1
+        elif char in ')]}':
+            depth = max(0, depth - 1)
+        elif char.isspace() and depth == 0:
+            if expression[start:index].strip():
+                parts.append(expression[start:index].strip())
+            while index + 1 < len(expression) and expression[index + 1].isspace():
+                index += 1
+            start = index + 1
+        index += 1
+    if expression[start:].strip():
+        parts.append(expression[start:].strip())
+    return parts
+
+
+def _text_configured_url_expression(expression, source, constants):
+    """Resolve literals and checked-in URL settings joined with common text operators."""
+    value = expression.strip()
+    if value.startswith('@') and len(value) > 1 and value[1] in {'"', "'"}:
+        value = value[1:]
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in {'"', "'", '`'}:
+        return value[1:-1] if '\\' not in value else None
+    append = re.fullmatch(
+        r'\[\s*(.*?)\s+stringByAppendingString\s*:\s*@?(["\'])(.*?)\2\s*\]', value, re.S)
+    if append:
+        base = _text_configured_url_expression(append.group(1), source, constants)
+        return base + append.group(3) if base is not None else None
+    clojure_str = re.fullmatch(r'\(\s*str\s+([\s\S]*)\)', value)
+    wrapper = re.fullmatch(r'(paste0|str)\s*\((.*)\)', value, re.S)
+    if clojure_str:
+        terms = _split_text_space_arguments(clojure_str.group(1))
+    elif wrapper:
+        terms = (_split_text_arguments(wrapper.group(2)) if wrapper.group(1) == 'paste0'
+                 else _split_text_space_arguments(wrapper.group(2)))
+    else:
+        terms = _split_text_url_expression(value)
+    resolved = []
+    for term in terms:
+        term = term.strip()
+        if term.startswith('(') and term.endswith(')'):
+            inner = _text_configured_url_expression(term[1:-1], source, constants)
+            if inner is None:
+                return None
+            resolved.append(inner)
+            continue
+        if term.startswith('@') and len(term) > 1 and term[1] in {'"', "'"}:
+            term = term[1:]
+        if len(term) >= 2 and term[0] == term[-1] and term[0] in {'"', "'", '`'}:
+            if '\\' in term:
+                return None
+            resolved.append(term[1:-1])
+            continue
+        env_name = _configured_env_name(term, source)
+        if env_name and constants and 'env:' + env_name in constants:
+            resolved.append(constants['env:' + env_name])
+            continue
+        if constants and term in constants:
+            resolved.append(constants[term])
+            continue
+        return None
+    result = ''.join(resolved)
+    return result if result.startswith('/') or re.match(r'^https?://', result, re.I) else None
 
 
 def _repo_url_constants_and_env(repo: Path, source_files):

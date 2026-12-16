@@ -295,6 +295,8 @@ Perl LWP::UserAgent, HTTP::Tiny, and Mojo::UserAgent constructor-to-verb chains 
 Lua OpenResty `resty.http` clients resolve `request_uri` URLs and literal `method` options only after a matching module/client binding; computed targets remain unresolved.
 All 16 text-adapted language families (Perl, Crystal, Nim, Julia, R, Haskell, OCaml, Erlang, Clojure, Lua, Zig, Objective-C, Pascal, Ada, Visual Basic, and Prolog) resolve recognized unique environment accessor aliases from checked-in example files; conflicting or runtime-only values remain unresolved.
 Tree-sitter HTTP client adapters also resolve checked-in environment URL values through recognized accessors in JavaScript, TypeScript, Python, Go, Ruby, Rust, PHP, C#, Java, Kotlin, Swift, C, and C++.
+Text client adapters statically compose checked-in environment bases with literal suffixes using each tested language's common string operators or builder form; computed parts and ambiguous settings stay unresolved.
+Direct nested environment expressions are also resolved for common R `paste0`, Perl concatenation, Lua concatenation, and Clojure `str` request arguments; unknown expression terms remain unresolved.
 Same-file helpers and directly imported same-repository Python helpers with one direct `requests` or `httpx` call resolve
 literal or statically resolved positional URLs at their call sites, including typed positional parameters and imported
 aliases; keyword-only parameters and runtime-computed values remain unresolved. Exported JavaScript/TypeScript helpers

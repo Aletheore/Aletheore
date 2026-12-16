@@ -3678,3 +3678,45 @@ def test_tree_sitter_client_adapters_resolve_example_environment_urls(tmp_path):
     }
     assert len(result['matches']) == len(fixtures)
     assert 'API_URL' not in str(result)
+
+
+def test_text_clients_compose_example_environment_bases_with_static_suffixes(tmp_path):
+    (tmp_path / '.env.example').write_text('API_BASE_URL=/api\n')
+    fixtures = {
+        'client.pl': 'my $api_url = $ENV{API_BASE_URL} . "/users"; $ua->get($api_url);',
+        'client.cr': 'api_url = ENV["API_BASE_URL"] + "/users"\nclient.get(api_url)',
+        'client.nim': 'let api_url = getEnv("API_BASE_URL") & "/users"\nclient.get(api_url)',
+        'client.R': 'api_url <- paste0(Sys.getenv("API_BASE_URL"), "/users")\nhttr::GET(api_url)',
+        'client.ml': 'let api_url = Sys.getenv "API_BASE_URL" ^ "/users"\nClient.get api_url',
+        'client.clj': '(def api_url (str (System/getenv "API_BASE_URL") "/users"))\n(client/get api_url)',
+        'client.lua': 'local api_url = os.getenv("API_BASE_URL") .. "/users"\nhttp.request(api_url)',
+        'client.pas': 'api_url := GetEnvironmentVariable("API_BASE_URL") + "/users";\nHTTP.Get(api_url);',
+        'client.adb': 'api_url : constant String := Ada.Environment_Variables.Value("API_BASE_URL") & "/users";\nAWS.Client.Get(api_url);',
+        'client.vb': 'Dim api_url As String = Environment.GetEnvironmentVariable("API_BASE_URL") & "/users"\nclient.GetAsync(api_url)',
+        'Client.m': '#import <AFNetworking/AFNetworking.h>\nNSString *api_url = [NSProcessInfo.processInfo.environment[@"API_BASE_URL"] stringByAppendingString:@"/users"];\n[manager GET:api_url parameters:nil headers:nil progress:nil success:nil failure:nil];',
+    }
+    for filename, source in fixtures.items():
+        (tmp_path / filename).write_text(source)
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [ep('GET', '/api/users', 'api.py', 1)]})
+    assert {(call['file'], call['method'], call['path']) for call in result['calls']} == {
+        (filename, 'GET', '/api/users') for filename in fixtures
+    }
+    assert len(result['matches']) == len(fixtures)
+    assert 'API_BASE_URL' not in str(result)
+
+
+def test_text_clients_resolve_direct_configured_environment_expressions(tmp_path):
+    (tmp_path / '.env.example').write_text('API_BASE_URL=/api\n')
+    (tmp_path / 'client.R').write_text('library(httr)\nhttr::GET(paste0(Sys.getenv("API_BASE_URL"), "/users"))')
+    (tmp_path / 'client.pl').write_text('$ua->get($ENV{API_BASE_URL} . "/users");')
+    (tmp_path / 'client.lua').write_text('http.request(os.getenv("API_BASE_URL") .. "/users")')
+    (tmp_path / 'client.clj').write_text('(hato.client/get (str (System/getenv "API_BASE_URL") "/users"))')
+    (tmp_path / 'dynamic.R').write_text('httr::GET(paste0(Sys.getenv("API_BASE_URL"), dynamic_suffix))')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [ep('GET', '/api/users', 'api.py', 1)]})
+    expected = {('client.R', 'GET', '/api/users'), ('client.pl', 'GET', '/api/users'),
+                ('client.lua', 'GET', '/api/users'), ('client.clj', 'GET', '/api/users')}
+    assert {(call['file'], call['method'], call['path']) for call in result['calls']} == expected
+    assert len(result['matches']) == len(expected)
+    assert any(item['file'] == 'dynamic.R' and item['reason'] == 'dynamic or unsupported URL'
+               for item in result['coverage']['unresolved_calls'])
+    assert 'API_BASE_URL' not in str(result)
