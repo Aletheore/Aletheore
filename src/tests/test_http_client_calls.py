@@ -372,12 +372,18 @@ def test_python_urljoin_resolves_example_environment_base_and_dynamic_path(tmp_p
 from urllib.parse import urljoin
 import requests
 requests.get(urljoin(os.getenv("API_BASE_URL"), f"users/{user_id}"))
+requests.get(urljoin("https://private.example/api", "health"))
 ''')
     result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
         ep('GET', '/api/users/{id}', 'api.py', 1),
+        ep('GET', '/health', 'api.py', 2),
     ]})
-    assert [(call['method'], call['path']) for call in result['calls']] == [('GET', '/api/users/{param}')]
-    assert [(link['method'], link['endpoint_path']) for link in result['matches']] == [('GET', '/api/users/{id}')]
+    assert {(call['method'], call['path']) for call in result['calls']} == {
+        ('GET', '/api/users/{param}'), ('GET', '/health'),
+    }
+    assert {(link['method'], link['endpoint_path']) for link in result['matches']} == {
+        ('GET', '/api/users/{id}'), ('GET', '/health'),
+    }
     assert 'private.example' not in str(result)
 
 
@@ -1486,14 +1492,20 @@ urlopen("https://private.example/api/users/2")
 
 
 def test_javascript_url_constructor_resolves_configured_base_and_dynamic_path(tmp_path):
-    (tmp_path / '.env.example').write_text('API_BASE_URL=https://private.example/v1\n')
-    (tmp_path / 'client.js').write_text('''fetch(new URL(`/api/users/${userId}`, process.env.API_BASE_URL));
+    (tmp_path / '.env.example').write_text('API_BASE_URL=https://private.example/v1/\n')
+    (tmp_path / 'client.js').write_text('''fetch(new URL(`users/${userId}`, process.env.API_BASE_URL));
+fetch(new URL("health", "https://private.example/v1"));
 ''')
     result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
-        ep('GET', '/api/users/{id}', 'api.py', 1),
+        ep('GET', '/v1/users/{id}', 'api.py', 1),
+        ep('GET', '/health', 'api.py', 2),
     ]})
-    assert [(call['method'], call['path']) for call in result['calls']] == [('GET', '/api/users/{param}')]
-    assert [(link['method'], link['endpoint_path']) for link in result['matches']] == [('GET', '/api/users/{id}')]
+    assert {(call['method'], call['path']) for call in result['calls']} == {
+        ('GET', '/v1/users/{param}'), ('GET', '/health'),
+    }
+    assert {(link['method'], link['endpoint_path']) for link in result['matches']} == {
+        ('GET', '/v1/users/{id}'), ('GET', '/health'),
+    }
     assert 'private.example' not in str(result)
 
 

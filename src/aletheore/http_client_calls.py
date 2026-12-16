@@ -426,7 +426,7 @@ def _resolve_url(node, source, fields, seen=frozenset(), constants=None, depth=0
             if path is not None and path.startswith('/'):
                 return path, True
             if base is not None and path is not None:
-                return urljoin(base.rstrip('/') + '/', path), True
+                return urljoin(base, path), True
     if node.type == 'new_expression' and _text(node.child_by_field_name('constructor'), source).split('.')[-1] == 'URL':
         args = node.child_by_field_name('arguments')
         values = args.named_children if args else []
@@ -445,7 +445,7 @@ def _resolve_url(node, source, fields, seen=frozenset(), constants=None, depth=0
                 if path_value.startswith('/'):
                     joined = path_value
                 else:
-                    joined = urljoin(base_value.rstrip('/') + '/', path_value)
+                    joined = urljoin(base_value, path_value)
                 return joined, True
         if path_value.startswith('/'):
             return path_value, True
