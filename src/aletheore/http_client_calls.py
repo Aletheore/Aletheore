@@ -99,7 +99,8 @@ _TEXT_CLIENT_PATTERNS = {
     'pascal': [(r'\b(?:HTTP|Client|IdHTTP\w*)\s*\.\s*(Get|Head|Post|Put|Delete)\s*\(\s*[\'\"]([^\'\"]+)', None)],
     'ada': [(r'\bAWS\s*\.\s*Client\s*\.\s*(Get|Head|Post|Put|Delete)\s*\(\s*[\'\"]([^\'\"]+)', None)],
     'vb': [(r'\b(?:client|[A-Za-z_]\w*(?:HttpClient|Client))\s*\.\s*(Get(?:Async|StringAsync|ByteArrayAsync|StreamAsync|FromJsonAsync)|Post(?:Async|AsJsonAsync|AsXmlAsync)|Put(?:Async|AsJsonAsync|AsXmlAsync)|Patch(?:Async|AsJsonAsync)|DeleteAsync)(?:\s*\(\s*Of\s+[^)]*\))?\s*\(\s*[\'\"]([^\'\"]+)', None)],
-    'prolog': [(r'\bhttp_(get|post)\s*\(\s*[\'\"]([^\'\"]+)', None)],
+    'prolog': [(r'\bhttp_(get|post)\s*\(\s*[\'\"]([^\'\"]+)', None),
+                (r'\bhttp_open\s*\(\s*[\'\"]([^\'\"]+)', 'GET')],
 }
 
 

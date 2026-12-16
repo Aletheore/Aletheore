@@ -32,6 +32,7 @@ def test_every_text_route_suffix_has_an_http_client_adapter():
     ('vb', 'client.GetFromJsonAsync(Of User)("/api/users")', 'GET'),
     ('vb', 'client.PostAsJsonAsync("/api/users", user)', 'POST'),
     ('prolog', 'http_post("/api/users", Data, Reply, [])', 'POST'),
+    ('prolog', 'http_open("/api/users", Stream, [])', 'GET'),
 ])
 def test_route_adapter_language_literal_clients(language, source, method):
     calls = _text_http_calls(source.encode(), 'client.src', language)
@@ -251,6 +252,7 @@ def test_pl_files_collect_perl_and_prolog_clients_without_origin_leak(tmp_path):
     (tmp_path / 'client.pl').write_text('''my $ua = LWP::UserAgent->new;
 $ua->get("https://private.example/api/users");
 http_post("/api/users", Data, Reply, []).
+http_open("/api/users", Stream, []).
 ''')
     result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
         {'method': 'GET', 'path': '/api/users', 'file': 'server.py', 'line': 1},
@@ -259,5 +261,5 @@ http_post("/api/users", Data, Reply, []).
 
     assert {(call['method'], call['path']) for call in result['calls']} == {
         ('GET', '/api/users'), ('POST', '/api/users')}
-    assert len(result['matches']) == 2
+    assert len(result['matches']) == 3
     assert 'private.example' not in str(result)
