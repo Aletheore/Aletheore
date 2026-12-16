@@ -41,6 +41,32 @@ def test_text_client_adapters_cover_supported_language_families(tmp_path):
     }
 
 
+def test_dart_http_adapters_cover_package_http_dio_and_dart_io(tmp_path):
+    (tmp_path / 'client.dart').write_text('''import 'package:http/http.dart' as http;
+import 'package:dio/dio.dart';
+import 'dart:io';
+final dio = Dio();
+final ioClient = HttpClient();
+Future<void> load(String id) async {
+  await http.get(Uri.parse('/api/users/$id'));
+  await dio.post('/api/users/2');
+  final request = await ioClient.openUrl('PUT', Uri.parse('/api/users/3'));
+  await request.close();
+  unrelated.get('/api/users/4');
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.dart', 1),
+        ep('POST', '/api/users/{id}', 'api.dart', 2),
+        ep('PUT', '/api/users/{id}', 'api.dart', 3),
+    ]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [
+        ('GET', '/api/users/{param}'), ('POST', '/api/users/2'), ('PUT', '/api/users/3')]
+    assert len(result['matches']) == 3
+    assert all(call['source'] == 'text-client-adapter' for call in result['calls'])
+    assert 'unrelated' not in str(result['calls'])
+
+
 @pytest.mark.parametrize(('suffix', 'source'), [
     ('.js', 'const endpoint = "/api/users/" + userId;'),
     ('.ts', 'const endpoint = "/api/users/" + userId;'),

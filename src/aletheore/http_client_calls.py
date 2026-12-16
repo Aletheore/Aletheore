@@ -76,6 +76,9 @@ _TEXT_CLIENT_SUFFIXES = {
     '.lua': 'lua', '.zig': 'zig', '.m': 'objc', '.mm': 'objc',
     '.pas': 'pascal', '.dpr': 'pascal', '.pp': 'pascal', '.lpr': 'pascal',
     '.adb': 'ada', '.ads': 'ada', '.vb': 'vb',
+    # Dart is a route-scanned source language without a tree-sitter grammar in
+    # this package. Keep client extraction in the same bounded text adapter.
+    '.dart': 'dart',
 }
 _TEXT_CLIENT_PATTERNS = {
     'perl': [(r'\$\w+\s*->\s*(get|head|post|put|delete)\s*\(\s*[\'\"]([^\'\"]+)', None),
@@ -107,6 +110,81 @@ def _text_http_calls(source: bytes, rel: str, language: str, constants=None) -> 
         return []
     calls = []
     request_url_ranges = []
+    if language == 'dart':
+        # Bind only the common Dart HTTP APIs from their imports and local
+        # constructors. This avoids treating arbitrary `.get()` methods as
+        # network calls while covering package:http, Dio, and dart:io.
+        http_aliases = set()
+        for imported in re.finditer(
+                r'''(?m)^\s*import\s+['"]package:http/http\.dart['"](?:\s+as\s+(\w+))?''', text):
+            http_aliases.add(imported.group(1) or 'http')
+        dio_aliases = set()
+        if re.search(r'''(?m)^\s*import\s+['"]package:dio/dio\.dart['"]''', text):
+            dio_aliases = {match.group(1) for match in re.finditer(
+                r'''(?m)^\s*(?:final|var|late\s+final)\s+(\w+)\s*=\s*Dio\s*\(''', text)}
+        io_clients = set()
+        if re.search(r'''(?m)^\s*import\s+['"]dart:io['"]''', text):
+            io_clients = {match.group(1) for match in re.finditer(
+                r'''(?m)^\s*(?:final|var|late\s+final)\s+(\w+)\s*=\s*HttpClient\s*\(''', text)}
+
+        def dart_url(argument, needs_uri=False):
+            if needs_uri:
+                parsed = re.fullmatch(r'''\s*Uri\s*\.\s*parse\s*\((.*)\)\s*''', argument, re.S)
+                if not parsed:
+                    return None
+                argument = parsed.group(1).strip()
+            literal = re.fullmatch(r'''(['"])(.*?)\1''', argument, re.S)
+            if literal:
+                return re.sub(r'\$\{?([A-Za-z_]\w*)\}?', '{param}', literal.group(2))
+            if re.fullmatch(r'[A-Za-z_]\w*', argument):
+                return (constants or {}).get(argument) or _text_environment_alias(argument, text, constants)
+            return _text_dynamic_url_template_expression(argument, text, constants, 'dart')
+
+        dart_calls = []
+        verb_methods = {'get': 'GET', 'post': 'POST', 'put': 'PUT', 'patch': 'PATCH',
+                        'delete': 'DELETE', 'head': 'HEAD'}
+        receiver_calls = re.compile(
+            r'\b([A-Za-z_]\w*)\s*\.\s*(get|post|put|patch|delete|head)\s*\(')
+        for match in receiver_calls.finditer(text):
+            receiver, verb = match.groups()
+            use_uri = receiver in http_aliases
+            if receiver not in dio_aliases and not use_uri:
+                continue
+            argument = _text_call_argument(text, match.end())
+            raw = dart_url(argument, needs_uri=use_uri) if argument else None
+            dart_calls.append((match, verb_methods[verb], raw, 'Dart ' + ('package:http' if use_uri else 'Dio')))
+        for receiver in io_clients:
+            for match in re.finditer(rf'\b{re.escape(receiver)}\s*\.\s*(getUrl|openUrl)\s*\(', text):
+                if match.group(1) == 'getUrl':
+                    method, url_expr = 'GET', _text_call_argument(text, match.end())
+                else:
+                    open_url = re.match(r'''\s*(['"])([A-Za-z]+)\1\s*,\s*''', text[match.end():])
+                    method = open_url.group(2).upper() if open_url else None
+                    url_expr = (_text_call_argument(text, match.end() + open_url.end())
+                                if open_url else '')
+                raw = dart_url(url_expr, needs_uri=True)
+                dart_calls.append((match, method, raw, 'Dart dart:io HttpClient'))
+        for match, method, raw, client in dart_calls:
+            line = text.count('\n', 0, match.start()) + 1
+            column = match.start() - text.rfind('\n', 0, match.start())
+            if method not in _METHODS:
+                calls.append({'file': rel, 'line': line, 'column': column, 'symbol': None,
+                              'reason': 'dynamic or unsupported method'})
+                continue
+            if raw is None:
+                calls.append({'file': rel, 'line': line, 'column': column, 'symbol': None,
+                              'reason': 'dynamic or unsupported URL'})
+                continue
+            location = _normalise_url(raw, True)
+            if 'reason' in location:
+                calls.append({'file': rel, 'line': line, 'column': column, 'symbol': None,
+                              'reason': location['reason']})
+                continue
+            calls.append({'method': method, 'path': location['path'], 'client': client,
+                          'file': rel, 'line': line, 'column': column, 'symbol': None,
+                          'evidence_type': 'static', 'source': 'text-client-adapter',
+                          'confidence': 'inferred',
+                          'note': 'Dart HTTP client and request path are statically inferred; runtime dispatch is not verified'})
     embedded_call_rules = {
         'perl': ((r'\$\w+\s*->\s*(get|head|post|put|delete)\s*\(', None),),
         'r': ((r'(?:httr\s*::\s*)?(GET|HEAD|POST|PUT|DELETE)\s*\(', None),),

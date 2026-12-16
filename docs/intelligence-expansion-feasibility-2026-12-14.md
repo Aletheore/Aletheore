@@ -202,7 +202,12 @@ repository-local JSON, YAML, TOML, INI, properties and `.conf` files
 can also resolve when source code reads the setting by key. Conflicting values remain unresolved. These remain inferred
 because import, scope, and runtime configuration binding are not established; live environment files are not read, and
 URL origins are discarded. Unique URL-named constants composed only of string literals and other known constants now
-resolve through local module imports; duplicate declarations and computed runtime expressions remain unresolved. Known
+resolve through local module imports; duplicate declarations and computed runtime expressions remain unresolved.
+
+Dart clients are now recognized through import-bound `package:http` calls, locally constructed Dio clients, and
+`dart:io` `HttpClient.getUrl`/`openUrl` calls. Literal URI paths and simple interpolated path components are retained;
+unbound `.get()` lookalikes and unsupported runtime URL expressions are not matched. This is a text adapter because
+the route scanner supports Dart files without a bundled Dart grammar.
 bases are composed through common interpolated URL strings in Python, Ruby, Swift,
 Kotlin and C#; JavaScript `new URL(path, base)` and Python `urljoin(base, path)` are also resolved. Common property
 accessors such as `getProperty`, `getString` and `GetValue` resolve by key. Unknown interpolation expressions are
