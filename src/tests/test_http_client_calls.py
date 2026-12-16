@@ -3546,3 +3546,21 @@ req_perform(other_request)
     assert len([item for item in result['coverage']['unresolved_calls']
                 if item['file'] == 'client.R' and item['reason'] == 'dynamic or unsupported URL']) == 1
     assert 'private.example' not in str(result)
+
+
+def test_clojure_http_client_namespaces_match_static_calls(tmp_path):
+    (tmp_path / 'client.clj').write_text('''(clj-http.client/get "https://private.example/api/users/4")
+(hato.client/post "/api/users")
+(aleph.http/delete "/api/users/4")
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1), ep('POST', '/api/users', 'api.py', 2),
+        ep('DELETE', '/api/users/{id}', 'api.py', 3),
+    ]})
+    assert {(call['method'], call['path']) for call in result['calls']} == {
+        ('GET', '/api/users/4'), ('POST', '/api/users'), ('DELETE', '/api/users/4'),
+    }
+    assert {(match['method'], match['endpoint_path']) for match in result['matches']} == {
+        ('GET', '/api/users/{id}'), ('POST', '/api/users'), ('DELETE', '/api/users/{id}'),
+    }
+    assert 'private.example' not in str(result)
