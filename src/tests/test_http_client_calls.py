@@ -3609,3 +3609,45 @@ other_client:request_uri("/not-a-request")
                for item in result['coverage']['unresolved_calls'])
     assert '/not-a-request' not in str(result)
     assert 'private.example' not in str(result)
+
+
+def test_text_adapters_resolve_environment_urls_from_example_files_across_languages(tmp_path):
+    (tmp_path / '.env.example').write_text('API_URL=/api/users\n')
+    fixtures = {
+        'perl.pl': '$api_url = $ENV{API_URL}; $ua->get($api_url);',
+        'client.cr': 'api_url = ENV["API_URL"]\nclient.get(api_url)',
+        'client.nim': 'let api_url = getEnv("API_URL")\nclient.get(api_url)',
+        'client.jl': 'api_url = ENV["API_URL"]\nHTTP.get(api_url)',
+        'client.R': 'api_url <- Sys.getenv("API_URL")\nhttr::GET(api_url)',
+        'client.hs': 'api_url <- lookupEnv "API_URL"\nparseRequest api_url',
+        'client.ml': 'let api_url = Sys.getenv "API_URL"\nClient.get api_url',
+        'client.clj': '(def api_url (System/getenv "API_URL"))\n(client/get api_url)',
+        'client.lua': 'local api_url = os.getenv("API_URL")\nhttp.request(api_url)',
+        'client.erl': 'API_URL = os:getenv("API_URL"), httpc:request(get, {API_URL, [], []}).',
+        'client.zig': 'const api_url = std.process.getEnvVarOwned(allocator, "API_URL") catch unreachable;\nclient.fetch(.{ .location = api_url });',
+        'Client.m': '#import <AFNetworking/AFNetworking.h>\nNSString *api_url = NSProcessInfo.processInfo.environment[@"API_URL"];\n[manager GET:api_url parameters:nil headers:nil progress:nil success:nil failure:nil];',
+        'client.pas': 'api_url := GetEnvironmentVariable("API_URL");\nHTTP.Get(api_url);',
+        'client.adb': 'api_url : constant String := Ada.Environment_Variables.Value("API_URL");\nAWS.Client.Get(api_url);',
+        'client.vb': 'Dim api_url As String = Environment.GetEnvironmentVariable("API_URL")\nclient.GetAsync(api_url)',
+        'prolog.pl': 'getenv("API_URL", ApiUrl), http_get(ApiUrl, _).',
+    }
+    for filename, source in fixtures.items():
+        (tmp_path / filename).write_text(source)
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [ep('GET', '/api/users', 'api.py', 1)]})
+    assert {(call['file'], call['method'], call['path']) for call in result['calls']} == {
+        (filename, 'GET', '/api/users') for filename in fixtures
+    }
+    assert len(result['matches']) == len(fixtures)
+    assert 'API_URL' not in str(result)
+
+
+def test_text_environment_urls_stay_unresolved_without_unique_example_value(tmp_path):
+    (tmp_path / '.env.example').write_text('API_URL=/api/users\n')
+    (tmp_path / 'env.example').write_text('API_URL=/internal/users\n')
+    (tmp_path / 'client.R').write_text('api_url <- Sys.getenv("API_URL")\nhttr::GET(api_url)')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [ep('GET', '/api/users', 'api.py', 1)]})
+    assert result['calls'] == []
+    assert result['matches'] == []
+    assert [item['reason'] for item in result['coverage']['unresolved_calls']] == [
+        'dynamic or unsupported URL',
+    ]

@@ -103,7 +103,7 @@ def _text_http_calls(source: bytes, rel: str, language: str, constants=None) -> 
     """Extract literal calls and unambiguous single-assignment URL aliases."""
     text = source.decode('utf-8', 'replace')
     if language == 'objc' and not re.search(
-            r'\b(?:dataTaskWithURL|dataTaskWithRequest|uploadTaskWithRequest|downloadTaskWithURL|AFHTTPSessionManager|AFHTTPRequestOperationManager)\b', text):
+            r'\b(?:dataTaskWithURL|dataTaskWithRequest|uploadTaskWithRequest|downloadTaskWithURL|AFNetworking|AFHTTPSessionManager|AFHTTPRequestOperationManager)\b', text):
         return []
     calls = []
     request_url_ranges = []
@@ -118,6 +118,9 @@ def _text_http_calls(source: bytes, rel: str, language: str, constants=None) -> 
             if match.group(1) not in clients:
                 continue
             raw_url = match.group(2)
+            if raw_url is None and match.group(3) is not None:
+                raw_url = ((constants or {}).get(match.group(3))
+                           or _text_environment_alias(match.group(3), text, constants))
             options = match.group(4) or ''
             configured_method = re.search(r'''\bmethod\s*=\s*['"]([^'"]+)['"]''', options)
             method = configured_method.group(1).upper() if configured_method else 'GET'
@@ -162,6 +165,9 @@ def _text_http_calls(source: bytes, rel: str, language: str, constants=None) -> 
             line = text.count('\n', 0, request.start()) + 1
             column = request.start() - text.rfind('\n', 0, request.start())
             raw_url = request.group(2)
+            if raw_url is None and request.group(3) is not None:
+                raw_url = ((constants or {}).get(request.group(3))
+                           or _text_environment_alias(request.group(3), text, constants))
             if method not in _METHODS:
                 calls.append({'file': rel, 'line': line, 'column': column, 'symbol': None,
                               'reason': 'dynamic or unsupported method'})
@@ -236,11 +242,13 @@ def _text_http_calls(source: bytes, rel: str, language: str, constants=None) -> 
                           'column': task.start() - text.rfind('\n', 0, task.start()), 'symbol': None,
                           'evidence_type': 'static', 'source': 'text-client-adapter', 'confidence': 'inferred',
                           'note': 'URLRequest URL and optional HTTP method are statically inferred; receiver and runtime dispatch are not verified'})
-    if language == 'objc' and re.search(r'\b(?:AFHTTPSessionManager|AFHTTPRequestOperationManager)\b', text):
+    if language == 'objc' and re.search(r'\b(?:AFNetworking|AFHTTPSessionManager|AFHTTPRequestOperationManager)\b', text):
         af_call = re.compile(r"\[\s*(?:\[[^\]\n]*\]|[A-Za-z_$][\w$]*)\s+(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s*:\s*(?:@?(['\"])(.*?)\2|([A-Za-z_$][\w$]*))", re.S)
         for match in af_call.finditer(text):
             method = match.group(1).upper()
             raw_url = match.group(3)
+            if raw_url is None and match.group(4) is not None:
+                raw_url = _text_environment_alias(match.group(4), text, constants)
             line = text.count('\n', 0, match.start()) + 1
             column = match.start() - text.rfind('\n', 0, match.start())
             if raw_url is None:
@@ -304,11 +312,18 @@ def _text_http_calls(source: bytes, rel: str, language: str, constants=None) -> 
                     literal = re.compile(declaration + r'''\s*(?:<-|:=|=(?!=))\s*@?(['\"])([^'\"\r\n]+)\1\s*[;,]?\s*\)*[ \t]*(?:#.*)?$''')
                 values = [item for item in literal.finditer(text) if item.start() < match.start()]
                 if not assignments:
-                    raw_path = (constants or {}).get(raw_path)
+                    raw_path = ((constants or {}).get(raw_path)
+                                or _text_environment_alias(raw_path, text, constants))
                     if raw_path is None:
                         raw_path = None
                 elif len(assignments) == 1 and len(values) == 1:
                     raw_path = values[0].group(2)
+                elif len(assignments) == 1:
+                    assigned_expression = _text_assignment_expression(text, assignments[0].end())
+                    env_name = _configured_env_name(assigned_expression, text)
+                    if env_name is None:
+                        env_name = _configured_env_name(assigned_expression.strip().strip('()').strip(), text)
+                    raw_path = (constants or {}).get('env:' + env_name) if env_name else None
                 else:
                     raw_path = None
                 if raw_path is None:
@@ -911,7 +926,7 @@ def _configured_env_name(node, source):
         r'(?:os\.)?Getenv\s*\(\s*[\'"]([A-Za-z_][\w]*)[\'"]\s*\)',
         r'(?:System\.)?getenv\s*\(\s*[\'"]([A-Za-z_][\w]*)[\'"]\s*\)',
         r'Environment\.GetEnvironmentVariable\s*\(\s*[\'"]([A-Za-z_][\w]*)[\'"]\s*\)',
-        r'ProcessInfo\.processInfo\.environment\s*\[\s*[\'"]([A-Za-z_][\w]*)[\'"]\s*\]',
+        r'(?:NS)?ProcessInfo\.processInfo\.environment\s*\[\s*@?[\'"]([A-Za-z_][\w]*)[\'"]\s*\]',
         r'(?:std::env::var|env::var)\s*\(\s*[\'"]([A-Za-z_][\w]*)[\'"]\s*\)',
         r'ENV\s*\[\s*[\'"]([A-Za-z_][\w]*)[\'"]\s*\]|ENV\.fetch\s*\(\s*[\'"]([A-Za-z_][\w]*)[\'"]\s*\)',
         r'\$ENV\s*\{\s*[\'"]?([A-Za-z_][\w]*)[\'"]?\s*\}',
@@ -919,12 +934,65 @@ def _configured_env_name(node, source):
         r'System/getenv\s+[\'"]([A-Za-z_][\w]*)[\'"]',
         r'lookupEnv\s+[\'"]([A-Za-z_][\w]*)[\'"]',
         r'Sys\.getenv\s*\(\s*[\'"]([A-Za-z_][\w]*)[\'"]\s*\)',
+        r'Sys\.getenv\s+[\'"]([A-Za-z_][\w]*)[\'"]',
+        r'(?:std\.)?process\.getEnvVar(?:Owned)?\s*\([^,]+,\s*[\'"]([A-Za-z_][\w]*)[\'"]\s*\)(?:\s+catch\s+\w+)?',
+        r'GetEnvironmentVariable\s*\(\s*[\'"]([A-Za-z_][\w]*)[\'"]\s*\)',
+        r'Ada\.Environment_Variables\.Value\s*\(\s*[\'"]([A-Za-z_][\w]*)[\'"]\s*\)',
+        r'getenv\s*\(\s*[\'"]([A-Za-z_][\w]*)[\'"]\s*,\s*[A-Za-z_]\w*\s*\)',
     )
     for pattern in patterns:
         match = re.fullmatch(pattern, text, re.I)
         if match:
             return next((group for group in match.groups() if group is not None), None)
     return None
+
+
+def _text_assignment_expression(source, start):
+    """Read one assignment expression up to a top-level delimiter."""
+    depth, quote, escaped = 0, None, False
+    index = start
+    while index < len(source):
+        char = source[index]
+        if quote:
+            if escaped:
+                escaped = False
+            elif char == '\\':
+                escaped = True
+            elif char == quote:
+                quote = None
+        elif char in {'"', "'", '`'}:
+            quote = char
+        elif char in '([{':
+            depth += 1
+        elif char in ')]}':
+            if depth == 0:
+                break
+            depth -= 1
+        elif depth == 0 and char in ',;\n#':
+            break
+        index += 1
+    return source[start:index].strip()
+
+
+def _text_environment_alias(name, source, constants):
+    """Resolve a unique text-adapter variable assigned from a known URL setting."""
+    if not constants:
+        return None
+    prolog_binding = re.compile(
+        rf'''\bgetenv\s*\(\s*['"]([A-Za-z_]\w*)['"]\s*,\s*{re.escape(name.lstrip('$'))}\s*\)''', re.I)
+    prolog_matches = list(prolog_binding.finditer(source))
+    if len(prolog_matches) == 1:
+        return constants.get('env:' + prolog_matches[0].group(1))
+    declaration = re.compile(
+        rf'''(?m)^[^\n;]*\b{re.escape(name.lstrip('$'))}\s*(?:<-|:=|=(?!=))''')
+    assignments = list(declaration.finditer(source))
+    if len(assignments) != 1:
+        return None
+    expression = _text_assignment_expression(source, assignments[0].end())
+    env_name = _configured_env_name(expression, source)
+    if env_name is None:
+        env_name = _configured_env_name(expression.strip().strip('()').strip(), source)
+    return constants.get('env:' + env_name) if env_name else None
 
 
 def _repo_url_constants_and_env(repo: Path, source_files):
