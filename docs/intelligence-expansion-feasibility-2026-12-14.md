@@ -208,6 +208,8 @@ Kotlin and C#; JavaScript `new URL(path, base)` and Python `urljoin(base, path)`
 accessors such as `getProperty`, `getString` and `GetValue` resolve by key. Unknown interpolation expressions are
 retained only as path parameters. Java's JDK `HttpRequest` builders and Ktor request lambdas retain their statically
 declared methods and paths as candidates.
+Python HTTPX `Client` and `AsyncClient` calls through parameters annotated with an imported HTTPX client type are
+recognized; untyped `client.get(...)` calls remain lower-confidence candidates with binding uncertainty stated.
 Explicit Java static imports and Kotlin aliased imports can resolve package-qualified URL constants across files,
 including when multiple packages define the same constant name. Unimported duplicate constants stay unresolved.
 Go package imports also resolve local module constants by import path, including nested modules; conflicting package values
