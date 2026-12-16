@@ -234,7 +234,8 @@ declarative interfaces and relative route paths, and generated Go gRPC clients d
 `go_package` imports when that metadata is unique. Generated Python gRPC clients use the matching imported `ServiceStub`
 module, Java clients and Kotlin coroutine stubs use matching `java_package` imports, C# clients use `csharp_namespace` imports, Rust tonic clients
 use their generated package module, and TypeScript clients use the imported generated client module to narrow duplicate
-service and RPC names; C++ clients use fully qualified protobuf namespaces, and Ruby clients use package-derived generated
+service and RPC names; Swift clients bind service-scoped generated clients when the service name is unique. C++ clients
+use fully qualified protobuf namespaces, and Ruby clients use package-derived generated
 modules for duplicate service names; PHP clients use generated service namespaces from `php_namespace`. JavaScript `new URL`
 and Python `urljoin` follow their standard base/path resolution semantics;
 Java `URI.resolve`, .NET `Uri` constructors, Go `url.JoinPath`, and Rust `Url::join` are also resolved, and
