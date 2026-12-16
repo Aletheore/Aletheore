@@ -230,7 +230,7 @@ evidence boundaries rather than presented as proven absence.
 Additional coverage now includes Java's JDK `HttpClient`, Kotlin Ktor URL-builder lambdas (including `encodedPath`), C# Refit
 declarative interfaces and relative route paths, and generated Go gRPC clients disambiguated through matching protobuf
 `go_package` imports when that metadata is unique. Generated Python gRPC clients use the matching imported `ServiceStub`
-module, Java clients use a matching `java_package` import, C# clients use `csharp_namespace` imports, Rust tonic clients
+module, Java clients and Kotlin coroutine stubs use matching `java_package` imports, C# clients use `csharp_namespace` imports, Rust tonic clients
 use their generated package module, and TypeScript clients use the imported generated client module to narrow duplicate
 service and RPC names; C++ clients use fully qualified protobuf namespaces, and Ruby clients use package-derived generated
 modules for duplicate service names; PHP clients use generated service namespaces from `php_namespace`. JavaScript `new URL`
