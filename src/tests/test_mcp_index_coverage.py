@@ -31,6 +31,8 @@ def test_the_decision_matches_what_the_tool_code_does():
             assert reads_evidence, f"{name} is marked as reading evidence but does not call read_evidence"
         if entry["status"] == "index-direct":
             assert "SQLiteCodeGraphStore" in body or "calls_from_index" in body, f"{name} is marked direct but uses no index query"
+        if entry["status"] in ("not-graph", "history"):
+            assert not reads_evidence, f"{name} is marked {entry['status']} but now calls read_evidence: decide its status again"
         if entry["status"] in ("air-json",) and entry["step"] is None:
             assert entry["note"], f"{name} is left on air.json without a reason"
 
