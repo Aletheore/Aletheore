@@ -3445,6 +3445,124 @@ def _go_cross_file_wrappers(repo, source_files, external_constants):
     return calls_by_file, suppressed_offsets, suppressed_sites, unresolved_by_file
 
 
+def _rust_cross_file_wrappers(repo, source_files, external_constants):
+    """Resolve direct Rust HTTP wrappers imported from local crate modules."""
+    rust_paths = {path.relative_to(repo).as_posix(): path for path in source_files if path.suffix.lower() == '.rs'}
+    module_by_file, source_by_file, wrappers, owners, conflicts = {}, {}, {}, {}, set()
+    suppressed_offsets = {}
+    for rel, path in rust_paths.items():
+        try:
+            data = read_bytes_or_none(path) if path.stat().st_size <= _MAX_BYTES else None
+        except OSError:
+            data = None
+        if data is None:
+            continue
+        tree = Parser(_LANGUAGES['.rs'][1]).parse(data)
+        if tree.root_node.has_error:
+            continue
+        parts = list(Path(rel).with_suffix('').parts)
+        src_index = max((i for i, part in enumerate(parts) if part == 'src'), default=-1)
+        if src_index >= 0:
+            parts = parts[src_index + 1:]
+        if parts and parts[-1] in {'lib', 'main', 'mod'}:
+            parts.pop()
+        module = 'crate' + ('::' + '::'.join(parts) if parts else '')
+        module_by_file[rel] = module
+        source_by_file[rel] = (data, tree)
+        for function in (node for node in _walk_nodes(tree.root_node) if node.type == 'function_item'):
+            name_node = function.child_by_field_name('name')
+            params, body = function.child_by_field_name('parameters'), function.child_by_field_name('body')
+            if name_node is None or params is None or body is None or not params.named_children:
+                continue
+            first = params.named_children[0]
+            pattern = first.child_by_field_name('pattern')
+            if pattern is None or pattern.type != 'identifier':
+                continue
+            param_name = _text(pattern, data)
+            calls, pending = [], [body]
+            while pending:
+                node = pending.pop()
+                if node is not body and node.type in {'function_item', 'closure_expression'}:
+                    continue
+                pending.extend(node.named_children)
+                if node.type != 'call_expression':
+                    continue
+                callee = _text(node.child_by_field_name('function'), data)
+                match = re.fullmatch(r'(?:reqwest|ureq)::(get|post|put|patch|delete|head)', callee)
+                if not match:
+                    continue
+                args = node.child_by_field_name('arguments')
+                values = args.named_children if args else []
+                if values and values[0].type == 'identifier' and _text(values[0], data) == param_name:
+                    calls.append((match.group(1).upper(), node.start_byte))
+            if len(calls) != 1:
+                continue
+            name = _text(name_node, data)
+            key = (module, name)
+            if key in conflicts:
+                continue
+            entries = wrappers.setdefault(module, {})
+            if name in entries:
+                entries.pop(name, None)
+                owners.pop(key, None)
+                conflicts.add(key)
+                continue
+            record = (calls[0][0], 0, calls[0][1])
+            entries[name] = record
+            owners[key] = rel
+
+    for module, entries in wrappers.items():
+        for name, record in entries.items():
+            owner = owners.get((module, name))
+            if owner:
+                suppressed_offsets.setdefault(owner, set()).add(record[2])
+
+    calls_by_file, suppressed_sites, unresolved_by_file = {}, {}, {}
+    for rel, (data, tree) in source_by_file.items():
+        imported = {}
+        text = data.decode('utf-8', 'replace')
+        for match in re.finditer(r'(?m)^\s*(?:pub\s+)?use\s+crate::([\w:]+)(?:\s+as\s+(\w+))?\s*;', text):
+            path, alias = match.groups()
+            module_path, separator, name = path.rpartition('::')
+            target_module = 'crate' + ('::' + module_path if module_path else '')
+            record = wrappers.get(target_module, {}).get(name)
+            if record is not None:
+                imported[alias or name] = record
+                imported[path.replace('::', '::')] = record
+        out, unresolved, suppressed = [], [], set()
+        for node in _walk_nodes(tree.root_node):
+            if node.type != 'call_expression':
+                continue
+            function = _text(node.child_by_field_name('function'), data)
+            key = function.removeprefix('crate::')
+            record = imported.get(function) or imported.get(key)
+            if record is None:
+                continue
+            method, arg_index, _ = record
+            args = node.child_by_field_name('arguments')
+            values = args.named_children if args else []
+            target = values[arg_index] if len(values) > arg_index else None
+            line, column = node.start_point.row + 1, node.start_point.column + 1
+            suppressed.add((rel, line, column))
+            raw, _ = _resolve_url(target, data, {}, constants=external_constants.get(rel, {}))
+            location = _normalise_url(raw, True)
+            if 'reason' in location:
+                unresolved.append({'file': rel, 'line': line, 'column': column,
+                                   'reason': 'dynamic or unsupported URL', 'client': f'{function} (local HTTP wrapper)'})
+                continue
+            out.append({'method': method, 'path': location['path'], 'client': f'{function} (local HTTP wrapper)',
+                        'file': rel, 'line': line, 'column': column, 'symbol': None,
+                        'evidence_type': 'static', 'source': 'tree-sitter', 'confidence': 'inferred',
+                        'note': 'local Rust HTTP wrapper and call-site URL are statically matched'})
+        if out:
+            calls_by_file[rel] = out
+        if unresolved:
+            unresolved_by_file[rel] = unresolved
+        if suppressed:
+            suppressed_sites[rel] = suppressed
+    return calls_by_file, suppressed_offsets, suppressed_sites, unresolved_by_file
+
+
 def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
     calls, websocket_calls, skipped, exclusions, unresolved = [], [], [], {}, []
     source_files = list(_iter_source_files(repo_path, ignored_paths))
@@ -3454,6 +3572,8 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
     cross_js_calls, cross_js_suppressed, cross_js_suppressed_sites, cross_js_unresolved = _js_cross_file_wrappers(
         repo_path, source_files, cross_file_constants)
     cross_go_calls, cross_go_suppressed, cross_go_suppressed_sites, cross_go_unresolved = _go_cross_file_wrappers(
+        repo_path, source_files, cross_file_constants)
+    cross_rust_calls, cross_rust_suppressed, cross_rust_suppressed_sites, cross_rust_unresolved = _rust_cross_file_wrappers(
         repo_path, source_files, cross_file_constants)
     for path in source_files:
         entry = _LANGUAGES.get(path.suffix)
@@ -3476,6 +3596,8 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
         unresolved.extend(cross_js_unresolved.get(rel, ()))
         calls.extend(cross_go_calls.get(rel, ()))
         unresolved.extend(cross_go_unresolved.get(rel, ()))
+        calls.extend(cross_rust_calls.get(rel, ()))
+        unresolved.extend(cross_rust_unresolved.get(rel, ()))
         if path.suffix.lower() != '.html' and (entry is not None or text_language is not None):
             websocket_calls.extend(_extract_websocket_calls(source, rel))
         if text_language is not None and entry is None:
@@ -3536,8 +3658,14 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
                 line = source.count(b'\n', 0, offset) + 1
                 line_start = source.rfind(b'\n', 0, offset) + 1
                 suppressed_wrapper_sites.add((rel, line, offset - line_start + 1))
+        if language == 'rust':
+            for offset in cross_rust_suppressed.get(rel, set()):
+                line = source.count(b'\n', 0, offset) + 1
+                line_start = source.rfind(b'\n', 0, offset) + 1
+                suppressed_wrapper_sites.add((rel, line, offset - line_start + 1))
         suppressed_wrapper_sites.update(cross_js_suppressed_sites.get(rel, set()))
         suppressed_wrapper_sites.update(cross_go_suppressed_sites.get(rel, set()))
+        suppressed_wrapper_sites.update(cross_rust_suppressed_sites.get(rel, set()))
         stack = [] if is_component else [tree.root_node]
         while stack:
             node = stack.pop()
@@ -3547,6 +3675,8 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
             if language in {'javascript', 'typescript'} and node.start_byte in cross_js_suppressed.get(rel, set()):
                 continue
             if language == 'go' and node.start_byte in cross_go_suppressed.get(rel, set()):
+                continue
+            if language == 'rust' and node.start_byte in cross_rust_suppressed.get(rel, set()):
                 continue
             if language == 'python' and (rel, node.start_point.row + 1, node.start_point.column + 1) in suppressed_wrapper_sites:
                 continue

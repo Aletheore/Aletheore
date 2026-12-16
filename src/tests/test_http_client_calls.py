@@ -2044,6 +2044,43 @@ func main() { clientlib.FetchPath(configuredPath) }
     ]
 
 
+def test_rust_imported_http_wrapper_resolves_literal_callsite_and_suppresses_helper_body(tmp_path):
+    (tmp_path / 'src').mkdir()
+    (tmp_path / 'src' / 'client.rs').write_text('''pub async fn fetch_path(path: &str) {
+    reqwest::get(path).await;
+}
+''')
+    (tmp_path / 'src' / 'main.rs').write_text('''use crate::client::fetch_path as load;
+async fn main() { load("/api/users/17").await; }
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert [(call['method'], call['path'], call['file']) for call in result['calls']] == [
+        ('GET', '/api/users/17', 'src/main.rs'),
+    ]
+    assert len(result['matches']) == 1
+    assert result['coverage']['unresolved_calls'] == []
+
+
+def test_rust_imported_http_wrapper_retains_dynamic_callsite_evidence(tmp_path):
+    (tmp_path / 'src').mkdir()
+    (tmp_path / 'src' / 'client.rs').write_text('''pub async fn fetch_path(path: &str) {
+    reqwest::get(path).await;
+}
+''')
+    (tmp_path / 'src' / 'main.rs').write_text('''use crate::client::fetch_path;
+async fn main() { fetch_path(configured_path).await; }
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert result['calls'] == []
+    assert [(item['file'], item['reason']) for item in result['coverage']['unresolved_calls']] == [
+        ('src/main.rs', 'dynamic or unsupported URL'),
+    ]
+
+
 def test_environment_url_examples_resolve_across_python_typescript_and_go(tmp_path):
     (tmp_path / '.env.example').write_text('API_BASE_URL=https://private.example/api\n')
     (tmp_path / 'client.ts').write_text('fetch(`${process.env.API_BASE_URL}/users/7`);\n')
