@@ -25,7 +25,8 @@ def _canonical(name: str) -> str:
 
 
 def _grpc_receiver_services(source: str, services: dict[str, str | None],
-                           java_packages: dict[str, str | None] | None = None) -> dict[str, str]:
+                           java_packages: dict[str, str | None] | None = None,
+                           csharp_namespaces: dict[str, str | None] | None = None) -> dict[str, str]:
     """Bind generated client receivers to a unique local protobuf service type."""
     leaves: dict[str, set[str]] = {}
     for service in services:
@@ -71,6 +72,28 @@ def _grpc_receiver_services(source: str, services: dict[str, str | None],
             if receiver in bindings and bindings[receiver] != service:
                 conflicts.add(receiver)
             bindings[receiver] = service
+    imported_csharp_namespaces = {}
+    for match in re.finditer(r'(?m)^\s*using\s+(?:(\w+)\s*=\s*)?([\w.]+)\s*;', source):
+        imported_csharp_namespaces[match.group(2)] = match.group(1)
+    for service, namespace in (csharp_namespaces or {}).items():
+        if not namespace:
+            continue
+        leaf = service.rsplit('.', 1)[-1]
+        alias = imported_csharp_namespaces.get(namespace)
+        qualified_names = {f"{namespace}.{leaf}.{leaf}Client"}
+        if alias:
+            qualified_names.add(f"{alias}.{leaf}.{leaf}Client")
+        elif namespace in imported_csharp_namespaces:
+            qualified_names.add(f"{leaf}.{leaf}Client")
+        for qualified in qualified_names:
+            constructor = re.compile(
+                rf"\b(?:var\s+|[A-Za-z_$][\w.$<>?]*\s+)?([A-Za-z_$][\w$]*)\s*=\s*"
+                rf"new\s+{re.escape(qualified)}\s*\(")
+            for match in constructor.finditer(source):
+                receiver = match.group(1)
+                if receiver in bindings and bindings[receiver] != service:
+                    conflicts.add(receiver)
+                bindings[receiver] = service
     for leaf, matches in leaves.items():
         if len(matches) != 1:
             continue
@@ -121,6 +144,13 @@ def map_grpc_clients(repo: Path, endpoints: dict, ignored_paths=None) -> dict:
             service_java_packages.setdefault(service, set()).add(endpoint.get("java_package"))
     service_java_packages = {service: next(iter(packages)) if len(packages) == 1 else None
                              for service, packages in service_java_packages.items()}
+    service_csharp_namespaces = {}
+    for endpoint in contracts:
+        service = str(endpoint.get("service") or "")
+        if service:
+            service_csharp_namespaces.setdefault(service, set()).add(endpoint.get("csharp_namespace"))
+    service_csharp_namespaces = {service: next(iter(packages)) if len(packages) == 1 else None
+                                 for service, packages in service_csharp_namespaces.items()}
     candidates_seen, truncated = 0, False
     for path in _iter_source_files(repo, ignored_paths):
         if path.suffix.casefold() == ".proto":
@@ -143,10 +173,12 @@ def map_grpc_clients(repo: Path, endpoints: dict, ignored_paths=None) -> dict:
         text = source.decode("utf-8", "replace")
         if not _CLIENT_MARKER.search(text):
             continue
-        receiver_services = _grpc_receiver_services(text, service_names, service_java_packages)
+        receiver_services = _grpc_receiver_services(text, service_names, service_java_packages,
+                                                     service_csharp_namespaces)
         for match in _RECEIVER.finditer(text):
             if (re.fullmatch(r"New[A-Za-z_$][\w$]*(?:Grpc)?Client", match.group(2))
-                    or re.fullmatch(r"new(?:Blocking|Future|Async)?Stub", match.group(2))):
+                    or re.fullmatch(r"new(?:Blocking|Future|Async)?Stub", match.group(2))
+                    or re.fullmatch(r"[A-Za-z_$][\w$]*(?:Grpc)?Client", match.group(2))):
                 continue
             key = _canonical(match.group(2))
             # C# generated clients commonly append Async; retain exact RPC name

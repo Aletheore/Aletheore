@@ -135,6 +135,37 @@ class Client {
     ]
 
 
+def test_grpc_csharp_namespace_import_disambiguates_same_service_and_rpc_names(tmp_path):
+    orders = '''package orders.v1;
+option csharp_namespace = "Example.Orders";
+service Users { rpc Lookup (Request) returns (Response); }
+'''
+    billing = '''package billing.v1;
+option csharp_namespace = "Example.Billing";
+service Users { rpc Lookup (Request) returns (Response); }
+'''
+    endpoints = {'checked': True, 'endpoints':
+        extract_proto_rpc_operations(orders, 'orders.proto')
+        + extract_proto_rpc_operations(billing, 'billing.proto')}
+    (tmp_path / 'Client.cs').write_text('''using Example.Orders;
+class Client {
+  void Load() {
+    var client = new Users.UsersClient(channel);
+    client.LookupAsync(request);
+  }
+}
+''')
+
+    result = map_grpc_clients(tmp_path, endpoints)
+
+    assert [(call['method'], call['service_hint']) for call in result['grpc_calls']] == [
+        ('LookupAsync', 'orders.v1.Users'),
+    ]
+    assert [(match['service'], match['ambiguous']) for match in result['grpc_matches']] == [
+        ('orders.v1.Users', False),
+    ]
+
+
 def test_grpc_client_calls_are_retained_without_a_local_proto_file(tmp_path):
     (tmp_path / 'client.py').write_text('import grpc\nstub.GetUser(request)\n')
 
