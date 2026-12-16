@@ -643,6 +643,7 @@ def _repo_url_constants_and_env(repo: Path, source_files):
     javascript_suffixes = {'.js', '.jsx', '.mjs', '.cjs', '.ts', '.tsx', '.mts', '.cts'}
     supported = javascript_suffixes | {'.py'} | set(_TEXT_CLIENT_SUFFIXES) | set(_LANGUAGES)
     contents, declarations, environment_values, structured_values, qualified_declarations = {}, {}, {}, {}, {}
+    ruby_declarations = {}
     go_modules = {}
     go_roots = {repo}
     for path in source_files:
@@ -720,6 +721,29 @@ def _repo_url_constants_and_env(repo: Path, source_files):
             if package:
                 qualified_declarations[f'{package}.{class_name}.{constant_name}'] = constant_value
                 qualified_declarations[f'{package}.{constant_name}'] = constant_value
+        if suffix == '.rb':
+            tree = Parser(_LANGUAGES['.rb'][1]).parse(data)
+            scoped_values = {}
+
+            def collect_ruby_constants(node, scopes=()):
+                if node.type in {'module', 'class'}:
+                    name_node = node.child_by_field_name('name')
+                    body = node.child_by_field_name('body')
+                    if name_node is not None and body is not None:
+                        collect_ruby_constants(body, (*scopes, _text(name_node, data)))
+                    return
+                if node.type == 'assignment':
+                    left, right = node.child_by_field_name('left'), node.child_by_field_name('right')
+                    if left is not None and left.type == 'constant' and right is not None:
+                        value = _literal(right, data)
+                        if value and ('/' in value or value.startswith('/') or re.match(r'^https?://', value, re.I)):
+                            qualified = '::'.join((*scopes, _text(left, data)))
+                            scoped_values[qualified] = value
+                for child in node.named_children:
+                    collect_ruby_constants(child, scopes)
+
+            collect_ruby_constants(tree.root_node)
+            ruby_declarations[rel] = scoped_values
 
     assignments, literals = {}, {}
     for rel, text in contents.items():
@@ -863,6 +887,13 @@ def _repo_url_constants_and_env(repo: Path, source_files):
             for reference, values in imported_values.items():
                 if len(values) == 1 and reference.split('::')[-1] not in local_constants:
                     bindings[reference] = next(iter(values))
+        if Path(rel).suffix.casefold() == '.rb':
+            for match in re.finditer(r'''(?m)^\s*require_relative\s*\(?\s*['"]([^'"]+)['"]\s*\)?''', text):
+                base = (Path(rel).parent / match.group(1)).as_posix()
+                candidates = [base] if Path(base).suffix else [base + '.rb']
+                target = next((candidate for candidate in candidates if candidate in ruby_declarations), None)
+                if target is not None:
+                    bindings.update(ruby_declarations[target])
         if Path(rel).suffix.casefold() == '.rs':
             for match in re.finditer(r'(?m)^\s*(?:pub\s+)?use\s+([\w:]+)(?:\s+as\s+(\w+))?\s*;', text):
                 qualified, alias = match.groups()
