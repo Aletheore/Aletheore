@@ -465,3 +465,19 @@ $client->Lookup($request);
         ('Lookup', 'orders.v1.Users')]
     assert [(match['service'], match['ambiguous']) for match in result['grpc_matches']] == [
         ('orders.v1.Users', False)]
+
+
+def test_graphql_import_through_a_parent_directory_disambiguates_duplicate_fragment_names(tmp_path):
+    schema = 'type Query { user: User account: Account }'
+    endpoints = {'checked': True, 'endpoints': extract_graphql_operations(schema, 'schema.graphql')}
+    (tmp_path / 'queries').mkdir()
+    (tmp_path / 'fragments').mkdir()
+    (tmp_path / 'legacy').mkdir()
+    (tmp_path / 'queries' / 'client.graphql').write_text('#import "../fragments/UserFields.graphql"\nquery LoadUser { ...UserFields }\n')
+    (tmp_path / 'fragments' / 'UserFields.graphql').write_text('fragment UserFields on Query { user }')
+    (tmp_path / 'legacy' / 'UserFields.graphql').write_text('fragment UserFields on Query { account }')
+
+    result = map_graphql_clients(tmp_path, endpoints)
+
+    assert {(call['operation'], call['field']) for call in result['graphql_calls']} == {('QUERY', 'user')}
+    assert result['graphql_coverage']['unresolved_imports'] == []

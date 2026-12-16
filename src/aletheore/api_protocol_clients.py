@@ -1,6 +1,7 @@
 """Static links from generated protocol client calls to contract operations."""
 from __future__ import annotations
 
+import posixpath
 import re
 from pathlib import Path
 
@@ -625,7 +626,7 @@ def map_graphql_clients(repo: Path, endpoints: dict, ignored_paths=None) -> dict
             if reference.startswith(("/", "\\")) or "\\" in reference:
                 unresolved_imports.append({"file": relative, "reference": reference, "reason": "import must be repository-relative"})
                 continue
-            target = (Path(relative).parent / reference).as_posix()
+            target = posixpath.normpath(posixpath.join(posixpath.dirname(relative), reference))
             options = [target] if Path(target).suffix else [target + ext for ext in (".graphql", ".graphqls", ".gql")]
             target = next((item for item in options if item in source_set), None)
             if target is None:
