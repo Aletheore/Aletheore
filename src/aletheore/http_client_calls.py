@@ -4491,11 +4491,21 @@ def _cpp_cross_file_wrappers(repo, source_files, external_constants):
                     'Get', 'Post', 'Put', 'Patch', 'Delete', 'Head', 'Options'} and values:
                     verb = function_name.rsplit('::', 1)[-1].upper()
                     nested = values[0]
-                    nested_function = _text(nested.child_by_field_name('function'), data) if nested.type == 'call_expression' else ''
-                    nested_args = nested.child_by_field_name('arguments') if nested.type == 'call_expression' else None
-                    nested_values = nested_args.named_children if nested_args else []
-                    if nested_function == 'cpr::Url' and nested_values and nested_values[0].type == 'identifier':
-                        url_name = _text(nested_values[0], data)
+                    url_argument = None
+                    if nested.type == 'call_expression':
+                        nested_function = nested.child_by_field_name('function')
+                        nested_args = nested.child_by_field_name('arguments')
+                        nested_values = nested_args.named_children if nested_args else []
+                        if _text(nested_function, data) == 'cpr::Url' and len(nested_values) == 1:
+                            url_argument = nested_values[0]
+                    elif nested.type == 'compound_literal_expression':
+                        children = nested.named_children
+                        initializer = children[-1] if len(children) > 1 else None
+                        if (_text(children[0], data) == 'cpr::Url' and initializer is not None
+                                and initializer.type == 'initializer_list' and len(initializer.named_children) == 1):
+                            url_argument = initializer.named_children[0]
+                    if url_argument is not None and url_argument.type == 'identifier':
+                        url_name = _text(url_argument, data)
                         if url_name in url_params:
                             found.append((verb, next(i for i, parameter in enumerate(parameters.named_children)
                                                      if any(n.type == 'identifier' and _text(n, data) == url_name

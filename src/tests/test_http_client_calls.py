@@ -900,6 +900,25 @@ void load(httplib::Client& client) { api::get(client, "/api/users/51"); }
     assert len(result['matches']) == 1
 
 
+def test_cpp_included_cpr_wrappers_resolve_both_url_constructors(tmp_path):
+    (tmp_path / 'api.hpp').write_text('''#include <cpr/cpr.h>
+#include <string>
+namespace api {
+inline auto brace_url(const std::string& path) { return cpr::Get(cpr::Url{path}); }
+inline auto call_url(const std::string& path) { return cpr::Get(cpr::Url(path)); }
+}
+''')
+    (tmp_path / 'client.cpp').write_text('''#include "api.hpp"
+void load() { api::brace_url("/api/users/53"); api::call_url("/api/users/54"); }
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert {(call['method'], call['path'], call['file']) for call in result['calls']} == {
+        ('GET', '/api/users/53', 'client.cpp'), ('GET', '/api/users/54', 'client.cpp')}
+    assert len(result['matches']) == 2
+
+
 def test_axios_object_and_rtk_absolute_origins_are_inferred(tmp_path):
     (tmp_path / 'client.ts').write_text('''axios({url: '//service.example/api/users', method: 'GET'});
 const api = createApi({baseQuery: fetchBaseQuery({baseUrl: 'https://service.example/api'}),
