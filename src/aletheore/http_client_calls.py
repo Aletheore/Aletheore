@@ -2272,6 +2272,62 @@ def _python_httpx_typed_parameter(node, source, bindings, receiver):
     return False
 
 
+_GO_FMT_DIRECTIVE = re.compile(r'%(?:\[[1-9]\d*\])?[#0\- +]*(?:\d+|\*)?(?:\.(?:\d+|\*))?(?:\[[1-9]\d*\])?[bcdeEfFgGosuxXvqpwtT]')
+
+
+def _go_format_path(format_string):
+    """Replace Go fmt verbs with path parameters; reject malformed directives."""
+    parts, index, dynamic = [], 0, False
+    while index < len(format_string):
+        if format_string[index] != '%':
+            parts.append(format_string[index])
+            index += 1
+            continue
+        if format_string.startswith('%%', index):
+            parts.append('%')
+            index += 2
+            continue
+        match = _GO_FMT_DIRECTIVE.match(format_string, index)
+        if match is None:
+            return None
+        parts.append('{param}')
+        dynamic = True
+        index = match.end()
+    return ''.join(parts), dynamic
+
+
+def _resolve_go_url(node, source, fields, constants=None, depth=0):
+    """Resolve Go `fmt.Sprintf` path templates and literal-plus-dynamic segments."""
+    if node is None or depth > 32:
+        return None, False
+    raw, inferred = _resolve_url(node, source, fields, constants=constants)
+    if raw is not None:
+        return raw, inferred
+    if node.type == 'call_expression':
+        function = node.child_by_field_name('function')
+        if function is not None and _text(function, source) == 'fmt.Sprintf':
+            arguments = node.child_by_field_name('arguments')
+            values = arguments.named_children if arguments else []
+            template = _literal(values[0], source) if values else None
+            if template is not None:
+                resolved = _go_format_path(template)
+                if resolved is not None:
+                    return resolved[0], True
+    if node.type == 'binary_expression':
+        left, right = node.child_by_field_name('left'), node.child_by_field_name('right')
+        if left is None or right is None or source[left.end_byte:right.start_byte].strip() != b'+':
+            return None, False
+        left_path, left_inferred = _resolve_go_url(left, source, fields, constants, depth + 1)
+        right_path, right_inferred = _resolve_go_url(right, source, fields, constants, depth + 1)
+        if left_path is not None and right_path is not None:
+            return left_path + right_path, left_inferred or right_inferred
+        if left_path is not None and ('/' in left_path or '?' in left_path):
+            return left_path + '{param}', True
+        if right_path is not None and ('/' in right_path or '?' in right_path):
+            return '{param}' + right_path, True
+    return None, False
+
+
 def _python_wrappers(root, source, bindings, require_call_sites=True):
     """Resolve simple local functions that forward one URL parameter to HTTP."""
     wrappers, duplicates, suppressed = {}, set(), set()
@@ -5090,7 +5146,8 @@ def _extract(node, source, language, bindings=None, wrappers=None, external_cons
     if language == 'go':
         constants.update((bindings or {}).get('constants') or {})
     url_node = arg_override if arg_override is not None else args[url_index]
-    raw, inferred = _resolve_url(url_node, source, _class_fields(node), constants=constants)
+    raw, inferred = (_resolve_go_url(url_node, source, _class_fields(node), constants=constants)
+                     if language == 'go' else _resolve_url(url_node, source, _class_fields(node), constants=constants))
     if language == 'go' and unknown_client_base and raw is not None and not re.match(
             r'^(?:[A-Za-z][A-Za-z0-9+.-]*:|//)', raw):
         return {'reason': 'dynamic or unsupported URL'}
