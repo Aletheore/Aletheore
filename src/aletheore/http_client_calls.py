@@ -104,21 +104,30 @@ def _text_http_calls(source: bytes, rel: str, language: str, constants=None) -> 
     if language == 'objc' and not re.search(r'\b(?:dataTaskWithURL|dataTaskWithRequest|uploadTaskWithRequest|downloadTaskWithURL)\b', text):
         return []
     calls = []
+    request_url_ranges = []
     if language == 'objc' and re.search(r'\bdataTaskWithRequest\s*:', text):
         url_values = {}
+        url_declarations = {}
         for match in re.finditer(
                 r'\bNSURL\s*\*\s*([A-Za-z_]\w*)\s*=\s*\[\s*NSURL\s+URLWithString\s*:\s*@?(["\'])(.*?)\2\s*\]',
                 text, re.S):
             url_values.setdefault(match.group(1), []).append(match.group(3))
+            url_declarations.setdefault(match.group(1), []).append((match.start(), match.end()))
         request_values = {}
+        request_url_variables = set()
         request_pattern = re.compile(
             r'(?:(?:NSMutableURLRequest|NSURLRequest)\s*\*\s*)?([A-Za-z_]\w*)\s*=\s*'
             r'\[\s*(?:NSMutableURLRequest|NSURLRequest)\s+requestWithURL\s*:\s*'
             r'(?:\[\s*NSURL\s+URLWithString\s*:\s*@?(["\'])(.*?)\2\s*\]|([A-Za-z_]\w*))\s*\]')
         for match in request_pattern.finditer(text, re.S):
+            request_url_ranges.append((match.start(), match.end()))
+            if match.group(4):
+                request_url_variables.add(match.group(4))
             raw = match.group(3) if match.group(3) is not None else (
                 url_values.get(match.group(4), [None])[0] if len(url_values.get(match.group(4), [])) == 1 else None)
             request_values.setdefault(match.group(1), []).append(raw)
+        for variable in request_url_variables:
+            request_url_ranges.extend(url_declarations.get(variable, ()))
         request_methods = {}
         for match in re.finditer(
                 r'\[\s*([A-Za-z_]\w*)\s+setHTTPMethod\s*:\s*([^\]]+)\]|'
@@ -153,13 +162,11 @@ def _text_http_calls(source: bytes, rel: str, language: str, constants=None) -> 
                           'column': task.start() - text.rfind('\n', 0, task.start()), 'symbol': None,
                           'evidence_type': 'static', 'source': 'text-client-adapter', 'confidence': 'inferred',
                           'note': 'URLRequest URL and optional HTTP method are statically inferred; receiver and runtime dispatch are not verified'})
-        unique = {}
-        for call in calls:
-            unique.setdefault((call.get('line'), call.get('method'), call.get('path'), call.get('reason')), call)
-        return list(unique.values())
     for pattern, fixed_method in _TEXT_CLIENT_PATTERNS.get(language, ()):
         expression = pattern.replace(r"[\'\"]([^\'\"]+)", r"(?:[\'\"]([^\'\"]+)[\'\"]|\$?([A-Za-z_]\w*))")
         for match in re.finditer(expression, text, re.I):
+            if language == 'objc' and any(start <= match.start() < end for start, end in request_url_ranges):
+                continue
             if fixed_method:
                 if language == 'haskell' and 'parseRequest' not in pattern:
                     method, raw_path = match.group(1).upper(), match.group(2) or match.group(3)

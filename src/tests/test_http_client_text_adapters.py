@@ -112,6 +112,18 @@ def test_objc_urlrequest_runtime_method_stays_unresolved():
     assert calls[0]['reason'] == 'dynamic or unsupported method'
 
 
+def test_objc_request_and_url_tasks_in_one_file_keep_independent_methods():
+    source = '''NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:
+    [NSURL URLWithString:@"/api/users"]];
+[request setHTTPMethod:@"POST"];
+[[NSURLSession sharedSession] dataTaskWithRequest:request];
+[[NSURLSession sharedSession] dataTaskWithURL:[NSURL URLWithString:@"/api/status"]];'''
+    calls = _text_http_calls(source.encode(), 'client.m', 'objc')
+    assert {(call['method'], call['path']) for call in calls} == {
+        ('POST', '/api/users'), ('GET', '/api/status'),
+    }
+
+
 def test_objc_urlrequest_client_links_route_and_reports_dynamic_method(tmp_path):
     from aletheore.http_client_calls import map_http_clients
     (tmp_path / 'client.m').write_text('''NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:
