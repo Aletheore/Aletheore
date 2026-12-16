@@ -5,11 +5,13 @@ from pathlib import Path
 from tree_sitter import Node, Parser
 
 from aletheore.route_rules import RULES, applicable_rules, extract_with_rules
-from aletheore.contract_routes import extract_openapi_routes, is_contract_file
+from aletheore.contract_routes import extract_openapi_routes, is_contract_file, parse_contract_document
+from aletheore.api_protocols import extract_proto_rpc_operations, extract_graphql_operations
 from aletheore.convention_routes import (extract_cakephp_routes, extract_hyperf_routes, extract_thinkphp_routes, extract_vapor_route_table,
                                          extract_yii2_routes)
+from aletheore.api_protocols import extract_pact_interactions, is_pact_file
 from aletheore.more_text_routes import _BY_SUFFIX as _MORE_ROUTE_SUFFIXES, extract_more_routes, volt_routes, yesod_routes, zotonic_routes
-from aletheore.text_routes import (extract_cpp_routes, extract_dart_shelf, extract_groovy_ratpack, extract_alchemy_routes, extract_cutelyst_routes, extract_dotnet_attribute_routes, extract_frappe_routes, extract_kara_routes,
+from aletheore.text_routes import (extract_c_routes, extract_cpp_routes, extract_dart_shelf, extract_groovy_ratpack, extract_alchemy_routes, extract_cutelyst_routes, extract_dotnet_attribute_routes, extract_frappe_routes, extract_kara_routes,
                                    extract_nutz_routes, extract_xitrum_routes, extract_rapidoid_routes, extract_scala_dsl_routes,
                                    extract_webpy_routes, groovy_ratpack_mounts, webman_require_mounts)
 from aletheore.scanner.graph import (
@@ -172,7 +174,10 @@ def _resolve_router_definition_file(
 
 
 def _collect_fastapi_include_prefixes(
-    root: Node, source: bytes, repo_path: Path, path: Path, source_roots: list[Path]
+    root: Node, source: bytes, repo_path: Path, path: Path, source_roots: list[Path],
+    mount_edges: list | None = None, router_constructors: dict | None = None,
+    settings_defaults: dict | None = None,
+    dynamic_mounts: set | None = None,
 ) -> dict[tuple[str, str], list[str]]:
     prefixes: dict[tuple[str, str], list[str]] = {}
     for n in _walk_tree(root):
@@ -191,9 +196,8 @@ def _collect_fastapi_include_prefixes(
         router_arg = positional[0]
         if router_arg.type == "identifier":
             router = source[router_arg.start_byte:router_arg.end_byte].decode(errors="replace")
-            defining_file: str | None = _resolve_router_definition_file(
-                root, source, router, repo_path, path, source_roots
-            )
+            binding = _resolve_import_binding_with_name(root, source, router, repo_path, path, source_roots)
+            defining_file, router = binding if binding is not None else (_rel(repo_path, path), router)
         elif router_arg.type == "attribute":
             # include_router(users.router, prefix="/users") - the exact
             # namespacing pattern this whole feature exists to disambiguate
@@ -244,14 +248,111 @@ def _collect_fastapi_include_prefixes(
             prefix_text = ""
         else:
             value = prefix_arg.child_by_field_name("value")
-            if value is None or value.type != "string":
+            is_dynamic = value is None or value.type != 'string' or any(child.type == 'interpolation' for child in value.named_children)
+            if is_dynamic and dynamic_mounts is not None:
+                dynamic_mounts.add((defining_file, router))
+            if value is not None and value.type == 'attribute' and settings_defaults is not None:
+                field = value.child_by_field_name('attribute')
+                field_name = source[field.start_byte:field.end_byte].decode(errors='replace') if field else ''
+                prefix_text = settings_defaults.get(field_name)
+                if prefix_text is None:
+                    continue
+            elif is_dynamic:
                 # prefix= given but not a literal string (a variable,
                 # f-string, ...) - can't resolve it statically, so skip only
                 # this mount rather than guessing at its value.
                 continue
-            prefix_text = _string_literal_text(value, source)
+            else:
+                prefix_text = _string_literal_text(value, source)
         prefixes.setdefault((defining_file, router), []).append(prefix_text)
+        if mount_edges is not None:
+            receiver = function.child_by_field_name('object')
+            receiver_name = source[receiver.start_byte:receiver.end_byte].decode(errors='replace') if receiver is not None and receiver.type == 'identifier' else None
+            parent = (_rel(repo_path, path), receiver_name)
+            mount_edges.append(((defining_file, router), parent if parent in (router_constructors or {}) else None, prefix_text))
     return prefixes
+
+
+def _settings_path_defaults(root: Node, source: bytes) -> list[tuple[str, str]]:
+    """Collect literal path defaults on settings classes as possible, not effective, values."""
+    found = []
+    for cls in _walk_tree(root):
+        if cls.type != 'class_definition':
+            continue
+        name, body = cls.child_by_field_name('name'), cls.child_by_field_name('body')
+        if name is None or body is None or not source[name.start_byte:name.end_byte].decode(errors='replace').endswith(('Settings', 'Config')):
+            continue
+        for statement in body.named_children:
+            if statement.type != 'expression_statement' or not statement.named_children:
+                continue
+            assignment = statement.named_children[0]
+            if assignment.type != 'assignment':
+                continue
+            key, value = assignment.child_by_field_name('left'), assignment.child_by_field_name('right')
+            if key is None or key.type != 'identifier' or value is None or value.type != 'string':
+                continue
+            literal = _string_literal_text(value, source)
+            if literal.startswith('/') and not literal.startswith('//') and '?' not in literal and '#' not in literal and '{' not in literal:
+                found.append((source[key.start_byte:key.end_byte].decode(errors='replace'), literal))
+    return found
+
+
+def _fastapi_router_constructors(root: Node, source: bytes, rel_path: str) -> dict:
+    """Literal APIRouter constructor prefixes used when composing nested mounts."""
+    result = {}
+    for node in _walk_tree(root):
+        if node.type != 'assignment':
+            continue
+        ancestor = node.parent
+        while ancestor is not None and ancestor.type not in {'function_definition', 'class_definition', 'module'}:
+            ancestor = ancestor.parent
+        if ancestor is None or ancestor.type != 'module':
+            continue
+        name, value = node.child_by_field_name('left'), node.child_by_field_name('right')
+        if name is None or name.type != 'identifier' or value is None or value.type != 'call':
+            continue
+        function = value.child_by_field_name('function')
+        if function is None or source[function.start_byte:function.end_byte].decode(errors='replace').split('.')[-1] != 'APIRouter':
+            continue
+        args = value.child_by_field_name('arguments')
+        prefix = ''
+        for arg in args.named_children if args else []:
+            if arg.type == 'keyword_argument':
+                key, val = arg.child_by_field_name('name'), arg.child_by_field_name('value')
+                if key and source[key.start_byte:key.end_byte] == b'prefix':
+                    prefix = _string_literal_text(val, source) if val is not None and val.type == 'string' else None
+        if prefix is not None:
+            result[(rel_path, source[name.start_byte:name.end_byte].decode(errors='replace'))] = prefix
+    return result
+
+
+def _compose_fastapi_mounts(edges: list, constructors: dict) -> dict:
+    """Compose literal router chains with a bounded traversal; preserve multiple mounts."""
+    incoming = {}
+    for child, parent, prefix in edges:
+        incoming.setdefault(child, []).append((parent, prefix))
+    result = {}
+    for child in incoming:
+        paths, pending = [], [(child, '', frozenset())]
+        while pending and len(paths) < 1024:
+            current, suffix, seen = pending.pop()
+            if current in seen or len(seen) >= 32:
+                continue
+            mounts = incoming.get(current)
+            if not mounts:
+                paths.append(suffix)
+                continue
+            for parent, prefix in mounts:
+                combined = '/' + '/'.join(part.strip('/') for part in (prefix, suffix) if part.strip('/')) if prefix or suffix else ''
+                if parent is None:
+                    paths.append(combined)
+                else:
+                    parent_prefix = constructors.get(parent, '')
+                    combined = '/' + '/'.join(part.strip('/') for part in (parent_prefix, combined) if part.strip('/')) if parent_prefix or combined else ''
+                    pending.append((parent, combined, seen | {current}))
+        if paths:
+            result[child] = list(dict.fromkeys(paths))
+    return result
 
 
 def _walk_tree(root: Node):
@@ -729,6 +830,7 @@ def _extract_flask_fastapi_routes(
     flask_blueprint_prefixes: dict[tuple[str, str], list[str]] | None = None,
     flask_unresolved_blueprints: set[tuple[str, str]] | None = None,
     flask_key_for=None,
+    uncertain_router_keys: set | None = None,
 ) -> list[dict]:
     entries: list[dict] = []
 
@@ -898,6 +1000,9 @@ def _extract_flask_fastapi_routes(
                 is_blueprint = bool(flask_blueprint_prefixes) and blueprint_key in flask_blueprint_prefixes
                 bp_unresolved = is_blueprint and blueprint_key in (flask_unresolved_blueprints or set())
                 bp_note = "blueprint url_prefix is not a string literal; the real path is unknown" if bp_unresolved else None
+                uncertain_mount = not is_blueprint and (rel_path, router_name) in (uncertain_router_keys or set())
+                if uncertain_mount:
+                    bp_note = 'router mount prefix is dynamic; this path may be incomplete'
                 if is_blueprint:
                     # Flask's own rules, resolved across files (see flask_blueprints): the full prefixes this
                     # blueprint is reachable at replace the FastAPI-style constructor + mount composition.
@@ -945,6 +1050,7 @@ def _extract_flask_fastapi_routes(
                                     "handler": handler,
                                     "unresolved": bp_unresolved,
                                     "note": bp_note,
+                                    **({'confidence': 'inferred'} if uncertain_mount else {}),
                                 }
                             )
                 elif attribute_name in _ROUTE_VERB_METHODS:
@@ -959,6 +1065,7 @@ def _extract_flask_fastapi_routes(
                                 "handler": handler,
                                 "unresolved": bp_unresolved,
                                 "note": bp_note,
+                                **({'confidence': 'inferred'} if uncertain_mount else {}),
                             }
                         )
     return entries
@@ -1145,7 +1252,7 @@ def _is_nextjs_project(repo_path: Path, prefix: str) -> bool:
 
 def _strip_js_comments(text: str) -> str:
     """The text with `//` and `/* */` comments blanked (same length, newlines kept)."""
-    return re.sub(r"//[^\n]*|/\*.*?\*/", lambda m: re.sub(r"[^\n]", " ", m.group(0)), text, flags=re.S)
+    return re.sub(r"//[^\n]*|/\*.*?(?:\*/|\Z)", lambda m: re.sub(r"[^\n]", " ", m.group(0)), text, flags=re.S)
 
 
 def _js_http_exports(text: str) -> dict[str, int]:
@@ -3371,6 +3478,15 @@ def _extract_spring_boot_routes(root: Node, source: bytes, rel_path: str) -> lis
     for n in _walk_tree(root):
         if n.type != "method_declaration":
             continue
+        parent = n.parent
+        while parent is not None and parent.type not in {'class_declaration', 'interface_declaration'}:
+            parent = parent.parent
+        if parent is not None and parent.type == 'interface_declaration' and any(
+            (ann.child_by_field_name('name') is not None and
+             source[ann.child_by_field_name('name').start_byte:ann.child_by_field_name('name').end_byte].decode(errors='replace').split('.')[-1] == 'FeignClient')
+            for ann in _spring_annotations(parent)
+        ):
+            continue  # outgoing declarative client, not a registered server controller
         name_node = n.child_by_field_name("name")
         handler = "unknown"
         if name_node is not None:
@@ -3932,7 +4048,7 @@ _MICRONAUT_PLACEHOLDER = re.compile(r"\$\{[^}:]*:([^}]*)\}")
 
 def _micronaut_blank_comments(text: str) -> str:
     """The text with `//`, `/* */` and KDoc/Javadoc comments blanked (same length, newlines kept)."""
-    return re.sub(r"//[^\n]*|/\*.*?\*/", lambda m: re.sub(r"[^\n]", " ", m.group(0)), text, flags=re.S)
+    return re.sub(r"//[^\n]*|/\*.*?(?:\*/|\Z)", lambda m: re.sub(r"[^\n]", " ", m.group(0)), text, flags=re.S)
 
 
 def _micronaut_paths(args: str | None) -> list[str]:
@@ -4275,6 +4391,8 @@ def _rails_path_and_to(
     for arg in args.named_children:
         if arg.type == "string" and path is None:
             path = _ruby_string_content(arg, source)
+        elif arg.type == "simple_symbol" and path is None:
+            path = source[arg.start_byte : arg.end_byte].decode(errors="replace").lstrip(":")
         elif arg.type == "pair":
             key = arg.child_by_field_name("key")
             value = arg.child_by_field_name("value")
@@ -6195,7 +6313,7 @@ def _nest_global_prefix(source_paths: list[Path]) -> str:
         if path.suffix == ".ts":
             data = read_bytes_or_none(path)
             if data is not None and b"setGlobalPrefix" in data:
-                code = re.sub(r"/\*.*?\*/|//[^\n]*", " ", data.decode(errors="ignore"), flags=re.S)  # not from a comment
+                code = re.sub(r"/\*.*?(?:\*/|\Z)|//[^\n]*", " ", data.decode(errors="ignore"), flags=re.S)  # not from a comment
                 found |= set(_NEST_GLOBAL_PREFIX.findall(code))
     return next(iter(found)).strip("/") if len(found) == 1 else ""
 
@@ -6223,6 +6341,161 @@ def _flag_loco_app_prefixes(endpoints: list[dict], repo_path: Path, source_paths
         if entry.get("framework") == "loco" and not entry.get("unresolved") and crate_of(repo_path / entry["file"]) in crates:
             entry["unresolved"] = True
             entry["note"] = "the application mounts its routes under a prefix (AppRoutes ... .prefix) the rule does not follow; the path may be incomplete"
+
+
+def _rails_drawn_routes(repo_path: Path, source_paths: list[Path], parser: Parser) -> tuple[list[dict], bool, list[dict]]:
+    """Resolve literal Rails draw(:name) route files inside the same config directory.
+
+    Each inclusion carries the enclosing namespace/scope into the drawn file.
+    Only already-visible repository files are read, and cycles are stopped.
+    """
+    visible = {str(path): path for path in source_paths}
+    roots = [path for path in source_paths if path.suffix == ".rb" and path.name == "routes.rb" and path.parent.name == "config"]
+    result = []
+    unresolved = []
+    parsed = {}
+    visits = 0
+    truncated = False
+    for root_path in roots:
+        config = root_path.parent
+        queue = [(root_path, [], [], frozenset())]
+        while queue and len(result) < MAX_ENDPOINTS:
+            visits += 1
+            if visits > 5000:
+                truncated = True
+                break
+            path, url_prefix, module_prefix, ancestors = queue.pop()
+            if str(path) in ancestors:
+                unresolved.append({"file": _rel(repo_path, path), "line": 1, "reason": "cyclic route include"})
+                continue
+            if str(path) not in parsed:
+                source = read_bytes_or_none(path)
+                if source is None:
+                    unresolved.append({"file": _rel(repo_path, path), "line": 1, "reason": "unreadable route file"})
+                    continue
+                parsed[str(path)] = (source, parser.parse(source).root_node)
+            source, root = parsed[str(path)]
+            if path != root_path:
+                rel = _rel(repo_path, path)
+                for entry in _extract_rails_routes(root, source, rel):
+                    entry = dict(entry)
+                    if url_prefix and entry.get("path"):
+                        entry["path"] = _apply_rails_url_prefix(entry["path"], url_prefix)
+                    if module_prefix and entry.get("handler"):
+                        entry["handler"] = _apply_rails_module_prefix(entry["handler"], module_prefix)
+                    entry["note"] = (entry.get("note") + "; " if entry.get("note") else "") + "included by Rails draw"
+                    result.append(entry)
+            for node in _walk_tree(root):
+                if node.type != "call" or _rails_call_head(node, source) != "draw":
+                    continue
+                # Rails.application.routes.draw is the outer DSL, not an include.
+                if node.child_by_field_name("receiver") is not None:
+                    continue
+                args = node.child_by_field_name("arguments")
+                first = args.named_children[0] if args is not None and args.named_children else None
+                name = _rails_symbol_text(first, source)
+                if first is not None and first.type == "string" and any(c.type == "interpolation" for c in first.named_children):
+                    name = None
+                if not name or not re.fullmatch(r"[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*", name):
+                    unresolved.append({"file": _rel(repo_path, path), "line": node.start_point.row + 1,
+                                       "reason": "dynamic or unsupported route include"})
+                    continue
+                target = config / "routes" / (name + ".rb")
+                if str(target) not in visible:
+                    unresolved.append({"file": _rel(repo_path, path), "line": node.start_point.row + 1,
+                                       "reason": "route include not present or not visible"})
+                    continue
+                queue.append((visible[str(target)], [*url_prefix, *_rails_enclosing_url_prefix(node, source)],
+                              [*module_prefix, *_rails_enclosing_module_prefix(node, source)], ancestors | {str(path)}))
+        if queue:
+            truncated = True
+        if truncated:
+            break
+    return result, truncated, sorted(unresolved, key=lambda item: (item["file"], item["line"], item["reason"]))
+
+
+def _axum_nested_router_candidates(repo_path: Path, source_paths: list[Path], parser: Parser, endpoints: list[dict]) -> list[dict]:
+    """Associate `.nest(prefix, Type::builder())` with a unique local impl method."""
+    definitions, mounts = {}, []
+    for path in source_paths:
+        if path.suffix != '.rs':
+            continue
+        source = read_bytes_or_none(path)
+        if not source or (b'.nest' not in source and not (b'impl' in source and b'.route' in source)):
+            continue
+        root = parser.parse(source).root_node
+        rel = _rel(repo_path, path)
+        for node in _walk_tree(root):
+            if node.type == 'impl_item':
+                typ = node.child_by_field_name('type')
+                body = node.child_by_field_name('body')
+                if typ is None or body is None or typ.type != 'type_identifier':
+                    continue
+                type_name = source[typ.start_byte:typ.end_byte].decode(errors='replace')
+                for method in body.named_children:
+                    name = method.child_by_field_name('name') if method.type == 'function_item' else None
+                    if name:
+                        key = (type_name, source[name.start_byte:name.end_byte].decode(errors='replace'))
+                        definitions.setdefault(key, []).append((rel, method.start_point.row + 1, method.end_point.row + 1))
+            elif node.type == 'call_expression':
+                fn, args = node.child_by_field_name('function'), node.child_by_field_name('arguments')
+                field = fn.child_by_field_name('field') if fn and fn.type == 'field_expression' else None
+                values = args.named_children if args else []
+                if not field or source[field.start_byte:field.end_byte] != b'nest' or len(values) < 2 or values[0].type != 'string_literal' or values[1].type != 'call_expression':
+                    continue
+                target = values[1].child_by_field_name('function')
+                text = source[target.start_byte:target.end_byte].decode(errors='replace') if target else ''
+                match = re.fullmatch(r'([A-Za-z_]\w*)::([A-Za-z_]\w*)', text)
+                if match:
+                    mounts.append(((match.group(1), match.group(2)), _rust_string_literal_text(values[0], source)))
+    by_file = {}
+    for endpoint in endpoints:
+        if endpoint.get('framework') == 'axum' and not endpoint.get('unresolved'):
+            by_file.setdefault(endpoint['file'], []).append(endpoint)
+    candidates = []
+    seen = set()
+    for key, prefix in mounts:
+        targets = definitions.get(key, [])
+        if len(targets) != 1 or not prefix.startswith('/'):
+            continue
+        file, start, end = targets[0]
+        for endpoint in by_file.get(file, []):
+            if not start <= endpoint['line'] <= end:
+                continue
+            full = prefix.rstrip('/') + '/' + endpoint['path'].lstrip('/')
+            identity = (file, endpoint['line'], endpoint['method'], full)
+            if identity not in seen:
+                seen.add(identity)
+                candidates.append({**endpoint, 'path': full, 'confidence': 'inferred',
+                                   'note': 'router mount inferred from a matching builder; module identity and runtime configuration are not verified'})
+    return candidates
+
+
+def _aspnet_convention_prefix_candidates(source_paths: list[Path]) -> set[str]:
+    """Find literal defaults passed to a controller route-prefix convention.
+
+    Registration and class semantics are approximated; callers must label
+    the resulting routes inferred, including for literal constructor inputs.
+    """
+    sources = []
+    classes = set()
+    for path in source_paths:
+        if path.suffix != '.cs':
+            continue
+        data = read_bytes_or_none(path)
+        if not data:
+            continue
+        text = data.decode('utf-8', 'replace')
+        if 'IApplicationModelConvention' in text and 'CombineAttributeRouteModel' in text:
+            classes.update(re.findall(r'\bclass\s+(\w+)', text))
+        if 'Conventions' in text and 'new ' in text:
+            sources.append(text)
+    prefixes = set()
+    for name in classes:
+        pattern = re.compile(r'\bnew\s+' + re.escape(name) + r'\s*\(\s*(?:[^();]{0,300}?\?\?\s*)?"(/?[A-Za-z0-9_/-]+)"\s*\)')
+        for text in sources:
+            prefixes.update('/' + m.group(1).strip('/') for m in pattern.finditer(text))
+    return prefixes
 
 
 def map_api_endpoints(
@@ -6280,16 +6553,34 @@ def map_api_endpoints(
         gin_registration_prefixes = _gin_registration_prefixes(go_trees)
     nest_global_prefix = _nest_global_prefix(source_paths)
     cross_file_router_mounts: dict[tuple[str, str], list[str]] = {}
+    fastapi_edges: list = []
+    fastapi_constructors: dict = {}
+    dynamic_mounts: set = set()
+    settings_paths: dict[str, set[str]] = {}
     flask_facts: list[dict] = []
+    python_trees = []
     for path in source_paths:
         if path.suffix != ".py":
             continue
         source = read_bytes_or_none(path)
         if source is None:
             continue
+        # This pass only gathers router mounts, router constructors, settings
+        # defaults and blueprint registrations. The main pass still parses
+        # every supported source file for route declarations. Avoid holding
+        # syntax trees for unrelated Python modules throughout the scan.
+        if not (b'include_router' in source or b'APIRouter' in source or b'lueprint' in source
+                or b'add_url_rule' in source or (b'class' in source and (b'Settings' in source or b'Config' in source))):
+            continue
         tree = parsers["py"].parse(source)
+        python_trees.append((path, source, tree))
+        fastapi_constructors.update(_fastapi_router_constructors(tree.root_node, source, _rel(repo_path, path)))
+        for name, value in _settings_path_defaults(tree.root_node, source):
+            settings_paths.setdefault(name, set()).add(value)
+    for path, source, tree in python_trees:
         collected = _collect_fastapi_include_prefixes(
-            tree.root_node, source, repo_path, path, python_source_roots
+            tree.root_node, source, repo_path, path, python_source_roots, fastapi_edges, fastapi_constructors,
+            dynamic_mounts=dynamic_mounts,
         )
         for key, prefixes in collected.items():
             cross_file_router_mounts.setdefault(key, []).extend(prefixes)
@@ -6300,6 +6591,25 @@ def map_api_endpoints(
                     _r, _s, name, repo_path, _p, python_source_roots
                 ),
             ))
+    cross_file_router_mounts.update(_compose_fastapi_mounts(fastapi_edges, fastapi_constructors))
+    children = {}
+    for child, parent, _prefix in fastapi_edges:
+        if parent is not None:
+            children.setdefault(parent, set()).add(child)
+    pending = list(dynamic_mounts)
+    while pending:
+        for child in children.get(pending.pop(), ()):
+            if child not in dynamic_mounts:
+                dynamic_mounts.add(child)
+                pending.append(child)
+    default_candidates = {name: next(iter(values)) for name, values in settings_paths.items() if len(values) == 1}
+    candidate_edges: list = []
+    if default_candidates:
+        for path, source, tree in python_trees:
+            _collect_fastapi_include_prefixes(tree.root_node, source, repo_path, path, python_source_roots,
+                                              candidate_edges, fastapi_constructors, default_candidates)
+    candidate_mounts = _compose_fastapi_mounts(candidate_edges, fastapi_constructors)
+    candidate_files = {file for file, _ in candidate_mounts}
     flask_prefixes, flask_unresolved = _fb.effective_prefixes(flask_facts)
 
     # A router-defining file's composed endpoint paths depend on every
@@ -6316,6 +6626,13 @@ def map_api_endpoints(
     # correctness that doesn't depend on tracking which mounting file
     # changed - see docs/audits/Claude_Audit.md finding 20.
     cross_file_mount_defining_files = {defining_file for defining_file, _router in cross_file_router_mounts}
+    # A mount may have been removed altogether since the last scan. Its
+    # target then disappears from the current mount graph, but cached routes
+    # for that router still contain the old prefix. Recompute every known
+    # router definition, including currently unmounted ones.
+    cross_file_mount_defining_files |= {file for file, _ in fastapi_constructors}
+    cross_file_mount_defining_files |= candidate_files
+    cross_file_mount_defining_files |= {file for file, _ in dynamic_mounts}
     # Django includes are composed across files below, so a cached (already composed) urls.py entry must not be reused
     cross_file_mount_defining_files |= {_rel(repo_path, path) for path in source_paths if path.name == "urls.py"}
     # a blueprint's routes depend on registrations in other files too (url_prefix, nesting, factories)
@@ -6364,7 +6681,7 @@ def map_api_endpoints(
             continue
         jaxrs_repo = True
         cross_file_mount_defining_files.add(_rel(repo_path, path))
-        uncommented = re.sub(r"/\*.*?\*/|//[^\n]*", " ", jaxrs_source.decode(errors="replace"), flags=re.S)
+        uncommented = re.sub(r"/\*.*?(?:\*/|\Z)|//[^\n]*", " ", jaxrs_source.decode(errors="replace"), flags=re.S)
         jaxrs_application_paths.update(_JAXRS_APPLICATION_PATH.findall(uncommented))
     jaxrs_application_path = next(iter(jaxrs_application_paths)) if len(jaxrs_application_paths) == 1 else ""
     jaxrs_constants: dict[str, str] = {}
@@ -6468,9 +6785,25 @@ def map_api_endpoints(
 
     # an Express router's paths depend on `use(...)` mounts in other files, so its file is never reused from cache
     cross_file_mount_defining_files |= {file for file, _name in express_prefixes}
+    # Rails drawn route files depend on other files' include graph and scopes.
+    # Never reuse their per-file endpoint cache independently.
+    cross_file_mount_defining_files |= {
+        _rel(repo_path, path) for path in source_paths
+        if path.suffix == ".rb" and (path.name == "routes.rb" and path.parent.name == "config"
+            or "config/routes/" in _rel(repo_path, path))
+    }
     nuxt_project_cache: dict[Path, bool] = {}
     thinkphp_multi_app_projects: dict[Path, bool] = {}
     hapi_repo = _repo_depends_on_hapi(repo_path)
+    contract_sources = {_rel(repo_path, path): path for path in source_paths if path.suffix.lower() in {'.json', '.jsonc', '.yaml', '.yml'}}
+    contract_documents = {}
+
+    def load_contract_reference(rel):
+        if rel not in contract_documents:
+            path = contract_sources.get(rel)
+            source = read_bytes_or_none(path) if path is not None else None
+            contract_documents[rel] = parse_contract_document(source.decode(errors='replace'), rel) if source is not None else None
+        return contract_documents[rel]
 
     for path in source_paths:
         rel_path = _rel(repo_path, path)
@@ -6479,6 +6812,9 @@ def map_api_endpoints(
             unchanged_endpoints is not None
             and rel_path in unchanged_endpoints
             and rel_path not in cross_file_mount_defining_files
+            and not is_contract_file(path.name)
+            and not is_pact_file(rel_path)
+            and path.suffix.lower() not in {".proto", ".graphql", ".graphqls", ".gql"}
             # a SvelteKit or Nuxt route also depends on package.json, which the file's own hash does not cover
             and not _SVELTEKIT_SERVER.search(rel_path)
             and not _NUXT_SERVER.search(rel_path)
@@ -6507,13 +6843,23 @@ def map_api_endpoints(
                 bound = _resolve_import_binding_with_name(_r, _s, name, repo_path, _p, python_source_roots)
                 return bound if bound and bound in flask_prefixes else (_rel_path, name)
 
-            endpoints.extend(
-                _extract_flask_fastapi_routes(
+            extracted_routes = _extract_flask_fastapi_routes(
                     tree.root_node, source, rel_path, cross_file_router_mounts,
                     flask_blueprint_prefixes=flask_prefixes, flask_unresolved_blueprints=flask_unresolved,
                     flask_key_for=flask_key_for if flask_prefixes else None,
+                    uncertain_router_keys=dynamic_mounts,
                 )
-            )
+            endpoints.extend(extracted_routes)
+            if rel_path in candidate_files:
+                existing = {(e['method'], e['path'], e['line'], e['handler']) for e in extracted_routes}
+                for candidate in _extract_flask_fastapi_routes(tree.root_node, source, rel_path, candidate_mounts,
+                        flask_blueprint_prefixes=flask_prefixes, flask_unresolved_blueprints=flask_unresolved,
+                        flask_key_for=flask_key_for if flask_prefixes else None):
+                    key = (candidate['method'], candidate['path'], candidate['line'], candidate['handler'])
+                    if key not in existing:
+                        candidate['confidence'] = 'inferred'
+                        candidate['note'] = 'route prefix may come from a settings default; runtime configuration can differ'
+                        endpoints.append(candidate)
             if b"add_url_rule" in source:
                 endpoints.extend(_fb.extract_add_url_rules(
                     tree.root_node, source, rel_path, flask_prefixes, flask_unresolved, key_for=flask_key_for
@@ -6651,7 +6997,7 @@ def map_api_endpoints(
                 continue
             tree = parsers["rb"].parse(source)
             endpoints.extend(_extract_rails_routes(tree.root_node, source, rel_path))
-            if re.search(rb"^\s*client\s+[\"']/", source, re.M):  # Volt keeps its routes in the same file name
+            if re.search(rb"^[ \t]*client[ \t]+[\"']/", source, re.M):  # Volt keeps its routes in the same file name
                 endpoints.extend(volt_routes(source.decode(errors="replace"), rel_path))
         elif suffix == ".rb":
             source = read_bytes_or_none(path)
@@ -6722,10 +7068,18 @@ def map_api_endpoints(
                 for entry in found:
                     entry["framework"] = "revel"
             endpoints.extend(found)
+        elif suffix == ".c":
+            source = read_bytes_or_none(path)
+            if source is None:
+                continue
+            if any(marker in source for marker in (b"mg_set_request_handler", b"evhttp_set_cb", b"kore_route", b"onion_url_add", b"mg_http_match_uri", b"mg_match")):
+                endpoints.extend(extract_c_routes(source.decode(errors="replace"), rel_path))
         elif suffix in (".cpp", ".cc", ".cxx", ".hpp", ".h", ".hh", ".hxx"):
             source = read_bytes_or_none(path)
             if source is None:
                 continue
+            if any(marker in source for marker in (b"mg_set_request_handler", b"evhttp_set_cb", b"kore_route", b"onion_url_add", b"mg_http_match_uri", b"mg_match")):
+                endpoints.extend(extract_c_routes(source.decode(errors="replace"), rel_path))
             if any(marker in source for marker in (b"httplib", b"CROW_ROUTE", b"ENDPOINT", b"Pistache", b"Routes::", b"drogon", b"Drogon", b"wfrest", b"cinatra")):
                 endpoints.extend(extract_cpp_routes(source.decode(errors="replace"), rel_path))
             if b"C_ATTR" in source:
@@ -6739,7 +7093,34 @@ def map_api_endpoints(
             source = read_bytes_or_none(path)
             if source is None:
                 continue
-            endpoints.extend(extract_openapi_routes(source.decode(errors="replace"), rel_path))
+            endpoints.extend(extract_openapi_routes(source.decode(errors="replace"), rel_path, load_contract_reference))
+        elif is_pact_file(rel_path):
+            try:
+                if path.stat().st_size > 4_000_000:
+                    continue
+            except OSError:
+                continue
+            source = read_bytes_or_none(path)
+            if source is not None:
+                endpoints.extend(extract_pact_interactions(source.decode(errors="replace"), rel_path))
+        elif suffix.lower() in {".graphql", ".graphqls", ".gql"}:
+            try:
+                if path.stat().st_size > 4_000_000:
+                    continue
+            except OSError:
+                continue
+            source = read_bytes_or_none(path)
+            if source is not None and len(source) <= 4_000_000:
+                endpoints.extend(extract_graphql_operations(source.decode(errors="replace"), rel_path))
+        elif suffix.lower() == ".proto":
+            try:
+                if path.stat().st_size > 4_000_000:
+                    continue
+            except OSError:
+                continue
+            source = read_bytes_or_none(path)
+            if source is not None and len(source) <= 4_000_000:
+                endpoints.extend(extract_proto_rpc_operations(source.decode(errors="replace"), rel_path))
         elif (path.name == "routes" and path.parent.name == "config") or suffix == ".yesodroutes":
             source = read_bytes_or_none(path)
             if source is None:
@@ -6804,6 +7185,9 @@ def map_api_endpoints(
             if b"io.javalin" in source:
                 endpoints.extend(_extract_javalin_routes(tree.root_node, source, rel_path, is_kotlin=True))
 
+    drawn_routes, drawn_truncated, unresolved_route_includes = _rails_drawn_routes(repo_path, source_paths, parsers["rb"])
+    endpoints.extend(drawn_routes)
+
     if any(e.get("framework") == "django" for e in endpoints):
         py_trees = []
         for path in source_paths:
@@ -6819,6 +7203,41 @@ def map_api_endpoints(
     if any(e.get("framework") == "loco" for e in endpoints):
         _flag_loco_app_prefixes(endpoints, repo_path, source_paths)
 
-    if len(endpoints) > MAX_ENDPOINTS:  # a generated or minified route table must not bloat every evidence file
-        return {"checked": True, "endpoints": endpoints[:MAX_ENDPOINTS], "truncated": True, "total": len(endpoints)}
-    return {"checked": True, "endpoints": endpoints}
+    axum_note = 'router mount inferred from a matching builder; module identity and runtime configuration are not verified'
+    endpoints = [e for e in endpoints if e.get('note') != axum_note]
+    if any(e.get('framework') == 'axum' for e in endpoints):
+        endpoints.extend(_axum_nested_router_candidates(repo_path, source_paths, parsers['rs'], endpoints))
+    convention_note = 'controller route prefix inferred from a convention default; configuration and project scope may differ'
+    # Cached entries can include prior inferred prefixes; rebuild them from
+    # current registrations so removed or changed defaults do not persist.
+    endpoints = [e for e in endpoints if e.get('note') != convention_note]
+    if any(e.get('framework') == 'aspnet_attribute' for e in endpoints):
+        prefixes = _aspnet_convention_prefix_candidates(source_paths)
+        candidates = []
+        for endpoint in endpoints:
+            if endpoint.get('framework') != 'aspnet_attribute' or endpoint.get('unresolved'):
+                continue
+            for prefix in sorted(prefixes):
+                candidates.append({**endpoint, 'path': prefix + '/' + endpoint['path'].lstrip('/'),
+                                   'confidence': 'inferred',
+                                   'note': convention_note})
+        endpoints.extend(candidates)
+
+    from aletheore.openapi_drift import compare_contract_routes
+    if len(endpoints) > MAX_ENDPOINTS or drawn_truncated:
+        result = {"checked": True, "endpoints": endpoints[:MAX_ENDPOINTS], "truncated": True, "total": len(endpoints)}
+        contract_drift = compare_contract_routes(endpoints, truncated=True)
+        if contract_drift.get("contract_files"):
+            result["contract_drift"] = contract_drift
+        if drawn_truncated:
+            result["total_is_lower_bound"] = True
+        if unresolved_route_includes:
+            result["unresolved_includes"] = unresolved_route_includes
+        return result
+    result = {"checked": True, "endpoints": endpoints}
+    contract_drift = compare_contract_routes(endpoints)
+    if contract_drift.get("contract_files"):
+        result["contract_drift"] = contract_drift
+    if unresolved_route_includes:
+        result["unresolved_includes"] = unresolved_route_includes
+    return result

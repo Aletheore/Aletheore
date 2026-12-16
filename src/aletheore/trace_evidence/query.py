@@ -109,6 +109,10 @@ def find_observed(stored: dict | None, evidence: dict, target: str | None) -> di
     stale = _stale(stored, endpoints)
     if not target or not target.strip():
         rows = [_endpoint_row(e, lookup.hit(e)) for e in endpoints]
+        all_exceptions = stored.get("exception_events") or {"total_events": 0, "groups": []}
+        exception_groups = all_exceptions.get("groups") or []
+        exception_summary = {**all_exceptions, "groups": exception_groups[:_LIMIT],
+                             "truncated": bool(all_exceptions.get("truncated") or len(exception_groups) > _LIMIT)}
         seen = sorted((r for r in rows if r["observed"]), key=lambda r: -r["spans"])
         unseen = [r for r in rows if not r["observed"]]
         return {
@@ -121,8 +125,13 @@ def find_observed(stored: dict | None, evidence: dict, target: str | None) -> di
             "observed_endpoints": seen[:_LIMIT],
             "not_observed_endpoints": unseen[:_LIMIT],
             "observed_symbols": stored.get("symbols", [])[:_LIMIT],
+            "observed_call_edges": stored.get("observed_call_edges", [])[:_LIMIT],
+            "observed_call_coverage": stored.get("observed_call_coverage", {}),
+            "exception_events": exception_summary,
             "stale_in_traces": stale[:_LIMIT],
-            "truncated": len(seen) > _LIMIT or len(unseen) > _LIMIT or len(stored.get("symbols", [])) > _LIMIT,
+            "truncated": (len(seen) > _LIMIT or len(unseen) > _LIMIT or len(stored.get("symbols", [])) > _LIMIT
+                          or len(stored.get("observed_call_edges", [])) > _LIMIT
+                          or len((stored.get("exception_events") or {}).get("groups", [])) > _LIMIT),
         }
     method, text = _split_target(target)
     if text.startswith("/") or method:
@@ -141,8 +150,14 @@ def find_observed(stored: dict | None, evidence: dict, target: str | None) -> di
         if not found:
             raise ObservedTargetError(
                 f"no endpoint in the evidence matches {target!r}; `aletheore query endpoints` lists them")
+        paths = {(e.get("method"), e.get("path"), e.get("file")) for e in found}
+        exceptions = (stored.get("exception_events") or {}).get("groups", [])
         return {**_header(stored), "target": target, "kind": "endpoint",
-                "matches": [_endpoint_row(e, lookup.hit(e)) for e in found[:_LIMIT]]}
+                "matches": [_endpoint_row(e, lookup.hit(e)) for e in found[:_LIMIT]],
+                "exception_events": [row for row in exceptions if any(
+                    row.get("endpoint") and row["endpoint"].get("method") == method
+                    and row["endpoint"].get("path") == path and row["endpoint"].get("file") == file
+                    for method, path, file in paths)][: _LIMIT]}
     file, sep, name = text.rpartition(":")
     if not sep:
         file, name = "", text
@@ -161,7 +176,15 @@ def find_observed(stored: dict | None, evidence: dict, target: str | None) -> di
     for d in defined or [{"file": h["file"], "name": h["name"], "line": h["line"]} for h in hits]:
         h = seen.get((d["file"], d["name"]))
         rows.append({**d, "observed": h is not None, "spans": h["spans"] if h else 0, **({"via": h["via"]} if h else {})})
-    return {**_header(stored), "target": target, "kind": "symbol", "matches": rows[:_LIMIT]}
+    symbols = {(row["file"], row["name"]) for row in rows}
+    related_calls = [edge for edge in stored.get("observed_call_edges", [])
+                     if (edge.get("from", {}).get("file"), edge.get("from", {}).get("symbol")) in symbols
+                     or (edge.get("to", {}).get("file"), edge.get("to", {}).get("symbol")) in symbols]
+    related_exceptions = [row for row in (stored.get("exception_events") or {}).get("groups", [])
+                          if (row.get("symbol") or {}).get("file") and
+                          ((row.get("symbol") or {}).get("file"), (row.get("symbol") or {}).get("symbol")) in symbols]
+    return {**_header(stored), "target": target, "kind": "symbol", "matches": rows[:_LIMIT],
+            "observed_call_edges": related_calls[:_LIMIT], "exception_events": related_exceptions[:_LIMIT]}
 
 
 def traffic_for_endpoint(stored: dict | None, evidence: dict, evidence_path: str | None) -> dict | None:

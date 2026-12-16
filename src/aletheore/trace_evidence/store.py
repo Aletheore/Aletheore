@@ -18,8 +18,8 @@ SCHEMA_VERSION = 1
 FILE_NAME = "otel-traces.json"
 
 FORMAT = {
-    "read": "OTLP traces as JSON (file exporter, one export per line or one document) or binary protobuf (one export per .pb/.binpb file); HTTP server spans; old and stable HTTP attribute names",
-    "not_read": "Jaeger, Zipkin, length-delimited protobuf streams; metrics and logs; non-HTTP server spans (gRPC, messaging)",
+    "read": "OTLP JSON or binary protobuf; HTTP server spans for endpoint mapping; parent-child spans for code-linked observed edges; exception event type names",
+    "not_read": "Jaeger, Zipkin, length-delimited protobuf streams; metrics and logs; non-HTTP server endpoint mapping (gRPC, messaging)",
 }
 
 
@@ -41,6 +41,8 @@ def _write(repo: Path, observations: dict, sources: list[str], read: dict) -> di
         **observations,
     }
     path = store_path(repo)
+    if path.parent.is_symlink() or path.is_symlink():
+        raise OSError("the .aletheore folder or the trace file is a link; refusing to write through it")
     path.parent.mkdir(parents=True, exist_ok=True)
     _atomic_write_text(path, json.dumps(doc, indent=1) + "\n")
     return doc

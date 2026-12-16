@@ -1,0 +1,257 @@
+# Intelligence expansion: what is possible for Aletheore
+
+Date: 2026-12-14. Originally a feasibility note; implementation status updated 2026-12-15. Source: a pasted idea list (five gaps, about 50 upstream repos).
+
+## How this was produced, and what is not verified
+
+Done: read the current Aletheore code on `origin/master` (modules, docstrings, existing specs), and pulled each upstream
+repo's licence, last push date and archived flag from the GitHub API on 2026-12-14.
+
+Not done: no upstream tool was installed or run. `codeql`, `joern`, `checkov` and `opa` are not on this machine (`semgrep`,
+`trivy`, `java` and `node` are). Capabilities of upstream tools below come from the pasted text and my background
+knowledge, not from running them. Licence-terms claims marked **(verify)** need a read of the actual terms before any
+product decision. The pasted text's claims about `code-graph-rag` were not checked.
+
+## The short answer
+
+- Two of the five gaps are **partly built already** (runtime, system/contracts). The paste does not know that.
+- The three missing ones differ a lot in cost: configuration/IaC is cheap and fits our "no second engine" rule; data-flow is
+  the highest value but the licence and cost picture is hard; intent is the most novel but least measurable.
+- Several suggested repos are poor fits: archived, copyleft, no licence, or a full platform where we need one output file.
+- Our own measurements say deeper context alone did not help (docs brief, repo map, context lookup, Repomix: flat on
+  precision), while verification and investigation did. So every item below is gated on a before/after number, and the
+  ones that **verify or contradict a claim** rank above the ones that **add more context**.
+
+## Where Aletheore already stands, per gap
+
+| Gap | What exists on master | What is missing |
+| --- | --- | --- |
+| 1. Runtime | `trace_evidence/` reads OTLP JSON and protobuf, maps HTTP server spans to endpoints and `code.*` attributes to symbols, stores `.aletheore/otel-traces.json`, `aletheore query observed`, `query_observed`-style lookups feed `change_impact`. `runtime_events.py` parses Sentry events. Stack-trace resolver planned (`docs/superpowers/plans/2026-12-11-runtime-ingestion.md`). | Non-HTTP spans (gRPC, messaging), exception span events, profiles, call-to-call observed edges (only endpoint and symbol hits today), reflective and injected edges. |
+| 2. Cross-service | `contract_routes.py` reads OpenAPI and Swagger files as endpoints, `endpoints.py` maps routes for about 12 frameworks, `call_edges/` covers 13 languages, SCIP import designed (`2026-12-14-scip-exact-edges-design.md`). | Client-side calls (a `fetch("/api/users/1")` joined to a backend route), AsyncAPI and any event or queue link, gRPC and GraphQL, Pact, service catalog and ownership across repos. |
+| 3. Data flow | Semgrep, Bandit, gosec, PMD, Bearer (opt-in), Joern (opt-in, one Go query), Trivy, SonarQube. Findings carry tool, rule, path, line. | A source-to-sink graph stored as evidence. Today a taint result is a finding, not a path you can query. |
+| 4. Config and infra | Trivy misconfiguration findings, Dockerfile and Kubernetes and Terraform file detection (`scanner/detect.py`), an `environment_variables` slot in the AIR schema. | Reading env var and flag use in code, joining it to deploy files, effective-versus-declared values, "what changes if this setting changes". |
+| 5. Intent | `git_intel/` (history, ownership, past fixes), CODEOWNERS use in `evidence_resolution.py`, docs reference checks (`docs_reference.py`). | ADRs, issue and PR links to code, "is this workaround still needed". |
+
+## Verdict per gap
+
+### 1. Runtime intelligence: extend, do not restart
+
+Feasible and mostly an extension of `trace_evidence/`.
+
+- **Do:** add the edge-kind split the paste proposes. We already refuse to guess, so `STATIC_CALLS` (call_edges) and
+  `OBSERVED_CALLS` (new, from parent-child spans that both carry `code.*`) must be stored as separate edge sources with the
+  same `source` field the SCIP design adds. Then `change_impact` can say "seen in traffic" without ever merging the two.
+- **Do:** carry OTLP span exception events (the plan already lists this as the follow-up).
+- **Maybe:** profiles. Pyroscope is AGPL-3.0 (we are AGPL too, so reading its output is fine, but we would not embed it).
+  Parca is Apache-2.0. Both give "which functions are hot", which links to symbols the same way spans do. Worth it only if
+  someone asks for performance questions; not now.
+- **Skip:** Collector, Operator, Beyla, Frida as things Aletheore ships. We ingest what the user's own telemetry already
+  produces. Auto-injecting instrumentation into someone's cluster is a different product with a trust problem (anti-goal in
+  the engineering-intelligence spec). Frida is licensed NOASSERTION by GitHub: no clear grant.
+- **Study, do not adopt:** `code-graph-rag` (MIT) for how it merges runtime and static edges. Read before designing; a
+  reference, not a dependency.
+- Rule kept from the paste, and already our policy: absence from traces never means dead code.
+
+### 2. Cross-language and cross-service: highest payoff per effort
+
+- **Frontend call to backend route (new, no upstream needed).** Extract string-literal URLs from `fetch`, `axios`, `requests`,
+  `http.Client` and similar with tree-sitter, normalise `/users/${id}` to `/users/{id}`, and join to the existing endpoint
+  list by method and path template. Mark every join `static-match` with the matched literal as evidence. This is what makes
+  "which frontend breaks if I change this route" answerable, and `change_impact` already has the endpoint side.
+- **OpenAPI as a join key, not just a route source.** `contract_routes.py` already reads the file. Add `operationId` and
+  request/response schemas, and compare contract to code ("contract says it, code does not register it", and the reverse).
+  A drift check like that is deterministic and verifiable.
+- **AsyncAPI, Kafka, RabbitMQ, Redis pub/sub.** Nothing exists. Start from code, not contracts: producers and consumers are
+  string topic names in `producer.send("orders")` and `@KafkaListener(topics=...)`. Contracts are rare; code is everywhere.
+  Medium effort, per-framework like endpoints.
+- **Pact.** Needs the user to already use it, and the Pact specification repo has had no push since 2024-04. Low priority.
+- **Backstage.** Read `catalog-info.yaml` if present (Apache-2.0 format, trivial YAML) to get owners and system names.
+  Do not embed Backstage. Multi-repo graphs need a multi-repo product decision first; flag it, do not build it yet.
+- **SCIP.** Already designed. SCIP for TypeScript is Apache-2.0. **scip-python has licence NOASSERTION**: the design already
+  holds it behind a licence check.
+- **Tree-sitter, ast-grep.** Tree-sitter is already the parser. ast-grep (MIT) is a convenience over it; not worth a second
+  pattern engine.
+
+### 3. Data-flow intelligence: highest value, hardest, decide the licence first
+
+- **CodeQL.** The query repo is MIT, but the CodeQL engine and CLI have separate terms that, as I understand them, restrict
+  use on private code and commercial services to GitHub's paid offering **(verify)**. Aletheore's paid layer is private and
+  hosted, so running CodeQL in the hosted product is likely off the table. A local, user-run opt-in that ingests a SARIF file
+  the user produced with their own licence is the only safe shape. That is also cheap: SARIF import covers CodeQL, Semgrep
+  Pro, Snyk and others in one parser.
+- **Joern (Apache-2.0, active).** Already wired as an opt-in scanner with one Go query. It is the legally clean engine for a
+  source-to-sink graph, but a CPG build is JVM startup plus real parse time, and its dataflow frontends vary in maturity per
+  language. A benchmark per language comes first.
+- **Semgrep taint mode.** Already installed and run. The paste says community cross-file taint is weak, which matches
+  my background knowledge. Intra-file taint rules we can write today at no new cost.
+- **Pysa (Pyre).** `facebook/pyre-check` is **archived** (last push 2026-06-26). Do not build on it.
+- **Infer (MIT, active), FlowDroid, PhASAR.** Java/C/C++/Android and LLVM specific, each a heavy toolchain. Park them.
+- **What to store.** A new evidence section of paths: `source -> [hops] -> sink`, each hop a symbol and line, with `tool` and
+  `confidence`. The scan already normalises findings to `{tool, rule_id, severity, path, line}`; extend, do not replace.
+- **Value test.** Does a stored path let our verifier drop false security findings? That ties to the security-scanning spec's
+  triage goal and is measurable on its benchmark.
+
+### 4. Configuration and infrastructure: cheap, on-brand, do early
+
+- **Env var and flag reads in code.** Tree-sitter extraction of `os.environ[...]`, `os.getenv`, `process.env.X`,
+  `System.getenv`, `viper.Get`, and of well-known flag SDK calls. Output: setting name to the symbol and line that reads
+  it. Deterministic, no new dependency, fits the "no second scanner" rule.
+- **Join to deploy files.** Parse `.env*`, `docker-compose.yml`, Kubernetes manifests, Helm values and GitHub Actions
+  workflows for the same names, tagged `declared`. This answers "what code reads this setting" and "which settings are read
+  but declared nowhere". Keep the paste's split: **declared, resolved, observed** are three different facts. We can only
+  produce `declared` from files.
+- **Checkov (Apache-2.0, active) and KICS (Apache-2.0, active).** Good as opt-in scanners that self-skip when absent, the
+  existing pattern. Trivy already covers a lot of the same ground, so the real question is the gap Trivy leaves. Measure on the
+  security-scan benchmark before adding either.
+- **Terraform.** Read `.tf` files with a tree-sitter or HCL parser for resource-to-resource references. Do not run
+  `terraform plan` (needs credentials and state).
+- **OPA / Conftest.** Rules like "service handles sensitive data and encryption is off" need the whole graph to exist first.
+  Premature. Revisit after config and data-flow evidence is stored.
+
+### 5. Intent intelligence: valuable and novel, measure early or drop
+
+- **Sources in order of reliability:** commit messages and PR descriptions linked by `git blame` (we have git history), then
+  ADR files (`docs/adr/*.md`, MADR headings), then issue links in those messages (`Fixes #142`). Pulling GitHub issues needs
+  the API and a token, which the local CLI does not have by default.
+- **Build:** link a symbol to the commits that last shaped it and to any ADR or issue those mention, each link marked
+  `explicit` (a reference in text) or `inferred`. The paste is right that a commit message is a claim, not proof.
+- **The hard part is "is this workaround still needed".** That needs a judgement about an external fact (the provider fixed
+  the limit). Without a model reading the linked issue it cannot be done, and an LLM claim here is exactly the confident
+  unverified finding we call an anti-goal. Ship the link graph first. Treat "stale workaround" as an experiment with a hand-made
+  test set, not a feature.
+- **Structurizr (the DSL repo path in the paste returned 404, so find the right repo first), adr-tools (licence NOASSERTION,
+  last push 2024-04).** Both are formats we can read ourselves; neither needs embedding. Architecture-as-code files are
+  rare in the repos we scan, so test how many real repos have one before building a comparison.
+- **Docusaurus, MkDocs.** Our `docs_reference.py` already checks docs against code. Extending it to versioned doc sites is
+  low value; skip.
+
+### Kotlin and Swift
+
+The paste is right that parsers alone are not the fix, and our own gap analysis agrees: the misses are type inference, with a
+unique-name fallback capped near 28% (Kotlin) and 14% (Swift). The practical routes are:
+
+- Kotlin: the compiler-grade route is the Kotlin Analysis API or `scip-java` on a Gradle build. Both run the user's build,
+  so local and opt-in only (same untrusted-build constraint as the SCIP design).
+- Swift: `sourcekit-lsp` needs a built index store, so again a local opt-in. SwiftSyntax gives syntax, not types, so it adds
+  little over tree-sitter.
+- Framework-specific wiring (Koin modules, Hilt/Dagger, Swift property wrappers) can be done in tree-sitter as targeted
+  resolvers and is where measurable gains are likely.
+
+## Licence and maintenance table
+
+Checked via the GitHub API on 2026-12-14. "Engine terms" means the licence on the repo may not be the licence that governs
+the shipped binary.
+
+| Repo | Licence | Last push | Note |
+| --- | --- | --- | --- |
+| github/codeql | MIT (queries) | 2026-12-14 | Engine/CLI terms differ **(verify)** |
+| joernio/joern | Apache-2.0 | 2026-12-14 | Already integrated, opt-in |
+| bridgecrewio/checkov | Apache-2.0 | 2026-12-13 | |
+| Checkmarx/kics | Apache-2.0 | 2026-12-14 | |
+| open-policy-agent/opa | Apache-2.0 | 2026-12-14 | |
+| open-telemetry/opentelemetry-collector | Apache-2.0 | 2026-12-14 | |
+| grafana/pyroscope | **AGPL-3.0** | 2026-12-14 | Read output only; do not embed |
+| parca-dev/parca | Apache-2.0 | 2026-12-14 | |
+| grafana/beyla | Apache-2.0 | 2026-12-14 | |
+| vitali87/code-graph-rag | MIT | 2026-12-14 | Reference only |
+| sourcegraph/scip | Apache-2.0 | 2026-12-14 | |
+| sourcegraph/scip-typescript | Apache-2.0 | 2026-12-14 | |
+| sourcegraph/scip-python | **NOASSERTION** | 2026-12-14 | No clear grant |
+| pact-foundation/pact-specification | MIT | **2024-04-11** | Stale |
+| backstage/backstage | Apache-2.0 | 2026-12-14 | Read catalog YAML only |
+| facebook/pyre-check | MIT | 2026-06-26 | **Archived** |
+| facebook/infer | MIT | 2026-12-10 | Heavy toolchain |
+| ast-grep/ast-grep | MIT | 2026-12-14 | Redundant with tree-sitter |
+| anchore/syft | Apache-2.0 | 2026-12-14 | |
+| ossf/scorecard | Apache-2.0 | 2026-12-11 | |
+| asyncapi/spec | Apache-2.0 | 2026-11-24 | |
+| OAI/OpenAPI-Specification | Apache-2.0 | 2026-12-10 | |
+| npryce/adr-tools | **NOASSERTION** | **2024-04-25** | Stale, no clear grant |
+| frida/frida | **NOASSERTION** | 2026-12-12 | No clear grant |
+| structurizr/dsl | not found at that path | n/a | Locate the right repo |
+
+Not checked: Joern frontends' per-language maturity, whether each tool's SARIF or JSON output covers what we need, and any
+trademark constraint. Hosted use of any of these on untrusted repos is a separate sandbox question (see the SCIP design's
+non-goal on running target builds on our servers).
+
+## Implementation status (2026-12-15)
+
+The original ranking and open questions below describe the research state on `origin/master`; they are superseded by the
+implementation and decisions recorded here. The user directed that multi-repository mapping be in scope, that the new
+analysis work by default, and that it ship as Aletheore without third-party product naming. All ten ranked items have now
+been implemented on `research/intelligence-expansion`; none remains queued as a deferred feature.
+
+| Area | Implemented behavior | Evidence boundary |
+| --- | --- | --- |
+| Runtime | Separate observed span-to-span call edges and exception events; persisted trace evidence and query/impact integration. | Only supplied trace data is represented; absence does not imply dead code or an unobserved edge. |
+| HTTP and service mapping | Default static clients for every source suffix supported by route extraction, including text adapters where a grammar is unavailable; JavaScript/TypeScript `undici`, `got`, `ky` and `superagent`; Python Tornado, `urllib3` and standard-library HTTP clients; Go `fasthttp`; Java Apache HttpClient; Rust `surf`, `isahc` and `ureq`; Ruby `Faraday` and HTTParty; C# Flurl and RestSharp; Symfony HttpClient interfaces; WebSocket clients; OpenAPI/Swagger contract drift; AsyncAPI 2.x/3.x send/receive operations and bounded local `$ref` resolution; Pact; GraphQL and Protocol Buffer operations and client links, including unique repository-wide local fragment definitions and bounded repository-relative `#import` chains; local service catalog and cross-repository HTTP, WebSocket, gRPC, GraphQL, event and catalog-declaration candidates. | Coverage records skipped and unresolved evidence. Dynamic configuration, remote refs and runtime service identity are not guessed. Recognized generated gRPC client types narrow same-method service candidates; untyped receivers remain ambiguous. Static links remain candidates. |
+| Data flow | SARIF path import plus opt-in Joern Go source-to-sink paths. | Joern's current source/sink catalog is narrow; this checkout has no Joern binary, so live analysis was not verified here. |
+| Configuration and infrastructure | Static environment reads and deployment declarations, name joins, Terraform resource references, and local opt-in infrastructure policy findings. | Effective runtime values, credentials and cloud state are not resolved. |
+| Intent and language wiring | Blame-grounded symbol intent with ADR and issue/PR references; Kotlin Koin/Hilt and Swift property-wrapper dependency resolution improvements. | Commit text and declarations are evidence, not proof that a workaround remains necessary or a dependency is exercised at runtime. |
+
+HTTP client coverage is kept in parity with every source suffix supported by route extraction. Tree-sitter families use
+syntax-aware extraction; additional route-supported suffixes use conservative pattern adapters and resolve direct
+single-assignment literal URL aliases where the language syntax is covered. JavaScript, TypeScript, and Python clients
+also resolve named imports of repository-local literal URL constants. A unique repository-wide URL-like constant can be
+resolved by name across supported source families, and common environment URL reads can resolve from checked-in example
+dotenv files. Unique URL-like scalar settings from repository-local JSON, YAML, TOML, INI, properties and `.conf` files
+can also resolve when source code reads the setting by key. Conflicting values remain unresolved. These remain inferred
+because import, scope, and runtime configuration binding are not established; live environment files are not read, and
+URL origins are discarded. Known bases are composed through common interpolated URL strings in Python, Ruby, Swift,
+Kotlin and C#; common property accessors such as `getProperty`, `getString` and `GetValue` resolve by key. Unknown
+interpolation expressions are retained only as path parameters.
+Axios instances also compose `baseURL` from a unique local config object and recognized settings reads; reassigned,
+spread, computed, or conflicting configuration remains unresolved.
+This is extension parity, not a claim that every client library, wrapper or framework is recognized.
+Focused checks cover all adapters, AsyncAPI 2.x/3.x extraction and local references, contract-to-code matching, cross-repo
+HTTP, WebSocket, gRPC, GraphQL and event candidates, catalog edges, ambiguity and AIR schema compatibility. The main
+remaining accuracy limits are scoped/configuration-driven URL resolution, framework-specific library recall, and lack of a
+representative real-repository precision/recall benchmark. Cross-repository freshness is reported when current scan states
+are supplied; stale or incomplete inputs still limit the graph. A full default repository scan could not be run in this
+checkout because `tree_sitter_hcl` is unavailable; no complete-suite result is claimed. These limitations are surfaced as
+evidence boundaries rather than presented as proven absence.
+
+## Evidence model (agree with the paste, extend what exists)
+
+The paste's table of edge properties is right, and most of it exists in spirit already (`source` on call edges, "stated
+scope" blocks in module docstrings). Make it one schema across sections:
+
+| Field | Values |
+| --- | --- |
+| `evidence_type` | `static`, `observed`, `contract`, `declared-config`, `history`, `doc` |
+| `source` | tool or parser that produced it (`tree-sitter`, `scip`, `otlp`, `joern`, `openapi`, `git`) |
+| `location` | file and line, symbol, or span id |
+| `commit` | revision the evidence applies to |
+| `confidence` | `exact`, `matched`, `inferred` (never a free-floating number) |
+| `observed_at`, `environment` | runtime evidence only |
+
+Rule that holds throughout: a different `evidence_type` is never merged into another to make a cleaner graph, and a result
+reports what was and was not checked.
+
+## Recommended order
+
+Ranked by gain per effort, with the gate each one must pass.
+
+| # | Item | Effort | Gate |
+| --- | --- | --- | --- |
+| 1 | Env var and flag reads in code, joined to deploy files (declared only) | small | Hand-checked precision on 5 repos |
+| 2 | Frontend URL call to backend route join | medium | Precision/recall on 5 full-stack repos with known pairs |
+| 3 | OpenAPI contract-versus-code drift | small | Real drift found on public repos |
+| 4 | Observed call edges and exception span events (extend `trace_evidence/`) | medium | Needs a real OTel-instrumented sample app |
+| 5 | SARIF import (CodeQL, Semgrep Pro, others) as stored taint paths | small to medium | Triage benchmark: does a path reduce false positives |
+| 6 | Event and queue producer/consumer extraction (Kafka first) | medium | Same style of benchmark as endpoints |
+| 7 | Commit, ADR and issue-reference links per symbol | medium | A hand-made test of "why does this exist" questions |
+| 8 | Joern taint paths for one language | large | Per-language benchmark first |
+| 9 | Kotlin/Swift framework wiring (Koin, Hilt, property wrappers) | medium | Call-edge recall on the 8 scored repos |
+| 10 | Checkov or KICS opt-in | small | Only if it beats Trivy on the security benchmark |
+
+Not recommended now: profiling integrations, eBPF or auto-instrumentation, Backstage-style multi-repo catalog, OPA rules,
+Pysa, Infer, PhASAR, Frida, "stale workaround" detection.
+
+## Open questions for the user
+
+1. Is the hosted paid layer allowed to run only tools with clean licences (Joern, Semgrep OSS, Trivy, Checkov), leaving
+   CodeQL to local user-supplied SARIF?
+2. Is multi-repo (frontend and backend in separate repos) in scope? Items 2 and 6 are much weaker without it.
+3. Do we have, or can we get, one real OTel-instrumented sample service? Runtime work cannot be validated without it.
+4. Should items land in the public CLI (AGPL) by default? Items 1 to 7 all fit there; only hosted verification stays private.

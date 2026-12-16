@@ -69,7 +69,7 @@ _ERROR_TYPE = _obj({"name": _STR, "file": _STR, "line": _INT, "bases": _ANY_LIST
 _RAISE_SITE = _obj({"file": _STR, "line": _INT, "error_type": _STR, "function": _STR})
 _HANDLER = _obj({"file": _STR, "line": _INT, "catches": _ANY_LIST, "function": _STR})
 _ERROR_SUMMARY = _obj({"name": _STR, "defined_in": _STR, "raised": _INT, "caught": _INT})
-_ENDPOINT = _obj({"file": _STR, "line": _INT, "method": _STR, "path": _STR})
+_ENDPOINT = _with_optional(_obj({"file": _STR, "line": _INT, "method": _STR, "path": _STR, "operationId": {"type": ["string", "null"]}, "protocol": _STR, "service": _STR, "consumer": _STR, "request_schema_refs": _ANY_LIST, "response_schema_refs": _ANY_LIST}), "operationId", "protocol", "service", "consumer", "request_schema_refs", "response_schema_refs")
 # One normalized shape across every static-analysis tool (SonarQube,
 # Semgrep, Bearer, gosec, Bandit, Joern, Trivy, PMD) - every downstream consumer (MCP tool,
 # PR-review merge, AIRview) reads this regardless of which tool produced
@@ -205,6 +205,7 @@ AIR_JSON_SCHEMA: dict = {
                     },
                     required=["detected", "workspaces"],
                 ),
+                "service_catalog": _obj({"checked": _BOOL, "entities": _ANY_LIST, "coverage": _ANY_OBJECT}),
                 "database": _obj(
                     {
                         "orm_frameworks": _ANY_LIST,
@@ -213,21 +214,36 @@ AIR_JSON_SCHEMA: dict = {
                         "schema": _SCHEMA_MAP,
                     }
                 ),
-                "infrastructure": _obj(
+                "infrastructure": _with_optional(_obj(
                     {
                         "docker_compose_services": _ANY_LIST,
                         "kubernetes_manifests": _ANY_LIST,
                         "terraform_files": _ANY_LIST,
                         "helm_charts": _ANY_LIST,
+                        "terraform_references": _ANY_OBJECT,
                     }
-                ),
-                "environment_variables": _obj({"declared": _ANY_LIST}),
+                ), "terraform_references"),
+                "environment_variables": _with_optional(_obj({"declared": _ANY_LIST, "reads": _ANY_LIST, "read_coverage": _ANY_OBJECT, "declaration_sites": _ANY_LIST, "declaration_coverage": _ANY_OBJECT, "matches": _ANY_LIST}), "reads", "read_coverage", "declaration_sites", "declaration_coverage", "matches"),
                 "modules": _arr(_MODULE),
                 "dependency_graph": _obj({"nodes": _ANY_LIST, "edges": _ANY_LIST}),
                 "unparseable_files": _ANY_LIST,
                 # Files a scan stage could not read, as {path, reason}.
                 "unreadable_files": _arr(_UNREADABLE_FILE),
-                "api_endpoints": _obj({"checked": _BOOL, "endpoints": _arr(_ENDPOINT)}),
+                "api_endpoints": _obj({"checked": _BOOL, "endpoints": _arr(_ENDPOINT), "unresolved_includes": _ANY_LIST,
+                                       "truncated": _BOOL, "total": _INT, "total_is_lower_bound": _BOOL, "contract_drift": _ANY_OBJECT},
+                                      required=["checked", "endpoints"]),
+                "http_clients": _obj({"checked": _BOOL, "routes_checked": _BOOL, "calls": _ANY_LIST, "matches": _ANY_LIST,
+                                       "websocket_calls": _ANY_LIST, "websocket_matches": _ANY_LIST, "coverage": _ANY_OBJECT},
+                                      required=["checked", "routes_checked", "calls", "matches", "coverage"]),
+                "api_protocol_clients": _obj({"checked": _BOOL, "grpc_calls": _ANY_LIST, "grpc_matches": _ANY_LIST,
+                                               "graphql_calls": _ANY_LIST, "graphql_matches": _ANY_LIST,
+                                               "graphql_coverage": _obj({"contract_operations": _INT, "documents_seen": _INT,
+                                                                          "operations_seen": _INT, "truncated": _BOOL,
+                                                                          "skipped_files": _ANY_LIST, "limitations": _STR}),
+                                               "coverage": _obj({"contract_operations": _INT, "source_files_seen": _INT,
+                                                                  "truncated": _BOOL, "skipped_files": _ANY_LIST,
+                                                                  "limitations": _STR})}),
+                "event_messaging": _obj({"checked": _BOOL, "brokers": _ANY_LIST, "producers": _ANY_LIST, "consumers": _ANY_LIST, "links": _ANY_LIST, "asyncapi_contracts": _ANY_LIST, "contract_links": _ANY_LIST, "asyncapi_coverage": _ANY_OBJECT, "coverage": _ANY_OBJECT}),
                 "dead_code": _obj(
                     {
                         "unreachable_modules": _ANY_LIST,
@@ -260,7 +276,7 @@ AIR_JSON_SCHEMA: dict = {
                     required=["checked"],
                 ),
             }
-        ), "error_handling", "unreadable_files", "call_graph"),
+        ), "error_handling", "unreadable_files", "call_graph", "http_clients", "api_protocol_clients", "event_messaging"),
         # A repo with no commits yields {"available": False} and nothing
         # else, so `available` is the only unconditionally required key here.
         # Consumers must branch on it before reading anything below.
@@ -282,6 +298,8 @@ AIR_JSON_SCHEMA: dict = {
                 "history_depth_limited": _BOOL,
                 "hotspots": _ANY_LIST,
                 "recently_updated": _ANY_LIST,
+                "symbol_intent": _with_optional(_obj({"checked": _BOOL, "symbols": _ANY_LIST,
+                                                        "coverage": _ANY_OBJECT, "reason": _STR}), "reason"),
                 # Why git data is missing when available is false (no repository, no commits yet).
                 "reason": _STR,
             },
@@ -311,6 +329,7 @@ AIR_JSON_SCHEMA: dict = {
                         "tools_run": _ANY_LIST,
                         "tools_skipped": _ANY_LIST,
                         "findings": _arr(_STATIC_ANALYSIS_FINDING),
+                        "dataflow_paths": _ANY_LIST,
                     }
                 ),
             }

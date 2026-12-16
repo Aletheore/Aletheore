@@ -1,0 +1,103 @@
+import pytest
+
+from aletheore.http_client_calls import _text_http_calls
+
+
+def test_every_text_route_suffix_has_an_http_client_adapter():
+    from aletheore.http_client_calls import _LANGUAGES, _TEXT_CLIENT_SUFFIXES
+    from aletheore.more_text_routes import _BY_SUFFIX
+
+    route_only_suffixes = set(_BY_SUFFIX) - set(_LANGUAGES)
+    assert route_only_suffixes <= set(_TEXT_CLIENT_SUFFIXES)
+    assert '.pl' in route_only_suffixes  # Perl and Prolog are both dispatched there.
+
+
+@pytest.mark.parametrize(('language', 'source', 'method'), [
+    ('perl', "$ua->get('/api/users');", 'GET'),
+    ('crystal', 'HTTP::Client.get("/api/users")', 'GET'),
+    ('nim', 'client.getContent("/api/users")', 'GET'),
+    ('julia', 'HTTP.get("/api/users")', 'GET'),
+    ('r', 'httr::GET("/api/users")', 'GET'),
+    ('haskell', 'parseRequest "/api/users"', 'GET'),
+    ('haskell', 'post "/api/users"', 'POST'),
+    ('ocaml', 'Cohttp_lwt_unix.Client.get (Uri.of_string "/api/users")', 'GET'),
+    ('erlang', 'httpc:request(get, {"https://private.example/api/users", []}, [], [])', 'GET'),
+    ('clojure', 'client/get "/api/users"', 'GET'),
+    ('lua', 'http.request("/api/users")', 'GET'),
+    ('zig', '.fetch(.{ .location = "/api/users" })', 'GET'),
+    ('objc', '[NSURL URLWithString:@"/api/users"]', 'GET'),
+    ('pascal', "IdHTTP1.Get('/api/users')", 'GET'),
+    ('ada', 'AWS.Client.Post("/api/users")', 'POST'),
+    ('vb', 'client.GetAsync("/api/users")', 'GET'),
+    ('prolog', 'http_post("/api/users", Data, Reply, [])', 'POST'),
+])
+def test_route_adapter_language_literal_clients(language, source, method):
+    calls = _text_http_calls(source.encode(), 'client.src', language)
+
+    assert len(calls) == 1
+    assert calls[0]['method'] == method
+    assert calls[0]['path'] == '/api/users'
+    assert calls[0]['confidence'] == 'inferred'
+    assert 'private.example' not in str(calls)
+
+
+@pytest.mark.parametrize(('language', 'source'), [
+    ('perl', 'my $endpoint = "/api/users";\n$ua->get($endpoint);'),
+    ('crystal', 'endpoint = "/api/users"\nHTTP::Client.get(endpoint)'),
+    ('nim', 'let endpoint = "/api/users"\nclient.get(endpoint)'),
+    ('julia', 'endpoint = "/api/users"\nHTTP.get(endpoint)'),
+    ('r', 'endpoint <- "/api/users"\nhttr::GET(endpoint)'),
+    ('haskell', 'endpoint = "/api/users"\nget endpoint'),
+    ('ocaml', 'let endpoint = "/api/users"\nClient.get endpoint'),
+    ('erlang', 'Endpoint = "/api/users",\nhttpc:request(get, {Endpoint, []}, [], []).'),
+    ('clojure', '(def endpoint "/api/users")\n(client/get endpoint)'),
+    ('lua', 'local endpoint = "/api/users"\nhttp.request(endpoint)'),
+    ('objc', 'NSString *endpoint = @"/api/users";\n[NSURL URLWithString:endpoint];'),
+    ('pascal', 'endpoint := "/api/users";\nIdHTTP1.Get(endpoint);'),
+    ('ada', 'Endpoint : constant String := "/api/users";\nAWS.Client.Get(Endpoint);'),
+    ('vb', 'Dim endpoint As String = "/api/users"\nclient.GetAsync(endpoint)'),
+    ('zig', 'const endpoint = "/api/users";\n.fetch(.{ .location = endpoint });'),
+    ('prolog', 'Endpoint = "/api/users",\nhttp_post(Endpoint, Data, Reply, []).'),
+])
+def test_route_adapter_resolves_single_assignment_literal_urls(language, source):
+    calls = _text_http_calls(source.encode(), 'client.src', language)
+
+    assert len(calls) == 1
+    assert calls[0]['path'] == '/api/users'
+
+
+def test_route_adapter_leaves_reassigned_url_variables_unresolved():
+    source = 'endpoint = "/api/users"\nendpoint = read_config()\nclient.get(endpoint)'
+
+    assert _text_http_calls(source.encode(), 'client.src', 'crystal') == []
+
+
+def test_route_adapter_uses_unique_repository_url_constant_across_languages(tmp_path):
+    from aletheore.http_client_calls import map_http_clients
+    (tmp_path / 'settings.py').write_text('API_BASE_URL = "/api/users"\n')
+    (tmp_path / 'client.nim').write_text('client.get(API_BASE_URL)\n')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        {'method': 'GET', 'path': '/api/users', 'file': 'api.py', 'line': 1},
+    ]})
+
+    assert [(call['method'], call['path']) for call in result['calls']] == [('GET', '/api/users')]
+    assert len(result['matches']) == 1
+    assert result['calls'][0]['confidence'] == 'inferred'
+
+
+def test_pl_files_collect_perl_and_prolog_clients_without_origin_leak(tmp_path):
+    from aletheore.http_client_calls import map_http_clients
+
+    (tmp_path / 'client.pl').write_text('''my $ua = LWP::UserAgent->new;
+$ua->get("https://private.example/api/users");
+http_post("/api/users", Data, Reply, []).
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        {'method': 'GET', 'path': '/api/users', 'file': 'server.py', 'line': 1},
+        {'method': 'POST', 'path': '/api/users', 'file': 'server.py', 'line': 2},
+    ]})
+
+    assert {(call['method'], call['path']) for call in result['calls']} == {
+        ('GET', '/api/users'), ('POST', '/api/users')}
+    assert len(result['matches']) == 2
+    assert 'private.example' not in str(result)

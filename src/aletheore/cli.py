@@ -192,7 +192,7 @@ QUERY_KIND_GROUPS: dict[str, list[str]] = {
         "calls",
     ],
     "Security": ["secrets", "vulnerabilities", "licenses", "static-analysis"],
-    "Runtime": ["endpoints", "observed", "database", "infrastructure", "environment-variables", "error-handling"],
+    "Runtime": ["endpoints", "http-clients", "observed", "database", "infrastructure", "environment-variables", "error-handling"],
     "History": ["branch", "ownership", "hotspots", "changes"],
     "Evidence": [
         "evidence-for-symbol",
@@ -476,6 +476,11 @@ _PICKER_ONLY_SUMMARIES = [
     ("hallbook", "browse, search and read the licences of the library of vetted agent skills"),
     ("config", "manage local CLI preferences, such as crash reporting"),
     ("skill-hub", "alias for the Hallbook skills command group"),
+    ("ingest-sarif", "import source-to-sink paths from a SARIF 2.1.0 report"),
+    ("query-dataflow", "show imported source-to-sink paths, optionally filtered by file or line"),
+    ("intent", "show blame-linked commit and ADR context for current symbols"),
+    ("messaging", "show statically matched message producer and consumer destinations"),
+    ("service-graph", "map dependencies between already-scanned repositories"),
 ]
 _COMMAND_DESCRIPTIONS = dict(_COMMAND_SUMMARIES + _PICKER_ONLY_SUMMARIES)
 # The picker groups every command above by task, each exactly once.
@@ -484,6 +489,7 @@ _COMMAND_GROUPS = [
         "Scan and explore",
         ["scan", "demo", "index", "query", "locate", "usages", "dependents", "tests-for", "cycles", "diff", "verify", "healthcheck", "ingest-traces", "runtime-error", "impact"],
     ),
+    ("Dataflow, intent and services", ["ingest-sarif", "query-dataflow", "intent", "messaging", "service-graph"]),
     ("Agents and skills", ["mcp", "mcp-install", "audit", "hallbook", "skill-hub", "hook", "tokens", "shield", "council"]),
     ("Dashboard and watch", ["dashboard", "watch", "init"]),
     ("Account", ["login", "logout", "status", "doctor", "config"]),
@@ -690,6 +696,7 @@ def _scan(
     check_joern: bool | None = None,
     edit_gitignore: bool = True,
     progress: Callable[[str], None] | None = None,
+    check_infrastructure: bool | None = None,
 ) -> tuple[int, dict, Path]:
     repo = Path(repo_path).resolve()
     (
@@ -709,6 +716,7 @@ def _scan(
     # for a capability that's rarely even installed would be more
     # annoying than useful. Plain opt-in flag only.
     resolved_joern = resolved_static_analysis and bool(check_joern)
+    resolved_infrastructure = resolved_static_analysis and bool(check_infrastructure)
 
     if repo.is_dir():
         # A read-only folder fails here, in a second, instead of after the scan.
@@ -731,6 +739,7 @@ def _scan(
             check_static_analysis=resolved_static_analysis,
             run_bearer=resolved_bearer,
             run_joern=resolved_joern,
+            run_infrastructure=resolved_infrastructure,
             progress=progress or _make_progress_printer(),
             edit_gitignore=edit_gitignore,
         )
@@ -769,6 +778,7 @@ def _audit(
     check_static_analysis: bool | None = None,
     check_bearer: bool | None = None,
     check_joern: bool | None = None,
+    check_infrastructure: bool | None = None,
 ) -> int:
     if forced_agent is not None:
         # Fail before the (slow) scan, not after it: a mistyped or missing agent
@@ -787,6 +797,7 @@ def _audit(
     scan_exit_code, _evidence, evidence_path = _scan(
         repo_path, check_vulnerabilities, scan_git_history, check_licenses, map_endpoints, map_schema,
         check_static_analysis, check_bearer, check_joern,
+        check_infrastructure=check_infrastructure,
     )
     if scan_exit_code != 0:
         return scan_exit_code
@@ -856,6 +867,7 @@ def _managed_audit(
     check_static_analysis: bool | None = None,
     check_bearer: bool | None = None,
     check_joern: bool | None = None,
+    check_infrastructure: bool | None = None,
 ) -> int:
     resolved_token = token or get_api_key(
         "ALETHEORE_API_TOKEN", "aletheore-managed-audit", disclosure=HOSTED_EMBEDDINGS_DISCLOSURE
@@ -874,6 +886,7 @@ def _managed_audit(
         check_static_analysis,
         check_bearer,
         check_joern,
+        check_infrastructure=check_infrastructure,
     )
     if scan_exit_code != 0:
         return scan_exit_code
@@ -1072,6 +1085,8 @@ _QUERY_TARGET_HINTS = {
     "evidence-for-dependency": "an import or package name, e.g. flask",
     "ast-pattern": "a tree-sitter query",
     "observed": "'METHOD /path' (a template or a concrete path), a function name, or FILE:NAME; omit for the whole picture",
+    "environment-variables": "an exact setting name; omit for all settings",
+    "http-clients": "an exact source file or route path; omit for all HTTP evidence",
 }
 
 
@@ -2369,11 +2384,12 @@ _COMMAND_PROMPTS = {
     "usages": ["Symbol to find usages of"],
     "dependents": ["File to find dependents of"],
     "tests-for": ["File to find candidate tests for"],
+    "ingest-sarif": ["SARIF 2.1.0 report file (run `aletheore scan` first)"],
     "ingest-traces": ["OTLP trace file (JSON or protobuf) or directory (run `aletheore scan` first)"],
     "runtime-error": ["Repository path (run `aletheore scan` first); the stack trace comes from --file or stdin"],
     "impact": ["File, or FILE:SYMBOL, to trace (run `aletheore scan` first); none with --diff"],
 }
-_COMMAND_HELP = ("mcp", "council")
+_COMMAND_HELP = ("mcp", "council", "query-dataflow", "intent", "messaging", "service-graph")
 
 
 def _click_command(path: list[str]):
@@ -2845,9 +2861,14 @@ def audit(
     check_joern: Optional[bool] = typer.Option(
         None,
         "--check-joern/--no-check-joern",
-        help="include Joern's CFG-based asymmetric-cache-trust query (Go only) in static "
+        help="include Go control-flow checks and HTTP-input-to-command data-flow paths in static "
         "analysis - opt-in, off by default with no prompt: requires Joern installed "
         "separately, and a CPG build is real per-scan JVM/parsing cost",
+    ),
+    check_infrastructure: Optional[bool] = typer.Option(
+        None,
+        "--check-infrastructure/--no-check-infrastructure",
+        help="include deeper local infrastructure policy checks in static analysis (opt-in)",
     ),
 ) -> None:
     path = _resolve_path(path, path_option)
@@ -2871,6 +2892,7 @@ def audit(
                 check_static_analysis,
                 check_bearer,
                 check_joern,
+                check_infrastructure,
             )
         )
     if token is not None:
@@ -2880,6 +2902,7 @@ def audit(
     exit_code = _audit(
         path, agent, check_vulnerabilities, scan_git_history, check_licenses, map_endpoints, map_schema,
         check_static_analysis, check_bearer, check_joern,
+        check_infrastructure,
     )
     if exit_code == 0:
         _stderr_console.print(_free_pr_review_nudge())
@@ -2940,6 +2963,11 @@ def scan(
         "analysis - opt-in, off by default with no prompt: requires Joern installed "
         "separately, and a CPG build is real per-scan JVM/parsing cost",
     ),
+    check_infrastructure: Optional[bool] = typer.Option(
+        None,
+        "--check-infrastructure/--no-check-infrastructure",
+        help="include deeper local infrastructure policy checks in static analysis (opt-in)",
+    ),
     explain_network: bool = typer.Option(
         False, "--explain-network",
         help="show potential network traffic for the resolved scan settings, then exit without scanning",
@@ -2975,6 +3003,7 @@ def scan(
     exit_code, _evidence, _evidence_path = _scan(
         path, check_vulnerabilities, scan_git_history, check_licenses, map_endpoints, map_schema,
         check_static_analysis, check_bearer, check_joern,
+        check_infrastructure=check_infrastructure,
     )
     if exit_code == 0:
         _stderr_console.print(_free_pr_review_nudge())
@@ -3360,6 +3389,14 @@ def _print_impact(result: dict) -> None:
             seen = f"  [observed: {traffic['spans']} spans]" if traffic.get("observed") else ""
             mapped = "" if endpoint["handler_mapped"] else "  [handler not mapped]"
             print(f"  {endpoint['method']} {endpoint['path']}  {endpoint['file']} {endpoint['handler']}  via {endpoint['via']}{seen}{mapped}")
+    if result.get("http_clients"):
+        print("HTTP client candidates (path matches):")
+        for client in result["http_clients"]:
+            ambiguous = ", ambiguous" if client.get("ambiguous") else ""
+            confidence = client.get("confidence", "matched")
+            note = f"; {client['call_note']}" if client.get("call_note") else ""
+            contract = ", contract" if client.get('evidence_type') == 'contract-candidate' else ""
+            print(f"  {client['method']} {client['literal_path']}  {client['call_file']}:{client['call_line']} -> {client['endpoint_file']}:{client['endpoint_line']} [{confidence}{contract}{ambiguous}{note}]")
     tests = result["tests"]
     if tests["by_call_path"] or tests["candidates"] or tests["untested"]:
         print("tests:")
@@ -3393,6 +3430,72 @@ def _print_impact(result: dict) -> None:
     print("limits:")
     for line in result["limits"]:
         print(f"  - {line}")
+
+
+@app.command(name="service-graph", help="Map HTTP, WebSocket, gRPC, GraphQL, event and declared catalog dependency candidates between already-scanned repositories.")
+def service_graph_command(
+    repositories: list[str] = typer.Argument(..., help="Paths to two or more scanned repositories"),
+    as_json: bool = typer.Option(False, "--json", help="Print machine-readable JSON"),
+) -> None:
+    from aletheore.service_graph import build_service_graph
+    from aletheore.scan_state import scan_state
+
+    if len(repositories) < 2:
+        raise typer.BadParameter("provide at least two scanned repositories")
+    pairs = [(Path(path).resolve(), _load_evidence_or_exit(Path(path).resolve())) for path in repositories]
+    try:
+        result = build_service_graph(pairs, current_states=[scan_state(path) for path, _ in pairs])
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    if as_json:
+        print(json.dumps(result, indent=2))
+        return
+    print(f"{len(result['services'])} repositories, {len(result['candidates'])} cross-repository dependency candidates:")
+    for service in result['services']:
+        if service['freshness'] != 'same_commit_clean':
+            print(f"  note: {service['path']}: scan freshness {service['freshness'].replace('_', ' ')}")
+    for edge in result['candidates']:
+        ambiguous = ' [ambiguous]' if edge['ambiguous'] else ''
+        if edge.get('evidence_type') == 'event-destination-candidate':
+            print(f"  {edge['source_repository']}/{edge.get('source_file')}:{edge.get('source_line')} -> "
+                  f"{edge['target_repository']}/{edge.get('target_file')}:{edge.get('target_line')} "
+                  f"[{edge['broker']} {edge['destination_type']} {edge['destination']}][matched]{ambiguous}")
+            continue
+        if edge.get('evidence_type') == 'catalog-declaration':
+            relation = f" via {edge['api_ref']}" if edge.get('api_ref') else ""
+            print(f"  {edge['source_repository']}/{edge.get('source_catalog_file')} ({edge['source_entity']}) -> "
+                  f"{edge['target_repository']}/{edge.get('target_catalog_file')} ({edge['target_entity']}) "
+                  f"[{edge['relationship']}{relation}]{ambiguous}")
+            continue
+        if edge.get('evidence_type') == 'cross-service-grpc-candidate':
+            print(f"  {edge['source_repository']}/{edge.get('call_file')}:{edge.get('call_line')} -> "
+                  f"{edge['target_repository']}/{edge.get('contract_file')}:{edge.get('contract_line')} "
+                  f"{edge.get('service')} {edge.get('rpc')} [inferred][contract]{ambiguous}")
+            continue
+        if edge.get('evidence_type') == 'cross-service-graphql-candidate':
+            print(f"  {edge['source_repository']}/{edge.get('call_file')}:{edge.get('call_line')} -> "
+                  f"{edge['target_repository']}/{edge.get('contract_file')}:{edge.get('contract_line')} "
+                  f"{edge.get('operation')} {edge.get('field')} [inferred][contract]{ambiguous}")
+            continue
+        if edge.get('evidence_type') == 'cross-service-websocket-candidate':
+            print(f"  {edge['source_repository']}/{edge.get('call_file')}:{edge.get('call_line')} -> "
+                  f"{edge['target_repository']}/{edge.get('endpoint_file')}:{edge.get('endpoint_line')} "
+                  f"WEBSOCKET {edge.get('endpoint_path')} [inferred]{ambiguous}")
+            continue
+        contract = ' [contract]' if edge.get('match_evidence_type') == 'contract-candidate' else ''
+        print(f"  {edge['source_repository']}/{edge['call_file']}:{edge['call_line']} -> "
+              f"{edge['target_repository']}/{edge['endpoint_file']}:{edge['endpoint_line']} "
+              f"{edge['method']} {edge['literal_path']} [inferred]{contract}{ambiguous}")
+    if result['unmatched_calls']:
+        print(f"  {len(result['unmatched_calls'])} call sites without cross-repository candidates (see --json for details)")
+    if result.get('unmatched_grpc_calls'):
+        print(f"  {len(result['unmatched_grpc_calls'])} gRPC call sites without cross-repository candidates (see --json for details)")
+    if result.get('unmatched_graphql_calls'):
+        print(f"  {len(result['unmatched_graphql_calls'])} GraphQL root fields without cross-repository candidates (see --json for details)")
+    if result.get('unmatched_websocket_calls'):
+        print(f"  {len(result['unmatched_websocket_calls'])} WebSocket call sites without cross-repository candidates (see --json for details)")
+    for limit in result['limitations']:
+        print(f"  note: {limit}")
 
 
 @app.command(
@@ -3677,6 +3780,98 @@ def locate(
     if not matched:
         # Same convention as `usages`: nothing found is a non-zero exit.
         raise typer.Exit(code=1)
+
+
+@app.command(help="import source-to-sink paths from a SARIF 2.1.0 report")
+def ingest_sarif(
+    report: str = typer.Argument(..., help="SARIF report produced by a local analysis tool"),
+    path: str = typer.Option(".", "--path", help="repository the report refers to"),
+) -> None:
+    from aletheore.dataflow_evidence import DataflowError, import_sarif
+
+    repo = Path(path).resolve()
+    try:
+        result = import_sarif(report, repo)
+    except DataflowError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        raise typer.Exit(code=1)
+    typer.echo(json.dumps({"paths_imported": len(result["paths"]), **result["coverage"],
+                           "stored": ".aletheore/dataflow.json"}, ensure_ascii=False))
+
+
+@app.command(help="show imported source-to-sink paths, optionally filtered by file or line")
+def query_dataflow(
+    target: Optional[str] = typer.Argument(None, help="file path or file:line to match"),
+    path: str = typer.Option(".", "--path", help="repository path"),
+    as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON"),
+) -> None:
+    from aletheore.dataflow_evidence import DataflowError, query_dataflow
+
+    try:
+        result = query_dataflow(Path(path).resolve(), target)
+    except DataflowError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        raise typer.Exit(code=1)
+    if as_json:
+        typer.echo(json.dumps(result, ensure_ascii=False))
+        return
+    typer.echo(f"{len(result['paths'])} source-to-sink path(s)")
+    for index, row in enumerate(result["paths"], 1):
+        hops = [row.get("source", {}), *row.get("hops", []), row.get("sink", {})]
+        chain = " -> ".join(f"{hop.get('file')}:{hop.get('line') or '?'}" for hop in hops)
+        typer.echo(f"{index}. {row.get('tool')}:{row.get('rule_id')} {chain}")
+        if row.get("message"):
+            typer.echo(f"   {row['message']}")
+
+
+@app.command(help="show statically matched message producer and consumer destinations")
+def messaging(
+    path: str = typer.Argument(".", help="repository path"),
+    as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON"),
+    path_option: Optional[str] = _PATH_OPTION,
+) -> None:
+    repo = Path(_resolve_path(path, path_option)).resolve()
+    evidence = _load_evidence_or_exit(repo)
+    rows = ((evidence.get("repository") or {}).get("event_messaging") or {})
+    if as_json:
+        typer.echo(json.dumps(rows, ensure_ascii=False))
+        return
+    links = rows.get("links") or []
+    typer.echo(f"{len(links)} statically matched producer/consumer destination(s)")
+    for row in links:
+        typer.echo(f"{row['broker']}:{row['destination']} ({len(row['producers'])} producer(s), {len(row['consumers'])} consumer(s))")
+
+
+@app.command(help="show blame-linked commit and ADR context for current symbols")
+def intent(
+    target: Optional[str] = typer.Argument(None, help="symbol name or file path to filter"),
+    path: str = typer.Option(".", "--path", help="repository path"),
+    as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON"),
+) -> None:
+    evidence = _load_evidence_or_exit(Path(path).resolve())
+    data = ((evidence.get("git") or {}).get("symbol_intent") or
+            {"checked": False, "reason": "symbol intent has not been recorded", "symbols": [], "coverage": {}})
+    if target:
+        needle = target.casefold().replace("\\", "/")
+        symbols = [row for row in data.get("symbols", []) if
+                   needle in row.get("file", "").casefold() or needle in row.get("symbol", "").casefold() or
+                   any(needle in c.get("summary", "").casefold() for c in row.get("commits", [])) or
+                   any(needle in d.get("title", "").casefold() or needle in d.get("id", "").casefold()
+                       for d in row.get("decisions", []))]
+        data = {**data, "symbols": symbols, "query": target}
+    if as_json:
+        typer.echo(json.dumps(data, ensure_ascii=False))
+        return
+    if not data.get("checked"):
+        typer.echo(data.get("reason", "symbol intent was not checked"))
+        return
+    typer.echo(f"{len(data['symbols'])} symbol(s) with history or decision links")
+    for row in data["symbols"]:
+        typer.echo(f"{row['file']}:{row['start_line']} {row['symbol']}")
+        for commit in row.get("commits", []):
+            typer.echo(f"  {commit['sha'][:12]} {commit['summary']}")
+        for adr in row.get("decisions", []):
+            typer.echo(f"  ADR {adr['id']}: {adr['title']} ({adr['confidence']})")
 
 
 @app.command(
@@ -4738,6 +4933,7 @@ _DOCTOR_SCANNERS: tuple[tuple[str, tuple[str, ...], str], ...] = (
     ("pmd", ("pmd",), "see https://docs.pmd-code.org/latest/pmd_userdocs_installation.html"),
     ("bearer", ("bearer",), "see https://docs.bearer.com/reference/installation/"),
     ("joern", ("joern", "gosrc2cpg"), "see https://docs.joern.io/installation/"),
+    ("checkov", ("checkov",), "pipx install checkov"),
     (
         "sonar-scanner",
         ("sonar-scanner",),

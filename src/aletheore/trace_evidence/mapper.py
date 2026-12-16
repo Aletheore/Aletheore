@@ -29,6 +29,7 @@ from .routes import Shape, matches, parse_template, path_segments, specificity
 
 _ANY_METHODS = {"", "ANY", "ALL", "*"}
 _MAX_EXAMPLES = 25
+_MAX_OBSERVED_RELATIONSHIPS = 5000
 
 
 def _method_ok(endpoint_method: str, span_method: str) -> bool:
@@ -40,6 +41,10 @@ def _method_ok(endpoint_method: str, span_method: str) -> bool:
 
 def _slashless(path: str) -> str:
     return "/" + "/".join(p for p in (path or "").split("/") if p).lower()
+
+_MAX_TEXT = 300
+_MAX_CANDIDATES = 20
+_MAX_AMBIGUOUS_ROWS = 500
 
 
 @dataclass
@@ -283,6 +288,88 @@ def map_spans(spans: list[Span], endpoints: list[Endpoint]) -> list[Mapping | No
     return [map_endpoint(s, endpoints, (s.service, s.scope) in emitters) if s.is_http_server else None for s in spans]
 
 
+def _symbol_identity(row: dict | None) -> tuple[dict | None, tuple | None]:
+    if not row or not row.get("file") or not row.get("name"):
+        return None, None
+    public = {"file": row["file"], "symbol": row["name"], "line": row.get("line")}
+    return public, (row["file"], row["name"])
+
+
+def _observed_call_edges(spans: list[Span], symbols: SymbolIndex, mappings: list[Mapping | None]) -> tuple[list[dict], dict]:
+    by_span: dict[tuple[str, str], list[Span]] = {}
+    mapping_by_identity = {id(span): mapping for span, mapping in zip(spans, mappings)}
+    for span in spans:
+        if span.trace_id and span.span_id:
+            by_span.setdefault((span.trace_id, span.span_id), []).append(span)
+    counts: Counter = Counter()
+    services: dict[tuple, set] = {}
+    identities: dict[tuple, dict] = {}
+    parented = resolved = 0
+    for child in spans:
+        if not child.trace_id or not child.parent_span_id:
+            continue
+        parented += 1
+        parents = by_span.get((child.trace_id, child.parent_span_id), [])
+        if len(parents) != 1:
+            continue
+        parent = parents[0]
+        parent_symbol = symbols.from_code_attributes(parent)
+        child_symbol = symbols.from_code_attributes(child)
+        parent_mapping = mapping_by_identity.get(id(parent))
+        child_mapping = mapping_by_identity.get(id(child))
+        if parent_symbol is None and parent_mapping and parent_mapping.status == "mapped":
+            parent_symbol = symbols.handler_of(parent_mapping.endpoint.data)
+        if child_symbol is None and child_mapping and child_mapping.status == "mapped":
+            child_symbol = symbols.handler_of(child_mapping.endpoint.data)
+        parent_row, parent_key = _symbol_identity(parent_symbol)
+        child_row, child_key = _symbol_identity(child_symbol)
+        if not parent_key or not child_key:
+            continue
+        resolved += 1
+        key = (parent_key, child_key)
+        counts[key] += 1
+        identities.setdefault(parent_key, parent_row)
+        identities.setdefault(child_key, child_row)
+        services.setdefault(key, set()).update(service for service in (parent.service, child.service) if service)
+    ordered = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+    rows = []
+    for (parent_key, child_key), count in ordered[:_MAX_OBSERVED_RELATIONSHIPS]:
+        rows.append({"from": identities[parent_key], "to": identities[child_key], "spans": count,
+                     "services": sorted(services[(parent_key, child_key)]),
+                     "edge_kind": "OBSERVED_CALLS", "evidence_type": "observed", "source": "otlp",
+                     "confidence": "exact"})
+    return rows, {"parented_spans": parented, "symbol_linked_spans": resolved,
+                  "unlinked_parented_spans": max(parented - resolved, 0),
+                  "relationships_total": len(counts), "relationships_returned": len(rows),
+                  "truncated": len(counts) > _MAX_OBSERVED_RELATIONSHIPS}
+
+
+def _exception_observations(spans: list[Span], mappings: list[Mapping | None], symbols: SymbolIndex) -> dict:
+    grouped: dict[tuple, dict] = {}
+    for span, mapping in zip(spans, mappings):
+        if not span.exception_types:
+            continue
+        symbol = symbols.from_code_attributes(span)
+        endpoint = None
+        if mapping and mapping.status == "mapped":
+            data = mapping.endpoint.data
+            endpoint = {k: data.get(k) for k in ("method", "path", "file", "line")}
+            if symbol is None:
+                symbol = symbols.handler_of(data)
+        symbol_row, _ = _symbol_identity(symbol)
+        for exception_type in span.exception_types:
+            key = (exception_type, span.service, (symbol_row or {}).get("file"),
+                   (symbol_row or {}).get("symbol"), (endpoint or {}).get("method"), (endpoint or {}).get("path"))
+            row = grouped.setdefault(key, {"type": exception_type, "events": 0, "service": span.service or None,
+                                           "symbol": symbol_row, "endpoint": endpoint,
+                                           "source": "otlp", "evidence_type": "observed"})
+            row["events"] += 1
+    rows = sorted(grouped.values(), key=lambda row: (-row["events"], row["type"], row["service"] or ""))
+    return {"total_events": sum(row["events"] for row in rows), "groups": rows[:_MAX_OBSERVED_RELATIONSHIPS],
+            "truncated": len(rows) > _MAX_OBSERVED_RELATIONSHIPS,
+            "privacy": "Exception messages and stack traces are discarded; only exception type names are retained."}
+
+
 def build_observations(evidence: dict, spans) -> dict:
     """Maps every span and aggregates: per endpoint, per symbol, and the reasons spans stayed unmapped."""
     spans = list(spans)
@@ -296,9 +383,11 @@ def build_observations(evidence: dict, spans) -> dict:
     ep_seen: dict[int, _Seen] = {}
     sym_seen: dict[tuple, tuple[_Seen, dict, set]] = {}
     ambiguous: dict[tuple, dict] = {}
+    ambiguous_overflow = 0
     services: set[str] = set()
     low = high = None
     handler_cache: dict[int, dict | None] = {}
+    mappings = map_spans(spans, endpoints)
 
     def note_symbol(row: dict | None, span: Span, via: str, counted: set) -> None:
         """One span counts once per symbol even when both its endpoint handler and its code.* attributes name it."""
@@ -311,7 +400,7 @@ def build_observations(evidence: dict, spans) -> dict:
             seen.add(span)
         vias.add(via)
 
-    for span, mapping in zip(spans, map_spans(spans, endpoints)):
+    for span, mapping in zip(spans, mappings):
         total += 1
         if span.service:
             services.add(span.service)
@@ -335,11 +424,15 @@ def build_observations(evidence: dict, spans) -> dict:
             note_symbol(handler_cache[ep.index], span, "endpoint_handler", counted)
             note_symbol(code_symbol, span, "code_attributes", counted)
         elif mapping.status == "ambiguous":
-            key = (span.method, span.route or span.path, tuple(c.index for c in mapping.candidates))
+            key = (span.method, (span.route or span.path or "")[:_MAX_TEXT], tuple(c.index for c in mapping.candidates[:_MAX_CANDIDATES]))
+            if key not in ambiguous and len(ambiguous) >= _MAX_AMBIGUOUS_ROWS:
+                ambiguous_overflow += 1  # counted, not listed: a hostile feed of distinct paths must not grow the store
+                note_symbol(code_symbol, span, "code_attributes", counted)
+                continue
             row = ambiguous.setdefault(key, {
-                "method": span.method, "route": span.route, "path": span.path, "spans": 0,
+                "method": span.method, "route": (span.route or "")[:_MAX_TEXT] or span.route, "path": (span.path or "")[:_MAX_TEXT] or span.path, "spans": 0,
                 "candidates": [{"method": c.data.get("method"), "path": c.data.get("path"), "file": c.data.get("file"),
-                                "line": c.data.get("line")} for c in mapping.candidates]})
+                                "line": c.data.get("line")} for c in mapping.candidates[:_MAX_CANDIDATES]]})
             row["spans"] += 1
             note_symbol(code_symbol, span, "code_attributes", counted)
         else:
@@ -360,14 +453,20 @@ def build_observations(evidence: dict, spans) -> dict:
                         "handler": e.get("handler"), **seen.row()})
     sym_rows = [{"file": row["file"], "name": row["name"], "line": row["line"], "via": sorted(vias), **seen.row()}
                 for _, (seen, row, vias) in sorted(sym_seen.items(), key=lambda kv: (str(kv[0][0]), str(kv[0][1])))]
+    observed_calls, call_coverage = _observed_call_edges(spans, symbols, mappings)
+    exception_events = _exception_observations(spans, mappings, symbols)
     return {
         "spans": {"total": total, "http_server": http_server, **{k: status_counts.get(k, 0) for k in ("mapped", "ambiguous", "unmapped")}},
         "mapped_confidence": dict(sorted(confidence_counts.items())),
         "unmapped_reasons": dict(sorted(reasons.items())),
         "unmapped_examples": sorted(examples.values(), key=lambda r: (-r["spans"], r["reason"], r["path"] or r["route"])),
         "ambiguous": sorted(ambiguous.values(), key=lambda r: -r["spans"]),
+        "ambiguous_not_listed": ambiguous_overflow,
         "services": sorted(services),
         "window": {"start_unix_nano": low, "end_unix_nano": high},
         "endpoints": ep_rows,
         "symbols": sym_rows,
+        "observed_call_edges": observed_calls,
+        "observed_call_coverage": call_coverage,
+        "exception_events": exception_events,
     }

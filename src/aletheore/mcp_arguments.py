@@ -49,6 +49,12 @@ ARGUMENT_DESCRIPTIONS: dict[str, dict[str, str]] = {
     "aletheore_ownership": {
         "target": "Optional repo-relative file path for that file's owners; leave empty for the repo-wide breakdown.",
     },
+    "aletheore_environment_variables": {
+        "target": "Optional exact variable name.",
+    },
+    "aletheore_http_clients": {
+        "target": "Optional file path or URL path to filter by.",
+    },
     "aletheore_secrets": {
         "target": "Repo-relative file path to filter the findings by, e.g. src/config.py.",
     },

@@ -32,6 +32,7 @@ classifiers = [
 dependencies = [
     "tree-sitter>=0.25,<0.28",
     "tree-sitter-python>=0.25,<0.26",
+    "tree-sitter-hcl>=1.1,<2.0",
     "tree-sitter-javascript>=0.25,<0.26",
     "tree-sitter-typescript>=0.23,<0.24",
     "tree-sitter-go>=0.25,<0.26",
@@ -145,6 +146,9 @@ aletheore = [
     "static_analysis/semgrep_rules/*.yaml",
     "static_analysis/joern_queries/*.sc",
     "skills/**/*",
+    "data/licenses/client-patterns.txt",
+    "data/licenses/http-patterns-apache.txt",
+    "data/licenses/http-patterns-notice.txt",
 ]
 
 [tool.pytest.ini_options]

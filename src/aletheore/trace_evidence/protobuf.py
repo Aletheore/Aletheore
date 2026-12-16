@@ -7,6 +7,8 @@ reports the file as unreadable rather than guessing at part of it.
 """
 from __future__ import annotations
 
+import threading
+
 import struct
 
 _MAX_DEPTH = 8
@@ -23,6 +25,10 @@ def _varint(buf: bytes, pos: int) -> tuple[int, int]:
         if not byte & 0x80:
             return result, pos
         shift += 7
+
+
+MAX_FIELDS = 3_000_000  # fields decoded for one export; a few KB of nested empty messages must not become gigabytes of dicts
+_budget = threading.local()
 
 
 def _fields(buf: bytes):
@@ -50,6 +56,9 @@ def _fields(buf: bytes):
             value, pos = buf[pos : pos + 4], pos + 4
         else:
             raise ValueError(f"unsupported wire type {wire}")
+        _budget.left = getattr(_budget, "left", MAX_FIELDS) - 1
+        if _budget.left < 0:
+            raise OverflowError("export has too many fields")
         yield number, wire, value
 
 
@@ -93,11 +102,30 @@ def _attributes(items: list[bytes]) -> list[dict]:
     return [_key_value(b) for b in items]
 
 
+def _event(buf: bytes) -> dict:
+    event = {}
+    attrs = []
+    for number, wire, value in _fields(buf):
+        if number == 2 and wire == 2:
+            event["name"] = _text(value)
+        elif number == 3 and wire == 2:
+            attrs.append(value)
+    event["attributes"] = _attributes(attrs)
+    return event
+
+
 def _span(buf: bytes) -> dict:
     span: dict = {"kind": 0}
     attrs: list[bytes] = []
+    events: list[bytes] = []
     for number, wire, value in _fields(buf):
-        if number == 5 and wire == 2:
+        if number == 1 and wire == 2:
+            span["traceId"] = value.hex()
+        elif number == 2 and wire == 2:
+            span["spanId"] = value.hex()
+        elif number == 4 and wire == 2:
+            span["parentSpanId"] = value.hex()
+        elif number == 5 and wire == 2:
             span["name"] = _text(value)
         elif number == 6 and wire == 0:
             span["kind"] = value
@@ -107,7 +135,10 @@ def _span(buf: bytes) -> dict:
             span["endTimeUnixNano"] = str(struct.unpack("<Q", value)[0])
         elif number == 9 and wire == 2:
             attrs.append(value)
+        elif number == 11 and wire == 2:
+            events.append(value)
     span["attributes"] = _attributes(attrs)
+    span["events"] = [_event(event) for event in events]
     return span
 
 
@@ -134,6 +165,7 @@ def _resource_spans(buf: bytes) -> dict:
 
 def decode_export(data: bytes) -> dict:
     """The export as an OTLP-JSON-shaped dict. Raises ValueError when `data` is not an OTLP trace export."""
+    _budget.left = MAX_FIELDS
     resource_spans = [_resource_spans(v) for n, w, v in _fields(data) if n == 1 and w == 2]
     if not resource_spans:
         raise ValueError("no resource_spans: not an OTLP trace export")

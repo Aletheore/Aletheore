@@ -57,7 +57,7 @@ from aletheore.static_analysis import check_static_analysis as run_static_analys
 from aletheore.toon_encoding import ToonEncodingError, to_toon
 from aletheore.vulnerabilities import check_vulnerabilities as check_dependency_vulnerabilities
 
-EVIDENCE_VERSION = "0.11.0"
+EVIDENCE_VERSION = "0.22.0"
 
 # Earlier (major, minor) versions this build still reads, keyed by its own (major, minor).
 # A minor goes here only when the bump added optional keys and nothing else: 0.10.0 added the optional
@@ -69,6 +69,17 @@ _READABLE_EARLIER_MINORS: dict[tuple[int, int], frozenset[tuple[int, int]]] = {
     (0, 9): frozenset({(0, 8)}),
     (0, 10): frozenset({(0, 9), (0, 8)}),
     (0, 11): frozenset({(0, 10), (0, 9), (0, 8)}),
+    (0, 12): frozenset({(0, 11), (0, 10), (0, 9), (0, 8)}),
+    (0, 13): frozenset({(0, 12), (0, 11), (0, 10), (0, 9), (0, 8)}),
+    (0, 14): frozenset({(0, 13), (0, 12), (0, 11), (0, 10), (0, 9), (0, 8)}),
+    (0, 15): frozenset({(0, 14), (0, 13), (0, 12), (0, 11), (0, 10), (0, 9), (0, 8)}),
+    (0, 16): frozenset({(0, 15), (0, 14), (0, 13), (0, 12), (0, 11), (0, 10), (0, 9), (0, 8)}),
+    (0, 17): frozenset({(0, 16), (0, 15), (0, 14), (0, 13), (0, 12), (0, 11), (0, 10), (0, 9), (0, 8)}),
+    (0, 18): frozenset({(0, 17), (0, 16), (0, 15), (0, 14), (0, 13), (0, 12), (0, 11), (0, 10), (0, 9), (0, 8)}),
+    (0, 19): frozenset({(0, 18), (0, 17), (0, 16), (0, 15), (0, 14), (0, 13), (0, 12), (0, 11), (0, 10), (0, 9), (0, 8)}),
+    (0, 20): frozenset({(0, 19), (0, 18), (0, 17), (0, 16), (0, 15), (0, 14), (0, 13), (0, 12), (0, 11), (0, 10), (0, 9), (0, 8)}),
+    (0, 21): frozenset({(0, 20), (0, 19), (0, 18), (0, 17), (0, 16), (0, 15), (0, 14), (0, 13), (0, 12), (0, 11), (0, 10), (0, 9), (0, 8)}),
+    (0, 22): frozenset({(0, 21), (0, 20), (0, 19), (0, 18), (0, 17), (0, 16), (0, 15), (0, 14), (0, 13), (0, 12), (0, 11), (0, 10), (0, 9), (0, 8)}),
 }
 
 
@@ -603,6 +614,7 @@ def scan_repository(
     progress: Callable[[str], None] | None = None,
     # Shield's first scan must not edit the user's .gitignore (it hides .aletheore/ through info/exclude instead).
     edit_gitignore: bool = True,
+    run_infrastructure: bool = False,
 ) -> dict:
     report = progress or _noop_progress
     repo_path = repo_path.resolve()
@@ -652,9 +664,29 @@ def scan_repository(
     policy_docs = detect_policy_docs(repo_path)
     build_tools = detect_build_tools(repo_path)
     monorepo = detect_monorepo(repo_path)
+    from aletheore.service_catalog import extract_service_catalog
+    service_catalog = extract_service_catalog(repo_path, ignored_paths)
     database = detect_database(repo_path)
     infrastructure = detect_infrastructure(repo_path)
+    from aletheore.scanner.terraform_refs import detect_terraform_references
+    try:
+        infrastructure["terraform_references"] = detect_terraform_references(repo_path, ignored_paths)
+    except Exception:  # noqa: BLE001 - an evidence extra must never fail the scan
+        infrastructure["terraform_references"] = {"edges": [], "skipped_files": [], "limitations": "Terraform references could not be read."}
     environment_variables = detect_environment_variables(repo_path)
+    from aletheore.scanner.env_reads import detect_env_reads
+    try:
+        environment_variables.update(detect_env_reads(repo_path, ignored_paths))
+    except Exception:  # noqa: BLE001
+        environment_variables.setdefault("reads", [])
+    from aletheore.scanner.config_declarations import detect_declarations, join_configuration
+    try:
+        environment_variables.update(detect_declarations(repo_path, ignored_paths))
+    except Exception:  # noqa: BLE001
+        environment_variables.setdefault("declaration_sites", [])
+    environment_variables["matches"] = join_configuration(environment_variables["reads"], environment_variables["declaration_sites"])
+    from aletheore.event_messaging import extract_event_messaging
+    event_messaging = extract_event_messaging(repo_path, ignored_paths)
 
     # The hosted worker's own cache (env var) takes priority when set; a
     # plain local `aletheore scan` has no such env var, so it falls back to
@@ -729,6 +761,7 @@ def scan_repository(
             repo_path,
             run_bearer=run_bearer,
             run_joern=run_joern,
+            run_infrastructure=run_infrastructure,
             sonarqube_host_url=sonarqube_host_url,
         )
 
@@ -813,6 +846,14 @@ def scan_repository(
             "endpoints": [],
         }
 
+    report("Matching HTTP clients to routes")
+    from aletheore.http_client_calls import map_http_clients
+    http_clients_data = map_http_clients(repo_path, api_endpoints_data, ignored_paths)
+    from aletheore.api_protocol_clients import map_grpc_clients
+    api_protocol_clients_data = map_grpc_clients(repo_path, api_endpoints_data, ignored_paths)
+    from aletheore.api_protocol_clients import map_graphql_clients
+    api_protocol_clients_data.update(map_graphql_clients(repo_path, api_endpoints_data, ignored_paths))
+
     report("Mapping error handling")
     try:
         error_handling_data = map_error_handling(repo_path, ignored_paths=ignored_paths)
@@ -851,6 +892,17 @@ def scan_repository(
         git_data["hotspots"] = hotspots_from_snapshot(git_prepared["_snapshot"], modules, repo_path, live_risk)
         git_data["high_risk_files"] = high_risk_from_snapshot(git_prepared["_snapshot"], repo_path, live_risk)
         git_data["recently_updated"] = recently_updated_from_snapshot(git_prepared["_snapshot"], repo_path)
+
+    try:
+        from aletheore.symbol_intent import build_symbol_intent
+        git_data["symbol_intent"] = build_symbol_intent(
+            repo_path, modules, ignored_paths=ignored_paths,
+            enabled=bool(scan_git_history and git_data.get("available")),
+            disabled_reason=("git history scan disabled" if not scan_git_history else "git repository is unavailable"),
+        )
+    except Exception:  # noqa: BLE001 - history links are an optional evidence extra
+        git_data["symbol_intent"] = {"checked": False, "reason": "symbol history mapping failed",
+                                     "symbols": [], "coverage": {"symbols_total": 0, "symbols_with_links": 0}}
 
     if check_vulnerabilities:
         report("Checking dependencies for known vulnerabilities (OSV.dev)")
@@ -895,7 +947,8 @@ def scan_repository(
             static_analysis_data = overlap.result("static_analysis")
         else:
             static_analysis_data = run_static_analysis(
-                repo_path, run_bearer=run_bearer, run_joern=run_joern, sonarqube_host_url=sonarqube_host_url
+                repo_path, run_bearer=run_bearer, run_joern=run_joern,
+                run_infrastructure=run_infrastructure, sonarqube_host_url=sonarqube_host_url
             )
     else:
         static_analysis_data = {
@@ -904,6 +957,7 @@ def scan_repository(
             "tools_run": [],
             "tools_skipped": [],
             "findings": [],
+            "dataflow_paths": [],
         }
 
     if map_schema:
@@ -944,6 +998,7 @@ def scan_repository(
             "policy_docs": policy_docs,
             "build_tools": build_tools,
             "monorepo": monorepo,
+            "service_catalog": service_catalog,
             "database": {**database, "schema": schema_data},
             "infrastructure": infrastructure,
             "environment_variables": environment_variables,
@@ -955,6 +1010,9 @@ def scan_repository(
             # also in unparseable_files above.
             "unreadable_files": collect_unreadable(repo_path),
             "api_endpoints": api_endpoints_data,
+            "http_clients": http_clients_data,
+            "api_protocol_clients": api_protocol_clients_data,
+            "event_messaging": event_messaging,
             "error_handling": error_handling_data,
             "call_graph": call_graph_data,
             "dead_code": dead_code_data,

@@ -5,3 +5,8 @@ Aletheore is licensed under the GNU Affero General Public License v3.0 (see LICE
 
 Contributions by Sharaj R Shetty in commits `13814342` and `80b52c3e` are included with written
 permission retained by the Licensor for distribution under AGPL-3.0. Other third-party materials remain subject to their own notices and licenses.
+
+Portions of the client-pattern support are subject to the MIT license in
+src/aletheore/data/licenses/client-patterns.txt. Copyright (c) 2026 Segun Olumbe.
+Additional client-pattern code is subject to the license and notice in
+src/aletheore/data/licenses/http-patterns-apache.txt and http-patterns-notice.txt.

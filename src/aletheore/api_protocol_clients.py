@@ -1,0 +1,434 @@
+"""Static links from generated protocol client calls to contract operations."""
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from aletheore.safe_io import read_bytes_or_none
+from aletheore.scanner.detect import _iter_source_files
+from aletheore.api_protocols import _matching, _tokens
+
+_MAX_BYTES = 2 * 1024 * 1024
+_MAX_FILES = 50_000
+_MAX_LINKS = 50_000
+_RECEIVER = re.compile(r"\b([A-Za-z_$][\w$]*)\s*(?:\.|->)\s*([A-Za-z_$][\w$]*)\s*(?:Async)?\s*\(")
+_CLIENT_MARKER = re.compile(r"grpc|protobuf|tonic|proto\.[A-Za-z_]*Client|\b(?:stub|client|blockingStub|futureStub|asyncStub)\b", re.I)
+_GRAPHQL_SUFFIXES = {".graphql", ".graphqls", ".gql"}
+_GRAPHQL_TAG = re.compile(r"\b(?:gql|graphql)\s*`([^`]*)`", re.S)
+_GRAPHQL_CALL = re.compile(r"\b(?:gql|graphql)\s*\(\s*(\"\"\"[\s\S]*?\"\"\"|'''[\s\S]*?'''|\"[^\"\\\\]*\"|'[^'\\\\]*')\s*\)", re.S)
+_GRAPHQL_IMPORT = re.compile(r'''(?m)^\s*#\s*import\s+["']([^"']+)["']''')
+_MAX_GRAPHQL_IMPORTS = 256
+
+
+def _canonical(name: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", name.casefold())
+
+
+def _grpc_receiver_services(source: str, services: set[str]) -> dict[str, str]:
+    """Bind generated client receivers to a unique local protobuf service type."""
+    leaves: dict[str, set[str]] = {}
+    for service in services:
+        leaf = service.rsplit(".", 1)[-1]
+        leaves.setdefault(leaf, set()).add(service)
+    bindings, conflicts = {}, set()
+    for leaf, matches in leaves.items():
+        if len(matches) != 1:
+            continue
+        escaped = re.escape(leaf)
+        generated = rf"(?:{escaped}(?:Grpc\.)?\.(?:new(?:Blocking|Future|Async)?Stub)|{escaped}(?:Grpc)?(?:Blocking|Future|Async)?(?:Stub|Client))"
+        assignment = re.compile(
+            rf"\b(?:var\s+|let\s+(?:mut\s+)?|const\s+|final\s+)?"
+            rf"([A-Za-z_$][\w$]*)\s*(?::\s*[^=;\n]+)?\s*(?::=|=)\s*"
+            rf"(?:new\s+)?(?:[A-Za-z_$][\w$]*\.)*{generated}\s*(?:\(|\{{|::new\b)", re.M)
+        typed = re.compile(
+            rf"\b(?:var|let|final|const)\s+([A-Za-z_$][\w$]*)\s+"
+            rf"(?:\*\s*)?(?:[A-Za-z_$][\w$]*\.)*{escaped}(?:Grpc)?(?:Blocking|Future|Async)?(?:Stub|Client)\b"
+        )
+        go_constructor = re.compile(
+            rf"\b([A-Za-z_$][\w$]*)\s*:?=\s*(?:[A-Za-z_$][\w$]*\.)?"
+            rf"New{escaped}(?:Grpc)?Client\s*\(", re.M)
+        for pattern in (assignment, typed, go_constructor):
+            for match in pattern.finditer(source):
+                receiver = match.group(1)
+                if receiver in bindings and bindings[receiver] != next(iter(matches)):
+                    conflicts.add(receiver)
+                bindings[receiver] = next(iter(matches))
+    for receiver in conflicts:
+        bindings.pop(receiver, None)
+    return bindings
+
+
+def map_grpc_clients(repo: Path, endpoints: dict, ignored_paths=None) -> dict:
+    contracts = [endpoint for endpoint in endpoints.get("endpoints", [])
+                 if endpoint.get("protocol") == "rpc" and endpoint.get("framework") == "protobuf"]
+    by_method: dict[str, list[dict]] = {}
+    for endpoint in contracts:
+        rpc = (endpoint.get("operationId") or endpoint.get("handler") or "").rsplit(".", 1)[-1]
+        if rpc:
+            by_method.setdefault(_canonical(rpc), []).append(endpoint)
+
+    calls, links, skipped = [], [], []
+    service_names = {str(endpoint.get("service")) for endpoint in contracts if endpoint.get("service")}
+    candidates_seen, truncated = 0, False
+    for path in _iter_source_files(repo, ignored_paths):
+        if path.suffix.casefold() == ".proto":
+            continue
+        if candidates_seen >= _MAX_FILES or len(links) >= _MAX_LINKS or len(calls) >= _MAX_LINKS:
+            truncated = True
+            break
+        candidates_seen += 1
+        rel = path.relative_to(repo).as_posix()
+        try:
+            if path.stat().st_size > _MAX_BYTES:
+                skipped.append({"file": rel, "reason": "file too large"})
+                continue
+            source = read_bytes_or_none(path)
+        except OSError:
+            source = None
+        if source is None:
+            skipped.append({"file": rel, "reason": "unreadable"})
+            continue
+        text = source.decode("utf-8", "replace")
+        if not _CLIENT_MARKER.search(text):
+            continue
+        receiver_services = _grpc_receiver_services(text, service_names)
+        for match in _RECEIVER.finditer(text):
+            if re.fullmatch(r"New[A-Za-z_$][\w$]*(?:Grpc)?Client", match.group(2)):
+                continue
+            key = _canonical(match.group(2))
+            # C# generated clients commonly append Async; retain exact RPC name
+            # matching after removing only that generated suffix.
+            if key.endswith("async"):
+                key = key[:-5]
+            receiver = match.group(1)
+            service_hint = receiver_services.get(receiver)
+            targets = by_method.get(key, [])
+            if service_hint:
+                targets = [target for target in targets if target.get("service") == service_hint]
+            if not targets and match.group(1).casefold() in {"grpc", "tonic", "proto", "protobuf"}:
+                continue
+            if len(links) >= _MAX_LINKS or len(calls) >= _MAX_LINKS:
+                truncated = True
+                break
+            line = text.count("\n", 0, match.start()) + 1
+            call = {"file": rel, "line": line, "column": match.start(2) - text.rfind("\n", 0, match.start(2)),
+                    "receiver": receiver, "method": match.group(2),
+                    "rpc": targets[0].get("operationId") if targets else match.group(2),
+                    "service_hint": service_hint,
+                    "source": "generated-client-call-candidate", "confidence": "inferred",
+                    "evidence_type": "static", "note": "generated RPC method name suggests this contract operation; a recognized generated receiver type narrows the service candidate, but runtime target and invocation are not verified"}
+            calls.append(call)
+            if not targets:
+                continue
+            for endpoint in targets:
+                links.append({"call_file": rel, "call_line": line, "call_column": call["column"],
+                              "receiver": receiver, "call_method": match.group(2), "service_hint": service_hint,
+                              "contract_file": endpoint["file"], "contract_line": endpoint["line"],
+                              "service": endpoint.get("service"), "rpc": endpoint.get("operationId"),
+                              "evidence_type": "contract-candidate", "source": call["source"],
+                              "confidence": "inferred", "ambiguous": len(targets) > 1,
+                              "note": call["note"]})
+    calls.sort(key=lambda row: (row["file"], row["line"], row["column"], row["method"]))
+    links.sort(key=lambda row: (row["call_file"], row["call_line"], row["contract_file"], row["contract_line"]))
+    return {"checked": True, "grpc_calls": calls, "grpc_matches": links,
+            "coverage": {"contract_operations": len(contracts), "source_files_seen": candidates_seen,
+                         "truncated": truncated,
+                         "skipped_files": skipped,
+                         "limitations": "Generated method-name matches are static candidates. Recognized local generated client types narrow the service candidate; dynamic dispatch, runtime destination and invocation are not established."}}
+
+
+def _graphql_root_selection(tokens, opening: int, closing: int):
+    """Return direct root fields and named fragment spreads for a selection."""
+    fields, spreads = [], []
+    cursor, depth = opening + 1, 1
+    while cursor < closing:
+        token = tokens[cursor][0]
+        if depth == 1 and token == "@":  # nosec B105 - a parser token, not a password
+            cursor += 1
+            if cursor < closing and re.fullmatch(r"[_A-Za-z][_0-9A-Za-z]*", tokens[cursor][0]):
+                cursor += 1
+            if cursor < closing and tokens[cursor][0] == "(":
+                end = _matching(tokens, cursor, "(", ")")
+                cursor = end + 1 if end is not None else cursor + 1
+            continue
+        if depth == 1 and token == "(":  # nosec B105 - a parser token, not a password
+            end = _matching(tokens, cursor, "(", ")")
+            cursor = end + 1 if end is not None else cursor + 1
+            continue
+        if token == "." and cursor + 2 < closing and all(tokens[cursor + offset][0] == "." for offset in range(3)):  # nosec B105 - a parser token, not a password
+            if cursor + 3 < closing and re.fullmatch(r"[_A-Za-z][_0-9A-Za-z]*", tokens[cursor + 3][0]):
+                spreads.append(tokens[cursor + 3][0])
+                cursor += 4
+            else:
+                cursor += 3
+            continue
+        if token == "{":  # nosec B105 - a parser token, not a password
+            depth += 1
+            cursor += 1
+            continue
+        if token == "}":  # nosec B105 - a parser token, not a password
+            depth -= 1
+            cursor += 1
+            continue
+        if depth != 1 or not re.fullmatch(r"[_A-Za-z][_0-9A-Za-z]*", token) or token.startswith("__"):
+            cursor += 1
+            continue
+        field = token
+        if cursor + 2 < closing and tokens[cursor + 1][0] == ":":
+            field = tokens[cursor + 2][0]
+            cursor += 2
+        after = cursor + 1
+        if after < closing and tokens[after][0] == "(":
+            end = _matching(tokens, after, "(", ")")
+            if end is None:
+                cursor += 1
+                continue
+            after = end + 1
+        fields.append((field, tokens[cursor][1]))
+        cursor = after
+    return fields, spreads
+
+
+def _graphql_fragment_definitions(document: str):
+    tokens = _tokens(document)
+    if len(tokens) > 500_000:
+        return {}
+    fragments = {}
+    for fragment_index, token in enumerate(tokens):
+        if token[0] != "fragment":
+            continue
+        opening = next((j for j in range(fragment_index + 1, min(fragment_index + 20, len(tokens)))
+                        if tokens[j][0] == "{"), None)
+        closing = _matching(tokens, opening, "{", "}") if opening is not None else None
+        if opening is None or closing is None or fragment_index + 1 >= len(tokens):
+            continue
+        fields, spreads = _graphql_root_selection(tokens, opening, closing)
+        fragments[tokens[fragment_index + 1][0]] = (fields, spreads)
+    return fragments
+
+
+def _graphql_fields(document: str, imported_fragments=None, unresolved_spreads=None) -> list[tuple[str, str, int]]:
+    """Return root selection fields, expanding local and repository fragment definitions."""
+    tokens = _tokens(document)
+    if len(tokens) > 500_000:
+        return []
+    fragments = dict(imported_fragments or {})
+    fragments.update(_graphql_fragment_definitions(document))
+    definition_openings = set()
+    for definition_index, token in enumerate(tokens):
+        if token[0] not in {"fragment", "type", "interface", "input", "enum", "schema"}:
+            continue
+        limit = min(definition_index + 20, len(tokens))
+        opening = next((j for j in range(definition_index + 1, limit) if tokens[j][0] == "{"), None)
+        if opening is None:
+            continue
+        if token[0] == "schema" or token[0] == "fragment" or (
+                definition_index + 1 < opening
+                and re.fullmatch(r"[_A-Za-z][_0-9A-Za-z]*", tokens[definition_index + 1][0])):
+            definition_openings.add(opening)
+    result = []
+    index = 0
+    while index < len(tokens):
+        value = tokens[index][0]
+        if value == "{" and index in definition_openings:
+            closing = _matching(tokens, index, "{", "}")
+            index = closing + 1 if closing is not None else index + 1
+            continue
+        if value not in {"query", "mutation", "subscription", "{"}:
+            index += 1
+            continue
+        operation = "QUERY" if value == "{" else value.upper()
+        opening = index if value == "{" else index + 1
+        while value != "{" and opening < len(tokens):
+            current = tokens[opening][0]
+            if current in {"query", "mutation", "subscription"}:
+                break
+            if current == "(":
+                end = _matching(tokens, opening, "(", ")")
+                opening = end + 1 if end is not None else opening + 1
+                continue
+            if current == "@":
+                opening += 1
+                if opening < len(tokens) and re.fullmatch(r"[_A-Za-z][_0-9A-Za-z]*", tokens[opening][0]):
+                    opening += 1
+                if opening < len(tokens) and tokens[opening][0] == "(":
+                    end = _matching(tokens, opening, "(", ")")
+                    opening = end + 1 if end is not None else opening + 1
+                continue
+            if current == "{":
+                break
+            opening += 1
+        if opening >= len(tokens) or tokens[opening][0] != "{":
+            index += 1
+            continue
+        closing = _matching(tokens, opening, "{", "}")
+        if closing is None:
+            index += 1
+            continue
+        fields, spreads = _graphql_root_selection(tokens, opening, closing)
+        expanded, visited = [], set()
+        pending = list(spreads)
+        while pending:
+            name = pending.pop()
+            if name in visited:
+                continue
+            visited.add(name)
+            fragment = fragments.get(name)
+            if fragment is None:
+                if unresolved_spreads is not None:
+                    unresolved_spreads.append(name)
+                continue
+            fragment_fields, nested = fragment
+            expanded.extend(fragment_fields)
+            pending.extend(nested)
+        result.extend((operation, field, line) for field, line in [*fields, *expanded])
+        index = closing + 1
+    return result
+
+
+def _graphql_documents(text: str, suffix: str):
+    if suffix in _GRAPHQL_SUFFIXES:
+        yield text, 0, "graphql-document"
+    for match in _GRAPHQL_TAG.finditer(text):
+        document = match.group(1)
+        if "${" not in document:
+            yield document, text.count("\n", 0, match.start(1)), "graphql-tag"
+    for match in _GRAPHQL_CALL.finditer(text):
+        value = match.group(1)
+        document = value[3:-3] if value.startswith(('"""', "'''")) else value[1:-1]
+        yield document, text.count("\n", 0, match.start(1)), "graphql-call"
+
+
+def map_graphql_clients(repo: Path, endpoints: dict, ignored_paths=None) -> dict:
+    contracts = [endpoint for endpoint in endpoints.get("endpoints", [])
+                 if endpoint.get("protocol") == "graphql" and endpoint.get("framework") == "graphql_schema"]
+    by_field: dict[tuple[str, str], list[dict]] = {}
+    for endpoint in contracts:
+        handler = endpoint.get("handler") or ""
+        field = handler.rsplit(".", 1)[-1]
+        by_field.setdefault(((endpoint.get("method") or "QUERY").upper(), field), []).append(endpoint)
+
+    calls, links, skipped, unresolved_imports = [], [], [], []
+    documents_seen, operations_seen, truncated = 0, 0, False
+    source_files = list(_iter_source_files(repo, ignored_paths))
+    graphql_sources = {}
+    for candidate in source_files:
+        if candidate.suffix.casefold() not in _GRAPHQL_SUFFIXES:
+            continue
+        rel = candidate.relative_to(repo).as_posix()
+        try:
+            if candidate.stat().st_size <= _MAX_BYTES:
+                data = read_bytes_or_none(candidate)
+                if data is not None:
+                    graphql_sources[rel] = data.decode("utf-8", "replace")
+        except OSError:
+            pass
+
+    source_set = set(graphql_sources)
+    fragment_candidates = {}
+    for document_text in graphql_sources.values():
+        for name, definition in _graphql_fragment_definitions(document_text).items():
+            fragment_candidates.setdefault(name, []).append(definition)
+    # GraphQL documents are often kept in gql templates beside application
+    # source rather than in standalone .graphql files. Include those documents
+    # in the same uniqueness index so imported fragment spreads can resolve.
+    for candidate in source_files:
+        if candidate.suffix.casefold() in _GRAPHQL_SUFFIXES:
+            continue
+        try:
+            if candidate.stat().st_size > _MAX_BYTES:
+                continue
+            data = read_bytes_or_none(candidate)
+        except OSError:
+            data = None
+        if data is None:
+            continue
+        text = data.decode('utf-8', 'replace')
+        for document, _, _ in _graphql_documents(text, candidate.suffix.casefold()):
+            for name, definition in _graphql_fragment_definitions(document).items():
+                fragment_candidates.setdefault(name, []).append(definition)
+    global_fragments = {name: definitions[0] for name, definitions in fragment_candidates.items() if len(definitions) == 1}
+    ambiguous_fragments = {name for name, definitions in fragment_candidates.items() if len(definitions) > 1}
+
+    def imported_fragments(relative, visiting=frozenset(), budget=None):
+        budget = [0] if budget is None else budget
+        fragments = {}
+        text = graphql_sources.get(relative, "")
+        for reference in _GRAPHQL_IMPORT.findall(text):
+            if reference.startswith(("/", "\\")) or "\\" in reference:
+                unresolved_imports.append({"file": relative, "reference": reference, "reason": "import must be repository-relative"})
+                continue
+            target = (Path(relative).parent / reference).as_posix()
+            options = [target] if Path(target).suffix else [target + ext for ext in (".graphql", ".graphqls", ".gql")]
+            target = next((item for item in options if item in source_set), None)
+            if target is None:
+                unresolved_imports.append({"file": relative, "reference": reference, "reason": "imported document is missing or excluded"})
+                continue
+            if target in visiting:
+                unresolved_imports.append({"file": relative, "reference": reference, "reason": "cyclic fragment import"})
+                continue
+            budget[0] += 1
+            if budget[0] > _MAX_GRAPHQL_IMPORTS:
+                unresolved_imports.append({"file": relative, "reference": reference, "reason": "fragment import limit reached"})
+                break
+            fragments.update(imported_fragments(target, visiting | {target}, budget))
+            fragments.update(_graphql_fragment_definitions(graphql_sources[target]))
+        return fragments
+
+    for path in source_files:
+        suffix = path.suffix.casefold()
+        rel = path.relative_to(repo).as_posix()
+        try:
+            if path.stat().st_size > _MAX_BYTES:
+                if suffix in _GRAPHQL_SUFFIXES:
+                    skipped.append({"file": rel, "reason": "file too large"})
+                continue
+            source = read_bytes_or_none(path)
+        except OSError:
+            source = None
+        if source is None:
+            if suffix in _GRAPHQL_SUFFIXES:
+                skipped.append({"file": rel, "reason": "unreadable"})
+            continue
+        text = source.decode("utf-8", "replace")
+        imported = dict(global_fragments)
+        if suffix in _GRAPHQL_SUFFIXES:
+            imported.update(imported_fragments(rel, frozenset({rel})))
+        for document, line_offset, source_kind in _graphql_documents(text, suffix):
+            documents_seen += 1
+            unresolved_spreads = []
+            for operation, field, line in _graphql_fields(document, imported, unresolved_spreads):
+                operations_seen += 1
+                targets = by_field.get((operation, field), [])
+                call = {"file": rel, "line": line + line_offset, "operation": operation, "field": field,
+                        "source": source_kind, "evidence_type": "static", "confidence": "matched" if targets else "inferred"}
+                calls.append(call)
+                if not targets:
+                    continue
+                for endpoint in targets:
+                    links.append({"call_file": rel, "call_line": line + line_offset,
+                                  "operation": operation, "field": field,
+                                  "contract_file": endpoint["file"], "contract_line": endpoint["line"],
+                                  "contract_handler": endpoint.get("handler"),
+                                  "evidence_type": "contract-candidate", "source": source_kind,
+                                  "confidence": "matched" if len(targets) == 1 else "inferred",
+                                  "ambiguous": len(targets) > 1,
+                                  "note": "matching GraphQL root field is a static schema candidate; client execution, resolver binding and service identity are not verified"})
+            for name in unresolved_spreads:
+                reason = "ambiguous fragment name across repository" if name in ambiguous_fragments else "fragment definition is unavailable locally"
+                unresolved_imports.append({"file": rel, "reference": name, "reason": reason})
+                if operations_seen >= _MAX_LINKS:
+                    truncated = True
+                    break
+            if truncated:
+                break
+        if truncated:
+            break
+    calls.sort(key=lambda row: (row["file"], row["line"], row["operation"], row["field"]))
+    links.sort(key=lambda row: (row["call_file"], row["call_line"], row["contract_file"], row["contract_line"]))
+    return {"graphql_calls": calls, "graphql_matches": links,
+            "graphql_coverage": {"contract_operations": len(contracts), "documents_seen": documents_seen,
+                                 "operations_seen": operations_seen, "truncated": truncated,
+                                 "skipped_files": skipped,
+                                 "unresolved_imports": unresolved_imports,
+                                 "limitations": "Checked-in GraphQL documents resolve unique local fragment names and bounded repository-relative #import chains; duplicate names remain ambiguous. Static gql/graphql tags and operations are read; operation matches do not establish execution, resolver binding or service identity."}}
