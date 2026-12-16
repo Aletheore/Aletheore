@@ -124,6 +124,42 @@ class Client {
     assert 'private.example' not in str(result)
 
 
+def test_spring_webclient_and_restclient_compose_configured_base_urls(tmp_path):
+    (tmp_path / 'Client.java').write_text('''import org.springframework.web.reactive.function.client.WebClient;
+import org.springframework.web.client.RestClient;
+class Client {
+  WebClient reactive = WebClient.builder().baseUrl("/api").build();
+  RestClient sync = RestClient.create("https://private.example/api");
+  void load() {
+    reactive.get().uri("/users/7").retrieve();
+    sync.get().uri("/users/8").retrieve();
+  }
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert {(call['method'], call['path']) for call in result['calls']} == {
+        ('GET', '/api/users/7'), ('GET', '/api/users/8'),
+    }
+    assert len(result['matches']) == 2
+    assert 'private.example' not in str(result)
+
+
+def test_spring_webclient_runtime_base_keeps_relative_call_unresolved(tmp_path):
+    (tmp_path / 'Client.java').write_text('''import org.springframework.web.reactive.function.client.WebClient;
+class Client {
+  WebClient api = WebClient.builder().baseUrl(loadRuntimeUrl()).build();
+  void load() { api.get().uri("users").retrieve(); }
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [ep('GET', '/api/users', 'api.py', 1)]})
+    assert result['calls'] == []
+    assert [item['reason'] for item in result['coverage']['unresolved_calls']] == [
+        'dynamic or unsupported URL',
+    ]
+
+
 def test_ruby_httparty_class_and_included_module_calls_match_routes(tmp_path):
     (tmp_path / 'client.rb').write_text('''require 'httparty'
 class UsersClient

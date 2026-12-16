@@ -2012,7 +2012,7 @@ def _csharp_restsharp_request(request, source):
 
 def _java_http_clients(root, source, external_constants=None):
     names, stack = {'RestTemplate': set(), 'WebClient': set(), 'RestClient': set(), 'OkHttpClient': set(), 'HttpClient': set(), 'CloseableHttpClient': set()}, [root]
-    request_candidates, request_conflicts = {}, set()
+    request_candidates, request_conflicts, client_bases, client_base_conflicts = {}, set(), {}, set()
     while stack:
         node = stack.pop()
         stack.extend(node.named_children)
@@ -2043,9 +2043,36 @@ def _java_http_clients(root, source, external_constants=None):
                 if child.type == 'variable_declarator':
                     name = child.child_by_field_name('name')
                     if name:
-                        names[kind].add(_text(name, source))
+                        client_name = _text(name, source)
+                        names[kind].add(client_name)
+                        value = child.child_by_field_name('value')
+                        if kind in {'WebClient', 'RestClient'} and value is not None:
+                            invocations = [item for item in _walk_nodes(value) if item.type == 'method_invocation']
+                            base_calls = [item for item in invocations
+                                          if _text(item.child_by_field_name('name'), source) in {'baseUrl', 'baseUri'}]
+                            if len(base_calls) == 1:
+                                args = base_calls[0].child_by_field_name('arguments')
+                                values = args.named_children if args else []
+                                base = _resolve_url(values[0], source, {}, constants=external_constants)[0] if len(values) == 1 else None
+                                if client_name in client_bases:
+                                    client_base_conflicts.add(client_name)
+                                client_bases[client_name] = base
+                            elif not base_calls:
+                                creates = [item for item in invocations
+                                           if _text(item.child_by_field_name('name'), source) == 'create'
+                                           and _text(item.child_by_field_name('object'), source).split('.')[-1] == kind]
+                                if len(creates) == 1:
+                                    args = creates[0].child_by_field_name('arguments')
+                                    values = args.named_children if args else []
+                                    if values:
+                                        base = _resolve_url(values[0], source, {}, constants=external_constants)[0] if len(values) == 1 else None
+                                        if client_name in client_bases:
+                                            client_base_conflicts.add(client_name)
+                                        client_bases[client_name] = base
     names['OkHttpRequests'] = {key: value for key, value in request_candidates.items() if key not in request_conflicts}
     names['JdkHttpRequests'] = names['OkHttpRequests']
+    names['ClientBases'] = {key: (None if key in client_base_conflicts else value)
+                            for key, value in client_bases.items()}
     return names
 
 
@@ -2613,6 +2640,8 @@ def _walk_nodes(root):
 
 def _extended_client(node, source, language, bindings, external_constants=None):
     method, arg, name = None, None, ''
+    client_base = None
+    unknown_client_base = False
     if language == 'rust' and node.type == 'call_expression':
         name = _text(node.child_by_field_name('function'), source)
         common_rust_client = re.fullmatch(r'(surf|isahc)::(get|post|put|patch|delete|head|options)(?:_async)?', name)
@@ -2798,6 +2827,9 @@ def _extended_client(node, source, language, bindings, external_constants=None):
                 if found_method == '?':
                     return {'reason': 'dynamic or unsupported method'}
                 method, name = found_method, base + '.' + found_method.lower()
+                configured_bases = (bindings or {}).get('ClientBases', {})
+                client_base = configured_bases.get(base)
+                unknown_client_base = base in configured_bases and client_base is None
                 args = node.child_by_field_name('arguments')
                 arg = args.named_children[0] if args and args.named_children else None
             else:
@@ -3092,18 +3124,23 @@ def _extended_client(node, source, language, bindings, external_constants=None):
     raw, _inferred = _resolve_url(arg, source, {}, constants=external_constants)
     if raw is None:
         raw = _literal(arg, source)
-    client_base = (bindings or {}).get('http_client_bases', {}).get(match.group(1)) if language == 'csharp' else None
-    unknown_client_base = (language == 'csharp'
-                           and match.group(1) in (bindings or {}).get('http_client_base_unknown', set()))
+    if language == 'csharp':
+        client_base = (bindings or {}).get('http_client_bases', {}).get(match.group(1))
+        unknown_client_base = match.group(1) in (bindings or {}).get('http_client_base_unknown', set())
     if unknown_client_base and raw is not None and not re.match(r'^(?:[A-Za-z][A-Za-z0-9+.-]*:|//)', raw):
         return {'reason': 'dynamic or unsupported URL'}
     if raw is not None and client_base and not re.match(r'^(?:[A-Za-z][A-Za-z0-9+.-]*:|//)', raw):
-        raw = urljoin(client_base, raw)
+        if language == 'java':
+            raw = client_base.rstrip('/') + '/' + raw.lstrip('/')
+        else:
+            raw = urljoin(client_base, raw)
     location = _normalise_url(raw, True)
     if 'reason' in location:
         return location
     if client_base:
-        location['note'] = 'configured HttpClient BaseAddress is statically inferred; runtime binding is not verified'
+        location['note'] = ('configured client base URL is statically inferred; runtime binding is not verified'
+                            if language == 'java' else
+                            'configured HttpClient BaseAddress is statically inferred; runtime binding is not verified')
     elif location.get('note') != 'absolute URL origin not verified':
         location['note'] = 'HTTP client binding or base URL is not statically verified'
     return {'method': method, 'client': name, **location}
