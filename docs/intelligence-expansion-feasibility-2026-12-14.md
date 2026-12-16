@@ -214,6 +214,12 @@ are supplied; stale or incomplete inputs still limit the graph. A full default r
 checkout because `tree_sitter_hcl` is unavailable; no complete-suite result is claimed. These limitations are surfaced as
 evidence boundaries rather than presented as proven absence.
 
+Additional coverage now includes Java's JDK `HttpClient`, Kotlin Ktor URL-builder lambdas (including `encodedPath`), C# Refit
+declarative interfaces and relative route paths, and generated Go gRPC clients disambiguated through matching protobuf
+`go_package` imports when that metadata is unique. JavaScript `new URL` and Python `urljoin` follow their standard base/path
+resolution semantics; only the resulting path is retained. Source-embedded GraphQL fragments join standalone documents
+in the uniqueness index, so duplicate names remain unresolved.
+
 ## Evidence model (agree with the paste, extend what exists)
 
 The paste's table of edge properties is right, and most of it exists in spirit already (`source` on call edges, "stated
