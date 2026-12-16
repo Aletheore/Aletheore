@@ -388,10 +388,10 @@ requests.get(settings["API_BASE_URL"] + "/users")
 def test_python_urljoin_resolves_example_environment_base_and_dynamic_path(tmp_path):
     (tmp_path / '.env.example').write_text('API_BASE_URL=https://private.example/api/\n')
     (tmp_path / 'client.py').write_text('''import os
-from urllib.parse import urljoin
+from urllib.parse import urljoin as resolve_url
 import requests
-requests.get(urljoin(os.getenv("API_BASE_URL"), f"users/{user_id}"))
-requests.get(urljoin("https://private.example/api", "health"))
+requests.get(resolve_url(os.getenv("API_BASE_URL"), f"users/{user_id}"))
+requests.get(resolve_url("https://private.example/api", "health"))
 ''')
     result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
         ep('GET', '/api/users/{id}', 'api.py', 1),
@@ -1584,6 +1584,119 @@ fetch(configured_path)
     assert result['calls'] == []
     assert any(item['file'] == 'app.py' and item['reason'] == 'dynamic or unsupported URL'
                for item in result['coverage']['unresolved_calls'])
+
+
+def test_java_uri_resolve_composes_jdk_httpclient_path(tmp_path):
+    (tmp_path / 'Client.java').write_text('''import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+class Client {
+  void load(HttpClient client) {
+    HttpRequest request = HttpRequest.newBuilder(
+      URI.create("https://private.example/api/").resolve("users/7")).GET().build();
+    client.send(request, null);
+  }
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [('GET', '/api/users/7')]
+    assert {(link['method'], link['endpoint_path']) for link in result['matches']} == {
+        ('GET', '/api/users/{id}'),
+    }
+    assert 'private.example' not in str(result)
+
+
+def test_dotnet_uri_constructor_composes_httpclient_path(tmp_path):
+    (tmp_path / 'Client.cs').write_text('''using System;
+using System.Net.Http;
+using WebUri = System.Uri;
+class Client {
+  HttpClient client;
+  async Task Load() {
+    await client.GetAsync(new WebUri(new WebUri("https://private.example/api/"), "users/8"));
+  }
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [('GET', '/api/users/8')]
+    assert {(link['method'], link['endpoint_path']) for link in result['matches']} == {
+        ('GET', '/api/users/{id}'),
+    }
+    assert 'private.example' not in str(result)
+
+
+def test_go_url_joinpath_composes_net_http_client_path(tmp_path):
+    (tmp_path / 'client.go').write_text('''package client
+import (
+  "net/http"
+  neturl "net/url"
+)
+func load() { http.Get(neturl.JoinPath("https://private.example/api", "users", "9")) }
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/9', 'api.py', 1),
+    ]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [('GET', '/api/users/9')]
+    assert {(link['method'], link['endpoint_path']) for link in result['matches']} == {
+        ('GET', '/api/users/9'),
+    }
+    assert 'private.example' not in str(result)
+
+
+def test_rust_url_join_composes_reqwest_path(tmp_path):
+    (tmp_path / 'client.rs').write_text('''use reqwest;
+use url::Url as WebUrl;
+fn load() {
+    reqwest::get(WebUrl::parse("https://private.example/api/").unwrap().join("users/10").unwrap());
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/10', 'api.py', 1),
+    ]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [('GET', '/api/users/10')]
+    assert {(link['method'], link['endpoint_path']) for link in result['matches']} == {
+        ('GET', '/api/users/10'),
+    }
+    assert 'private.example' not in str(result)
+
+
+def test_kotlin_ktor_builder_appends_path_segments_to_configured_base(tmp_path):
+    (tmp_path / 'client.kt').write_text('''import io.ktor.client.*
+import io.ktor.client.request.*
+suspend fun load(client: HttpClient, id: Int) {
+    client.get { url { takeFrom("https://private.example/api/"); appendPathSegments("users", id) } }
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [('GET', '/api/users/{param}')]
+    assert {(link['method'], link['endpoint_path']) for link in result['matches']} == {
+        ('GET', '/api/users/{id}'),
+    }
+    assert 'private.example' not in str(result)
+
+
+def test_php_guzzle_composes_environment_base_with_concatenated_path(tmp_path):
+    (tmp_path / '.env.example').write_text('API_BASE_URL=https://private.example/api\n')
+    (tmp_path / 'client.php').write_text('''<?php
+use GuzzleHttp\\Client;
+$client = new Client();
+$client->get(getenv('API_BASE_URL') . '/users/11');
+?>
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [('GET', '/api/users/11')]
+    assert {(link['method'], link['endpoint_path']) for link in result['matches']} == {
+        ('GET', '/api/users/{id}'),
+    }
+    assert 'private.example' not in str(result)
 
 
 def test_javascript_url_constructor_resolves_configured_base_and_dynamic_path(tmp_path):
