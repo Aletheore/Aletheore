@@ -1273,7 +1273,7 @@ def _rtk_request(node, source):
 
 
 def _client_bindings(root, source, external_constants=None):
-    """Resolve common HTTP client imports and axios.create bindings, without execution."""
+    """Resolve common HTTP client imports and statically configured instances."""
     supported = {'axios', 'got', 'ky', 'superagent', 'undici'}
     imports = {module: ({module} if module == 'axios' else set()) for module in supported}
     undici_requests = set()
@@ -1319,8 +1319,12 @@ def _client_bindings(root, source, external_constants=None):
         if not name or name.type != 'identifier' or value is None or value.type != 'call_expression':
             continue
         func = _text(value.child_by_field_name('function'), source)
-        if not any(func == alias + '.create' for alias in imports['axios']):
+        factory = next(((module, alias) for module in ('axios', 'ky', 'got')
+                        for alias in imports[module]
+                        if func == alias + ('.extend' if module == 'got' else '.create')), None)
+        if factory is None:
             continue
+        module, _alias = factory
         args = value.child_by_field_name('arguments')
         config = args.named_children[0] if args and args.named_children else None
         if config is not None and config.type == 'identifier':
@@ -1331,13 +1335,14 @@ def _client_bindings(root, source, external_constants=None):
         elif config.type != 'object':
             base = None
         else:
-            # Computed keys or spreads can overwrite baseURL at runtime.
+            # Computed keys or spreads can overwrite the configured prefix at runtime.
             pairs = [child for child in config.named_children if child.type == 'pair']
-            fields = [child for child in pairs if _text(child.child_by_field_name('key'), source).strip("'\"") == 'baseURL']
+            key = 'baseURL' if module == 'axios' else 'prefixUrl'
+            fields = [child for child in pairs if _text(child.child_by_field_name('key'), source).strip("'\"") == key]
             if len(pairs) != len(config.named_children) or len(fields) > 1:
                 base = None
             else:
-                field = _object_value(config, source, 'baseURL')
+                field = _object_value(config, source, key)
                 base = _resolve_url(field, source, {}, constants=external_constants)[0] if field else ''
         clients[_text(name, source)] = base
     clients['__undici_requests__'] = undici_requests

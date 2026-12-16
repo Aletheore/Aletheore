@@ -221,6 +221,38 @@ async function load(dynamicUrl: string) {
     assert 'private.example' not in str(result)
 
 
+def test_javascript_ky_and_got_instances_resolve_static_prefix_urls(tmp_path):
+    (tmp_path / 'client.ts').write_text('''import ky from 'ky';
+import got from 'got';
+const api = ky.create({ prefixUrl: '/api' });
+const service = got.extend({ prefixUrl: '/api' });
+api.get('users/7');
+service.post('users');
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1), ep('POST', '/api/users', 'api.py', 2),
+    ]})
+    assert {(call['method'], call['path']) for call in result['calls']} == {
+        ('GET', '/api/users/7'), ('POST', '/api/users'),
+    }
+    assert {(link['method'], link['endpoint_path']) for link in result['matches']} == {
+        ('GET', '/api/users/{id}'), ('POST', '/api/users'),
+    }
+    assert all(call['confidence'] == 'inferred' for call in result['calls'])
+
+
+def test_javascript_ky_spread_configuration_keeps_relative_call_unresolved(tmp_path):
+    (tmp_path / 'client.ts').write_text('''import ky from 'ky';
+const api = ky.create({ prefixUrl: '/api', ...runtimeOptions });
+api.get('users');
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [ep('GET', '/api/users', 'api.py', 1)]})
+    assert result['calls'] == []
+    assert [item['reason'] for item in result['coverage']['unresolved_calls']] == [
+        'URL is not root-relative',
+    ]
+
+
 def test_axios_base_url_resolves_through_local_config_object_and_key_accessor(tmp_path):
     (tmp_path / 'config.yaml').write_text('apiBaseUrl: "https://private.example/api"\n')
     (tmp_path / 'client.ts').write_text('''import axios from 'axios';

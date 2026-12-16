@@ -245,7 +245,9 @@ and Python `urljoin` follow their standard base/path resolution semantics;
 Java `URI.resolve`, .NET `Uri` constructors, Go `url.JoinPath`, and Rust `Url::join` are also resolved, and
 Ktor builder bases compose with appended path segments. Configured PHP URL concatenation is resolved from checked-in
 example settings. Ktor `defaultRequest` URL bases also compose with relative client paths when resolved from a unique
-checked-in URL setting; runtime-only bases remain unresolved. Go Resty `SetBaseURL` settings compose with relative calls
+checked-in URL setting; runtime-only bases remain unresolved. JavaScript/TypeScript `ky.create({ prefixUrl })` and
+`got.extend({ prefixUrl })` instances compose statically resolved prefixes with relative calls; spreads, computed keys,
+and runtime-only prefixes stay unresolved. Go Resty `SetBaseURL` settings compose with relative calls
 when the base is statically resolvable; dynamic bases and paths remain unresolved. Only normalized paths are retained and absolute origins are discarded. Source-embedded GraphQL fragments
 join standalone documents in the uniqueness index, so duplicate names remain unresolved.
 
