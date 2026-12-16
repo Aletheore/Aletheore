@@ -19,6 +19,7 @@ _GRAPHQL_TAG = re.compile(r"\b(?:gql|graphql)\s*`([^`]*)`", re.S)
 _GRAPHQL_CALL = re.compile(r"\b(?:gql|graphql)\s*\(\s*(\"\"\"[\s\S]*?\"\"\"|'''[\s\S]*?'''|\"[^\"\\\\]*\"|'[^'\\\\]*')\s*\)", re.S)
 _GRAPHQL_IMPORT = re.compile(r'''(?m)^\s*#\s*import\s+["']([^"']+)["']''')
 _GRAPHQL_JS_IMPORT = re.compile(r'''(?m)^\s*import\s*\{([^{}]+)\}\s*from\s*["']([^"']+)["']''')
+_GRAPHQL_JS_DEFAULT_IMPORT = re.compile(r'''(?m)^\s*import\s+([A-Za-z_$][\w$]*)\s+from\s*["']([^"']+)["']''')
 _GRAPHQL_JS_REEXPORT = re.compile(r'''(?m)^\s*export\s*\{([^{}]+)\}\s*from\s*["']([^"']+)["']''')
 _GRAPHQL_JS_EXPORT_ALL = re.compile(r'''(?m)^\s*export\s*\*\s*from\s*["']([^"']+)["']''')
 _MAX_GRAPHQL_IMPORTS = 256
@@ -707,16 +708,19 @@ def map_graphql_clients(repo: Path, endpoints: dict, ignored_paths=None) -> dict
         fragments = {}
         extensions = ('.js', '.jsx', '.mjs', '.cjs', '.ts', '.tsx', '.mts', '.cts',
                       '.vue', '.svelte', '.graphql', '.graphqls', '.gql')
-        for match in _GRAPHQL_JS_IMPORT.finditer(source_text):
-            module, reference = match.groups()
+        def resolve_import_target(reference):
             if not reference.startswith('.') or '\\' in reference:
-                continue
+                return None
             base = posixpath.normpath(posixpath.join(posixpath.dirname(relative), reference))
             if base == '..' or base.startswith('../'):
-                continue
+                return None
             options = [base] if Path(base).suffix else [base + ext for ext in extensions]
             options.extend(f'{base}/index{ext}' for ext in extensions)
-            target = next((item for item in options if item in source_texts), None)
+            return next((item for item in options if item in source_texts), None)
+
+        for match in _GRAPHQL_JS_IMPORT.finditer(source_text):
+            module, reference = match.groups()
+            target = resolve_import_target(reference)
             if target is None:
                 continue
             for item in module.split(','):
@@ -726,6 +730,18 @@ def map_graphql_clients(repo: Path, endpoints: dict, ignored_paths=None) -> dict
                     definition = resolve_source_fragment(target, original)
                     if definition is not None:
                         fragments[local] = definition
+        for match in _GRAPHQL_JS_DEFAULT_IMPORT.finditer(source_text):
+            local, reference = match.groups()
+            target = resolve_import_target(reference)
+            if target is None:
+                continue
+            definition = resolve_source_fragment(target, 'default')
+            if definition is None and Path(target).suffix.casefold() in _GRAPHQL_SUFFIXES:
+                available = source_fragments.get(target, {})
+                if len(available) == 1:
+                    definition = next(iter(available.values()))
+            if definition is not None:
+                fragments[local] = definition
         return fragments
 
     def imported_fragments(relative, visiting=frozenset(), budget=None):

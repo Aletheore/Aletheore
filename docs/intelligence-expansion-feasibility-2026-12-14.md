@@ -314,10 +314,10 @@ the method and URI are static; dynamic request objects remain unresolved. Go Res
 when the base is statically resolvable; dynamic bases and paths remain unresolved. Only normalized paths are retained and absolute origins are discarded. Source-embedded GraphQL fragments,
 including `graphql-tag` template documents composed with `${Fragment}` expressions, join standalone documents in the
 uniqueness index. Named local JavaScript/TypeScript imports now scope fragment definitions to their defining module,
-so they can disambiguate duplicate fragment names elsewhere in the repository, including imports of standalone
-`.graphql` documents. Local named and wildcard ES module re-exports are followed within the repository under a bounded
-traversal; cycles, path escapes, and conflicting exported definitions remain unresolved. Remote and dynamic module
-references are not followed.
+so they can disambiguate duplicate fragment names elsewhere in the repository, including named imports of standalone
+`.graphql` documents and default imports when a standalone file contains exactly one fragment. Local named, default,
+and wildcard ES module re-exports are followed within the repository under a bounded traversal; cycles, path escapes,
+and conflicting exported definitions remain unresolved. Remote and dynamic module references are not followed.
 Laravel's imported `Illuminate\Support\Facades\Http` facade supports direct verb calls and chained `baseUrl(...)->get(...)`
 requests, including aliases; dynamic bases remain visible as unresolved evidence.
 

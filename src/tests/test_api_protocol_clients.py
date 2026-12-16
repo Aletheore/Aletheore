@@ -578,6 +578,36 @@ const query = gql`query LoadUser { ...UserFields }`;
         ('client.ts', 'user')]
 
 
+def test_graphql_default_import_resolves_unique_fragments_and_default_barrels(tmp_path):
+    (tmp_path / 'fragments').mkdir()
+    (tmp_path / 'client.ts').write_text('''import UserFields from './user-fields.graphql';
+const query = gql`query Direct { ...UserFields }`;
+''')
+    (tmp_path / 'user-fields.graphql').write_text(
+        'fragment UserFields on Query { user }\n')
+    (tmp_path / 'fragments' / 'index.ts').write_text(
+        "export { AccountFields as default } from './account-fields';\n")
+    (tmp_path / 'fragments' / 'account-fields.ts').write_text(
+        'export const AccountFields = gql`fragment AccountFields on Query { account }`;\n')
+    (tmp_path / 'barrel-client.ts').write_text('''import AccountSelection from './fragments';
+const query = gql`query ThroughBarrel { ...AccountSelection }`;
+''')
+    (tmp_path / 'ambiguous.graphql').write_text('''fragment One on Query { user }
+fragment Two on Query { account }
+''')
+    (tmp_path / 'ambiguous-client.ts').write_text('''import AnyFragment from './ambiguous.graphql';
+const query = gql`query Ambiguous { ...AnyFragment }`;
+''')
+    result = map_graphql_clients(tmp_path, {'checked': True, 'endpoints': [
+        {'protocol': 'graphql', 'framework': 'graphql_schema', 'method': 'QUERY',
+         'handler': 'Query.user', 'file': 'schema.graphql', 'line': 1},
+        {'protocol': 'graphql', 'framework': 'graphql_schema', 'method': 'QUERY',
+         'handler': 'Query.account', 'file': 'schema.graphql', 'line': 2},
+    ]})
+    assert {(call['file'], call['field']) for call in result['graphql_calls']} == {
+        ('client.ts', 'user'), ('barrel-client.ts', 'account')}
+
+
 def test_graphql_schema_type_blocks_are_not_reported_as_client_operations(tmp_path):
     (tmp_path / 'schema.graphql').write_text('''type Query {
   user: User
