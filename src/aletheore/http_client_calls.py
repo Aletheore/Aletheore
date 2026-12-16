@@ -151,13 +151,21 @@ def _text_http_calls(source: bytes, rel: str, language: str, constants=None) -> 
                 if not assignments:
                     raw_path = (constants or {}).get(raw_path)
                     if raw_path is None:
-                        continue
+                        raw_path = None
                 elif len(assignments) == 1 and len(values) == 1:
                     raw_path = values[0].group(2)
                 else:
+                    raw_path = None
+                if raw_path is None:
+                    calls.append({'file': rel, 'line': text.count('\n', 0, match.start()) + 1,
+                                  'column': match.start() - text.rfind('\n', 0, match.start()),
+                                  'symbol': None, 'reason': 'dynamic or unsupported URL'})
                     continue
             location = _normalise_url(raw_path, True)
             if 'reason' in location:
+                calls.append({'file': rel, 'line': text.count('\n', 0, match.start()) + 1,
+                              'column': match.start() - text.rfind('\n', 0, match.start()),
+                              'symbol': None, 'reason': location['reason']})
                 continue
             calls.append({'method': method.upper(), 'path': location['path'], 'client': f'{language} HTTP client',
                           'file': rel, 'line': text.count('\n', 0, match.start()) + 1,
@@ -166,7 +174,10 @@ def _text_http_calls(source: bytes, rel: str, language: str, constants=None) -> 
                           'note': 'literal client pattern or single-assignment URL alias; receiver, lexical scope, URL origin and runtime dispatch are not verified'})
     unique = {}
     for call in calls:
-        unique.setdefault((call['line'], call['method'], call['path']), call)
+        if 'reason' in call:
+            unique.setdefault((call['line'], call['column'], call['reason']), call)
+        else:
+            unique.setdefault((call['line'], call['method'], call['path']), call)
     return list(unique.values())
 
 
@@ -4960,9 +4971,15 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
         if path.suffix.lower() != '.html' and (entry is not None or text_language is not None):
             websocket_calls.extend(_extract_websocket_calls(source, rel))
         if text_language is not None and entry is None:
-            calls.extend(_text_http_calls(source, rel, text_language, cross_file_constants.get(rel)))
+            text_calls = _text_http_calls(source, rel, text_language, cross_file_constants.get(rel))
             if path.suffix.lower() == '.pl':
-                calls.extend(_text_http_calls(source, rel, 'prolog', cross_file_constants.get(rel)))
+                text_calls.extend(_text_http_calls(source, rel, 'prolog', cross_file_constants.get(rel)))
+            for item in text_calls:
+                if 'reason' in item:
+                    exclusions[item['reason']] = exclusions.get(item['reason'], 0) + 1
+                    unresolved.append({key: item[key] for key in ('file', 'line', 'column', 'symbol', 'reason')})
+                else:
+                    calls.append(item)
             continue
         if entry is None:
             text = source.decode('utf-8', 'replace')
