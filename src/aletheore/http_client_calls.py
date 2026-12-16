@@ -3100,7 +3100,7 @@ def _swift_request_calls(root, source):
         if node.type == 'function_declaration':
             functions.append(node)
     for function in functions:
-        declarations, methods, sends, pending = {}, {}, [], list(function.named_children)
+        declarations, methods, component_assignments, component_urls, sends, pending = {}, {}, {}, {}, [], list(function.named_children)
         while pending:
             node = pending.pop()
             if node.type in {'function_declaration', 'lambda_literal'}:
@@ -3109,6 +3109,10 @@ def _swift_request_calls(root, source):
             if node.type == 'property_declaration':
                 pattern, value = node.child_by_field_name('name'), node.child_by_field_name('value')
                 identifier = pattern.child_by_field_name('bound_identifier') if pattern else None
+                if identifier and value:
+                    navigation = next((item for item in _walk_nodes(value) if item.type == 'navigation_expression'), None)
+                    if navigation and re.fullmatch(r'[A-Za-z_]\w*\.url', _text(navigation, source)):
+                        component_urls[_text(identifier, source)] = _text(navigation, source).split('.')[0]
                 if not identifier or value is None or value.type != 'call_expression' or not value.named_children or _text(value.named_children[0], source) != 'URLRequest':
                     continue
                 candidates, search = [], [value]
@@ -3131,15 +3135,23 @@ def _swift_request_calls(root, source):
                 if match:
                     literal = _literal(value, source)
                     methods.setdefault(match.group(1), []).append(literal.upper() if literal else None)
+                component = re.fullmatch(r'([A-Za-z_]\w*)\.(?:path|percentEncodedPath)', _text(target, source))
+                if component:
+                    component_assignments.setdefault(component.group(1), []).append(value if _literal(value, source) is not None else None)
             elif node.type == 'call_expression' and node.named_children and _text(node.named_children[0], source) in {'URLSession.shared.data', 'URLSession.shared.dataTask'}:
                 sends.append(node)
         for node in sends:
             args = [n for child in node.named_children[1:] for n in _walk_nodes(child) if n.type == 'value_argument']
-            request = next((n.child_by_field_name('value') for n in args if _text(n.child_by_field_name('name'), source) in {'for', 'with'}), None)
-            if request is None or request.type != 'simple_identifier':
+            request = next((n.child_by_field_name('value') for n in args if _text(n.child_by_field_name('name'), source) in {'for', 'with', 'from'}), None)
+            if request is None:
                 continue
             key = _text(request, source)
             urls, assigned = declarations.get(key, []), methods.get(key, [])
+            if not urls:
+                component = component_urls.get(key)
+                paths = component_assignments.get(component, []) if component else []
+                if len(paths) == 1 and paths[0] is not None:
+                    urls = [paths[0]]
             if len(urls) != 1 or urls[0] is None:
                 continue
             if any(m not in _METHODS for m in assigned) or len(set(assigned)) > 1:

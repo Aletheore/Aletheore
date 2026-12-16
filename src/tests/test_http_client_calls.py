@@ -1839,6 +1839,21 @@ def test_swift_urlrequest_method_and_unresolved_conflicts(tmp_path):
     assert 'private.example' not in str(result)
 
 
+def test_swift_urlcomponents_static_path_resolves_urlsession_request(tmp_path):
+    (tmp_path/'client.swift').write_text('''func run() {
+ var components = URLComponents()
+ components.scheme = "https"
+ components.host = "private.example"
+ components.path = "/api/users/14"
+ let url = components.url!
+ URLSession.shared.data(from: url)
+}''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [ep('GET', '/api/users/{id}', 'api.py', 1)]})
+    assert len(result['matches']) == 1
+    assert result['matches'][0]['endpoint_path'] == '/api/users/{id}'
+    assert 'private.example' not in str(result)
+
+
 def test_dynamic_literal_case_slash_and_integer_route_candidates(tmp_path):
     (tmp_path/'client.js').write_text('''
 fetch(`/${section}/users`);
