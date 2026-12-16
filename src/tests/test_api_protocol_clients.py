@@ -71,6 +71,214 @@ func load(conn *grpc.ClientConn) {
     assert result['grpc_calls'][0]['service_hint'] == 'catalog.v1.Catalog'
 
 
+def test_grpc_go_package_import_disambiguates_same_service_and_rpc_names(tmp_path):
+    orders = '''package orders.v1;
+option go_package = "example.com/gen/orders;orderspb";
+service Users { rpc Lookup (Request) returns (Response); }
+'''
+    billing = '''package billing.v1;
+option go_package = "example.com/gen/billing;billingpb";
+service Users { rpc Lookup (Request) returns (Response); }
+'''
+    endpoints = {'checked': True, 'endpoints':
+        extract_proto_rpc_operations(orders, 'orders.proto')
+        + extract_proto_rpc_operations(billing, 'billing.proto')}
+    (tmp_path / 'client.go').write_text('''package client
+import (
+  "google.golang.org/grpc"
+  orderspb "example.com/gen/orders"
+  billingpb "example.com/gen/billing"
+)
+func load(conn *grpc.ClientConn) {
+  orders := orderspb.NewUsersClient(conn)
+  billing := billingpb.NewUsersClient(conn)
+  orders.Lookup(ctx, request)
+}
+''')
+
+    result = map_grpc_clients(tmp_path, endpoints)
+
+    assert len(result['grpc_matches']) == 1
+    assert result['grpc_matches'][0]['service'] == 'orders.v1.Users'
+    assert result['grpc_matches'][0]['ambiguous'] is False
+    assert result['grpc_calls'][-1]['service_hint'] == 'orders.v1.Users'
+
+
+def test_grpc_java_package_import_disambiguates_same_service_and_rpc_names(tmp_path):
+    orders = '''package orders.v1;
+option java_package = "com.example.orders";
+service Users { rpc Lookup (Request) returns (Response); }
+'''
+    billing = '''package billing.v1;
+option java_package = "com.example.billing";
+service Users { rpc Lookup (Request) returns (Response); }
+'''
+    endpoints = {'checked': True, 'endpoints':
+        extract_proto_rpc_operations(orders, 'orders.proto')
+        + extract_proto_rpc_operations(billing, 'billing.proto')}
+    (tmp_path / 'Client.java').write_text('''import com.example.orders.UsersGrpc;
+class Client {
+  void load(Channel channel, Request request) {
+    UsersGrpc.UsersBlockingStub client = UsersGrpc.newBlockingStub(channel);
+    client.lookup(request);
+  }
+}
+''')
+
+    result = map_grpc_clients(tmp_path, endpoints)
+
+    assert [(call['method'], call['service_hint']) for call in result['grpc_calls']] == [
+        ('lookup', 'orders.v1.Users'),
+    ]
+    assert [(match['service'], match['ambiguous']) for match in result['grpc_matches']] == [
+        ('orders.v1.Users', False),
+    ]
+
+
+def test_grpc_csharp_namespace_import_disambiguates_same_service_and_rpc_names(tmp_path):
+    orders = '''package orders.v1;
+option csharp_namespace = "Example.Orders";
+service Users { rpc Lookup (Request) returns (Response); }
+'''
+    billing = '''package billing.v1;
+option csharp_namespace = "Example.Billing";
+service Users { rpc Lookup (Request) returns (Response); }
+'''
+    endpoints = {'checked': True, 'endpoints':
+        extract_proto_rpc_operations(orders, 'orders.proto')
+        + extract_proto_rpc_operations(billing, 'billing.proto')}
+    (tmp_path / 'Client.cs').write_text('''using Example.Orders;
+class Client {
+  void Load() {
+    var client = new Users.UsersClient(channel);
+    client.LookupAsync(request);
+  }
+}
+''')
+
+    result = map_grpc_clients(tmp_path, endpoints)
+
+    assert [(call['method'], call['service_hint']) for call in result['grpc_calls']] == [
+        ('LookupAsync', 'orders.v1.Users'),
+    ]
+    assert [(match['service'], match['ambiguous']) for match in result['grpc_matches']] == [
+        ('orders.v1.Users', False),
+    ]
+
+
+def test_grpc_python_generated_module_import_disambiguates_same_service_names(tmp_path):
+    orders = 'package orders.v1; service Users { rpc Lookup (Request) returns (Response); }'
+    billing = 'package billing.v1; service Users { rpc Lookup (Request) returns (Response); }'
+    endpoints = {'checked': True, 'endpoints':
+        extract_proto_rpc_operations(orders, 'protos/orders.proto')
+        + extract_proto_rpc_operations(billing, 'protos/billing.proto')}
+    (tmp_path / 'client.py').write_text('''import grpc
+from protos.orders_pb2_grpc import UsersStub as OrdersStub
+client = OrdersStub(channel)
+client.Lookup(request)
+''')
+
+    result = map_grpc_clients(tmp_path, endpoints)
+
+    assert [(call['method'], call['service_hint']) for call in result['grpc_calls']] == [
+        ('Lookup', 'orders.v1.Users'),
+    ]
+    assert [(match['service'], match['ambiguous']) for match in result['grpc_matches']] == [
+        ('orders.v1.Users', False),
+    ]
+
+
+def test_grpc_rust_tonic_module_import_disambiguates_same_service_names(tmp_path):
+    orders = 'package orders.v1; service Users { rpc Lookup (Request) returns (Response); }'
+    billing = 'package billing.v1; service Users { rpc Lookup (Request) returns (Response); }'
+    endpoints = {'checked': True, 'endpoints':
+        extract_proto_rpc_operations(orders, 'orders.proto')
+        + extract_proto_rpc_operations(billing, 'billing.proto')}
+    (tmp_path / 'client.rs').write_text('''use tonic::transport::Channel;
+use orders::v1::users_client::UsersClient as OrdersClient;
+fn load(channel: Channel) {
+    let client = OrdersClient::new(channel);
+    client.lookup(request);
+}
+''')
+
+    result = map_grpc_clients(tmp_path, endpoints)
+
+    assert [(call['method'], call['service_hint']) for call in result['grpc_calls']] == [
+        ('lookup', 'orders.v1.Users'),
+    ]
+    assert [(match['service'], match['ambiguous']) for match in result['grpc_matches']] == [
+        ('orders.v1.Users', False),
+    ]
+
+
+def test_grpc_typescript_generated_import_disambiguates_same_service_names(tmp_path):
+    orders = 'package orders.v1; service Users { rpc Lookup (Request) returns (Response); }'
+    billing = 'package billing.v1; service Users { rpc Lookup (Request) returns (Response); }'
+    endpoints = {'checked': True, 'endpoints':
+        extract_proto_rpc_operations(orders, 'protos/orders.proto')
+        + extract_proto_rpc_operations(billing, 'protos/billing.proto')}
+    (tmp_path / 'client.ts').write_text('''import { UsersClient as OrdersClient } from "./protos/orders_grpc_pb";
+const client = new OrdersClient("localhost:50051", credentials);
+client.lookup(request);
+''')
+
+    result = map_grpc_clients(tmp_path, endpoints)
+
+    assert [(call['method'], call['service_hint']) for call in result['grpc_calls']] == [
+        ('lookup', 'orders.v1.Users'),
+    ]
+    assert [(match['service'], match['ambiguous']) for match in result['grpc_matches']] == [
+        ('orders.v1.Users', False),
+    ]
+
+
+def test_grpc_cpp_qualified_stub_binds_duplicate_service_names(tmp_path):
+    orders = 'package orders.v1; service Users { rpc Lookup (Request) returns (Response); }'
+    billing = 'package billing.v1; service Users { rpc Lookup (Request) returns (Response); }'
+    endpoints = {'checked': True, 'endpoints':
+        extract_proto_rpc_operations(orders, 'orders.proto')
+        + extract_proto_rpc_operations(billing, 'billing.proto')}
+    (tmp_path / 'client.cpp').write_text('''#include <grpcpp/grpcpp.h>
+#include "orders.grpc.pb.h"
+void load() {
+  auto stub = orders::v1::Users::NewStub(channel);
+  stub->Lookup(request, &response);
+}
+''')
+
+    result = map_grpc_clients(tmp_path, endpoints)
+
+    assert [(call['method'], call['service_hint']) for call in result['grpc_calls']] == [
+        ('Lookup', 'orders.v1.Users'),
+    ]
+    assert [(match['service'], match['ambiguous']) for match in result['grpc_matches']] == [
+        ('orders.v1.Users', False),
+    ]
+
+
+def test_grpc_ruby_generated_stub_binds_duplicate_service_names(tmp_path):
+    orders = 'package orders.v1; service Users { rpc Lookup (Request) returns (Response); }'
+    billing = 'package billing.v1; service Users { rpc Lookup (Request) returns (Response); }'
+    endpoints = {'checked': True, 'endpoints':
+        extract_proto_rpc_operations(orders, 'protos/orders.proto')
+        + extract_proto_rpc_operations(billing, 'protos/billing.proto')}
+    (tmp_path / 'client.rb').write_text('''require 'grpc'
+require 'protos/orders_services_pb'
+client = Orders::V1::Users::Stub.new('localhost:50051', :this_channel_is_insecure)
+client.lookup(request)
+''')
+
+    result = map_grpc_clients(tmp_path, endpoints)
+
+    assert [(call['method'], call['service_hint']) for call in result['grpc_calls']] == [
+        ('lookup', 'orders.v1.Users'),
+    ]
+    assert [(match['service'], match['ambiguous']) for match in result['grpc_matches']] == [
+        ('orders.v1.Users', False),
+    ]
+
+
 def test_grpc_client_calls_are_retained_without_a_local_proto_file(tmp_path):
     (tmp_path / 'client.py').write_text('import grpc\nstub.GetUser(request)\n')
 
@@ -209,3 +417,22 @@ def test_graphql_schema_type_blocks_are_not_reported_as_client_operations(tmp_pa
     (tmp_path / 'client.graphql').write_text('query LoadUser { user { id } }')
     result = map_graphql_clients(tmp_path, {'checked': True, 'endpoints': []})
     assert [(call['file'], call['field']) for call in result['graphql_calls']] == [('client.graphql', 'user')]
+
+
+def test_grpc_php_namespace_import_binds_duplicate_service_names(tmp_path):
+    orders = 'package orders.v1; option php_namespace = "Orders\\\\V1"; service Users { rpc Lookup (Request) returns (Response); }'
+    billing = 'package billing.v1; option php_namespace = "Billing\\\\V1"; service Users { rpc Lookup (Request) returns (Response); }'
+    endpoints = {'checked': True, 'endpoints':
+        extract_proto_rpc_operations(orders, 'orders.proto')
+        + extract_proto_rpc_operations(billing, 'billing.proto')}
+    (tmp_path / 'client.php').write_text('''<?php
+use Grpc\\ChannelCredentials;
+use Orders\\V1\\UsersClient as OrdersUsersClient;
+$client = new OrdersUsersClient($host, $options);
+$client->Lookup($request);
+''')
+    result = map_grpc_clients(tmp_path, endpoints)
+    assert [(call['method'], call['service_hint']) for call in result['grpc_calls']] == [
+        ('Lookup', 'orders.v1.Users')]
+    assert [(match['service'], match['ambiguous']) for match in result['grpc_matches']] == [
+        ('orders.v1.Users', False)]

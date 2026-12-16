@@ -249,6 +249,7 @@ def _text(node, source):
     return source[node.start_byte:node.end_byte].decode('utf-8', 'replace') if node else ''
 
 
+_MAX_DATA_DEPTH = 32  # nesting levels read from repository data files (JSON, YAML, TOML)
 _MAX_UP = 400  # enclosing nodes examined per call site; real code nests far less, hostile code can nest without end
 
 
@@ -397,8 +398,15 @@ def _resolve_url(node, source, fields, seen=frozenset(), constants=None, depth=0
         return literal, False
     if node.type == 'parenthesized_expression' and len(node.named_children) == 1:
         return _resolve_url(node.named_children[0], source, fields, seen, constants, depth + 1)
-    if node.type == 'identifier' and constants and _text(node, source) in constants:
-        return constants[_text(node, source)], True
+    if node.type in {'try_expression', 'await_expression'} and node.named_children:
+        return _resolve_url(node.named_children[0], source, fields, seen, constants, depth + 1)
+    if node.type in {'identifier', 'variable_name'} and constants:
+        variable_name = _text(node, source).lstrip('$')
+        if variable_name in constants:
+            return constants[variable_name], True
+        configured_name = _canonical_config_key(variable_name)
+        if configured_name in constants:
+            return constants[configured_name], True
     if constants and not _text(node, source).startswith('this.'):
         configured_name = _configured_key_name(node, source)
         if configured_name in constants:
@@ -417,12 +425,94 @@ def _resolve_url(node, source, fields, seen=frozenset(), constants=None, depth=0
             return (resolved if resolved is not None else '{base}'), True
     if node.type in {'binary_expression', 'binary_operator'}:
         left, right = node.child_by_field_name('left'), node.child_by_field_name('right')
-        if left and right and source[left.end_byte:right.start_byte].strip() == b'+':
+        if left and right and source[left.end_byte:right.start_byte].strip() in {b'+', b'.'}:
             a, ai = _resolve_url(left, source, fields, seen, constants, depth + 1)
             b, bi = _resolve_url(right, source, fields, seen, constants, depth + 1)
             if a is not None and b is not None:
                 return a + b, ai or bi
-    if node.type == 'call' and _text(node.child_by_field_name('function'), source) in {'urljoin', 'url.join', 'urllib.parse.urljoin'}:
+    if node.type == 'method_invocation':
+        method = _text(node.child_by_field_name('name'), source)
+        receiver = node.child_by_field_name('object')
+        arguments = node.child_by_field_name('arguments')
+        values = arguments.named_children if arguments else []
+        values = [value.named_children[-1] if value.type == 'argument' and value.named_children else value
+                  for value in values]
+        if method == 'create' and _text(receiver, source).split('.')[-1] == 'URI' and values:
+            return _resolve_url(values[0], source, fields, seen, constants, depth + 1)
+        if method == 'resolve' and values:
+            base, _ = _resolve_url(receiver, source, fields, seen, constants, depth + 1)
+            relative, _ = _resolve_url(values[0], source, fields, seen, constants, depth + 1)
+            if base is not None and relative is not None:
+                return urljoin(base, relative), True
+    if node.type == 'object_creation_expression':
+        uri_type = _text(node.child_by_field_name('type'), source)
+        uri_names = {'Uri', 'System.Uri'}
+        if uri_type not in uri_names and 'Uri' in uri_type and b'using' in source:
+            source_text = source.decode('utf-8', 'replace') if isinstance(source, (bytes, bytearray)) else source
+            uri_names.update(re.findall(r'(?m)^\s*using\s+(\w+)\s*=\s*(?:System\.)?Uri\s*;', source_text))
+        if uri_type not in uri_names:
+            uri_type = ''
+    else:
+        uri_type = ''
+    if uri_type:
+        arguments = node.child_by_field_name('arguments')
+        values = arguments.named_children if arguments else []
+        values = [value.named_children[-1] if value.type == 'argument' and value.named_children else value
+                  for value in values]
+        if len(values) == 1:
+            return _resolve_url(values[0], source, fields, seen, constants, depth + 1)
+        if len(values) == 2:
+            base, _ = _resolve_url(values[0], source, fields, seen, constants, depth + 1)
+            relative, _ = _resolve_url(values[1], source, fields, seen, constants, depth + 1)
+            if base is not None and relative is not None:
+                return urljoin(base, relative), True
+    if node.type == 'call_expression':
+        function = node.child_by_field_name('function')
+        function_name = _text(function, source)
+        arguments = node.child_by_field_name('arguments')
+        values = arguments.named_children if arguments else []
+        values = [value.named_children[-1] if value.type in {'argument', 'value_argument'} and value.named_children else value
+                  for value in values]
+        if function is not None and function.type == 'field_expression' and _text(function.child_by_field_name('field'), source) in {'unwrap', 'expect'}:
+            return _resolve_url(function.child_by_field_name('value'), source, fields, seen, constants, depth + 1)
+        if function_name.endswith('.JoinPath') and b'net/url' in source:
+            source_text = source.decode('utf-8', 'replace') if isinstance(source, (bytes, bytearray)) else source
+            go_url_aliases = {match.group(1) or 'url' for match in re.finditer(
+                r'''(?m)^\s*(?:(\w+)\s+)?["']net/url["']''', source_text)}
+        else:
+            go_url_aliases = set()
+        if function_name in {alias + '.JoinPath' for alias in go_url_aliases} and len(values) >= 2:
+            base, _ = _resolve_url(values[0], source, fields, seen, constants, depth + 1)
+            elements = [_resolve_url(value, source, fields, seen, constants, depth + 1)[0]
+                        for value in values[1:]]
+            if base is not None and all(element is not None for element in elements):
+                parts = urlsplit(base)
+                path = '/'.join([parts.path.rstrip('/'), *(element.strip('/') for element in elements)]).replace('//', '/')
+                return parts._replace(path=path or '/', query='', fragment='').geturl(), True
+        rust_url_types = {'Url', 'url::Url'}
+        if ('::parse' in function_name or (function is not None and function.type == 'field_expression'
+                and _text(function.child_by_field_name('field'), source) == 'join')) and b'url::Url' in source:
+            source_text = source.decode('utf-8', 'replace') if isinstance(source, (bytes, bytearray)) else source
+            rust_url_types.update(re.findall(r'(?m)^\s*use\s+url::Url\s+as\s+(\w+)\s*;', source_text))
+        if function_name in {name + '::parse' for name in rust_url_types} and values:
+            return _resolve_url(values[0], source, fields, seen, constants, depth + 1)
+        if function is not None and function.type == 'field_expression' and _text(function.child_by_field_name('field'), source) == 'join' and values:
+            receiver = function.child_by_field_name('value')
+            receiver_text = _text(receiver, source)
+            if any(name + '::parse' in receiver_text for name in rust_url_types):
+                base, _ = _resolve_url(receiver, source, fields, seen, constants, depth + 1)
+                relative, _ = _resolve_url(values[0], source, fields, seen, constants, depth + 1)
+                if base is not None and relative is not None:
+                    return urljoin(base, relative), True
+    python_function = _text(node.child_by_field_name('function'), source) if node.type == 'call' else ''
+    python_urljoin_names = {'urljoin', 'url.join', 'urllib.parse.urljoin'}
+    if node.type == 'call' and python_function not in python_urljoin_names and b'urllib.parse' in source:
+        source_text = source.decode('utf-8', 'replace') if isinstance(source, (bytes, bytearray)) else source
+        python_urljoin_names.update(alias or 'urljoin' for alias in re.findall(
+            r'(?m)^\s*from\s+urllib\.parse\s+import\s+urljoin(?:\s+as\s+(\w+))?', source_text))
+        python_urljoin_names.update(alias + '.urljoin' for alias in re.findall(
+            r'(?m)^\s*import\s+urllib\.parse\s+as\s+(\w+)', source_text))
+    if node.type == 'call' and python_function in python_urljoin_names:
         args = node.child_by_field_name('arguments')
         values = args.named_children if args else []
         if len(values) >= 2:
@@ -433,7 +523,7 @@ def _resolve_url(node, source, fields, seen=frozenset(), constants=None, depth=0
             if path is not None and path.startswith('/'):
                 return path, True
             if base is not None and path is not None:
-                return urljoin(base.rstrip('/') + '/', path), True
+                return urljoin(base, path), True
     if node.type == 'new_expression' and _text(node.child_by_field_name('constructor'), source).split('.')[-1] == 'URL':
         args = node.child_by_field_name('arguments')
         values = args.named_children if args else []
@@ -452,7 +542,7 @@ def _resolve_url(node, source, fields, seen=frozenset(), constants=None, depth=0
                 if path_value.startswith('/'):
                     joined = path_value
                 else:
-                    joined = urljoin(base_value.rstrip('/') + '/', path_value)
+                    joined = urljoin(base_value, path_value)
                 return joined, True
         if path_value.startswith('/'):
             return path_value, True
@@ -498,7 +588,8 @@ def _structured_url_values(text, suffix):
             values.setdefault(canonical, set()).add(value)
 
     def visit(item, prefix=()):
-        if not isinstance(item, dict):
+        # A hostile data file can nest without end: stop long before Python's own recursion limit.
+        if not isinstance(item, dict) or len(prefix) > _MAX_DATA_DEPTH:
             return
         for key, value in item.items():
             if isinstance(value, dict):
@@ -511,13 +602,13 @@ def _structured_url_values(text, suffix):
     if suffix == '.json':
         try:
             visit(json.loads(text))
-        except (ValueError, TypeError):
+        except (ValueError, TypeError, RecursionError):
             pass
     elif suffix == '.toml':
         try:
             import tomllib
             visit(tomllib.loads(text))
-        except (ImportError, ValueError, TypeError):
+        except (ImportError, ValueError, TypeError, RecursionError):
             pass
     elif suffix in {'.yaml', '.yml'}:
         for match in re.finditer(r'''(?m)^[ \t]*([A-Za-z_][\w.-]*)[ \t]*:[ \t]*([^\n#]+)[ \t]*(?:#.*)?\r?$''', text):
@@ -557,7 +648,7 @@ def _repo_url_constants_and_env(repo: Path, source_files):
     """Build bounded URL constants from named imports, unique declarations, and example env files."""
     javascript_suffixes = {'.js', '.jsx', '.mjs', '.cjs', '.ts', '.tsx', '.mts', '.cts'}
     supported = javascript_suffixes | {'.py'} | set(_TEXT_CLIENT_SUFFIXES) | set(_LANGUAGES)
-    contents, declarations, environment_values, structured_values = {}, {}, {}, {}
+    contents, declarations, environment_values, structured_values, qualified_declarations = {}, {}, {}, {}, {}
     for path in source_files:
         suffix = path.suffix.casefold()
         name = path.name.casefold()
@@ -606,9 +697,20 @@ def _repo_url_constants_and_env(repo: Path, source_files):
             if name in values:
                 duplicated.add(name)
             values[name] = value
+        for match in _URL_CONSTANT_LITERAL.finditer(text):
+            name, value = match.group(1), match.group(3)
+            if name not in values and (value.startswith('/') or re.match(r'^https?://', value, re.I) or '/' in value):
+                values[name] = value
         for name in duplicated:
             values.pop(name, None)
         declarations[rel] = values
+        package_match = re.search(r'(?m)^\s*package\s+([A-Za-z_][\w.]*)', text)
+        package = package_match.group(1) if package_match else ''
+        class_name = Path(rel).stem
+        for constant_name, constant_value in values.items():
+            if package:
+                qualified_declarations[f'{package}.{class_name}.{constant_name}'] = constant_value
+                qualified_declarations[f'{package}.{constant_name}'] = constant_value
 
     assignments, literals = {}, {}
     for rel, text in contents.items():
@@ -668,6 +770,16 @@ def _repo_url_constants_and_env(repo: Path, source_files):
                 value = declarations.get(target, {}).get(original)
                 if value is not None:
                     bindings[alias] = value
+        if Path(rel).suffix.casefold() in {'.java', '.kt', '.kts'}:
+            for match in re.finditer(
+                    r'(?m)^\s*import\s+(static\s+)?([A-Za-z_][\w.]*)'
+                    r'(?:\s+as\s+([A-Za-z_][\w]*))?\s*;?', text):
+                is_static, qualified, alias = match.groups()
+                value = qualified_declarations.get(qualified)
+                if value is None and not is_static:
+                    value = qualified_declarations.get(qualified)
+                if value is not None:
+                    bindings[alias or qualified.rsplit('.', 1)[-1]] = value
         result[rel] = bindings
     return result
 
@@ -772,7 +884,9 @@ def _rtk_builder(node, source, function):
     if match.group(1) == 'builder':
         return True
     parent = node.parent
-    while parent is not None:
+    hops = 0
+    while parent is not None and hops < _MAX_UP:
+        hops += 1
         if parent.type == 'pair' and _text(parent.child_by_field_name('key'), source).strip("'\"") == 'endpoints':
             callback = parent.child_by_field_name('value')
             if callback is None or callback.type != 'arrow_function':
@@ -992,6 +1106,33 @@ def _js_wrappers(root, source, external_constants=None):
 def _python_clients(root, source):
     modules = {'requests': '', 'httpx': '', 'aiohttp': '', 'tornado.httpclient': 'tornado'}
     pending, clients, tornado_clients = [], {}, set()
+    request_aliases, urlopen_aliases, urllib_requests = set(), set(), {}
+    scan = [root]
+    while scan:
+        current = scan.pop()
+        scan.extend(current.named_children)
+        if current.type == 'import_from_statement' and _text(current.child_by_field_name('module_name'), source) == 'urllib.request':
+            for item in current.named_children:
+                if item.type == 'aliased_import':
+                    original, alias = item.child_by_field_name('name'), item.child_by_field_name('alias')
+                    if original and _text(original, source) == 'Request':
+                        request_aliases.add(_text(alias, source) if alias else 'Request')
+                    if original and _text(original, source) == 'urlopen':
+                        urlopen_aliases.add(_text(alias, source) if alias else 'urlopen')
+                elif item.type == 'dotted_name' and _text(item, source) == 'Request':
+                    request_aliases.add('Request')
+                elif item.type == 'dotted_name' and _text(item, source) == 'urlopen':
+                    urlopen_aliases.add('urlopen')
+        elif current.type == 'import_statement':
+            for item in current.named_children:
+                if item.type == 'aliased_import':
+                    original, alias = item.child_by_field_name('name'), item.child_by_field_name('alias')
+                    if original and alias and _text(original, source) == 'urllib.request':
+                        request_aliases.add(_text(alias, source) + '.Request')
+                        urlopen_aliases.add(_text(alias, source) + '.urlopen')
+                elif item.type == 'dotted_name' and _text(item, source) == 'urllib.request':
+                    request_aliases.add('urllib.request.Request')
+                    urlopen_aliases.add('urllib.request.urlopen')
     stack = [root]
     while stack:
         node = stack.pop()
@@ -1002,6 +1143,12 @@ def _python_clients(root, source):
                     original, alias = part.child_by_field_name('name'), part.child_by_field_name('alias')
                     if original and alias and _text(original, source) in {'requests', 'httpx', 'aiohttp', 'tornado.httpclient'}:
                         modules[_text(alias, source)] = 'tornado' if _text(original, source) == 'tornado.httpclient' else ''
+                    elif original and alias and _text(original, source) == 'urllib.request':
+                        request_aliases.add(_text(alias, source) + '.Request')
+                        urlopen_aliases.add(_text(alias, source) + '.urlopen')
+                elif part.type == 'dotted_name' and _text(part, source) == 'urllib.request':
+                    request_aliases.add('urllib.request.Request')
+                    urlopen_aliases.add('urllib.request.urlopen')
         elif node.type == 'import_from_statement' and _text(node.child_by_field_name('module_name'), source) == 'tornado.httpclient':
             for item in node.named_children:
                 if item.type == 'aliased_import':
@@ -1010,8 +1157,29 @@ def _python_clients(root, source):
                         modules[_text(alias, source) if alias else _text(original, source)] = 'tornado'
                 elif item.type == 'dotted_name' and _text(item, source) in {'AsyncHTTPClient', 'HTTPClient'}:
                     modules[_text(item, source)] = 'tornado'
+        elif node.type == 'import_from_statement' and _text(node.child_by_field_name('module_name'), source) == 'urllib.request':
+            for item in node.named_children:
+                if item.type == 'aliased_import':
+                    original, alias = item.child_by_field_name('name'), item.child_by_field_name('alias')
+                    if original and _text(original, source) == 'Request':
+                        request_aliases.add(_text(alias, source) if alias else 'Request')
+                    if original and _text(original, source) == 'urlopen':
+                        urlopen_aliases.add(_text(alias, source) if alias else 'urlopen')
+                elif item.type == 'dotted_name':
+                    if _text(item, source) == 'Request':
+                        request_aliases.add('Request')
+                    elif _text(item, source) == 'urlopen':
+                        urlopen_aliases.add('urlopen')
         elif node.type == 'assignment':
             left, right = node.child_by_field_name('left'), node.child_by_field_name('right')
+            if left and left.type == 'identifier' and right and right.type == 'call' and _text(right.child_by_field_name('function'), source) in request_aliases:
+                args = right.child_by_field_name('arguments')
+                values = args.named_children if args else []
+                raw_method, url_node = 'GET', values[0] if values else None
+                for value in values:
+                    if value.type == 'keyword_argument' and _text(value.child_by_field_name('name'), source) == 'method':
+                        raw_method = _literal(value.child_by_field_name('value'), source)
+                urllib_requests[_text(left, source)] = {'method': raw_method.upper() if raw_method else None, 'url': url_node}
             if left and left.type == 'identifier' and right and right.type == 'call':
                 pending.append((_text(left, source), right))
         elif node.type == 'as_pattern':
@@ -1045,7 +1213,227 @@ def _python_clients(root, source):
         clients[name] = base
         if direct_tornado_constructor or modules.get(receiver) == 'tornado':
             tornado_clients.add(name)
-    return {**modules, **clients, '__tornado_clients__': tornado_clients}
+    return {**modules, **clients, '__tornado_clients__': tornado_clients,
+            '__urllib_request_aliases__': request_aliases, '__urllib_urlopen_aliases__': urlopen_aliases,
+            '__urllib_requests__': urllib_requests}
+
+
+def _python_wrappers(root, source, bindings, require_call_sites=True):
+    """Resolve simple local functions that forward one URL parameter to HTTP."""
+    wrappers, duplicates, suppressed = {}, set(), set()
+    suppressed_by_wrapper = {}
+    for function in (node for node in _walk_nodes(root) if node.type == 'function_definition'):
+        name_node = function.child_by_field_name('name')
+        params = function.child_by_field_name('parameters')
+        if name_node is None or params is None:
+            continue
+        parameter_indexes = {}
+        positional_index = 0
+        positional = True
+        for item in params.named_children:
+            if item.type in {'keyword_separator', 'list_splat_pattern'}:
+                positional = False
+                continue
+            if item.type in {'identifier', 'typed_parameter', 'default_parameter', 'typed_default_parameter'}:
+                if positional:
+                    name = item if item.type == 'identifier' else item.child_by_field_name('name')
+                    if name is None and item.type == 'typed_parameter':
+                        name = next((child for child in item.named_children if child.type == 'identifier'), None)
+                    if name is not None:
+                        parameter_indexes[_text(name, source)] = positional_index
+                positional_index += 1
+        calls, pending = [], list(function.named_children)
+        while pending:
+            node = pending.pop()
+            if node is not function and node.type == 'function_definition':
+                continue
+            pending.extend(node.named_children)
+            if node.type != 'call':
+                continue
+            call_name = _text(node.child_by_field_name('function'), source)
+            args = node.child_by_field_name('arguments')
+            values = args.named_children if args else []
+            match = re.fullmatch(r'([A-Za-z_]\w*)\.(get|post|put|patch|delete|head|options|request)', call_name)
+            if not match or match.group(1) not in (bindings or {}):
+                continue
+            if match.group(2) == 'request':
+                method_value = _literal(values[0], source) if values else None
+                method = method_value.upper() if method_value else None
+                url_arg = values[1] if len(values) > 1 else None
+            else:
+                method = match.group(2).upper()
+                url_arg = values[0] if values else None
+            if url_arg is not None and url_arg.type in {'argument', 'value_argument'} and url_arg.named_children:
+                url_arg = url_arg.named_children[-1]
+            if method in _METHODS and url_arg is not None and url_arg.type == 'identifier' and _text(url_arg, source) in parameter_indexes:
+                calls.append((node, method, parameter_indexes[_text(url_arg, source)]))
+        if len(calls) != 1:
+            continue
+        call, method, argument_index = calls[0]
+        wrapper_name = _text(name_node, source)
+        if wrapper_name in wrappers:
+            duplicates.add(wrapper_name)
+        wrappers[wrapper_name] = (method, argument_index)
+        suppressed.add(call.start_byte)
+        suppressed_by_wrapper.setdefault(wrapper_name, set()).add(call.start_byte)
+    for name in duplicates:
+        wrappers.pop(name, None)
+        suppressed_by_wrapper.pop(name, None)
+    # Only transfer the helper body to call sites where the URL argument is
+    # statically resolvable. Otherwise preserve its unresolved evidence.
+    resolved_wrappers, resolved_suppressed = {}, set()
+    for name, (method, argument_index) in wrappers.items():
+        call_sites = []
+        if require_call_sites:
+            for candidate in _walk_nodes(root):
+                if candidate.type != 'call' or _text(candidate.child_by_field_name('function'), source) != name:
+                    continue
+                args = candidate.child_by_field_name('arguments')
+                values = args.named_children if args else []
+                if argument_index >= len(values):
+                    continue
+                url_arg = values[argument_index]
+                if url_arg.type in {'argument', 'value_argument'} and url_arg.named_children:
+                    url_arg = url_arg.named_children[-1]
+                location = _resolve_url(url_arg, source, {})
+                if 'reason' not in location:
+                    call_sites.append(candidate)
+        if call_sites or not require_call_sites:
+            resolved_wrappers[name] = (method, argument_index)
+            resolved_suppressed.update(suppressed_by_wrapper.get(name, set()))
+    resolved_wrappers['__suppressed_calls__'] = resolved_suppressed
+    resolved_wrappers['__suppressed_by_wrapper__'] = {
+        name: offsets for name, offsets in suppressed_by_wrapper.items()
+        if name in resolved_wrappers
+    }
+    return resolved_wrappers
+
+
+def _python_module_name(path, repo_path):
+    relative = path.relative_to(repo_path).with_suffix('')
+    parts = list(relative.parts)
+    if parts and parts[-1] == '__init__':
+        parts.pop()
+    return '.'.join(parts)
+
+
+def _python_cross_file_wrappers(repo_path, source_files, cross_file_constants=None):
+    """Resolve direct Python HTTP wrappers imported from another local module."""
+    from_by_module, definition_sources = {}, {}
+    python_files = [path for path in source_files if path.suffix.lower() == '.py']
+    for path in python_files:
+        try:
+            source = read_bytes_or_none(path)
+        except OSError:
+            source = None
+        if source is None or len(source) > _MAX_BYTES:
+            continue
+        if not re.search(rb'\b(?:requests|httpx|aiohttp|tornado\.httpclient)\b', source):
+            continue
+        tree = Parser(_LANGUAGES['.py'][1]).parse(source)
+        if tree.root_node.has_error:
+            continue
+        local = _python_wrappers(tree.root_node, source, _python_clients(tree.root_node, source),
+                                 require_call_sites=False)
+        functions = {name: (value, set(local.get('__suppressed_by_wrapper__', {}).get(name, set())))
+                     for name, value in local.items() if name != '__suppressed_calls__'}
+        functions.pop('__suppressed_by_wrapper__', None)
+        if functions:
+            from_by_module[_python_module_name(path, repo_path)] = (path, functions)
+            definition_sources[path] = source
+
+    wrappers_by_file, suppressed_by_file = {}, {}
+    if not from_by_module:
+        return wrappers_by_file, suppressed_by_file
+    module_markers = {part for module in from_by_module for part in (module, module.rsplit('.', 1)[-1]) if part}
+    for path in python_files:
+        source = definition_sources.get(path)
+        if source is None:
+            try:
+                source = read_bytes_or_none(path)
+            except OSError:
+                source = None
+        if source is None or len(source) > _MAX_BYTES:
+            continue
+        if not any(marker.encode('utf-8') in source for marker in module_markers):
+            continue
+        module = _python_module_name(path, repo_path)
+        package_parts = module.split('.') if path.name == '__init__.py' else module.split('.')[:-1]
+        imported = {}
+        ambiguous = set()
+
+        def bind(local_name, target_module, function_name=None):
+            target = from_by_module.get(target_module)
+            if not target:
+                return
+            if function_name is not None:
+                if function_name not in target[1]:
+                    return
+                item = (target_module, function_name, target[1][function_name])
+            else:
+                item = (target_module, None, target[1])
+            if local_name in imported and imported[local_name] != item:
+                ambiguous.add(local_name)
+            imported[local_name] = item
+
+        from_re = re.compile(r'(?m)^\s*from\s+([.\w]+)\s+import\s+([A-Za-z_]\w*)(?:\s+as\s+([A-Za-z_]\w*))?')
+        for match in from_re.finditer(source.decode('utf-8', 'replace')):
+            module_ref, imported_name, alias = match.groups()
+            dots = len(module_ref) - len(module_ref.lstrip('.'))
+            module_tail = module_ref[dots:]
+            if dots:
+                base = package_parts[:max(0, len(package_parts) - dots + 1)]
+                target_module = '.'.join([*base, *([module_tail] if module_tail else [])])
+            else:
+                target_module = module_tail
+            local_name = alias or imported_name
+            bind(local_name, target_module, imported_name)
+            bind(local_name, '.'.join(filter(None, (target_module, imported_name))))
+
+        import_re = re.compile(r'(?m)^\s*import\s+([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)(?:\s+as\s+([A-Za-z_]\w*))?')
+        for match in import_re.finditer(source.decode('utf-8', 'replace')):
+            target_module, alias = match.groups()
+            if alias:
+                bind(alias, target_module)
+            else:
+                bind(target_module, target_module)
+
+        if not imported:
+            continue
+        tree = Parser(_LANGUAGES['.py'][1]).parse(source)
+        wrappers, suppressed = {}, set()
+        for call in (node for node in _walk_nodes(tree.root_node) if node.type == 'call'):
+            name = _text(call.child_by_field_name('function'), source)
+            if name in ambiguous:
+                continue
+            target = imported.get(name)
+            if target is None and '.' in name:
+                prefix, _, function_name = name.rpartition('.')
+                imported_module = imported.get(prefix)
+                if imported_module and imported_module[1] is None:
+                    target = (imported_module[0], function_name,
+                              imported_module[2].get(function_name))
+                    if target[2] is None:
+                        target = None
+            if not target or target[1] is None:
+                continue
+            (method, argument_index), definition_offsets = target[2]
+            args = call.child_by_field_name('arguments')
+            values = args.named_children if args else []
+            if argument_index >= len(values):
+                continue
+            url_arg = values[argument_index]
+            if url_arg.type in {'argument', 'value_argument'} and url_arg.named_children:
+                url_arg = url_arg.named_children[-1]
+            constants = (cross_file_constants or {}).get(path.relative_to(repo_path).as_posix(), {})
+            if 'reason' in _resolve_url(url_arg, source, {}, constants=constants):
+                continue
+            wrappers[name] = (method, argument_index)
+            definition_path = from_by_module[target[0]][0]
+            suppressed_by_file.setdefault(definition_path, set()).update(definition_offsets)
+        if wrappers:
+            wrappers_by_file[path.relative_to(repo_path).as_posix()] = wrappers
+    return wrappers_by_file, suppressed_by_file
 
 
 def _go_bindings(root, source):
@@ -1217,7 +1605,7 @@ def _csharp_restsharp_request(request, source):
     return {'method': method, 'url': url}
 
 
-def _java_http_clients(root, source):
+def _java_http_clients(root, source, external_constants=None):
     names, stack = {'RestTemplate': set(), 'WebClient': set(), 'RestClient': set(), 'OkHttpClient': set(), 'HttpClient': set(), 'CloseableHttpClient': set()}, [root]
     request_candidates, request_conflicts = {}, set()
     while stack:
@@ -1235,7 +1623,7 @@ def _java_http_clients(root, source):
                         value = child.child_by_field_name('value')
                         if variable is None or value is None:
                             continue
-                        record = _java_jdk_http_request_builder(value, source) if kind == 'HttpRequest' else _java_okhttp_builder(value, source)
+                        record = _java_jdk_http_request_builder(value, source, external_constants) if kind == 'HttpRequest' else _java_okhttp_builder(value, source, external_constants)
                         if record is None:
                             continue
                         key = _text(variable, source)
@@ -1256,7 +1644,7 @@ def _java_http_clients(root, source):
     return names
 
 
-def _java_okhttp_builder(request, source):
+def _java_okhttp_builder(request, source, external_constants=None):
     if request is None or not re.search(r'\b(?:okhttp3\.)?Request\.Builder\s*\(', _text(request, source)):
         return None
     chain = [node for node in _walk_nodes(request) if node.type == 'method_invocation']
@@ -1267,7 +1655,7 @@ def _java_okhttp_builder(request, source):
         return {'reason': 'dynamic or unsupported URL'}
     url_args = url_calls[0].child_by_field_name('arguments')
     url_values = url_args.named_children if url_args else []
-    raw = _literal(url_values[0], source) if len(url_values) == 1 else None
+    raw, _ = _resolve_url(url_values[0], source, {}, constants=external_constants) if len(url_values) == 1 else (None, False)
     location = _normalise_url(raw, True)
     if 'reason' in location:
         return location
@@ -1286,7 +1674,7 @@ def _java_okhttp_builder(request, source):
     return {'method': method, 'path': location['path'], 'note': location.get('note')}
 
 
-def _java_jdk_http_request_builder(request, source):
+def _java_jdk_http_request_builder(request, source, external_constants=None):
     if request is None or not re.search(r'\bHttpRequest\.newBuilder\s*\(', _text(request, source)):
         return None
     chain = [node for node in _walk_nodes(request) if node.type == 'method_invocation']
@@ -1307,13 +1695,8 @@ def _java_jdk_http_request_builder(request, source):
         uri = uri_values[0] if uri_values else None
     if uri is not None and uri.type == 'argument' and uri.named_children:
         uri = uri.named_children[-1]
-    if uri is not None and uri.type == 'method_invocation' and _text(uri.child_by_field_name('object'), source) == 'URI' and _text(uri.child_by_field_name('name'), source) == 'create':
-        uri_args = uri.child_by_field_name('arguments')
-        uri_values = uri_args.named_children if uri_args else []
-        uri = uri_values[0] if uri_values else None
-        if uri is not None and uri.type == 'argument' and uri.named_children:
-            uri = uri.named_children[-1]
-    location = _normalise_url(_literal(uri, source), True)
+    raw, _ = _resolve_url(uri, source, {}, constants=external_constants)
+    location = _normalise_url(raw, True)
     if 'reason' in location:
         return location
     method = 'GET'
@@ -1532,9 +1915,9 @@ def _java_declarative_request(node, source):
     return results or None
 
 
-def _csharp_refit_request(node, source):
-    """Extract Refit attribute declarations as possible outgoing requests."""
-    if node.type != 'method_declaration' or b'Refit' not in source:
+def _csharp_declarative_request(node, source):
+    """Extract declarative Refit and RestEase interface requests."""
+    if node.type != 'method_declaration' or not any(marker in source for marker in (b'Refit', b'RestEase')):
         return None
     parent = node.parent
     while parent is not None and parent.type not in {'interface_declaration', 'class_declaration'}:
@@ -1551,12 +1934,15 @@ def _csharp_refit_request(node, source):
             raw = json.loads(match.group(2))
         except (json.JSONDecodeError, TypeError):
             raw = None
+        if isinstance(raw, str) and raw and not raw.startswith(('/', 'http://', 'https://', '//')):
+            raw = '/' + raw
         location = _normalise_url(raw, True)
         if 'reason' in location:
             results.append(location)
         else:
-            results.append({'method': verb, 'client': 'Refit.' + match.group(1), **location,
-                            'note': 'declarative Refit interface; invocation and base URL are not verified'})
+            library = 'RestEase' if b'RestEase' in source and b'Refit' not in source else 'Refit'
+            results.append({'method': verb, 'client': library + '.' + match.group(1), **location,
+                            'note': f'declarative {library} interface; invocation and base URL are not verified'})
     return results or None
 
 
@@ -2004,7 +2390,7 @@ def _extended_client(node, source, language, bindings, external_constants=None):
                 return None
             arg = values[0] if values else None
             name = receiver + '.' + verb
-            raw = _literal(arg, source)
+            raw, _ = _resolve_url(arg, source, {}, constants=external_constants)
             location = _normalise_url(raw, True)
             if 'reason' in location:
                 return location
@@ -2085,7 +2471,43 @@ def _extended_client(node, source, language, bindings, external_constants=None):
                 return {'reason': 'dynamic or unsupported URL'}
             url_values = next((child for child in url_calls[0].named_children if child.type == 'value_arguments'), None)
             url_args = url_values.named_children if url_values else []
-            arg = url_args[0].named_children[-1] if url_args and url_args[0].named_children else url_args[0] if url_args else None
+            if url_args:
+                arg = url_args[0].named_children[-1] if url_args[0].named_children else url_args[0]
+            else:
+                builder = next((item for item in _walk_nodes(url_calls[0]) if item.type == 'lambda_literal'), None)
+                if builder is None:
+                    return {'reason': 'dynamic or unsupported URL'}
+                path_values = []
+                base_values, appended_segments = [], []
+                for item in _walk_nodes(builder):
+                    if item.type == 'assignment' and _text(item.child_by_field_name('left'), source) in {'encodedPath', 'path'}:
+                        value, _ = _resolve_url(item.child_by_field_name('right'), source, {}, constants=external_constants)
+                        if value is None:
+                            return {'reason': 'dynamic or unsupported URL'}
+                        path_values.append(value)
+                    if item.type == 'call_expression' and item.named_children:
+                        call_name = _text(item.named_children[0], source).split('.')[-1]
+                        arguments = next((child for child in item.named_children if child.type == 'value_arguments'), None)
+                        values = arguments.named_children if arguments else []
+                        values = [value.named_children[-1] if value.named_children else value for value in values]
+                        if call_name == 'takeFrom' and values:
+                            value, _ = _resolve_url(values[0], source, {}, constants=external_constants)
+                            if value is not None:
+                                base_values.append(value)
+                        elif call_name == 'appendPathSegments' and values:
+                            for value in values:
+                                segment, _ = _resolve_url(value, source, {}, constants=external_constants)
+                                appended_segments.append(segment if segment is not None else '{param}')
+                if appended_segments and len(base_values) <= 1 and len(path_values) <= 1:
+                    base = base_values[0] if base_values else (path_values[0] if path_values else '')
+                    relative = '/'.join(segment.strip('/') for segment in appended_segments)
+                    raw = urljoin(base.rstrip('/') + '/', relative) if base else '/' + relative
+                elif len(path_values) == 1 and not base_values and not appended_segments:
+                    raw = path_values[0]
+                else:
+                    return {'reason': 'dynamic or unsupported URL'}
+                location = _normalise_url(raw, True)
+                return location if 'reason' in location else {'method': method, 'client': name, **location}
         raw, _ = _resolve_url(arg, source, {}, constants=external_constants)
         if raw is None:
             raw = _literal(arg, source)
@@ -2241,6 +2663,33 @@ def _extended_client(node, source, language, bindings, external_constants=None):
     return {'method': method, 'client': name, **location}
 
 
+def _python_urllib_request(node, source, bindings):
+    args = node.child_by_field_name('arguments')
+    values = args.named_children if args else []
+    if not values:
+        return {'reason': 'dynamic or unsupported URL'}
+    target = values[0]
+    record = None
+    if target.type == 'identifier':
+        record = (bindings or {}).get('__urllib_requests__', {}).get(_text(target, source))
+    elif target.type == 'call' and _text(target.child_by_field_name('function'), source) in (bindings or {}).get('__urllib_request_aliases__', set()):
+        request_args = target.child_by_field_name('arguments')
+        request_values = request_args.named_children if request_args else []
+        url_node = request_values[0] if request_values else None
+        method = 'GET'
+        for value in request_values:
+            if value.type == 'keyword_argument' and _text(value.child_by_field_name('name'), source) == 'method':
+                raw_method = _literal(value.child_by_field_name('value'), source)
+                method = raw_method.upper() if raw_method else None
+        record = {'method': method, 'url': url_node}
+    if record is not None:
+        if record['method'] not in _METHODS:
+            return {'reason': 'dynamic or unsupported method'}
+        return {'method': record['method'], 'url': record['url']}
+    method = 'POST' if len(values) > 1 and values[1].type != 'none' else 'GET'
+    return {'method': method, 'url': target}
+
+
 def _extract(node, source, language, bindings=None, wrappers=None, external_constants=None):
     function = node.child_by_field_name('function')
     arguments = node.child_by_field_name('arguments')
@@ -2253,6 +2702,7 @@ def _extract(node, source, language, bindings=None, wrappers=None, external_cons
     if not args:
         return None
     method, url_index, client_base, alias_inferred = None, 0, '', False
+    arg_override = None
     wrapper_concat = False
     if language in {'javascript', 'typescript'}:
         if name in (bindings or {}).get('__undici_requests__', set()):
@@ -2302,32 +2752,46 @@ def _extract(node, source, language, bindings=None, wrappers=None, external_cons
                 return None
             method = 'DELETE' if match.group(2) == 'del' else match.group(2).upper()
     elif language == 'python':
-        tornado = re.fullmatch(r'([A-Za-z_]\w*)\.fetch', name)
-        if tornado and tornado.group(1) in (bindings or {}).get('__tornado_clients__', set()):
-            receiver = tornado.group(1)
-            method = 'GET'
-            for item in args:
-                if item.type == 'keyword_argument' and _text(item.child_by_field_name('name'), source) == 'method':
-                    raw_method = _literal(item.child_by_field_name('value'), source)
-                    method = raw_method.upper() if raw_method else None
-            if method not in _METHODS:
-                return {'reason': 'dynamic or unsupported method'}
-            name = receiver + '.fetch'
+        if name in (wrappers or {}) and name != '__suppressed_calls__':
+            method, url_index = wrappers[name]
+            if url_index >= len(args):
+                return {'reason': 'dynamic or unsupported URL'}
+            arg_override = args[url_index]
+            alias_inferred = True
+        elif name in (bindings or {}).get('__urllib_urlopen_aliases__', set()):
+            request = _python_urllib_request(node, source, bindings)
+            if 'reason' in request:
+                return request
+            method, arg_override = request['method'], request['url']
+            alias_inferred = True
+            name = 'urllib.request.urlopen'
         else:
-            match = re.fullmatch(r'([A-Za-z_][\w]*)\.(get|post|put|patch|delete|head|options|request)', name)
-            if not match or match.group(1) not in (bindings or {}):
-                return None
-            receiver = match.group(1)
-            client_base = bindings[receiver]
-            alias_inferred = receiver not in {'requests', 'httpx', 'aiohttp'}
-            if match.group(2) == 'request':
-                method_value = _literal(args[0], source)
-                method = method_value.upper() if method_value else None
-                url_index = 1
-                if len(args) < 2:
-                    return {'reason': 'dynamic or unsupported URL'}
+            tornado = re.fullmatch(r'([A-Za-z_]\w*)\.fetch', name)
+            if tornado and tornado.group(1) in (bindings or {}).get('__tornado_clients__', set()):
+                receiver = tornado.group(1)
+                method = 'GET'
+                for item in args:
+                    if item.type == 'keyword_argument' and _text(item.child_by_field_name('name'), source) == 'method':
+                        raw_method = _literal(item.child_by_field_name('value'), source)
+                        method = raw_method.upper() if raw_method else None
+                if method not in _METHODS:
+                    return {'reason': 'dynamic or unsupported method'}
+                name = receiver + '.fetch'
             else:
-                method = match.group(2).upper()
+                match = re.fullmatch(r'([A-Za-z_][\w]*)\.(get|post|put|patch|delete|head|options|request)', name)
+                if not match or match.group(1) not in (bindings or {}):
+                    return None
+                receiver = match.group(1)
+                client_base = bindings[receiver]
+                alias_inferred = receiver not in {'requests', 'httpx', 'aiohttp'}
+                if match.group(2) == 'request':
+                    method_value = _literal(args[0], source)
+                    method = method_value.upper() if method_value else None
+                    url_index = 1
+                    if len(args) < 2:
+                        return {'reason': 'dynamic or unsupported URL'}
+                else:
+                    method = match.group(2).upper()
     elif language == 'go':
         resty_match = re.fullmatch(r'(.+)\.R\(\)\.(Get|Post|Put|Patch|Delete|Head|Options|Trace|Connect|Execute)', name)
         if resty_match:
@@ -2379,7 +2843,8 @@ def _extract(node, source, language, bindings=None, wrappers=None, external_cons
     constants = dict(external_constants or {})
     if language == 'go':
         constants.update((bindings or {}).get('constants') or {})
-    raw, inferred = _resolve_url(args[url_index], source, _class_fields(node), constants=constants)
+    url_node = arg_override if arg_override is not None else args[url_index]
+    raw, inferred = _resolve_url(url_node, source, _class_fields(node), constants=constants)
     inferred = inferred or alias_inferred
     if raw is not None and client_base is None:
         inferred = True
@@ -2499,6 +2964,8 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
     calls, websocket_calls, skipped, exclusions, unresolved = [], [], [], {}, []
     source_files = list(_iter_source_files(repo_path, ignored_paths))
     cross_file_constants = _repo_url_constants_and_env(repo_path, source_files)
+    cross_python_wrappers, cross_python_suppressed = _python_cross_file_wrappers(
+        repo_path, source_files, cross_file_constants)
     for path in source_files:
         entry = _LANGUAGES.get(path.suffix)
         text_language = _TEXT_CLIENT_SUFFIXES.get(path.suffix.lower())
@@ -2541,7 +3008,7 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
                    'php': (b'Http', b'GuzzleHttp'), 'csharp': (b'HttpClient', b'RestClient', b'RestRequest'), 'java': (b'HttpRequest', b'RestTemplate', b'WebClient', b'RestClient', b'FeignClient', b'retrofit', b'HttpExchange', b'web.service.annotation', b'OkHttpClient', b'okhttp3', b'org.apache.http', b'org.apache.hc'),
                    'kotlin': (b'io.ktor.client', b'OkHttpClient', b'okhttp3'), 'swift': (b'URLSession', b'Alamofire'),
                    'ruby': (b'Net::HTTP', b'RestClient', b'HTTP.', b'Faraday', b'HTTParty'),
-                   'csharp': (b'HttpClient', b'IHttpClientFactory', b'WebClient', b'RestClient', b'RestRequest', b'Flurl.Http', b'Refit')}
+                   'csharp': (b'HttpClient', b'IHttpClientFactory', b'WebClient', b'RestClient', b'RestRequest', b'Flurl.Http', b'Refit', b'RestEase')}
         marker = markers.get(language)
         if marker and not any(part in source for part in (marker if isinstance(marker, tuple) else (marker,))):
             continue
@@ -2551,15 +3018,32 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
             skipped.append({'path': rel, 'reason': 'component template expressions not analyzed'})
         elif tree.root_node.has_error:
             skipped.append({'path': rel, 'reason': 'parse errors; partial results'})
-        bindings = None if is_component else _client_bindings(tree.root_node, source, external_constants) if language in {'javascript', 'typescript'} else _go_bindings(tree.root_node, source) if language == 'go' else _python_clients(tree.root_node, source) if language == 'python' else _csharp_clients(tree.root_node, source) if language == 'csharp' else _java_http_clients(tree.root_node, source) if language == 'java' else _kotlin_okhttp_clients(tree.root_node, source) if language == 'kotlin' else _rust_http_clients(tree.root_node, source) if language == 'rust' else _php_http_clients(tree.root_node, source) if language == 'php' else ({'curl': _curl_configured_urls(tree.root_node, source), 'httplib_clients': _cpp_httplib_clients(tree.root_node, source)} if language == 'cpp' else _curl_configured_urls(tree.root_node, source)) if language in {'c', 'cpp'} else _swift_request_calls(tree.root_node, source) if language == 'swift' else None
-        wrappers = _js_wrappers(tree.root_node, source, external_constants) if tree is not None and language in {'javascript', 'typescript'} else None
+        bindings = None if is_component else _client_bindings(tree.root_node, source, external_constants) if language in {'javascript', 'typescript'} else _go_bindings(tree.root_node, source) if language == 'go' else _python_clients(tree.root_node, source) if language == 'python' else _csharp_clients(tree.root_node, source) if language == 'csharp' else _java_http_clients(tree.root_node, source, external_constants) if language == 'java' else _kotlin_okhttp_clients(tree.root_node, source) if language == 'kotlin' else _rust_http_clients(tree.root_node, source) if language == 'rust' else _php_http_clients(tree.root_node, source) if language == 'php' else ({'curl': _curl_configured_urls(tree.root_node, source), 'httplib_clients': _cpp_httplib_clients(tree.root_node, source)} if language == 'cpp' else _curl_configured_urls(tree.root_node, source)) if language in {'c', 'cpp'} else _swift_request_calls(tree.root_node, source) if language == 'swift' else None
+        wrappers = _js_wrappers(tree.root_node, source, external_constants) if tree is not None and language in {'javascript', 'typescript'} else _python_wrappers(tree.root_node, source, bindings) if tree is not None and language == 'python' else None
+        if language == 'python' and wrappers:
+            wrappers.update(cross_python_wrappers.get(rel, {}))
+        suppressed_wrapper_sites = set()
+        if language == 'python' and wrappers:
+            for offset in wrappers.get('__suppressed_calls__', set()):
+                line = source.count(b'\n', 0, offset) + 1
+                line_start = source.rfind(b'\n', 0, offset) + 1
+                suppressed_wrapper_sites.add((rel, line, offset - line_start + 1))
+        if language == 'python':
+            for offset in cross_python_suppressed.get(path, set()):
+                line = source.count(b'\n', 0, offset) + 1
+                line_start = source.rfind(b'\n', 0, offset) + 1
+                suppressed_wrapper_sites.add((rel, line, offset - line_start + 1))
         stack = [] if is_component else [tree.root_node]
         while stack:
             node = stack.pop()
             stack.extend(reversed(node.named_children))
             if node.type not in {'call', 'call_expression', 'invocation_expression', 'scoped_call_expression', 'member_call_expression', 'method_invocation'} and not (language == 'kotlin' and node.type == 'binary_expression') and not (language in {'java', 'csharp'} and node.type == 'method_declaration'):
                 continue
-            extracted = (_java_declarative_request(node, source) if language == 'java' else _csharp_refit_request(node, source)) if node.type == 'method_declaration' and language in {'java', 'csharp'} else _extended_client(node, source, language, bindings, external_constants) if language in {'ruby','rust','php','csharp','java','kotlin','swift','c','cpp'} else _extract(node, source, language, bindings, wrappers, external_constants)
+            if language == 'python' and (rel, node.start_point.row + 1, node.start_point.column + 1) in suppressed_wrapper_sites:
+                continue
+            if language == 'python' and wrappers and node.start_byte in wrappers.get('__suppressed_calls__', set()):
+                continue
+            extracted = (_java_declarative_request(node, source) if language == 'java' else _csharp_declarative_request(node, source)) if node.type == 'method_declaration' and language in {'java', 'csharp'} else _extended_client(node, source, language, bindings, external_constants) if language in {'ruby','rust','php','csharp','java','kotlin','swift','c','cpp'} else _extract(node, source, language, bindings, wrappers, external_constants)
             if not extracted:
                 continue
             for record in extracted if isinstance(extracted, list) else [extracted]:
@@ -2628,7 +3112,7 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
                     finally:
                         _SOURCE.reset(token)
                 existing = {(c['file'], c['line'], c.get('column'), c['method'], c['path']) for c in calls[file_call_start:]}
-                blocked_sites = {(u['file'], u['line'], u.get('column')) for u in unresolved[file_unresolved_start:]}
+                blocked_sites = {(u['file'], u['line'], u.get('column')) for u in unresolved[file_unresolved_start:]} | suppressed_wrapper_sites
                 direct_sites = {(c['file'], c['line'], c.get('column'), c['method']) for c in calls[file_call_start:]}
                 for item in extra.call_sites:
                     if item.kind != 'http' or item.method not in _METHODS or (rel, item.line, item.column) in blocked_sites:
@@ -2650,7 +3134,7 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
                                   'file': rel, 'line': item.line, 'column': item.column, 'symbol': item.symbol,
                                   'evidence_type': 'static', 'source': 'tree-sitter', 'confidence': 'inferred',
                                   'note': 'additional client pattern; binding, origin and trailing slash are not verified'})
-                existing_unresolved = {(u['file'], u['line'], u.get('column')) for u in unresolved[file_unresolved_start:]}
+                existing_unresolved = {(u['file'], u['line'], u.get('column')) for u in unresolved[file_unresolved_start:]} | suppressed_wrapper_sites
                 resolved_sites = {key[:3] for key in existing}
                 for item in extra.unresolved:
                     if item.kind != 'http':
