@@ -24,13 +24,222 @@ def _canonical(name: str) -> str:
     return re.sub(r"[^a-z0-9]", "", name.casefold())
 
 
-def _grpc_receiver_services(source: str, services: set[str]) -> dict[str, str]:
+def _grpc_receiver_services(source: str, services: dict[str, str | None],
+                           java_packages: dict[str, str | None] | None = None,
+                           csharp_namespaces: dict[str, str | None] | None = None,
+                           php_namespaces: dict[str, str | None] | None = None,
+                           proto_files: dict[str, set[str]] | None = None) -> dict[str, str]:
     """Bind generated client receivers to a unique local protobuf service type."""
     leaves: dict[str, set[str]] = {}
+    all_proto_files = {proto_file for files in (proto_files or {}).values() for proto_file in files}
+    proto_stem_counts = {}
+    for proto_file in all_proto_files:
+        stem = Path(proto_file).stem
+        proto_stem_counts[stem] = proto_stem_counts.get(stem, 0) + 1
     for service in services:
         leaf = service.rsplit(".", 1)[-1]
         leaves.setdefault(leaf, set()).add(service)
     bindings, conflicts = {}, set()
+    go_imports = {}
+    for match in re.finditer(r'''(?m)^\s*(?:(?P<alias>[A-Za-z_]\w*)\s+)?["'](?P<path>[^"']+)["']''', source):
+        path = match.group('path')
+        explicit_alias = match.group('alias')
+        package_name = path.rsplit('/', 1)[-1]
+        go_imports[explicit_alias or package_name] = path
+    for service, go_package in services.items():
+        if not go_package:
+            continue
+        package_path, _, package_alias = go_package.partition(';')
+        leaf = service.rsplit('.', 1)[-1]
+        escaped = re.escape(leaf)
+        expected_aliases = {alias for alias, path in go_imports.items() if path == package_path}
+        if package_alias and any(path == package_path for path in go_imports.values()):
+            expected_aliases.add(package_alias)
+        for alias in expected_aliases:
+            constructor = re.compile(
+                rf"\b([A-Za-z_$][\w$]*)\s*:?=\s*{re.escape(alias)}\.New{escaped}(?:Grpc)?Client\s*\(", re.M)
+            for match in constructor.finditer(source):
+                receiver = match.group(1)
+                if receiver in bindings and bindings[receiver] != service:
+                    conflicts.add(receiver)
+                bindings[receiver] = service
+    imported_java_types = set(re.findall(r'(?m)^\s*import\s+([\w.$]+)\s*;', source))
+    for service, java_package in (java_packages or {}).items():
+        if not java_package:
+            continue
+        leaf = service.rsplit('.', 1)[-1]
+        generated_type = f"{java_package}.{leaf}Grpc"
+        if generated_type not in imported_java_types:
+            continue
+        constructor = re.compile(
+            rf"\b([A-Za-z_$][\w$]*)\s*=\s*(?:{re.escape(leaf)}Grpc|"
+            rf"{re.escape(generated_type)})\.new(?:Blocking|Future|Async)?Stub\s*\(")
+        for match in constructor.finditer(source):
+            receiver = match.group(1)
+            if receiver in bindings and bindings[receiver] != service:
+                conflicts.add(receiver)
+            bindings[receiver] = service
+    imported_csharp_namespaces = {}
+    for match in re.finditer(r'(?m)^\s*using\s+(?:(\w+)\s*=\s*)?([\w.]+)\s*;', source):
+        imported_csharp_namespaces[match.group(2)] = match.group(1)
+    for service, namespace in (csharp_namespaces or {}).items():
+        if not namespace:
+            continue
+        leaf = service.rsplit('.', 1)[-1]
+        alias = imported_csharp_namespaces.get(namespace)
+        qualified_names = {f"{namespace}.{leaf}.{leaf}Client"}
+        if alias:
+            qualified_names.add(f"{alias}.{leaf}.{leaf}Client")
+        elif namespace in imported_csharp_namespaces:
+            qualified_names.add(f"{leaf}.{leaf}Client")
+        for qualified in qualified_names:
+            constructor = re.compile(
+                rf"\b(?:var\s+|[A-Za-z_$][\w.$<>?]*\s+)?([A-Za-z_$][\w$]*)\s*=\s*"
+                rf"new\s+{re.escape(qualified)}\s*\(")
+            for match in constructor.finditer(source):
+                receiver = match.group(1)
+                if receiver in bindings and bindings[receiver] != service:
+                    conflicts.add(receiver)
+                bindings[receiver] = service
+    imported_php_types = {}
+    for match in re.finditer(r'(?m)^\s*use\s+\\?([\\\\\w]+)(?:\s+as\s+(\w+))?\s*;', source):
+        imported_php_types[match.group(1).lstrip('\\')] = match.group(2)
+    for service, namespace in (php_namespaces or {}).items():
+        if not namespace:
+            continue
+        leaf = service.rsplit('.', 1)[-1]
+        full_type = f"{namespace}\\{leaf}Client"
+        alias = imported_php_types.get(full_type)
+        names = {full_type}
+        if alias:
+            names.add(alias)
+        alternatives = '|'.join(re.escape(name) for name in sorted(names, key=len, reverse=True))
+        constructor = re.compile(
+            rf"\$([A-Za-z_]\w*)\s*=\s*new\s+\\?(?:{alternatives})\s*\(")
+        for match in constructor.finditer(source):
+            receiver = match.group(1)
+            if receiver in bindings and bindings[receiver] != service:
+                conflicts.add(receiver)
+            bindings[receiver] = service
+    from_imports = list(re.finditer(r'(?m)^\s*from\s+([\w.]+)\s+import\s+([^\n#]+)', source))
+    for service, files in (proto_files or {}).items():
+        leaf = service.rsplit('.', 1)[-1]
+        stub = f"{leaf}Stub"
+        modules = set()
+        for proto_file in files:
+            proto_path = Path(proto_file)
+            module_parts = [*proto_path.with_suffix('').parts[:-1], proto_path.stem + '_pb2_grpc']
+            modules.add('.'.join(module_parts))
+            if proto_stem_counts.get(proto_path.stem) == 1:
+                modules.add(proto_path.stem + '_pb2_grpc')
+        for match in from_imports:
+            module, imported = match.groups()
+            if module not in modules:
+                continue
+            for symbol in imported.strip().strip('()').split(','):
+                symbol_match = re.fullmatch(r'\s*([A-Za-z_]\w*)(?:\s+as\s+([A-Za-z_]\w*))?\s*', symbol)
+                if not symbol_match or symbol_match.group(1) != stub:
+                    continue
+                constructor_name = symbol_match.group(2) or stub
+                constructor = re.compile(rf"\b([A-Za-z_$][\w$]*)\s*=\s*{re.escape(constructor_name)}\s*\(")
+                for call in constructor.finditer(source):
+                    receiver = call.group(1)
+                    if receiver in bindings and bindings[receiver] != service:
+                        conflicts.add(receiver)
+                    bindings[receiver] = service
+    for service, files in (proto_files or {}).items():
+        leaf = service.rsplit('.', 1)[-1]
+        package = service.rpartition('.')[0]
+        rust_package = package.replace('.', '::')
+        snake_leaf = re.sub(r'(?<!^)(?=[A-Z])', '_', leaf).lower()
+        rust_module = f"{rust_package}::{snake_leaf}_client::{leaf}Client" if rust_package else f"{snake_leaf}_client::{leaf}Client"
+        aliases = {rust_module.rsplit('::', 1)[-1]}
+        imported = re.search(rf'(?m)^\s*use\s+{re.escape(rust_module)}(?:\s+as\s+(\w+))?\s*;', source)
+        if imported:
+            aliases.add(imported.group(1) or aliases.copy().pop())
+        for alias in aliases:
+            constructor = re.compile(
+                rf"\b(?:let\s+(?:mut\s+)?)?([A-Za-z_$][\w$]*)\s*=\s*"
+                rf"{re.escape(alias)}::new\s*\(")
+            for match in constructor.finditer(source):
+                receiver = match.group(1)
+                if receiver in bindings and bindings[receiver] != service:
+                    conflicts.add(receiver)
+                bindings[receiver] = service
+        full_constructor = re.compile(
+            rf"\b(?:let\s+(?:mut\s+)?)?([A-Za-z_$][\w$]*)\s*=\s*"
+            rf"{re.escape(rust_module)}::new\s*\(")
+        for match in full_constructor.finditer(source):
+            receiver = match.group(1)
+            if receiver in bindings and bindings[receiver] != service:
+                conflicts.add(receiver)
+            bindings[receiver] = service
+    for service, files in (proto_files or {}).items():
+        leaf = service.rsplit('.', 1)[-1]
+        client_type = f"{leaf}Client"
+        module_paths = set()
+        for proto_file in files:
+            proto_path = Path(proto_file).with_suffix('').as_posix()
+            proto_path = proto_path.removeprefix('./')
+            stem = Path(proto_file).stem
+            for suffix in ('_grpc_pb', '_grpc_web_pb', '_grpc', '_pb'):
+                module_paths.add(proto_path + suffix)
+                if proto_stem_counts.get(stem) == 1:
+                    module_paths.add(stem + suffix)
+        imports = re.finditer(r'''(?m)^\s*import\s*\{([^}]+)\}\s*from\s*["']([^"']+)["']''', source)
+        aliases = set()
+        for imported in imports:
+            symbols, module_path = imported.groups()
+            normalized_path = module_path.removeprefix('./').removesuffix('.js').removesuffix('.ts')
+            if not any(normalized_path == expected or normalized_path.endswith('/' + expected)
+                       for expected in module_paths):
+                continue
+            for symbol in symbols.split(','):
+                match = re.fullmatch(rf"\s*{re.escape(client_type)}(?:\s+as\s+(\w+))?\s*", symbol)
+                if match:
+                    aliases.add(match.group(1) or client_type)
+        for alias in aliases:
+            constructor = re.compile(
+                rf"\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*new\s+"
+                rf"{re.escape(alias)}\s*\(")
+            for match in constructor.finditer(source):
+                receiver = match.group(1)
+                if receiver in bindings and bindings[receiver] != service:
+                    conflicts.add(receiver)
+                bindings[receiver] = service
+    for service in services:
+        leaf = service.rsplit('.', 1)[-1]
+        package = service.rpartition('.')[0]
+        cpp_type = '::'.join([*package.split('.'), leaf]) if package else leaf
+        constructor = re.compile(
+            rf"\b([A-Za-z_$][\w$]*)\s*=\s*{re.escape(cpp_type)}::NewStub\s*\(")
+        for match in constructor.finditer(source):
+            receiver = match.group(1)
+            if receiver in bindings and bindings[receiver] != service:
+                conflicts.add(receiver)
+            bindings[receiver] = service
+    for service, files in (proto_files or {}).items():
+        leaf = service.rsplit('.', 1)[-1]
+        package_modules = [part[:1].upper() + part[1:] for part in service.rpartition('.')[0].split('.') if part]
+        ruby_type = '::'.join([*package_modules, leaf, 'Stub'])
+        required_modules = set()
+        for proto_file in files:
+            proto_path = Path(proto_file)
+            module_path = proto_path.with_suffix('').as_posix() + '_services_pb'
+            required_modules.add(module_path.removeprefix('./'))
+            if proto_stem_counts.get(proto_path.stem) == 1:
+                required_modules.add(proto_path.stem + '_services_pb')
+        imported = {match.group(1).removeprefix('./').removesuffix('.rb')
+                    for match in re.finditer(r'''(?m)^\s*require\s*["']([^"']+)["']''', source)}
+        if not any(module in imported for module in required_modules):
+            continue
+        constructor = re.compile(
+            rf"\b([A-Za-z_$][\w$]*)\s*=\s*{re.escape(ruby_type)}\.new\s*\(")
+        for match in constructor.finditer(source):
+            receiver = match.group(1)
+            if receiver in bindings and bindings[receiver] != service:
+                conflicts.add(receiver)
+            bindings[receiver] = service
     for leaf, matches in leaves.items():
         if len(matches) != 1:
             continue
@@ -68,7 +277,38 @@ def map_grpc_clients(repo: Path, endpoints: dict, ignored_paths=None) -> dict:
             by_method.setdefault(_canonical(rpc), []).append(endpoint)
 
     calls, links, skipped = [], [], []
-    service_names = {str(endpoint.get("service")) for endpoint in contracts if endpoint.get("service")}
+    service_package_values: dict[str, set[str | None]] = {}
+    for endpoint in contracts:
+        if endpoint.get("service"):
+            service_package_values.setdefault(str(endpoint["service"]), set()).add(endpoint.get("go_package"))
+    service_names = {service: next(iter(packages)) if len(packages) == 1 else None
+                     for service, packages in service_package_values.items()}
+    service_java_packages = {}
+    for endpoint in contracts:
+        service = str(endpoint.get("service") or "")
+        if service:
+            service_java_packages.setdefault(service, set()).add(endpoint.get("java_package"))
+    service_java_packages = {service: next(iter(packages)) if len(packages) == 1 else None
+                             for service, packages in service_java_packages.items()}
+    service_csharp_namespaces = {}
+    for endpoint in contracts:
+        service = str(endpoint.get("service") or "")
+        if service:
+            service_csharp_namespaces.setdefault(service, set()).add(endpoint.get("csharp_namespace"))
+    service_csharp_namespaces = {service: next(iter(packages)) if len(packages) == 1 else None
+                                 for service, packages in service_csharp_namespaces.items()}
+    service_php_namespaces = {}
+    for endpoint in contracts:
+        service = str(endpoint.get("service") or "")
+        if service:
+            service_php_namespaces.setdefault(service, set()).add(endpoint.get("php_namespace"))
+    service_php_namespaces = {service: next(iter(packages)) if len(packages) == 1 else None
+                              for service, packages in service_php_namespaces.items()}
+    service_proto_files = {}
+    for endpoint in contracts:
+        service = str(endpoint.get("service") or "")
+        if service and endpoint.get("file"):
+            service_proto_files.setdefault(service, set()).add(str(endpoint["file"]))
     candidates_seen, truncated = 0, False
     for path in _iter_source_files(repo, ignored_paths):
         if path.suffix.casefold() == ".proto":
@@ -91,9 +331,14 @@ def map_grpc_clients(repo: Path, endpoints: dict, ignored_paths=None) -> dict:
         text = source.decode("utf-8", "replace")
         if not _CLIENT_MARKER.search(text):
             continue
-        receiver_services = _grpc_receiver_services(text, service_names)
+        receiver_services = _grpc_receiver_services(text, service_names, service_java_packages,
+                                                     service_csharp_namespaces, service_php_namespaces,
+                                                     service_proto_files)
         for match in _RECEIVER.finditer(text):
-            if re.fullmatch(r"New[A-Za-z_$][\w$]*(?:Grpc)?Client", match.group(2)):
+            if (re.fullmatch(r"New[A-Za-z_$][\w$]*(?:Grpc)?Client", match.group(2))
+                    or re.fullmatch(r"new(?:Blocking|Future|Async)?Stub", match.group(2))
+                    or re.fullmatch(r"[A-Za-z_$][\w$]*(?:Grpc)?Client", match.group(2))
+                    or match.group(2) == 'new'):
                 continue
             key = _canonical(match.group(2))
             # C# generated clients commonly append Async; retain exact RPC name

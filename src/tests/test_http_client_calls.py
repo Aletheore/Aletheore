@@ -275,7 +275,7 @@ using System.Threading.Tasks;
 public interface IUsersApi {
   [Get("/api/users/{id}")]
   Task<User> GetUser(int id);
-  [Post(url: "/api/users")]
+  [Post(url: "api/users")]
   Task<User> CreateUser(User user);
 }
 ''')
@@ -289,6 +289,25 @@ public interface IUsersApi {
     assert {(link['method'], link['endpoint_path']) for link in result['matches']} == {
         ('GET', '/api/users/{id}'), ('POST', '/api/users'),
     }
+
+
+def test_restease_declarative_interface_calls_match_routes(tmp_path):
+    (tmp_path / 'AccountsApi.cs').write_text('''using RestEase;
+using System.Threading.Tasks;
+public interface IAccountsApi {
+  [Get("/api/accounts/{id}")]
+  Task<Account> GetAccount(int id);
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/accounts/{id}', 'api.py', 1),
+    ]})
+    assert [(call['client'], call['method'], call['path']) for call in result['calls']] == [
+        ('RestEase.Get', 'GET', '/api/accounts/{id}'),
+    ]
+    assert [(link['method'], link['endpoint_path']) for link in result['matches']] == [
+        ('GET', '/api/accounts/{id}'),
+    ]
 
 
 def test_java_jdk_httpclient_sends_built_request_to_matching_route(tmp_path):
@@ -369,15 +388,21 @@ requests.get(settings["API_BASE_URL"] + "/users")
 def test_python_urljoin_resolves_example_environment_base_and_dynamic_path(tmp_path):
     (tmp_path / '.env.example').write_text('API_BASE_URL=https://private.example/api/\n')
     (tmp_path / 'client.py').write_text('''import os
-from urllib.parse import urljoin
+from urllib.parse import urljoin as resolve_url
 import requests
-requests.get(urljoin(os.getenv("API_BASE_URL"), f"users/{user_id}"))
+requests.get(resolve_url(os.getenv("API_BASE_URL"), f"users/{user_id}"))
+requests.get(resolve_url("https://private.example/api", "health"))
 ''')
     result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
         ep('GET', '/api/users/{id}', 'api.py', 1),
+        ep('GET', '/health', 'api.py', 2),
     ]})
-    assert [(call['method'], call['path']) for call in result['calls']] == [('GET', '/api/users/{param}')]
-    assert [(link['method'], link['endpoint_path']) for link in result['matches']] == [('GET', '/api/users/{id}')]
+    assert {(call['method'], call['path']) for call in result['calls']} == {
+        ('GET', '/api/users/{param}'), ('GET', '/health'),
+    }
+    assert {(link['method'], link['endpoint_path']) for link in result['matches']} == {
+        ('GET', '/api/users/{id}'), ('GET', '/health'),
+    }
     assert 'private.example' not in str(result)
 
 
@@ -468,6 +493,29 @@ class Client(private val client: HttpClient) {
     assert {(link['method'], link['endpoint_path']) for link in result['matches']} == {
         ('GET', '/api/users/{id}'), ('DELETE', '/api/users/{id}'),
     }
+    assert 'private.example' not in str(result)
+
+
+def test_ktor_url_builder_encoded_path_matches_route(tmp_path):
+    (tmp_path / 'Client.kt').write_text('''import io.ktor.client.*
+import io.ktor.client.request.*
+class Client(private val client: HttpClient) {
+  suspend fun load(id: Int) {
+    client.get {
+      url {
+        protocol = URLProtocol.HTTPS
+        host = "private.example"
+        encodedPath = "/api/users/$id"
+      }
+    }
+  }
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [('GET', '/api/users/{param}')]
+    assert [(link['method'], link['endpoint_path']) for link in result['matches']] == [('GET', '/api/users/{id}')]
     assert 'private.example' not in str(result)
 
 
@@ -1462,15 +1510,210 @@ urlopen("https://private.example/api/users/2")
     assert 'private.example' not in str(result)
 
 
-def test_javascript_url_constructor_resolves_configured_base_and_dynamic_path(tmp_path):
-    (tmp_path / '.env.example').write_text('API_BASE_URL=https://private.example/v1\n')
-    (tmp_path / 'client.js').write_text('''fetch(new URL(`/api/users/${userId}`, process.env.API_BASE_URL));
+def test_python_urllib_request_objects_keep_explicit_methods(tmp_path):
+    (tmp_path / 'client.py').write_text('''from urllib.request import Request, urlopen as open_url
+request = Request("https://private.example/api/users/3", method="POST")
+open_url(request)
+open_url(Request("/api/users/4", method="DELETE"))
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('POST', '/api/users/{id}', 'api.py', 1),
+        ep('DELETE', '/api/users/{id}', 'api.py', 2),
+    ]})
+    assert {(call['method'], call['path']) for call in result['calls']} == {
+        ('POST', '/api/users/3'), ('DELETE', '/api/users/4'),
+    }
+    assert {(link['method'], link['endpoint_path']) for link in result['matches']} == {
+        ('POST', '/api/users/{id}'), ('DELETE', '/api/users/{id}'),
+    }
+    assert 'private.example' not in str(result)
+
+
+def test_python_http_wrapper_resolves_literal_callsite_arguments(tmp_path):
+    (tmp_path / 'client.py').write_text('''import requests
+def load_user(path: str, *, cache: bool = True):
+    return requests.get(path)
+load_user("/api/users/7")
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert [(call['method'], call['path'], call['line']) for call in result['calls']] == [
+        ('GET', '/api/users/7', 4),
+    ]
+    assert {(link['method'], link['endpoint_path']) for link in result['matches']} == {
+        ('GET', '/api/users/{id}'),
+    }
+    assert result['coverage']['unresolved_calls'] == []
+
+
+def test_python_imported_http_wrapper_resolves_literal_callsite_arguments(tmp_path):
+    (tmp_path / 'client_lib.py').write_text('''import requests
+def fetch(path: str):
+    return requests.get(path)
+''')
+    (tmp_path / 'app.py').write_text('''from client_lib import fetch as load
+import client_lib as api
+load("/api/users/8")
+api.fetch("/api/users/9")
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert [(call['method'], call['path'], call['file'], call['line']) for call in result['calls']] == [
+        ('GET', '/api/users/8', 'app.py', 3),
+        ('GET', '/api/users/9', 'app.py', 4),
+    ]
+    assert {(link['method'], link['endpoint_path']) for link in result['matches']} == {
+        ('GET', '/api/users/{id}'),
+    }
+    assert result['coverage']['unresolved_calls'] == []
+
+
+def test_python_imported_http_wrapper_keeps_dynamic_helper_unresolved(tmp_path):
+    (tmp_path / 'client_lib.py').write_text('''import requests
+def fetch(path):
+    return requests.get(path)
+''')
+    (tmp_path / 'app.py').write_text('''from client_lib import fetch
+fetch(configured_path)
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert result['calls'] == []
+    assert any(item['file'] == 'app.py' and item['reason'] == 'dynamic or unsupported URL'
+               for item in result['coverage']['unresolved_calls'])
+
+
+def test_java_uri_resolve_composes_jdk_httpclient_path(tmp_path):
+    (tmp_path / 'Client.java').write_text('''import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+class Client {
+  void load(HttpClient client) {
+    HttpRequest request = HttpRequest.newBuilder(
+      URI.create("https://private.example/api/").resolve("users/7")).GET().build();
+    client.send(request, null);
+  }
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [('GET', '/api/users/7')]
+    assert {(link['method'], link['endpoint_path']) for link in result['matches']} == {
+        ('GET', '/api/users/{id}'),
+    }
+    assert 'private.example' not in str(result)
+
+
+def test_dotnet_uri_constructor_composes_httpclient_path(tmp_path):
+    (tmp_path / 'Client.cs').write_text('''using System;
+using System.Net.Http;
+using WebUri = System.Uri;
+class Client {
+  HttpClient client;
+  async Task Load() {
+    await client.GetAsync(new WebUri(new WebUri("https://private.example/api/"), "users/8"));
+  }
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [('GET', '/api/users/8')]
+    assert {(link['method'], link['endpoint_path']) for link in result['matches']} == {
+        ('GET', '/api/users/{id}'),
+    }
+    assert 'private.example' not in str(result)
+
+
+def test_go_url_joinpath_composes_net_http_client_path(tmp_path):
+    (tmp_path / 'client.go').write_text('''package client
+import (
+  "net/http"
+  neturl "net/url"
+)
+func load() { http.Get(neturl.JoinPath("https://private.example/api", "users", "9")) }
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/9', 'api.py', 1),
+    ]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [('GET', '/api/users/9')]
+    assert {(link['method'], link['endpoint_path']) for link in result['matches']} == {
+        ('GET', '/api/users/9'),
+    }
+    assert 'private.example' not in str(result)
+
+
+def test_rust_url_join_composes_reqwest_path(tmp_path):
+    (tmp_path / 'client.rs').write_text('''use reqwest;
+use url::Url as WebUrl;
+fn load() {
+    reqwest::get(WebUrl::parse("https://private.example/api/").unwrap().join("users/10").unwrap());
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/10', 'api.py', 1),
+    ]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [('GET', '/api/users/10')]
+    assert {(link['method'], link['endpoint_path']) for link in result['matches']} == {
+        ('GET', '/api/users/10'),
+    }
+    assert 'private.example' not in str(result)
+
+
+def test_kotlin_ktor_builder_appends_path_segments_to_configured_base(tmp_path):
+    (tmp_path / 'client.kt').write_text('''import io.ktor.client.*
+import io.ktor.client.request.*
+suspend fun load(client: HttpClient, id: Int) {
+    client.get { url { takeFrom("https://private.example/api/"); appendPathSegments("users", id) } }
+}
 ''')
     result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
         ep('GET', '/api/users/{id}', 'api.py', 1),
     ]})
     assert [(call['method'], call['path']) for call in result['calls']] == [('GET', '/api/users/{param}')]
-    assert [(link['method'], link['endpoint_path']) for link in result['matches']] == [('GET', '/api/users/{id}')]
+    assert {(link['method'], link['endpoint_path']) for link in result['matches']} == {
+        ('GET', '/api/users/{id}'),
+    }
+    assert 'private.example' not in str(result)
+
+
+def test_php_guzzle_composes_environment_base_with_concatenated_path(tmp_path):
+    (tmp_path / '.env.example').write_text('API_BASE_URL=https://private.example/api\n')
+    (tmp_path / 'client.php').write_text('''<?php
+use GuzzleHttp\\Client;
+$client = new Client();
+$client->get(getenv('API_BASE_URL') . '/users/11');
+?>
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [('GET', '/api/users/11')]
+    assert {(link['method'], link['endpoint_path']) for link in result['matches']} == {
+        ('GET', '/api/users/{id}'),
+    }
+    assert 'private.example' not in str(result)
+
+
+def test_javascript_url_constructor_resolves_configured_base_and_dynamic_path(tmp_path):
+    (tmp_path / '.env.example').write_text('API_BASE_URL=https://private.example/v1/\n')
+    (tmp_path / 'client.js').write_text('''fetch(new URL(`users/${userId}`, process.env.API_BASE_URL));
+fetch(new URL("health", "https://private.example/v1"));
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/v1/users/{id}', 'api.py', 1),
+        ep('GET', '/health', 'api.py', 2),
+    ]})
+    assert {(call['method'], call['path']) for call in result['calls']} == {
+        ('GET', '/v1/users/{param}'), ('GET', '/health'),
+    }
+    assert {(link['method'], link['endpoint_path']) for link in result['matches']} == {
+        ('GET', '/v1/users/{id}'), ('GET', '/health'),
+    }
     assert 'private.example' not in str(result)
 
 
@@ -1504,6 +1747,59 @@ requests.get(BASE + "/users/9")
     assert [(call['method'], call['path']) for call in result['calls']] == [('GET', '/api/users/9')]
     assert len(result['matches']) == 1
     assert 'private.example' not in str(result)
+
+
+def test_java_static_url_constant_import_disambiguates_duplicate_names(tmp_path):
+    (tmp_path / 'a' / 'Settings.java').parent.mkdir()
+    (tmp_path / 'a' / 'Settings.java').write_text('''package a;
+public class Settings {
+  public static final String API_BASE_URL = "https://private-a.example/api";
+}
+''')
+    (tmp_path / 'b').mkdir()
+    (tmp_path / 'b' / 'Settings.java').write_text('''package b;
+public class Settings {
+  public static final String API_BASE_URL = "https://private-b.example/other";
+}
+''')
+    (tmp_path / 'Client.java').write_text('''import static a.Settings.API_BASE_URL;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+class Client {
+  void load(HttpClient client) {
+    HttpRequest request = HttpRequest.newBuilder(URI.create(API_BASE_URL + "/users/5")).GET().build();
+    client.send(request, null);
+  }
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert {(call['path'], call['file']) for call in result['calls']} == {('/api/users/5', 'Client.java')}
+    assert result['matches']
+    assert 'private-a.example' not in str(result) and 'private-b.example' not in str(result)
+
+
+def test_kotlin_imported_url_constant_alias_disambiguates_duplicate_names(tmp_path):
+    (tmp_path / 'a').mkdir()
+    (tmp_path / 'a' / 'Settings.kt').write_text('''package a
+const val API_BASE_URL: String = "https://private-a.example/api"
+''')
+    (tmp_path / 'b').mkdir()
+    (tmp_path / 'b' / 'Settings.kt').write_text('''package b
+const val API_BASE_URL: String = "https://private-b.example/other"
+''')
+    (tmp_path / 'Client.kt').write_text('''import a.API_BASE_URL as SERVICE_BASE
+import io.ktor.client.*
+suspend fun load(client: HttpClient) { client.get(SERVICE_BASE + "/users/6") }
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert any(call['path'] == '/api/users/6' and call['file'] == 'Client.kt' for call in result['calls'])
+    assert result['matches']
+    assert 'private-a.example' not in str(result) and 'private-b.example' not in str(result)
 
 
 def test_environment_url_examples_resolve_across_python_typescript_and_go(tmp_path):
@@ -1613,3 +1909,23 @@ def test_unresolved_contract_refs_make_drift_status_incomplete(tmp_path):
     assert drift['checked'] is False
     assert drift['reason'] == 'one or more contract references could not be resolved'
     assert drift['unresolved_contract_references'][0]['unresolved'] is True
+
+
+def test_deeply_nested_data_file_cannot_stop_the_http_client_map(tmp_path):
+    from aletheore.http_client_calls import map_http_clients
+
+    (tmp_path / "app.js").write_text("fetch('/health');\n", encoding="utf-8")
+    (tmp_path / "settings.json").write_text('{"a":' * 3000 + "1" + "}" * 3000, encoding="utf-8")
+    (tmp_path / "config.yaml").write_text(
+        "a:\n" + "".join(" " * i + "b:\n" for i in range(1, 1500)) + " " * 1500 + "x: 1\n", encoding="utf-8"
+    )
+
+    assert isinstance(map_http_clients(tmp_path, {}, set()), dict)
+
+
+def test_structured_url_values_ignores_nesting_past_the_depth_limit():
+    from aletheore.http_client_calls import _MAX_DATA_DEPTH, _structured_url_values
+
+    assert _structured_url_values('{"api": {"base_url": "/v1"}}', ".json")
+    nested = "".join('{"k%d":' % i for i in range(_MAX_DATA_DEPTH + 5)) + '{"base_url": "/v1"}' + "}" * (_MAX_DATA_DEPTH + 5)
+    assert _structured_url_values(nested, ".json") == {}

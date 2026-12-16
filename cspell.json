@@ -380,6 +380,8 @@
     "ureq",
     "urlopen",
     "viewset",
-    "vitali"
+    "vitali",
+    "ktor",
+    "urljoin"
   ]
 }
