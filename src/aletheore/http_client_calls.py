@@ -1756,7 +1756,7 @@ def _python_cross_file_wrappers(repo_path, source_files, cross_file_constants=No
     return wrappers_by_file, suppressed_by_file
 
 
-def _go_bindings(root, source):
+def _go_bindings(root, source, external_constants=None):
     """Discover literal Go constants and recognizable HTTP client bindings."""
     constants, clients, resty_clients, stack, conflicts, aliases, resty_aliases, fasthttp_aliases, nodes = {}, set(), set(), [root], set(), {'http'}, set(), set(), []
     while stack:
@@ -1810,8 +1810,32 @@ def _go_bindings(root, source):
                     resty_clients.add(_text(name, source))
     for key in conflicts:
         constants.pop(key, None)
+    resty_base_values = {}
+    for node in nodes:
+        if node.type != 'call_expression':
+            continue
+        function = node.child_by_field_name('function')
+        match = re.fullmatch(r'(.+)\.SetBaseURL', _text(function, source)) if function else None
+        if not match:
+            continue
+        receiver = match.group(1)
+        if receiver not in resty_clients and not any(receiver == alias + '.New()' for alias in resty_aliases):
+            continue
+        args = node.child_by_field_name('arguments')
+        values = args.named_children if args else []
+        value = values[0] if values else None
+        if value is not None and value.type == 'argument' and value.named_children:
+            value = value.named_children[-1]
+        merged_constants = {**(external_constants or {}), **constants}
+        resolved, _ = _resolve_url(value, source, {}, constants=merged_constants)
+        resty_base_values.setdefault(receiver, []).append(resolved)
+    resty_base_urls = {name: values[0] for name, values in resty_base_values.items()
+                       if len(values) == 1 and values[0] is not None}
+    resty_unknown_bases = {name for name, values in resty_base_values.items()
+                           if len(values) != 1 or values[0] is None}
     return {'constants': constants, 'clients': clients, 'aliases': aliases, 'resty_clients': resty_clients,
-            'resty_aliases': resty_aliases, 'fasthttp_aliases': fasthttp_aliases}
+            'resty_aliases': resty_aliases, 'fasthttp_aliases': fasthttp_aliases,
+            'resty_base_urls': resty_base_urls, 'resty_unknown_bases': resty_unknown_bases}
 
 
 def _angular_receivers(node, source):
@@ -3110,6 +3134,7 @@ def _extract(node, source, language, bindings=None, wrappers=None, external_cons
     if not args:
         return None
     method, url_index, client_base, alias_inferred = None, 0, '', False
+    unknown_client_base = False
     arg_override = None
     wrapper_concat = False
     if language in {'javascript', 'typescript'}:
@@ -3207,6 +3232,8 @@ def _extract(node, source, language, bindings=None, wrappers=None, external_cons
             aliases = (bindings or {}).get('resty_aliases', set())
             if receiver not in (bindings or {}).get('resty_clients', set()) and not any(receiver == alias + '.New()' for alias in aliases):
                 return None
+            client_base = (bindings or {}).get('resty_base_urls', {}).get(receiver, '')
+            unknown_client_base = receiver in (bindings or {}).get('resty_unknown_bases', set())
             alias_inferred = True
             if operation == 'Execute':
                 method_value = _literal(args[0], source) if args else None
@@ -3253,13 +3280,16 @@ def _extract(node, source, language, bindings=None, wrappers=None, external_cons
         constants.update((bindings or {}).get('constants') or {})
     url_node = arg_override if arg_override is not None else args[url_index]
     raw, inferred = _resolve_url(url_node, source, _class_fields(node), constants=constants)
+    if language == 'go' and unknown_client_base and raw is not None and not re.match(
+            r'^(?:[A-Za-z][A-Za-z0-9+.-]*:|//)', raw):
+        return {'reason': 'dynamic or unsupported URL'}
     inferred = inferred or alias_inferred
     if raw is not None and client_base is None:
         inferred = True
     elif raw is not None and wrapper_concat:
         raw = client_base + raw
     elif raw is not None and client_base and not (raw.startswith('//') or re.match(r'^[A-Za-z][A-Za-z0-9+.-]*:', raw)):
-        raw = client_base.rstrip('/') + '/' + raw.lstrip('/')
+        raw = urljoin(client_base.rstrip('/') + '/', raw.lstrip('/')) if language == 'go' else client_base.rstrip('/') + '/' + raw.lstrip('/')
     location = _normalise_url(raw, inferred)
     if 'reason' in location:
         return location
@@ -4901,7 +4931,7 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
             skipped.append({'path': rel, 'reason': 'component template expressions not analyzed'})
         elif tree.root_node.has_error:
             skipped.append({'path': rel, 'reason': 'parse errors; partial results'})
-        bindings = None if is_component else _client_bindings(tree.root_node, source, external_constants) if language in {'javascript', 'typescript'} else _go_bindings(tree.root_node, source) if language == 'go' else _python_clients(tree.root_node, source) if language == 'python' else _csharp_clients(tree.root_node, source, external_constants) if language == 'csharp' else _java_http_clients(tree.root_node, source, external_constants) if language == 'java' else _kotlin_okhttp_clients(tree.root_node, source, external_constants) if language == 'kotlin' else _rust_http_clients(tree.root_node, source) if language == 'rust' else _php_http_clients(tree.root_node, source) if language == 'php' else ({'curl': _curl_configured_urls(tree.root_node, source), 'httplib_clients': _cpp_httplib_clients(tree.root_node, source)} if language == 'cpp' else _curl_configured_urls(tree.root_node, source)) if language in {'c', 'cpp'} else _swift_request_calls(tree.root_node, source) if language == 'swift' else None
+        bindings = None if is_component else _client_bindings(tree.root_node, source, external_constants) if language in {'javascript', 'typescript'} else _go_bindings(tree.root_node, source, external_constants) if language == 'go' else _python_clients(tree.root_node, source) if language == 'python' else _csharp_clients(tree.root_node, source, external_constants) if language == 'csharp' else _java_http_clients(tree.root_node, source, external_constants) if language == 'java' else _kotlin_okhttp_clients(tree.root_node, source, external_constants) if language == 'kotlin' else _rust_http_clients(tree.root_node, source) if language == 'rust' else _php_http_clients(tree.root_node, source) if language == 'php' else ({'curl': _curl_configured_urls(tree.root_node, source), 'httplib_clients': _cpp_httplib_clients(tree.root_node, source)} if language == 'cpp' else _curl_configured_urls(tree.root_node, source)) if language in {'c', 'cpp'} else _swift_request_calls(tree.root_node, source) if language == 'swift' else None
         wrappers = _js_wrappers(tree.root_node, source, external_constants) if tree is not None and language in {'javascript', 'typescript'} else _python_wrappers(tree.root_node, source, bindings) if tree is not None and language == 'python' else None
         if language == 'python' and wrappers:
             wrappers.update(cross_python_wrappers.get(rel, {}))

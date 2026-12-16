@@ -1677,6 +1677,44 @@ func run() {
     assert result['coverage']['unresolved_calls'] == [{'file':'client.go','line':8,'column':3,'symbol':'run','reason':'dynamic or unsupported method'}]
 
 
+def test_go_resty_set_base_url_resolves_configured_relative_calls(tmp_path):
+    (tmp_path / 'settings.json').write_text('{"API_BASE_URL":"https://private.example/api/"}')
+    (tmp_path / 'client.go').write_text('''package sample
+import resty "github.com/go-resty/resty/v2"
+func run(path string) {
+  client := resty.New()
+  client.SetBaseURL(settings.API_BASE_URL)
+  client.R().Get("users/91")
+  client.R().Get(path)
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [('GET', '/api/users/91')]
+    assert [(link['method'], link['endpoint_path']) for link in result['matches']] == [
+        ('GET', '/api/users/{id}')]
+    assert result['calls'][0]['confidence'] == 'inferred'
+    assert 'private.example' not in str(result)
+    assert any(item['reason'] == 'dynamic or unsupported URL'
+               for item in result['coverage']['unresolved_calls'])
+
+
+def test_go_resty_runtime_set_base_url_keeps_relative_calls_unresolved(tmp_path):
+    (tmp_path / 'client.go').write_text('''package sample
+import resty "github.com/go-resty/resty/v2"
+func run() {
+  client := resty.New()
+  client.SetBaseURL(runtimeBase)
+  client.R().Get("users")
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [ep('GET', '/users', 'api.py', 1)]})
+    assert result['calls'] == []
+    assert any(item['file'] == 'client.go' and item['reason'] == 'dynamic or unsupported URL'
+               for item in result['coverage']['unresolved_calls'])
+
+
 def test_go_fasthttp_package_calls_match_routes_and_respect_import_aliases(tmp_path):
     (tmp_path / 'client.go').write_text('''package client
 import fast "github.com/valyala/fasthttp"
