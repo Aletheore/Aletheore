@@ -2179,6 +2179,27 @@ Api.load(configured_path)
         ('client.rb', 'dynamic or unsupported URL')]
 
 
+def test_php_imported_guzzle_function_wrapper_resolves_static_and_dynamic_calls(tmp_path):
+    (tmp_path / 'api.php').write_text('''<?php
+namespace Api;
+use GuzzleHttp\\Client;
+function loadPath(string $path, Client $client) { $client->request("GET", $path); }
+''')
+    (tmp_path / 'client.php').write_text('''<?php
+use function Api\\loadPath as loadApiPath;
+function run($client) { loadApiPath('/api/users/21', $client); }
+function runDynamic($path, $client) { loadApiPath($path, $client); }
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert any(call['method'] == 'GET' and call['path'] == '/api/users/21' and call['file'] == 'client.php'
+               for call in result['calls'])
+    assert len(result['matches']) == 1
+    assert any(item['file'] == 'client.php' and item['reason'] == 'dynamic or unsupported URL'
+               for item in result['coverage']['unresolved_calls'])
+
+
 def test_environment_url_examples_resolve_across_python_typescript_and_go(tmp_path):
     (tmp_path / '.env.example').write_text('API_BASE_URL=https://private.example/api\n')
     (tmp_path / 'client.ts').write_text('fetch(`${process.env.API_BASE_URL}/users/7`);\n')

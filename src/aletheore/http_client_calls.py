@@ -3884,6 +3884,134 @@ def _ruby_cross_file_wrappers(repo, source_files, external_constants):
     return calls_by_file, suppressed_offsets, suppressed_sites, unresolved_by_file
 
 
+def _php_cross_file_wrappers(repo, source_files, external_constants):
+    """Resolve imported PHP functions forwarding URLs to typed HTTP clients."""
+    files = {path.relative_to(repo).as_posix(): path for path in source_files if path.suffix.lower() == '.php'}
+    sources, definitions, owners, conflicts, suppressed_offsets = {}, {}, {}, set(), {}
+    for rel, path in files.items():
+        try:
+            data = read_bytes_or_none(path) if path.stat().st_size <= _MAX_BYTES else None
+        except OSError:
+            data = None
+        if data is None:
+            continue
+        tree = Parser(_LANGUAGES['.php'][1]).parse(data)
+        if tree.root_node.has_error:
+            continue
+        text = data.decode('utf-8', 'replace')
+        namespace_match = re.search(r'(?m)^\s*namespace\s+([A-Za-z_\\][\w\\]*)\s*;', text)
+        namespace = (namespace_match.group(1).strip('\\') if namespace_match else '').casefold()
+        sources[rel] = (data, tree)
+        known_guzzle = bool(re.search(r'(?m)^\s*use\s+GuzzleHttp\\Client\s*;', text, re.I))
+        known_symfony = bool(re.search(r'(?m)^\s*use\s+Symfony\\Contracts\\HttpClient\\HttpClientInterface\s*;', text, re.I))
+        if not (known_guzzle or known_symfony):
+            continue
+        for function in (n for n in _walk_nodes(tree.root_node) if n.type == 'function_definition'):
+            name_node = function.child_by_field_name('name')
+            params = function.child_by_field_name('parameters')
+            body = function.child_by_field_name('body')
+            if name_node is None or params is None or body is None:
+                continue
+            url_params, client_params = set(), set()
+            for param in params.named_children:
+                variable = next((c for c in param.named_children if c.type == 'variable_name'), None)
+                type_node = next((c for c in param.named_children if c.type in {'named_type', 'primitive_type'}), None)
+                if variable is None or type_node is None:
+                    continue
+                var = _text(variable, data).lstrip('$')
+                type_name = _text(type_node, data).split('\\')[-1].casefold()
+                if type_name in {'string', 'url'}:
+                    url_params.add(var)
+                if (known_guzzle and type_name == 'client') or (known_symfony and type_name == 'httpclientinterface'):
+                    client_params.add(var)
+            if not url_params or not client_params:
+                continue
+            found, pending = [], [body]
+            while pending:
+                node = pending.pop()
+                if node is not body and node.type in {'function_definition', 'anonymous_function', 'arrow_function'}:
+                    continue
+                pending.extend(node.named_children)
+                if node.type != 'member_call_expression':
+                    continue
+                receiver = node.child_by_field_name('object') or (node.named_children[0] if node.named_children else None)
+                method_node = node.child_by_field_name('name') or next((c for c in node.named_children if c.type == 'name'), None)
+                if receiver is None or method_node is None or _text(receiver, data).lstrip('$') not in client_params:
+                    continue
+                method = _text(method_node, data).lower()
+                args = node.child_by_field_name('arguments') or next((c for c in node.named_children if c.type == 'arguments'), None)
+                values = args.named_children if args else []
+                values = [v.named_children[-1] if v.type == 'argument' and v.named_children else v for v in values]
+                if method == 'request' and len(values) >= 2 and values[0].type in {'string', 'encapsed_string'}:
+                    verb = _text(values[0], data).strip('\"\'').upper()
+                    target = values[1]
+                elif method in {'get', 'post', 'put', 'patch', 'delete', 'head', 'options'}:
+                    verb, target = method.upper(), values[0] if values else None
+                else:
+                    continue
+                if target is not None and target.type == 'variable_name' and _text(target, data).lstrip('$') in url_params:
+                    found.append((verb, target.start_byte, node.start_byte))
+            if len(found) != 1:
+                continue
+            fqn = f'{namespace}\\{_text(name_node, data)}'.strip('\\').casefold()
+            if fqn in conflicts:
+                continue
+            if fqn in definitions:
+                old_owner = owners.pop(fqn, None)
+                if old_owner:
+                    suppressed_offsets.get(old_owner, set()).discard(definitions[fqn][2])
+                definitions.pop(fqn, None)
+                conflicts.add(fqn)
+                continue
+            definitions[fqn] = (found[0][0], 0, found[0][2])
+            owners[fqn] = rel
+            suppressed_offsets.setdefault(rel, set()).add(found[0][2])
+
+    calls_by_file, suppressed_sites, unresolved_by_file = {}, {}, {}
+    for rel, (data, tree) in sources.items():
+        text = data.decode('utf-8', 'replace')
+        imports = {}
+        for match in re.finditer(r'(?mi)^\s*use\s+function\s+([A-Za-z_\\][\w\\]*)\\([A-Za-z_]\w*)(?:\s+as\s+(\w+))?\s*;', text):
+            fqn, name, alias = match.groups()
+            key = f'{fqn}\\{name}'.strip('\\').casefold()
+            if key in definitions:
+                imports[(alias or name).casefold()] = definitions[key]
+        if not imports:
+            continue
+        out, unresolved, suppressed = [], [], set()
+        for node in _walk_nodes(tree.root_node):
+            if node.type != 'function_call_expression':
+                continue
+            fn = node.child_by_field_name('function') or (node.named_children[0] if node.named_children else None)
+            if fn is None or fn.type not in {'name', 'qualified_name'}:
+                continue
+            key = _text(fn, data).split('\\')[-1].casefold()
+            record = imports.get(key)
+            if record is None:
+                continue
+            args = node.child_by_field_name('arguments') or next((c for c in node.named_children if c.type == 'arguments'), None)
+            values = args.named_children if args else []
+            target = values[record[1]] if len(values) > record[1] else None
+            if target is not None and target.type == 'argument' and target.named_children:
+                target = target.named_children[-1]
+            line, column = node.start_point.row + 1, node.start_point.column + 1
+            suppressed.add((rel, line, column))
+            raw, _ = _resolve_url(target, data, {}, constants=external_constants.get(rel, {}))
+            location = _normalise_url(raw, True)
+            if 'reason' in location:
+                unresolved.append({'file': rel, 'line': line, 'column': column,
+                                   'reason': 'dynamic or unsupported URL', 'client': f'{key} (local HTTP wrapper)'})
+                continue
+            out.append({'method': record[0], 'path': location['path'], 'client': f'{key} (local HTTP wrapper)',
+                        'file': rel, 'line': line, 'column': column, 'symbol': None,
+                        'evidence_type': 'static', 'source': 'tree-sitter', 'confidence': 'inferred',
+                        'note': 'local PHP HTTP wrapper and call-site URL are statically matched'})
+        if out: calls_by_file[rel] = out
+        if unresolved: unresolved_by_file[rel] = unresolved
+        if suppressed: suppressed_sites[rel] = suppressed
+    return calls_by_file, suppressed_offsets, suppressed_sites, unresolved_by_file
+
+
 def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
     calls, websocket_calls, skipped, exclusions, unresolved = [], [], [], {}, []
     source_files = list(_iter_source_files(repo_path, ignored_paths))
@@ -3899,6 +4027,8 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
     cross_jvm_calls, cross_jvm_suppressed, cross_jvm_suppressed_sites, cross_jvm_unresolved = _jvm_cross_file_wrappers(
         repo_path, source_files, cross_file_constants)
     cross_ruby_calls, cross_ruby_suppressed, cross_ruby_suppressed_sites, cross_ruby_unresolved = _ruby_cross_file_wrappers(
+        repo_path, source_files, cross_file_constants)
+    cross_php_calls, cross_php_suppressed, cross_php_suppressed_sites, cross_php_unresolved = _php_cross_file_wrappers(
         repo_path, source_files, cross_file_constants)
     for path in source_files:
         entry = _LANGUAGES.get(path.suffix)
@@ -3927,6 +4057,8 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
         unresolved.extend(cross_jvm_unresolved.get(rel, ()))
         calls.extend(cross_ruby_calls.get(rel, ()))
         unresolved.extend(cross_ruby_unresolved.get(rel, ()))
+        calls.extend(cross_php_calls.get(rel, ()))
+        unresolved.extend(cross_php_unresolved.get(rel, ()))
         if path.suffix.lower() != '.html' and (entry is not None or text_language is not None):
             websocket_calls.extend(_extract_websocket_calls(source, rel))
         if text_language is not None and entry is None:
@@ -4002,11 +4134,17 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
                 line = source.count(b'\n', 0, offset) + 1
                 line_start = source.rfind(b'\n', 0, offset) + 1
                 suppressed_wrapper_sites.add((rel, line, offset - line_start + 1))
+        if language == 'php':
+            for offset in cross_php_suppressed.get(rel, set()):
+                line = source.count(b'\n', 0, offset) + 1
+                line_start = source.rfind(b'\n', 0, offset) + 1
+                suppressed_wrapper_sites.add((rel, line, offset - line_start + 1))
         suppressed_wrapper_sites.update(cross_js_suppressed_sites.get(rel, set()))
         suppressed_wrapper_sites.update(cross_go_suppressed_sites.get(rel, set()))
         suppressed_wrapper_sites.update(cross_rust_suppressed_sites.get(rel, set()))
         suppressed_wrapper_sites.update(cross_jvm_suppressed_sites.get(rel, set()))
         suppressed_wrapper_sites.update(cross_ruby_suppressed_sites.get(rel, set()))
+        suppressed_wrapper_sites.update(cross_php_suppressed_sites.get(rel, set()))
         stack = [] if is_component else [tree.root_node]
         while stack:
             node = stack.pop()
@@ -4023,9 +4161,13 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
                 continue
             if language == 'ruby' and node.start_byte in cross_ruby_suppressed.get(rel, set()):
                 continue
+            if language == 'php' and node.start_byte in cross_php_suppressed.get(rel, set()):
+                continue
             if language == 'python' and (rel, node.start_point.row + 1, node.start_point.column + 1) in suppressed_wrapper_sites:
                 continue
             if language == 'ruby' and (rel, node.start_point.row + 1, node.start_point.column + 1) in suppressed_wrapper_sites:
+                continue
+            if language == 'php' and (rel, node.start_point.row + 1, node.start_point.column + 1) in suppressed_wrapper_sites:
                 continue
             if language == 'python' and wrappers and node.start_byte in wrappers.get('__suppressed_calls__', set()):
                 continue
