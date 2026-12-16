@@ -22,8 +22,8 @@ from tests.air_fixtures import minimal_air_evidence
 # stays "compatible" by version check while actually having a different
 # shape - which is exactly the silent drift the version field exists to
 # prevent. See docs/AIR-SCHEMA.md for the migration rules.
-EXPECTED_SCHEMA_FINGERPRINT = "753d207b6c4087b6"
-EXPECTED_EVIDENCE_VERSION = "0.22.0"
+EXPECTED_SCHEMA_FINGERPRINT = "551383784a40328c"
+EXPECTED_EVIDENCE_VERSION = "0.23.0"
 
 
 def test_schema_changes_require_an_evidence_version_bump():
@@ -53,6 +53,40 @@ def _valid_evidence(**overrides) -> dict:
 def test_the_minimal_instance_helper_is_itself_valid():
     # Every test below rests on this, so it gets asserted rather than assumed.
     assert validate_evidence(_valid_evidence(), deep=True) == []
+
+
+def test_coverage_is_optional_but_valid_when_present():
+    evidence = _valid_evidence()
+    assert validate_evidence(evidence, deep=True) == []
+
+    evidence["coverage"] = {
+        "format": "lcov",
+        "report_path": "coverage/lcov.info",
+        "files": [
+            {
+                "path": "src/app.py",
+                "covered_lines": [1],
+                "missed_lines": [2],
+                "covered_branches": None,
+                "missed_branches": None,
+            }
+        ],
+        "totals": {
+            "covered_lines": 1,
+            "total_lines": 2,
+            "line_percent": 50.0,
+            "covered_branches": None,
+            "total_branches": None,
+            "branch_percent": None,
+        },
+        "reported_totals": {
+            "covered_lines": None,
+            "total_lines": None,
+            "covered_branches": None,
+            "total_branches": None,
+        },
+    }
+    assert validate_evidence(evidence, deep=True) == []
 
 
 @pytest.fixture(scope="module")

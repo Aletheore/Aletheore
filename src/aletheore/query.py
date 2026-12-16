@@ -35,6 +35,10 @@ class SymbolNotFoundInEvidenceError(Exception):
         self.symbol_name = symbol_name
 
 
+class CoverageTargetError(Exception):
+    """Coverage evidence or the requested file is unavailable."""
+
+
 def normalize_module_target(evidence: dict, file_path: str | None) -> str | None:
     """Accepts `./src/app.py`, `src//app.py` and an absolute path inside the
     scanned repo, and returns the repo-relative form evidence uses."""
@@ -222,6 +226,51 @@ def find_licenses(evidence: dict, target: str | None) -> dict:
 
 def find_static_analysis(evidence: dict, target: str | None) -> dict:
     return evidence["security"]["static_analysis"]
+
+
+def find_coverage_for_file(evidence: dict, target: str | None) -> dict:
+    if not target or not target.strip():
+        raise CoverageTargetError("coverage query requires a file path")
+    coverage = evidence.get("coverage")
+    if not coverage:
+        raise CoverageTargetError(
+            "no coverage evidence recorded; run 'aletheore scan --coverage PATH' "
+            "or add a conventional coverage report and scan again"
+        )
+
+    from aletheore.coverage_reports import normalize_source_path
+
+    wanted = normalize_source_path(target, evidence.get("repo_path") or ".")
+    files = coverage.get("files", [])
+    entry = next((item for item in files if item.get("path") == wanted), None)
+    if entry is None:
+        paths = [item["path"] for item in files if item.get("path")]
+        suggestions = close_matches(wanted, paths, n=3, cutoff=0.5)
+        message = f"'{target}' (normalized to '{wanted}') has no coverage entry"
+        if suggestions:
+            message += f"; did you mean: {', '.join(suggestions)}?"
+        raise CoverageTargetError(message)
+
+    covered_lines = len(entry["covered_lines"])
+    total_lines = covered_lines + len(entry["missed_lines"])
+    covered_branches = entry.get("covered_branches")
+    missed_branches = entry.get("missed_branches")
+    total_branches = (
+        None
+        if covered_branches is None or missed_branches is None
+        else covered_branches + missed_branches
+    )
+    return {
+        **entry,
+        "line_percent": round(covered_lines * 100 / total_lines, 2) if total_lines else 0.0,
+        "branch_percent": (
+            round(covered_branches * 100 / total_branches, 2)
+            if covered_branches is not None and total_branches
+            else None
+        ),
+        "format": coverage["format"],
+        "report_path": coverage["report_path"],
+    }
 
 
 def find_endpoints(evidence: dict, target: str | None) -> dict:
@@ -1048,6 +1097,7 @@ QUERY_FUNCTIONS: dict[str, tuple[Callable[[dict, str | None], Any], bool]] = {
     "vulnerabilities": (find_vulnerabilities, False),
     "licenses": (find_licenses, False),
     "static-analysis": (find_static_analysis, False),
+    "coverage": (find_coverage_for_file, True),
     "endpoints": (find_endpoints, False),
     "http-clients": (find_http_clients, False),
     "cluster": (find_cluster, True),

@@ -41,6 +41,13 @@ rejects reports containing DTDs or entity declarations.
 }
 ```
 
+The parser is integrated into `aletheore scan`: pass `--coverage PATH` for an
+explicit report, or let the scan select the first existing conventional path
+in the order documented in `docs/AIR-SCHEMA.md`. The scan reports its choice,
+and `aletheore query coverage FILE` reads normalized file-level evidence from
+AIR. This benchmark remains the parser's independent measurement harness; it
+does not duplicate the integration tests.
+
 Repeat the entry for at least five distinct repositories.
 The scorer rejects duplicate checkout paths, even when entries use different
 names.
@@ -76,6 +83,9 @@ python benchmarks/coverage-ingest/bench.py
 python benchmarks/coverage-ingest/bench.py --large-input
 python benchmarks/coverage-ingest/bench.py --manifest /path/to/manifest.json
 PYTHONPATH=src python -m pytest -q src/tests/test_coverage_reports.py
+PYTHONPATH=src python -m pytest -q \
+  src/tests/test_coverage_integration.py src/tests/test_coverage_query.py \
+  src/tests/test_air_schema.py src/tests/test_evidence.py
 ```
 
 The large-input probe writes a temporary 101 MiB file and measures the parser
