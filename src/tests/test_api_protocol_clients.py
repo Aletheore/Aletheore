@@ -71,6 +71,39 @@ func load(conn *grpc.ClientConn) {
     assert result['grpc_calls'][0]['service_hint'] == 'catalog.v1.Catalog'
 
 
+def test_grpc_go_package_import_disambiguates_same_service_and_rpc_names(tmp_path):
+    orders = '''package orders.v1;
+option go_package = "example.com/gen/orders;orderspb";
+service Users { rpc Lookup (Request) returns (Response); }
+'''
+    billing = '''package billing.v1;
+option go_package = "example.com/gen/billing;billingpb";
+service Users { rpc Lookup (Request) returns (Response); }
+'''
+    endpoints = {'checked': True, 'endpoints':
+        extract_proto_rpc_operations(orders, 'orders.proto')
+        + extract_proto_rpc_operations(billing, 'billing.proto')}
+    (tmp_path / 'client.go').write_text('''package client
+import (
+  "google.golang.org/grpc"
+  orderspb "example.com/gen/orders"
+  billingpb "example.com/gen/billing"
+)
+func load(conn *grpc.ClientConn) {
+  orders := orderspb.NewUsersClient(conn)
+  billing := billingpb.NewUsersClient(conn)
+  orders.Lookup(ctx, request)
+}
+''')
+
+    result = map_grpc_clients(tmp_path, endpoints)
+
+    assert len(result['grpc_matches']) == 1
+    assert result['grpc_matches'][0]['service'] == 'orders.v1.Users'
+    assert result['grpc_matches'][0]['ambiguous'] is False
+    assert result['grpc_calls'][-1]['service_hint'] == 'orders.v1.Users'
+
+
 def test_grpc_client_calls_are_retained_without_a_local_proto_file(tmp_path):
     (tmp_path / 'client.py').write_text('import grpc\nstub.GetUser(request)\n')
 

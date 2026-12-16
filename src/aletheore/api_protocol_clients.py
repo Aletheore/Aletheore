@@ -24,13 +24,36 @@ def _canonical(name: str) -> str:
     return re.sub(r"[^a-z0-9]", "", name.casefold())
 
 
-def _grpc_receiver_services(source: str, services: set[str]) -> dict[str, str]:
+def _grpc_receiver_services(source: str, services: dict[str, str | None]) -> dict[str, str]:
     """Bind generated client receivers to a unique local protobuf service type."""
     leaves: dict[str, set[str]] = {}
     for service in services:
         leaf = service.rsplit(".", 1)[-1]
         leaves.setdefault(leaf, set()).add(service)
     bindings, conflicts = {}, set()
+    go_imports = {}
+    for match in re.finditer(r'''(?m)^\s*(?:(?P<alias>[A-Za-z_]\w*)\s+)?["'](?P<path>[^"']+)["']''', source):
+        path = match.group('path')
+        explicit_alias = match.group('alias')
+        package_name = path.rsplit('/', 1)[-1]
+        go_imports[explicit_alias or package_name] = path
+    for service, go_package in services.items():
+        if not go_package:
+            continue
+        package_path, _, package_alias = go_package.partition(';')
+        leaf = service.rsplit('.', 1)[-1]
+        escaped = re.escape(leaf)
+        expected_aliases = {alias for alias, path in go_imports.items() if path == package_path}
+        if package_alias and any(path == package_path for path in go_imports.values()):
+            expected_aliases.add(package_alias)
+        for alias in expected_aliases:
+            constructor = re.compile(
+                rf"\b([A-Za-z_$][\w$]*)\s*:?=\s*{re.escape(alias)}\.New{escaped}(?:Grpc)?Client\s*\(", re.M)
+            for match in constructor.finditer(source):
+                receiver = match.group(1)
+                if receiver in bindings and bindings[receiver] != service:
+                    conflicts.add(receiver)
+                bindings[receiver] = service
     for leaf, matches in leaves.items():
         if len(matches) != 1:
             continue
@@ -68,7 +91,12 @@ def map_grpc_clients(repo: Path, endpoints: dict, ignored_paths=None) -> dict:
             by_method.setdefault(_canonical(rpc), []).append(endpoint)
 
     calls, links, skipped = [], [], []
-    service_names = {str(endpoint.get("service")) for endpoint in contracts if endpoint.get("service")}
+    service_package_values: dict[str, set[str | None]] = {}
+    for endpoint in contracts:
+        if endpoint.get("service"):
+            service_package_values.setdefault(str(endpoint["service"]), set()).add(endpoint.get("go_package"))
+    service_names = {service: next(iter(packages)) if len(packages) == 1 else None
+                     for service, packages in service_package_values.items()}
     candidates_seen, truncated = 0, False
     for path in _iter_source_files(repo, ignored_paths):
         if path.suffix.casefold() == ".proto":
