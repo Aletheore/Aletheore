@@ -3651,3 +3651,30 @@ def test_text_environment_urls_stay_unresolved_without_unique_example_value(tmp_
     assert [item['reason'] for item in result['coverage']['unresolved_calls']] == [
         'dynamic or unsupported URL',
     ]
+
+
+def test_tree_sitter_client_adapters_resolve_example_environment_urls(tmp_path):
+    (tmp_path / '.env.example').write_text('API_URL=/api/users\n')
+    fixtures = {
+        'client.js': 'fetch(process.env.API_URL);',
+        'client.ts': 'fetch(process.env.API_URL);',
+        'client.py': 'import requests\nrequests.get(os.getenv("API_URL"))',
+        'client.go': 'package main\nimport "net/http"\nimport "os"\nfunc f(){ http.Get(os.Getenv("API_URL")) }',
+        'client.rb': 'require "faraday"\nFaraday.get(ENV.fetch("API_URL"))',
+        'client.rs': 'fn f(){ reqwest::get(std::env::var("API_URL").unwrap()); }',
+        'client.php': '<?php use Illuminate\\Support\\Facades\\Http; Http::get(getenv("API_URL"));',
+        'client.cs': 'class C { async Task F(HttpClient client) { await client.GetAsync(Environment.GetEnvironmentVariable("API_URL")); } }',
+        'Client.java': 'class Client { void f() { HttpRequest.newBuilder().uri(URI.create(System.getenv("API_URL"))).GET().build(); } }',
+        'Client.kt': 'import io.ktor.client.request.get\nsuspend fun f(client: HttpClient) { client.get(System.getenv("API_URL")) }',
+        'Client.swift': 'import Alamofire\nfunc f() { AF.request(ProcessInfo.processInfo.environment["API_URL"]!) }',
+        'client.c': 'void f(CURL *c) { curl_easy_setopt(c, CURLOPT_URL, getenv("API_URL")); curl_easy_setopt(c, CURLOPT_HTTPGET, 1L); }',
+        'client.cpp': '#include <cpr/cpr.h>\nvoid f(){ cpr::Get(cpr::Url{std::getenv("API_URL")}); }',
+    }
+    for filename, source in fixtures.items():
+        (tmp_path / filename).write_text(source)
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [ep('GET', '/api/users', 'api.py', 1)]})
+    assert {(call['file'], call['method'], call['path']) for call in result['calls']} == {
+        (filename, 'GET', '/api/users') for filename in fixtures
+    }
+    assert len(result['matches']) == len(fixtures)
+    assert 'API_URL' not in str(result)

@@ -580,6 +580,8 @@ def _resolve_url(node, source, fields, seen=frozenset(), constants=None, depth=0
         return _resolve_url(node.named_children[0], source, fields, seen, constants, depth + 1)
     if node.type in {'try_expression', 'await_expression'} and node.named_children:
         return _resolve_url(node.named_children[0], source, fields, seen, constants, depth + 1)
+    if node.type == 'postfix_expression' and len(node.named_children) == 2 and node.named_children[-1].type == 'bang':
+        return _resolve_url(node.named_children[0], source, fields, seen, constants, depth + 1)
     if node.type in {'identifier', 'variable_name'} and constants:
         variable_name = _text(node, source).lstrip('$')
         if variable_name in constants:
@@ -923,6 +925,7 @@ def _configured_env_name(node, source):
         r'''(?:process\.env|import\.meta\.env)\[\s*[\'"]([A-Za-z_][\w]*)[\'"]\s*\]''',
         r'(?:os\.)?environ\s*\[\s*[\'"]([A-Za-z_][\w]*)[\'"]\s*\]',
         r'(?:os\.)?getenv\s*\(\s*[\'"]([A-Za-z_][\w]*)[\'"]\s*\)',
+        r'(?:std::)?getenv\s*\(\s*[\'"]([A-Za-z_][\w]*)[\'"]\s*\)',
         r'(?:os\.)?Getenv\s*\(\s*[\'"]([A-Za-z_][\w]*)[\'"]\s*\)',
         r'(?:System\.)?getenv\s*\(\s*[\'"]([A-Za-z_][\w]*)[\'"]\s*\)',
         r'Environment\.GetEnvironmentVariable\s*\(\s*[\'"]([A-Za-z_][\w]*)[\'"]\s*\)',
@@ -3394,7 +3397,7 @@ def _rust_hyper_request_builder(request, source, request_types):
     return {'method': method, 'url': raw}
 
 
-def _curl_configured_urls(root, source):
+def _curl_configured_urls(root, source, external_constants=None):
     """Join URL and explicit method settings on a handle within one function.
 
     Control flow and later mutation are not evaluated; every result is inferred.
@@ -3443,7 +3446,8 @@ def _curl_configured_urls(root, source):
                 continue
             method = next(iter(info['methods']))
             for node, url in info['urls']:
-                location = _normalise_url(_literal(url, source), True)
+                raw_url, _ = _resolve_url(url, source, {}, constants=external_constants)
+                location = _normalise_url(raw_url, True)
                 if 'reason' not in location:
                     location['note'] = (location.get('note') or 'cURL handle configuration is inferred') + '; method and URL are configured separately and may change at runtime'
                     result[node.start_byte] = {'method': method, 'client': 'curl_easy_setopt', **location}
@@ -6210,7 +6214,7 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
             skipped.append({'path': rel, 'reason': 'component template expressions not analyzed'})
         elif tree.root_node.has_error:
             skipped.append({'path': rel, 'reason': 'parse errors; partial results'})
-        bindings = None if is_component else _client_bindings(tree.root_node, source, external_constants) if language in {'javascript', 'typescript'} else _go_bindings(tree.root_node, source, external_constants) if language == 'go' else _python_clients(tree.root_node, source, external_constants) if language == 'python' else _csharp_clients(tree.root_node, source, external_constants) if language == 'csharp' else _java_http_clients(tree.root_node, source, external_constants) if language == 'java' else ({**_kotlin_okhttp_clients(tree.root_node, source, external_constants), 'kotlin_jdk_connections': _kotlin_jdk_url_connections(tree.root_node, source, external_constants)} if language == 'kotlin' else _kotlin_okhttp_clients(tree.root_node, source, external_constants)) if language == 'kotlin' else _rust_http_clients(tree.root_node, source) if language == 'rust' else _php_http_clients(tree.root_node, source, external_constants) if language == 'php' else ({'curl': _curl_configured_urls(tree.root_node, source), 'httplib_clients': _cpp_httplib_clients(tree.root_node, source)} if language == 'cpp' else _curl_configured_urls(tree.root_node, source)) if language in {'c', 'cpp'} else _swift_request_calls(tree.root_node, source) if language == 'swift' else _ruby_client_bindings(tree.root_node, source, external_constants) if language == 'ruby' else None
+        bindings = None if is_component else _client_bindings(tree.root_node, source, external_constants) if language in {'javascript', 'typescript'} else _go_bindings(tree.root_node, source, external_constants) if language == 'go' else _python_clients(tree.root_node, source, external_constants) if language == 'python' else _csharp_clients(tree.root_node, source, external_constants) if language == 'csharp' else _java_http_clients(tree.root_node, source, external_constants) if language == 'java' else ({**_kotlin_okhttp_clients(tree.root_node, source, external_constants), 'kotlin_jdk_connections': _kotlin_jdk_url_connections(tree.root_node, source, external_constants)} if language == 'kotlin' else _kotlin_okhttp_clients(tree.root_node, source, external_constants)) if language == 'kotlin' else _rust_http_clients(tree.root_node, source) if language == 'rust' else _php_http_clients(tree.root_node, source, external_constants) if language == 'php' else ({'curl': _curl_configured_urls(tree.root_node, source, external_constants), 'httplib_clients': _cpp_httplib_clients(tree.root_node, source)} if language == 'cpp' else _curl_configured_urls(tree.root_node, source, external_constants)) if language in {'c', 'cpp'} else _swift_request_calls(tree.root_node, source) if language == 'swift' else _ruby_client_bindings(tree.root_node, source, external_constants) if language == 'ruby' else None
         wrappers = _js_wrappers(tree.root_node, source, external_constants) if tree is not None and language in {'javascript', 'typescript'} else _python_wrappers(tree.root_node, source, bindings) if tree is not None and language == 'python' else None
         if language == 'python' and wrappers:
             wrappers.update(cross_python_wrappers.get(rel, {}))
