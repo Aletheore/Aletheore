@@ -247,6 +247,8 @@ service and RPC names; Swift clients bind service-scoped generated clients when 
 use fully qualified protobuf namespaces, and Ruby clients use package-derived generated
 modules for duplicate service names; PHP clients use generated service namespaces from `php_namespace`. JavaScript `new URL`
 and Python `urljoin` follow their standard base/path resolution semantics;
+gRPC method-only matches stay ambiguous even when only one local or remote contract shares the method; recognized
+generated receiver types narrow candidates but still do not establish runtime service identity.
 Java `URI.resolve`, .NET `Uri` constructors, Go `url.JoinPath`, and Rust `Url::join` are also resolved, and
 Ktor builder bases compose with appended path segments. Configured PHP URL concatenation is resolved from checked-in
 example settings. Ktor `defaultRequest` URL bases also compose with relative client paths when resolved from a unique

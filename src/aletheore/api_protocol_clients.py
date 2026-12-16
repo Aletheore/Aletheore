@@ -409,7 +409,8 @@ def map_grpc_clients(repo: Path, endpoints: dict, ignored_paths=None) -> dict:
                               "contract_file": endpoint["file"], "contract_line": endpoint["line"],
                               "service": endpoint.get("service"), "rpc": endpoint.get("operationId"),
                               "evidence_type": "contract-candidate", "source": call["source"],
-                              "confidence": "inferred", "ambiguous": len(targets) > 1,
+                              "confidence": "inferred", "ambiguous": len(targets) > 1 or not service_hint,
+                              "service_identity": "generated-client-type-candidate" if service_hint else "not-established",
                               "note": call["note"]})
     calls.sort(key=lambda row: (row["file"], row["line"], row["column"], row["method"]))
     links.sort(key=lambda row: (row["call_file"], row["call_line"], row["contract_file"], row["contract_line"]))

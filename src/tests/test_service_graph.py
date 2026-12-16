@@ -90,6 +90,23 @@ def test_service_graph_uses_generated_grpc_receiver_type_to_narrow_remote_servic
     assert candidates[0]['service_identity'] == 'generated-client-type-candidate'
 
 
+def test_service_graph_does_not_promote_unique_grpc_method_name_to_identity(tmp_path):
+    client = evidence()
+    client['repository']['api_protocol_clients'] = {'checked': True, 'grpc_calls': [
+        {'file': 'client.go', 'line': 8, 'column': 12, 'receiver': 'client', 'method': 'Lookup', 'rpc': 'Lookup'}]}
+    provider = evidence(routes=[{'protocol': 'rpc', 'framework': 'protobuf', 'method': 'RPC',
+                                'operationId': 'catalog.v1.Catalog.Lookup', 'service': 'catalog.v1.Catalog',
+                                'file': 'catalog.proto', 'line': 4}])
+
+    result = build_service_graph([(tmp_path / 'client', client), (tmp_path / 'provider', provider)])
+
+    candidate = next(edge for edge in result['candidates']
+                     if edge['evidence_type'] == 'cross-service-grpc-candidate')
+    assert candidate['ambiguous'] is True
+    assert candidate['service_identity'] == 'not established'
+    assert 'service identity' in candidate['note']
+
+
 def test_service_graph_links_graphql_and_websocket_calls_to_remote_contracts(tmp_path):
     client = evidence()
     client['repository']['http_clients'].update({
