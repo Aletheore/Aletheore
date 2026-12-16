@@ -91,6 +91,41 @@ def test_route_adapters_preserve_dynamic_targets_as_unresolved(language, source)
     assert calls[0]['reason'] == 'dynamic or unsupported URL'
 
 
+def test_objc_urlrequest_data_task_uses_request_method_and_url():
+    source = '''NSURL *url = [NSURL URLWithString:@"/api/users"];
+NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
+[request setHTTPMethod:@"POST"];
+[[NSURLSession sharedSession] dataTaskWithRequest:request];'''
+    calls = _text_http_calls(source.encode(), 'client.m', 'objc')
+    assert len(calls) == 1
+    assert calls[0]['method'] == 'POST'
+    assert calls[0]['path'] == '/api/users'
+
+
+def test_objc_urlrequest_runtime_method_stays_unresolved():
+    source = '''NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:
+    [NSURL URLWithString:@"/api/users"]];
+[request setHTTPMethod:runtimeMethod];
+[[NSURLSession sharedSession] dataTaskWithRequest:request];'''
+    calls = _text_http_calls(source.encode(), 'client.m', 'objc')
+    assert len(calls) == 1
+    assert calls[0]['reason'] == 'dynamic or unsupported method'
+
+
+def test_objc_urlrequest_client_links_route_and_reports_dynamic_method(tmp_path):
+    from aletheore.http_client_calls import map_http_clients
+    (tmp_path / 'client.m').write_text('''NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:
+    [NSURL URLWithString:@"/api/users"]];
+[request setHTTPMethod:runtimeMethod];
+[[NSURLSession sharedSession] dataTaskWithRequest:request];''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        {'method': 'POST', 'path': '/api/users', 'file': 'api.py', 'line': 1},
+    ]})
+    assert result['matches'] == []
+    assert any(item['file'] == 'client.m' and item['reason'] == 'dynamic or unsupported method'
+               for item in result['coverage']['unresolved_calls'])
+
+
 def test_route_adapter_leaves_reassigned_url_variables_unresolved():
     source = 'endpoint = "/api/users"\nendpoint = read_config()\nclient.get(endpoint)'
 

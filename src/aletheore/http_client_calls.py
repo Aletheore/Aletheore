@@ -101,9 +101,62 @@ _TEXT_CLIENT_PATTERNS = {
 def _text_http_calls(source: bytes, rel: str, language: str, constants=None) -> list[dict]:
     """Extract literal calls and unambiguous single-assignment URL aliases."""
     text = source.decode('utf-8', 'replace')
-    if language == 'objc' and not re.search(r'\b(?:dataTaskWithURL|uploadTaskWithRequest|downloadTaskWithURL)\b', text):
+    if language == 'objc' and not re.search(r'\b(?:dataTaskWithURL|dataTaskWithRequest|uploadTaskWithRequest|downloadTaskWithURL)\b', text):
         return []
     calls = []
+    if language == 'objc' and re.search(r'\bdataTaskWithRequest\s*:', text):
+        url_values = {}
+        for match in re.finditer(
+                r'\bNSURL\s*\*\s*([A-Za-z_]\w*)\s*=\s*\[\s*NSURL\s+URLWithString\s*:\s*@?(["\'])(.*?)\2\s*\]',
+                text, re.S):
+            url_values.setdefault(match.group(1), []).append(match.group(3))
+        request_values = {}
+        request_pattern = re.compile(
+            r'(?:(?:NSMutableURLRequest|NSURLRequest)\s*\*\s*)?([A-Za-z_]\w*)\s*=\s*'
+            r'\[\s*(?:NSMutableURLRequest|NSURLRequest)\s+requestWithURL\s*:\s*'
+            r'(?:\[\s*NSURL\s+URLWithString\s*:\s*@?(["\'])(.*?)\2\s*\]|([A-Za-z_]\w*))\s*\]')
+        for match in request_pattern.finditer(text, re.S):
+            raw = match.group(3) if match.group(3) is not None else (
+                url_values.get(match.group(4), [None])[0] if len(url_values.get(match.group(4), [])) == 1 else None)
+            request_values.setdefault(match.group(1), []).append(raw)
+        request_methods = {}
+        for match in re.finditer(
+                r'\[\s*([A-Za-z_]\w*)\s+setHTTPMethod\s*:\s*([^\]]+)\]|'
+                r'\b([A-Za-z_]\w*)\.HTTPMethod\s*=\s*([^;\n]+)', text, re.S):
+            request = match.group(1) or match.group(3)
+            expression = match.group(2) or match.group(4)
+            literal = re.fullmatch(r'\s*@?(["\'])(.*?)\1\s*', expression, re.S)
+            request_methods.setdefault(request, []).append(literal.group(2).upper() if literal else None)
+        for task in re.finditer(r'\bdataTaskWithRequest\s*:\s*([A-Za-z_]\w*)', text):
+            request = task.group(1)
+            urls = request_values.get(request, [])
+            methods = request_methods.get(request, [])
+            reason = None
+            if len(urls) != 1 or urls[0] is None:
+                reason = 'dynamic or unsupported URL'
+            elif len(methods) > 1 or any(method not in _METHODS for method in methods):
+                reason = 'dynamic or unsupported method'
+            if reason:
+                calls.append({'file': rel, 'line': text.count('\n', 0, task.start()) + 1,
+                              'column': task.start() - text.rfind('\n', 0, task.start()),
+                              'symbol': None, 'reason': reason})
+                continue
+            location = _normalise_url(urls[0], True)
+            if 'reason' in location:
+                calls.append({'file': rel, 'line': text.count('\n', 0, task.start()) + 1,
+                              'column': task.start() - text.rfind('\n', 0, task.start()),
+                              'symbol': None, 'reason': location['reason']})
+                continue
+            calls.append({'method': methods[0] if methods else 'GET', 'path': location['path'],
+                          'client': 'objc URLSession', 'file': rel,
+                          'line': text.count('\n', 0, task.start()) + 1,
+                          'column': task.start() - text.rfind('\n', 0, task.start()), 'symbol': None,
+                          'evidence_type': 'static', 'source': 'text-client-adapter', 'confidence': 'inferred',
+                          'note': 'URLRequest URL and optional HTTP method are statically inferred; receiver and runtime dispatch are not verified'})
+        unique = {}
+        for call in calls:
+            unique.setdefault((call.get('line'), call.get('method'), call.get('path'), call.get('reason')), call)
+        return list(unique.values())
     for pattern, fixed_method in _TEXT_CLIENT_PATTERNS.get(language, ()):
         expression = pattern.replace(r"[\'\"]([^\'\"]+)", r"(?:[\'\"]([^\'\"]+)[\'\"]|\$?([A-Za-z_]\w*))")
         for match in re.finditer(expression, text, re.I):
