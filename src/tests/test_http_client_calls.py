@@ -1,11 +1,54 @@
+import pytest
+
 from aletheore.http_client_calls import map_http_clients
 
 
 def test_http_client_extractor_covers_every_scanner_source_extension():
     from aletheore.http_client_calls import _LANGUAGES
-    from aletheore.scanner.graph import LANGUAGE_BY_EXTENSION
+    from aletheore.http_client_calls import _TEXT_CLIENT_SUFFIXES
+    from aletheore.scanner.graph import KNOWN_SOURCE_EXTENSIONS_WITHOUT_GRAMMAR, LANGUAGE_BY_EXTENSION
 
     assert set(_LANGUAGES) == set(LANGUAGE_BY_EXTENSION)
+    assert set(LANGUAGE_BY_EXTENSION) | set(_TEXT_CLIENT_SUFFIXES) >= (
+        set(LANGUAGE_BY_EXTENSION) | KNOWN_SOURCE_EXTENSIONS_WITHOUT_GRAMMAR)
+
+
+def test_scala_scalaj_and_sttp_clients_resolve_static_requests(tmp_path):
+    (tmp_path / 'client.scala').write_text('''import scalaj.http.Http
+import sttp.client3._
+val get = Http("/api/users/1").asString
+val post = Http("/api/users").postForm(Seq("name" -> "A")).asString
+val lookup = quickRequest.get(uri"/api/users/$userId").send(backend)
+Unrelated.get(uri"/api/users/4").send(backend)
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.scala', 1),
+        ep('POST', '/api/users', 'api.scala', 2),
+    ]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [
+        ('GET', '/api/users/1'), ('POST', '/api/users'),
+        ('GET', '/api/users/{param}')]
+    assert [call['client'] for call in result['calls']] == [
+        'Scala scalaj-http', 'Scala scalaj-http', 'Scala sttp']
+    assert len(result['matches']) == 3
+    assert 'Unrelated' not in str(result)
+
+
+def test_scala_play_ws_and_akka_http_clients_resolve_executed_requests(tmp_path):
+    (tmp_path / 'client.scala').write_text('''import play.api.libs.ws.WSClient
+import akka.http.scaladsl.model.{HttpMethods, HttpRequest}
+val ws: WSClient = injectedClient
+val read = ws.url("/api/users").withHttpHeaders("Accept" -> "application/json").get()
+val write = Http().singleRequest(HttpRequest(uri = "/api/users", method = HttpMethods.POST))
+val unrelated = other.url("/api/users/3").get()
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users', 'api.scala', 1),
+        ep('POST', '/api/users', 'api.scala', 2),
+    ]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [
+        ('GET', '/api/users'), ('POST', '/api/users')]
+    assert [call['client'] for call in result['calls']] == ['Scala Play WS', 'Scala Akka HTTP']
 
 
 def test_text_client_adapters_cover_supported_language_families(tmp_path):
@@ -15,7 +58,7 @@ def test_text_client_adapters_cover_supported_language_families(tmp_path):
         'client.nim': ('client.post("/api/users/3")', 'POST', '/api/users/3'),
         'client.jl': ('HTTP.put("/api/users/4")', 'PUT', '/api/users/4'),
         'client.r': ('httr::DELETE("/api/users/5")', 'DELETE', '/api/users/5'),
-        'client.hs': ('parseRequest "/api/users/6"', 'GET', '/api/users/6'),
+        'client.hs': ('import Network.HTTP.Simple\nrequest <- parseRequest "/api/users/6"\nhttpLBS request manager', 'GET', '/api/users/6'),
         'client.ml': ('Client.post "/api/users/7"', 'POST', '/api/users/7'),
         'client.erl': ('httpc:request(post, {"/api/users/8", [], []})', 'POST', '/api/users/8'),
         'client.clj': ('client/post "/api/users/9"', 'POST', '/api/users/9'),
@@ -39,6 +82,136 @@ def test_text_client_adapters_cover_supported_language_families(tmp_path):
     }
 
 
+def test_dart_http_adapters_cover_package_http_dio_and_dart_io(tmp_path):
+    (tmp_path / 'client.dart').write_text('''import 'package:http/http.dart' as http;
+import 'package:dio/dio.dart';
+import 'dart:io';
+final dio = Dio();
+final ioClient = HttpClient();
+Future<void> load(String id) async {
+  await http.get(Uri.parse('/api/users/$id'));
+  await dio.post('/api/users/2');
+  final request = await ioClient.openUrl('PUT', Uri.parse('/api/users/3'));
+  await request.close();
+  unrelated.get('/api/users/4');
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.dart', 1),
+        ep('POST', '/api/users/{id}', 'api.dart', 2),
+        ep('PUT', '/api/users/{id}', 'api.dart', 3),
+    ]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [
+        ('GET', '/api/users/{param}'), ('POST', '/api/users/2'), ('PUT', '/api/users/3')]
+    assert len(result['matches']) == 3
+    assert all(call['source'] == 'text-client-adapter' for call in result['calls'])
+    assert 'unrelated' not in str(result['calls'])
+
+
+def test_dart_client_resolves_only_unique_checked_in_environment_base(tmp_path):
+    (tmp_path / '.env.example').write_text('API_BASE_URL=https://private.example/api\n')
+    (tmp_path / 'client.dart').write_text('''import 'package:dio/dio.dart';
+import 'dart:io';
+final dio = Dio();
+final ioClient = HttpClient();
+Future<void> load(String id) async {
+  await dio.get(Platform.environment['API_BASE_URL']! + '/users/$id');
+  await ioClient.getUrl(Uri.parse(Platform.environment['UNKNOWN_API_URL']! + '/health'));
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.dart', 1),
+        ep('GET', '/health', 'api.dart', 2),
+    ]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [
+        ('GET', '/api/users/{param}')]
+    assert len(result['matches']) == 1
+    assert [item['reason'] for item in result['coverage']['unresolved_calls']] == [
+        'dynamic or unsupported URL']
+    assert 'private.example' not in str(result)
+
+
+def test_dart_dio_base_options_and_ordered_base_url_updates_compose_paths(tmp_path):
+    (tmp_path / 'client.dart').write_text('''import 'package:dio/dio.dart';
+final dio = Dio(BaseOptions(baseUrl: 'https://private.example/api'));
+final dynamicDio = Dio(BaseOptions(baseUrl: loadBaseUrl()));
+Future<void> load() async {
+  await dio.get('/users/1');
+  dio.options.baseUrl = 'https://other.example/v2';
+  await dio.post('/users/2');
+  await dynamicDio.get('/users/3');
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.dart', 1),
+        ep('POST', '/v2/users/{id}', 'api.dart', 2),
+    ]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [
+        ('GET', '/api/users/1'), ('POST', '/v2/users/2')]
+    assert len(result['matches']) == 2
+    assert [item['reason'] for item in result['coverage']['unresolved_calls']] == [
+        'dynamic or unsupported URL']
+    assert 'private.example' not in str(result)
+    assert 'other.example' not in str(result)
+
+
+def test_elixir_http_client_modules_and_aliases_resolve_static_requests(tmp_path):
+    (tmp_path / 'client.ex').write_text('''alias Req, as: API
+API.get("/api/users/#{id}")
+HTTPoison.post("/api/users/2")
+Tesla.request(method: :delete, url: "/api/users/3")
+Unrelated.get("/api/users/4")
+API.get(runtime_url)
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.ex', 1),
+        ep('POST', '/api/users/{id}', 'api.ex', 2),
+        ep('DELETE', '/api/users/{id}', 'api.ex', 3),
+    ]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [
+        ('GET', '/api/users/{param}'), ('POST', '/api/users/2'),
+        ('DELETE', '/api/users/3')]
+    assert [call['client'] for call in result['calls']] == [
+        'Elixir Req', 'Elixir HTTPoison', 'Elixir Tesla']
+    assert len(result['matches']) == 3
+    assert [item['reason'] for item in result['coverage']['unresolved_calls']] == [
+        'dynamic or unsupported URL']
+    assert 'Unrelated' not in str(result)
+
+
+@pytest.mark.parametrize(('suffix', 'source'), [
+    ('.js', 'const endpoint = "/api/users/" + userId;'),
+    ('.ts', 'const endpoint = "/api/users/" + userId;'),
+    ('.py', 'endpoint = "/api/users/" + user_id'),
+    ('.go', 'endpoint := "/api/users/" + userID'),
+    ('.rb', 'endpoint = "/api/users/" + user_id'),
+    ('.rs', 'let endpoint = "/api/users/" + user_id;'),
+    ('.php', '<?php $endpoint = "/api/users/" . $userId;'),
+    ('.cs', 'var endpoint = "/api/users/" + userId;'),
+    ('.java', 'String endpoint = "/api/users/" + userId;'),
+    ('.kt', 'val endpoint = "/api/users/" + userId'),
+    ('.swift', 'let endpoint = "/api/users/" + userId'),
+    ('.c', 'const char *endpoint = "/api/users/" + user_id;'),
+    ('.cpp', 'auto endpoint = "/api/users/" + user_id;'),
+])
+def test_dynamic_string_concatenation_preserves_static_path_prefix(suffix, source):
+    from tree_sitter import Parser
+    from aletheore.http_client_calls import _LANGUAGES, _resolve_url
+
+    data = source.encode()
+    tree = Parser(_LANGUAGES[suffix][1]).parse(data)
+    pending, expression = [tree.root_node], None
+    while pending:
+        node = pending.pop()
+        if node.type in {'binary_expression', 'binary_operator', 'binary', 'additive_expression'}:
+            expression = node
+            break
+        pending.extend(reversed(node.named_children))
+
+    assert expression is not None
+    assert _resolve_url(expression, data, {}) == ('/api/users/{param}', True)
+
+
 def test_cpp_httplib_clients_are_matched_without_treating_servers_as_clients(tmp_path):
     (tmp_path / 'client.cpp').write_text('''#include <httplib.h>
 httplib::Client client("https://private.example");
@@ -54,6 +227,30 @@ void run() {
     assert all(call['client'] == 'client.Get' for call in result['calls'])
     assert len(result['matches']) == 2
     assert all(match['call_file'] == 'client.cpp' and match['confidence'] == 'inferred' for match in result['matches'])
+    assert 'private.example' not in str(result)
+
+
+def test_cpp_httplib_smart_pointer_and_reference_aliases_are_clients(tmp_path):
+    (tmp_path / 'client.cpp').write_text('''#include <httplib.h>
+#include <memory>
+void run() {
+  auto owned = std::make_unique<httplib::Client>("https://private.example");
+  auto& inferred_alias = *owned;
+  httplib::Client& typed_alias = *owned;
+  inferred_alias.Get("/api/users/11");
+  typed_alias.Post("/api/users/12");
+  httplib::Server server;
+  server.Get("/api/users/13", handler);
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+        ep('POST', '/api/users/{id}', 'api.py', 2),
+    ]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [
+        ('GET', '/api/users/11'), ('POST', '/api/users/12')]
+    assert len(result['matches']) == 2
+    assert all(match['confidence'] == 'inferred' for match in result['matches'])
     assert 'private.example' not in str(result)
 
 
@@ -231,6 +428,33 @@ class Client {
     assert [item['reason'] for item in result['coverage']['unresolved_calls']] == [
         'dynamic or unsupported URL',
     ]
+
+
+def test_ruby_httpx_direct_and_configured_fluent_calls_match_routes(tmp_path):
+    (tmp_path/'client.rb').write_text('''require "httpx"
+HTTPX.get("https://private.example/api/users/7")
+HTTPX.post("/api/users")
+HTTPX.with(timeout: 5).delete("/api/users/7")
+HTTPX.request(:put, "/api/users/8")
+''')
+    result = map_http_clients(tmp_path, {'checked':True,'endpoints':[
+        ep('GET','/api/users/{id}','api.py',1), ep('POST','/api/users','api.py',2),
+        ep('DELETE','/api/users/{id}','api.py',3), ep('PUT','/api/users/{id}','api.py',4),
+    ]})
+    assert {(call['method'],call['path']) for call in result['calls']} == {
+        ('GET','/api/users/7'), ('POST','/api/users'), ('DELETE','/api/users/7'), ('PUT','/api/users/8')}
+    assert len(result['matches']) == 4
+    assert 'private.example' not in str(result)
+
+
+def test_ruby_httpx_requires_import_and_keeps_configured_base_ambiguous(tmp_path):
+    (tmp_path/'unimported.rb').write_text('HTTPX.get("/users")')
+    (tmp_path/'configured.rb').write_text('''require 'httpx'
+HTTPX.with(base_uri: runtime_uri).get('/users')
+''')
+    result = map_http_clients(tmp_path, {'checked':True,'endpoints':[ep('GET','/users','api.py',1)]})
+    assert result['calls'] == []
+    assert [item['reason'] for item in result['coverage']['unresolved_calls']] == ['dynamic or unsupported URL']
 
 
 def test_ruby_httparty_class_and_included_module_calls_match_routes(tmp_path):
@@ -1189,6 +1413,25 @@ def test_http_client_query_reports_unmatched_and_unreferenced(tmp_path):
     assert not find_http_clients({'repository':{}},None)['checked']
 
 
+def test_http_client_query_surfaces_method_and_near_path_hints_as_candidates(tmp_path):
+    from aletheore.query import find_http_clients
+    (tmp_path/'client.js').write_text('fetch("/users/7", {method: "POST"}); fetch("/user/8");')
+    routes = {'checked':True,'endpoints':[
+        ep('GET','/users/{id}','api.py',1),
+        ep('GET','/users/7','api.py',2),
+    ]}
+    evidence = {'repository':{'api_endpoints':routes,'http_clients':map_http_clients(tmp_path,routes)}}
+    result = find_http_clients(evidence, None)
+    assert {(item['kind'], item['call_method'], item['route_method'], item['route_path'])
+            for item in result['drift_candidates']} == {
+        ('method_mismatch_candidate','POST','GET','/users/7'),
+        ('method_mismatch_candidate','POST','GET','/users/{id}'),
+        ('near_path_candidate','GET','GET','/users/{id}')}
+    assert all(item['confidence'] == 'inferred' for item in result['drift_candidates'])
+    scoped = find_http_clients(evidence, '/user/8')
+    assert all(item['call_path'] == '/user/8' for item in scoped['drift_candidates'])
+
+
 def test_overview_surfaces_http_candidate_coverage(tmp_path):
     from aletheore.evidence import scan_repository
     from aletheore.query import find_repo_overview
@@ -1254,6 +1497,21 @@ def test_static_html_forms_join_without_recording_query_values(tmp_path):
     assert 'secret' not in str(result)
 
 
+def test_html_form_and_link_templates_match_routes_as_inferred_candidates(tmp_path):
+    (tmp_path / 'view.html').write_text('''<form action="/users/{{ user.id }}" method="post"></form>
+<a href="/users/<%= user_id %>">User</a>
+<form action="/{{ unanchored }}" method="post"></form>''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('POST', '/users/{id}', 'api.py', 1),
+        ep('GET', '/users/{id}', 'api.py', 2),
+    ]})
+
+    assert len(result['matches']) == 2
+    assert all(match['confidence'] == 'inferred' for match in result['matches'])
+    assert len(result['coverage']['unresolved_calls']) == 1
+    assert result['coverage']['unresolved_calls'][0]['reason'] == 'dynamic or unsupported URL'
+
+
 
 
 def test_rtk_query_and_axios_object_are_collected_by_default(tmp_path):
@@ -1290,9 +1548,12 @@ def test_angular_field_prefix_and_absolute_urls_are_inferred_candidates(tmp_path
 }
 ''')
     result = map_http_clients(tmp_path, {'checked': True, 'endpoints':[ep('GET','/api/users/{id}','api.py',1)]})
-    assert len(result['matches']) == 2
-    assert all(m['confidence'] == 'inferred' and m['evidence_type'] == 'static-candidate' for m in result['matches'])
-    assert {m['literal_path'] for m in result['matches']} == {'/api/users/{param}', '/api/users/2'}
+    assert len(result['matches']) == 1
+    assert result['matches'][0]['literal_path'] == '/api/users/2'
+    assert result['matches'][0]['confidence'] == 'inferred'
+    assert any(item['file'] == 'client.ts' and item['line'] == 4
+               and item['reason'] == 'dynamic or unsupported URL'
+               for item in result['coverage']['unresolved_calls'])
     assert 'example.org' not in str(result) and 'secret' not in str(result)
 
 
@@ -1781,6 +2042,158 @@ interface UsersClient {
     assert 'configKey' not in str(result)
 
 
+def test_java_feign_resolves_checked_in_property_placeholders_and_defaults(tmp_path):
+    (tmp_path/'Client.java').write_text('''import org.springframework.cloud.openfeign.FeignClient;
+import org.springframework.web.bind.annotation.GetMapping;
+@FeignClient(name="users", url="${users.base-url:https://private.example/v1}", path="/api")
+interface UsersClient { @GetMapping("/users") Object get(); }
+''')
+    (tmp_path/'application.properties').write_text('users.base-url=https://private.example/v2')
+    result = map_http_clients(tmp_path, {'checked':True,'endpoints':[ep('GET','/v2/api/users','api.py',1)]})
+    assert [(call['method'],call['path']) for call in result['calls']] == [('GET','/v2/api/users')]
+    assert len(result['matches']) == 1
+    assert 'private.example' not in str(result)
+
+
+def test_java_feign_conflicting_property_placeholder_stays_unresolved(tmp_path):
+    (tmp_path/'Client.java').write_text('''import org.springframework.cloud.openfeign.FeignClient;
+import org.springframework.web.bind.annotation.GetMapping;
+@FeignClient(name="users", url="${users.base-url}", path="/api")
+interface UsersClient { @GetMapping("/users") Object get(); }
+''')
+    (tmp_path/'one.properties').write_text('users.base-url=https://one.example/v1')
+    (tmp_path/'two.properties').write_text('users.base-url=https://two.example/v2')
+    result = map_http_clients(tmp_path, {'checked':True,'endpoints':[ep('GET','/api/users','api.py',1)]})
+    assert result['calls'] == []
+    assert [item['reason'] for item in result['coverage']['unresolved_calls']] == ['dynamic or unsupported URL']
+    assert 'one.example' not in str(result) and 'two.example' not in str(result)
+
+
+def test_java_micronaut_declarative_clients_resolve_client_prefix_and_verbs(tmp_path):
+    (tmp_path/'Client.java').write_text('''import io.micronaut.http.annotation.Delete;
+import io.micronaut.http.annotation.Get;
+import io.micronaut.http.annotation.Post;
+import io.micronaut.http.client.annotation.Client;
+
+@Client("/api")
+interface UsersClient {
+    @Get("/users/{id}") Object get(String id);
+    @Post("/users") Object create();
+    @Delete("/users/{id}") void delete(String id);
+}
+''')
+    result = map_http_clients(tmp_path, {'checked':True,'endpoints':[
+        ep('GET','/api/users/{id}','api.py',1), ep('POST','/api/users','api.py',2),
+        ep('DELETE','/api/users/{id}','api.py',3),
+    ]})
+    assert {(call['method'],call['path']) for call in result['calls']} == {
+        ('GET','/api/users/{param}'), ('POST','/api/users'), ('DELETE','/api/users/{param}')}
+    assert {(match['method'],match['endpoint_path']) for match in result['matches']} == {
+        ('GET','/api/users/{id}'), ('POST','/api/users'), ('DELETE','/api/users/{id}')}
+    assert all(match['confidence'] == 'inferred' for match in result['matches'])
+
+
+def test_java_micronaut_service_id_resolves_checked_in_properties(tmp_path):
+    (tmp_path/'Client.java').write_text('''import io.micronaut.http.annotation.Get;
+import io.micronaut.http.client.annotation.Client;
+@Client(id="users") interface UsersClient { @Get("/users") Object get(); }
+''')
+    (tmp_path/'application.properties').write_text('micronaut.http.services.users.url=https://private.example/v2')
+    result = map_http_clients(tmp_path, {'checked':True,'endpoints':[ep('GET','/v2/users','api.py',1)]})
+    assert [(call['method'],call['path']) for call in result['calls']] == [('GET','/v2/users')]
+    assert len(result['matches']) == 1
+    assert 'private.example' not in str(result)
+
+
+def test_java_micronaut_service_yaml_urls_with_same_path_are_safe_candidates(tmp_path):
+    (tmp_path/'Client.java').write_text('''import io.micronaut.http.annotation.Get;
+import io.micronaut.http.client.annotation.Client;
+@Client("users") interface UsersClient { @Get("/users") Object get(); }
+''')
+    (tmp_path/'application.yml').write_text('''micronaut:
+  http:
+    services:
+      users:
+        urls:
+          - https://one.private.example/v2
+          - https://two.private.example/v2
+''')
+    result = map_http_clients(tmp_path, {'checked':True,'endpoints':[ep('GET','/v2/users','api.py',1)]})
+    assert [(call['method'],call['path']) for call in result['calls']] == [('GET','/v2/users')]
+    assert len(result['matches']) == 1
+    assert 'private.example' not in str(result)
+
+
+def test_java_micronaut_multiple_service_paths_remain_unresolved(tmp_path):
+    (tmp_path/'Client.java').write_text('''import io.micronaut.http.annotation.Get;
+import io.micronaut.http.client.annotation.Client;
+@Client("users") interface UsersClient { @Get("/users") Object get(); }
+''')
+    (tmp_path/'application.properties').write_text('''micronaut.http.services.users.urls[0]=https://one.example/v1
+micronaut.http.services.users.urls[1]=https://two.example/v2
+''')
+    result = map_http_clients(tmp_path, {'checked':True,'endpoints':[ep('GET','/v1/users','api.py',1)]})
+    assert result['calls'] == []
+    assert [item['reason'] for item in result['coverage']['unresolved_calls']] == ['dynamic or unsupported URL']
+    assert 'one.example' not in str(result) and 'two.example' not in str(result)
+
+
+def test_java_micronaut_absolute_client_base_discards_origin(tmp_path):
+    (tmp_path/'Client.java').write_text('''import io.micronaut.http.annotation.Get;
+import io.micronaut.http.client.annotation.Client;
+@Client("https://private.example/v1") interface UsersClient { @Get("/users") Object get(); }
+''')
+    result = map_http_clients(tmp_path, {'checked':True,'endpoints':[ep('GET','/v1/users','api.py',1)]})
+    assert [(call['method'],call['path']) for call in result['calls']] == [('GET','/v1/users')]
+    assert 'private.example' not in str(result)
+
+
+def test_java_microprofile_configured_uri_prefixes_interface_and_method_paths(tmp_path):
+    (tmp_path/'Client.java').write_text('''import jakarta.ws.rs.GET;
+import jakarta.ws.rs.Path;
+import org.eclipse.microprofile.rest.client.inject.RegisterRestClient;
+@Path("/api") @RegisterRestClient(configKey="users")
+interface UsersClient { @GET @Path("/users/{id}") Object get(String id); }
+''')
+    (tmp_path/'application.properties').write_text('''users/mp-rest/url=https://private.example/v1
+users/mp-rest/uri=https://private.example/v2
+''')
+    result = map_http_clients(tmp_path, {'checked':True,'endpoints':[ep('GET','/v2/api/users/{id}','api.py',1)]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [('GET','/v2/api/users/{param}')]
+    assert len(result['matches']) == 1
+    assert 'private.example' not in str(result)
+
+
+def test_java_microprofile_default_config_key_resolves_packaged_interface(tmp_path):
+    (tmp_path/'Client.java').write_text('''package com.example;
+import jakarta.ws.rs.GET;
+import jakarta.ws.rs.Path;
+import org.eclipse.microprofile.rest.client.inject.RegisterRestClient;
+@Path("/api") @RegisterRestClient
+interface UsersClient { @GET @Path("/users") Object get(); }
+''')
+    (tmp_path/'application.properties').write_text('com.example.UsersClient/mp-rest/url=https://private.example/service')
+    result = map_http_clients(tmp_path, {'checked':True,'endpoints':[ep('GET','/service/api/users','api.py',1)]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [('GET','/service/api/users')]
+    assert len(result['matches']) == 1
+    assert 'private.example' not in str(result)
+
+
+def test_java_microprofile_conflicting_checked_in_bases_remain_unresolved(tmp_path):
+    (tmp_path/'Client.java').write_text('''import jakarta.ws.rs.GET;
+import jakarta.ws.rs.Path;
+import org.eclipse.microprofile.rest.client.inject.RegisterRestClient;
+@Path("/api") @RegisterRestClient(configKey="users")
+interface UsersClient { @GET @Path("/users") Object get(); }
+''')
+    (tmp_path/'one.properties').write_text('users/mp-rest/uri=https://one.example/v1')
+    (tmp_path/'two.properties').write_text('users/mp-rest/uri=https://two.example/v2')
+    result = map_http_clients(tmp_path, {'checked':True,'endpoints':[ep('GET','/api/users','api.py',1)]})
+    assert result['calls'] == []
+    assert [item['reason'] for item in result['coverage']['unresolved_calls']] == ['dynamic or unsupported URL']
+    assert 'one.example' not in str(result) and 'two.example' not in str(result)
+
+
 def test_java_microprofile_dynamic_path_is_reported_unresolved(tmp_path):
     (tmp_path/'Client.java').write_text('''import jakarta.ws.rs.GET;
 import jakarta.ws.rs.Path;
@@ -2215,6 +2628,60 @@ def test_fastapi_nested_router_mounts_reach_client(tmp_path):
     endpoints = map_api_endpoints(tmp_path)
     result = map_http_clients(tmp_path, endpoints)
     assert {m['endpoint_path'] for m in result['matches']} == {'/api/internal/accounts/v1/users', '/admin/internal/accounts/v1/users'}
+
+
+def test_fastapi_url_path_for_resolves_unique_named_route(tmp_path):
+    from aletheore.endpoints import map_api_endpoints
+    (tmp_path / 'routes.py').write_text('''from fastapi import APIRouter
+router = APIRouter()
+@router.post("/login", name="auth:login")
+def login(): pass
+''')
+    (tmp_path / 'main.py').write_text('''from fastapi import FastAPI
+from routes import router
+app = FastAPI()
+app.include_router(router, prefix="/api")
+''')
+    (tmp_path / 'client.py').write_text('''from httpx import AsyncClient as HClient
+async def login(client: HClient, app):
+    return await client.post(app.url_path_for("auth:login"))
+''')
+    endpoints = map_api_endpoints(tmp_path)
+    route = next(endpoint for endpoint in endpoints['endpoints'] if endpoint.get('route_name') == 'auth:login')
+    assert route['path'] == '/api/login'
+    result = map_http_clients(tmp_path, endpoints)
+    assert [(call['method'], call['path']) for call in result['calls']] == [('POST', '/api/login')]
+    assert 'binding, origin' not in result['calls'][0].get('note', '')
+    assert result['matches'][0]['endpoint_path'] == '/api/login'
+
+
+def test_fastapi_duplicate_named_routes_remain_unresolved(tmp_path):
+    from aletheore.endpoints import map_api_endpoints
+    (tmp_path / 'routes.py').write_text('''from fastapi import APIRouter
+router = APIRouter()
+@router.get("/one", name="same")
+def one(): pass
+@router.get("/two", name="same")
+def two(): pass
+''')
+    (tmp_path / 'client.py').write_text('''from httpx import AsyncClient
+async def load(client: AsyncClient, app):
+    return await client.get(app.url_path_for("same"))
+''')
+    endpoints = map_api_endpoints(tmp_path)
+    result = map_http_clients(tmp_path, endpoints)
+    assert not result['calls']
+    assert any(row['reason'] == 'dynamic or unsupported URL' for row in result['coverage']['unresolved_calls'])
+
+
+def test_untyped_python_client_parameter_stays_an_inferred_candidate(tmp_path):
+    (tmp_path / 'client.py').write_text('''def load(client):
+    return client.get("/users")
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [ep('GET', '/users', 'api.py', 1)]})
+    assert len(result['calls']) == 1
+    assert result['calls'][0]['confidence'] == 'inferred'
+    assert 'binding, origin and trailing slash are not verified' in result['calls'][0]['note']
 
 
 def test_removing_last_fastapi_mount_invalidates_cached_route(tmp_path):
@@ -2885,7 +3352,58 @@ requests.get(BASE + "/users/9")
     ]})
     assert [(call['method'], call['path']) for call in result['calls']] == [('GET', '/api/users/9')]
     assert len(result['matches']) == 1
+
+
+def test_go_fmt_sprintf_and_literal_concat_paths_resolve_parameters(tmp_path):
+    (tmp_path / 'client.go').write_text('''package api
+import (
+    "fmt"
+    "net/http"
+)
+func load(slug string, commentID int) {
+    http.NewRequest("GET", fmt.Sprintf("/api/articles/%s/comments/%d", slug, commentID), nil)
+    http.NewRequest("DELETE", "/api/articles/" + slug + "/favorite", nil)
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/articles/{slug}/comments/{id}', 'articles.go', 1),
+        ep('DELETE', '/api/articles/{slug}/favorite', 'articles.go', 2),
+    ]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [
+        ('GET', '/api/articles/{param}/comments/{param}'),
+        ('DELETE', '/api/articles/{param}/favorite'),
+    ]
+    assert {(match['method'], match['endpoint_path']) for match in result['matches']} == {
+        ('GET', '/api/articles/{slug}/comments/{id}'),
+        ('DELETE', '/api/articles/{slug}/favorite'),
+    }
+    assert all(call['confidence'] == 'inferred' for call in result['calls'])
     assert 'private.example' not in str(result)
+
+
+def test_go_table_driven_new_requests_resolve_static_method_and_url_fields(tmp_path):
+    (tmp_path / 'client.go').write_text('''package api
+var requests = []struct { url string; method string; body string }{
+    {"/api/articles/", "GET", ""},
+    {"/api/articles/7", "PUT", ""},
+}
+func run() {
+    for _, testData := range requests {
+        request, err := http.NewRequest(testData.method, testData.url, nil)
+        _, _ = request, err
+    }
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/articles', 'articles.go', 1),
+        ep('PUT', '/api/articles/{id}', 'articles.go', 2),
+    ]})
+
+    assert {(call['method'], call['path']) for call in result['calls']} == {
+        ('GET', '/api/articles/'), ('PUT', '/api/articles/7'),
+    }
+    assert len(result['matches']) == 2
+    assert all(match['confidence'] == 'inferred' for match in result['matches'])
 
 
 def test_java_static_url_constant_import_disambiguates_duplicate_names(tmp_path):
@@ -3851,7 +4369,7 @@ def test_text_adapters_resolve_environment_urls_from_example_files_across_langua
         'client.nim': 'let api_url = getEnv("API_URL")\nclient.get(api_url)',
         'client.jl': 'api_url = ENV["API_URL"]\nHTTP.get(api_url)',
         'client.R': 'api_url <- Sys.getenv("API_URL")\nhttr::GET(api_url)',
-        'client.hs': 'api_url <- lookupEnv "API_URL"\nparseRequest api_url',
+        'client.hs': 'import Network.HTTP.Simple\napi_url <- lookupEnv "API_URL"\nrequest <- parseRequest api_url\nhttpLBS request manager',
         'client.ml': 'let api_url = Sys.getenv "API_URL"\nClient.get api_url',
         'client.clj': '(def api_url (System/getenv "API_URL"))\n(client/get api_url)',
         'client.lua': 'local api_url = os.getenv("API_URL")\nhttp.request(api_url)',

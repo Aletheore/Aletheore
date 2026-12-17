@@ -838,7 +838,7 @@ def _extract_flask_fastapi_routes(
     # framework only when imports identify one unambiguous framework;
     # do not mistake comments, strings or relative imports for evidence.
     imported_frameworks: set[str] = set()
-    if b"sanic" in source or b"quart" in source:
+    if b"fastapi" in source or b"sanic" in source or b"quart" in source:
         for node in _walk_tree(root):
             if node.type == "import_from_statement":
                 module = node.child_by_field_name("module_name")
@@ -1020,6 +1020,19 @@ def _extract_flask_fastapi_routes(
                 paths = [compose(mp) for mp in mount_prefixes] if mount_prefixes else [compose(None)]
                 line = decorator.start_point[0] + 1
 
+                # FastAPI's `url_path_for()` resolves the explicit `name=` on
+                # APIRouter decorators. Preserve that symbol so client URL
+                # extraction can resolve the reverse route without guessing.
+                route_name = None
+                if "fastapi" in imported_frameworks:
+                    for arg in args.named_children:
+                        if arg.type == "keyword_argument":
+                            key = arg.child_by_field_name("name")
+                            value = arg.child_by_field_name("value")
+                            if key is not None and source[key.start_byte:key.end_byte] == b"name" and value is not None:
+                                route_name = _string_literal_text(value, source) if value.type == "string" else None
+                                break
+
                 if attribute_name in ("route", "api_route"):  # `api_route` is FastAPI's `route`
                     methods = ["GET"]
                     for arg in args.named_children:
@@ -1048,6 +1061,7 @@ def _extract_flask_fastapi_routes(
                                     "file": rel_path,
                                     "line": line,
                                     "handler": handler,
+                                    **({"route_name": route_name} if route_name else {}),
                                     "unresolved": bp_unresolved,
                                     "note": bp_note,
                                     **({'confidence': 'inferred'} if uncertain_mount else {}),
@@ -1063,6 +1077,7 @@ def _extract_flask_fastapi_routes(
                                 "file": rel_path,
                                 "line": line,
                                 "handler": handler,
+                                **({"route_name": route_name} if route_name else {}),
                                 "unresolved": bp_unresolved,
                                 "note": bp_note,
                                 **({'confidence': 'inferred'} if uncertain_mount else {}),
