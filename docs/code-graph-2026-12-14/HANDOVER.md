@@ -71,8 +71,11 @@ quality has been measured.
 3. ~~Step 2: compute clusters and layer violations from the index.~~ Done 2026-12-15 on `feat/architecture-on-index`
    (stacked on 1677, see `RESULTS.md`): the index stores the inputs and computes the sections from its import edges; the
    scan's result is reused while a fingerprint matches. The node list still comes from `air.json`'s module list.
-4. Step 4: new edge kinds (base classes, type annotations, `isinstance`, value references). Design written in
-   `STEP4-DESIGN.md`, waiting for the founder's sign-off; build nothing before it.
+4. ~~Step 4: new edge kinds.~~ Built 2026-12-15 on `feat/reference-edges` (stacked on `feat/architecture-on-index`),
+   all 12 languages, function values included (the founder asked for the full version in one change). Results, truth
+   limits per language and gates in `STEP4-DESIGN.md`. Open: Swift recall is not measured (no Swift indexer could be
+   installed); scan cost is about +8 to 9%, over the 5% budget; three call-graph gaps found (Java interface constants,
+   C# constructor initializers, Rust lookup depth) were left alone because the call graph was frozen.
 5. Step 5: schema tables as nodes and edges. No benchmark repo has schema data; use one with SQL migrations.
 6. Step 6: exact edges from PR 1641 once it merges (confidence `exact`; never score against the same tooling's truth).
 7. Step 7 cheaper writes; step 9 hosted Postgres counterpart (private repo); step 10 drop the sections from `air.json`

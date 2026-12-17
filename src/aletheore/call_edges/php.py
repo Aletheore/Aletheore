@@ -10,7 +10,7 @@ from pathlib import Path
 from tree_sitter import Node, Parser
 
 from ..scanner import graph as _g
-from .model import CallEdge, CallGraph, source_files
+from .model import CallEdge, CallGraph, RefEdge, source_files
 
 _PARSER = Parser(_g.PHP_LANGUAGE)
 _SCALARS = {"int", "float", "string", "bool", "array", "mixed", "void", "null", "callable", "iterable", "object", "never", "false", "true", "self", "static", "parent"}
@@ -58,6 +58,7 @@ def extract_php(repo: Path, graph: CallGraph) -> None:
     parsed = []
     by_pos: dict[tuple[str, int], _Cls] = {}
     fn_lex: dict[tuple[str, int], _Lex] = {}
+    ns_lex: dict[tuple[str, int], _Lex] = {}   # each `namespace` statement -> the names it imports
 
     def resolve(name: str | None, lex: _Lex, cur: _Cls | None = None) -> str | None:
         if not name or name.lower() in _SCALARS - {"self", "static", "parent"}:
@@ -80,6 +81,7 @@ def extract_php(repo: Path, graph: CallGraph) -> None:
             if t == "namespace_definition":
                 nm = c.child_by_field_name("name")
                 lex = _Lex(_t(src, nm) if nm is not None else "", {}, {})
+                ns_lex[(rel, c.start_byte)] = lex
                 body = c.child_by_field_name("body")
                 if body is not None:
                     collect(src, rel, body, lex)
@@ -157,7 +159,8 @@ def extract_php(repo: Path, graph: CallGraph) -> None:
         root = _PARSER.parse(src).root_node
         rel = path.relative_to(repo).as_posix()
         parsed.append((rel, src, root))
-        collect(src, rel, root, _Lex("", {}, {}))
+        ns_lex[(rel, -1)] = _Lex("", {}, {})
+        collect(src, rel, root, ns_lex[(rel, -1)])
 
     def lookup(fqn: str | None, name: str, seen: set | None = None):
         seen = seen if seen is not None else set()
@@ -340,3 +343,194 @@ def extract_php(repo: Path, graph: CallGraph) -> None:
                     walk(rel, src, n, None, fn_lex.get((rel, mn.start_point[0]), lex), _t(src, mn))
                 continue
             stack.extend((c, lex, cur) for c in n.children)
+
+    _PhpRefs(graph, parsed, classes, functions, ns_lex, by_pos, resolve, lookup).run()
+
+
+# A class, interface, trait or enum named where PHP's grammar can only mean a class is a type_ref: parameter, return and
+# property types, `new Foo`, `Foo::m()`, `Foo::K`, `Foo::$p`, `instanceof Foo`, `catch (Foo $e)`, `#[Foo]`. `extends`,
+# `implements` and a trait `use` are inherits. A callable that names a method or function is a value_ref:
+# `[$this, 'm']`, `[self::class, 'm']`, `[Foo::class, 'm']`, `'Foo::m'`, and a function name in a string passed to a
+# builtin that takes a callable. Names resolve through the file's namespace and `use` imports, as the calls do.
+# `self` and `static` name the class the code is in, and `parent` the class it extends.
+_CLASS_SLOT = {"named_type", "object_creation_expression", "attribute"}
+_INHERIT_SLOT = {"base_clause", "class_interface_clause", "use_declaration"}
+_CALLABLE_FUNCS = {"array_map": (0,), "array_filter": (1,), "array_walk": (1,), "array_walk_recursive": (1,), "array_reduce": (1,),
+                   "usort": (1,), "uasort": (1,), "uksort": (1,), "call_user_func": (0,), "call_user_func_array": (0,),
+                   "is_callable": (0,), "register_shutdown_function": (0,), "set_error_handler": (0,),
+                   "set_exception_handler": (0,), "spl_autoload_register": (0,), "iterator_apply": (1,),
+                   "preg_replace_callback": (1,), "fromcallable": (0,), "forward_static_call": (0,),
+                   "forward_static_call_array": (0,), "ob_start": (0,), "array_udiff": (), "header_register_callback": (0,)}
+
+
+class _PhpRefs:
+    def __init__(self, graph, parsed, classes, functions, ns_lex, by_pos, resolve, lookup):
+        self.graph, self.parsed, self.classes, self.functions = graph, parsed, classes, functions
+        self.ns_lex, self.by_pos, self.resolve, self.lookup = ns_lex, by_pos, resolve, lookup
+        self.seen: set = set()
+
+    def run(self) -> None:
+        for rel, src, root in self.parsed:
+            lex = self.ns_lex[(rel, -1)]
+            for c in root.children:
+                if c.type == "namespace_definition":
+                    lex = self.ns_lex.get((rel, c.start_byte), lex)
+                    body = c.child_by_field_name("body")
+                    if body is not None:
+                        self.walk(rel, src, body, self.ns_lex.get((rel, c.start_byte), lex), None, "<module>")
+                        lex = self.ns_lex[(rel, -1)]
+                    continue
+                self.walk(rel, src, c, lex, None, "<module>")
+
+    def emit(self, rel, holder, node, fq, kind) -> None:
+        cls = self.classes[fq]
+        key = (rel, node.start_byte, fq, kind)
+        if key in self.seen:
+            return
+        self.seen.add(key)
+        self.graph.ref(RefEdge(rel, holder, node.start_point[0] + 1, cls.rel, cls.fqn, kind, "resolved", cls.line + 1,
+                               node.start_point[1]))
+
+    def name_ref(self, rel, src, n, lex, cur, holder, kind) -> None:
+        raw = _t(src, n)
+        if raw.lower() in _SCALARS - {"self", "static", "parent"}:
+            return
+        fq = self.resolve(raw, lex, cur)
+        if fq in self.classes:
+            last = n.named_children[-1] if n.type == "qualified_name" and n.named_children else n
+            self.emit(rel, holder, last, fq, kind)
+        else:
+            self.graph.ref_miss(True)
+
+    def walk(self, rel, src, top, lex, cur, holder) -> None:
+        stack = [(top, cur, holder)]
+        while stack:
+            n, cur, holder = stack.pop()
+            t = n.type
+            if t in ("comment", "namespace_use_declaration", "namespace_definition"):
+                continue
+            if t in ("class_declaration", "interface_declaration", "trait_declaration", "enum_declaration"):
+                nm = n.child_by_field_name("name")
+                found = self.by_pos.get((rel, nm.start_point[0])) if nm is not None else None
+                if found is not None:
+                    cur, holder = found, found.fqn.rsplit("\\", 1)[-1]
+                    lex = found.lex or lex
+                stack.extend((c, cur, holder) for c in reversed(n.children)
+                             if nm is None or (c.start_byte, c.end_byte) != (nm.start_byte, nm.end_byte))
+                continue
+            if t == "method_declaration" and cur is not None:
+                mn = n.child_by_field_name("name")
+                h = cur.fqn.rsplit("\\", 1)[-1] + "." + _t(src, mn) if mn is not None else holder
+                stack.extend((c, cur, h) for c in reversed(n.children) if mn is None or c.start_byte != mn.start_byte)
+                continue
+            if t == "function_definition":
+                mn = n.child_by_field_name("name")
+                h = _t(src, mn) if mn is not None else holder
+                stack.extend((c, cur, h) for c in reversed(n.children) if mn is None or c.start_byte != mn.start_byte)
+                continue
+            if t in ("name", "qualified_name", "relative_scope"):
+                kind = self.slot(n)
+                if kind:
+                    self.name_ref(rel, src, n, lex, cur, holder, kind)
+                continue
+            if t == "array_creation_expression":
+                self.array_callable(rel, src, n, lex, cur, holder)
+            elif t in ("string", "encapsed_string"):
+                self.string_callable(rel, src, n, lex, cur, holder)
+            stack.extend((c, cur, holder) for c in reversed(n.children))
+
+    @staticmethod
+    def slot(n) -> str | None:
+        p = n.parent
+        if p is None:
+            return None
+        pt = p.type
+        if pt in _CLASS_SLOT:
+            if pt == "attribute" or pt == "named_type":
+                return "type_ref"
+            return "type_ref" if p.named_children and p.named_children[0].start_byte == n.start_byte else None
+        if pt == "type_list":
+            return "type_ref"
+        if pt in _INHERIT_SLOT:
+            return "inherits"
+        if pt in ("scoped_call_expression", "scoped_property_access_expression"):
+            sc = p.child_by_field_name("scope")
+            return "type_ref" if sc is not None and sc.start_byte == n.start_byte else None
+        if pt == "class_constant_access_expression":
+            return "type_ref" if p.named_children and p.named_children[0].start_byte == n.start_byte else None
+        if pt == "binary_expression":
+            r, op = p.child_by_field_name("right"), p.child_by_field_name("operator")
+            return "type_ref" if r is not None and r.start_byte == n.start_byte and op is not None and op.type == "instanceof" else None
+        if pt == "use_instead_of_clause":
+            return "type_ref"
+        return None
+
+    # -- callables --
+    @staticmethod
+    def literal(src, n) -> str | None:
+        if n.type not in ("string", "encapsed_string"):
+            return None
+        kids = [c for c in n.named_children if c.type != "string_content"]
+        if kids:                                    # interpolated
+            return None
+        return "".join(_t(src, c) for c in n.named_children)
+
+    def class_of(self, src, n, lex, cur):
+        """The class a callable's first element names: `$this`, `self::class`, `static::class`, `Foo::class`."""
+        if n.type == "variable_name" and _t(src, n) == "$this":
+            return cur.fqn.lower() if cur else None
+        if n.type == "class_constant_access_expression" and len(n.named_children) == 2 \
+                and _t(src, n.named_children[1]).lower() == "class":
+            sc = n.named_children[0]
+            return self.resolve(_t(src, sc), lex, cur)
+        return None
+
+    def method_value(self, rel, holder, node, fq, name) -> None:
+        tgt = self.lookup(fq, name) if fq in self.classes else None
+        if tgt is None:
+            self.graph.ref_miss(fq not in self.classes)
+            return
+        key = (rel, node.start_byte, tgt, "value_ref")
+        if key in self.seen:
+            return
+        self.seen.add(key)
+        self.graph.ref(RefEdge(rel, holder, node.start_point[0] + 1, tgt[0], tgt[2], "value_ref", "resolved", tgt[1],
+                               node.start_point[1]))
+
+    def array_callable(self, rel, src, n, lex, cur, holder) -> None:
+        els = [c for c in n.named_children if c.type == "array_element_initializer"]
+        if len(els) != 2 or len(els[0].named_children) != 1 or len(els[1].named_children) != 1:
+            return
+        fq = self.class_of(src, els[0].named_children[0], lex, cur)
+        name = self.literal(src, els[1].named_children[0])
+        if fq and name and name.isidentifier():
+            self.method_value(rel, holder, els[1].named_children[0], fq, name)
+
+    def string_callable(self, rel, src, n, lex, cur, holder) -> None:
+        text = self.literal(src, n)
+        if not text:
+            return
+        if "::" in text:                             # 'Foo\Bar::method' (strings are always fully qualified)
+            cls, _, meth = text.partition("::")
+            if meth.isidentifier() and all(p.isidentifier() for p in cls.strip("\\").split("\\")):
+                self.method_value(rel, holder, n, cls.strip("\\").lower(), meth)
+            return
+        arg = n.parent
+        call = arg.parent.parent if arg is not None and arg.type == "argument" and arg.parent is not None else None
+        if call is None or call.type not in ("function_call_expression", "scoped_call_expression"):
+            return
+        fname = call.child_by_field_name("function") if call.type == "function_call_expression" else call.child_by_field_name("name")
+        if fname is None:
+            return
+        slots = _CALLABLE_FUNCS.get(_t(src, fname).rsplit("\\", 1)[-1].lower())
+        args = [c for c in arg.parent.named_children if c.type == "argument"]
+        if slots is None or not any(i < len(args) and args[i].start_byte == arg.start_byte for i in slots):
+            return
+        tgt = self.functions.get(text.strip("\\").lower())
+        if tgt is None:
+            return
+        key = (rel, n.start_byte, tgt, "value_ref")
+        if key not in self.seen:
+            self.seen.add(key)
+            self.graph.ref(RefEdge(rel, holder, n.start_point[0] + 1, tgt[0], tgt[2], "value_ref", "resolved", tgt[1],
+                                   n.start_point[1]))

@@ -1,6 +1,6 @@
 # Code graph index: gate results (2026-12-14)
 
-<!-- cspell:ignore erpnext fastapi unstored termynal rescan nowatch -->
+<!-- cspell:ignore erpnext fastapi unstored termynal rescan nowatch SCIP -->
 
 Measured with `gates.py` on copies of FastAPI and ERPNext. The ERPNext copy leaves out locale, data and image files
 (`prepare --lean`: 160 MB instead of 333 MB, because the disk was nearly full); those files hold no symbols or edges. The
@@ -280,3 +280,26 @@ Tests: `tests/test_code_graph_architecture.py` (new: inputs stored, index read a
 sections are reused only while the fingerprint matches, a skipped analysis, an index without stored inputs); with
 `tests/test_code_graph_*.py tests/test_mcp_*.py` and the evidence, scan, watch, query, wiki, dashboard and architecture
 tests, 918 passed and 59 skipped. Agent layer not re-run (paid, founder's key).
+
+## Reference edges (step 4, 2026-12-15)
+
+Branch `feat/reference-edges`. Full write-up, per-language truth sources and their limits in `STEP4-DESIGN.md`.
+
+| Gate | FastAPI | ERPNext |
+| --- | --- | --- |
+| `air.json`, its call section, index `calls` and `imports` rows | identical | identical |
+| Sampled answers with default arguments (380) | 0 changed | 0 changed |
+| New symbols | 22, all `<module>` rows | 88, all `<module>` rows |
+| Reference edges (inherits / type_ref / value_ref) | 120 / 1,685 / 1,759 | 794 / 775 / 3,849 |
+| `usages` resolved recall against SCIP, calls then calls + references | 80.4% then 89.6% | 82.2% then 83.2% |
+| `usages` resolved precision, same | 72.0% then 72.3% | 97.1% then 97.0% |
+| Full scan, median before then after | 8.79 s then 9.59 s (+9%) | 40.2 s then 43.3 s (+8%) |
+| `graph.db` | 10.7 MB then 12.5 MB | 76.4 MB then 80.6 MB |
+
+Graph-wide recall of calls plus references against each language's indexer, calls only then with references: Python
+65.5 to 96.0% (FastAPI) and 79.5 to 86.8% (ERPNext), TypeScript 40.5 to 70.4%, Go 59.2 to 97.3% and 59.7 to 98.2%,
+Java 54.7 to 88.2%, C# 42.5 to 60.4%, Rust 30.6 to 71.1%, C 6.6 to 56.2%, C++ 26.7 to 80.6%, Ruby 44.0 to 82.6%, PHP
+33.4 to 98.6%, Kotlin 15.9 to 35.8%. Reference precision is 98.4% or higher in every language and every disagreement
+was checked by hand. Swift was checked by hand only (75 of 75 edges correct). Full test suite: 7,524 passed, 3 failures
+that come from this environment (running as root, line wrapping under parallel runs); they fail the same way on the base branch or pass when run alone.
+

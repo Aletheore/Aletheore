@@ -63,6 +63,8 @@ class CodeGraphStore(Protocol):
     def import_graph(self) -> dict[str, dict]: ...
     def call_graph_section(self) -> dict | None: ...
     def call_edges_into_files(self, paths: list[str]) -> list[dict]: ...
+    def ref_edges_into_files(self, paths: list[str], kinds: list[str] | None = None) -> list[dict]: ...
+    def ref_summary(self) -> dict: ...
     def calls_matching(self, file: str, symbol: str | None, direction: str) -> list[dict]: ...
     def snapshot(self): ...
     def close(self) -> None: ...
@@ -169,9 +171,11 @@ class SQLiteCodeGraphStore:
                  "call_summary": json.dumps(meta.call_summary)}
             if rows.facts_provided:  # a refresh that did not carry the facts leaves the stored facts, summaries, sections and architecture alone
                 m["fact_summaries"] = json.dumps(rows.fact_summaries)
-                c.execute("DELETE FROM code_meta WHERE key LIKE 'section:%' OR key = 'architecture'")
+                c.execute("DELETE FROM code_meta WHERE key LIKE 'section:%' OR key = 'architecture' OR key = 'ref_summary'")
                 if rows.architecture:
                     m["architecture"] = json.dumps(rows.architecture)
+                if rows.ref_summary:
+                    m["ref_summary"] = json.dumps(rows.ref_summary)
                 m.update({f"section:{name}": json.dumps(value) for name, value in rows.whole.items()})
             c.executemany("INSERT OR REPLACE INTO code_meta VALUES (?,?)", list(m.items()))
             n = c.execute("SELECT COUNT(*) FROM code_edges").fetchone()[0]
@@ -314,6 +318,24 @@ class SQLiteCodeGraphStore:
         m = self.meta()
         return dict(m.call_summary) if m else {}
 
+    def ref_summary(self) -> dict:
+        """Reference edges stored: totals by kind and per language (see CodeGraphRows.ref_summary); {} before step 4."""
+        row = self._conn.execute("SELECT value FROM code_meta WHERE key = 'ref_summary'").fetchone()
+        return json.loads(row[0]) if row else {}
+
+    def ref_edges_into_files(self, paths: list[str], kinds: list[str] | None = None) -> list[dict]:
+        """The reference edges that target any of `paths`, shaped like `call_edges_into_files` rows plus their `kind`."""
+        kinds = list(kinds or ("inherits", "type_ref", "value_ref"))
+        out: list[dict] = []
+        for i in range(0, len(paths), _CHUNK):
+            part = paths[i:i + _CHUNK]
+            sql = ("SELECT src_path, src_name, line, dst_path, dst_name, dst_line, confidence, kind, col FROM code_edges "  # nosec B608 - '?' placeholders only
+                   f"WHERE kind IN ({','.join('?' * len(kinds))}) AND dst_path IN ({','.join('?' * len(part))}) "
+                   "ORDER BY src_path, line, col, dst_path, dst_line, kind")
+            out += [{"caller_file": r[0], "caller": r[1], "line": r[2], "callee_file": r[3], "callee": r[4], "callee_line": r[5],
+                     "confidence": r[6], "kind": r[7], "col": r[8]} for r in self._conn.execute(sql, kinds + part)]
+        return out
+
     def call_edges_into_files(self, paths: list[str]) -> list[dict]:
         """The call edges that target any of `paths`, shaped like `call_edges.store.stored_edges` rows."""
         out: list[dict] = []
@@ -331,3 +353,6 @@ class SQLiteCodeGraphStore:
                 "symbols": q("SELECT COUNT(*) FROM code_symbols").fetchone()[0],
                 "edges": q("SELECT COUNT(*) FROM code_edges").fetchone()[0],
                 "facts": q("SELECT COUNT(*) FROM code_facts").fetchone()[0]}
+
+    def edges_by_kind(self) -> dict[str, int]:
+        return dict(self._conn.execute("SELECT kind, COUNT(*) FROM code_edges GROUP BY kind ORDER BY kind").fetchall())

@@ -3,7 +3,8 @@
 For N names defined in two or more project files, and for every such definition, compare four answers by (path, line):
   old            what `usages <name>` returned before the rebuild: every whole-word text hit (same list for each definition)
   new_resolved   the resolved calls for `usages <file>:<name>` (the call graph's answer for that one definition)
-  new_all        resolved calls plus the labelled textual remainder of the same command
+  new_refs       resolved calls plus the references the index resolved to that definition (only with reference edges)
+  new_all        resolved calls, references and the labelled textual remainder of the same command
   graphify       Graphify's `calls` edges into that definition (when a graph.json is given)
 Truth for a definition is its SCIP references (all, and call-shaped only). Scoring is exact on the line and also with a
 +-2 line tolerance. Edges must come from master's engine: pass a call-graph section built with exact edges off
@@ -181,7 +182,7 @@ for name in chosen:
         errors.append(f"{name}: {exc}")
         continue
     old_lines = {(u["path"], u["line"]) for u in old["usages"]}
-    bare_union = {(x["path"], x["line"]) for g in old["groups"] for x in g["resolved"]} | {
+    bare_union = {(x["path"], x["line"]) for g in old["groups"] for x in g["resolved"] + (g.get("references") or [])} | {
         (h["path"], h["line"]) for h in old["remainder"]["hits"]}
     if not old_lines <= bare_union:
         union_violations.append({"name": name, "lost": sorted(old_lines - bare_union)[:10]})
@@ -201,8 +202,12 @@ for name in chosen:
             errors.append(f"{name}: group missing for {path}:{start}")
             continue
         resolved = {(x["path"], x["line"]) for x in grp["resolved"]}
+        references = {(x["path"], x["line"]) for x in grp.get("references") or []}
         remainder = {(h["path"], h["line"]) for h in data["remainder"]["hits"]}
-        arms = {"old": old_lines, "new_resolved": resolved, "new_all": resolved | remainder}
+        arms = {"old": old_lines, "new_resolved": resolved}
+        if grp.get("references") is not None:  # an index with reference edges (step 4)
+            arms["new_refs"] = resolved | references
+        arms["new_all"] = resolved | references | remainder
         if graphify is not None:
             arms["graphify"] = graphify.get((path, nm), set())
         row = {"name": nm, "def": f"{path}:{start}", "truth": len(truth[s]), "truth_call": len(truth_call[s]),

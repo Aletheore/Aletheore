@@ -11,7 +11,7 @@ from pathlib import Path
 from tree_sitter import Node, Parser
 
 from ..scanner import graph as _g
-from .model import CallEdge, CallGraph, source_files
+from .model import CallEdge, CallGraph, RefEdge, source_files
 
 _PARSER = Parser(_g.RUBY_LANGUAGE)
 _BUILTINS = frozenset(("puts", "print", "raise", "require", "require_relative", "attr_reader", "attr_accessor", "attr_writer", "include", "extend",
@@ -162,6 +162,22 @@ def extract_ruby(repo: Path, graph: CallGraph) -> None:
                     pns = pname.lstrip(":") if (not pns or pname.startswith("::")) else pns + "::" + pname
                     declared.add(pns)
             pre.extend((c, pns) for c in pn.children)
+    class_defs: dict[str, list[tuple[str, int]]] = {}    # class/module -> every `class X` / `module X` line opening it
+    for rel, src, root in parsed:
+        st = [(root, "")]
+        while st:
+            pn, pns = st.pop()
+            made = _made_class(src, pn)
+            if made is not None:
+                class_defs.setdefault(_qualify(pns, _t(src, made)), []).append((rel, made.start_point[0] + 1))
+            if pn.type in ("class", "module"):
+                nmn = pn.child_by_field_name("name")
+                pname = _const_path(src, nmn)
+                if pname:
+                    pns = _qualify(pns, pname)
+                    last = nmn.child_by_field_name("name") if nmn.type == "scope_resolution" else nmn
+                    class_defs.setdefault(pns, []).append((rel, (last or nmn).start_point[0] + 1))
+            st.extend((c, pns) for c in pn.children)
     for rel, src, root in parsed:
         collect(src, rel, root, "")
     for cls in classes.values():
@@ -344,3 +360,266 @@ def extract_ruby(repo: Path, graph: CallGraph) -> None:
                 if nm is not None:
                     walk_method(rel, src, n, ns, (ns + "." if ns else "") + _t(src, nm))
             stack.extend((c, ns) for c in n.children)
+
+    _RubyRefs(graph, parsed, class_defs, classes, toplevel, _qualify, resolve_const, lookup).run()
+
+
+# Classes and modules named anywhere (`Foo`, `Foo::Bar`, `::Foo`, `rescue Foo`, `Foo.new`) are type_ref; a superclass and
+# an `include` / `extend` / `prepend`ed module are inherits; a method named by `method(:m)`, `instance_method(:m)`,
+# `alias new old` or `alias_method :new, :old` is a value_ref. A constant is looked up as Ruby does: the lexical nesting
+# innermost first (`class A::B` nests A::B, not A), then the ancestors of the innermost class or module, then the top
+# level. A name the repo does not define, or a constant that is not a class or module, gives no edge.
+_METHOD_VALUE = {"method": False, "public_method": False, "instance_method": True, "public_instance_method": True,
+                 "define_method": None}
+_MIXIN = ("include", "extend", "prepend")
+
+
+def _made_class(src, n):
+    """The constant in `X = Struct.new(...)` / `X = Class.new(Base)` / `X = Data.define(...)`, else None."""
+    if n.type != "assignment":
+        return None
+    left, right = n.child_by_field_name("left"), n.child_by_field_name("right")
+    if left is None or right is None or left.type != "constant" or right.type != "call":
+        return None
+    recv, meth = right.child_by_field_name("receiver"), right.child_by_field_name("method")
+    if recv is None or meth is None:
+        return None
+    pair = (_t(src, recv).lstrip(":"), _t(src, meth))
+    return left if pair in (("Struct", "new"), ("Class", "new"), ("Module", "new"), ("Data", "define")) else None
+
+
+class _RubyRefs:
+    def __init__(self, graph, parsed, class_defs, classes, toplevel, qualify, resolve_const, lookup):
+        self.graph, self.parsed, self.defs, self.classes = graph, parsed, class_defs, classes
+        self.toplevel, self.qualify, self.resolve_const, self.lookup = toplevel, qualify, resolve_const, lookup
+        self.seen: set = set()
+
+    def run(self) -> None:
+        for rel, src, root in self.parsed:
+            self.walk(rel, src, root)
+
+    # -- lookup --
+    def ancestors(self, q: str, depth: int = 0) -> list[str]:
+        c = self.classes.get(q)
+        if c is None or depth > 8:
+            return [q]
+        out = [q]
+        for mix in c.mixins:
+            m = self.resolve_const(mix, q)
+            if m and m not in out:
+                out.extend(x for x in self.ancestors(m, depth + 1) if x not in out)
+        if c.superclass:
+            sup = self.resolve_const(c.superclass, q)
+            if sup and sup not in out:
+                out.extend(x for x in self.ancestors(sup, depth + 1) if x not in out)
+        return out
+
+    def resolve(self, name: str, nesting: list[str]) -> str | None:
+        """A constant path as written, from a place whose lexical nesting is `nesting` (innermost first)."""
+        if name.startswith("::"):
+            name = name[2:]
+            return name if name in self.defs else None
+        head, _, rest = name.partition("::")
+        base = None
+        for cref in nesting:
+            if f"{cref}::{head}" in self.defs:
+                base = f"{cref}::{head}"
+                break
+        if base is None and nesting:
+            for anc in self.ancestors(nesting[0])[1:]:
+                if f"{anc}::{head}" in self.defs:
+                    base = f"{anc}::{head}"
+                    break
+        if base is None and head in self.defs:
+            base = head
+        if base is None:
+            return None
+        while rest:
+            seg, _, rest = rest.partition("::")
+            nxt = None
+            for anc in self.ancestors(base):
+                if f"{anc}::{seg}" in self.defs:
+                    nxt = f"{anc}::{seg}"
+                    break
+            if nxt is None:
+                return None
+            base = nxt
+        return base
+
+    def site(self, q: str, rel: str) -> tuple[str, int]:
+        here = [d for d in self.defs[q] if d[0] == rel]
+        return here[0] if here else min(self.defs[q])
+
+    def out(self, rel, holder, node, q, kind) -> None:
+        drel, dline = self.site(q, rel)
+        key = (rel, node.start_byte, q, kind)
+        if key in self.seen:
+            return
+        self.seen.add(key)
+        self.graph.ref(RefEdge(rel, holder, node.start_point[0] + 1, drel, q, kind, "resolved", dline, node.start_point[1]))
+
+    # -- walk --
+    def const(self, rel, src, n, nesting, holder, last_kind="type_ref", skip_last=False) -> None:
+        """A `constant` or `scope_resolution`: every class or module along the path."""
+        segs = []
+        cur = n
+        while cur is not None and cur.type == "scope_resolution":
+            nm = cur.child_by_field_name("name")
+            segs.append(nm)
+            cur = cur.child_by_field_name("scope")
+        top = cur is None                              # `::Foo`
+        if cur is not None:
+            if cur.type != "constant":
+                # `obj::Const` / `self.class::Const`: the scope is an expression
+                self.walk_expr(rel, src, cur, nesting, holder)
+                return
+            segs.append(cur)
+        segs.reverse()
+        path = "::" if top else ""
+        q = None
+        for i, sg in enumerate(segs):
+            if sg is None or sg.type != "constant":
+                return
+            last = i == len(segs) - 1
+            path = (path + _t(src, sg)) if (not path or path == "::") else f"{path}::{_t(src, sg)}"
+            q = self.resolve(path, nesting) if i == 0 else self._child(q, _t(src, sg))
+            if q is None:
+                self.graph.ref_miss(i == 0)
+                return
+            if last and skip_last:
+                return
+            self.out(rel, holder, sg, q, last_kind if last else "type_ref")
+
+    def _child(self, base, seg):
+        if base is None:
+            return None
+        for anc in self.ancestors(base):
+            if f"{anc}::{seg}" in self.defs:
+                return f"{anc}::{seg}"
+        return None
+
+    def walk(self, rel, src, root) -> None:
+        stack = [(root, [], "<module>", None)]
+        while stack:
+            n, nesting, holder, meth = stack.pop()
+            t = n.type
+            if t in ("comment", "simple_symbol", "string_content"):
+                continue
+            if t in ("class", "module"):
+                nmn = n.child_by_field_name("name")
+                pname = _const_path(src, nmn)
+                if not pname:
+                    stack.extend((c, nesting, holder, meth) for c in reversed(n.children))
+                    continue
+                cref = self.qualify(nesting[0] if nesting else "", pname)
+                if nmn.type == "scope_resolution":
+                    self.const(rel, src, nmn, nesting, holder, skip_last=True)   # `class Rack::Auth::Basic`: Rack, Auth
+                sup = n.child_by_field_name("superclass")
+                if sup is not None:
+                    for c in sup.named_children:
+                        if c.type in ("constant", "scope_resolution"):
+                            self.const(rel, src, c, nesting, cref, last_kind="inherits")
+                        else:
+                            self.walk_expr(rel, src, c, nesting, cref)        # `class Foo < Struct.new(:a)`
+                inner = [cref] + nesting
+                skip = {(nmn.start_byte, nmn.end_byte)} | ({(sup.start_byte, sup.end_byte)} if sup is not None else set())
+                for c in reversed(n.children):
+                    if (c.start_byte, c.end_byte) in skip or c.type == "superclass":
+                        continue
+                    stack.append((c, inner, cref, None))
+                continue
+            if t == "singleton_class":
+                stack.extend((c, nesting, holder, meth) for c in reversed(n.children) if c.type != "self")
+                continue
+            if t in ("method", "singleton_method"):
+                nm = n.child_by_field_name("name")
+                ns = nesting[0] if nesting else ""
+                h = (ns + "." if ns else "") + _t(src, nm) if nm is not None else holder
+                for c in reversed(n.children):
+                    if nm is not None and c.start_byte == nm.start_byte and c.end_byte == nm.end_byte:
+                        continue
+                    stack.append((c, nesting, h, n))
+                continue
+            if t in ("constant", "scope_resolution"):
+                self.const(rel, src, n, nesting, holder)
+                continue
+            made = _made_class(src, n)
+            if made is not None:                      # `Frame = Struct.new(...)`: Frame is defined here, not used
+                right = n.child_by_field_name("right")
+                stack.append((right, [self.qualify(nesting[0] if nesting else "", _t(src, made))] + nesting
+                              if right.child_by_field_name("block") is not None else nesting, holder, meth))
+                continue
+            if t == "call":
+                if self.call(rel, src, n, nesting, holder):
+                    continue
+            if t == "alias":
+                old = n.child_by_field_name("alias")
+                if old is not None and old.type == "identifier":
+                    self.method_value(rel, n, old, _t(src, old), nesting, holder, instance=True)
+                continue
+            stack.extend((c, nesting, holder, meth) for c in reversed(n.children))
+
+    def walk_expr(self, rel, src, n, nesting, holder) -> None:
+        st = [n]
+        while st:
+            x = st.pop()
+            if x.type in ("constant", "scope_resolution"):
+                self.const(rel, src, x, nesting, holder)
+                continue
+            if x.type in ("comment", "simple_symbol", "string_content"):
+                continue
+            st.extend(reversed(x.children))
+
+    def call(self, rel, src, n, nesting, holder) -> bool:
+        """Mixins and method values; anything else walks on (its receiver and arguments may name classes)."""
+        m = n.child_by_field_name("method")
+        recv = n.child_by_field_name("receiver")
+        args = n.child_by_field_name("arguments")
+        if m is None:
+            return False
+        name = _t(src, m)
+        if recv is None and name in _MIXIN and nesting and args is not None:
+            for a in args.named_children:
+                if a.type in ("constant", "scope_resolution"):
+                    self.const(rel, src, a, nesting, nesting[0], last_kind="inherits")
+                else:
+                    self.walk_expr(rel, src, a, nesting, holder)
+            return True
+        if name in _METHOD_VALUE and _METHOD_VALUE[name] is not None and args is not None and \
+                (recv is None or recv.type == "self"):
+            syms = [a for a in args.named_children if a.type == "simple_symbol"]
+            if len(syms) == 1 and len(args.named_children) == 1:
+                self.method_value(rel, n, syms[0], _t(src, syms[0]).lstrip(":"), nesting, holder,
+                                  instance=_METHOD_VALUE[name] or not self._in_singleton(n))
+                return True
+        if name == "alias_method" and recv is None and args is not None:
+            syms = [a for a in args.named_children if a.type in ("simple_symbol", "string")]
+            if len(syms) == 2:
+                old = syms[1]
+                self.method_value(rel, n, old, _t(src, old).lstrip(":").strip("\"'"), nesting, holder, instance=True)
+                return True
+        return False
+
+    @staticmethod
+    def _in_singleton(n) -> bool:
+        p = n.parent
+        while p is not None and p.type not in ("class", "module"):
+            if p.type == "singleton_method" or p.type == "singleton_class":
+                return True
+            if p.type == "method":
+                return False
+            p = p.parent
+        return False
+
+    def method_value(self, rel, call, node, name, nesting, holder, instance: bool) -> None:
+        ns = nesting[0] if nesting else ""
+        tgt = (self.lookup(ns, name, not instance) if ns else None) or (self.toplevel.get(name) if not ns else None)
+        if tgt is None:
+            self.graph.ref_miss(False)
+            return
+        key = (rel, node.start_byte, tgt, "value_ref")
+        if key in self.seen:
+            return
+        self.seen.add(key)
+        self.graph.ref(RefEdge(rel, holder, node.start_point[0] + 1, tgt[0], name, "value_ref", "resolved", tgt[1],
+                               node.start_point[1]))

@@ -3574,6 +3574,15 @@ def _print_impact(result: dict) -> None:
         print("importers (imports a changed file; not shown to call it):")
         for item in result["importers"]:
             print(f"  {item['file']}  (imports {item['imports']})")
+    refs = result.get("referenced_by")
+    if refs and (refs["subclasses"] or refs["type_and_value_users"]):
+        print("referenced without a call (one hop; not followed further):")
+        for item in refs["subclasses"]:
+            print(f"  subclass     {item['file']}:{item['symbol']}  (inherits {item['target']})")
+        for item in refs["type_and_value_users"]:
+            print(f"  {item['kind']:<12} {item['file']}:{item['symbol']}  (names {item['target']}, line {item['line']})")
+        if refs["truncated"]:
+            print(f"  ... more not shown; {refs['total']} in all")
     if result["signature_changes"]:
         print("signature changes (incompatible):")
         for item in result["signature_changes"]:
@@ -4011,6 +4020,16 @@ def explain(
             print(f"  {row['kind'].split('.', 1)[1]}  line {row['line']}  {row['name']}".rstrip())
         if data["facts"]["left_out"]:
             print(f"  ... {data['facts']['left_out']} more")
+    for label, key in (("Referenced by, without a call", "referenced_by"), ("References, without a call", "references")):
+        block = data.get(key) or {}
+        if not block.get("total"):
+            continue
+        by = ", ".join(f"{n} {k}" for k, n in sorted(block["by_kind"].items()))
+        print(f"\n{label} ({block['total']}: {by}):")
+        for row in block["rows"]:
+            print(_edge_line(row) + f"  {row['kind']}")
+        if block["left_out"]:
+            print(f"  ... {block['left_out']} more")
     if data["note"]:
         print(f"\nNote: {data['note']}")
 
@@ -4022,6 +4041,7 @@ def path(
     repo_path: str = typer.Argument(".", help="repository path"),
     any_direction: bool = typer.Option(False, "--any-direction", help="also walk calls backwards (relatedness, not a call chain)"),
     max_hops: int = typer.Option(12, "--max-hops", help="longest chain to look for"),
+    references: bool = typer.Option(False, "--references", help="also step through references: base classes, type annotations, functions handed on as values"),
     as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON"),
     path_option: Optional[str] = _PATH_OPTION,
 ) -> None:
@@ -4032,7 +4052,7 @@ def path(
     try:
         with store.snapshot():
             a, b = _one_symbol(store, source, repo), _one_symbol(store, target, repo)
-            data = queries.find_path(store, a.id, b.id, any_direction=any_direction, max_hops=max_hops)
+            data = queries.find_path(store, a.id, b.id, any_direction=any_direction, max_hops=max_hops, references=references)
     finally:
         store.close()
     if as_json:
@@ -4043,7 +4063,8 @@ def path(
         return
     print(f"{a.id} -> {b.id}: {len(data['hops'])} call(s)")
     for h in data["hops"]:
-        print(f"  {h['src']} -> {h['dst']}  [{h['confidence']}]  {h['path']}:{h['line']}")
+        kind = f" {h['kind']}" if h["kind"] not in ("calls", "imports") else ""
+        print(f"  {h['src']} -> {h['dst']}  [{h['confidence']}{kind}]  {h['path']}:{h['line']}")
     if data["weakest"]:
         w = data["weakest"]
         print(f"Weakest hop: {w['src']} -> {w['dst']} [{w['confidence']}] at {w['path']}:{w['line']}")
@@ -4056,6 +4077,7 @@ def neighbors(
     depth: int = typer.Option(2, "--depth", help="how many calls out to look"),
     up: bool = typer.Option(False, "--up", help="only callers"),
     down: bool = typer.Option(False, "--down", help="only callees"),
+    references: bool = typer.Option(False, "--references", help="also follow references: base classes, type annotations, functions handed on as values"),
     as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON"),
     path_option: Optional[str] = _PATH_OPTION,
 ) -> None:
@@ -4069,7 +4091,7 @@ def neighbors(
     try:
         with store.snapshot():
             sy = _one_symbol(store, symbol, repo)
-            data = queries.neighbors(store, sy.id, depth, "up" if up else "down" if down else "both")
+            data = queries.neighbors(store, sy.id, depth, "up" if up else "down" if down else "both", references=references)
     finally:
         store.close()
     if as_json:

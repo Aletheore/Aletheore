@@ -11,6 +11,14 @@ from .model import EdgeRow, SymbolRow
 from .store import CodeGraphStore
 
 _RANK = {"inferred": 0, "resolved": 1, "exact": 2}
+# What callers, callees, paths and neighbors walk unless asked for more. References (a base class, a type annotation, a
+# function handed on as a value) are a different relation from a call, so they are opt-in and reported under their kind.
+CALL_KINDS = ["calls", "imports"]
+REF_KINDS = ["inherits", "type_ref", "value_ref"]
+
+
+def _kinds(references: bool) -> list[str]:
+    return CALL_KINDS + REF_KINDS if references else CALL_KINDS
 _STALE_SECONDS = 120
 
 
@@ -53,8 +61,11 @@ def _hop(e: EdgeRow) -> dict:
     return {"src": e.src_id, "dst": e.dst_id, "kind": e.kind, "confidence": e.confidence, "path": _path_of(e.src_id), "line": e.line}
 
 
-def find_path(store: CodeGraphStore, src: str, dst: str, *, any_direction: bool = False, max_hops: int = 12) -> dict:
-    """Fewest hops from `src` to `dst`; among equal lengths, the path whose weakest hop is strongest, then the smaller ids."""
+def find_path(store: CodeGraphStore, src: str, dst: str, *, any_direction: bool = False, max_hops: int = 12,
+              references: bool = False) -> dict:
+    """Fewest hops from `src` to `dst`; among equal lengths, the path whose weakest hop is strongest, then the smaller ids.
+    With `references`, a hop may also be a reference (each hop says its kind)."""
+    kinds = _kinds(references)
     examined = 0
     depth = {src: 0}
     best = {src: 99}            # weakest-hop rank of the best path to a node
@@ -62,11 +73,11 @@ def find_path(store: CodeGraphStore, src: str, dst: str, *, any_direction: bool 
     frontier = [src]
     level = 0
     while frontier and dst not in depth and level < max_hops:
-        edges = store.edges_from(frontier)
+        edges = store.edges_from(frontier, kinds)
         examined += len(edges)
         steps = [(e.src_id, e.dst_id, e) for e in edges if e.dst_id]
         if any_direction:
-            back = store.edges_to(frontier)
+            back = store.edges_to(frontier, kinds)
             examined += len(back)
             steps += [(e.dst_id, e.src_id, e) for e in back if e.dst_id]
         nxt: set[str] = set()
@@ -119,14 +130,27 @@ def _fact_summary(facts: list[dict], limit: int = 10) -> dict:
             "left_out": max(0, len(facts) - limit)}
 
 
+def _ref_summary(edges: list[EdgeRow], other: str, limit: int = 20) -> dict:
+    out = _summary(edges, other, limit)
+    by: dict[str, int] = {}
+    for e in edges:
+        by[e.kind] = by.get(e.kind, 0) + 1
+    out["by_kind"] = by
+    for row, e in zip(out["rows"], edges):
+        row["kind"] = e.kind
+        if other == "src_id":
+            row["name"] = e.src_name
+    return out
+
+
 def explain(store: CodeGraphStore, symbol: SymbolRow) -> dict:
-    callers = store.edges_to([symbol.id])
-    callees = store.edges_from([symbol.id])
+    callers = store.edges_to([symbol.id], CALL_KINDS)
+    callees = store.edges_from([symbol.id], CALL_KINDS)
     seen = {symbol.id}
     frontier = [symbol.id]
     tests: set[str] = set()
     for _ in range(2):
-        edges = store.edges_to(frontier)
+        edges = store.edges_to(frontier, CALL_KINDS)
         frontier = sorted({e.src_id for e in edges} - seen)
         seen.update(frontier)
         tests.update(_path_of(i) for i in frontier if _is_test_path(_path_of(i)))
@@ -139,21 +163,26 @@ def explain(store: CodeGraphStore, symbol: SymbolRow) -> dict:
     return {"symbol": {"id": symbol.id, "kind": symbol.kind, "path": symbol.path, "start_line": symbol.start_line,
                        "end_line": symbol.end_line, "public": symbol.is_public},
             "callers": _summary(callers, "src_id"), "callees": _summary(callees, "dst_id"), "tests": sorted(tests),
-            "signals": store.file_signals(symbol.path), "facts": _fact_summary(store.facts_for_symbol(symbol.id)), "note": note}
+            "signals": store.file_signals(symbol.path), "facts": _fact_summary(store.facts_for_symbol(symbol.id)), "note": note,
+            # who names it without calling it (subclasses, annotations, values handed on), and what it names that way
+            "referenced_by": _ref_summary(store.edges_to([symbol.id], REF_KINDS), "src_id"),
+            "references": _ref_summary(store.edges_from([symbol.id], REF_KINDS), "dst_id")}
 
 
-def neighbors(store: CodeGraphStore, symbol_id: str, depth: int, direction: str, limit: int = 200) -> dict:
+def neighbors(store: CodeGraphStore, symbol_id: str, depth: int, direction: str, limit: int = 200,
+              references: bool = False) -> dict:
+    kinds = _kinds(references)
     seen = {symbol_id}
     frontier = [symbol_id]
     levels = []
     for d in range(1, depth + 1):
         found: dict[str, str] = {}
         if direction in ("down", "both"):
-            for e in store.edges_from(frontier):
+            for e in store.edges_from(frontier, kinds):
                 if e.dst_id and e.dst_id not in seen:
                     found[e.dst_id] = e.confidence
         if direction in ("up", "both"):
-            for e in store.edges_to(frontier):
+            for e in store.edges_to(frontier, kinds):
                 if e.src_id not in seen:
                     found.setdefault(e.src_id, e.confidence)
         if not found:

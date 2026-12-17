@@ -8,7 +8,7 @@ from pathlib import Path
 from tree_sitter import Node, Parser
 
 from ..scanner import graph as _g
-from .model import CallEdge, CallGraph, parse_with_conditional_repair, source_files
+from .model import CallEdge, CallGraph, RefEdge, RefsOnlyGraph, parse_with_conditional_repair, source_files
 
 _PARSER = Parser(_g.CSHARP_LANGUAGE)
 _DEFINES: frozenset = frozenset()   # conditional-compilation symbols treated as defined during one extraction
@@ -146,7 +146,7 @@ def _flat_alt(src: bytes, alt: Node):
                 yield from _flat_one(src, x)
 
 
-def _iter_decls(node: Node, ns: str, src: bytes):
+def _iter_decls(node: Node, ns: str, src: bytes, extra: tuple = ()):
     """Yield (decl_node, namespace) for every type declared under node, honouring file-scoped namespaces and
     #if blocks. Members the parser stranded at namespace level (after an error) are yielded too, tagged by type."""
     cur = ns
@@ -160,8 +160,8 @@ def _iter_decls(node: Node, ns: str, src: bytes):
             full = f"{cur}.{nm}" if cur else nm
             body = c.child_by_field_name("body")
             if body is not None:
-                yield from _iter_decls(body, full, src)
-        elif t in _TYPE_DECLS or t in _ORPHAN_MEMBERS:
+                yield from _iter_decls(body, full, src, extra)
+        elif t in _TYPE_DECLS or t in _ORPHAN_MEMBERS or t in extra:
             yield c, cur
 
 
@@ -289,8 +289,11 @@ def _extract_csharp(repo: Path, graph: CallGraph) -> None:
     for f in files:
         w = _Walker(f, ctx)
         last = None
-        for decl, ns in _iter_decls(f.root, "", f.src):
+        for decl, ns in _iter_decls(f.root, "", f.src, ("delegate_declaration",)):
             w.ns = ns
+            if decl.type == "delegate_declaration":
+                w.ref_signature(decl, _Scope(None), w.decl_holder(decl, ns))
+                continue
             if decl.type in _ORPHAN_MEMBERS:
                 if last is not None:
                     w.chain.append(last)
@@ -1083,6 +1086,337 @@ class _Walker:
         # partial types span files: the method belongs to the file that declares it
         return m.rel or ow.files[0].rel
 
+    # ---------- references ----------
+    def type_qual(self, tt: _Type) -> str:
+        return (tt.fqn[len(tt.ns) + 1:] if tt.ns else tt.fqn).replace(chr(96), '_')
+
+    def decl_holder(self, decl: Node, ns: str) -> str:
+        nm = decl.child_by_field_name("name")
+        return _t(self.src, nm) if nm is not None else "<module>"
+
+    def ref_out(self, holder: str, node: Node, rel: str, qual: str, line: int, kind: str) -> None:
+        seen = self.ctx.__dict__.setdefault("ref_seen", set())
+        key = (self.f.rel, node.start_byte, kind)
+        if key in seen:
+            return
+        seen.add(key)
+        self.ctx.graph.ref(RefEdge(self.f.rel, holder, node.start_point[0] + 1, rel, qual, kind, "resolved", line,
+                                   node.start_point[1]))
+
+    def ref_to_type(self, holder: str, node: Node, fqn: str, kind: str) -> None:
+        tt = self.ctx.types.get(fqn)
+        if tt is not None and not tt.ambiguous:
+            self.ref_out(holder, node, tt.rel, self.type_qual(tt), tt.line, kind)
+
+    def ref_miss_name(self, name: str) -> None:
+        """A type name that named no in-repo type: external unless some in-repo type has that simple name."""
+        names = self.ctx.__dict__.get("simple_names")
+        if names is None:
+            names = self.ctx.simple_names = {t.name for t in self.ctx.types.values()}
+        self.ctx.graph.ref_miss(name not in names)
+
+    def refs_only(self, n: Node | None, env: "_Scope", holder: str) -> None:
+        """Walk code the call graph never walks, for its references alone."""
+        if n is None:
+            return
+        real = self.ctx.graph
+        if isinstance(real, RefsOnlyGraph):
+            self.visit(n, env.child(), holder)
+            return
+        self.ctx.graph = RefsOnlyGraph(real)
+        try:
+            self.visit(n, env.child(), holder)
+        finally:
+            self.ctx.graph = real
+
+    @staticmethod
+    def _ident(n: Node | None) -> Node | None:
+        if n is None:
+            return None
+        if n.type == "identifier":
+            return n
+        if n.type == "generic_name":
+            return next((c for c in n.children if c.type == "identifier"), None)
+        if n.type == "qualified_name":
+            return _Walker._ident(n.child_by_field_name("name"))
+        if n.type == "member_access_expression":
+            return _Walker._ident(n.child_by_field_name("name"))
+        return None
+
+    def ref_signature(self, m: Node, env: "_Scope", holder: str) -> None:
+        """The declared parts of a member: attributes, return or declared type, an explicit interface, type parameters
+        and their constraints, parameters (types, attributes, default values) and a constructor initializer."""
+        for c in m.children:
+            if c.type in ("attribute_list", "explicit_interface_specifier", "type_parameter_list", "type_parameter_constraints_clause",
+                          "parameter_list", "bracketed_parameter_list"):
+                self.ref_walk(c, env, holder)
+            elif c.type == "constructor_initializer":
+                self.refs_only(c, env, holder)
+        ty = m.child_by_field_name("returns") or m.child_by_field_name("type")
+        if ty is not None:
+            self.ref_walk(ty, env, holder)
+
+    def ref_simple(self, n: Node, holder: str, kind: str) -> None:
+        ident = self._ident(n)
+        if ident is None:
+            return
+        name = _t(self.src, ident)
+        if name in self.tparams_in_scope() or name in ("var", "dynamic", "nameof"):
+            return
+        arity = 0
+        if n.type == "generic_name":
+            tal = next((c for c in n.children if c.type == "type_argument_list"), None)
+            arity = len(tal.named_children) if tal is not None else 0
+        fqn = self.resolve_simple(name, arity)
+        if fqn is not None:
+            self.ref_to_type(holder, ident, fqn, kind)
+        else:
+            self.ref_miss_name(name)
+
+    def ref_walk(self, n: Node | None, env: "_Scope", holder: str, kind: str = "type_ref") -> None:
+        """References in a type expression or a declaration part the call walk does not read."""
+        if n is None:
+            return
+        t = n.type
+        if t in ("identifier", "generic_name"):
+            self.ref_simple(n, holder, kind)
+            if t == "generic_name":
+                for c in n.children:
+                    if c.type == "type_argument_list":
+                        self.ref_walk(c, env, holder)
+            return
+        if t == "qualified_name":
+            fqn = self.resolve_type(n)
+            name_n = n.child_by_field_name("name")
+            ident = self._ident(name_n)
+            if fqn is not None and ident is not None:
+                self.ref_to_type(holder, ident, fqn, kind)
+            elif ident is not None:
+                self.ctx.graph.ref_miss(not _t(self.src, ident)[:1].isupper() or self.resolve_type(n.child_by_field_name("qualifier")) is None)
+            q = n.child_by_field_name("qualifier")
+            if q is not None and q.type in ("identifier", "generic_name", "qualified_name"):
+                qf = self.resolve_type(q)
+                if qf is not None:
+                    self.ref_to_type(holder, self._ident(q), qf, "type_ref")
+            for part in (q, name_n):
+                if part is not None and part.type == "generic_name":
+                    for c in part.children:
+                        if c.type == "type_argument_list":
+                            self.ref_walk(c, env, holder)
+            return
+        if t in ("predefined_type", "implicit_type", "alias_qualified_name"):
+            return
+        if t == "attribute":
+            self.ref_attribute(n, env, holder)
+            return
+        if t == "type_argument_list":
+            kind = "type_ref"
+        if t == "type_parameter":            # its name is declared here; only its attributes refer
+            for c in n.children:
+                if c.type == "attribute_list":
+                    self.ref_walk(c, env, holder)
+            return
+        if t == "type_parameter_constraints_clause":
+            for c in n.children:
+                if c.type == "type_parameter_constraint":
+                    self.ref_walk(c, env, holder)
+            return
+        if t == "type_parameter_constraint":
+            ty = n.child_by_field_name("type")
+            if ty is not None:
+                self.ref_walk(ty, env, holder)
+            return
+        if t == "parameter":
+            for c in n.children:
+                if c.type == "attribute_list":
+                    self.ref_walk(c, env, holder)
+                elif c.type == "equals_value_clause":
+                    self.refs_only(c, env, holder)
+            self.ref_walk(n.child_by_field_name("type"), env, holder)
+            return
+        if t in ("tuple_element",):
+            self.ref_walk(n.child_by_field_name("type"), env, holder)
+            return
+        if t in ("argument_list", "attribute_argument_list", "equals_value_clause", "bracketed_argument_list", "array_rank_specifier"):
+            self.refs_only(n, env, holder)
+            return
+        for c in n.named_children:
+            self.ref_walk(c, env, holder, kind)
+
+    def ref_attribute(self, a: Node, env: "_Scope", holder: str) -> None:
+        """`[Foo]` names `FooAttribute` when there is one, else `Foo`."""
+        nm = a.child_by_field_name("name")
+        ident = self._ident(nm)
+        if ident is not None:
+            name = _t(self.src, ident)
+            fqn = None
+            if nm.type == "qualified_name":
+                q = nm.child_by_field_name("qualifier")
+                outer = self.resolve_type(q) if q is not None else None
+                text = _qname(self.src, nm)
+                for cand in (text + "Attribute", text):
+                    for ns in self.ns_chain(self.ns):
+                        full = f"{ns}.{cand}" if ns else cand
+                        if fqn is None and full in self.ctx.types:
+                            fqn = full
+                if fqn is None and outer is not None:
+                    nest = self.ctx.types[outer].nested
+                    fqn = nest.get(name + "Attribute") or nest.get(name)
+            else:
+                fqn = self.resolve_simple(name + "Attribute") or self.resolve_simple(name)
+            if fqn is not None:
+                self.ref_to_type(holder, ident, fqn, "type_ref")
+            else:
+                self.ref_miss_name(name)
+        for c in a.children:
+            if c.type == "attribute_argument_list":
+                self.refs_only(c, env, holder)
+
+    def ref_pattern(self, p: Node | None, env: "_Scope", holder: str) -> None:
+        """Types named by a pattern: `is Foo`, `is Foo f`, `is Foo { }`, `is not Foo`, `case Foo:`."""
+        if p is None:
+            return
+        t = p.type
+        if t in ("declaration_pattern", "recursive_pattern", "type_pattern"):
+            self.ref_walk(p.child_by_field_name("type") or (p.named_children[0] if t == "type_pattern" and p.named_children else None), env, holder)
+        elif t == "constant_pattern":
+            e = p.named_children[0] if p.named_children else None
+            if e is not None and e.type in ("identifier", "generic_name", "qualified_name", "member_access_expression"):
+                fqn = self.as_type(e, env) if e.type != "qualified_name" else self.resolve_type(e)
+                if fqn is not None:
+                    self.ref_to_type(holder, self._ident(e), fqn, "type_ref")
+        elif t in ("negated_pattern", "and_pattern", "or_pattern", "parenthesized_pattern"):
+            for c in p.named_children:
+                self.ref_pattern(c, env, holder)
+        elif t in ("identifier", "generic_name", "qualified_name"):
+            fqn = self.as_type(p, env) if t != "qualified_name" else self.resolve_type(p)
+            if fqn is not None:
+                self.ref_to_type(holder, self._ident(p), fqn, "type_ref")
+
+    def method_target(self, m: _M):
+        ow = self.ctx.types[m.owner]
+        return self.file_of(m), f"{self.type_qual(ow)}.{m.name}", m.line
+
+    def ref_value(self, e: Node | None, env: "_Scope", holder: str) -> None:
+        """An expression in a value position (an argument, a right-hand side, a return value, an initializer): a bare
+        method name or `X.M` is a method group, a function passed on as a delegate; `nameof(T)` names a type."""
+        if e is None:
+            return
+        src = self.src
+        if e.type == "identifier":
+            name = _t(src, e)
+            if env.lookup(name)[0]:
+                return
+            for tt in reversed(self.chain):
+                if name in tt.fields or self.find_field(tt.fqn, name):
+                    return
+                cands = self.collect_methods(tt.fqn, name)
+                if cands:
+                    self.ref_group(cands, holder, e)
+                    return
+            fqn = self.as_type(e, env)
+            if fqn is not None:
+                self.ref_to_type(holder, e, fqn, "type_ref")
+            return
+        if e.type == "member_access_expression":
+            obj = e.child_by_field_name("expression")
+            nm = e.child_by_field_name("name")
+            if obj is None or nm is None or nm.type != "identifier":
+                return
+            name = _t(src, nm)
+            ty = None
+            if obj.type in ("this_expression", "this", "base_expression", "base"):
+                ty = self.chain[-1].fqn if self.chain else None
+                if ty is not None and obj.type.startswith("base"):
+                    sup = [x for x in self.supers(self.ctx.types[ty]) if self.ctx.types[x].kind != "interface"]
+                    ty = sup[0] if len(sup) == 1 else None
+            elif obj.type in ("identifier", "generic_name", "member_access_expression") and (obj.type != "identifier" or not env.lookup(_t(src, obj))[0]):
+                ty = self.as_type(obj, env)
+                if ty is None:
+                    ty = self.type_of(obj, env)
+            else:
+                ty = self.type_of(obj, env)
+            if ty is None or ty not in self.ctx.types or self.find_field(ty, name) or name in self.ctx.types[ty].fields:
+                return
+            cands = self.collect_methods(ty, name)
+            if cands:
+                self.ref_group(cands, holder, nm)
+
+    def ref_group(self, cands: list, holder: str, node: Node) -> None:
+        targets = {(m.owner, m.line, m.rel) for m in cands}
+        if len(targets) == 1:
+            rel, qual, line = self.method_target(cands[0])
+            self.ref_out(holder, node, rel, qual, line, "value_ref")
+        else:
+            self.ctx.graph.ref_miss(False)       # an overloaded group: the delegate type picks one; left unresolved
+
+    def ref_hooks(self, n: Node, env: "_Scope", caller: str) -> None:
+        """Reference positions inside code the call walk visits. Reads only; never changes the scope or the walk."""
+        t = n.type
+        if t == "variable_declaration":
+            ty = n.child_by_field_name("type")
+            if ty is not None and ty.type != "implicit_type":
+                self.ref_walk(ty, env, caller)
+            for d in n.children:
+                if d.type == "variable_declarator":
+                    after_eq = False
+                    for c in d.children:
+                        if c.type == "equals_value_clause" and c.named_children:   # older grammars wrap the value
+                            self.ref_value(c.named_children[0], env, caller)
+                        elif c.type == "=":
+                            after_eq = True
+                        elif after_eq and c.is_named:
+                            self.ref_value(c, env, caller)
+                            after_eq = False
+        elif t in ("cast_expression", "typeof_expression", "default_expression", "sizeof_expression", "array_creation_expression",
+                   "stackalloc_expression", "catch_declaration", "foreach_statement", "declaration_expression"):
+            ty = n.child_by_field_name("type")
+            if ty is not None and ty.type != "implicit_type":
+                self.ref_walk(ty, env, caller)
+        elif t == "as_expression" or (t == "binary_expression" and any(c.type == "as" for c in n.children)):
+            ty = n.child_by_field_name("right") or (n.named_children[-1] if n.named_children else None)
+            if ty is not None:
+                self.ref_walk(ty, env, caller)
+        elif t == "is_expression":
+            ty = n.child_by_field_name("right")
+            if ty is not None:
+                self.ref_walk(ty, env, caller)
+        elif t == "is_pattern_expression":
+            self.ref_pattern(n.child_by_field_name("pattern"), env, caller)
+        elif t in ("switch_expression_arm", "case_pattern_switch_label"):
+            pat = n.child_by_field_name("pattern") or next((c for c in n.named_children if c.type.endswith("pattern")), None)
+            self.ref_pattern(pat, env, caller)
+        elif t == "case_switch_label":
+            for c in n.named_children:
+                self.ref_pattern(c, env, caller)
+        elif t == "type_argument_list":
+            self.ref_walk(n, env, caller)
+        elif t == "parameter" and n.parent is not None and n.parent.type == "parameter_list" and n.parent.parent is not None \
+                and n.parent.parent.type in ("lambda_expression", "anonymous_method_expression"):
+            self.ref_walk(n.child_by_field_name("type"), env, caller)
+        elif t == "attribute_list":
+            self.ref_walk(n, env, caller)
+        elif t == "member_access_expression":
+            obj = n.child_by_field_name("expression")
+            if obj is not None and obj.type in ("identifier", "generic_name", "member_access_expression") \
+                    and (obj.type != "identifier" or not env.lookup(_t(self.src, obj))[0]):
+                fqn = self.as_type(obj, env)
+                if fqn is not None:
+                    self.ref_to_type(caller, self._ident(obj), fqn, "type_ref")
+        elif t == "argument":
+            e = n.named_children[-1] if n.named_children else None
+            self.ref_value(e, env, caller)
+        elif t == "assignment_expression":
+            self.ref_value(n.child_by_field_name("right"), env, caller)
+        elif t in ("return_statement", "arrow_expression_clause", "yield_statement"):
+            self.ref_value(n.named_children[0] if n.named_children else None, env, caller)
+        elif t == "conditional_expression":
+            self.ref_value(n.child_by_field_name("consequence"), env, caller)
+            self.ref_value(n.child_by_field_name("alternative"), env, caller)
+        elif t == "initializer_expression":
+            for c in n.named_children:
+                self.ref_value(c, env, caller)
+
     # ---------- walk ----------
     def visit_type(self, node: Node, ns: str) -> None:
         nm = node.child_by_field_name("name")
@@ -1091,8 +1425,26 @@ class _Walker:
         t = self.ctx.types.get(fqn)
         if t is None:
             return None
-        self.chain.append(t)
         env = _Scope(None)
+        holder = self.type_qual(t)
+        for c in node.children:          # attributes on a type are outside its body: its members are not in scope there
+            if c.type == "attribute_list":
+                self.ref_walk(c, env, holder)
+        self.chain.append(t)
+        self.skip_hier = True            # its bases resolve before its own hierarchy is known
+        for c in node.children:
+            if c.type == "base_list":
+                for b in c.named_children:
+                    if b.type == "primary_constructor_base_type":
+                        if b.named_children:
+                            self.ref_walk(b.named_children[0], env, holder, "inherits")
+                        self.refs_only(b.child_by_field_name("arguments") or next((x for x in b.children if x.type == "argument_list"), None), env, holder)
+                    else:
+                        self.ref_walk(b, env, holder, "inherits")
+        self.skip_hier = False
+        for c in node.children:
+            if c.type in ("type_parameter_list", "type_parameter_constraints_clause", "parameter_list"):
+                self.ref_walk(c, env, holder)
         body = node.child_by_field_name("body")
         for m in (_flat(self.src, body) if body is not None else []):
             self.visit_member(m, t, env)
@@ -1118,6 +1470,7 @@ class _Walker:
                         tp.add(_t(src, pn))
             self.tp_stack.append(tp)
             self.bind_params(m.child_by_field_name("parameters"), inner)
+            self.ref_signature(m, inner, f"{qname}.{name}")
             for c in m.children:
                 if c.type in ("block", "arrow_expression_clause"):
                     self.visit(c, inner, f"{qname}.{name}")
@@ -1125,11 +1478,26 @@ class _Walker:
         elif mt == "property_declaration" or mt == "indexer_declaration":
             nm = m.child_by_field_name("name")
             name = _t(src, nm) if nm is not None else "this"
+            self.ref_signature(m, env, f"{qname}.{name}")
             for c in m.children:
                 if c.is_named and c.type not in ("modifier", "attribute_list", "parameter_list") and c.start_byte != (nm.start_byte if nm is not None else -1) and c.type not in ("identifier", "predefined_type", "generic_name", "qualified_name", "nullable_type", "array_type"):
                     self.visit(c, env.child(), f"{qname}.{name}")
         elif mt == "field_declaration":
+            for c in m.children:
+                if c.type == "attribute_list":
+                    self.ref_walk(c, env, f"{qname}.<field>")
             self.visit(m, env.child(), f"{qname}.<field>")
+        elif mt in ("event_field_declaration", "event_declaration", "delegate_declaration", "enum_member_declaration"):
+            # never walked by the call graph: signatures, attributes and initializers for references only
+            nm = m.child_by_field_name("name")
+            holder = f"{qname}.{_t(src, nm)}" if nm is not None else f"{qname}.<field>"
+            self.ref_signature(m, env, holder)
+            for c in m.children:
+                if c.type == "variable_declaration":
+                    self.ref_walk(c.child_by_field_name("type"), env, holder)
+                    self.refs_only(c, env, holder)
+                elif c.type in ("accessor_list", "equals_value_clause"):
+                    self.refs_only(c, env, holder)
 
     def bind_params(self, pl: Node | None, env: "_Scope") -> None:
         for p in (pl.named_children if pl is not None else []):
@@ -1141,6 +1509,7 @@ class _Walker:
     def visit(self, n: Node, env: "_Scope", caller: str) -> None:
         t = n.type
         src = self.src
+        self.ref_hooks(n, env, caller)
         if t in ("block", "for_statement", "foreach_statement", "using_statement", "switch_section", "catch_clause", "lambda_expression", "anonymous_method_expression", "switch_expression_arm"):
             env = env.child()
         if t == "block":
@@ -1152,6 +1521,7 @@ class _Walker:
         if t == "local_function_statement":
             inner = env.child()
             self.bind_params(n.child_by_field_name("parameters"), inner)
+            self.ref_signature(n, inner, caller)
             for c in n.children:
                 if c.type in ("block", "arrow_expression_clause"):
                     self.visit(c, inner, caller)

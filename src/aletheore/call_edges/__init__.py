@@ -14,9 +14,9 @@ from __future__ import annotations
 
 import importlib
 
-from .model import CallEdge, CallGraph
+from .model import REF_KINDS, CallEdge, CallGraph, RefEdge
 
-__all__ = ["CallEdge", "CallGraph", "build_call_graph"]
+__all__ = ["REF_KINDS", "CallEdge", "CallGraph", "RefEdge", "build_call_graph"]
 
 
 def build_call_graph(repo_path, languages=None, csharp_defines=(), ignored_paths=None) -> CallGraph:
@@ -56,6 +56,7 @@ def _build(repo_path, languages, csharp_defines) -> CallGraph:
             continue
         # One language failing (a parser bug, a file nested too deeply) must not drop the edges of the others.
         before = (graph.call_sites, len(graph.edges), graph.external, graph.unresolved)
+        ref_before = (graph.ref_sites, len(graph.refs), graph.ref_external, graph.ref_unresolved)
         try:
             module = importlib.import_module(f".{module_name}", __package__)
             extract = getattr(module, function_name)
@@ -71,5 +72,11 @@ def _build(repo_path, languages, csharp_defines) -> CallGraph:
             "edges": len(graph.edges) - before[1],
             "external": graph.external - before[2],
             "unresolved": graph.unresolved - before[3],
+        }
+        graph.refs_by_language[language] = {
+            "sites": graph.ref_sites - ref_before[0],
+            "refs": len(graph.refs) - ref_before[1],
+            "external": graph.ref_external - ref_before[2],
+            "unresolved": graph.ref_unresolved - ref_before[3],
         }
     return graph

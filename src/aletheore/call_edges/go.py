@@ -10,9 +10,14 @@ from pathlib import Path, PurePosixPath
 from tree_sitter import Node, Parser
 
 from ..scanner import graph as _g
-from .model import CallEdge, CallGraph, source_files
+from .model import CallEdge, CallGraph, RefEdge, source_files
 
 _PARSER = Parser(_g.GO_LANGUAGE)
+_BUILTIN_TYPES = {"any", "bool", "byte", "comparable", "complex64", "complex128", "error", "float32", "float64", "int", "int8",
+                  "int16", "int32", "int64", "rune", "string", "uint", "uint8", "uint16", "uint32", "uint64", "uintptr"}
+_LT = "\x00T"   # scope key prefix for a block-local type or a type parameter; never read by the call resolution
+_NAME_PARENTS = ("parameter_declaration", "variadic_parameter_declaration", "type_parameter_declaration", "const_spec",
+                 "var_spec", "field_declaration", "method_elem", "function_declaration", "type_spec", "type_alias")
 _BUILTIN_FUNCS = {"append", "cap", "clear", "close", "complex", "copy", "delete", "imag", "len", "make", "max", "min", "new", "panic", "print", "println", "real", "recover"}
 
 
@@ -42,6 +47,7 @@ class _Pkg:
     methods: dict[tuple[str, str], list] = field(default_factory=dict)
     vars: dict[str, tuple] = field(default_factory=dict)        # name -> (file, type_node|None, value_node|None)
     dup_types: set[str] = field(default_factory=set)
+    type_defs: dict[str, list] = field(default_factory=dict)    # name -> [_Type], every declaration (build-tag variants)
 
 
 @dataclass
@@ -51,6 +57,81 @@ class _File:
     root: Node
     pkg: _Pkg
     imports: dict[str, tuple | None] = field(default_factory=dict)   # alias -> package key (None = outside repo)
+    default_build: bool = True      # in the default linux/amd64 build with no extra tags (references only)
+
+
+_GOOS = {"aix", "android", "darwin", "dragonfly", "freebsd", "hurd", "illumos", "ios", "js", "linux", "nacl", "netbsd",
+         "openbsd", "plan9", "solaris", "wasip1", "windows", "zos"}
+_GOARCH = {"386", "amd64", "amd64p32", "arm", "arm64", "arm64be", "armbe", "loong64", "mips", "mips64", "mips64le",
+           "mips64p32", "mips64p32le", "mipsle", "ppc", "ppc64", "ppc64le", "riscv", "riscv64", "s390", "s390x", "sparc",
+           "sparc64", "wasm"}
+_BUILD_ON = {"linux", "amd64", "unix", "gc", "cgo"}
+
+
+def _default_build(fname: str, head: str) -> bool:
+    """Whether a file is in the default build (linux/amd64, no extra tags), from its name suffix and `//go:build` line.
+    Only used to pick one of several build-tag variants of a name for a reference; the call graph does not read it."""
+    parts = fname[:-3].split("_")
+    if parts and parts[-1] == "test":
+        parts = parts[:-1]
+    if len(parts) >= 3 and parts[-2] in _GOOS and parts[-1] in _GOARCH:
+        if parts[-2] != "linux" or parts[-1] != "amd64":
+            return False
+    elif len(parts) >= 2 and (parts[-1] in _GOOS or parts[-1] in _GOARCH) and parts[-1] not in ("linux", "amd64"):
+        return False
+    m = re.search(r"^//go:build\s+(.+)$", head, re.M)
+    if not m:
+        return True
+    expr = m.group(1).strip()
+    if not re.fullmatch(r"[\w.!&|() \t]+", expr):
+        return True
+    value = _eval_build_expr(re.findall(r"[\w.]+|&&|\|\||[!()]", expr))
+    return True if value is None else value
+
+
+def _eval_build_expr(tokens: list[str]) -> bool | None:
+    """Evaluate a `//go:build` expression (`a && !(b || c)`) for the default build; None when it does not parse."""
+    pos = 0
+
+    def atom() -> bool:
+        nonlocal pos
+        if pos >= len(tokens):
+            raise ValueError
+        t = tokens[pos]
+        pos += 1
+        if t == "!":
+            return not atom()
+        if t == "(":
+            v = disj()
+            if pos >= len(tokens) or tokens[pos] != ")":
+                raise ValueError
+            pos += 1
+            return v
+        if t in ("&&", "||", ")"):
+            raise ValueError
+        return t in _BUILD_ON or t.startswith("go1")
+
+    def conj() -> bool:
+        nonlocal pos
+        v = atom()
+        while pos < len(tokens) and tokens[pos] == "&&":
+            pos += 1
+            v = atom() and v
+        return v
+
+    def disj() -> bool:
+        nonlocal pos
+        v = conj()
+        while pos < len(tokens) and tokens[pos] == "||":
+            pos += 1
+            v = conj() or v
+        return v
+
+    try:
+        v = disj()
+    except (ValueError, RecursionError):
+        return None
+    return v if pos == len(tokens) else None
 
 
 def _go_files(repo: Path) -> list[Path]:
@@ -100,7 +181,7 @@ def extract_go(repo: Path, graph: CallGraph) -> None:
         dir_pkgs.setdefault(d, {})
         if not name.endswith("_test"):
             dir_pkgs[d][name] = dir_pkgs[d].get(name, 0) + 1
-        files.append(_File(rel, src, root, pkg))
+        files.append(_File(rel, src, root, pkg, default_build=_default_build(path.name, head)))
 
     def dir_of_import(path: str) -> str | None:
         for modpath, moddir in mods:
@@ -233,6 +314,7 @@ def _index_type(f: _File, spec: Node) -> None:
     if name in f.pkg.types:
         f.pkg.dup_types.add(name)
     f.pkg.types[name] = td
+    f.pkg.type_defs.setdefault(name, []).append((td, f.default_build))
 
 
 def _index_pkg_level(f: _File) -> None:
@@ -272,6 +354,18 @@ def _walk(f: _File, ctx: _Ctx) -> None:
             W.function(node, f"{tname}.{nm}" if tname else nm, tname)
         elif node.type == "var_declaration":
             W.visit(node, _Scope(None), "<package>")
+        elif node.type == "type_declaration":
+            for spec in node.named_children:
+                nm = spec.child_by_field_name("name")
+                if spec.type in ("type_spec", "type_alias") and nm is not None:
+                    env = _Scope(None)
+                    W.bind_type_params(spec.child_by_field_name("type_parameters"), env)
+                    W.ref_walk(spec.child_by_field_name("type_parameters"), env, _t(f.src, nm))
+                    W.ref_walk(spec.child_by_field_name("type"), env, _t(f.src, nm))
+        elif node.type == "const_declaration":
+            for spec in node.named_children:
+                if spec.type == "const_spec":
+                    W.ref_walk(spec.child_by_field_name("type"), _Scope(None), "<package>")
 
 
 class _Walker:
@@ -413,6 +507,10 @@ class _Walker:
     # ---------- function walk (lexical scopes, in source order) ----------
     def function(self, node: Node, qual: str, recv_type: str | None) -> None:
         env = _Scope(None)
+        self.bind_type_params(node.child_by_field_name("type_parameters"), env)
+        self.bind_receiver_type_params(node.child_by_field_name("receiver"), env)
+        for key in ("type_parameters", "receiver", "parameters", "result"):
+            self.ref_walk(node.child_by_field_name(key), env, qual)
         for key in ("receiver", "parameters"):
             self.bind_params(node.child_by_field_name(key), env)
         res = node.child_by_field_name("result")
@@ -434,7 +532,21 @@ class _Walker:
     def visit(self, n: Node, env: "_Scope", qual: str) -> None:
         t = n.type
         src = self.src
+        if t in ("type_identifier", "qualified_type"):
+            self.ref_type(n, env, qual)
+            return
+        if t == "identifier":
+            self.ref_ident(n, env, qual)
+        elif t == "selector_expression":
+            self.ref_selector(n, env, qual)
+        elif t == "type_declaration":
+            for spec in n.named_children:      # a block-local type hides a package type of the same name
+                nm = spec.child_by_field_name("name")
+                if nm is not None:
+                    env.vars[_LT + _t(src, nm)] = True
         if t == "func_literal":
+            for key in ("parameters", "result"):
+                self.ref_walk(n.child_by_field_name(key), env, qual)
             inner = env.child()
             self.bind_params(n.child_by_field_name("parameters"), inner)
             r = n.child_by_field_name("result")
@@ -480,6 +592,7 @@ class _Walker:
                 self.visit(val, env, qual)
             names = n.children_by_field_name("name")
             ty_node = n.child_by_field_name("type")
+            self.ref_walk(ty_node, env, qual)
             vals = list(val.named_children) if val is not None else []
             for i, nm in enumerate(names):
                 ty = None
@@ -672,6 +785,239 @@ class _Walker:
                 n = _t(self.src, op)
                 return not env.lookup(n)[0] and n in self.f.imports and self.f.imports[n] is None
         return False
+
+    # ---------- references (kept off the call graph: they only read the scope and write graph.refs) ----------
+    def bind_type_params(self, tpl: Node | None, env: "_Scope") -> None:
+        for d in (tpl.named_children if tpl is not None else []):
+            if d.type == "type_parameter_declaration":
+                for nm in d.children_by_field_name("name"):
+                    env.vars[_LT + _t(self.src, nm)] = True
+
+    def bind_receiver_type_params(self, recv: Node | None, env: "_Scope") -> None:
+        """`func (s *S[K, V]) M()` declares K and V in the receiver's type arguments."""
+        for p in (recv.named_children if recv is not None else []):
+            t = p.child_by_field_name("type")
+            while t is not None and t.type in ("pointer_type", "parenthesized_type") and t.named_children:
+                t = t.named_children[0]
+            args = t.child_by_field_name("type_arguments") if t is not None and t.type == "generic_type" else None
+            for el in (args.named_children if args is not None else []):
+                for c in ([el] if el.type == "type_identifier" else el.named_children):
+                    if c.type == "type_identifier":
+                        env.vars[_LT + _t(self.src, c)] = True
+
+    def ref_walk(self, n: Node | None, env: "_Scope", holder: str) -> None:
+        """References in a part of the tree the call walk does not visit: signatures and type declarations."""
+        if n is None:
+            return
+        if n.type in ("type_identifier", "qualified_type"):
+            self.ref_type(n, env, holder)
+            return
+        for c in n.children:
+            self.ref_walk(c, env, holder)
+
+    def ref_emit(self, holder: str, node: Node, rel: str, qual: str, line: int, kind: str) -> None:
+        self.ctx.graph.ref(RefEdge(self.f.rel, holder, node.start_point[0] + 1, rel, qual, kind, "resolved", line,
+                                   node.start_point[1]))
+
+    @staticmethod
+    def ref_type_def(pkg: _Pkg, name: str):
+        """The declaration a reference to type `name` means: the only one, or the only one in the default build when
+        build-tag variants declare it more than once."""
+        if name not in pkg.dup_types:
+            return pkg.types.get(name)
+        ok = [td for td, default in pkg.type_defs.get(name, ()) if default]
+        return ok[0] if len(ok) == 1 else None
+
+    @staticmethod
+    def ref_func_def(defs):
+        """(rel, line) of the function a value reference means, by the same rule."""
+        if len(defs) == 1:
+            return defs[0][0], defs[0][1]
+        ok = [d for d in defs if d[3].default_build]
+        return (ok[0][0], ok[0][1]) if len(ok) == 1 else None
+
+    @staticmethod
+    def type_line(td: _Type) -> int:
+        nm = td.node.child_by_field_name("name")
+        return (nm if nm is not None else td.node).start_point[0] + 1
+
+    @staticmethod
+    def embed_kind(n: Node) -> str:
+        """"inherits" for a type embedded in a struct (`struct{ Base; *pkg.Other }`) or in an interface."""
+        cur = n
+        while cur.parent is not None and cur.parent.type in ("pointer_type", "generic_type") and \
+                cur.parent.named_children and cur.parent.named_children[0] == cur:
+            cur = cur.parent
+        p = cur.parent
+        if p is not None and p.type == "field_declaration" and not p.children_by_field_name("name"):
+            return "inherits"
+        if p is not None and p.type == "type_elem" and len(p.named_children) == 1 and \
+                p.parent is not None and p.parent.type == "interface_type":
+            return "inherits"
+        return "type_ref"
+
+    def ref_type(self, n: Node, env: "_Scope", holder: str) -> None:
+        graph = self.ctx.graph
+        p = n.parent
+        if n.type == "type_identifier":
+            if p is not None and p.type in ("type_spec", "type_alias") and p.child_by_field_name("name") == n:
+                return          # the definition itself
+            name = _t(self.src, n)
+            if env.lookup(_LT + name)[0]:
+                return          # a type parameter or a block-local type: not a package definition
+            pkg = self.f.pkg
+            td = self.ref_type_def(pkg, name)
+            if td is not None:
+                self.ref_emit(holder, n, td.rel, name, self.type_line(td), self.embed_kind(n))
+            elif name in _BUILTIN_TYPES and name not in pkg.types:
+                graph.ref_miss(True)
+            elif name in pkg.funcs:
+                return          # an explicit generic call `F[int](x)` the grammar reads as a conversion: not a reference
+            else:
+                graph.ref_miss(False)
+            return
+        # qualified_type: pkg.Name
+        alias_node, name_node = n.child_by_field_name("package"), n.child_by_field_name("name")
+        if alias_node is None or name_node is None:
+            return
+        alias = _t(self.src, alias_node)
+        if alias not in self.f.imports:
+            graph.ref_miss(False)
+            return
+        key = self.f.imports[alias]
+        pkg = self.pkgs.get(key) if key else None
+        if pkg is None:
+            graph.ref_miss(True)
+            return
+        name = _t(self.src, name_node)
+        td = self.ref_type_def(pkg, name)
+        if td is not None:
+            self.ref_emit(holder, name_node, td.rel, name, self.type_line(td), self.embed_kind(n))
+        else:
+            graph.ref_miss(False)
+
+    @staticmethod
+    def is_callee(n: Node) -> bool:
+        cur = n
+        while cur.parent is not None:
+            p = cur.parent
+            if p.type == "parenthesized_expression" or (p.type in ("index_expression", "generic_type") and
+                                                        p.named_children and p.named_children[0] == cur):
+                cur = p
+                continue
+            return p.type == "call_expression" and p.child_by_field_name("function") == cur
+        return False
+
+    def ref_ident(self, n: Node, env: "_Scope", holder: str) -> None:
+        """A free name in an expression: a package function used as a value, or a type named in value position
+        (a conversion `T(x)`, the receiver of a method expression `T.M`, a type argument)."""
+        p = n.parent
+        if p is None:
+            return
+        if p.type in _NAME_PARENTS and n in p.children_by_field_name("name"):
+            return
+        if p.type == "literal_element" and p.parent is not None and p.parent.type == "keyed_element" and \
+                p.parent.named_children and p.parent.named_children[0] == p:
+            return              # a struct literal's field name
+        name = _t(self.src, n)
+        if env.lookup(name)[0] or env.lookup(_LT + name)[0]:
+            return
+        pkg = self.f.pkg
+        defs = pkg.funcs.get(name)
+        if defs:
+            if self.is_callee(n):
+                return          # a call: the call graph has it
+            d = self.ref_func_def(defs)
+            if d is not None:
+                self.ref_emit(holder, n, d[0], name, d[1], "value_ref")
+            else:
+                self.ctx.graph.ref_miss(False)
+            return
+        if name in pkg.types and name not in self.f.imports:
+            td = self.ref_type_def(pkg, name)
+            if td is None:
+                self.ctx.graph.ref_miss(False)
+            else:
+                self.ref_emit(holder, n, td.rel, name, self.type_line(td), "type_ref")
+
+    def ref_selector(self, n: Node, env: "_Scope", holder: str) -> None:
+        """`pkg.F` or `pkg.T` from an imported package, a method expression `T.M` / `(*T).M`, or a method value `x.M`."""
+        operand, fld = n.child_by_field_name("operand"), n.child_by_field_name("field")
+        if operand is None or fld is None:
+            return
+        src, graph = self.src, self.ctx.graph
+        name = _t(src, fld)
+        callee = self.is_callee(n)
+        if operand.type == "identifier" and not env.lookup(_t(src, operand))[0] and _t(src, operand) in self.f.imports \
+                and self.f.pkg.vars.get(_t(src, operand)) is None:
+            key = self.f.imports[_t(src, operand)]
+            pkg = self.pkgs.get(key) if key else None
+            if pkg is None:
+                if not callee:
+                    graph.ref_miss(True)
+                return
+            defs = pkg.funcs.get(name)
+            if defs:
+                if callee:
+                    return
+                d = self.ref_func_def(defs)
+                if d is not None:
+                    self.ref_emit(holder, fld, d[0], name, d[1], "value_ref")
+                else:
+                    graph.ref_miss(False)
+                return
+            if name in pkg.types:
+                td = self.ref_type_def(pkg, name)
+                if td is None:
+                    graph.ref_miss(False)
+                else:
+                    self.ref_emit(holder, fld, td.rel, name, self.type_line(td), "type_ref")
+            return
+        if callee:
+            return              # a method call: the call graph has it (or left it unresolved)
+        recv = self.type_operand(operand, env)
+        if recv is None:
+            recv = self.type_of(operand, env)
+        if recv is None:
+            return
+        m = self.lookup_member(recv, name)
+        if m and m[0] == "method":
+            self.ref_emit(holder, fld, m[1], m[3], m[2], "value_ref")
+
+    def type_operand(self, operand: Node, env: "_Scope"):
+        """The type named by a method expression's operand: `T`, `pkg.T`, `(*T)`, `(*pkg.T)`."""
+        while operand is not None and (operand.type == "parenthesized_expression" or
+                                       (operand.type == "unary_expression" and operand.child_by_field_name("operator") is not None
+                                        and _t(self.src, operand.child_by_field_name("operator")) == "*")):
+            operand = operand.named_children[0] if operand.type == "parenthesized_expression" and operand.named_children \
+                else operand.child_by_field_name("operand") if operand.type == "unary_expression" else None
+        if operand is None:
+            return None
+        src = self.src
+        if operand.type == "identifier":
+            name = _t(src, operand)
+            if env.lookup(name)[0] or env.lookup(_LT + name)[0] or name in self.f.pkg.vars:
+                return None
+            if name in self.f.pkg.types:
+                return self.resolve_type_name(self.f, name)
+            return None
+        if operand.type == "selector_expression":
+            op = operand.child_by_field_name("operand")
+            if op is not None and op.type == "identifier" and not env.lookup(_t(src, op))[0] and _t(src, op) in self.f.imports:
+                key = self.f.imports[_t(src, op)]
+                pkg = self.pkgs.get(key) if key else None
+                nm = _t(src, operand.child_by_field_name("field"))
+                if pkg is not None and nm in pkg.types and nm not in pkg.dup_types:
+                    return ("T", key, nm)
+        return None
+
+    def resolve_type_name(self, f: _File, name: str):
+        if name in f.pkg.dup_types:
+            return None
+        td = f.pkg.types[name]
+        if td.kind == "alias" and td.alias_of is not None:
+            return self.resolve_type(td.alias_of, self._file_of(td))
+        return ("T", f.pkg.key, name)
 
     # ---------- emit ----------
     def one_call(self, call: Node, qual: str, env: "_Scope", graph: CallGraph) -> None:

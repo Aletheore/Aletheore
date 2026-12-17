@@ -35,6 +35,29 @@ def call_edges_for(evidence: dict, repo_path: Path, target_paths: list[str]) -> 
         store.close()
 
 
+def ref_edges_for(evidence: dict, repo_path: Path, target_paths: list[str]) -> list[dict] | None:
+    """The reference edges (inherits, type_ref, value_ref) into `target_paths`, or None when the index cannot answer for
+    this very scan. References live only in the index; `air.json` has none, so None means "not known", never "none"."""
+    if os.environ.get("ALETHEORE_NO_CODE_GRAPH_READS"):
+        return None
+    try:
+        store = SQLiteCodeGraphStore(default_code_graph_path(repo_path), read_only=True)
+    except CodeGraphUnavailable:
+        return None
+    try:
+        with store.snapshot():
+            meta = store.meta()
+            if meta is None or not evidence.get("scanned_at") or meta.scanned_at != evidence["scanned_at"]:
+                return None
+            if not store.ref_summary():
+                return None   # written before references were stored
+            return store.ref_edges_into_files(sorted(set(target_paths)))
+    except Exception:  # noqa: BLE001 - an unreadable index means: no references, as before
+        return None
+    finally:
+        store.close()
+
+
 def evidence_on_index(evidence: dict, repo_path: Path, calls: bool = False, sections: bool = False) -> dict:
     """The evidence with every module's `imports` and `imported_by` (and the dependency graph's edges) read from the index,
     when the index was written by this very scan. Otherwise the evidence itself, untouched. Commands that walk imports

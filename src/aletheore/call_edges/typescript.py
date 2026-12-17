@@ -11,7 +11,7 @@ from pathlib import Path
 from tree_sitter import Node, Parser
 
 from ..scanner import graph as _g
-from .model import CallEdge, CallGraph, source_files
+from .model import CallEdge, CallGraph, RefEdge, source_files
 
 _LANG = {
     ".ts": _g.TS_LANGUAGE, ".mts": _g.TS_LANGUAGE, ".cts": _g.TS_LANGUAGE, ".tsx": _g.TSX_LANGUAGE,
@@ -26,6 +26,15 @@ _ARR_KEEP = {"filter", "slice", "sort", "reverse", "concat", "toSorted", "toReve
 _ARR_ONE = {"find", "at", "pop", "shift", "findLast"}
 _ARR_CALLBACK = {"forEach", "map", "filter", "find", "findLast", "some", "every", "flatMap", "findIndex", "sort", "toSorted"}
 _ARR_TYPES = {"Array", "ReadonlyArray", "Set", "ReadonlySet", "Iterable"}
+_REF_NODES = {"identifier", "shorthand_property_identifier", "member_expression", "type_identifier", "nested_type_identifier"}
+_REF_TYPE_DECL = {"interface_declaration", "type_alias_declaration", "class_declaration", "abstract_class_declaration", "class",
+                  "type_parameter", "enum_declaration"}
+# An identifier under one of these declares, imports or labels a name; it does not refer to a definition.
+_REF_ID_SKIP_PARENTS = {"import_specifier", "import_clause", "namespace_import", "named_imports", "export_specifier",
+                        "import_require_clause", "namespace_export", "labeled_statement", "break_statement",
+                        "continue_statement", "pair_pattern", "object_pattern", "array_pattern", "rest_pattern",
+                        "update_expression", "nested_identifier", "type_predicate",
+                        "jsx_namespace_name", "formal_parameters"}
 
 
 def _t(src: bytes, n: Node) -> str:
@@ -64,6 +73,10 @@ class _File:
     exports: dict[str, tuple] = field(default_factory=dict)     # exported -> ("local", name) | ("re", rel, name) | ("ns", rel)
     stars: list[str] = field(default_factory=list)
     default_local: str | None = None
+    # Read by reference edges only, never by call resolution: non-object type aliases and enums (name -> (line, is_enum)),
+    # and the exports that name them.
+    types: dict[str, tuple] = field(default_factory=dict)
+    type_exports: dict[str, str] = field(default_factory=dict)
 
 
 def _ts_files(repo: Path) -> list[Path]:
@@ -326,6 +339,16 @@ def _index_decl(f: _File, decl: Node, exported: bool, is_default: bool) -> None:
             f.classes[cls.name] = cls
             if exported:
                 f.exports[cls.name] = ("local", cls.name)
+        elif nm is not None:
+            f.types.setdefault(_t(src, nm), (nm.start_point[0] + 1, False))
+            if exported:
+                f.type_exports["default" if is_default else _t(src, nm)] = _t(src, nm)
+    elif t == "enum_declaration":
+        nm = decl.child_by_field_name("name")
+        if nm is not None:
+            f.types.setdefault(_t(src, nm), (nm.start_point[0] + 1, True))
+            if exported:
+                f.type_exports["default" if is_default else _t(src, nm)] = _t(src, nm)
     elif t in ("lexical_declaration", "variable_declaration"):
         for vd in decl.children:
             if vd.type != "variable_declarator":
@@ -460,10 +483,13 @@ class _Scope:
 
 
 class _Walker:
+    ref_mode = None     # "type" | "value" while resolving a reference: type aliases and enums become visible
+
     def __init__(self, f: _File, ctx: _Ctx):
         self.f = f
         self.src = f.src
         self.ctx = ctx
+        self.ref_seen: set = set()
 
     # ---------- symbol lookup ----------
     def export_lookup(self, rel: str, name: str, depth: int = 0):
@@ -472,6 +498,8 @@ class _Walker:
         if f is None or depth > 6:
             return None
         spec = f.exports.get(name)
+        if spec is None and self.ref_mode and name in f.type_exports:
+            spec = ("local", f.type_exports[name])
         if spec is None and name == "default" and f.default_local:
             spec = ("local", f.default_local)
         if spec is not None:
@@ -495,8 +523,13 @@ class _Walker:
             return ("func", rel, name)
         if name in f.classes:
             return ("class", rel, name)
+        mode = self.ref_mode
+        if mode == "type" and name in f.types:
+            return ("type", rel, name)
         if name in f.vars:
             return ("var", rel, name)
+        if mode == "value" and name in f.types and f.types[name][1]:
+            return ("type", rel, name)
         b = f.bindings.get(name)
         if b is None:
             return None
@@ -712,6 +745,347 @@ class _Walker:
         found = [r for r in (self.export_lookup(rel, name) for rel in hit[1]) if r is not None]
         return found[0] if len({tuple(x) for x in found}) == 1 else None
 
+    # ---------- references ----------
+    # A reference names an in-repo function, class, interface, type alias or enum without calling it here. Every
+    # reference position goes through ref_node once (ref_seen), whether visit() reaches it or ref_walk() does for the
+    # parts visit() never enters (annotations, parameters, decorators, signatures). Neither adds a call edge.
+    def ref_lookup(self, name: str, mode: str, rel: str | None = None):
+        self.ref_mode = mode
+        try:
+            return self.module_lookup(rel or self.f.rel, name)
+        finally:
+            self.ref_mode = None
+
+    def ref_export(self, rel: str, name: str, mode: str):
+        self.ref_mode = mode
+        try:
+            return self.export_lookup(rel, name)
+        finally:
+            self.ref_mode = None
+
+    def ref_target(self, hit, mode: str):
+        """A lookup hit -> (rel, qual, line) of a definition, or None (a variable, a namespace, or the wrong kind)."""
+        if not hit:
+            return None
+        f = self.ctx.files.get(hit[1]) if hit[0] != "ns" else None
+        if f is None:
+            return None
+        if hit[0] == "func":
+            return None if mode == "type" else (hit[1], hit[2], f.funcs[hit[2]][0])
+        if hit[0] == "class":
+            c = f.classes.get(hit[2])
+            if c is None or (mode == "value" and c.interface):
+                return None        # an interface or object type is not a value
+            return (hit[1], hit[2], c.line)
+        if hit[0] == "type":
+            return (hit[1], hit[2], f.types[hit[2]][0])
+        return None
+
+    def ref_emit(self, holder: str, node: Node, target, kind: str) -> None:
+        self.ctx.graph.ref(RefEdge(self.f.rel, holder, node.start_point[0] + 1, target[0], target[1], kind, "resolved",
+                                   target[2], node.start_point[1]))
+
+    def ref_miss_name(self, name: str) -> None:
+        """A free name that named no definition: an import from outside the repo or a global is external; an import
+        from a repo file that does not export it is unresolved. A module variable or namespace is not counted."""
+        b = self.f.bindings.get(name)
+        if b is not None and b[0] == "sym":
+            self.ctx.graph.ref_miss(False)
+        elif b is None or b[0] == "ext":
+            self.ctx.graph.ref_miss(True)
+
+    def ref_owner_name(self, n: Node) -> str | None:
+        """Name of the class or interface whose heritage clause holds n."""
+        cur = n.parent
+        while cur is not None:
+            if cur.type in ("class_declaration", "abstract_class_declaration", "class", "interface_declaration"):
+                nm = cur.child_by_field_name("name")
+                return _t(self.src, nm) if nm is not None else None
+            cur = cur.parent
+        return None
+
+    def heritage_kind(self, n: Node):
+        """"inherits" when n is the class or interface named directly by an extends/implements clause."""
+        p = n.parent
+        if p is not None and p.type == "generic_type" and p.child_by_field_name("name") == n:
+            n, p = p, p.parent
+        if p is None:
+            return None
+        if p.type == "extends_clause" and p.child_by_field_name("value") == n:
+            return "inherits"
+        if p.type in ("implements_clause", "extends_type_clause"):
+            return "inherits"
+        return None
+
+    def is_type_param(self, n: Node, name: str) -> bool:
+        cur, child = n.parent, n
+        while cur is not None:
+            tp = cur.child_by_field_name("type_parameters")
+            if tp is not None:
+                for p in tp.named_children:
+                    pn = p.child_by_field_name("name")
+                    if pn is not None and _t(self.src, pn) == name:
+                        return True
+            if cur.type == "index_signature":
+                for c in cur.named_children:
+                    if c.type == "mapped_type_clause":
+                        mn = c.child_by_field_name("name")
+                        if mn is not None and _t(self.src, mn) == name:
+                            return True
+            if cur.type == "conditional_type":
+                right = cur.child_by_field_name("right")
+                if right is not None and child != cur.child_by_field_name("left") and self.infers(right, name):
+                    return True
+            child, cur = cur, cur.parent
+        return False
+
+    def infers(self, node: Node, name: str) -> bool:
+        stack = [node]
+        while stack:
+            x = stack.pop()
+            if x.type == "infer_type":
+                tn = next((c for c in x.named_children if c.type == "type_identifier"), None)
+                if tn is not None and _t(self.src, tn) == name:
+                    return True
+            stack.extend(x.named_children)
+        return False
+
+    def block_decl(self, n: Node, name: str, mode: str):
+        """A declaration of `name` in an enclosing block or namespace body, nearer than the module: ("ns", node) when it
+        sits in a namespace body (a real target), ("local", None) when it sits in a function or block (it hides the
+        module definition), None when there is none."""
+        cur = n.parent
+        while cur is not None:
+            if cur.type == "statement_block":
+                owner = cur.parent
+                in_ns = owner is not None and owner.type in ("internal_module", "module")
+                for st in cur.named_children:
+                    d = st.child_by_field_name("declaration") if st.type == "export_statement" else st
+                    if d is None:
+                        continue
+                    if d.type == "ambient_declaration" and d.named_children:
+                        d = d.named_children[0]
+                    dt = d.type
+                    nm = None
+                    if dt in ("interface_declaration", "type_alias_declaration") and mode == "type":
+                        nm = d.child_by_field_name("name")
+                    elif dt in ("class_declaration", "abstract_class_declaration", "enum_declaration"):
+                        nm = d.child_by_field_name("name")
+                    elif dt in ("function_declaration", "generator_function_declaration", "function_signature") and mode == "value":
+                        nm = d.child_by_field_name("name")
+                    elif dt in ("lexical_declaration", "variable_declaration") and mode == "value":
+                        for vd in d.named_children:
+                            vn = vd.child_by_field_name("name") if vd.type == "variable_declarator" else None
+                            if vn is not None and vn.type == "identifier" and _t(self.src, vn) == name:
+                                return ("local", None)
+                        continue
+                    if nm is not None and _t(self.src, nm) == name:
+                        return ("ns", nm) if in_ns and dt != "lexical_declaration" else ("local", None)
+            cur = cur.parent
+        return None
+
+    def ref_node(self, n: Node, env: _Scope, holder: str, cls) -> None:
+        """cls: (rel, name) of the class `this` refers to here, or None."""
+        key = (n.start_byte, n.end_byte, n.type)
+        if key in self.ref_seen:
+            return
+        self.ref_seen.add(key)
+        t = n.type
+        p = n.parent
+        if p is None:
+            return
+        src = self.src
+        if t in ("type_identifier", "nested_type_identifier"):
+            if p.type in _REF_TYPE_DECL and p.child_by_field_name("name") == n:
+                return
+            if p.type in ("infer_type", "mapped_type_clause", "type_parameter", "type_predicate"):
+                return
+            kind = self.heritage_kind(n) or "type_ref"
+            if kind == "inherits":
+                holder = self.ref_owner_name(n) or holder
+            if t == "type_identifier":
+                name = _t(src, n)
+                if self.is_type_param(n, name):
+                    return
+                local = self.block_decl(n, name, "type")
+                if local is not None:
+                    if local[0] == "ns":
+                        self.ref_emit(holder, n, (self.f.rel, name, local[1].start_point[0] + 1), kind)
+                    return
+                hit = self.ref_lookup(name, "type")
+                tgt = self.ref_target(hit, "type")
+                if tgt is not None:
+                    self.ref_emit(holder, n, tgt, kind)
+                elif hit is None:
+                    self.ref_miss_name(name)
+                return
+            mod, nm = n.child_by_field_name("module"), n.child_by_field_name("name")
+            for part in (mod, nm):
+                if part is not None:
+                    self.ref_seen.add((part.start_byte, part.end_byte, part.type))
+            if mod is None or nm is None or mod.type != "identifier":
+                return
+            mhit = self.ref_lookup(_t(src, mod), "value")
+            if mhit and mhit[0] == "ns":
+                tgt = self.ref_target(self.ref_export(mhit[1], _t(src, nm), "type"), "type")
+                if tgt is not None:
+                    self.ref_emit(holder, nm, tgt, kind)
+            elif mhit and mhit[0] == "type":          # Enum.Member used as a type: a reference to the enum
+                tgt = self.ref_target(mhit, "value")
+                if tgt is not None:
+                    self.ref_emit(holder, mod, tgt, "type_ref")
+            elif mhit is None:
+                self.ref_miss_name(_t(src, mod))
+            return
+        if t in ("identifier", "shorthand_property_identifier"):
+            name = _t(src, n)
+            pt = p.type
+            if t == "identifier":
+                if pt in _REF_ID_SKIP_PARENTS:
+                    return
+                if p.child_by_field_name("name") == n and pt not in ("jsx_opening_element", "jsx_self_closing_element", "jsx_closing_element"):
+                    return
+                for field_ in ("pattern", "left", "parameter", "label", "alias"):
+                    if p.child_by_field_name(field_) == n and not (field_ == "left" and pt == "binary_expression"):
+                        return
+                if pt == "call_expression" and p.child_by_field_name("function") == n:
+                    return
+                if pt == "new_expression" and p.child_by_field_name("constructor") == n:
+                    return
+                if pt in ("jsx_opening_element", "jsx_self_closing_element", "jsx_closing_element") and not name[:1].isupper():
+                    return                                   # <div>: an intrinsic element
+            kind = "value_ref"
+            if pt == "binary_expression" and p.child_by_field_name("right") == n and any(c.type == "instanceof" for c in p.children):
+                kind = "type_ref"
+            elif pt == "type_query":
+                kind = "type_ref"
+            elif (pt == "extends_clause" and p.child_by_field_name("value") == n) or pt == "class_heritage":
+                kind = "inherits"
+                holder = self.ref_owner_name(n) or holder
+            found, local = env.lookup(name)
+            if found:
+                if local and local[0] == "F":
+                    self.ref_emit(holder, n, (self.f.rel, name, local[1]), kind)
+                return
+            local = self.block_decl(n, name, "value")
+            if local is not None:
+                if local[0] == "ns":
+                    self.ref_emit(holder, n, (self.f.rel, name, local[1].start_point[0] + 1), kind)
+                return
+            hit = self.ref_lookup(name, "value")
+            hit = self.cjs_self(hit, ("func", "class"))
+            tgt = self.ref_target(hit, "value")
+            if tgt is not None and self.bound_above(n, name):
+                return
+            if tgt is not None:
+                self.ref_emit(holder, n, tgt, kind)
+            elif hit is None:
+                self.ref_miss_name(name)
+            return
+        if t == "member_expression":
+            pt = p.type
+            if pt == "call_expression" and p.child_by_field_name("function") == n:
+                return
+            if pt == "new_expression" and p.child_by_field_name("constructor") == n:
+                return
+            if pt in ("assignment_expression", "augmented_assignment_expression") and p.child_by_field_name("left") == n:
+                return
+            if pt in ("jsx_opening_element", "jsx_self_closing_element", "jsx_closing_element") and p.child_by_field_name("name") != n:
+                return
+            obj, prop = n.child_by_field_name("object"), n.child_by_field_name("property")
+            if obj is None or prop is None or prop.type != "property_identifier":
+                return
+            kind = "value_ref"
+            if pt == "binary_expression" and p.child_by_field_name("right") == n and any(c.type == "instanceof" for c in p.children):
+                kind = "type_ref"
+            elif pt in ("type_query",):
+                kind = "type_ref"
+            elif (pt == "extends_clause" and p.child_by_field_name("value") == n) or pt == "class_heritage":
+                kind = "inherits"
+                holder = self.ref_owner_name(n) or holder
+            pname = _t(src, prop)
+            if obj.type == "this":
+                m = self.find_member(cls, pname) if cls else None
+                if m:
+                    self.ref_emit(holder, prop, (m[0], m[1], m[2]), kind)
+                return
+            self.ref_mode = "value"
+            try:
+                hit = self.resolve_member_chain(n, env)
+            finally:
+                self.ref_mode = None
+            tgt = self.ref_target(hit, "value")
+            if tgt is not None:
+                self.ref_emit(holder, prop, tgt, kind)
+                return
+            # Class.staticMethod, or a method of a typed receiver, handed on as a value
+            cls_hit = None
+            if obj.type == "identifier" and not env.lookup(_t(src, obj))[0]:
+                cls_hit = self.module_lookup(self.f.rel, _t(src, obj))
+            elif obj.type == "member_expression":
+                cls_hit = self.resolve_member_chain(obj, env)
+            if cls_hit and cls_hit[0] == "class":
+                m = self.find_member((cls_hit[1], cls_hit[2]), pname, static=True)
+                if m:
+                    self.ref_emit(holder, prop, (m[0], m[1], m[2]), kind)
+                return
+            if kind != "value_ref":
+                return
+            saved = (self.cur_class, getattr(self, "doc_owner", None))
+            self.cur_class = cls
+            try:
+                recv = self.type_of(obj, env, cls)
+            finally:
+                self.cur_class, self.doc_owner = saved
+            if recv and recv[0] == "C":
+                m = self.find_member((recv[1], recv[2]), pname)
+                if m:
+                    self.ref_emit(holder, prop, (m[0], m[1], m[2]), kind)
+            return
+
+    def bound_above(self, n: Node, name: str) -> bool:
+        """A parameter, catch or loop variable of that name in an enclosing scope that visit() did not bind (an
+        object literal's method, a parameter default): the name is that local, not the module definition."""
+        cur = n.parent
+        while cur is not None:
+            t = cur.type
+            if t in ("method_definition", "function_expression", "function", "arrow_function", "function_declaration",
+                     "generator_function", "generator_function_declaration"):
+                ps = cur.child_by_field_name("parameters")
+                if ps is None:
+                    one = cur.child_by_field_name("parameter")
+                    if one is not None and _t(self.src, one) == name:
+                        return True
+                elif name in self.pattern_names(ps):
+                    return True
+            elif t == "catch_clause":
+                cp = cur.child_by_field_name("parameter")
+                if cp is not None and name in self.pattern_names(cp):
+                    return True
+            cur = cur.parent
+        return False
+
+    def ref_walk(self, node: Node | None, env: _Scope, holder: str, cls) -> None:
+        """References in a part of the tree visit() does not enter. Adds no call edge."""
+        if node is None:
+            return
+        stack = [node]
+        while stack:
+            x = stack.pop()
+            if x.type in _REF_NODES:
+                self.ref_node(x, env, holder, cls)
+            if x.type in ("string", "template_string", "comment", "regex"):
+                if x.type != "template_string":
+                    continue
+            stack.extend(reversed(x.children))
+
+    def ref_signature(self, fn: Node, env: _Scope, holder: str, cls) -> None:
+        """Parameter types and defaults, return type and type parameters of a function, method or arrow."""
+        for fld in ("type_parameters", "parameters", "return_type"):
+            self.ref_walk(fn.child_by_field_name(fld), env, holder, cls)
+        if fn.type == "arrow_function" and fn.child_by_field_name("parameters") is None:
+            pass
+
     # ---------- walk ----------
     def run(self) -> None:
         env = _Scope()
@@ -791,6 +1165,15 @@ class _Walker:
         """cls: (rel, name) of the enclosing class for `this`, or None."""
         t = n.type
         src = self.src
+        if t in _REF_NODES:
+            self.ref_node(n, env, caller, None if in_fn_expr else cls)
+            if not n.named_children:
+                return
+        if t in ("interface_declaration", "type_alias_declaration", "function_signature"):
+            # types only: no call can sit in one, so nothing but references is read here
+            nm = n.child_by_field_name("name")
+            self.ref_walk(n, env, _t(src, nm) if nm is not None else caller, None)
+            return
         if t == "export_statement":
             for c in n.children:
                 self.visit(c, env, caller, cls, in_fn_expr)
@@ -799,29 +1182,43 @@ class _Walker:
             nm = n.child_by_field_name("name")
             cname = _t(src, nm) if nm is not None else None
             cref = (self.f.rel, cname) if cname and cname in self.f.classes else None
+            holder_c = cname or caller
             for c in n.children:
                 if c.type == "class_heritage":
                     self.visit(c, env, caller, cls, in_fn_expr)
+                elif c.type in ("decorator", "type_parameters"):
+                    self.ref_walk(c, env, holder_c, cref)
             body = n.child_by_field_name("body")
             for m in (body.children if body is not None else []):
                 if m.type in ("method_definition", "public_field_definition", "field_definition") and m.child_by_field_name("name") is None:
                     continue
+                if m.type == "decorator":
+                    self.ref_walk(m, env, holder_c, cref)
+                elif m.type in ("method_signature", "abstract_method_signature", "index_signature"):
+                    mn = m.child_by_field_name("name")
+                    self.ref_walk(m, env, f"{cname}.{_t(src, mn)}" if cname and mn is not None else holder_c, cref)
                 if m.type == "method_definition":
                     mname = _t(src, m.child_by_field_name("name"))
                     inner = env.child()
                     self.bind_params(m.child_by_field_name("parameters"), inner)
                     b = m.child_by_field_name("body")
                     qual = f"{cname}.{mname}" if cname else mname
+                    self.ref_signature(m, inner, qual, cref)
                     if b is not None:
                         self.visit(b, inner, qual, cref, False)
                 elif m.type in ("public_field_definition", "field_definition"):
                     v = m.child_by_field_name("value")
                     fname = _t(src, m.child_by_field_name("name"))
                     qual = f"{cname}.{fname}" if cname else fname
+                    for c in m.children:
+                        if c.type == "decorator":
+                            self.ref_walk(c, env, qual, cref)
+                    self.ref_walk(m.child_by_field_name("type"), env, qual, cref)
                     if v is not None:
                         if v.type in ("arrow_function",):
                             inner = env.child()
                             self.bind_params(v.child_by_field_name("parameters"), inner)
+                            self.ref_signature(v, inner, qual, cref)
                             body_n = v.child_by_field_name("body")
                             if body_n is not None:
                                 self.visit(body_n, inner, qual, cref, False)
@@ -833,6 +1230,7 @@ class _Walker:
             name = _t(src, nm) if nm is not None else caller
             inner = env.child()
             self.bind_params(n.child_by_field_name("parameters"), inner)
+            self.ref_signature(n, inner, name if caller == "<module>" else caller, None)
             b = n.child_by_field_name("body")
             if b is not None:
                 self.visit(b, inner, name if caller == "<module>" else caller, None, True)
@@ -841,6 +1239,7 @@ class _Walker:
             inner = env.child()
             self.bind_params(n.child_by_field_name("parameters"), inner)
             self.apply_callback_hint(n, n.child_by_field_name("parameters"), inner)
+            self.ref_signature(n, inner, caller, None)
             b = n.child_by_field_name("body")
             if b is not None:
                 self.visit(b, inner, caller, None, True)
@@ -855,6 +1254,7 @@ class _Walker:
             else:
                 self.bind_params(params, inner)
             self.apply_callback_hint(n, params, inner)
+            self.ref_signature(n, inner, caller, None if in_fn_expr else cls)
             b = n.child_by_field_name("body")
             if b is not None:
                 self.visit(b, inner, caller, cls, in_fn_expr)
@@ -889,8 +1289,10 @@ class _Walker:
                 val = vd.child_by_field_name("value")
                 name_n = vd.child_by_field_name("name")
                 is_fn = val is not None and val.type in _FN_VALUE
+                holder_v = _t(src, name_n) if is_fn and caller == "<module>" and name_n is not None and name_n.type == "identifier" else caller
+                self.ref_walk(vd.child_by_field_name("type"), env, holder_v, None if in_fn_expr else cls)
                 if val is not None:
-                    self.visit(val, env, (_t(src, name_n) if is_fn and caller == "<module>" and name_n.type == "identifier" else caller), cls, in_fn_expr)
+                    self.visit(val, env, holder_v, cls, in_fn_expr)
                 if name_n is None:
                     continue
                 if val is not None and val.type == "call_expression" and _t(src, val.child_by_field_name("function")) == "require":

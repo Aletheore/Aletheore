@@ -24,6 +24,10 @@ def _repo(tmp_path: Path):
 def _strip(d: dict) -> str:
     d = json.loads(json.dumps(d))
     d["coverage"]["call_graph"].pop("source", None)
+    # references live only in the index (air.json has none); the call answer is what both sources must agree on
+    for g in d["groups"]:
+        for k in ("references", "references_total", "references_by_kind", "references_truncated"):
+            g.pop(k, None)
     return json.dumps(d, sort_keys=True)
 
 
@@ -64,3 +68,37 @@ def test_the_index_answers_past_the_air_json_edge_cap(tmp_path, monkeypatch):
     resolved = sum(len(g["resolved"]) for g in data["groups"])
     default_code_graph_path(repo).unlink()
     assert resolved > sum(len(g["resolved"]) for g in usages_data(ev, repo, "f")["groups"])
+
+
+REF_FILES = {
+    "models.py": "class Base:\n    pass\n\n\nclass User(Base):\n    pass\n\n\ndef get_db():\n    return 1\n",
+    "api.py": (
+        "from models import Base, User, get_db\n\n\n"
+        "def Depends(x):\n    return x\n\n\n"
+        "def route(db=Depends(get_db)) -> User:\n    return db\n\n\n"
+        "def check(x):\n    return isinstance(x, Base)\n"
+    ),
+}
+
+
+def test_references_come_from_the_index_and_leave_the_text_remainder(tmp_path):
+    repo = _git_repo(tmp_path, REF_FILES)
+    ev = scan(repo)
+    data = usages_data(ev, repo, "get_db")
+    (group,) = data["groups"]
+    assert group["resolved_total"] == 0
+    assert [(r["path"], r["line"], r["kind"], r["holder"]) for r in group["references"]] == [("api.py", 8, "value_ref", "route")]
+    # only the import line is left to the text match: imports are file-to-file edges, not references
+    assert [(h["path"], h["line"]) for h in data["remainder"]["hits"]] == [("api.py", 1)]
+    base = usages_data(ev, repo, "Base")["groups"][0]
+    assert sorted((r["line"], r["kind"]) for r in base["references"] if r["path"] == "models.py") == [(5, "inherits")]
+    assert [(r["line"], r["kind"]) for r in base["references"] if r["path"] == "api.py"] == [(13, "type_ref")]
+    user = usages_data(ev, repo, "User")["groups"][0]
+    assert [(r["line"], r["kind"], r["holder"]) for r in user["references"]] == [(8, "type_ref", "route")]
+    assert "References, named without a call" in usages_report(ev, repo, "Base")
+    # without the index there are no references to read: null, not an empty list
+    default_code_graph_path(repo).rename(repo / ".aletheore" / "moved.db")
+    try:
+        assert usages_data(ev, repo, "get_db")["groups"][0]["references"] is None
+    finally:
+        (repo / ".aletheore" / "moved.db").rename(default_code_graph_path(repo))

@@ -520,6 +520,50 @@ def importers_not_reached(evidence: dict, seeds: Sequence[Seed], walk: dict) -> 
 
 # ---------------------------------------------------------------- signature changes
 
+def referenced_by(evidence: dict, repo: Path, seeds: Sequence[Seed], *, limit: int = 200) -> dict | None:
+    """One hop of references into what changed, from the code graph index: the classes that inherit from a changed class
+    (`subclasses`) and the code that names a changed symbol as a type or hands it on as a value (`type_and_value_users`).
+    They are not callers, so the caller walk does not follow them and the risk level does not count them; they are where a
+    changed signature, base class or type can still break things. None when the index cannot answer for this scan."""
+    from aletheore.code_graph.source import ref_edges_for
+
+    wanted: dict[str, set[str] | None] = {}
+    for s in seeds:
+        if s.kind in ("added", "new_code"):
+            continue
+        if s.qual:
+            cur = wanted.setdefault(s.file, set())
+            if cur is not None:
+                cur.add(s.qual)
+        elif s.kind == "file":
+            wanted[s.file] = None       # the whole file: every reference into it from elsewhere
+    if not wanted:
+        return {"subclasses": [], "type_and_value_users": [], "total": 0, "truncated": False}
+    edges = ref_edges_for(evidence, repo, sorted(wanted))
+    if edges is None:
+        return None
+    rows: dict[tuple, dict] = {}
+    for e in edges:
+        quals = wanted.get(e["callee_file"], set())
+        if quals is not None and e["callee"] not in quals:
+            continue
+        if quals is None and e["caller_file"] == e["callee_file"]:
+            continue
+        key = (e["caller_file"], e["caller"], e["kind"], e["callee_file"], e["callee"])
+        row = rows.get(key)
+        if row is None:
+            rows[key] = {"file": e["caller_file"], "symbol": e["caller"], "line": e["line"], "kind": e["kind"],
+                         "target": f"{e['callee_file']}:{e['callee']}", "confidence": e["confidence"], "sites": 1}
+        else:
+            row["sites"] += 1
+            row["line"] = min(row["line"], e["line"])
+    ordered = sorted(rows.values(), key=lambda r: (r["kind"] != "inherits", r["file"], r["line"], r["symbol"]))
+    subclasses = [r for r in ordered if r["kind"] == "inherits"]
+    users = [r for r in ordered if r["kind"] != "inherits"]
+    return {"subclasses": subclasses[:limit], "type_and_value_users": users[:limit], "total": len(ordered),
+            "truncated": len(subclasses) > limit or len(users) > limit}
+
+
 def _git_output(repo: Path, *args: str) -> str | None:
     try:
         done = subprocess.run(  # nosec B603 - git_executable() is an absolute path; arguments are literals plus a validated ref
@@ -759,6 +803,7 @@ def change_impact(evidence: dict, repo: Path, *, targets: Sequence[str] = (), ch
                        if any(endpoint.get("file") == link.get("contract_file") and endpoint.get("line") == link.get("contract_line") for endpoint in endpoints)]
     tests = affected_tests(evidence, repo, seeds, walk, depth=depth, candidate_limit=candidate_limit)
     importers = importers_not_reached(evidence, seeds, walk)
+    references = referenced_by(evidence, repo, seeds, limit=limit)
     signatures, skipped = signature_changes(repo, changes, base_ref) if changes else ([], 0)
     coverage = coverage_summary(evidence, seed_languages(seeds))
 
@@ -815,6 +860,7 @@ def change_impact(evidence: dict, repo: Path, *, targets: Sequence[str] = (), ch
               "graphql_clients": graphql_clients,
               "observed_calls": observed_calls[:limit], "observed_calls_total": len(observed_calls),
               "observed_calls_truncated": len(observed_calls) > limit, "tests": tests,
+              "referenced_by": references,
               "signature_changes": signatures, "coverage": coverage, "limits": limits,
               "lines_added": sum(h.new_len for c in changes for h in c.hunks) if changes is not None else None}
     if not seeds:

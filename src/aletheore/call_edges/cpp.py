@@ -3,6 +3,7 @@ receivers, `this`, base classes and arity-based overload selection. Constructors
 deduction beyond a declared type are left unresolved."""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -10,7 +11,7 @@ from tree_sitter import Node, Parser
 
 from ..scanner import graph as _g
 from .c import _macro_callees
-from .model import CallEdge, CallGraph, blank_decoration_macros, decoration_macros, parse_with_conditional_repair, source_files, type_parameter_macros
+from .model import CallEdge, CallGraph, RefEdge, blank_decoration_macros, decoration_macros, parse_with_conditional_repair, source_files, type_parameter_macros
 
 _PARSER = Parser(_g.CPP_LANGUAGE)
 _EXTS = {".cc", ".cpp", ".cxx", ".c++", ".hpp", ".hh", ".hxx", ".h", ".ipp", ".tpp", ".inl"}
@@ -126,6 +127,7 @@ def extract_cpp(repo: Path, graph: CallGraph) -> None:
             continue
     decor = decoration_macros(src for _, src in sources)
     type_macros = type_parameter_macros(src for _, src in sources)
+    ctx.raw, ctx.decor, ctx.type_macros, ctx.repo = sources, decor, type_macros, repo
     for path, src in sources:
         src, root = parse_with_conditional_repair(_PARSER, blank_decoration_macros(src, decor), type_macros)
         f = _File(path.relative_to(repo).as_posix(), src, root)
@@ -139,6 +141,7 @@ def extract_cpp(repo: Path, graph: CallGraph) -> None:
     for f in ctx.files:
         w = _Walker(ctx, f)
         w.walk_scope(f.root, "", None)
+    _CppRefs(ctx).run()
 
 
 class _Ctx:
@@ -754,3 +757,683 @@ class _Walker:
             return
         qual = f"{tgt.owner.split('::')[-1]}::{tgt.name}" if tgt.owner else tgt.name
         g.add(CallEdge(self.f.rel, caller, name_n.start_point[0] + 1, tgt.rel, qual, "resolved", tgt.line, name_n.start_point[1]))
+
+
+# ---------- references ----------
+# Classes, structs, unions, enums, aliases and typedefs named in a declaration, a cast, a template argument or a
+# qualified name (type_ref); a base class (inherits); an enumerator, a free function or a method named as a value, not
+# called (value_ref). A name is looked up as the compiler would from where it is written: the enclosing classes, then
+# the enclosing namespaces outward, then the namespaces a `using namespace` opened. Template parameters and locals hide
+# a type or value of the same name. A call stays the call graph's; the class named in a qualified callee
+# (`Status::OK()`) is a reference.
+_INCLUDE = re.compile(rb'^[ \t]*#[ \t]*include[ \t]*"([^"]+)"', re.M)
+_CLASSY = {"class_specifier": "class", "struct_specifier": "struct", "union_specifier": "union", "enum_specifier": "enum"}
+_SCOPES = ("namespace_identifier", "type_identifier", "template_type", "qualified_identifier")
+
+
+@dataclass
+class _RDef:
+    fqn: str
+    kind: str
+    rel: str
+    line: int
+
+
+class _CppRefs:
+    def __init__(self, ctx: _Ctx):
+        self.ctx, self.graph = ctx, ctx.graph
+        self.types: dict[str, list[_RDef]] = {}
+        self.values: dict[str, list[_RDef]] = {}      # enumerators
+        self.seen: set = set()
+        self.declared: set = set()                   # (file, byte) of a typedef's or alias's own name
+        self.bases: dict[str, list] = {}             # class fqn -> [(file, ns, enclosing cls, base name)]
+        self.aliased: dict[str, tuple] = {}          # typedef/alias fqn -> (file, ns, cls, the class it names)
+        self._deref: dict[str, str | None] = {}
+        self._bases_memo: dict[str, list[str]] = {}
+        self._included: set[str] | None = None
+        self.usedecl: dict[tuple, dict[str, str]] = {}   # (file, ns) -> {name: `a::B`} from `using a::B;`
+
+    # -- index --
+    def run(self) -> None:
+        files = self.reparsed()
+        for f in files:
+            self.index(f, f.root, "", None)
+        for f in files:
+            self.walk(f, f.root, "", None, "<module>", frozenset())
+
+    def reparsed(self) -> list:
+        """The files as the references read them. A macro that only wraps another decoration macro
+        (`#define LOCKABLE THREAD_ANNOTATION_ATTRIBUTE__(lockable)`, then `class LOCKABLE Mutex {`) is blanked too, so the
+        class parses. The call graph keeps its own parse, unchanged; blanking keeps every byte offset."""
+        raw = getattr(self.ctx, "raw", None)
+        if not raw:
+            return self.ctx.files
+        extra = decoration_macros((src for _, src in raw), through_calls=True) - self.ctx.decor
+        if not extra:
+            return self.ctx.files
+        hit = re.compile(rb"(?<![\w])(?:" + b"|".join(re.escape(n) for n in extra) + rb")(?![\w(])")
+        by_rel = {f.rel: f for f in self.ctx.files}
+        out = []
+        repo = self.ctx.repo
+        for path, src in raw:
+            rel = path.relative_to(repo).as_posix() if repo is not None else None
+            f = by_rel.get(rel)
+            if f is None:
+                continue
+            if hit.search(src):
+                s2, root2 = parse_with_conditional_repair(_PARSER, blank_decoration_macros(src, self.ctx.decor | extra),
+                                                          self.ctx.type_macros)
+                if len(s2) == len(f.src):
+                    f = _File(f.rel, s2, root2, f.usings)
+            out.append(f)
+        return out if len(out) == len(self.ctx.files) else self.ctx.files
+
+    def _add(self, table, fqn, kind, f, node):
+        defs = table.setdefault(fqn, [])
+        if not any(d.rel == f.rel and d.line == node.start_point[0] + 1 for d in defs):
+            defs.append(_RDef(fqn, kind, f.rel, node.start_point[0] + 1))
+
+    def index(self, f, container, ns, cls) -> None:
+        src = f.src
+        for n in container.children:
+            t = n.type
+            if t == "namespace_definition":
+                nm = n.child_by_field_name("name")
+                body = n.child_by_field_name("body")
+                name = _t(src, nm) if nm is not None else ""
+                if body is not None:
+                    self.index(f, body, f"{ns}::{name}" if ns and name else (name or ns), None)
+            elif t in ("linkage_specification",):
+                body = n.child_by_field_name("body")
+                if body is not None:
+                    self.index(f, body, ns, cls)
+            elif t in ("preproc_if", "preproc_ifdef", "preproc_else", "preproc_elif", "template_declaration",
+                       "declaration_list", "field_declaration_list"):
+                self.index(f, n, ns, cls)
+            elif t in ("declaration", "field_declaration", "type_definition", "alias_declaration"):
+                if t == "type_definition":
+                    for d in n.children_by_field_name("declarator"):
+                        nm, _ = _strip_decl(d)
+                        if nm is not None and nm.type == "type_identifier":
+                            fq = self.qual(ns, cls, _t(src, nm))
+                            self._add(self.types, fq, "typedef", f, nm)
+                            if _same(d, nm):
+                                self._alias(f, ns, cls, fq, n.child_by_field_name("type"))
+                elif t == "alias_declaration":
+                    nm = n.child_by_field_name("name")
+                    if nm is not None:
+                        fq = self.qual(ns, cls, _t(src, nm))
+                        self._add(self.types, fq, "alias", f, nm)
+                        ty = n.child_by_field_name("type")
+                        self._alias(f, ns, cls, fq, ty.child_by_field_name("type") if ty is not None else None)
+                ty = n.child_by_field_name("type")
+                if ty is not None and ty.type in _CLASSY:
+                    self.index_class(f, ty, ns, cls)
+            elif t in _CLASSY:
+                self.index_class(f, n, ns, cls)
+            elif t == "using_declaration" and cls is None and not any(c.type == "namespace" for c in n.children):
+                q = next((c for c in n.named_children if c.type == "qualified_identifier"), None)
+                if q is not None:
+                    full = re.sub(r"<[^<>]*>", "", _t(src, q)).replace(" ", "")
+                    self.usedecl.setdefault((f.rel, ns), {})[full.split("::")[-1]] = full
+            elif t == "function_definition":
+                ty = n.child_by_field_name("type")
+                if ty is not None and ty.type in _CLASSY:
+                    self.index_class(f, ty, ns, cls)
+
+    def _alias(self, f, ns, cls, fq, ty) -> None:
+        """`typedef SkipList<K, C> Table;`: Table names SkipList, so `Table::Iterator` is SkipList's Iterator."""
+        if ty is None or ty.type in _CLASSY or ty.type == "primitive_type":
+            return
+        if ty.type == "template_type":
+            ty = ty.child_by_field_name("name")
+        if ty is not None and ty.type in ("type_identifier", "qualified_identifier"):
+            txt = re.sub(r"<[^<>]*>", "", _t(f.src, ty)).replace(" ", "")
+            if txt and txt.split("::")[-1] != fq.split("::")[-1]:
+                self.aliased.setdefault(fq, (f, ns, cls, txt))
+
+    def deref(self, fq: str) -> str:
+        """A typedef or alias of a class -> the class (through a chain of them); anything else as it is."""
+        seen = set()
+        while fq in self.aliased and fq not in seen:
+            seen.add(fq)
+            if fq not in self._deref:
+                f, ns, cls, txt = self.aliased[fq]
+                self._deref[fq] = self.find(self.types, f, ns, cls, txt)
+            nxt = self._deref[fq]
+            if nxt is None:
+                break
+            fq = nxt
+        return fq
+
+    def with_bases(self, fq: str, depth: int = 0) -> list[str]:
+        """A class and the classes it derives from, nearest first: a member type is found through them."""
+        if depth == 0 and fq in self._bases_memo:
+            return self._bases_memo[fq]
+        out = [fq]
+        if depth > 6:
+            return out
+        for f, ns, cls, txt in self.bases.get(fq, []):
+            b = self.find(self.types, f, ns, cls, txt, bases=False)
+            if b is not None:
+                b = self.deref(b)
+                if b not in out:
+                    out.extend(x for x in self.with_bases(b, depth + 1) if x not in out)
+        if depth == 0:
+            self._bases_memo[fq] = out
+        return out
+
+    @staticmethod
+    def qual(ns, cls, name):
+        if cls:
+            return f"{cls}::{name}"
+        return f"{ns}::{name}" if ns else name
+
+    def index_class(self, f, n, ns, cls) -> None:
+        src = f.src
+        nm = n.child_by_field_name("name")
+        body = n.child_by_field_name("body")
+        if nm is None and body is not None and n.type == "enum_specifier":
+            # `enum { kBlockSize = 4096 };`: its enumerators belong to the enclosing scope
+            for e in body.named_children:
+                if e.type == "enumerator":
+                    en = e.child_by_field_name("name")
+                    self._add(self.values, self.qual(ns, cls, _t(src, en)), "enumerator", f, en)
+            return
+        if nm is None or body is None:
+            return
+        if nm.type == "template_type":
+            return                                   # a specialization: the primary template is the definition
+        name = _t(src, nm)
+        if nm.type == "qualified_identifier":
+            scope, last = _flat_qual(src, nm)        # `struct SkipList<K, C>::Node {`: SkipList::Node
+            name = f"{scope}::{_t(src, last)}" if scope and last is not None else name.replace(" ", "")
+        fqn = self.qual(ns, cls, name)
+        self._add(self.types, fqn, _CLASSY[n.type], f, nm if nm.type != "qualified_identifier" else _flat_qual(src, nm)[1] or nm)
+        for c in n.children:
+            if c.type == "base_class_clause":
+                for b in c.named_children:
+                    if b.type in ("type_identifier", "qualified_identifier", "template_type"):
+                        txt = re.sub(r"<[^<>]*>", "", _t(src, b)).replace(" ", "")
+                        self.bases.setdefault(fqn, []).append((f, ns, cls, txt))
+        if n.type == "enum_specifier":
+            scoped = any(c.type in ("class", "struct") for c in n.children)
+            for e in body.named_children:
+                if e.type == "enumerator":
+                    en = e.child_by_field_name("name")
+                    self._add(self.values, f"{fqn}::{_t(src, en)}", "enumerator", f, en)
+                    if not scoped:
+                        self._add(self.values, self.qual(ns, cls, _t(src, en)), "enumerator", f, en)
+            return
+        self.index(f, body, ns, fqn)
+
+    # -- lookup --
+    def scopes(self, f, ns, cls):
+        """Prefixes a name written here is looked up under, innermost first."""
+        out = []
+        if cls:
+            parts = cls.split("::")
+            nsparts = ns.split("::") if ns else []
+            for i in range(len(parts), len(nsparts), -1):
+                out.append("::".join(parts[:i]))
+            # an out-of-line member's class may sit in another namespace than the file's
+        parts = ns.split("::") if ns else []
+        for i in range(len(parts), -1, -1):
+            out.append("::".join(parts[:i]))
+        for u in f.usings.get(ns, []) + (f.usings.get("", []) if ns else []):
+            out.append(u.lstrip(":"))
+        return list(dict.fromkeys(out))
+
+    def find(self, table, f, ns, cls, name, bases=True):
+        if name.startswith("::"):
+            return table.get(name[2:]) and name[2:]
+        for p in self.scopes(f, ns, cls):
+            for q in (self.with_bases(p) if bases and p in self.bases else (p,)):
+                fq = f"{q}::{name}" if q else name
+                if fq in table:
+                    return fq
+        # `using leveldb::Slice;` in this file brings Slice into the namespace it is written in
+        head, _, rest = name.partition("::")
+        parts = ns.split("::") if ns else []
+        for i in range(len(parts), -1, -1):
+            full = self.usedecl.get((f.rel, "::".join(parts[:i])), {}).get(head)
+            if full is not None:
+                fq = full.lstrip(":") + (f"::{rest}" if rest else "")
+                if fq in table:
+                    return fq
+                if rest:
+                    base = self.deref(full.lstrip(":"))
+                    if f"{base}::{rest}" in table:
+                        return f"{base}::{rest}"
+        return None
+
+    def pick(self, defs, f, elaborated=False):
+        if not defs:
+            return None
+        # `typedef struct X X;`: `struct X` names the struct, a plain `X` the typedef (clang's lookup does the same)
+        tagged = [d for d in defs if d.kind not in ("typedef", "alias")]
+        named = [d for d in defs if d.kind in ("typedef", "alias")]
+        if elaborated and tagged:
+            defs = tagged
+        elif not elaborated and named and tagged and len({d.fqn for d in defs}) == 1:
+            defs = named
+        if len(defs) == 1:
+            return defs[0]
+        here = [d for d in defs if d.rel == f.rel]
+        if len(here) == 1:
+            return here[0]
+        heads = [d for d in defs if not d.rel.endswith((".cc", ".cpp", ".cxx", ".c++"))]
+        if len(heads) > 1:
+            # a header nothing includes (`port/port_example.h`, documentation) is not what the build compiles
+            heads = [d for d in heads if self.is_included(d.rel)]
+        return heads[0] if len(heads) == 1 else None
+
+    def is_included(self, rel: str) -> bool:
+        if self._included is None:
+            inc = set()
+            for _, src in (getattr(self.ctx, "raw", None) or []):
+                inc.update(m.group(1).decode(errors="ignore") for m in _INCLUDE.finditer(src))
+            self._included = inc
+        return any(rel == i or rel.endswith("/" + i) for i in self._included)
+
+    def find_fn(self, f, ns, cls, name):
+        """A free function or a method of an enclosing class, by name: its definition, or its one declaration."""
+        cands = None
+        if cls:
+            c = self.ctx.classes.get(cls)
+            while c is not None and cands is None:
+                if name in c.methods:
+                    cands = c.methods[name]
+                break
+        if cands is None:
+            for p in self.scopes(f, ns, None):
+                fq = f"{p}::{name}" if p else name
+                if fq in self.ctx.free:
+                    cands = self.ctx.free[fq]
+                    break
+        if not cands:
+            return None
+        if len({c.sig for c in cands}) > 1:
+            return None                              # overloads: which one is meant depends on the target type
+        defs = [c for c in cands if c.is_def]
+        if len(defs) == 1:
+            return defs[0]
+        return cands[0] if not defs and len(cands) == 1 else None
+
+    # -- emit --
+    def out(self, f, holder, node, rel, line, dst, kind, conf="resolved"):
+        key = (f.rel, node.start_byte, rel, line, kind)
+        if key in self.seen:
+            return
+        self.seen.add(key)
+        self.graph.ref(RefEdge(f.rel, holder, node.start_point[0] + 1, rel, dst, kind, conf, line, node.start_point[1]))
+
+    def type_at(self, f, holder, node, name, ns, cls, kind="type_ref", elaborated=False) -> bool:
+        fq = self.find(self.types, f, ns, cls, name)
+        d = self.pick(self.types.get(fq, []), f, elaborated) if fq else None
+        if d is None:
+            self.graph.ref_miss(fq is None)
+            return False
+        self.out(f, holder, node, d.rel, d.line, d.fqn, kind)
+        return True
+
+    # -- walk --
+    def walk(self, f, container, ns, cls, holder, hidden) -> None:
+        src = f.src
+        stack = [(c, ns, cls, holder, hidden) for c in reversed(container.children)]
+        while stack:
+            n, ns, cls, holder, hidden = stack.pop()
+            t = n.type
+            if t == "field_identifier" and n.parent is not None and n.parent.type == "field_initializer" and cls:
+                # `: EnvWrapper(base_env)`: a base class's constructor named in the initializer list
+                name = _t(src, n)
+                fq = self.find(self.types, f, ns, cls, name)
+                if fq is not None and fq != cls and fq in self.with_bases(cls):
+                    d = self.pick(self.types[fq], f)
+                    if d is not None:
+                        self.out(f, holder, n, d.rel, d.line, d.fqn, "type_ref")
+                continue
+            if t in ("comment", "string_literal", "raw_string_literal", "char_literal", "preproc_include",
+                     "preproc_def", "preproc_function_def", "preproc_call", "using_declaration_namespace",
+                     "namespace_alias_definition", "field_identifier", "this", "number_literal"):
+                continue
+            if t in ("preproc_if", "preproc_elif", "preproc_ifdef"):
+                cond = n.child_by_field_name("condition") or n.child_by_field_name("name")
+                stack.extend((c, ns, cls, holder, hidden) for c in reversed(n.children) if not _same(c, cond))
+                continue
+            if t == "using_declaration" and any(c.type == "namespace" for c in n.children):
+                continue
+            if t == "using_declaration":
+                # `using leveldb::Snapshot;`: the type (or the function, enumerator) it brings in
+                q = next((c for c in n.named_children if c.type in ("qualified_identifier", "identifier")), None)
+                if q is not None and q.type == "qualified_identifier":
+                    scope, last = _flat_qual(src, q)
+                    if last is not None and last.type in ("identifier", "type_identifier"):
+                        self.qualified_type(f, holder, q, ns, cls, hidden, scope_only=True)
+                        fq = self.find(self.types, f, ns, cls, f"{scope}::{_t(src, last)}")
+                        d = self.pick(self.types.get(fq, []), f) if fq else None
+                        if d is not None:
+                            self.out(f, holder, last, d.rel, d.line, d.fqn, "type_ref")
+                        elif fq is None:
+                            self.value_at(f, holder, last, f"{scope}::{_t(src, last)}", ns, cls)
+                continue
+            if t == "namespace_definition":
+                nm = n.child_by_field_name("name")
+                body = n.child_by_field_name("body")
+                name = _t(src, nm) if nm is not None else ""
+                if body is not None:
+                    inner = f"{ns}::{name}" if ns and name else (name or ns)
+                    stack.extend((c, inner, None, holder, hidden) for c in reversed(body.children))
+                continue
+            if t == "type_definition":
+                for d in n.children_by_field_name("declarator"):
+                    nm, _ = _strip_decl(d)
+                    if nm is not None:
+                        self.declared.add((f.rel, nm.start_byte))
+            elif t == "alias_declaration":
+                nm = n.child_by_field_name("name")
+                if nm is not None:
+                    self.declared.add((f.rel, nm.start_byte))
+            if t == "template_declaration":
+                params = n.child_by_field_name("parameters")
+                names = set()
+                for p in (params.named_children if params is not None else []):
+                    for c in p.named_children:
+                        if c.type in ("type_identifier", "identifier"):
+                            names.add(_t(src, c))
+                            names.add("<tp>" + _t(src, c))   # a template parameter, which can open a scope
+                inner = hidden | names
+                stack.extend((c, ns, cls, holder, inner) for c in reversed(n.children) if not _same(c, params))
+                if params is not None:            # default template arguments still name types
+                    stack.extend((c, ns, cls, holder, inner) for c in params.named_children)
+                continue
+            if t in _CLASSY:
+                nm = n.child_by_field_name("name")
+                body = n.child_by_field_name("body")
+                if nm is None:
+                    stack.extend((c, ns, cls, holder, hidden) for c in reversed(n.children))
+                    continue
+                name = _t(src, nm).split("<")[0].replace(" ", "")
+                if body is None:
+                    par, nxt = n.parent, n.next_sibling
+                    if par is not None and par.type != "friend_declaration" and (
+                            (par.type in ("declaration", "field_declaration") and
+                             par.child_by_field_name("declarator") is None) or (nxt is not None and nxt.type == ";")):
+                        continue                     # `class Foo;`: a forward declaration declares, it does not use
+                    # `struct Foo* p`: an elaborated use
+                    if nm.type in ("type_identifier", "qualified_identifier") and name not in hidden:
+                        self.qualified_type(f, holder, nm, ns, cls, hidden, elaborated=True)
+                    continue
+                fqn = self.qual(ns, cls, name)
+                if nm.type == "qualified_identifier":
+                    # `struct SkipList<K, C>::Node {`: the enclosing class is a reference; the body is Node's
+                    scope, last = _flat_qual(src, nm)
+                    if scope and last is not None:
+                        sfq = self.find(self.types, f, ns, cls, scope)
+                        name = _t(src, last)
+                        fqn = f"{sfq}::{name}" if sfq else self.qual(ns, cls, f"{scope}::{name}")
+                        self.qualified_type(f, holder, nm, ns, cls, hidden, scope_only=True)
+                if nm.type == "template_type":
+                    stack.append((nm.child_by_field_name("arguments"), ns, cls, holder, hidden))
+                for c in n.children:
+                    if c.type == "base_class_clause":
+                        for b in c.named_children:
+                            if b.type in ("type_identifier", "qualified_identifier", "template_type"):
+                                self.qualified_type(f, name, b, ns, cls, hidden, last_kind="inherits")
+                if n.type == "enum_specifier":
+                    stack.extend((c, ns, cls, name, hidden) for c in reversed(body.children))
+                    continue
+                stack.extend((c, ns, fqn, name, hidden) for c in reversed(body.children))
+                continue
+            if t in ("function_definition", "lambda_expression") or (t in ("declaration", "field_declaration") and
+                                                                      self.fn_declarator(n) is not None):
+                self.function(f, n, ns, cls, holder, hidden, stack)
+                continue
+            if t in ("type_identifier", "qualified_identifier", "template_type"):
+                self.qualified_type(f, holder, n, ns, cls, hidden)
+                continue
+            if t == "identifier":
+                self.ident(f, holder, n, ns, cls, hidden)
+                continue
+            stack.extend((c, ns, cls, holder, hidden) for c in reversed(n.children))
+
+    @staticmethod
+    def fn_declarator(n):
+        d = n.child_by_field_name("declarator")
+        _, fdecl = _strip_decl(d)
+        return fdecl
+
+    def function(self, f, n, ns, cls, holder, hidden, stack) -> None:
+        """A function (or a lambda): its name's class scope, its locals hidden inside it, its types and body."""
+        src = f.src
+        if n.type == "lambda_expression":
+            local = hidden | _cpp_locals(src, n)
+            stack.extend((c, ns, cls, holder, local) for c in reversed(n.children))
+            return
+        d = n.child_by_field_name("declarator")
+        name_n, fdecl = _strip_decl(d)
+        inner_cls, fn_holder = cls, holder
+        if name_n is not None and name_n.type == "qualified_identifier":
+            scope_txt, last = _flat_qual(src, name_n)
+            fq = self.find(self.types, f, ns, cls, scope_txt) if scope_txt else None
+            if fq is not None:
+                inner_cls = fq
+            # the class (and namespaces) a member definition is written under: `Status DBImpl::Get(...)`
+            self.qualified_type(f, holder, name_n, ns, cls, hidden, scope_only=True)
+            if last is not None:
+                fn_holder = f"{scope_txt.split('::')[-1]}::{_t(src, last)}" if scope_txt else _t(src, last)
+        elif name_n is not None and name_n.type in ("identifier", "field_identifier"):
+            fn_holder = f"{cls.split('::')[-1]}::{_t(src, name_n)}" if cls else _t(src, name_n)
+        elif name_n is not None and name_n.type == "destructor_name":
+            fn_holder = f"{cls.split('::')[-1]}::{_t(src, name_n)}" if cls else _t(src, name_n)
+        # a constructor's or destructor's name names its class (`Writer(...)`, `~Writer()`, `DBImpl::~DBImpl()`)
+        own = inner_cls if name_n is not None and name_n.type == "qualified_identifier" else cls
+        nm_n = last if name_n is not None and name_n.type == "qualified_identifier" else name_n
+        if own and nm_n is not None:
+            word = nm_n.named_children[0] if nm_n.type == "destructor_name" and nm_n.named_children else nm_n
+            if word.type in ("identifier", "field_identifier", "type_identifier") and _t(src, word) == own.split("::")[-1]:
+                cdef = self.pick(self.types.get(own, []), f, elaborated=True)
+                if cdef is not None:
+                    self.out(f, fn_holder if n.type == "function_definition" else holder, word, cdef.rel, cdef.line,
+                             cdef.fqn, "type_ref")
+        local = hidden | _cpp_locals(src, n)
+        if n.type != "function_definition":
+            fn_holder = holder                       # a declaration: its types belong to where it is written
+        for c in n.children:
+            if _same(c, d):
+                # the parameters' types, not the declared name
+                params = fdecl.child_by_field_name("parameters") if fdecl is not None else None
+                if params is not None:
+                    stack.append((params, ns, inner_cls, fn_holder, local))
+                if c.type == "init_declarator" and c.child_by_field_name("value") is not None:
+                    stack.append((c.child_by_field_name("value"), ns, cls, holder, hidden))   # `void (*fp)() = f;`
+                for x in (fdecl.children if fdecl is not None else []):
+                    if x.type in ("trailing_return_type", "noexcept", "throw_specifier"):
+                        stack.append((x, ns, inner_cls, fn_holder, local))
+                continue
+            stack.append((c, ns, inner_cls, fn_holder, local))
+
+    def qualified_type(self, f, holder, n, ns, cls, hidden, last_kind="type_ref", scope_only=False,
+                       elaborated=False) -> None:
+        """`a::B::C<D>`: each class along the path, then the type itself; template arguments walked."""
+        src = f.src
+        if n.type == "template_type":
+            nm = n.child_by_field_name("name")
+            args = n.child_by_field_name("arguments")
+            if nm is not None:
+                self.qualified_type(f, holder, nm, ns, cls, hidden, last_kind)
+            if args is not None:
+                self.walk(f, args, ns, cls, holder, hidden)
+            return
+        if n.type == "type_identifier":
+            name = _t(src, n)
+            if name not in hidden and (f.rel, n.start_byte) not in self.declared:
+                self.type_at(f, holder, n, name, ns, cls, last_kind, elaborated)
+            return
+        if n.type != "qualified_identifier":
+            if n.type == "namespace_identifier":
+                return
+            self.walk(f, n, ns, cls, holder, hidden)
+            return
+        # the chain of segments: scope nodes and the last name
+        segs = []
+        cur = n
+        while cur is not None and cur.type == "qualified_identifier":
+            sc = cur.child_by_field_name("scope")
+            if sc is not None:
+                segs.append(sc)
+            cur = cur.child_by_field_name("name")
+        if cur is not None and not scope_only:
+            segs.append(cur)
+        path = ""
+        lead = _t(src, n).startswith("::")
+        for i, sg in enumerate(segs):
+            st = sg.type
+            name_node = sg.child_by_field_name("name") if st in ("template_type", "template_function") else sg
+            if name_node is None:
+                return
+            name = _t(src, name_node)
+            path = f"{path}::{name}" if path else (("::" if lead else "") + name)
+            last = i == len(segs) - 1 and not scope_only
+            if st in ("template_type", "template_function"):
+                args = sg.child_by_field_name("arguments")
+                if args is not None:
+                    self.walk(f, args, ns, cls, holder, hidden)
+            if i == 0 and "<tp>" + name in hidden:
+                return                               # `T::value_type`: a template parameter's member
+            if st == "namespace_identifier":
+                # the grammar cannot tell a namespace from a class in a scope: a class here is a reference
+                fq = self.find(self.types, f, ns, cls, path)
+                d = self.pick(self.types.get(fq, []), f) if fq else None
+                if d is not None:
+                    self.out(f, holder, sg, d.rel, d.line, d.fqn, "type_ref")
+                    path = self.deref(fq)
+                continue
+            if i == 0 and "<tp>" + name in hidden:
+                return
+            if st in ("type_identifier", "template_type") or (not last and st == "identifier"):
+                fq = self.find(self.types, f, ns, cls, path)
+                d = self.pick(self.types.get(fq, []), f, elaborated and last) if fq else None
+                if d is not None:
+                    self.out(f, holder, name_node, d.rel, d.line, d.fqn, last_kind if last else "type_ref")
+                    path = self.deref(fq) if not last else fq
+                elif last or st != "identifier":
+                    self.graph.ref_miss(fq is None)
+            elif last and st in ("identifier", "template_function", "destructor_name", "operator_name"):
+                self.value_at(f, holder, sg, path, ns, cls)
+
+    def value_at(self, f, holder, node, path, ns, cls) -> None:
+        """A name in an expression, as written (`RED`, `Color::RED`, `ns::fn`): an enumerator, or a function used as a
+        value."""
+        p = node.parent
+        while p is not None and p.type == "qualified_identifier":
+            node_top, p = p, p.parent
+        top = node
+        while top.parent is not None and top.parent.type == "qualified_identifier":
+            top = top.parent
+        if top.parent is not None and top.parent.type == "call_expression" and _same(top.parent.child_by_field_name("function"), top):
+            return                                   # a call: the call graph's
+        fq = self.find(self.values, f, ns, cls, path)
+        if fq:
+            d = self.pick(self.values[fq], f)
+            if d is not None:
+                self.out(f, holder, node, d.rel, d.line, d.fqn, "value_ref")
+            return
+        if "::" in path.strip(":"):
+            head, _, name = path.rpartition("::")
+            fqc = self.find(self.types, f, ns, cls, head)
+            c = self.ctx.classes.get(fqc) if fqc else None
+            if c is not None and name in c.methods:
+                fn = self._one(c.methods[name])
+                if fn is not None:
+                    self.out(f, holder, node, fn.rel, fn.line, f"{c.name}::{fn.name}", "value_ref")
+                return
+            fn = None
+            for pfx in self.scopes(f, ns, None):
+                fq2 = f"{pfx}::{path.lstrip(':')}" if pfx else path.lstrip(":")
+                if fq2 in self.ctx.free:
+                    fn = self._one(self.ctx.free[fq2])
+                    break
+        else:
+            fn = self.find_fn(f, ns, cls, path)
+        if fn is not None:
+            self.out(f, holder, node, fn.rel, fn.line, f"{fn.owner.split('::')[-1]}::{fn.name}" if fn.owner else fn.name,
+                     "value_ref")
+
+    @staticmethod
+    def _one(cands):
+        if len({c.sig for c in cands}) > 1:
+            return None
+        defs = [c for c in cands if c.is_def]
+        return defs[0] if len(defs) == 1 else (cands[0] if not defs and len(cands) == 1 else None)
+
+    def ident(self, f, holder, n, ns, cls, hidden) -> None:
+        src = f.src
+        name = _t(src, n)
+        if name in hidden:
+            return
+        p = n.parent
+        pt = p.type if p is not None else ""
+        # a name being declared
+        if pt in ("init_declarator", "pointer_declarator", "reference_declarator", "array_declarator",
+                  "function_declarator", "parameter_declaration", "optional_parameter_declaration", "declaration",
+                  "field_declaration", "enumerator", "labeled_statement", "goto_statement", "structured_binding_declarator",
+                  "parenthesized_declarator", "attributed_declarator", "type_parameter_declaration",
+                  "optional_type_parameter_declaration", "variadic_parameter_declaration", "for_range_loop",
+                  "field_initializer", "field_designator", "namespace_definition", "preproc_params"):
+            if not (pt == "init_declarator" and not _same(p.child_by_field_name("declarator"), n)) and \
+                    not (pt == "array_declarator" and _same(p.child_by_field_name("size"), n)) and \
+                    not (pt == "field_declaration" and _same(p.child_by_field_name("default_value"), n)) and \
+                    not (pt == "for_range_loop" and not _same(p.child_by_field_name("declarator"), n)) and \
+                    not (pt == "enumerator" and not _same(p.child_by_field_name("name"), n)):
+                return
+        if pt == "call_expression" and _same(p.child_by_field_name("function"), n):
+            # `Foo(x)` constructing a class is a use of the class; a function call is the call graph's
+            fq = self.find(self.types, f, ns, cls, name)
+            if fq and self.find_fn(f, ns, cls, name) is None:
+                d = self.pick(self.types[fq], f)
+                if d is not None:
+                    self.out(f, holder, n, d.rel, d.line, d.fqn, "type_ref")
+            return
+        if pt == "field_initializer" or (pt == "field_initializer_list"):
+            return
+        fq = self.find(self.types, f, ns, cls, name)
+        if fq and self.find(self.values, f, ns, cls, name) is None:
+            fn = self.find_fn(f, ns, cls, name)
+            if fn is None or fn.name == fq.split("::")[-1]:
+                d = self.pick(self.types[fq], f)
+                if d is not None:
+                    self.out(f, holder, n, d.rel, d.line, d.fqn, "type_ref")
+                else:
+                    self.graph.ref_miss(False)
+                return
+        self.value_at(f, holder, n, name, ns, cls)
+
+
+def _same(a, b) -> bool:
+    return a is not None and b is not None and a.start_byte == b.start_byte and a.end_byte == b.end_byte and a.type == b.type
+
+
+def _cpp_locals(src: bytes, fn: Node) -> frozenset:
+    """Parameters and locals of a function or lambda: a name they declare hides a value of the same name."""
+    names = set()
+    stack = [fn]
+    while stack:
+        n = stack.pop()
+        t = n.type
+        if t in ("parameter_declaration", "optional_parameter_declaration", "declaration", "for_range_loop",
+                 "condition_clause", "init_statement"):
+            for d in n.children_by_field_name("declarator"):
+                nm, _ = _strip_decl(d)
+                if nm is not None and nm.type == "identifier":
+                    names.add(_t(src, nm))
+                elif nm is not None and nm.type == "structured_binding_declarator":
+                    names.update(_t(src, x) for x in nm.named_children if x.type == "identifier")
+        elif t == "lambda_capture_specifier":
+            for x in n.named_children:
+                if x.type == "identifier":
+                    names.add(_t(src, x))
+        if t in ("class_specifier", "struct_specifier") and n is not fn:
+            continue
+        stack.extend(n.children)
+    return frozenset(names)

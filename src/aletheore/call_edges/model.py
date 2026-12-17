@@ -16,6 +16,28 @@ class CallEdge:
     col: int = 0         # 0-based column of the callee name at the call site
 
 
+# Reference kinds, next to `calls`. A reference names a definition without calling it here:
+#   inherits   a class lists the target as a base (superclass, interface, trait, protocol, mixin)
+#   type_ref   the target is used as a type: an annotation or declared type, a generic argument, a cast, an instance check,
+#              a caught exception type
+#   value_ref  the target is used as a value: a function or class handed on (`Depends(get_db)`, a callback, a decorator,
+#              a method reference), assigned, returned or compared
+REF_KINDS = ("inherits", "type_ref", "value_ref")
+
+
+@dataclass(frozen=True)
+class RefEdge:
+    src_file: str
+    src: str             # qualified name of the definition holding the reference, or "<module>"
+    line: int            # 1-based line of the referring name
+    dst_file: str
+    dst: str             # qualified name inside dst_file
+    kind: str            # one of REF_KINDS
+    confidence: str      # "resolved" | "inferred", with the same meaning as for calls
+    dst_line: int = 0    # 1-based line where the target is defined
+    col: int = 0         # 0-based column of the referring name
+
+
 @dataclass
 class CallGraph:
     edges: set[CallEdge] = field(default_factory=set)
@@ -26,9 +48,29 @@ class CallGraph:
     # Per extractor language (`typescript` covers JavaScript): call_sites, edges, external, unresolved. A language whose
     # extraction raised has no row, and is in failed_languages instead.
     by_language: dict[str, dict[str, int]] = field(default_factory=dict)
+    # References (REF_KINDS). Kept apart from `edges` so the stored call-graph section, and everything that reads calls,
+    # is unchanged. `ref_sites` counts the reference positions an extractor looked at: refs + ref_external + ref_unresolved.
+    refs: set[RefEdge] = field(default_factory=set)
+    ref_sites: int = 0
+    ref_external: int = 0
+    ref_unresolved: int = 0
+    refs_by_language: dict[str, dict[str, int]] = field(default_factory=dict)
 
     def add(self, edge: CallEdge) -> None:
         self.edges.add(edge)
+
+    def ref(self, edge: RefEdge) -> None:
+        self.ref_sites += 1
+        self.refs.add(edge)
+
+    def ref_miss(self, external: bool = False) -> None:
+        """A reference position that produced no edge: outside the repo (a builtin, a library type) or not pinned to one
+        definition (a local, an ambiguous or dynamic name)."""
+        self.ref_sites += 1
+        if external:
+            self.ref_external += 1
+        else:
+            self.ref_unresolved += 1
 
     def miss(self, external: bool = False) -> None:
         """Record a call site that produced no edge. `external` only when the target is provably outside the repo
@@ -37,6 +79,30 @@ class CallGraph:
             self.external += 1
         else:
             self.unresolved += 1
+
+
+class RefsOnlyGraph:
+    """A stand-in for CallGraph while an extractor walks code its call graph has never walked (an initializer, an
+    attribute argument): references go to the real graph, calls and call counters go nowhere, so the call graph and
+    its counts stay exactly as they were."""
+
+    def __init__(self, graph: CallGraph) -> None:
+        self._graph = graph
+        self.call_sites = 0
+        self.unresolved = 0
+        self.external = 0
+
+    def add(self, edge: CallEdge) -> None:
+        pass
+
+    def miss(self, external: bool = False) -> None:
+        pass
+
+    def ref(self, edge: RefEdge) -> None:
+        self._graph.ref(edge)
+
+    def ref_miss(self, external: bool = False) -> None:
+        self._graph.ref_miss(external)
 
 
 # Paths the scan was told to ignore (.aletheore.json `ignored_paths`); set for the duration of one build_call_graph call.
@@ -59,6 +125,7 @@ def source_files(repo, suffixes) -> list:
 import re as _re
 
 _DEFINE = _re.compile(rb"^[ \t]*#[ \t]*define[ \t]+([A-Za-z_]\w*)(?!\w|\()[ \t]*(.*?)[ \t]*$", _re.M)
+_DEFINE_FN = _re.compile(rb"^[ \t]*#[ \t]*define[ \t]+([A-Za-z_]\w*)\(([^)]*)\)[ \t]*(.*?)[ \t]*$", _re.M)
 _DECOR_WORDS = {
     b"inline", b"static", b"extern", b"constexpr", b"consteval", b"noexcept", b"const", b"__inline", b"__inline__",
     b"__forceinline", b"_inline", b"__cdecl", b"__stdcall", b"__fastcall", b"__vectorcall", b"__thiscall", b"_cdecl",
@@ -67,9 +134,12 @@ _DECOR_WORDS = {
 _DECOR_CALLS = _re.compile(rb"extern\s*\"C(?:\+\+)?\"|__attribute__\s*\(\(.*?\)\)|__declspec\s*\([^)]*\)|\[\[[^\]]*\]\]|__attribute\s*\(\(.*?\)\)|_Pragma\s*\([^)]*\)")
 
 
-def decoration_macros(sources) -> set[bytes]:
-    """Names the given sources define only as decoration, across all of them (a name with any other definition is out)."""
+def decoration_macros(sources, through_calls: bool = False) -> set[bytes]:
+    """Names the given sources define only as decoration, across all of them (a name with any other definition is out).
+    With through_calls, a body that only calls another decoration macro is decoration too
+    (`#define LOCKABLE THREAD_ANNOTATION_ATTRIBUTE__(lockable)`)."""
     bodies: dict[bytes, list[bytes]] = {}
+    fbodies: dict[bytes, list[bytes]] = {}
     for src in sources:
         if b"#" not in src:
             continue
@@ -77,10 +147,22 @@ def decoration_macros(sources) -> set[bytes]:
         for m in _DEFINE.finditer(src):
             body = m.group(2).split(b"//")[0].split(b"/*")[0].strip().rstrip(b"\\").strip()
             bodies.setdefault(m.group(1), []).append(body)
+        if through_calls:
+            for m in _DEFINE_FN.finditer(src):
+                body = m.group(3).split(b"//")[0].split(b"/*")[0].strip().rstrip(b"\\").strip()
+                fbodies.setdefault(m.group(1), []).append(body)
     decor: set[bytes] = set()
+    fdecor: set[bytes] = set()      # function-like macros that expand to decoration only (`X(a) __attribute__((a))`)
     changed = True
     while changed:
         changed = False
+        for name, defs in fbodies.items():
+            if name in fdecor or name in bodies:
+                continue
+            strip = _decor_call_re(fdecor | {b"__attribute__", b"__declspec"})
+            if all(not _re.sub(rb"[\s()]+", b"", strip.sub(b" ", d)) for d in defs):
+                fdecor.add(name)
+                changed = True
         for name, defs in bodies.items():
             if name in decor:
                 continue
@@ -88,6 +170,8 @@ def decoration_macros(sources) -> set[bytes]:
             pure = 0
             for body in defs:
                 rest = _DECOR_CALLS.sub(b" ", body)
+                if through_calls and (decor or fdecor):
+                    rest = _decor_call_re(decor | fdecor).sub(b" ", rest)
                 words = _re.findall(rb"[A-Za-z_]\w*", rest)
                 leftover = _re.sub(rb"[A-Za-z_]\w*|[\s()]+", b"", rest)
                 if not leftover and all(w in _DECOR_WORDS or w in decor for w in words):
@@ -100,6 +184,12 @@ def decoration_macros(sources) -> set[bytes]:
                 decor.add(name)
                 changed = True
     return decor
+
+
+def _decor_call_re(names: set[bytes]):
+    """`NAME(...)` for a decoration macro, with one level of nested parentheses."""
+    return _re.compile(rb"(?<![\w])(?:" + b"|".join(_re.escape(n) for n in sorted(names, key=len, reverse=True)) +
+                       rb")\s*\((?:[^()]|\([^()]*\))*\)")
 
 
 def blank_decoration_macros(src: bytes, names: set[bytes]) -> bytes:
