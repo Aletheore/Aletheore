@@ -55,3 +55,21 @@ def test_scan_round_trips_every_fact_section_exactly(tmp_path: Path):
         assert any(f["kind"].endswith("raise_sites") for f in s.facts_for_symbol(sym.id))
     finally:
         s.close()
+
+
+def test_a_refresh_without_sections_keeps_the_stored_facts_and_their_summaries(tmp_path: Path):
+    from aletheore.code_graph.model import GraphMeta
+
+    meta = GraphMeta("2026-12-14T00:00:00+00:00", "abc", "0.11.0", 2)
+    st = SQLiteCodeGraphStore(tmp_path / "g.db")
+    try:
+        st.apply(build_rows([mod("a.py", [F("f", 5, 9)]), mod("b.py")], graph(), SECTIONS), meta)
+        facts = st.counts()["facts"]
+        assert facts > 0
+        st.apply(build_rows([mod("a.py", [F("f", 5, 9), F("g", 20, 22)]), mod("b.py")], graph()), meta)
+        assert st.counts()["facts"] == facts
+        assert "repository.error_handling" in st.facts_sections()
+        st.apply(build_rows([mod("a.py", [F("f", 5, 9)]), mod("b.py")], graph(), SECTIONS), meta)
+        assert st.counts()["facts"] == facts  # handing the sections over again restores the full set
+    finally:
+        st.close()

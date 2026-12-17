@@ -140,7 +140,8 @@ class SQLiteCodeGraphStore:
                 edges_by[src_path.get(e.src_id, e.src_id.split("::", 1)[0])].append(e)
             for p in sorted(changed | gone):
                 c.execute("DELETE FROM code_edges WHERE src_path = ?", (p,))
-                c.execute("DELETE FROM code_facts WHERE path = ?", (p,))
+                if rows.facts_provided or p in gone:
+                    c.execute("DELETE FROM code_facts WHERE path = ?", (p,))
                 c.execute("DELETE FROM code_symbols WHERE path = ?", (p,))
                 c.execute("DELETE FROM code_files WHERE path = ?", (p,))
             for p in sorted(changed):
@@ -162,8 +163,9 @@ class SQLiteCodeGraphStore:
                                      "ON f.path = e.src_path WHERE e.kind = 'calls' GROUP BY f.language").fetchall())
             m = {"edges_by_language": json.dumps(by_lang), "schema_version": str(SCHEMA_VERSION), "scanned_at": meta.scanned_at, "head_sha": json.dumps(meta.head_sha),
                  "evidence_version": meta.evidence_version, "call_graph_version": str(meta.call_graph_version),
-                 "call_summary": json.dumps(meta.call_summary),
-                 "fact_summaries": json.dumps(rows.fact_summaries)}
+                 "call_summary": json.dumps(meta.call_summary)}
+            if rows.facts_provided:  # a refresh that did not carry the facts leaves the stored ones and their summaries alone
+                m["fact_summaries"] = json.dumps(rows.fact_summaries)
             c.executemany("INSERT OR REPLACE INTO code_meta VALUES (?,?)", list(m.items()))
             n = c.execute("SELECT COUNT(*) FROM code_edges").fetchone()[0]
             c.execute("COMMIT")

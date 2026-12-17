@@ -106,6 +106,7 @@ def build_rows(modules: list[dict], graph: CallGraph, sections: dict[str, dict] 
         for ordinal, target in enumerate(m.get("imports") or []):
             out_edges.append(EdgeRow(m["path"], target, target, "", "imports", "resolved", 0, ordinal))
     rows.edges = out_edges
+    rows.facts_provided = sections is not None
     if sections:
         extracted, rows.fact_summaries = extract(sections)
         for fact, _field in extracted:
