@@ -51,6 +51,7 @@ class CodeGraphStore(Protocol):
     def languages(self) -> dict[str, str]: ...
     def counts(self) -> dict: ...
     def call_graph_summary(self) -> dict: ...
+    def import_graph(self) -> dict[str, dict]: ...
     def call_edges_into_files(self, paths: list[str]) -> list[dict]: ...
     def snapshot(self): ...
     def close(self) -> None: ...
@@ -140,9 +141,10 @@ class SQLiteCodeGraphStore:
                                for e in edges_by[p]])
             # an unchanged caller's edge keeps the target it was built with (its file fingerprint covers it); only an edge
             # whose target symbol is gone loses its pointer and keeps the file and name it was aimed at
-            c.execute("UPDATE code_edges SET dst_id = NULL WHERE dst_id IS NOT NULL AND dst_id NOT IN (SELECT id FROM code_symbols)")
+            c.execute("UPDATE code_edges SET dst_id = NULL WHERE dst_id IS NOT NULL AND dst_id NOT IN (SELECT id FROM code_symbols) "
+                      "AND dst_id NOT IN (SELECT path FROM code_files)")
             by_lang = dict(c.execute("SELECT f.language, COUNT(*) FROM code_edges e JOIN code_files f "
-                                     "ON f.path = e.src_path GROUP BY f.language").fetchall())
+                                     "ON f.path = e.src_path WHERE e.kind = 'calls' GROUP BY f.language").fetchall())
             m = {"edges_by_language": json.dumps(by_lang), "schema_version": str(SCHEMA_VERSION), "scanned_at": meta.scanned_at, "head_sha": json.dumps(meta.head_sha),
                  "evidence_version": meta.evidence_version, "call_graph_version": str(meta.call_graph_version),
                  "call_summary": json.dumps(meta.call_summary)}
@@ -211,6 +213,16 @@ class SQLiteCodeGraphStore:
 
     def languages(self) -> dict[str, str]:
         return dict(self._conn.execute("SELECT path, language FROM code_files").fetchall())
+
+    def import_graph(self) -> dict[str, dict]:
+        """{path: {"imports": [in source order], "imported_by": [sorted]}} for every file with an import edge."""
+        out: dict[str, dict] = {}
+        for src, dst in self._conn.execute("SELECT src_path, dst_path FROM code_edges WHERE kind = 'imports' ORDER BY src_path, col"):
+            out.setdefault(src, {"imports": [], "imported_by": []})["imports"].append(dst)
+            out.setdefault(dst, {"imports": [], "imported_by": []})["imported_by"].append(src)
+        for v in out.values():
+            v["imported_by"].sort()
+        return out
 
     def call_graph_summary(self) -> dict:
         m = self.meta()
