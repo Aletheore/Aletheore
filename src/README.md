@@ -1249,7 +1249,8 @@ recurring cost:
 Writes the MCP server registration into your coding tool's own config, so it launches
 `aletheore mcp` for you automatically instead of you running it by hand. By default writes for
 every scriptable target: Claude Code (`.mcp.json`), Cursor (`.cursor/mcp.json`), VS Code
-(`.vscode/mcp.json`), Kiro (`.kiro/settings/mcp.json`), Opencode (`opencode.json`), and OpenAI
+(`.vscode/mcp.json`), Kiro (`.kiro/settings/mcp.json`), Opencode (`opencode.json`), Antigravity
+(`.agents/mcp_config.json`), Roo Code (`.roo/mcp.json`), and OpenAI
 Codex CLI (`.codex/config.toml`). Use `--target` to restrict to one or more
 (e.g. `--target cursor --target vscode`). Safe to re-run - it merges into any existing config
 file rather than overwriting it, so other MCP servers you've already configured are left alone.
