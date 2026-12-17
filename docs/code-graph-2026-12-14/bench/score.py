@@ -6,8 +6,8 @@ paths-any (dead code, "list 5"): fraction of the 5 listed that are real unreacha
 import json, re, statistics, sys
 from pathlib import Path
 
-from paths import B
-tasks = {t["id"]: t for t in json.loads(Path(f"{B}/tasks.json").read_text())}
+from paths import B, TASKS
+tasks = {t["id"]: t for t in json.loads(TASKS.read_text())}
 runs = [json.loads(l) for l in open(sys.argv[1] if len(sys.argv) > 1 else f"{B}/agent.jsonl")]
 PATH = re.compile(r"[\w./@-]+\.[A-Za-z0-9]{1,6}\b")
 

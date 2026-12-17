@@ -12,3 +12,5 @@ S = os.environ.get("BENCH_SCRATCH", str(Path.cwd() / "bench-scratch"))
 B = os.environ.get("BENCH_DIR", str(HERE))
 SRC = os.environ.get("BENCH_SRC", str(HERE.parents[2] / "src"))
 PY = os.environ.get("BENCH_PY", f"{S}/venv/bin/python")
+# the one tasks file: make_tasks writes it, run_agent, score and systems read it
+TASKS = Path(B) / "tasks.json"

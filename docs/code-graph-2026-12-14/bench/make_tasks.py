@@ -4,7 +4,7 @@ measures cost, latency and agreement with the scan, not truth about the code."""
 import json, sys
 from pathlib import Path
 
-from paths import S, SRC
+from paths import S, SRC, TASKS
 sys.path.insert(0, SRC)
 from aletheore.call_edges.query import find_calls
 from aletheore.evidence import load_evidence_file
@@ -31,9 +31,7 @@ for name in ("fastapi", "erpnext"):
         tasks.append({"repo": name, "id": f"{name}-callers-{i}", "kind": "paths",
                       "q": f"Which files contain calls to the function {fn} defined in {p}? List every file path.", "ref": files})
     for i, (p, fn, files, r) in enumerate(picks[3:5]):
-        callees = sorted({c["callee"] for c in r["callees"]})
-        full = find_calls(repo, p, fn, evidence=ev)
-        callees = sorted({c["callee"] for c in full["callees"]})
+        callees = sorted({c["callee"] for c in r["callees"]})  # r is already find_calls(repo, p, fn, evidence=ev)
         if len(callees) >= 2:
             tasks.append({"repo": name, "id": f"{name}-callees-{i}", "kind": "names",
                           "q": f"Which functions does {fn} in {p} call? List their names.", "ref": callees})
@@ -51,6 +49,6 @@ for name in ("fastapi", "erpnext"):
     if dead:
         tasks.append({"repo": name, "id": f"{name}-deadcode", "kind": "paths-any",
                       "q": "List 5 modules that the scan reports as unreachable (no other module imports them). Paths only.", "ref": dead})
-Path(f"{S}/bench/tasks.json").write_text(json.dumps(tasks, indent=1))
+TASKS.write_text(json.dumps(tasks, indent=1))
 for t in tasks:
     print(t["id"], t["kind"], len(t["ref"]), "|", t["q"][:90])

@@ -7,13 +7,13 @@ the evidence is loaded). Warm: the same process answers the whole question set; 
 import json, os, subprocess, sys, time, statistics  # nosec B404 - benchmark script
 from pathlib import Path
 
-from paths import S, SRC as _SRC, PY as _PY
+from paths import S, SRC as _SRC, PY as _PY, TASKS
 # BENCH_SRC and BENCH_PY point the benchmark at another checkout and interpreter; the defaults are the original machine's
 SRC = _SRC
 PY = _PY
 repo, out = sys.argv[1], sys.argv[2]
 reps = int(sys.argv[sys.argv.index("--reps") + 1]) if "--reps" in sys.argv else 5
-tasks = [t for t in json.loads((Path(__file__).parent / "tasks.json").read_text()) if t["repo"] == Path(repo).name]
+tasks = [t for t in json.loads(TASKS.read_text()) if t["repo"] == Path(repo).name]
 
 
 class Server:
