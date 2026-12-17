@@ -24,6 +24,7 @@
   <a href="https://github.com/apps/aletheore/installations/new"><img src="https://img.shields.io/badge/GitHub_App-Install-dd8034?style=flat-square&amp;logo=github&amp;logoColor=white" alt="Install the GitHub App"></a>
   <a href="https://github.com/marketplace/actions/aletheore"><img src="https://img.shields.io/badge/Marketplace-Action-2088ff?style=flat-square&amp;logo=githubactions&amp;logoColor=white" alt="GitHub Marketplace Action"></a>
   <a href="https://github.com/sponsors/ArihantK15"><img src="https://img.shields.io/badge/Sponsor-Support-ea4aaa?style=flat-square&amp;logo=githubsponsors&amp;logoColor=white" alt="Sponsor development"></a>
+  <a href="https://discord.gg/GzkurWmFR3"><img src="https://img.shields.io/badge/Discord-Join-5865F2?style=flat-square&amp;logo=discord&amp;logoColor=white" alt="Join the contributor Discord"></a>
 </p>
 
 <p align="center">
@@ -468,6 +469,7 @@ and sample; they do not guarantee the same result on your code.
 
 - [Report a bug or request a feature](https://github.com/Aletheore/Aletheore/issues).
 - Read [CONTRIBUTING.md](CONTRIBUTING.md) to work on the project.
+- Join the [contributor Discord](https://discord.gg/GzkurWmFR3) to ask questions and share what you're building.
 - See the [CLI troubleshooting guide](docs/TROUBLESHOOTING.md) for common errors.
 - Use [SECURITY.md](SECURITY.md) for vulnerability reports.
 - [Sponsor development](https://github.com/sponsors/ArihantK15).
@@ -507,7 +509,7 @@ Thank you to everyone who has sent a fix, a rule, an adapter, a doc or a bug rep
   <img src="https://contrib.rocks/image?repo=Aletheore/Aletheore" alt="Contributors to Aletheore">
 </a>
 
-Want to join them? Start with [CONTRIBUTING.md](CONTRIBUTING.md) and the issues labeled [good first issue](https://github.com/Aletheore/Aletheore/labels/good%20first%20issue).
+Want to join them? Start with [CONTRIBUTING.md](CONTRIBUTING.md) and the issues labeled [good first issue](https://github.com/Aletheore/Aletheore/labels/good%20first%20issue), then say hello in the [contributor Discord](https://discord.gg/GzkurWmFR3).
 
 ## Licensing
 
