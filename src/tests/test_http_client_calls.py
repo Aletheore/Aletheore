@@ -1692,6 +1692,19 @@ class Client {
     assert 'private.example' not in str(result)
 
 
+def test_csharp_uribuilder_initializer_with_dynamic_path_stays_unresolved(tmp_path):
+    (tmp_path / 'client.cs').write_text('''using System.Net;
+class Client {
+  HttpClient client;
+  void Load(string runtimePath) {
+    client.GetAsync(new UriBuilder("https://example.com") { Path = runtimePath }.Uri);
+  }
+}''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [ep('GET', '/', 'api.py', 1)]})
+    assert result['calls'] == []
+    assert any(item['reason'] == 'dynamic or unsupported URL' for item in result['coverage']['unresolved_calls'])
+
+
 def test_csharp_restsharp_execute_request_matches_literal_route(tmp_path):
     (tmp_path / 'Client.cs').write_text('''using RestSharp;
 class Client {

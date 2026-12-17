@@ -2564,14 +2564,18 @@ def _csharp_uri_builder_from_creation(node, source, constants=None):
         first = values[0].named_children[-1] if values[0].type == 'argument' and values[0].named_children else values[0]
         base, _ = _resolve_url(first, source, {}, constants=constants)
     initializer = node.child_by_field_name('initializer')
-    path = None
+    path, has_path = None, False
     if initializer is not None:
         for item in initializer.named_children:
             if item.type != 'assignment_expression' or _text(item.child_by_field_name('left'), source) != 'Path':
                 continue
+            has_path = True
             path, _ = _resolve_url(item.child_by_field_name('right'), source, {}, constants=constants)
             break
-    return _compose_uri_builder_path(base, path) if path is not None else base
+    if has_path:
+        # A Path initializer we cannot resolve must not fall back to the bare base URL.
+        return _compose_uri_builder_path(base, path) if path is not None else None
+    return base
 
 
 def _compose_uri_builder_path(base, path):
