@@ -387,6 +387,11 @@
     "gothinkster",
     "PYTHONPATH",
     "ofetch",
-    "Nyholm"
+    "Nyholm",
+    "Javax",
+    "retryablehttp",
+    "AFHTTP",
+    "httr",
+    "Hato"
   ]
 }

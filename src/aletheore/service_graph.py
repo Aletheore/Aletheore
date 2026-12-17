@@ -116,7 +116,7 @@ def build_service_graph(repositories, current_states=None):
                     'service': endpoint.get('service'), 'rpc': endpoint.get('operationId'),
                     'relationship': 'calls-rpc-candidate', 'match_evidence_type': 'contract-candidate',
                     'evidence_type': 'cross-service-grpc-candidate', 'confidence': 'inferred',
-                    'ambiguous': len(found) > 1,
+                    'ambiguous': len(found) > 1 or not service_hint,
                     'service_identity': 'generated-client-type-candidate' if service_hint else 'not established',
                     'note': ('generated client receiver type and Protocol Buffer RPC name match; runtime destination and communication are not verified'
                              if service_hint else 'generated method-name and Protocol Buffer RPC name match; service identity, receiver binding and runtime communication are not verified'),
