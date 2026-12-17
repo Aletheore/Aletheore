@@ -53,6 +53,18 @@ def test_finds_endpoints_by_route_or_method():
     assert ep and ep[0]["label"] == "GET /users/{id}" and ep[0]["path"] == "app/web/views.py"
 
 
+def test_http_search_returns_client_source_and_endpoint_separately():
+    item = evidence()
+    item['repository']['http_clients'] = {'checked':True, 'calls':[
+        {'file':'app/web/forms.py','line':12,'method':'GET','path':'/users/7','confidence':'inferred'},
+        {'file':'tests/test_views.py','line':3,'method':'GET','path':'/users/7','confidence':'matched'}]}
+    hits = search_map(item,'users')
+    assert any(hit['kind']=='endpoint' for hit in hits)
+    client = [hit for hit in hits if hit['kind']=='http_client']
+    assert len(client) == 1 and client[0]['path']=='app/web/forms.py' and client[0]['line']==12
+    assert client[0]['confidence']=='inferred'
+
+
 def test_search_is_case_insensitive_and_prefers_exact_then_prefix():
     hits = search_map(evidence(), "MODEL")
     assert hits[0]["label"] == "Model"

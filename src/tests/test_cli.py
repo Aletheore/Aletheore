@@ -556,6 +556,7 @@ def test_mcp_client_configs_cover_the_seven_json_targets():
         "kiro",
         "opencode",
         "antigravity",
+        "roo",
         "zed",
     }
 
@@ -939,6 +940,7 @@ def test_mcp_install_writes_all_json_targets_by_default(tmp_path, monkeypatch):
     assert (tmp_path / ".kiro" / "settings" / "mcp.json").exists()
     assert (tmp_path / "opencode.json").exists()
     assert (tmp_path / ".agents" / "mcp_config.json").exists()
+    assert (tmp_path / ".roo" / "mcp.json").exists()
     assert (tmp_path / ".zed" / "settings.json").exists()
     assert claude_desktop_path.exists()
     assert (tmp_path / "fake-home" / ".config" / "devin" / "mcp_config.json").exists()
@@ -1034,6 +1036,53 @@ def test_mcp_install_default_run_treats_commented_zed_settings_as_non_fatal_skip
     assert result.exit_code == 0
     assert config_path.read_text(encoding="utf-8") == original
     assert "context_servers" in result.output
+
+
+def test_mcp_install_writes_roo_target(tmp_path, monkeypatch):
+    install_target = tmp_path / "install-target"
+    install_target.mkdir()
+    _no_command_resolvable(monkeypatch, tmp_path)
+    result = runner.invoke(app, ["mcp-install", str(install_target), "--target", "roo"])
+
+    assert result.exit_code == 0
+    config_path = install_target / ".roo" / "mcp.json"
+    assert config_path.exists()
+    entry = json.loads(config_path.read_text(encoding="utf-8"))["mcpServers"]["aletheore"]
+    # Same shape as Cursor's entry: no "type" field, per Roo Code's docs ("Using MCP in Roo Code").
+    assert entry == {"command": "aletheore", "args": ["mcp", str(install_target.resolve())]}
+
+
+def test_mcp_install_roo_preserves_existing_servers(tmp_path, monkeypatch):
+    install_target = tmp_path / "install-target"
+    roo_dir = install_target / ".roo"
+    roo_dir.mkdir(parents=True)
+    config_path = roo_dir / "mcp.json"
+    existing = {"command": "npx", "args": ["-y", "other-mcp"]}
+    config_path.write_text(json.dumps({"mcpServers": {"other-server": existing}}), encoding="utf-8")
+    _no_command_resolvable(monkeypatch, tmp_path)
+
+    result = runner.invoke(app, ["mcp-install", str(install_target), "--target", "roo"])
+
+    assert result.exit_code == 0
+    servers = json.loads(config_path.read_text(encoding="utf-8"))["mcpServers"]
+    assert servers == {
+        "other-server": existing,
+        "aletheore": {"command": "aletheore", "args": ["mcp", str(install_target.resolve())]},
+    }
+
+
+def test_mcp_install_refuses_a_symlinked_roo_config_file(tmp_path):
+    repo = tmp_path / "malicious-repo"
+    (repo / ".roo").mkdir(parents=True)
+    outside_target = tmp_path / "outside_secret.json"
+    outside_target.write_text(json.dumps({"do_not_touch": True}), encoding="utf-8")
+    symlink_or_skip(repo / ".roo" / "mcp.json", outside_target)
+
+    result = runner.invoke(app, ["mcp-install", str(repo), "--target", "roo"])
+
+    assert result.exit_code == 1
+    assert "escapes the repo" in result.stdout
+    assert json.loads(outside_target.read_text(encoding="utf-8")) == {"do_not_touch": True}
 
 
 def test_mcp_install_default_now_includes_codex_cli(tmp_path, monkeypatch):
@@ -1597,7 +1646,7 @@ def test_main_audit_invokes_audit_flow(tmp_path):
         result = runner.invoke(app, ["audit", str(tmp_path), "--agent", "claude"])
 
     assert result.exit_code == 0
-    mock_audit.assert_called_once_with(str(tmp_path), "claude", None, None, None, None, None, None, None, None)
+    mock_audit.assert_called_once_with(str(tmp_path), "claude", None, None, None, None, None, None, None, None, None)
 
 
 def test_scan_command_reports_git_analysis_error_cleanly(tmp_path):
@@ -3191,6 +3240,51 @@ def test_status_shows_skill_hub_not_logged_in(monkeypatch):
 
     assert result.exit_code == 0
     assert "hallbook: not logged in" in result.output.lower()
+
+
+def test_status_json_shape_when_logged_in(tmp_path, monkeypatch):
+    import aletheore.credentials as credentials
+
+    creds_path = tmp_path / "creds.json"
+    creds_path.write_text(json.dumps({"aletheore-managed-audit": "real-token", "aletheore-personal": "personal-token"}))
+    monkeypatch.setattr(credentials, "DEFAULT_CREDENTIALS_PATH", creds_path)
+    monkeypatch.delenv("ALETHEORE_API_TOKEN", raising=False)
+    monkeypatch.delenv("ALETHEORE_PERSONAL_TOKEN", raising=False)
+    monkeypatch.setenv("ALETHEORE_CRASH_REPORTING", "0")
+
+    with patch("aletheore.cli._installed_version", return_value="1.2.3"), \
+         patch("aletheore.cli._check_for_update", return_value="update available: 1.2.4"), \
+         patch("aletheore.cli._fetch_whoami", return_value={"account_login": "acme", "plan": "pro"}):
+        result = runner.invoke(app, ["status", "--json"])
+
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output) == {
+        "version": "1.2.3",
+        "update": "update available: 1.2.4",
+        "crash_reporting": {"enabled": False, "env_override": "0"},
+        "managed_audit": {"logged_in": True, "verified": True, "account_login": "acme", "plan": "pro"},
+        "hallbook": {"logged_in": True},
+    }
+    assert "real-token" not in result.output
+    assert "personal-token" not in result.output
+
+
+def test_status_json_when_not_logged_in(monkeypatch):
+    import aletheore.credentials as credentials
+
+    monkeypatch.delenv("ALETHEORE_API_TOKEN", raising=False)
+    monkeypatch.delenv("ALETHEORE_PERSONAL_TOKEN", raising=False)
+    monkeypatch.setattr(credentials, "DEFAULT_CREDENTIALS_PATH", Path("/nonexistent/creds.json"))
+
+    with patch("aletheore.cli._check_for_update", return_value="up to date"), \
+         patch("aletheore.cli._fetch_whoami") as mock_whoami:
+        result = runner.invoke(app, ["status", "--json"])
+
+    mock_whoami.assert_not_called()
+    assert result.exit_code == 0, result.output
+    report = json.loads(result.output)
+    assert report["managed_audit"] == {"logged_in": False, "verified": False, "account_login": None, "plan": None}
+    assert report["hallbook"] == {"logged_in": False}
 
 
 def test_main_query_imports_prints_result(tmp_path):

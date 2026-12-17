@@ -261,9 +261,11 @@ def usages_data(
         raise UsagesError(f"{requested!r} is not a known function or class name in the scan{hint}")
 
     all_defs = _symbol_definitions(evidence, symbol)
-    call_graph = (evidence.get("repository") or {}).get("call_graph") or {}
+    from aletheore.code_graph.source import call_edges_for
+
+    call_graph, index_edges, edge_source = call_edges_for(evidence, repo_path, [d[0] for d in all_defs])
     states = {(p, st): definition_state(call_graph, p) for p, _k, st, _e in all_defs}
-    sites = resolved_callers(call_graph, all_defs, name=symbol) if "ok" in states.values() else {}
+    sites = resolved_callers(call_graph, all_defs, name=symbol, edges=index_edges) if "ok" in states.values() else {}
     defs = [
         d for d in all_defs
         if (want_file is None or d[0] == want_file)
@@ -368,6 +370,7 @@ def usages_data(
             "call_graph": {
                 "used": any(states[(p, st)] == "ok" for p, _k, st, _e in defs),
                 "truncated": bool(call_graph.get("truncated")),
+                "source": edge_source,
                 "failed_languages": list(call_graph.get("failed_languages") or []),
                 "by_language": {k: v for k, v in by_language.items() if k in ok_languages},
             },

@@ -14,7 +14,7 @@ it("lists exactly the MCP clients that `aletheore mcp-install --target` accepts"
   const extra = [...(cli.match(/all_targets = \[\*_MCP_CLIENT_CONFIGS\.keys\(\), ([^\]]+)\]/)?.[1] ?? "").matchAll(/"([a-z-]+)"/g)].map((m) => m[1]);
   expect(extra, "could not read the extra targets from cli.py; update this test's parser").toEqual(expect.arrayContaining(["codex-cli", "claude-desktop"]));
   expect(targets.length, "could not read the target list from cli.py; update this test's parser").toBeGreaterThanOrEqual(6);
-  const names: Record<string, string> = { "claude-code": "Claude Code", cursor: "Cursor", vscode: "VS Code", kiro: "Kiro", opencode: "Opencode", antigravity: "Antigravity", "codex-cli": "Codex CLI", "claude-desktop": "Claude Desktop" };
+  const names: Record<string, string> = { "claude-code": "Claude Code", cursor: "Cursor", vscode: "VS Code", kiro: "Kiro", opencode: "Opencode", antigravity: "Antigravity", roo: "Roo Code", "codex-cli": "Codex CLI", "claude-desktop": "Claude Desktop" };
   for (const target of [...targets, ...extra]) {
     expect(names[target], `no display name for new MCP target ${target}: add it here and to the site copy`).toBeDefined();
     expect(mcpSetup.body, target).toContain(names[target]);

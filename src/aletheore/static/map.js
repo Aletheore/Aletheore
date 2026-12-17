@@ -438,7 +438,16 @@
   function endpointsHtml(file) {
     if (!file.endpoints || !file.endpoints.length) return "";
     return `<h4>Endpoints</h4>` + file.endpoints.map((e) =>
-      `<div class="row"><span class="n">${esc(e.method)} ${esc(e.path)}</span><span class="loc">${e.handler ? esc(e.handler) : confTag("unresolved")}</span></div>`).join("");
+      `<div class="row"><span class="n">${esc(e.method)} ${esc(e.path)}</span><span class="loc">${e.handler ? esc(e.handler) : ""} ${e.confidence !== "exact" ? confTag(e.confidence || "unresolved") : ""}</span></div>`).join("");
+  }
+
+  function httpCandidatesHtml(file) {
+    const rows = file.http_candidates || [];
+    if (!rows.length) return "";
+    const more = Math.max(0, (file.http_candidate_count || 0) - rows.length);
+    return `<h4>HTTP dependency candidates</h4><div class="note">Matching method and path; runtime destination is not verified.</div>` + rows.map((e) =>
+      `<div class="row"><span class="n">${esc(e.direction)}: ${esc(e.method)} ${esc(e.path)} <span class="loc">${e.contract ? "contract" : "candidate"}${e.ambiguous ? ", ambiguous" : ""}</span></span><span class="loc">${esc(e.other_file)}:${esc(e.other_line)}</span></div>`).join("") +
+      (more ? `<div class="note">${more} more candidates; use the HTTP client query to inspect all.</div>` : "");
   }
 
   function panelFile(node, file) {
@@ -448,6 +457,7 @@
       `<div style="margin-bottom:6px">${file.change ? `<span class="tag lens">${file.change}</span> ` : ""}<span class="tag a">churn ${file.churn}</span> <span class="tag">imports ${file.imports}</span> <span class="tag">imported by ${file.imported_by}</span>` +
       ` ${file.owner ? `<span class="tag">owner ${esc(file.owner)}</span>` : `<span class="tag" title="${esc(CONF.unknown[2])}">owner unknown</span>`}</div>` +
       endpointsHtml(file) +
+      httpCandidatesHtml(file) +
       fileImpactHtml(file) +
       `<h4>Functions</h4>${funcs || '<div class="empty" style="padding:4px 8px">No functions found.</div>'}` +
       (file.findings.length ? `<h4>Findings</h4>${file.findings.map((f) => findingRow(file.path, f)).join("")}` : "") +
@@ -804,7 +814,7 @@
   }
 
   // ---------------------------------------------------------------- search
-  const KIND_LABEL = { subsystem: "Subsystem", file: "File", function: "Function", endpoint: "Endpoint" };
+  const KIND_LABEL = { subsystem: "Subsystem", file: "File", function: "Function", endpoint: "Endpoint", http_client: "HTTP client" };
   let searchSeq = 0, searchTimer = null, hits = [], active = 0;
 
   function jumpTo(hit) {

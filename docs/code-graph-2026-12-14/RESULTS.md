@@ -1,0 +1,60 @@
+# Code graph index: gate results (2026-12-14)
+
+<!-- cspell:ignore erpnext fastapi unstored termynal rescan -->
+
+Measured with `gates.py` on copies of FastAPI and ERPNext. The ERPNext copy leaves out locale, data and image files
+(`prepare --lean`: 160 MB instead of 333 MB, because the disk was nearly full); those files hold no symbols or edges. The
+scan uses the quick flag set (no vulnerability, licence, schema, endpoint or static-analysis checks).
+
+| Gate | Result | FastAPI | ERPNext |
+| --- | --- | --- | --- |
+| 1. `air.json` unchanged | pass (FastAPI); ERPNext not run | identical with and without the store | not run |
+| 2. Store equals the graph | pass | 7,537 edges stored = 7,537 in `air.json`; 7,505 symbols = scan's | 53,572 = 53,572; 30,056 = 30,056 |
+| 3. Scan cost, target at most +5% | missed once, met once, noise is larger than the effect | n/a | median 5 runs each: 1.098 then 1.000 |
+| 4. Query cost, target under 0.5 s | holds for the query, not the process | in-process: explain 44 ms, path 0.5 ms | CLI call 0.65 s, same as the CLI's own startup |
+| 5. Paths checked by hand | pass | 10 paths, 26 hops, every hop line read | not run |
+| 6. Safe writes | pass | SIGKILL mid-write: previous graph intact, integrity ok | same |
+
+## Notes that matter
+
+- **Gate 2 is partly circular.** The digest compares the stored rows with `build_rows` run again on the same graph. What
+  is independent is that stored edge counts equal the `air.json` edge counts and that stored symbols equal the scan's
+  functions and classes. It does not prove the symbol mapping is right; gate 5's hand check does that for 26 hops.
+- **Edges whose target is not a stored symbol are kept, not dropped:** 26 of 7,537 (0.3%) on FastAPI and 280 of 53,572
+  (0.5%) on ERPNext. FastAPI's are JavaScript class methods in `termynal.js` that the scanner does not list as symbols.
+- **Gate 3 is noisy.** First run: 46.9 s with the store against 42.7 s without (1.098), before `build_rows` was sped up
+  (1.19 s to 0.86 s). Second run: 34.9 s against 34.9 s (1.000), with single runs from 32 to 46 s. Component timing on
+  ERPNext puts the cost at about 2.3 s for a first write (build 0.9 s, write 1.45 s) and about 1 s on an unchanged
+  rescan, which is roughly 5 to 7% of a 35 to 43 s scan. The target is borderline, not clearly met.
+- **Gate 4:** a CLI call costs about 1.2 s on this machine whatever it does (`--help` alone 1.28 s on FastAPI; `usages`,
+  which loads `air.json`, 1.25 s). The new queries add 44 ms in process. So the commands are no faster end to end than
+  reading `air.json` today; the gain is that they work without loading it, and the query itself is small. Loading and
+  decoding `air.json` edges takes 0.13 s (FastAPI) and 0.18 s (ERPNext).
+- **Gate 1 on ERPNext was not run;** gate 5 and the paths were checked on FastAPI only.
+
+- **Rescan check (added after review).** The first gate 2 ran on a fresh store only, which hid two rescan bugs. After
+  the fixes, on FastAPI: scan, edit a Python file and a JavaScript file, rescan; stored edges (all columns including
+  the target id) equal a fresh build, 7,537 = 7,537, no duplicates.
+
+## `usages` on the index (step 1)
+
+`gate_usages.py`: for 40 seeded same-named symbols plus 10 unique ones per repo, the full `usages_data` answer from the
+index equals the answer from `air.json` (the only difference allowed is the `source` field).
+
+| Repo | Names | Identical | Resolved sites (index / `air.json`) |
+| --- | --- | --- | --- |
+| FastAPI | 50 | 50 | 25 / 25 |
+| ERPNext | 50 | 50 | 527 / 527 |
+
+Past the 150,000-edge cap of `air.json` the index answers with edges the evidence file does not hold (tested with a
+cap of 2); there the two sources differ on purpose, and the report no longer says the graph was truncated.
+
+## Import edges on the index (step 2)
+
+`gate_imports.py`: the modules (imports and imported-by lists, in order), the dependency graph, and for 30 seeded files
+the full `dependents` and `tests-for` answers are identical when read through the index and when read from `air.json`.
+
+| Repo | Modules | Dependency graph | `dependents` | `tests-for` |
+| --- | --- | --- | --- | --- |
+| FastAPI | identical | identical | 30 of 30 | 30 of 30 |
+| ERPNext | identical | identical | 30 of 30 | 30 of 30 |

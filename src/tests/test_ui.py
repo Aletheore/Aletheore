@@ -436,7 +436,7 @@ def test_every_banner_command_is_in_the_picker_exactly_once_with_the_banner_desc
     for name, description in cli._COMMAND_SUMMARIES:
         assert cli._COMMAND_DESCRIPTIONS[name] == description
     assert [title for title, _ in cli._COMMAND_GROUPS] == [
-        "Scan and explore", "Agents and skills", "Dashboard and watch", "Account"]
+        "Scan and explore", "Dataflow, intent and services", "Agents and skills", "Dashboard and watch", "Account"]
 
 
 def test_every_picker_command_has_an_action():

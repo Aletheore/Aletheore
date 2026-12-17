@@ -1,0 +1,102 @@
+rules:
+  - id: csharp-process-start-command-injection
+    languages: [csharp]
+    severity: ERROR
+    metadata:
+      category: security
+      cwe: "CWE-78: Improper Neutralization of Special Elements used in an OS Command ('OS Command Injection')"
+      confidence: MEDIUM
+      references:
+        - https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.process.start
+        - https://owasp.org/www-community/attacks/Command_Injection
+    message: >-
+      ASP.NET Core request data flows into `Process.Start` or a `ProcessStartInfo`
+      `FileName` or `Arguments` value. Attacker-controlled input there allows OS
+      command injection or execution of an attacker-chosen program. Start a fixed
+      executable and pass validated values through `ProcessStartInfo.ArgumentList`
+      with `UseShellExecute = false`.
+    # Known limits: only the first-class sources below are tracked (Request.Query,
+    # Request.Form, Request.Headers and action parameters marked [FromQuery],
+    # [FromForm], [FromBody], [FromHeader] or [FromRoute]); cookies and
+    # model-bound parameters without an attribute are not sources. Flows through
+    # other methods are not followed, and `ProcessStartInfo.ArgumentList` is
+    # deliberately not a sink. Target-typed `new(...)`, nested
+    # `StartInfo = { ... }` initializers and the
+    # `Process.Start(string, IEnumerable<string>)` overload (which uses
+    # ArgumentList) are not modelled.
+    mode: taint
+    pattern-sources:
+      - pattern-either:
+          - pattern: Request.Query[...]
+          - pattern: $CTX.Request.Query[...]
+          - pattern: Request.Form[...]
+          - pattern: $CTX.Request.Form[...]
+          - pattern: Request.Headers[...]
+          - pattern: $CTX.Request.Headers[...]
+          - patterns:
+              - pattern-either:
+                  - pattern-inside: |
+                      $RET $METHOD(..., [FromQuery] $T $X, ...) { ... }
+                  - pattern-inside: |
+                      $RET $METHOD(..., [FromQuery(...)] $T $X, ...) { ... }
+                  - pattern-inside: |
+                      $RET $METHOD(..., [FromForm] $T $X, ...) { ... }
+                  - pattern-inside: |
+                      $RET $METHOD(..., [FromForm(...)] $T $X, ...) { ... }
+                  - pattern-inside: |
+                      $RET $METHOD(..., [FromBody] $T $X, ...) { ... }
+                  - pattern-inside: |
+                      $RET $METHOD(..., [FromBody(...)] $T $X, ...) { ... }
+                  - pattern-inside: |
+                      $RET $METHOD(..., [FromHeader] $T $X, ...) { ... }
+                  - pattern-inside: |
+                      $RET $METHOD(..., [FromHeader(...)] $T $X, ...) { ... }
+                  - pattern-inside: |
+                      $RET $METHOD(..., [FromRoute] $T $X, ...) { ... }
+                  - pattern-inside: |
+                      $RET $METHOD(..., [FromRoute(...)] $T $X, ...) { ... }
+              - pattern: $X
+              - focus-metavariable: $X
+    pattern-sinks:
+      # Only the executable and argument positions are sinks; other arguments or
+      # initializers (WorkingDirectory, ...) carrying request data are not.
+      - patterns:
+          - pattern-either:
+              - pattern: Process.Start($SINK)
+              - pattern: System.Diagnostics.Process.Start($SINK)
+              - pattern: Process.Start($SINK, $ARGS)
+              - pattern: System.Diagnostics.Process.Start($SINK, $ARGS)
+              - pattern: Process.Start($FILE, $SINK)
+              - pattern: System.Diagnostics.Process.Start($FILE, $SINK)
+              - pattern: new ProcessStartInfo($SINK, ...)
+              - pattern: new System.Diagnostics.ProcessStartInfo($SINK, ...)
+              - pattern: new ProcessStartInfo($FILE, $SINK, ...)
+              - pattern: new System.Diagnostics.ProcessStartInfo($FILE, $SINK, ...)
+              - pattern: new ProcessStartInfo { ..., FileName = $SINK, ... }
+              - pattern: new ProcessStartInfo { ..., Arguments = $SINK, ... }
+              - pattern: new ProcessStartInfo(...) { ..., FileName = $SINK, ... }
+              - pattern: new ProcessStartInfo(...) { ..., Arguments = $SINK, ... }
+              - pattern: new System.Diagnostics.ProcessStartInfo(...) { ..., FileName = $SINK, ... }
+              - pattern: new System.Diagnostics.ProcessStartInfo(...) { ..., Arguments = $SINK, ... }
+              - pattern: new System.Diagnostics.ProcessStartInfo { ..., FileName = $SINK, ... }
+              - pattern: new System.Diagnostics.ProcessStartInfo { ..., Arguments = $SINK, ... }
+              - pattern: (ProcessStartInfo $PSI).FileName = $SINK
+              - pattern: (ProcessStartInfo $PSI).Arguments = $SINK
+              - pattern: (System.Diagnostics.ProcessStartInfo $PSI).FileName = $SINK
+              - pattern: (System.Diagnostics.ProcessStartInfo $PSI).Arguments = $SINK
+              - pattern: (Process $P).StartInfo.FileName = $SINK
+              - pattern: (Process $P).StartInfo.Arguments = $SINK
+              - pattern: (System.Diagnostics.Process $P).StartInfo.FileName = $SINK
+              - pattern: (System.Diagnostics.Process $P).StartInfo.Arguments = $SINK
+          # A ProcessStartInfo object is tainted by any request-derived member
+          # (WorkingDirectory, ...); only its FileName and Arguments are sinks,
+          # and those are matched where they are assigned.
+          - pattern-not: Process.Start((ProcessStartInfo $PSI))
+          - pattern-not: System.Diagnostics.Process.Start((ProcessStartInfo $PSI))
+          - pattern-not: Process.Start((System.Diagnostics.ProcessStartInfo $PSI))
+          - pattern-not: System.Diagnostics.Process.Start((System.Diagnostics.ProcessStartInfo $PSI))
+          - focus-metavariable: $SINK
+    paths:
+      exclude:
+        - "**/test/**"
+        - "**/tests/**"

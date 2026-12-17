@@ -8,6 +8,7 @@ the same as a right one once it is stored.
 Every edge carries `confidence`:
   - "resolved": the target follows from scoping and imports alone.
   - "inferred": the target also needs a light type step, such as `x = Foo()` then `x.run()`.
+  - "exact": the edge came from a compiler-grade SCIP index (see aletheore.scip), not from tree-sitter.
 """
 from __future__ import annotations
 

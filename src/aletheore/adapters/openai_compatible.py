@@ -170,11 +170,15 @@ repository.build_tools[]
 repository.monorepo                 - {detected, workspaces[]}
 repository.database                 - {orm_frameworks[]: {name, evidence}, migration_directories[]: {path, file_count}, schema_files[]}
 repository.infrastructure           - {docker_compose_services[]: {file, services[]}, kubernetes_manifests[], terraform_files[], helm_charts[]}
-repository.environment_variables    - {declared[]: {name, source}} - names only, never values
+repository.http_clients             - {checked, routes_checked, calls[], matches[], websocket_calls[], websocket_matches[], coverage}; HTTP and WebSocket candidates are kept separate. Matches include confidence, source locations and code/contract provenance. Unresolved calls and skipped files are in coverage. Path matches do not prove service identity or execution; unmatched calls do not establish broken clients or unused routes.
+repository.api_protocol_clients    - {checked, grpc_calls[], grpc_matches[], graphql_calls[], graphql_matches[], coverage, graphql_coverage}; generated gRPC method names and GraphQL root fields link to their protocol contracts as static candidates until client execution and service/resolver binding are established.
+repository.event_messaging          - {checked, brokers[], producers[], consumers[], links[], asyncapi_contracts[], contract_links[], asyncapi_coverage, coverage}. AsyncAPI operations are contract claims; exact channel matches to code sites are candidates, not verified delivery.
+repository.environment_variables    - declared names, static reads, deployment declaration sites and name matches; names only, never values. Missing declarations are not proof of absence.
 repository.modules[]                - {path, imports[], imported_by[], symbols: {functions[]: {name, start_line, end_line}, classes[]: {name, start_line, end_line}}}
 repository.dependency_graph         - {nodes[], edges[]}
 repository.unparseable_files[]      - {path, reason}
-repository.api_endpoints            - {checked, endpoints[]: {method, path, framework, file, line, handler, unresolved, note}}
+repository.api_endpoints            - {checked, endpoints[]: {method, path, framework, file, line, handler, protocol?, service?, consumer?, unresolved, note}}. HTTP routes omit protocol; GraphQL, RPC and Pact contracts identify it explicitly. Pact interactions describe provider expectations, not server routes.
+repository.service_catalog         - {checked, entities[]: {ref, kind, name, owner?, system?, depends_on[]}, coverage}. This is local catalog metadata and declared dependency evidence, not proof of runtime communication.
 repository.code_evidence_resolutions - derived resolver objects when present: {file, line, symbol, owner, commit, dependency, risk, confidence, evidence_path}; if absent, resolve claims from the concrete source fields above and say unavailable when unsupported
 repository.dead_code                - {unreachable_modules[]: {path, reason}, unused_dependencies[]: {ecosystem, package}, entry_points_detected[]}
 git.available                       - false if not a git repo

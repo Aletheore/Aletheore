@@ -171,3 +171,47 @@ def test_malformed_protobuf_is_unreadable_not_guessed(tmp_path):
 def test_a_directory_picks_up_protobuf_files(tmp_path):
     (tmp_path / "a.pb").write_bytes(_FIXTURE.read_bytes())
     assert len(list(read_spans([tmp_path]))) == 2
+
+
+def test_trace_parent_ids_and_exception_types_are_read_without_messages(tmp_path):
+    f = tmp_path / "events.json"
+    raw = _span({"code.function": S("work"), "code.filepath": S("app.py")})
+    raw.update({"traceId": "a" * 32, "spanId": "b" * 16, "parentSpanId": "c" * 16,
+                "events": [{"name": "exception", "attributes": [
+                    {"key": "exception.type", "value": S("ValueError")},
+                    {"key": "exception.message", "value": S("password-secret")},
+                    {"key": "exception.stacktrace", "value": S("private stack")},
+                ]}]})
+    f.write_text(json.dumps(_export([raw])))
+    (span,) = read_spans([f])
+    assert (span.trace_id, span.span_id, span.parent_span_id) == ("a" * 32, "b" * 16, "c" * 16)
+    assert span.exception_types == ["ValueError"]
+    assert "password-secret" not in repr(span) and "private stack" not in repr(span)
+
+
+def _vint(value):
+    out = bytearray()
+    while value > 127:
+        out.append((value & 127) | 128)
+        value >>= 7
+    out.append(value)
+    return bytes(out)
+
+
+def _bytes_field(number, value):
+    return _vint((number << 3) | 2) + _vint(len(value)) + value
+
+
+def test_protobuf_parent_ids_and_exception_type_are_decoded_without_payload(tmp_path):
+    value = _bytes_field(1, b"ValueError")
+    attribute = _bytes_field(1, b"exception.type") + _bytes_field(2, value)
+    event = _bytes_field(2, b"exception") + _bytes_field(3, attribute)
+    span = (_bytes_field(1, bytes.fromhex("a" * 32)) + _bytes_field(2, bytes.fromhex("b" * 16))
+            + _bytes_field(4, bytes.fromhex("c" * 16)) + _bytes_field(11, event))
+    scope_spans = _bytes_field(2, span)
+    resource_spans = _bytes_field(2, scope_spans)
+    path = tmp_path / "parent_exception.pb"
+    path.write_bytes(_bytes_field(1, resource_spans))
+    (decoded,) = read_spans([path])
+    assert (decoded.trace_id, decoded.span_id, decoded.parent_span_id) == ("a" * 32, "b" * 16, "c" * 16)
+    assert decoded.exception_types == ["ValueError"]

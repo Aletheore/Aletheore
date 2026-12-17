@@ -476,11 +476,13 @@ def test_static_analysis_lists_only_tools_that_ran(tmp_path):
 
 def test_git_section_says_why_it_is_unavailable(tmp_path):
     _write(tmp_path, {"a.py": "x = 1\n"})
-    assert _quick_scan(tmp_path)["git"] == {"available": False, "reason": "not a git repository"}
+    git = _quick_scan(tmp_path)["git"]
+    assert (git["available"], git["reason"]) == (False, "not a git repository")
     repo = tmp_path / "empty"
     repo.mkdir()
     subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
-    assert _quick_scan(repo)["git"] == {"available": False, "reason": "no commits yet"}
+    git = _quick_scan(repo)["git"]
+    assert (git["available"], git["reason"]) == (False, "no commits yet")
 
 
 def test_evidence_carries_the_cli_version_next_to_the_schema_version(tmp_path):

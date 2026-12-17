@@ -4,6 +4,7 @@ import difflib
 import hashlib
 import json
 import os
+import tempfile
 import platform
 import shutil
 import socket
@@ -79,6 +80,7 @@ from aletheore.history import compute_diff, list_snapshots, save_snapshot, to_sa
 from aletheore.managed_audit_client import ManagedAuditError, run_managed_audit_request
 from aletheore.query import (
     BranchNotFoundInEvidenceError,
+    CoverageTargetError,
     ModuleNotFoundInEvidenceError,
     QUERY_FUNCTIONS,
     SymbolNotFoundInEvidenceError,
@@ -192,9 +194,10 @@ QUERY_KIND_GROUPS: dict[str, list[str]] = {
         "calls",
     ],
     "Security": ["secrets", "vulnerabilities", "licenses", "static-analysis"],
-    "Runtime": ["endpoints", "observed", "database", "infrastructure", "environment-variables", "error-handling"],
+    "Runtime": ["endpoints", "http-clients", "observed", "database", "infrastructure", "environment-variables", "error-handling"],
     "History": ["branch", "ownership", "hotspots", "changes"],
     "Evidence": [
+        "coverage",
         "evidence-for-symbol",
         "evidence-for-endpoint",
         "evidence-for-dependency",
@@ -445,13 +448,16 @@ _COMMAND_SUMMARIES = [
     ("query", "answer a targeted question from existing evidence"),
     ("locate", "find where names are defined and print their source"),
     ("usages", "every call site and reference to a function or class"),
+    ("explain", "what a symbol is, who calls it, what it calls, and the tests that reach it"),
+    ("path", "the chain of calls from one symbol to another, with each hop's confidence"),
+    ("neighbors", "the symbols within a few calls of one symbol"),
     ("dependents", "every file that imports a file, directly or transitively"),
     ("tests-for", "every test file that exercises a file"),
     ("cycles", "every circular import dependency, with an example chain"),
     ("diff", "compare two evidence snapshots"),
     ("verify", "check a report's file:line citations against a repo's evidence"),
     ("mcp", "run an MCP server so an agent can query a repo directly"),
-    ("mcp-install", "write MCP client config for Claude Code, Cursor, VS Code, Kiro, Opencode, Antigravity, Zed, Codex CLI, Claude Desktop, or Windsurf"),
+    ("mcp-install", "write MCP client config for Claude Code, Cursor, VS Code, Kiro, Opencode, Antigravity, Roo Code, Zed, Codex CLI, Claude Desktop, or Windsurf"),
     ("dashboard", "a live local web UI over the same evidence"),
     ("healthcheck", "GET-only live check of mapped API endpoints"),
     ("ingest-traces", "map OpenTelemetry trace files onto endpoints and symbols"),
@@ -476,14 +482,20 @@ _PICKER_ONLY_SUMMARIES = [
     ("hallbook", "browse, search and read the licences of the library of vetted agent skills"),
     ("config", "manage local CLI preferences, such as crash reporting"),
     ("skill-hub", "alias for the Hallbook skills command group"),
+    ("ingest-sarif", "import source-to-sink paths from a SARIF 2.1.0 report"),
+    ("query-dataflow", "show imported source-to-sink paths, optionally filtered by file or line"),
+    ("intent", "show blame-linked commit and ADR context for current symbols"),
+    ("messaging", "show statically matched message producer and consumer destinations"),
+    ("service-graph", "map dependencies between already-scanned repositories"),
 ]
 _COMMAND_DESCRIPTIONS = dict(_COMMAND_SUMMARIES + _PICKER_ONLY_SUMMARIES)
 # The picker groups every command above by task, each exactly once.
 _COMMAND_GROUPS = [
     (
         "Scan and explore",
-        ["scan", "demo", "index", "query", "locate", "usages", "dependents", "tests-for", "cycles", "diff", "verify", "healthcheck", "ingest-traces", "runtime-error", "impact"],
+        ["scan", "demo", "index", "query", "locate", "usages", "explain", "path", "neighbors", "dependents", "tests-for", "cycles", "diff", "verify", "healthcheck", "ingest-traces", "runtime-error", "impact"],
     ),
+    ("Dataflow, intent and services", ["ingest-sarif", "query-dataflow", "intent", "messaging", "service-graph"]),
     ("Agents and skills", ["mcp", "mcp-install", "audit", "hallbook", "skill-hub", "hook", "tokens", "shield", "council"]),
     ("Dashboard and watch", ["dashboard", "watch", "init"]),
     ("Account", ["login", "logout", "status", "doctor", "config"]),
@@ -690,6 +702,11 @@ def _scan(
     check_joern: bool | None = None,
     edit_gitignore: bool = True,
     progress: Callable[[str], None] | None = None,
+    check_infrastructure: bool | None = None,
+    coverage_path: str | None = None,
+    scip_paths: list[Path] | None = None,
+    trust_repo_indexes: bool = False,
+    scip_auto: bool | None = None,
 ) -> tuple[int, dict, Path]:
     repo = Path(repo_path).resolve()
     (
@@ -709,6 +726,7 @@ def _scan(
     # for a capability that's rarely even installed would be more
     # annoying than useful. Plain opt-in flag only.
     resolved_joern = resolved_static_analysis and bool(check_joern)
+    resolved_infrastructure = resolved_static_analysis and bool(check_infrastructure)
 
     if repo.is_dir():
         # A read-only folder fails here, in a second, instead of after the scan.
@@ -718,22 +736,25 @@ def _scan(
             _stderr_console.print(_markup('[bold red]error:[/bold red] {}', exc))
             return 1, {}, repo
 
+    try:
+        coverage_evidence = _coverage_evidence_for_scan(repo, coverage_path)
+    except (OSError, ValueError) as exc:
+        _stderr_console.print(_markup('[bold red]error:[/bold red] coverage report: {}', exc))
+        return 1, {}, repo
+
     if progress is None:  # a caller with its own progress (Shield's first scan) keeps the terminal quiet
         _stderr_console.print(_markup('Scanning {}...', repo))
+    scip_notes: list[str] = []
     try:
-        evidence = scan_repository(
-            repo,
-            check_vulnerabilities=resolved_vulnerabilities,
-            scan_git_history=resolved_git_history,
-            check_licenses=resolved_licenses,
-            map_endpoints=resolved_endpoints,
-            map_schema=resolved_schema,
-            check_static_analysis=resolved_static_analysis,
-            run_bearer=resolved_bearer,
-            run_joern=resolved_joern,
-            progress=progress or _make_progress_printer(),
-            edit_gitignore=edit_gitignore,
-        )
+        with tempfile.TemporaryDirectory(prefix="aletheore-exact-") as scip_dir:
+            auto_paths, scip_notes = _run_scip_indexers(repo, Path(scip_dir), scip_auto)
+            evidence = _scan_repository_with(
+                repo, resolved_vulnerabilities, resolved_git_history, resolved_licenses, resolved_endpoints, resolved_schema,
+                resolved_static_analysis, resolved_bearer, resolved_joern, progress, edit_gitignore, [*(scip_paths or []), *auto_paths],
+                trust_repo_indexes, resolved_infrastructure,
+            )
+        if coverage_evidence is not None:
+            evidence["coverage"] = coverage_evidence
     except GitAnalysisError as exc:
         console.print(_markup('[bold red]error:[/bold red] {}', exc))
         return GIT_ANALYSIS_RESOURCE_EXIT_CODE, {}, repo
@@ -754,8 +775,118 @@ def _scan(
         result_lines.append(
             "[yellow]Warning: secrets history scan timed out - findings reflect a partial scan[/yellow]"
         )
+    result_lines.extend(_scip_result_lines(evidence))
+    result_lines.extend(f"Exact edges: {n}" for n in scip_notes)
     _print_result("Scan complete", result_lines)
     return 0, evidence, evidence_path
+
+
+def _run_scip_indexers(repo: Path, out_dir: Path, scip_auto: bool | None) -> tuple[list[Path], list[str]]:
+    """Run the exact-edge analysis the user has allowed. --exact-edges is explicit consent to everything, --no-exact-edges
+    and ALETHEORE_NO_EXACT_EDGES allow nothing. Otherwise a terminal is asked once about downloads and once per
+    repository about running its build; with no terminal, only already-downloaded tools run and no project build does.
+    The repository's exact_edges.mode can lower this, never raise it."""
+    from aletheore.scip import consent, provision, sandbox
+    from aletheore.scip.run import run_indexers
+
+    interactive = sys.stdin.isatty() and sys.stderr.isatty()
+    plan = consent.resolve(
+        repo, scip_auto, load_repo_config(repo)["exact_edges"]["mode"], interactive,
+        ask=lambda q: typer.confirm(q, default=False, err=True) if interactive else False,
+        sandboxed=sandbox.available() is not None,
+    )
+    provision.set_downloads(plan.downloads)
+    try:
+        paths, notes = run_indexers(repo, out_dir, plan.mode, say=lambda m: _stderr_console.print(m, markup=False))
+    finally:
+        provision.set_downloads(None)
+    return paths, [*plan.notes, *notes]
+
+
+def _scan_repository_with(repo, vulnerabilities, git_history, licenses, endpoints, schema, static_analysis, bearer, joern, progress,
+                          edit_gitignore, scip_paths, trust_repo_indexes=False, infrastructure=False):
+    return scan_repository(
+        repo,
+        check_vulnerabilities=vulnerabilities,
+        scan_git_history=git_history,
+        check_licenses=licenses,
+        map_endpoints=endpoints,
+        map_schema=schema,
+        check_static_analysis=static_analysis,
+        run_bearer=bearer,
+        run_joern=joern,
+        run_infrastructure=infrastructure,
+        progress=progress or _make_progress_printer(),
+        edit_gitignore=edit_gitignore,
+        scip_paths=scip_paths,
+        trust_repo_indexes=trust_repo_indexes,
+    )
+
+
+def _scip_result_lines(evidence: dict) -> list[str]:
+    """One line per index the scan read (empty when none was used), so exact-edge coverage is never silent. Never names
+    the tools that produced it."""
+    scip = (evidence.get("repository", {}).get("call_graph") or {}).get("exact_edges") or {}
+    lines = []
+    for entry in scip.get("indexes", []):
+        langs = ", ".join(entry.get("languages") or []) or Path(entry.get("path") or "index").stem
+        label = f"Exact edges ({langs})"
+        if entry.get("error"):
+            lines.append(f"{label}: not used ({entry['error']}); Aletheore's own call analysis kept")
+            continue
+        notes = []
+        if entry.get("rejected"):
+            notes.append(f"{len(entry['rejected'])} documents rejected")
+        if entry.get("stale"):
+            notes.append("older than the source it covers")
+        lines.append(f"{label}: {entry.get('files', 0)} files, {entry.get('edges', 0)} exact edges" + (f" ({'; '.join(notes)})" if notes else ""))
+    return lines
+
+
+def _coverage_evidence_for_scan(repo: Path, explicit_path: str | None) -> dict | None:
+    from aletheore.coverage_reports import (
+        CoverageReportError,
+        coverage_report_to_evidence,
+        discover_coverage_reports,
+        infer_coverage_format,
+        parse_coverage_report,
+    )
+
+    if explicit_path is not None:
+        if not explicit_path.strip():
+            raise CoverageReportError("--coverage path must not be empty")
+        path = Path(explicit_path).expanduser()
+        if not path.is_absolute():
+            path = repo / path
+        report_format = infer_coverage_format(path)
+        selection = "explicit"
+        other_reports: list[tuple[Path, str]] = []
+    else:
+        reports = discover_coverage_reports(repo)
+        if not reports:
+            _stderr_console.print(
+                "Coverage report: none found at conventional paths; coverage evidence omitted."
+            )
+            return None
+        path, report_format = reports[0]
+        selection = "auto-detected"
+        other_reports = reports[1:]
+
+    _stderr_console.print(_markup("Coverage report: {} {}", selection, path))
+    if other_reports:
+        ignored = ", ".join(str(candidate) for candidate, _ in other_reports)
+        _stderr_console.print(
+            _markup("Coverage report: other conventional reports not used: {}", ignored)
+        )
+    try:
+        report = parse_coverage_report(path, report_format, repo)
+        return coverage_report_to_evidence(report, path, repo)
+    except (CoverageReportError, OSError, ValueError) as exc:
+        if selection == "explicit":
+            raise  # the user named this file: say what is wrong with it
+        # a report found by convention may be stale, partial or planted in a checkout: it must never block the scan
+        _stderr_console.print(_markup("Coverage report: {} could not be used ({}); coverage evidence omitted.", path, exc))
+        return None
 
 
 def _audit(
@@ -769,6 +900,7 @@ def _audit(
     check_static_analysis: bool | None = None,
     check_bearer: bool | None = None,
     check_joern: bool | None = None,
+    check_infrastructure: bool | None = None,
 ) -> int:
     if forced_agent is not None:
         # Fail before the (slow) scan, not after it: a mistyped or missing agent
@@ -787,6 +919,7 @@ def _audit(
     scan_exit_code, _evidence, evidence_path = _scan(
         repo_path, check_vulnerabilities, scan_git_history, check_licenses, map_endpoints, map_schema,
         check_static_analysis, check_bearer, check_joern,
+        check_infrastructure=check_infrastructure,
     )
     if scan_exit_code != 0:
         return scan_exit_code
@@ -856,6 +989,7 @@ def _managed_audit(
     check_static_analysis: bool | None = None,
     check_bearer: bool | None = None,
     check_joern: bool | None = None,
+    check_infrastructure: bool | None = None,
 ) -> int:
     resolved_token = token or get_api_key(
         "ALETHEORE_API_TOKEN", "aletheore-managed-audit", disclosure=HOSTED_EMBEDDINGS_DISCLOSURE
@@ -874,6 +1008,7 @@ def _managed_audit(
         check_static_analysis,
         check_bearer,
         check_joern,
+        check_infrastructure=check_infrastructure,
     )
     if scan_exit_code != 0:
         return scan_exit_code
@@ -1066,12 +1201,15 @@ _QUERY_TARGET_HINTS = {
     "symbols": "a repo-relative file path, e.g. src/app.py",
     "cluster": "a repo-relative file path, e.g. src/app.py (the cluster that file belongs to)",
     "secrets": "a repo-relative file path to filter by, e.g. src/config.py",
+    "coverage": "a repo-relative, absolute, or Windows-style file path, e.g. src/app.py",
     "branch": "a branch name, e.g. main",
     "evidence-for-symbol": "a function or class name",
     "evidence-for-endpoint": "'METHOD /path' such as 'GET /users', or a bare path such as /users",
     "evidence-for-dependency": "an import or package name, e.g. flask",
     "ast-pattern": "a tree-sitter query",
     "observed": "'METHOD /path' (a template or a concrete path), a function name, or FILE:NAME; omit for the whole picture",
+    "environment-variables": "an exact setting name; omit for all settings",
+    "http-clients": "an exact source file or route path; omit for all HTTP evidence",
 }
 
 
@@ -1266,7 +1404,7 @@ def _query(
             result = func(evidence, target, repo)
         else:
             result = func(evidence, target)
-    except (ModuleNotFoundInEvidenceError, BranchNotFoundInEvidenceError) as exc:
+    except (ModuleNotFoundInEvidenceError, BranchNotFoundInEvidenceError, CoverageTargetError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
@@ -1583,6 +1721,11 @@ _MCP_CLIENT_CONFIGS: dict[str, tuple[str, str, Callable[[Path], dict]]] = {
     # "mcpServers", entries shaped {"command", "args"} with no "type" field -
     # identical shape to Cursor's entry, just a different path.
     "antigravity": (".agents/mcp_config.json", "mcpServers", lambda p: _stdio_entry(p, include_type=False)),
+    # Verified against Roo Code's own docs ("Using MCP in Roo Code",
+    # docs.roocode.com): project-level MCP config lives at .roo/mcp.json
+    # under "mcpServers", with stdio entries shaped {"command", "args"} -
+    # same shape as Cursor's entry.
+    "roo": (".roo/mcp.json", "mcpServers", lambda p: _stdio_entry(p, include_type=False)),
     # Verified against Zed's own docs (zed.dev/docs/ai/mcp and
     # zed.dev/docs/configuring-zed#project-settings): project-level settings
     # live at .zed/settings.json and read local MCP servers under
@@ -2382,13 +2525,17 @@ _COMMAND_PROMPTS = {
     "healthcheck": ["Base URL of the running server (for example http://localhost:8000)"],
     "locate": ["Symbol or definition to find"],
     "usages": ["Symbol to find usages of"],
+    "explain": ["Symbol to explain (run `aletheore scan` first)"],
+    "path": ["Symbol the chain starts at (run `aletheore scan` first)", "Symbol the chain ends at"],
+    "neighbors": ["Symbol to expand (run `aletheore scan` first)"],
     "dependents": ["File to find dependents of"],
     "tests-for": ["File to find candidate tests for"],
+    "ingest-sarif": ["SARIF 2.1.0 report file (run `aletheore scan` first)"],
     "ingest-traces": ["OTLP trace file (JSON or protobuf) or directory (run `aletheore scan` first)"],
     "runtime-error": ["Repository path (run `aletheore scan` first); the stack trace comes from --file or stdin"],
     "impact": ["File, or FILE:SYMBOL, to trace (run `aletheore scan` first); none with --diff"],
 }
-_COMMAND_HELP = ("mcp", "council")
+_COMMAND_HELP = ("mcp", "council", "query-dataflow", "intent", "messaging", "service-graph")
 
 
 def _click_command(path: list[str]):
@@ -2860,9 +3007,14 @@ def audit(
     check_joern: Optional[bool] = typer.Option(
         None,
         "--check-joern/--no-check-joern",
-        help="include Joern's CFG-based asymmetric-cache-trust query (Go only) in static "
+        help="include Go control-flow checks and HTTP-input-to-command data-flow paths in static "
         "analysis - opt-in, off by default with no prompt: requires Joern installed "
         "separately, and a CPG build is real per-scan JVM/parsing cost",
+    ),
+    check_infrastructure: Optional[bool] = typer.Option(
+        None,
+        "--check-infrastructure/--no-check-infrastructure",
+        help="include deeper local infrastructure policy checks in static analysis (opt-in)",
     ),
 ) -> None:
     path = _resolve_path(path, path_option)
@@ -2886,6 +3038,7 @@ def audit(
                 check_static_analysis,
                 check_bearer,
                 check_joern,
+                check_infrastructure,
             )
         )
     if token is not None:
@@ -2895,6 +3048,7 @@ def audit(
     exit_code = _audit(
         path, agent, check_vulnerabilities, scan_git_history, check_licenses, map_endpoints, map_schema,
         check_static_analysis, check_bearer, check_joern,
+        check_infrastructure,
     )
     if exit_code == 0:
         _stderr_console.print(_free_pr_review_nudge())
@@ -2955,13 +3109,41 @@ def scan(
         "analysis - opt-in, off by default with no prompt: requires Joern installed "
         "separately, and a CPG build is real per-scan JVM/parsing cost",
     ),
+    check_infrastructure: Optional[bool] = typer.Option(
+        None,
+        "--check-infrastructure/--no-check-infrastructure",
+        help="include deeper local infrastructure policy checks in static analysis (opt-in)",
+    ),
+    coverage: Optional[str] = typer.Option(
+        None,
+        "--coverage",
+        metavar="PATH",
+        help="coverage report path (relative to the repository or absolute); conventional reports are detected automatically",
+    ),
     explain_network: bool = typer.Option(
         False, "--explain-network",
         help="show potential network traffic for the resolved scan settings, then exit without scanning",
     ),
+    exact_edges: Optional[bool] = typer.Option(
+        None, "--exact-edges/--no-exact-edges",
+        help="resolve calls exactly with each language's own tooling. A terminal is asked once to allow downloads and once "
+        "per repository to allow analysis that runs the project's build (Rust, C#); with no terminal only "
+        "already-downloaded tools run and no build does. --exact-edges allows everything for this scan "
+        "(downloads, project builds, indexes named in .aletheore.json) whatever the repository's own file says, "
+        "--no-exact-edges skips it. Without it, exact_edges.mode in .aletheore.json can only lower what is allowed",
+    ),
+    exact_index: Optional[list[Path]] = typer.Option(
+        None, "--exact-index",
+        help="a prebuilt index file (repeatable) to read exact call edges from; files it covers use its edges, "
+        "every other file keeps Aletheore's own. Also settable as exact_edges.index in .aletheore.json",
+    ),
 ) -> None:
     path = _resolve_path(path, path_option)
     _checked_dir(path)
+    for scip_file in exact_index or []:
+        if not scip_file.is_file():
+            _stderr_console.print(_markup('[bold red]error:[/bold red] exact-edges index not found: {}', scip_file))
+            raise typer.Exit(code=1)
     if explain_network:
         from aletheore.network_plan import scan_network_plan
 
@@ -2971,6 +3153,7 @@ def scan(
         )
         plan = scan_network_plan(
             vulnerabilities=toggles[0], licenses=toggles[2], static_analysis=toggles[5],
+            exact_edges=exact_edges is not False and not os.environ.get("ALETHEORE_NO_EXACT_EDGES"),
         )
         console.print("[bold]Potential scan network traffic[/bold] (explanation only; no scan runs)")
         for entry in plan:
@@ -2990,6 +3173,10 @@ def scan(
     exit_code, _evidence, _evidence_path = _scan(
         path, check_vulnerabilities, scan_git_history, check_licenses, map_endpoints, map_schema,
         check_static_analysis, check_bearer, check_joern,
+        check_infrastructure=check_infrastructure, coverage_path=coverage,
+        scip_paths=[p.resolve() for p in exact_index or []],
+        trust_repo_indexes=bool(exact_edges) or bool(os.environ.get("ALETHEORE_TRUST_REPO_INDEXES")),
+        scip_auto=exact_edges,
     )
     if exit_code == 0:
         _stderr_console.print(_free_pr_review_nudge())
@@ -3317,6 +3504,9 @@ def dependents(
 
     repo = Path(_resolve_path(path, path_option)).resolve()
     evidence = _load_evidence_or_exit(repo)
+    from aletheore.code_graph.source import evidence_on_index
+
+    evidence = evidence_on_index(evidence, repo)  # imports from the code graph index when it is from this scan
     _warn_unmatched_under(evidence, under)
     try:
         if as_json:
@@ -3375,6 +3565,14 @@ def _print_impact(result: dict) -> None:
             seen = f"  [observed: {traffic['spans']} spans]" if traffic.get("observed") else ""
             mapped = "" if endpoint["handler_mapped"] else "  [handler not mapped]"
             print(f"  {endpoint['method']} {endpoint['path']}  {endpoint['file']} {endpoint['handler']}  via {endpoint['via']}{seen}{mapped}")
+    if result.get("http_clients"):
+        print("HTTP client candidates (path matches):")
+        for client in result["http_clients"]:
+            ambiguous = ", ambiguous" if client.get("ambiguous") else ""
+            confidence = client.get("confidence", "matched")
+            note = f"; {client['call_note']}" if client.get("call_note") else ""
+            contract = ", contract" if client.get('evidence_type') == 'contract-candidate' else ""
+            print(f"  {client['method']} {client['literal_path']}  {client['call_file']}:{client['call_line']} -> {client['endpoint_file']}:{client['endpoint_line']} [{confidence}{contract}{ambiguous}{note}]")
     tests = result["tests"]
     if tests["by_call_path"] or tests["candidates"] or tests["untested"]:
         print("tests:")
@@ -3408,6 +3606,72 @@ def _print_impact(result: dict) -> None:
     print("limits:")
     for line in result["limits"]:
         print(f"  - {line}")
+
+
+@app.command(name="service-graph", help="Map HTTP, WebSocket, gRPC, GraphQL, event and declared catalog dependency candidates between already-scanned repositories.")
+def service_graph_command(
+    repositories: list[str] = typer.Argument(..., help="Paths to two or more scanned repositories"),
+    as_json: bool = typer.Option(False, "--json", help="Print machine-readable JSON"),
+) -> None:
+    from aletheore.service_graph import build_service_graph
+    from aletheore.scan_state import scan_state
+
+    if len(repositories) < 2:
+        raise typer.BadParameter("provide at least two scanned repositories")
+    pairs = [(Path(path).resolve(), _load_evidence_or_exit(Path(path).resolve())) for path in repositories]
+    try:
+        result = build_service_graph(pairs, current_states=[scan_state(path) for path, _ in pairs])
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    if as_json:
+        print(json.dumps(result, indent=2))
+        return
+    print(f"{len(result['services'])} repositories, {len(result['candidates'])} cross-repository dependency candidates:")
+    for service in result['services']:
+        if service['freshness'] != 'same_commit_clean':
+            print(f"  note: {service['path']}: scan freshness {service['freshness'].replace('_', ' ')}")
+    for edge in result['candidates']:
+        ambiguous = ' [ambiguous]' if edge['ambiguous'] else ''
+        if edge.get('evidence_type') == 'event-destination-candidate':
+            print(f"  {edge['source_repository']}/{edge.get('source_file')}:{edge.get('source_line')} -> "
+                  f"{edge['target_repository']}/{edge.get('target_file')}:{edge.get('target_line')} "
+                  f"[{edge['broker']} {edge['destination_type']} {edge['destination']}][matched]{ambiguous}")
+            continue
+        if edge.get('evidence_type') == 'catalog-declaration':
+            relation = f" via {edge['api_ref']}" if edge.get('api_ref') else ""
+            print(f"  {edge['source_repository']}/{edge.get('source_catalog_file')} ({edge['source_entity']}) -> "
+                  f"{edge['target_repository']}/{edge.get('target_catalog_file')} ({edge['target_entity']}) "
+                  f"[{edge['relationship']}{relation}]{ambiguous}")
+            continue
+        if edge.get('evidence_type') == 'cross-service-grpc-candidate':
+            print(f"  {edge['source_repository']}/{edge.get('call_file')}:{edge.get('call_line')} -> "
+                  f"{edge['target_repository']}/{edge.get('contract_file')}:{edge.get('contract_line')} "
+                  f"{edge.get('service')} {edge.get('rpc')} [inferred][contract]{ambiguous}")
+            continue
+        if edge.get('evidence_type') == 'cross-service-graphql-candidate':
+            print(f"  {edge['source_repository']}/{edge.get('call_file')}:{edge.get('call_line')} -> "
+                  f"{edge['target_repository']}/{edge.get('contract_file')}:{edge.get('contract_line')} "
+                  f"{edge.get('operation')} {edge.get('field')} [inferred][contract]{ambiguous}")
+            continue
+        if edge.get('evidence_type') == 'cross-service-websocket-candidate':
+            print(f"  {edge['source_repository']}/{edge.get('call_file')}:{edge.get('call_line')} -> "
+                  f"{edge['target_repository']}/{edge.get('endpoint_file')}:{edge.get('endpoint_line')} "
+                  f"WEBSOCKET {edge.get('endpoint_path')} [inferred]{ambiguous}")
+            continue
+        contract = ' [contract]' if edge.get('match_evidence_type') == 'contract-candidate' else ''
+        print(f"  {edge['source_repository']}/{edge['call_file']}:{edge['call_line']} -> "
+              f"{edge['target_repository']}/{edge['endpoint_file']}:{edge['endpoint_line']} "
+              f"{edge['method']} {edge['literal_path']} [inferred]{contract}{ambiguous}")
+    if result['unmatched_calls']:
+        print(f"  {len(result['unmatched_calls'])} call sites without cross-repository candidates (see --json for details)")
+    if result.get('unmatched_grpc_calls'):
+        print(f"  {len(result['unmatched_grpc_calls'])} gRPC call sites without cross-repository candidates (see --json for details)")
+    if result.get('unmatched_graphql_calls'):
+        print(f"  {len(result['unmatched_graphql_calls'])} GraphQL root fields without cross-repository candidates (see --json for details)")
+    if result.get('unmatched_websocket_calls'):
+        print(f"  {len(result['unmatched_websocket_calls'])} WebSocket call sites without cross-repository candidates (see --json for details)")
+    for limit in result['limitations']:
+        print(f"  note: {limit}")
 
 
 @app.command(
@@ -3609,8 +3873,10 @@ def tests_for(
     from aletheore.tests_for import tests_for_data, tests_for_report
     from aletheore.tests_for import tests_for_since_data, tests_for_since_report
 
+    from aletheore.code_graph.source import evidence_on_index
+
     repo = Path(_resolve_path(path, path_option)).resolve()
-    evidence = _load_evidence_or_exit(repo)
+    evidence = evidence_on_index(_load_evidence_or_exit(repo), repo)  # imports from the code graph index when it is from this scan
     try:
         depth = DEFAULT_CALL_DEPTH if call_depth is None else call_depth
         if depth < 1:
@@ -3672,6 +3938,160 @@ def usages(
         raise typer.Exit(code=1)
 
 
+def _open_code_graph(repo: Path):
+    """(store, freshness) for the repo's code graph index, or a one-line error and exit 1."""
+    from aletheore.code_graph import queries
+    from aletheore.code_graph.store import CodeGraphUnavailable, SQLiteCodeGraphStore, default_code_graph_path
+
+    if not repo.is_dir():
+        print(f"error: path is not a directory: {repo}", file=sys.stderr)
+        raise typer.Exit(code=1)
+    try:
+        store = SQLiteCodeGraphStore(default_code_graph_path(repo), read_only=True)
+        if store.meta() is None:
+            store.close()
+            raise CodeGraphUnavailable("no code graph index")
+    except CodeGraphUnavailable as exc:
+        print(f"error: {exc}; run 'aletheore scan' first", file=sys.stderr)
+        raise typer.Exit(code=1)
+    try:
+        evidence = load_evidence(repo)
+    except (FileNotFoundError, IncompatibleEvidenceVersionError, MalformedEvidenceError):
+        evidence = None
+    fresh = queries.freshness(store, evidence, repo)
+    if fresh["stale"]:
+        print(f"warning: the code graph index may be stale ({fresh['reason']}); run 'aletheore scan'", file=sys.stderr)
+    return store
+
+
+def _one_symbol(store, selector: str, repo: Path | None = None):
+    from aletheore.code_graph import queries
+
+    try:
+        found = queries.resolve_selector(store, selector, str(repo) if repo else None)
+    except queries.GraphQueryError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        raise typer.Exit(code=1)
+    if len(found) > 1:
+        print(f"error: '{selector}' names {len(found)} definitions; pick one by its full id (FILE:NAME can still be ambiguous):", file=sys.stderr)
+        for s in found:
+            print(f"  {s.id}  ({s.kind}, {s.path}:{s.start_line})", file=sys.stderr)
+        raise typer.Exit(code=1)
+    return found[0]
+
+
+def _edge_line(row: dict) -> str:
+    return f"  {row['id'] or row['path'] + '::' + row['name'] + ' (unresolved)'}  [{row['confidence']}]  line {row['line']}"
+
+
+@app.command(help="what a symbol is, who calls it, what it calls and the tests that reach it, from the code graph index")
+def explain(
+    symbol: str = typer.Argument(..., help="a name, FILE:NAME, Class.method or a full path::name id"),
+    path: str = typer.Argument(".", help="repository path"),
+    as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON"),
+    path_option: Optional[str] = _PATH_OPTION,
+) -> None:
+    from aletheore.code_graph import queries
+
+    repo = Path(_resolve_path(path, path_option)).resolve()
+    store = _open_code_graph(repo)
+    try:
+        with store.snapshot():
+            data = queries.explain(store, _one_symbol(store, symbol, repo))
+    finally:
+        store.close()
+    if as_json:
+        typer.echo(json.dumps(data, ensure_ascii=False))
+        return
+    sy = data["symbol"]
+    print(f"{sy['id']}  ({sy['kind']}, {sy['path']}:{sy['start_line']}-{sy['end_line']}, {'public' if sy['public'] else 'not public'})")
+    for label, key in (("Callers", "callers"), ("Callees", "callees")):
+        block = data[key]
+        by = ", ".join(f"{n} {c}" for c, n in sorted(block["by_confidence"].items()))
+        print(f"\n{label} ({block['total']}{': ' + by if by else ''}):")
+        for row in block["rows"]:
+            print(_edge_line(row))
+        if block["left_out"]:
+            print(f"  ... {block['left_out']} more")
+    print("\nTests reaching it: " + (", ".join(data["tests"]) if data["tests"] else "none found within two calls"))
+    if data["signals"]:
+        owners = ", ".join(o["email"] for o in data["signals"]["owners"][:3])
+        print(f"File churn: {data['signals']['churn_count']} changes" + (f"; owners: {owners}" if owners else ""))
+    if data["note"]:
+        print(f"\nNote: {data['note']}")
+
+
+@app.command(help="the chain of calls from one symbol to another, with each hop's confidence and the weakest hop")
+def path(
+    source: str = typer.Argument(..., help="where the chain starts: a name, FILE:NAME or Class.method"),
+    target: str = typer.Argument(..., help="where it should end"),
+    repo_path: str = typer.Argument(".", help="repository path"),
+    any_direction: bool = typer.Option(False, "--any-direction", help="also walk calls backwards (relatedness, not a call chain)"),
+    max_hops: int = typer.Option(12, "--max-hops", help="longest chain to look for"),
+    as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON"),
+    path_option: Optional[str] = _PATH_OPTION,
+) -> None:
+    from aletheore.code_graph import queries
+
+    repo = Path(_resolve_path(repo_path, path_option)).resolve()
+    store = _open_code_graph(repo)
+    try:
+        with store.snapshot():
+            a, b = _one_symbol(store, source, repo), _one_symbol(store, target, repo)
+            data = queries.find_path(store, a.id, b.id, any_direction=any_direction, max_hops=max_hops)
+    finally:
+        store.close()
+    if as_json:
+        typer.echo(json.dumps(data, ensure_ascii=False))
+        return
+    if not data["found"]:
+        print(f"No path from {a.id} to {b.id} within {max_hops} calls ({data['searched']} edges searched).")
+        return
+    print(f"{a.id} -> {b.id}: {len(data['hops'])} call(s)")
+    for h in data["hops"]:
+        print(f"  {h['src']} -> {h['dst']}  [{h['confidence']}]  {h['path']}:{h['line']}")
+    if data["weakest"]:
+        w = data["weakest"]
+        print(f"Weakest hop: {w['src']} -> {w['dst']} [{w['confidence']}] at {w['path']}:{w['line']}")
+
+
+@app.command(help="the symbols within a few calls of one symbol, from the code graph index")
+def neighbors(
+    symbol: str = typer.Argument(..., help="a name, FILE:NAME, Class.method or a full path::name id"),
+    path: str = typer.Argument(".", help="repository path"),
+    depth: int = typer.Option(2, "--depth", help="how many calls out to look"),
+    up: bool = typer.Option(False, "--up", help="only callers"),
+    down: bool = typer.Option(False, "--down", help="only callees"),
+    as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON"),
+    path_option: Optional[str] = _PATH_OPTION,
+) -> None:
+    from aletheore.code_graph import queries
+
+    if up and down:
+        print("error: pass --up or --down, not both", file=sys.stderr)
+        raise typer.Exit(code=1)
+    repo = Path(_resolve_path(path, path_option)).resolve()
+    store = _open_code_graph(repo)
+    try:
+        with store.snapshot():
+            sy = _one_symbol(store, symbol, repo)
+            data = queries.neighbors(store, sy.id, depth, "up" if up else "down" if down else "both")
+    finally:
+        store.close()
+    if as_json:
+        typer.echo(json.dumps(data, ensure_ascii=False))
+        return
+    print(f"{sy.id}: {data['direction']}, depth {depth}")
+    if not data["levels"]:
+        print("  nothing within that range")
+    for lvl in data["levels"]:
+        print(f"\nDepth {lvl['depth']} ({lvl['total']}):")
+        for n in lvl["nodes"]:
+            print(f"  {n['id']}  [{n['confidence']}]")
+        if lvl["left_out"]:
+            print(f"  ... {lvl['left_out']} more")
+
+
 @app.command(
     help=(
         "find where names are defined and print the matching functions with their source, "
@@ -3692,6 +4112,98 @@ def locate(
     if not matched:
         # Same convention as `usages`: nothing found is a non-zero exit.
         raise typer.Exit(code=1)
+
+
+@app.command(help="import source-to-sink paths from a SARIF 2.1.0 report")
+def ingest_sarif(
+    report: str = typer.Argument(..., help="SARIF report produced by a local analysis tool"),
+    path: str = typer.Option(".", "--path", help="repository the report refers to"),
+) -> None:
+    from aletheore.dataflow_evidence import DataflowError, import_sarif
+
+    repo = Path(path).resolve()
+    try:
+        result = import_sarif(report, repo)
+    except DataflowError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        raise typer.Exit(code=1)
+    typer.echo(json.dumps({"paths_imported": len(result["paths"]), **result["coverage"],
+                           "stored": ".aletheore/dataflow.json"}, ensure_ascii=False))
+
+
+@app.command(help="show imported source-to-sink paths, optionally filtered by file or line")
+def query_dataflow(
+    target: Optional[str] = typer.Argument(None, help="file path or file:line to match"),
+    path: str = typer.Option(".", "--path", help="repository path"),
+    as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON"),
+) -> None:
+    from aletheore.dataflow_evidence import DataflowError, query_dataflow
+
+    try:
+        result = query_dataflow(Path(path).resolve(), target)
+    except DataflowError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        raise typer.Exit(code=1)
+    if as_json:
+        typer.echo(json.dumps(result, ensure_ascii=False))
+        return
+    typer.echo(f"{len(result['paths'])} source-to-sink path(s)")
+    for index, row in enumerate(result["paths"], 1):
+        hops = [row.get("source", {}), *row.get("hops", []), row.get("sink", {})]
+        chain = " -> ".join(f"{hop.get('file')}:{hop.get('line') or '?'}" for hop in hops)
+        typer.echo(f"{index}. {row.get('tool')}:{row.get('rule_id')} {chain}")
+        if row.get("message"):
+            typer.echo(f"   {row['message']}")
+
+
+@app.command(help="show statically matched message producer and consumer destinations")
+def messaging(
+    path: str = typer.Argument(".", help="repository path"),
+    as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON"),
+    path_option: Optional[str] = _PATH_OPTION,
+) -> None:
+    repo = Path(_resolve_path(path, path_option)).resolve()
+    evidence = _load_evidence_or_exit(repo)
+    rows = ((evidence.get("repository") or {}).get("event_messaging") or {})
+    if as_json:
+        typer.echo(json.dumps(rows, ensure_ascii=False))
+        return
+    links = rows.get("links") or []
+    typer.echo(f"{len(links)} statically matched producer/consumer destination(s)")
+    for row in links:
+        typer.echo(f"{row['broker']}:{row['destination']} ({len(row['producers'])} producer(s), {len(row['consumers'])} consumer(s))")
+
+
+@app.command(help="show blame-linked commit and ADR context for current symbols")
+def intent(
+    target: Optional[str] = typer.Argument(None, help="symbol name or file path to filter"),
+    path: str = typer.Option(".", "--path", help="repository path"),
+    as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON"),
+) -> None:
+    evidence = _load_evidence_or_exit(Path(path).resolve())
+    data = ((evidence.get("git") or {}).get("symbol_intent") or
+            {"checked": False, "reason": "symbol intent has not been recorded", "symbols": [], "coverage": {}})
+    if target:
+        needle = target.casefold().replace("\\", "/")
+        symbols = [row for row in data.get("symbols", []) if
+                   needle in row.get("file", "").casefold() or needle in row.get("symbol", "").casefold() or
+                   any(needle in c.get("summary", "").casefold() for c in row.get("commits", [])) or
+                   any(needle in d.get("title", "").casefold() or needle in d.get("id", "").casefold()
+                       for d in row.get("decisions", []))]
+        data = {**data, "symbols": symbols, "query": target}
+    if as_json:
+        typer.echo(json.dumps(data, ensure_ascii=False))
+        return
+    if not data.get("checked"):
+        typer.echo(data.get("reason", "symbol intent was not checked"))
+        return
+    typer.echo(f"{len(data['symbols'])} symbol(s) with history or decision links")
+    for row in data["symbols"]:
+        typer.echo(f"{row['file']}:{row['start_line']} {row['symbol']}")
+        for commit in row.get("commits", []):
+            typer.echo(f"  {commit['sha'][:12]} {commit['summary']}")
+        for adr in row.get("decisions", []):
+            typer.echo(f"  ADR {adr['id']}: {adr['title']} ({adr['confidence']})")
 
 
 @app.command(
@@ -4307,12 +4819,18 @@ def skill_hub_hook(
 
 
 @skill_hub_app.command("files", help="list a skill's companion files (references, scripts, templates)")
-def skill_hub_files(skill_id: str) -> None:
+def skill_hub_files(
+    skill_id: str,
+    as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON"),
+) -> None:
     try:
         skill_hub.get_skill(skill_id)
     except skill_hub.SkillNotFoundError as exc:
         _skill_not_found(str(exc))
     files, total = skill_hub.list_skill_files(skill_id)
+    if as_json:
+        typer.echo(json.dumps({"skill": skill_id, "files": files, "total": total}, ensure_ascii=False))
+        return
     if not files:
         typer.echo("No companion files.")
         return
@@ -4753,6 +5271,7 @@ _DOCTOR_SCANNERS: tuple[tuple[str, tuple[str, ...], str], ...] = (
     ("pmd", ("pmd",), "see https://docs.pmd-code.org/latest/pmd_userdocs_installation.html"),
     ("bearer", ("bearer",), "see https://docs.bearer.com/reference/installation/"),
     ("joern", ("joern", "gosrc2cpg"), "see https://docs.joern.io/installation/"),
+    ("checkov", ("checkov",), "pipx install checkov"),
     (
         "sonar-scanner",
         ("sonar-scanner",),
@@ -4824,7 +5343,9 @@ def doctor(
 
 
 @app.command(help="show installed version, update availability, and login state")
-def status() -> None:
+def status(
+    as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON"),
+) -> None:
     import aletheore.credentials as credentials
 
     installed_version = _installed_version()
@@ -4833,10 +5354,55 @@ def status() -> None:
         if installed_version == "unknown"
         else _check_for_update(installed_version)
     )
+    env_override = crash_reporting_env_override()
+    crash_reporting_enabled = is_crash_reporting_enabled()
+
+    who = None
+    managed_audit_logged_in = credentials.has_api_key(
+        "ALETHEORE_API_TOKEN",
+        "aletheore-managed-audit",
+        credentials_path=credentials.DEFAULT_CREDENTIALS_PATH,
+    )
+    if managed_audit_logged_in:
+        token = credentials.get_api_key(
+            "ALETHEORE_API_TOKEN",
+            "aletheore-managed-audit",
+            credentials_path=credentials.DEFAULT_CREDENTIALS_PATH,
+            prompt_fn=lambda _msg: "",
+        )
+        who = _fetch_whoami(token)
+
+    # Independent of the managed-audit/installation check above: Hallbook
+    # login only needs the personal token slot, which login() now always
+    # saves regardless of whether any Aletheore GitHub App installation
+    # was found. No network round-trip here (unlike the whoami call
+    # above) - there is no installation-scoped identity endpoint for a
+    # bare personal token, so this is a purely local presence check.
+    hallbook_logged_in = credentials.has_api_key(
+        "ALETHEORE_PERSONAL_TOKEN",
+        "aletheore-personal",
+        credentials_path=credentials.DEFAULT_CREDENTIALS_PATH,
+    )
+
+    if as_json:
+        # Never include the token itself.
+        typer.echo(json.dumps({
+            "version": installed_version,
+            "update": version_note,
+            "crash_reporting": {"enabled": crash_reporting_enabled, "env_override": env_override},
+            "managed_audit": {
+                "logged_in": managed_audit_logged_in,
+                "verified": who is not None,
+                "account_login": who.get("account_login") if who else None,
+                "plan": who.get("plan") if who else None,
+            },
+            "hallbook": {"logged_in": hallbook_logged_in},
+        }, indent=2))
+        return
+
     console.print(_markup('Aletheore v{} ({})', installed_version, version_note))
 
-    env_override = crash_reporting_env_override()
-    crash_reporting_state = "on" if is_crash_reporting_enabled() else "off"
+    crash_reporting_state = "on" if crash_reporting_enabled else "off"
     if env_override is not None:
         crash_reporting_state += (
             f" (set by ALETHEORE_CRASH_REPORTING={env_override}, which overrides the saved preference)"
@@ -4845,38 +5411,16 @@ def status() -> None:
         crash_reporting_state += " (run 'aletheore config crash-reporting on' to enable)"
     console.print(_markup('Crash reporting: {}', crash_reporting_state))
 
-    if not credentials.has_api_key(
-        "ALETHEORE_API_TOKEN",
-        "aletheore-managed-audit",
-        credentials_path=credentials.DEFAULT_CREDENTIALS_PATH,
-    ):
+    if not managed_audit_logged_in:
         console.print("Not logged in - run [bold]aletheore login[/bold]")
+    elif who is None:
+        console.print("A token is saved locally, but it couldn't be verified right now.")
     else:
-        token = credentials.get_api_key(
-            "ALETHEORE_API_TOKEN",
-            "aletheore-managed-audit",
-            credentials_path=credentials.DEFAULT_CREDENTIALS_PATH,
-            prompt_fn=lambda _msg: "",
+        console.print(
+            _markup('Logged in as: [bold]{}[/bold] ({} plan)', who.get('account_login', '?'), who.get('plan', '?'))
         )
-        who = _fetch_whoami(token)
-        if who is None:
-            console.print("A token is saved locally, but it couldn't be verified right now.")
-        else:
-            console.print(
-                _markup('Logged in as: [bold]{}[/bold] ({} plan)', who.get('account_login', '?'), who.get('plan', '?'))
-            )
 
-    # Independent of the managed-audit/installation check above: Hallbook
-    # login only needs the personal token slot, which login() now always
-    # saves regardless of whether any Aletheore GitHub App installation
-    # was found. No network round-trip here (unlike the whoami call
-    # above) - there is no installation-scoped identity endpoint for a
-    # bare personal token, so this is a purely local presence check.
-    if credentials.has_api_key(
-        "ALETHEORE_PERSONAL_TOKEN",
-        "aletheore-personal",
-        credentials_path=credentials.DEFAULT_CREDENTIALS_PATH,
-    ):
+    if hallbook_logged_in:
         console.print("Hallbook: logged in")
     else:
         console.print("Hallbook: not logged in - run [bold]aletheore login[/bold]")

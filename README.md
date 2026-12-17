@@ -24,6 +24,7 @@
   <a href="https://github.com/apps/aletheore/installations/new"><img src="https://img.shields.io/badge/GitHub_App-Install-dd8034?style=flat-square&amp;logo=github&amp;logoColor=white" alt="Install the GitHub App"></a>
   <a href="https://github.com/marketplace/actions/aletheore"><img src="https://img.shields.io/badge/Marketplace-Action-2088ff?style=flat-square&amp;logo=githubactions&amp;logoColor=white" alt="GitHub Marketplace Action"></a>
   <a href="https://github.com/sponsors/ArihantK15"><img src="https://img.shields.io/badge/Sponsor-Support-ea4aaa?style=flat-square&amp;logo=githubsponsors&amp;logoColor=white" alt="Sponsor development"></a>
+  <a href="https://discord.gg/GzkurWmFR3"><img src="https://img.shields.io/badge/Discord-Join-5865F2?style=flat-square&amp;logo=discord&amp;logoColor=white" alt="Join the contributor Discord"></a>
 </p>
 
 <p align="center">
@@ -149,7 +150,7 @@ aletheore mcp-install . --target cursor
 
 This writes client configuration so Cursor can launch the repository's MCP server.
 Restart or reload the client as needed. Other supported targets include Claude Code,
-VS Code, Kiro, Opencode, Antigravity, Zed, Codex CLI, Claude Desktop, and Windsurf; list the current
+VS Code, Kiro, Opencode, Antigravity, Roo Code, Zed, Codex CLI, Claude Desktop, and Windsurf; list the current
 options with `aletheore mcp-install --help`.
 
 An agent can inspect symbols, imports, dependents, owners, endpoints, and related evidence
@@ -424,6 +425,31 @@ To skip registry and static-scanner checks for a local scan:
 aletheore scan . --no-check-vulnerabilities --no-check-licenses --no-check-static-analysis
 ```
 
+### Exact call edges
+
+Where a language's own tooling can resolve calls exactly, `aletheore scan` uses it, and falls back to Aletheore's own
+call analysis everywhere else. Edges resolved this way are marked `exact` in the evidence.
+
+- **Asked first.** The first scan in a terminal asks once whether to download the language tools (the answer is kept in
+  `~/.aletheore`), and once per repository whether to run analysis that executes the project's own build (Rust, C#).
+  Saying no keeps everything else (Python, TypeScript, Go, Java, Ruby, C/C++) and falls back to Aletheore's own analysis
+  for those two. With no terminal (CI, the GitHub Action, workers, `watch`, the MCP server) a scan uses only tools
+  already downloaded and never runs a project build.
+- **`--exact-edges`** allows downloads and builds for one scan. `--no-exact-edges` skips it;
+  `ALETHEORE_NO_EXACT_EDGES=1` switches it off everywhere. `exact_edges.mode` in `.aletheore.json` (`"safe"` or `"off"`)
+  can lower what is allowed, but a repository cannot raise it. Indexes named in `.aletheore.json` are read only with
+  `--exact-edges` (or `ALETHEORE_TRUST_REPO_INDEXES=1`), because a repository could otherwise plant exact edges.
+- **`--exact-index FILE`** (or `exact_edges.index` in `.aletheore.json`, paths inside the repo) reads a prebuilt index
+  you made yourself.
+
+The first time a language needs it, Aletheore downloads that language's tooling and the runtime it runs on (Node, Go, a
+JDK, the .NET SDK, Rust) into `~/.aletheore/indexers`. Every download is pinned to one version and
+one checksum, comes from the vendor's official release page, and is verified before use, so scans behave the same on every
+machine. Nothing about your repository is sent (see `--explain-network`). The runtimes are large (a Java scan fetches about
+0.3 GB once). C/C++ also needs a `compile_commands.json` in the repo. Set `ALETHEORE_NO_INDEXER_DOWNLOAD=1` to use only what is already cached.
+
+A failed download, a timeout, or a stale or unreadable index is reported and ignored; the scan still completes.
+
 These scan flags do not configure every other command or service. Review
 [CLI configuration and crash reporting](src/README.md#crash-reporting),
 [security information](SECURITY.md), and the hosted [privacy policy](https://www.aletheore.com/privacy)
@@ -443,6 +469,7 @@ and sample; they do not guarantee the same result on your code.
 
 - [Report a bug or request a feature](https://github.com/Aletheore/Aletheore/issues).
 - Read [CONTRIBUTING.md](CONTRIBUTING.md) to work on the project.
+- Join the [contributor Discord](https://discord.gg/GzkurWmFR3) to ask questions and share what you're building.
 - See the [CLI troubleshooting guide](docs/TROUBLESHOOTING.md) for common errors.
 - Use [SECURITY.md](SECURITY.md) for vulnerability reports.
 - [Sponsor development](https://github.com/sponsors/ArihantK15).
@@ -482,7 +509,7 @@ Thank you to everyone who has sent a fix, a rule, an adapter, a doc or a bug rep
   <img src="https://contrib.rocks/image?repo=Aletheore/Aletheore" alt="Contributors to Aletheore">
 </a>
 
-Want to join them? Start with [CONTRIBUTING.md](CONTRIBUTING.md) and the issues labeled [good first issue](https://github.com/Aletheore/Aletheore/labels/good%20first%20issue).
+Want to join them? Start with [CONTRIBUTING.md](CONTRIBUTING.md) and the issues labeled [good first issue](https://github.com/Aletheore/Aletheore/labels/good%20first%20issue), then say hello in the [contributor Discord](https://discord.gg/GzkurWmFR3).
 
 ## Licensing
 

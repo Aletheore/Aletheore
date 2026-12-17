@@ -404,6 +404,7 @@ _TOOL_NAME_TO_QUERY_KIND = {
     "aletheore_licenses": "licenses",
     "aletheore_static_analysis": "static-analysis",
     "aletheore_endpoints": "endpoints",
+    "aletheore_http_clients": "http-clients",
     "aletheore_cluster": "cluster",
     "aletheore_layer_violations": "layer-violations",
     "aletheore_dead_code": "dead-code",
@@ -434,13 +435,14 @@ _QUERY_TOOL_DESCRIPTIONS = {
     "into one shape - {tool, rule_id, severity, type, path, line, message}. Also reports which "
     "tools actually ran and which were skipped, and why. Takes no target.",
     "endpoints": "All API endpoints mapped from source. Takes no target.",
+    "http-clients": "HTTP and WebSocket calls, route candidates, gRPC and GraphQL contract links, and unmatched evidence. Optional target: exact file or route path.",
     "cluster": "The architecture cluster containing this module. target: file path exactly as it appears in evidence.",
     "layer-violations": "Layer-convention violations detected in the architecture. Takes no target.",
     "dead-code": "Candidates for unreferenced functions/classes and unused dependencies; verify runtime usage. Takes no target.",
     "hotspots": "Files with the most git churn/co-change activity. Takes no target.",
     "database": "Detected database usage - ORMs, connection strings, migrations. Takes no target.",
-    "infrastructure": "Detected infrastructure config - Docker, CI, IaC files. Takes no target.",
-    "environment-variables": "Environment variables referenced in the codebase. Takes no target.",
+    "infrastructure": "Infrastructure config and Terraform references. Takes no target.",
+    "environment-variables": "Config reads and declarations, names only. target: exact name (optional).",
     "error-handling": "Where the code defines, raises and catches errors: error types, raise or throw sites "
     "and catch handlers (file and line), plus per-type counts. Python, C/C++, JS/TS, Java, C#, PHP, Kotlin, "
     "Ruby, Swift, Go and Rust. Takes no target.",
@@ -720,7 +722,7 @@ def _register_query_wrapper_tools(mcp_instance: MCPServer, repo_path: Path, only
     # mandatory for ownership) meant the wrapper generated a zero-argument tool(),
     # so an MCP caller could never pass a target at all, even though the
     # underlying query already supported one.
-    optional_target_kinds = {"ownership"}
+    optional_target_kinds = {"ownership", "environment-variables", "http-clients"}
 
     # Read once, when the server is built, so every call this session uses
     # the same budget rather than re-reading the env on every tool call.
@@ -1675,7 +1677,7 @@ def _register_change_impact_tool(mcp_instance: MCPServer, repo_path: Path) -> No
     @mcp_instance.tool(name="aletheore_change_impact", annotations=READ_ONLY_ANNOTATIONS)
     @_guard_evidence_read_errors
     def aletheore_change_impact(target: str = "", diff_base: str = "", depth: int = 3, limit: int = 200) -> str:
-        """Callers, endpoints and tests a change reaches, and what the call graph could not see."""
+        """Callers, endpoints, HTTP clients and tests a change reaches; lists limits."""
         from aletheore.change_impact import ImpactError, change_impact
         from aletheore.diff_symbols import DiffError, git_changes
 

@@ -2883,7 +2883,7 @@ def _parse_swift_package_manifest(repo_path: Path) -> dict[str, str]:
 _PBXPROJ_TOKEN_RE = re.compile(
     r"""
       \s+
-    | /\*.*?\*/
+    | /\*.*?(?:\*/|\Z)
     | //[^\n]*
     | "(?:\\.|[^"\\])*"
     | [{}()=;,]
@@ -4019,7 +4019,7 @@ def _csharp_file_summary(root: Node, source: bytes) -> dict:
     if not namespaces and types and root.has_error:
         # `#if` branches that split a declaration make tree-sitter drop the `namespace X` node; its text is intact.
         # Only a single block-scoped or file-scoped namespace is recovered this way, and only when the tree lost it.
-        uncommented = re.sub(r"/\*.*?\*/|//[^\n]*", " ", decoded, flags=re.S)  # a commented-out `namespace X;` is not one
+        uncommented = re.sub(r"/\*.*?(?:\*/|\Z)|//[^\n]*", " ", decoded, flags=re.S)  # a commented-out `namespace X;` is not one
         found_ns = re.findall(r"(?m)^[ \t]*namespace\s+([A-Za-z_][\w.]*)\s*[{;]?", uncommented)
         if len(set(found_ns)) == 1:
             namespaces.append(found_ns[0])
@@ -6209,7 +6209,7 @@ def _parse_many_in_parallel(
 # closing tag may be indented (PHP 7.3+ flexible heredoc) and the body may be empty.
 _PHP_NOISE_RE = re.compile(
     r"<<<[ \t]*(?P<q>[\"']?)(?P<tag>[A-Za-z_]\w*)(?P=q)[^\n]*\n(?:.*?\n)?[ \t]*(?P=tag)\b"
-    r"|/\*.*?\*/|//[^\n]*|#(?!\[)[^\n]*|'(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\"",
+    r"|/\*.*?(?:\*/|\Z)|//[^\n]*|#(?!\[)[^\n]*|'(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\"",
     re.DOTALL,
 )
 _PHP_NAMESPACE_RE = re.compile(r"(?m)^\s*namespace\s+([\w\\]+)\s*[;{]")
@@ -7613,7 +7613,7 @@ def _kotlin_type_facts(root: Node, source: bytes) -> dict:
             elif value[:1].islower():
                 lower_refs.add(value)
         stack.extend(n.children)
-    code = re.sub(r"/\*.*?\*/|//[^\n]*", " ", source.decode(errors="ignore"), flags=re.S)
+    code = re.sub(r"/\*.*?(?:\*/|\Z)|//[^\n]*", " ", source.decode(errors="ignore"), flags=re.S)
     # a dotted name inside a string literal ("com.example.Thing") is data, not a reference; triple-quoted first
     code = re.sub(r'"""[\s\S]*?"""|"(?:\\.|[^"\\\n])*"', '""', code)
     # The grammar reads `@A @B(args) public annotation class X` as an expression, so the type is never a declaration.

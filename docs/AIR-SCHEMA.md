@@ -45,10 +45,22 @@ five external deterministic scanners - see the changelog entry below.
 Version `0.7.0` adds `git.recently_updated`, a recency-ranked file list -
 see the changelog entry below.
 
+Version `0.22.0` adds WebSocket client calls and route candidates to `repository.http_clients`, and `repository.api_protocol_clients` for generated gRPC calls and GraphQL operation fields linked to protocol contracts. Links remain static candidates, with ambiguity and source locations preserved. It also adds repository-local AsyncAPI reference-resolution coverage; remote references are never fetched. Version `0.21.0` adds local AsyncAPI 2.x and 3.x send/receive operations to `repository.event_messaging.asyncapi_contracts`; contract claims remain distinct from code sites and observed delivery. Version `0.20.0` adds local `repository.service_catalog` entities from Backstage catalog files, including ownership, system and explicit dependency references. Version `0.19.0` adds optional `consumer` endpoint metadata and imports Pact HTTP interactions as contract expectations, not server routes. Version `0.18.0` adds optional `protocol` and `service` fields to API endpoints and maps GraphQL schema operations and Protocol Buffer service methods. Protocol Buffers describe the service interface; the transport is not inferred. Version `0.17.0` adds optional Joern source-to-sink paths to `security.static_analysis.dataflow_paths`. Version `0.16.0` adds optional `git.symbol_intent`, linking current symbols to blame-grounded commits, explicit issue/PR references in commit subjects, and named ADRs. Version `0.15.0` adds optional `repository.event_messaging`, with statically extracted literal destinations and cautious same-name producer/consumer candidates. Version `0.14.0` adds optional OpenAPI operation metadata and contract drift candidates to `repository.api_endpoints`; the comparison reports static unmatched candidates and preserves schema references without reading example values.
+
 Version `0.9.0` declares the optional fields the scanner gained after `0.8.1`
 (`cli_version`, `config_warnings`, `repository.unreadable_files`, the extra
 `repository.monorepo` and dependency-check fields, `git.reason`) - see the
 changelog entry below.
+
+Version `0.12.0` adds the optional top-level `coverage` section, populated only
+when a valid explicit or conventional report is found. It stores normalized
+per-file covered/missed line numbers, optional branch counts, totals, and the
+selected report format/path. No report leaves the section absent; older `0.11.x`
+evidence remains readable. Automatic discovery checks `coverage/lcov.info`,
+`lcov.info`, `coverage.xml`, `coverage/coverage.xml`, `coverage.json`, then
+`coverage/coverage.json`. If more than one exists, the first is used and other
+conventional reports are named in the scan output; `--coverage PATH` overrides
+that order.
 
 ### Reading older evidence
 
@@ -56,7 +68,7 @@ A reader normally refuses evidence from a different `(major, minor)`. The one
 exception is a minor whose bump added optional keys and nothing else: such a
 minor is listed in `_READABLE_EARLIER_MINORS` in `src/aletheore/evidence.py`
 under the build that can still read it, and evidence from it loads without a
-re-scan. Today that is `0.9` reading `0.8`. A minor that removes, renames or
+re-scan. The current reader is `0.23`, which accepts all previously additive minors through `0.8`. A minor that removes, renames or
 retypes a key must never be listed there.
 
 ## Migration rules
@@ -122,6 +134,18 @@ architecture config, which is the common case.
 
 | Version | Change |
 | --- | --- |
+| `0.23.0` | Added optional top-level `coverage` evidence from LCOV, Cobertura, or coverage.py JSON. `aletheore scan --coverage PATH` selects a report explicitly; otherwise conventional report paths are checked in documented priority order and the selection is reported. The section includes normalized per-file line and branch evidence plus aggregate and producer-reported totals. `aletheore query coverage FILE` accepts repository-relative, absolute, and Windows-style paths. No report leaves the section absent, and no existing AIR keys were removed or retyped, so `0.11.x` and earlier readable minors remain compatible. |
+| `0.22.0` | Added separate WebSocket client and route candidates, protocol-client evidence for gRPC and GraphQL, and bounded repository-local AsyncAPI references. Remote references, execution, service identity and delivery are not inferred. |
+| `0.16.0` | Added optional `git.symbol_intent` with symbol-level commit blame summaries, explicit issue/PR references from commit subjects, ADR references, and caps/time-limit coverage. Uncommitted lines are not attributed to a commit; ADR names are explicit matches while file-only references are inferred. |
+| `0.21.0` | Added AsyncAPI 2.x and 3.x `send`/`receive` operations under `repository.event_messaging.asyncapi_contracts`, with exact channel-to-destination candidates in `contract_links`. Contract claims stay separate from code sites; remote references are not fetched and delivery is not verified. |
+| `0.20.0` | Added local `repository.service_catalog` entries from `catalog-info.yaml`/`.yml` with normalized entity refs, owner/system/domain fields and declared dependencies. No remote entity locations are fetched. |
+| `0.19.0` | Added optional endpoint `consumer` metadata and extracted Pact HTTP interactions from `pacts/*.json`. These are provider expectations and are deliberately excluded from HTTP server-route joins. |
+| `0.18.0` | Added optional endpoint `protocol` and `service` metadata; GraphQL query/mutation/subscription fields and Protocol Buffer service methods are represented as contract endpoints and remain distinct from HTTP routes. A Protocol Buffer service declaration does not prove that gRPC is its transport. |
+| `0.17.0` | Added optional Joern data-flow paths from common Go HTTP input calls to command execution calls. Paths are graph-reachable evidence, capped at 500, and persisted in `.aletheore/dataflow.json`; the current source/sink catalog is intentionally scoped and does not claim complete Go taint coverage. |
+| `0.15.0` | Added optional `repository.event_messaging` with literal producer and consumer destinations, exact-name candidate links for Kafka, Redis Pub/Sub, and NATS, and explicit coverage for ambiguous or dynamic sites. RabbitMQ queue names and routing keys stay separate because bindings cannot be established from calls alone. No runtime delivery is inferred. |
+| `0.14.0` | Added optional OpenAPI operation metadata and `repository.api_endpoints.contract_drift` candidates. |
+| `0.13.0` | Added optional `repository.http_clients` for static HTTP client calls, route-match candidates and coverage. Calls store paths without query strings or fragments; route matches do not establish runtime execution or service identity. Earlier additive evidence versions remain readable. |
+| `0.12.0` | Added optional environment variable syntax reads, deployment declaration sites, name joins, coverage details, and static Terraform resource references. Records names and locations only, not values; static matches are not proof of runtime behavior. The older evidence versions remain readable. |
 | `0.11.0` | Added the optional top-level `scan_state`: `commit` (the HEAD sha the scan describes) and `dirty` (true when tracked files differ from HEAD or an untracked file exists, ignoring `.aletheore/` and the root `.gitignore`, which a scan writes), each `null` when git cannot say (not a repository, no commits). Optional and nothing was removed or retyped, so evidence from `0.10.x`, `0.9.x` and `0.8.x` is still readable (`_READABLE_EARLIER_MINORS`). |
 | `0.10.0` | Added `repository.call_graph`: resolved symbol-level call edges (Python, Go, TypeScript/JavaScript, Java, C#, Rust, C, C++, Kotlin, Swift, Ruby, PHP); `stats.by_language` carries the same four counts per extractor language. `edges` rows are `[caller_file, caller, call_line, callee_file, callee, callee_line, confidence]` with the file columns indexing `files` and confidence 0 = resolved, 1 = inferred; `stats` carries call sites, edges, external and unresolved counts; `truncated` says when the 150,000-row cap cut the list. Optional (only `checked` is required) and nothing was removed or retyped, so evidence from `0.9.x` and `0.8.x` is still readable (`_READABLE_EARLIER_MINORS`). Skipped with `ALETHEORE_NO_CALL_GRAPH=1`, and by the watcher's incremental rebuild. |
 | `0.9.0` | Declared fields the scanner already emitted, all optional: top-level `cli_version` (the CLI that wrote the file, as opposed to `aletheore_version`, the schema version) and `config_warnings`; `repository.unreadable_files` (`{path, reason}`); `repository.monorepo.packages`, `reason` and `manifests_truncated`; `manifest_dirs`, `unreadable_manifest_dirs`, `note` and `reason` on `security.dependency_vulnerabilities` and `security.dependency_licenses`; and `git.reason` when `git.available` is false. Nothing was removed or retyped, so evidence from `0.8.x` is still readable (`_READABLE_EARLIER_MINORS`); every reader already used `.get()` for these keys. |

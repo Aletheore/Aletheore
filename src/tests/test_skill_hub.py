@@ -897,6 +897,49 @@ def test_hallbook_info_json_unknown_skill_exits_without_json():
     assert "{" not in result.output
 
 
+def test_hallbook_files_json_lists_companion_files():
+    import json
+    from typer.testing import CliRunner
+    from aletheore.cli import app
+
+    runner = CliRunner()
+    skill_id = "debugging/systematic-debugging"
+    result = runner.invoke(app, ["hallbook", "files", skill_id, "--json"])
+    assert result.exit_code == 0, result.output
+    files, total = skill_hub.list_skill_files(skill_id)
+    assert json.loads(result.output) == {"skill": skill_id, "files": files, "total": total}
+    text = runner.invoke(app, ["hallbook", "files", skill_id])
+    assert text.output.splitlines() == files
+
+
+def test_hallbook_files_json_reports_true_total_when_cut(tmp_path, monkeypatch):
+    import json
+    from typer.testing import CliRunner
+    from aletheore.cli import app
+
+    directory = _write_bundled_skill(tmp_path, "cat", "many")
+    for number in range(skill_hub._MAX_LISTED_FILES + 5):
+        (directory / f"f{number:04d}.md").write_text("x")
+    monkeypatch.setattr(skill_hub, "bundled_skills_dir", lambda: tmp_path)
+    result = CliRunner().invoke(app, ["hallbook", "files", "cat/many", "--json"])
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.output)
+    assert len(data["files"]) == skill_hub._MAX_LISTED_FILES
+    assert data["total"] == skill_hub._MAX_LISTED_FILES + 5
+
+
+def test_hallbook_files_json_for_skill_without_companion_files(tmp_path, monkeypatch):
+    import json
+    from typer.testing import CliRunner
+    from aletheore.cli import app
+
+    _write_bundled_skill(tmp_path, "cat", "bare")
+    monkeypatch.setattr(skill_hub, "bundled_skills_dir", lambda: tmp_path)
+    result = CliRunner().invoke(app, ["hallbook", "files", "cat/bare", "--json"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output) == {"skill": "cat/bare", "files": [], "total": 0}
+
+
 def test_hallbook_list_json_prints_skill_meta_fields_and_preserves_text_output(tmp_path, monkeypatch):
     import json
     from typer.testing import CliRunner

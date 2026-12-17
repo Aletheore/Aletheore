@@ -37,7 +37,7 @@ def test_explain_network_resolves_config_and_cli_overrides_without_scanning(tmp_
     monkeypatch.setattr("aletheore.network_plan.scan_network_plan", capture)
     result = runner.invoke(app, ["scan", str(tmp_path), "--explain-network", "--check-licenses"])
     assert result.exit_code == 0, result.output
-    assert calls == [{"vulnerabilities": False, "licenses": True, "static_analysis": False}]
+    assert calls == [{"vulnerabilities": False, "licenses": True, "static_analysis": False, "exact_edges": False}]
     assert "no scan runs" in result.output
     assert not (tmp_path / ".aletheore").exists()
 

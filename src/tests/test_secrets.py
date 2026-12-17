@@ -38,6 +38,12 @@ def _macaroon_header(host: str) -> str:
         ("huggingface_token", ("h", "f_"), (34,), string.ascii_letters + string.digits, ""),
         ("sendgrid_key", ("S", "G."), (22, 43), string.ascii_letters + string.digits + "_-", "."),
         ("digitalocean_token", ("dop", "_v1_"), (64,), string.hexdigits[:16], ""),
+        ("shopify_token", ("shp", "at_"), (32,), string.hexdigits[:16], ""),
+        ("shopify_token", ("shp", "ss_"), (32,), string.hexdigits[:16], ""),
+        ("shopify_token", ("shp", "ca_"), (32,), string.hexdigits[:16], ""),
+        ("shopify_token", ("shp", "pa_"), (32,), string.hexdigits[:16], ""),
+        ("linear_api_key", ("lin", "_api_"), (40,), _ALNUM_ALPHABET, ""),
+        ("postman_api_key", ("PM", "AK-"), (24, 34), string.hexdigits[:16], "-"),
     ],
 )
 def test_provider_token_detection_and_near_misses(
@@ -52,15 +58,55 @@ def test_provider_token_detection_and_near_misses(
         f"https://example.org/{value}\n"
         f"x = {value[:-1]}\n"
         f"x = {value}A\n"
+        f"x = prefix_{value}\n"
         "hf_model = 1\n"
         f"API_TOKEN = {value}\n"
     )
     findings = find_secrets(repo)["findings"]
     assert [(f["line"], f["pattern"]) for f in findings] == [
-        (1, pattern_name), (2, pattern_name), (6, pattern_name)
+        (1, pattern_name), (2, pattern_name), (7, pattern_name)
     ]
     assert all(f["match_preview"].startswith("sha256:") for f in findings)
     assert all(value not in f["match_preview"] for f in findings)
+
+
+def test_grafana_service_account_and_cloud_tokens(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    rng = random.Random(42)
+    hex_alphabet = string.hexdigits[:16]
+    b64_alphabet = _ALNUM_ALPHABET + "+/"
+
+    glsa_body = _random_token(rng, 32, _ALNUM_ALPHABET)
+    glsa_sig = _random_token(rng, 8, hex_alphabet)
+    glsa_token = "".join(("gl", "sa_")) + f"{glsa_body}_{glsa_sig}"
+
+    glc_body = _random_token(rng, 48, b64_alphabet)
+    glc_token = "".join(("gl", "c_")) + f"{glc_body}=="
+
+    glc_too_short = "".join(("gl", "c_")) + _random_token(rng, 31, b64_alphabet)
+    glc_too_long = "".join(("gl", "c_")) + _random_token(rng, 401, b64_alphabet)
+
+    (repo / "config.txt").write_text(
+        f"x = {glsa_token}\n"
+        f"x = {glc_token}\n"
+        f"x = {glsa_token[:-1]}\n"
+        f"x = {glsa_token}a\n"
+        f"x = my_{glsa_token}\n"
+        f"x = {glsa_token[:-1]}z\n"
+        f"x = {glc_too_short}\n"
+        f"x = {glc_too_long}\n"
+        f"x = my_{glc_token}\n"
+        f"API_TOKEN = {glc_token}\n"
+    )
+    findings = find_secrets(repo)["findings"]
+    assert [(f["line"], f["pattern"]) for f in findings] == [
+        (1, "grafana_token"),
+        (2, "grafana_token"),
+        (10, "grafana_token"),
+    ]
+    assert all(f["match_preview"].startswith("sha256:") for f in findings)
+    assert all(glsa_token not in f["match_preview"] and glc_token not in f["match_preview"] for f in findings)
 
 
 def test_find_secrets_detects_aws_key(tmp_path):

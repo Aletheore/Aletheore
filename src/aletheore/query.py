@@ -35,6 +35,10 @@ class SymbolNotFoundInEvidenceError(Exception):
         self.symbol_name = symbol_name
 
 
+class CoverageTargetError(Exception):
+    """Coverage evidence or the requested file is unavailable."""
+
+
 def normalize_module_target(evidence: dict, file_path: str | None) -> str | None:
     """Accepts `./src/app.py`, `src//app.py` and an absolute path inside the
     scanned repo, and returns the repo-relative form evidence uses."""
@@ -222,6 +226,51 @@ def find_licenses(evidence: dict, target: str | None) -> dict:
 
 def find_static_analysis(evidence: dict, target: str | None) -> dict:
     return evidence["security"]["static_analysis"]
+
+
+def find_coverage_for_file(evidence: dict, target: str | None) -> dict:
+    if not target or not target.strip():
+        raise CoverageTargetError("coverage query requires a file path")
+    coverage = evidence.get("coverage")
+    if not coverage:
+        raise CoverageTargetError(
+            "no coverage evidence recorded; run 'aletheore scan --coverage PATH' "
+            "or add a conventional coverage report and scan again"
+        )
+
+    from aletheore.coverage_reports import normalize_source_path
+
+    wanted = normalize_source_path(target, evidence.get("repo_path") or ".")
+    files = coverage.get("files", [])
+    entry = next((item for item in files if item.get("path") == wanted), None)
+    if entry is None:
+        paths = [item["path"] for item in files if item.get("path")]
+        suggestions = close_matches(wanted, paths, n=3, cutoff=0.5)
+        message = f"'{target}' (normalized to '{wanted}') has no coverage entry"
+        if suggestions:
+            message += f"; did you mean: {', '.join(suggestions)}?"
+        raise CoverageTargetError(message)
+
+    covered_lines = len(entry["covered_lines"])
+    total_lines = covered_lines + len(entry["missed_lines"])
+    covered_branches = entry.get("covered_branches")
+    missed_branches = entry.get("missed_branches")
+    total_branches = (
+        None
+        if covered_branches is None or missed_branches is None
+        else covered_branches + missed_branches
+    )
+    return {
+        **entry,
+        "line_percent": round(covered_lines * 100 / total_lines, 2) if total_lines else 0.0,
+        "branch_percent": (
+            round(covered_branches * 100 / total_branches, 2)
+            if covered_branches is not None and total_branches
+            else None
+        ),
+        "format": coverage["format"],
+        "report_path": coverage["report_path"],
+    }
 
 
 def find_endpoints(evidence: dict, target: str | None) -> dict:
@@ -914,7 +963,129 @@ def find_error_handling(evidence: dict, target: str | None) -> dict:
 
 
 def find_environment_variables(evidence: dict, target: str | None) -> dict:
-    return evidence["repository"]["environment_variables"]
+    block = evidence["repository"]["environment_variables"]
+    if not target:
+        return block
+    result = {key: value for key, value in block.items() if key not in {"declared", "reads", "declaration_sites", "matches"}}
+    for key in ("declared", "reads", "declaration_sites", "matches"):
+        if key in block:
+            result[key] = [item for item in block[key] if item.get("name") == target]
+    result["target"] = target
+    return result
+
+
+def _http_route_drift_candidates(unmatched_calls: list[dict], endpoints: list[dict]) -> list[dict]:
+    """Suggest nearby route candidates without turning repository-wide hints into drift claims."""
+    from difflib import SequenceMatcher
+    from aletheore.trace_evidence.routes import matches as route_matches, parse_template, path_segments
+
+    candidates = []
+    prepared = []
+    comparisons = 0
+    comparison_limit = 100_000
+    candidates_truncated = False
+    for endpoint in endpoints:
+        if endpoint.get('unresolved') or endpoint.get('protocol') not in (None, 'http'):
+            continue
+        shape = parse_template(endpoint.get('path'))
+        if shape is None:
+            continue
+        method = str(endpoint.get('method') or '').upper()
+        if method in {'', '*', 'ALL'}:
+            method = 'ANY'
+        prepared.append((endpoint, shape, method))
+    for call in unmatched_calls:
+        call_path = str(call.get('path') or '')
+        call_parts = path_segments(call_path)
+        method_hints = []
+        path_hints = []
+        for endpoint, shape, route_method in prepared:
+            comparisons += 1
+            if comparisons > comparison_limit:
+                candidates_truncated = True
+                return candidates, candidates_truncated
+            if route_matches(shape, call_parts):
+                if route_method not in {call.get('method'), 'ANY'}:
+                    method_hints.append((endpoint, route_method))
+                continue
+            if route_method != call.get('method') or len(shape.segments) != len(call_parts):
+                continue
+            scores = []
+            literal_changes = 0
+            for value, segment in zip(call_parts, shape.segments):
+                kind, route_value = segment
+                if kind != 'lit':
+                    scores.append(1.0)
+                    continue
+                score = SequenceMatcher(None, value.lower(), route_value.lower()).ratio()
+                scores.append(score)
+                literal_changes += value.lower() != route_value.lower()
+            score = sum(scores) / len(scores) if scores else 0.0
+            if literal_changes and score >= 0.68:
+                path_hints.append((score, endpoint, route_method))
+        for endpoint, route_method in method_hints:
+            candidates.append({'kind': 'method_mismatch_candidate', 'call_file': call.get('file'),
+                               'call_line': call.get('line'), 'call_method': call.get('method'),
+                               'call_path': call_path, 'route_file': endpoint.get('file'),
+                               'route_line': endpoint.get('line'), 'route_method': route_method,
+                               'route_path': endpoint.get('path'), 'score': 1.0, 'confidence': 'inferred',
+                               'note': 'same path has a different method; service ownership and runtime dispatch are unverified'})
+        path_hints.sort(key=lambda item: (-item[0], item[1].get('file') or '', item[1].get('path') or ''))
+        for score, endpoint, route_method in path_hints[:3]:
+            candidates.append({'kind': 'near_path_candidate', 'call_file': call.get('file'),
+                               'call_line': call.get('line'), 'call_method': call.get('method'),
+                               'call_path': call_path, 'route_file': endpoint.get('file'),
+                               'route_line': endpoint.get('line'), 'route_method': route_method,
+                               'route_path': endpoint.get('path'), 'score': round(score, 3),
+                               'confidence': 'inferred',
+                               'note': 'similar path candidate only; service ownership and runtime dispatch are unverified'})
+    return candidates, candidates_truncated
+
+
+def find_http_clients(evidence: dict, target: str | None) -> dict:
+    repo = evidence.get('repository') or {}
+    block = repo.get('http_clients') or {}
+    if not block.get('checked'):
+        return {'checked': False, 'reason': 'HTTP client evidence unavailable; rescan the repository'}
+    routes = repo.get('api_endpoints') or {}
+    calls = block.get('calls') or []
+    matches = block.get('matches') or []
+    websocket_calls = block.get('websocket_calls') or []
+    websocket_matches = block.get('websocket_matches') or []
+    protocol_clients = repo.get('api_protocol_clients') or {}
+    matched = {(m['call_file'], m['call_line'], m.get('call_column'), m['method'], m['literal_path']) for m in matches}
+    matched_routes = {m['endpoint_index'] for m in matches}
+    unmatched = [c for c in calls if (c['file'], c['line'], c.get('column'), c['method'], c['path']) not in matched]
+    unreferenced = [e for i,e in enumerate(routes.get('endpoints') or []) if i not in matched_routes and not e.get('unresolved')]
+    drift_candidates, drift_candidates_truncated = (
+        _http_route_drift_candidates(unmatched, routes.get('endpoints') or [])
+        if routes.get('checked') else ([], False))
+    if target:
+        matches = [m for m in matches if target in {m['call_file'], m['literal_path'], m['endpoint_file'], m['endpoint_path']}]
+        selected = {(m['call_file'], m['call_line'], m.get('call_column'), m['method'], m['literal_path']) for m in matches}
+        calls = [c for c in calls if target in {c['file'], c['path']} or (c['file'], c['line'], c.get('column'), c['method'], c['path']) in selected]
+        unmatched = [c for c in unmatched if target in {c['file'], c['path']}]
+        unreferenced = [e for e in unreferenced if target in {e['file'], e['path']}]
+        drift_candidates = [candidate for candidate in drift_candidates
+                            if target in {candidate.get('call_file'), candidate.get('call_path'),
+                                          candidate.get('route_file'), candidate.get('route_path')}]
+        websocket_matches = [m for m in websocket_matches
+                             if target in {m.get('call_file'), m.get('path'), m.get('endpoint_file'), m.get('endpoint_path')}]
+        websocket_calls = [c for c in websocket_calls if target in {c.get('file'), c.get('path')}]
+        protocol_clients = {**protocol_clients,
+                            'grpc_calls': [c for c in protocol_clients.get('grpc_calls', []) if target in {c.get('file'), c.get('rpc')}],
+                            'grpc_matches': [m for m in protocol_clients.get('grpc_matches', [])
+                                             if target in {m.get('call_file'), m.get('rpc'), m.get('service'), m.get('contract_file')}],
+                            'graphql_calls': [c for c in protocol_clients.get('graphql_calls', []) if target in {c.get('file'), c.get('operation'), c.get('field')}],
+                            'graphql_matches': [m for m in protocol_clients.get('graphql_matches', [])
+                                                if target in {m.get('call_file'), m.get('operation'), m.get('field'), m.get('contract_file')} ]}
+    return {'checked': True, 'routes_checked': bool(routes.get('checked')), 'target': target,
+            'calls': calls, 'matches': matches, 'unmatched_calls': unmatched, 'routes_without_candidates': unreferenced,
+            'drift_candidates': drift_candidates, 'drift_candidates_truncated': drift_candidates_truncated,
+            'websocket_calls': websocket_calls, 'websocket_matches': websocket_matches,
+            'api_protocol_clients': protocol_clients,
+            'coverage': block.get('coverage'), 'routes_truncated': bool(routes.get('truncated')),
+            'limitations': 'No match does not mean a route is unused, or a client is broken. Other services, dynamic paths and incomplete coverage can explain missing links.'}
 
 
 def find_hotspots(evidence: dict, target: str | None) -> list[dict]:
@@ -949,6 +1120,18 @@ def find_repo_overview(evidence: dict) -> dict:
     git = evidence["git"]
     arch = evidence["architecture"]
     dependency_graph = repo["dependency_graph"]
+    clients = repo.get('http_clients') or {}
+    routes = repo.get('api_endpoints') or {}
+    http_summary = {'checked': bool(clients.get('checked')), 'routes_checked': bool(routes.get('checked'))}
+    if http_summary['checked']:
+        calls, links = clients.get('calls') or [], clients.get('matches') or []
+        matched = {(m['call_file'], m['call_line'], m.get('call_column'), m['method'], m['literal_path']) for m in links}
+        coverage = clients.get('coverage') or {}
+        http_summary.update(call_count=len(calls), candidate_count=len(links),
+                            unmatched_call_count=sum((c['file'], c['line'], c.get('column'), c['method'], c['path']) not in matched for c in calls),
+                            unresolved_call_count=len(coverage.get('unresolved_calls') or []),
+                            skipped_file_count=len(coverage.get('skipped_files') or []),
+                            routes_truncated=bool(routes.get('truncated')))
     # A repo with no commits yields git == {"available": False} and nothing
     # else (see air_schema.py). Only `available` is safe to read
     # unconditionally there - signal that honestly instead of indexing into
@@ -974,6 +1157,7 @@ def find_repo_overview(evidence: dict) -> dict:
         "module_count": len(repo["modules"]),
         "cluster_count": len(arch["clusters"]),
         "cross_cluster_edge_count": len(arch["cross_cluster_edges"]),
+        "http_summary": http_summary,
         "git": git_summary,
     }
 
@@ -988,7 +1172,9 @@ QUERY_FUNCTIONS: dict[str, tuple[Callable[[dict, str | None], Any], bool]] = {
     "vulnerabilities": (find_vulnerabilities, False),
     "licenses": (find_licenses, False),
     "static-analysis": (find_static_analysis, False),
+    "coverage": (find_coverage_for_file, True),
     "endpoints": (find_endpoints, False),
+    "http-clients": (find_http_clients, False),
     "cluster": (find_cluster, True),
     "layer-violations": (find_layer_violations, False),
     "dead-code": (find_dead_code_evidence, False),

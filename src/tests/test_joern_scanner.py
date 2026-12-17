@@ -116,7 +116,7 @@ def test_check_joern_resolves_which_to_absolute_paths(tmp_path):
     ), patch("aletheore.static_analysis.joern_scanner.subprocess.run", side_effect=fake_run):
         check_joern(tmp_path)
 
-    assert len(called_cmds) == 2
+    assert len(called_cmds) == 3  # CPG build, injection query, data-flow query
     for cmd in called_cmds:
         assert os.path.isabs(cmd[0])
         assert not cmd[0].startswith("relative/")
