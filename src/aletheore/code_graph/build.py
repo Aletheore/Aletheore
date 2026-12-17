@@ -123,6 +123,8 @@ def build_rows(modules: list[dict], graph: CallGraph, sections: dict[str, dict] 
     for f in rows.facts:
         fact_by[f.path].append(f"{f.kind}|{f.ordinal}|{f.line}|{f.name}|{f.symbol_id}|{f.data}")
     for path in set(langs) | set(sym_by) | set(edge_by) | set(fact_by):
-        h = hashlib.sha256("\n".join(sorted(sym_by[path]) + ["--"] + sorted(edge_by[path]) + ["--"] + sorted(fact_by[path])).encode()).hexdigest()
+        # "<symbols and edges>:<facts>" so a refresh that carries no facts can still tell whether the code itself changed
+        h = (hashlib.sha256("\n".join(sorted(sym_by[path]) + ["--"] + sorted(edge_by[path])).encode()).hexdigest()
+             + ":" + hashlib.sha256("\n".join(sorted(fact_by[path])).encode()).hexdigest())
         rows.files[path] = (langs.get(path, ""), h)
     return rows

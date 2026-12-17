@@ -126,7 +126,9 @@ class SQLiteCodeGraphStore:
         c.execute("BEGIN IMMEDIATE")
         try:
             stored = dict(c.execute("SELECT path, fingerprint FROM code_files").fetchall())
-            changed = {p for p, (_, fp) in rows.files.items() if stored.get(p) != fp}
+            # a refresh that carries no facts compares only the symbols-and-edges half of the fingerprint
+            part = (lambda fp: fp) if rows.facts_provided else (lambda fp: (fp or "").split(":", 1)[0])
+            changed = {p for p, (_, fp) in rows.files.items() if part(stored.get(p)) != part(fp)}
             gone = set(stored) - set(rows.files)
             facts_by: dict[str, list] = defaultdict(list)
             for f in rows.facts:
