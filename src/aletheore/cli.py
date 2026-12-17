@@ -5152,7 +5152,9 @@ def doctor(
 
 
 @app.command(help="show installed version, update availability, and login state")
-def status() -> None:
+def status(
+    as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON"),
+) -> None:
     import aletheore.credentials as credentials
 
     installed_version = _installed_version()
@@ -5161,10 +5163,55 @@ def status() -> None:
         if installed_version == "unknown"
         else _check_for_update(installed_version)
     )
+    env_override = crash_reporting_env_override()
+    crash_reporting_enabled = is_crash_reporting_enabled()
+
+    who = None
+    managed_audit_logged_in = credentials.has_api_key(
+        "ALETHEORE_API_TOKEN",
+        "aletheore-managed-audit",
+        credentials_path=credentials.DEFAULT_CREDENTIALS_PATH,
+    )
+    if managed_audit_logged_in:
+        token = credentials.get_api_key(
+            "ALETHEORE_API_TOKEN",
+            "aletheore-managed-audit",
+            credentials_path=credentials.DEFAULT_CREDENTIALS_PATH,
+            prompt_fn=lambda _msg: "",
+        )
+        who = _fetch_whoami(token)
+
+    # Independent of the managed-audit/installation check above: Hallbook
+    # login only needs the personal token slot, which login() now always
+    # saves regardless of whether any Aletheore GitHub App installation
+    # was found. No network round-trip here (unlike the whoami call
+    # above) - there is no installation-scoped identity endpoint for a
+    # bare personal token, so this is a purely local presence check.
+    hallbook_logged_in = credentials.has_api_key(
+        "ALETHEORE_PERSONAL_TOKEN",
+        "aletheore-personal",
+        credentials_path=credentials.DEFAULT_CREDENTIALS_PATH,
+    )
+
+    if as_json:
+        # Never include the token itself.
+        typer.echo(json.dumps({
+            "version": installed_version,
+            "update": version_note,
+            "crash_reporting": {"enabled": crash_reporting_enabled, "env_override": env_override},
+            "managed_audit": {
+                "logged_in": managed_audit_logged_in,
+                "verified": who is not None,
+                "account_login": who.get("account_login") if who else None,
+                "plan": who.get("plan") if who else None,
+            },
+            "hallbook": {"logged_in": hallbook_logged_in},
+        }, indent=2))
+        return
+
     console.print(_markup('Aletheore v{} ({})', installed_version, version_note))
 
-    env_override = crash_reporting_env_override()
-    crash_reporting_state = "on" if is_crash_reporting_enabled() else "off"
+    crash_reporting_state = "on" if crash_reporting_enabled else "off"
     if env_override is not None:
         crash_reporting_state += (
             f" (set by ALETHEORE_CRASH_REPORTING={env_override}, which overrides the saved preference)"
@@ -5173,38 +5220,16 @@ def status() -> None:
         crash_reporting_state += " (run 'aletheore config crash-reporting on' to enable)"
     console.print(_markup('Crash reporting: {}', crash_reporting_state))
 
-    if not credentials.has_api_key(
-        "ALETHEORE_API_TOKEN",
-        "aletheore-managed-audit",
-        credentials_path=credentials.DEFAULT_CREDENTIALS_PATH,
-    ):
+    if not managed_audit_logged_in:
         console.print("Not logged in - run [bold]aletheore login[/bold]")
+    elif who is None:
+        console.print("A token is saved locally, but it couldn't be verified right now.")
     else:
-        token = credentials.get_api_key(
-            "ALETHEORE_API_TOKEN",
-            "aletheore-managed-audit",
-            credentials_path=credentials.DEFAULT_CREDENTIALS_PATH,
-            prompt_fn=lambda _msg: "",
+        console.print(
+            _markup('Logged in as: [bold]{}[/bold] ({} plan)', who.get('account_login', '?'), who.get('plan', '?'))
         )
-        who = _fetch_whoami(token)
-        if who is None:
-            console.print("A token is saved locally, but it couldn't be verified right now.")
-        else:
-            console.print(
-                _markup('Logged in as: [bold]{}[/bold] ({} plan)', who.get('account_login', '?'), who.get('plan', '?'))
-            )
 
-    # Independent of the managed-audit/installation check above: Hallbook
-    # login only needs the personal token slot, which login() now always
-    # saves regardless of whether any Aletheore GitHub App installation
-    # was found. No network round-trip here (unlike the whoami call
-    # above) - there is no installation-scoped identity endpoint for a
-    # bare personal token, so this is a purely local presence check.
-    if credentials.has_api_key(
-        "ALETHEORE_PERSONAL_TOKEN",
-        "aletheore-personal",
-        credentials_path=credentials.DEFAULT_CREDENTIALS_PATH,
-    ):
+    if hallbook_logged_in:
         console.print("Hallbook: logged in")
     else:
         console.print("Hallbook: not logged in - run [bold]aletheore login[/bold]")
