@@ -6,19 +6,16 @@ One record per run: wall seconds, answer text, tool calls from the timing proxy,
 import json, os, re, subprocess, sys, time  # nosec B404 - benchmark script
 from pathlib import Path
 
-S = "/private/tmp/claude-501/s/193838886750/scratchpad"
-B = f"{S}/bench"
+from paths import B, S
 out, reps = sys.argv[1], int(sys.argv[2])
 flt = sys.argv[3] if len(sys.argv) > 3 else ""
 os.environ["BENCH_MODEL"] = "nvidia/nemotron-3-super-120b-a12b"
 sys.path.insert(0, B)
 import cfg
 
-key = ""
-for line in open(os.path.expanduser("~/.hermes/.env")):
-    if line.startswith("OPENROUTER_API_KEY="):
-        key = line.split("=", 1)[1].strip().strip("\"' ")
-        break
+key = os.environ.get("OPENROUTER_API_KEY", "")
+if not key:
+    sys.exit("set OPENROUTER_API_KEY to run the agent benchmark")
 env_base = dict(os.environ, OPENROUTER_API_KEY=key)
 tasks = [t for t in json.loads(Path(f"{B}/tasks.json").read_text()) if flt in t["id"]]
 PROMPT = ("You can only use the aletheore_* tools (no shell, no file reading). {q} "

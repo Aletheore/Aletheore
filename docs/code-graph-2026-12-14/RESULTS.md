@@ -155,6 +155,12 @@ section. Computing them from the index and dropping them from `air.json` are ste
 
 ## Before and after benchmark (index against `air.json`)
 
+> **Rerun needed.** The numbers below were produced before three fixes to the benchmark scripts: `aletheore_explain` was off in the
+> before arm only (it is now off in both), the dead-code score took 5 paths from an unordered set (it now takes the first 5 the
+> answer lists, in order), and the reference answers came from the index (they now come from `air.json`). The scripts also no longer
+> hardcode one machine's paths: set `BENCH_SCRATCH`, `BENCH_SRC` and `OPENROUTER_API_KEY` (see `bench/paths.py`). Treat the
+> before/after comparison as unconfirmed until it is rerun.
+
 <!-- cspell:ignore nemotron -->
 
 Scripts and raw runs are in `docs/code-graph-2026-12-14/bench/`. Arm "before" is the same code with

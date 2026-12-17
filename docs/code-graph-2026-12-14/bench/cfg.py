@@ -1,6 +1,5 @@
 import json, sys
-S = "/private/tmp/claude-501/s/193838886750/scratchpad"
-SRC = "/Users/arihantkaul/dev/aletheore-wt-usages-index/src"
+from paths import B, PY, SRC
 
 
 import os
@@ -14,12 +13,14 @@ def config(repo: str, arm: str, log: str = "") -> str:
     cfg = {
         "$schema": "https://opencode.ai/config.json",
         "mcp": {"aletheore": {"type": "local", "enabled": True, "environment": env,
-                              "command": ([f"{S}/usagesenv/bin/python", f"{S}/bench/mcp_proxy.py", log, "--"] if log else [])
-                              + [f"{S}/usagesenv/bin/python", "-c", "from aletheore.cli import app; app()", "mcp", repo]}},
+                              "command": ([PY, f"{B}/mcp_proxy.py", log, "--"] if log else [])
+                              + [PY, "-c", "from aletheore.cli import app; app()", "mcp", repo]}},
         # the Aletheore tools are the only way to look at the code: the A/B isolates them
         "tools": {"bash": False, "read": False, "grep": False, "glob": False, "list": False, "edit": False, "write": False,
-                  "webfetch": False, "task": False, "todowrite": False, "todoread": False, "patch": False}
-                 | ({"aletheore_explain": False} if arm == "before" else {}),
+                  "webfetch": False, "task": False, "todowrite": False, "todoread": False, "patch": False,
+                  # aletheore_explain reads the index only, so it is off in both arms: the arms differ in one thing, where the
+                  # tools read from
+                  "aletheore_explain": False},
         "permission": {"*": "allow"},
         "provider": {"openrouter": {"options": {"apiKey": "{env:OPENROUTER_API_KEY}"},
                                     "models": {MODEL: {"options": {"reasoning": {"enabled": False}}}}}},

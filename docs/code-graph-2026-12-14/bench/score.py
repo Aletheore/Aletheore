@@ -6,7 +6,7 @@ paths-any (dead code, "list 5"): fraction of the 5 listed that are real unreacha
 import json, re, statistics, sys
 from pathlib import Path
 
-B = "/private/tmp/claude-501/s/193838886750/scratchpad/bench"
+from paths import B
 tasks = {t["id"]: t for t in json.loads(Path(f"{B}/tasks.json").read_text())}
 runs = [json.loads(l) for l in open(sys.argv[1] if len(sys.argv) > 1 else f"{B}/agent.jsonl")]
 PATH = re.compile(r"[\w./@-]+\.[A-Za-z0-9]{1,6}\b")
@@ -20,10 +20,11 @@ def score(r):
         got = set(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", ans))
         hit = len({x.split(".")[-1] for x in ref} & got)
         return {"precision": None, "recall": hit / len(ref), "f1": hit / len(ref)}
-    got = {m.strip("./`") for m in PATH.findall(ans)}
-    got = {g for g in got if "/" in g or g in ref or g.endswith((".py", ".js", ".ts", ".yml", ".md", ".json", ".toml"))}
+    ordered = [m.strip("./`") for m in PATH.findall(ans)]
+    ordered = [g for g in ordered if "/" in g or g in ref or g.endswith((".py", ".js", ".ts", ".yml", ".md", ".json", ".toml"))]
+    got = set(ordered)
     if t["kind"] == "paths-any":
-        got = set(list(got)[:5]) if got else set()
+        got = set(list(dict.fromkeys(ordered))[:5]) if ordered else set()  # the first 5 the answer lists, in its order
         p = len(got & ref) / len(got) if got else 0.0
         return {"precision": p, "recall": None, "f1": p}
     hit = len(got & ref)

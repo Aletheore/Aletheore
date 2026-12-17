@@ -1,12 +1,12 @@
-"""Pick tasks and reference answers for FastAPI and ERPNext from the scan's own data (equal in both arms: gates showed
-the index and air.json answers identical, so the reference favours neither arm). This measures cost, latency and
-agreement with the scan, not truth about the code."""
+"""Pick tasks and reference answers for FastAPI and ERPNext from the scan's own data: the reference comes from air.json
+(the scan's stored call graph), never from the index, so an index that returned a wrong edge would be scored wrong. This
+measures cost, latency and agreement with the scan, not truth about the code."""
 import json, sys
 from pathlib import Path
 
-S = "/private/tmp/claude-501/s/193838886750/scratchpad"
-sys.path.insert(0, "/Users/arihantkaul/dev/aletheore-wt-usages-index/src")
-from aletheore.call_edges.query import calls_from_index
+from paths import S, SRC
+sys.path.insert(0, SRC)
+from aletheore.call_edges.query import find_calls
 from aletheore.evidence import load_evidence_file
 
 tasks = []
@@ -20,7 +20,7 @@ for name in ("fastapi", "erpnext"):
         if "test" in p or "docs_src" in p:
             continue
         for f in m["symbols"]["functions"][:6]:
-            r = calls_from_index(repo, p, f["name"])
+            r = find_calls(repo, p, f["name"], evidence=ev)
             files = sorted({c["from"].rsplit(":", 1)[0] for c in r["callers"]})
             if 3 <= len(files) <= 12:
                 cands.append((p, f["name"], files, r))
@@ -32,7 +32,7 @@ for name in ("fastapi", "erpnext"):
                       "q": f"Which files contain calls to the function {fn} defined in {p}? List every file path.", "ref": files})
     for i, (p, fn, files, r) in enumerate(picks[3:5]):
         callees = sorted({c["callee"] for c in r["callees"]})
-        full = calls_from_index(repo, p, fn)
+        full = find_calls(repo, p, fn, evidence=ev)
         callees = sorted({c["callee"] for c in full["callees"]})
         if len(callees) >= 2:
             tasks.append({"repo": name, "id": f"{name}-callees-{i}", "kind": "names",
