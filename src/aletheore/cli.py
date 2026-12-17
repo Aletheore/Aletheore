@@ -4634,12 +4634,18 @@ def skill_hub_hook(
 
 
 @skill_hub_app.command("files", help="list a skill's companion files (references, scripts, templates)")
-def skill_hub_files(skill_id: str) -> None:
+def skill_hub_files(
+    skill_id: str,
+    as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON"),
+) -> None:
     try:
         skill_hub.get_skill(skill_id)
     except skill_hub.SkillNotFoundError as exc:
         _skill_not_found(str(exc))
     files, total = skill_hub.list_skill_files(skill_id)
+    if as_json:
+        typer.echo(json.dumps({"skill": skill_id, "files": files, "total": total}, ensure_ascii=False))
+        return
     if not files:
         typer.echo("No companion files.")
         return
