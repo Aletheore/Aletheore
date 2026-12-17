@@ -48,6 +48,11 @@ class CodeGraphRows:
     edges: list[EdgeRow] = field(default_factory=list)
     facts: list[FactRow] = field(default_factory=list)
     fact_summaries: dict = field(default_factory=dict)
+    facts_provided: bool = False  # True when the caller handed over the facts (even none): only then are stored facts replaced
+
+    def __post_init__(self) -> None:
+        if self.facts or self.fact_summaries:
+            self.facts_provided = True
 
 
 @dataclass(frozen=True)

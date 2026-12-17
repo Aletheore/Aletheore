@@ -176,6 +176,7 @@ def test_explain_names_each_caller_by_its_own_name_not_the_explained_symbol(tmp_
     assert {row["id"]: row["name"] for row in r["callers"]["rows"]} == {"a.py::a": "a"}
     assert {row["id"]: row["name"] for row in r["callees"]["rows"]} == {"c.py::c": "c"}
 
+
 def test_explain_lists_facts_recorded_inside_the_symbol(tmp_path):
     from aletheore.code_graph.model import FactRow
 
