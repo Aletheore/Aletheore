@@ -674,7 +674,7 @@ def _resolve_bearer_toggle(check_bearer: bool | None) -> bool:
     if not sys.stdin.isatty():
         return False
     console.print(
-        "[bold yellow]Bearer[/bold yellow] (sensitive-data/PII flow scanner) finds real "
+        "The [bold yellow]sensitive-data flow scanner[/bold yellow] finds real "
         "issues nothing else here does, but it's opt-in: its runtime doesn't scale cleanly "
         "with repo size and it can take significantly longer than Aletheore's other checks "
         "on a large repo."
@@ -2998,14 +2998,14 @@ def audit(
     check_static_analysis: Optional[bool] = typer.Option(
         None,
         "--check-static-analysis/--no-check-static-analysis",
-        help="run static analysis scanners - Semgrep, gosec, Bandit, opt-in Bearer/Joern/SonarQube "
+        help="run the static analysis scanners, including the opt-in ones "
         "(on by default, or set by .aletheore.json's disabled_checks; each scanner self-skips "
-        "if its binary isn't installed, and SonarQube self-skips unless SONARQUBE_HOST_URL is set)",
+        "if it isn't installed, and the server-based one self-skips unless SONARQUBE_HOST_URL is set)",
     ),
     check_bearer: Optional[bool] = typer.Option(
         None,
         "--check-bearer/--no-check-bearer",
-        help="include Bearer (sensitive-data/PII flow scanner) in static analysis - opt-in, "
+        help="include the sensitive-data/PII flow scanner in static analysis - opt-in, "
         "since its full-repo runtime doesn't scale cleanly with repo size. With neither flag "
         "passed: asks interactively on a real terminal, defaults to skipped otherwise (CI, "
         "scripts, the hosted worker)",
@@ -3014,7 +3014,7 @@ def audit(
         None,
         "--check-joern/--no-check-joern",
         help="include Go control-flow checks and HTTP-input-to-command data-flow paths in static "
-        "analysis - opt-in, off by default with no prompt: requires Joern installed "
+        "analysis - opt-in, off by default with no prompt: requires its separate install "
         "separately, and a CPG build is real per-scan JVM/parsing cost",
     ),
     check_infrastructure: Optional[bool] = typer.Option(
@@ -3096,14 +3096,14 @@ def scan(
     check_static_analysis: Optional[bool] = typer.Option(
         None,
         "--check-static-analysis/--no-check-static-analysis",
-        help="run static analysis scanners - Semgrep, gosec, Bandit, opt-in Bearer/Joern/SonarQube "
+        help="run the static analysis scanners, including the opt-in ones "
         "(on by default, or set by .aletheore.json's disabled_checks; each scanner self-skips "
-        "if its binary isn't installed, and SonarQube self-skips unless SONARQUBE_HOST_URL is set)",
+        "if it isn't installed, and the server-based one self-skips unless SONARQUBE_HOST_URL is set)",
     ),
     check_bearer: Optional[bool] = typer.Option(
         None,
         "--check-bearer/--no-check-bearer",
-        help="include Bearer (sensitive-data/PII flow scanner) in static analysis - opt-in, "
+        help="include the sensitive-data/PII flow scanner in static analysis - opt-in, "
         "since its full-repo runtime doesn't scale cleanly with repo size. With neither flag "
         "passed: asks interactively on a real terminal, defaults to skipped otherwise (CI, "
         "scripts, the hosted worker)",
@@ -3111,8 +3111,8 @@ def scan(
     check_joern: Optional[bool] = typer.Option(
         None,
         "--check-joern/--no-check-joern",
-        help="include Joern's CFG-based asymmetric-cache-trust query (Go only) in static "
-        "analysis - opt-in, off by default with no prompt: requires Joern installed "
+        help="include the CFG-based asymmetric-cache-trust query (Go only) in static "
+        "analysis - opt-in, off by default with no prompt: requires its separate install "
         "separately, and a CPG build is real per-scan JVM/parsing cost",
     ),
     check_infrastructure: Optional[bool] = typer.Option(
