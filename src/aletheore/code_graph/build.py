@@ -99,7 +99,7 @@ def build_rows(modules: list[dict], graph: CallGraph) -> CodeGraphRows:
     # a file's fingerprint covers its symbols and the edges that start in it
     sym_by: dict[str, list[str]] = defaultdict(list)
     for s in rows.symbols:
-        sym_by[s.path].append(f"{s.id}|{s.kind}|{s.start_line}|{s.end_line}|{int(s.is_public)}")
+        sym_by[s.path].append(f"{s.id}|{s.qualname}|{s.kind}|{s.start_line}|{s.end_line}|{int(s.is_public)}")
     edge_by: dict[str, list[str]] = defaultdict(list)
     for e in out_edges:
         edge_by[e.src_id.split("::", 1)[0]].append(f"{e.src_id}|{e.dst_id}|{e.dst_path}|{e.dst_name}|{e.confidence}|{e.line}|{e.col}|{e.src_name}|{e.dst_line}")

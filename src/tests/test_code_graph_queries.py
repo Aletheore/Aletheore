@@ -168,3 +168,10 @@ def test_absolute_file_selector_resolves_against_the_repo(tmp_path):
     st = make(tmp_path, [S("pkg/a.py", "get"), S("pkg/b.py", "get")], [])
     assert [s.id for s in queries.resolve_selector(st, "C:\\repo\\pkg\\a.py:get", repo="C:\\repo")] == ["pkg/a.py::get"]
     assert [s.id for s in queries.resolve_selector(st, "/work/r/pkg/b.py:get", repo="/work/r")] == ["pkg/b.py::get"]
+
+
+def test_explain_names_each_caller_by_its_own_name_not_the_explained_symbol(tmp_path):
+    st = chain(tmp_path)
+    r = queries.explain(st, st.symbol("b.py::b"))
+    assert {row["id"]: row["name"] for row in r["callers"]["rows"]} == {"a.py::a": "a"}
+    assert {row["id"]: row["name"] for row in r["callees"]["rows"]} == {"c.py::c": "c"}

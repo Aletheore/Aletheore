@@ -88,3 +88,10 @@ def test_fingerprint_changes_only_when_symbols_or_outgoing_edges_change():
 def test_same_name_on_the_same_line_still_gets_unique_ids():
     r = build_rows([mod("m.js", [F("a", 1, 1), F("a", 1, 1), F("a", 1, 1)])], graph())
     assert len(set(ids(r))) == 3
+
+
+def test_fingerprint_changes_when_only_a_receiver_methods_qualname_changes():
+    mods = [mod("s.go", [F("Start", 3, 5)], language="go"), mod("m.go", [F("main", 1, 4)], language="go")]
+    called = build_rows(mods, graph(E("m.go", "main", 2, "s.go", "Server.Start", 3)))
+    alone = build_rows(mods, graph())
+    assert called.files["s.go"] != alone.files["s.go"]

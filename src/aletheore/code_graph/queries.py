@@ -96,11 +96,16 @@ def find_path(store: CodeGraphStore, src: str, dst: str, *, any_direction: bool 
     return {"found": True, "src": src, "dst": dst, "hops": hops, "weakest": weakest, "searched": examined}
 
 
+def _name_of(symbol_id: str) -> str:
+    return symbol_id.split("::", 1)[1] if "::" in symbol_id else symbol_id
+
+
 def _summary(edges: list[EdgeRow], other: str, limit: int = 20) -> dict:
     by: dict[str, int] = {}
     for e in edges:
         by[e.confidence] = by.get(e.confidence, 0) + 1
-    rows = [{"id": getattr(e, other), "path": e.dst_path if other == "dst_id" else _path_of(e.src_id), "name": e.dst_name,
+    rows = [{"id": getattr(e, other), "path": e.dst_path if other == "dst_id" else _path_of(e.src_id),
+             "name": e.dst_name if other == "dst_id" else (e.src_name or _name_of(e.src_id)),
              "confidence": e.confidence, "line": e.line} for e in edges[:limit]]
     return {"total": len(edges), "by_confidence": by, "rows": rows, "left_out": max(0, len(edges) - limit)}
 
