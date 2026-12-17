@@ -149,7 +149,7 @@ aletheore mcp-install . --target cursor
 
 This writes client configuration so Cursor can launch the repository's MCP server.
 Restart or reload the client as needed. Other supported targets include Claude Code,
-VS Code, Kiro, Opencode, Antigravity, Codex CLI, Claude Desktop, and Windsurf; list the current
+VS Code, Kiro, Opencode, Antigravity, Roo Code, Codex CLI, Claude Desktop, and Windsurf; list the current
 options with `aletheore mcp-install --help`.
 
 An agent can inspect symbols, imports, dependents, owners, endpoints, and related evidence
