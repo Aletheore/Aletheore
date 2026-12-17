@@ -729,6 +729,101 @@ def test_status_subcommand_outside_git_is_an_error(tmp_path):
     assert r.exit_code == 1 and "needs a git repository" in r.output
 
 
+def test_status_json_when_shield_is_off(repo):
+    before = _snapshot(repo)
+    r = runner.invoke(app, ["shield", "status", "--path", str(repo), "--json"])
+    assert r.exit_code == 0, r.output
+    assert r.stderr == ""
+    payload = json.loads(r.stdout)
+    assert set(payload) == {"enabled", "checkpoints", "latest_receipt", "notes"}
+    assert payload["enabled"] is False
+    assert payload["checkpoints"] == 0
+    assert payload["latest_receipt"] is None
+    assert isinstance(payload["notes"], list)
+    assert payload["notes"] == list(setup.shield_status(repo).notes)
+    assert _snapshot(repo) == before
+
+
+def test_status_json_when_shield_is_on_with_receipt(repo):
+    _setup_on(repo)
+    cp.take_checkpoint(repo, "s1", force=True)
+    receipt = repo / ".aletheore" / "shield" / "receipts" / "20260102T030405Z-s1.md"
+    receipt.parent.mkdir(parents=True, exist_ok=True)
+    receipt.write_text("# receipt\n", encoding="utf-8")
+    before = _snapshot(repo)
+
+    r = runner.invoke(app, ["shield", "status", "--path", str(repo), "--json"])
+    assert r.exit_code == 0, r.output
+    assert r.stderr == ""
+    payload = json.loads(r.stdout)
+    assert payload == {
+        "enabled": True,
+        "checkpoints": 1,
+        "latest_receipt": ".aletheore/shield/receipts/20260102T030405Z-s1.md",
+        "notes": [],
+    }
+    assert _snapshot(repo) == before
+
+
+def test_status_json_on_without_receipt_and_group_path(repo):
+    _setup_on(repo)
+    r = runner.invoke(app, ["shield", "--path", str(repo), "status", "--json"])
+    assert r.exit_code == 0, r.output
+    assert r.stderr == ""
+    assert json.loads(r.stdout) == {
+        "enabled": True,
+        "checkpoints": 0,
+        "latest_receipt": None,
+        "notes": [],
+    }
+
+
+def test_status_json_escapes_control_and_bidi_characters_in_notes(repo, monkeypatch):
+    _setup_on(repo)
+    status = setup.shield_status(repo)
+    monkeypatch.setattr(
+        setup,
+        "shield_status",
+        lambda r: type(status)(True, 0, None, ("git hook not installed", "weird\x1b[31m\u202e note")),
+    )
+    r = runner.invoke(app, ["shield", "status", "--path", str(repo), "--json"])
+    assert r.exit_code == 0, r.output
+    assert "\x1b" not in r.stdout and "\u202e" not in r.stdout
+    payload = json.loads(r.stdout)
+    assert payload["notes"] == ["git hook not installed", "weird\x1b[31m\u202e note"]
+
+
+def test_status_text_output_unchanged_without_json(repo):
+    resolved = shield_cli._resolve_repo(repo)
+    off = runner.invoke(app, ["shield", "status", "--path", str(repo)])
+    assert off.exit_code == 0, off.output
+    assert off.stderr == ""
+    assert off.stdout == (
+        f"Shield is off in {resolved}.\n"
+        "  aletheore shield setup   set it up (shows every change first)\n"
+    )
+
+    _setup_on(repo)
+    cp.take_checkpoint(repo, "s1", force=True)
+    receipt = repo / ".aletheore" / "shield" / "receipts" / "20260102T030405Z-s1.md"
+    receipt.parent.mkdir(parents=True, exist_ok=True)
+    receipt.write_text("# receipt\n", encoding="utf-8")
+
+    on = runner.invoke(app, ["shield", "status", "--path", str(repo)])
+    assert on.exit_code == 0, on.output
+    assert on.stderr == ""
+    assert on.stdout == (
+        f"Shield is on in {resolved}.\n"
+        "  checkpoints: 1\n"
+        "  latest receipt: .aletheore/shield/receipts/20260102T030405Z-s1.md\n"
+        "  open it to see what the last session changed.\n"
+        "\n"
+        "  aletheore shield check   run the guard now\n"
+        "  aletheore shield undo    put files back to a checkpoint\n"
+        "  aletheore shield off     remove Shield\n"
+    )
+
+
 def test_shield_help_lists_setup_and_status():
     r = runner.invoke(app, ["shield", "--help"])
     assert r.exit_code == 0
@@ -806,6 +901,7 @@ def _apply_fails(monkeypatch, exc):
     [
         (["shield", "--path", "{plain}"], None, "Shield needs a git repository"),
         (["shield", "status", "--path", "{plain}"], None, "Shield needs a git repository"),
+        (["shield", "status", "--json", "--path", "{plain}"], None, "Shield needs a git repository"),
         (["shield", "check", "--path", "{plain}"], None, "Shield needs a git repository"),
         (["shield", "--path", "{missing}"], None, "is not a folder"),
         (["shield", "--path", "{repo}"], _not_tty, "Run in a terminal or pass --yes"),
