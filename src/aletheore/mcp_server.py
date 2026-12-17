@@ -79,14 +79,22 @@ from aletheore.watch import EVIDENCE_WRITE_LOCK, BackgroundWatcher, start_backgr
 # rewrite that lands in the same second, size is a cheap extra check from
 # the same stat() call. Nothing here ever mutates the returned dict, so
 # sharing one parsed copy across calls is safe.
-_evidence_cache: dict[Path, tuple[tuple[float, int], dict]] = {}
+# The third item is the same evidence with the call graph rebuilt from the
+# code graph index, made on the first read that asks for it (calls=True).
+_evidence_cache: dict[Path, tuple[tuple, dict, dict | None]] = {}
 
 
 class NoScanEvidenceError(FileNotFoundError):
     """Raised when `.aletheore/air.json` does not exist yet for a repository."""
 
 
-def read_evidence(repo_path: Path) -> dict:
+def read_evidence(repo_path: Path, calls: bool = False) -> dict:
+    """The scan evidence, with imports and the fact sections from the code graph index when it is from this very scan.
+
+    calls: also rebuild `repository.call_graph` from the index. Only tools that walk calls ask for it (change impact,
+    tests-for through `aletheore_ask`, the `aletheore_calls` fallback, the managed audit upload); the rebuild decodes
+    every edge, which made the first call of a fresh server several times slower for tools that never read it. Without
+    it the section is the one `air.json` holds, which the index gate found identical."""
     evidence_path = repo_path / ".aletheore" / "air.json"
     if not evidence_path.exists():
         raise NoScanEvidenceError(
@@ -105,7 +113,7 @@ def read_evidence(repo_path: Path) -> dict:
     cache_key = (stat.st_mtime, stat.st_size, graph_key, bool(os.environ.get("ALETHEORE_NO_CODE_GRAPH_READS")))
     cached = _evidence_cache.get(repo_path)
     if cached is not None and cached[0] == cache_key:
-        return cached[1]
+        return _with_calls(repo_path, cached) if calls else cached[1]
     # Routes through the same version-compatibility AND schema-shape checks
     # every other evidence reader (CLI query/index/diff/healthcheck) uses,
     # rather than a bare json.loads - a truncated or hand-edited air.json
@@ -116,12 +124,25 @@ def read_evidence(repo_path: Path) -> dict:
     # both re-exported from aletheore.evidence so callers of either module
     # catch the same exception types).
     evidence = load_evidence_file(evidence_path)
-    # imports, calls and the fact sections come from the code graph index when it was written by this very scan
+    # imports and the fact sections come from the code graph index when it was written by this very scan; the call
+    # graph only when a tool asks for it (calls=True)
     from aletheore.code_graph.source import evidence_on_index
 
-    evidence = evidence_on_index(evidence, repo_path, calls=True, sections=True)
-    _evidence_cache[repo_path] = (cache_key, evidence)
-    return evidence
+    evidence = evidence_on_index(evidence, repo_path, sections=True)
+    entry = (cache_key, evidence, None)
+    _evidence_cache[repo_path] = entry
+    return _with_calls(repo_path, entry) if calls else evidence
+
+
+def _with_calls(repo_path: Path, entry: tuple) -> dict:
+    """The cached evidence with the index's call graph, rebuilt once per scan."""
+    key, evidence, with_calls = entry
+    if with_calls is None:
+        from aletheore.code_graph.source import with_call_graph_on_index
+
+        with_calls = with_call_graph_on_index(evidence, repo_path)
+        _evidence_cache[repo_path] = (key, evidence, with_calls)
+    return with_calls
 
 
 def _guard_evidence_read_errors(tool_func: Callable[..., str]) -> Callable[..., str]:
@@ -1260,6 +1281,8 @@ def _register_ask_tool(
         from aletheore import tool_router
 
         evidence = read_evidence(repo_path)
+        if tool_router.reads_call_graph(question, target, evidence):
+            evidence = read_evidence(repo_path, calls=True)
         result = tool_router.answer(
             question, target, evidence, repo_path,
             semantic=EFFECT_NETWORK in effects, allow_hosted=EFFECT_EXTERNAL in effects,
@@ -1656,7 +1679,7 @@ def _register_calls_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
         result = calls_from_index(repo_path, file, symbol or None)
         if result is None:
             try:
-                evidence = read_evidence(repo_path)
+                evidence = read_evidence(repo_path, calls=True)
             except Exception:  # noqa: BLE001 - no scan yet: computed on demand
                 evidence = None
             result = find_calls(repo_path, file, symbol or None, evidence)
@@ -1700,7 +1723,7 @@ def _register_change_impact_tool(mcp_instance: MCPServer, repo_path: Path) -> No
         ref = None if base.lower() in ("working", "head") else base
         try:
             changes = git_changes(repo_path, ref) if base else None
-            result = change_impact(read_evidence(repo_path), repo_path, targets=target.split(), changes=changes, base_ref=ref,
+            result = change_impact(read_evidence(repo_path, calls=True), repo_path, targets=target.split(), changes=changes, base_ref=ref,
                                    depth=max(1, min(depth, 10)), limit=max(1, min(limit, 1000)))
         except (ImpactError, DiffError) as exc:
             return _error_result({"error": str(exc)})
@@ -2032,7 +2055,7 @@ def _register_managed_audit_tool(mcp_instance: MCPServer, repo_path: Path) -> No
             return _error_result(
                 {"error": "no managed-audit token available (run 'aletheore login', set ALETHEORE_API_TOKEN, or pass token)"}
             )
-        evidence = read_evidence(repo_path)
+        evidence = read_evidence(repo_path, calls=True)  # the whole evidence is uploaded, call graph included
         return _toon_result({"report": run_managed_audit_request(evidence, resolved_token)})
 
 

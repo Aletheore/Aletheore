@@ -34,17 +34,17 @@ MCP_COVERAGE: dict[str, dict] = {
     "aletheore_symbol_path": _t(_FED), "aletheore_symbol_source": _t(_FED), "aletheore_symbols": _t(_FED),
     "aletheore_verify_citations": _t(_FED), "aletheore_index": _t(_FED, "builds the search index from modules"),
     "aletheore_healthcheck": _t(_FED, "reads the whole evidence; scan state is in the index"),
-    "aletheore_cluster": _t("air-json", "clusters are computed in the scan", "2"),
-    "aletheore_layer_violations": _t("air-json", "derived from import edges, still computed in the scan", "2"),
-    "aletheore_database": _t("air-json", "schema tables not nodes yet", "5"),
+    "aletheore_cluster": _t(_FED, "stored whole; the scan still computes it (step 2 moves that)"),
+    "aletheore_layer_violations": _t(_FED, "stored whole; the scan still computes it (step 2 moves that)"),
+    "aletheore_database": _t(_FED, "stored whole; schema tables as nodes are step 5"),
     "aletheore_hotspots": _t(_FED, "git.hotspots and git.high_risk_files as facts"),
     "aletheore_ownership": _t(_FED, "git.file_ownership as facts"),
-    "aletheore_infrastructure": _t("air-json", "not graph-shaped: deployment files, no code to link"),
-    "aletheore_environment_variables": _t("air-json", "not graph-shaped: a list of declared names"),
-    "aletheore_http_clients": _t("air-json", "client call sites: graph-shaped, not stored yet", "5"),
-    "aletheore_licenses": _t("air-json", "package-level, not code-level"),
-    "aletheore_vulnerabilities": _t("air-json", "package-level, not code-level"),
-    "aletheore_managed_audit": _t("air-json", "uploads the evidence file as a whole"),
+    "aletheore_infrastructure": _t(_FED, "stored whole"),
+    "aletheore_environment_variables": _t(_FED, "stored whole"),
+    "aletheore_http_clients": _t(_FED, "stored whole"),
+    "aletheore_licenses": _t(_FED, "stored whole (package-level)"),
+    "aletheore_vulnerabilities": _t(_FED, "stored whole (package-level)"),
+    "aletheore_managed_audit": _t(_FED, "uploads the evidence, which is index-built"),
     "aletheore_changes": _t("history", "compares older scan snapshots"),
     "aletheore_add_custom_skill": _t("not-graph"), "aletheore_remove_custom_skill": _t("not-graph"),
     "aletheore_ast_pattern": _t("not-graph", "parses source on demand"), "aletheore_find_external_skills": _t("not-graph"),
@@ -54,3 +54,8 @@ MCP_COVERAGE: dict[str, dict] = {
     "aletheore_search_codebase": _t("not-graph", "semantic search over its own store"),
     "aletheore_lsp_references": _t("not-graph", "live language-server analysis"),
 }
+
+# Tools that walk `repository.call_graph`, so they read the evidence with `read_evidence(..., calls=True)` (the ask tool only
+# when it routes to tests-for). Every other tool skips rebuilding the call graph from the index, which was most of the
+# first-call cost of a fresh server. `tests/test_mcp_index_coverage.py` checks this list against the tools' code.
+READS_CALL_GRAPH = frozenset({"aletheore_ask", "aletheore_calls", "aletheore_change_impact", "aletheore_managed_audit"})

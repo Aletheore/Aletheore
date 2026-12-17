@@ -1,0 +1,54 @@
+{
+ "repo": "/home/claude/cg/erpnext",
+ "reps": 5,
+ "before": {
+  "cold": {
+   "init_ms": 764.16,
+   "first_call_ms": 109.64,
+   "second_call_ms": 19.16
+  },
+  "warm_ms_median": {
+   "aletheore_calls": 142.82,
+   "aletheore_imported_by": 2.75,
+   "aletheore_hotspots": 5.79,
+   "aletheore_dead_code": 18.74
+  },
+  "warm_ms_p90": {
+   "aletheore_calls": 241.34,
+   "aletheore_imported_by": 2.92,
+   "aletheore_hotspots": 6.04,
+   "aletheore_dead_code": 19.07
+  },
+  "response_bytes_median": {
+   "aletheore_calls": 1551,
+   "aletheore_imported_by": 466,
+   "aletheore_hotspots": 5798,
+   "aletheore_dead_code": 15305
+  }
+ },
+ "after": {
+  "cold": {
+   "init_ms": 782.86,
+   "first_call_ms": 1200.31,
+   "second_call_ms": 18.99
+  },
+  "warm_ms_median": {
+   "aletheore_calls": 3.48,
+   "aletheore_imported_by": 1.42,
+   "aletheore_hotspots": 4.71,
+   "aletheore_dead_code": 17.85
+  },
+  "warm_ms_p90": {
+   "aletheore_calls": 6.48,
+   "aletheore_imported_by": 1.98,
+   "aletheore_hotspots": 4.97,
+   "aletheore_dead_code": 20.18
+  },
+  "response_bytes_median": {
+   "aletheore_calls": 1551,
+   "aletheore_imported_by": 466,
+   "aletheore_hotspots": 5798,
+   "aletheore_dead_code": 15305
+  }
+ }
+}

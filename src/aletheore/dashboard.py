@@ -281,7 +281,7 @@ def build_app(repo_path: Path) -> Starlette:
     def read_scan_for_map():
         """(evidence, None), or (None, the response that explains why there is no usable scan)."""
         try:
-            evidence = read_evidence(repo_path)
+            evidence = read_evidence(repo_path, calls=True)  # the map's function view walks the call graph
             # The remembered layout rides along with the evidence so every map call (cards, files, search) agrees on
             # it. It is a copy: the cached evidence is shared with the MCP server and must not carry map-only keys.
             return {**evidence, "_map_prior": remembered_layout(evidence)}, None

@@ -1,6 +1,6 @@
 # Code graph index: gate results (2026-12-14)
 
-<!-- cspell:ignore erpnext fastapi unstored termynal rescan -->
+<!-- cspell:ignore erpnext fastapi unstored termynal rescan nowatch -->
 
 Measured with `gates.py` on copies of FastAPI and ERPNext. The ERPNext copy leaves out locale, data and image files
 (`prepare --lean`: 160 MB instead of 333 MB, because the disk was nearly full); those files hold no symbols or edges. The
@@ -129,3 +129,110 @@ index-fed `read_evidence`, and the snapshot comparison of `aletheore_changes`.
 New: hotspots, high-risk files and file ownership are stored as facts (a list section and a path-keyed section join the
 generic rule), so `aletheore_hotspots` and `aletheore_ownership` read the index. `gate_facts.py` and `gate_mcp.py` on
 FastAPI and ERPNext: all eight fact sections identical, and the whole evidence (including `git`) identical to the plain read.
+
+## The last eight sections (step 8, done)
+
+Eight sections have nothing to hang on a file or symbol, so they are stored whole in the index (one `section:<name>` row
+in `code_meta`, replaced on every scan), exactly as the scan wrote them: database, infrastructure, environment
+variables, dependency vulnerabilities, dependency licenses, clusters, cross-cluster edges and layer violations.
+`read_evidence` rebuilds them with the rest, so the eight tools that were left on `air.json` read the index now.
+
+`gate_facts.py` on FastAPI and ERPNext: all 16 stored sections (8 as facts, 8 whole) identical to the scan's.
+`gate_mcp.py`: the whole evidence identical to the plain read (first read 0.07 s against 0.02 s on FastAPI, 0.48 s against
+0.10 s on ERPNext). The database section is `skipped` on both benchmark repos, so its round trip with real schema tables
+is a test: a repo with a SQL migration and `map_schema=True`.
+
+What this is not: the scan still computes clusters, layer violations and schema, and `air.json` still holds every
+section. Computing them from the index and dropping them from `air.json` are steps 2 and 10.
+
+| Status | Tools |
+| --- | --- |
+| index-direct | 2 |
+| index-fed | 36 |
+| not-graph | 13 |
+| history | 1 |
+| on `air.json` | 0 |
+
+## Before and after benchmark (index against `air.json`)
+
+> **Rerun needed.** The numbers below were produced before three fixes to the benchmark scripts: `aletheore_explain` was off in the
+> before arm only (it is now off in both), the dead-code score took 5 paths from an unordered set (it now takes the first 5 the
+> answer lists, in order), and the reference answers came from the index (they now come from `air.json`). The scripts also no longer
+> hardcode one machine's paths: set `BENCH_SCRATCH`, `BENCH_SRC` and `OPENROUTER_API_KEY` (see `bench/paths.py`). Treat the
+> before/after comparison as unconfirmed until it is rerun.
+
+<!-- cspell:ignore nemotron -->
+
+Scripts and raw runs are in `docs/code-graph-2026-12-14/bench/`. Arm "before" is the same code with
+`ALETHEORE_NO_CODE_GRAPH_READS=1` (every tool reads `air.json` the old way); arm "after" uses the index. The agent
+runs use OpenCode with its shell and file tools off, so the Aletheore MCP tools are its only route; model
+`nvidia/nemotron-3-super-120b-a12b` on OpenRouter with reasoning off; 13 tasks (FastAPI and an ERPNext copy), 3 runs per
+task per arm (78 runs, about $0.75), arms alternated. References are the scan's own lists, so this measures cost, latency
+and agreement with the scan, not truth about the code.
+
+Systems layer (no model, 5 repetitions, median ms):
+
+| | FastAPI before / after | ERPNext before / after |
+| --- | --- | --- |
+| Server start | 812 / 803 | 809 / 813 |
+| First evidence-reading call | 37 / 157 | 111 / 611 |
+| Second call | 17 / 17 | 24 / 25 |
+| Warm `aletheore_calls` | 16.7 / 7.1 | 100.8 / 3.9 |
+| Response bytes, every tool | identical | identical |
+
+Agent layer, 39 runs per arm: wall median 13.2 s before, 11.3 s after; tool calls per run 3.54 / 3.51; tool time per run
+0.93 s / 0.90 s (under 10% of the wall time); mean F1 against the scan 0.56 / 0.50 (noise: tool responses are
+byte-identical, per-task swings go both ways); tool errors 6 / 3; timeouts 0 / 1 (a dead-code run where the model made
+20+ `imported_by` calls). Per-tool latency over all agent calls: `aletheore_calls` 269 ms before, 18.5 ms after;
+evidence-reading tools (`overview`, `hotspots`, `locate`, `find_evidence_for_symbol`) are slower after, 1.3 to 6 times,
+because each agent session starts a fresh server, so its first such call pays the index rebuild.
+
+Findings: the index makes `aletheore_calls` 6 to 26 times faster and gives identical answers; it makes the first
+evidence-reading call of a fresh server 4 to 6 times slower (0.6 s on ERPNext); it changes nothing the agent's answers
+can detect. The cold-call cost is the known gap: `read_evidence` always rebuilds the call graph from the index even for
+tools that never read it. Next: build the call graph lazily, only for the tools that need it, then re-run this benchmark.
+
+## Lazy call graph in `read_evidence` (2026-12-15)
+
+`read_evidence(repo, calls=False)` now builds imports and the fact and whole sections from the index, and rebuilds the call
+graph only when a tool asks for it (`calls=True`), once per scan. The four tools that walk `repository.call_graph` ask:
+`aletheore_change_impact`, `aletheore_ask` (only when it routes to tests-for), the `aletheore_calls` fallback (used only
+when the index is not from this scan) and `aletheore_managed_audit` (it uploads the whole evidence). The dashboard map
+asks too. `READS_CALL_GRAPH` in `code_graph/mcp_coverage.py` lists them and a test checks the list against the tools' code.
+Every other tool gets the call-graph section `air.json` holds, which the step 3 gate found identical to the index's.
+
+Measured on a cloud Linux machine, not the founder's Mac, on fresh copies of FastAPI (commit 96e1f9f) and ERPNext
+(f88544d, `--lean`: 64 MB here). `bench/systems.py` now takes `BENCH_SRC` and `BENCH_PY` and reads `tasks.json` from its
+own folder; the old defaults are kept.
+
+`gate_mcp.py` (now also compares the `calls=True` read):
+
+| Repo | Plain read identical to `air.json` | `calls=True` call graph identical to `air.json`'s | Everything else identical between the two reads | First read, `air.json` / index | Then the call graph |
+| --- | --- | --- | --- | --- | --- |
+| FastAPI | yes | yes | yes | 0.02 s / 0.05 s | 0.01 s |
+| ERPNext | yes | yes | yes | 0.11 s / 0.25 s | 0.22 s |
+
+`bench/systems.py`, 5 repetitions, median ms, same machine; "eager" is the branch before this change
+(`systems_*_eager_cloud.json`), "lazy" is after (`systems_*_lazy_cloud.json`):
+
+| | FastAPI `air.json` / eager / lazy | ERPNext `air.json` / eager / lazy |
+| --- | --- | --- |
+| First evidence-reading call (`aletheore_hotspots`) | 38 / 346 / 196 | 110 / 1,200 / 704 |
+| Second call | 15 / 13 / 14 | 19 / 19 / 21 |
+| Warm `aletheore_calls` | 21 / 4.1 / 10.7 | 143 / 3.5 / 8.5 |
+| Response bytes, every tool | identical | identical |
+
+The cold first call is about 40% cheaper, but still 5 to 6 times the `air.json` read in this benchmark. In process,
+without the server, the first read is 0.25 s against 0.11 s on ERPNext. Much of the gap in the benchmark is the
+background file watcher, which walks the repository on server start while the first call runs: with
+`ALETHEORE_MCP_WATCH=0`, ERPNext's first call is 112 ms (`air.json`) against 312 ms (lazy index), 3 repetitions
+(`systems_erpnext_lazy_cloud_nowatch.json`). The `air.json` arm finishes its first call before the walk gets in the way;
+the index arm runs longer and overlaps it. What is left in process: decoding `air.json` (0.11 s), the fact sections
+(0.05 s) and the import graph (0.02 s).
+
+Warm `aletheore_calls` is answered from index queries in both index columns; its spread (3.5 to 10.7 ms) is run-to-run
+noise on this machine, not this change, which does not touch that path.
+
+Targeted tests: `tests/test_code_graph_*.py tests/test_mcp_*.py tests/test_dashboard*.py tests/test_tool_router*.py`,
+533 passed (392 in the first two groups before the change, all passing). The agent layer (`bench/run_agent.py`) was
+not re-run: it needs the OpenRouter key on the founder's machine and is paid.

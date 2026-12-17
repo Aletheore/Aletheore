@@ -2,7 +2,7 @@ import inspect
 import tempfile
 from pathlib import Path
 
-from aletheore.code_graph.mcp_coverage import MCP_COVERAGE
+from aletheore.code_graph.mcp_coverage import MCP_COVERAGE, READS_CALL_GRAPH
 from aletheore.mcp_server import build_server
 from tests.test_mcp_server import make_repo_with_evidence
 
@@ -35,6 +35,18 @@ def test_the_decision_matches_what_the_tool_code_does():
             assert not reads_evidence, f"{name} is marked {entry['status']} but now calls read_evidence: decide its status again"
         if entry["status"] in ("air-json",) and entry["step"] is None:
             assert entry["note"], f"{name} is left on air.json without a reason"
+
+
+def test_only_the_tools_that_walk_calls_ask_for_the_call_graph():
+    tools = _tools()
+    assert READS_CALL_GRAPH <= set(tools), "stale entries in READS_CALL_GRAPH"
+    for name, tool in tools.items():
+        try:
+            body = inspect.getsource(tool.fn)
+        except (OSError, TypeError):
+            body = ""
+        asks = "read_evidence(repo_path, calls=True)" in body
+        assert asks == (name in READS_CALL_GRAPH), f"{name}: calls=True and READS_CALL_GRAPH disagree"
 
 
 def test_nothing_in_the_server_reads_the_scan_file_around_the_index_reader():

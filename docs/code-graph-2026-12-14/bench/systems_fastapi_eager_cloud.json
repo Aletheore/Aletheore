@@ -1,0 +1,54 @@
+{
+ "repo": "/home/claude/cg/fastapi",
+ "reps": 5,
+ "before": {
+  "cold": {
+   "init_ms": 877.72,
+   "first_call_ms": 38.2,
+   "second_call_ms": 15.02
+  },
+  "warm_ms_median": {
+   "aletheore_calls": 21.24,
+   "aletheore_imported_by": 3.0,
+   "aletheore_hotspots": 5.75,
+   "aletheore_dead_code": 11.58
+  },
+  "warm_ms_p90": {
+   "aletheore_calls": 27.66,
+   "aletheore_imported_by": 3.14,
+   "aletheore_hotspots": 5.92,
+   "aletheore_dead_code": 11.61
+  },
+  "response_bytes_median": {
+   "aletheore_calls": 4008,
+   "aletheore_imported_by": 309,
+   "aletheore_hotspots": 5863,
+   "aletheore_dead_code": 15765
+  }
+ },
+ "after": {
+  "cold": {
+   "init_ms": 807.49,
+   "first_call_ms": 345.78,
+   "second_call_ms": 13.33
+  },
+  "warm_ms_median": {
+   "aletheore_calls": 4.11,
+   "aletheore_imported_by": 1.22,
+   "aletheore_hotspots": 4.3,
+   "aletheore_dead_code": 9.81
+  },
+  "warm_ms_p90": {
+   "aletheore_calls": 6.2,
+   "aletheore_imported_by": 1.23,
+   "aletheore_hotspots": 4.34,
+   "aletheore_dead_code": 10.31
+  },
+  "response_bytes_median": {
+   "aletheore_calls": 4008,
+   "aletheore_imported_by": 309,
+   "aletheore_hotspots": 5863,
+   "aletheore_dead_code": 15765
+  }
+ }
+}

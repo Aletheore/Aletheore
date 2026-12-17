@@ -2,7 +2,7 @@ import json
 from pathlib import Path
 
 from aletheore.code_graph.build import build_rows
-from aletheore.code_graph.facts import FACT_SECTIONS
+from aletheore.code_graph.facts import FACT_SECTIONS, WHOLE_SECTIONS
 from aletheore.code_graph.source import evidence_on_index
 from aletheore.code_graph.store import SQLiteCodeGraphStore, default_code_graph_path
 from aletheore.evidence import scan_repository
@@ -40,12 +40,14 @@ def test_scan_round_trips_every_fact_section_exactly(tmp_path: Path):
         "from flask import Flask\napp = Flask(__name__)\n\n\nclass Boom(Exception):\n    pass\n\n\n"
         "@app.route('/x')\ndef x():\n    try:\n        raise Boom()\n    except Boom:\n        return 'e'\n    return 'ok'\n")
     (tmp_path / "unused.py").write_text("def u():\n    return 1\n")
+    (tmp_path / "db" / "migrations").mkdir(parents=True)
+    (tmp_path / "db" / "migrations" / "001_init.sql").write_text("CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT);\nCREATE TABLE orders (id INTEGER PRIMARY KEY, user_id INTEGER REFERENCES users(id));\n")
     (tmp_path / "creds.py").write_text("password = 'hunter2hunter2'\n")
-    ev = scan_repository(tmp_path, check_vulnerabilities=False, scan_git_history=False, check_licenses=False, map_schema=False,
+    ev = scan_repository(tmp_path, check_vulnerabilities=False, scan_git_history=False, check_licenses=False, map_schema=True,
                          check_static_analysis=False, analyze_architecture=False, check_hotspots=False)
     on = evidence_on_index(ev, tmp_path, sections=True)
     assert on is not ev
-    for name in FACT_SECTIONS:
+    for name in (*FACT_SECTIONS, *WHOLE_SECTIONS):
         top, key = name.split(".")
         if key not in ev[top]:
             assert key not in on[top]  # not written by this scan (no git here): not invented
@@ -53,6 +55,7 @@ def test_scan_round_trips_every_fact_section_exactly(tmp_path: Path):
         assert json.dumps(on[top][key], sort_keys=True) == json.dumps(ev[top][key], sort_keys=True), name
     s = SQLiteCodeGraphStore(default_code_graph_path(tmp_path))
     try:
+        assert ev["repository"]["database"]["schema"]["tables"], "the test repo must produce schema tables"
         assert s.counts()["facts"] > 0
         sym = s.symbols_named("x")[0]
         assert any(f["kind"].endswith("raise_sites") for f in s.facts_for_symbol(sym.id))
@@ -95,3 +98,20 @@ def test_a_list_section_and_a_path_keyed_section_round_trip_in_order():
                                                            ("git.hotspots", "a.py"), ("git.hotspots", "b.py")]
     back = rebuild_sections(summaries, [(f.kind, f.ordinal, f.data, f.path) for f, _ in facts])
     assert back == sections and list(back["git.file_ownership"]) == ["z.py", "a.py"]  # the scan's order, not sorted
+
+
+def test_whole_sections_are_stored_as_the_scan_wrote_them_and_replaced_on_the_next_scan(tmp_path):
+    from aletheore.code_graph.facts import whole_sections
+
+    secs = {"repository.infrastructure": {"docker_compose_services": [{"name": "web"}]}, "architecture.clusters": [{"id": 0}],
+            "security.dependency_licenses": None}
+    assert whole_sections(secs) == {"repository.infrastructure": secs["repository.infrastructure"], "architecture.clusters": [{"id": 0}]}
+    st = SQLiteCodeGraphStore(tmp_path / "g.db")
+    rows = build_rows([mod("a.py", [F("f", 1, 2)])], graph(), secs)
+    from tests.test_code_graph_queries import META
+
+    st.apply(rows, META)
+    assert st.facts_sections()["architecture.clusters"] == [{"id": 0}]
+    st.apply(build_rows([mod("a.py", [F("f", 1, 2)])], graph(), {"architecture.clusters": [{"id": 1}]}), META)
+    got = st.facts_sections()
+    assert got["architecture.clusters"] == [{"id": 1}] and "repository.infrastructure" not in got
