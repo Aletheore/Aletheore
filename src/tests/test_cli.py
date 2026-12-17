@@ -657,6 +657,17 @@ def test_write_json_mcp_client_config_refuses_a_symlinked_config_file(tmp_path):
     assert json.loads(outside_target.read_text()) == {"do_not_touch": True}
 
 
+def test_write_json_mcp_client_config_skips_a_deeply_nested_config_file(tmp_path):
+    # Sentry ALETHEORE-CLI-F: a deeply nested array overflowed json's parser and crashed mcp-install.
+    config = tmp_path / ".mcp.json"
+    config.write_text("[" * 100000 + "]" * 100000)
+
+    message, security_skip = _write_json_mcp_client_config(config, "mcpServers", {"command": "aletheore"})
+
+    assert "skipped" in message
+    assert security_skip is False
+
+
 def test_write_json_mcp_client_config_refuses_a_symlinked_parent_directory(tmp_path):
     # Same risk, one level up: a symlinked intermediate directory
     # (.cursor/.vscode/.kiro) resolves outside the repo even though the

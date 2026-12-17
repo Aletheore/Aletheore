@@ -1979,7 +1979,8 @@ def _write_json_mcp_client_config(
         try:
             existing_text, newline, bom = _read_config_text(config_path)
             data = _loads_jsonc(existing_text)
-        except (UnicodeDecodeError, json.JSONDecodeError):
+        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
+            # RecursionError: a pathologically nested file overflows json's parser; treat it as unparseable.
             return f"skipped (existing file is not valid JSON): {config_path}", False
         if not isinstance(data, dict):
             return f"skipped (existing file's top level is not a JSON object): {config_path}", False
