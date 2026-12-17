@@ -1,7 +1,7 @@
 # Code graph index: what is done, what is left, what is next
 
 Single place that says where the move to the index stands. Updated in the same change as the work it records.
-Last updated: 2026-12-15 (lazy call graph).
+Last updated: 2026-12-15 (architecture sections from the index).
 
 <!-- cspell:ignore isinstance -->
 
@@ -31,14 +31,15 @@ on FastAPI and ERPNext (results folders next to this file).
 | Every MCP tool has a recorded decision, checked against its code; hotspots, high-risk files and file ownership stored as facts (step 8, third part) | PR 1675, stacked on 1674 | of 52 tools: 2 index-direct, 28 index-fed, 13 not-graph, 1 history, 8 still on `air.json` |
 | The last eight sections stored whole in the index, so no MCP tool reads `air.json` sections around the index (step 8, done) | feat/mcp-sections-on-index, stacked on 1675 | gate passed: all 16 stored sections identical on both repos, database checked with real schema tables in a test; of 52 tools 2 index-direct, 36 index-fed, 13 not-graph, 1 history, 0 on `air.json` |
 | The MCP evidence reader rebuilds the call graph only for the tools that walk calls (cold-call fix) | feat/mcp-sections-on-index | gate passed on both repos: plain read and `calls=True` read identical to `air.json`; first evidence-reading call of a fresh server 1,200 to 704 ms on ERPNext, 346 to 196 ms on FastAPI (cloud machine); `READS_CALL_GRAPH` register checked by test; agent layer not re-run (paid, founder's key) |
+| Clusters, cross-cluster edges and layer violations computed from the index's import edges and stored inputs, not stored as sections (step 2, last part) | feat/architecture-on-index, stacked on 1677 | gate passed on both repos: scan output identical to before, index read and a full recompute identical to the scan's sections; scan's sections kept as a cache checked by fingerprint (recompute 0.26 s on ERPNext); cold MCP call unchanged (700 ms against 704 ms) |
 | Endpoints, error sites, dead code, secrets and static-analysis findings stored as facts, linked to symbols, shown by `explain` (step 5, storage half) | feat/facts-on-index, stacked on 1670 | gate passed: all five sections rebuilt from the index equal the scan's on both repos; no consumer reads them from the index yet; static-analysis not exercised (no tools in the benchmark scan) |
 
 ## Next, in order
 
 1. ~~`usages` onto the index~~ done on its branch; becomes Done when merged. The index is used only when it was written by the same scan as the evidence; `ALETHEORE_NO_CODE_GRAPH_READS=1` forces `air.json`.
-2. ~~Import edges in the index; `dependents` and the `tests-for` import walk onto it~~ done on its branch. Still on `air.json`: `tests-for`'s call-graph reachability, cycles, architecture clusters and layer violations (computed in the scan from the same import data).
+2. ~~Import edges in the index; `dependents` and the `tests-for` import walk onto it~~ done on its branch. Still on `air.json`: `tests-for`'s call-graph reachability and cycles. Architecture clusters and layer violations are now computed from the index's import edges (branch `feat/architecture-on-index`).
 3. ~~Change impact and `tests-for` call reachability onto the index~~ done on its branch. Still on `air.json`: the MCP server's own evidence reader, `map_detail` (dashboard map), `query` and other commands that read modules directly.
-4. C edge kinds: base classes, type annotations, `isinstance`, value references (about 25 to 40% more links).
+4. C edge kinds: base classes, type annotations, `isinstance`, value references. Design in `STEP4-DESIGN.md`, waiting for sign-off. Measured upper bound: 43% more links than call edges on FastAPI, 2.7% on ERPNext (the earlier "25 to 40%" holds only for heavily typed code).
 5. (Storage done on its branch; consumers and the remaining sections open.) Other evidence as nodes and edges: endpoints (route to handler), error raise and handle sites, dead-code flags,
    security findings by file and line, runtime-error frames, schema tables. Each lands in the coverage register first.
 6. Exact edges from each language's own tooling (PR 1641): the `exact` confidence is already in the schema; check
@@ -63,5 +64,6 @@ evidence, 13 are not graph data (skills, text search, live analysis, the scan), 
 
 Stored whole, not decomposed (the index returns them exactly as the scan wrote them; they have no file or symbol to
 hang on): infrastructure, environment variables, dependency vulnerabilities and licenses, database (schema tables as
-nodes and edges stay step 5), clusters, cross-cluster edges and layer violations (the scan still computes them; moving
-the computation onto the index is step 2).
+nodes and edges stay step 5). Clusters, cross-cluster edges and layer violations are no longer stored whole: the index
+stores their inputs and computes them from its import edges (`architecture_from_index`), reusing the scan's result only
+while a fingerprint of the graph and the inputs matches.

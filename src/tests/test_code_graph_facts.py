@@ -103,15 +103,17 @@ def test_a_list_section_and_a_path_keyed_section_round_trip_in_order():
 def test_whole_sections_are_stored_as_the_scan_wrote_them_and_replaced_on_the_next_scan(tmp_path):
     from aletheore.code_graph.facts import whole_sections
 
-    secs = {"repository.infrastructure": {"docker_compose_services": [{"name": "web"}]}, "architecture.clusters": [{"id": 0}],
-            "security.dependency_licenses": None}
-    assert whole_sections(secs) == {"repository.infrastructure": secs["repository.infrastructure"], "architecture.clusters": [{"id": 0}]}
+    secs = {"repository.infrastructure": {"docker_compose_services": [{"name": "web"}]}, "repository.environment_variables": [{"name": "A"}],
+            "security.dependency_licenses": None, "architecture.clusters": [{"id": 0}]}
+    # the architecture sections are computed from the index's own edges, never stored whole
+    assert whole_sections(secs) == {"repository.infrastructure": secs["repository.infrastructure"],
+                                    "repository.environment_variables": [{"name": "A"}]}
     st = SQLiteCodeGraphStore(tmp_path / "g.db")
     rows = build_rows([mod("a.py", [F("f", 1, 2)])], graph(), secs)
     from tests.test_code_graph_queries import META
 
     st.apply(rows, META)
-    assert st.facts_sections()["architecture.clusters"] == [{"id": 0}]
-    st.apply(build_rows([mod("a.py", [F("f", 1, 2)])], graph(), {"architecture.clusters": [{"id": 1}]}), META)
+    assert st.facts_sections()["repository.environment_variables"] == [{"name": "A"}]
+    st.apply(build_rows([mod("a.py", [F("f", 1, 2)])], graph(), {"repository.environment_variables": [{"name": "B"}]}), META)
     got = st.facts_sections()
-    assert got["architecture.clusters"] == [{"id": 1}] and "repository.infrastructure" not in got
+    assert got["repository.environment_variables"] == [{"name": "B"}] and "repository.infrastructure" not in got
