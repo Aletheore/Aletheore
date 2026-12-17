@@ -457,7 +457,7 @@ _COMMAND_SUMMARIES = [
     ("diff", "compare two evidence snapshots"),
     ("verify", "check a report's file:line citations against a repo's evidence"),
     ("mcp", "run an MCP server so an agent can query a repo directly"),
-    ("mcp-install", "write MCP client config for Claude Code, Cursor, VS Code, Kiro, Opencode, Antigravity, Roo Code, Codex CLI, Claude Desktop, or Windsurf"),
+    ("mcp-install", "write MCP client config for Claude Code, Cursor, VS Code, Kiro, Opencode, Antigravity, Roo Code, Zed, Codex CLI, Claude Desktop, or Windsurf"),
     ("dashboard", "a live local web UI over the same evidence"),
     ("healthcheck", "GET-only live check of mapped API endpoints"),
     ("ingest-traces", "map OpenTelemetry trace files onto endpoints and symbols"),
@@ -1726,6 +1726,11 @@ _MCP_CLIENT_CONFIGS: dict[str, tuple[str, str, Callable[[Path], dict]]] = {
     # under "mcpServers", with stdio entries shaped {"command", "args"} -
     # same shape as Cursor's entry.
     "roo": (".roo/mcp.json", "mcpServers", lambda p: _stdio_entry(p, include_type=False)),
+    # Verified against Zed's own docs (zed.dev/docs/ai/mcp and
+    # zed.dev/docs/configuring-zed#project-settings): project-level settings
+    # live at .zed/settings.json and read local MCP servers under
+    # "context_servers" with {"command", "args"} (no "type" field).
+    "zed": (".zed/settings.json", "context_servers", lambda p: _stdio_entry(p, include_type=False)),
 }
 
 
@@ -2194,7 +2199,17 @@ def _mcp_install(path: str, targets: list[str], yes: bool = False) -> int:
         console.print(_markup('[bold green]{}[/bold green]: {}', target, message))
         if message.startswith(("wrote ", "updated ")):
             written.add(target)
-        elif not (target in _GLOBAL_MCP_CLIENTS and not targets and _GLOBAL_MCP_CLIENTS[target][1]() is None):
+        elif not (
+            (target in _GLOBAL_MCP_CLIENTS and not targets and _GLOBAL_MCP_CLIENTS[target][1]() is None)
+            or (
+                target == "zed"
+                and not targets
+                and message.startswith((
+                    "skipped (existing file has comments",
+                    "skipped (existing file is not valid JSON",
+                ))
+            )
+        ):
             failed.append(target)
 
     if not written:
