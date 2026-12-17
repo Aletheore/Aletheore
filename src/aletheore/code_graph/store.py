@@ -140,8 +140,7 @@ class SQLiteCodeGraphStore:
                 edges_by[src_path.get(e.src_id, e.src_id.split("::", 1)[0])].append(e)
             for p in sorted(changed | gone):
                 c.execute("DELETE FROM code_edges WHERE src_path = ?", (p,))
-                if rows.facts_provided or p in gone:
-                    c.execute("DELETE FROM code_facts WHERE path = ?", (p,))
+                c.execute("DELETE FROM code_facts WHERE path = ?", (p,))  # a changed file's old facts point at replaced symbols, so they go even when this refresh carries none
                 c.execute("DELETE FROM code_symbols WHERE path = ?", (p,))
                 c.execute("DELETE FROM code_files WHERE path = ?", (p,))
             for p in sorted(changed):

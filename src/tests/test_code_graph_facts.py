@@ -57,7 +57,7 @@ def test_scan_round_trips_every_fact_section_exactly(tmp_path: Path):
         s.close()
 
 
-def test_a_refresh_without_sections_keeps_the_stored_facts_and_their_summaries(tmp_path: Path):
+def test_a_refresh_without_sections_keeps_unchanged_files_facts_and_drops_a_changed_files(tmp_path: Path):
     from aletheore.code_graph.model import GraphMeta
 
     meta = GraphMeta("2026-12-14T00:00:00+00:00", "abc", "0.11.0", 2)
@@ -66,9 +66,13 @@ def test_a_refresh_without_sections_keeps_the_stored_facts_and_their_summaries(t
         st.apply(build_rows([mod("a.py", [F("f", 5, 9)]), mod("b.py")], graph(), SECTIONS), meta)
         facts = st.counts()["facts"]
         assert facts > 0
-        st.apply(build_rows([mod("a.py", [F("f", 5, 9), F("g", 20, 22)]), mod("b.py")], graph()), meta)
-        assert st.counts()["facts"] == facts
+        st.apply(build_rows([mod("a.py", [F("f", 5, 9)]), mod("b.py")], graph()), meta)
+        assert st.counts()["facts"] == facts  # nothing changed, nothing lost
         assert "repository.error_handling" in st.facts_sections()
+        st.apply(build_rows([mod("a.py", [F("f", 5, 9), F("g", 20, 22)]), mod("b.py")], graph()), meta)
+        assert st.counts()["facts"] < facts  # the changed file's old facts are dropped, not left pointing at replaced symbols
+        assert st._conn.execute("SELECT COUNT(*) FROM code_facts WHERE path = 'a.py'").fetchone()[0] == 0
+        assert "repository.error_handling" in st.facts_sections()  # the repo-wide summaries stay
         st.apply(build_rows([mod("a.py", [F("f", 5, 9)]), mod("b.py")], graph(), SECTIONS), meta)
         assert st.counts()["facts"] == facts  # handing the sections over again restores the full set
     finally:
