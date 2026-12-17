@@ -6,6 +6,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 ## Unreleased
 
 - Added: `aletheore hallbook files <skill> --json` prints the skill id, its companion files and the true total, so a script can tell when the list was cut.
+- Added: `--json` on `status`. It prints the installed version, the update check result, crash reporting (`enabled`, `env_override`), managed-audit login (`logged_in`, `verified`, `account_login`, `plan`) and Hallbook login (`logged_in`). Tokens are never included, and the text output is unchanged (`src/tests/test_cli.py`, #1687).
 - Added: Recognize Node `undici.request` calls through namespace and named imports, including explicit methods in options objects.
 - Added: Recognize direct Rust `surf` and `isahc` HTTP verb functions with literal targets; dynamic URLs remain unresolved.
 - Improved: Resolve Axios `baseURL` through a unique local config object and structured-config accessors, then compose it with request paths.
