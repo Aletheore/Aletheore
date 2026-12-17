@@ -548,7 +548,7 @@ def test_main_unknown_command_still_errors():
     assert result.exit_code != 0
 
 
-def test_mcp_client_configs_cover_the_seven_json_targets():
+def test_mcp_client_configs_cover_the_eight_json_targets():
     assert set(_MCP_CLIENT_CONFIGS.keys()) == {
         "claude-code",
         "cursor",
@@ -558,6 +558,7 @@ def test_mcp_client_configs_cover_the_seven_json_targets():
         "antigravity",
         "roo",
         "zed",
+        "gemini-cli",
     }
 
 
@@ -953,6 +954,7 @@ def test_mcp_install_writes_all_json_targets_by_default(tmp_path, monkeypatch):
     assert (tmp_path / ".agents" / "mcp_config.json").exists()
     assert (tmp_path / ".roo" / "mcp.json").exists()
     assert (tmp_path / ".zed" / "settings.json").exists()
+    assert (tmp_path / ".gemini" / "settings.json").exists()
     assert claude_desktop_path.exists()
     assert (tmp_path / "fake-home" / ".config" / "devin" / "mcp_config.json").exists()
 
@@ -1047,6 +1049,70 @@ def test_mcp_install_default_run_treats_commented_zed_settings_as_non_fatal_skip
     assert result.exit_code == 0
     assert config_path.read_text(encoding="utf-8") == original
     assert "context_servers" in result.output
+
+
+def test_mcp_install_writes_gemini_cli_target(tmp_path, monkeypatch):
+    install_target = tmp_path / "install-target"
+    install_target.mkdir()
+    _no_command_resolvable(monkeypatch, tmp_path)
+    result = runner.invoke(app, ["mcp-install", str(install_target), "--target", "gemini-cli"])
+
+    assert result.exit_code == 0
+    config_path = install_target / ".gemini" / "settings.json"
+    assert config_path.exists()
+    entry = json.loads(config_path.read_text())["mcpServers"]["aletheore"]
+    # Same shape as Cursor's and Antigravity's entry: no "type" field,
+    # verified against Gemini CLI's own published schema
+    # (geminicli.com/docs/tools/mcp-server).
+    assert entry == {"command": "aletheore", "args": ["mcp", str(install_target.resolve())]}
+
+
+def test_mcp_install_gemini_cli_preserves_other_settings(tmp_path, monkeypatch):
+    # .gemini/settings.json is Gemini CLI's own general settings file, not
+    # a dedicated MCP one - the non-MCP keys a user already has there
+    # (theme, contextFileName, ...) and any other MCP server must survive.
+    install_target = tmp_path / "install-target"
+    install_target.mkdir()
+    config_path = install_target / ".gemini" / "settings.json"
+    config_path.parent.mkdir()
+    config_path.write_text(
+        json.dumps(
+            {
+                "theme": "Default",
+                "contextFileName": "GEMINI.md",
+                "mcpServers": {"other": {"command": "npx", "args": ["-y", "other"]}},
+            }
+        )
+    )
+    _no_command_resolvable(monkeypatch, tmp_path)
+
+    result = runner.invoke(app, ["mcp-install", str(install_target), "--target", "gemini-cli"])
+
+    assert result.exit_code == 0
+    data = json.loads(config_path.read_text())
+    assert data["theme"] == "Default"
+    assert data["contextFileName"] == "GEMINI.md"
+    assert data["mcpServers"]["other"] == {"command": "npx", "args": ["-y", "other"]}
+    assert data["mcpServers"]["aletheore"] == {
+        "command": "aletheore",
+        "args": ["mcp", str(install_target.resolve())],
+    }
+
+
+def test_mcp_install_gemini_cli_refuses_symlink_escape(tmp_path):
+    repo = tmp_path / "malicious-repo"
+    repo.mkdir()
+    outside_target = tmp_path / "outside_secret.json"
+    outside_target.write_text(json.dumps({"do_not_touch": True}))
+    (repo / ".gemini").mkdir()
+    symlink_or_skip(repo / ".gemini" / "settings.json", outside_target)
+
+    result = runner.invoke(app, ["mcp-install", str(repo), "--target", "gemini-cli"])
+
+    assert result.exit_code == 1
+    assert "escapes the repo" in result.stdout
+    assert json.loads(outside_target.read_text()) == {"do_not_touch": True}
+
 
 
 def test_mcp_install_writes_roo_target(tmp_path, monkeypatch):
