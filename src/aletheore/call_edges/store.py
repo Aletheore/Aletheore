@@ -22,20 +22,27 @@ def language_for(path: str) -> str | None:
 
 
 def map_call_graph(repo_path: Path, ignored_paths: list[str] | None = None, scip_paths: list[Path] | None = None) -> dict:
-    """Resolved call edges for every supported language present in the repo.
+    """The stored call-graph section; see `build_call_section`, which also hands back the uncapped graph."""
+    return build_call_section(repo_path, ignored_paths, scip_paths)[0]
+
+
+def build_call_section(repo_path: Path, ignored_paths: list[str] | None = None, scip_paths: list[Path] | None = None):
+    """(the stored section, the uncapped CallGraph or None when nothing was extracted).
+
+    Resolved call edges for every supported language present in the repo.
 
     `edges` rows are [caller_file, caller, call_line, callee_file, callee, callee_line, confidence] with the two file
     columns as indexes into `files` (confidence 0 = resolved, 1 = inferred, 2 = exact, from a SCIP index). A call that cannot be pinned to one
     definition has no row, so absence of an edge is not evidence that nothing calls a symbol. `scip_paths` are SCIP
     index files whose edges replace the tree-sitter edges of the files they cover."""
     if os.environ.get("ALETHEORE_NO_CALL_GRAPH"):
-        return {"checked": False, "reason": "skipped (ALETHEORE_NO_CALL_GRAPH)"}
+        return {"checked": False, "reason": "skipped (ALETHEORE_NO_CALL_GRAPH)"}, None
     from ..scanner.graph import _iter_source_files
 
     present = sorted({_EXT_LANG[p.suffix] for p in _iter_source_files(repo_path, ignored_paths) if p.suffix in _EXT_LANG})
     if not present:
         return {"checked": True, "version": CALL_GRAPH_VERSION, "languages": [], "files": [], "edges": [], "truncated": False,
-                "stats": {"call_sites": 0, "edges": 0, "external": 0, "unresolved": 0}}
+                "stats": {"call_sites": 0, "edges": 0, "external": 0, "unresolved": 0}}, None
     graph = build_call_graph(repo_path, present, ignored_paths=ignored_paths)
     scip = None
     if scip_paths:
@@ -48,7 +55,7 @@ def map_call_graph(repo_path: Path, ignored_paths: list[str] | None = None, scip
     section = encode_graph(graph, present)
     if scip is not None:
         section["exact_edges"] = scip
-    return section
+    return section, graph
 
 
 def encode_graph(graph, present: list[str]) -> dict:
@@ -66,7 +73,7 @@ def encode_graph(graph, present: list[str]) -> dict:
         return index[name]
 
     edges = [[fid(e.caller_file), e.caller, e.line, fid(e.callee_file), e.callee, e.callee_line, _CONF.get(e.confidence, 1)] for e in ordered]
-    return {
+    section = {
         "checked": True,
         "version": CALL_GRAPH_VERSION,
         "languages": present,
@@ -78,6 +85,7 @@ def encode_graph(graph, present: list[str]) -> dict:
         # a language whose extraction raised has no edges here: say so, so its absence is not read as "nothing calls anything"
         **({"failed_languages": sorted(graph.failed_languages)} if graph.failed_languages else {}),
     }
+    return section
 
 
 def stored_edges(call_graph: dict) -> list[dict]:

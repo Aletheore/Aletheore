@@ -867,14 +867,15 @@ def scan_repository(
         error_handling_data = {"checked": False}
 
     report("Mapping call edges")
+    uncapped_graph = None
     if map_call_edges:
         try:
-            from aletheore.call_edges.store import map_call_graph
+            from aletheore.call_edges.store import build_call_section
 
             # an index named by the scanned repository's own .aletheore.json is attacker-controlled input (every edge in it
             # would be marked exact), so it is read only when the user's own scan asks for it
             all_scip = [Path(p) for p in (scip_paths or [])] + (config_scip_paths(repo_path)[0] if trust_repo_indexes else [])
-            call_graph_data = map_call_graph(repo_path, ignored_paths, all_scip or None)
+            call_graph_data, uncapped_graph = build_call_section(repo_path, ignored_paths, all_scip or None)
         except Exception:  # noqa: BLE001 - an evidence extra must never fail the scan
             call_graph_data = {"checked": False, "reason": "call edge extraction failed"}
     else:
@@ -989,6 +990,14 @@ def scan_repository(
 
     report("Done")
 
+    scanned_at = datetime.now(timezone.utc).isoformat()
+    state = scan_state(repo_path)
+    if uncapped_graph is not None:
+        from aletheore.code_graph.refresh import refresh_code_graph
+
+        # stamped with the evidence's own scan time, so a long scan does not make a fresh index look old
+        refresh_code_graph(repo_path, modules, uncapped_graph, scanned_at, EVIDENCE_VERSION, state.get("commit"), call_graph_data)
+
     return {
         "aletheore_version": EVIDENCE_VERSION,
         # The CLI/library version that wrote this file. aletheore_version above
@@ -996,9 +1005,9 @@ def scan_repository(
         # compatibility), which is not the same thing.
         "cli_version": __version__,
         "config_warnings": config_warnings,
-        "scanned_at": datetime.now(timezone.utc).isoformat(),
+        "scanned_at": scanned_at,
         # The commit this scan describes and whether the working tree had edits on top of it.
-        "scan_state": scan_state(repo_path),
+        "scan_state": state,
         "repo_path": str(repo_path),
         "repository": {
             "languages": languages,

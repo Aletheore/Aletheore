@@ -1,0 +1,48 @@
+# Code graph index: what is done, what is left, what is next
+
+Single place that says where the move to the index stands. Updated in the same change as the work it records.
+Last updated: 2026-12-14.
+
+<!-- cspell:ignore isinstance -->
+
+**The direction:** `aletheore scan` writes everything graph-shaped to `.aletheore/graph.db`; commands read the index;
+`air.json` shrinks to what is not graph-shaped, and finally loses its call-graph part. Until a consumer has moved, it
+keeps reading `air.json` and nothing about its output changes. Every move is gated: before and after outputs compared
+on FastAPI and ERPNext (results folders next to this file).
+
+## Done
+
+| Item | Where | Notes |
+| --- | --- | --- |
+| Store, build, scan hook, `explain`, `path`, `neighbors` | PR 1667 | Gates in `RESULTS.md`; scan cost borderline |
+| Review fixes: rescans, stale warning, minors | PR 1667 | read-only open, one snapshot per query, stable ids |
+| Index holds every field `air.json` holds per call edge (caller name, callee line) and the call-graph summary | PR 1667 | test compares row for row |
+| Evidence coverage register (`code_graph/coverage.py`) | PR 1667 | a new scan section with no decision fails a test |
+
+## In progress
+
+| Item | Branch | State |
+| --- | --- | --- |
+| `usages` reads the index | feat/usages-on-index | not started |
+
+## Next, in order
+
+1. `usages` onto the index (gate: resolved lists identical to `air.json` on both benchmark repos).
+2. Import edges in the index (`imports` kind); `dependents`, `tests-for` import walk onto it.
+3. Change impact (`impact`) onto the index.
+4. C edge kinds: base classes, type annotations, `isinstance`, value references (about 25 to 40% more links).
+5. Other evidence as nodes and edges: endpoints (route to handler), error raise and handle sites, dead-code flags,
+   security findings by file and line, runtime-error frames, schema tables. Each lands in the coverage register first.
+6. Exact edges from each language's own tooling (PR 1641): the `exact` confidence is already in the schema; check
+   it on the index when that merges. Never score `exact` edges against the same tooling's truth.
+7. Cheaper writes (only changed files rebuilt in memory) so scan cost is clearly under +5%.
+8. MCP tools over the index (long-lived process: where the speed gain shows). Mind the MCP profile size budget.
+9. Hosted counterpart (Postgres, private repo) on the same schema and queries.
+10. Drop the call-graph section from `air.json` once nothing reads it (evidence version bump).
+
+## Known gaps (carried, not forgotten)
+
+- Gate 1 and the hand-checked paths were not run on ERPNext; no non-Python language checked by hand; no real Windows run.
+- Kotlin and Swift miss many calls (type inference); 12 languages have no measured accuracy.
+- The full test suite has not been run on any of these branches (about 1 hour).
+- Whether hosted scan workers set `ALETHEORE_NO_CODE_GRAPH`.
