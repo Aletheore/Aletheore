@@ -8,6 +8,7 @@ import sys
 import time
 from pathlib import Path
 
+from aletheore.code_graph.source import evidence_on_index
 from aletheore.evidence import load_evidence_file
 from aletheore.mcp_server import read_evidence
 
@@ -26,7 +27,8 @@ def same(a, b):
 
 r1, r2 = plain["repository"], via["repository"]
 out = {
-    "used_index": via is not plain,
+    # evidence_on_index returns the evidence it was given on any fallback and a new dict only when the index was read
+    "used_index": evidence_on_index(plain, repo, calls=True, sections=True) is not plain,
     "modules_identical": same(r1["modules"], r2["modules"]),
     "dependency_graph_identical": same(r1["dependency_graph"], r2["dependency_graph"]),
     "call_graph_identical": same(r1["call_graph"], r2["call_graph"]),
@@ -38,3 +40,5 @@ out = {
     "seconds_read_evidence_on_index": round(t_index, 2),
 }
 print(json.dumps(out, indent=1))
+if not out["used_index"]:
+    sys.exit("the index was not used: this gate compared air.json with itself")
