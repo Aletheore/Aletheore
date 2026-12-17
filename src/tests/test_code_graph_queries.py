@@ -175,3 +175,21 @@ def test_explain_names_each_caller_by_its_own_name_not_the_explained_symbol(tmp_
     r = queries.explain(st, st.symbol("b.py::b"))
     assert {row["id"]: row["name"] for row in r["callers"]["rows"]} == {"a.py::a": "a"}
     assert {row["id"]: row["name"] for row in r["callees"]["rows"]} == {"c.py::c": "c"}
+
+
+def test_explain_lists_facts_recorded_inside_the_symbol(tmp_path):
+    from aletheore.code_graph.model import FactRow
+
+    st = SQLiteCodeGraphStore(tmp_path / "g.db")
+    sy = S("a.py", "f")
+    st.apply(CodeGraphRows({"a.py": ("python", "x")}, [sy], [], [FactRow("a.py", "repository.error_handling.raise_sites", 0, 2, "Boom", "a.py::f", "{}")]), META)
+    r = queries.explain(st, st.symbol("a.py::f"))
+    assert r["facts"]["total"] == 1 and r["facts"]["by_kind"] == {"repository.error_handling.raise_sites": 1}
+
+
+def test_calls_matching_lists_a_repeated_edge_once_and_filters_by_symbol(tmp_path):
+    st = make(tmp_path, [S("a.py", "f"), S("b.py", "g")], [E("a.py::f", "b.py::g"), E("a.py::f", "b.py::g")])
+    both = st.calls_matching("b.py", None, "callers")
+    assert len(both) == 1 and both[0]["callee"] == "g"
+    assert st.calls_matching("b.py", "g", "callers") == both and st.calls_matching("b.py", "h", "callers") == []
+    assert len(st.calls_matching("a.py", None, "callees")) == 1

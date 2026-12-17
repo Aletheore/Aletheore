@@ -269,6 +269,7 @@ async def test_build_server_registers_expected_tools(tmp_path):
         "aletheore_locate",
         "aletheore_verify_citations",
         "aletheore_change_impact",
+        "aletheore_explain",
         "aletheore_runtime_error",
         "aletheore_scan",
         "aletheore_healthcheck",
@@ -289,7 +290,7 @@ async def test_build_server_registers_expected_tools(tmp_path):
         "aletheore_remove_custom_skill",
     }
     assert expected.issubset(names)
-    assert len(names) == 51
+    assert len(names) == 52
     assert "aletheore_answer" not in names
 
 
@@ -2613,7 +2614,8 @@ def test_server_instructions_tell_agents_to_search_hallbook_before_specialist_ta
 # aletheore_change_impact (callers, endpoints and tests a change reaches) adds one more, 50 in all: 29,214 characters measured.
 # aletheore_http_clients adds the paged HTTP evidence query, 51 in all: 29,447 measured.
 # The environment-variables and http-clients targets are now described: 29,541 plus the longest wording change.
-FULL_PROFILE_DEFINITION_CHAR_BUDGET = 29_650
+# aletheore_explain (one symbol from the code graph index) adds one more tool, 52 in all: 29,887 characters measured.
+FULL_PROFILE_DEFINITION_CHAR_BUDGET = 29_900
 
 
 async def _full_profile_tools(tmp_path):
@@ -2696,6 +2698,7 @@ TARGET_SWEEP_CASES: dict[str, dict] = {
     "aletheore_symbols": {"target": "no/such/module.py"},
     "aletheore_verify_citations": {"report_text": "See `no/such/module.py:99` for details."},
     "aletheore_change_impact": {"target": "no/such/module.py"},
+    "aletheore_explain": {"symbol": "no/such/module.py:nothing"},
     "aletheore_runtime_error": {"trace": "not a stack trace"},
 }
 

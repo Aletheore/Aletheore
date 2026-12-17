@@ -7,7 +7,8 @@ from collections import defaultdict
 from aletheore.call_edges.model import CallGraph
 from aletheore.usage_edges import pick_definition, qualified_parts
 
-from .model import CodeGraphRows, EdgeRow, SymbolRow
+from .facts import extract, whole_sections
+from .model import CodeGraphRows, EdgeRow, FactRow, SymbolRow
 
 MODULE = "<module>"
 _RANK = {"function": 0, "class": 1}
@@ -30,7 +31,12 @@ def _target(by_file: dict[str, list[dict]], path: str, callee: str, callee_line:
     return pick_definition(named, 0)
 
 
-def build_rows(modules: list[dict], graph: CallGraph) -> CodeGraphRows:
+def _innermost(items: list[dict], line: int) -> dict | None:
+    hit = [d for d in items if d["start"] <= line <= d["end"]]
+    return max(hit, key=lambda d: (d["start"], -d["end"])) if hit else None
+
+
+def build_rows(modules: list[dict], graph: CallGraph, sections: dict[str, dict] | None = None) -> CodeGraphRows:
     defs: dict[str, list[dict]] = {}
     langs: dict[str, str] = {}
     for m in modules:
@@ -100,6 +106,13 @@ def build_rows(modules: list[dict], graph: CallGraph) -> CodeGraphRows:
         for ordinal, target in enumerate(m.get("imports") or []):
             out_edges.append(EdgeRow(m["path"], target, target, "", "imports", "resolved", 0, ordinal))
     rows.edges = out_edges
+    rows.facts_provided = sections is not None
+    if sections:
+        rows.whole = whole_sections(sections)
+        extracted, rows.fact_summaries = extract(sections)
+        for fact, _field in extracted:
+            within = _innermost(defs.get(fact.path) or [], fact.line) if fact.line else None
+            rows.facts.append(FactRow(fact.path, fact.kind, fact.ordinal, fact.line, fact.name, within["id"] if within else None, fact.data))
     # a file's fingerprint covers its symbols and the edges that start in it
     sym_by: dict[str, list[str]] = defaultdict(list)
     for s in rows.symbols:
@@ -107,7 +120,12 @@ def build_rows(modules: list[dict], graph: CallGraph) -> CodeGraphRows:
     edge_by: dict[str, list[str]] = defaultdict(list)
     for e in out_edges:
         edge_by[e.src_id.split("::", 1)[0]].append(f"{e.src_id}|{e.dst_id}|{e.dst_path}|{e.dst_name}|{e.confidence}|{e.line}|{e.col}|{e.src_name}|{e.dst_line}")
-    for path in set(langs) | set(sym_by) | set(edge_by):
-        h = hashlib.sha256("\n".join(sorted(sym_by[path]) + ["--"] + sorted(edge_by[path])).encode()).hexdigest()
+    fact_by: dict[str, list[str]] = defaultdict(list)
+    for f in rows.facts:
+        fact_by[f.path].append(f"{f.kind}|{f.ordinal}|{f.line}|{f.name}|{f.symbol_id}|{f.data}")
+    for path in set(langs) | set(sym_by) | set(edge_by) | set(fact_by):
+        # "<symbols and edges>:<facts>" so a refresh that carries no facts can still tell whether the code itself changed
+        h = (hashlib.sha256("\n".join(sorted(sym_by[path]) + ["--"] + sorted(edge_by[path])).encode()).hexdigest()
+             + ":" + hashlib.sha256("\n".join(sorted(fact_by[path])).encode()).hexdigest())
         rows.files[path] = (langs.get(path, ""), h)
     return rows

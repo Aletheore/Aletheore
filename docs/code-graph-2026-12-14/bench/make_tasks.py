@@ -1,0 +1,54 @@
+"""Pick tasks and reference answers for FastAPI and ERPNext from the scan's own data: the reference comes from air.json
+(the scan's stored call graph), never from the index, so an index that returned a wrong edge would be scored wrong. This
+measures cost, latency and agreement with the scan, not truth about the code."""
+import json, sys
+from pathlib import Path
+
+from paths import S, SRC, TASKS
+sys.path.insert(0, SRC)
+from aletheore.call_edges.query import find_calls
+from aletheore.evidence import load_evidence_file
+
+tasks = []
+for name in ("fastapi", "erpnext"):
+    repo = Path(f"{S}/cg/{name}")
+    ev = load_evidence_file(repo / ".aletheore" / "air.json")
+    mods = {m["path"]: m for m in ev["repository"]["modules"]}
+    # functions with a handful of callers from distinct non-test files
+    cands = []
+    for p, m in mods.items():
+        if "test" in p or "docs_src" in p:
+            continue
+        for f in m["symbols"]["functions"][:6]:
+            r = find_calls(repo, p, f["name"], evidence=ev)
+            files = sorted({c["from"].rsplit(":", 1)[0] for c in r["callers"]})
+            if 3 <= len(files) <= 12:
+                cands.append((p, f["name"], files, r))
+    cands.sort(key=lambda c: (-len(c[2]), c[0], c[1]))
+    step = max(1, len(cands) // 6)
+    picks = cands[::step][:6]
+    for i, (p, fn, files, r) in enumerate(picks[:3]):
+        tasks.append({"repo": name, "id": f"{name}-callers-{i}", "kind": "paths",
+                      "q": f"Which files contain calls to the function {fn} defined in {p}? List every file path.", "ref": files})
+    for i, (p, fn, files, r) in enumerate(picks[3:5]):
+        callees = sorted({c["callee"] for c in r["callees"]})  # r is already find_calls(repo, p, fn, evidence=ev)
+        if len(callees) >= 2:
+            tasks.append({"repo": name, "id": f"{name}-callees-{i}", "kind": "names",
+                          "q": f"Which functions does {fn} in {p} call? List their names.", "ref": callees})
+    # dependents of a mid-popular module
+    pop = sorted(((len(m["imported_by"]), p) for p, m in mods.items() if 3 <= len(m["imported_by"]) <= 15), reverse=True)
+    if pop:
+        _, p = pop[len(pop) // 3]
+        tasks.append({"repo": name, "id": f"{name}-dependents", "kind": "paths",
+                      "q": f"Which files import the module {p}? List every file path.", "ref": sorted(mods[p]["imported_by"])})
+    hot = [h["path"] for h in ev["git"].get("hotspots", [])][:5]
+    if hot:
+        tasks.append({"repo": name, "id": f"{name}-hotspots", "kind": "paths",
+                      "q": "Which 5 files are the top hotspots by risk score in this repository? List their paths.", "ref": hot})
+    dead = [d["path"] for d in ev["repository"]["dead_code"]["unreachable_modules"]]
+    if dead:
+        tasks.append({"repo": name, "id": f"{name}-deadcode", "kind": "paths-any",
+                      "q": "List 5 modules that the scan reports as unreachable (no other module imports them). Paths only.", "ref": dead})
+TASKS.write_text(json.dumps(tasks, indent=1))
+for t in tasks:
+    print(t["id"], t["kind"], len(t["ref"]), "|", t["q"][:90])

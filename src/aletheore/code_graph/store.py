@@ -12,9 +12,9 @@ from aletheore.git_intel.sqlite_store import default_graph_db_path
 
 from .model import ApplyResult, CodeGraphRows, EdgeRow, GraphMeta, SymbolRow
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
-_TABLES = ("code_edges", "code_symbols", "code_files", "code_meta")
+_TABLES = ("code_facts", "code_edges", "code_symbols", "code_files", "code_meta")
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS code_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS code_files (path TEXT PRIMARY KEY, language TEXT NOT NULL, fingerprint TEXT NOT NULL);
@@ -27,6 +27,12 @@ CREATE TABLE IF NOT EXISTS code_edges (
     src_id TEXT NOT NULL, src_path TEXT NOT NULL, dst_id TEXT, dst_path TEXT NOT NULL, dst_name TEXT NOT NULL, kind TEXT NOT NULL,
     confidence TEXT NOT NULL, line INTEGER NOT NULL, col INTEGER NOT NULL, src_name TEXT NOT NULL DEFAULT '',
     dst_line INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS code_facts (
+    path TEXT NOT NULL, kind TEXT NOT NULL, ordinal INTEGER NOT NULL, line INTEGER NOT NULL, name TEXT NOT NULL,
+    symbol_id TEXT, data TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS code_facts_path ON code_facts(path);
+CREATE INDEX IF NOT EXISTS code_facts_symbol ON code_facts(symbol_id);
+CREATE INDEX IF NOT EXISTS code_facts_kind ON code_facts(kind);
 CREATE INDEX IF NOT EXISTS code_edges_src ON code_edges(src_id);
 CREATE INDEX IF NOT EXISTS code_edges_src_path ON code_edges(src_path);
 CREATE INDEX IF NOT EXISTS code_edges_dst ON code_edges(dst_id);
@@ -51,9 +57,12 @@ class CodeGraphStore(Protocol):
     def languages(self) -> dict[str, str]: ...
     def counts(self) -> dict: ...
     def call_graph_summary(self) -> dict: ...
+    def facts_sections(self) -> dict[str, dict]: ...
+    def facts_for_symbol(self, symbol_id: str) -> list[dict]: ...
     def import_graph(self) -> dict[str, dict]: ...
     def call_graph_section(self) -> dict | None: ...
     def call_edges_into_files(self, paths: list[str]) -> list[dict]: ...
+    def calls_matching(self, file: str, symbol: str | None, direction: str) -> list[dict]: ...
     def snapshot(self): ...
     def close(self) -> None: ...
 
@@ -118,8 +127,13 @@ class SQLiteCodeGraphStore:
         c.execute("BEGIN IMMEDIATE")
         try:
             stored = dict(c.execute("SELECT path, fingerprint FROM code_files").fetchall())
-            changed = {p for p, (_, fp) in rows.files.items() if stored.get(p) != fp}
+            # a refresh that carries no facts compares only the symbols-and-edges half of the fingerprint
+            part = (lambda fp: fp) if rows.facts_provided else (lambda fp: (fp or "").split(":", 1)[0])
+            changed = {p for p, (_, fp) in rows.files.items() if part(stored.get(p)) != part(fp)}
             gone = set(stored) - set(rows.files)
+            facts_by: dict[str, list] = defaultdict(list)
+            for f in rows.facts:
+                facts_by[f.path].append(f)
             syms_by: dict[str, list[SymbolRow]] = defaultdict(list)
             for s in rows.symbols:
                 syms_by[s.path].append(s)
@@ -129,6 +143,7 @@ class SQLiteCodeGraphStore:
                 edges_by[src_path.get(e.src_id, e.src_id.split("::", 1)[0])].append(e)
             for p in sorted(changed | gone):
                 c.execute("DELETE FROM code_edges WHERE src_path = ?", (p,))
+                c.execute("DELETE FROM code_facts WHERE path = ?", (p,))  # a changed file's old facts point at replaced symbols, so they go even when this refresh carries none
                 c.execute("DELETE FROM code_symbols WHERE path = ?", (p,))
                 c.execute("DELETE FROM code_files WHERE path = ?", (p,))
             for p in sorted(changed):
@@ -140,6 +155,8 @@ class SQLiteCodeGraphStore:
                 c.executemany(f"INSERT INTO code_edges (src_path, {_EDGE_COLS}) VALUES (?,?,?,?,?,?,?,?,?,?,?)",  # nosec B608 - only constant column lists and '?' placeholders are formatted in, values are bound
                               [(p, e.src_id, e.dst_id, e.dst_path, e.dst_name, e.kind, e.confidence, e.line, e.col, e.src_name, e.dst_line)
                                for e in edges_by[p]])
+                c.executemany("INSERT INTO code_facts VALUES (?,?,?,?,?,?,?)",
+                              [(f.path, f.kind, f.ordinal, f.line, f.name, f.symbol_id, f.data) for f in facts_by[p]])
             # an unchanged caller's edge keeps the target it was built with (its file fingerprint covers it); only an edge
             # whose target symbol is gone loses its pointer and keeps the file and name it was aimed at
             c.execute("UPDATE code_edges SET dst_id = NULL WHERE dst_id IS NOT NULL AND dst_id NOT IN (SELECT id FROM code_symbols) "
@@ -149,6 +166,10 @@ class SQLiteCodeGraphStore:
             m = {"edges_by_language": json.dumps(by_lang), "schema_version": str(SCHEMA_VERSION), "scanned_at": meta.scanned_at, "head_sha": json.dumps(meta.head_sha),
                  "evidence_version": meta.evidence_version, "call_graph_version": str(meta.call_graph_version),
                  "call_summary": json.dumps(meta.call_summary)}
+            if rows.facts_provided:  # a refresh that did not carry the facts leaves the stored facts, summaries and sections alone
+                m["fact_summaries"] = json.dumps(rows.fact_summaries)
+                c.execute("DELETE FROM code_meta WHERE key LIKE 'section:%'")
+                m.update({f"section:{name}": json.dumps(value) for name, value in rows.whole.items()})
             c.executemany("INSERT OR REPLACE INTO code_meta VALUES (?,?)", list(m.items()))
             n = c.execute("SELECT COUNT(*) FROM code_edges").fetchone()[0]
             c.execute("COMMIT")
@@ -225,6 +246,23 @@ class SQLiteCodeGraphStore:
             v["imported_by"].sort()
         return out
 
+    def calls_matching(self, file: str, symbol: str | None, direction: str) -> list[dict]:
+        """Call edges into ("callers") or out of ("callees") a file, optionally one symbol (qualified name equal, or ending
+        in ".symbol"), as dicts shaped like the call-graph rows the `calls` query reads."""
+        if direction == "callers":
+            path_col, name_col = "dst_path", "dst_name"
+        else:
+            path_col, name_col = "src_path", "src_name"
+        sql = (f"SELECT DISTINCT src_path, src_name, line, dst_path, dst_name, confidence, dst_line FROM code_edges "  # nosec B608
+               f"WHERE kind = 'calls' AND {path_col} = ?")
+        args: list = [file]
+        if symbol:
+            # GLOB, not LIKE: LIKE folds ASCII case and a symbol "parse" must not match "Foo.Parse"
+            sql += f" AND ({name_col} = ? OR {name_col} GLOB ?)"
+            args += [symbol, "*." + "".join(f"[{ch}]" if ch in "*?[" else ch for ch in symbol)]
+        return [{"caller_file": r[0], "caller": r[1], "line": r[2], "callee_file": r[3], "callee": r[4], "confidence": r[5], "callee_line": r[6]}
+                for r in self._conn.execute(sql, args)]
+
     def call_graph_section(self) -> dict | None:
         """The call-graph section as `air.json` stores it (file table and edge rows, in the same order), from every stored
         edge; None when the index holds no call-graph summary (the scan skipped call edges)."""
@@ -248,6 +286,21 @@ class SQLiteCodeGraphStore:
         section["files"], section["edges"] = files, edges
         return section
 
+    def facts_sections(self) -> dict[str, dict]:
+        """The fact-backed scan sections, put back together as the scan wrote them."""
+        from .facts import rebuild_sections
+
+        row = self._conn.execute("SELECT value FROM code_meta WHERE key = 'fact_summaries'").fetchone()
+        summaries = json.loads(row[0]) if row else {}
+        out = rebuild_sections(summaries, list(self._conn.execute("SELECT kind, ordinal, data, path FROM code_facts")))
+        for key, value in self._conn.execute("SELECT key, value FROM code_meta WHERE key LIKE 'section:%'"):
+            out[key[len("section:"):]] = json.loads(value)
+        return out
+
+    def facts_for_symbol(self, symbol_id: str) -> list[dict]:
+        return [{"kind": k, "line": ln, "name": n, "data": json.loads(d)} for k, ln, n, d in self._conn.execute(
+            "SELECT kind, line, name, data FROM code_facts WHERE symbol_id = ? ORDER BY kind, line", (symbol_id,))]
+
     def call_graph_summary(self) -> dict:
         m = self.meta()
         return dict(m.call_summary) if m else {}
@@ -267,4 +320,5 @@ class SQLiteCodeGraphStore:
         q = self._conn.execute
         return {"files": q("SELECT COUNT(*) FROM code_files").fetchone()[0],
                 "symbols": q("SELECT COUNT(*) FROM code_symbols").fetchone()[0],
-                "edges": q("SELECT COUNT(*) FROM code_edges").fetchone()[0]}
+                "edges": q("SELECT COUNT(*) FROM code_edges").fetchone()[0],
+                "facts": q("SELECT COUNT(*) FROM code_facts").fetchone()[0]}

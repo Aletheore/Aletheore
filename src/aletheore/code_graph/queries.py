@@ -110,6 +110,15 @@ def _summary(edges: list[EdgeRow], other: str, limit: int = 20) -> dict:
     return {"total": len(edges), "by_confidence": by, "rows": rows, "left_out": max(0, len(edges) - limit)}
 
 
+def _fact_summary(facts: list[dict], limit: int = 10) -> dict:
+    by: dict[str, int] = {}
+    for f in facts:
+        by[f["kind"]] = by.get(f["kind"], 0) + 1
+    return {"total": len(facts), "by_kind": by,
+            "rows": [{"kind": f["kind"], "line": f["line"], "name": f["name"]} for f in facts[:limit]],
+            "left_out": max(0, len(facts) - limit)}
+
+
 def explain(store: CodeGraphStore, symbol: SymbolRow) -> dict:
     callers = store.edges_to([symbol.id])
     callees = store.edges_from([symbol.id])
@@ -130,7 +139,7 @@ def explain(store: CodeGraphStore, symbol: SymbolRow) -> dict:
     return {"symbol": {"id": symbol.id, "kind": symbol.kind, "path": symbol.path, "start_line": symbol.start_line,
                        "end_line": symbol.end_line, "public": symbol.is_public},
             "callers": _summary(callers, "src_id"), "callees": _summary(callees, "dst_id"), "tests": sorted(tests),
-            "signals": store.file_signals(symbol.path), "note": note}
+            "signals": store.file_signals(symbol.path), "facts": _fact_summary(store.facts_for_symbol(symbol.id)), "note": note}
 
 
 def neighbors(store: CodeGraphStore, symbol_id: str, depth: int, direction: str, limit: int = 200) -> dict:

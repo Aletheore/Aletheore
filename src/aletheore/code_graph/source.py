@@ -35,7 +35,7 @@ def call_edges_for(evidence: dict, repo_path: Path, target_paths: list[str]) -> 
         store.close()
 
 
-def evidence_on_index(evidence: dict, repo_path: Path, calls: bool = False) -> dict:
+def evidence_on_index(evidence: dict, repo_path: Path, calls: bool = False, sections: bool = False) -> dict:
     """The evidence with every module's `imports` and `imported_by` (and the dependency graph's edges) read from the index,
     when the index was written by this very scan. Otherwise the evidence itself, untouched. Commands that walk imports
     call this once and then read the evidence as they always did. With `calls=True` the call-graph section is rebuilt from
@@ -53,6 +53,7 @@ def evidence_on_index(evidence: dict, repo_path: Path, calls: bool = False) -> d
                 return evidence
             graph = store.import_graph()
             call_section = store.call_graph_section() if calls else None
+            fact_sections = store.facts_sections() if sections else {}
     except Exception:  # noqa: BLE001 - an unreadable index means: use the evidence, as before
         return evidence
     finally:
@@ -69,4 +70,37 @@ def evidence_on_index(evidence: dict, repo_path: Path, calls: bool = False) -> d
     repo["dependency_graph"] = dep
     if call_section:
         repo["call_graph"] = call_section
-    return dict(evidence, repository=repo)
+    out = dict(evidence, repository=repo)
+    for name, section in fact_sections.items():
+        top, key = name.split(".")
+        if top == "repository":
+            repo[key] = section
+        else:
+            out[top] = dict(out.get(top) or {}, **{key: section})
+    return out
+
+
+def with_call_graph_on_index(evidence: dict, repo_path: Path) -> dict:
+    """The evidence with its call-graph section rebuilt from the index, when the index was written by this very scan;
+    otherwise the evidence itself, untouched. The lazy half of `evidence_on_index(..., calls=True)`: a reader that already
+    holds the index-built evidence asks for the call graph only when a tool walks calls, so the others skip decoding the
+    edges. Same rules as `evidence_on_index` (same-scan check, kill switch, any read problem means the evidence as is)."""
+    if os.environ.get("ALETHEORE_NO_CODE_GRAPH_READS"):
+        return evidence
+    try:
+        store = SQLiteCodeGraphStore(default_code_graph_path(repo_path), read_only=True)
+    except CodeGraphUnavailable:
+        return evidence
+    try:
+        with store.snapshot():
+            meta = store.meta()
+            if meta is None or not evidence.get("scanned_at") or meta.scanned_at != evidence["scanned_at"]:
+                return evidence
+            call_section = store.call_graph_section()
+    except Exception:  # noqa: BLE001 - an unreadable index means: use the evidence, as before
+        return evidence
+    finally:
+        store.close()
+    if not call_section:
+        return evidence
+    return dict(evidence, repository=dict(evidence.get("repository") or {}, call_graph=call_section))

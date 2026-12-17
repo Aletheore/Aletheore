@@ -145,6 +145,9 @@ ARGUMENT_DESCRIPTIONS: dict[str, dict[str, str]] = {
         "depth": "Caller hops, 1-10.",
         "limit": "Most callers listed, 1-1000.",
     },
+    "aletheore_explain": {
+        "symbol": "Name, FILE:NAME, Class.method, path::name.",
+    },
     "aletheore_runtime_error": {
         "trace": "Stack trace text as printed.",
         "commit": "Commit the crashing code was built from, if known; files changed since it are downgraded.",

@@ -30,11 +30,30 @@ class EdgeRow:
     dst_line: int = 0     # the line the callee is defined at, as the call graph recorded it
 
 
+@dataclass(frozen=True)
+class FactRow:
+    path: str
+    kind: str            # "<section>.<field>", e.g. "repository.error_handling.raise_sites"
+    ordinal: int         # position in the scan's list, so the list can be put back in order
+    line: int
+    name: str
+    symbol_id: str | None  # the function or class the fact sits inside, when there is one
+    data: str            # the item as the scan wrote it, JSON
+
+
 @dataclass
 class CodeGraphRows:
     files: dict[str, tuple[str, str]] = field(default_factory=dict)  # path -> (language, fingerprint)
     symbols: list[SymbolRow] = field(default_factory=list)
     edges: list[EdgeRow] = field(default_factory=list)
+    facts: list[FactRow] = field(default_factory=list)
+    fact_summaries: dict = field(default_factory=dict)
+    whole: dict = field(default_factory=dict)  # section name -> the section as the scan wrote it
+    facts_provided: bool = False  # True when the caller handed over the facts (even none): only then are stored facts replaced
+
+    def __post_init__(self) -> None:
+        if self.facts or self.fact_summaries or self.whole:
+            self.facts_provided = True
 
 
 @dataclass(frozen=True)
