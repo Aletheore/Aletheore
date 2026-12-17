@@ -531,6 +531,18 @@ def test_javascript_import_meta_environment_property_uses_example_setting(tmp_pa
     assert [(call['method'], call['path']) for call in result['calls']] == [('GET', '/api/users')]
 
 
+def test_javascript_environment_alias_and_destructuring_work_with_crlf_line_endings(tmp_path):
+    (tmp_path / '.env.example').write_bytes(b'VITE_API_BASE_URL=https://private.example/api\r\nAPI_ORIGIN=https://service.example/service\r\n')
+    (tmp_path / 'client.ts').write_bytes(
+        b"const env = import.meta.env;\r\nfetch(`${env.VITE_API_BASE_URL}/users/2`);\r\n"
+        b"const { API_ORIGIN: SERVICE_BASE } = process.env;\r\nfetch(`${SERVICE_BASE}/health`);\r\n")
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1), ep('GET', '/service/health', 'api.py', 2),
+    ]})
+    assert {(call['method'], call['path']) for call in result['calls']} == {
+        ('GET', '/api/users/2'), ('GET', '/service/health')}
+
+
 def test_javascript_environment_alias_and_destructuring_use_example_settings(tmp_path):
     (tmp_path / '.env.example').write_text('VITE_API_BASE_URL=https://private.example/api\nAPI_ORIGIN=https://service.example/service\n')
     (tmp_path / 'client.ts').write_text('''import axios from 'axios';

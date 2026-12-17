@@ -337,7 +337,7 @@ def _text_http_calls(source: bytes, rel: str, language: str, constants=None) -> 
                 if language == 'clojure':
                     declaration = rf'''(?im)^[ \t]*\(\s*def\s+{name}'''
                     assignments = list(re.finditer(declaration, text))
-                    literal = re.compile(declaration + r'''\s+(['\"])([^'\"\r\n]+)\1\s*\)[ \t]*$''')
+                    literal = re.compile(declaration + r'''\s+(['\"])([^'\"\r\n]+)\1\s*\)[ \t]*\r?$''')
                 else:
                     declaration = (
                     rf'''(?im)^[ \t]*\(*\s*(?:(?:const|let|var|my|local|final|readonly|static|Dim|def)\s+)?'''
@@ -947,7 +947,7 @@ def _configured_env_name(node, source):
     if access:
         alias, env_name = access.groups()
         declaration = re.compile(
-            rf'(?m)^[ \t]*(?:export\s+)?(?:const|let|var)\s+{re.escape(alias)}\s*=\s*(import\.meta\.env|process\.env)\s*;?[ \t]*$'
+            rf'(?m)^[ \t]*(?:export\s+)?(?:const|let|var)\s+{re.escape(alias)}\s*=\s*(import\.meta\.env|process\.env)\s*;?[ \t]*\r?$'
         )
         assignments = re.findall(r'(?m)^[ \t]*(?:(?:export\s+)?(?:const|let|var)\s+)?'
                                   + re.escape(alias) + r'\s*=', source_text)
@@ -958,7 +958,7 @@ def _configured_env_name(node, source):
     if computed_alias:
         alias, suffix = computed_alias.groups()
         declaration = re.compile(
-            rf'(?m)^[ \t]*(?:export\s+)?(?:const|let|var)\s+{re.escape(alias)}\s*=\s*(import\.meta\.env|process\.env)\s*;?[ \t]*$'
+            rf'(?m)^[ \t]*(?:export\s+)?(?:const|let|var)\s+{re.escape(alias)}\s*=\s*(import\.meta\.env|process\.env)\s*;?[ \t]*\r?$'
         )
         assignments = re.findall(r'(?m)^[ \t]*(?:(?:export\s+)?(?:const|let|var)\s+)?'
                                   + re.escape(alias) + r'\s*=', source_text)
@@ -968,7 +968,7 @@ def _configured_env_name(node, source):
     if re.fullmatch(r'[A-Za-z_$][\w$]*', text):
         matches = []
         destructure = re.compile(
-            r'(?m)^[ \t]*(?:export\s+)?(?:const|let|var)\s*\{([^{}]*)\}\s*=\s*(import\.meta\.env|process\.env)\s*;?[ \t]*$'
+            r'(?m)^[ \t]*(?:export\s+)?(?:const|let|var)\s*\{([^{}]*)\}\s*=\s*(import\.meta\.env|process\.env)\s*;?[ \t]*\r?$'
         )
         for declaration in destructure.finditer(source_text):
             for item in declaration.group(1).split(','):
