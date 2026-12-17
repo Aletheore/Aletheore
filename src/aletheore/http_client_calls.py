@@ -1353,7 +1353,7 @@ def _structured_url_values(text, suffix):
 
             UniqueKeyLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, construct_unique_mapping)
             try:
-                visit(yaml.load(text, Loader=UniqueKeyLoader))
+                visit(yaml.load(text, Loader=UniqueKeyLoader))  # nosec B506 - UniqueKeyLoader subclasses yaml.SafeLoader
             except (yaml.YAMLError, ValueError, TypeError, RecursionError):
                 pass
     elif suffix in {'.ini', '.properties', '.conf'}:

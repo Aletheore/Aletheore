@@ -56,7 +56,7 @@ def ensure_checkout(root: Path, name: str, repo: str, sha: str) -> Path:
                        check=True)  # nosec B603 - validated repository slug, fixed arguments
     subprocess.run([git, '-C', str(path), 'checkout', '-q', '--detach', sha], check=True)  # nosec B603 - fixed git arguments, pinned sha
     actual = subprocess.run([git, '-C', str(path), 'rev-parse', 'HEAD'], check=True, capture_output=True,  # nosec B603 - fixed git arguments
-                            text=True).stdout.strip()
+                            text=True).stdout.strip()  # nosec B603 - fixed git arguments  # nosec B603 - fixed git arguments
     if actual != sha:
         raise SystemExit(f'{name}: checkout {actual} does not match pinned {sha}')
     return path
@@ -80,7 +80,7 @@ def verify_checkout(repo: Path, revision: str, truth: dict, sources: set[str]) -
     for source in sources:
         data = (repo / source).read_bytes()
         header = f'blob {len(data)}\0'.encode()
-        actual_blob = hashlib.sha1(header + data).hexdigest()
+        actual_blob = hashlib.sha1(header + data, usedforsecurity=False).hexdigest()
         if actual_blob != blobs[source]:
             raise SystemExit(f'{repo / source}: content does not match pinned Git blob {blobs[source]}')
 
@@ -182,6 +182,8 @@ def main() -> int:
     args = parser.parse_args()
     entries = corpus_entries()
     overrides = repo_overrides(args.repo, entries)
+    def format_metric(value: float | None) -> str:
+        return f'{value:.3f}' if value is not None else 'n/a'
     results = []
     for name, upstream, sha, truth_path in entries:
         repo = overrides.get(name) or ensure_checkout(Path(args.corpus), name, upstream, sha)
@@ -190,9 +192,10 @@ def main() -> int:
         print(f"{name} @ {sha}")
         if result['reviewed_call_sites']:
             print(f"  call sites: {result['exact_call_sites']}/{result['reviewed_call_sites']} exact; "
-                  f"precision {result['call_precision']:.3f}; recall {result['call_recall']:.3f}")
+                  f"precision {format_metric(result['call_precision'])}; "
+                  f"recall {format_metric(result['call_recall'])}")
             print(f"  route candidate recall: {result['reviewed_calls_with_route_candidate']}/"
-                  f"{result['reviewed_call_sites']} ({result['route_candidate_recall']:.3f}); "
+                  f"{result['reviewed_call_sites']} ({format_metric(result['route_candidate_recall'])}); "
                   f"candidate links: {result['candidate_links']}; extra compatible: "
                   f"{len(result['additional_compatible_candidates'])}")
         else:
@@ -210,8 +213,6 @@ def main() -> int:
     aggregate_precision = total_exact / total_predicted if total_predicted else None
     aggregate_recall = total_exact / total_expected if total_expected else None
     aggregate_route_recall = total_linked / total_expected if total_expected else None
-    def format_metric(value: float | None) -> str:
-        return f'{value:.3f}' if value is not None else 'n/a'
 
     print(f"aggregate: {total_exact}/{total_expected} exact; "
           f"precision {format_metric(aggregate_precision)}; "
