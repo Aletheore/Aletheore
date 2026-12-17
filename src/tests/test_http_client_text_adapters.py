@@ -25,7 +25,7 @@ def test_every_text_route_suffix_has_an_http_client_adapter():
     ('clojure', 'client/get "/api/users"', 'GET'),
     ('lua', 'http.request("/api/users")', 'GET'),
     ('zig', '.fetch(.{ .location = "/api/users" })', 'GET'),
-    ('objc', '[NSURL URLWithString:@"/api/users"]', 'GET'),
+    ('objc', '[[NSURLSession sharedSession] dataTaskWithURL:[NSURL URLWithString:@"/api/users"]];', 'GET'),
     ('pascal', "IdHTTP1.Get('/api/users')", 'GET'),
     ('ada', 'AWS.Client.Post("/api/users")', 'POST'),
     ('vb', 'client.GetAsync("/api/users")', 'GET'),
@@ -52,7 +52,7 @@ def test_route_adapter_language_literal_clients(language, source, method):
     ('erlang', 'Endpoint = "/api/users",\nhttpc:request(get, {Endpoint, []}, [], []).'),
     ('clojure', '(def endpoint "/api/users")\n(client/get endpoint)'),
     ('lua', 'local endpoint = "/api/users"\nhttp.request(endpoint)'),
-    ('objc', 'NSString *endpoint = @"/api/users";\n[NSURL URLWithString:endpoint];'),
+    ('objc', 'NSString *endpoint = @"/api/users";\n[[NSURLSession sharedSession] dataTaskWithURL:[NSURL URLWithString:endpoint]];'),
     ('pascal', 'endpoint := "/api/users";\nIdHTTP1.Get(endpoint);'),
     ('ada', 'Endpoint : constant String := "/api/users";\nAWS.Client.Get(Endpoint);'),
     ('vb', 'Dim endpoint As String = "/api/users"\nclient.GetAsync(endpoint)'),
@@ -66,10 +66,49 @@ def test_route_adapter_resolves_single_assignment_literal_urls(language, source)
     assert calls[0]['path'] == '/api/users'
 
 
+@pytest.mark.parametrize(('language', 'source'), [
+    ('perl', '$ua->get(runtime_endpoint);'),
+    ('crystal', 'HTTP::Client.get(runtime_endpoint)'),
+    ('nim', 'client.get(runtime_endpoint)'),
+    ('julia', 'HTTP.get(runtime_endpoint)'),
+    ('r', 'httr::GET(runtime_endpoint)'),
+    ('haskell', 'get runtime_endpoint'),
+    ('ocaml', 'Client.get runtime_endpoint'),
+    ('erlang', 'httpc:request(get, {RuntimeEndpoint, []}, [], []).'),
+    ('clojure', '(client/get runtime-endpoint)'),
+    ('lua', 'http.request(runtime_endpoint)'),
+    ('zig', '.fetch(.{ .location = runtime_endpoint });'),
+    ('objc', '[[NSURLSession sharedSession] dataTaskWithURL:[NSURL URLWithString:runtime_endpoint]];'),
+    ('pascal', 'IdHTTP1.Get(runtime_endpoint)'),
+    ('ada', 'AWS.Client.Get(Runtime_Endpoint)'),
+    ('vb', 'client.GetAsync(runtime_endpoint)'),
+    ('prolog', 'http_post(RuntimeEndpoint, Data, Reply, []).'),
+])
+def test_route_adapters_preserve_dynamic_targets_as_unresolved(language, source):
+    calls = _text_http_calls(source.encode(), 'client.src', language)
+
+    assert len(calls) == 1
+    assert calls[0]['reason'] == 'dynamic or unsupported URL'
+
+
 def test_route_adapter_leaves_reassigned_url_variables_unresolved():
     source = 'endpoint = "/api/users"\nendpoint = read_config()\nclient.get(endpoint)'
 
-    assert _text_http_calls(source.encode(), 'client.src', 'crystal') == []
+    calls = _text_http_calls(source.encode(), 'client.src', 'crystal')
+    assert len(calls) == 1
+    assert calls[0]['reason'] == 'dynamic or unsupported URL'
+
+
+def test_map_http_clients_reports_dynamic_text_adapter_targets(tmp_path):
+    from aletheore.http_client_calls import map_http_clients
+    (tmp_path / 'client.nim').write_text('client.get(runtime_endpoint)\n')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        {'method': 'GET', 'path': '/api/users', 'file': 'api.py', 'line': 1},
+    ]})
+
+    assert result['calls'] == []
+    assert len(result['coverage']['unresolved_calls']) == 1
+    assert result['coverage']['unresolved_calls'][0]['reason'] == 'dynamic or unsupported URL'
 
 
 def test_route_adapter_uses_unique_repository_url_constant_across_languages(tmp_path):

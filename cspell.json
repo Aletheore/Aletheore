@@ -383,6 +383,10 @@
     "vitali",
     "ktor",
     "urljoin",
-    "reqwest"
+    "reqwest",
+    "gothinkster",
+    "PYTHONPATH",
+    "ofetch",
+    "Nyholm"
   ]
 }
