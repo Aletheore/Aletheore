@@ -3680,8 +3680,10 @@ def impact(
     from aletheore.change_impact import ImpactError, change_impact
     from aletheore.diff_symbols import DiffError, git_changes
 
+    from aletheore.code_graph.source import evidence_on_index
+
     repo = Path(_resolve_path(".", path_option)).resolve()
-    evidence = _load_evidence_or_exit(repo)
+    evidence = evidence_on_index(_load_evidence_or_exit(repo), repo, calls=True)  # calls from the code graph index when it is from this scan
     try:
         if base is not None and not diff:
             raise ImpactError("--base only applies with --diff")
@@ -3861,7 +3863,7 @@ def tests_for(
     from aletheore.code_graph.source import evidence_on_index
 
     repo = Path(_resolve_path(path, path_option)).resolve()
-    evidence = evidence_on_index(_load_evidence_or_exit(repo), repo)  # imports from the code graph index when it is from this scan
+    evidence = evidence_on_index(_load_evidence_or_exit(repo), repo, calls=True)  # imports and calls from the code graph index when it is from this scan
     try:
         depth = DEFAULT_CALL_DEPTH if call_depth is None else call_depth
         if depth < 1:

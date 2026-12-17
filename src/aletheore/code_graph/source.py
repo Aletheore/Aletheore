@@ -35,10 +35,11 @@ def call_edges_for(evidence: dict, repo_path: Path, target_paths: list[str]) -> 
         store.close()
 
 
-def evidence_on_index(evidence: dict, repo_path: Path) -> dict:
+def evidence_on_index(evidence: dict, repo_path: Path, calls: bool = False) -> dict:
     """The evidence with every module's `imports` and `imported_by` (and the dependency graph's edges) read from the index,
     when the index was written by this very scan. Otherwise the evidence itself, untouched. Commands that walk imports
-    call this once and then read the evidence as they always did."""
+    call this once and then read the evidence as they always did. With `calls=True` the call-graph section is rebuilt from
+    the index too (every edge, in the evidence's order); it costs decoding the edges, so only commands that walk calls ask."""
     if os.environ.get("ALETHEORE_NO_CODE_GRAPH_READS"):
         return evidence
     try:
@@ -51,6 +52,7 @@ def evidence_on_index(evidence: dict, repo_path: Path) -> dict:
             if meta is None or not evidence.get("scanned_at") or meta.scanned_at != evidence["scanned_at"]:
                 return evidence
             graph = store.import_graph()
+            call_section = store.call_graph_section() if calls else None
     except Exception:  # noqa: BLE001 - an unreadable index means: use the evidence, as before
         return evidence
     finally:
@@ -65,4 +67,6 @@ def evidence_on_index(evidence: dict, repo_path: Path) -> dict:
     if dep:
         dep["edges"] = [[m["path"], t] for m in modules for t in m["imports"]]
     repo["dependency_graph"] = dep
+    if call_section:
+        repo["call_graph"] = call_section
     return dict(evidence, repository=repo)

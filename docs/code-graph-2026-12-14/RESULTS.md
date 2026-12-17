@@ -58,3 +58,13 @@ the full `dependents` and `tests-for` answers are identical when read through th
 | --- | --- | --- | --- | --- |
 | FastAPI | identical | identical | 30 of 30 | 30 of 30 |
 | ERPNext | identical | identical | 30 of 30 | 30 of 30 |
+
+## Call edges for `impact` and `tests-for` from the index (step 3)
+
+`gate_calls.py`: the call-graph section rebuilt from the index (file table and edge rows, in order) equals `air.json`'s,
+and `change_impact` (22 targets: files and FILE:SYMBOL) and `tests-for` (15 files) give identical answers.
+
+| Repo | Edges | Section | `impact` | `tests-for` |
+| --- | --- | --- | --- | --- |
+| FastAPI | 7,537 | identical | 22 of 22 | 15 of 15 |
+| ERPNext | 53,572 | identical | 22 of 22 | 15 of 15 |
