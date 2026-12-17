@@ -30,6 +30,21 @@ def test_grpc_same_method_across_services_stays_ambiguous(tmp_path):
     assert all(match['ambiguous'] for match in result['grpc_matches'])
 
 
+def test_grpc_unique_method_without_generated_service_type_keeps_identity_unestablished(tmp_path):
+    proto = 'service Catalog { rpc Lookup (Request) returns (Response); }\n'
+    endpoints = {'checked': True, 'endpoints': extract_proto_rpc_operations(proto, 'catalog.proto')}
+    (tmp_path / 'client.go').write_text('''import "google.golang.org/grpc"
+func call(client *Client) { client.Lookup(ctx, request) }
+''')
+
+    result = map_grpc_clients(tmp_path, endpoints)
+
+    assert len(result['grpc_matches']) == 1
+    assert result['grpc_matches'][0]['ambiguous'] is True
+    assert result['grpc_matches'][0]['service_identity'] == 'not-established'
+    assert result['grpc_matches'][0]['confidence'] == 'inferred'
+
+
 def test_grpc_generated_receiver_type_narrows_same_method_contract_candidates(tmp_path):
     proto = 'service First { rpc Lookup (Request) returns (Response); }\nservice Second { rpc Lookup (Request) returns (Response); }\n'
     endpoints = {'checked': True, 'endpoints': extract_proto_rpc_operations(proto, 'services.proto')}

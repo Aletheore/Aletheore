@@ -194,11 +194,12 @@ syntax-aware extraction; additional route-supported suffixes use conservative pa
 single-assignment literal URL aliases where the language syntax is covered. Dynamic or reassigned identifier targets in
 these adapters remain visible as unresolved evidence rather than disappearing. JavaScript/TypeScript `ofetch` imports
 and `.create({ baseURL })` instances resolve their URL and method options; imported `node-fetch`, `cross-fetch`,
-`isomorphic-fetch`, and `undici` fetch aliases use the standard fetch URL/method shape. JavaScript, TypeScript, and Python clients
+`isomorphic-fetch`, and `undici` fetch aliases use the standard fetch URL/method shape; Wretch fluent `get`/`post`/`put`/`patch`/`delete`/`head`/`options` calls resolve literal factory and `.url(...)` targets, with dynamic targets left unresolved. JavaScript, TypeScript, and Python clients
 also resolve named imports of repository-local literal URL constants. A unique repository-wide URL-like constant can be
 resolved by name across supported source families, and common environment URL reads can resolve from checked-in example
 dotenv files, including JavaScript/TypeScript `import.meta.env` properties and computed keys whose local string binding is
-unique. Unique URL-like scalar settings from repository-local JSON, YAML, TOML, INI, properties and `.conf` files
+unique, aliased environment objects, and directly destructured environment keys. Unique URL-like scalar settings from
+repository-local JSON, YAML, TOML, INI, properties and `.conf` files
 can also resolve when source code reads the setting by key. Conflicting values remain unresolved. These remain inferred
 because import, scope, and runtime configuration binding are not established; live environment files are not read, and
 URL origins are discarded. Unique URL-named constants composed only of string literals and other known constants now
@@ -247,6 +248,26 @@ service and RPC names; Swift clients bind service-scoped generated clients when 
 use fully qualified protobuf namespaces, and Ruby clients use package-derived generated
 modules for duplicate service names; PHP clients use generated service namespaces from `php_namespace`. JavaScript `new URL`
 and Python `urljoin` follow their standard base/path resolution semantics;
+gRPC method-only matches stay ambiguous even when only one local or remote contract shares the method; recognized
+generated receiver types narrow candidates but still do not establish runtime service identity.
+Java `HttpURLConnection` calls are also matched when a local `URL` and request method are statically visible; dynamic
+URLs and methods remain unresolved, and multiple response reads from one connection count as one call.
+Jakarta and Javax REST client `Client.target(...).request().<verb>()` calls use the target's static URL and HTTP verb;
+dynamic targets remain unresolved.
+Java MicroProfile REST Client interfaces marked with `@RegisterRestClient` resolve JAX-RS `@Path` prefixes and `@GET`/`@POST`/`@PUT`/`@DELETE` methods; runtime base-URI configuration and dynamic paths remain unresolved.
+Apache HttpComponents `URIBuilder` chains resolve literal `setPath` and `setPathSegments` values inside request
+constructors; computed paths remain unresolved.
+Kotlin Retrofit API interfaces resolve imported verb annotations and `@HTTP` method/path declarations; `@Url`
+parameters and other runtime URL values remain unresolved.
+Go's HashiCorp `go-retryablehttp` package calls and typed `Client` verb methods are recognized alongside `net/http`,
+Resty and fasthttp; dynamic targets remain unresolved.
+Rust Hyper clients resolve imported `Client::get` calls and `Client::request` calls backed by a local `Request::builder`
+with static method and URI; dynamic request targets remain unresolved.
+C# `HttpWebRequest` calls are matched when the `WebRequest.Create` URL and optional `Method` assignment are statically
+visible; response and request-stream reads from one request count as one call, while dynamic URLs or methods remain
+unresolved.
+C# `UriBuilder` initializers and earlier local `Path` assignments compose with `Uri` consumers when the path is static;
+runtime-computed paths remain unresolved.
 Java `URI.resolve`, .NET `Uri` constructors, Go `url.JoinPath`, and Rust `Url::join` are also resolved, and
 Ktor builder bases compose with appended path segments. Configured PHP URL concatenation is resolved from checked-in
 example settings. Ktor `defaultRequest` URL bases also compose with relative client paths when resolved from a unique
@@ -264,8 +285,20 @@ the method and URI are static; dynamic request objects remain unresolved. Go Res
 when the base is statically resolvable; dynamic bases and paths remain unresolved. Only normalized paths are retained and absolute origins are discarded. Source-embedded GraphQL fragments,
 including `graphql-tag` template documents composed with `${Fragment}` expressions, join standalone documents in the
 uniqueness index, so duplicate names remain unresolved.
+Laravel's imported `Illuminate\Support\Facades\Http` facade supports direct verb calls and chained `baseUrl(...)->get(...)`
+requests, including aliases; dynamic bases remain visible as unresolved evidence.
 
 Python `urllib.request.Request` objects retain their explicit method when passed to aliased or direct `urlopen` calls.
+Python `urllib3` module aliases and imported `PoolManager`/`ProxyManager` constructors resolve their `request(method, url)` calls; runtime-generated pools or URLs stay outside static matching.
+Objective-C AFNetworking `AFHTTPSessionManager` and `AFHTTPRequestOperationManager` verb calls retain literal methods and paths; dynamic URLs remain unresolved evidence and origins are discarded.
+R `httr2` request pipelines resolve literal URLs and statically chained `req_method` values through `req_perform`; computed URL arguments remain unresolved.
+Clojure `clj-http`, Hato, and Aleph qualified verb calls resolve literal URLs through the text adapter, with origins discarded.
+Perl LWP::UserAgent, HTTP::Tiny, and Mojo::UserAgent constructor-to-verb chains resolve static URLs; dynamic targets remain unresolved.
+Lua OpenResty `resty.http` clients resolve `request_uri` URLs and literal `method` options only after a matching module/client binding; computed targets remain unresolved.
+All 16 text-adapted language families (Perl, Crystal, Nim, Julia, R, Haskell, OCaml, Erlang, Clojure, Lua, Zig, Objective-C, Pascal, Ada, Visual Basic, and Prolog) resolve recognized unique environment accessor aliases from checked-in example files; conflicting or runtime-only values remain unresolved.
+Tree-sitter HTTP client adapters also resolve checked-in environment URL values through recognized accessors in JavaScript, TypeScript, Python, Go, Ruby, Rust, PHP, C#, Java, Kotlin, Swift, C, and C++.
+Text client adapters statically compose checked-in environment bases with literal suffixes using each tested language's common string operators or builder form; computed parts and ambiguous settings stay unresolved.
+Direct nested environment expressions are also resolved for common R `paste0`, Perl concatenation, Lua concatenation, and Clojure `str` request arguments; unknown expression terms remain unresolved.
 Same-file helpers and directly imported same-repository Python helpers with one direct `requests` or `httpx` call resolve
 literal or statically resolved positional URLs at their call sites, including typed positional parameters and imported
 aliases; keyword-only parameters and runtime-computed values remain unresolved. Exported JavaScript/TypeScript helpers
