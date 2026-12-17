@@ -392,6 +392,12 @@
     "retryablehttp",
     "AFHTTP",
     "httr",
-    "Hato"
+    "Hato",
+    "drashland",
+    "vaibhavmule",
+    "akamanocha",
+    "nodeexpress",
+    "scalaj",
+    "sttp"
   ]
 }

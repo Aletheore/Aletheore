@@ -1,6 +1,6 @@
 # Intelligence expansion: what is possible for Aletheore
 
-Date: 2026-12-14. Originally a feasibility note; implementation status updated 2026-12-15. Source: a pasted idea list (five gaps, about 50 upstream repos).
+Date: 2026-12-14. Originally a feasibility note; implementation status updated through 2026-12-16. Source: a pasted idea list (five gaps, about 50 upstream repos).
 
 ## How this was produced, and what is not verified
 
@@ -189,7 +189,8 @@ been implemented on `research/intelligence-expansion`; none remains queued as a 
 | Configuration and infrastructure | Static environment reads and deployment declarations, name joins, Terraform resource references, and local opt-in infrastructure policy findings. | Effective runtime values, credentials and cloud state are not resolved. |
 | Intent and language wiring | Blame-grounded symbol intent with ADR and issue/PR references; Kotlin Koin/Hilt and Swift property-wrapper dependency resolution improvements. | Commit text and declarations are evidence, not proof that a workaround remains necessary or a dependency is exercised at runtime. |
 
-HTTP client coverage is kept in parity with every source suffix supported by route extraction. Tree-sitter families use
+HTTP client coverage is kept in parity with every source suffix supported by route extraction, including Dart, Elixir,
+and Scala adapters. Tree-sitter families use
 syntax-aware extraction; additional route-supported suffixes use conservative pattern adapters and resolve direct
 single-assignment literal URL aliases where the language syntax is covered. Dynamic or reassigned identifier targets in
 these adapters remain visible as unresolved evidence rather than disappearing. JavaScript/TypeScript `ofetch` imports
@@ -203,12 +204,35 @@ repository-local JSON, YAML, TOML, INI, properties and `.conf` files
 can also resolve when source code reads the setting by key. Conflicting values remain unresolved. These remain inferred
 because import, scope, and runtime configuration binding are not established; live environment files are not read, and
 URL origins are discarded. Unique URL-named constants composed only of string literals and other known constants now
-resolve through local module imports; duplicate declarations and computed runtime expressions remain unresolved. Known
+resolve through local module imports; duplicate declarations and computed runtime expressions remain unresolved.
+
+Dart clients are now recognized through import-bound `package:http` calls, locally constructed Dio clients, and
+`dart:io` `HttpClient.getUrl`/`openUrl` calls. Literal URI paths and simple interpolated path components are retained;
+unbound `.get()` lookalikes and unsupported runtime URL expressions are not matched. This is a text adapter because
+the route scanner supports Dart files without a bundled Dart grammar.
+Dart `Platform.environment['KEY']` reads compose with request paths only when a unique matching value appears in a
+checked-in example environment file; unknown or conflicting keys remain unresolved, and absolute origins are discarded.
+Dio client paths also compose with a statically resolved `BaseOptions(baseUrl: ...)` value or the latest preceding
+`dio.options.baseUrl` assignment. A dynamic base remains unresolved at each affected request site.
+Elixir `.ex` and `.exs` files now recognize direct Req, HTTPoison and Tesla verb calls plus Req/Tesla keyword-style
+requests, including explicit `alias` bindings and anchored interpolated paths. Runtime-only URLs remain unresolved.
+Scala `.scala` files now use a bounded text adapter for executed scalaj-http and sttp requests; sttp request
+definitions are included only when followed by `.send(...)`. Play WS calls require a locally typed `WSClient` receiver,
+and Akka HTTP requests are linked only when an inline `HttpRequest` is passed to `singleRequest`. The suffix parity
+regression includes source files without a bundled grammar as well as tree-sitter language suffixes.
 bases are composed through common interpolated URL strings in Python, Ruby, Swift,
 Kotlin and C#; JavaScript `new URL(path, base)` and Python `urljoin(base, path)` are also resolved. Common property
 accessors such as `getProperty`, `getString` and `GetValue` resolve by key. Unknown interpolation expressions are
 retained only as path parameters. Java's JDK `HttpRequest` builders and Ktor request lambdas retain their statically
 declared methods and paths as candidates.
+Python HTTPX `Client` and `AsyncClient` calls through parameters annotated with an imported HTTPX client type are
+recognized; untyped `client.get(...)` calls remain lower-confidence candidates with binding uncertainty stated.
+Go `fmt.Sprintf` URL formats and literal-plus-dynamic URL concatenations retain the literal route structure and mark
+dynamic segments as inferred parameters. Table-driven `http.NewRequest` calls expand over literal method and URL fields
+in a local anonymous-struct slice; computed rows and nonliteral method or URL values remain unresolved.
+Across every tree-sitter client language family, literal string concatenation with request data likewise keeps the
+statically anchored path and marks unknown values as inferred parameters; dynamic values containing slashes can still
+change the runtime route, so these are candidates rather than proven matches.
 Explicit Java static imports and Kotlin aliased imports can resolve package-qualified URL constants across files,
 including when multiple packages define the same constant name. Unimported duplicate constants stay unresolved.
 Go package imports also resolve local module constants by import path, including nested modules; conflicting package values
@@ -231,10 +255,12 @@ bases leave relative calls unresolved. Dynamic call-site URLs remain visible as 
 The supported-language suffix parity is enforced by `test_every_text_route_suffix_has_an_http_client_adapter`, with
 per-language literal and single-assignment adapter fixtures. Library recognition remains pattern-based; custom wrappers,
 arbitrary source execution and runtime service identity cannot be established from source alone.
+FastAPI routes with explicit names are preserved as route evidence so a unique `app.url_path_for("name")` client target can
+resolve to its declared path. Duplicate names or multiple mounted paths remain unresolved rather than selecting one.
 Focused checks cover all adapters, AsyncAPI 2.x/3.x extraction and local references, contract-to-code matching, cross-repo
 HTTP, WebSocket, gRPC, GraphQL and event candidates, catalog edges, ambiguity and AIR schema compatibility. The main
-remaining accuracy limits are scoped/configuration-driven URL resolution, framework-specific library recall, and lack of a
-representative real-repository precision/recall benchmark. Cross-repository freshness is reported when current scan states
+remaining accuracy limits are scoped/configuration-driven URL resolution, framework-specific library recall, and the small
+size of the real-repository precision/recall sample. The default HTTP client query also emits bounded, inferred method-mismatch and near-path route candidates for unmatched calls; these remain hints because framework behavior, route ownership, and cross-service identity are not proved. Cross-repository freshness is reported when current scan states
 are supplied; stale or incomplete inputs still limit the graph. A full default repository scan could not be run in this
 checkout because `tree_sitter_hcl` is unavailable; no complete-suite result is claimed. These limitations are surfaced as
 evidence boundaries rather than presented as proven absence.
@@ -250,11 +276,16 @@ modules for duplicate service names; PHP clients use generated service namespace
 and Python `urljoin` follow their standard base/path resolution semantics;
 gRPC method-only matches stay ambiguous even when only one local or remote contract shares the method; recognized
 generated receiver types narrow candidates but still do not establish runtime service identity.
+Each gRPC call and contract candidate exposes `service_identity`: method-only evidence is `not-established`, while a
+recognized generated receiver type is labeled only as a candidate. A cross-language regression matrix checks that
+method names alone never bind to a service.
+Micronaut declarative Java interfaces marked with `@Client` resolve literal client prefixes or absolute bases and `@Get`/`@Post`/`@Put`/`@Patch`/`@Delete` methods; a unique checked-in `micronaut.http.services.<id>.url` or same-path `urls` list also resolves service ids, while runtime discovery and conflicting path prefixes remain unresolved.
 Java `HttpURLConnection` calls are also matched when a local `URL` and request method are statically visible; dynamic
 URLs and methods remain unresolved, and multiple response reads from one connection count as one call.
 Jakarta and Javax REST client `Client.target(...).request().<verb>()` calls use the target's static URL and HTTP verb;
 dynamic targets remain unresolved.
-Java MicroProfile REST Client interfaces marked with `@RegisterRestClient` resolve JAX-RS `@Path` prefixes and `@GET`/`@POST`/`@PUT`/`@DELETE` methods; runtime base-URI configuration and dynamic paths remain unresolved.
+Java MicroProfile REST Client interfaces marked with `@RegisterRestClient` resolve JAX-RS `@Path` prefixes and `@GET`/`@POST`/`@PUT`/`@DELETE` methods; unique checked-in `configKey/mp-rest/uri` or `/url` settings compose into paths (`uri` takes precedence), while runtime-only configuration and dynamic paths remain unresolved.
+Spring Cloud OpenFeign `url` placeholders resolve through unique checked-in properties or literal defaults; missing runtime-only and conflicting values stay unresolved.
 Apache HttpComponents `URIBuilder` chains resolve literal `setPath` and `setPathSegments` values inside request
 constructors; computed paths remain unresolved.
 Kotlin Retrofit API interfaces resolve imported verb annotations and `@HTTP` method/path declarations; `@Url`
@@ -272,7 +303,7 @@ Java `URI.resolve`, .NET `Uri` constructors, Go `url.JoinPath`, and Rust `Url::j
 Ktor builder bases compose with appended path segments. Configured PHP URL concatenation is resolved from checked-in
 example settings. Ktor `defaultRequest` URL bases also compose with relative client paths when resolved from a unique
 checked-in URL setting; runtime-only bases remain unresolved. Python `requests`/`httpx`/`aiohttp` client `base_url`
-arguments resolve through the same checked-in settings map as call-site URLs. Ruby Faraday instances compose a
+arguments resolve through the same checked-in settings map as call-site URLs. Ruby HTTPX direct `HTTPX.<verb>` and `HTTPX.request(method, url)` calls are recognized only when the file requires the gem; configured runtime bases remain unresolved. Ruby Faraday instances compose a
 statically resolved `url:` base with relative calls; runtime-only bases remain unresolved. JavaScript/TypeScript `ky.create({ prefixUrl })` and
 `got.extend({ prefixUrl })` instances compose statically resolved prefixes with relative calls; spreads, computed keys,
 and runtime-only prefixes stay unresolved. `superagent.agent()` instances retain direct request calls with the same
@@ -284,20 +315,29 @@ unresolved. Typed PSR-18 clients match direct Guzzle, Nyholm, Laminas or Slim PS
 the method and URI are static; dynamic request objects remain unresolved. Go Resty `SetBaseURL` settings compose with relative calls
 when the base is statically resolvable; dynamic bases and paths remain unresolved. Only normalized paths are retained and absolute origins are discarded. Source-embedded GraphQL fragments,
 including `graphql-tag` template documents composed with `${Fragment}` expressions, join standalone documents in the
-uniqueness index, so duplicate names remain unresolved.
+uniqueness index. Named local JavaScript/TypeScript imports now scope fragment definitions to their defining module,
+so they can disambiguate duplicate fragment names elsewhere in the repository, including named imports of standalone
+`.graphql` documents and default imports when a standalone file contains exactly one fragment. Local named, default,
+and wildcard ES module re-exports are followed within the repository under a bounded traversal; cycles, path escapes,
+and conflicting exported definitions remain unresolved. Remote and dynamic module references are not followed.
 Laravel's imported `Illuminate\Support\Facades\Http` facade supports direct verb calls and chained `baseUrl(...)->get(...)`
 requests, including aliases; dynamic bases remain visible as unresolved evidence.
 
 Python `urllib.request.Request` objects retain their explicit method when passed to aliased or direct `urlopen` calls.
 Python `urllib3` module aliases and imported `PoolManager`/`ProxyManager` constructors resolve their `request(method, url)` calls; runtime-generated pools or URLs stay outside static matching.
-Objective-C AFNetworking `AFHTTPSessionManager` and `AFHTTPRequestOperationManager` verb calls retain literal methods and paths; dynamic URLs remain unresolved evidence and origins are discarded.
+Objective-C AFNetworking `AFHTTPSessionManager` and `AFHTTPRequestOperationManager` verb calls retain literal methods and paths; dynamic URL components are represented as inferred path parameters when a static path anchor remains, and origins are discarded.
 R `httr2` request pipelines resolve literal URLs and statically chained `req_method` values through `req_perform`; computed URL arguments remain unresolved.
 Clojure `clj-http`, Hato, and Aleph qualified verb calls resolve literal URLs through the text adapter, with origins discarded.
-Perl LWP::UserAgent, HTTP::Tiny, and Mojo::UserAgent constructor-to-verb chains resolve static URLs; dynamic targets remain unresolved.
+Perl LWP::UserAgent, HTTP::Tiny, and Mojo::UserAgent constructor-to-verb chains resolve static URLs and statically anchored concatenations; unknown components remain inferred path parameters.
 Lua OpenResty `resty.http` clients resolve `request_uri` URLs and literal `method` options only after a matching module/client binding; computed targets remain unresolved.
 All 16 text-adapted language families (Perl, Crystal, Nim, Julia, R, Haskell, OCaml, Erlang, Clojure, Lua, Zig, Objective-C, Pascal, Ada, Visual Basic, and Prolog) resolve recognized unique environment accessor aliases from checked-in example files; conflicting or runtime-only values remain unresolved.
 Tree-sitter HTTP client adapters also resolve checked-in environment URL values through recognized accessors in JavaScript, TypeScript, Python, Go, Ruby, Rust, PHP, C#, Java, Kotlin, Swift, C, and C++.
-Text client adapters statically compose checked-in environment bases with literal suffixes using each tested language's common string operators or builder form; computed parts and ambiguous settings stay unresolved.
+The Prolog adapter recognizes SWI-Prolog `http_open/3` as a GET alongside `http_get/3` and `http_post/4`.
+All 16 text-adapted language families preserve statically anchored path segments through both direct URL expressions and single-assignment aliases, using representative language-specific interpolation, formatting, builder, or concatenation forms. Dynamic components become inferred path parameters and remain candidates because they can contain slashes at runtime. Separate 16-language matrices cover both forms. Unsupported expressions, unanchored dynamic bases, and ambiguous settings remain unresolved.
+Haskell `http-client` requests are reported only when a `parseRequest` value reaches an execution function such as `httpLBS`, `httpNoBody`, or `withResponse`, or is executed inline with `=<<`; request construction by itself is not treated as network traffic. Method prefixes supported by `parseRequest` are retained.
+Visual Basic's `HttpClient` adapter also recognizes typed JSON/XML extension requests (`GetFromJsonAsync`, `PostAsJsonAsync`, `PutAsJsonAsync`, and `PatchAsJsonAsync`) and the string, byte-array, and stream GET variants, preserving the HTTP verb from the method name.
+Text client adapters also statically compose checked-in environment bases with literal suffixes using each tested language's common string operators or builder form; ambiguous settings stay unresolved.
+HTML form actions and links support common server and client template placeholders as inferred path parameters when a static route prefix remains; unsupported and unanchored templates remain visible as unresolved calls.
 Direct nested environment expressions are also resolved for common R `paste0`, Perl concatenation, Lua concatenation, and Clojure `str` request arguments; unknown expression terms remain unresolved.
 Same-file helpers and directly imported same-repository Python helpers with one direct `requests` or `httpx` call resolve
 literal or statically resolved positional URLs at their call sites, including typed positional parameters and imported
@@ -318,10 +358,14 @@ extension methods. Imported C# static helpers that forward a URL to a typed `Htt
 site; dynamic values remain unresolved. These are static candidates: arbitrary wrapper chains and runtime URL or
 service identity still require evidence the source does not provide.
 
-The pinned RealWorld frontend client baseline is in `benchmarks/http-client-route/`. Its 22 manually reviewed HTTP call
-sites currently extract exactly (22/22 precision and recall) and each receives at least one contract candidate; 2 extra
-compatible route candidates are retained for the feed and parameterized article routes. This is a single JavaScript
-client, not a representative estimate across languages or frameworks.
+The pinned repository sample is in `benchmarks/http-client-route/`. It covers 128 manually reviewed request sites across
+seven projects and six language families (JavaScript, TypeScript, Python, Go, Java, and C++): 121/121 statically
+resolvable calls are exact, weighted precision and recall are 1.000, and all 121 have a route candidate. Ten additional
+compatible candidates are retained in the reviewed route sets. A table-driven Go call expands to 20 literal method/path
+variants from its local test table. Seven MinIO cpp-httplib request sites are recognized through smart-pointer/reference
+aliases and retained as unresolved because their paths are runtime-computed (7/7 unresolved-evidence recall). This is
+still a small selected sample, not a representative estimate across all 30 language families or client frameworks; it
+does not measure server-route extraction completeness, and in-process test calls do not prove cross-service identity.
 
 ## Evidence model (agree with the paste, extend what exists)
 

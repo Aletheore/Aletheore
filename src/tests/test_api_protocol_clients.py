@@ -1,3 +1,5 @@
+import pytest
+
 from aletheore.api_protocol_clients import map_grpc_clients
 from aletheore.api_protocols import extract_proto_rpc_operations
 from aletheore.api_protocols import extract_graphql_operations
@@ -43,6 +45,38 @@ func call(client *Client) { client.Lookup(ctx, request) }
     assert result['grpc_matches'][0]['ambiguous'] is True
     assert result['grpc_matches'][0]['service_identity'] == 'not-established'
     assert result['grpc_matches'][0]['confidence'] == 'inferred'
+
+
+@pytest.mark.parametrize(('suffix', 'source'), [
+    ('.py', 'import grpc\nclient.Lookup(request)\n'),
+    ('.js', "const grpc = require('grpc');\nclient.Lookup(request);\n"),
+    ('.ts', "import { Client } from 'grpc';\nclient.Lookup(request);\n"),
+    ('.go', 'import "google.golang.org/grpc"\nclient.Lookup(ctx, request)\n'),
+    ('.java', 'import io.grpc.Channel;\nclient.Lookup(request);\n'),
+    ('.kt', 'import io.grpc.Channel\nclient.Lookup(request)\n'),
+    ('.rs', 'use tonic::Request;\nclient.Lookup(request);\n'),
+    ('.rb', "require 'grpc'\nclient.Lookup(request)\n"),
+    ('.cs', 'using Grpc.Core;\nclient.LookupAsync(request);\n'),
+    ('.swift', 'import GRPC\nclient.Lookup(request)\n'),
+    ('.cpp', '#include <grpcpp/grpcpp.h>\nclient->Lookup(request);\n'),
+    ('.dart', "import 'package:grpc/grpc.dart';\nclient.Lookup(request);\n"),
+])
+def test_grpc_method_only_candidates_never_establish_service_identity(tmp_path, suffix, source):
+    (tmp_path / ('client' + suffix)).write_text(source)
+    endpoints = {'checked': True, 'endpoints': [
+        {'protocol': 'rpc', 'framework': 'protobuf', 'method': 'RPC',
+         'handler': 'first.v1.Users.Lookup', 'operationId': 'first.v1.Users.Lookup',
+         'service': 'first.v1.Users', 'file': 'first.proto', 'line': 1},
+        {'protocol': 'rpc', 'framework': 'protobuf', 'method': 'RPC',
+         'handler': 'second.v1.Users.Lookup', 'operationId': 'second.v1.Users.Lookup',
+         'service': 'second.v1.Users', 'file': 'second.proto', 'line': 1},
+    ]}
+    result = map_grpc_clients(tmp_path, endpoints)
+    assert len(result['grpc_calls']) == 1
+    assert result['grpc_calls'][0]['service_identity'] == 'not-established'
+    assert len(result['grpc_matches']) == 2
+    assert all(match['ambiguous'] is True for match in result['grpc_matches'])
+    assert all(match['service_identity'] == 'not-established' for match in result['grpc_matches'])
 
 
 def test_grpc_generated_receiver_type_narrows_same_method_contract_candidates(tmp_path):
@@ -473,6 +507,105 @@ export const UserFields = gql`fragment UserFields on Query { user account }`;
         ('client.ts', 'user', 'QUERY'), ('client.ts', 'account', 'QUERY'),
     }
     assert {match['field'] for match in result['graphql_matches']} == {'user', 'account'}
+
+
+def test_graphql_named_source_import_disambiguates_duplicate_fragment_names(tmp_path):
+    (tmp_path / 'queries').mkdir()
+    (tmp_path / 'fragments').mkdir()
+    (tmp_path / 'queries' / 'client.ts').write_text('''import { UserFields as UserSelection } from '../fragments/user';
+const query = gql`query LoadUser { ...UserSelection }`;
+''')
+    (tmp_path / 'fragments' / 'user.ts').write_text('''export const UserFields = gql`fragment UserFields on Query { user }`;
+''')
+    (tmp_path / 'fragments' / 'account.ts').write_text('''export const UserFields = gql`fragment UserFields on Query { account }`;
+''')
+    (tmp_path / 'unbound.graphql').write_text('query Unbound { ...UserFields }')
+    result = map_graphql_clients(tmp_path, {'checked': True, 'endpoints': [
+        {'protocol': 'graphql', 'framework': 'graphql_schema', 'method': 'QUERY',
+         'handler': 'Query.user', 'file': 'schema.graphql', 'line': 1},
+        {'protocol': 'graphql', 'framework': 'graphql_schema', 'method': 'QUERY',
+         'handler': 'Query.account', 'file': 'schema.graphql', 'line': 2},
+    ]})
+    assert [(call['file'], call['field']) for call in result['graphql_calls']] == [
+        ('queries/client.ts', 'user')]
+    assert [(match['call_file'], match['field']) for match in result['graphql_matches']] == [
+        ('queries/client.ts', 'user')]
+    assert result['graphql_coverage']['unresolved_imports'] == [
+        {'file': 'unbound.graphql', 'reference': 'UserFields',
+         'reason': 'ambiguous fragment name across repository'}]
+
+
+def test_graphql_named_source_import_follows_barrel_reexports(tmp_path):
+    (tmp_path / 'queries').mkdir()
+    (tmp_path / 'fragments').mkdir()
+    (tmp_path / 'queries' / 'client.ts').write_text('''import { UserFields as UserSelection } from '../fragments';
+const query = gql`query LoadUser { ...UserSelection }`;
+''')
+    (tmp_path / 'fragments' / 'index.ts').write_text("export { UserFields } from './user-fields';\n")
+    (tmp_path / 'fragments' / 'user-fields.ts').write_text(
+        'export const UserFields = gql`fragment UserFields on Query { user }`;\n')
+    (tmp_path / 'fragments' / 'other.ts').write_text(
+        'export const UserFields = gql`fragment UserFields on Query { account }`;\n')
+    (tmp_path / 'cycle-a.ts').write_text("export { UserFields } from './cycle-b';\n")
+    (tmp_path / 'cycle-b.ts').write_text("export { UserFields } from './cycle-a';\n")
+    (tmp_path / 'queries' / 'cycle-client.ts').write_text('''import { UserFields } from '../cycle-a';
+const query = gql`query Cycle { ...UserFields }`;
+''')
+    result = map_graphql_clients(tmp_path, {'checked': True, 'endpoints': [
+        {'protocol': 'graphql', 'framework': 'graphql_schema', 'method': 'QUERY',
+         'handler': 'Query.user', 'file': 'schema.graphql', 'line': 1},
+        {'protocol': 'graphql', 'framework': 'graphql_schema', 'method': 'QUERY',
+         'handler': 'Query.account', 'file': 'schema.graphql', 'line': 2},
+    ]})
+    assert [(call['file'], call['field']) for call in result['graphql_calls']] == [
+        ('queries/client.ts', 'user')]
+    assert [(match['call_file'], match['field']) for match in result['graphql_matches']] == [
+        ('queries/client.ts', 'user')]
+    assert not any(call['file'] == 'queries/cycle-client.ts' for call in result['graphql_calls'])
+
+
+def test_graphql_named_source_import_resolves_standalone_graphql_file(tmp_path):
+    (tmp_path / 'client.ts').write_text('''import { UserFields } from './user-fields.graphql';
+const query = gql`query LoadUser { ...UserFields }`;
+''')
+    (tmp_path / 'user-fields.graphql').write_text(
+        'fragment UserFields on Query { user }\n')
+    result = map_graphql_clients(tmp_path, {'checked': True, 'endpoints': [
+        {'protocol': 'graphql', 'framework': 'graphql_schema', 'method': 'QUERY',
+         'handler': 'Query.user', 'file': 'schema.graphql', 'line': 1},
+    ]})
+    assert [(call['file'], call['field']) for call in result['graphql_calls']] == [
+        ('client.ts', 'user')]
+
+
+def test_graphql_default_import_resolves_unique_fragments_and_default_barrels(tmp_path):
+    (tmp_path / 'fragments').mkdir()
+    (tmp_path / 'client.ts').write_text('''import UserFields from './user-fields.graphql';
+const query = gql`query Direct { ...UserFields }`;
+''')
+    (tmp_path / 'user-fields.graphql').write_text(
+        'fragment UserFields on Query { user }\n')
+    (tmp_path / 'fragments' / 'index.ts').write_text(
+        "export { AccountFields as default } from './account-fields';\n")
+    (tmp_path / 'fragments' / 'account-fields.ts').write_text(
+        'export const AccountFields = gql`fragment AccountFields on Query { account }`;\n')
+    (tmp_path / 'barrel-client.ts').write_text('''import AccountSelection from './fragments';
+const query = gql`query ThroughBarrel { ...AccountSelection }`;
+''')
+    (tmp_path / 'ambiguous.graphql').write_text('''fragment One on Query { user }
+fragment Two on Query { account }
+''')
+    (tmp_path / 'ambiguous-client.ts').write_text('''import AnyFragment from './ambiguous.graphql';
+const query = gql`query Ambiguous { ...AnyFragment }`;
+''')
+    result = map_graphql_clients(tmp_path, {'checked': True, 'endpoints': [
+        {'protocol': 'graphql', 'framework': 'graphql_schema', 'method': 'QUERY',
+         'handler': 'Query.user', 'file': 'schema.graphql', 'line': 1},
+        {'protocol': 'graphql', 'framework': 'graphql_schema', 'method': 'QUERY',
+         'handler': 'Query.account', 'file': 'schema.graphql', 'line': 2},
+    ]})
+    assert {(call['file'], call['field']) for call in result['graphql_calls']} == {
+        ('client.ts', 'user'), ('barrel-client.ts', 'account')}
 
 
 def test_graphql_schema_type_blocks_are_not_reported_as_client_operations(tmp_path):

@@ -1,0 +1,20 @@
+{
+  "repository": "minio/minio-cpp",
+  "revision": "5d39de018b81ac45fa0645cfc61b275d869ceea1",
+  "sources": [
+    "src/http.cc"
+  ],
+  "source_blobs": {
+    "src/http.cc": "d5f2698a6167622a5917d549b8985a2b2e26a419"
+  },
+  "calls": [],
+  "expected_unresolved": [
+    { "source": "src/http.cc", "line": 347 },
+    { "source": "src/http.cc", "line": 350 },
+    { "source": "src/http.cc", "line": 354 },
+    { "source": "src/http.cc", "line": 360 },
+    { "source": "src/http.cc", "line": 364 },
+    { "source": "src/http.cc", "line": 369 },
+    { "source": "src/http.cc", "line": 373 }
+  ]
+}
