@@ -177,6 +177,41 @@ SECRET_PATTERNS = [
         re.compile(r"(?<![A-Za-z0-9_])dop_v1_[A-Fa-f0-9]{64}(?![A-Za-z0-9_])"),
         0,
     ),
+    # Shopify access/shared/custom/private-app tokens: 32 hex chars after prefix
+    # (gitleaks rules: shopify-access-token, shopify-shared-secret,
+    # shopify-custom-access-token, shopify-private-app-access-token).
+    (
+        "shopify_token",
+        re.compile(r"(?<![A-Za-z0-9_])shp(?:at|ss|ca|pa)_[A-Fa-f0-9]{32}(?![A-Za-z0-9_])"),
+        0,
+    ),
+    # Linear personal API keys: `lin_api_` + 40 alphanumerics
+    # (gitleaks rule: linear-api-key).
+    (
+        "linear_api_key",
+        re.compile(r"(?<![A-Za-z0-9_])lin_api_[A-Za-z0-9]{40}(?![A-Za-z0-9_])"),
+        0,
+    ),
+    # Postman API keys: `PMAK-` + 24 hex chars + `-` + 34 hex chars
+    # (gitleaks rule: postman-api-token).
+    (
+        "postman_api_key",
+        re.compile(r"(?<![A-Za-z0-9_-])PMAK-[A-Fa-f0-9]{24}-[A-Fa-f0-9]{34}(?![A-Za-z0-9_-])"),
+        0,
+    ),
+    # Grafana service account (`glsa_` + 32 alphanumerics + `_` + 8 hex chars)
+    # and Grafana Cloud (`glc_` + 32..400 base64 chars + optional `=` padding)
+    # (gitleaks rules: grafana-service-account-token, grafana-cloud-api-token).
+    (
+        "grafana_token",
+        re.compile(
+            r"(?<![A-Za-z0-9_])(?:"
+            r"glsa_[A-Za-z0-9]{32}_[A-Fa-f0-9]{8}(?![A-Za-z0-9_])"
+            r"|glc_[A-Za-z0-9+/]{32,400}={0,3}(?![A-Za-z0-9_+/=])"
+            r")"
+        ),
+        0,
+    ),
     # Anthropic and OpenAI key shapes (issue #1362). Both use `sk-` with hyphens,
     # so they cannot collide with Stripe's underscore-separated `sk_live_`/`sk_test_`.
     # The legacy OpenAI form is limited to 48 alphanumerics on purpose: allowing
