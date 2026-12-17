@@ -35,3 +35,16 @@ scan uses the quick flag set (no vulnerability, licence, schema, endpoint or sta
 - **Rescan check (added after review).** The first gate 2 ran on a fresh store only, which hid two rescan bugs. After
   the fixes, on FastAPI: scan, edit a Python file and a JavaScript file, rescan; stored edges (all columns including
   the target id) equal a fresh build, 7,537 = 7,537, no duplicates.
+
+## `usages` on the index (step 1)
+
+`gate_usages.py`: for 40 seeded same-named symbols plus 10 unique ones per repo, the full `usages_data` answer from the
+index equals the answer from `air.json` (the only difference allowed is the `source` field).
+
+| Repo | Names | Identical | Resolved sites (index / `air.json`) |
+| --- | --- | --- | --- |
+| FastAPI | 50 | 50 | 25 / 25 |
+| ERPNext | 50 | 50 | 527 / 527 |
+
+Past the 150,000-edge cap of `air.json` the index answers with edges the evidence file does not hold (tested with a
+cap of 2); there the two sources differ on purpose, and the report no longer says the graph was truncated.
