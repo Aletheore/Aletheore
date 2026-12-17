@@ -66,7 +66,7 @@ def verify_checkout(repo: Path, revision: str, truth: dict, sources: set[str]) -
     """Tie a full checkout to HEAD, or a source-only input to pinned Git blobs."""
     git = shutil.which('git')
     if git and (repo / '.git').exists():
-        actual = subprocess.run([git, '-C', str(repo), 'rev-parse', 'HEAD'], check=True, capture_output=True,
+        actual = subprocess.run([git, '-C', str(repo), 'rev-parse', 'HEAD'], check=True, capture_output=True,  # nosec B603 - fixed git arguments
                                 text=True).stdout.strip()
         if actual != revision:
             raise SystemExit(f'{repo}: checkout {actual} does not match pinned {revision}')
