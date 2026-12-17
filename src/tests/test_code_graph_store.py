@@ -237,3 +237,24 @@ def test_file_signals_use_the_most_recently_synced_branch_and_sort_owners(tmp_pa
     s = SQLiteCodeGraphStore(db)
     sig = s.file_signals("a.py")
     assert sig["churn_count"] == 5 and [o["email"] for o in sig["owners"]] == ["a@x", "b@x"]
+
+
+def test_calls_matching_a_symbol_suffix_is_case_sensitive_and_literal(tmp_path):
+    meta = GraphMeta("2026-12-14T00:00:00+00:00", "abc", "0.11.0", 2)
+    syms = [SymbolRow("a.py::Foo.Parse", "a.py", "Parse", "Foo.Parse", "function", 1, 2, True),
+            SymbolRow("a.py::Foo.parse", "a.py", "parse", "Foo.parse", "function", 3, 4, True),
+            SymbolRow("a.py::Foo.p*", "a.py", "p*", "Foo.p*", "function", 5, 6, True),
+            SymbolRow("b.py::caller", "b.py", "caller", "caller", "function", 1, 2, True)]
+    edges = [EdgeRow("b.py::caller", "a.py::Foo.Parse", "a.py", "Foo.Parse", "calls", "resolved", 5, 0, "caller", 1),
+             EdgeRow("b.py::caller", "a.py::Foo.parse", "a.py", "Foo.parse", "calls", "resolved", 6, 0, "caller", 3),
+             EdgeRow("b.py::caller", "a.py::Foo.p*", "a.py", "Foo.p*", "calls", "resolved", 7, 0, "caller", 5)]
+    st = SQLiteCodeGraphStore(tmp_path / "g.db")
+    try:
+        st.apply(CodeGraphRows({"a.py": ("python", "x"), "b.py": ("python", "y")}, syms, edges), meta)
+        names = lambda sym: sorted(r["callee"] for r in st.calls_matching("a.py", sym, "callers"))  # noqa: E731
+        assert names("parse") == ["Foo.parse"]
+        assert names("Parse") == ["Foo.Parse"]
+        assert names("p*") == ["Foo.p*"]
+        assert names("p?") == []
+    finally:
+        st.close()

@@ -255,8 +255,9 @@ class SQLiteCodeGraphStore:
                f"WHERE kind = 'calls' AND {path_col} = ?")
         args: list = [file]
         if symbol:
-            sql += f" AND ({name_col} = ? OR {name_col} LIKE ? ESCAPE '\\')"
-            args += [symbol, "%." + symbol.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")]
+            # GLOB, not LIKE: LIKE folds ASCII case and a symbol "parse" must not match "Foo.Parse"
+            sql += f" AND ({name_col} = ? OR {name_col} GLOB ?)"
+            args += [symbol, "*." + "".join(f"[{ch}]" if ch in "*?[" else ch for ch in symbol)]
         return [{"caller_file": r[0], "caller": r[1], "line": r[2], "callee_file": r[3], "callee": r[4], "confidence": r[5], "callee_line": r[6]}
                 for r in self._conn.execute(sql, args)]
 
