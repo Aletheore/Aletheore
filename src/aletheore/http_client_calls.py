@@ -704,7 +704,7 @@ def _configured_env_name(node, source):
         key_name = computed.group(1)
         source_text = source.decode('utf-8', 'replace') if isinstance(source, (bytes, bytearray)) else source
         declaration = re.compile(
-            rf'''(?m)^[ \t]*(?:export\s+)?(?:const|let|var)\s+{re.escape(key_name)}\s*=\s*(['"])([A-Za-z_][\w]*)\1\s*;?[ \t]*$'''
+            rf'''(?m)^[ \t]*(?:export\s+)?(?:const|let|var)\s+{re.escape(key_name)}\s*=\s*(['"])([A-Za-z_][\w]*)\1\s*;?[ \t]*\r?$'''
         )
         assignments = re.findall(r"(?m)^[ \t]*(?:(?:export\s+)?(?:const|let|var)\s+)?" + re.escape(key_name) + r"\s*=", source_text)
         values = list(declaration.finditer(source_text))

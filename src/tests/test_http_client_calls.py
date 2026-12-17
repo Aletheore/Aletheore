@@ -418,6 +418,16 @@ fetcher(runtimeUrl);
     ]
 
 
+def test_javascript_computed_environment_key_resolves_with_crlf_line_endings(tmp_path):
+    (tmp_path / '.env.example').write_bytes(b'VITE_API_BASE_URL=https://private.example/api\r\n')
+    (tmp_path / 'client.ts').write_bytes(
+        b"const envKey = 'VITE_API_BASE_URL';\r\nfetch(`${import.meta.env[envKey]}/users/7`);\r\n")
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [
+        ep('GET', '/api/users/{id}', 'api.py', 1),
+    ]})
+    assert [(call['method'], call['path']) for call in result['calls']] == [('GET', '/api/users/7')]
+
+
 def test_javascript_computed_environment_key_resolves_unique_literal_key(tmp_path):
     (tmp_path / '.env.example').write_text('VITE_API_BASE_URL=https://private.example/api\n')
     (tmp_path / 'client.ts').write_text('''const envKey = 'VITE_API_BASE_URL';
