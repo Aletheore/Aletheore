@@ -191,13 +191,19 @@ been implemented on `research/intelligence-expansion`; none remains queued as a 
 
 HTTP client coverage is kept in parity with every source suffix supported by route extraction. Tree-sitter families use
 syntax-aware extraction; additional route-supported suffixes use conservative pattern adapters and resolve direct
-single-assignment literal URL aliases where the language syntax is covered. JavaScript, TypeScript, and Python clients
+single-assignment literal URL aliases where the language syntax is covered. Dynamic or reassigned identifier targets in
+these adapters remain visible as unresolved evidence rather than disappearing. JavaScript/TypeScript `ofetch` imports
+and `.create({ baseURL })` instances resolve their URL and method options; imported `node-fetch`, `cross-fetch`,
+`isomorphic-fetch`, and `undici` fetch aliases use the standard fetch URL/method shape. JavaScript, TypeScript, and Python clients
 also resolve named imports of repository-local literal URL constants. A unique repository-wide URL-like constant can be
 resolved by name across supported source families, and common environment URL reads can resolve from checked-in example
-dotenv files. Unique URL-like scalar settings from repository-local JSON, YAML, TOML, INI, properties and `.conf` files
+dotenv files, including JavaScript/TypeScript `import.meta.env` properties and computed keys whose local string binding is
+unique. Unique URL-like scalar settings from repository-local JSON, YAML, TOML, INI, properties and `.conf` files
 can also resolve when source code reads the setting by key. Conflicting values remain unresolved. These remain inferred
 because import, scope, and runtime configuration binding are not established; live environment files are not read, and
-URL origins are discarded. Known bases are composed through common interpolated URL strings in Python, Ruby, Swift,
+URL origins are discarded. Unique URL-named constants composed only of string literals and other known constants now
+resolve through local module imports; duplicate declarations and computed runtime expressions remain unresolved. Known
+bases are composed through common interpolated URL strings in Python, Ruby, Swift,
 Kotlin and C#; JavaScript `new URL(path, base)` and Python `urljoin(base, path)` are also resolved. Common property
 accessors such as `getProperty`, `getString` and `GetValue` resolve by key. Unknown interpolation expressions are
 retained only as path parameters. Java's JDK `HttpRequest` builders and Ktor request lambdas retain their statically
@@ -216,7 +222,11 @@ Ruby module-scoped URL constants resolve only when the source explicitly require
 C and C++ constants resolve by namespace only when their defining local header is included.
 SwiftPM `Sources/<Module>` constants resolve only for modules imported by the client, with conflicting imported values left unresolved.
 Axios instances also compose `baseURL` from a unique local config object and recognized settings reads; reassigned,
-spread, computed, or conflicting configuration remains unresolved.
+spread, computed, or conflicting configuration remains unresolved. C libcurl and C++ HTTP wrappers are resolved when
+the helper is declared in an included local header, its method and URL configuration are unambiguous, and the helper
+call supplies a statically resolvable URL. Named .NET `IHttpClientFactory` clients compose request paths with an
+unambiguous `AddHttpClient` `BaseAddress`, including supported checked-in URL settings; conflicting or runtime-only
+bases leave relative calls unresolved. Dynamic call-site URLs remain visible as unresolved evidence.
 The supported-language suffix parity is enforced by `test_every_text_route_suffix_has_an_http_client_adapter`, with
 per-language literal and single-assignment adapter fixtures. Library recognition remains pattern-based; custom wrappers,
 arbitrary source execution and runtime service identity cannot be established from source alone.
@@ -231,22 +241,38 @@ evidence boundaries rather than presented as proven absence.
 Additional coverage now includes Java's JDK `HttpClient`, Kotlin Ktor URL-builder lambdas (including `encodedPath`), C# Refit
 declarative interfaces and relative route paths, and generated Go gRPC clients disambiguated through matching protobuf
 `go_package` imports when that metadata is unique. Generated Python gRPC clients use the matching imported `ServiceStub`
-module, Java clients use a matching `java_package` import, C# clients use `csharp_namespace` imports, Rust tonic clients
+module, Java clients and Kotlin coroutine stubs use matching `java_package` imports, C# clients use `csharp_namespace` imports, Rust tonic clients
 use their generated package module, and TypeScript clients use the imported generated client module to narrow duplicate
-service and RPC names; C++ clients use fully qualified protobuf namespaces, and Ruby clients use package-derived generated
+service and RPC names; Swift clients bind service-scoped generated clients when the service name is unique. C++ clients
+use fully qualified protobuf namespaces, and Ruby clients use package-derived generated
 modules for duplicate service names; PHP clients use generated service namespaces from `php_namespace`. JavaScript `new URL`
 and Python `urljoin` follow their standard base/path resolution semantics;
 Java `URI.resolve`, .NET `Uri` constructors, Go `url.JoinPath`, and Rust `Url::join` are also resolved, and
 Ktor builder bases compose with appended path segments. Configured PHP URL concatenation is resolved from checked-in
-example settings. Only normalized paths are retained and absolute origins are discarded. Source-embedded GraphQL fragments
-join standalone documents in the uniqueness index, so duplicate names remain unresolved.
+example settings. Ktor `defaultRequest` URL bases also compose with relative client paths when resolved from a unique
+checked-in URL setting; runtime-only bases remain unresolved. Python `requests`/`httpx`/`aiohttp` client `base_url`
+arguments resolve through the same checked-in settings map as call-site URLs. Ruby Faraday instances compose a
+statically resolved `url:` base with relative calls; runtime-only bases remain unresolved. JavaScript/TypeScript `ky.create({ prefixUrl })` and
+`got.extend({ prefixUrl })` instances compose statically resolved prefixes with relative calls; spreads, computed keys,
+and runtime-only prefixes stay unresolved. `superagent.agent()` instances retain direct request calls with the same
+URL evidence as the imported client. Spring `WebClient` and `RestClient` base URL builders and
+`RestTemplateBuilder.rootUri(...)` compose with relative paths when statically resolved; runtime-only bases stay
+unresolved. PHP Guzzle `Client` `base_uri` settings and Symfony `HttpClient::createForBaseUri(...)` compose with
+relative request paths when statically resolved, including unique checked-in environment examples; dynamic bases stay
+unresolved. Typed PSR-18 clients match direct Guzzle, Nyholm, Laminas or Slim PSR-7 request constructions when both
+the method and URI are static; dynamic request objects remain unresolved. Go Resty `SetBaseURL` settings compose with relative calls
+when the base is statically resolvable; dynamic bases and paths remain unresolved. Only normalized paths are retained and absolute origins are discarded. Source-embedded GraphQL fragments,
+including `graphql-tag` template documents composed with `${Fragment}` expressions, join standalone documents in the
+uniqueness index, so duplicate names remain unresolved.
 
 Python `urllib.request.Request` objects retain their explicit method when passed to aliased or direct `urlopen` calls.
 Same-file helpers and directly imported same-repository Python helpers with one direct `requests` or `httpx` call resolve
 literal or statically resolved positional URLs at their call sites, including typed positional parameters and imported
 aliases; keyword-only parameters and runtime-computed values remain unresolved. Exported JavaScript/TypeScript helpers
 with direct supported HTTP calls resolve through local named imports and aliases when the call-site URL is static; dynamic
-call sites remain unresolved. Direct Go `net/http` wrappers resolve within the same package or through local module imports,
+call sites remain unresolved. Same-file JavaScript object helpers that forward a URL to `superagent` or `axios` resolve at
+their call sites, and helper-body client calls are suppressed to avoid duplicate unresolved evidence. Direct Go
+`net/http` wrappers resolve within the same package or through local module imports,
 with dynamic call-site evidence retained. Rust `reqwest` and `ureq` wrappers resolve through crate-local `use` imports,
 with dynamic call-site evidence retained. Java Spring `RestTemplate` wrappers and Kotlin Ktor top-level wrappers resolve
 through local imports. Ruby module wrappers that call a recognized Faraday, HTTParty, RestClient, or HTTP method resolve
@@ -254,8 +280,15 @@ through `require_relative`. Static call-site URLs are attributed to the caller; 
 evidence, and helper-body candidates are suppressed to avoid duplicates. PHP namespaced function imports and aliases
 resolve when functions forward URL parameters through typed Guzzle or Symfony clients. SwiftPM module imports resolve
 URLSession `data(from:)` wrappers that construct a URL from the forwarded string parameter. C# RestEase declarative
-interfaces are recognized alongside Refit. These are static candidates: arbitrary wrapper chains and runtime URL or
+interfaces are recognized alongside Refit, and typed .NET `HttpClient` calls include the `System.Net.Http.Json`
+extension methods. Imported C# static helpers that forward a URL to a typed `HttpClient` method resolve at the call
+site; dynamic values remain unresolved. These are static candidates: arbitrary wrapper chains and runtime URL or
 service identity still require evidence the source does not provide.
+
+The pinned RealWorld frontend client baseline is in `benchmarks/http-client-route/`. Its 22 manually reviewed HTTP call
+sites currently extract exactly (22/22 precision and recall) and each receives at least one contract candidate; 2 extra
+compatible route candidates are retained for the feed and parameterized article routes. This is a single JavaScript
+client, not a representative estimate across languages or frameworks.
 
 ## Evidence model (agree with the paste, extend what exists)
 
