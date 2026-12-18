@@ -44,6 +44,44 @@ Revised unique-pair results by CWE:
 
 Only four rule IDs had directly comparable CWE-labeled findings. The baseline cookie-flags hint caused most of the safe-case matches because its generic expression looked for flags on the same line as Java `addCookie(...)` and missed setters on the cookie object. The revised scan excludes Java from that line-based heuristic and adds a Java rule that checks for both Secure and HttpOnly setters on the same object within the containing method. Its safe-case alerts dropped from 31 unique cases to zero in this benchmark. The revised rule is still marked as a hint pending independent review.
 
+## Current catalog snapshot — PR head `dd0320ad` (2026-12-19)
+
+This follow-up rescanned the same pinned benchmark with the 409-rule catalog
+after adding canonical CWE identifiers to command-injection metadata and
+calibrating the structural Java command and ECB checks as low-confidence
+hints. The scorer now recognizes CWE-78 findings that the earlier exact-CWE
+scorer excluded because their tags contained prose.
+
+| Metric | Current catalog |
+| --- | ---: |
+| Rules / Java files scanned | 409 / 2,766 |
+| Total scanner findings | 2,266 |
+| Comparable CWE-matched findings | 211 |
+| Vulnerable-case matches | 126 |
+| Safe-case alerts | 85 |
+| Unique-pair label agreement | 59.7% |
+
+| CWE | Vulnerable cases flagged | Safe cases flagged | Unique-pair agreement |
+| --- | ---: | ---: | ---: |
+| CWE-78 command injection | 46 | 49 | 48.4% |
+| CWE-89 SQL injection | 9 | 5 | 64.3% |
+| CWE-90 LDAP injection | 4 | 4 | 50.0% |
+| CWE-327 ECB crypto | 0 | 27 | 0.0% |
+| CWE-328 weak hash | 28 | 0 | 100.0% |
+| CWE-614 cookie flags | 36 | 0 | 100.0% |
+| CWE-643 XPath injection | 3 | 0 | 100.0% |
+
+The command-injection and ECB checks remain low-confidence hints; the ECB
+pattern is explicitly labeled as such. This score shows where to direct manual
+review and tuning. It is a planted benchmark, not a representative customer
+repository or the backlog's required manually reviewed public-repository
+sample, so it does not qualify any rule for promotion out of hint status.
+
+The exact Semgrep JSON used for this snapshot has SHA-256
+`d46f3cfabe72f3fbe15e0dd5b4348edb24aa3dc3277f2748402ab8b35857c5b2`.
+The benchmark revision, expected-results checksum, Semgrep version, and
+reproduction procedure above remain unchanged.
+
 ## Limits
 
 This is a controlled, planted benchmark, not a representative production-repository precision score. Its labels are per test case and CWE; a case-level label cannot establish that every individual alert on a vulnerable file is exploitable. Results for other CWEs, rules without CWE metadata, and non-security checks were excluded rather than guessed. The revised cookie rule was changed after inspecting this benchmark's safe cases, so the revised score is development evidence, not a held-out result. The precision target in the backlog still requires manually reviewed hits from public repositories; this score does not meet or claim that target.
