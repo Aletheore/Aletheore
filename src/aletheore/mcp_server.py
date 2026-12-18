@@ -30,6 +30,7 @@ from aletheore.evidence import (
     write_evidence,
 )
 from aletheore.healthcheck import run_healthcheck, save_healthcheck
+from aletheore.dast import run_dast, save_dast
 from aletheore.history import compute_diff, list_snapshots, save_snapshot
 from aletheore.mcp_arguments import describe_arguments
 from aletheore.managed_audit_client import run_managed_audit_request
@@ -1912,6 +1913,43 @@ def _register_healthcheck_tool(mcp_instance: MCPServer, repo_path: Path) -> None
         return _toon_result(result)
 
 
+def _register_dast_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
+    @mcp_instance.tool(
+        name="aletheore_dast",
+        annotations=ToolAnnotations(
+            readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True
+        ),
+    )
+    @_guard_evidence_read_errors
+    def aletheore_dast(
+        base_url: str,
+        crawl: bool = False,
+        render_javascript: bool = False,
+        max_pages: int = 50,
+        max_depth: int = 2,
+        headers: dict[str, str] | None = None,
+    ) -> str:
+        """Run low-impact DAST checks against an authorized running app using mapped routes."""
+        evidence = read_evidence(repo_path)
+        endpoints = evidence["repository"].get("api_endpoints", {}).get("endpoints", [])
+        try:
+            result = run_dast(
+                endpoints,
+                base_url,
+                crawl=crawl,
+                render_javascript=render_javascript,
+                max_pages=max_pages,
+                max_depth=max_depth,
+                headers=headers,
+            )
+            output_path = save_dast(result, repo_path)
+        except ValueError as exc:
+            return _error_result({"error": str(exc)})
+        except OSError as exc:
+            return _error_result({"error": f"could not save DAST results: {exc}"})
+        return _toon_result({"saved_to": str(output_path), "scan": result})
+
+
 def _register_index_tool(mcp_instance: MCPServer, repo_path: Path, effects: frozenset[str]) -> None:
     @mcp_instance.tool(
         name="aletheore_index",
@@ -2134,6 +2172,7 @@ TOOL_REQUIRED_EFFECTS: dict[str, frozenset[str]] = {
     "aletheore_search_codebase": frozenset({EFFECT_NETWORK}),
     "aletheore_scan": frozenset({EFFECT_WRITE, EFFECT_NETWORK}),
     "aletheore_healthcheck": frozenset({EFFECT_WRITE, EFFECT_NETWORK}),
+    "aletheore_dast": frozenset({EFFECT_WRITE, EFFECT_NETWORK}),
     "aletheore_index": frozenset({EFFECT_WRITE, EFFECT_NETWORK}),
     "aletheore_answer": frozenset({EFFECT_NETWORK}),
     "aletheore_managed_audit": frozenset({EFFECT_EXTERNAL, EFFECT_NETWORK}),
@@ -2349,6 +2388,8 @@ def build_server(
         )
     if permitted("aletheore_healthcheck"):
         _register_healthcheck_tool(mcp_instance, repo_path)
+    if permitted("aletheore_dast"):
+        _register_dast_tool(mcp_instance, repo_path)
     if permitted("aletheore_index"):
         _register_index_tool(mcp_instance, repo_path, effects)
     if permitted("aletheore_search_codebase"):
