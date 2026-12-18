@@ -1,0 +1,16 @@
+rules:
+  - id: x-frame-options-protection-disabled
+    languages: [generic]
+    severity: WARNING
+    metadata:
+      cwe: "CWE-1021"
+      category: security
+      confidence: HIGH
+      references:
+        - https://cwe.mitre.org/data/definitions/1021.html
+      fix: "Set X-Frame-Options to DENY or SAMEORIGIN, or use a restrictive Content-Security-Policy frame-ancestors directive."
+    message: >
+      Clickjacking protection is explicitly disabled or configured with an
+      ineffective X-Frame-Options value. Set DENY or SAMEORIGIN, or use a
+      restrictive Content-Security-Policy frame-ancestors directive.
+    pattern-regex: '(?i)(?:x-frame-options\s*[:=]\s*(?:none|allowall|off|false|\*)|frameOptions\s*\(\s*\)\s*\.disable\s*\(\s*\))'
