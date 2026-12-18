@@ -1624,7 +1624,24 @@ def _verify(report_path: str, repo_path: str, as_json: bool = False) -> int:
     return 0
 
 
-def _healthcheck(repo_path: str, base_url: str) -> int:
+def _healthcheck_summary(
+    result: dict, checked: int, healthy: int, unhealthy: int, unreachable: int, skipped: int = 0
+) -> dict:
+    return {
+        "base_url": result["base_url"],
+        "checked_at": result["checked_at"],
+        "results": result["results"],
+        "summary": {
+            "checked": checked,
+            "healthy": healthy,
+            "unhealthy": unhealthy,
+            "unreachable": unreachable,
+            "skipped": skipped,
+        },
+    }
+
+
+def _healthcheck(repo_path: str, base_url: str, as_json: bool = False) -> int:
     repo = Path(repo_path).resolve()
     try:
         evidence = load_evidence(repo)
@@ -1641,44 +1658,53 @@ def _healthcheck(repo_path: str, base_url: str) -> int:
     save_healthcheck(result, repo)
 
     if not endpoints:
-        print(
-            "No API endpoints are mapped in .aletheore/air.json, so there is nothing to check. "
-            "Run `aletheore scan` on a repo that defines HTTP routes first."
-        )
+        if as_json:
+            print(json.dumps(_healthcheck_summary(result, 0, 0, 0, 0, sum(1 for e in result['results'] if e.get('skipped'))), indent=2))
+        else:
+            print(
+                "No API endpoints are mapped in .aletheore/air.json, so there is nothing to check. "
+                "Run `aletheore scan` on a repo that defines HTTP routes first."
+            )
         return 0
 
     checked = 0
     healthy = 0
-    unhealthy: list[str] = []
-    unreachable: list[str] = []
+    unhealthy = 0
+    unreachable = 0
+    skipped = 0
     for entry in result["results"]:
         method = entry.get("method") or "?"
         if entry.get("skipped"):
-            print(f"{method:6} {entry['path']:40} SKIPPED ({entry['reason']})")
+            skipped += 1
+            if not as_json:
+                print(f"{method:6} {entry['path']:40} SKIPPED ({entry['reason']})")
             continue
         checked += 1
         note = f" ({entry['note']})" if entry.get("note") else ""
-        label = f"{method} {entry['path']}"
         if not entry["reachable"]:
-            unreachable.append(label)
+            unreachable += 1
             status = f"UNREACHABLE: {entry.get('error') or 'no response'}"
         elif entry.get("healthy", is_healthy_status(entry["status_code"])):
             healthy += 1
             status = str(entry["status_code"])
         else:
-            unhealthy.append(label)
+            unhealthy += 1
             status = f"{entry['status_code']} UNHEALTHY: responded {entry['status_code']}"
-        print(f"{method:6} {entry['path']:40} {status} {entry['latency_ms']}ms{note}")
+        if not as_json:
+            print(f"{method:6} {entry['path']:40} {status} {entry['latency_ms']}ms{note}")
 
-    if not checked:
+    if as_json:
+        print(json.dumps(_healthcheck_summary(result, checked, healthy, unhealthy, unreachable, skipped), indent=2))
+    elif not checked:
         print("\nNo concrete endpoints to check (every mapped endpoint is an unresolved routing indirection).")
+    else:
+        print(f"\n{healthy} of {checked} endpoint(s) healthy (2xx or 3xx).")
+        if unhealthy:
+            print(f"{len(unhealthy)} responded with an error status (4xx or 5xx).")
+        if unreachable:
+            print(f"{len(unreachable)} unreachable (no HTTP response).")
+    if not checked:
         return 0
-
-    print(f"\n{healthy} of {checked} endpoint(s) healthy (2xx or 3xx).")
-    if unhealthy:
-        print(f"{len(unhealthy)} responded with an error status (4xx or 5xx).")
-    if unreachable:
-        print(f"{len(unreachable)} unreachable (no HTTP response).")
     return 0 if healthy == checked else 1
 
 
@@ -4513,6 +4539,7 @@ def healthcheck(
         "--base-url",
         help="base URL of the running instance to check, e.g. http://localhost:8000",
     ),
+    as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON instead of the text report"),
 ) -> None:
     path = _resolve_path(path, path_option)
     _checked_dir(path)
@@ -4527,7 +4554,7 @@ def healthcheck(
             "\nOnly GET endpoints are probed, and no request body is ever sent.", style="dim"
         )
         raise typer.Exit(code=1)
-    raise typer.Exit(code=_healthcheck(path, base_url))
+    raise typer.Exit(code=_healthcheck(path, base_url, as_json=as_json))
 
 
 config_app = typer.Typer(help="manage local CLI preferences")
