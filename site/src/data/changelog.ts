@@ -30,6 +30,13 @@ export type ChangelogEntry = {
  */
 export const changelogEntries: ChangelogEntry[] = [
   {
+    date: "2026-12-18",
+    title: "Aletheore 0.18.0: a code graph index, exact call edges, coverage reports and an architecture map",
+    tags: ["feature"],
+    body: "Aletheore 0.18.0 is on PyPI (pip install --upgrade aletheore). A scan now writes a code graph index, and new explain, path and neighbors commands read it; usages, dependents, tests-for, impact and the MCP tools use it when it matches the scan. Calls are resolved exactly where a language's own tooling can (TypeScript, Python, Go, Ruby, C and C++, Java, Rust, C#), in a sandbox with no network. A scan reads LCOV, Cobertura and coverage.py reports, aletheore impact and aletheore runtime-error are new, and the dashboard opens on an interactive architecture map. mcp-install also writes config for Windsurf, Roo Code, Zed and Gemini CLI.",
+    link: { label: "Full changelog", href: "https://github.com/Aletheore/Aletheore/blob/master/CHANGELOG.md" },
+  },
+  {
     date: "2026-12-08",
     title: "Aletheore 0.17.0: Dart and Flutter lockfiles checked, a Goose recipe for Council, and sharper Semgrep rules",
     tags: ["feature"],
