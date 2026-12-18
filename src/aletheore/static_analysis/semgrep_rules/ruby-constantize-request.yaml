@@ -1,0 +1,58 @@
+rules:
+  - id: ruby-constantize-request
+    languages: [ruby]
+    severity: ERROR
+    metadata:
+      category: security
+      cwe: "CWE-470: Use of Externally-Controlled Input to Select Classes or Code ('Unsafe Reflection')"
+      confidence: HIGH
+      references:
+        - https://guides.rubyonrails.org/security.html#unsafe-reflection
+        - https://cwe.mitre.org/data/definitions/470.html
+    message: >-
+      Request data from `params`, `request`, or `cookies` flows into
+      `constantize`, `safe_constantize`, or `const_get`, allowing callers to
+      choose an arbitrary class or constant to load. Map user input through an
+      explicit allow-list hash or check it against a constant allow-list before
+      resolving the class.
+    mode: taint
+    pattern-sources:
+      - pattern-either:
+          - pattern: params
+          - pattern: request
+          - pattern: cookies
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: $ALLOW[$X]
+          - pattern: $ALLOW.fetch($X, ...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $NAME.constantize
+              - pattern: $NAME.safe_constantize
+          - pattern-not-inside: |
+              if $LIST.include?($NAME)
+                ...
+              end
+          - pattern-not-inside: |
+              return unless $LIST.include?($NAME)
+              ...
+          - focus-metavariable: $NAME
+      - patterns:
+          - pattern-either:
+              - pattern: const_get($NAME, ...)
+              - pattern: Object.const_get($NAME, ...)
+              - pattern: ::Object.const_get($NAME, ...)
+              - pattern: $MOD.const_get($NAME, ...)
+          - pattern-not-inside: |
+              if $LIST.include?($NAME)
+                ...
+              end
+          - pattern-not-inside: |
+              return unless $LIST.include?($NAME)
+              ...
+          - focus-metavariable: $NAME
+    paths:
+      exclude:
+        - "**/test/**"
+        - "**/tests/**"
