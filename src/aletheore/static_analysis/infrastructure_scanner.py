@@ -17,6 +17,38 @@ MAX_REPORT_BYTES = 64 * 1024 * 1024
 MAX_FINDINGS = 50_000
 
 
+# The open-source policy engine reports no severity, so every finding would read "minor". These check ids are the
+# ones whose failure is an exposure, a credential or a privilege boundary rather than a hygiene gap; they get a
+# severity of their own. Everything else keeps "minor". Ids come from the engine's own catalog (CKV_*).
+_CRITICAL_CHECKS = frozenset({
+    "CKV_AWS_41", "CKV_AWS_45", "CKV_AWS_46",                      # hard-coded keys and secrets
+    "CKV_AWS_24", "CKV_AWS_25", "CKV_AWS_17", "CKV_AWS_20", "CKV_AWS_38",   # world-open SSH/RDP, public RDS, public-read S3, open EKS API
+    "CKV_ALI_1", "CKV_ALI_9", "CKV_AZURE_59", "CKV_AZURE_190", "CKV2_AZURE_47",
+    "CKV_GCP_28", "CKV_GCP_15", "CKV_GCP_60", "CKV_OCI_10",       # public buckets and databases on other clouds
+    "CKV_K8S_16",                                                  # privileged container
+})
+_MAJOR_CHECKS = frozenset({
+    "CKV_AWS_16", "CKV_AWS_3", "CKV_AWS_5", "CKV_AWS_44", "CKV_AWS_96", "CKV_AWS_58", "CKV2_AWS_2",    # data not encrypted at rest
+    "CKV_AWS_286", "CKV_AWS_355", "CKV_AWS_356", "CKV_AWS_39", "CKV_AWS_130", "CKV_AWS_260",
+    "CKV2_AWS_6", "CKV_AWS_53", "CKV_AWS_54", "CKV_AWS_55", "CKV_AWS_56",                 # IAM wildcards, public endpoints, S3 public access block
+    "CKV_AZURE_113", "CKV_AZURE_53", "CKV_AZURE_68", "CKV_AZURE_189", "CKV_AZURE_149",
+    "CKV_AZURE_52", "CKV_AZURE_54", "CKV_AZURE_15", "CKV_AZURE_44", "CKV_AZURE_147",
+    "CKV_GCP_18", "CKV_GCP_40", "CKV_GCP_114",
+    "CKV_K8S_17", "CKV_K8S_18", "CKV_K8S_19", "CKV_K8S_20", "CKV_K8S_23", "CKV_K8S_25", "CKV_K8S_49", "CKV2_K8S_5",
+    "CKV_DOCKER_8",
+})
+
+
+def _severity(row: dict) -> str:
+    raw = str(row.get("severity") or "UNKNOWN").upper()
+    mapped = {"BLOCKER": "blocker", "CRITICAL": "critical", "HIGH": "major", "MEDIUM": "major",
+              "LOW": "minor", "INFO": "info"}.get(raw)
+    if mapped is not None:
+        return mapped
+    check_id = str(row.get("check_id") or "")
+    return "critical" if check_id in _CRITICAL_CHECKS else "major" if check_id in _MAJOR_CHECKS else "minor"
+
+
 def _timeout(repo: Path) -> int:
     return min(MAX_TIMEOUT_SECONDS, BASE_TIMEOUT_SECONDS + int(count_real_files(repo) * PER_FILE_TIMEOUT_SECONDS))
 
@@ -26,11 +58,12 @@ def _finding_path(row: dict, repo: Path) -> str | None:
         if not isinstance(value, str) or not value:
             continue
         path = Path(value)
-        candidates = [path] if path.is_absolute() else [repo / path]
+        candidates = [path] if path.is_absolute() else []
         # Checkov commonly renders its repo-relative file_path with a leading
         # slash (e.g. /main.tf), so try that interpretation after containment.
-        if path.is_absolute():
-            candidates.append(repo / value.lstrip("/\\"))
+        # On Windows "/main.tf" is not absolute (no drive), and joining it onto
+        # the repo would jump to the drive root, so always strip the slash.
+        candidates.append(repo / value.lstrip("/\\"))
         for candidate in candidates:
             try:
                 return candidate.resolve().relative_to(repo.resolve()).as_posix()
@@ -110,11 +143,7 @@ def check_infrastructure(repo_path: Path, timeout: int | None = None) -> dict:
             title = str(row.get("check_name") or row.get("check_id") or "Infrastructure policy check failed")
             resource = row.get("resource")
             message = f"{title}" + (f" (resource: {resource})" if isinstance(resource, str) and resource else "")
-            raw_severity = str(row.get("severity") or "UNKNOWN").upper()
-            severity = {
-                "BLOCKER": "blocker", "CRITICAL": "critical", "HIGH": "major", "MEDIUM": "major",
-                "LOW": "minor", "INFO": "info",
-            }.get(raw_severity, "minor")
+            severity = _severity(row)
             findings.append({
                 "tool": "infrastructure", "rule_id": str(row.get("check_id") or "unknown"),
                 "severity": severity, "type": "vulnerability", "path": path, "line": line,

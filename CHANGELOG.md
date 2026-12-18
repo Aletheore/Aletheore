@@ -7,9 +7,11 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## 0.18.1 - 2026-12-18
 
+- Added: a static analysis rule for Go request data converted to `template.HTML`, `template.JS` or `template.HTMLAttr`, which turns off `html/template` escaping (`go-template-html-request`).
 - Added: `--json` on `locate`. It prints each match with its file, name, kind, line range and source code, and says when the results were cut short or a file changed since the last scan. If nothing matches, it prints an empty list and exits with code 1, as before. The text output is unchanged (`src/tests/test_cli_json.py`, #1919).
 - Added: `--json` on `verify`, listing each citation with its result and summary counts ([#1920](https://github.com/Aletheore/Aletheore/issues/1920)).
 - Added: `--json` on `healthcheck`, listing every probed endpoint with its status, latency and a summary of checked, healthy, unhealthy, unreachable and skipped endpoints ([#1933](https://github.com/Aletheore/Aletheore/pull/1933)).
+- Improved: infrastructure findings carry a severity. Checks for open admin ports, public storage, wildcard permissions and similar are critical or major; on a sample of 791 findings 22 are critical, 96 major and 673 minor (all were minor before). (#1931)
 - Fixed: `aletheore scan` no longer crashes with a segmentation fault (exit 139) when the parser library is tree-sitter 0.26.0. That one release is now excluded; 0.25.x, 0.26.1 and 0.27 are fine. If you hit it before upgrading: `pipx inject aletheore "tree-sitter==0.26.1" --force`. (#1934)
 - Fixed: the interactive scan question and the MCP static-analysis tool description no longer name the third-party analyzers. The question now reads "Include the sensitive-data flow scan?". (#1935)
 - Fixed: a scan of a large Java repository (Apache Camel) no longer dies in HTTP client extraction. Two crashes: a JDK `HttpClient.send` whose request is built elsewhere, and a bare `get(...)` call in a file that imports JAX-RS. (#1926)
