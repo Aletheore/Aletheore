@@ -1,0 +1,21 @@
+rules:
+  - id: c-use-after-free-hint
+    languages: [c]
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      cwe: "CWE-416"
+      references:
+        - https://cwe.mitre.org/data/definitions/416.html
+      fix: "Do not dereference storage after free. Clear or transfer ownership of aliases and keep object lifetimes explicit."
+    message: The same pointer is indexed after free in this block; review this use-after-free.
+    patterns:
+      - pattern: |
+          {
+            ...
+            free($PTR);
+            ...
+            $PTR[$INDEX];
+            ...
+          }
