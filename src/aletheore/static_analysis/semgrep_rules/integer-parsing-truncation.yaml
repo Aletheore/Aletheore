@@ -3,6 +3,7 @@ rules:
     languages: [python]
     severity: INFO
     metadata:
+      cwe: "CWE-682"
       category: correctness
       confidence: LOW
       fix: "int(a / b) truncates toward zero and can differ from floor division, especially for negative values. Use // when floor division is intended."
@@ -17,6 +18,7 @@ rules:
     languages: [javascript]
     severity: INFO
     metadata:
+      cwe: "CWE-681"
       category: correctness
       confidence: MEDIUM
       fix: "Specify a radix when parsing an integer string so the intended base is explicit. Use 10 for decimal input unless another base is required."

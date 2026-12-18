@@ -1,0 +1,31 @@
+rules:
+  - id: javascript-xss-taint
+    languages: [javascript, typescript]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      cwe: "CWE-79"
+      references:
+        - https://cwe.mitre.org/data/definitions/79.html
+        - https://owasp.org/www-community/attacks/xss/
+      fix: "Keep untrusted values in text nodes or use a context-aware HTML sanitizer before inserting markup."
+    message: Untrusted request data reaches a browser HTML parsing sink; render as text or sanitize for the output context.
+    pattern-sources:
+      - pattern-either:
+          - pattern: $REQ.query.$FIELD
+          - pattern: $REQ.params.$FIELD
+          - pattern: $REQ.body.$FIELD
+          - pattern: $REQ.query[$FIELD]
+          - pattern: $REQ.params[$FIELD]
+          - pattern: $REQ.body[$FIELD]
+          - pattern: new URLSearchParams(...).get(...)
+    pattern-sinks:
+      - pattern-either:
+          - pattern: $EL.innerHTML = $DATA
+          - pattern: $EL.outerHTML = $DATA
+          - pattern: document.write($DATA)
+          - pattern: document.writeln($DATA)
+          - pattern: $EL.insertAdjacentHTML(..., $DATA)
+          - pattern: "$EL.dangerouslySetInnerHTML = {__html: $DATA}"

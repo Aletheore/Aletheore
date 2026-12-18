@@ -3,6 +3,7 @@ rules:
     languages: [rust]
     severity: INFO
     metadata:
+      cwe: "CWE-400"
       category: performance
       confidence: LOW
       hint: true

@@ -3,6 +3,7 @@ rules:
     languages: [generic]
     severity: INFO
     metadata:
+      cwe: "CWE-668"
       category: security
       confidence: LOW
       fix: "Review this wildcard network bind. Binding to every interface can expose a service beyond the local machine; use loopback when local access is intended."

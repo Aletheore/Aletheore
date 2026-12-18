@@ -3,6 +3,7 @@ rules:
     languages: [python]
     severity: INFO
     metadata:
+      cwe: "CWE-407"
       category: performance
       confidence: LOW
       hint: true
@@ -30,6 +31,7 @@ rules:
     languages: [javascript]
     severity: INFO
     metadata:
+      cwe: "CWE-407"
       category: performance
       confidence: LOW
       hint: true
@@ -50,6 +52,7 @@ rules:
     languages: [java]
     severity: INFO
     metadata:
+      cwe: "CWE-407"
       category: performance
       confidence: LOW
       fix: "Repeated string concatenation inside a loop can repeatedly copy growing data. Use StringBuilder or accumulate chunks and join once instead."

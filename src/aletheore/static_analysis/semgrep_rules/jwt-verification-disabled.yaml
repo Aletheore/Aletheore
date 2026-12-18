@@ -3,6 +3,7 @@ rules:
     languages: [generic]
     severity: INFO
     metadata:
+      cwe: "CWE-347"
       category: security
       confidence: LOW
       fix: "This JWT decoding or verification call disables signature verification. Require a valid signature and an explicit algorithm allowlist."
@@ -38,6 +39,7 @@ rules:
     languages: [generic]
     severity: WARNING
     metadata:
+      cwe: "CWE-598"
       category: security
       confidence: MEDIUM
       fix: "Tokens in URL query strings can leak through logs, history, and referrers. Send credentials in an authorization header or another protected channel."

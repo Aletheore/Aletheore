@@ -3,6 +3,7 @@ rules:
     languages: [go]
     severity: INFO
     metadata:
+      cwe: "CWE-404"
       category: "correctness"
       confidence: "LOW"
       fix: "A file or connection returned by a common os or net acquisition call is not visibly closed in this function; defer Close() after checking the error."

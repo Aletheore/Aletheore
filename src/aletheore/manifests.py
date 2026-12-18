@@ -23,7 +23,7 @@ MANIFEST_FILENAMES = frozenset(
     {
         "package.json", "package-lock.json",
         "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb",
-        "requirements.txt", "pyproject.toml",
+        "requirements.txt", "pyproject.toml", "Pipfile", "Pipfile.lock",
         "requirements.lock", "poetry.lock", "uv.lock", "pdm.lock",
         "go.mod",
         "Cargo.toml", "Cargo.lock",
@@ -35,6 +35,7 @@ MANIFEST_FILENAMES = frozenset(
         "Package.swift",
         "gradle.lockfile",
         "Directory.Packages.props", "packages.lock.json",
+        "pubspec.yaml", "pubspec.lock", "mix.exs", "mix.lock", "Podfile", "Podfile.lock",
     }
 )
 MANIFEST_SUFFIXES = (".csproj", ".gemspec")
@@ -43,7 +44,8 @@ MANIFEST_SUFFIXES = (".csproj", ".gemspec")
 # lock file or a settings file alone does not make a package root).
 _PROJECT_MANIFESTS = frozenset(
     {
-        "package.json", "requirements.txt", "pyproject.toml", "go.mod", "Cargo.toml", "pom.xml",
+        "package.json", "requirements.txt", "pyproject.toml", "Pipfile", "pubspec.yaml",
+        "mix.exs", "Podfile", "go.mod", "Cargo.toml", "pom.xml",
         "Gemfile", "composer.json", "build.gradle", "build.gradle.kts",
         "Package.swift",
     }
@@ -53,6 +55,7 @@ _ECOSYSTEM_BY_MANIFEST = {
     "go.mod": "Go", "Cargo.toml": "crates.io", "pom.xml": "Maven", "Gemfile": "RubyGems",
     "composer.json": "Packagist", "build.gradle": "Maven", "build.gradle.kts": "Maven",
     "Package.swift": "SwiftPM",
+    "Pipfile": "PyPI", "pubspec.yaml": "Pub", "mix.exs": "Hex", "Podfile": "CocoaPods",
 }
 
 # Directories whose manifests are never the project's own dependencies, on top

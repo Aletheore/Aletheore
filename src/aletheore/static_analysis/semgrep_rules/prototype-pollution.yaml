@@ -4,6 +4,7 @@ rules:
     mode: taint
     severity: WARNING
     metadata:
+      cwe: "CWE-1321"
       category: security
       confidence: MEDIUM
       hint: true

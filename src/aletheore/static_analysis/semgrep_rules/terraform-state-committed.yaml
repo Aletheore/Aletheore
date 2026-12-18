@@ -3,6 +3,7 @@ rules:
     languages: [generic]
     severity: WARNING
     metadata:
+      cwe: "CWE-540"
       category: security
       confidence: LOW
       fix: "Terraform state or variable files can contain secret values. Ensure this file is excluded from version control and remove any committed secrets."

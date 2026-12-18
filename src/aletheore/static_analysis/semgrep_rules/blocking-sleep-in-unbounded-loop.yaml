@@ -3,6 +3,7 @@ rules:
     languages: [python]
     severity: INFO
     metadata:
+      cwe: "CWE-400"
       category: "performance"
       confidence: "LOW"
       fix: "Review this sleep inside an unbounded loop for a deadline, cancellation path, and bounded retry policy."
@@ -18,6 +19,7 @@ rules:
     languages: [javascript, typescript]
     severity: INFO
     metadata:
+      cwe: "CWE-400"
       category: "performance"
       confidence: "LOW"
       fix: "Review this delay inside an unbounded loop for a deadline, cancellation path, and bounded retry policy."
@@ -34,6 +36,7 @@ rules:
     languages: [go]
     severity: INFO
     metadata:
+      cwe: "CWE-400"
       category: "performance"
       confidence: "LOW"
       fix: "Review this sleep inside an unbounded loop for a deadline, cancellation path, and bounded retry policy."
@@ -50,6 +53,7 @@ rules:
     languages: [rust]
     severity: INFO
     metadata:
+      cwe: "CWE-400"
       category: "performance"
       confidence: "LOW"
       fix: "Review this sleep inside an unbounded loop for a deadline, cancellation path, and bounded retry policy."
@@ -62,6 +66,7 @@ rules:
     languages: [java]
     severity: INFO
     metadata:
+      cwe: "CWE-400"
       category: "performance"
       confidence: "LOW"
       fix: "Review this sleep inside an unbounded loop for a deadline, cancellation path, and bounded retry policy."
@@ -74,6 +79,7 @@ rules:
     languages: [kotlin]
     severity: INFO
     metadata:
+      cwe: "CWE-400"
       category: "performance"
       confidence: "LOW"
       fix: "Review this sleep inside an unbounded loop for a deadline, cancellation path, and bounded retry policy."
@@ -90,6 +96,7 @@ rules:
     languages: [ruby]
     severity: INFO
     metadata:
+      cwe: "CWE-400"
       category: "performance"
       confidence: "LOW"
       fix: "Review this sleep inside an unbounded loop for a deadline, cancellation path, and bounded retry policy."
@@ -106,6 +113,7 @@ rules:
     languages: [php]
     severity: INFO
     metadata:
+      cwe: "CWE-400"
       category: "performance"
       confidence: "LOW"
       fix: "Review this sleep inside an unbounded loop for a deadline, cancellation path, and bounded retry policy."
@@ -122,6 +130,7 @@ rules:
     languages: [c]
     severity: INFO
     metadata:
+      cwe: "CWE-400"
       category: "performance"
       confidence: "LOW"
       fix: "Review this sleep inside an unbounded loop for a deadline, cancellation path, and bounded retry policy."
@@ -138,6 +147,7 @@ rules:
     languages: [cpp]
     severity: INFO
     metadata:
+      cwe: "CWE-400"
       category: "performance"
       confidence: "LOW"
       fix: "Review this sleep inside an unbounded loop for a deadline, cancellation path, and bounded retry policy."
@@ -154,6 +164,7 @@ rules:
     languages: [csharp]
     severity: INFO
     metadata:
+      cwe: "CWE-400"
       category: "performance"
       confidence: "LOW"
       fix: "Review this sleep inside an unbounded loop for a deadline, cancellation path, and bounded retry policy."
@@ -170,6 +181,7 @@ rules:
     languages: [swift]
     severity: INFO
     metadata:
+      cwe: "CWE-400"
       category: "performance"
       confidence: "LOW"
       fix: "Review this sleep inside an unbounded loop for a deadline, cancellation path, and bounded retry policy."

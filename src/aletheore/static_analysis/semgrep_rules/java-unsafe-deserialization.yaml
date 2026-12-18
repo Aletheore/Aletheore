@@ -3,6 +3,7 @@ rules:
     languages: [java]
     severity: WARNING
     metadata:
+      cwe: "CWE-502"
       category: security
       confidence: HIGH
       references:

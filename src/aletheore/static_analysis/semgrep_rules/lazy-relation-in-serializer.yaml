@@ -3,6 +3,7 @@ rules:
     languages: [python]
     severity: INFO
     metadata:
+      cwe: "CWE-400"
       category: "performance"
       confidence: "LOW"
       fix: "A serializer loop reads an object relation per item. If the relation is lazy, eager-load or batch it before serialization to avoid N+1 queries."
@@ -30,6 +31,7 @@ rules:
     languages: [javascript, typescript]
     severity: INFO
     metadata:
+      cwe: "CWE-400"
       category: "performance"
       confidence: "LOW"
       fix: "A serializer maps over records and reads a relation per item. If the relation is lazy, eager-load or batch it before serialization."
@@ -57,6 +59,7 @@ rules:
     languages: [ruby]
     severity: INFO
     metadata:
+      cwe: "CWE-400"
       category: "performance"
       confidence: "LOW"
       fix: "A serializer iterates records and reads a relation per item. If the relation is lazy, preload or batch it before serialization to avoid N+1."

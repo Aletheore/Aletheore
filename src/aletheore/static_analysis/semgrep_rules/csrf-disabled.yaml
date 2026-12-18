@@ -3,6 +3,7 @@ rules:
     languages: [python]
     severity: WARNING
     metadata:
+      cwe: "CWE-352"
       category: security
       confidence: MEDIUM
       hint: true
@@ -18,6 +19,7 @@ rules:
     languages: [ruby]
     severity: WARNING
     metadata:
+      cwe: "CWE-352"
       category: security
       confidence: MEDIUM
       hint: true
@@ -33,6 +35,7 @@ rules:
     languages: [php]
     severity: WARNING
     metadata:
+      cwe: "CWE-352"
       category: security
       confidence: MEDIUM
       hint: true
@@ -46,6 +49,7 @@ rules:
     languages: [java]
     severity: WARNING
     metadata:
+      cwe: "CWE-352"
       category: security
       confidence: MEDIUM
       hint: true

@@ -3,6 +3,7 @@ rules:
     languages: [generic]
     severity: INFO
     metadata:
+      cwe: "CWE-250"
       category: security
       confidence: LOW
       fix: "This container configuration appears to enable privileged execution, host networking, or a hostPath mount. Review whether the workload needs access to the host namespace or filesystem."

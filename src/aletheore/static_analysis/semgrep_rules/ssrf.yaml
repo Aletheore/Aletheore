@@ -4,6 +4,7 @@ rules:
     mode: taint
     severity: WARNING
     metadata:
+      cwe: "CWE-918"
       category: security
       confidence: MEDIUM
       hint: true
@@ -28,6 +29,7 @@ rules:
     mode: taint
     severity: WARNING
     metadata:
+      cwe: "CWE-918"
       category: security
       confidence: MEDIUM
       hint: true
@@ -50,6 +52,7 @@ rules:
     mode: taint
     severity: WARNING
     metadata:
+      cwe: "CWE-918"
       category: security
       confidence: MEDIUM
       hint: true
@@ -72,6 +75,7 @@ rules:
     mode: taint
     severity: WARNING
     metadata:
+      cwe: "CWE-918"
       category: security
       confidence: MEDIUM
       hint: true
@@ -93,6 +97,7 @@ rules:
     mode: taint
     severity: WARNING
     metadata:
+      cwe: "CWE-918"
       category: security
       confidence: MEDIUM
       hint: true
@@ -114,6 +119,7 @@ rules:
     mode: taint
     severity: WARNING
     metadata:
+      cwe: "CWE-918"
       category: security
       confidence: MEDIUM
       hint: true
@@ -133,6 +139,7 @@ rules:
     mode: taint
     severity: WARNING
     metadata:
+      cwe: "CWE-918"
       category: security
       confidence: MEDIUM
       hint: true
@@ -152,6 +159,7 @@ rules:
     mode: taint
     severity: WARNING
     metadata:
+      cwe: "CWE-918"
       category: security
       confidence: MEDIUM
       hint: true
@@ -173,6 +181,7 @@ rules:
     mode: taint
     severity: WARNING
     metadata:
+      cwe: "CWE-918"
       category: security
       confidence: MEDIUM
       hint: true
@@ -194,6 +203,7 @@ rules:
     mode: taint
     severity: WARNING
     metadata:
+      cwe: "CWE-918"
       category: security
       confidence: MEDIUM
       hint: true
@@ -212,6 +222,7 @@ rules:
     mode: taint
     severity: WARNING
     metadata:
+      cwe: "CWE-918"
       category: security
       confidence: MEDIUM
       hint: true
@@ -230,6 +241,7 @@ rules:
     mode: taint
     severity: WARNING
     metadata:
+      cwe: "CWE-918"
       category: security
       confidence: MEDIUM
       hint: true
@@ -252,6 +264,7 @@ rules:
     mode: taint
     severity: WARNING
     metadata:
+      cwe: "CWE-918"
       category: security
       confidence: MEDIUM
       hint: true

@@ -12,6 +12,7 @@ from pathlib import Path
 from xml.etree import ElementTree
 
 import certifi
+import yaml
 from tree_sitter import Node
 from aletheore.user_paths import user_home
 from aletheore.safe_io import record_unreadable
@@ -152,6 +153,33 @@ def _parse_pip_lock_pins(repo_path: Path) -> list[tuple[str, str, str]] | None:
         if pins:
             return pins
 
+    pipfile_lock = repo_path / "Pipfile.lock"
+    if pipfile_lock.is_file():
+        try:
+            data = json.loads(_read_manifest_text(pipfile_lock))
+        except (json.JSONDecodeError, RecursionError):
+            data = None
+        pins = _DependencyPins()
+        if isinstance(data, dict):
+            seen = set()
+            for group in ("default", "develop"):
+                packages = data.get(group)
+                if not isinstance(packages, dict):
+                    continue
+                for index, (name, entry) in enumerate(packages.items()):
+                    if len(pins) >= _MAX_LOCKFILE_PACKAGES:
+                        pins.truncation_reason = "Pipfile.lock package count limit exceeded"
+                        break
+                    if isinstance(entry, dict) and isinstance(entry.get("version"), str):
+                        version = _clean_range_version(entry["version"])
+                        if version:
+                            pin = (name.lower().replace("_", "-"), version, "PyPI")
+                            if pin not in seen:
+                                seen.add(pin)
+                                pins.append(pin)
+        if pins:
+            return pins
+
     path = repo_path / "requirements.lock"
     if path.is_file():
         pins = _DependencyPins()
@@ -219,6 +247,20 @@ def _parse_pip_pins(repo_path: Path) -> list[tuple[str, str, str]]:
             pin = _parse_pep508_dependency(line)
             if pin:
                 pins.append(pin)
+
+    pipfile = repo_path / "Pipfile"
+    if pipfile.exists():
+        try:
+            data = tomllib.loads(_read_manifest_text(pipfile))
+        except (tomllib.TOMLDecodeError, RecursionError):
+            data = {}
+        for group in ("packages", "dev-packages"):
+            values = data.get(group, {}) if isinstance(data, dict) else {}
+            if isinstance(values, dict):
+                for name, value in values.items():
+                    pin = _parse_python_dependency_value(name, value)
+                    if pin:
+                        pins.append(pin)
 
     pyproject = repo_path / "pyproject.toml"
     if not pyproject.exists():
@@ -292,6 +334,70 @@ def _parse_pip_pins(repo_path: Path) -> list[tuple[str, str, str]]:
                     pins.append(pin)
 
     return pins
+
+
+def _parse_pub_pins(repo_path: Path) -> list[tuple[str, str, str]]:
+    lockfile = repo_path / "pubspec.lock"
+    if lockfile.is_file():
+        try:
+            data = yaml.safe_load(_read_manifest_text(lockfile))
+        except (yaml.YAMLError, RecursionError):
+            data = None
+        pins = _DependencyPins()
+        packages = data.get("packages", {}) if isinstance(data, dict) else {}
+        if isinstance(packages, dict):
+            for index, (name, entry) in enumerate(packages.items()):
+                if index >= _MAX_LOCKFILE_PACKAGES:
+                    pins.truncation_reason = "pubspec.lock package count limit exceeded"
+                    break
+                if isinstance(entry, dict) and isinstance(entry.get("version"), str):
+                    pins.append((name, entry["version"], "Pub"))
+        if pins:
+            return pins
+    manifest = repo_path / "pubspec.yaml"
+    if not manifest.is_file():
+        return []
+    try:
+        data = yaml.safe_load(_read_manifest_text(manifest))
+    except (yaml.YAMLError, RecursionError):
+        return []
+    pins = []
+    if isinstance(data, dict):
+        for group in ("dependencies", "dev_dependencies"):
+            values = data.get(group, {})
+            if not isinstance(values, dict):
+                continue
+            for name, value in values.items():
+                if isinstance(value, str):
+                    version = _clean_range_version(value)
+                elif isinstance(value, dict) and isinstance(value.get("version"), str):
+                    version = _clean_range_version(value["version"])
+                else:
+                    version = None
+                if version and (not isinstance(value, dict) or not value.get("sdk")):
+                    pins.append((name, version, "Pub"))
+    return pins
+
+
+def _parse_mix_pins(repo_path: Path) -> list[tuple[str, str, str]]:
+    lockfile = repo_path / "mix.lock"
+    if lockfile.is_file():
+        text = _read_manifest_text(lockfile)
+        pins = []
+        for index, match in enumerate(re.finditer(r'(?m)^\s*"([^"]+)":\s*\{:hex,\s*:[^,]+,\s*"([^"]+)"', text)):
+            if index >= _MAX_LOCKFILE_PACKAGES:
+                return _DependencyPins(pins, truncation_reason="mix.lock package count limit exceeded")
+            pins.append((match.group(1), match.group(2), "Hex"))
+        if pins:
+            return pins
+    manifest = repo_path / "mix.exs"
+    if not manifest.is_file():
+        return []
+    text = _read_manifest_text(manifest)
+    return [
+        (match.group(1), _clean_range_version(match.group(2)) or "*", "Hex")
+        for match in re.finditer(r'\{\s*:([A-Za-z0-9_]+)\s*,\s*"([^"]+)"', text)
+    ]
 
 
 def _parse_npm_direct_pins(repo_path: Path) -> list[tuple[str, str, str]]:
@@ -1034,7 +1140,7 @@ def _pin_parsers():
     return (
         _parse_pip_pins, _parse_npm_pins, _parse_go_pins, _parse_cargo_pins, _parse_maven_pins,
         _parse_gemfile_lock_pins, _parse_composer_pins, _parse_nuget_pins, _parse_gradle_pins,
-        _parse_swift_package_resolved_pins,
+        _parse_swift_package_resolved_pins, _parse_pub_pins, _parse_mix_pins,
     )
 
 

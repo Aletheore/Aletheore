@@ -3,6 +3,7 @@ rules:
     languages: [go]
     severity: WARNING
     metadata:
+      cwe: "CWE-362"
       category: correctness
       confidence: LOW
       fix: "WaitGroup.Add appears after a goroutine launch. Add the count before the goroutine can call Done or before Wait can observe the group."
@@ -19,6 +20,7 @@ rules:
     languages: [generic]
     severity: WARNING
     metadata:
+      cwe: "CWE-362"
       category: correctness
       confidence: LOW
       fix: "This Go file uses a WaitGroup and Add(1), but no Done call is visible in the file. Confirm every Add is paired with exactly one Done. A Done call in another function or goroutine suppresses this file-level hint."

@@ -3,6 +3,7 @@ rules:
     languages: [generic]
     severity: INFO
     metadata:
+      cwe: "CWE-532"
       category: security
       confidence: LOW
       fix: "Review this log call for credentials or sensitive request data. Redact or omit the value before logging; this rule does not trace prior redaction."

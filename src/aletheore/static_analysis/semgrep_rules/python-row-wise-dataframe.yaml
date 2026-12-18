@@ -3,6 +3,7 @@ rules:
     languages: [python]
     severity: INFO
     metadata:
+      cwe: "CWE-407"
       category: performance
       confidence: MEDIUM
       fix: "Row-wise DataFrame processing can be slow on large inputs. Prefer a vectorized operation or chunked processing when practical."

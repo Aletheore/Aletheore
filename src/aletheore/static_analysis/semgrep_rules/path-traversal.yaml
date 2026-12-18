@@ -4,6 +4,7 @@ rules:
     mode: taint
     severity: WARNING
     metadata:
+      cwe: "CWE-22"
       category: security
       confidence: MEDIUM
       hint: true
@@ -29,6 +30,7 @@ rules:
     mode: taint
     severity: WARNING
     metadata:
+      cwe: "CWE-22"
       category: security
       confidence: MEDIUM
       hint: true
@@ -53,6 +55,7 @@ rules:
     mode: taint
     severity: WARNING
     metadata:
+      cwe: "CWE-22"
       category: security
       confidence: MEDIUM
       hint: true
@@ -77,6 +80,7 @@ rules:
     mode: taint
     severity: WARNING
     metadata:
+      cwe: "CWE-22"
       category: security
       confidence: MEDIUM
       hint: true
@@ -99,6 +103,7 @@ rules:
     mode: taint
     severity: WARNING
     metadata:
+      cwe: "CWE-22"
       category: security
       confidence: MEDIUM
       hint: true
@@ -121,6 +126,7 @@ rules:
     mode: taint
     severity: WARNING
     metadata:
+      cwe: "CWE-22"
       category: security
       confidence: MEDIUM
       hint: true
@@ -141,6 +147,7 @@ rules:
     mode: taint
     severity: WARNING
     metadata:
+      cwe: "CWE-22"
       category: security
       confidence: MEDIUM
       hint: true
@@ -161,6 +168,7 @@ rules:
     mode: taint
     severity: WARNING
     metadata:
+      cwe: "CWE-22"
       category: security
       confidence: MEDIUM
       hint: true
@@ -182,6 +190,7 @@ rules:
     mode: taint
     severity: WARNING
     metadata:
+      cwe: "CWE-22"
       category: security
       confidence: MEDIUM
       hint: true
@@ -204,6 +213,7 @@ rules:
     mode: taint
     severity: WARNING
     metadata:
+      cwe: "CWE-22"
       category: security
       confidence: MEDIUM
       hint: true
@@ -224,6 +234,7 @@ rules:
     mode: taint
     severity: WARNING
     metadata:
+      cwe: "CWE-22"
       category: security
       confidence: MEDIUM
       hint: true
@@ -246,6 +257,7 @@ rules:
     mode: taint
     severity: WARNING
     metadata:
+      cwe: "CWE-22"
       category: security
       confidence: MEDIUM
       hint: true
@@ -267,6 +279,7 @@ rules:
     mode: taint
     severity: WARNING
     metadata:
+      cwe: "CWE-22"
       category: security
       confidence: MEDIUM
       hint: true

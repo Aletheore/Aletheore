@@ -3,6 +3,7 @@ rules:
     languages: [python]
     severity: INFO
     metadata:
+      cwe: "CWE-710"
       category: correctness
       confidence: MEDIUM
       fix: "This blocking call runs inside an async function and can stall the event loop. Use an async API or move the work to an executor."
@@ -25,6 +26,7 @@ rules:
     languages: [javascript]
     severity: INFO
     metadata:
+      cwe: "CWE-710"
       category: correctness
       confidence: MEDIUM
       fix: "This synchronous call runs inside an async function and can stall the event loop. Use an async API or move the work to a worker thread."

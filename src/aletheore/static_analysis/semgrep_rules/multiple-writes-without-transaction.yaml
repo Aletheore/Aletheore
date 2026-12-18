@@ -3,6 +3,7 @@ rules:
     languages: [generic]
     severity: INFO
     metadata:
+      cwe: "CWE-667"
       category: performance
       confidence: LOW
       fix: "This request handler appears to perform multiple persistence writes without an obvious transaction. Review whether partial completion can leave inconsistent state; transaction APIs and handler boundaries vary."

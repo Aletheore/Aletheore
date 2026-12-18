@@ -3,6 +3,7 @@ rules:
     languages: [generic]
     severity: INFO
     metadata:
+      cwe: "CWE-404"
       category: correctness
       confidence: LOW
       fix: "This create_task call appears to discard the task handle. Retain the task so the caller can await, cancel, or otherwise manage its lifetime and retrieve its exception."

@@ -3,6 +3,7 @@ rules:
     languages: [javascript, typescript]
     severity: WARNING
     metadata:
+      cwe: "CWE-295"
       category: security
       confidence: HIGH
       references:

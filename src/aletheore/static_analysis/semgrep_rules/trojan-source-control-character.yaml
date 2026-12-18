@@ -3,6 +3,7 @@ rules:
     languages: [generic]
     severity: WARNING
     metadata:
+      cwe: "CWE-451"
       category: security
       confidence: HIGH
       references:

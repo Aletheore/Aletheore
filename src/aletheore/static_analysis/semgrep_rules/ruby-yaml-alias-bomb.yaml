@@ -3,6 +3,7 @@ rules:
     languages: [ruby]
     severity: WARNING
     metadata:
+      cwe: "CWE-776"
       category: reliability
       confidence: HIGH
       references:

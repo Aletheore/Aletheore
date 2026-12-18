@@ -3,6 +3,7 @@ rules:
     languages: [python]
     severity: INFO
     metadata:
+      cwe: "CWE-682"
       category: correctness
       confidence: LOW
       hint: true

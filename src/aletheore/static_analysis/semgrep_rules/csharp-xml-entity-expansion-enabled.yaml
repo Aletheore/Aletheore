@@ -3,6 +3,7 @@ rules:
     languages: [csharp]
     severity: INFO
     metadata:
+      cwe: "CWE-611"
       category: security
       confidence: MEDIUM
       references:

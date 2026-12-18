@@ -3,6 +3,7 @@ rules:
     languages: [generic]
     severity: WARNING
     metadata:
+      cwe: "CWE-614"
       category: security
       confidence: LOW
       hint: true

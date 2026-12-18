@@ -3,6 +3,7 @@ rules:
     languages: [generic]
     severity: INFO
     metadata:
+      cwe: "CWE-400"
       category: security
       confidence: LOW
       fix: "This file appears to configure a GraphQL server without an obvious query-depth or complexity limit. Confirm that expensive operations are bounded in production."

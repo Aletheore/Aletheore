@@ -3,6 +3,7 @@ rules:
     languages: [generic]
     severity: INFO
     metadata:
+      cwe: "CWE-400"
       category: performance
       confidence: LOW
       fix: "This message producer appears to serialize a whole entity. For high-volume or large records, consider publishing an identifier or a small projection and loading details in the consumer."

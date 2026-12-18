@@ -3,6 +3,7 @@ rules:
     languages: [javascript]
     severity: INFO
     metadata:
+      cwe: "CWE-400"
       category: performance
       confidence: LOW
       fix: "Promise.all starts every mapped task at once. For large or untrusted collections, use a concurrency-limited worker or mapper."
@@ -17,6 +18,7 @@ rules:
     languages: [python]
     severity: INFO
     metadata:
+      cwe: "CWE-400"
       category: performance
       confidence: LOW
       fix: "asyncio.gather schedules every supplied awaitable together. Bound the collection or use a semaphore or worker queue for large inputs."
@@ -31,6 +33,7 @@ rules:
     languages: [go]
     severity: INFO
     metadata:
+      cwe: "CWE-400"
       category: performance
       confidence: LOW
       fix: "This loop starts one goroutine per item. Bound concurrency with a worker pool or semaphore when the input can be large."

@@ -16,6 +16,10 @@ from aletheore.static_analysis.dependency_lockfile_scanner import check_dependen
         ("Package.swift", 'let package = Package(dependencies: [.package(url: "x", from: "1.0.0")])', "Package.resolved", "{}"),
         ("App.csproj", '<Project><ItemGroup><PackageReference Include="Example" Version="1.0" /></ItemGroup></Project>', "packages.lock.json", "{}"),
         ("pyproject.toml", '[tool.poetry.dependencies]\nrequests = "^2.0"\n', "poetry.lock", ""),
+        ("Pipfile", '[packages]\nrequests = "*"\n', "Pipfile.lock", '{"default":{}}'),
+        ("pubspec.yaml", 'name: sample\ndependencies:\n  http: ^1.0.0\n', "pubspec.lock", "packages: {}\n"),
+        ("mix.exs", 'defp deps do\n  [{:phoenix, "~> 1.7"}]\nend\n', "mix.lock", "%{}\n"),
+        ("Podfile", "target 'App' do\n  pod 'Alamofire', '~> 5.0'\nend\n", "Podfile.lock", "PODS: []\n"),
     ],
 )
 def test_reports_declared_dependencies_without_lockfile_and_accepts_lockfile(
@@ -181,6 +185,7 @@ def test_oversized_manifest_is_skipped_without_reading_past_budget(tmp_path):
         ),
         ("gradle.lockfile", "org.example:example:1.2.0=compileClasspath\norg.other:example:2.0.0=runtimeClasspath\n"),
         ("Gemfile.lock", "GEM\n  specs:\n    example (1.2.0)\n    example (2.0.0)\n\nPLATFORMS\n  ruby\n"),
+        ("Pipfile.lock", '{"default":{"example":{"version":"==1.2.0"},"example2":{"version":"==1.2.0"}},"develop":{"example":{"version":"==2.0.0"}}}'),
     ],
 )
 def test_reports_multiple_major_versions_in_lockfiles(tmp_path, lockfile, contents):
@@ -202,6 +207,38 @@ def test_same_major_versions_in_lockfile_are_not_flagged(tmp_path):
         item["rule_id"] == "duplicate-dependency-major-versions"
         for item in check_dependency_lockfiles(tmp_path)["findings"]
     )
+
+
+@pytest.mark.parametrize(
+    ("lockfile", "contents"),
+    [
+        ("Pipfile.lock", '{"default":{"example":{"version":"==1.2.0"}},"develop":{"example":{"version":"==2.0.0"}}}'),
+    ],
+)
+def test_pipfile_lock_reports_duplicate_major_versions(tmp_path, lockfile, contents):
+    (tmp_path / lockfile).write_text(contents)
+
+    findings = check_dependency_lockfiles(tmp_path)["findings"]
+    finding, = [item for item in findings if item["rule_id"] == "duplicate-dependency-major-versions"]
+    assert finding["path"] == lockfile
+    assert "multiple major versions" in finding["message"]
+
+
+@pytest.mark.parametrize(
+    ("lockfile", "contents", "expected"),
+    [
+        ("pubspec.lock", 'packages:\n  http:\n    version: "1.2.0"\n', ("http", "1.2.0")),
+        ("mix.lock", '"phoenix": {:hex, :phoenix, "1.7.10", [], [], "hexpm", "sha256-x", [:mix]}\n', ("phoenix", "1.7.10")),
+        ("Podfile.lock", 'PODS:\n  - Alamofire (5.9.0)\n', ("alamofire", "5.9.0")),
+    ],
+)
+def test_new_ecosystem_lockfiles_extract_resolved_package_versions(tmp_path, lockfile, contents, expected):
+    from aletheore.static_analysis.dependency_lockfile_scanner import _lockfile_versions
+
+    path = tmp_path / lockfile
+    path.write_text(contents)
+    versions, = _lockfile_versions(tmp_path, [lockfile])
+    assert versions[1].get(expected[0]) == {expected[1]}
 
 
 def test_reports_npm_name_typo_as_review_hint_and_keeps_exact_and_scoped_names(tmp_path):

@@ -3,6 +3,7 @@ rules:
     languages: [javascript, typescript]
     severity: INFO
     metadata:
+      cwe: "CWE-776"
       category: reliability
       confidence: MEDIUM
       references:

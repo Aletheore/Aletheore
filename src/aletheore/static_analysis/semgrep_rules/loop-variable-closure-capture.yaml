@@ -3,6 +3,7 @@ rules:
     languages: [python]
     severity: INFO
     metadata:
+      cwe: "CWE-710"
       category: correctness
       confidence: LOW
       fix: "This closure captures the loop variable by reference and may observe its final value when called later. Bind the value in a default argument or use a helper that receives it explicitly."
@@ -23,6 +24,7 @@ rules:
     languages: [generic]
     severity: INFO
     metadata:
+      cwe: "CWE-710"
       category: correctness
       confidence: LOW
       fix: "A callback closes over a function-scoped var loop variable. Use let or const so each iteration gets its own binding."
@@ -48,6 +50,7 @@ rules:
     languages: [go]
     severity: INFO
     metadata:
+      cwe: "CWE-710"
       category: correctness
       confidence: LOW
       fix: "This goroutine closes over a range variable. Pass the value as an argument or shadow it explicitly; projects targeting Go before 1.22 are especially affected."

@@ -4,6 +4,7 @@ rules:
     mode: taint
     severity: WARNING
     metadata:
+      cwe: "CWE-601"
       category: security
       confidence: MEDIUM
       hint: true
@@ -27,6 +28,7 @@ rules:
     mode: taint
     severity: WARNING
     metadata:
+      cwe: "CWE-601"
       category: security
       confidence: MEDIUM
       hint: true
@@ -50,6 +52,7 @@ rules:
     mode: taint
     severity: WARNING
     metadata:
+      cwe: "CWE-601"
       category: security
       confidence: MEDIUM
       hint: true
@@ -68,6 +71,7 @@ rules:
     mode: taint
     severity: WARNING
     metadata:
+      cwe: "CWE-601"
       category: security
       confidence: MEDIUM
       hint: true
@@ -86,6 +90,7 @@ rules:
     mode: taint
     severity: WARNING
     metadata:
+      cwe: "CWE-601"
       category: security
       confidence: MEDIUM
       hint: true
@@ -105,6 +110,7 @@ rules:
     mode: taint
     severity: WARNING
     metadata:
+      cwe: "CWE-601"
       category: security
       confidence: MEDIUM
       hint: true

@@ -3,6 +3,7 @@ rules:
     languages: [rust]
     severity: WARNING
     metadata:
+      cwe: "CWE-295"
       category: security
       confidence: HIGH
       references:

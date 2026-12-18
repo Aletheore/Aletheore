@@ -3,6 +3,7 @@ rules:
     languages: [python]
     severity: INFO
     metadata:
+      cwe: "CWE-404"
       category: "correctness"
       confidence: "LOW"
       fix: "A file returned by open() or Path.open() is not visibly closed in this function; use a context manager or close it on every exit path."

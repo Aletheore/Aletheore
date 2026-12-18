@@ -3,6 +3,7 @@ rules:
     languages: [go]
     severity: INFO
     metadata:
+      cwe: "CWE-835"
       category: performance
       confidence: LOW
       references:

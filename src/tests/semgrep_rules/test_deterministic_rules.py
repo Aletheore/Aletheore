@@ -887,6 +887,10 @@ CASES = [
     ("raw-html-output", "raw-html-output/go.go"),
     ("raw-html-output", "raw-html-output/python.py"),
     ("raw-html-output", "raw-html-output/ruby.rb"),
+    ("javascript-xss-taint", "xss/javascript.js"),
+    ("javascript-xss-taint", "xss/javascript-safe.js"),
+    ("javascript-xss-taint", "xss/typescript.ts"),
+    ("javascript-xss-taint", "xss/typescript-safe.ts"),
     ("command-injection-java-taint-hint", "command-injection-flow/java.java"),
     ("command-injection-go-hint", "command-injection-flow/go.go"),
     ("command-injection-ruby-hint", "command-injection-flow/ruby.rb"),
@@ -1105,7 +1109,7 @@ def test_every_rule_has_severity_fix_guidance_and_bug_class_reference():
         for rule_file in RULES.glob("*.yaml")
         for rule in yaml.safe_load(rule_file.read_text(encoding="utf-8")).get("rules", [])
     ]
-    assert len(rules) == 372
+    assert len(rules) == 373
     for rule in rules:
         metadata = rule.get("metadata") or {}
         assert rule.get("severity") in {"ERROR", "WARNING", "INFO"}, rule.get("id")
@@ -1117,6 +1121,27 @@ def test_every_rule_has_severity_fix_guidance_and_bug_class_reference():
             isinstance(reference, str) and reference.startswith(("https://", "http://"))
             for reference in references
         ), rule.get("id")
+
+
+def test_explicit_cwe_references_are_exposed_as_structured_metadata():
+    rules = [
+        rule
+        for rule_file in RULES.glob("*.yaml")
+        for rule in yaml.safe_load(rule_file.read_text(encoding="utf-8")).get("rules", [])
+    ]
+    for rule in rules:
+        metadata = rule.get("metadata") or {}
+        referenced = {
+            f"CWE-{number}"
+            for reference in metadata.get("references", [])
+            for number in re.findall(
+                r"https?://cwe\.mitre\.org/data/definitions/(\d+)\.html", reference
+            )
+        }
+        if referenced:
+            declared = metadata.get("cwe")
+            declared_ids = set(re.findall(r"CWE-\d+", str(declared)))
+            assert referenced <= declared_ids, rule.get("id")
 
 
 def test_rules_without_flow_proof_are_classified_as_review_hints():

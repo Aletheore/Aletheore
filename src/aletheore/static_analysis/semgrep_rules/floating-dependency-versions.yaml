@@ -3,6 +3,7 @@ rules:
     languages: [generic]
     severity: INFO
     metadata:
+      cwe: "CWE-829"
       category: supply-chain
       confidence: LOW
       hint: true
@@ -19,6 +20,7 @@ rules:
     languages: [generic]
     severity: INFO
     metadata:
+      cwe: "CWE-829"
       category: supply-chain
       confidence: LOW
       hint: true
@@ -35,6 +37,7 @@ rules:
     languages: [generic]
     severity: INFO
     metadata:
+      cwe: "CWE-829"
       category: "supply-chain"
       confidence: "LOW"
       fix: "Prefer an exact dependency version and commit the npm lockfile; this range can resolve to different releases over time."
@@ -50,6 +53,7 @@ rules:
     languages: [generic]
     severity: INFO
     metadata:
+      cwe: "CWE-829"
       category: "supply-chain"
       confidence: "LOW"
       fix: "Prefer an exact dependency version and a lockfile; this Python requirement can resolve to different releases over time."
@@ -65,6 +69,7 @@ rules:
     languages: [generic]
     severity: INFO
     metadata:
+      cwe: "CWE-829"
       category: "supply-chain"
       confidence: "LOW"
       fix: "Cargo version requirements are ranges by default. Use an exact requirement when reproducibility requires it and commit Cargo.lock."
@@ -80,6 +85,7 @@ rules:
     languages: [generic]
     severity: INFO
     metadata:
+      cwe: "CWE-829"
       category: "supply-chain"
       confidence: "LOW"
       fix: "This Maven dependency uses a mutable snapshot, symbolic version, or version range. Pin a release version for reproducible builds."
@@ -95,6 +101,7 @@ rules:
     languages: [generic]
     severity: INFO
     metadata:
+      cwe: "CWE-829"
       category: "supply-chain"
       confidence: "LOW"
       fix: "This Gemfile dependency is unpinned or uses a version range. Pin a release and commit Gemfile.lock for reproducible installs."
@@ -110,6 +117,7 @@ rules:
     languages: [generic]
     severity: INFO
     metadata:
+      cwe: "CWE-829"
       category: "supply-chain"
       confidence: "LOW"
       fix: "This Composer dependency uses a wildcard or range. Pin a release and commit composer.lock for reproducible installs."
@@ -125,6 +133,7 @@ rules:
     languages: [generic]
     severity: INFO
     metadata:
+      cwe: "CWE-829"
       category: "supply-chain"
       confidence: "LOW"
       fix: "This Gradle dependency uses a dynamic version. Pin a release and enable dependency locking for reproducible builds."
@@ -140,6 +149,7 @@ rules:
     languages: [generic]
     severity: INFO
     metadata:
+      cwe: "CWE-829"
       category: "supply-chain"
       confidence: "LOW"
       fix: "This NuGet dependency uses a wildcard version. Pin a release version for reproducible builds."
@@ -155,6 +165,7 @@ rules:
     languages: [generic]
     severity: INFO
     metadata:
+      cwe: "CWE-829"
       category: "supply-chain"
       confidence: "LOW"
       fix: "Swift Package.swift from: requirements allow newer compatible releases. Use an exact revision when reproducibility requires it and commit Package.resolved."

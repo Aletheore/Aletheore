@@ -3,6 +3,7 @@ rules:
     languages: [generic]
     severity: INFO
     metadata:
+      cwe: "CWE-732"
       category: security
       confidence: MEDIUM
       references:

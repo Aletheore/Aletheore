@@ -14,6 +14,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import yaml
 from concurrent.futures import TimeoutError as FutureTimeoutError
 from functools import lru_cache
 from pathlib import Path
@@ -133,6 +134,32 @@ def _dependency_lock_declarations(directory: Path, filenames: list[str]) -> list
         if declares:
             locks = ("poetry.lock", "uv.lock", "pdm.lock") if uses_poetry else ("uv.lock", "pdm.lock", "poetry.lock")
             declarations.append(("pyproject.toml", locks))
+
+    if "Pipfile" in filenames:
+        data = _toml_data(directory / "Pipfile")
+        if any(isinstance(data.get(group), dict) and data[group] for group in ("packages", "dev-packages")):
+            declarations.append(("Pipfile", ("Pipfile.lock",)))
+
+    if "pubspec.yaml" in filenames:
+        try:
+            data = yaml.safe_load(_read(directory / "pubspec.yaml") or "")
+        except (OSError, ValueError, yaml.YAMLError, RecursionError):
+            data = None
+        if isinstance(data, dict) and any(
+            isinstance(data.get(group), dict) and data[group]
+            for group in ("dependencies", "dev_dependencies")
+        ):
+            declarations.append(("pubspec.yaml", ("pubspec.lock",)))
+
+    if "mix.exs" in filenames:
+        text = _read(directory / "mix.exs") or ""
+        if re.search(r"(?s)defp?\s+deps\s+do\b[\s\S]{0,100000}?\{\s*:[a-zA-Z0-9_]+\s*,", text):
+            declarations.append(("mix.exs", ("mix.lock",)))
+
+    if "Podfile" in filenames:
+        text = _read(directory / "Podfile") or ""
+        if re.search(r"(?m)^\s*pod\s+['\"]", text):
+            declarations.append(("Podfile", ("Podfile.lock",)))
 
     if "Cargo.toml" in filenames:
         data = _toml_data(directory / "Cargo.toml")
@@ -878,6 +905,61 @@ def _ruby_locked_versions(path: Path) -> dict[str, set[str]]:
     return versions
 
 
+def _pipfile_locked_versions(path: Path) -> dict[str, set[str]]:
+    text = _read(path)
+    if text is None:
+        return {}
+    try:
+        data = json.loads(text)
+    except (json.JSONDecodeError, RecursionError):
+        return {}
+    versions: dict[str, set[str]] = {}
+    if isinstance(data, dict):
+        for group in ("default", "develop"):
+            packages = data.get(group)
+            if not isinstance(packages, dict):
+                continue
+            for name, item in packages.items():
+                if isinstance(item, dict):
+                    version = item.get("version")
+                    if isinstance(version, str):
+                        _add_locked_version(versions, name, version.lstrip("="))
+    return versions
+
+
+def _yaml_locked_versions(path: Path, *, key: str) -> dict[str, set[str]]:
+    try:
+        data = yaml.safe_load(_read(path) or "")
+    except (OSError, ValueError, yaml.YAMLError, RecursionError):
+        return {}
+    versions: dict[str, set[str]] = {}
+    packages = data.get(key) if isinstance(data, dict) else None
+    if isinstance(packages, dict):
+        for name, item in packages.items():
+            if isinstance(item, dict):
+                _add_locked_version(versions, name, item.get("version"))
+    elif key == "PODS" and isinstance(packages, list):
+        for item in packages:
+            if isinstance(item, str):
+                candidate = item
+            elif isinstance(item, dict):
+                candidate = next(iter(item), "")
+            else:
+                continue
+            match = re.match(r"([^ (]+) \(([^)]+)\)", candidate)
+            if match:
+                _add_locked_version(versions, match.group(1), match.group(2))
+    return versions
+
+
+def _mix_locked_versions(path: Path) -> dict[str, set[str]]:
+    text = _read(path) or ""
+    versions: dict[str, set[str]] = {}
+    for match in re.finditer(r'(?m)^\s*"([^"]+)":\s*\{\s*:hex\s*,\s*:[^,]+,\s*"([^"]+)"', text):
+        _add_locked_version(versions, match.group(1), match.group(2))
+    return versions
+
+
 def _lockfile_versions(directory: Path, filenames: list[str]) -> list[tuple[str, dict[str, set[str]]]]:
     lockfiles = []
     for name in filenames:
@@ -896,6 +978,14 @@ def _lockfile_versions(directory: Path, filenames: list[str]) -> list[tuple[str,
             lockfiles.append((name, _gradle_locked_versions(path)))
         elif name == "Gemfile.lock":
             lockfiles.append((name, _ruby_locked_versions(path)))
+        elif name == "Pipfile.lock":
+            lockfiles.append((name, _pipfile_locked_versions(path)))
+        elif name == "pubspec.lock":
+            lockfiles.append((name, _yaml_locked_versions(path, key="packages")))
+        elif name == "Podfile.lock":
+            lockfiles.append((name, _yaml_locked_versions(path, key="PODS")))
+        elif name == "mix.lock":
+            lockfiles.append((name, _mix_locked_versions(path)))
     return lockfiles
 
 

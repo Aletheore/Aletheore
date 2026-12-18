@@ -4,6 +4,7 @@ rules:
     mode: taint
     severity: INFO
     metadata:
+      cwe: "CWE-22"
       category: security
       confidence: LOW
       references:
@@ -27,6 +28,7 @@ rules:
     mode: taint
     severity: INFO
     metadata:
+      cwe: "CWE-22"
       category: security
       confidence: LOW
       references:
@@ -52,6 +54,7 @@ rules:
     mode: taint
     severity: INFO
     metadata:
+      cwe: "CWE-22"
       category: security
       confidence: LOW
       references:
@@ -72,6 +75,7 @@ rules:
     mode: taint
     severity: INFO
     metadata:
+      cwe: "CWE-22"
       category: security
       confidence: LOW
       references:

@@ -3,6 +3,7 @@ rules:
     languages: [python]
     severity: INFO
     metadata:
+      cwe: "CWE-362"
       category: "correctness"
       confidence: "LOW"
       fix: "This function mutates a module global. If concurrent threads or request handlers can reach it, protect the shared state with a lock or use a concurrency-safe data structure."
@@ -26,6 +27,7 @@ rules:
     languages: [javascript, typescript]
     severity: INFO
     metadata:
+      cwe: "CWE-362"
       category: "correctness"
       confidence: "LOW"
       fix: "This callback mutates globalThis state. If concurrent events or requests can reach it, serialize access or keep state local to the handler."
@@ -39,6 +41,7 @@ rules:
     languages: [generic]
     severity: INFO
     metadata:
+      cwe: "CWE-362"
       category: "correctness"
       confidence: "LOW"
       fix: "This goroutine writes a package-level map. Concurrent calls can race; protect the map with a mutex or use a concurrency-safe design."

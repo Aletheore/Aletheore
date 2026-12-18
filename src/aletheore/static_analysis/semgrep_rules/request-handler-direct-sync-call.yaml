@@ -3,6 +3,7 @@ rules:
     languages: [generic]
     severity: INFO
     metadata:
+      cwe: "CWE-400"
       category: performance
       confidence: LOW
       fix: "This request-handler declaration directly invokes an outbound client. If the call waits on a slow service, set a bounded timeout or move the work to a queue; confirm whether the client API is blocking in context."
@@ -39,6 +40,7 @@ rules:
     languages: [python]
     severity: INFO
     metadata:
+      cwe: "CWE-400"
       category: "performance"
       confidence: "LOW"
       fix: "A request handler makes an outbound request without a timeout argument; set a bounded timeout or queue the work."
@@ -89,6 +91,7 @@ rules:
     languages: [javascript, typescript]
     severity: INFO
     metadata:
+      cwe: "CWE-400"
       category: "performance"
       confidence: "LOW"
       fix: "A request handler awaits an outbound request without an obvious deadline; bound it or move the work to a queue."
@@ -124,6 +127,7 @@ rules:
     languages: [go]
     severity: INFO
     metadata:
+      cwe: "CWE-400"
       category: "performance"
       confidence: "LOW"
       fix: "A request handler makes an outbound HTTP call without an obvious client or context deadline; bound it or queue the work."

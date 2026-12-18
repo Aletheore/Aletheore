@@ -3,6 +3,7 @@ rules:
     languages: [swift]
     severity: INFO
     metadata:
+      cwe: "CWE-295"
       category: security
       confidence: MEDIUM
       references:

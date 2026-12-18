@@ -3,6 +3,7 @@ rules:
     languages: [python]
     severity: WARNING
     metadata:
+      cwe: "CWE-611"
       category: security
       confidence: HIGH
       references:

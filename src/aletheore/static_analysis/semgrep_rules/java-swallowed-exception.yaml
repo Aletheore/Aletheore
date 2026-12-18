@@ -3,6 +3,7 @@ rules:
     languages: [java]
     severity: INFO
     metadata:
+      cwe: "CWE-390"
       category: correctness
       confidence: MEDIUM
       references:

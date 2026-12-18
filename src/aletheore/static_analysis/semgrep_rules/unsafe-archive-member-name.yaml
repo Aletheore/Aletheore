@@ -3,6 +3,7 @@ rules:
     languages: [generic]
     severity: WARNING
     metadata:
+      cwe: "CWE-22"
       category: security
       confidence: MEDIUM
       references:

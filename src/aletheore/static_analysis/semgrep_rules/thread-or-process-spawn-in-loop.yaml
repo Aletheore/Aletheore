@@ -3,6 +3,7 @@ rules:
     languages: [generic]
     severity: INFO
     metadata:
+      cwe: "CWE-400"
       category: performance
       confidence: LOW
       fix: "A loop appears near a thread, task, worker, or process creation call. For large or untrusted input, use a bounded worker pool or concurrency limit to avoid resource exhaustion."

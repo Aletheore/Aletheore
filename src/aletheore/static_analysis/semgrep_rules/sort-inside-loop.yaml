@@ -3,6 +3,7 @@ rules:
     languages: [python]
     severity: INFO
     metadata:
+      cwe: "CWE-400"
       category: performance
       confidence: LOW
       hint: true
@@ -24,6 +25,7 @@ rules:
     languages: [javascript, typescript]
     severity: INFO
     metadata:
+      cwe: "CWE-400"
       category: performance
       confidence: LOW
       hint: true
@@ -46,6 +48,7 @@ rules:
     languages: [go]
     severity: INFO
     metadata:
+      cwe: "CWE-400"
       category: performance
       confidence: LOW
       hint: true
@@ -70,6 +73,7 @@ rules:
     languages: [rust]
     severity: INFO
     metadata:
+      cwe: "CWE-400"
       category: performance
       confidence: LOW
       hint: true
@@ -93,6 +97,7 @@ rules:
     languages: [java]
     severity: INFO
     metadata:
+      cwe: "CWE-400"
       category: performance
       confidence: LOW
       hint: true
@@ -115,6 +120,7 @@ rules:
     languages: [kotlin]
     severity: INFO
     metadata:
+      cwe: "CWE-400"
       category: performance
       confidence: LOW
       hint: true
@@ -138,6 +144,7 @@ rules:
     languages: [ruby]
     severity: INFO
     metadata:
+      cwe: "CWE-400"
       category: performance
       confidence: LOW
       hint: true
@@ -160,6 +167,7 @@ rules:
     languages: [php]
     severity: INFO
     metadata:
+      cwe: "CWE-400"
       category: performance
       confidence: LOW
       hint: true
@@ -183,6 +191,7 @@ rules:
     languages: [c]
     severity: INFO
     metadata:
+      cwe: "CWE-400"
       category: performance
       confidence: LOW
       hint: true
@@ -203,6 +212,7 @@ rules:
     languages: [cpp]
     severity: INFO
     metadata:
+      cwe: "CWE-400"
       category: performance
       confidence: LOW
       hint: true
@@ -225,6 +235,7 @@ rules:
     languages: [csharp]
     severity: INFO
     metadata:
+      cwe: "CWE-400"
       category: performance
       confidence: LOW
       hint: true
@@ -245,6 +256,7 @@ rules:
     languages: [swift]
     severity: INFO
     metadata:
+      cwe: "CWE-400"
       category: performance
       confidence: LOW
       hint: true

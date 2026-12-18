@@ -794,6 +794,7 @@ def test_parse_pip_pins_reads_poetry_dependencies(tmp_path):
         ("poetry.lock", '[[package]]\nname = "direct-pkg"\nversion = "1.0"\n\n[[package]]\nname = "transitive-pkg"\nversion = "2.0"\n'),
         ("pdm.lock", '[[package]]\nname = "direct-pkg"\nversion = "1.0"\n\n[[package]]\nname = "transitive-pkg"\nversion = "2.0"\n'),
         ("requirements.lock", "direct-pkg==1.0\ntransitive-pkg==2.0\n"),
+        ("Pipfile.lock", '{"default":{"direct-pkg":{"version":"==1.0"}},"develop":{"transitive-pkg":{"version":"==2.0"}}}'),
     ],
 )
 def test_parse_pip_pins_prefers_python_lock_and_includes_transitives(tmp_path, filename, contents):
@@ -821,6 +822,32 @@ def test_parse_pip_pins_is_additive_for_requirements_and_pyproject(tmp_path):
 
     assert ("fastapi", "0.100.0", "PyPI") in pins
     assert ("asgiref", "3.12.1", "PyPI") in pins
+
+
+def test_parse_pip_pins_reads_pipfile_when_lock_is_absent(tmp_path):
+    from aletheore.vulnerabilities import _parse_pip_pins
+
+    (tmp_path / "Pipfile").write_text('[packages]\nrequests = "==2.31.0"\n[dev-packages]\npytest = "~=8.0"\n')
+    pins = _parse_pip_pins(tmp_path)
+    assert ("requests", "2.31.0", "PyPI") in pins
+    assert ("pytest", "8.0", "PyPI") in pins
+
+
+def test_parse_pub_pins_reads_resolved_and_direct_pub_packages(tmp_path):
+    from aletheore.vulnerabilities import _parse_pub_pins
+
+    (tmp_path / "pubspec.yaml").write_text('dependencies:\n  http: ^1.0.0\n  flutter:\n    sdk: flutter\n')
+    (tmp_path / "pubspec.lock").write_text('packages:\n  http:\n    dependency: "direct main"\n    version: "1.2.0"\n  collection:\n    dependency: transitive\n    version: "1.18.0"\n')
+    assert set(_parse_pub_pins(tmp_path)) == {("http", "1.2.0", "Pub"), ("collection", "1.18.0", "Pub")}
+
+
+def test_parse_mix_pins_reads_lockfile_and_manifest_fallback(tmp_path):
+    from aletheore.vulnerabilities import _parse_mix_pins
+
+    (tmp_path / "mix.exs").write_text('defp deps do\n  [{:phoenix, "~> 1.7"}]\nend\n')
+    assert ("phoenix", "1.7", "Hex") in _parse_mix_pins(tmp_path)
+    (tmp_path / "mix.lock").write_text('"phoenix": {:hex, :phoenix, "1.7.10", [], [], "hexpm", "sha256-x", [:mix]}\n')
+    assert _parse_mix_pins(tmp_path) == [("phoenix", "1.7.10", "Hex")]
 
 
 def test_parse_npm_pins_prefers_package_lock_resolved_versions(tmp_path):

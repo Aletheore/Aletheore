@@ -3,6 +3,7 @@ rules:
     languages: [python]
     severity: INFO
     metadata:
+      cwe: "CWE-362"
       category: "correctness"
       confidence: "LOW"
       hint: true
@@ -24,6 +25,7 @@ rules:
     languages: [java]
     severity: INFO
     metadata:
+      cwe: "CWE-362"
       category: "correctness"
       confidence: "LOW"
       hint: true

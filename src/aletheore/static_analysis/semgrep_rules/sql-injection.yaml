@@ -3,6 +3,7 @@ rules:
     languages: [generic]
     severity: WARNING
     metadata:
+      cwe: "CWE-89"
       category: security
       confidence: LOW
       hint: true
@@ -17,6 +18,7 @@ rules:
     languages: [generic]
     severity: WARNING
     metadata:
+      cwe: "CWE-89"
       category: security
       confidence: LOW
       hint: true
@@ -31,6 +33,7 @@ rules:
     languages: [generic]
     severity: WARNING
     metadata:
+      cwe: "CWE-89"
       category: security
       confidence: LOW
       hint: true
@@ -46,6 +49,7 @@ rules:
     mode: taint
     severity: WARNING
     metadata:
+      cwe: "CWE-89"
       category: security
       confidence: MEDIUM
       hint: true
@@ -71,6 +75,7 @@ rules:
     mode: taint
     severity: WARNING
     metadata:
+      cwe: "CWE-89"
       category: security
       confidence: MEDIUM
       hint: true
@@ -93,6 +98,7 @@ rules:
     mode: taint
     severity: WARNING
     metadata:
+      cwe: "CWE-89"
       category: security
       confidence: MEDIUM
       hint: true
@@ -115,6 +121,7 @@ rules:
     mode: taint
     severity: WARNING
     metadata:
+      cwe: "CWE-89"
       category: security
       confidence: MEDIUM
       hint: true
@@ -137,6 +144,7 @@ rules:
     mode: taint
     severity: WARNING
     metadata:
+      cwe: "CWE-89"
       category: security
       confidence: MEDIUM
       hint: true
@@ -158,6 +166,7 @@ rules:
     mode: taint
     severity: WARNING
     metadata:
+      cwe: "CWE-89"
       category: security
       confidence: MEDIUM
       hint: true
@@ -178,6 +187,7 @@ rules:
     mode: taint
     severity: WARNING
     metadata:
+      cwe: "CWE-89"
       category: security
       confidence: MEDIUM
       hint: true
@@ -198,6 +208,7 @@ rules:
     mode: taint
     severity: WARNING
     metadata:
+      cwe: "CWE-89"
       category: security
       confidence: MEDIUM
       hint: true
@@ -219,6 +230,7 @@ rules:
     mode: taint
     severity: WARNING
     metadata:
+      cwe: "CWE-89"
       category: security
       confidence: MEDIUM
       hint: true
@@ -240,6 +252,7 @@ rules:
     mode: taint
     severity: WARNING
     metadata:
+      cwe: "CWE-89"
       category: security
       confidence: MEDIUM
       hint: true
@@ -266,6 +279,7 @@ rules:
     mode: taint
     severity: WARNING
     metadata:
+      cwe: "CWE-89"
       category: security
       confidence: MEDIUM
       hint: true
@@ -287,6 +301,7 @@ rules:
     mode: taint
     severity: WARNING
     metadata:
+      cwe: "CWE-89"
       category: security
       confidence: MEDIUM
       hint: true
@@ -309,6 +324,7 @@ rules:
     mode: taint
     severity: WARNING
     metadata:
+      cwe: "CWE-89"
       category: security
       confidence: MEDIUM
       hint: true
