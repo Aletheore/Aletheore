@@ -107,6 +107,39 @@ class GoTemplateHtmlRequestRuleTests(unittest.TestCase):
         }
         self.assertFalse(reported & ok_lines, f"reported a safe conversion: {sorted(reported & ok_lines)}")
 
+    def _function_lines(self, name, marker="ruleid"):
+        """Annotated statement lines inside `func <name>(` of the main fixture."""
+        lines = FIXTURES["handlers.go"].read_text(encoding="utf-8").splitlines()
+        start = next((i for i, line in enumerate(lines) if line.startswith(f"func {name}(")), None)
+        self.assertIsNotNone(start, f"fixture function {name} is missing")
+        end = lines.index("}", start)
+        found = {
+            i + 2 for i in range(start, end) if lines[i].strip() == f"// {marker}: {RULE_ID}"
+        }
+        if marker == "ruleid":
+            self.assertTrue(found, f"{name} has no ruleid lines")
+        return found
+
+    def _assert_function_reported(self, name):
+        reported = {
+            item["start"]["line"]
+            for item in self.payload["results"]
+            if self._relative_path(item["path"]) == "production/handlers.go"
+        }
+        missing = self._function_lines(name) - reported
+        self.assertFalse(missing, f"{name}: not reported at lines {sorted(missing)}")
+        wrongly = self._function_lines(name, "ok") & reported
+        self.assertFalse(wrongly, f"{name}: safe lines reported {sorted(wrongly)}")
+
+    def test_escaped_value_through_variable_is_reported(self):
+        self._assert_function_reported("escapedThroughVariable")
+
+    def test_js_escaped_value_in_html_attribute_is_reported(self):
+        self._assert_function_reported("jsEscapedIntoAttribute")
+
+    def test_url_header_and_cookie_sources_are_reported(self):
+        self._assert_function_reported("moreRequestSources")
+
     def test_reported_at_medium_confidence(self):
         extras = [item["extra"] for item in self.payload["results"]]
         self.assertTrue(extras)

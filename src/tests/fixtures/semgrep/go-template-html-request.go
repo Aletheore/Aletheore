@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"strconv"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/gorilla/mux"
@@ -133,12 +134,10 @@ func escaped(w http.ResponseWriter, r *http.Request) {
 }
 
 // JavaScript escaping also escapes < > & ' " and =, so its output cannot open
-// a tag or an attribute.
+// a tag. It does not clear template.HTMLAttr (see jsEscapedIntoAttribute).
 func jsEscapedIntoMarkup(w http.ResponseWriter, r *http.Request) {
 	// ok: go-template-html-request
 	_ = template.HTML(template.JSEscapeString(r.FormValue("bio")))
-	// ok: go-template-html-request
-	_ = template.HTMLAttr(template.JSEscapeString(r.FormValue("attr")))
 	// ok: go-template-html-request
 	_ = template.HTML("<p>" + template.JSEscaper(r.FormValue("bio")) + "</p>")
 }
@@ -202,4 +201,94 @@ func otherHTMLMethod(w http.ResponseWriter, r *http.Request) {
 	var wd widget
 	// ok: go-template-html-request
 	_ = wd.HTML(r.FormValue("bio"))
+}
+
+// A value escaped into a variable is reported the same as the inline form.
+func escapedThroughVariable(w http.ResponseWriter, r *http.Request) {
+	s := html.EscapeString(r.FormValue("x"))
+	// ruleid: go-template-html-request
+	_ = template.HTMLAttr(s)
+	j := template.JSEscapeString(r.FormValue("x"))
+	// ruleid: go-template-html-request
+	_ = template.JS(j)
+	p := bluemonday.UGCPolicy()
+	clean := p.Sanitize(r.FormValue("x"))
+	// ruleid: go-template-html-request
+	_ = template.HTMLAttr(clean)
+	pe := url.PathEscape(r.FormValue("x"))
+	// ruleid: go-template-html-request
+	_ = template.HTMLAttr(pe)
+	// ruleid: go-template-html-request
+	_ = template.HTMLAttr(strings.TrimSpace(s))
+	// The escaped value placed inside a quoted attribute or string stays safe.
+	attr := `title="` + s + `"`
+	// ok: go-template-html-request
+	_ = template.HTMLAttr(attr)
+	code := "var n = '" + j + "';"
+	// ok: go-template-html-request
+	_ = template.JS(code)
+	// ok: go-template-html-request
+	_ = template.HTMLAttr(fmt.Sprintf("title=%q", s))
+	// ok: go-template-html-request
+	_ = template.HTMLAttr(fmt.Sprint(`title="`, s, `"`))
+	// ok: go-template-html-request
+	_ = template.JS(strings.Join([]string{"var n = '", j, "';"}, ""))
+	built := `title="`
+	built += s
+	built += `"`
+	// ok: go-template-html-request
+	_ = template.HTMLAttr(built)
+	// ok: go-template-html-request
+	_ = template.HTML(s)
+	// ok: go-template-html-request
+	_ = template.HTML(strings.TrimSpace(s))
+	n, _ := strconv.Atoi(r.FormValue("n"))
+	// ok: go-template-html-request
+	_ = template.HTMLAttr(fmt.Sprintf("data-n=%d", n))
+}
+
+// JS escaping turns " into \", which does not stop an HTML parser ending the
+// attribute at the quote, so it does not clear template.HTMLAttr.
+func jsEscapedIntoAttribute(w http.ResponseWriter, r *http.Request) {
+	// ruleid: go-template-html-request
+	_ = template.HTMLAttr(template.JSEscapeString(r.FormValue("x")))
+	// ruleid: go-template-html-request
+	_ = template.HTMLAttr(template.JSEscaper(r.FormValue("x")))
+	// ruleid: go-template-html-request
+	_ = template.HTMLAttr(`title="` + template.JSEscapeString(r.FormValue("x")) + `"`)
+	j := template.JSEscapeString(r.FormValue("x"))
+	// ruleid: go-template-html-request
+	_ = template.HTMLAttr(j)
+	// ok: go-template-html-request
+	_ = template.HTML(j)
+}
+
+// More request data: the URL, the request line, header maps and cookies.
+func moreRequestSources(w http.ResponseWriter, r *http.Request) {
+	// ruleid: go-template-html-request
+	_ = template.HTML(r.URL.Path)
+	// ruleid: go-template-html-request
+	_ = template.HTML(r.URL.RawQuery)
+	// ruleid: go-template-html-request
+	_ = template.HTML(r.RequestURI)
+	// ruleid: go-template-html-request
+	_ = template.HTML(r.Header["X-Name"][0])
+	// ruleid: go-template-html-request
+	_ = template.HTML(r.Header.Values("X-Name")[0])
+	c, err := r.Cookie("session")
+	// ruleid: go-template-html-request
+	_ = template.HTML(c.Value)
+	// The error is not request data.
+	// ok: go-template-html-request
+	_ = template.HTML(err.Error())
+	if d, err := r.Cookie("theme"); err == nil {
+		// ruleid: go-template-html-request
+		_ = template.HTML(d.Value)
+	}
+	var e *http.Cookie
+	e, _ = r.Cookie("lang")
+	// ruleid: go-template-html-request
+	_ = template.HTML(e.Value)
+	// ok: go-template-html-request
+	_ = template.HTML(html.EscapeString(r.URL.Path))
 }

@@ -33,14 +33,29 @@ rules:
           # The url.Values itself, so `q := r.URL.Query(); q.Get("x")` and
           # `r.URL.Query()["x"]` are covered with `r.URL.Query().Get("x")`.
           - pattern: '($R : *http.Request).URL.Query()'
-          - pattern: '($R : *http.Request).Header.Get(...)'
+          # The header map: Header.Get, Header["X"] and Header.Values.
+          - pattern: '($R : *http.Request).Header'
+          - pattern: '($R : *http.Request).URL.Path'
+          - pattern: '($R : *http.Request).URL.RawQuery'
+          - pattern: '($R : *http.Request).RequestURI'
+          # `c, _ := r.Cookie("x")` (or `=`), then `c.Value`; not the error.
+          - patterns:
+              - pattern-either:
+                  - pattern-inside: |
+                      $C, $E := ($R : *http.Request).Cookie(...)
+                      ...
+                  - pattern-inside: |
+                      $C, $E = ($R : *http.Request).Cookie(...)
+                      ...
+              - pattern: $C.Value
           # Route parameters: net/http (Go 1.22), gorilla/mux and chi.
           - pattern: '($R : *http.Request).PathValue(...)'
           - pattern: mux.Vars(...)
           - pattern: chi.URLParam(...)
       # An escaper is only safe for its own context: HTML escaping leaves
       # `alert(1)` intact, so it does not clear template.JS. JavaScript escaping
-      # also escapes < > & ' " and =, so it clears markup as well. A value that
+      # also escapes < > & ' " and =, so it clears template.HTML, but not
+      # template.HTMLAttr: `\"` still ends a quoted attribute. A value that
       # holds both escaped and raw request data is not reported (a missed
       # finding rather than a false alarm on `"<b>" + html.EscapeString(x) + "</b>"`).
       - label: HTML_ESCAPED
@@ -61,6 +76,17 @@ rules:
         pattern-either:
           - pattern: template.JSEscapeString(...)
           - pattern: template.JSEscaper(...)
+      # An escaped value joined with other text, as in `title="` + s + `"`,
+      # fmt.Sprintf or strings.Join. The rule assumes the escaped part sits
+      # inside quotes; it does not check, so `"title=" + s` is not reported.
+      - label: WRAPPED
+        requires: HTML_ESCAPED or JS_ESCAPED
+        pattern-either:
+          - pattern: $A + $B
+          - pattern: $A += $B
+          - pattern: fmt.Sprintf(...)
+          - pattern: fmt.Sprint(...)
+          - pattern: strings.Join(...)
     pattern-sanitizers:
       - pattern-either:
           # Query escaping leaves no character that can open a tag, end an
@@ -83,32 +109,26 @@ rules:
           - pattern-inside: |
               import "html/template"
               ...
-          - pattern-either:
-              - pattern: template.HTML($X)
-              - pattern: template.HTMLAttr($X)
+          - pattern: template.HTML($X)
           - focus-metavariable: $X
-      - requires: REQUEST and not JS_ESCAPED
+      # JavaScript escaping does not clear an attribute: `\"` ends the quote.
+      # An escaper's output used as the whole value is reported too, where
+      # escaping does not help: an HTMLAttr is a whole attribute, so
+      # `onmouseover=alert(1)` passes through HTML escaping, and a JS value
+      # outside quotes is code. An escaped value joined with other text
+      # (WRAPPED) is taken to be quoted and is not reported, written inline or
+      # through a variable.
+      - requires: REQUEST and not (HTML_ESCAPED and WRAPPED)
+        patterns:
+          - pattern-inside: |
+              import "html/template"
+              ...
+          - pattern: template.HTMLAttr($X)
+          - focus-metavariable: $X
+      - requires: REQUEST and not (JS_ESCAPED and WRAPPED)
         patterns:
           - pattern-inside: |
               import "html/template"
               ...
           - pattern: template.JS($X)
-          - focus-metavariable: $X
-      # An escaper's output used as the whole value, where escaping does not
-      # help: an HTMLAttr is a whole attribute, so `onmouseover=alert(1)` passes
-      # through HTML escaping, and a JS value outside quotes is code. Inside a
-      # quoted attribute or string literal the escaped value stays cleared.
-      - requires: REQUEST
-        patterns:
-          - pattern-inside: |
-              import "html/template"
-              ...
-          - pattern-either:
-              - pattern: template.HTMLAttr(html.EscapeString($X))
-              - pattern: template.HTMLAttr(template.HTMLEscapeString($X))
-              - pattern: template.HTMLAttr(template.HTMLEscaper($X))
-              - pattern: template.HTMLAttr($POLICY.Sanitize($X))
-              - pattern: template.HTMLAttr(url.PathEscape($X))
-              - pattern: template.JS(template.JSEscapeString($X))
-              - pattern: template.JS(template.JSEscaper($X))
           - focus-metavariable: $X
