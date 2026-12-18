@@ -1,0 +1,22 @@
+rules:
+  - id: go-ldap-injection
+    languages: [go]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      cwe: "CWE-90"
+      references:
+        - https://cwe.mitre.org/data/definitions/90.html
+        - https://owasp.org/www-community/attacks/LDAP_Injection
+      fix: "Escape LDAP filter assertion values or use a filter builder; keep the filter grammar server-controlled."
+    message: Request data reaches a go-ldap search filter; escape assertion values or build filters with a safe API.
+    pattern-sources:
+      - pattern-either:
+          - pattern: $REQUEST.URL.Query().Get(...)
+          - pattern: $REQUEST.FormValue(...)
+    pattern-sinks:
+      - patterns:
+          - pattern: ldap.NewSearchRequest(..., $FILTER, ...)
+          - focus-metavariable: $FILTER

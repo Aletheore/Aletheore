@@ -1,0 +1,23 @@
+rules:
+  - id: php-ldap-injection
+    languages: [php]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      cwe: "CWE-90"
+      references:
+        - https://cwe.mitre.org/data/definitions/90.html
+        - https://owasp.org/www-community/attacks/LDAP_Injection
+      fix: "Escape LDAP filter assertion values before calling ldap_search, or build a safe parameterized filter."
+    message: Request data reaches an LDAP search filter; escape assertion values and keep filter structure server-controlled.
+    pattern-sources:
+      - pattern-either:
+          - pattern: $_GET[$KEY]
+          - pattern: $_POST[$KEY]
+          - pattern: $_REQUEST[$KEY]
+    pattern-sinks:
+      - patterns:
+          - pattern: ldap_search($CONNECTION, $BASE, $FILTER, ...)
+          - focus-metavariable: $FILTER

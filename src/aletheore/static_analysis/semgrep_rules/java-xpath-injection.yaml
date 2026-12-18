@@ -1,6 +1,6 @@
 rules:
   - id: java-xpath-injection
-    languages: [java]
+    languages: [java, kotlin]
     mode: taint
     severity: WARNING
     metadata:

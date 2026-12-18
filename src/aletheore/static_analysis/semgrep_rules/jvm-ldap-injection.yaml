@@ -1,0 +1,23 @@
+rules:
+  - id: jvm-ldap-injection
+    languages: [java, kotlin]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      cwe: "CWE-90"
+      references:
+        - https://cwe.mitre.org/data/definitions/90.html
+        - https://owasp.org/www-community/attacks/LDAP_Injection
+      fix: "Escape LDAP assertion values with the LDAP library API or use a parameterized filter; keep filter structure server-controlled."
+    message: Request data reaches an LDAP search filter; escape assertion values or use a parameterized LDAP filter.
+    pattern-sources:
+      - pattern: $REQUEST.getParameter(...)
+    pattern-sinks:
+      - patterns:
+          - pattern: $CONTEXT.search($BASE, $FILTER, $CONTROLS)
+          - focus-metavariable: $FILTER
+      - patterns:
+          - pattern: $CONTEXT.search($NAME, $FILTER, $ARGS, $CONTROLS)
+          - focus-metavariable: $FILTER

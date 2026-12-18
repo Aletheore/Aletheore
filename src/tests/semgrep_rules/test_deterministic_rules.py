@@ -934,8 +934,24 @@ CASES = [
     ("python-ldap-injection", "ldap/safe.py"),
     ("java-jndi-injection", "jndi/unsafe.java"),
     ("java-jndi-injection", "jndi/safe.java"),
+    ("java-jndi-injection", "jndi/unsafe.kt"),
+    ("java-jndi-injection", "jndi/safe.kt"),
     ("java-xpath-injection", "xpath/unsafe.java"),
     ("java-xpath-injection", "xpath/safe.java"),
+    ("java-xpath-injection", "xpath/unsafe.kt"),
+    ("java-xpath-injection", "xpath/safe.kt"),
+    ("jvm-ldap-injection", "ldap/unsafe.java"),
+    ("jvm-ldap-injection", "ldap/safe.java"),
+    ("jvm-ldap-injection", "ldap/unsafe.kt"),
+    ("jvm-ldap-injection", "ldap/safe.kt"),
+    ("go-ldap-injection", "ldap/unsafe.go"),
+    ("go-ldap-injection", "ldap/safe.go"),
+    ("csharp-ldap-injection", "ldap/unsafe.cs"),
+    ("csharp-ldap-injection", "ldap/safe.cs"),
+    ("ruby-ldap-injection", "ldap/unsafe.rb"),
+    ("ruby-ldap-injection", "ldap/safe.rb"),
+    ("php-ldap-injection", "ldap/unsafe.php"),
+    ("php-ldap-injection", "ldap/safe.php"),
     ("csp-weak-policy", "csp/unsafe.html"),
     ("csp-weak-policy", "csp/safe.html"),
     ("session-cookie-insecure-setting", "session/unsafe.py"),
@@ -1173,7 +1189,7 @@ def test_every_rule_has_severity_fix_guidance_and_bug_class_reference():
         for rule_file in RULES.glob("*.yaml")
         for rule in yaml.safe_load(rule_file.read_text(encoding="utf-8")).get("rules", [])
     ]
-    assert len(rules) == 394
+    assert len(rules) == 399
     for rule in rules:
         metadata = rule.get("metadata") or {}
         assert rule.get("severity") in {"ERROR", "WARNING", "INFO"}, rule.get("id")
