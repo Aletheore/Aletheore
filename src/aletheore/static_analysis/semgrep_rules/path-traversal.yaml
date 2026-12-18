@@ -134,13 +134,48 @@ rules:
       references: ["https://cwe.mitre.org/data/definitions/22.html", "https://owasp.org/www-community/attacks/Path_Traversal"]
     message: Request-controlled data may reach a filesystem path; resolve it and enforce containment beneath the intended root.
     pattern-sources:
-      - pattern: $REQ.getParameter(...)
+      - pattern-either:
+          - pattern: $REQ.getParameter(...)
+          - pattern: $REQ.getPathInfo()
+          - pattern: $REQ.getRequestURI()
+          - pattern: $REQ.getServletPath()
     pattern-sinks:
       - pattern-either:
           - pattern: new FileInputStream($PATH)
           - pattern: new FileOutputStream($PATH)
           - pattern: Files.readString($PATH, ...)
           - pattern: Files.write($PATH, ...)
+          - pattern: $LOADER.getResource($PATH)
+          - pattern: $LOADER.getResourceAsStream($PATH)
+          - pattern: $CLASS.getResource($PATH)
+          - pattern: $CLASS.getResourceAsStream($PATH)
+
+  - id: java-classpath-resource-path-unvalidated-hint
+    languages: [java]
+    severity: INFO
+    metadata:
+      cwe: "CWE-22"
+      category: security
+      confidence: MEDIUM
+      hint: true
+      references:
+        - https://cwe.mitre.org/data/definitions/22.html
+        - https://owasp.org/www-community/attacks/Path_Traversal
+      fix: "Reject classpath paths containing traversal segments before storing or resolving the cleaned path."
+    message: >
+      ClassPathResource cleans the path but does not validate traversal
+      segments before storing it. Reject paths that can escape the intended
+      classpath root.
+    patterns:
+      - pattern: |
+          public ClassPathResource(String $PATH, ...) {
+            ...
+            String $NORMALIZED = StringUtils.cleanPath($PATH);
+            ...
+            this.path = $NORMALIZED;
+            ...
+          }
+      - pattern-not-inside: Assert.isTrue(isValid($PATH), ...)
 
   - id: path-traversal-kotlin-hint
     languages: [kotlin]

@@ -22,6 +22,7 @@ CASES = [
     ("path-traversal-go-hint", "path-traversal/go.go"),
     ("path-traversal-rust-hint", "path-traversal/rust.rs"),
     ("path-traversal-java-hint", "path-traversal/java.java"),
+    ("java-classpath-resource-path-unvalidated-hint", "path-traversal/java-classpath-resource.java"),
     ("path-traversal-kotlin-hint", "path-traversal/kotlin.kt"),
     ("path-traversal-ruby-hint", "path-traversal/ruby.rb"),
     ("path-traversal-php-hint", "path-traversal/php.php"),
@@ -1202,7 +1203,7 @@ def test_every_rule_has_severity_fix_guidance_and_bug_class_reference():
         for rule_file in RULES.glob("*.yaml")
         for rule in yaml.safe_load(rule_file.read_text(encoding="utf-8")).get("rules", [])
     ]
-    assert len(rules) == 404
+    assert len(rules) == 405
     for rule in rules:
         metadata = rule.get("metadata") or {}
         assert rule.get("severity") in {"ERROR", "WARNING", "INFO"}, rule.get("id")
