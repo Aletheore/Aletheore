@@ -20,7 +20,13 @@ def tool_result_body(result):
     # list of content blocks) instead of the raw (content_list, ...) tuple
     # FastMCP 1.x returned - this helper is the one place that shape leaks
     # into these tests, so it's the only place that needs to know about it.
-    return toon.decode(result.content[0].text)
+    # Large or unsupported TOON shapes deliberately fall back to JSON in
+    # _toon_result; try that representation before decoding compact TOON.
+    encoded = result.content[0].text
+    try:
+        return json.loads(encoded)
+    except json.JSONDecodeError:
+        return toon.decode(encoded)
 
 
 def make_repo_with_evidence(tmp_path: Path) -> Path:
