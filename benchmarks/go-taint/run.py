@@ -9,7 +9,7 @@ Needs Joern (`gosrc2cpg` and `joern` on PATH, or JOERN_CLI pointing at joern-cli
 import json
 import os
 import shutil
-import subprocess
+import subprocess  # nosec B404 - runs Joern with literal argument lists, never a shell
 import sys
 import tempfile
 from pathlib import Path
@@ -28,9 +28,9 @@ def tool(name):
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         cpg, out = Path(tmp) / "cpg.bin", Path(tmp) / "paths.json"
-        subprocess.run([tool("gosrc2cpg"), str(HERE / "fixtures"), "-o", str(cpg)], cwd=tmp, check=True, capture_output=True)
+        subprocess.run([tool("gosrc2cpg"), str(HERE / "fixtures"), "-o", str(cpg)], cwd=tmp, check=True, capture_output=True)  # nosec B603 - fixed argv
         result = subprocess.run([tool("joern"), "--script", str(QUERY), "--param", f"cpgPath={cpg}", "--param", f"outputPath={out}"],
-                                cwd=tmp, capture_output=True, text=True)
+                                cwd=tmp, capture_output=True, text=True)  # nosec B603 - fixed argv
         if not out.exists():
             sys.exit(f"query produced no output:\n{result.stdout[-800:]}")
         paths = json.loads(out.read_text())

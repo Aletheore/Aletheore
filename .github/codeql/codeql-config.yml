@@ -5,3 +5,5 @@ paths-ignore:
   - src/tests/fixtures
   # Minimal instrumented sample apps for the OTel mapping benchmark; they answer fixed JSON bodies and are never deployed.
   - benchmarks/otel-map/apps
+  # Go programs with deliberate request-to-exec.Command flows: the ground truth for the Go taint query benchmark.
+  - benchmarks/go-taint/fixtures
