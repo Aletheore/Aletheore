@@ -971,6 +971,8 @@ CASES = [
     ("session-cookie-insecure-setting", "session/safe.py"),
     ("x-frame-options-protection-disabled", "clickjacking/unsafe.yaml"),
     ("x-frame-options-protection-disabled", "clickjacking/unsafe.java"),
+    ("x-frame-options-protection-disabled", "clickjacking/safe.yaml"),
+    ("x-frame-options-protection-disabled", "clickjacking/safe.java"),
     ("python-container-structurally-mutated-during-iteration", "container-mutation/python-positive.py"),
     ("java-saml-signature-validation-disabled", "saml/unsafe.java"),
     ("java-saml-signature-validation-disabled", "saml/safe.kt"),
