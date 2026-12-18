@@ -1,8 +1,8 @@
 """Find directly evidenced opposite lock acquisition orders across functions.
 
-This deliberately emits review hints: it matches simple lock identifiers and
-lexically overlapping critical sections, without claiming alias or path
-conditions it cannot prove.
+This deliberately emits review hints: it matches simple lock identifiers,
+local direct aliases, and lexically overlapping critical sections, without
+claiming interprocedural alias or path conditions it cannot prove.
 """
 
 from __future__ import annotations
@@ -32,6 +32,11 @@ _CALL_NODES = {
     "call", "call_expression", "method_invocation", "invocation_expression",
     "function_call_expression", "member_call_expression", "scoped_call_expression",
 }
+_ASSIGNMENT_NODES = {
+    "assignment", "assignment_expression", "variable_declarator",
+    "short_var_declaration", "init_declarator", "let_declaration",
+    "property_declaration",
+}
 _ACQUIRE = {"acquire", "acquirelock", "lock", "lockinterruptibly"}
 _RELEASE = {"release", "releaselock", "unlock"}
 _IDENTIFIER = re.compile(r"^[\w$]+(?:\s*(?:\.|->|::)\s*[\w$]+)*$", re.UNICODE)
@@ -47,6 +52,68 @@ def _lock_path(value: str) -> str | None:
     if not _IDENTIFIER.fullmatch(value):
         return None
     return re.sub(r"\s+", "", value)
+
+
+def _first_expression(node):
+    if node is None:
+        return None
+    if node.type in {"expression_list", "variable_declaration_list"}:
+        children = node.named_children
+        return children[0] if len(children) == 1 else None
+    return node
+
+
+def _binding_name(node, source: bytes) -> str | None:
+    """Return a simple local variable name, ignoring pointer/type wrappers."""
+    if node is None:
+        return None
+    if node.type in {"identifier", "field_identifier", "simple_identifier", "variable_name"}:
+        return _text(node, source)
+    # C/C++ declarators wrap the identifier in pointer/reference nodes.
+    identifiers = [
+        child for child in node.named_children
+        if child.type in {"identifier", "field_identifier", "simple_identifier"}
+    ]
+    if len(identifiers) == 1:
+        return _text(identifiers[0], source)
+    return None
+
+
+def _alias_assignment(node, source: bytes) -> tuple[str, str] | None:
+    if node.type not in _ASSIGNMENT_NODES:
+        return None
+    left = node.child_by_field_name("left")
+    right = node.child_by_field_name("right")
+    if node.type == "variable_declarator":
+        left = node.child_by_field_name("name")
+        right = node.child_by_field_name("value")
+    elif node.type == "init_declarator":
+        left = node.child_by_field_name("declarator")
+        right = node.child_by_field_name("value")
+    elif node.type == "let_declaration":
+        left = node.child_by_field_name("pattern")
+        right = node.child_by_field_name("value")
+    elif node.type == "property_declaration":
+        left = node.child_by_field_name("name")
+        right = node.child_by_field_name("value")
+        if left is None or right is None:
+            children = node.named_children
+            left = left or (children[0] if len(children) > 1 else None)
+            right = right or (children[-1] if len(children) > 1 else None)
+    if right is None and node.type == "variable_declarator":
+        children = node.named_children
+        right = children[-1] if len(children) > 1 else None
+    left = _first_expression(left)
+    right = _first_expression(right)
+    name = _binding_name(left, source)
+    value = _lock_path(_text(right, source)) if right is not None else None
+    if name and value:
+        return name, value
+    return None
+
+
+def _resolve_alias(value: str, aliases: dict[str, str]) -> str:
+    return aliases.get(value, value)
 
 
 def _body(function):
@@ -133,6 +200,7 @@ def _critical_scope(node, source: bytes) -> tuple[str, list[str]] | None:
 def _body_lock_order(body, source: bytes) -> set[tuple[str, str]]:
     events: list[tuple[int, str, bool]] = []
     scopes: list[tuple[object, str, list[str]]] = []
+    aliases: list[tuple[int, str, str]] = []
     stack = [(body, False)]
     while stack:
         node, inside_structured_lock = stack.pop()
@@ -140,6 +208,9 @@ def _body_lock_order(body, source: bytes) -> set[tuple[str, str]]:
             continue
         if node.type in _LAMBDA_NODES and not inside_structured_lock:
             continue
+        alias = _alias_assignment(node, source)
+        if alias:
+            aliases.append((node.start_byte, *alias))
         critical = _critical_scope(node, source)
         if critical:
             name, names = critical
@@ -152,6 +223,41 @@ def _body_lock_order(body, source: bytes) -> set[tuple[str, str]]:
         child_lock_context = inside_structured_lock or bool(critical)
         stack.extend((child, child_lock_context) for child in reversed(node.named_children))
 
+    # Resolve local direct aliases in source order. Each scope and API event
+    # records the resolved lock identity at that point, so later reassignment
+    # does not retroactively change earlier acquisitions.
+    resolved_events: list[tuple[int, str, bool]] = []
+    resolved_scopes: list[tuple[object, str, list[str]]] = []
+    timeline = [
+        (position, 0, "alias", name, target)
+        for position, name, target in aliases
+    ]
+    timeline.extend(
+        (position, 1, "event", lock, acquire)
+        for position, lock, acquire in events
+    )
+    for node, lock, names in scopes:
+        timeline.append((node.start_byte, 1, "scope", node, lock, names))
+    current_aliases: dict[str, str] = {}
+    for item in sorted(timeline, key=lambda value: (value[0], value[1])):
+        kind = item[2]
+        if kind == "alias":
+            _position, _order, _kind, name, target = item
+            if name != target:
+                current_aliases[name] = _resolve_alias(target, current_aliases)
+            else:
+                current_aliases.pop(name, None)
+        elif kind == "event":
+            position, _order, _kind, lock, acquire = item
+            resolved_events.append((position, _resolve_alias(lock, current_aliases), acquire))
+        else:
+            _position, _order, _kind, node, lock, names = item
+            resolved_lock = _resolve_alias(lock, current_aliases)
+            resolved_names = [_resolve_alias(name, current_aliases) for name in names]
+            resolved_scopes.append((node, resolved_lock, resolved_names))
+
+    events = resolved_events
+    scopes = resolved_scopes
     edges: set[tuple[str, str]] = set()
     # Structured scopes are direct evidence that the outer lock remains held
     # while the nested critical section begins.
