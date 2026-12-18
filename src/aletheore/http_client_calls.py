@@ -5218,7 +5218,7 @@ def _extended_client(node, source, language, bindings, external_constants=None):
                 }
         if verb in {'get', 'post', 'put', 'delete', 'head', 'options'} and re.search(rb'(?:jakarta|javax)\.ws\.rs\.client\.', source):
             receiver_node = node.child_by_field_name('object')
-            target_calls = [item for item in _walk_nodes(receiver_node)
+            target_calls = [item for item in (_walk_nodes(receiver_node) if receiver_node is not None else [])   # a bare `get(..)` has no receiver
                             if item.type == 'method_invocation'
                             and _text(item.child_by_field_name('name'), source) == 'target']
             target = target_calls[0] if len(target_calls) == 1 else None

@@ -4486,3 +4486,16 @@ class Client {
     result = map_http_clients(tmp_path, {'checked': True, 'endpoints': [ep('GET', '/api/users', 'api.py', 1)]})
     assert result['calls'] == []
     assert any(item['file'] == 'Client.java' for item in result['coverage']['unresolved_calls'])
+
+
+def test_java_jaxrs_file_with_a_bare_get_call_does_not_crash(tmp_path):
+    (tmp_path / 'Client.java').write_text('''import jakarta.ws.rs.client.ClientBuilder;
+class Client {
+  Object get(String key) { return null; }
+  void load() {
+    get("key");
+  }
+}
+''')
+    result = map_http_clients(tmp_path, {'checked': True, 'endpoints': []})
+    assert result['calls'] == []
