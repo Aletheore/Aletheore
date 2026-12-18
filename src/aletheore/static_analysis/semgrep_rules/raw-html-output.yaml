@@ -4,8 +4,10 @@ rules:
     severity: INFO
     metadata:
       category: security
+      cwe: "CWE-79"
       confidence: LOW
       references:
+        - https://cwe.mitre.org/data/definitions/79.html
         - https://owasp.org/www-community/attacks/xss/
       fix: "Review whether this raw HTML sink receives untrusted data. Escape or sanitize content for the output context before rendering it."
     message: >

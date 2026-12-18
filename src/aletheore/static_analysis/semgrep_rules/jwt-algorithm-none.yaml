@@ -4,8 +4,10 @@ rules:
     severity: WARNING
     metadata:
       category: security
+      cwe: "CWE-347"
       confidence: MEDIUM
       references:
+        - https://cwe.mitre.org/data/definitions/347.html
         - https://datatracker.ietf.org/doc/html/rfc8725#section-3.1
       fix: "This JWT header selects the none algorithm, which provides no signature protection. Require an explicitly allowed signing algorithm and verify the signature before trusting token claims."
     message: >

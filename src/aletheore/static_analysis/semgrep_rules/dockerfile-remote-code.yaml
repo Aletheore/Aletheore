@@ -4,8 +4,10 @@ rules:
     severity: WARNING
     metadata:
       category: security
+      cwe: "CWE-494"
       confidence: HIGH
       references:
+        - https://cwe.mitre.org/data/definitions/494.html
         - https://docs.docker.com/build/building/best-practices/#add-or-copy
       fix: "Do not execute an unverified remote script during image build. Fetch it with a pinned checksum and verify it before execution, or vendor the script."
     message: >

@@ -4,8 +4,10 @@ rules:
     severity: INFO
     metadata:
       category: security
+      cwe: "CWE-328"
       confidence: LOW
       references:
+        - https://cwe.mitre.org/data/definitions/328.html
         - https://csrc.nist.gov/projects/hash-functions
       fix: "Review MD5 or SHA-1 use in security-sensitive code. These hashes are unsuitable for collision-resistant integrity checks; prefer SHA-256 or a modern keyed construction such as HMAC when authentication is needed."
     message: >

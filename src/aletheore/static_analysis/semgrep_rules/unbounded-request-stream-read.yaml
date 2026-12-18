@@ -4,8 +4,10 @@ rules:
     severity: INFO
     metadata:
       category: security
+      cwe: "CWE-400"
       confidence: LOW
       references:
+        - https://cwe.mitre.org/data/definitions/400.html
         - https://owasp.org/www-community/vulnerabilities/Unrestricted_File_Upload
       fix: "Review this request or stream read for a byte or item limit. Reading the entire untrusted body into memory can exhaust the process under large input."
     message: >

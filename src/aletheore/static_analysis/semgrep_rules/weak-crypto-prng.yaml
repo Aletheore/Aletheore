@@ -4,8 +4,10 @@ rules:
     severity: INFO
     metadata:
       category: security
+      cwe: "CWE-338"
       confidence: LOW
       references:
+        - https://cwe.mitre.org/data/definitions/338.html
         - https://csrc.nist.gov/pubs/sp/800/90/a/r1/final
       fix: "Review this non-cryptographic random generator if its output protects secrets, keys, tokens or security-sensitive identifiers. Use the language's cryptographic random API for those purposes."
     message: >

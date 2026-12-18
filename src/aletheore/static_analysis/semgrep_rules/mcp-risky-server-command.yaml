@@ -4,8 +4,10 @@ rules:
     severity: INFO
     metadata:
       category: security
+      cwe: "CWE-829"
       confidence: MEDIUM
       references:
+        - https://cwe.mitre.org/data/definitions/829.html
         - https://modelcontextprotocol.io/docs/tools/inspector
       fix: "Review this MCP server command. Shell interpreters and unpinned npx packages can execute code at startup; pin the package and narrow its filesystem, network, and environment access."
     message: >

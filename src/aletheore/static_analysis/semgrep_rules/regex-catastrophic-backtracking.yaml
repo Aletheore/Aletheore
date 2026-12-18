@@ -4,9 +4,11 @@ rules:
     severity: INFO
     metadata:
       category: security
+      cwe: "CWE-1333"
       confidence: LOW
       hint: true
       references:
+        - https://cwe.mitre.org/data/definitions/1333.html
         - https://owasp.org/www-community/attacks/Regular_expression_Denial_of_Service_-_ReDoS
       fix: "Review this nested-quantifier or overlapping-alternation regular expression when it is applied to untrusted input. Add an input bound or use a non-backtracking engine. This pattern does not trace input provenance."
     message: >

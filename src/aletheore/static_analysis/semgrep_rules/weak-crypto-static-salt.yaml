@@ -4,8 +4,10 @@ rules:
     severity: INFO
     metadata:
       category: security
+      cwe: "CWE-759"
       confidence: LOW
       references:
+        - https://cwe.mitre.org/data/definitions/759.html
         - https://csrc.nist.gov/pubs/sp/800/132/final
       fix: "Review this fixed cryptographic salt. Generate salts with an appropriate random source and use a password KDF with its recommended parameters."
     message: >

@@ -4,8 +4,10 @@ rules:
     severity: WARNING
     metadata:
       category: security
+      cwe: "CWE-250"
       confidence: HIGH
       references:
+        - https://cwe.mitre.org/data/definitions/250.html
         - https://docs.docker.com/engine/containers/run/#user
       fix: "Set a non-root USER in this image. Containers should run with only the privileges required by the application."
     message: >

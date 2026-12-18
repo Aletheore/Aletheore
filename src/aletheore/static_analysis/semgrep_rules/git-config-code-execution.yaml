@@ -4,8 +4,10 @@ rules:
     severity: WARNING
     metadata:
       category: security
+      cwe: "CWE-829"
       confidence: MEDIUM
       references:
+        - https://cwe.mitre.org/data/definitions/829.html
         - https://git-scm.com/docs/git-config#Documentation/git-config.txt-configuration
       fix: "Review this Git setting or clean/smudge filter because it can execute commands while Git operates on the repository. Remove it unless the behavior is trusted and required."
     message: >

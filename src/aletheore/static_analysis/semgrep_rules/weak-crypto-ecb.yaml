@@ -4,8 +4,10 @@ rules:
     severity: INFO
     metadata:
       category: security
+      cwe: "CWE-327"
       confidence: MEDIUM
       references:
+        - https://cwe.mitre.org/data/definitions/327.html
         - https://csrc.nist.gov/pubs/sp/800/38/a/final
       fix: "Review this ECB cipher use. ECB reveals repeated plaintext blocks; prefer an authenticated mode such as AES-GCM when the protocol permits it."
     message: >

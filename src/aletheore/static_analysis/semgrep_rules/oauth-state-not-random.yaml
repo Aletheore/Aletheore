@@ -4,8 +4,10 @@ rules:
     severity: WARNING
     metadata:
       category: security
+      cwe: "CWE-330"
       confidence: MEDIUM
       references:
+        - https://cwe.mitre.org/data/definitions/330.html
         - https://github.com/getsentry/sentry/pull/67876
       # Real, validated example: getsentry/sentry#67876 - `state =
       # pipeline.signature` (a value derived from the pipeline's own

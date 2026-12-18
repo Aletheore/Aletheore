@@ -4,8 +4,10 @@ rules:
     severity: INFO
     metadata:
       category: security
+      cwe: "CWE-829"
       confidence: LOW
       references:
+        - https://cwe.mitre.org/data/definitions/829.html
         - https://docs.npmjs.com/cli/using-npm/scripts
       fix: "This npm lifecycle hook runs during dependency installation. Review its command, network access, and provenance before accepting the dependency."
     message: >
@@ -21,8 +23,10 @@ rules:
     severity: INFO
     metadata:
       category: security
+      cwe: "CWE-829"
       confidence: LOW
       references:
+        - https://cwe.mitre.org/data/definitions/829.html
         - https://packaging.python.org/en/latest/guides/writing-pyproject-toml/
       fix: "setup.py executes commands while a package is being built or installed. Review the command and prefer declarative build configuration where possible."
     message: >
@@ -38,8 +42,10 @@ rules:
     severity: INFO
     metadata:
       category: security
+      cwe: "CWE-829"
       confidence: LOW
       references:
+        - https://cwe.mitre.org/data/definitions/829.html
         - https://doc.rust-lang.org/cargo/reference/build-scripts.html
       fix: "Cargo runs build.rs during compilation. Review process execution and other side effects in this build script, especially when consuming an untrusted crate."
     message: >
