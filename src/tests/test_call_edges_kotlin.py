@@ -182,3 +182,19 @@ def test_negated_super_call_and_library_receiver_extension_fallback(tmp_path):
     g = build_call_graph(tmp_path, ["kotlin"])
     got = {(e.callee, e.confidence) for e in g.edges}
     assert ("T.eqg", "resolved") in got and ("deepEq", "inferred") in got
+
+
+def test_a_return_type_written_right_after_the_parameter_list_types_a_chained_call(tmp_path):
+    g = _graph(tmp_path, {
+        "p/Spec.kt": "package p\n\nclass Spec {\n  class Builder {\n    fun build(): Spec = Spec()\n  }\n  fun inst(): Builder = Builder()\n}\n",
+        "p/Use.kt": "package p\n\nfun use(sp: Spec) {\n  sp.inst().build()\n}\n",
+    })
+    assert ("use", "Builder.build") in {(e.caller, e.callee) for e in g.edges}
+
+
+def test_a_primary_constructor_on_its_own_line_is_named_at_that_line(tmp_path):
+    g = _graph(tmp_path, {
+        "p/Name.kt": "package p\n\nclass Name\nprivate constructor(\n  val a: String,\n)\n",
+        "p/Use.kt": "package p\n\nfun use() {\n  Name(\"a\")\n}\n",
+    })
+    assert [(e.callee, e.callee_line) for e in g.edges if e.caller == "use"] == [("Name.<init>", 4)]

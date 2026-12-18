@@ -5,7 +5,7 @@ from pathlib import Path
 
 from aletheore.scanner.graph import _iter_source_files, _rel
 
-MAX_CATALOG_FILES = 100
+MAX_CATALOG_FILES = 2_000   # the byte and entity caps below still bound the work; a 250-service monorepo has 250+ catalog files
 MAX_FILE_BYTES = 1_000_000
 MAX_TOTAL_BYTES = 10_000_000
 MAX_ENTITIES = 10_000

@@ -797,7 +797,8 @@ class _Walker:
         t = e.type
         src = self.src
         if t in ("postfix_expression", "parenthesized_expression", "await_expression", "try_expression"):
-            inner = e.child_by_field_name("target") or (e.named_children[0] if e.named_children else None)
+            # `try`, `try?` and `try!` are a named first child of try_expression: the typed expression is the one after it
+            inner = e.child_by_field_name("target") or next((x for x in e.named_children if x.type != "try_operator"), None)
             return self.type_of(inner, env, depth + 1)
         if t == "tuple_expression" and len(e.named_children) == 1:
             return self.type_of(e.named_children[0], env, depth + 1)

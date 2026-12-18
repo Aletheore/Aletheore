@@ -74,6 +74,11 @@ def extract_graphql_operations(text: str, rel_path: str) -> list[dict]:
                 depth -= 1
                 cursor += 1
                 continue
+            if value == "(" and depth == 1:
+                # a directive's arguments (`@deprecated(reason: "..")`, `@tag(name: "..")`) look like `name:` fields
+                end_args = _matching(tokens, cursor, "(", ")")
+                cursor = (end_args if end_args is not None else cursor) + 1
+                continue
             if depth != 1 or not re.fullmatch(r"[_A-Za-z][_0-9A-Za-z]*", value) or (cursor > 0 and tokens[cursor - 1][0] == "@"):
                 cursor += 1
                 continue
@@ -164,7 +169,12 @@ def extract_proto_rpc_operations(text: str, rel_path: str) -> list[dict]:
 
 def is_pact_file(rel_path: str) -> bool:
     parts = [part.casefold() for part in rel_path.replace("\\", "/").split("/")]
-    return parts[-1].endswith(".json") and len(parts[-1]) <= 255 and "pacts" in parts[:-1]
+    name = parts[-1]
+    if not name.endswith(".json") or len(name) > 255:
+        return False
+    # Pact writes to `pacts/` by default, but teams commit them under `pact/` or name the file after the tool
+    # (`web-api.pact.json`, `pact-consumer.json`); the content check in extract_pact_interactions decides.
+    return bool({"pacts", "pact"} & set(parts[:-1])) or "pact" in name
 
 
 def extract_pact_interactions(text: str, rel_path: str) -> list[dict]:

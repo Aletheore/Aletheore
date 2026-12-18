@@ -837,15 +837,18 @@ code scanning). Incompatible with `--full`, since SARIF needs the curated diff s
 aletheore diff old/air.json new/air.json --format sarif
 ```
 
-### `aletheore verify <report.md> [--path <repo>]`
+### `aletheore verify <report.md> [--path <repo>] [--json]`
 
 Checks a report's `file:line` citations against a repository's evidence - works on any
 markdown report, not just one `aletheore audit` produced, since it only reads the report's
 text and `<repo>/.aletheore/air.json`. Exits 1 if any citation can't be verified, so it also
-works as a CI gate on hand-written or third-party reports.
+works as a CI gate on hand-written or third-party reports. Pass `--json` to print each
+citation and its verification result as structured JSON with the same exit code. Citations
+are listed in the order they appear in the report, and every unverified one carries a `reason`.
 
 ```bash
 aletheore verify audit-report.md --path .
+aletheore verify audit-report.md --path . --json
 ```
 
 ### `aletheore healthcheck [path] --base-url <url>`

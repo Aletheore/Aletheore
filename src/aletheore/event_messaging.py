@@ -25,9 +25,9 @@ _BROKER_MARKERS = {
 }
 _BROKER_METHODS = {
     "kafka": {"producer": {"send", "sendmessage", "writemessages", "produce", "produceasync"}, "consumer": {"subscribe", "subscribetopics", "readmessage", "receivemessage", "consume"}},
-    "rabbitmq": {"producer": {"basic_publish", "publish", "send_to_queue", "sendtoqueue"}, "consumer": {"basic_consume", "consume"}},
+    "rabbitmq": {"producer": {"basic_publish", "basicpublish", "publish", "publishwithcontext", "send_to_queue", "sendtoqueue"}, "consumer": {"basic_consume", "basicconsume", "consume"}},
     "redis": {"producer": {"publish"}, "consumer": {"subscribe", "psubscribe"}},
-    "nats": {"producer": {"publish", "publish_async"}, "consumer": {"subscribe", "queue_subscribe"}},
+    "nats": {"producer": {"publish", "publish_async", "request"}, "consumer": {"subscribe", "queue_subscribe", "queuesubscribe", "chansubscribe"}},
 }
 _JAVA_ANNOTATION = re.compile(r"@(?:org\.springframework\.kafka\.annotation\.)?KafkaListener\s*\(([^)]*)\)", re.S)
 
@@ -61,10 +61,33 @@ def _call_parts(node, source):
     return method, receiver, list(args.named_children) if args is not None else []
 
 
+_IDENTIFIER_TYPES = {"identifier", "variable_name", "constant", "name", "simple_identifier", "type_identifier"}
+_ASSIGNED_NAME_FIELDS = ("name", "left", "pattern")
+_ASSIGNED_VALUE_FIELDS = ("value", "right")
+_FILE_CONSTANTS: dict[str, str] = {}   # identifier -> the one string literal it is assigned in the file being read
+
+
+def _string_constants(root, source):
+    """Identifiers assigned exactly one distinct string literal in this file (`QUEUE = "hello"`, `const topic = "x"`)."""
+    seen: dict[str, set] = {}
+    for node in _walk_nodes(root):
+        name = next((n for f in _ASSIGNED_NAME_FIELDS if (n := node.child_by_field_name(f)) is not None), None)
+        value = next((v for f in _ASSIGNED_VALUE_FIELDS if (v := node.child_by_field_name(f)) is not None), None)
+        if name is None or value is None or name.type not in _IDENTIFIER_TYPES:
+            continue
+        if value.type == "expression_list" and len(value.named_children) == 1:   # Go: `const queue = "hello"`
+            value = value.named_children[0]
+        literal = _literal(value, source)
+        seen.setdefault(_text(name, source), set()).add(literal)
+    return {key: next(iter(values)) for key, values in seen.items() if len(values) == 1 and None not in values}
+
+
 def _literal_topic(node, source):
     while node is not None and node.type in {"value_argument", "argument", "array_element_initializer", "parenthesized_expression"} and len(node.named_children) == 1:
         node = node.named_children[0]
     value = _literal(node, source)
+    if value is None and node is not None and node.type in _IDENTIFIER_TYPES:
+        value = _FILE_CONSTANTS.get(_text(node, source))
     if value is None:
         return None
     value = value.strip()
@@ -75,6 +98,10 @@ def _receiver_role(broker, method, receiver):
     lowered = receiver.lower()
     if broker == "kafka" and method.lower() in {"kafkaconsumer", "newconsumer", "consumer"}:
         return "consumer"
+    # `.expect("basic_consume")` on a consumer-named receiver, `.name("consumer-1")` and `setConsumerTag(..)` are not
+    # broker operations: the receiver word only picks the role of a method that is one.
+    if method.lower() not in {name for names in _BROKER_METHODS[broker].values() for name in names}:
+        return None
     if any(token in lowered for token in ("producer", "template", "writer")):
         return "producer"
     if any(token in lowered for token in ("consumer", "reader", "subscriber")):
@@ -83,7 +110,14 @@ def _receiver_role(broker, method, receiver):
     return candidates[0] if len(candidates) == 1 else None
 
 
+def _is_context_argument(node, source):
+    text = _text(node, source)
+    return text in {"ctx", "context"} or text.startswith(("context.Background(", "context.TODO(", "ctx.")) or text.endswith(("Ctx", "Context"))
+
+
 def _destinations(broker, role, method, args, receiver, source):
+    if len(args) > 1 and _is_context_argument(args[0], source):
+        args = args[1:]   # Go passes a context.Context first: `js.Publish(ctx, "subject", data)`
     if not args:
         return []
     first = args[0]
@@ -131,7 +165,7 @@ def _destinations(broker, role, method, args, receiver, source):
     if broker == "redis" and role == "consumer" and method.lower() in {"subscribe", "psubscribe"}:
         if first.type in {"array", "array_creation_expression", "list", "list_literal"}:
             return [value for item in _walk_nodes(first) if (value := _literal_topic(item, source))]
-    if broker == "rabbitmq" and method.lower() == "basic_publish":
+    if broker == "rabbitmq" and method.lower() in {"basic_publish", "basicpublish"}:
         # First positional arg is exchange, second is routing key in common clients.
         named = re.search(rb"routing_key\s*=\s*(['\"])([^'\"]+)\1", b" ".join(arg.text for arg in args))
         if named:
@@ -139,12 +173,12 @@ def _destinations(broker, role, method, args, receiver, source):
         if len(args) > 1 and args[1].type not in {"keyword_argument", "pair"}:
             return [_literal_topic(args[1], source)]
         return []
-    if broker == "rabbitmq" and method.lower() == "basic_consume":
+    if broker == "rabbitmq" and method.lower() in {"basic_consume", "basicconsume"}:
         named = re.search(rb"queue\s*=\s*(['\"])([^'\"]+)\1", b" ".join(arg.text for arg in args))
         if named:
             return [named.group(2).decode("utf-8", "replace")]
         return [_literal_topic(args[0], source)]
-    if broker == "rabbitmq" and method.lower() == "publish":
+    if broker == "rabbitmq" and method.lower() in {"publish", "publishwithcontext"}:
         return [_literal_topic(args[1], source)] if len(args) > 1 else []
     if broker == "rabbitmq" and method.lower() == "queue_declare":
         return [_literal_topic(args[0], source)]
@@ -233,6 +267,8 @@ def extract_event_messaging(repo: Path, ignored_paths=None) -> dict:
             skipped.append({"path": path.relative_to(repo).as_posix(), "reason": "multiple broker libraries; destination calls are ambiguous"})
             continue
         tree = Parser(grammar).parse(source)
+        _FILE_CONSTANTS.clear()
+        _FILE_CONSTANTS.update(_string_constants(tree.root_node, source))
         if tree.root_node.has_error:
             skipped.append({"path": path.relative_to(repo).as_posix(), "reason": "parse errors; partial results"})
         rel = path.relative_to(repo).as_posix()

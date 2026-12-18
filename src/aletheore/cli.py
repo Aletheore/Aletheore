@@ -44,7 +44,9 @@ from aletheore.adapters.mistral_vibe import MistralVibeAdapter
 from aletheore.adapters.openai_compatible import OpenAICompatibleAdapter
 from aletheore.adapters.opencode import OpenCodeAdapter
 from aletheore.citation_verifier import (
+    _known_file_paths,
     citation_verification_section,
+    extract_citations,
     format_citation,
     load_verifiable_evidence,
     local_line_count_fetcher,
@@ -679,7 +681,7 @@ def _resolve_bearer_toggle(check_bearer: bool | None) -> bool:
         "with repo size and it can take significantly longer than Aletheore's other checks "
         "on a large repo."
     )
-    return _confirm("Include Bearer in this scan? [y/N]: ")
+    return _confirm("Include the sensitive-data flow scan? [y/N]: ")
 
 
 def _os_error_text(exc: Exception) -> str:
@@ -1526,17 +1528,46 @@ def _diff(
     return 0
 
 
-def _verify(report_path: str, repo_path: str) -> int:
+def _verify_citation_entry(citation: dict, *, verified: bool) -> dict:
+    entry: dict = {
+        "file": citation["file"],
+        "line": citation["line"],
+        "verified": verified,
+    }
+    if "end_line" in citation:
+        entry["end_line"] = citation["end_line"]
+    reason = citation.get("reason")
+    if not verified and not reason:
+        # verify_citations leaves these two without a reason; name them here so every failure has one.
+        reason = "line numbers start at 1" if citation["line"] < 1 else "file not found in the scan"
+    if reason:
+        entry["reason"] = reason
+    return entry
+
+
+def _verify_citations_in_report_order(report_text: str, evidence: dict, result: dict) -> list[dict]:
+    """Every citation with its result, in the order the report lists them (not verified-then-unverified)."""
+    def key(c: dict) -> tuple:
+        return (c["file"], c["line"], c.get("end_line"))
+
+    outcome = {key(c): _verify_citation_entry(c, verified=True) for c in result["verified"]}
+    outcome.update({key(c): _verify_citation_entry(c, verified=False) for c in result["unverified"]})
+    ordered = [outcome[key(c)] for c in extract_citations(report_text, _known_file_paths(evidence)) if key(c) in outcome]
+    return ordered
+
+
+def _verify(report_path: str, repo_path: str, as_json: bool = False) -> int:
+    err_console = _stderr_console if as_json else console
     report_file = Path(report_path)
     if not report_file.exists():
-        console.print(_markup('[bold red]error:[/bold red] report file not found: {}', report_file))
+        err_console.print(_markup('[bold red]error:[/bold red] report file not found: {}', report_file))
         return 1
 
     repo = Path(repo_path).resolve()
     evidence = load_verifiable_evidence(repo)
     if evidence is None:
         evidence_path = repo / ".aletheore" / "air.json"
-        console.print(
+        err_console.print(
             _markup("[bold red]error:[/bold red] no usable evidence at {} - run 'aletheore scan {}' first", evidence_path, repo)
         )
         return 1
@@ -1550,15 +1581,33 @@ def _verify(report_path: str, repo_path: str) -> int:
         # read runs. Same class of bug as the MCP crashes fixed alongside
         # this: a real, unhandled exception two lines below a check that
         # looks like it already guarded against exactly this.
-        console.print(_markup('[bold red]error:[/bold red] could not read {}: {}', report_file, exc))
+        err_console.print(_markup('[bold red]error:[/bold red] could not read {}: {}', report_file, exc))
         return 1
     except UnicodeDecodeError as exc:
-        console.print(_markup('[bold red]error:[/bold red] {} is not valid UTF-8: {}', report_file, exc))
+        err_console.print(_markup('[bold red]error:[/bold red] {} is not valid UTF-8: {}', report_file, exc))
         return 1
     result = verify_citations(report_text, evidence, fetch_line_count=local_line_count_fetcher(repo))
     total = result["total_citations"]
     verified = len(result["verified"])
     unverified = result["unverified"]
+
+    if as_json:
+        citations = _verify_citations_in_report_order(report_text, evidence, result)
+        typer.echo(
+            json.dumps(
+                {
+                    "report": str(report_file),
+                    "citations": citations,
+                    "total": total,
+                    "verified": verified,
+                    "unverified": len(unverified),
+                    "all_verified": result["all_verified"],
+                    "line_bounds_checked": result["line_bounds_checked"],
+                },
+                indent=2,
+            )
+        )
+        return 1 if unverified else 0
 
     if total == 0:
         console.print(_markup('No `file:line` citations found in {}.', report_file))
@@ -4236,6 +4285,36 @@ def messaging(
         typer.echo(f"{row['broker']}:{row['destination']} ({len(row['producers'])} producer(s), {len(row['consumers'])} consumer(s))")
 
 
+def _with_live_file_intent(repo: Path, evidence: dict, data: dict, target: str) -> dict:
+    """A file the stored scan did not reach (a repo too big for its time budget) is computed now, for that file alone."""
+    wanted = target.replace("\\", "/").lstrip("./") if target else ""
+    modules = [m for m in (evidence.get("repository") or {}).get("modules") or [] if m.get("path") == wanted]
+    if not modules or any(row.get("file") == wanted for row in data.get("symbols", [])):
+        return data
+    from aletheore.symbol_intent import build_symbol_intent
+    live = build_symbol_intent(repo, modules)
+    if not live.get("checked") or not live.get("symbols"):
+        return data
+    return {**data, "checked": True, "symbols": [*data.get("symbols", []), *live["symbols"]]}
+
+
+def _intent_coverage_note(coverage: dict) -> str | None:
+    """Say so when the history scan covered only part of the repository (it stops at a time or size limit)."""
+    reasons = []
+    if coverage.get("shallow_history"):
+        reasons.append("this is a shallow clone, so older history is missing")
+    if coverage.get("time_limited"):
+        reasons.append("the history scan hit its time limit")
+    if coverage.get("symbols_truncated"):
+        reasons.append("the symbol cap was reached")
+    if any(isinstance(row, dict) and row.get("reason") == "file cap reached" for row in coverage.get("files_skipped") or []):
+        reasons.append("the file cap was reached")
+    if not reasons:
+        return None
+    return (f"Partial coverage: {coverage.get('files_blame_checked', 0)} file(s) checked; " + ", ".join(reasons) +
+            ". Symbols outside that part show no history here; --json has the full coverage block.")
+
+
 @app.command(help="show blame-linked commit and ADR context for current symbols")
 def intent(
     target: Optional[str] = typer.Argument(None, help="symbol name or file path to filter"),
@@ -4246,6 +4325,7 @@ def intent(
     data = ((evidence.get("git") or {}).get("symbol_intent") or
             {"checked": False, "reason": "symbol intent has not been recorded", "symbols": [], "coverage": {}})
     if target:
+        data = _with_live_file_intent(Path(path).resolve(), evidence, data, target)
         needle = target.casefold().replace("\\", "/")
         symbols = [row for row in data.get("symbols", []) if
                    needle in row.get("file", "").casefold() or needle in row.get("symbol", "").casefold() or
@@ -4260,6 +4340,9 @@ def intent(
         typer.echo(data.get("reason", "symbol intent was not checked"))
         return
     typer.echo(f"{len(data['symbols'])} symbol(s) with history or decision links")
+    note = _intent_coverage_note(data.get("coverage") or {})
+    if note:
+        typer.echo(note)
     for row in data["symbols"]:
         typer.echo(f"{row['file']}:{row['start_line']} {row['symbol']}")
         for commit in row.get("commits", []):
@@ -4317,13 +4400,15 @@ def diff(
 def verify(
     report: str = typer.Argument(..., help="path to a markdown report to check"),
     repo_path: str = typer.Option(".", "--path", help="repository the report's citations refer to"),
+    as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON instead of the text report"),
 ) -> None:
     """Works on a report from any tool, not just aletheore's own audit -
     it only reads the report's text and the repo's own air.json, both of
     which are just files. Exits 1 if any citation can't be verified, for
-    use as a CI gate on hand-written or third-party reports too."""
+    use as a CI gate on hand-written or third-party reports too.
+    With --json, prints each citation and its result as JSON."""
     _checked_dir(repo_path)
-    raise typer.Exit(code=_verify(report, repo_path))
+    raise typer.Exit(code=_verify(report, repo_path, as_json=as_json))
 
 
 @app.command(
