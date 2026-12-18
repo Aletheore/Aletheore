@@ -112,6 +112,20 @@ def _alias_assignment(node, source: bytes) -> tuple[str, str] | None:
     return None
 
 
+def _body_alias_assignments(body, source: bytes) -> list[tuple[int, str, str]]:
+    assignments = []
+    stack = [body]
+    while stack:
+        node = stack.pop()
+        if node is not body and node.type in _FUNCTION_NODES:
+            continue
+        alias = _alias_assignment(node, source)
+        if alias:
+            assignments.append((node.start_byte, *alias))
+        stack.extend(reversed(node.named_children))
+    return sorted(assignments)
+
+
 def _resolve_alias(value: str, aliases: dict[str, str]) -> str:
     return aliases.get(value, value)
 
@@ -128,7 +142,86 @@ def _function_name(function, source: bytes) -> str:
     if name is not None:
         return _text(name, source)
     declarator = function.child_by_field_name("declarator")
+    if declarator is not None:
+        nested = declarator.child_by_field_name("declarator")
+        if nested is not None:
+            return _text(nested, source)
     return _text(declarator, source) if declarator is not None else "<anonymous>"
+
+
+def _function_parameters(function, source: bytes) -> tuple[str, ...]:
+    parameters = function.child_by_field_name("parameters")
+    if parameters is None:
+        parameters = next(
+            (child for child in function.named_children if child.type in {
+                "parameters", "formal_parameters", "parameter_list",
+                "function_value_parameters", "method_parameters",
+            }),
+            None,
+        )
+    if parameters is None:
+        stack = list(reversed(function.named_children))
+        while stack:
+            candidate = stack.pop()
+            if candidate.type in {
+                "parameters", "formal_parameters", "parameter_list",
+                "function_value_parameters", "method_parameters",
+            }:
+                parameters = candidate
+                break
+            stack.extend(reversed(candidate.named_children))
+    if parameters is None and function.type in {"function_declaration", "function_definition"}:
+        parameters = [child for child in function.named_children if child.type in {"parameter", "function_parameter"}]
+    children = parameters if isinstance(parameters, list) else (parameters.named_children if parameters else [])
+    names: list[str] = []
+    for parameter in children:
+        name = (
+            parameter.child_by_field_name("name")
+            or parameter.child_by_field_name("pattern")
+            or parameter.child_by_field_name("declarator")
+        )
+        if name is None:
+            if parameter.type == "parameter" and parameter.named_children:
+                name = _binding_name(parameter.named_children[0], source)
+            else:
+                name = _binding_name(parameter, source)
+        else:
+            name = _binding_name(name, source)
+        if name:
+            names.append(name)
+    return tuple(names)
+
+
+def _call_name_and_arguments(node, source: bytes) -> tuple[str, list[str]] | None:
+    callee = (
+        node.child_by_field_name("function")
+        or node.child_by_field_name("name")
+        or node.child_by_field_name("method")
+    )
+    arguments = node.child_by_field_name("arguments")
+    if callee is None:
+        match = re.match(r"\s*([\w$]+)\s*\(", _text(node, source))
+        name = match.group(1) if match else None
+    else:
+        name = _lock_path(_text(callee, source))
+    if name is None or "." in name or "->" in name or "::" in name:
+        return None
+    if arguments is None:
+        argument_nodes = {"argument_list", "arguments", "value_arguments"}
+        stack = list(reversed(node.named_children))
+        while stack:
+            candidate = stack.pop()
+            if candidate.type in argument_nodes:
+                arguments = candidate
+                break
+            stack.extend(reversed(candidate.named_children))
+    if arguments is None:
+        return None
+    actuals = []
+    for argument in arguments.named_children:
+        value = argument.child_by_field_name("value") or argument
+        actuals.append(_text(value, source))
+    return name, actuals
 
 
 def _call_lock_event(node, source: bytes) -> tuple[str, bool] | None:
@@ -330,17 +423,84 @@ def find_lock_order_inversions(repo_path: Path) -> dict:
         if tree.root_node.has_error:
             skipped.append(f"{path.relative_to(repo).as_posix()}: syntax errors prevent lock-order analysis")
             continue
+        relative = path.relative_to(repo).as_posix()
+        file_functions = []
         stack = [tree.root_node]
         while stack:
             node = stack.pop()
             if node.type in _FUNCTION_NODES:
                 body = _body(node)
                 if body is not None:
-                    relative = path.relative_to(repo).as_posix()
-                    key = (relative, _function_name(node, source), node.start_point.row + 1)
-                    for left, right in _body_lock_order(body, source):
-                        functions[(left, right)][key] = (node.start_point.row + 1, language)
+                    name = _function_name(node, source)
+                    line = node.start_point.row + 1
+                    key = (relative, name, line)
+                    params = _function_parameters(node, source)
+                    edges = _body_lock_order(body, source)
+                    file_functions.append((body, key, name, line, params, edges))
+                    for left, right in edges:
+                        # Parameter-based edges are instantiated at local call
+                        # sites below, avoiding collisions between unrelated
+                        # functions that happen to use the same parameter names.
+                        if left in params or right in params:
+                            continue
+                        functions[(left, right)][key] = (line, language)
             stack.extend(reversed(node.named_children))
+
+        helper_summaries: dict[str, list[tuple[tuple[str, ...], set[tuple[str, str]]]]] = defaultdict(list)
+        for _body_node, _key, name, _line, params, edges in file_functions:
+            if params and edges:
+                helper_summaries[name].append((params, edges))
+
+        for body, caller_key, caller_name, _line, _params, _edges in file_functions:
+            calls = []
+            stack = [body]
+            while stack:
+                node = stack.pop()
+                if node is not body and node.type in _FUNCTION_NODES:
+                    continue
+                if node.type in _CALL_NODES:
+                    calls.append(node)
+                stack.extend(reversed(node.named_children))
+            aliases = {}
+            assignments = _body_alias_assignments(body, source)
+            assignment_index = 0
+            for node in sorted(calls, key=lambda call_node: call_node.start_byte):
+                while assignment_index < len(assignments) and assignments[assignment_index][0] < node.start_byte:
+                    _position, alias_name, target = assignments[assignment_index]
+                    if alias_name != target:
+                        aliases[alias_name] = _resolve_alias(target, aliases)
+                    else:
+                        aliases.pop(alias_name, None)
+                    assignment_index += 1
+                call = _call_name_and_arguments(node, source)
+                if not call:
+                    continue
+                callee, arguments = call
+                for params, helper_edges in helper_summaries.get(callee, []):
+                    if len(arguments) != len(params):
+                        continue
+                    actuals = {}
+                    for parameter, argument in zip(params, arguments):
+                        actual = _lock_path(argument)
+                        actuals[parameter] = _resolve_alias(actual, aliases) if actual else None
+                    for left, right in helper_edges:
+                        actual_left = actuals.get(left) or left
+                        actual_right = actuals.get(right) or right
+                        if actual_left == left and left in params:
+                            continue
+                        if actual_right == right and right in params:
+                            continue
+                        if actual_left in _params or actual_right in _params:
+                            continue  # Do not chain helper summaries interprocedurally.
+                        site = (
+                            caller_key[0],
+                            f"{caller_name} via {callee}@{node.start_point.column}",
+                            node.start_point.row + 1,
+                        )
+                        functions[(actual_left, actual_right)][site] = (
+                            node.start_point.row + 1,
+                            language,
+                        )
 
     findings: list[dict] = []
     seen: set[tuple[str, str, int, str, str]] = set()

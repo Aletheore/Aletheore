@@ -83,6 +83,7 @@ func second() { b := lock_b; a := lock_a; b.Lock(); a.Lock(); work(); a.Unlock()
 void first() { Object a = lock_a; Object b = lock_b; synchronized (a) { synchronized (b) { work(); } } }
 void second() { Object b = lock_b; Object a = lock_a; synchronized (b) { synchronized (a) { work(); } } }
 }
+
 """,
     ".c": """void first() { pthread_mutex_t *a = &lock_a; pthread_mutex_t *b = &lock_b; pthread_mutex_lock(a); pthread_mutex_lock(b); work(); pthread_mutex_unlock(b); pthread_mutex_unlock(a); }
 void second() { pthread_mutex_t *b = &lock_b; pthread_mutex_t *a = &lock_a; pthread_mutex_lock(b); pthread_mutex_lock(a); work(); pthread_mutex_unlock(a); pthread_mutex_unlock(b); }
@@ -113,6 +114,77 @@ func second() { let b = lock_b; let a = lock_a; b.lock(); a.lock(); work(); a.un
 """,
     ".ts": """function first() { const a = lock_a; const b = lock_b; a.acquire(); b.acquire(); work(); b.release(); a.release(); }
 function second() { const b = lock_b; const a = lock_a; b.acquire(); a.acquire(); work(); a.release(); b.release(); }
+""",
+}
+
+_HELPER_LOCK_ORDER = {
+    ".py": """def acquire_pair(first, second):
+    with first:
+        with second:
+            work()
+
+def forward():
+    a = lock_a
+    b = lock_b
+    acquire_pair(a, b)
+
+def reverse():
+    a = lock_b
+    b = lock_a
+    acquire_pair(a, b)
+""",
+    ".go": """func acquirePair(first *sync.Mutex, second *sync.Mutex) { first.Lock(); second.Lock(); work(); second.Unlock(); first.Unlock() }
+func forward() { acquirePair(lock_a, lock_b) }
+func reverse() { acquirePair(lock_b, lock_a) }
+""",
+    ".js": """function acquirePair(first, second) { first.acquire(); second.acquire(); work(); second.release(); first.release(); }
+function forward() { acquirePair(lock_a, lock_b); }
+function reverse() { acquirePair(lock_b, lock_a); }
+""",
+    ".ts": """function acquirePair(first: Mutex, second: Mutex) { first.acquire(); second.acquire(); work(); second.release(); first.release(); }
+function forward() { acquirePair(lock_a, lock_b); }
+function reverse() { acquirePair(lock_b, lock_a); }
+""",
+    ".java": """class Locks {
+void acquirePair(Object first, Object second) { synchronized (first) { synchronized (second) { work(); } } }
+void forward() { acquirePair(lock_a, lock_b); }
+void reverse() { acquirePair(lock_b, lock_a); }
+}
+""",
+    ".cs": """class Locks {
+void AcquirePair(object first, object second) { lock (first) { lock (second) { Work(); } } }
+void Forward() { AcquirePair(lock_a, lock_b); }
+void Reverse() { AcquirePair(lock_b, lock_a); }
+}
+""",
+    ".kt": """fun acquirePair(first: Any, second: Any) { synchronized(first) { synchronized(second) { work() } } }
+fun forward() { acquirePair(lock_a, lock_b) }
+fun reverse() { acquirePair(lock_b, lock_a) }
+""",
+    ".php": """<?php
+function acquirePair($first, $second) { flock($first, LOCK_EX); flock($second, LOCK_EX); work(); flock($second, LOCK_UN); flock($first, LOCK_UN); }
+function forward() { acquirePair($lock_a, $lock_b); }
+function reverse() { acquirePair($lock_b, $lock_a); }
+""",
+    ".rb": """def acquire_pair(first, second); first.synchronize { second.synchronize { work() } }; end
+def forward; acquire_pair(lock_a, lock_b); end
+def reverse; acquire_pair(lock_b, lock_a); end
+""",
+    ".rs": """fn acquire_pair(first: &Mutex, second: &Mutex) { let _a = first.lock().unwrap(); let _b = second.lock().unwrap(); work(); }
+fn forward() { acquire_pair(&lock_a, &lock_b); }
+fn reverse() { acquire_pair(&lock_b, &lock_a); }
+""",
+    ".swift": """func acquirePair(first: Lock, second: Lock) { first.lock(); second.lock(); work(); second.unlock(); first.unlock() }
+func forward() { acquirePair(first: lock_a, second: lock_b) }
+func reverse() { acquirePair(first: lock_b, second: lock_a) }
+""",
+    ".c": """void acquirePair(pthread_mutex_t *first, pthread_mutex_t *second) { pthread_mutex_lock(first); pthread_mutex_lock(second); work(); pthread_mutex_unlock(second); pthread_mutex_unlock(first); }
+void forward() { acquirePair(&lock_a, &lock_b); }
+void reverse() { acquirePair(&lock_b, &lock_a); }
+""",
+    ".cpp": """void acquirePair(Mutex& first, Mutex& second) { first.lock(); second.lock(); work(); second.unlock(); first.unlock(); }
+void forward() { acquirePair(lock_a, lock_b); }
+void reverse() { acquirePair(lock_b, lock_a); }
 """,
 }
 
@@ -173,6 +245,31 @@ def test_alias_names_do_not_create_false_inversion_when_identity_order_matches(t
         "    with b:\n"
         "        with a:\n"
         "            work()\n"
+    )
+
+    assert find_lock_order_inversions(tmp_path)["findings"] == []
+
+
+@pytest.mark.parametrize("extension", sorted(_HELPER_LOCK_ORDER))
+def test_instantiates_same_file_helper_lock_order_at_call_sites(tmp_path, extension):
+    (tmp_path / f"helpers{extension}").write_text(_HELPER_LOCK_ORDER[extension])
+
+    result = find_lock_order_inversions(tmp_path)
+
+    assert len(result["findings"]) == 1
+    assert "via" in result["findings"][0]["message"] or "reverse" in result["findings"][0]["message"].lower()
+
+
+def test_helper_calls_with_matching_identity_order_stay_quiet(tmp_path):
+    (tmp_path / "helpers.py").write_text(
+        "def acquire_pair(first, second):\n"
+        "    with first:\n"
+        "        with second:\n"
+        "            work()\n"
+        "def forward():\n"
+        "    acquire_pair(lock_a, lock_b)\n"
+        "def reverse():\n"
+        "    acquire_pair(lock_a, lock_b)\n"
     )
 
     assert find_lock_order_inversions(tmp_path)["findings"] == []
