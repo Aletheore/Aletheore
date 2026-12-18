@@ -167,15 +167,20 @@ rules:
       segments before storing it. Reject paths that can escape the intended
       classpath root.
     patterns:
-      - pattern: |
+      - pattern-inside: |
           public ClassPathResource(String $PATH, ...) {
             ...
-            String $NORMALIZED = StringUtils.cleanPath($PATH);
+          }
+      - pattern: |
+          String $NORMALIZED = StringUtils.cleanPath($PATH);
+          ...
+          this.path = $NORMALIZED;
+      - pattern-not-inside: |
+          public ClassPathResource(String $PATH, ...) {
             ...
-            this.path = $NORMALIZED;
+            Assert.isTrue(isValid($PATH), ...);
             ...
           }
-      - pattern-not-inside: Assert.isTrue(isValid($PATH), ...)
 
   - id: path-traversal-kotlin-hint
     languages: [kotlin]
