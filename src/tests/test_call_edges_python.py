@@ -218,3 +218,21 @@ def test_function_bodies_keep_their_own_caller(tmp_path):
 def test_module_level_call_sites_are_counted(tmp_path):
     g = _graph(tmp_path, {"a.py": "def helper():\n    return 1\n", "b.py": "from a import helper\nhelper()\nhelper()\nmystery()\n"})
     assert g.call_sites == 3 and g.unresolved + g.external == 1
+
+
+def test_type_expression_pattern_rejects_a_long_name_with_a_bad_tail_quickly():
+    import time
+
+    from aletheore.call_edges.python import _TYPE_EXPR
+
+    for text in (b"responses.user_get_UserResponse[200]", b"a" * 60 + b"[200]", b"x.y" * 30 + b"!"):
+        start = time.perf_counter()
+        assert _TYPE_EXPR.fullmatch(text) is None
+        assert time.perf_counter() - start < 0.5
+
+
+def test_type_expression_pattern_still_accepts_annotations():
+    from aletheore.call_edges.python import _TYPE_EXPR
+
+    for text in (b"Foo", b"mod.Bar", b"list[mod.Bar]", b"dict[str, Foo | None]", b"Callable[..., int]", b"tuple[int, ...]", b"A|B"):
+        assert _TYPE_EXPR.fullmatch(text), text
