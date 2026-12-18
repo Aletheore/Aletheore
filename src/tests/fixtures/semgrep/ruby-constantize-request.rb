@@ -45,6 +45,16 @@ class WidgetsController
     TYPE_MAP[params[:type]]
   end
 
+  def safe_allowlist_hash_constantize
+    # ok: ruby-constantize-request
+    TYPE_MAP[params[:type]].constantize
+  end
+
+  def safe_allowlist_fetch_const_get
+    # ok: ruby-constantize-request
+    Object.const_get(TYPE_MAP.fetch(params[:type]))
+  end
+
   def safe_constant_name
     # ok: ruby-constantize-request
     "Widget".constantize

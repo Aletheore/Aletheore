@@ -21,6 +21,14 @@ rules:
           - pattern: params
           - pattern: request
           - pattern: cookies
+    pattern-sanitizers:
+      - patterns:
+          - pattern-either:
+              - pattern: $ALLOW[$X]
+              - pattern: $ALLOW.fetch($X, ...)
+          - metavariable-regex:
+              metavariable: $ALLOW
+              regex: '^[A-Z][A-Za-z0-9_]*$'
     pattern-sinks:
       - patterns:
           - pattern-either:
