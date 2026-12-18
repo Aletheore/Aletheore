@@ -679,7 +679,7 @@ def _resolve_bearer_toggle(check_bearer: bool | None) -> bool:
         "with repo size and it can take significantly longer than Aletheore's other checks "
         "on a large repo."
     )
-    return _confirm("Include Bearer in this scan? [y/N]: ")
+    return _confirm("Include the sensitive-data flow scan? [y/N]: ")
 
 
 def _os_error_text(exc: Exception) -> str:
