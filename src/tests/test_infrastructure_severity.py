@@ -35,3 +35,14 @@ def test_findings_carry_the_curated_severity(tmp_path, monkeypatch):
     result = scanner.check_infrastructure(repo)
     assert result["checked"] is True
     assert {f["rule_id"]: f["severity"] for f in result["findings"]} == {"CKV_AWS_41": "critical", "CKV_AWS_18": "minor"}
+
+
+def test_a_leading_slash_report_path_resolves_inside_the_repo(tmp_path):
+    # Checkov writes /main.tf; on Windows that is not absolute, so it must not be joined onto the drive root.
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "main.tf").write_text("x\n")
+    assert scanner._finding_path({"file_path": "/main.tf"}, repo) == "main.tf"
+    assert scanner._finding_path({"file_path": "\\main.tf"}, repo) == "main.tf"
+    assert scanner._finding_path({"file_path": "mod/main.tf"}, repo) == "mod/main.tf"
+    assert scanner._finding_path({"file_path": "../outside.tf"}, repo) is None

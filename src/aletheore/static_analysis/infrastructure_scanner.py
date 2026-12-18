@@ -58,11 +58,12 @@ def _finding_path(row: dict, repo: Path) -> str | None:
         if not isinstance(value, str) or not value:
             continue
         path = Path(value)
-        candidates = [path] if path.is_absolute() else [repo / path]
+        candidates = [path] if path.is_absolute() else []
         # Checkov commonly renders its repo-relative file_path with a leading
         # slash (e.g. /main.tf), so try that interpretation after containment.
-        if path.is_absolute():
-            candidates.append(repo / value.lstrip("/\\"))
+        # On Windows "/main.tf" is not absolute (no drive), and joining it onto
+        # the repo would jump to the drive root, so always strip the slash.
+        candidates.append(repo / value.lstrip("/\\"))
         for candidate in candidates:
             try:
                 return candidate.resolve().relative_to(repo.resolve()).as_posix()
