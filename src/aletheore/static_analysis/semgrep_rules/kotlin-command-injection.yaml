@@ -6,7 +6,7 @@ rules:
     metadata:
       category: security
       confidence: MEDIUM
-      cwe: "CWE-78: Improper Neutralization of Special Elements used in an OS Command ('OS Command Injection')"
+      cwe: "CWE-78"
       references:
         - https://owasp.org/www-community/attacks/Command_Injection
       fix: "Untrusted request input reaches a process command. Use a fixed executable and validated arguments instead of composing a command string."

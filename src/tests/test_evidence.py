@@ -39,23 +39,25 @@ def run(repo: Path, *args: str):
     subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
 
 
-def test_evidence_version_is_0_13_0():
-    # 0.13.0 adds optional scan-time network audit data. The minor
+def test_evidence_version_is_0_14_0():
+    # 0.14.0 adds optional CWE tags to normalized static-analysis findings. The minor
     # bump and schema fingerprint must move together; see docs/AIR-SCHEMA.md.
-    assert EVIDENCE_VERSION == "0.13.0"
+    assert EVIDENCE_VERSION == "0.14.0"
 
 
 def test_evidence_from_previous_additive_minors_is_still_readable():
-    # 0.13.0 adds only optional keys, so all supported earlier 0.x minors
+    # 0.14.0 adds only optional keys, so all supported earlier 0.x minors
     # load without a rescan.
     assert is_evidence_version_compatible("0.8.0") is True
     assert is_evidence_version_compatible("0.8.1") is True
     assert is_evidence_version_compatible("0.9.0") is True
     assert is_evidence_version_compatible("0.10.0") is True
     assert is_evidence_version_compatible("0.11.0") is True
+    assert is_evidence_version_compatible("0.12.0") is True
+    assert is_evidence_version_compatible("0.13.0") is True
     # Anything older, or from a later minor, is still refused.
     assert is_evidence_version_compatible("0.7.0") is False
-    assert is_evidence_version_compatible("0.14.0") is False
+    assert is_evidence_version_compatible("0.15.0") is False
 
 
 def test_a_0_8_evidence_file_loads_under_the_current_schema(tmp_path):

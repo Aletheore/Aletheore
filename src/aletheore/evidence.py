@@ -63,7 +63,7 @@ from aletheore.static_analysis.webhook_signature_scanner import (
 from aletheore.toon_encoding import ToonEncodingError, to_toon
 from aletheore.vulnerabilities import check_vulnerabilities as check_dependency_vulnerabilities
 
-EVIDENCE_VERSION = "0.13.0"
+EVIDENCE_VERSION = "0.14.0"
 
 # Earlier (major, minor) versions this build still reads, keyed by its own (major, minor).
 # A minor goes here only when the bump added optional keys and nothing else: 0.9.0 declared
@@ -71,7 +71,8 @@ EVIDENCE_VERSION = "0.13.0"
 # dependency-check fields and git.reason, 0.10.0 declared environment-variable evidence,
 # 0.11.0 declares optional static-analysis fix/reference fields, and 0.12.0
 # declares optional static-analysis hint classification. 0.13.0 adds the
-# optional scan-time network access audit. Anything that removes or retypes
+# optional scan-time network access audit. 0.14.0 adds canonical CWE tags to
+# normalized static-analysis findings. Anything that removes or retypes
 # a key must not be listed.
 _READABLE_EARLIER_MINORS: dict[tuple[int, int], frozenset[tuple[int, int]]] = {
     (0, 9): frozenset({(0, 8)}),
@@ -79,6 +80,7 @@ _READABLE_EARLIER_MINORS: dict[tuple[int, int], frozenset[tuple[int, int]]] = {
     (0, 11): frozenset({(0, 8), (0, 9), (0, 10)}),
     (0, 12): frozenset({(0, 8), (0, 9), (0, 10), (0, 11)}),
     (0, 13): frozenset({(0, 8), (0, 9), (0, 10), (0, 11), (0, 12)}),
+    (0, 14): frozenset({(0, 8), (0, 9), (0, 10), (0, 11), (0, 12), (0, 13)}),
 }
 
 

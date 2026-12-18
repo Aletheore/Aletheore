@@ -5,7 +5,8 @@ rules:
     metadata:
       category: security
       cwe: "CWE-327"
-      confidence: MEDIUM
+      confidence: LOW
+      hint: true
       references:
         - https://cwe.mitre.org/data/definitions/327.html
         - https://csrc.nist.gov/pubs/sp/800/38/a/final

@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -84,6 +85,20 @@ def _relative_path(raw_path: str, repo_path: Path) -> str:
         return Path(raw_path).resolve().relative_to(repo_path.resolve()).as_posix()
     except ValueError:
         return raw_path
+
+
+def _normalize_cwe(value: object) -> list[str]:
+    """Extract canonical CWE identifiers from Semgrep's scalar or list metadata."""
+    values = value if isinstance(value, list) else [value]
+    identifiers: list[str] = []
+    for item in values:
+        if not isinstance(item, (str, int)):
+            continue
+        for number in re.findall(r"\bCWE-(\d+)\b", str(item), re.IGNORECASE):
+            identifier = f"CWE-{number}"
+            if identifier not in identifiers:
+                identifiers.append(identifier)
+    return identifiers
 
 
 def _custom_rule_ids() -> set[str]:
@@ -232,6 +247,9 @@ def check_semgrep(repo_path: Path, timeout: int | None = None) -> dict:
             "line": (item.get("start") or {}).get("line", 0),
             "message": (extra.get("message") or "").strip(),
         }
+        cwe_ids = _normalize_cwe(metadata.get("cwe"))
+        if cwe_ids:
+            finding["cwe"] = cwe_ids
         # Custom rules carry concise, reviewable fix guidance and a bug-class
         # reference in metadata. Keep these structured for downstream clients
         # (AIR/MCP/PR annotations) instead of making consumers scrape prose.

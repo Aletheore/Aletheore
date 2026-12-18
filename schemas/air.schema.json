@@ -862,6 +862,12 @@
             "findings": {
               "items": {
                 "properties": {
+                  "cwe": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
                   "fix": {
                     "type": "string"
                   },

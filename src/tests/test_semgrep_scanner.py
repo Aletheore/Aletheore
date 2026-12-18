@@ -77,7 +77,13 @@ def test_check_semgrep_preserves_custom_rule_fix_and_references(tmp_path):
         "extra": {
             "severity": "INFO",
             "message": "Unbounded recursion",
-            "metadata": {"category": "correctness", "fix": fix, "references": [reference], "hint": True},
+            "metadata": {
+                "category": "correctness",
+                "cwe": ["CWE-674: Uncontrolled Recursion", "CWE-674"],
+                "fix": fix,
+                "references": [reference],
+                "hint": True,
+            },
         },
     }]}
     with patch("aletheore.static_analysis.semgrep_scanner.shutil.which", return_value="/usr/bin/semgrep"), \
@@ -87,6 +93,7 @@ def test_check_semgrep_preserves_custom_rule_fix_and_references(tmp_path):
 
     finding = result["findings"][0]
     assert finding["fix"] == fix
+    assert finding["cwe"] == ["CWE-674"]
     assert finding["references"] == [reference]
     assert finding["hint"] is True
 

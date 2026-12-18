@@ -22,8 +22,8 @@ from tests.air_fixtures import minimal_air_evidence
 # stays "compatible" by version check while actually having a different
 # shape - which is exactly the silent drift the version field exists to
 # prevent. See docs/AIR-SCHEMA.md for the migration rules.
-EXPECTED_SCHEMA_FINGERPRINT = "9a5020d329a57b9a"
-EXPECTED_EVIDENCE_VERSION = "0.13.0"
+EXPECTED_SCHEMA_FINGERPRINT = "5e9f77e59a0cb3df"
+EXPECTED_EVIDENCE_VERSION = "0.14.0"
 
 
 def test_schema_changes_require_an_evidence_version_bump():
@@ -176,6 +176,7 @@ def test_static_analysis_remediation_metadata_is_optional_but_typed():
             "path": "walker.py",
             "line": 12,
             "message": "Add a recursion-depth bound.",
+            "cwe": ["CWE-674"],
             "fix": "Add a depth argument and stop at the configured limit.",
             "references": ["https://cwe.mitre.org/data/definitions/674.html"],
             "hint": True,
@@ -192,6 +193,12 @@ def test_static_analysis_remediation_metadata_is_optional_but_typed():
     evidence["security"]["static_analysis"]["findings"][0]["references"] = [
         "https://cwe.mitre.org/data/definitions/674.html"
     ]
+    evidence["security"]["static_analysis"]["findings"][0]["cwe"] = "CWE-674"
+    assert any(
+        "security.static_analysis.findings[0].cwe" in problem
+        for problem in validate_evidence(evidence, deep=True)
+    )
+    evidence["security"]["static_analysis"]["findings"][0]["cwe"] = ["CWE-674"]
     evidence["security"]["static_analysis"]["findings"][0]["hint"] = "maybe"
     assert any(
         "security.static_analysis.findings[0].hint" in problem

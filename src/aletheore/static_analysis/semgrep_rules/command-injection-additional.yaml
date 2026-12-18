@@ -7,7 +7,7 @@ rules:
       category: security
       confidence: MEDIUM
       hint: true
-      cwe: "CWE-78: Improper Neutralization of Special Elements used in an OS Command ('OS Command Injection')"
+      cwe: "CWE-78"
       fix: "Do not pass request data to a shell interpreter. Use a fixed executable and validated arguments."
       references: ["https://owasp.org/www-community/attacks/Command_Injection"]
     message: Request input may reach a shell command; use a fixed executable and validated argument list.
@@ -27,7 +27,7 @@ rules:
       category: security
       confidence: MEDIUM
       hint: true
-      cwe: "CWE-78: Improper Neutralization of Special Elements used in an OS Command ('OS Command Injection')"
+      cwe: "CWE-78"
       fix: "Avoid passing request data to a shell interpreter. Use a fixed executable with validated arguments."
       references: ["https://owasp.org/www-community/attacks/Command_Injection"]
     message: Request or environment input may reach a shell command; use a fixed executable and validated argument list.
@@ -51,7 +51,7 @@ rules:
       category: security
       confidence: MEDIUM
       hint: true
-      cwe: "CWE-78: Improper Neutralization of Special Elements used in an OS Command ('OS Command Injection')"
+      cwe: "CWE-78"
       fix: "Use a fixed executable and pass user values as separate arguments; avoid interpolated shell command strings."
       references: ["https://owasp.org/www-community/attacks/Command_Injection"]
     message: Request input may reach a shell command; pass validated values as separate arguments.
@@ -76,7 +76,7 @@ rules:
       category: security
       confidence: MEDIUM
       hint: true
-      cwe: "CWE-78: Improper Neutralization of Special Elements used in an OS Command ('OS Command Injection')"
+      cwe: "CWE-78"
       fix: "Avoid shell command functions for request data. Use a fixed executable and validated arguments with a safe process API."
       references: ["https://owasp.org/www-community/attacks/Command_Injection"]
     message: PHP request data may reach a shell command; avoid shell execution or validate arguments strictly.
@@ -101,7 +101,7 @@ rules:
       category: security
       confidence: MEDIUM
       hint: true
-      cwe: "CWE-78: Improper Neutralization of Special Elements used in an OS Command ('OS Command Injection')"
+      cwe: "CWE-78"
       fix: "Do not concatenate external input into a shell command. Use an API that passes a fixed executable and separate arguments."
       references: ["https://owasp.org/www-community/attacks/Command_Injection"]
     message: Command-line or environment input may reach a shell command; avoid building command strings.
@@ -122,7 +122,7 @@ rules:
       category: security
       confidence: MEDIUM
       hint: true
-      cwe: "CWE-78: Improper Neutralization of Special Elements used in an OS Command ('OS Command Injection')"
+      cwe: "CWE-78"
       fix: "Do not concatenate external input into a shell command. Use an API that passes a fixed executable and separate arguments."
       references: ["https://owasp.org/www-community/attacks/Command_Injection"]
     message: Command-line or environment input may reach a shell command; avoid building command strings.
@@ -144,7 +144,7 @@ rules:
       category: security
       confidence: MEDIUM
       hint: true
-      cwe: "CWE-78: Improper Neutralization of Special Elements used in an OS Command ('OS Command Injection')"
+      cwe: "CWE-78"
       fix: "Do not pass request data as an executable or to cmd.exe. Use a fixed executable with validated arguments."
       references: ["https://owasp.org/www-community/attacks/Command_Injection"]
     message: Request data may control a process executable or cmd.exe command; use a fixed executable and validated arguments.
@@ -166,7 +166,7 @@ rules:
       category: security
       confidence: MEDIUM
       hint: true
-      cwe: "CWE-78: Improper Neutralization of Special Elements used in an OS Command ('OS Command Injection')"
+      cwe: "CWE-78"
       fix: "Avoid passing external input to `/bin/sh -c`; use a fixed executable and separate validated arguments."
       references: ["https://owasp.org/www-community/attacks/Command_Injection"]
     message: Command-line input may reach a shell process; use a fixed executable and separate arguments.

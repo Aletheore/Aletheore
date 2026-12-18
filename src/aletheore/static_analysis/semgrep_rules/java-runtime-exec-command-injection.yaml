@@ -1,13 +1,12 @@
 rules:
   - id: java-runtime-exec-command-injection
     languages: [java]
-    severity: WARNING
+    severity: INFO
     metadata:
       category: security
-      cwe:
-        "CWE-78: Improper Neutralization of Special Elements used in an OS Command ('OS Command
-        Injection')"
-      confidence: MEDIUM
+      cwe: "CWE-78"
+      confidence: LOW
+      hint: true
       references:
         - https://owasp.org/www-community/attacks/Command_Injection
       fix: "Review the variable command or executable '$COMMAND'. If untrusted input controls it, Runtime.exec/ProcessBuilder can execute an attacker-chosen program. Prefer a fixed executable with separately validated arguments. This structural check does not prove input provenance or allowlist safety."

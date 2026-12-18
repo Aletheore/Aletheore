@@ -85,6 +85,9 @@ _STATIC_ANALYSIS_FINDING = _obj(
         "path": _STR,
         "line": _INT,
         "message": _STR,
+        # CWE tags are normalized to canonical identifiers for compliance
+        # exports and downstream filtering; other scanners may omit them.
+        "cwe": _arr(_STR),
         # Semgrep custom rules may provide actionable remediation and
         # classification metadata. Optional to preserve the normalized shape
         # from scanners that do not publish these fields.

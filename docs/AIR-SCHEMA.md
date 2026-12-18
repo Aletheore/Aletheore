@@ -128,6 +128,7 @@ architecture config, which is the common case.
 
 | Version | Change |
 | --- | --- |
+| `0.14.0` | Added optional `security.static_analysis.findings[].cwe`, containing canonical CWE identifiers for Semgrep findings. Older findings and evidence remain valid without this field. |
 | `0.13.0` | Added optional `security.network_access_audit`, a bounded record of configured network services, expected DNS domains, DNS/socket attempts visible to the scanning Python process, unexpected DNS lookups, and subprocess executable names. It omits URLs and arguments and explicitly says that native child-process socket traffic and connections served from DNS caches are not captured. Older evidence remains readable; the two DNS-classification fields are optional for earlier 0.13.0 evidence. |
 | `0.12.0` | Added optional `security.static_analysis.findings[].hint` for low-precision patterns that should remain visible in detailed results without becoming inline/blocking findings. Evidence from `0.8.x` through `0.11.x` remains readable. |
 | `0.11.0` | Added optional `security.static_analysis.findings[].fix` and `references`. Custom deterministic rules now supply a one-line remediation and a CWE link; Semgrep findings preserve both in AIR and GitHub check annotations. Existing scanner findings and older evidence remain valid. |
