@@ -895,6 +895,10 @@ CASES = [
     ("c-memory-unsafe-copy-taint", "c-memory/example.cpp"),
     ("c-memory-unsafe-copy-taint", "c-memory/safe.c"),
     ("c-memory-unsafe-copy-taint", "c-memory/safe.cpp"),
+    ("c-unsafe-gets", "c-memory/unsafe-gets.c"),
+    ("c-unsafe-gets", "c-memory/unsafe-gets.cpp"),
+    ("c-unsafe-gets", "c-memory/safe-gets.c"),
+    ("c-unsafe-gets", "c-memory/safe-gets.cpp"),
     ("python-toctou-path-hint", "toctou/unsafe.py"),
     ("python-toctou-path-hint", "toctou/safe.py"),
     ("python-nosql-injection", "nosql/unsafe.py"),
@@ -1141,7 +1145,7 @@ def test_every_rule_has_severity_fix_guidance_and_bug_class_reference():
         for rule_file in RULES.glob("*.yaml")
         for rule in yaml.safe_load(rule_file.read_text(encoding="utf-8")).get("rules", [])
     ]
-    assert len(rules) == 386
+    assert len(rules) == 387
     for rule in rules:
         metadata = rule.get("metadata") or {}
         assert rule.get("severity") in {"ERROR", "WARNING", "INFO"}, rule.get("id")
