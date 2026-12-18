@@ -1,0 +1,21 @@
+rules:
+  - id: c-toctou-path-hint
+    languages: [c, cpp]
+    severity: INFO
+    metadata:
+      category: security
+      confidence: LOW
+      hint: true
+      cwe: "CWE-367"
+      references:
+        - https://cwe.mitre.org/data/definitions/367.html
+        - https://owasp.org/www-community/pages/vulnerabilities/race_conditions.html
+      fix: "Avoid checking a pathname with access() before opening it; open directly and handle errors, or use an atomic descriptor-based operation."
+    message: access() checks a path before it is opened, leaving a possible time-of-check/time-of-use race.
+    patterns:
+      - pattern: |
+          if (access($PATH, ... ) == 0) {
+            ...
+            fopen($PATH, ...);
+            ...
+          }

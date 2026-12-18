@@ -913,6 +913,16 @@ CASES = [
     ("java-saml-signature-validation-disabled", "saml/safe.kt"),
     ("cpp-use-after-free-hint", "use-after-free/unsafe.cpp"),
     ("cpp-use-after-free-hint", "use-after-free/safe.cpp"),
+    ("c-toctou-path-hint", "toctou/unsafe.c"),
+    ("c-toctou-path-hint", "toctou/safe.c"),
+    ("c-toctou-path-hint", "toctou/unsafe.cpp"),
+    ("c-toctou-path-hint", "toctou/safe.cpp"),
+    ("go-toctou-path-hint", "toctou/unsafe.go"),
+    ("go-toctou-path-hint", "toctou/safe.go"),
+    ("c-format-string-taint", "format-string/unsafe.c"),
+    ("c-format-string-taint", "format-string/safe.c"),
+    ("c-format-string-taint", "format-string/unsafe.cpp"),
+    ("c-format-string-taint", "format-string/safe.cpp"),
     ("command-injection-java-taint-hint", "command-injection-flow/java.java"),
     ("command-injection-go-hint", "command-injection-flow/go.go"),
     ("command-injection-ruby-hint", "command-injection-flow/ruby.rb"),
@@ -1131,7 +1141,7 @@ def test_every_rule_has_severity_fix_guidance_and_bug_class_reference():
         for rule_file in RULES.glob("*.yaml")
         for rule in yaml.safe_load(rule_file.read_text(encoding="utf-8")).get("rules", [])
     ]
-    assert len(rules) == 383
+    assert len(rules) == 386
     for rule in rules:
         metadata = rule.get("metadata") or {}
         assert rule.get("severity") in {"ERROR", "WARNING", "INFO"}, rule.get("id")

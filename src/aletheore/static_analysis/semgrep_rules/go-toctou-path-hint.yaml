@@ -1,0 +1,21 @@
+rules:
+  - id: go-toctou-path-hint
+    languages: [go]
+    severity: INFO
+    metadata:
+      category: security
+      confidence: LOW
+      hint: true
+      cwe: "CWE-367"
+      references:
+        - https://cwe.mitre.org/data/definitions/367.html
+        - https://owasp.org/www-community/pages/vulnerabilities/race_conditions.html
+      fix: "Avoid stat-then-open by pathname; open directly and handle the error or operate on an already-open file descriptor."
+    message: os.Stat checks a pathname before a later open, leaving a possible time-of-check/time-of-use race.
+    patterns:
+      - pattern: |
+          if _, $ERR := os.Stat($PATH); $ERR == nil {
+            ...
+            os.Open($PATH)
+            ...
+          }
