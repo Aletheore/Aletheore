@@ -71,6 +71,7 @@ class _Cls:
     nested: dict[str, str] = field(default_factory=dict)
     ctor_required: int = 0
     ctor_total: int = 0
+    ctor_line: int = 0              # the line a primary constructor starts on; the class line when the header is on one line
     secondary: list = field(default_factory=list)
     tparams: set = field(default_factory=set)
     ambiguous: bool = False
@@ -213,6 +214,7 @@ class _Ctx:
                         c.tparams.add(_t(src, pn))
                 pc = next((x for x in n.children if x.type == "primary_constructor"), None)
                 if pc is not None:
+                    c.ctor_line = pc.start_point[0] + 1
                     pl = next((x for x in pc.children if x.type == "class_parameters"), None)
                     c.ctor_required, c.ctor_total, _, _ = _params(src, pl)
                     for p in (pl.children if pl is not None else []):
@@ -285,7 +287,7 @@ class _Ctx:
         for ch in n.children:
             if ch.type == "." and not seen_dot:
                 seen_dot = True
-            if ch.type == ":" and ch.start_byte > (pl.end_byte if pl is not None else 0):
+            if ch.type == ":" and ch.start_byte >= (pl.end_byte if pl is not None else 0):
                 seen_colon = True
             elif seen_colon and ch.type in ("user_type", "nullable_type") and ret is None:
                 ret = ch
@@ -1159,7 +1161,7 @@ class _Walker:
                         n = (len(va.named_children) if va is not None else 0) + (1 if any(x.type == "annotated_lambda" for x in call.children) else 0)
                         cands = []
                         if not c.secondary or c.ctor_total or True:
-                            cands.append((c.ctor_required, c.ctor_total, False, c.line))
+                            cands.append((c.ctor_required, c.ctor_total, False, c.ctor_line or c.line))
                         cands += [(r, t_, v, ln) for r, t_, v, ln in c.secondary]
                         ok = [x for x in cands if (x[0] <= n <= x[1]) or (x[2] and n >= x[0])]
                         if not ok:
@@ -1177,7 +1179,7 @@ class _Walker:
                     c = self.ctx.classes[cfq]
                     va = next((x for x in call.children if x.type == "value_arguments"), None)
                     n_ = (len(va.named_children) if va is not None else 0) + (1 if any(x.type == "annotated_lambda" for x in call.children) else 0)
-                    cands = [(c.ctor_required, c.ctor_total, False, c.line)] + [(r, t_, v, ln) for r, t_, v, ln in c.secondary]
+                    cands = [(c.ctor_required, c.ctor_total, False, c.ctor_line or c.line)] + [(r, t_, v, ln) for r, t_, v, ln in c.secondary]
                     ok = [x for x in cands if (x[0] <= n_ <= x[1]) or (x[2] and n_ >= x[0])]
                     kids = [x for x in c0.children if x.type not in (".", "?.", "::")]
                     last = kids[-1].named_children[-1] if kids and kids[-1].type == "navigation_suffix" and kids[-1].named_children else kids[-1]
