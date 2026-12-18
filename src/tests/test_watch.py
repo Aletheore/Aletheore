@@ -301,9 +301,17 @@ def test_rebuild_carries_forward_vulnerabilities_and_licenses(tmp_path):
         "repo_license": {"category": "permissive", "detected_from": "LICENSE"},
         "findings": [{"package": "some-gpl-pkg", "license": "GPL-3.0"}],
     }
+    fake_inventory = {
+        "checked": True,
+        "reason": None,
+        "component_count": 1,
+        "components": [{"ecosystem": "PyPI", "name": "fastapi", "version": "0.110.0", "manifests": ["."]}],
+    }
     with patch(
         "aletheore.evidence.check_dependency_vulnerabilities", return_value=fake_vulnerabilities
-    ), patch("aletheore.evidence.check_dependency_licenses", return_value=fake_licenses):
+    ), patch("aletheore.evidence.check_dependency_licenses", return_value=fake_licenses), patch(
+        "aletheore.evidence.check_dependency_inventory", return_value=fake_inventory
+    ):
         full_evidence = scan_repository(repo, check_vulnerabilities=True, check_licenses=True)
     write_evidence(full_evidence, repo)
     assert len(full_evidence["security"]["dependency_vulnerabilities"]["findings"]) == 32
@@ -316,6 +324,7 @@ def test_rebuild_carries_forward_vulnerabilities_and_licenses(tmp_path):
     assert len(after["security"]["dependency_vulnerabilities"]["findings"]) == 32
     assert after["security"]["dependency_licenses"]["checked"] is True
     assert len(after["security"]["dependency_licenses"]["findings"]) == 1
+    assert after["security"]["dependency_inventory"] == fake_inventory
 
 
 def test_rebuild_carries_forward_git_history_secrets_but_keeps_working_tree_findings_fresh(

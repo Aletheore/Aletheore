@@ -22,8 +22,8 @@ from aletheore.scanner.detect import IGNORED_DIRS, _nested_git_roots, git_visibl
 # them is a manifest directory), plus the two suffix families.
 MANIFEST_FILENAMES = frozenset(
     {
-        "package.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock",
-        "requirements.txt", "pyproject.toml", "poetry.lock", "uv.lock", "Pipfile.lock",
+        "package.json", "package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock",
+        "requirements.txt", "pyproject.toml", "poetry.lock", "uv.lock", "Pipfile.lock", "pdm.lock",
         "go.mod",
         "Cargo.toml", "Cargo.lock",
         "pom.xml",
@@ -34,6 +34,8 @@ MANIFEST_FILENAMES = frozenset(
         "Package.resolved",
         "pubspec.lock",
         "Directory.Packages.props", "packages.lock.json",
+        "packages.config", "project.assets.json",
+        "vcpkg.json", "vcpkg-lock.json", "conan.lock", "conanfile.py", "conanfile.txt",
         "mix.lock",
     }
 )
@@ -45,13 +47,19 @@ _PROJECT_MANIFESTS = frozenset(
     {
         "package.json", "requirements.txt", "pyproject.toml", "go.mod", "Cargo.toml", "pom.xml",
         "Gemfile", "composer.json", "build.gradle", "build.gradle.kts",
+        "vcpkg.json", "conanfile.py", "conanfile.txt",
     }
 )
 _ECOSYSTEM_BY_MANIFEST = {
-    "package.json": "npm", "requirements.txt": "PyPI", "pyproject.toml": "PyPI",
+    "package.json": "npm", "package-lock.json": "npm", "npm-shrinkwrap.json": "npm",
+    "pnpm-lock.yaml": "npm", "yarn.lock": "npm", "bun.lock": "npm",
+    "requirements.txt": "PyPI", "pyproject.toml": "PyPI", "pdm.lock": "PyPI",
+    "poetry.lock": "PyPI", "uv.lock": "PyPI", "Pipfile.lock": "PyPI",
     "go.mod": "Go", "Cargo.toml": "crates.io", "pom.xml": "Maven", "Gemfile": "RubyGems",
     "composer.json": "Packagist", "build.gradle": "Maven", "build.gradle.kts": "Maven",
-    "pubspec.lock": "Pub",
+    "pubspec.lock": "Pub", "packages.lock.json": "NuGet", "packages.config": "NuGet",
+    "project.assets.json": "NuGet", "vcpkg.json": "vcpkg", "vcpkg-lock.json": "vcpkg",
+    "conan.lock": "ConanCenter", "conanfile.py": "ConanCenter", "conanfile.txt": "ConanCenter",
 }
 
 # Directories whose manifests are never the project's own dependencies, on top

@@ -243,6 +243,7 @@ async def test_build_server_registers_expected_tools(tmp_path):
         "aletheore_branch",
         "aletheore_ownership",
         "aletheore_secrets",
+        "aletheore_dependencies",
         "aletheore_vulnerabilities",
         "aletheore_licenses",
         "aletheore_static_analysis",
@@ -290,7 +291,7 @@ async def test_build_server_registers_expected_tools(tmp_path):
         "aletheore_remove_custom_skill",
     }
     assert expected.issubset(names)
-    assert len(names) == 52
+    assert len(names) == 53
     assert "aletheore_answer" not in names
 
 
@@ -396,7 +397,7 @@ async def test_lean_profile_tools_answer_and_the_profile_is_selectable(tmp_path)
 
 @pytest.mark.asyncio
 async def test_dynamic_query_tools_have_distinct_non_generic_descriptions(tmp_path):
-    # Before this fix, every one of these 16 tools shared the same templated
+    # Before this fix, every one of these tools shared the same templated
     # description ("Query 'X' from the scanned repository's evidence.") with
     # no indication of what `target` means for that specific tool - an LLM
     # caller had no way to tell "target is a file path" from "target is a
@@ -414,6 +415,7 @@ async def test_dynamic_query_tools_have_distinct_non_generic_descriptions(tmp_pa
         "aletheore_branch",
         "aletheore_ownership",
         "aletheore_secrets",
+        "aletheore_dependencies",
         "aletheore_vulnerabilities",
         "aletheore_licenses",
         "aletheore_static_analysis",
@@ -433,6 +435,8 @@ async def test_dynamic_query_tools_have_distinct_non_generic_descriptions(tmp_pa
     assert not any(d.startswith("Query '") for d in descriptions)
     assert "file path" in by_name["aletheore_imports"].description
     assert "branch name" in by_name["aletheore_branch"].description
+    assert "manifest" in by_name["aletheore_dependencies"].description
+    assert "Takes no target" in by_name["aletheore_dependencies"].description
     assert "Takes no target" in by_name["aletheore_vulnerabilities"].description
 
 
@@ -646,6 +650,27 @@ async def test_aletheore_imports_tool_returns_correct_result(tmp_path):
     result = await server.call_tool("aletheore_imports", {"target": "a.py"})
 
     assert tool_result_body(result) == {"result": ["b.py"]}
+
+
+@pytest.mark.asyncio
+async def test_aletheore_dependencies_tool_returns_inventory(tmp_path):
+    repo = make_repo_with_evidence(tmp_path)
+    evidence_path = repo / ".aletheore" / "air.json"
+    evidence = json.loads(evidence_path.read_text(encoding="utf-8"))
+    evidence["security"]["dependency_inventory"] = {
+        "checked": True,
+        "reason": None,
+        "component_count": 1,
+        "components": [{"ecosystem": "PyPI", "name": "fastapi", "version": "0.110.0", "manifests": ["."]}],
+    }
+    evidence_path.write_text(json.dumps(evidence), encoding="utf-8")
+    server = build_server(repo)
+
+    result = await server.call_tool("aletheore_dependencies", {})
+
+    body = tool_result_body(result)["result"]
+    assert body["component_count"] == 1
+    assert body["components"][0]["name"] == "fastapi"
 
 
 @pytest.mark.asyncio
@@ -2615,7 +2640,8 @@ def test_server_instructions_tell_agents_to_search_hallbook_before_specialist_ta
 # aletheore_http_clients adds the paged HTTP evidence query, 51 in all: 29,447 measured.
 # The environment-variables and http-clients targets are now described: 29,541 plus the longest wording change.
 # aletheore_explain (one symbol from the code graph index) adds one more tool, 52 in all: 29,887 characters measured.
-FULL_PROFILE_DEFINITION_CHAR_BUDGET = 29_900
+# aletheore_dependencies adds one more tool, 53 in all: 30,111 characters measured.
+FULL_PROFILE_DEFINITION_CHAR_BUDGET = 30_250
 
 
 async def _full_profile_tools(tmp_path):

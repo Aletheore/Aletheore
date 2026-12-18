@@ -353,6 +353,21 @@ AIR_JSON_SCHEMA: dict = {
                         "history_findings": _ANY_LIST,
                     }
                 ),
+                "dependency_inventory": _obj(
+                    {
+                        "checked": _BOOL,
+                        "reason": _NULLABLE_STR,
+                        "component_count": _INT,
+                        "components": _arr(_obj({
+                            "ecosystem": _STR,
+                            "name": _STR,
+                            "version": _STR,
+                            "manifests": _ANY_LIST,
+                        })),
+                        **_DEPENDENCY_CHECK_OPTIONAL,
+                    },
+                    required=["checked", "reason", "component_count", "components"],
+                ),
                 "dependency_vulnerabilities": _obj(
                     {"checked": _BOOL, "findings": _ANY_LIST, **_DEPENDENCY_CHECK_OPTIONAL},
                     required=["checked", "findings"],
@@ -370,7 +385,8 @@ AIR_JSON_SCHEMA: dict = {
                         "dataflow_paths": _ANY_LIST,
                     }
                 ),
-            }
+            },
+            required=["secrets", "dependency_vulnerabilities", "dependency_licenses", "static_analysis"],
         ),
         "architecture": _obj(
             {

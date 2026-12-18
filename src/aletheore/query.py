@@ -220,6 +220,14 @@ def find_vulnerabilities(evidence: dict, target: str | None) -> dict:
     return evidence["security"]["dependency_vulnerabilities"]
 
 
+def find_dependencies(evidence: dict, target: str | None) -> dict:
+    return evidence["security"].get(
+        "dependency_inventory",
+        {"checked": False, "reason": "dependency inventory is unavailable in this evidence",
+         "component_count": 0, "components": []},
+    )
+
+
 def find_licenses(evidence: dict, target: str | None) -> dict:
     return evidence["security"]["dependency_licenses"]
 
@@ -1169,6 +1177,7 @@ QUERY_FUNCTIONS: dict[str, tuple[Callable[[dict, str | None], Any], bool]] = {
     "branch": (find_branch, True),
     "ownership": (find_ownership, False),
     "secrets": (find_secrets_for_file, True),
+    "dependencies": (find_dependencies, False),
     "vulnerabilities": (find_vulnerabilities, False),
     "licenses": (find_licenses, False),
     "static-analysis": (find_static_analysis, False),

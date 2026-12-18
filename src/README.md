@@ -232,8 +232,20 @@ aletheore scan . --check-bearer                # include the sensitive-data flow
 aletheore scan . --check-joern                 # include the Go asymmetric-cache-trust query
 ```
 
-The license check reads each pinned PyPI/npm dependency's registry metadata (PyPI's `license`
-field falling back to its OSI classifiers; npm's `license` field) and categorizes it as
+The dependency inventory is available through `aletheore query dependencies`, AIR evidence, the
+dashboard, and the `aletheore_dependencies` MCP tool. It reads manifests locally without installing
+packages or contacting registries. Vulnerability checks use OSV across all supported languages:
+Python (requirements, Poetry, uv, Pipenv, and PDM); JavaScript and TypeScript (npm, shrinkwrap,
+pnpm, Yarn, and Bun); Go; Rust; Java and Kotlin (Maven and Gradle); Ruby; PHP; C and C++ (vcpkg
+and Conan); C# (NuGet lockfiles, restore assets, `packages.config`, and project references); and
+Swift (SwiftPM). Lockfiles provide resolved versions and transitive packages where available;
+manifest-only declarations are reported with their declared version or as unknown. C/C++ custom
+registries and CMake `FetchContent` without a supported package manager are not resolved.
+
+The license check reads each pinned dependency's public registry metadata where available (PyPI,
+npm, Go, crates.io, Maven, RubyGems, Packagist, NuGet, and GitHub-hosted SwiftPM packages). vcpkg
+and Conan dependencies without a supported metadata source are reported as `unknown`. Licenses are
+categorized as
 `permissive`, `copyleft-weak` (LGPL, MPL, EPL), `copyleft-strong` (GPL, AGPL), or `unknown` —
 only non-permissive dependencies show up as findings, the same way OSV vulnerability checking
 only reports actual vulnerabilities, not every clean dependency. It also detects the repo's own
@@ -1017,14 +1029,14 @@ Starts a stdio MCP server scoped to one repository, so a coding agent can query 
 directly instead of shelling out via Bash for every lookup. Every tool
 result is [TOON](https://toonformat.dev)-encoded rather than plain JSON — the calling agent's
 own token budget is what actually pays for reading these results, and evidence's shape (almost
-entirely uniform arrays of same-shaped objects) is exactly TOON's best case. Exposes 32 tools in
-a read-only posture, 36 by default, and 37 with every effect permitted — see
+entirely uniform arrays of same-shaped objects) is exactly TOON's best case. Exposes 33 tools in
+a read-only posture, 37 by default, and 38 with every effect permitted — see
 [Tool permissions](#tool-permissions) for what gates the rest — plus one optional answer tool
 when started with `--agent`:
 
-- The 16 query kinds above as tools, each named `aletheore_<kind>` with underscores in place of
+- The 17 query kinds above as tools, each named `aletheore_<kind>` with underscores in place of
   hyphens (`aletheore_imports`, `aletheore_imported_by`, `aletheore_symbols`, `aletheore_branch`,
-  `aletheore_ownership`, `aletheore_secrets`, `aletheore_vulnerabilities`, `aletheore_licenses`,
+  `aletheore_ownership`, `aletheore_secrets`, `aletheore_dependencies`, `aletheore_vulnerabilities`, `aletheore_licenses`,
   `aletheore_endpoints`, `aletheore_cluster`, `aletheore_layer_violations`, `aletheore_dead_code`,
   `aletheore_hotspots`, `aletheore_database`, `aletheore_infrastructure`,
   `aletheore_environment_variables`) — each tool's own description states what `target` expects

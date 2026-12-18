@@ -22,8 +22,8 @@ from tests.air_fixtures import minimal_air_evidence
 # stays "compatible" by version check while actually having a different
 # shape - which is exactly the silent drift the version field exists to
 # prevent. See docs/AIR-SCHEMA.md for the migration rules.
-EXPECTED_SCHEMA_FINGERPRINT = "551383784a40328c"
-EXPECTED_EVIDENCE_VERSION = "0.23.0"
+EXPECTED_SCHEMA_FINGERPRINT = "5160fce6ea4a76ae"
+EXPECTED_EVIDENCE_VERSION = "0.24.0"
 
 
 def test_schema_changes_require_an_evidence_version_bump():
@@ -53,6 +53,12 @@ def _valid_evidence(**overrides) -> dict:
 def test_the_minimal_instance_helper_is_itself_valid():
     # Every test below rests on this, so it gets asserted rather than assumed.
     assert validate_evidence(_valid_evidence(), deep=True) == []
+
+
+def test_dependency_inventory_is_optional_for_existing_evidence():
+    evidence = minimal_air_evidence()
+    evidence["aletheore_version"] = "0.23.0"
+    assert validate_evidence(evidence, deep=True) == []
 
 
 def test_coverage_is_optional_but_valid_when_present():
@@ -160,6 +166,7 @@ def test_schema_covers_every_path_consumers_index(scanned_repo):
         ("git", "total_commits"),
         ("security", "secrets"),
         ("security", "dependency_vulnerabilities"),
+        ("security", "dependency_inventory"),
         ("security", "dependency_licenses"),
         ("architecture", "clusters"),
         ("architecture", "layer_violations"),

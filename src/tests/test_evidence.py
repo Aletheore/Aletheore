@@ -39,9 +39,9 @@ def run(repo: Path, *args: str):
     subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
 
 
-def test_evidence_version_is_0_23_0():
-    # Optional coverage evidence added a schema field (docs/AIR-SCHEMA.md migration rules).
-    assert EVIDENCE_VERSION == "0.23.0"
+def test_evidence_version_is_0_24_0():
+    # Optional dependency inventory added a schema field (docs/AIR-SCHEMA.md migration rules).
+    assert EVIDENCE_VERSION == "0.24.0"
 
 
 def test_evidence_from_the_previous_additive_minor_is_still_readable():
@@ -57,7 +57,8 @@ def test_evidence_from_the_previous_additive_minor_is_still_readable():
     # Anything older, or from a later minor, is still refused.
     assert is_evidence_version_compatible("0.7.0") is False
     assert is_evidence_version_compatible("0.22.0") is True
-    assert is_evidence_version_compatible("0.24.0") is False
+    assert is_evidence_version_compatible("0.23.0") is True
+    assert is_evidence_version_compatible("0.25.0") is False
 
 
 def test_a_0_8_evidence_file_loads_under_the_current_schema(tmp_path):
@@ -170,6 +171,11 @@ def test_scan_repository_produces_full_schema(tmp_path):
 
     assert evidence["git"]["available"] is True
     assert evidence["git"]["total_commits"] == 1
+    assert evidence["security"]["dependency_inventory"]["checked"] is True
+    assert any(
+        component["name"] == "fastapi"
+        for component in evidence["security"]["dependency_inventory"]["components"]
+    )
 
 
 def test_scan_repository_reports_the_same_file_count_across_repeated_scans(tmp_path):
