@@ -897,6 +897,22 @@ CASES = [
     ("c-memory-unsafe-copy-taint", "c-memory/safe.cpp"),
     ("python-toctou-path-hint", "toctou/unsafe.py"),
     ("python-toctou-path-hint", "toctou/safe.py"),
+    ("python-nosql-injection", "nosql/unsafe.py"),
+    ("python-nosql-injection", "nosql/safe.py"),
+    ("python-ldap-injection", "ldap/unsafe.py"),
+    ("python-ldap-injection", "ldap/safe.py"),
+    ("java-jndi-injection", "jndi/unsafe.java"),
+    ("java-jndi-injection", "jndi/safe.java"),
+    ("java-xpath-injection", "xpath/unsafe.java"),
+    ("java-xpath-injection", "xpath/safe.java"),
+    ("csp-weak-policy", "csp/unsafe.html"),
+    ("csp-weak-policy", "csp/safe.html"),
+    ("session-cookie-insecure-setting", "session/unsafe.py"),
+    ("session-cookie-insecure-setting", "session/safe.py"),
+    ("java-saml-signature-validation-disabled", "saml/unsafe.java"),
+    ("java-saml-signature-validation-disabled", "saml/safe.kt"),
+    ("cpp-use-after-free-hint", "use-after-free/unsafe.cpp"),
+    ("cpp-use-after-free-hint", "use-after-free/safe.cpp"),
     ("command-injection-java-taint-hint", "command-injection-flow/java.java"),
     ("command-injection-go-hint", "command-injection-flow/go.go"),
     ("command-injection-ruby-hint", "command-injection-flow/ruby.rb"),
@@ -1115,7 +1131,7 @@ def test_every_rule_has_severity_fix_guidance_and_bug_class_reference():
         for rule_file in RULES.glob("*.yaml")
         for rule in yaml.safe_load(rule_file.read_text(encoding="utf-8")).get("rules", [])
     ]
-    assert len(rules) == 375
+    assert len(rules) == 383
     for rule in rules:
         metadata = rule.get("metadata") or {}
         assert rule.get("severity") in {"ERROR", "WARNING", "INFO"}, rule.get("id")

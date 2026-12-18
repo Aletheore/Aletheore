@@ -1,0 +1,23 @@
+rules:
+  - id: python-ldap-injection
+    languages: [python]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      cwe: "CWE-90"
+      references:
+        - https://cwe.mitre.org/data/definitions/90.html
+        - https://owasp.org/www-community/attacks/LDAP_Injection
+      fix: "Escape filter assertion values with the LDAP library's filter-escaping API and keep filter structure server-controlled."
+    message: Request data reaches an LDAP search filter; escape assertion values with the LDAP library API.
+    pattern-sources:
+      - pattern-either:
+          - pattern: request.args.get(...)
+          - pattern: request.form.get(...)
+          - pattern: request.values.get(...)
+    pattern-sinks:
+      - pattern-either:
+          - pattern: $CONN.search_s($BASE, $SCOPE, $FILTER, ...)
+          - pattern: $CONN.search($BASE, $SCOPE, $FILTER, ...)
