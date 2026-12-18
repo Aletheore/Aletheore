@@ -243,11 +243,11 @@ def test_verify_json_lists_mixed_results_with_reasons_and_exits_one(tmp_path: Pa
     assert payload["line_bounds_checked"] == 2
     assert payload["citations"] == [
         {"file": "app.py", "line": 2, "verified": True},
-        {"file": "ghost.py", "line": 1, "verified": False},
+        {"file": "ghost.py", "line": 1, "verified": False, "reason": "file not found in the scan"},
         {"file": "app.py", "line": 99, "verified": False, "reason": "file has 3 lines"},
         {"file": "app.py", "line": 3, "end_line": 1, "verified": False, "reason": "reversed line range"},
-        {"file": "app.py", "line": 0, "verified": False},
         {"file": "../../etc/passwd", "line": 1, "verified": False, "reason": "path outside the repository"},
+        {"file": "app.py", "line": 0, "verified": False, "reason": "line numbers start at 1"},
     ]
 
 
@@ -334,3 +334,21 @@ def test_verify_json_errors_exit_nonzero_without_json_payload(tmp_path: Path):
     invalid = CliRunner().invoke(app, ["verify", str(bad_utf8), "--path", str(repo), "--json"])
     assert invalid.exit_code == 1
     assert "not valid UTF-8" in " ".join(invalid.output.split()) and invalid.stdout == ""
+
+
+def test_verify_json_keeps_report_order_and_gives_every_failure_a_reason(tmp_path: Path):
+    repo = _verify_repo(tmp_path)
+    report = tmp_path / "order.md"
+    report.write_text("First `ghost.py:1`, then `app.py:2`, then `app.py:0`, then `app.py:3`.\n", encoding="utf-8")
+
+    res = CliRunner().invoke(app, ["verify", str(report), "--path", str(repo), "--json"])
+
+    assert res.exit_code == 1, res.output
+    citations = json.loads(res.stdout)["citations"]
+    assert [(c["file"], c["line"], c["verified"]) for c in citations] == [
+        ("ghost.py", 1, False),
+        ("app.py", 2, True),
+        ("app.py", 0, False),
+        ("app.py", 3, True),
+    ]
+    assert all(c.get("reason") for c in citations if not c["verified"])

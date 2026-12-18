@@ -44,7 +44,9 @@ from aletheore.adapters.mistral_vibe import MistralVibeAdapter
 from aletheore.adapters.openai_compatible import OpenAICompatibleAdapter
 from aletheore.adapters.opencode import OpenCodeAdapter
 from aletheore.citation_verifier import (
+    _known_file_paths,
     citation_verification_section,
+    extract_citations,
     format_citation,
     load_verifiable_evidence,
     local_line_count_fetcher,
@@ -1534,9 +1536,24 @@ def _verify_citation_entry(citation: dict, *, verified: bool) -> dict:
     }
     if "end_line" in citation:
         entry["end_line"] = citation["end_line"]
-    if "reason" in citation:
-        entry["reason"] = citation["reason"]
+    reason = citation.get("reason")
+    if not verified and not reason:
+        # verify_citations leaves these two without a reason; name them here so every failure has one.
+        reason = "line numbers start at 1" if citation["line"] < 1 else "file not found in the scan"
+    if reason:
+        entry["reason"] = reason
     return entry
+
+
+def _verify_citations_in_report_order(report_text: str, evidence: dict, result: dict) -> list[dict]:
+    """Every citation with its result, in the order the report lists them (not verified-then-unverified)."""
+    def key(c: dict) -> tuple:
+        return (c["file"], c["line"], c.get("end_line"))
+
+    outcome = {key(c): _verify_citation_entry(c, verified=True) for c in result["verified"]}
+    outcome.update({key(c): _verify_citation_entry(c, verified=False) for c in result["unverified"]})
+    ordered = [outcome[key(c)] for c in extract_citations(report_text, _known_file_paths(evidence)) if key(c) in outcome]
+    return ordered
 
 
 def _verify(report_path: str, repo_path: str, as_json: bool = False) -> int:
@@ -1575,11 +1592,7 @@ def _verify(report_path: str, repo_path: str, as_json: bool = False) -> int:
     unverified = result["unverified"]
 
     if as_json:
-        citations = [
-            _verify_citation_entry(citation, verified=True) for citation in result["verified"]
-        ] + [
-            _verify_citation_entry(citation, verified=False) for citation in unverified
-        ]
+        citations = _verify_citations_in_report_order(report_text, evidence, result)
         typer.echo(
             json.dumps(
                 {
@@ -4332,7 +4345,8 @@ def verify(
     """Works on a report from any tool, not just aletheore's own audit -
     it only reads the report's text and the repo's own air.json, both of
     which are just files. Exits 1 if any citation can't be verified, for
-    use as a CI gate on hand-written or third-party reports too."""
+    use as a CI gate on hand-written or third-party reports too.
+    With --json, prints each citation and its result as JSON."""
     _checked_dir(repo_path)
     raise typer.Exit(code=_verify(report, repo_path, as_json=as_json))
 

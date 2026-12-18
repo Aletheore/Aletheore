@@ -5,7 +5,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
-- Added: `--json` on `verify`. It prints each extracted citation (`file`, `line`, `verified`, plus `end_line` and `reason` when present) alongside the `total`, `verified`, `unverified`, `all_verified` and `line_bounds_checked` summary counts, keeping the text output and exit code unchanged (`src/tests/test_cli_json.py`, #1920).
+- Added: `--json` on `verify`, listing each citation with its result and summary counts ([#1920](https://github.com/Aletheore/Aletheore/issues/1920)).
 
 ## 0.18.0 - 2026-12-18
 
