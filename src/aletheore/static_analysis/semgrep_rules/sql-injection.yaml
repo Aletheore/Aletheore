@@ -266,8 +266,10 @@ rules:
     pattern-sinks:
       - pattern-either:
           - pattern: sqlite3_exec($DB, $SQL, ...)
+          - pattern: sqlite3_prepare_v2($DB, $SQL, ...)
           - pattern: PQexec($DB, $SQL)
           - pattern: mysql_query($SQL, ...)
+          - pattern: mysql_real_query($DB, $SQL, ...)
           - patterns:
               - pattern: snprintf($DEST, ..., $FORMAT, ...)
               - metavariable-regex:
@@ -293,8 +295,11 @@ rules:
     pattern-sinks:
       - pattern-either:
           - pattern: sqlite3_exec($DB, $SQL, ...)
+          - pattern: sqlite3_prepare_v2($DB, $SQL, ...)
           - pattern: PQexec($DB, $SQL)
+          - pattern: PQexecParams($DB, $SQL, ...)
           - pattern: mysql_query($SQL, ...)
+          - pattern: mysql_real_query($DB, $SQL, ...)
 
   - id: sql-injection-csharp-hint
     languages: [csharp]
