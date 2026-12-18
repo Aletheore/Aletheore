@@ -486,6 +486,19 @@ CASES = [
     ("unbounded-pagination-fetch-all", "unbounded-pagination/cpp.cpp"),
     ("unbounded-pagination-fetch-all", "unbounded-pagination/csharp.cs"),
     ("unbounded-pagination-fetch-all", "unbounded-pagination/swift.swift"),
+    ("off-by-one-index-upper-bound", "off-by-one-index-upper-bound/python.py"),
+    ("off-by-one-index-upper-bound", "off-by-one-index-upper-bound/javascript.js"),
+    ("off-by-one-index-upper-bound", "off-by-one-index-upper-bound/typescript.ts"),
+    ("off-by-one-index-upper-bound", "off-by-one-index-upper-bound/go.go"),
+    ("off-by-one-index-upper-bound", "off-by-one-index-upper-bound/rust.rs"),
+    ("off-by-one-index-upper-bound", "off-by-one-index-upper-bound/java.java"),
+    ("off-by-one-index-upper-bound", "off-by-one-index-upper-bound/kotlin.kt"),
+    ("off-by-one-index-upper-bound", "off-by-one-index-upper-bound/ruby.rb"),
+    ("off-by-one-index-upper-bound", "off-by-one-index-upper-bound/php.php"),
+    ("off-by-one-index-upper-bound", "off-by-one-index-upper-bound/c.c"),
+    ("off-by-one-index-upper-bound", "off-by-one-index-upper-bound/cpp.cpp"),
+    ("off-by-one-index-upper-bound", "off-by-one-index-upper-bound/csharp.cs"),
+    ("off-by-one-index-upper-bound", "off-by-one-index-upper-bound/swift.swift"),
     ("python-unbounded-collection-growth", "unbounded-collection-growth/python.py"),
     ("javascript-unbounded-collection-growth", "unbounded-collection-growth/javascript.js"),
     ("javascript-unbounded-collection-growth", "unbounded-collection-growth/typescript.ts"),
@@ -1092,7 +1105,7 @@ def test_every_rule_has_severity_fix_guidance_and_bug_class_reference():
         for rule_file in RULES.glob("*.yaml")
         for rule in yaml.safe_load(rule_file.read_text(encoding="utf-8")).get("rules", [])
     ]
-    assert len(rules) == 371
+    assert len(rules) == 372
     for rule in rules:
         metadata = rule.get("metadata") or {}
         assert rule.get("severity") in {"ERROR", "WARNING", "INFO"}, rule.get("id")
