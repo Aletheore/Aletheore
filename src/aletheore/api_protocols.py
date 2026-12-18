@@ -164,7 +164,12 @@ def extract_proto_rpc_operations(text: str, rel_path: str) -> list[dict]:
 
 def is_pact_file(rel_path: str) -> bool:
     parts = [part.casefold() for part in rel_path.replace("\\", "/").split("/")]
-    return parts[-1].endswith(".json") and len(parts[-1]) <= 255 and "pacts" in parts[:-1]
+    name = parts[-1]
+    if not name.endswith(".json") or len(name) > 255:
+        return False
+    # Pact writes to `pacts/` by default, but teams commit them under `pact/` or name the file after the tool
+    # (`web-api.pact.json`, `pact-consumer.json`); the content check in extract_pact_interactions decides.
+    return bool({"pacts", "pact"} & set(parts[:-1])) or "pact" in name
 
 
 def extract_pact_interactions(text: str, rel_path: str) -> list[dict]:
