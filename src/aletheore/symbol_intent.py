@@ -17,6 +17,7 @@ _MAX_ADRS = 300
 _MAX_ADR_BYTES = 512 * 1024
 _MAX_FILE_BYTES = 2 * 1024 * 1024
 _TIME_BUDGET_SECONDS = 60.0
+_KINDS = {"classes": "class", "functions": "function"}
 _BLAME_HEADER = re.compile(r"^(\^?[0-9a-f]{40,64})\s+\d+\s+(\d+)(?:\s+\d+)?$")
 _ISSUE_NUMBER = re.compile(r"(?i)(?:\b(?:fix(?:es|ed)?|close[sd]?|resolve[sd]?)\s+)?#(\d+)\b")
 _GITHUB_REF = re.compile(r"https?://github\.com/([^/\s]+)/([^/\s#]+)/issues/(\d+)(?:#issuecomment-\d+)?", re.I)
@@ -35,7 +36,7 @@ def _symbols(modules):
                 name, start, end = symbol.get("name"), symbol.get("start_line"), symbol.get("end_line")
                 if (isinstance(name, str) and name and isinstance(start, int) and isinstance(end, int)
                         and start > 0 and end >= start):
-                    rows.append({"file": path, "symbol": name, "kind": kind[:-1], "start_line": start, "end_line": end})
+                    rows.append({"file": path, "symbol": name, "kind": _KINDS[kind], "start_line": start, "end_line": end})
                     if len(rows) >= _MAX_SYMBOLS:
                         return rows
     return rows
@@ -58,11 +59,14 @@ def _parse_blame(output: str) -> dict[int, dict]:
                 key, value = lines[i].split(" ", 1)
                 if key in {"summary", "committer-time"}:
                     values[key] = value
+            elif lines[i] == "boundary":
+                values["boundary"] = True
             i += 1
         if i < len(lines) and lines[i].startswith("\t"):
             if set(sha) != {"0"}:
                 by_line[final_line] = {"commit": sha, "summary": values.get("summary", ""),
-                                       "committer_time": int(values.get("committer-time", "0") or 0)}
+                                       "committer_time": int(values.get("committer-time", "0") or 0),
+                                       "boundary": bool(values.get("boundary"))}
             i += 1
     return by_line
 
@@ -80,6 +84,8 @@ def _commit_refs(summary: str, remote: str | None) -> list[dict]:
             owner_repo = match.group(1)
     for match in _ISSUE_NUMBER.finditer(summary):
         number = int(match.group(1))
+        if match.group(1).startswith("0"):
+            continue  # an issue number never starts with 0: this is a colour like #000000 or a counter
         if number not in explicit_numbers:
             row = {"kind": "tracker_reference", "number": number, "evidence_type": "history"}
             if owner_repo:
@@ -87,6 +93,15 @@ def _commit_refs(summary: str, remote: str | None) -> list[dict]:
             refs.append(row)
             explicit_numbers.add(number)
     return refs
+
+
+def _is_shallow(repo: Path) -> bool:
+    try:
+        result = subprocess.run([git_executable(), "rev-parse", "--is-shallow-repository"], cwd=repo,  # nosec B404 B603 - git with a fixed argv, no shell
+                                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=2, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return result.returncode == 0 and result.stdout.strip() == "true"
 
 
 def _origin_remote(repo: Path) -> str | None:
@@ -104,7 +119,9 @@ def _adr_documents(repo: Path, ignored_paths=None) -> tuple[list[dict], dict]:
     documents, coverage = [], {"checked": 0, "skipped": []}
     patterns = ignored_paths or []
     skip_dirs = {".git", ".aletheore", "node_modules", "vendor", "dist", "build", ".venv", "venv", "__pycache__", ".next"}
-    roots = ("adr", "adrs", "docs/adr", "docs/adrs", "docs/architecture/decisions", "architecture/decisions")
+    roots = ("adr", "adrs", "docs/adr", "docs/adrs", "docs/architecture/decisions", "architecture/decisions",
+             "doc/adr", "doc/adrs", "doc/architecture/decisions", "docs/decisions", "doc/decisions", "decisions",
+             "docs/architecture-decisions", "architecture-decisions")
     for root_name in roots:
         root_path = repo / root_name
         if not root_path.is_dir() or root_path.is_symlink():
@@ -151,6 +168,8 @@ def build_symbol_intent(repo: Path, modules: list[dict], *, ignored_paths=None,
     started = time.monotonic()
     if remote is None:
         remote = _origin_remote(repo)
+    shallow = _is_shallow(repo)
+    boundary_lines = 0
     symbols = _symbols(modules)
     symbols_truncated = sum(len((module.get("symbols") or {}).get("classes") or []) +
                             len((module.get("symbols") or {}).get("functions") or []) for module in modules or []) > len(symbols)
@@ -216,6 +235,9 @@ def build_symbol_intent(repo: Path, modules: list[dict], *, ignored_paths=None,
         line_map = blame_maps.get(symbol["file"], {})
         for line in range(symbol["start_line"], symbol["end_line"] + 1):
             data = line_map.get(line)
+            if data and shallow and data.get("boundary"):
+                boundary_lines += 1  # a shallow clone's oldest commit owns every older line: it says nothing about who wrote it
+                continue
             if data:
                 counts[data["commit"]] += 1
                 details[data["commit"]] = data
@@ -245,4 +267,5 @@ def build_symbol_intent(repo: Path, modules: list[dict], *, ignored_paths=None,
                          "files_skipped": skipped, "adr_files_checked": adr_coverage["checked"],
                          "adr_files_skipped": adr_coverage["skipped"],
                          "symbols_truncated": len(symbols) >= _MAX_SYMBOLS,
+                         "shallow_history": shallow, "boundary_lines_skipped": boundary_lines,
                          "time_limited": time.monotonic() - started >= _TIME_BUDGET_SECONDS}}
