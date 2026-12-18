@@ -962,6 +962,8 @@ CASES = [
     ("session-cookie-insecure-setting", "session/safe.py"),
     ("java-saml-signature-validation-disabled", "saml/unsafe.java"),
     ("java-saml-signature-validation-disabled", "saml/safe.kt"),
+    ("java-saml-signature-validation-disabled", "saml/unsafe.kt"),
+    ("java-saml-signature-validation-disabled", "saml/safe.java"),
     ("cpp-use-after-free-hint", "use-after-free/unsafe.cpp"),
     ("cpp-use-after-free-hint", "use-after-free/safe.cpp"),
     ("c-toctou-path-hint", "toctou/unsafe.c"),
