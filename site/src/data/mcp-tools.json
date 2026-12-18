@@ -308,7 +308,7 @@
     {
       "name": "aletheore_static_analysis",
       "group": "Security",
-      "description": "Static analysis findings (SonarQube/Semgrep/Bearer/gosec/Bandit/Joern/Trivy/PMD), normalized into one shape: {tool, rule_id, severity, type, path, line, message}."
+      "description": "Static analysis findings from Aletheore's built-in and optional analyzers, normalized into one shape: {tool, rule_id, severity, type, path, line, message}."
     },
     {
       "name": "aletheore_symbol_path",
