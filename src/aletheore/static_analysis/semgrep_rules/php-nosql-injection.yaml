@@ -1,0 +1,25 @@
+rules:
+  - id: php-nosql-injection
+    languages: [php]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      cwe: "CWE-943"
+      references:
+        - https://cwe.mitre.org/data/definitions/943.html
+        - https://owasp.org/www-community/attacks/NoSQL_injection
+      fix: "Build MongoDB filters from server-owned operators and validated scalar fields; reject client-supplied query structures."
+    message: Request-controlled query structure reaches a document database operation; construct filters server-side and validate fields.
+    pattern-sources:
+      - pattern-either:
+          - pattern: $_GET
+          - pattern: $_POST
+          - pattern: $_REQUEST
+    pattern-sinks:
+      - pattern-either:
+          - pattern: $COLLECTION->find($QUERY)
+          - pattern: $COLLECTION->findOne($QUERY)
+          - pattern: $COLLECTION->updateOne($QUERY, ...)
+          - pattern: $COLLECTION->deleteOne($QUERY)
