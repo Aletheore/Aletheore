@@ -19,3 +19,8 @@ rules:
       - pattern-inside: |
           def $FUNC(...):
             ...
+      # CLI entry points conventionally convert their return code to a
+      # process exit; that is not a library function leaking termination.
+      - pattern-not-inside: |
+          def main(...):
+            ...

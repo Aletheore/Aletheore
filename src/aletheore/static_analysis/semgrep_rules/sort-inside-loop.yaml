@@ -20,6 +20,11 @@ rules:
       - pattern-inside: |
           for $ITEM in $ITERABLE:
             ...
+      # `sorted(...)` in the loop header is evaluated once to create the
+      # iterator; it is not repeated for every loop item.
+      - pattern-not-inside: |
+          for $ITEM in sorted(...):
+            ...
 
   - id: javascript-sort-inside-loop
     languages: [javascript, typescript]

@@ -17,7 +17,10 @@ rules:
       - pattern-either:
           - pattern: $PATH.read_text(...)
           - pattern: $PATH.read_bytes(...)
-          - pattern: $FILE.read(...)
+          # A bounded read has an explicit resource cap and is not a
+          # whole-file read warning. `read_text` and `read_bytes` have no
+          # size argument, so those remain reviewed separately.
+          - pattern: $FILE.read()
       - pattern-inside: |
           def $FUNCTION(...):
             ...
