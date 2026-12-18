@@ -1,0 +1,56 @@
+rules:
+  - id: python-container-structurally-mutated-during-iteration
+    languages: [python]
+    severity: INFO
+    metadata:
+      category: correctness
+      confidence: MEDIUM
+      references:
+        - https://docs.python.org/3/library/stdtypes.html#dictionary-view-objects
+      fix: "Iterate over a snapshot such as list(mapping) or collect keys to change and mutate the mapping after the loop."
+    message: >
+      This loop structurally changes the dictionary or set it is iterating.
+      Python may raise RuntimeError or skip elements. Iterate over a snapshot
+      or apply the changes after the loop.
+    pattern-either:
+      - patterns:
+          - pattern-inside: |
+              for $KEY in $DICT:
+                ...
+          - pattern: $DICT.pop(...)
+      - patterns:
+          - pattern-inside: |
+              for $KEY in $DICT:
+                ...
+          - pattern: $DICT.popitem(...)
+      - patterns:
+          - pattern-inside: |
+              for $KEY in $DICT:
+                ...
+          - pattern: $DICT.clear(...)
+      - patterns:
+          - pattern-inside: |
+              for $KEY in $DICT:
+                ...
+          - pattern: $DICT.update(...)
+      - patterns:
+          - pattern-inside: |
+              for $KEY in $DICT:
+                ...
+          - pattern: $DICT.setdefault(...)
+      - patterns:
+          - pattern-inside: |
+              for $KEY in $DICT:
+                ...
+          - pattern: del $DICT[$INDEX]
+      - patterns:
+          - pattern-inside: |
+              for $ITEM in $SET:
+                ...
+          - pattern-either:
+              - pattern: $SET.add(...)
+              - pattern: $SET.discard(...)
+              - pattern: $SET.remove(...)
+              - pattern: $SET.pop(...)
+              - pattern: $SET.clear(...)
+              - pattern: $SET.update(...)

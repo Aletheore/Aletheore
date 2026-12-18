@@ -965,6 +965,7 @@ CASES = [
     ("session-cookie-insecure-setting", "session/safe.py"),
     ("x-frame-options-protection-disabled", "clickjacking/unsafe.yaml"),
     ("x-frame-options-protection-disabled", "clickjacking/unsafe.java"),
+    ("python-container-structurally-mutated-during-iteration", "container-mutation/python-positive.py"),
     ("java-saml-signature-validation-disabled", "saml/unsafe.java"),
     ("java-saml-signature-validation-disabled", "saml/safe.kt"),
     ("java-saml-signature-validation-disabled", "saml/unsafe.kt"),
@@ -1200,7 +1201,7 @@ def test_every_rule_has_severity_fix_guidance_and_bug_class_reference():
         for rule_file in RULES.glob("*.yaml")
         for rule in yaml.safe_load(rule_file.read_text(encoding="utf-8")).get("rules", [])
     ]
-    assert len(rules) == 402
+    assert len(rules) == 403
     for rule in rules:
         metadata = rule.get("metadata") or {}
         assert rule.get("severity") in {"ERROR", "WARNING", "INFO"}, rule.get("id")
