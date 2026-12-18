@@ -1,0 +1,18 @@
+rules:
+  - id: python-global-home-write
+    languages: [generic]
+    severity: INFO
+    metadata:
+      category: security
+      confidence: LOW
+      references:
+        - https://docs.python.org/3/library/pathlib.html#pathlib.Path.home
+      fix: "Review this write to a global agent or tool configuration directory. Tests and installers should use a sandboxed HOME or a repository-local path."
+    message: >
+      Review this write to a global agent or tool configuration directory.
+      Tests and installers should use a sandboxed HOME or a repository-local path.
+    paths:
+      include:
+        - "**/*.py"
+    pattern-regex: >-
+      (?is)(?:Path\.home\(\)|expanduser\(\)|~[/\\]\.(?:claude|codex|config))(?=[\s\S]{0,160}?(?:\.claude|\.codex|\.config))[\s\S]{0,240}?(?:\.write_text\s*\(|\.write_bytes\s*\(|\.mkdir\s*\(|\.touch\s*\(|\bopen\s*\()

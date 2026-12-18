@@ -1,0 +1,21 @@
+rules:
+  - id: python-exit-in-library-function
+    languages: [python]
+    severity: WARNING
+    metadata:
+      category: correctness
+      confidence: MEDIUM
+      references:
+        - https://docs.python.org/3/library/sys.html#sys.exit
+      fix: "A reusable Python function exits the process. Return an error or raise an exception so the caller can decide how to handle termination."
+    message: >
+      A reusable Python function exits the process. Return an error or raise an
+      exception so the caller can decide how to handle termination.
+    patterns:
+      - pattern-either:
+          - pattern: sys.exit(...)
+          - pattern: os._exit(...)
+          - pattern: raise SystemExit(...)
+      - pattern-inside: |
+          def $FUNC(...):
+            ...

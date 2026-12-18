@@ -7,7 +7,6 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 import toon
-from mcp.server.mcpserver.exceptions import ToolError
 
 from aletheore import skill_hub
 from aletheore.mcp_server import _compact_tool_schemas, build_server
@@ -266,6 +265,7 @@ async def test_build_server_registers_expected_tools(tmp_path):
         "aletheore_verify_citations",
         "aletheore_scan",
         "aletheore_healthcheck",
+        "aletheore_dast",
         "aletheore_index",
         "aletheore_search_codebase",
         "aletheore_managed_audit",
@@ -283,7 +283,7 @@ async def test_build_server_registers_expected_tools(tmp_path):
         "aletheore_remove_custom_skill",
     }
     assert expected.issubset(names)
-    assert len(names) == 47
+    assert len(names) == 48
     assert "aletheore_answer" not in names
 
 
@@ -1712,6 +1712,59 @@ async def test_aletheore_healthcheck_tool_returns_results(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_aletheore_dast_tool_scans_mapped_routes_and_saves_report(tmp_path):
+    repo = make_repo_with_evidence(tmp_path)
+    evidence_path = repo / ".aletheore" / "air.json"
+    evidence = json.loads(evidence_path.read_text())
+    evidence["repository"]["api_endpoints"] = {
+        "checked": True,
+        "endpoints": [{"method": "GET", "path": "/health", "file": "app.py", "line": 3}],
+    }
+    evidence_path.write_text(json.dumps(evidence))
+    server = build_server(repo)
+    scan = {"base_url": "http://localhost:5000", "results": [], "findings": []}
+    output = repo / ".aletheore" / "dast" / "report.json"
+
+    with (
+        patch("aletheore.mcp_server.run_dast", return_value=scan) as run_scan,
+        patch("aletheore.mcp_server.save_dast", return_value=output) as save_scan,
+    ):
+        result = await server.call_tool(
+            "aletheore_dast",
+            {
+                "base_url": "http://localhost:5000",
+                "crawl": True,
+                "render_javascript": True,
+                "max_pages": 12,
+                "max_depth": 3,
+                "headers": {"Authorization": "Bearer secret"},
+            },
+        )
+
+    body = tool_result_body(result)["result"]
+    assert body == {"saved_to": str(output), "scan": scan}
+    run_scan.assert_called_once_with(
+        evidence["repository"]["api_endpoints"]["endpoints"],
+        "http://localhost:5000",
+        crawl=True,
+        render_javascript=True,
+        max_pages=12,
+        max_depth=3,
+        headers={"Authorization": "Bearer secret"},
+    )
+    save_scan.assert_called_once_with(scan, repo)
+
+
+@pytest.mark.asyncio
+async def test_aletheore_dast_tool_requires_network_and_write_effects(tmp_path):
+    repo = make_repo_with_evidence(tmp_path)
+    for effects in (frozenset({"write"}), frozenset({"network"})):
+        server = build_server(repo, allow=effects)
+        names = {tool.name for tool in await server.list_tools()}
+        assert "aletheore_dast" not in names
+
+
+@pytest.mark.asyncio
 async def test_aletheore_healthcheck_tool_rejects_file_scheme_base_url(tmp_path):
     # An LLM agent driven by untrusted content in a scanned repo (e.g. a
     # malicious README) could try to point this tool at file:// to read
@@ -2471,8 +2524,8 @@ def test_server_instructions_tell_agents_to_search_hallbook_before_specialist_ta
 # and the four paging arguments moved off 18 tools onto one aletheore_page tool (26,979, 47 tools).
 # The router's semantic-search fallback then lengthened the aletheore_ask / aletheore_search_codebase /
 # aletheore_answer descriptions on purpose (search-tool use rose from 0 of 144 runs to 3 of 24), which
-# brought the total to 27,501; the budget stays tight, now at 27,600.
-FULL_PROFILE_DEFINITION_CHAR_BUDGET = 27_600
+# brought the total to 27,501; DAST now includes descriptions for all six arguments, bringing the measured total to 28,515.
+FULL_PROFILE_DEFINITION_CHAR_BUDGET = 28_700
 
 
 async def _full_profile_tools(tmp_path):

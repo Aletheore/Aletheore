@@ -1,0 +1,70 @@
+rules:
+  - id: python-repository-file-read-without-visible-size-cap
+    languages: [python]
+    severity: INFO
+    metadata:
+      category: "correctness"
+      confidence: "LOW"
+      hint: true
+      fix: "This whole-file read has no visible prior size check in its function. Bound repository-controlled input or stream it to avoid excessive memory use."
+      references:
+        - "https://cwe.mitre.org/data/definitions/400.html"
+    message: >
+      This whole-file read has no visible prior size check in its function.
+      Bound repository-controlled input or stream it to avoid excessive memory use.
+    patterns:
+      - pattern-either:
+          - pattern: $PATH.read_text(...)
+          - pattern: $PATH.read_bytes(...)
+          - pattern: $FILE.read(...)
+      - pattern-inside: |
+          def $FUNCTION(...):
+            ...
+      - pattern-not-inside: |
+          def $FUNCTION(...):
+            ...
+            $PATH.stat().st_size
+            ...
+            $PATH.read_text(...)
+            ...
+      - pattern-not-inside: |
+          def $FUNCTION(...):
+            ...
+            $PATH.stat().st_size
+            ...
+            $PATH.read_bytes(...)
+            ...
+      - pattern-not-inside: |
+          def $FUNCTION(...):
+            ...
+            $FILE.stat().st_size
+            ...
+            $FILE.read(...)
+            ...
+
+  - id: unbounded-whole-file-read
+    languages: [generic]
+    severity: INFO
+    metadata:
+      category: correctness
+      confidence: LOW
+      hint: true
+      references:
+        - https://cwe.mitre.org/data/definitions/789.html
+      fix: "Review this whole-file or full-dataframe read when its input can be large or repository-controlled. Prefer a size check, streaming, or chunking."
+    message: >
+      Review this whole-file or full-dataframe read when its input can be large
+      or repository-controlled. Prefer a size check, streaming, or chunking.
+    paths:
+      include:
+        - "**/*.py"
+        - "**/*.js"
+        - "**/*.jsx"
+        - "**/*.ts"
+        - "**/*.tsx"
+        - "**/*.mjs"
+        - "**/*.cjs"
+        - "**/*.mts"
+        - "**/*.cts"
+    pattern-regex: >-
+      (?i)(?:\b(?:fs\.)?readFile(?:Sync)?\s*\(|\bPath\s*\([^\r\n)]*\)\.(?:read_text|read_bytes)\s*\(|\b(?:pd|pandas)\.read_csv\s*\(|\bmmap\.mmap\s*\()

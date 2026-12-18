@@ -2,7 +2,7 @@ import json
 from pathlib import Path
 
 from aletheore.safe_io import read_text_lenient
-from aletheore.repo_config import load_repo_config
+from aletheore.repo_config import MAX_REPO_CONFIG_BYTES, load_repo_config
 from aletheore.wiki_diagrams import _ambiguous_edges
 
 
@@ -17,8 +17,8 @@ def load_architecture_config(repo_path: Path) -> dict | None:
     if not config_file.exists():
         return None
     try:
-        data = json.loads(read_text_lenient(config_file))
-    except json.JSONDecodeError:
+        data = json.loads(read_text_lenient(config_file, max_bytes=MAX_REPO_CONFIG_BYTES))
+    except (json.JSONDecodeError, RecursionError):
         return None
     if not isinstance(data, dict):
         return None

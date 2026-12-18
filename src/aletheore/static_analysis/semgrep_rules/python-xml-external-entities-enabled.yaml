@@ -1,0 +1,18 @@
+rules:
+  - id: python-xml-external-entities-enabled
+    languages: [python]
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: HIGH
+      references:
+        - https://cwe.mitre.org/data/definitions/611.html
+      fix: "This XML parser explicitly resolves entities, which can expose local files or permit entity expansion. Disable entity resolution or use a hardened parser for untrusted documents."
+    message: >
+      This XML parser explicitly resolves entities, which can expose local
+      files or permit entity expansion. Disable entity resolution or use a
+      hardened parser for untrusted documents.
+    pattern-either:
+      - pattern: lxml.etree.XMLParser(..., resolve_entities=True, ...)
+      - pattern: etree.XMLParser(..., resolve_entities=True, ...)
+      - pattern: XMLParser(..., resolve_entities=True, ...)

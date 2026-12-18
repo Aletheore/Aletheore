@@ -1,0 +1,22 @@
+rules:
+  - id: python-assert-input-validation
+    languages: [python]
+    mode: taint
+    severity: INFO
+    metadata:
+      category: correctness
+      confidence: MEDIUM
+      references:
+        - https://docs.python.org/3/reference/simple_stmts.html#the-assert-statement
+      fix: "An assert checks request or user input. Python can remove assert statements under optimization; use an explicit validation branch and exception instead."
+    message: >
+      An assert checks request or user input. Python can remove assert statements
+      under optimization; use an explicit validation branch and exception instead.
+    pattern-sources:
+      - pattern-either:
+          - pattern: input(...)
+          - pattern: request.args.get(...)
+          - pattern: request.form.get(...)
+          - pattern: request.json[...]
+    pattern-sinks:
+      - pattern: assert $VALUE

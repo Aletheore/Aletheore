@@ -1,0 +1,8 @@
+// ruleid-next-line: sql-injection-kotlin-hint
+statement.executeQuery("SELECT * FROM accounts WHERE name = '" + request.getParameter("name") + "'")
+// ok: sql-injection-kotlin-hint
+statement.executeQuery("SELECT * FROM accounts WHERE name = ?")
+val name = request.getParameter("name")
+val sql = "SELECT * FROM accounts WHERE name = '$name'"
+// ruleid-next-line: sql-injection-kotlin-hint
+statement.execute(sql)

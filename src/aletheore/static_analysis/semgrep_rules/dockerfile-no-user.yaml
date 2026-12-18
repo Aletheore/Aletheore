@@ -1,0 +1,17 @@
+rules:
+  - id: dockerfile-no-user
+    languages: [dockerfile]
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: HIGH
+      references:
+        - https://docs.docker.com/engine/containers/run/#user
+      fix: "Set a non-root USER in this image. Containers should run with only the privileges required by the application."
+    message: >
+      Set a non-root USER in this image. Containers should run with only the
+      privileges required by the application.
+    paths:
+      include:
+        - "**/Dockerfile"
+    pattern-regex: '(?m)^\s*FROM\b(?![\s\S]*^\s*FROM\b)(?![\s\S]*^\s*USER\s+\S)[^\n]*'

@@ -6,10 +6,12 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from aletheore.safe_io import read_text_or_none
 from aletheore.subprocess_utils import command_argv
 from aletheore.static_analysis._exclusions import excluded_dir_names, filter_findings, has_real_file
 
 DEFAULT_BANDIT_TIMEOUT_SECONDS = 180
+_MAX_BANDIT_SOURCE_BYTES = 2 * 1024 * 1024
 
 _SEVERITY_MAP = {"HIGH": "critical", "MEDIUM": "major", "LOW": "minor"}
 
@@ -283,12 +285,12 @@ def check_bandit(repo_path: Path, timeout: int = DEFAULT_BANDIT_TIMEOUT_SECONDS)
         line = item.get("line_number", 0)
         if test_id == "B608":
             if rel_path not in source_cache:
-                try:
-                    source_cache[rel_path] = (repo_path / rel_path).read_text(
-                        encoding="utf-8", errors="ignore"
-                    )
-                except OSError:
-                    source_cache[rel_path] = None
+                source_cache[rel_path] = read_text_or_none(
+                    repo_path / rel_path,
+                    encoding="utf-8",
+                    errors="ignore",
+                    max_bytes=_MAX_BANDIT_SOURCE_BYTES,
+                )
             source = source_cache[rel_path]
             if source is not None and not _sql_injection_is_plausible(source, line):
                 continue

@@ -1,0 +1,44 @@
+rules:
+  - id: python-parse-missing-recursionerror
+    languages: [python]
+    severity: INFO
+    metadata:
+      category: reliability
+      confidence: MEDIUM
+      references:
+        - https://docs.python.org/3/library/exceptions.html#RecursionError
+      fix: "This parser or recursive walk can raise RecursionError on deeply nested input. Handle it as an invalid or skipped input alongside parse errors."
+    message: >
+      This parser or recursive walk can raise RecursionError on deeply nested
+      input. Handle it as an invalid or skipped input alongside parse errors.
+    patterns:
+      - pattern-either:
+          - pattern: |
+              try:
+                  $RESULT = json.loads(...)
+                  ...
+              except (ValueError, TypeError):
+                  ...
+          - pattern: |
+              try:
+                  $RESULT = yaml.load(...)
+                  ...
+              except (ValueError, TypeError):
+                  ...
+          - pattern: |
+              try:
+                  $RESULT = yaml.safe_load(...)
+                  ...
+              except (ValueError, TypeError):
+                  ...
+          - pattern: |
+              try:
+                  $RESULT = tomllib.loads(...)
+                  ...
+              except (ValueError, TypeError):
+                  ...
+      - pattern-not: |
+          try:
+              ...
+          except (..., RecursionError):
+              ...

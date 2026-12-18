@@ -1,0 +1,17 @@
+rules:
+  - id: vscode-folder-open-task
+    languages: [json]
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: HIGH
+      references:
+        - https://code.visualstudio.com/docs/editor/tasks#_run-behavior
+      fix: "Remove the folderOpen runOn trigger or require explicit user consent. A repository task must not execute merely because an editor opens the folder."
+    message: >
+      Remove the folderOpen runOn trigger or require explicit user consent.
+      A repository task must not execute merely because an editor opens the folder.
+    paths:
+      include:
+        - "**/.vscode/tasks.json"
+    pattern-regex: '"runOn"\s*:\s*"folderOpen"'

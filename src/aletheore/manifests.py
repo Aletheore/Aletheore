@@ -22,7 +22,9 @@ from aletheore.scanner.detect import IGNORED_DIRS, _nested_git_roots, git_visibl
 MANIFEST_FILENAMES = frozenset(
     {
         "package.json", "package-lock.json",
+        "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb",
         "requirements.txt", "pyproject.toml",
+        "requirements.lock", "poetry.lock", "uv.lock", "pdm.lock",
         "go.mod",
         "Cargo.toml", "Cargo.lock",
         "pom.xml",
@@ -30,6 +32,8 @@ MANIFEST_FILENAMES = frozenset(
         "composer.json", "composer.lock",
         "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts",
         "Package.resolved",
+        "Package.swift",
+        "gradle.lockfile",
         "Directory.Packages.props", "packages.lock.json",
     }
 )
@@ -41,12 +45,14 @@ _PROJECT_MANIFESTS = frozenset(
     {
         "package.json", "requirements.txt", "pyproject.toml", "go.mod", "Cargo.toml", "pom.xml",
         "Gemfile", "composer.json", "build.gradle", "build.gradle.kts",
+        "Package.swift",
     }
 )
 _ECOSYSTEM_BY_MANIFEST = {
     "package.json": "npm", "requirements.txt": "PyPI", "pyproject.toml": "PyPI",
     "go.mod": "Go", "Cargo.toml": "crates.io", "pom.xml": "Maven", "Gemfile": "RubyGems",
     "composer.json": "Packagist", "build.gradle": "Maven", "build.gradle.kts": "Maven",
+    "Package.swift": "SwiftPM",
 }
 
 # Directories whose manifests are never the project's own dependencies, on top

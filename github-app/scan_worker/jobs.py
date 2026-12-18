@@ -847,7 +847,7 @@ def _build_unchanged_scan_cache(
     # --no-renames reports a move as a delete plus an add, so both paths count as changed.
     diff_result = subprocess.run(  # nosec B603 - absolute git from _git_path(), fixed argv, no shell
         [_git_path(), "diff", "--name-status", "--no-renames", previous_sha, current_sha],
-        cwd=checkout_dir, capture_output=True, text=True, errors="ignore",
+        cwd=checkout_dir, capture_output=True, text=True, encoding="utf-8", errors="ignore",
     )
     if diff_result.returncode != 0:
         return None
@@ -1235,19 +1235,39 @@ def _static_analysis_annotations(findings: list[dict]) -> list[dict]:
     practice."""
     annotations = []
     for finding in findings:
+        if finding.get("hint") is True:
+            continue
         line = finding.get("line")
         path = finding.get("path")
         if not isinstance(line, int) or line < 1:
             continue
         if not isinstance(path, str) or not path:
             continue
+        message = finding.get("message", "")
+        message = message if isinstance(message, str) else str(message)
+        fix = finding.get("fix")
+        if isinstance(fix, str) and fix.strip() and fix.strip() not in message:
+            message += f"\n\nSuggested fix: {fix.strip()}"
+        references = finding.get("references")
+        if isinstance(references, str):
+            references = [references]
+        if isinstance(references, list):
+            urls = [
+                reference.strip()
+                for reference in references
+                if isinstance(reference, str)
+                and reference.strip().startswith(("https://", "http://"))
+                and reference.strip() not in message
+            ]
+            if urls:
+                message += "\n\nReferences: " + ", ".join(urls)
         annotations.append(
             {
                 "path": path,
                 "start_line": line,
                 "end_line": line,
                 "annotation_level": _ANNOTATION_LEVEL_BY_SEVERITY.get(finding.get("severity"), "notice"),
-                "message": finding.get("message", ""),
+                "message": message,
             }
         )
     return annotations
@@ -1307,6 +1327,8 @@ def _maybe_create_static_analysis_check_run(
         return
 
     new_findings = diff.get("static_analysis", {}).get("new", [])
+    confirmed_findings = [finding for finding in new_findings if finding.get("hint") is not True]
+    review_hints = [finding for finding in new_findings if finding.get("hint") is True]
     # compute_diff's own tools_skipped filtering already drops the normal,
     # expected case (bearer/joern not opted in, SonarQube not configured) -
     # anything that survives here means a default-on scanner (semgrep/
@@ -1321,15 +1343,24 @@ def _maybe_create_static_analysis_check_run(
         else ""
     )
 
-    if new_findings:
-        summary = "\n".join(
+    if confirmed_findings or review_hints:
+        summary_lines = [
             f"- `{finding.get('path')}:{finding.get('line')}` - {finding.get('message')}"
-            for finding in new_findings
-        ) + skip_note
+            for finding in confirmed_findings
+        ]
+        if review_hints:
+            summary_lines += ["", "Detailed review hints (non-blocking):"]
+            summary_lines.extend(
+                f"- `{finding.get('path')}:{finding.get('line')}` - {finding.get('message')}"
+                for finding in review_hints
+            )
+        summary = "\n".join(summary_lines) + skip_note
         create_check_run(
-            client, token, repo_full_name, head_sha, "failure", summary, settings.database_url,
+            client, token, repo_full_name, head_sha,
+            "failure" if confirmed_findings else "neutral" if unexpected_skips else "success",
+            summary, settings.database_url,
             name="Aletheore Deterministic Scan",
-            annotations=_static_analysis_annotations(new_findings),
+            annotations=_static_analysis_annotations(confirmed_findings),
         )
     elif unexpected_skips:
         # Neutral, not success: a scanner outage shouldn't block merge on
@@ -2104,7 +2135,8 @@ def _clone_pr_head(url: str, pr_number: int, dest: Path) -> None:
 def _git_rev_parse_head(repo_dir: Path) -> str | None:
     try:
         result = subprocess.run(
-            [_git_path(), "rev-parse", "HEAD"], cwd=repo_dir, check=True, capture_output=True, text=True
+            [_git_path(), "rev-parse", "HEAD"], cwd=repo_dir, check=True, capture_output=True,
+            text=True, encoding="utf-8",
         )
         return result.stdout.strip()
     except Exception:  # noqa: BLE001

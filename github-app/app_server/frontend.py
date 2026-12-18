@@ -1391,7 +1391,7 @@ async function loadOverview() {{
     return dismissedKeys.vulnerability.indexOf(findingIdentityKey('vulnerability', f)) === -1;
   }});
   const staticAnalysisFindings = ((security.static_analysis || {{}}).findings || []).filter(function (f) {{
-    return (dismissedKeys.static_analysis || []).indexOf(findingIdentityKey('static_analysis', f)) === -1;
+    return !f.hint && (dismissedKeys.static_analysis || []).indexOf(findingIdentityKey('static_analysis', f)) === -1;
   }});
   const totalFindings = secretFindings.length + vulnFindings.length + staticAnalysisFindings.length;
   document.getElementById('findings-count').textContent = totalFindings + ' open';
@@ -1442,7 +1442,7 @@ async function loadOverview() {{
     staticAnalysisPreview.forEach(function (f) {{
       const sev = staticAnalysisSevChip(f.severity);
       const dotClass = sev.stripe === 'neutral' ? 'minor' : sev.stripe;
-      rows += '<div class="finding-row"><div class="sev-dot ' + dotClass + '"></div><div><div class="msg">' + escapeHtml(f.message) + '</div>' +
+      rows += '<div class="finding-row"><div class="sev-dot ' + dotClass + '"></div><div><div class="msg">' + (f.hint ? '<span class="chip neutral">Review hint</span> ' : '') + escapeHtml(f.message) + '</div>' +
         '<div class="cite">' + escapeHtml(f.path) + ':' + escapeHtml(f.line) + '</div></div>' +
         '<div class="tool">' + escapeHtml(f.tool || 'static analysis') + '</div></div>';
     }});
@@ -1622,9 +1622,9 @@ async function loadSecurity() {{
   // out of the visible row; only f.message and the citation are shown.
   staticAnalysisFindings.forEach(function (f) {{
     const sev = staticAnalysisSevChip(f.severity);
-    rows += '<tr><td><span class="sev-stripe ' + sev.stripe + '"></span><span class="finding-title">' + escapeHtml(f.message) + '</span></td>' +
+    rows += '<tr><td><span class="sev-stripe ' + (f.hint ? 'neutral' : sev.stripe) + '"></span><span class="finding-title">' + (f.hint ? '<span class="chip neutral">Review hint</span> ' : '') + escapeHtml(f.message) + '</span></td>' +
       '<td class="finding-cite">' + escapeHtml(f.path) + ':' + escapeHtml(f.line) + '</td>' +
-      '<td><span class="chip ' + sev.chip + '">' + sev.label + '</span></td>' +
+      '<td><span class="chip ' + (f.hint ? 'neutral' : sev.chip) + '">' + (f.hint ? 'Review hint' : sev.label) + '</span></td>' +
       '<td>' + findingActionButtonHtml('static_analysis', f, 'Dismiss', 'dismissFinding') + '</td></tr>';
   }});
   body.innerHTML = '<table class="findings"><thead><tr><th>Finding</th><th>Evidence</th><th>Severity</th><th></th></tr></thead><tbody>' + rows + '</tbody></table>';

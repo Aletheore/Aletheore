@@ -1,0 +1,25 @@
+rules:
+  - id: regex-catastrophic-backtracking
+    languages: [generic]
+    severity: INFO
+    metadata:
+      category: security
+      confidence: LOW
+      hint: true
+      references:
+        - https://owasp.org/www-community/attacks/Regular_expression_Denial_of_Service_-_ReDoS
+      fix: "Review this nested-quantifier or overlapping-alternation regular expression when it is applied to untrusted input. Add an input bound or use a non-backtracking engine. This pattern does not trace input provenance."
+    message: >
+      Review this nested-quantifier or overlapping-alternation regular expression
+      when it is applied to untrusted input. Add an input bound or use a
+      non-backtracking engine. This pattern does not trace input provenance.
+    paths:
+      include:
+        - "**/*.py"
+        - "**/*.js"
+        - "**/*.jsx"
+        - "**/*.ts"
+        - "**/*.tsx"
+        - "**/*.java"
+    pattern-regex: >-
+      (?i)(?:re\.(?:compile|search|match)|new\s+RegExp|Pattern\.compile)\s*\([^\n]*(?:\([^)]*[+*][^)]*\)[+*]|\([^)]*\|[^)]*\)[*+])

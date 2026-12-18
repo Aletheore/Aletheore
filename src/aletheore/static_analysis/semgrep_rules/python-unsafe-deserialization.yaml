@@ -1,0 +1,20 @@
+rules:
+  - id: python-unsafe-deserialization
+    languages: [python]
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: HIGH
+      references:
+        - https://cwe.mitre.org/data/definitions/502.html
+      fix: "This deserializer can construct attacker-controlled objects. Do not use it on untrusted data; choose a data-only format or a restricted parser."
+    message: >
+      This deserializer can construct attacker-controlled objects. Do not use
+      it on untrusted data; choose a data-only format or a restricted parser.
+    pattern-either:
+      - pattern: pickle.load(...)
+      - pattern: pickle.loads(...)
+      - pattern: dill.load(...)
+      - pattern: dill.loads(...)
+      - pattern: yaml.load(..., Loader=yaml.Loader, ...)
+      - pattern: yaml.load(..., Loader=yaml.UnsafeLoader, ...)

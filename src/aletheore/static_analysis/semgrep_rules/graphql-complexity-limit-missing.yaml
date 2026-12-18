@@ -1,0 +1,23 @@
+rules:
+  - id: graphql-complexity-limit-not-obvious
+    languages: [generic]
+    severity: INFO
+    metadata:
+      category: security
+      confidence: LOW
+      fix: "This file appears to configure a GraphQL server without an obvious query-depth or complexity limit. Confirm that expensive operations are bounded in production."
+      references:
+        - "https://cwe.mitre.org/data/definitions/400.html"
+    message: >
+      This file appears to configure a GraphQL server without an obvious
+      query-depth or complexity limit. Confirm that expensive operations are
+      bounded in production.
+    paths:
+      include:
+        - "**/*.py"
+        - "**/*.js"
+        - "**/*.ts"
+        - "**/*.go"
+        - "**/*.java"
+    pattern-regex: >-
+      (?is)^(?=[\s\S]*(?:ApolloServer|ApolloServerPlugin|graphqlHTTP|GraphQLYoga|createYoga|strawberry\.|GraphQLServlet|GraphQL\.newGraphQL|graphql\.NewServer|handler\.NewDefaultServer))(?!(?=[\s\S]*(?:depthLimit|maxDepth|queryDepth|complexityLimit|maxComplexity|MaxDepth|MaxComplexity|MaxQueryDepth|MaxQueryComplexity|MaxComplexityRule)))[\s\S]*

@@ -1,0 +1,23 @@
+rules:
+  - id: java-tls-verification-disabled
+    languages: [java]
+    severity: INFO
+    metadata:
+      category: security
+      confidence: MEDIUM
+      references:
+        - https://cwe.mitre.org/data/definitions/295.html
+      fix: "This verifier accepts every host certificate. Validate the peer hostname and certificate chain before returning true."
+    message: >
+      This verifier accepts every host certificate. Validate the peer hostname
+      and certificate chain before returning true.
+    pattern: |
+      new HostnameVerifier() {
+          ...
+          public boolean verify(... ) {
+              ...
+              return true;
+              ...
+          }
+          ...
+      }

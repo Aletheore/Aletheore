@@ -1,0 +1,16 @@
+rules:
+  - id: rust-tls-verification-disabled
+    languages: [rust]
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: HIGH
+      references:
+        - https://cwe.mitre.org/data/definitions/295.html
+      fix: "This reqwest builder disables certificate validation. Keep verification enabled and configure a trusted certificate authority instead."
+    message: >
+      This reqwest builder disables certificate validation. Keep verification
+      enabled and configure a trusted certificate authority instead.
+    pattern-either:
+      - pattern: $CLIENT.danger_accept_invalid_certs(true)
+      - pattern: $CLIENT.danger_accept_invalid_hostnames(true)

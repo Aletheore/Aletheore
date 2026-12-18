@@ -94,7 +94,7 @@ def run_managed_audit(
         str(repo_path),
         manual_dir or _aletheore_cli.MANUAL_DIR,
     )
-    report_text = Path(report_path).read_text()
+    report_text = Path(report_path).read_text(encoding="utf-8")
 
     # Verification runs against the evidence-backed report only, before the
     # explicitly-not-evidence-backed LLM suggestion section is appended -

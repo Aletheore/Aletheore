@@ -20,6 +20,10 @@ from pathlib import Path, PureWindowsPath
 _SKIP_DIRS = {"node_modules", ".git", ".aletheore", "dist", "build", ".next", "coverage", "__pycache__"}
 _CONFIG_NAMES = ("tsconfig.json", "jsconfig.json")
 _STD_CONDITIONS = ("import", "default", "node", "require")
+_MAX_EXPORTS_DEPTH = 128
+_MAX_EXPORTS_NODES = 100_000
+_MAX_TSCONFIG_DEPTH = 128
+_MAX_CONFIG_BYTES = 2 * 1024 * 1024
 _EXTS = (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts")
 _CACHE: dict[str, "_RepoConfig"] = {}
 logger = logging.getLogger(__name__)
@@ -69,8 +73,13 @@ def _strip_jsonc(text: str) -> str:
 
 def _read_json(path: Path) -> dict:
     try:
-        data = json.loads(_strip_jsonc(path.read_text(encoding="utf-8", errors="ignore")))
-    except (OSError, ValueError):
+        with path.open("rb") as source_file:
+            raw = source_file.read(_MAX_CONFIG_BYTES + 1)
+        if len(raw) > _MAX_CONFIG_BYTES:
+            logger.warning("Skipped oversized JavaScript/TypeScript config %s", path)
+            return {}
+        data = json.loads(_strip_jsonc(raw.decode("utf-8", errors="ignore")))
+    except (OSError, ValueError, RecursionError):
         return {}
     return data if isinstance(data, dict) else {}
 
@@ -87,8 +96,11 @@ class _TsConfig:
         self.base_dir = Path(base_url) if base_url else Path(options.get("_base_dir") or directory)
 
 
-def _load_tsconfig(path: Path, seen: set[Path] | None = None) -> dict:
+def _load_tsconfig(path: Path, seen: set[Path] | None = None, depth: int = 0) -> dict:
     """compilerOptions of a config with its relative `extends` chain merged (child wins)."""
+    if depth >= _MAX_TSCONFIG_DEPTH:
+        logger.warning("TypeScript config extends chain exceeded its %d-level limit at %s", _MAX_TSCONFIG_DEPTH, path)
+        return {}
     seen = seen or set()
     if path in seen:
         return {}
@@ -105,7 +117,7 @@ def _load_tsconfig(path: Path, seen: set[Path] | None = None) -> dict:
         pp = (path.parent / parent).resolve()
         if not pp.suffix:
             pp = pp.with_suffix(".json")
-        parent_opts = _load_tsconfig(pp, seen)
+        parent_opts = _load_tsconfig(pp, seen, depth + 1)
         merged.update(parent_opts)
         # paths/baseUrl inherited from a parent are relative to that parent
         if "paths" in parent_opts and "paths" not in options:
@@ -199,21 +211,45 @@ def _config(repo: Path) -> _RepoConfig:
 
 
 def _flatten(target, conditions: list[str]) -> list[str]:
-    """Candidate target strings of an exports value, in condition priority order."""
-    if isinstance(target, str):
-        return [target]
-    if isinstance(target, list):
-        out: list[str] = []
-        for item in target:
-            out.extend(_flatten(item, conditions))
-        return out
-    if isinstance(target, dict):
-        out = []
-        for cond in conditions:
-            if cond in target:
-                out.extend(_flatten(target[cond], conditions))
-        return out
-    return []
+    """Candidate targets in condition order, bounded for hostile package JSON."""
+    out: list[str] = []
+    stack = [("value", target, 0, None)]
+    visited = 0
+    while stack:
+        kind, value, depth, parent = stack.pop()
+        if kind == "list-items":
+            try:
+                child = next(value)
+            except StopIteration:
+                continue
+            stack.append((kind, value, depth, None))
+            stack.append(("value", child, depth + 1, None))
+            continue
+        if kind == "conditions":
+            try:
+                condition = next(value)
+            except StopIteration:
+                continue
+            stack.append((kind, value, depth, parent))
+            if condition in parent:
+                stack.append(("value", parent[condition], depth + 1, None))
+            continue
+
+        visited += 1
+        if visited > _MAX_EXPORTS_NODES:
+            logger.warning("package exports traversal exceeded its node budget")
+            break
+        if isinstance(value, str):
+            out.append(value)
+        elif isinstance(value, (list, dict)):
+            if depth >= _MAX_EXPORTS_DEPTH:
+                logger.warning("package exports traversal exceeded its nesting limit")
+                continue
+            if isinstance(value, list):
+                stack.append(("list-items", iter(value), depth, None))
+            else:
+                stack.append(("conditions", iter(conditions), depth, value))
+    return out
 
 
 def _exists_as_file(repo: Path, candidate: Path) -> str | None:
@@ -235,7 +271,7 @@ def _exists_as_file(repo: Path, candidate: Path) -> str | None:
                 if "node_modules" in rel.parts:
                     return None
                 return rel.as_posix()
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             continue
     return None
 

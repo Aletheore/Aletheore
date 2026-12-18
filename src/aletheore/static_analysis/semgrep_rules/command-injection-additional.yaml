@@ -1,0 +1,180 @@
+rules:
+  - id: command-injection-java-taint-hint
+    languages: [java]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      hint: true
+      cwe: "CWE-78: Improper Neutralization of Special Elements used in an OS Command ('OS Command Injection')"
+      fix: "Do not pass request data to a shell interpreter. Use a fixed executable and validated arguments."
+      references: ["https://owasp.org/www-community/attacks/Command_Injection"]
+    message: Request input may reach a shell command; use a fixed executable and validated argument list.
+    pattern-sources:
+      - pattern: $REQ.getParameter(...)
+    pattern-sinks:
+      - pattern-either:
+          - pattern: new ProcessBuilder("sh", "-c", $CMD, ...)
+          - pattern: new ProcessBuilder("bash", "-c", $CMD, ...)
+          - pattern: Runtime.getRuntime().exec(new String[] {"sh", "-c", $CMD, ...})
+
+  - id: command-injection-go-hint
+    languages: [go]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      hint: true
+      cwe: "CWE-78: Improper Neutralization of Special Elements used in an OS Command ('OS Command Injection')"
+      fix: "Avoid passing request data to a shell interpreter. Use a fixed executable with validated arguments."
+      references: ["https://owasp.org/www-community/attacks/Command_Injection"]
+    message: Request or environment input may reach a shell command; use a fixed executable and validated argument list.
+    pattern-sources:
+      - pattern-either:
+          - pattern: $R.URL.Query().Get(...)
+          - pattern: $R.FormValue(...)
+          - pattern: os.Args[$INDEX]
+    pattern-sinks:
+      - pattern-either:
+          - pattern: exec.Command("sh", "-c", $CMD, ...)
+          - pattern: exec.Command("bash", "-c", $CMD, ...)
+          - pattern: exec.CommandContext(..., "sh", "-c", $CMD, ...)
+          - pattern: exec.CommandContext(..., "bash", "-c", $CMD, ...)
+
+  - id: command-injection-ruby-hint
+    languages: [ruby]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      hint: true
+      cwe: "CWE-78: Improper Neutralization of Special Elements used in an OS Command ('OS Command Injection')"
+      fix: "Use a fixed executable and pass user values as separate arguments; avoid interpolated shell command strings."
+      references: ["https://owasp.org/www-community/attacks/Command_Injection"]
+    message: Request input may reach a shell command; pass validated values as separate arguments.
+    pattern-sources:
+      - pattern-either:
+          - pattern: params[...]
+          - pattern: request.params[...]
+          - pattern: ENV[...]
+    pattern-sinks:
+      - pattern-either:
+          - pattern: system($CMD)
+          - pattern: exec($CMD)
+          - pattern: Kernel.system($CMD)
+          - pattern: Kernel.exec($CMD)
+          - pattern: IO.popen($CMD)
+
+  - id: command-injection-php-hint
+    languages: [php]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      hint: true
+      cwe: "CWE-78: Improper Neutralization of Special Elements used in an OS Command ('OS Command Injection')"
+      fix: "Avoid shell command functions for request data. Use a fixed executable and validated arguments with a safe process API."
+      references: ["https://owasp.org/www-community/attacks/Command_Injection"]
+    message: PHP request data may reach a shell command; avoid shell execution or validate arguments strictly.
+    pattern-sources:
+      - pattern-either:
+          - pattern: $_GET[...]
+          - pattern: $_POST[...]
+          - pattern: $_REQUEST[...]
+    pattern-sinks:
+      - pattern-either:
+          - pattern: system($CMD)
+          - pattern: exec($CMD)
+          - pattern: shell_exec($CMD)
+          - pattern: passthru($CMD)
+          - pattern: popen($CMD, ...)
+
+  - id: command-injection-c-hint
+    languages: [c]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      hint: true
+      cwe: "CWE-78: Improper Neutralization of Special Elements used in an OS Command ('OS Command Injection')"
+      fix: "Do not concatenate external input into a shell command. Use an API that passes a fixed executable and separate arguments."
+      references: ["https://owasp.org/www-community/attacks/Command_Injection"]
+    message: Command-line or environment input may reach a shell command; avoid building command strings.
+    pattern-sources:
+      - pattern-either:
+          - pattern: argv[$INDEX]
+          - pattern: getenv(...)
+    pattern-sinks:
+      - pattern-either:
+          - pattern: system($CMD)
+          - pattern: popen($CMD, ...)
+
+  - id: command-injection-cpp-hint
+    languages: [cpp]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      hint: true
+      cwe: "CWE-78: Improper Neutralization of Special Elements used in an OS Command ('OS Command Injection')"
+      fix: "Do not concatenate external input into a shell command. Use an API that passes a fixed executable and separate arguments."
+      references: ["https://owasp.org/www-community/attacks/Command_Injection"]
+    message: Command-line or environment input may reach a shell command; avoid building command strings.
+    pattern-sources:
+      - pattern-either:
+          - pattern: argv[$INDEX]
+          - pattern: std::getenv(...)
+    pattern-sinks:
+      - pattern-either:
+          - pattern: std::system($CMD)
+          - pattern: system($CMD)
+          - pattern: popen($CMD, ...)
+
+  - id: command-injection-csharp-hint
+    languages: [csharp]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      hint: true
+      cwe: "CWE-78: Improper Neutralization of Special Elements used in an OS Command ('OS Command Injection')"
+      fix: "Do not pass request data as an executable or to cmd.exe. Use a fixed executable with validated arguments."
+      references: ["https://owasp.org/www-community/attacks/Command_Injection"]
+    message: Request data may control a process executable or cmd.exe command; use a fixed executable and validated arguments.
+    pattern-sources:
+      - pattern-either:
+          - pattern: Request.Query[$KEY]
+          - pattern: Request.Form[$KEY]
+    pattern-sinks:
+      - pattern-either:
+          - pattern: Process.Start($CMD)
+          - pattern: Process.Start("cmd.exe", $CMD)
+          - pattern: new ProcessStartInfo("cmd.exe", $CMD)
+
+  - id: command-injection-swift-hint
+    languages: [swift]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      hint: true
+      cwe: "CWE-78: Improper Neutralization of Special Elements used in an OS Command ('OS Command Injection')"
+      fix: "Avoid passing external input to `/bin/sh -c`; use a fixed executable and separate validated arguments."
+      references: ["https://owasp.org/www-community/attacks/Command_Injection"]
+    message: Command-line input may reach a shell process; use a fixed executable and separate arguments.
+    pattern-sources:
+      - pattern-either:
+          - pattern: CommandLine.arguments[$INDEX]
+          - pattern: ProcessInfo.processInfo.environment[$KEY]
+    pattern-sinks:
+      - pattern-either:
+          - pattern: 'Process.launchedProcess(launchPath: "/bin/sh", arguments: ["-c", $CMD])'
+          - pattern: $PROCESS.arguments = ["-c", $CMD]

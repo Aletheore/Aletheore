@@ -1,0 +1,34 @@
+rules:
+  - id: multiple-writes-without-transaction
+    languages: [generic]
+    severity: INFO
+    metadata:
+      category: performance
+      confidence: LOW
+      fix: "This request handler appears to perform multiple persistence writes without an obvious transaction. Review whether partial completion can leave inconsistent state; transaction APIs and handler boundaries vary."
+      references:
+        - "https://cwe.mitre.org/data/definitions/667.html"
+    message: >
+      This request handler appears to perform multiple persistence writes
+      without an obvious transaction. Review whether partial completion can
+      leave inconsistent state; transaction APIs and handler boundaries vary.
+    paths:
+      include:
+        - "**/*.py"
+        - "**/*.js"
+        - "**/*.jsx"
+        - "**/*.ts"
+        - "**/*.tsx"
+        - "**/*.go"
+        - "**/*.rs"
+        - "**/*.java"
+        - "**/*.kt"
+        - "**/*.rb"
+        - "**/*.php"
+        - "**/*.c"
+        - "**/*.cpp"
+        - "**/*.h"
+        - "**/*.cs"
+        - "**/*.swift"
+    pattern-regex: >-
+      (?im)^(?![^\n]*\b(?:transaction_[A-Za-z]*|transaction|beginTransaction|begin_transaction|atomic|transactional|commit)\b)(?=[^\n]*\b(?:handle|create|update|save|process|submit|register|checkout|transfer|delete|remove|post)[A-Za-z0-9_]*\b)(?=[^\n]*\b(?:insert|save|create)[A-Za-z0-9_]*\s*\()[^\n]*\b(?:update|delete|remove|write)[A-Za-z0-9_]*\s*\([^\n]*$

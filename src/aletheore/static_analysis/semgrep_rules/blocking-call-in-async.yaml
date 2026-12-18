@@ -1,0 +1,46 @@
+rules:
+  - id: python-blocking-call-in-async
+    languages: [python]
+    severity: INFO
+    metadata:
+      category: correctness
+      confidence: MEDIUM
+      fix: "This blocking call runs inside an async function and can stall the event loop. Use an async API or move the work to an executor."
+      references:
+        - "https://cwe.mitre.org/data/definitions/710.html"
+    message: >
+      This blocking call runs inside an async function and can stall the event
+      loop. Use an async API or move the work to an executor.
+    patterns:
+      - pattern-either:
+          - pattern: time.sleep(...)
+          - pattern: requests.get(...)
+          - pattern: requests.post(...)
+          - pattern: urllib.request.urlopen(...)
+      - pattern-inside: |
+          async def $FUNC(...):
+            ...
+
+  - id: javascript-blocking-call-in-async
+    languages: [javascript]
+    severity: INFO
+    metadata:
+      category: correctness
+      confidence: MEDIUM
+      fix: "This synchronous call runs inside an async function and can stall the event loop. Use an async API or move the work to a worker thread."
+      references:
+        - "https://cwe.mitre.org/data/definitions/710.html"
+    message: >
+      This synchronous call runs inside an async function and can stall the
+      event loop. Use an async API or move the work to a worker thread.
+    patterns:
+      - pattern-either:
+          - pattern: fs.readFileSync(...)
+          - pattern: fs.writeFileSync(...)
+          - pattern: child_process.execSync(...)
+          - pattern: execSync(...)
+          - pattern: spawnSync(...)
+      - pattern-inside: |
+          async function $FUNC(...) {
+            ...
+          }

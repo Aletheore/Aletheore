@@ -70,7 +70,7 @@ def _load_private_key() -> str:
     # parsing entirely).
     path = os.environ.get("GITHUB_APP_PRIVATE_KEY_PATH", "")
     if path:
-        value = Path(path).read_text().strip()
+        value = Path(path).read_text(encoding="utf-8").strip()
         if not value:
             raise RuntimeError("GITHUB_APP_PRIVATE_KEY_PATH points to an empty file")
         return value

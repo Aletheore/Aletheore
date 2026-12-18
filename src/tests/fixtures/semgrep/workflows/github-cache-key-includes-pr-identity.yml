@@ -1,0 +1,10 @@
+name: Build
+on:
+  pull_request_target:
+jobs:
+  build:
+    steps:
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/build
+          key: dependencies-${{ github.event.pull_request.head.sha }}

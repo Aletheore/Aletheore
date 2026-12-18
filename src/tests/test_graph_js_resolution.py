@@ -15,6 +15,29 @@ def imports_of(repo: Path) -> dict[str, list[str]]:
     return {m["path"]: sorted(m["imports"]) for m in modules}
 
 
+def test_exports_flatten_keeps_condition_priority_without_recursion():
+    from aletheore.scanner.js_resolve import _flatten
+
+    target = {
+        "require": ["./cjs.js", {"default": "./fallback.js"}],
+        "import": {"default": "./esm.js"},
+    }
+
+    assert _flatten(target, ["import", "require", "default"]) == [
+        "./esm.js", "./cjs.js", "./fallback.js"
+    ]
+
+
+def test_exports_flatten_caps_adversarial_nesting(monkeypatch, caplog):
+    from aletheore.scanner import js_resolve
+
+    monkeypatch.setattr(js_resolve, "_MAX_EXPORTS_DEPTH", 2)
+    target = {"import": {"default": {"require": "./too-deep.js"}}}
+
+    assert js_resolve._flatten(target, ["import", "default", "require"]) == []
+    assert "nesting limit" in caplog.text
+
+
 def test_workspace_package_exports_with_custom_condition(tmp_path):
     repo = tmp_path / "r"
     write(repo, "pnpm-workspace.yaml", "packages:\n  - packages/*\n")
@@ -115,3 +138,22 @@ def test_module_extensions_are_scanned_and_resolved(tmp_path):
     assert got["a.cjs"] == ["b.cjs"]
     assert got["c.mjs"] == ["d.mjs"]
     assert got["e.mts"] == ["f.mts"]
+
+
+def test_tsconfig_extends_chain_is_bounded_and_reports_truncation(tmp_path, caplog):
+    repo = tmp_path / "r"
+    write(repo, "tsconfig.json", json.dumps({"extends": "./configs/0/tsconfig.json"}))
+    for index in range(140):
+        directory = repo / "configs" / str(index)
+        directory.mkdir(parents=True, exist_ok=True)
+        if index < 139:
+            parent = f"../{index + 1}/tsconfig.json"
+            data = {"extends": parent}
+        else:
+            data = {"compilerOptions": {"paths": {"@deep/*": ["src/*"]}}}
+        (directory / "tsconfig.json").write_text(json.dumps(data), encoding="utf-8")
+    write(repo, "src/target.ts", "export const target = 1;\n")
+    write(repo, "main.ts", "import { target } from '@deep/target';\n")
+
+    assert imports_of(repo)["main.ts"] == []
+    assert "extends chain exceeded its 128-level limit" in caplog.text

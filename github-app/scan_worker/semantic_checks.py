@@ -40,7 +40,13 @@ narrow slice of real bugs, however precise its logic is once it does run.
 from __future__ import annotations
 
 import re
+import json
 from difflib import SequenceMatcher
+from pathlib import Path
+
+from tree_sitter import Parser
+
+from aletheore.scanner.graph import LANGUAGE_BY_EXTENSION
 
 _REFERENCE_RE = re.compile(
     r"^--- referenced definition \(not part of this diff\): (?P<path>.+?):(?P<name>[^: ]+) ---\n"
@@ -235,6 +241,289 @@ def _nearest_hunk(hunks: list[_Hunk], line: int) -> _Hunk | None:
 
 def _finding(file: str, line: int, issue: str, suggestion: str) -> dict:
     return {"file": file, "line": line, "issue": issue, "suggestion": suggestion}
+
+
+_FUNCTION_NODE_TYPES = {
+    "python": {"function_definition"},
+    "javascript": {"function_declaration", "generator_function_declaration", "method_definition"},
+    "typescript": {"function_declaration", "generator_function_declaration", "method_definition"},
+    "go": {"function_declaration", "method_declaration"},
+    "rust": {"function_item"},
+    "java": {"method_declaration", "constructor_declaration"},
+    "kotlin": {"function_declaration"},
+    "ruby": {"method", "singleton_method"},
+    "php": {"function_definition", "method_declaration"},
+    "c": {"function_definition"},
+    "cpp": {"function_definition"},
+    "csharp": {"method_declaration", "local_function_statement"},
+    "swift": {"function_declaration", "init_declaration"},
+}
+_FUNCTION_BODY_TYPES = {
+    "block", "compound_statement", "statement_block", "function_body", "body_statement",
+}
+_NON_IDENTIFIER_LEAVES = {
+    "identifier", "field_identifier", "type_identifier", "property_identifier",
+    "simple_identifier", "name", "integer", "float", "number", "string", "raw_string_literal",
+    "char_literal", "comment", "line_comment", "block_comment",
+}
+_PARSER_FORMATS = {"json", "yaml", "yml", "toml"}
+_PARSER_CAP_RE = re.compile(
+    r"(?i)(?:max[_-]?(?:depth|size|bytes|nodes|items)|(?:depth|size|byte|node|item)[_-]?limit|"
+    r"MAX_[A-Z0-9_]*(?:DEPTH|SIZE|BYTES|NODES|ITEMS)|"
+    r"(?:len|length|strlen|count|size)\s*\([^\n)]*\)\s*[><=]|"
+    r"\.[A-Za-z_]*(?:len|length|count|size)(?:\(\s*\))?\s*[><=])"
+)
+_MAX_REVIEW_HINT_FUNCTION_BYTES = 2400
+_MAX_REVIEW_HINTS_PER_FILE = 2
+_MAX_REVIEW_HINT_FILES = 200
+_MAX_REVIEW_HINT_SOURCE_BYTES = 512_000
+_MAX_REVIEW_HINT_TOTAL_SOURCE_BYTES = 4 * 1024 * 1024
+_MAX_REVIEW_HINT_AST_NODES = 100_000
+_MAX_REVIEW_HINT_FUNCTIONS = 2_000
+_MAX_REVIEW_HINT_TOKENS = 500
+
+
+def _function_name(node, source: bytes) -> str | None:
+    name = node.child_by_field_name("name")
+    if name is not None:
+        value = name.text.decode("utf-8", errors="replace")
+        if value and len(value) <= 120:
+            return value
+    # C and C++ put a function's name below the declarator rather than in a
+    # `name` field. Stop at parameter lists so parameter identifiers cannot
+    # be mistaken for the declaration's name.
+    declarator = node.child_by_field_name("declarator")
+    if declarator is not None:
+        stack = [declarator]
+        while stack:
+            child = stack.pop()
+            if child.type in {"function_declarator", "pointer_declarator", "parenthesized_declarator"}:
+                stack.extend(reversed(child.children))
+                continue
+            if child.type in {"identifier", "field_identifier", "operator_name"}:
+                value = child.text.decode("utf-8", errors="replace")
+                return value if value and len(value) <= 120 else None
+    return None
+
+
+def _named_functions(path: str, source_text: str) -> list[dict]:
+    language_info = LANGUAGE_BY_EXTENSION.get(Path(path).suffix.lower())
+    if language_info is None:
+        return []
+    language_name, ts_language = language_info
+    node_types = _FUNCTION_NODE_TYPES.get(language_name)
+    if not node_types:
+        return []
+    source = source_text.encode("utf-8", errors="replace")
+    if len(source) > _MAX_REVIEW_HINT_SOURCE_BYTES:
+        return []
+    try:
+        root = Parser(ts_language).parse(source).root_node
+    except (RecursionError, ValueError):
+        return []
+    functions = []
+    stack = [root]
+    visited = 0
+    while stack:
+        visited += 1
+        if visited > _MAX_REVIEW_HINT_AST_NODES:
+            return []
+        node = stack.pop()
+        if node.type in node_types:
+            name = _function_name(node, source)
+            body = node.child_by_field_name("body")
+            if body is None:
+                body = next((child for child in node.children if child.type in _FUNCTION_BODY_TYPES), None)
+            if name and body is not None:
+                functions.append({
+                    "name": name,
+                    "node_type": node.type,
+                    "start": node.start_point.row,
+                    "end": node.end_point.row,
+                    "signature": source[node.start_byte:body.start_byte][:512].decode("utf-8", errors="replace"),
+                    "body": body.text.decode("utf-8", errors="replace"),
+                })
+                if len(functions) > _MAX_REVIEW_HINT_FUNCTIONS:
+                    return []
+        stack.extend(reversed(node.children))
+    return functions
+
+
+def _changed_source_lines(hunks: list[_Hunk]) -> set[int]:
+    changed: set[int] = set()
+    for hunk in hunks:
+        line = hunk.new_start
+        for raw in hunk.raw_body:
+            if raw.startswith("+"):
+                changed.add(line)
+                line += 1
+            elif raw.startswith(" "):
+                line += 1
+            # A removed line exists only in the old file and does not advance
+            # the current-file line number.
+    return changed
+
+
+def _structural_tokens(body: str) -> tuple[str, ...]:
+    """Drop names and literal values, keeping syntax and operators."""
+    # Parsing the body alone is not reliable for languages whose blocks need
+    # an enclosing declaration, so use a conservative lexical signature.
+    tokens = re.findall(
+        r"//[^\n]*|/\*[\s\S]*?\*/|#[^\n]*|\b(?:[A-Za-z_$][\w$]*|\d+(?:\.\d+)?)\b|"
+        r"'(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\"|[^\s]",
+        body[:_MAX_REVIEW_HINT_FUNCTION_BYTES],
+    )
+    out = []
+    for token in tokens[:_MAX_REVIEW_HINT_TOKENS]:
+        if token.startswith(("//", "/*", "#")):
+            continue
+        if token[:1] in {"'", '"'} or token[0].isdigit():
+            out.append("<literal>")
+        elif re.fullmatch(r"[A-Za-z_$][\w$]*", token):
+            out.append("<name>")
+        else:
+            out.append(token)
+    return tuple(out)
+
+
+def _parser_family(name: str) -> str | None:
+    words = [word.lower() for word in re.findall(r"[A-Z]+(?=[A-Z][a-z]|$)|[A-Z]?[a-z]+|\d+", name)]
+    formats = [word for word in words if word in _PARSER_FORMATS]
+    if not formats:
+        return None
+    return ":".join(word for word in words if word not in _PARSER_FORMATS) or "parser"
+
+
+def _safe_hint_snippet(path: str, function: dict) -> str:
+    body = function["body"].encode("utf-8", errors="replace")[:_MAX_REVIEW_HINT_FUNCTION_BYTES]
+    record = {
+        "file": path.replace("\r", " ").replace("\n", " ")[:300],
+        "function": function["name"],
+        "source_data": body.decode("utf-8", errors="replace"),
+    }
+    return json.dumps(record, ensure_ascii=True, separators=(",", ":"))
+
+
+def _semantic_pattern_hints(path: str, changed_functions: list[dict]) -> list[str]:
+    """Return the bounded, deliberately low-confidence M1-M4/M6 leads."""
+    leads: list[str] = []
+    for function in changed_functions:
+        body = function["body"][:_MAX_REVIEW_HINT_FUNCTION_BYTES]
+        declaration = function.get("signature", "") + "\n" + body
+        checks = (
+            ("M1", re.search(r"(?i)\b(?:intersection|intersection_update|retain_all)\s*\(", body),
+             "A changed set-like operation uses intersection. Check whether dropping values is intended or whether this path needs union/merge semantics."),
+            ("M2", re.search(r"\[\s*1\s*:\s*\]", body) and re.search(r"\[\s*0\s*\]", body),
+             "A changed function both skips index zero in a slice and reads index zero. Verify that the first element is intentionally excluded from this search."),
+            ("M3", re.search(r"(?i)(?:\bis\s+None\b|\bis\s+null\b|\?\?|\?:|\?\s*[^:]+:\s*)", body)
+             and re.search(r"(?i)\breturn\s+[A-Za-z_$][\w.$]*\s*;?\s*$", body, re.M),
+             "A changed function has an optional sub-result and a bare fallback return. Check whether an unresolved result should be propagated instead of silently returning a partial value."),
+            ("M4", re.search(r"(?i)\b(?:normpath|normalize|normalise|canonicalize|canonicalise|resolve)\s*\(", body)
+             and re.search(r"(?i)\b(?:else|elif|case|default|otherwise)\b", body),
+             "A changed branch normalizes a value while the function also has alternate branches. Compare every branch for consistent normalization before lookup or comparison."),
+            ("M6", re.search(r"(?i)(?::\.\d+[fFeEgG]|\.toFixed\s*\(|%\.?\d*[fFeEgG]|String\.format\s*\()", body)
+             and re.search(r"(?i)(?:\bNone\b|\bnull\b|\bnil\b|Optional|\?)", declaration),
+             "A changed numeric formatter appears in a function that also handles optional values. Verify the formatted value is narrowed before formatting on every path."),
+        )
+        for rule_id, matched, message in checks:
+            if matched:
+                leads.append(f"{rule_id}: {message}\n" + _safe_hint_snippet(path, function))
+                break
+        if leads:
+            break
+    return leads
+
+
+def build_semantic_review_hints(
+    diff_text: str,
+    file_contents: dict[str, str] | None,
+) -> dict[str, str]:
+    """Build bounded M5/M7 prompt leads; never turn these heuristics into findings.
+
+    Tree-sitter limits this to known source grammars. Similarity and cap checks
+    are intentionally advisory: the model must verify the code paths before
+    reporting a concrete issue. Output is keyed by changed file for per-file
+    review and contains JSON-escaped snippets so repository text remains data.
+    """
+    if not file_contents:
+        return {}
+    hunks_by_file = _diff_hunks_by_file(diff_text)
+    output: dict[str, str] = {}
+    total_source_bytes = 0
+    for file_index, (path, source) in enumerate(file_contents.items()):
+        if file_index >= _MAX_REVIEW_HINT_FILES:
+            break
+        if not isinstance(path, str) or not isinstance(source, str):
+            continue
+        source_bytes = len(source.encode("utf-8", errors="replace"))
+        if source_bytes > _MAX_REVIEW_HINT_SOURCE_BYTES:
+            continue
+        if total_source_bytes + source_bytes > _MAX_REVIEW_HINT_TOTAL_SOURCE_BYTES:
+            break
+        total_source_bytes += source_bytes
+        hunks = hunks_by_file.get(path, [])
+        changed_lines = _changed_source_lines(hunks)
+        if not changed_lines:
+            continue
+        functions = _named_functions(path, source)
+        changed = [f for f in functions if any(f["start"] <= line - 1 <= f["end"] for line in changed_lines)]
+        unchanged = [f for f in functions if f not in changed]
+        leads: list[str] = _semantic_pattern_hints(path, changed)
+
+        # M5: only suggest a comparison when the normalized syntax is strongly
+        # similar and both function bodies contain enough structure to make
+        # that comparison meaningful.
+        analogs = []
+        for changed_function in changed:
+            changed_tokens = _structural_tokens(changed_function["body"])
+            if len(changed_tokens) < 12:
+                continue
+            for sibling in unchanged:
+                if sibling["name"] == changed_function["name"] or sibling["node_type"] != changed_function["node_type"]:
+                    continue
+                sibling_tokens = _structural_tokens(sibling["body"])
+                if len(sibling_tokens) < 12:
+                    continue
+                if SequenceMatcher(None, changed_tokens, sibling_tokens, autojunk=False).ratio() >= 0.86:
+                    analogs.append((changed_function, sibling))
+                    break
+            if analogs:
+                break
+        if analogs:
+            changed_function, sibling = analogs[0]
+            leads.append(
+                "M5: structurally similar changed and unchanged functions are shown below. "
+                "Check whether a concrete fix or behavior change in one needs an analogous "
+                "change in the other; report only if the current code proves a bug.\n"
+                + _safe_hint_snippet(path, changed_function)
+                + "\n"
+                + _safe_hint_snippet(path, sibling)
+            )
+
+        # M7: pair parser functions in the same file by format family, then
+        # compare visible resource-cap markers. A cap-shaped name or comment
+        # is not proof that all input paths are bounded, so this stays a lead.
+        parser_groups: dict[str, list[dict]] = {}
+        for function in functions:
+            family = _parser_family(function["name"])
+            if family:
+                parser_groups.setdefault(family, []).append(function)
+        for group in parser_groups.values():
+            bounded = [f for f in group if _PARSER_CAP_RE.search(f["body"])]
+            unbounded = [f for f in group if not _PARSER_CAP_RE.search(f["body"])]
+            if bounded and unbounded and any(f in changed for f in group):
+                leads.append(
+                    "M7: sibling parser functions for related structured formats differ in visible "
+                    "resource-cap markers. Verify actual call paths and limits; a textual marker "
+                    "alone does not establish safety.\n"
+                    + _safe_hint_snippet(path, bounded[0])
+                    + "\n"
+                    + _safe_hint_snippet(path, unbounded[0])
+                )
+                break
+        if leads:
+            output[path] = "\n\n".join(leads[:_MAX_REVIEW_HINTS_PER_FILE])
+    return output
 
 
 # Receiver-scoped: concurrency primitives, not pandas Series.map/DataFrame.map

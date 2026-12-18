@@ -1,14 +1,32 @@
 import hashlib
 from pathlib import Path
 
+from aletheore.network_audit import ContextPropagatingThreadPoolExecutor
+from aletheore.safe_io import read_text_or_none
 from aletheore.static_analysis.bandit_scanner import check_bandit
 from aletheore.static_analysis.bearer_scanner import check_bearer
+from aletheore.static_analysis.cli_docs_scanner import check_cli_docs
+from aletheore.static_analysis.dependency_lockfile_scanner import check_dependency_lockfiles
+from aletheore.static_analysis.dependency_lifecycle_scanner import check_dependency_lifecycle
+from aletheore.static_analysis.duplicate_code_scanner import find_duplicate_code_blocks
+from aletheore.static_analysis.environment_variable_scanner import check_environment_variables
+from aletheore.static_analysis.event_contract_scanner import check_event_contracts
+from aletheore.static_analysis.feature_flag_scanner import check_feature_flag_drift
 from aletheore.static_analysis.gosec_scanner import check_gosec
+from aletheore.static_analysis.internationalization_scanner import check_internationalization
 from aletheore.static_analysis.joern_scanner import check_joern
+from aletheore.static_analysis.language_tools import check_language_tools
+from aletheore.static_analysis.lock_order_scanner import find_lock_order_inversions
+from aletheore.static_analysis.migration_safety_scanner import check_migration_safety
 from aletheore.static_analysis.pmd_scanner import check_pmd
+from aletheore.static_analysis.schema_index_scanner import check_schema_indexes
+from aletheore.static_analysis.test_assertion_scanner import check_test_assertions
 from aletheore.static_analysis.semgrep_scanner import check_semgrep
 from aletheore.static_analysis.sonarqube_scanner import check_sonarqube
 from aletheore.static_analysis.trivy_scanner import check_trivy
+from aletheore.static_analysis.vendored_code_scanner import check_vendored_code
+
+_MAX_FINGERPRINT_SOURCE_BYTES = 2 * 1024 * 1024
 
 # Semgrep/gosec/Bandit/Trivy are stateless CLI subprocess calls with no
 # infra dependency and bounded, predictable runtime - real value
@@ -49,11 +67,24 @@ from aletheore.static_analysis.trivy_scanner import check_trivy
 # without a prompt, since neither is likely to be installed/configured by
 # default at all.
 _SCANNERS = (
+    ("dependency_lockfiles", check_dependency_lockfiles),
+    ("dependency_lifecycle", check_dependency_lifecycle),
+    ("schema_indexes", check_schema_indexes),
+    ("duplicate_code", find_duplicate_code_blocks),
+    ("lock_order", find_lock_order_inversions),
+    ("test_assertions", check_test_assertions),
+    ("cli_docs", check_cli_docs),
     ("semgrep", check_semgrep),
     ("gosec", check_gosec),
     ("bandit", check_bandit),
     ("trivy", check_trivy),
     ("pmd", check_pmd),
+    ("environment_variables", check_environment_variables),
+    ("feature_flags", check_feature_flag_drift),
+    ("event_contracts", check_event_contracts),
+    ("migration_safety", check_migration_safety),
+    ("internationalization", check_internationalization),
+    ("vendored_code", check_vendored_code),
 )
 
 
@@ -125,10 +156,13 @@ def _content_fingerprint(repo_path: Path, path: str, line: int, file_cache: dict
     message text alone would be, but not immune to it.
     """
     if path not in file_cache:
-        try:
-            file_cache[path] = (repo_path / path).read_text(encoding="utf-8").splitlines()
-        except (OSError, UnicodeDecodeError):
-            file_cache[path] = None
+        text = read_text_or_none(
+            repo_path / path,
+            encoding="utf-8",
+            errors="strict",
+            max_bytes=_MAX_FINGERPRINT_SOURCE_BYTES,
+        )
+        file_cache[path] = text.splitlines() if text is not None else None
     lines = file_cache[path]
     if lines is None or line < 1 or line > len(lines):
         return None
@@ -154,6 +188,7 @@ def check_static_analysis(
     run_bearer: bool = False,
     run_joern: bool = False,
     sonarqube_host_url: str | None = None,
+    run_language_tools: bool = False,
 ) -> dict:
     findings: list[dict] = []
     tools_run: list[str] = []
@@ -165,15 +200,16 @@ def check_static_analysis(
     # collected in _SCANNERS order, so output is identical to the sequential
     # path. The hosted worker sets ALETHEORE_DISABLE_PARALLEL_PARSE for its
     # tight memory limit, which keeps them one at a time there.
-    from concurrent.futures import ThreadPoolExecutor
-
     from aletheore.scanner.graph import _parallel_parse_disabled
 
     if _parallel_parse_disabled():
         results = [_run_scanner_safely(name, scanner, repo_path) for name, scanner in _SCANNERS]
     else:
-        with ThreadPoolExecutor(max_workers=len(_SCANNERS)) as executor:
-            futures = [executor.submit(_run_scanner_safely, name, scanner, repo_path) for name, scanner in _SCANNERS]
+        with ContextPropagatingThreadPoolExecutor(max_workers=len(_SCANNERS)) as executor:
+            futures = [
+                executor.submit(_run_scanner_safely, name, scanner, repo_path)
+                for name, scanner in _SCANNERS
+            ]
             results = [future.result() for future in futures]
 
     for (name, _scanner), result in zip(_SCANNERS, results):
@@ -184,6 +220,10 @@ def check_static_analysis(
         elif result["checked"]:
             tools_run.append(name)
             findings.extend(result["findings"])
+            tools_skipped.extend(
+                {"tool": name, "reason": reason}
+                for reason in result.get("tools_skipped", [])
+            )
         else:
             tools_skipped.append({"tool": name, "reason": result["reason"]})
 
@@ -195,10 +235,33 @@ def check_static_analysis(
             elif result["checked"]:
                 tools_run.append(name)
                 findings.extend(result["findings"])
+                tools_skipped.extend(
+                    {"tool": name, "reason": reason}
+                    for reason in result.get("tools_skipped", [])
+                )
             else:
                 tools_skipped.append({"tool": name, "reason": result["reason"]})
         else:
             tools_skipped.append({"tool": name, "reason": skip_reason})
+
+    if run_language_tools:
+        language_result = _run_scanner_safely("language_tools", check_language_tools, repo_path)
+        if language_result.get("not_applicable"):
+            tools_skipped.append({"tool": "language_tools", "reason": language_result["not_applicable"]})
+        elif language_result["checked"]:
+            tools_run.append("language_tools")
+            findings.extend(language_result["findings"])
+            tools_skipped.extend(
+                {"tool": "language_tools", "reason": reason}
+                for reason in language_result.get("tools_skipped", [])
+            )
+        else:
+            tools_skipped.append({"tool": "language_tools", "reason": language_result["reason"]})
+    else:
+        tools_skipped.append({
+            "tool": "language_tools",
+            "reason": "skipped (opt-in - pass --check-language-tools; invokes installed isolated compiler and linter front ends)",
+        })
 
     sonarqube_result = _run_scanner_safely(
         "sonarqube", check_sonarqube, repo_path, host_url=sonarqube_host_url

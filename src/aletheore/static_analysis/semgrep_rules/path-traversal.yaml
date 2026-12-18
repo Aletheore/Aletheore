@@ -1,0 +1,283 @@
+rules:
+  - id: path-traversal-python-hint
+    languages: [python]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      hint: true
+      fix: "Resolve the candidate path and verify it remains beneath the intended root before any file access."
+      references: ["https://cwe.mitre.org/data/definitions/22.html", "https://owasp.org/www-community/attacks/Path_Traversal"]
+    message: Request-controlled data may reach a filesystem path; resolve it and enforce containment beneath the intended root.
+    pattern-sources:
+      - pattern-either:
+          - pattern: request.args.get(...)
+          - pattern: request.form.get(...)
+          - pattern: request.json[...]
+          - pattern: input(...)
+    pattern-sinks:
+      - pattern-either:
+          - pattern: open($PATH, ...)
+          - pattern: pathlib.Path($PATH).read_text(...)
+          - pattern: pathlib.Path($PATH).write_text(...)
+          - pattern: pathlib.Path($PATH).read_bytes(...)
+          - pattern: pathlib.Path($PATH).write_bytes(...)
+
+  - id: path-traversal-javascript-hint
+    languages: [javascript]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      hint: true
+      fix: "Resolve the candidate path and verify it remains beneath the intended root before any file access."
+      references: ["https://cwe.mitre.org/data/definitions/22.html", "https://owasp.org/www-community/attacks/Path_Traversal"]
+    message: Request-controlled data may reach a filesystem path; resolve it and enforce containment beneath the intended root.
+    pattern-sources:
+      - pattern-either:
+          - pattern: $REQ.query.$FIELD
+          - pattern: $REQ.params.$FIELD
+          - pattern: $REQ.body.$FIELD
+    pattern-sinks:
+      - pattern-either:
+          - pattern: fs.readFile($PATH, ...)
+          - pattern: fs.readFileSync($PATH, ...)
+          - pattern: fs.writeFile($PATH, ...)
+          - pattern: fs.writeFileSync($PATH, ...)
+          - pattern: fs.createWriteStream($PATH, ...)
+
+  - id: path-traversal-typescript-hint
+    languages: [typescript]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      hint: true
+      fix: "Resolve the candidate path and verify it remains beneath the intended root before any file access."
+      references: ["https://cwe.mitre.org/data/definitions/22.html", "https://owasp.org/www-community/attacks/Path_Traversal"]
+    message: Request-controlled data may reach a filesystem path; resolve it and enforce containment beneath the intended root.
+    pattern-sources:
+      - pattern-either:
+          - pattern: $REQ.query.$FIELD
+          - pattern: $REQ.params.$FIELD
+          - pattern: $REQ.body.$FIELD
+    pattern-sinks:
+      - pattern-either:
+          - pattern: fs.readFile($PATH, ...)
+          - pattern: fs.readFileSync($PATH, ...)
+          - pattern: fs.writeFile($PATH, ...)
+          - pattern: fs.writeFileSync($PATH, ...)
+          - pattern: fs.createWriteStream($PATH, ...)
+
+  - id: path-traversal-go-hint
+    languages: [go]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      hint: true
+      fix: "Resolve the candidate path and verify it remains beneath the intended root before any file access."
+      references: ["https://cwe.mitre.org/data/definitions/22.html", "https://owasp.org/www-community/attacks/Path_Traversal"]
+    message: Request-controlled data may reach a filesystem path; resolve it and enforce containment beneath the intended root.
+    pattern-sources:
+      - pattern-either:
+          - pattern: $REQ.URL.Query().Get(...)
+          - pattern: $REQ.FormValue(...)
+    pattern-sinks:
+      - pattern-either:
+          - pattern: os.Open($PATH)
+          - pattern: os.Create($PATH)
+          - pattern: os.WriteFile($PATH, ...)
+          - pattern: ioutil.ReadFile($PATH)
+
+  - id: path-traversal-rust-hint
+    languages: [rust]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      hint: true
+      fix: "Resolve the candidate path and verify it remains beneath the intended root before any file access."
+      references: ["https://cwe.mitre.org/data/definitions/22.html", "https://owasp.org/www-community/attacks/Path_Traversal"]
+    message: Request-controlled data may reach a filesystem path; resolve it and enforce containment beneath the intended root.
+    pattern-sources:
+      - pattern-either:
+          - pattern: std::env::args().$METHOD(...)
+          - pattern: $REQ.uri().query()
+    pattern-sinks:
+      - pattern-either:
+          - pattern: std::fs::read($PATH)
+          - pattern: std::fs::write($PATH, ...)
+          - pattern: std::fs::File::open($PATH)
+          - pattern: std::fs::File::create($PATH)
+
+  - id: path-traversal-java-hint
+    languages: [java]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      hint: true
+      fix: "Resolve the candidate path and verify it remains beneath the intended root before any file access."
+      references: ["https://cwe.mitre.org/data/definitions/22.html", "https://owasp.org/www-community/attacks/Path_Traversal"]
+    message: Request-controlled data may reach a filesystem path; resolve it and enforce containment beneath the intended root.
+    pattern-sources:
+      - pattern: $REQ.getParameter(...)
+    pattern-sinks:
+      - pattern-either:
+          - pattern: new FileInputStream($PATH)
+          - pattern: new FileOutputStream($PATH)
+          - pattern: Files.readString($PATH, ...)
+          - pattern: Files.write($PATH, ...)
+
+  - id: path-traversal-kotlin-hint
+    languages: [kotlin]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      hint: true
+      fix: "Resolve the candidate path and verify it remains beneath the intended root before any file access."
+      references: ["https://cwe.mitre.org/data/definitions/22.html", "https://owasp.org/www-community/attacks/Path_Traversal"]
+    message: Request-controlled data may reach a filesystem path; resolve it and enforce containment beneath the intended root.
+    pattern-sources:
+      - pattern: $REQ.getParameter(...)
+    pattern-sinks:
+      - pattern-either:
+          - pattern: FileInputStream($PATH)
+          - pattern: FileOutputStream($PATH)
+          - pattern: Files.readString($PATH, ...)
+          - pattern: Files.write($PATH, ...)
+
+  - id: path-traversal-ruby-hint
+    languages: [ruby]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      hint: true
+      fix: "Resolve the candidate path and verify it remains beneath the intended root before any file access."
+      references: ["https://cwe.mitre.org/data/definitions/22.html", "https://owasp.org/www-community/attacks/Path_Traversal"]
+    message: Request-controlled data may reach a filesystem path; resolve it and enforce containment beneath the intended root.
+    pattern-sources:
+      - pattern-either:
+          - pattern: params[...]
+          - pattern: request.params[...]
+    pattern-sinks:
+      - pattern-either:
+          - pattern: File.read($PATH, ...)
+          - pattern: File.write($PATH, ...)
+          - pattern: File.open($PATH, ...)
+
+  - id: path-traversal-php-hint
+    languages: [php]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      hint: true
+      fix: "Resolve the candidate path and verify it remains beneath the intended root before any file access."
+      references: ["https://cwe.mitre.org/data/definitions/22.html", "https://owasp.org/www-community/attacks/Path_Traversal"]
+    message: Request-controlled data may reach a filesystem path; resolve it and enforce containment beneath the intended root.
+    pattern-sources:
+      - pattern-either:
+          - pattern: $_GET[...]
+          - pattern: $_POST[...]
+          - pattern: $_REQUEST[...]
+    pattern-sinks:
+      - pattern-either:
+          - pattern: file_get_contents($PATH, ...)
+          - pattern: file_put_contents($PATH, ...)
+          - pattern: fopen($PATH, ...)
+
+  - id: path-traversal-c-hint
+    languages: [c]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      hint: true
+      fix: "Resolve the candidate path and verify it remains beneath the intended root before any file access."
+      references: ["https://cwe.mitre.org/data/definitions/22.html", "https://owasp.org/www-community/attacks/Path_Traversal"]
+    message: Request-controlled data may reach a filesystem path; resolve it and enforce containment beneath the intended root.
+    pattern-sources:
+      - pattern-either:
+          - pattern: argv[$INDEX]
+          - pattern: getenv(...)
+    pattern-sinks:
+      - pattern-either:
+          - pattern: fopen($PATH, ...)
+          - pattern: open($PATH, ...)
+
+  - id: path-traversal-cpp-hint
+    languages: [cpp]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      hint: true
+      fix: "Resolve the candidate path and verify it remains beneath the intended root before any file access."
+      references: ["https://cwe.mitre.org/data/definitions/22.html", "https://owasp.org/www-community/attacks/Path_Traversal"]
+    message: Request-controlled data may reach a filesystem path; resolve it and enforce containment beneath the intended root.
+    pattern-sources:
+      - pattern-either:
+          - pattern: argv[$INDEX]
+          - pattern: std::getenv(...)
+    pattern-sinks:
+      - pattern-either:
+          - pattern: fopen($PATH, ...)
+          - pattern: open($PATH, ...)
+          - pattern: std::ifstream($PATH, ...)
+          - pattern: std::ofstream($PATH, ...)
+
+  - id: path-traversal-csharp-hint
+    languages: [csharp]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      hint: true
+      fix: "Resolve the candidate path and verify it remains beneath the intended root before any file access."
+      references: ["https://cwe.mitre.org/data/definitions/22.html", "https://owasp.org/www-community/attacks/Path_Traversal"]
+    message: Request-controlled data may reach a filesystem path; resolve it and enforce containment beneath the intended root.
+    pattern-sources:
+      - pattern-either:
+          - pattern: Request.Query[$KEY]
+          - pattern: Request.Form[$KEY]
+    pattern-sinks:
+      - pattern-either:
+          - pattern: File.ReadAllText($PATH)
+          - pattern: File.WriteAllText($PATH, ...)
+          - pattern: new FileStream($PATH, ...)
+
+  - id: path-traversal-swift-hint
+    languages: [swift]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      hint: true
+      fix: "Resolve the candidate path and verify it remains beneath the intended root before any file access."
+      references: ["https://cwe.mitre.org/data/definitions/22.html", "https://owasp.org/www-community/attacks/Path_Traversal"]
+    message: Request-controlled data may reach a filesystem path; resolve it and enforce containment beneath the intended root.
+    pattern-sources:
+      - pattern-either:
+          - pattern: CommandLine.arguments[$INDEX]
+          - pattern: $REQ.queryParameters[$KEY]
+    pattern-sinks:
+      - pattern-either:
+          - pattern: 'FileManager.default.contents(atPath: $PATH)'
+          - pattern: 'FileManager.default.createFile(atPath: $PATH, contents: ...)'

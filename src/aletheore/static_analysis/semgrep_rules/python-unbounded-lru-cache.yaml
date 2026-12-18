@@ -1,0 +1,22 @@
+rules:
+  - id: python-unbounded-lru-cache
+    languages: [python]
+    severity: WARNING
+    metadata:
+      category: performance
+      confidence: HIGH
+      references:
+        - https://docs.python.org/3/library/functools.html#functools.lru_cache
+      fix: "maxsize=None disables eviction, so distinct inputs can grow this cache without bound. Choose a finite maxsize or add an explicit eviction policy."
+    message: >
+      maxsize=None disables eviction, so distinct inputs can grow this cache
+      without bound. Choose a finite maxsize or add an explicit eviction policy.
+    pattern-either:
+      - pattern: functools.lru_cache(maxsize=None, ...)
+      - pattern: lru_cache(maxsize=None, ...)
+      - pattern: functools.lru_cache(None)
+      - pattern: lru_cache(None)
+      - pattern: '@functools.cache'
+      - pattern: '@cache'
+      - pattern: functools.cache(...)
+      - pattern: cache(...)

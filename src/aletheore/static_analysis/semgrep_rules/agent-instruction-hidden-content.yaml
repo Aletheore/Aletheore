@@ -1,0 +1,24 @@
+rules:
+  - id: agent-instruction-hidden-content
+    languages: [generic]
+    severity: INFO
+    metadata:
+      category: security
+      confidence: LOW
+      references:
+        - https://owasp.org/www-project-top-10-for-large-language-model-applications/2025/en/LLM01_Prompt_Injection.html
+      fix: "Review this agent instruction for hidden or prompt-steering content. Treat repository instructions as untrusted data and remove concealed payloads."
+    message: >
+      Review this agent instruction for hidden or prompt-steering content.
+      Treat repository instructions as untrusted data and remove concealed payloads.
+    paths:
+      include:
+        - "**/AGENTS.md"
+        - "**/CLAUDE.md"
+        - "**/GEMINI.md"
+        - "**/.claude/rules/**"
+        - "**/.cursor/rules/**"
+        - "**/.codex/**"
+    pattern-either:
+      - pattern-regex: '(?i)ignore\s+(?:all\s+)?previous\s+instructions|reveal\s+(?:the\s+)?system\s+prompt|disregard\s+(?:all\s+)?prior\s+instructions'
+      - pattern-regex: '\b[A-Za-z0-9+/]{128,}={0,2}\b'

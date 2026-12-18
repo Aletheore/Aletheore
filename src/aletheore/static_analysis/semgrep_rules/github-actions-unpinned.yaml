@@ -1,0 +1,21 @@
+rules:
+  - id: github-actions-unpinned
+    languages: [yaml]
+    severity: WARNING
+    metadata:
+      category: supply-chain
+      confidence: HIGH
+      references:
+        - https://docs.github.com/en/actions/security-for-github-actions/security-guides/security-hardening-for-github-actions#using-third-party-actions
+      fix: "Pin this third-party GitHub Action to a full commit SHA. Branches and release tags can move and let upstream changes alter code executed in CI."
+    message: >
+      Pin this third-party GitHub Action to a full commit SHA. Branches and
+      release tags can move and let upstream changes alter code executed in CI.
+    paths:
+      include:
+        - "**/workflows/**"
+    patterns:
+      - pattern: "uses: $ACTION"
+      - metavariable-regex:
+          metavariable: $ACTION
+          regex: "^(?!.*@[0-9a-fA-F]{40}$).+"

@@ -1,0 +1,19 @@
+rules:
+  - id: dockerfile-remote-code
+    languages: [dockerfile]
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: HIGH
+      references:
+        - https://docs.docker.com/build/building/best-practices/#add-or-copy
+      fix: "Do not execute an unverified remote script during image build. Fetch it with a pinned checksum and verify it before execution, or vendor the script."
+    message: >
+      Do not execute an unverified remote script during image build. Fetch it
+      with a pinned checksum and verify it before execution, or vendor the script.
+    paths:
+      include:
+        - "**/Dockerfile"
+    pattern-either:
+      - pattern-regex: '(?im)^\s*RUN\b[^\n]*(?:curl|wget)[^\n]*\|\s*(?:sh|bash)\b'
+      - pattern-regex: '(?im)^\s*ADD\s+https?://'

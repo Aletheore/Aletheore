@@ -3,6 +3,8 @@ import urllib.error
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from aletheore.vulnerabilities import check_vulnerabilities
 
 
@@ -135,10 +137,14 @@ def test_check_vulnerabilities_degrades_gracefully_when_a_manifest_read_fails(tm
     repo.mkdir()
     (repo / "requirements.txt").write_text("fastapi==0.100.0\n")
 
-    with patch(
-        "aletheore.vulnerabilities.Path.read_text",
-        side_effect=OSError("simulated: path too long"),
-    ):
+    real_open = Path.open
+
+    def flaky_open(self, *args, **kwargs):
+        if self == repo / "requirements.txt":
+            raise OSError("simulated: path too long")
+        return real_open(self, *args, **kwargs)
+
+    with patch.object(Path, "open", flaky_open):
         result = check_vulnerabilities(repo)
 
     assert result["checked"] is False
@@ -781,6 +787,28 @@ def test_parse_pip_pins_reads_poetry_dependencies(tmp_path):
     assert not any(pin[0] == "python" for pin in pins)
 
 
+@pytest.mark.parametrize(
+    ("filename", "contents"),
+    [
+        ("uv.lock", 'version = 1\n\n[[package]]\nname = "direct-pkg"\nversion = "1.0"\n\n[[package]]\nname = "transitive-pkg"\nversion = "2.0"\n'),
+        ("poetry.lock", '[[package]]\nname = "direct-pkg"\nversion = "1.0"\n\n[[package]]\nname = "transitive-pkg"\nversion = "2.0"\n'),
+        ("pdm.lock", '[[package]]\nname = "direct-pkg"\nversion = "1.0"\n\n[[package]]\nname = "transitive-pkg"\nversion = "2.0"\n'),
+        ("requirements.lock", "direct-pkg==1.0\ntransitive-pkg==2.0\n"),
+    ],
+)
+def test_parse_pip_pins_prefers_python_lock_and_includes_transitives(tmp_path, filename, contents):
+    from aletheore.vulnerabilities import _parse_pip_pins
+
+    (tmp_path / "requirements.txt").write_text("direct-pkg>=0.1\n")
+    (tmp_path / filename).write_text(contents)
+
+    pins = _parse_pip_pins(tmp_path)
+
+    assert ("direct-pkg", "1.0", "PyPI") in pins
+    assert ("transitive-pkg", "2.0", "PyPI") in pins
+    assert not any(name == "direct-pkg" and version == "0.1" for name, version, _ecosystem in pins)
+
+
 def test_parse_pip_pins_is_additive_for_requirements_and_pyproject(tmp_path):
     from aletheore.vulnerabilities import _parse_pip_pins
 
@@ -1316,6 +1344,55 @@ def test_parse_npm_pins_reads_legacy_lockfile_version_1_tree(tmp_path):
     ]
 
 
+def test_npm_v1_dependency_walk_is_iterative_and_reports_depth_truncation():
+    from aletheore.vulnerabilities import _walk_npm_v1_dependencies
+
+    tree = {}
+    cursor = tree
+    for depth in range(600):
+        cursor[f"pkg-{depth}"] = {"version": f"1.{depth}.0", "dependencies": {}}
+        cursor = cursor[f"pkg-{depth}"]["dependencies"]
+
+    pins = _walk_npm_v1_dependencies(tree)
+
+    assert len(pins) == 513
+    assert pins.truncation_reason == "package-lock.json dependency nesting limit exceeded"
+
+
+def test_npm_v1_dependency_walk_reports_node_limit(monkeypatch):
+    from aletheore import vulnerabilities
+
+    monkeypatch.setattr(vulnerabilities, "_MAX_NPM_V1_NODES", 2)
+    pins = vulnerabilities._walk_npm_v1_dependencies(
+        {"a": {"version": "1.0.0"}, "b": {"version": "1.0.0"}, "c": {"version": "1.0.0"}}
+    )
+
+    assert len(pins) == 2
+    assert pins.truncation_reason == "package-lock.json dependency count limit exceeded"
+
+
+def test_npm_package_lock_deep_v1_tree_reports_bounded_partial_data(tmp_path):
+    from aletheore.vulnerabilities import _parse_npm_pins, _pin_info_fields, collect_pins
+
+    (tmp_path / "package.json").write_text('{"name":"repo"}', encoding="utf-8")
+    nested = "{}"
+    for depth in reversed(range(600)):
+        nested = f'{{"pkg-{depth}":{{"version":"1.0.0","dependencies":{nested}}}}}'
+    lock = '{"lockfileVersion":1,"dependencies":' + nested + "}"
+    (tmp_path / "package-lock.json").write_text(lock, encoding="utf-8")
+
+    pins = _parse_npm_pins(tmp_path)
+
+    assert len(pins) == 513
+    assert pins.truncation_reason == "package-lock.json dependency nesting limit exceeded"
+
+    _, _, info = collect_pins(tmp_path)
+    assert info["dependency_tree_truncation_reasons"] == [
+        ".: package-lock.json dependency nesting limit exceeded"
+    ]
+    assert "dependency data was truncated" in _pin_info_fields(info)["note"]
+
+
 def test_parse_maven_pins_resolves_property_defined_via_another_property(tmp_path):
     from aletheore.vulnerabilities import _parse_maven_pins
 
@@ -1362,3 +1439,63 @@ def test_parse_composer_pins_json_fallback_includes_require_dev(tmp_path):
     )
     names = {name for name, _, _ in _parse_composer_pins(tmp_path)}
     assert names == {"a/prod", "a/dev"}
+
+
+def test_npm_lock_with_ten_thousand_nested_json_levels_falls_back_with_note(tmp_path):
+    """Hostile-repository corpus case: a deeply nested lockfile must not crash JSON parsing."""
+    from aletheore.vulnerabilities import _parse_npm_pins, _pin_info_fields, collect_pins
+
+    (tmp_path / "package.json").write_text(
+        '{"dependencies":{"safe-package":"1.2.3"}}', encoding="utf-8"
+    )
+    nested = "0"
+    for _ in range(10_000):
+        nested = "[" + nested + "]"
+    (tmp_path / "package-lock.json").write_text(
+        '{"lockfileVersion":1,"dependencies":' + nested + "}", encoding="utf-8"
+    )
+
+    pins = _parse_npm_pins(tmp_path)
+
+    assert pins == [("safe-package", "1.2.3", "npm")]
+    assert pins.truncation_reason == "package-lock.json nesting limit exceeded"
+
+    _, _, info = collect_pins(tmp_path)
+    assert info["dependency_tree_truncation_reasons"] == [
+        ".: package-lock.json nesting limit exceeded"
+    ]
+    assert "Some dependency data was truncated" in _pin_info_fields(info)["note"]
+
+
+def test_pyproject_with_ten_thousand_nested_toml_levels_is_ignored(tmp_path):
+    from aletheore.vulnerabilities import _parse_pip_pins
+
+    nested = "[" * 10_000 + "0" + "]" * 10_000
+    (tmp_path / "pyproject.toml").write_text(f"dependencies = {nested}\n", encoding="utf-8")
+
+    assert _parse_pip_pins(tmp_path) == []
+
+
+def test_oversized_nested_dependency_manifest_is_skipped_and_reported(tmp_path):
+    from aletheore.vulnerabilities import (
+        _MAX_DEPENDENCY_MANIFEST_BYTES,
+        _pin_info_fields,
+        collect_pins,
+    )
+    from aletheore.safe_io import collect_unreadable, reset_unreadable
+
+    nested = tmp_path / "web"
+    nested.mkdir()
+    (nested / "Cargo.toml").write_bytes(
+        b"[dependencies]\n#" + b"x" * _MAX_DEPENDENCY_MANIFEST_BYTES
+    )
+    reset_unreadable()
+
+    _pins, _manifests, info = collect_pins(tmp_path)
+
+    assert info["unreadable_manifest_dirs"] == ["web"]
+    assert _pin_info_fields(info)["unreadable_manifest_dirs"] == ["web"]
+    assert any(
+        item["path"] == "web/Cargo.toml" and "read limit" in item["reason"]
+        for item in collect_unreadable(tmp_path)
+    )

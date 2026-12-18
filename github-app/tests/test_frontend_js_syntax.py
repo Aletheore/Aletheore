@@ -1,6 +1,7 @@
 import re
 import shutil
 import subprocess
+import inspect
 
 import pytest
 
@@ -458,6 +459,16 @@ console.log('ok');
 """
     result = subprocess.run(["node", "-e", harness], capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_low_precision_hints_are_excluded_from_overview_and_labeled_in_security_detail():
+    overview_source = inspect.getsource(frontend._overview_html)
+    assert "return !f.hint" in overview_source
+    assert "f.hint ?" in overview_source and "Review hint" in overview_source
+
+    detail = frontend.SECURITY_HTML
+    assert "Review hint" in detail
+    assert "f.hint ? 'Review hint' : sev.label" in detail
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")

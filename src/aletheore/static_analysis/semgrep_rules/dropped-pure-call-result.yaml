@@ -1,0 +1,26 @@
+rules:
+  - id: dropped-pure-call-result
+    languages: [generic]
+    severity: INFO
+    metadata:
+      category: correctness
+      confidence: LOW
+      fix: "This pure transformation returns a new value. Assign or return the result if the transformed value is intended to be used."
+      references:
+        - "https://cwe.mitre.org/data/definitions/682.html"
+    message: >
+      This pure transformation returns a new value. Assign or return the result
+      if the transformed value is intended to be used.
+    paths:
+      include:
+        - "**/*.py"
+        - "**/*.js"
+        - "**/*.jsx"
+        - "**/*.ts"
+        - "**/*.tsx"
+        - "**/*.mjs"
+        - "**/*.cjs"
+        - "**/*.mts"
+        - "**/*.cts"
+    pattern-regex: >-
+      (?m)^\s*(?:[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*\.replace\s*\([^\r\n;]*\)|sorted\s*\([^\r\n;]*\)|[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*\.copy\s*\([^\r\n;]*\))\s*;?\s*(?:#.*|//.*)?$

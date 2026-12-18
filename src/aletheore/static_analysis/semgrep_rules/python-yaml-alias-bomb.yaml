@@ -1,0 +1,18 @@
+rules:
+  - id: python-yaml-alias-bomb
+    languages: [python]
+    severity: INFO
+    metadata:
+      category: reliability
+      confidence: LOW
+      hint: true
+      references:
+        - https://cwe.mitre.org/data/definitions/776.html
+      fix: "If this YAML is untrusted, aliases can create unexpectedly large or recursive structures. Bound the node count or reject aliases before traversing the result."
+    message: >
+      If this YAML is untrusted, aliases can create unexpectedly large or
+      recursive structures. Bound the node count or reject aliases before
+      traversing the result.
+    pattern-either:
+      - pattern: yaml.load(...)
+      - pattern: yaml.safe_load(...)

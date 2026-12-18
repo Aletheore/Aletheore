@@ -175,3 +175,15 @@ def test_flatten_use_groups_and_aliases():
         "serde_core::Deserialize",
     ]
     assert rust_resolve.flatten_use("crate::a::*") == ["crate::a"]
+
+
+def test_flatten_use_caps_deep_adversarial_groups(monkeypatch, caplog):
+    from aletheore.scanner import rust_resolve
+
+    monkeypatch.setattr(rust_resolve, "_MAX_USE_TREE_DEPTH", 8)
+    tree = "leaf"
+    for _ in range(20):
+        tree = f"m::{{{tree}}}"
+
+    assert rust_resolve.flatten_use(tree) == []
+    assert "depth or node budget" in caplog.text

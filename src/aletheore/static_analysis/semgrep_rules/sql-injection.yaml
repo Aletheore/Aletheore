@@ -1,0 +1,324 @@
+rules:
+  - id: sql-injection-dynamic-sql-execute-immediate-hint
+    languages: [generic]
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: LOW
+      hint: true
+      fix: "Use the database's bind parameters or EXECUTE ... USING; do not concatenate values into executable SQL."
+      references: ["https://owasp.org/www-community/attacks/SQL_Injection", "https://cwe.mitre.org/data/definitions/89.html"]
+    message: Dynamic SQL appears to concatenate a value into EXECUTE IMMEDIATE; use bind parameters and verify the value's source.
+    paths:
+      include: ["**/*.sql", "**/*.psql", "**/*.pgsql", "**/*.plsql", "**/*.ddl", "**/*.dml"]
+    pattern-regex: '(?i)\bEXECUTE\s+IMMEDIATE\b[^;]*\|\|'
+
+  - id: sql-injection-dynamic-sql-exec-concat-hint
+    languages: [generic]
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: LOW
+      hint: true
+      fix: "Use parameterized execution (for example sp_executesql with separately declared parameters) instead of concatenated SQL."
+      references: ["https://owasp.org/www-community/attacks/SQL_Injection", "https://cwe.mitre.org/data/definitions/89.html"]
+    message: Dynamic SQL appears to concatenate a value into EXEC; use a parameterized execution API and verify the value's source.
+    paths:
+      include: ["**/*.sql", "**/*.psql", "**/*.pgsql", "**/*.plsql", "**/*.ddl", "**/*.dml"]
+    pattern-regex: '(?i)\bEXEC(?:UTE)?\s*\([^;]*\+'
+
+  - id: sql-injection-dynamic-sql-prepare-concat-hint
+    languages: [generic]
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: LOW
+      hint: true
+      fix: "Prepare SQL with placeholders and bind values separately; do not build the prepared statement from concatenated input."
+      references: ["https://owasp.org/www-community/attacks/SQL_Injection", "https://cwe.mitre.org/data/definitions/89.html"]
+    message: PREPARE appears to receive a concatenated SQL string; bind values separately and verify the string's source.
+    paths:
+      include: ["**/*.sql", "**/*.psql", "**/*.pgsql", "**/*.plsql", "**/*.ddl", "**/*.dml"]
+    pattern-regex: '(?i)\bPREPARE\b[^;]*\bFROM\b[^;]*\bCONCAT\s*\('
+
+  - id: sql-injection-python-hint
+    languages: [python]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      hint: true
+      fix: "Bind request values with the database driver's parameter API; keep SQL structure separate from input."
+      references: ["https://owasp.org/www-community/attacks/SQL_Injection", "https://cwe.mitre.org/data/definitions/89.html"]
+    message: Untrusted input may reach a SQL execution call; use parameter binding.
+    pattern-sources:
+      - pattern-either:
+          - pattern: request.args.get(...)
+          - pattern: request.form.get(...)
+          - pattern: request.values.get(...)
+          - pattern: request.json[...]
+          - pattern: input(...)
+    pattern-sinks:
+      - pattern-either:
+          - pattern: $DB.execute($SQL)
+          - pattern: $DB.query($SQL)
+          - pattern: $DB.raw($SQL)
+
+  - id: sql-injection-javascript-hint
+    languages: [javascript]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      hint: true
+      fix: "Bind request values with the database driver's parameter API; keep SQL structure separate from input."
+      references: ["https://owasp.org/www-community/attacks/SQL_Injection", "https://cwe.mitre.org/data/definitions/89.html"]
+    message: Untrusted input may reach a SQL execution call; use parameter binding.
+    pattern-sources:
+      - pattern-either:
+          - pattern: $REQ.query.$FIELD
+          - pattern: $REQ.params.$FIELD
+          - pattern: $REQ.body.$FIELD
+    pattern-sinks:
+      - pattern-either:
+          - pattern: $DB.query($SQL)
+          - pattern: $DB.execute($SQL)
+          - pattern: $DB.raw($SQL)
+
+  - id: sql-injection-typescript-hint
+    languages: [typescript]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      hint: true
+      fix: "Bind request values with the database driver's parameter API; keep SQL structure separate from input."
+      references: ["https://owasp.org/www-community/attacks/SQL_Injection", "https://cwe.mitre.org/data/definitions/89.html"]
+    message: Untrusted input may reach a SQL execution call; use parameter binding.
+    pattern-sources:
+      - pattern-either:
+          - pattern: $REQ.query.$FIELD
+          - pattern: $REQ.params.$FIELD
+          - pattern: $REQ.body.$FIELD
+    pattern-sinks:
+      - pattern-either:
+          - pattern: $DB.query($SQL)
+          - pattern: $DB.execute($SQL)
+          - pattern: $DB.raw($SQL)
+
+  - id: sql-injection-go-hint
+    languages: [go]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      hint: true
+      fix: "Use database/sql placeholders and pass request values as separate arguments."
+      references: ["https://owasp.org/www-community/attacks/SQL_Injection", "https://cwe.mitre.org/data/definitions/89.html"]
+    message: Untrusted input may reach a SQL execution call; use parameter binding.
+    pattern-sources:
+      - pattern-either:
+          - pattern: $R.URL.Query().Get(...)
+          - pattern: $R.FormValue(...)
+    pattern-sinks:
+      - pattern-either:
+          - pattern: $DB.Query($SQL)
+          - pattern: $DB.QueryContext(..., $SQL)
+          - pattern: $DB.Exec($SQL)
+          - pattern: $DB.ExecContext(..., $SQL)
+
+  - id: sql-injection-rust-hint
+    languages: [rust]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      hint: true
+      fix: "Use a parameterized query API such as sqlx bind parameters; do not format input into SQL text."
+      references: ["https://owasp.org/www-community/attacks/SQL_Injection", "https://cwe.mitre.org/data/definitions/89.html"]
+    message: Untrusted input may reach a SQL execution call; use parameter binding.
+    pattern-sources:
+      - pattern-either:
+          - pattern: std::env::args().$METHOD(...)
+          - pattern: $REQ.uri().query()
+    pattern-sinks:
+      - pattern-either:
+          - pattern: sqlx::query($SQL)
+          - pattern: sqlx::query_as!($TYPE, $SQL, ...)
+          - pattern: diesel::sql_query($SQL)
+
+  - id: sql-injection-java-hint
+    languages: [java]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      hint: true
+      fix: "Use PreparedStatement parameters; do not concatenate request values into SQL text."
+      references: ["https://owasp.org/www-community/attacks/SQL_Injection", "https://cwe.mitre.org/data/definitions/89.html"]
+    message: Untrusted input may reach a SQL execution call; use parameter binding.
+    pattern-sources:
+      - pattern: $REQ.getParameter(...)
+    pattern-sinks:
+      - pattern-either:
+          - pattern: $STMT.execute($SQL)
+          - pattern: $STMT.executeQuery($SQL)
+          - pattern: $STMT.executeUpdate($SQL)
+          - pattern: $JDBC.query($SQL, ...)
+
+  - id: sql-injection-kotlin-hint
+    languages: [kotlin]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      hint: true
+      fix: "Use PreparedStatement parameters; do not concatenate request values into SQL text."
+      references: ["https://owasp.org/www-community/attacks/SQL_Injection", "https://cwe.mitre.org/data/definitions/89.html"]
+    message: Untrusted input may reach a SQL execution call; use parameter binding.
+    pattern-sources:
+      - pattern: $REQ.getParameter(...)
+    pattern-sinks:
+      - pattern-either:
+          - pattern: $STMT.execute($SQL)
+          - pattern: $STMT.executeQuery($SQL)
+          - pattern: $STMT.executeUpdate($SQL)
+          - pattern: $JDBC.query($SQL, ...)
+
+  - id: sql-injection-ruby-hint
+    languages: [ruby]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      hint: true
+      fix: "Pass request values as bind parameters; do not interpolate them into SQL strings."
+      references: ["https://owasp.org/www-community/attacks/SQL_Injection", "https://cwe.mitre.org/data/definitions/89.html"]
+    message: Untrusted input may reach a SQL execution call; use parameter binding.
+    pattern-sources:
+      - pattern-either:
+          - pattern: params[...]
+          - pattern: request.params[...]
+    pattern-sinks:
+      - pattern-either:
+          - pattern: $DB.execute($SQL)
+          - pattern: $DB.where($SQL)
+          - pattern: $DB.find_by_sql($SQL)
+
+  - id: sql-injection-php-hint
+    languages: [php]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      hint: true
+      fix: "Bind request values with the database driver's parameter API; keep SQL structure separate from input."
+      references: ["https://owasp.org/www-community/attacks/SQL_Injection", "https://cwe.mitre.org/data/definitions/89.html"]
+    message: A value from a PHP request superglobal may reach a SQL execution call; use parameter binding.
+    pattern-sources:
+      - pattern: $_GET[...]
+      - pattern: $_POST[...]
+      - pattern: $_REQUEST[...]
+    pattern-sinks:
+      - pattern-either:
+          - pattern: $DB->query($SQL)
+          - pattern: $DB->exec($SQL)
+          - pattern: mysqli_query($DB, $SQL)
+
+  - id: sql-injection-c-hint
+    languages: [c]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      hint: true
+      fix: "Use the database driver's bind API and do not format external input into SQL text."
+      references: ["https://owasp.org/www-community/attacks/SQL_Injection", "https://cwe.mitre.org/data/definitions/89.html"]
+    message: Untrusted input may reach a SQL execution call; use parameter binding.
+    pattern-sources:
+      - pattern-either:
+          - pattern: argv[$INDEX]
+          - pattern: getenv(...)
+    pattern-sinks:
+      - pattern-either:
+          - pattern: sqlite3_exec($DB, $SQL, ...)
+          - pattern: PQexec($DB, $SQL)
+          - pattern: mysql_query($SQL, ...)
+          - patterns:
+              - pattern: snprintf($DEST, ..., $FORMAT, ...)
+              - metavariable-regex:
+                  metavariable: $FORMAT
+                  regex: (?i).*(SELECT|INSERT|UPDATE|DELETE|DROP).*
+
+  - id: sql-injection-cpp-hint
+    languages: [cpp]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      hint: true
+      fix: "Use the database driver's bind API and do not format external input into SQL text."
+      references: ["https://owasp.org/www-community/attacks/SQL_Injection", "https://cwe.mitre.org/data/definitions/89.html"]
+    message: Untrusted input may reach a SQL execution call; use parameter binding.
+    pattern-sources:
+      - pattern-either:
+          - pattern: argv[$INDEX]
+          - pattern: std::getenv(...)
+    pattern-sinks:
+      - pattern-either:
+          - pattern: sqlite3_exec($DB, $SQL, ...)
+          - pattern: PQexec($DB, $SQL)
+          - pattern: mysql_query($SQL, ...)
+
+  - id: sql-injection-csharp-hint
+    languages: [csharp]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      hint: true
+      fix: "Use parameters with SqlCommand or FromSqlInterpolated rather than concatenating request values."
+      references: ["https://owasp.org/www-community/attacks/SQL_Injection", "https://cwe.mitre.org/data/definitions/89.html"]
+    message: Untrusted input may reach a SQL execution call; use parameter binding.
+    pattern-sources:
+      - pattern-either:
+          - pattern: Request.Query[$KEY]
+          - pattern: Request.Form[$KEY]
+          - pattern: $REQ.QueryString[$KEY]
+    pattern-sinks:
+      - pattern-either:
+          - pattern: $DB.FromSqlRaw($SQL)
+          - pattern: $DB.ExecuteSqlRaw($SQL)
+          - pattern: new SqlCommand($SQL, ...)
+
+  - id: sql-injection-swift-hint
+    languages: [swift]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      hint: true
+      fix: "Use the database driver's bind parameter API; do not interpolate request or command-line values into SQL."
+      references: ["https://owasp.org/www-community/attacks/SQL_Injection", "https://cwe.mitre.org/data/definitions/89.html"]
+    message: Untrusted input may reach a SQL execution call; use parameter binding.
+    pattern-sources:
+      - pattern-either:
+          - pattern: CommandLine.arguments[$INDEX]
+          - pattern: $REQ.queryParameters[$KEY]
+    pattern-sinks:
+      - pattern-either:
+          - pattern: $DB.query($SQL)
+          - pattern: $DB.execute($SQL)

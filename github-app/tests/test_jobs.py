@@ -2402,6 +2402,36 @@ def test_maybe_create_static_analysis_check_run_succeeds_with_no_new_findings(mo
     assert created[0][1] == "Aletheore Deterministic Scan"
 
 
+def test_maybe_create_static_analysis_check_run_keeps_hints_non_blocking(monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", "postgresql://unused")
+    monkeypatch.setattr("scan_worker.jobs.get_installation_row", lambda *a, **k: {"plan": "air"})
+    created = []
+    monkeypatch.setattr(
+        "scan_worker.jobs.create_check_run",
+        lambda client, token, repo, sha, conclusion, summary, dsn=None, name="", annotations=None: created.append(
+            (conclusion, summary, annotations)
+        ),
+    )
+    from scan_worker.jobs import _maybe_create_static_analysis_check_run
+
+    hint = {"path": "module.py", "line": 8, "message": "Review this possible issue", "hint": True}
+    _maybe_create_static_analysis_check_run(
+        client=None,
+        token="tok",
+        repo_full_name="octocat/hello-world",
+        head_sha="sha1",
+        installation_id=1,
+        diff={"static_analysis": {"new": [hint], "resolved": []}},
+    )
+
+    assert len(created) == 1
+    conclusion, summary, annotations = created[0]
+    assert conclusion == "success"
+    assert "Detailed review hints (non-blocking)" in summary
+    assert "module.py:8" in summary
+    assert annotations == []
+
+
 def test_maybe_create_static_analysis_check_run_reports_neutral_when_a_default_on_scanner_was_skipped(
     monkeypatch,
 ):
@@ -2568,6 +2598,48 @@ def test_static_analysis_annotations_maps_severity_to_annotation_level():
         "failure", "failure", "warning", "notice", "notice", "notice",
     ]
 
+
+def test_static_analysis_annotations_include_fix_and_bug_class_links():
+    from scan_worker.jobs import _static_analysis_annotations
+
+    findings = [{
+        "path": "walker.py",
+        "line": 12,
+        "severity": "minor",
+        "message": "Unbounded recursion can exhaust the stack.",
+        "fix": "Add a depth argument and stop at a configured maximum.",
+        "references": ["https://cwe.mitre.org/data/definitions/674.html"],
+    }]
+
+    annotation = _static_analysis_annotations(findings)[0]
+
+    assert "Suggested fix: Add a depth argument" in annotation["message"]
+    assert "https://cwe.mitre.org/data/definitions/674.html" in annotation["message"]
+    assert "semgrep" not in annotation["message"].lower()
+
+
+def test_static_analysis_annotations_do_not_duplicate_inline_fix_or_reference():
+    from scan_worker.jobs import _static_analysis_annotations
+
+    inline = "Use a bounded depth. https://example.com/rule"
+    annotation = _static_analysis_annotations([{
+        "path": "walker.py",
+        "line": 12,
+        "severity": "minor",
+        "message": inline,
+        "fix": "Use a bounded depth.",
+        "references": ["https://example.com/rule"],
+    }])[0]
+
+    assert annotation["message"] == inline
+
+
+def test_static_analysis_annotations_skip_hints():
+    from scan_worker.jobs import _static_analysis_annotations
+
+    assert _static_analysis_annotations([{
+        "path": "module.py", "line": 8, "severity": "minor", "message": "possible issue", "hint": True,
+    }]) == []
 
 def test_static_analysis_annotations_skips_findings_with_no_real_line():
     # Real GitHub Checks API constraint: start_line/end_line must be >= 1.

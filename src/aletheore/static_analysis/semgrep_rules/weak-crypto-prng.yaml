@@ -1,0 +1,36 @@
+rules:
+  - id: weak-crypto-prng
+    languages: [generic]
+    severity: INFO
+    metadata:
+      category: security
+      confidence: LOW
+      references:
+        - https://csrc.nist.gov/pubs/sp/800/90/a/r1/final
+      fix: "Review this non-cryptographic random generator if its output protects secrets, keys, tokens or security-sensitive identifiers. Use the language's cryptographic random API for those purposes."
+    message: >
+      Review this non-cryptographic random generator if its output protects
+      secrets, keys, tokens or security-sensitive identifiers. Use the language's
+      cryptographic random API for those purposes.
+    paths:
+      include:
+        - "**/*.py"
+        - "**/*.js"
+        - "**/*.jsx"
+        - "**/*.ts"
+        - "**/*.tsx"
+        - "**/*.go"
+        - "**/*.rs"
+        - "**/*.java"
+        - "**/*.kt"
+        - "**/*.rb"
+        - "**/*.php"
+        - "**/*.c"
+        - "**/*.h"
+        - "**/*.cc"
+        - "**/*.cpp"
+        - "**/*.cxx"
+        - "**/*.cs"
+        - "**/*.swift"
+    pattern-regex: >-
+      (?i)(?:\brandom\.(?:random|randint|choice|randrange)\s*\(|\bMath\.random\s*\(|\b(?:math/rand|rand)\.(?:Int|Intn|Float64|Int31|Int63)\s*\(|\b(?:SmallRng|StepRng)\b|\b(?:new\s+)?(?:java\.util\.)?Random\s*\(|\b(?:mt_rand|rand)\s*\(|\bnew\s+Random\s*\(|\bGK(?:RandomSource|LinearCongruentialRandomSource)\b)

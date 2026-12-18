@@ -1,0 +1,29 @@
+rules:
+  - id: python-command-injection
+    languages: [python]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      cwe: "CWE-78: Improper Neutralization of Special Elements used in an OS Command ('OS Command Injection')"
+      references:
+        - https://owasp.org/www-community/attacks/Command_Injection
+      fix: "Untrusted input reaches a shell command. Use a fixed executable with separately validated arguments, and avoid shell=True."
+    message: >
+      Untrusted input reaches a shell command. Use a fixed executable with
+      separately validated arguments, and avoid shell=True.
+    pattern-sources:
+      - pattern-either:
+          - pattern: input(...)
+          - pattern: request.args.get(...)
+          - pattern: request.form.get(...)
+          - pattern: request.values.get(...)
+          - pattern: request.json[...]
+    pattern-sinks:
+      - pattern-either:
+          - pattern: os.system($CMD)
+          - pattern: os.popen($CMD)
+          - pattern: subprocess.$METHOD($CMD, ..., shell=True, ...)
+    pattern-sanitizers:
+      - pattern: shlex.quote(...)

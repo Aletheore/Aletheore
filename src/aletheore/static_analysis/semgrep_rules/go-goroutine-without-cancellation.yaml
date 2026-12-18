@@ -1,0 +1,37 @@
+rules:
+  - id: go-goroutine-without-cancellation
+    languages: [go]
+    severity: INFO
+    metadata:
+      category: correctness
+      confidence: LOW
+      fix: "This goroutine has no visible cancellation or done signal. Ensure it can stop when its owner or request is finished, especially if it can block on channel or network I/O."
+      references:
+        - "https://cwe.mitre.org/data/definitions/772.html"
+    message: >
+      This goroutine has no visible cancellation or done signal. Ensure it can
+      stop when its owner or request is finished, especially if it can block
+      on channel or network I/O.
+    patterns:
+      - pattern: |
+          go func() {
+            ...
+          }()
+      - pattern-not-inside: |
+          go func() {
+            ...
+            select {
+              case <-$CTX.Done():
+                ...
+            }
+            ...
+          }()
+      - pattern-not-inside: |
+          go func() {
+            ...
+            select {
+              case <-$DONE:
+                ...
+            }
+            ...
+          }()

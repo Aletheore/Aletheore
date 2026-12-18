@@ -7,7 +7,7 @@ import tomllib
 import urllib.error
 import urllib.request
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
+from concurrent.futures import TimeoutError as FutureTimeoutError
 from pathlib import Path
 
 from xml.etree import ElementTree
@@ -15,6 +15,8 @@ from xml.etree import ElementTree
 import certifi
 
 from aletheore.user_paths import user_home
+from aletheore.safe_io import read_text_lenient
+from aletheore.network_audit import ContextPropagatingThreadPoolExecutor
 from aletheore.vulnerabilities import (
     _pin_info_fields,
     collect_pins,
@@ -23,6 +25,7 @@ from aletheore.vulnerabilities import (
 PYPI_URL_TEMPLATE = "https://pypi.org/pypi/{name}/{version}/json"
 NPM_URL_TEMPLATE = "https://registry.npmjs.org/{name}/{version}"
 DEFAULT_TIMEOUT_SECONDS = 10
+_MAX_REPO_LICENSE_FILE_BYTES = 2 * 1024 * 1024
 # Each check is one blocking registry HTTP call; a repo with hundreds of
 # pinned dependencies (real case: 441) took 3+ minutes fully serial, enough
 # to blow the hosted worker's per-job timeout on its own. Bounded, not
@@ -208,8 +211,8 @@ def detect_repo_license(repo_path: Path) -> dict:
     pyproject = repo_path / "pyproject.toml"
     if pyproject.exists():
         try:
-            data = tomllib.loads(pyproject.read_text(encoding="utf-8", errors="ignore"))
-        except tomllib.TOMLDecodeError:
+            data = tomllib.loads(read_text_lenient(pyproject, errors="ignore", max_bytes=_MAX_REPO_LICENSE_FILE_BYTES))
+        except (tomllib.TOMLDecodeError, RecursionError):
             data = {}
         license_field = data.get("project", {}).get("license")
         if isinstance(license_field, str):
@@ -226,8 +229,8 @@ def detect_repo_license(repo_path: Path) -> dict:
     package_json = repo_path / "package.json"
     if package_json.exists():
         try:
-            data = json.loads(package_json.read_text(encoding="utf-8", errors="ignore"))
-        except json.JSONDecodeError:
+            data = json.loads(read_text_lenient(package_json, errors="ignore", max_bytes=_MAX_REPO_LICENSE_FILE_BYTES))
+        except (json.JSONDecodeError, RecursionError):
             data = {}
         license_field = data.get("license")
         if isinstance(license_field, str):
@@ -250,8 +253,8 @@ def detect_repo_license(repo_path: Path) -> dict:
     cargo_toml = repo_path / "Cargo.toml"
     if cargo_toml.exists():
         try:
-            data = tomllib.loads(cargo_toml.read_text(encoding="utf-8", errors="ignore"))
-        except tomllib.TOMLDecodeError:
+            data = tomllib.loads(read_text_lenient(cargo_toml, errors="ignore", max_bytes=_MAX_REPO_LICENSE_FILE_BYTES))
+        except (tomllib.TOMLDecodeError, RecursionError):
             data = {}
         license_field = data.get("package", {}).get("license")
         if isinstance(license_field, str):
@@ -263,8 +266,8 @@ def detect_repo_license(repo_path: Path) -> dict:
     composer_json = repo_path / "composer.json"
     if composer_json.exists():
         try:
-            data = json.loads(composer_json.read_text(encoding="utf-8", errors="ignore"))
-        except json.JSONDecodeError:
+            data = json.loads(read_text_lenient(composer_json, errors="ignore", max_bytes=_MAX_REPO_LICENSE_FILE_BYTES))
+        except (json.JSONDecodeError, RecursionError):
             data = {}
         license_field = data.get("license")
         # Composer's schema allows a bare string or a dual/multi-license
@@ -289,7 +292,7 @@ def detect_repo_license(repo_path: Path) -> dict:
             }
 
     for gemspec in sorted(repo_path.glob("*.gemspec")):
-        text = gemspec.read_text(encoding="utf-8", errors="ignore")
+        text = read_text_lenient(gemspec, errors="ignore", max_bytes=_MAX_REPO_LICENSE_FILE_BYTES)
         # Drop full-line Ruby comments before searching - otherwise a
         # commented-out assignment (a stale `# s.license = "GPL-3.0"` left
         # behind from an earlier relicensing, a real thing to find in a
@@ -311,7 +314,7 @@ def detect_repo_license(repo_path: Path) -> dict:
             }
 
     for csproj in sorted(repo_path.rglob("*.csproj")):
-        text = csproj.read_text(encoding="utf-8", errors="ignore")
+        text = read_text_lenient(csproj, errors="ignore", max_bytes=_MAX_REPO_LICENSE_FILE_BYTES)
         match = _CSPROJ_LICENSE_EXPRESSION_RE.search(text)
         if match and match.group(1).strip():
             rel = csproj.relative_to(repo_path).as_posix()
@@ -324,8 +327,8 @@ def detect_repo_license(repo_path: Path) -> dict:
     pom_xml = repo_path / "pom.xml"
     if pom_xml.exists():
         try:
-            root = ElementTree.fromstring(pom_xml.read_text(encoding="utf-8", errors="ignore"))
-        except ElementTree.ParseError:
+            root = ElementTree.fromstring(read_text_lenient(pom_xml, errors="ignore", max_bytes=_MAX_REPO_LICENSE_FILE_BYTES))
+        except (ElementTree.ParseError, RecursionError):
             root = None
         if root is not None:
             # A real, hand-written repo pom.xml doesn't always declare the
@@ -346,7 +349,7 @@ def detect_repo_license(repo_path: Path) -> dict:
     for filename in ("LICENSE", "LICENSE.md", "LICENSE.txt", "LICENSE.rst", "COPYING"):
         candidate = repo_path / filename
         if candidate.exists():
-            text = candidate.read_text(encoding="utf-8", errors="ignore")
+            text = read_text_lenient(candidate, errors="ignore", max_bytes=_MAX_REPO_LICENSE_FILE_BYTES)
             category = _categorize_license_file_text(text)
             if category != "unknown":
                 return {"category": category, "detected_from": f"{filename} text match"}
@@ -686,7 +689,7 @@ def check_dependency_licenses(
     # socket timeout; shutdown(wait=False) below means this function
     # returns promptly rather than blocking on that stray thread to exit.
     cache_lock = threading.Lock()
-    executor = ThreadPoolExecutor(max_workers=LICENSE_CHECK_CONCURRENCY)
+    executor = ContextPropagatingThreadPoolExecutor(max_workers=LICENSE_CHECK_CONCURRENCY)
     try:
         futures = [
             executor.submit(_fetch_one_license_cached, pin, timeout, cache, cache_lock)

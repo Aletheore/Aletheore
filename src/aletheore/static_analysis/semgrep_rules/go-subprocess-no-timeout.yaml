@@ -1,0 +1,14 @@
+rules:
+  - id: go-subprocess-no-timeout
+    languages: [go]
+    severity: INFO
+    metadata:
+      category: reliability
+      confidence: LOW
+      references:
+        - https://pkg.go.dev/os/exec#CommandContext
+      fix: "If arguments or input can be influenced externally, use exec.CommandContext with a finite deadline so command execution cannot wait forever."
+    message: >
+      If arguments or input can be influenced externally, use exec.CommandContext
+      with a finite deadline so command execution cannot wait forever.
+    pattern: exec.Command(...)

@@ -1,0 +1,18 @@
+rules:
+  - id: python-tls-verification-disabled
+    languages: [python]
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: HIGH
+      references:
+        - https://cwe.mitre.org/data/definitions/295.html
+      fix: "TLS certificate verification is disabled. Keep verification enabled and configure the trusted CA bundle when private certificates are needed."
+    message: >
+      TLS certificate verification is disabled. Keep verification enabled and
+      configure the trusted CA bundle when private certificates are needed.
+    pattern-either:
+      - pattern: requests.$METHOD(..., verify=False, ...)
+      - pattern: httpx.$CLIENT(..., verify=False, ...)
+      - pattern: aiohttp.TCPConnector(..., ssl=False, ...)
+      - pattern: $SESSION.verify = False

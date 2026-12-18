@@ -1,0 +1,66 @@
+rules:
+  - id: python-lock-held-across-io
+    languages: [python]
+    severity: INFO
+    metadata:
+      category: "correctness"
+      confidence: "LOW"
+      fix: "Avoid holding a lock during disk, network, or other blocking I/O."
+      references:
+        - "https://cwe.mitre.org/data/definitions/667.html"
+    message: Avoid holding a lock during disk, network, or other blocking I/O.
+    patterns:
+      - pattern-either:
+          - pattern: requests.$METHOD(...)
+          - pattern: open(...)
+          - pattern: await $AWAITABLE
+      - pattern-inside: |
+          with $LOCK:
+            ...
+      - metavariable-regex:
+          metavariable: $LOCK
+          regex: '(?i)(lock|mutex|semaphore|condition|guard)'
+  - id: go-lock-held-across-io
+    languages: [go]
+    severity: INFO
+    metadata:
+      category: "correctness"
+      confidence: "LOW"
+      fix: "Avoid holding a lock during network, disk, or other blocking I/O."
+      references:
+        - "https://cwe.mitre.org/data/definitions/667.html"
+    message: Avoid holding a lock during network, disk, or other blocking I/O.
+    patterns:
+      - pattern-either:
+          - pattern: http.Get(...)
+          - pattern: http.Post(...)
+          - pattern: os.ReadFile(...)
+          - pattern: os.WriteFile(...)
+      - pattern-inside: |
+          $LOCK.Lock()
+          ...
+          defer $LOCK.Unlock()
+          ...
+      - metavariable-regex:
+          metavariable: $LOCK
+          regex: '(?i)(lock|mutex|semaphore|condition|guard|^mu$)'
+  - id: java-lock-held-across-io
+    languages: [java]
+    severity: INFO
+    metadata:
+      category: "correctness"
+      confidence: "LOW"
+      fix: "Avoid holding a lock during disk, network, or other blocking I/O."
+      references:
+        - "https://cwe.mitre.org/data/definitions/667.html"
+    message: Avoid holding a lock during disk, network, or other blocking I/O.
+    patterns:
+      - pattern-either:
+          - pattern: Files.readString(...)
+          - pattern: Files.readAllBytes(...)
+          - pattern: $CLIENT.execute(...)
+          - pattern: $CLIENT.send(...)
+      - pattern-inside: |
+          synchronized ($LOCK) {
+            ...
+          }

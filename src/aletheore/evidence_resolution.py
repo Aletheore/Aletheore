@@ -6,6 +6,9 @@ from typing import Any
 
 from aletheore.git_exec import git_executable
 from aletheore.dead_code import _package_import_names
+from aletheore.safe_io import read_text_lenient
+
+_MAX_CODEOWNERS_BYTES = 1024 * 1024
 
 CONFIDENCE_ORDER = {"unavailable": 0, "weak": 1, "inferred": 2, "exact": 3}
 CANONICAL_FIELDS = (
@@ -282,7 +285,15 @@ def resolve_owner(repo_path: Path, file_path: str) -> dict:
         return empty_resolution("owner")
 
     owners: list[str] | None = None
-    for raw_line in codeowners.read_text(encoding="utf-8", errors="ignore").splitlines():
+    text = read_text_lenient(
+        codeowners,
+        encoding="utf-8",
+        errors="ignore",
+        max_bytes=_MAX_CODEOWNERS_BYTES,
+    )
+    if not text:
+        return empty_resolution("owner")
+    for raw_line in text.splitlines():
         parsed = _parse_codeowners_line(raw_line)
         if parsed is None:
             continue

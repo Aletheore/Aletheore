@@ -1,0 +1,16 @@
+rules:
+  - id: csharp-xml-entity-expansion-enabled
+    languages: [csharp]
+    severity: INFO
+    metadata:
+      category: security
+      confidence: MEDIUM
+      references:
+        - https://cwe.mitre.org/data/definitions/611.html
+      fix: "DtdProcessing.Parse enables DTD entity expansion. Prohibit DTDs and keep XmlResolver null when parsing untrusted documents."
+    message: >
+      DtdProcessing.Parse enables DTD entity expansion. Prohibit DTDs and keep
+      XmlResolver null when parsing untrusted documents.
+    pattern-either:
+      - pattern: $SETTINGS.DtdProcessing = DtdProcessing.Parse
+      - pattern: $SETTINGS.DtdProcessing = System.Xml.DtdProcessing.Parse

@@ -1,0 +1,35 @@
+rules:
+  - id: weak-crypto-ecb
+    languages: [generic]
+    severity: INFO
+    metadata:
+      category: security
+      confidence: MEDIUM
+      references:
+        - https://csrc.nist.gov/pubs/sp/800/38/a/final
+      fix: "Review this ECB cipher use. ECB reveals repeated plaintext blocks; prefer an authenticated mode such as AES-GCM when the protocol permits it."
+    message: >
+      Review this ECB cipher use. ECB reveals repeated plaintext blocks; prefer
+      an authenticated mode such as AES-GCM when the protocol permits it.
+    paths:
+      include:
+        - "**/*.py"
+        - "**/*.js"
+        - "**/*.jsx"
+        - "**/*.ts"
+        - "**/*.tsx"
+        - "**/*.go"
+        - "**/*.rs"
+        - "**/*.java"
+        - "**/*.kt"
+        - "**/*.rb"
+        - "**/*.php"
+        - "**/*.c"
+        - "**/*.h"
+        - "**/*.cc"
+        - "**/*.cpp"
+        - "**/*.cxx"
+        - "**/*.cs"
+        - "**/*.swift"
+    pattern-regex: >-
+      (?i)(?:AES\s*/\s*ECB|AES[-_](?:128|192|256)[-_]ECB|AES\.MODE_ECB|CipherMode\.ECB|MODE_ECB|EVP_aes_(?:128|192|256)_ecb)

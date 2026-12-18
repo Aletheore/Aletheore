@@ -192,6 +192,22 @@ def test_hash_memo_holds_one_entry_per_file(repo):
     assert list(file_cache._hash_memo) == [str(target)]
 
 
+def test_hash_read_is_bounded_and_oversize_is_recorded(repo):
+    from aletheore.safe_io import collect_unreadable, reset_unreadable
+
+    target = repo / "oversized.py"
+    target.write_bytes(b"x" * (file_cache._MAX_HASHED_FILE_BYTES + 17))
+    reset_unreadable()
+
+    assert file_cache._hash_one(target) is None
+    assert collect_unreadable(repo) == [
+        {
+            "path": "oversized.py",
+            "reason": f"file exceeds {file_cache._MAX_HASHED_FILE_BYTES}-byte read limit",
+        }
+    ]
+
+
 def test_hash_memo_is_bounded_and_evicts_oldest_first(repo, monkeypatch):
     # Real bug found via audit of PR #985 (#1004): _hash_memo was a plain,
     # never-cleared dict. The hosted scan-worker checks out every job into a

@@ -1,0 +1,35 @@
+rules:
+  - id: weak-crypto-short-key
+    languages: [generic]
+    severity: INFO
+    metadata:
+      category: security
+      confidence: LOW
+      references:
+        - https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final
+      fix: "Review this short literal used as a cryptographic key. Key strength and required length depend on the algorithm; derive or load keys securely."
+    message: >
+      Review this short literal used as a cryptographic key. Key strength and
+      required length depend on the algorithm; derive or load keys securely.
+    paths:
+      include:
+        - "**/*.py"
+        - "**/*.js"
+        - "**/*.jsx"
+        - "**/*.ts"
+        - "**/*.tsx"
+        - "**/*.go"
+        - "**/*.rs"
+        - "**/*.java"
+        - "**/*.kt"
+        - "**/*.rb"
+        - "**/*.php"
+        - "**/*.c"
+        - "**/*.h"
+        - "**/*.cc"
+        - "**/*.cpp"
+        - "**/*.cxx"
+        - "**/*.cs"
+        - "**/*.swift"
+    pattern-regex: >-
+      (?i)\b(?:aes[_-]?key|encryption[_-]?key|secret[_-]?key|key)\b\s*(?::[^=\r\n]+)?\s*(?::=|=)\s*["'][^"'\r\n]{1,15}["']

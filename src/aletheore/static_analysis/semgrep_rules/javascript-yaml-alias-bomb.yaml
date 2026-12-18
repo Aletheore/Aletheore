@@ -1,0 +1,16 @@
+rules:
+  - id: javascript-yaml-alias-bomb
+    languages: [javascript, typescript]
+    severity: INFO
+    metadata:
+      category: reliability
+      confidence: MEDIUM
+      references:
+        - https://cwe.mitre.org/data/definitions/776.html
+      fix: "This parser disables its alias limit. Keep a finite maximum alias count when loading YAML that may come from outside the application."
+    message: >
+      This parser disables its alias limit. Keep a finite maximum alias count
+      when loading YAML that may come from outside the application.
+    pattern-either:
+      - pattern: 'yaml.load($DATA, { ..., maxAliasCount: -1, ... })'
+      - pattern: 'yaml.load($DATA, { ..., maxAliasCount: 0, ... })'

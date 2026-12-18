@@ -1,0 +1,16 @@
+rules:
+  - id: c-predictable-temp-file
+    languages: [c, cpp]
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: HIGH
+      references:
+        - https://cwe.mitre.org/data/definitions/377.html
+      fix: "Do not use mktemp or tempnam to generate temporary paths. Use a secure API that creates the file atomically with restrictive permissions."
+    message: >
+      Do not use mktemp or tempnam to generate temporary paths. Use a secure
+      API that creates the file atomically with restrictive permissions.
+    pattern-either:
+      - pattern: mktemp(...)
+      - pattern: tempnam(...)

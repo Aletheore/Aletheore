@@ -1,0 +1,30 @@
+rules:
+  - id: cookie-flags-missing-hint
+    languages: [generic]
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: LOW
+      hint: true
+      fix: "Set Secure, HttpOnly and an intentional SameSite policy for session cookies; confirm framework defaults in deployment."
+      references: ["https://owasp.org/www-project-cheat-sheets/cheatsheets/Session_Management_Cheat_Sheet.html", "https://cwe.mitre.org/data/definitions/614.html"]
+    message: A cookie-writing call has no recognizable security flags on this line; review Secure, HttpOnly and SameSite settings.
+    paths:
+      include:
+        - "**/*.py"
+        - "**/*.js"
+        - "**/*.jsx"
+        - "**/*.ts"
+        - "**/*.tsx"
+        - "**/*.go"
+        - "**/*.rs"
+        - "**/*.java"
+        - "**/*.kt"
+        - "**/*.rb"
+        - "**/*.php"
+        - "**/*.c"
+        - "**/*.cpp"
+        - "**/*.cs"
+        - "**/*.swift"
+    pattern-regex: >-
+      (?i)(?:\b(?:set_cookie|setcookie|addcookie|http\.setcookie)\s*\((?![^\n]*(?:httponly|http_only|secure|samesite|same_site))[^\n]*\)|\.cookie\s*\((?![^\n]*(?:httponly|http_only|secure|samesite|same_site))[^\n]*\)|document\.cookie\s*=(?![^\n]*(?:httponly|http_only|secure|samesite|same_site))[^\n]*|\bcookies\s*\[[^]\n]+\]\s*=(?![^\n]*(?:httponly|http_only|secure|samesite|same_site))[^\n]*|\bcookies\.append\s*\((?![^\n]*(?:httponly|http_only|secure|samesite|same_site))[^\n]*\)|set-cookie(?![^\n]*(?:httponly|http_only|secure|samesite|same_site))[^\n]*)

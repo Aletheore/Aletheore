@@ -1,0 +1,3 @@
+<?php
+system("sh -c '" . $_GET["command"] . "'"); // ruleid: command-injection-php-hint
+system("git status"); // ok: command-injection-php-hint

@@ -1,0 +1,16 @@
+rules:
+  - id: ruby-unsafe-deserialization
+    languages: [ruby]
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: HIGH
+      references:
+        - https://cwe.mitre.org/data/definitions/502.html
+      fix: "Marshal can construct attacker-controlled Ruby objects. Do not load untrusted data with Marshal; use a data-only format with validation."
+    message: >
+      Marshal can construct attacker-controlled Ruby objects. Do not load
+      untrusted data with Marshal; use a data-only format with validation.
+    pattern-either:
+      - pattern: Marshal.load(...)
+      - pattern: Marshal.restore(...)

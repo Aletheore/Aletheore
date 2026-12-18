@@ -1,0 +1,36 @@
+rules:
+  - id: sql-select-star
+    languages: [generic]
+    severity: INFO
+    metadata:
+      category: performance
+      confidence: LOW
+      hint: true
+      fix: "This query selects every column. If the caller needs only a subset, project those columns explicitly to reduce data transfer and coupling to the table schema."
+      references:
+        - "https://cwe.mitre.org/data/definitions/400.html"
+    message: >
+      This query selects every column. If the caller needs only a subset,
+      project those columns explicitly to reduce data transfer and coupling
+      to the table schema.
+    paths:
+      include:
+        - "**/*.sql"
+        - "**/*.py"
+        - "**/*.js"
+        - "**/*.jsx"
+        - "**/*.ts"
+        - "**/*.tsx"
+        - "**/*.go"
+        - "**/*.rs"
+        - "**/*.java"
+        - "**/*.kt"
+        - "**/*.rb"
+        - "**/*.php"
+        - "**/*.c"
+        - "**/*.cpp"
+        - "**/*.h"
+        - "**/*.cs"
+        - "**/*.swift"
+    pattern-regex: >-
+      (?i)\bselect\s+\*\s+from\b

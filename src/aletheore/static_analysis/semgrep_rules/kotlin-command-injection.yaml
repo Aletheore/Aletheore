@@ -1,0 +1,23 @@
+rules:
+  - id: kotlin-command-injection
+    languages: [kotlin]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      cwe: "CWE-78: Improper Neutralization of Special Elements used in an OS Command ('OS Command Injection')"
+      references:
+        - https://owasp.org/www-community/attacks/Command_Injection
+      fix: "Untrusted request input reaches a process command. Use a fixed executable and validated arguments instead of composing a command string."
+    message: >
+      Untrusted request input reaches a process command. Use a fixed executable
+      and validated arguments instead of composing a command string.
+    pattern-sources:
+      - pattern-either:
+          - pattern: $REQUEST.getParameter(...)
+          - pattern: call.request.queryParameters[...]
+    pattern-sinks:
+      - pattern-either:
+          - pattern: Runtime.getRuntime().exec($CMD)
+          - pattern: ProcessBuilder($CMD)

@@ -1,0 +1,19 @@
+rules:
+  - id: go-manual-symlink-walk
+    languages: [go]
+    severity: INFO
+    metadata:
+      category: security
+      confidence: LOW
+      references:
+        - https://cwe.mitre.org/data/definitions/706.html
+      fix: "Review this manual symlink traversal for a visited-path set. filepath.Walk and WalkDir do not follow symlinks by default, but Readlink loops can create cycles."
+    message: >
+      Review this manual symlink traversal for a visited-path set. filepath.Walk
+      and WalkDir do not follow symlinks by default, but Readlink loops can create cycles.
+    patterns:
+      - pattern-inside: |
+          for ... {
+            ...
+          }
+      - pattern: os.Readlink($PATH)

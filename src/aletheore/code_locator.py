@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from aletheore.git_exec import git_executable
+from aletheore.safe_io import read_text_or_none
 
 TOP_K = 3
 MAX_IDENTIFIERS = 25
@@ -147,7 +148,9 @@ def locate(
             try:
                 p = repo / rel
                 if p.stat().st_size <= MAX_FILE_BYTES:
-                    texts[rel] = p.read_text(errors="replace")
+                    text = read_text_or_none(p, errors="replace", max_bytes=MAX_FILE_BYTES)
+                    if text is not None:
+                        texts[rel] = text
             except OSError:
                 continue
 
@@ -237,7 +240,10 @@ def render_locate(
             p = Path(repo_path) / c.path
             if p.stat().st_size > MAX_FILE_BYTES:
                 continue
-            text_lines = p.read_text(errors="replace").split("\n")
+            text = read_text_or_none(p, errors="replace", max_bytes=MAX_FILE_BYTES)
+            if text is None:
+                continue
+            text_lines = text.split("\n")
         except OSError:
             continue
         pats = {m: re.compile(rf"\b{re.escape(m)}\b") for m in c.matched}

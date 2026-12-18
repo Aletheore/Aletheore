@@ -39,22 +39,23 @@ def run(repo: Path, *args: str):
     subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
 
 
-def test_evidence_version_is_0_9_0():
-    # Bumped 0.8.1 -> 0.9.0 alongside AIR_JSON_SCHEMA declaring the optional fields added in
-    # the scanner work (cli_version, config_warnings, unreadable_files, ...) - see
-    # docs/AIR-SCHEMA.md's migration rules (any schema change requires a MINOR bump). This
-    # test asserts the exact pin deliberately, so it must move in lockstep with the next
-    # schema change too.
-    assert EVIDENCE_VERSION == "0.9.0"
+def test_evidence_version_is_0_13_0():
+    # 0.13.0 adds optional scan-time network audit data. The minor
+    # bump and schema fingerprint must move together; see docs/AIR-SCHEMA.md.
+    assert EVIDENCE_VERSION == "0.13.0"
 
 
-def test_evidence_from_the_previous_additive_minor_is_still_readable():
-    # 0.9.0 only declared optional keys, so evidence written by 0.8.x loads without a rescan.
+def test_evidence_from_previous_additive_minors_is_still_readable():
+    # 0.13.0 adds only optional keys, so all supported earlier 0.x minors
+    # load without a rescan.
     assert is_evidence_version_compatible("0.8.0") is True
     assert is_evidence_version_compatible("0.8.1") is True
+    assert is_evidence_version_compatible("0.9.0") is True
+    assert is_evidence_version_compatible("0.10.0") is True
+    assert is_evidence_version_compatible("0.11.0") is True
     # Anything older, or from a later minor, is still refused.
     assert is_evidence_version_compatible("0.7.0") is False
-    assert is_evidence_version_compatible("0.10.0") is False
+    assert is_evidence_version_compatible("0.14.0") is False
 
 
 def test_a_0_8_evidence_file_loads_under_the_current_schema(tmp_path):
@@ -1158,6 +1159,9 @@ def test_scan_repository_includes_infrastructure_and_environment_variables(tmp_p
     assert evidence["repository"]["environment_variables"]["declared"] == [
         {"name": "FOO", "source": ".env.example"}
     ]
+    assert evidence["repository"]["environment_variables"]["unused"] == [
+        {"name": "FOO", "source": ".env.example"}
+    ]
 
 
 def test_scan_repository_includes_policy_docs_in_repository_block(tmp_path):
@@ -1596,6 +1600,100 @@ def test_overlapped_and_sequential_scans_give_identical_evidence(tmp_path, monke
         evidence.pop("scanned_at")
     assert overlapped == sequential
     assert overlapped["git"]["available"] is True
+
+
+def test_openapi_contract_hints_are_merged_into_static_analysis(tmp_path, monkeypatch):
+    from aletheore import evidence
+
+    repo = make_repo(tmp_path)
+    (repo / "openapi.json").write_text(
+        '{"openapi":"3.0.0","paths":{"/documented":{"get":{"responses":{}}}}}'
+    )
+    monkeypatch.setattr(evidence, "map_api_endpoints", lambda *args, **kwargs: {
+        "checked": True,
+        "endpoints": [{"method": "GET", "path": "/implemented", "file": "main.py", "line": 1}],
+    })
+    monkeypatch.setattr(evidence, "run_static_analysis", lambda *args, **kwargs: {
+        "checked": True, "tools_run": [], "tools_skipped": [], "findings": [],
+    })
+
+    result = scan_repository(
+        repo, check_vulnerabilities=False, check_licenses=False,
+        check_static_analysis=True, analyze_architecture=False,
+        check_hotspots=False, map_schema=False,
+    )
+
+    static = result["security"]["static_analysis"]
+    assert "openapi_contracts" in static["tools_run"]
+    assert {finding["rule_id"] for finding in static["findings"]} == {
+        "openapi-route-unimplemented", "openapi-route-undocumented"
+    }
+
+
+def test_idor_hints_are_merged_from_mapped_routes(tmp_path, monkeypatch):
+    from aletheore import evidence
+
+    repo = make_repo(tmp_path)
+    (repo / "main.py").write_text(
+        'def detail(request):\n'
+        '    user_id = request.path_params.get("user_id")\n'
+        '    return User.objects.get(pk=user_id)\n'
+    )
+    monkeypatch.setattr(evidence, "map_api_endpoints", lambda *args, **kwargs: {
+        "checked": True,
+        "endpoints": [{
+            "method": "GET", "path": "/users/{user_id}",
+            "file": "main.py", "line": 1, "handler": "detail",
+        }],
+    })
+    monkeypatch.setattr(evidence, "run_static_analysis", lambda *args, **kwargs: {
+        "checked": True, "tools_run": [], "tools_skipped": [], "findings": [],
+    })
+
+    result = scan_repository(
+        repo, check_vulnerabilities=False, check_licenses=False,
+        check_static_analysis=True, analyze_architecture=False,
+        check_hotspots=False, map_schema=False,
+    )
+
+    static = result["security"]["static_analysis"]
+    assert "idor_hints" in static["tools_run"]
+    assert [finding["rule_id"] for finding in static["findings"]] == [
+        "route-parameter-object-lookup-owner-check"
+    ]
+
+
+def test_upload_validation_hints_are_merged_from_mapped_routes(tmp_path, monkeypatch):
+    from aletheore import evidence
+
+    repo = make_repo(tmp_path)
+    (repo / "main.py").write_text(
+        'def upload_file(request):\n'
+        '    uploaded = request.files["file"]\n'
+        '    uploaded.save(destination)\n'
+    )
+    monkeypatch.setattr(evidence, "map_api_endpoints", lambda *args, **kwargs: {
+        "checked": True,
+        "endpoints": [{
+            "method": "POST", "path": "/upload", "file": "main.py",
+            "line": 1, "handler": "upload_file",
+        }],
+    })
+    monkeypatch.setattr(evidence, "run_static_analysis", lambda *args, **kwargs: {
+        "checked": True, "tools_run": [], "tools_skipped": [], "findings": [],
+    })
+
+    result = scan_repository(
+        repo, check_vulnerabilities=False, check_licenses=False,
+        check_static_analysis=True, analyze_architecture=False,
+        check_hotspots=False, map_schema=False,
+    )
+
+    static = result["security"]["static_analysis"]
+    assert "upload_hints" in static["tools_run"]
+    assert [finding["rule_id"] for finding in static["findings"]] == [
+        "upload-storage-validation-review"
+    ]
 
 
 def test_a_background_stage_error_surfaces_from_the_scan(tmp_path, monkeypatch):

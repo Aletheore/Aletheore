@@ -1,4 +1,164 @@
-from scan_worker.semantic_checks import find_semantic_regressions
+import pytest
+
+from aletheore.scanner.graph import LANGUAGE_BY_EXTENSION
+from scan_worker.semantic_checks import build_semantic_review_hints, find_semantic_regressions
+
+
+_M7_PARSER_FIXTURES = {
+    ".py": (
+        "def parse_json(data):\n    if len(data) > 1024: raise ValueError()\n    return json.loads(data)\n"
+        "def parse_yaml(data):\n    return yaml.safe_load(data)\n"
+    ),
+    ".js": (
+        "function parseJson(data) {\n if (data.length > 1024) throw new Error();\n return JSON.parse(data);\n}\n"
+        "function parseYaml(data) { return yaml.load(data); }\n"
+    ),
+    ".ts": (
+        "function parseJson(data: string) {\n if (data.length > 1024) throw new Error();\n return JSON.parse(data);\n}\n"
+        "function parseYaml(data: string) { return yaml.load(data); }\n"
+    ),
+    ".go": (
+        "func parseJson(data []byte) {\n if len(data) > 1024 { panic(\"large\") }\n json.Unmarshal(data, &value)\n}\n"
+        "func parseYaml(data []byte) { yaml.Unmarshal(data, &value) }\n"
+    ),
+    ".rs": (
+        "fn parse_json(data: &str) {\n if data.len() > 1024 { panic!(\"large\"); }\n serde_json::from_str(data);\n}\n"
+        "fn parse_yaml(data: &str) { serde_yaml::from_str(data); }\n"
+    ),
+    ".java": (
+        "class Parser { Object parseJson(String data) {\n if (data.length() > 1024) throw new RuntimeException();\n return mapper.readTree(data);\n }\n"
+        "Object parseYaml(String data) { return mapper.readTree(data); } }\n"
+    ),
+    ".kt": (
+        "fun parseJson(data: String) {\n if (data.length > 1024) throw Exception()\n json.readTree(data)\n}\n"
+        "fun parseYaml(data: String) { yaml.readTree(data) }\n"
+    ),
+    ".rb": (
+        "def parse_json(data)\n raise 'large' if data.length > 1024\n JSON.parse(data)\nend\n"
+        "def parse_yaml(data)\n YAML.load(data)\nend\n"
+    ),
+    ".php": (
+        "<?php\nfunction parse_json($data) {\n if (strlen($data) > 1024) { throw new Exception(); }\n return json_decode($data);\n}\n"
+        "function parse_yaml($data) { return yaml_parse($data); }\n"
+    ),
+    ".c": (
+        "void parse_json(char *data) {\n if (strlen(data) > 1024) return;\n consume_json(data);\n}\n"
+        "void parse_yaml(char *data) { consume_yaml(data); }\n"
+    ),
+    ".cpp": (
+        "void parse_json(char *data) {\n if (strlen(data) > 1024) return;\n consume_json(data);\n}\n"
+        "void parse_yaml(char *data) { consume_yaml(data); }\n"
+    ),
+    ".cs": (
+        "class Parser { object ParseJson(string data) {\n if (data.Length > 1024) throw new Exception();\n return Json.Parse(data);\n }\n"
+        "object ParseYaml(string data) { return Yaml.Parse(data); } }\n"
+    ),
+    ".swift": (
+        "func parseJson(_ data: String) {\n if data.count > 1024 { return }\n JSONDecoder().decode(Data.self, from: Data())\n}\n"
+        "func parseYaml(_ data: String) { YAMLDecoder().decode(Data.self, from: Data()) }\n"
+    ),
+}
+
+
+@pytest.mark.parametrize("extension,source", sorted(_M7_PARSER_FIXTURES.items()))
+def test_m7_parser_cap_disagreement_is_a_prompt_hint_for_every_source_language(extension, source):
+    filename = "parser-family" + extension
+    diff = f"--- {filename} ---\n@@ -2 +2 @@\n-old guard\n+ if len(data) > 1024: guard\n"
+    hints = build_semantic_review_hints(diff, {filename: source})
+    assert filename in hints
+    assert "M7:" in hints[filename]
+    # Snippets are JSON records: newlines in hostile source stay escaped data.
+    assert "\\n" in hints[filename]
+    assert "parse_json" in hints[filename] or "parseJson" in hints[filename] or "ParseJson" in hints[filename]
+
+
+_M5_FUNCTION_FIXTURES = {
+    ".py": "def first(items):\n result=[]\n for item in items:\n  result.append(transform(item))\n return result\ndef second(values):\n output=[]\n for value in values:\n  output.append(transform(value))\n return output\n",
+    ".js": "function first(items) { const result=[]; for (const item of items) { result.push(transform(item)); } return result; }\nfunction second(values) { const output=[]; for (const value of values) { output.push(transform(value)); } return output; }\n",
+    ".ts": "function first(items: number[]) { const result: number[]=[]; for (const item of items) { result.push(transform(item)); } return result; }\nfunction second(values: number[]) { const output: number[]=[]; for (const value of values) { output.push(transform(value)); } return output; }\n",
+    ".go": "func first(items []int) []int { result := []int{}; for _, item := range items { result = append(result, transform(item)) }; return result }\nfunc second(values []int) []int { output := []int{}; for _, value := range values { output = append(output, transform(value)) }; return output }\n",
+    ".rs": "fn first(items: &[i32]) -> Vec<i32> { let mut result = Vec::new(); for item in items { result.push(transform(item)); } result }\nfn second(values: &[i32]) -> Vec<i32> { let mut output = Vec::new(); for value in values { output.push(transform(value)); } output }\n",
+    ".java": "class C { List<Integer> first(List<Integer> items) { List<Integer> result = new ArrayList<>(); for (Integer item : items) { result.add(transform(item)); } return result; }\n List<Integer> second(List<Integer> values) { List<Integer> output = new ArrayList<>(); for (Integer value : values) { output.add(transform(value)); } return output; } }\n",
+    ".kt": "fun first(items: List<Int>): List<Int> { val result = mutableListOf<Int>(); for (item in items) { result.add(transform(item)) }; return result }\nfun second(values: List<Int>): List<Int> { val output = mutableListOf<Int>(); for (value in values) { output.add(transform(value)) }; return output }\n",
+    ".rb": "def first(items)\n result = []\n items.each do |item|\n result << transform(item)\n end\n result\nend\ndef second(values)\n output = []\n values.each do |value|\n output << transform(value)\n end\n output\nend\n",
+    ".php": "<?php function first($items) { $result=[]; foreach ($items as $item) { $result[] = transform($item); } return $result; }\n function second($values) { $output=[]; foreach ($values as $value) { $output[] = transform($value); } return $output; }\n",
+    ".c": "int first(int *items, int n) { int result=0; for (int i=0; i<n; i++) { result += transform(items[i]); } return result; }\nint second(int *values, int n) { int output=0; for (int i=0; i<n; i++) { output += transform(values[i]); } return output; }\n",
+    ".cpp": "int first(std::vector<int> items) { int result=0; for (auto item : items) { result += transform(item); } return result; }\nint second(std::vector<int> values) { int output=0; for (auto value : values) { output += transform(value); } return output; }\n",
+    ".cs": "class C { int First(List<int> items) { int result=0; foreach (var item in items) { result += Transform(item); } return result; }\n int Second(List<int> values) { int output=0; foreach (var value in values) { output += Transform(value); } return output; } }\n",
+    ".swift": "func first(_ items: [Int]) -> [Int] { var result: [Int] = []; for item in items { result.append(transform(item)) }; return result }\nfunc second(_ values: [Int]) -> [Int] { var output: [Int] = []; for value in values { output.append(transform(value)) }; return output }\n",
+}
+
+_M1_FUNCTION_FIXTURES = {
+    ".py": "def changed(values):\n return values.intersection(other)\n",
+    ".js": "function changed(values) { return values.intersection(other); }\n",
+    ".ts": "function changed(values: Set<number>) { return values.intersection(other); }\n",
+    ".go": "func changed(values Set) { return values.Intersection(other) }\n",
+    ".rs": "fn changed(values: Set) { values.intersection(&other); }\n",
+    ".java": "class C { Set changed(Set values) { return values.intersection(other); } }\n",
+    ".kt": "fun changed(values: Set<Int>) = values.intersection(other)\n",
+    ".rb": "def changed(values)\n values.intersection(other)\nend\n",
+    ".php": "<?php function changed($values) { return $values->intersection($other); }\n",
+    ".c": "void changed(Set values) { values.intersection(other); }\n",
+    ".cpp": "void changed(Set values) { values.intersection(other); }\n",
+    ".cs": "class C { Set Changed(Set values) { return values.intersection(other); } }\n",
+    ".swift": "func changed(_ values: Set<Int>) { values.intersection(other) }\n",
+}
+
+
+@pytest.mark.parametrize("extension,source", sorted(_M1_FUNCTION_FIXTURES.items()))
+def test_m1_intersection_lead_is_available_for_every_source_language(extension, source):
+    filename = "changed" + extension
+    diff = f"--- {filename} ---\n@@ -1 +1 @@\n-old\n+new\n"
+    hints = build_semantic_review_hints(diff, {filename: source})
+    assert "M1:" in hints[filename]
+
+
+@pytest.mark.parametrize(
+    "source,rule_id",
+    [
+        ("def changed(values):\n    return values[1:].index(values[0])\n", "M2"),
+        ("def changed(value):\n    part = resolve(value)\n    if part is None: return base\n    return part\n", "M3"),
+        ("def changed(value):\n    if flag: return os.path.normpath(value)\n    else: return value\n", "M4"),
+        ("def changed(value: float | None):\n    return f'{value:.3f}'\n", "M6"),
+    ],
+)
+def test_remaining_semantic_leads_are_advisory(source, rule_id):
+    filename = "changed.py"
+    diff = f"--- {filename} ---\n@@ -1 +1 @@\n-old\n+new\n"
+    hints = build_semantic_review_hints(diff, {filename: source})
+    assert rule_id in hints[filename]
+
+
+@pytest.mark.parametrize("extension,source", sorted(_M5_FUNCTION_FIXTURES.items()))
+def test_m5_similar_unchanged_function_is_a_prompt_hint_for_every_source_language(extension, source):
+    filename = "siblings" + extension
+    diff = f"--- {filename} ---\n@@ -1 +1 @@\n-old function\n+new function\n"
+    hints = build_semantic_review_hints(diff, {filename: source})
+    assert filename in hints
+    assert "M5:" in hints[filename]
+    assert "source_data" in hints[filename]
+
+
+def test_semantic_review_hints_skip_oversized_sources_and_bound_file_count(monkeypatch):
+    import scan_worker.semantic_checks as checks
+
+    filename = "parser.py"
+    diff = f"--- {filename} ---\n@@ -1 +1 @@\n-old\n+new\n"
+    monkeypatch.setattr(checks, "_MAX_REVIEW_HINT_SOURCE_BYTES", 16)
+    assert build_semantic_review_hints(diff, {filename: "x" * 17}) == {}
+
+    monkeypatch.setattr(checks, "_MAX_REVIEW_HINT_SOURCE_BYTES", 512_000)
+    monkeypatch.setattr(checks, "_MAX_REVIEW_HINT_FILES", 1)
+    sources = {
+        "ignored.py": _M5_FUNCTION_FIXTURES[".py"],
+        "siblings.py": _M5_FUNCTION_FIXTURES[".py"],
+    }
+    assert build_semantic_review_hints(diff.replace(filename, "siblings.py"), sources) == {}
+
+    monkeypatch.setattr(checks, "_MAX_REVIEW_HINT_TOTAL_SOURCE_BYTES", 16)
+    assert build_semantic_review_hints(
+        diff.replace(filename, "siblings.py"), {"first.py": "x" * 8, "siblings.py": _M5_FUNCTION_FIXTURES[".py"]}
+    ) == {}
 
 
 def test_java_empty_catch_inline_braces_is_flagged():

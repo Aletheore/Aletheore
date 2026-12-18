@@ -1,0 +1,28 @@
+rules:
+  - id: unbounded-request-stream-read
+    languages: [generic]
+    severity: INFO
+    metadata:
+      category: security
+      confidence: LOW
+      references:
+        - https://owasp.org/www-community/vulnerabilities/Unrestricted_File_Upload
+      fix: "Review this request or stream read for a byte or item limit. Reading the entire untrusted body into memory can exhaust the process under large input."
+    message: >
+      Review this request or stream read for a byte or item limit. Reading the
+      entire untrusted body into memory can exhaust the process under large input.
+    paths:
+      include:
+        - "**/*.py"
+        - "**/*.js"
+        - "**/*.jsx"
+        - "**/*.ts"
+        - "**/*.tsx"
+        - "**/*.mjs"
+        - "**/*.cjs"
+        - "**/*.mts"
+        - "**/*.cts"
+        - "**/*.go"
+        - "**/*.java"
+    pattern-regex: >-
+      (?i)(?:\b(?:io|ioutil)\.ReadAll\s*\(\s*[A-Za-z_]\w*\.Body\s*\)|\b(?:request|req|body|requestBody|request_body)\.body\.read\s*\(\s*\)|\b(?:request|req|body|requestBody|request_body)\.read\s*\(\s*\)|\b(?:request|req|httpRequest)\.getInputStream\s*\(\s*\)\s*\.readAllBytes\s*\(\s*\))

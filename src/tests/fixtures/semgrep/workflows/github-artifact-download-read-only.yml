@@ -1,0 +1,10 @@
+name: Inspect output
+on: workflow_run
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: report
+      - run: cat artifact/report.txt

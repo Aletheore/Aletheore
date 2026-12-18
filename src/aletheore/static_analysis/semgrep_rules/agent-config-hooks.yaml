@@ -1,0 +1,19 @@
+rules:
+  - id: agent-config-hooks
+    languages: [generic]
+    severity: INFO
+    metadata:
+      category: security
+      confidence: MEDIUM
+      references:
+        - https://code.claude.com/docs/en/hooks
+      fix: "Review this agent hook configuration. Hooks can run repository-provided commands automatically during tool calls or session startup."
+    message: >
+      Review this agent hook configuration. Hooks can run repository-provided
+      commands automatically during tool calls or session startup.
+    paths:
+      include:
+        - "**/.claude/settings*.json"
+        - "**/.cursor/**"
+        - "**/.codex/**"
+    pattern-regex: '(?i)"hooks"\s*:'

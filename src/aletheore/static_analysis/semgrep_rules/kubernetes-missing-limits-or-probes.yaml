@@ -1,0 +1,45 @@
+rules:
+  - id: kubernetes-container-missing-resource-limits
+    languages: [generic]
+    severity: INFO
+    metadata:
+      category: security
+      confidence: LOW
+      fix: "This Kubernetes workload declares containers but no resource limits were found in the manifest. Review CPU and memory limits for every container."
+      references:
+        - "https://cwe.mitre.org/data/definitions/400.html"
+    message: >
+      This Kubernetes workload declares containers but no resource limits were
+      found in the manifest. Review CPU and memory limits for every container.
+    paths:
+      include:
+        - "**/k8s/*.yml"
+        - "**/k8s/*.yaml"
+        - "**/kubernetes/*.yml"
+        - "**/kubernetes/*.yaml"
+        - "**/manifests/*.yml"
+        - "**/manifests/*.yaml"
+    pattern-regex: >-
+      (?is)^(?=[\s\S]*\bkind\s*:\s*(?:Pod|Deployment|StatefulSet|DaemonSet|Job|CronJob)\b)(?=[\s\S]*\bcontainers\s*:)(?![\s\S]*\blimits\s*:)[\s\S]*
+  - id: kubernetes-container-missing-health-probe
+    languages: [generic]
+    severity: INFO
+    metadata:
+      category: security
+      confidence: LOW
+      fix: "This Kubernetes workload declares containers but no liveness or readiness probe was found in the manifest. Review whether health checks are needed."
+      references:
+        - "https://cwe.mitre.org/data/definitions/693.html"
+    message: >
+      This Kubernetes workload declares containers but no liveness or readiness
+      probe was found in the manifest. Review whether health checks are needed.
+    paths:
+      include:
+        - "**/k8s/*.yml"
+        - "**/k8s/*.yaml"
+        - "**/kubernetes/*.yml"
+        - "**/kubernetes/*.yaml"
+        - "**/manifests/*.yml"
+        - "**/manifests/*.yaml"
+    pattern-regex: >-
+      (?is)^(?=[\s\S]*\bkind\s*:\s*(?:Pod|Deployment|StatefulSet|DaemonSet|Job|CronJob)\b)(?=[\s\S]*\bcontainers\s*:)(?![\s\S]*\b(?:livenessProbe|readinessProbe|startupProbe)\s*:)[\s\S]*

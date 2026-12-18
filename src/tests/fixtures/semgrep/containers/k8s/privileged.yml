@@ -1,0 +1,8 @@
+apiVersion: v1
+kind: Pod
+spec:
+  containers:
+    - name: app
+      securityContext:
+        # ruleid-next-line: container-host-access-enabled
+        privileged: true

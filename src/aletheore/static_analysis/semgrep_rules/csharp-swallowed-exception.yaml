@@ -1,0 +1,18 @@
+rules:
+  - id: csharp-swallowed-exception
+    languages: [csharp]
+    severity: INFO
+    metadata:
+      category: correctness
+      confidence: MEDIUM
+      references:
+        - https://cwe.mitre.org/data/definitions/390.html
+      fix: "This catch block discards the failure. Handle the expected error, add context, or rethrow it so callers can respond correctly."
+    message: >
+      This catch block discards the failure. Handle the expected error, add
+      context, or rethrow it so callers can respond correctly.
+    pattern-either:
+      - pattern: |
+          try { ... } catch ($TYPE $ERR) { }
+      - pattern: |
+          try { ... } catch { }

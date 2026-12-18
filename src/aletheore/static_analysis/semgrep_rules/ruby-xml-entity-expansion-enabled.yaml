@@ -1,0 +1,16 @@
+rules:
+  - id: ruby-xml-entity-expansion-enabled
+    languages: [ruby]
+    severity: INFO
+    metadata:
+      category: security
+      confidence: MEDIUM
+      references:
+        - https://cwe.mitre.org/data/definitions/611.html
+      fix: "These Nokogiri parse options enable DTD loading or entity substitution. Do not enable them for untrusted XML."
+    message: >
+      These Nokogiri parse options enable DTD loading or entity substitution.
+      Do not enable them for untrusted XML.
+    pattern-either:
+      - pattern: Nokogiri::XML::ParseOptions::NOENT
+      - pattern: Nokogiri::XML::ParseOptions::DTDLOAD

@@ -1,0 +1,34 @@
+rules:
+  - id: trojan-source-control-character
+    languages: [generic]
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: HIGH
+      references:
+        - https://cwe.mitre.org/data/definitions/451.html
+      fix: "Remove hidden bidirectional or zero-width control characters from this source line. They can make the displayed code differ from its actual order."
+    message: >
+      Remove hidden bidirectional or zero-width control characters from this
+      source line. They can make the displayed code differ from its actual order.
+    paths:
+      include:
+        - "**/*.py"
+        - "**/*.js"
+        - "**/*.jsx"
+        - "**/*.ts"
+        - "**/*.tsx"
+        - "**/*.go"
+        - "**/*.rs"
+        - "**/*.java"
+        - "**/*.kt"
+        - "**/*.rb"
+        - "**/*.php"
+        - "**/*.c"
+        - "**/*.h"
+        - "**/*.cc"
+        - "**/*.cpp"
+        - "**/*.cxx"
+        - "**/*.cs"
+        - "**/*.swift"
+    pattern-regex: '[\x{200B}-\x{200F}\x{202A}-\x{202E}\x{2060}-\x{206F}\x{FEFF}]'

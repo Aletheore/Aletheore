@@ -1,0 +1,7 @@
+name: Maintenance
+on: schedule
+jobs:
+  cleanup:
+    runs-on: self-hosted
+    steps:
+      - run: ./cleanup.sh

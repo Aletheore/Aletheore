@@ -1,0 +1,153 @@
+from aletheore.scanner.graph import LANGUAGE_BY_EXTENSION
+from aletheore.static_analysis.webhook_signature_scanner import check_webhook_signatures
+from aletheore.static_analysis.webhook_signature_scanner import check_route_auth_siblings
+from aletheore.static_analysis.idor_scanner import check_idor_hints
+
+
+_HANDLERS = [
+    ("python", ".py", 'def handle():\n if not hmac.compare_digest(signature, expected):\n  raise ValueError()\n'),
+    ("javascript", ".js", 'function handle() { const signature = req.signature; crypto.timingSafeEqual(signature, expected); }'),
+    ("typescript", ".ts", 'function handle() { const signature = req.signature; crypto.timingSafeEqual(signature, expected); }'),
+    ("go", ".go", 'func handle() { signature := request.Signature; hmac.Equal(signature, expected) }'),
+    ("rust", ".rs", 'fn handle() { let signature = request.signature; verify_signature(signature, expected); }'),
+    ("java", ".java", 'class H {\n void handle() { String signature = request.signature; MessageDigest.isEqual(signature, expected); }\n}'),
+    ("kotlin", ".kt", 'fun handle() { val signature = request.signature; MessageDigest.isEqual(signature, expected) }'),
+    ("ruby", ".rb", 'def handle\n signature = request.signature\n ActiveSupport::SecurityUtils.secure_compare(signature, expected)\nend\n'),
+    ("php", ".php", '<?php\nfunction handle() { $signature = $request->signature; hash_equals($expected, $signature); }'),
+    ("c", ".c", 'void handle() { const char *signature = get_signature(); CRYPTO_memcmp(signature, expected, size); }'),
+    ("cpp", ".cpp", 'void handle() { auto signature = get_signature(); CRYPTO_memcmp(signature, expected, size); }'),
+    ("csharp", ".cs", 'class H {\n void Handle() { var signature = request.Signature; CryptographicOperations.FixedTimeEquals(signature, expected); }\n}'),
+    ("swift", ".swift", 'func handle() { let signature = request.signature; HMAC<SHA256>.isValidSignature(signature, for: data, using: key) }'),
+]
+
+
+def test_recognizes_webhook_signature_verification_for_every_supported_language(tmp_path):
+    supported = {language for language, _grammar in LANGUAGE_BY_EXTENSION.values()}
+    assert {language for language, _extension, _source in _HANDLERS} == supported
+    endpoints = []
+    for language, extension, source in _HANDLERS:
+        assert language in supported
+        path = f"handler{extension}"
+        (tmp_path / path).write_text(source)
+        endpoints.append({
+            "method": "POST", "path": "/webhooks/events", "file": path,
+            "line": 1, "handler": "Handle" if language == "csharp" else "handle",
+        })
+    result = check_webhook_signatures(tmp_path, endpoints)
+
+    assert result["findings"] == []
+    assert result["tools_skipped"] == []
+
+
+def test_flags_webhook_handler_without_signature_verification(tmp_path):
+    (tmp_path / "routes.py").write_text('def webhook():\n return {"ok": True}\n')
+
+    result = check_webhook_signatures(tmp_path, [{
+        "method": "POST", "path": "/webhooks/provider", "file": "routes.py",
+        "line": 1, "handler": "webhook",
+    }])
+
+    assert [finding["rule_id"] for finding in result["findings"]] == [
+        "webhook-handler-signature-check-missing"
+    ]
+
+
+def test_reports_unisolatable_webhook_handler_as_partial_coverage(tmp_path):
+    (tmp_path / "routes.py").write_text('app.post("/webhooks/x", inline_handler)\n')
+
+    result = check_webhook_signatures(tmp_path, [{
+        "method": "POST", "path": "/webhooks/x", "file": "routes.py",
+        "line": 1, "handler": "<inline handler>",
+    }])
+
+    assert result["findings"] == []
+    assert "could not be isolated" in result["tools_skipped"][0]
+
+
+_AUTH_SIBLINGS = [
+    ("python", ".py", 'def secure():\n authenticate(request)\ndef open_route():\n pass\n', "secure", "open_route"),
+    ("javascript", ".js", 'function secure(){ authenticate(req); }\nfunction openRoute(){}\n', "secure", "openRoute"),
+    ("typescript", ".ts", 'function secure(){ authenticate(req); }\nfunction openRoute(){}\n', "secure", "openRoute"),
+    ("go", ".go", 'func secure(){ authenticate(request) }\nfunc openRoute(){}\n', "secure", "openRoute"),
+    ("rust", ".rs", 'fn secure(){ authenticate(request); }\nfn open_route(){}\n', "secure", "open_route"),
+    ("java", ".java", 'class R {\n void secure(){ authenticate(request); }\n void openRoute(){}\n}', "secure", "openRoute"),
+    ("kotlin", ".kt", 'fun secure(){ authenticate(request) }\nfun openRoute(){}\n', "secure", "openRoute"),
+    ("ruby", ".rb", 'def secure\n authenticate(request)\nend\ndef open_route\nend\n', "secure", "open_route"),
+    ("php", ".php", '<?php\nfunction secure(){ authenticate($request); }\nfunction open_route(){}\n', "secure", "open_route"),
+    ("c", ".c", 'void secure(){ authenticate(request); }\nvoid open_route(){}\n', "secure", "open_route"),
+    ("cpp", ".cpp", 'void secure(){ authenticate(request); }\nvoid open_route(){}\n', "secure", "open_route"),
+    ("csharp", ".cs", 'class R {\n void Secure(){ authenticate(request); }\n void OpenRoute(){}\n}', "Secure", "OpenRoute"),
+    ("swift", ".swift", 'func secure(){ authenticate(request) }\nfunc open_route(){}\n', "secure", "open_route"),
+]
+
+
+def test_auth_sibling_comparison_covers_every_supported_language(tmp_path):
+    supported = {language for language, _grammar in LANGUAGE_BY_EXTENSION.values()}
+    assert {language for language, *_rest in _AUTH_SIBLINGS} == supported
+    for language, extension, source, secure_handler, open_handler in _AUTH_SIBLINGS:
+        path = f"routes{extension}"
+        (tmp_path / path).write_text(source)
+        result = check_route_auth_siblings(tmp_path, [
+            {"method": "GET", "path": "/admin/secure", "file": path, "line": 100,
+             "framework": "test", "handler": secure_handler},
+            {"method": "GET", "path": "/admin/open", "file": path, "line": 100,
+             "framework": "test", "handler": open_handler},
+        ])
+        assert [finding["rule_id"] for finding in result["findings"]] == [
+            "route-auth-missing-where-siblings-protect"
+        ], language
+        assert result["tools_skipped"] == [], language
+
+
+_IDOR_HANDLERS = [
+    ("python", ".py", 'def get_user(request):\n user_id = request.path_params.get("user_id")\n user = User.objects.get(pk=user_id)\n return user\n', "get_user"),
+    ("javascript", ".js", 'function getUser(req) { const userId = req.params.user_id; return users.findById(userId); }', "getUser"),
+    ("typescript", ".ts", 'function getUser(req: Request) { const userId = req.params.user_id; return users.findById(userId); }', "getUser"),
+    ("go", ".go", 'func getUser(w http.ResponseWriter, request *http.Request) { userID := request.PathValue("user_id"); db.First(&user, userID) }', "getUser"),
+    ("rust", ".rs", 'fn get_user(path: Path<UserPath>) { let user_id = path.user_id; repository.find_by_id(user_id); }', "get_user"),
+    ("java", ".java", 'class R {\n public Object getUser(Request request) { String userId = request.getParameter("user_id"); return repository.findById(userId); }\n}', "getUser"),
+    ("kotlin", ".kt", 'fun getUser(request: Request): User { val userId = request.getParameter("user_id"); return repository.findById(userId) }', "getUser"),
+    ("ruby", ".rb", 'def get_user\n user_id = params[:user_id]\n User.find(user_id)\nend\n', "get_user"),
+    ("php", ".php", '<?php\nfunction getUser() { $userId = $_GET["user_id"]; return User::find($userId); }', "getUser"),
+    ("c", ".c", 'void getUser() { const char *user_id = request_path_parameter("user_id"); lookup_user_by_id(user_id); }', "getUser"),
+    ("cpp", ".cpp", 'void getUser() { auto userId = request.path_parameter("user_id"); repository.findById(userId); }', "getUser"),
+    ("csharp", ".cs", 'class R {\n public object GetUser() { var userId = Request.RouteValues["user_id"]; return repository.FindById(userId); }\n}', "GetUser"),
+    ("swift", ".swift", 'func getUser(req: Request) { let userId = req.parameters.get("user_id"); repository.findById(userId) }', "getUser"),
+]
+
+
+def test_idor_route_lookup_hints_cover_every_supported_language(tmp_path):
+    supported = {language for language, _grammar in LANGUAGE_BY_EXTENSION.values()}
+    assert {language for language, *_rest in _IDOR_HANDLERS} == supported
+    endpoints = []
+    for language, extension, source, handler in _IDOR_HANDLERS:
+        path = f"routes{extension}"
+        (tmp_path / path).write_text(source)
+        endpoints.append({
+            "method": "GET", "path": "/users/{user_id}", "file": path,
+            "line": 1, "handler": handler,
+        })
+
+    result = check_idor_hints(tmp_path, endpoints)
+
+    assert len(result["findings"]) == len(supported)
+    assert {finding["rule_id"] for finding in result["findings"]} == {
+        "route-parameter-object-lookup-owner-check"
+    }
+    assert all("cannot determine whether an owner check exists" in f["message"] for f in result["findings"])
+    assert result["tools_skipped"] == []
+
+
+def test_idor_hint_ignores_static_lookups_and_reports_unisolatable_handlers(tmp_path):
+    (tmp_path / "routes.py").write_text(
+        "def static_user():\n    return User.objects.get(pk=1)\n"
+        "app.get('/users/<user_id>', inline_handler)\n"
+    )
+
+    result = check_idor_hints(tmp_path, [
+        {"method": "GET", "path": "/users", "file": "routes.py", "line": 1, "handler": "static_user"},
+        {"method": "GET", "path": "/users/{user_id}", "file": "routes.py", "line": 3, "handler": "<inline handler>"},
+    ])
+
+    assert result["findings"] == []
+    assert any("could not be isolated" in reason for reason in result["tools_skipped"])

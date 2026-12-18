@@ -1,0 +1,36 @@
+rules:
+  - id: test-network-or-clock-dependency
+    languages: [generic]
+    severity: INFO
+    metadata:
+      category: correctness
+      confidence: LOW
+      references:
+        - https://martinfowler.com/articles/nonDeterminism.html
+      fix: "This test appears to use real network access or wall-clock timing. Inject a fake client or clock so the test stays deterministic and offline."
+    message: >
+      This test appears to use real network access or wall-clock timing. Inject
+      a fake client or clock so the test stays deterministic and offline.
+    paths:
+      include:
+        - "**/test_*.py"
+        - "**/test_*.js"
+        - "**/test_*.jsx"
+        - "**/test_*.ts"
+        - "**/test_*.tsx"
+        - "**/test_*.go"
+        - "**/*_test.go"
+        - "**/test_*.rs"
+        - "**/test_*.java"
+        - "**/test_*.kt"
+        - "**/test_*.rb"
+        - "**/test_*.php"
+        - "**/test_*.c"
+        - "**/test_*.h"
+        - "**/test_*.cc"
+        - "**/test_*.cpp"
+        - "**/test_*.cxx"
+        - "**/test_*.cs"
+        - "**/test_*.swift"
+    pattern-regex: >-
+      (?i)(?:\b(?:requests|httpx|urllib\.request|Net::HTTP)\.(?:get|post|put|delete)\s*\(|\bfetch\s*\(|\baxios\.(?:get|post|put|delete)\s*\(|\bhttp\.(?:Get|Post|Do)|\breqwest::get\s*\(|\bURLSession\.shared\.data\s*\(|\btime\.sleep\s*\(|(?<![\w.>:-])(?:sleep|usleep)\s*\(|\b(?:Thread\.sleep|std::this_thread::sleep_for)\s*\(|\bDate\.now\s*\(\)|\bSystem\.currentTimeMillis\s*\(\)|\bdatetime\.now\s*\(\))

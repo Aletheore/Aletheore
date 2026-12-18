@@ -187,7 +187,7 @@ git.hotspots[]                      - {path, churn_count, co_change_partners[]: 
 security.secrets                    - {scanned_files, findings[], history_scanned_commits, history_findings[]}
 security.dependency_vulnerabilities - {checked, reason, findings[]: {ecosystem, package, installed_version, advisory_id, summary, severity}}
 security.dependency_licenses        - {checked, reason, repo_license: {category, detected_from}, findings[]: {ecosystem, package, installed_version, license, category}}
-security.static_analysis            - {checked, tools_run[], tools_skipped[]: {tool, reason}, findings[]: {tool, rule_id, severity, type, path, line, message}}
+security.static_analysis            - {checked, tools_run[], tools_skipped[]: {tool, reason}, findings[]: {tool, rule_id, severity, type, path, line, message, fix?, references?, hint?}; hint=true means advisory and unconfirmed}
 architecture.clusters[]             - {id, modules[], internal_edges}
 architecture.cross_cluster_edges
 architecture.layer_violations       - {convention_detected, layers[], violations[]}

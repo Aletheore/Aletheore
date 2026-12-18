@@ -1,4 +1,5 @@
 import os
+import re
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
@@ -29,6 +30,7 @@ CADENCE_WEEKS_RETURNED = 52
 # repo is likely too large for the memory available" apart
 # from "something else went wrong" without parsing stderr text.
 GIT_ANALYSIS_RESOURCE_EXIT_CODE = 2
+_BUGFIX_SUBJECT = re.compile(r"\b(?:bug(?:s|fix)?|fix(?:ed|es|ing)?|hotfix(?:es)?|patch(?:ed|es)?|regression|CVE-\d{4}-\d+|GHSA-[0-9a-z-]+)\b", re.IGNORECASE)
 
 
 class GitAnalysisError(RuntimeError):
@@ -383,6 +385,13 @@ def _file_size(repo_path: Path, path: str) -> int:
         return 0
 
 
+def _bugfix_history(churn: FileChurnTotal) -> tuple[int, bool]:
+    """Return bug-related recent commit count and whether its capped sample is incomplete."""
+    recent = churn.recent_commits
+    count = sum(bool(_BUGFIX_SUBJECT.search(commit.subject)) for commit in recent)
+    return count, len(recent) < churn.churn_count
+
+
 def _live_files_and_risk(
     snapshot: GraphSnapshot, repo_path: Path | None
 ) -> tuple[dict[str, FileChurnTotal], dict[str, float]]:
@@ -399,7 +408,13 @@ def _live_files_and_risk(
 def _high_risk_summary(snapshot: GraphSnapshot, repo_path: Path | None) -> list[dict]:
     live, risk = _live_files_and_risk(snapshot, repo_path)
     flagged = [
-        {"path": path, "risk_score": score, "churn_count": live[path].churn_count}
+        {
+            "path": path,
+            "risk_score": score,
+            "churn_count": live[path].churn_count,
+            "recent_bugfix_commit_count": _bugfix_history(live[path])[0],
+            "bugfix_history_truncated": _bugfix_history(live[path])[1],
+        }
         for path, score in risk.items()
         if score >= HIGH_RISK_THRESHOLD
     ]
@@ -452,6 +467,8 @@ def _hotspots_summary(
                 ],
                 "dependents_count": dependents_by_path.get(path, 0),
                 "last_commit_at": last_commit_at.isoformat() if last_commit_at else None,
+                "recent_bugfix_commit_count": _bugfix_history(churn)[0],
+                "bugfix_history_truncated": _bugfix_history(churn)[1],
             }
         )
     return sorted(

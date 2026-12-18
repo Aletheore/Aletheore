@@ -1,0 +1,36 @@
+rules:
+  - id: developer-absolute-path
+    languages: [generic]
+    severity: INFO
+    metadata:
+      category: portability
+      confidence: HIGH
+      references:
+        - https://wiki.sei.cmu.edu/confluence/display/c/ENV02-C.+Do+not+use+hard-coded+path+names
+      fix: "Replace this developer-specific absolute path with a relative path, environment variable, or user-configured location so the code works on other machines."
+    message: >
+      Replace this developer-specific absolute path with a relative path,
+      environment variable, or user-configured location so the code works on
+      other machines.
+    paths:
+      include:
+        - "**/*.py"
+        - "**/*.js"
+        - "**/*.jsx"
+        - "**/*.ts"
+        - "**/*.tsx"
+        - "**/*.go"
+        - "**/*.rs"
+        - "**/*.java"
+        - "**/*.kt"
+        - "**/*.rb"
+        - "**/*.php"
+        - "**/*.c"
+        - "**/*.h"
+        - "**/*.cc"
+        - "**/*.cpp"
+        - "**/*.cxx"
+        - "**/*.cs"
+        - "**/*.swift"
+    pattern-regex: >-
+      (?i)(?:/Users/[A-Za-z0-9._-]+/|/home/[A-Za-z0-9._-]+/|[A-Z]:\\+Users\\+[A-Za-z0-9._-]+\\+)

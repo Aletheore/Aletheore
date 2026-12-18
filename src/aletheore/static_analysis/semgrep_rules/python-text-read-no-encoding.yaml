@@ -1,0 +1,21 @@
+rules:
+  - id: python-text-read-no-encoding
+    languages: [python]
+    severity: INFO
+    metadata:
+      category: portability
+      confidence: MEDIUM
+      references:
+        - https://docs.python.org/3/library/io.html#text-encoding
+      fix: "Pass encoding=\"utf-8\" when opening text files. The platform default varies and can make repository scans behave differently across hosts."
+    message: >
+      Pass encoding="utf-8" when opening text files. The platform default
+      varies and can make repository scans behave differently across hosts.
+    patterns:
+      - pattern-either:
+          - pattern: open($PATH)
+          - pattern: open($PATH, "r")
+          - pattern: open($PATH, mode="r")
+          - pattern: $PATH.read_text()
+      - pattern-not: open(..., encoding=..., ...)
+      - pattern-not: $PATH.read_text(..., encoding=..., ...)

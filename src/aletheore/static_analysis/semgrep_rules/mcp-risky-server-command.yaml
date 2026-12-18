@@ -1,0 +1,20 @@
+rules:
+  - id: mcp-risky-server-command
+    languages: [generic]
+    severity: INFO
+    metadata:
+      category: security
+      confidence: MEDIUM
+      references:
+        - https://modelcontextprotocol.io/docs/tools/inspector
+      fix: "Review this MCP server command. Shell interpreters and unpinned npx packages can execute code at startup; pin the package and narrow its filesystem, network, and environment access."
+    message: >
+      Review this MCP server command. Shell interpreters and unpinned npx
+      packages can execute code at startup; pin the package and narrow its
+      filesystem, network, and environment access.
+    paths:
+      include:
+        - "**/mcp.json"
+        - "**/.mcp.json"
+        - "**/claude_desktop_config.json"
+    pattern-regex: '(?i)"command"\s*:\s*"(?:sh|bash|zsh|npx)"'

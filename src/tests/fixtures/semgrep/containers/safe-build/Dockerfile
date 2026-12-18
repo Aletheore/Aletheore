@@ -1,0 +1,2 @@
+FROM alpine@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+COPY config.example.toml /app/config.example.toml

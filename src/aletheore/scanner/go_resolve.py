@@ -125,16 +125,28 @@ def analyse_file(source: bytes) -> tuple[str, set[str], set[str], set[str]]:
     return package, declared, uses, local
 
 
+_MAX_GO_TYPE_DESC_DEPTH = 128
+_MAX_GO_EXPR_DESC_DEPTH = 128
+
+
 def _base_type_name(source: bytes, node: Node | None) -> str | None:
     """`T`, `*T`, `T[int]`, `*T[int]` -> "T"; a type from another package (`pkg.T`) -> "pkg.T" (never matches a local type)."""
-    while node is not None and node.type in ("pointer_type", "parenthesized_type"):
-        inner = [c for c in node.children if c.is_named]
-        node = inner[0] if inner else None
+    depth = 0
+    while node is not None:
+        if depth >= _MAX_GO_TYPE_DESC_DEPTH:
+            return None
+        if node.type == "generic_type":
+            node = node.child_by_field_name("type")
+            depth += 1
+            continue
+        if node.type in ("pointer_type", "parenthesized_type"):
+            inner = [c for c in node.children if c.is_named]
+            node = inner[0] if inner else None
+            depth += 1
+            continue
+        break
     if node is None:
         return None
-    if node.type == "generic_type":
-        base = node.child_by_field_name("type")
-        return _base_type_name(source, base)
     if node.type == "type_identifier":
         return _text(source, node)
     if node.type == "qualified_type":
@@ -229,17 +241,19 @@ def analyse_members(source: bytes) -> tuple:
         name = _base_type_name(source, node)
         return ("T", name) if name else None
 
-    def expr_desc(node: Node | None) -> tuple | None:
+    def expr_desc(node: Node | None, depth: int = 0) -> tuple | None:
         if node is None:
+            return None
+        if depth >= _MAX_GO_EXPR_DESC_DEPTH:
             return None
         t = node.type
         if t == "identifier":
             return var_desc.get(_text(source, node))
         if t == "parenthesized_expression":
             inner = [c for c in node.children if c.is_named]
-            return expr_desc(inner[0]) if inner else None
+            return expr_desc(inner[0], depth + 1) if inner else None
         if t == "unary_expression" and node.children and node.children[0].type in ("&", "*"):
-            return expr_desc(node.children[-1])
+            return expr_desc(node.children[-1], depth + 1)
         if t == "composite_literal":
             return type_desc(node.child_by_field_name("type"))
         if t == "call_expression":
@@ -253,7 +267,7 @@ def analyse_members(source: bytes) -> tuple:
                     return type_desc(named[0]) if len(named) == 1 else None
                 return ("call", _text(source, fn))
             if fn.type == "selector_expression":
-                inner = expr_desc(fn.child_by_field_name("operand"))
+                inner = expr_desc(fn.child_by_field_name("operand"), depth + 1)
                 field = fn.child_by_field_name("field")
                 if inner is not None and field is not None:
                     return ("mcall", inner, _text(source, field))
@@ -394,6 +408,12 @@ _COMMON_MEMBERS = frozenset(
 
 def _owners(peers: dict, predicate) -> list[str]:
     owners = [n for n, v in peers.items() if predicate(v)]
+    return _choose_owners(peers, owners)
+
+
+def _choose_owners(peers: dict, owners) -> list[str]:
+    """Apply Go build-tag alternative rules to an already indexed owner set."""
+    owners = [n for n in owners if n in peers]
     plain = [o for o in owners if not peers[o][4]]
     if len(owners) == 1:
         return owners
@@ -413,9 +433,15 @@ def _member_targets(me_name: str, me: tuple, peers: dict, mode: str) -> set[str]
     func_ret: dict[str, set[str]] = {}
     method_ret: dict[tuple[str, str], set[str]] = {}
     embedded_in: dict[str, set[str]] = {}
-    for v in peers.values():
+    typed_member_owners: dict[tuple[str, str], set[str]] = {}
+    named_member_owners: dict[str, set[str]] = {}
+    for filename, v in peers.items():
         package_level.update(v[1])
         if len(v[5]) >= 8:
+            for name in v[5][0]:
+                named_member_owners.setdefault(name, set()).add(filename)
+            for key in v[5][1]:
+                typed_member_owners.setdefault(key, set()).add(filename)
             for f, r in v[5][5]:
                 func_ret.setdefault(f, set()).add(r)
             for k, r in v[5][6]:
@@ -453,7 +479,7 @@ def _member_targets(me_name: str, me: tuple, peers: dict, mode: str) -> set[str]
                 for _depth in range(4):
                     found: set[str] = set()
                     for candidate in level:
-                        found.update(_owners(peers, lambda v, k=(candidate, name): k in v[5][1]))
+                        found.update(_choose_owners(peers, typed_member_owners.get((candidate, name), ())))
                     if found:
                         out.update(o for o in found if o != me_name)
                         break
@@ -467,7 +493,7 @@ def _member_targets(me_name: str, me: tuple, peers: dict, mode: str) -> set[str]
     for name in candidates:
         if name in _COMMON_MEMBERS or name in package_level or name in decl_names:
             continue
-        out.update(o for o in _owners(peers, lambda v, n=name: n in v[5][0]) if o != me_name)
+        out.update(o for o in _choose_owners(peers, named_member_owners.get(name, ())) if o != me_name)
     return out
 
 

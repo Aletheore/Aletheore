@@ -1,0 +1,16 @@
+rules:
+  - id: python-uncapped-parent-walk
+    languages: [python]
+    severity: INFO
+    metadata:
+      category: performance
+      confidence: LOW
+      references:
+        - https://cwe.mitre.org/data/definitions/835.html
+      fix: "This loop follows parent pointers without a hop bound. Add a maximum depth or cycle guard when the parent chain can be malformed or hostile."
+    message: >
+      This loop follows parent pointers without a hop bound. Add a maximum
+      depth or cycle guard when the parent chain can be malformed or hostile.
+    pattern: |
+      while $NODE is not None:
+          $NODE = $NODE.parent

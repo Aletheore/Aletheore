@@ -1,0 +1,25 @@
+rules:
+  - id: tooling-dotfile-override
+    languages: [generic]
+    severity: INFO
+    metadata:
+      category: security
+      confidence: MEDIUM
+      references:
+        - https://docs.npmjs.com/cli/v10/using-npm/config
+        - https://doc.rust-lang.org/cargo/reference/config.html
+      fix: "Review this repository-level tooling override. Package indexes, plugins, runners, and action environments can change which code executes or where dependencies are fetched from."
+    message: >
+      Review this repository-level tooling override. Package indexes, plugins,
+      runners, and action environments can change which code executes or where
+      dependencies are fetched from.
+    paths:
+      include:
+        - "**/.npmrc"
+        - "**/.yarnrc"
+        - "**/.yarnrc.yml"
+        - "**/pip.conf"
+        - "**/.pip/pip.conf"
+        - "**/.cargo/config.toml"
+        - "**/.bazelrc"
+    pattern-regex: '(?im)^\s*(?:plugins\s*:|(?:npmRegistryServer|npmScopes|npmRegistries|registry|script-shell|node-options|index-url|extra-index-url|runner)\s*[:=]|registry\s+["\x27]?https?://|(?:common|build|run|test)\s+--action_env(?:=|\s|$))'

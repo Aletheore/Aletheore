@@ -90,7 +90,7 @@ def _custom_rule_ids() -> set[str]:
     ids: set[str] = set()
     for yaml_file in _CUSTOM_RULES_DIR.glob("*.yaml"):
         try:
-            data = yaml.safe_load(yaml_file.read_text())
+            data = yaml.safe_load(yaml_file.read_text(encoding="utf-8"))
         except (yaml.YAMLError, OSError):
             continue
         for rule in (data or {}).get("rules", []):
@@ -220,16 +220,49 @@ def check_semgrep(repo_path: Path, timeout: int | None = None) -> dict:
         # just that finding.
         extra = item.get("extra") or {}
         severity = extra.get("severity", "INFO")
-        category = (extra.get("metadata") or {}).get("category", "")
-        findings.append(
-            {
-                "tool": "semgrep",
-                "rule_id": _clean_rule_id(item.get("check_id", ""), custom_rule_ids),
-                "severity": _SEVERITY_MAP.get(severity, "minor"),
-                "type": _CATEGORY_TYPE_MAP.get(category, "bug"),
-                "path": _relative_path(item.get("path", ""), repo_path),
-                "line": (item.get("start") or {}).get("line", 0),
-                "message": (extra.get("message") or "").strip(),
-            }
+        metadata = extra.get("metadata") or {}
+        category = metadata.get("category", "")
+        normalized_rule_id = _clean_rule_id(item.get("check_id", ""), custom_rule_ids)
+        finding = {
+            "tool": "semgrep",
+            "rule_id": normalized_rule_id,
+            "severity": _SEVERITY_MAP.get(severity, "minor"),
+            "type": _CATEGORY_TYPE_MAP.get(category, "bug"),
+            "path": _relative_path(item.get("path", ""), repo_path),
+            "line": (item.get("start") or {}).get("line", 0),
+            "message": (extra.get("message") or "").strip(),
+        }
+        # Custom rules carry concise, reviewable fix guidance and a bug-class
+        # reference in metadata. Keep these structured for downstream clients
+        # (AIR/MCP/PR annotations) instead of making consumers scrape prose.
+        fix = metadata.get("fix")
+        if isinstance(fix, str) and fix.strip():
+            finding["fix"] = fix.strip()
+        references = metadata.get("references")
+        if isinstance(references, str):
+            references = [references]
+        if isinstance(references, list):
+            normalized_references = [
+                reference.strip()
+                for reference in references
+                if isinstance(reference, str) and reference.strip().startswith(("https://", "http://"))
+            ]
+            if normalized_references:
+                finding["references"] = normalized_references
+        # The backlog's promotion gate requires a reviewed sample of at least
+        # 50 public-repository hits with >=80% precision. Unmeasured rules
+        # remain available in the detailed view as review hints until that
+        # evidence is recorded in the rule metadata. Registry rules keep their
+        # upstream behavior; this conservative gate applies only to our rules.
+        precision = metadata.get("precision_validation") or {}
+        precision_samples = precision.get("sample_size", 0) if isinstance(precision, dict) else 0
+        precision_rate = precision.get("precision", 0) if isinstance(precision, dict) else 0
+        precision_validated = (
+            normalized_rule_id not in custom_rule_ids
+            or (type(precision_samples) is int and precision_samples >= 50
+                and type(precision_rate) in (int, float) and precision_rate >= 0.8)
         )
+        if metadata.get("hint") is True or not precision_validated:
+            finding["hint"] = True
+        findings.append(finding)
     return {"checked": True, "reason": None, "findings": filter_findings(findings, repo_path)}

@@ -1,0 +1,29 @@
+name: Hostile repository corpus
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  hostile-repository-corpus:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+
+      - name: Install
+        working-directory: src
+        run: pip install -e ".[dev]"
+
+      - name: Scan hostile repository corpus with time and memory limits
+        working-directory: src
+        run: ALETHEORE_RUN_HOSTILE_REPOSITORY_CORPUS=1 pytest -q tests/test_hostile_repository_corpus.py

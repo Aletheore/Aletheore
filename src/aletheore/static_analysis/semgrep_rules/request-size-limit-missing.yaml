@@ -1,0 +1,24 @@
+rules:
+  - id: request-size-limit-not-obvious
+    languages: [generic]
+    severity: INFO
+    metadata:
+      category: security
+      confidence: LOW
+      hint: true
+      fix: "This file configures or creates a web server, but no request-body or upload-size limit is visible in the same file. Confirm a size limit is enforced in middleware or server configuration."
+      references:
+        - "https://cwe.mitre.org/data/definitions/400.html"
+    message: >
+      This file configures or creates a web server, but no request-body or
+      upload-size limit is visible in the same file. Confirm a size limit is
+      enforced in middleware or server configuration.
+    paths:
+      include:
+        - "**/*.py"
+        - "**/*.js"
+        - "**/*.ts"
+        - "**/*.go"
+        - "**/*.java"
+    pattern-regex: >-
+      (?is)^(?=[\s\S]*(?:express\.json\s*\(|bodyParser\.(?:json|urlencoded)\s*\(|Flask\s*\(|FastAPI\s*\(|@SpringBootApplication|MultipartConfig|http\.Server\s*\{))(?![\s\S]*(?:MAX_CONTENT_LENGTH|MaxBytesReader|bodyLimit|bodyParser\.json\s*\([^)]*limit|express\.json\s*\([^)]*limit|max-file-size|max-request-size|maxRequestSize|RequestSizeLimit))[\s\S]*

@@ -80,6 +80,8 @@ import re
 import threading
 from pathlib import Path
 
+from aletheore.safe_io import read_text_lenient
+
 import sqlglot
 from sqlglot import expressions as exp
 from sqlglot.errors import TokenError
@@ -143,10 +145,12 @@ _JS_CLIENT_TO_DIALECT = {
 
 
 def _dialect_from_config_file(path: Path, filename: str) -> str | None:
-    try:
-        text = path.read_text(encoding="utf-8", errors="ignore")
-    except OSError:
-        return None
+    text = read_text_lenient(
+        path,
+        encoding="utf-8",
+        errors="ignore",
+        max_bytes=_MAX_MIGRATION_BYTES,
+    )
 
     if filename == "schema.prisma":
         match = re.search(r'datasource\s+\w+\s*\{[^}]*?provider\s*=\s*"(\w+)"', text, re.DOTALL)
@@ -1143,7 +1147,12 @@ def extract_schema(repo_path: Path, migration_directories: list[str]) -> dict:
                     {"file": rel_path, "line": 1, "statement": "file exceeds 2 MiB, not parsed"}
                 )
                 continue
-            text = path.read_text(encoding="utf-8", errors="replace")
+            text = read_text_lenient(
+                path,
+                encoding="utf-8",
+                errors="replace",
+                max_bytes=_MAX_MIGRATION_BYTES,
+            )
         except OSError:
             continue
 

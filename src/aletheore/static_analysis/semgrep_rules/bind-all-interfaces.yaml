@@ -1,0 +1,34 @@
+rules:
+  - id: bind-all-interfaces
+    languages: [generic]
+    severity: INFO
+    metadata:
+      category: security
+      confidence: LOW
+      fix: "Review this wildcard network bind. Binding to every interface can expose a service beyond the local machine; use loopback when local access is intended."
+      references:
+        - "https://cwe.mitre.org/data/definitions/668.html"
+    message: >
+      Review this wildcard network bind. Binding to every interface can expose
+      a service beyond the local machine; use loopback when local access is intended.
+    paths:
+      include:
+        - "**/*.py"
+        - "**/*.js"
+        - "**/*.jsx"
+        - "**/*.ts"
+        - "**/*.tsx"
+        - "**/*.go"
+        - "**/*.rs"
+        - "**/*.java"
+        - "**/*.kt"
+        - "**/*.rb"
+        - "**/*.php"
+        - "**/*.c"
+        - "**/*.h"
+        - "**/*.cc"
+        - "**/*.cpp"
+        - "**/*.cxx"
+        - "**/*.cs"
+        - "**/*.swift"
+    pattern-regex: '(?:\b0\.0\.0\.0(?::\d+)?\b|\bINADDR_ANY\b|\bIPAddress\.Any\b)'

@@ -85,7 +85,17 @@ _STATIC_ANALYSIS_FINDING = _obj(
         "path": _STR,
         "line": _INT,
         "message": _STR,
-    }
+        # Semgrep custom rules may provide actionable remediation and
+        # classification metadata. Optional to preserve the normalized shape
+        # from scanners that do not publish these fields.
+        "fix": _STR,
+        "references": _arr(_STR),
+        # Low-precision deterministic patterns remain available in detailed
+        # evidence while downstream review surfaces can keep them out of
+        # blocking/inline findings.
+        "hint": _BOOL,
+    },
+    required=["tool", "rule_id", "severity", "type", "path", "line", "message"],
 )
 
 # Same "only what consumers read" discipline as the findings arrays above.
@@ -146,6 +156,19 @@ _DEPENDENCY_CHECK_OPTIONAL = {
     "manifest_dirs": _ANY_LIST,
     "unreadable_manifest_dirs": _ANY_LIST,
 }
+_NETWORK_ACCESS_AUDIT = _with_optional(_obj(
+    {
+        "checked": _BOOL,
+        "scope": _STR,
+        "configured_services": _ANY_LIST,
+        "expected_domains": _ANY_LIST,
+        "attempts": _ANY_LIST,
+        "unplanned_dns_lookups": _ANY_LIST,
+        "external_processes": _ANY_LIST,
+        "dropped_attempts": _INT,
+        "dropped_processes": _INT,
+    }
+), "expected_domains", "unplanned_dns_lookups")
 _LANGUAGE = _obj({"name": _STR, "file_count": _INT, "loc": _INT})
 _OWNERSHIP = _obj({"email": _STR, "commit_count": _INT, "percent": _NUM})
 _BRANCH = _obj({"name": _STR, "type": _STR})
@@ -218,7 +241,15 @@ AIR_JSON_SCHEMA: dict = {
                         "helm_charts": _ANY_LIST,
                     }
                 ),
-                "environment_variables": _obj({"declared": _ANY_LIST}),
+                "environment_variables": _obj(
+                    {
+                        "declared": _ANY_LIST,
+                        "used": _ANY_LIST,
+                        "undeclared": _ANY_LIST,
+                        "unused": _ANY_LIST,
+                    },
+                    required=["declared"],
+                ),
                 "modules": _arr(_MODULE),
                 "dependency_graph": _obj({"nodes": _ANY_LIST, "edges": _ANY_LIST}),
                 "unparseable_files": _ANY_LIST,
@@ -297,7 +328,14 @@ AIR_JSON_SCHEMA: dict = {
                         "findings": _arr(_STATIC_ANALYSIS_FINDING),
                     }
                 ),
-            }
+                "network_access_audit": _NETWORK_ACCESS_AUDIT,
+            },
+            required=[
+                "secrets",
+                "dependency_vulnerabilities",
+                "dependency_licenses",
+                "static_analysis",
+            ],
         ),
         "architecture": _obj(
             {

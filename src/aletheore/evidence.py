@@ -7,6 +7,7 @@ import threading
 import time
 import warnings
 from collections.abc import Callable
+from contextvars import copy_context
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -27,6 +28,7 @@ from aletheore.git_intel.analyzer import (
 from aletheore.licenses import check_dependency_licenses
 from aletheore.model_associations import rails_model_association_edges
 from aletheore.manifests import clear_manifest_cache
+from aletheore.network_audit import with_network_audit
 from aletheore.repo_config import load_repo_config, load_repo_config_warnings
 from aletheore.safe_io import collect_unreadable, reset_unreadable
 from aletheore.schema_map import extract_schema, skipped_schema
@@ -51,18 +53,32 @@ from aletheore.secrets import (
     load_secrets_baseline,
 )
 from aletheore.static_analysis import check_static_analysis as run_static_analysis
+from aletheore.static_analysis.openapi_contract_scanner import check_openapi_contracts
+from aletheore.static_analysis.idor_scanner import check_idor_hints
+from aletheore.static_analysis.upload_scanner import check_upload_handling
+from aletheore.static_analysis.webhook_signature_scanner import (
+    check_route_auth_siblings,
+    check_webhook_signatures,
+)
 from aletheore.toon_encoding import ToonEncodingError, to_toon
 from aletheore.vulnerabilities import check_vulnerabilities as check_dependency_vulnerabilities
 
-EVIDENCE_VERSION = "0.9.0"
+EVIDENCE_VERSION = "0.13.0"
 
 # Earlier (major, minor) versions this build still reads, keyed by its own (major, minor).
 # A minor goes here only when the bump added optional keys and nothing else: 0.9.0 declared
 # cli_version, config_warnings, repository.unreadable_files, the extra monorepo and
-# dependency-check fields and git.reason, all optional, and every reader treats a missing
-# one as "not recorded". Anything that removes or retypes a key must not be listed.
+# dependency-check fields and git.reason, 0.10.0 declared environment-variable evidence,
+# 0.11.0 declares optional static-analysis fix/reference fields, and 0.12.0
+# declares optional static-analysis hint classification. 0.13.0 adds the
+# optional scan-time network access audit. Anything that removes or retypes
+# a key must not be listed.
 _READABLE_EARLIER_MINORS: dict[tuple[int, int], frozenset[tuple[int, int]]] = {
     (0, 9): frozenset({(0, 8)}),
+    (0, 10): frozenset({(0, 8), (0, 9)}),
+    (0, 11): frozenset({(0, 8), (0, 9), (0, 10)}),
+    (0, 12): frozenset({(0, 8), (0, 9), (0, 10), (0, 11)}),
+    (0, 13): frozenset({(0, 8), (0, 9), (0, 10), (0, 11), (0, 12)}),
 }
 
 
@@ -532,7 +548,13 @@ class _Overlap:
             except BaseException as exc:  # noqa: BLE001 - re-raised in result()
                 box["error"] = exc
 
-        thread = threading.Thread(target=run, name=f"aletheore-scan-{name}", daemon=True)
+        context = copy_context()
+        thread = threading.Thread(
+            target=context.run,
+            args=(run,),
+            name=f"aletheore-scan-{name}",
+            daemon=True,
+        )
         thread.start()
         self._jobs[name] = (thread, box)
 
@@ -547,6 +569,7 @@ class _Overlap:
         return box["value"]
 
 
+@with_network_audit
 def scan_repository(
     repo_path: Path,
     check_vulnerabilities: bool = True,
@@ -558,6 +581,7 @@ def scan_repository(
     run_bearer: bool = False,
     run_joern: bool = False,
     sonarqube_host_url: str | None = None,
+    run_language_tools: bool = False,
     # Named to avoid shadowing the build_clusters/compute_hotspots imports
     # this function calls - a same-named bool parameter would silently
     # replace the function reference inside this function's own body.
@@ -706,6 +730,7 @@ def scan_repository(
             repo_path,
             run_bearer=run_bearer,
             run_joern=run_joern,
+            run_language_tools=run_language_tools,
             sonarqube_host_url=sonarqube_host_url,
         )
 
@@ -860,8 +885,91 @@ def scan_repository(
             static_analysis_data = overlap.result("static_analysis")
         else:
             static_analysis_data = run_static_analysis(
-                repo_path, run_bearer=run_bearer, run_joern=run_joern, sonarqube_host_url=sonarqube_host_url
+                repo_path, run_bearer=run_bearer, run_joern=run_joern,
+                run_language_tools=run_language_tools, sonarqube_host_url=sonarqube_host_url
             )
+        if map_endpoints and static_analysis_data.get("checked"):
+            try:
+                contract_result = check_openapi_contracts(repo_path, api_endpoints_data["endpoints"])
+                static_analysis_data.setdefault("tools_run", []).append("openapi_contracts")
+                static_analysis_data.setdefault("tools_skipped", []).extend(
+                    {"tool": "openapi_contracts", "reason": reason}
+                    for reason in contract_result.get("tools_skipped", [])
+                )
+                from aletheore.static_analysis import _add_content_fingerprints
+
+                static_analysis_data.setdefault("findings", []).extend(
+                    _add_content_fingerprints(contract_result.get("findings", []), repo_path)
+                )
+                try:
+                    webhook_result = check_webhook_signatures(
+                        repo_path, api_endpoints_data["endpoints"]
+                    )
+                    static_analysis_data.setdefault("tools_run", []).append("webhook_signature_hints")
+                    static_analysis_data.setdefault("tools_skipped", []).extend(
+                        {"tool": "webhook_signature_hints", "reason": reason}
+                        for reason in webhook_result.get("tools_skipped", [])
+                    )
+                    static_analysis_data.setdefault("findings", []).extend(
+                        _add_content_fingerprints(webhook_result.get("findings", []), repo_path)
+                    )
+                except Exception as exc:  # noqa: BLE001 - route hints cannot abort a scan
+                    static_analysis_data.setdefault("tools_skipped", []).append({
+                        "tool": "webhook_signature_hints",
+                        "reason": f"scanner raised an unexpected error: {type(exc).__name__}: {exc}",
+                    })
+                try:
+                    auth_result = check_route_auth_siblings(
+                        repo_path, api_endpoints_data["endpoints"]
+                    )
+                    static_analysis_data.setdefault("tools_run", []).append("route_authorization_hints")
+                    static_analysis_data.setdefault("tools_skipped", []).extend(
+                        {"tool": "route_authorization_hints", "reason": reason}
+                        for reason in auth_result.get("tools_skipped", [])
+                    )
+                    static_analysis_data.setdefault("findings", []).extend(
+                        _add_content_fingerprints(auth_result.get("findings", []), repo_path)
+                    )
+                except Exception as exc:  # noqa: BLE001 - route hints cannot abort a scan
+                    static_analysis_data.setdefault("tools_skipped", []).append({
+                        "tool": "route_authorization_hints",
+                        "reason": f"scanner raised an unexpected error: {type(exc).__name__}: {exc}",
+                    })
+                try:
+                    idor_result = check_idor_hints(repo_path, api_endpoints_data["endpoints"])
+                    static_analysis_data.setdefault("tools_run", []).append("idor_hints")
+                    static_analysis_data.setdefault("tools_skipped", []).extend(
+                        {"tool": "idor_hints", "reason": reason}
+                        for reason in idor_result.get("tools_skipped", [])
+                    )
+                    static_analysis_data.setdefault("findings", []).extend(
+                        _add_content_fingerprints(idor_result.get("findings", []), repo_path)
+                    )
+                except Exception as exc:  # noqa: BLE001 - route hints cannot abort a scan
+                    static_analysis_data.setdefault("tools_skipped", []).append({
+                        "tool": "idor_hints",
+                        "reason": f"scanner raised an unexpected error: {type(exc).__name__}: {exc}",
+                    })
+                try:
+                    upload_result = check_upload_handling(repo_path, api_endpoints_data["endpoints"])
+                    static_analysis_data.setdefault("tools_run", []).append("upload_hints")
+                    static_analysis_data.setdefault("tools_skipped", []).extend(
+                        {"tool": "upload_hints", "reason": reason}
+                        for reason in upload_result.get("tools_skipped", [])
+                    )
+                    static_analysis_data.setdefault("findings", []).extend(
+                        _add_content_fingerprints(upload_result.get("findings", []), repo_path)
+                    )
+                except Exception as exc:  # noqa: BLE001 - route hints cannot abort a scan
+                    static_analysis_data.setdefault("tools_skipped", []).append({
+                        "tool": "upload_hints",
+                        "reason": f"scanner raised an unexpected error: {type(exc).__name__}: {exc}",
+                    })
+            except Exception as exc:  # noqa: BLE001 - optional evidence must not abort scans
+                static_analysis_data.setdefault("tools_skipped", []).append({
+                    "tool": "openapi_contracts",
+                    "reason": f"scanner raised an unexpected error: {type(exc).__name__}: {exc}",
+                })
     else:
         static_analysis_data = {
             "checked": False,

@@ -15,6 +15,11 @@ def _secret_suffix(finding: dict) -> str:
     return ""
 
 
+def _inline_code(value: object) -> str:
+    text = str(value).replace("\r", " ").replace("\n", " ")
+    return "`" + text.replace("`", "\\`") + "`"
+
+
 def _bullets(title: str, entries: dict, formatter) -> list[str]:
     new = entries.get("new", [])
     resolved = entries.get("resolved", [])
@@ -203,6 +208,33 @@ def format_diff_comment(diff: dict, file_overview: str = "", change_diagram: str
         diff.get("layer_violations", {}),
         lambda f: f"`{f.get('from')}` -> `{f.get('to')}`: {f.get('reason')}",
     )
+
+    route_impact = diff.get("removed_route_callers")
+    if isinstance(route_impact, dict):
+        body.append("**Removed API route callers**")
+        if not route_impact.get("checked"):
+            body.append("- Caller matching could not run.")
+        else:
+            findings = route_impact.get("findings", [])
+            if findings:
+                for finding in findings[:100]:
+                    route = f"{finding.get('endpoint_method')} {finding.get('endpoint_path')}"
+                    caller = f"{finding.get('client_method')} {finding.get('client_path')}"
+                    scope = "cross-service client" if finding.get("cross_service") else "same-service client"
+                    location = f"{finding.get('file')}:{finding.get('line')}"
+                    body.append(
+                        f"- Removed route contract {_inline_code(route)} may have a {scope} reference in "
+                        f"{_inline_code(finding.get('client_service'))} at "
+                        f"{_inline_code(location)} "
+                        f"({_inline_code(caller)})."
+                    )
+                if len(findings) > 100:
+                    body.append(f"- {len(findings) - 100} additional caller(s) omitted from this comment.")
+            else:
+                body.append("- No exact literal callers in another detected service were found.")
+        for reason in route_impact.get("tools_skipped", []):
+            body.append(f"- Caller matching was partial: {reason}")
+        body.append("")
 
     deltas = diff.get("aggregate_deltas", {})
     if any(deltas.get(k, 0) for k in ("module_count", "dependency_graph_edge_count", "total_commits")):

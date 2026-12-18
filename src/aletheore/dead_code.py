@@ -42,6 +42,18 @@ ENTRY_POINT_FILENAMES = {
     "routes.rb",
 }
 
+_MAX_REPO_TEXT_BYTES = 2 * 1024 * 1024
+
+
+def _read_repo_text(path: Path) -> str:
+    """Read a repository text file within the scanner's byte budget."""
+    return read_text_lenient(
+        path,
+        encoding="utf-8",
+        errors="ignore",
+        max_bytes=_MAX_REPO_TEXT_BYTES,
+    )
+
 # Django's own management-command loader (django.core.management,
 # invoked by `python manage.py <name>` or programmatically via
 # call_command) discovers every file directly under an app's
@@ -693,7 +705,7 @@ def _has_main_guard(repo_path: Path, path: str) -> bool:
     if not path.endswith(".py"):
         return False
     try:
-        content = (repo_path / path).read_text(encoding="utf-8", errors="ignore")
+        content = _read_repo_text(repo_path / path)
     except OSError:
         return False
     return bool(_MAIN_GUARD_PATTERN.search(content))
@@ -703,7 +715,7 @@ def _has_swift_main_attribute(repo_path: Path, path: str) -> bool:
     if not path.endswith(".swift"):
         return False
     try:
-        content = (repo_path / path).read_text(encoding="utf-8", errors="ignore")
+        content = _read_repo_text(repo_path / path)
     except OSError:
         return False
     return bool(_SWIFT_MAIN_ATTRIBUTE_PATTERN.search(content))
@@ -713,7 +725,7 @@ def _has_go_main_function(repo_path: Path, path: str) -> bool:
     if not path.endswith(".go"):
         return False
     try:
-        content = (repo_path / path).read_text(encoding="utf-8", errors="ignore")
+        content = _read_repo_text(repo_path / path)
     except OSError:
         return False
     return bool(_GO_PACKAGE_MAIN_PATTERN.search(content) and _GO_FUNC_MAIN_PATTERN.search(content))
@@ -723,7 +735,7 @@ def _has_rust_main_function(repo_path: Path, path: str) -> bool:
     if not path.endswith(".rs"):
         return False
     try:
-        content = (repo_path / path).read_text(encoding="utf-8", errors="ignore")
+        content = _read_repo_text(repo_path / path)
     except OSError:
         return False
     return bool(_RUST_FN_MAIN_PATTERN.search(content))
@@ -733,7 +745,7 @@ def _has_java_main_method(repo_path: Path, path: str) -> bool:
     if not path.endswith(".java"):
         return False
     try:
-        content = (repo_path / path).read_text(encoding="utf-8", errors="ignore")
+        content = _read_repo_text(repo_path / path)
     except OSError:
         return False
     return bool(_JAVA_MAIN_METHOD_PATTERN.search(content))
@@ -743,7 +755,7 @@ def _has_csharp_main_method(repo_path: Path, path: str) -> bool:
     if not path.endswith(".cs"):
         return False
     try:
-        content = (repo_path / path).read_text(encoding="utf-8", errors="ignore")
+        content = _read_repo_text(repo_path / path)
     except OSError:
         return False
     return bool(_CSHARP_MAIN_METHOD_PATTERN.search(content))
@@ -773,7 +785,7 @@ def _has_django_admin_import(repo_path: Path, path: str) -> bool:
     if path.rsplit("/", 1)[-1] != "admin.py":
         return False
     try:
-        content = (repo_path / path).read_text(encoding="utf-8", errors="ignore")
+        content = _read_repo_text(repo_path / path)
     except OSError:
         return False
     return bool(
@@ -786,7 +798,7 @@ def _has_spring_stereotype_annotation(repo_path: Path, path: str) -> bool:
     if not path.endswith((".java", ".kt", ".kts")):
         return False
     try:
-        content = (repo_path / path).read_text(encoding="utf-8", errors="ignore")
+        content = _read_repo_text(repo_path / path)
     except OSError:
         return False
     return bool(
@@ -881,7 +893,7 @@ def _aspnet_global_using_mvc_projects(
         if any(part in IGNORED_DIRS for part in rel_parts) or is_ignored(rel_path, patterns):
             continue
         try:
-            content = cs_path.read_text(encoding="utf-8", errors="ignore")
+            content = _read_repo_text(cs_path)
         except OSError:
             continue
         if not _ASPNET_GLOBAL_USING_MVC_PATTERN.search(content):
@@ -907,7 +919,7 @@ def _has_aspnet_controller_convention(
     if not path.endswith(".cs"):
         return False
     try:
-        content = (repo_path / path).read_text(encoding="utf-8", errors="ignore")
+        content = _read_repo_text(repo_path / path)
     except OSError:
         return False
     project_root = _nearest_csproj_root(repo_path, path)
@@ -932,7 +944,7 @@ def _has_hilt_dagger_annotation(repo_path: Path, path: str) -> bool:
     if not path.endswith((".kt", ".kts", ".java")):
         return False
     try:
-        content = (repo_path / path).read_text(encoding="utf-8", errors="ignore")
+        content = _read_repo_text(repo_path / path)
     except OSError:
         return False
     if _HILT_ANDROID_APP_PATTERN.search(content) or _HILT_VIEWMODEL_PATTERN.search(content):
@@ -1020,7 +1032,7 @@ def _jvm_package_of(repo_path: Path, path: str) -> str | None:
     if not path.endswith((".kt", ".kts", ".java")):
         return None
     try:
-        content = (repo_path / path).read_text(encoding="utf-8", errors="ignore")
+        content = _read_repo_text(repo_path / path)
     except OSError:
         return None
     match = _KOTLIN_PACKAGE_PATTERN.search(content)
@@ -1388,8 +1400,8 @@ def _python_console_script_entry_points(repo_path: Path) -> set[str]:
     if not pyproject.exists():
         return set()
     try:
-        data = tomllib.loads(read_text_lenient(pyproject))
-    except tomllib.TOMLDecodeError:
+        data = tomllib.loads(read_text_lenient(pyproject, max_bytes=_MAX_REPO_TEXT_BYTES))
+    except (tomllib.TOMLDecodeError, RecursionError):
         return set()
 
     targets: list[str] = []
@@ -1445,7 +1457,7 @@ def _html_script_entry_points(repo_path: Path, ignored_paths: list[str] | None =
         if any(part in IGNORED_DIRS for part in rel_parts) or is_ignored(rel_path, patterns):
             continue
         try:
-            content = html_file.read_text(encoding="utf-8", errors="ignore")
+            content = _read_repo_text(html_file)
         except OSError:
             continue
         for match in _HTML_SCRIPT_SRC_PATTERN.finditer(content):
@@ -1571,7 +1583,7 @@ def _raw_external_import_roots(repo_path: Path, modules: list[dict]) -> set[str]
         else:
             continue
         try:
-            source = (repo_path / path).read_text(encoding="utf-8", errors="ignore")
+            source = _read_repo_text(repo_path / path)
         except OSError:
             continue
         for pattern in pattern_pairs:
@@ -1663,9 +1675,7 @@ def find_dead_code(
             if not module["path"].endswith(".py"):
                 continue
             try:
-                py_sources[module["path"]] = (repo_path / module["path"]).read_text(
-                    encoding="utf-8", errors="ignore"
-                )
+                py_sources[module["path"]] = _read_repo_text(repo_path / module["path"])
             except OSError:
                 continue
         token_index = _dotted_string_token_index(py_sources)
@@ -1696,9 +1706,7 @@ def find_dead_code(
             if not module["path"].endswith(".rb"):
                 continue
             try:
-                rb_sources[module["path"]] = (repo_path / module["path"]).read_text(
-                    encoding="utf-8", errors="ignore"
-                )
+                rb_sources[module["path"]] = _read_repo_text(repo_path / module["path"])
             except OSError:
                 continue
         # .rake files are real Ruby (Rake tasks routinely dispatch a job
@@ -1719,7 +1727,7 @@ def find_dead_code(
             if any(part in IGNORED_DIRS for part in rel_parts) or is_ignored(rel_path, rake_patterns):
                 continue
             try:
-                rb_sources[rel_path] = rake_file.read_text(encoding="utf-8", errors="ignore")
+                rb_sources[rel_path] = _read_repo_text(rake_file)
             except OSError:
                 continue
         ruby_token_index = _ruby_constant_token_index(rb_sources)

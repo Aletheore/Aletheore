@@ -1,0 +1,57 @@
+rules:
+  - id: csrf-disabled-python
+    languages: [python]
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      hint: true
+      fix: "Keep CSRF protection enabled for state-changing browser routes; exempt only a narrowly verified endpoint."
+      references: ["https://owasp.org/www-community/attacks/csrf", "https://cwe.mitre.org/data/definitions/352.html"]
+    message: CSRF protection appears disabled or exempted; verify that state-changing browser routes remain protected.
+    pattern-either:
+      - pattern: '@csrf_exempt'
+      - pattern: WTF_CSRF_ENABLED = False
+      - pattern: CSRF_ENABLED = False
+
+  - id: csrf-disabled-ruby
+    languages: [ruby]
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      hint: true
+      fix: "Keep Rails authenticity verification enabled for state-changing browser routes; exempt only a narrowly verified endpoint."
+      references: ["https://owasp.org/www-community/attacks/csrf", "https://cwe.mitre.org/data/definitions/352.html"]
+    message: Rails authenticity verification appears disabled or exempted; verify browser routes remain protected.
+    pattern-either:
+      - pattern: skip_before_action :verify_authenticity_token, ...
+      - pattern: skip_forgery_protection(...)
+      - pattern: 'protect_from_forgery with: :null_session'
+
+  - id: csrf-disabled-php
+    languages: [php]
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      hint: true
+      fix: "Keep framework CSRF middleware on state-changing browser routes; exempt only a narrowly verified endpoint."
+      references: ["https://owasp.org/www-community/attacks/csrf", "https://cwe.mitre.org/data/definitions/352.html"]
+    message: A route appears to bypass CSRF middleware; verify state-changing browser routes remain protected.
+    pattern-regex: >-
+      (?i)withoutMiddleware\([^)]*(?:VerifyCsrfToken|ValidateCsrfToken)::class
+
+  - id: csrf-disabled-java
+    languages: [java]
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      hint: true
+      fix: "Keep Spring Security CSRF protection enabled for browser sessions; disable it only for verified stateless APIs."
+      references: ["https://owasp.org/www-community/attacks/csrf", "https://cwe.mitre.org/data/definitions/352.html"]
+    message: Spring Security CSRF protection appears disabled; verify the application is stateless or retains protection for browser routes.
+    pattern-either:
+      - pattern: $HTTP.csrf($CONFIG -> $CONFIG.disable())
+      - pattern: $HTTP.csrf().disable()

@@ -879,7 +879,112 @@ def test_detect_environment_variables_wraps_declared_list(tmp_path):
 
     result = detect_environment_variables(repo)
 
-    assert result == {"declared": [{"name": "FOO", "source": ".env.example"}]}
+    assert result == {
+        "declared": [{"name": "FOO", "source": ".env.example"}],
+        "used": [],
+        "undeclared": [],
+        "unused": [{"name": "FOO", "source": ".env.example"}],
+    }
+
+
+def test_detect_environment_variable_reads_in_all_supported_languages(tmp_path):
+    from aletheore.scanner.detect import detect_environment_variables
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    fixtures = {
+        "python.py": 'value = os.getenv("ENV_PYTHON")\n',
+        "javascript.js": "const value = process.env.ENV_JAVASCRIPT;\n",
+        "javascript-module.mjs": "const value = process.env.ENV_JAVASCRIPT_MJS;\n",
+        "javascript-commonjs.cjs": 'const value = process.env["ENV_JAVASCRIPT_CJS"];\n',
+        "typescript.ts": 'const value = process.env["ENV_TYPESCRIPT"];\n',
+        "typescript-module.mts": "const value = process.env.ENV_TYPESCRIPT_MTS;\n",
+        "typescript-commonjs.cts": 'const value = process.env["ENV_TYPESCRIPT_CTS"];\n',
+        "go.go": 'value := os.Getenv("ENV_GO")\n',
+        "rust.rs": 'let value = std::env::var("ENV_RUST");\n',
+        "java.java": 'class A { String value = System.getenv("ENV_JAVA"); }\n',
+        "kotlin.kt": 'val value = System.getenv("ENV_KOTLIN")\n',
+        "ruby.rb": 'value = ENV["ENV_RUBY"]\n',
+        "php.php": '<?php $value = getenv("ENV_PHP");\n',
+        "c.c": 'const char *value = getenv("ENV_C");\n',
+        "cpp.cpp": 'auto value = getenv("ENV_CPP");\n',
+        "csharp.cs": 'var value = Environment.GetEnvironmentVariable("ENV_CSHARP");\n',
+        "swift.swift": 'let value = ProcessInfo.processInfo.environment["ENV_SWIFT"]\n',
+    }
+    for name, content in fixtures.items():
+        (repo / name).write_text(content, encoding="utf-8")
+
+    result = detect_environment_variables(repo)
+
+    assert result["declared"] == []
+    assert [entry["name"] for entry in result["used"]] == sorted(
+        f"ENV_{language}" for language in (
+            "PYTHON", "JAVASCRIPT", "JAVASCRIPT_MJS", "JAVASCRIPT_CJS",
+            "TYPESCRIPT", "TYPESCRIPT_MTS", "TYPESCRIPT_CTS", "GO", "RUST", "JAVA", "KOTLIN",
+            "RUBY", "PHP", "C", "CPP", "CSHARP", "SWIFT",
+        )
+    )
+    assert result["undeclared"] == result["used"]
+    assert result["unused"] == []
+
+
+def test_detect_environment_variable_reads_skips_oversized_and_symlinked_files(tmp_path):
+    from aletheore.scanner.detect import _ENV_VAR_SCAN_MAX_BYTES, detect_environment_variables
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "large.py").write_bytes(
+        b'os.getenv("TOO_LARGE")\n' + b" " * _ENV_VAR_SCAN_MAX_BYTES
+    )
+    outside = tmp_path / "outside.py"
+    outside.write_text('os.getenv("OUTSIDE_REPO")\n', encoding="utf-8")
+    try:
+        (repo / "linked.py").symlink_to(outside)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks are unavailable")
+
+    result = detect_environment_variables(repo)
+
+    assert result["used"] == []
+    assert result["undeclared"] == []
+
+
+def test_detect_environment_variable_declarations_from_deploy_and_docs(tmp_path):
+    from aletheore.scanner.detect import detect_environment_variables
+
+    repo = tmp_path / "repo"
+    (repo / ".github" / "workflows").mkdir(parents=True)
+    (repo / "deploy").mkdir()
+    (repo / "Dockerfile").write_text("ARG DOCKER_TOKEN\nENV RUNTIME_MODE=prod\n", encoding="utf-8")
+    (repo / ".github" / "workflows" / "ci.yml").write_text(
+        "env:\n  WORKFLOW_TOKEN: ${{ secrets.WORKFLOW_TOKEN }}\njobs:\n  test:\n    steps:\n      - name: run\n        env:\n          STEP_TOKEN: ${{ secrets.STEP_TOKEN }}\n",
+        encoding="utf-8",
+    )
+    (repo / "deploy" / "compose.yml").write_text(
+        "services:\n  app:\n    environment:\n      COMPOSE_TOKEN: value\n      - name: KUBE_TOKEN\n",
+        encoding="utf-8",
+    )
+    (repo / "variables.tf").write_text('variable "TF_TOKEN" {}\n', encoding="utf-8")
+    (repo / "README.md").write_text("Example:\n```sh\nDOC_SETTING=value\n```\n", encoding="utf-8")
+    (repo / "main.py").write_text(
+        "import os\n" + "\n".join(
+            f"os.getenv({name!r})" for name in (
+                "DOCKER_TOKEN", "RUNTIME_MODE", "WORKFLOW_TOKEN", "STEP_TOKEN",
+                "COMPOSE_TOKEN", "KUBE_TOKEN", "TF_TOKEN", "DOC_SETTING",
+            )
+        ),
+        encoding="utf-8",
+    )
+
+    result = detect_environment_variables(repo)
+
+    declared_names = {entry["name"] for entry in result["declared"]}
+    assert declared_names == {
+        "DOCKER_TOKEN", "RUNTIME_MODE", "WORKFLOW_TOKEN", "STEP_TOKEN",
+        "COMPOSE_TOKEN", "KUBE_TOKEN", "TF_TOKEN", "DOC_SETTING",
+    }
+    assert result["undeclared"] == []
+    assert result["unused"] == []
 
 
 # ── _iter_pruned_tree tests ─────────────────────────────────────────────
@@ -1013,3 +1118,50 @@ def test_kubernetes_detection_skips_yaml_that_cannot_be_a_manifest(tmp_path):
     (tmp_path / "binding.yaml").write_text("title: Some devicetree binding\nproperties:\n  compatible: {}\n")
     (tmp_path / "broken.yaml").write_text("this: [is not: valid yaml\n")
     assert detect_infrastructure(tmp_path)["kubernetes_manifests"] == ["deploy.yaml"]
+
+
+def test_deeply_nested_package_json_is_ignored_without_recursion_error(tmp_path):
+    from aletheore.scanner.detect import _npm_dependencies, _package_name
+
+    nested = "0"
+    for _ in range(10_000):
+        nested = "[" + nested + "]"
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "package.json").write_text(
+        '{"name":"hostile","workspaces":' + nested + '}', encoding="utf-8"
+    )
+
+    assert _npm_dependencies(repo) == {}
+    assert _package_name(repo, ["package.json"]) is None
+    assert detect_monorepo(repo)["detected"] is False
+
+
+def test_deeply_nested_pyproject_toml_is_ignored_without_recursion_error(tmp_path):
+    from aletheore.scanner.detect import _iter_pip_package_lines, _package_name
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    nested = "[" * 10_000 + "0" + "]" * 10_000
+    (repo / "pyproject.toml").write_text(f"dependencies = {nested}\n", encoding="utf-8")
+
+    assert _iter_pip_package_lines(repo) == []
+    assert _package_name(repo, ["pyproject.toml"]) is None
+    assert detect_monorepo(repo)["detected"] is False
+
+
+def test_deeply_nested_compose_yaml_is_skipped_with_reason(tmp_path, caplog):
+    from aletheore.scanner.detect import _detect_docker_compose_services
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    nested = "[" * 10_000 + "0" + "]" * 10_000
+    (repo / "docker-compose.yml").write_text(
+        "services:\n  app:\n    image: app\nextra: " + nested + "\n", encoding="utf-8"
+    )
+
+    # PyYAML may reject or successfully compose this depth depending on version;
+    # a rejected document must be reported rather than silently hidden.
+    compose = repo / "docker-compose.yml"
+    assert _detect_docker_compose_services(repo, [(compose, False)]) == []
+    assert "Skipped malformed YAML file" in caplog.text or "nesting exceeded parser limit" in caplog.text

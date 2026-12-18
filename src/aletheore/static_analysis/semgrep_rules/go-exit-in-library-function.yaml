@@ -1,0 +1,23 @@
+rules:
+  - id: go-exit-in-library-function
+    languages: [go]
+    severity: WARNING
+    metadata:
+      category: correctness
+      confidence: MEDIUM
+      references:
+        - https://pkg.go.dev/os#Exit
+      fix: "A non-main Go function exits the process. Return an error so the caller can decide how to handle termination."
+    patterns:
+      - pattern: os.Exit(...)
+      - pattern-inside: |
+          func $FUNC(...) {
+            ...
+          }
+      - pattern-not-inside: |
+          func main() {
+            ...
+          }
+    message: >
+      A non-main Go function exits the process. Return an error so the caller
+      can decide how to handle termination.

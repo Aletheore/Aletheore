@@ -22,8 +22,8 @@ from tests.air_fixtures import minimal_air_evidence
 # stays "compatible" by version check while actually having a different
 # shape - which is exactly the silent drift the version field exists to
 # prevent. See docs/AIR-SCHEMA.md for the migration rules.
-EXPECTED_SCHEMA_FINGERPRINT = "d91720750006b516"
-EXPECTED_EVIDENCE_VERSION = "0.9.0"
+EXPECTED_SCHEMA_FINGERPRINT = "9a5020d329a57b9a"
+EXPECTED_EVIDENCE_VERSION = "0.13.0"
 
 
 def test_schema_changes_require_an_evidence_version_bump():
@@ -160,6 +160,43 @@ def test_shallow_validation_ignores_array_items_but_deep_does_not():
 def test_git_unavailable_repo_is_valid_with_only_the_available_flag():
     # A repo with no commits yields {"available": False} and nothing else.
     assert validate_evidence(_valid_evidence(git={"available": False})) == []
+
+
+def test_static_analysis_remediation_metadata_is_optional_but_typed():
+    evidence = _valid_evidence()
+    evidence["security"]["static_analysis"] = {
+        "checked": True,
+        "tools_run": ["semgrep"],
+        "tools_skipped": [],
+        "findings": [{
+            "tool": "semgrep",
+            "rule_id": "python-unbounded-recursion",
+            "severity": "minor",
+            "type": "bug",
+            "path": "walker.py",
+            "line": 12,
+            "message": "Add a recursion-depth bound.",
+            "fix": "Add a depth argument and stop at the configured limit.",
+            "references": ["https://cwe.mitre.org/data/definitions/674.html"],
+            "hint": True,
+        }],
+    }
+
+    assert validate_evidence(evidence, deep=True) == []
+
+    evidence["security"]["static_analysis"]["findings"][0]["references"] = "not-a-list"
+    assert any(
+        "security.static_analysis.findings[0].references" in problem
+        for problem in validate_evidence(evidence, deep=True)
+    )
+    evidence["security"]["static_analysis"]["findings"][0]["references"] = [
+        "https://cwe.mitre.org/data/definitions/674.html"
+    ]
+    evidence["security"]["static_analysis"]["findings"][0]["hint"] = "maybe"
+    assert any(
+        "security.static_analysis.findings[0].hint" in problem
+        for problem in validate_evidence(evidence, deep=True)
+    )
 
 
 def test_load_evidence_file_rejects_malformed_evidence(tmp_path):

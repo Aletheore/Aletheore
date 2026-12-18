@@ -20,6 +20,7 @@ from pathlib import Path
 
 from tree_sitter import Node, Parser
 
+from aletheore.safe_io import read_bytes_or_none
 from aletheore.scanner.graph import (
     LANGUAGE_BY_EXTENSION,
     PARALLEL_PARSE_MIN_FILES,
@@ -33,6 +34,7 @@ MAX_ERROR_TYPES = 200
 MAX_RAISE_SITES = 500
 MAX_HANDLERS = 300
 MAX_SUMMARY = 60
+_MAX_ERROR_SOURCE_BYTES = 2 * 1024 * 1024
 
 _PY_ERROR_SEEDS = {"BaseException", "KeyboardInterrupt", "StopIteration", "SystemExit"}
 _CPP_ERROR_SEEDS = {
@@ -529,9 +531,8 @@ def _extract_one(job: tuple[Path, str]) -> tuple[list, list, list]:
     classes: list[dict] = []
     raises: list[dict] = []
     handlers: list[dict] = []
-    try:
-        source = path.read_bytes()
-    except OSError:
+    source = read_bytes_or_none(path, max_bytes=_MAX_ERROR_SOURCE_BYTES)
+    if source is None:
         return classes, raises, handlers
     root = parser.parse(source).root_node
     if language_name == "cpp":

@@ -1,0 +1,51 @@
+rules:
+  - id: npm-install-time-script
+    languages: [generic]
+    severity: INFO
+    metadata:
+      category: security
+      confidence: LOW
+      references:
+        - https://docs.npmjs.com/cli/using-npm/scripts
+      fix: "This npm lifecycle hook runs during dependency installation. Review its command, network access, and provenance before accepting the dependency."
+    message: >
+      This npm lifecycle hook runs during dependency installation. Review its
+      command, network access, and provenance before accepting the dependency.
+    paths:
+      include: ["**/package.json"]
+    pattern-regex: >-
+      (?im)^\s*["'](?:preinstall|install|postinstall|prepare|prepublishOnly)["']\s*:
+
+  - id: python-setup-install-command
+    languages: [generic]
+    severity: INFO
+    metadata:
+      category: security
+      confidence: LOW
+      references:
+        - https://packaging.python.org/en/latest/guides/writing-pyproject-toml/
+      fix: "setup.py executes commands while a package is being built or installed. Review the command and prefer declarative build configuration where possible."
+    message: >
+      setup.py executes commands while a package is being built or installed.
+      Review the command and prefer declarative build configuration where possible.
+    paths:
+      include: ["**/setup.py"]
+    pattern-regex: >-
+      (?i)\b(?:subprocess\.(?:run|Popen|call|check_call|check_output)|os\.(?:system|popen)|commands\.getoutput)\s*\(
+
+  - id: cargo-build-script-command
+    languages: [generic]
+    severity: INFO
+    metadata:
+      category: security
+      confidence: LOW
+      references:
+        - https://doc.rust-lang.org/cargo/reference/build-scripts.html
+      fix: "Cargo runs build.rs during compilation. Review process execution and other side effects in this build script, especially when consuming an untrusted crate."
+    message: >
+      Cargo runs build.rs during compilation. Review process execution and other
+      side effects in this build script, especially when consuming an untrusted crate.
+    paths:
+      include: ["**/build.rs"]
+    pattern-regex: >-
+      (?is)\b(?:Command\s*::\s*new|std\s*::\s*process\s*::\s*Command\s*::\s*new)\s*\(

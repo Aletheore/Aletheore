@@ -89,6 +89,41 @@ def test_new_layer_violation_is_bulleted():
     assert "`ui` -> `db`: UI must not import DB directly" in body
 
 
+def test_removed_route_callers_are_visible_in_pr_comment():
+    diff = _empty_diff()
+    diff["removed_route_callers"] = {
+        "checked": True,
+        "findings": [{
+            "endpoint_method": "GET",
+            "endpoint_path": "/users/{id}",
+            "client_method": "GET",
+            "client_path": "/users/42",
+            "client_service": "web-client",
+            "cross_service": True,
+            "file": "web-client/api.py",
+            "line": 9,
+        }],
+        "tools_skipped": [],
+    }
+    body = format_diff_comment(diff)
+    assert "Removed API route callers" in body
+    assert "GET /users/{id}" in body
+    assert "web-client/api.py:9" in body
+    assert "web-client" in body
+
+
+def test_removed_route_callers_note_partial_coverage():
+    diff = _empty_diff()
+    diff["removed_route_callers"] = {
+        "checked": True,
+        "findings": [],
+        "tools_skipped": ["source inventory capped at 4000 files"],
+    }
+    body = format_diff_comment(diff)
+    assert "No exact literal callers" in body
+    assert "Caller matching was partial" in body
+
+
 def test_nonzero_aggregate_deltas_are_shown():
     diff = _empty_diff()
     diff["aggregate_deltas"] = {

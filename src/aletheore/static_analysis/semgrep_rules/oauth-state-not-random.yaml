@@ -19,6 +19,7 @@ rules:
       # and with a targeted rewritten safety rule naming this exact
       # pattern - this rule exists because that gap is real and
       # repeatable, not hypothetical.
+      fix: "'$STATE' is assigned here and later used as an OAuth/CSRF state-like parameter, but this assignment isn't a call to a recognized secure-random source. A static or derivable value here can be guessed or replayed by an attacker, defeating the replay/CSRF protection this parameter exists for. If '$VALUE' is not freshly random per request, use secrets.token_urlsafe()/token_hex(), uuid.uuid4(), or os.urandom() instead."
     message: >
       '$STATE' is assigned here and later used as an OAuth/CSRF state-like
       parameter, but this assignment isn't a call to a recognized

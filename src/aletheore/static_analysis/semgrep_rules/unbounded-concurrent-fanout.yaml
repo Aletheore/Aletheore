@@ -1,0 +1,45 @@
+rules:
+  - id: javascript-unbounded-concurrent-fanout
+    languages: [javascript]
+    severity: INFO
+    metadata:
+      category: performance
+      confidence: LOW
+      fix: "Promise.all starts every mapped task at once. For large or untrusted collections, use a concurrency-limited worker or mapper."
+      references:
+        - "https://cwe.mitre.org/data/definitions/400.html"
+    message: >
+      Promise.all starts every mapped task at once. For large or untrusted
+      collections, use a concurrency-limited worker or mapper.
+    pattern: Promise.all($ITEMS.map($FUNC))
+
+  - id: python-unbounded-concurrent-fanout
+    languages: [python]
+    severity: INFO
+    metadata:
+      category: performance
+      confidence: LOW
+      fix: "asyncio.gather schedules every supplied awaitable together. Bound the collection or use a semaphore or worker queue for large inputs."
+      references:
+        - "https://cwe.mitre.org/data/definitions/400.html"
+    message: >
+      asyncio.gather schedules every supplied awaitable together. Bound the
+      collection or use a semaphore or worker queue for large inputs.
+    pattern: asyncio.gather(*$AWAITABLES)
+
+  - id: go-unbounded-concurrent-fanout
+    languages: [go]
+    severity: INFO
+    metadata:
+      category: performance
+      confidence: LOW
+      fix: "This loop starts one goroutine per item. Bound concurrency with a worker pool or semaphore when the input can be large."
+      references:
+        - "https://cwe.mitre.org/data/definitions/400.html"
+    message: >
+      This loop starts one goroutine per item. Bound concurrency with a worker
+      pool or semaphore when the input can be large.
+    pattern: |
+      for _, $ITEM := range $ITEMS {
+        go $FUNC($ITEM)
+      }

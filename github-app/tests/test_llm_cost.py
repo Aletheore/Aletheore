@@ -118,6 +118,9 @@ def test_cost_for_usage_warns_once_per_model_for_stale_pricing(monkeypatch, capl
 
 
 def test_cost_for_usage_does_not_warn_for_freshly_verified_model(monkeypatch, caplog):
+    rates = dict(llm_cost.MODEL_RATES_PER_MILLION_USD["deepseek-v4-flash"])
+    rates["verified_at"] = date.today().isoformat()
+    monkeypatch.setitem(llm_cost.MODEL_RATES_PER_MILLION_USD, "deepseek-v4-flash", rates)
     monkeypatch.setattr(llm_cost, "_warned_stale_models", set())
 
     with caplog.at_level("WARNING"):

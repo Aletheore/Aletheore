@@ -1,0 +1,48 @@
+rules:
+  - id: python-hardcoded-path-separator
+    languages: [python]
+    severity: INFO
+    metadata:
+      category: portability
+      confidence: MEDIUM
+      fix: "String concatenation with a path separator is not portable and can produce malformed paths. Use pathlib or os.path.join instead."
+      references:
+        - "https://cwe.mitre.org/data/definitions/758.html"
+    message: >
+      String concatenation with a path separator is not portable and can
+      produce malformed paths. Use pathlib or os.path.join instead.
+    pattern-either:
+      - pattern: $BASE + "/" + $PART
+      - pattern: $BASE + "\\" + $PART
+
+  - id: go-hardcoded-path-separator
+    languages: [go]
+    severity: INFO
+    metadata:
+      category: portability
+      confidence: MEDIUM
+      fix: "String concatenation with a path separator is not portable and can produce malformed paths. Use filepath.Join instead."
+      references:
+        - "https://cwe.mitre.org/data/definitions/758.html"
+    message: >
+      String concatenation with a path separator is not portable and can
+      produce malformed paths. Use filepath.Join instead.
+    pattern-either:
+      - pattern: $BASE + "/" + $PART
+      - pattern: $BASE + "\\" + $PART
+
+  - id: java-hardcoded-path-separator
+    languages: [java]
+    severity: INFO
+    metadata:
+      category: portability
+      confidence: MEDIUM
+      fix: "String concatenation with a path separator is not portable and can produce malformed paths. Use Path.resolve or Paths.get instead."
+      references:
+        - "https://cwe.mitre.org/data/definitions/758.html"
+    message: >
+      String concatenation with a path separator is not portable and can
+      produce malformed paths. Use Path.resolve or Paths.get instead.
+    pattern-either:
+      - pattern: $BASE + "/" + $PART
+      - pattern: $BASE + "\\" + $PART

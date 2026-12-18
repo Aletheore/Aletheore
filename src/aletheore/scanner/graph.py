@@ -25,7 +25,7 @@ import tree_sitter_swift as tsswift
 import tree_sitter_typescript as tstypescript
 from tree_sitter import Language, Node, Parser, Tree
 
-from aletheore.safe_io import read_text_lenient
+from aletheore.safe_io import read_bytes_or_none, read_text_lenient
 from aletheore.repo_config import is_ignored
 from aletheore.scanner.detect import IGNORED_DIRS, _nested_git_roots, git_visible_paths, visible_key
 
@@ -87,6 +87,31 @@ KNOWN_SOURCE_EXTENSIONS_WITHOUT_GRAMMAR = {
 }
 
 MAX_SOURCE_FILE_BYTES = 2 * 1024 * 1024
+
+
+class FileTooLargeError(OSError):
+    """A repository-controlled file exceeded its per-file read budget."""
+
+
+def _read_bytes_bounded(path: Path, limit: int = MAX_SOURCE_FILE_BYTES) -> bytes:
+    """Read at most ``limit`` bytes, detecting growth during the read.
+
+    A preceding ``stat()`` is useful to avoid opening obviously oversized
+    files, but it cannot enforce a limit when a hostile or concurrently
+    modified repository changes the file after that check. Reading one byte
+    beyond the budget is enough to reject it without allocating the rest.
+    """
+    with path.open("rb") as source_file:
+        data = source_file.read(limit + 1)
+    if len(data) > limit:
+        raise FileTooLargeError(f"file exceeds {limit}-byte read limit")
+    return data
+
+
+def _source_read_error_reason(exc: OSError) -> str:
+    if isinstance(exc, FileTooLargeError):
+        return "file exceeds size limit"
+    return f"could not read file: {exc}"
 
 
 def _iter_source_files(repo_path: Path, ignored_paths: list[str] | None = None):
@@ -1091,7 +1116,7 @@ def _load_go_module_prefix(repo_path: Path) -> str | None:
     go_mod = repo_path / "go.mod"
     if not go_mod.exists():
         return None
-    for line in read_text_lenient(go_mod).splitlines():
+    for line in read_text_lenient(go_mod, max_bytes=MAX_SOURCE_FILE_BYTES).splitlines():
         line = line.strip()
         if line.startswith("module "):
             return line[len("module "):].strip()
@@ -1170,7 +1195,7 @@ def _load_go_modules(repo_path: Path) -> tuple[tuple, ...]:
 
     for rel_dir, name in list(go_files):
         directory = repo_path if rel_dir == "." else repo_path / rel_dir
-        text = read_text_lenient(directory / name)
+        text = read_text_lenient(directory / name, max_bytes=MAX_SOURCE_FILE_BYTES)
         if name == "go.work":
             for tokens in _go_directives(text, "use"):
                 used = _go_local_dir(repo_path, rel_dir, tokens[0]) if tokens else None
@@ -2070,7 +2095,7 @@ def _kotlin_class_file(root: Path, segments: list[str]) -> Path | None:
     )
     for candidate in sorted(directory.glob("*.kt")) + sorted(directory.glob("*.kts")):
         try:
-            if needle.search(candidate.read_text(errors="ignore")):
+            if needle.search(read_text_lenient(candidate, errors="ignore", max_bytes=MAX_SOURCE_FILE_BYTES)):
                 return candidate
         except OSError:
             continue
@@ -2586,8 +2611,10 @@ def _parse_swift_package_manifest(repo_path: Path) -> dict[str, str]:
     if not manifest.is_file():
         return {}
     try:
-        source = manifest.read_bytes()
+        source = read_bytes_or_none(manifest, max_bytes=MAX_SOURCE_FILE_BYTES)
     except OSError:
+        return {}
+    if source is None:
         return {}
     parser = Parser()
     parser.language = SWIFT_LANGUAGE
@@ -2687,7 +2714,12 @@ def _parse_pbxproj_tokens(tokens: list[str], pos: int) -> tuple[object, int]:
 
 def _parse_pbxproj(pbxproj_path: Path) -> dict | None:
     try:
-        text = pbxproj_path.read_text(encoding="utf-8", errors="ignore")
+        text = read_text_lenient(
+            pbxproj_path,
+            encoding="utf-8",
+            errors="ignore",
+            max_bytes=MAX_SOURCE_FILE_BYTES,
+        )
         tokens = _tokenize_pbxproj(text)
         data, _ = _parse_pbxproj_tokens(tokens, 0)
     except (OSError, IndexError, AssertionError, ValueError):
@@ -3117,8 +3149,8 @@ def _load_php_psr4_map(repo_path: Path) -> dict[str, Path]:
     if not composer_json.exists():
         return {}
     try:
-        data = json.loads(read_text_lenient(composer_json))
-    except json.JSONDecodeError:
+        data = json.loads(read_text_lenient(composer_json, max_bytes=MAX_SOURCE_FILE_BYTES))
+    except (json.JSONDecodeError, RecursionError):
         return {}
     if not isinstance(data, dict):
         return {}
@@ -3528,9 +3560,10 @@ def _parse_project_xml(path: Path) -> ET.Element:
     is implausibly large, is refused (ValueError) and treated as having no references. Bandit's generic
     "parsing untrusted XML" warning is suppressed only at the parse itself, after those checks.
     """
-    data = path.read_bytes()
-    if len(data) > _PROJECT_XML_MAX_BYTES:
-        raise ValueError("project file is too large")
+    try:
+        data = _read_bytes_bounded(path, _PROJECT_XML_MAX_BYTES)
+    except FileTooLargeError as exc:
+        raise ValueError("project file is too large") from exc
     head = data.lower()
     if b"<!doctype" in head or b"<!entity" in head:
         raise ValueError("project file declares a DOCTYPE or entity")
@@ -4077,8 +4110,8 @@ def _load_js_workspaces(repo_path: Path) -> dict[str, str]:
         if rel_dir == "." or "package.json" not in discovery["files"][rel_dir]:
             continue
         try:
-            data = json.loads(read_text_lenient(repo_path / rel_dir / "package.json"))
-        except json.JSONDecodeError:
+            data = json.loads(read_text_lenient(repo_path / rel_dir / "package.json", max_bytes=MAX_SOURCE_FILE_BYTES))
+        except (json.JSONDecodeError, RecursionError):
             continue
         name = data.get("name") if isinstance(data, dict) else None
         if isinstance(name, str) and name:
@@ -4088,7 +4121,7 @@ def _load_js_workspaces(repo_path: Path) -> dict[str, str]:
 
 def _strip_jsonc(text: str) -> str:
     """JSON with comments and trailing commas (tsconfig.json's dialect) as plain JSON."""
-    text = text.lstrip("﻿")
+    text = text.lstrip("\ufeff")
     out: list[str] = []
     i, n = 0, len(text)
     in_string = False
@@ -4148,7 +4181,7 @@ def _strip_jsonc(text: str) -> str:
 
 def _read_tsconfig(path: Path) -> dict | None:
     try:
-        data = json.loads(_strip_jsonc(read_text_lenient(path)))
+        data = json.loads(_strip_jsonc(read_text_lenient(path, max_bytes=MAX_SOURCE_FILE_BYTES)))
     except ValueError:
         return None
     return data if isinstance(data, dict) else None
@@ -4339,8 +4372,8 @@ def _resolve_js_workspace_import(
     subpath = spec[len(name):].lstrip("/")
 
     try:
-        manifest = json.loads(read_text_lenient(package_dir / "package.json"))
-    except json.JSONDecodeError:
+        manifest = json.loads(read_text_lenient(package_dir / "package.json", max_bytes=MAX_SOURCE_FILE_BYTES))
+    except (json.JSONDecodeError, RecursionError):
         manifest = {}
     if not isinstance(manifest, dict):
         manifest = {}
@@ -4753,7 +4786,7 @@ def _extract_module(
 
 def _read_and_parse(path: Path, parser: Parser, ts_language: Language) -> tuple[bytes, Tree]:
     parser.language = ts_language
-    source = path.read_bytes()
+    source = _read_bytes_bounded(path)
     return source, parser.parse(source)
 
 
@@ -4880,7 +4913,7 @@ def _worker_parse_and_extract_one(path: Path) -> tuple[bool, dict]:
     except OSError as exc:
         return False, {
             "path": _rel(_worker_state["repo_path"], path),
-            "reason": f"could not read file: {exc}",
+            "reason": _source_read_error_reason(exc),
         }
 
 
@@ -4907,7 +4940,7 @@ def _cgroup_v2_cpu_quota(path: Path = _CGROUP_V2_CPU_MAX_PATH) -> int | None:
     unrestricted.
     """
     try:
-        raw = path.read_text().split()
+        raw = path.read_text(encoding="ascii").split()
     except OSError:
         return None
     if len(raw) != 2 or raw[0] == "max":
@@ -4927,8 +4960,8 @@ def _cgroup_v1_cpu_quota(
     """cgroup v1 fallback (cpu.max is v2-only) - same quota/period shape,
     split across two files instead of one, quota=-1 meaning unrestricted."""
     try:
-        quota = int(quota_path.read_text().strip())
-        period = int(period_path.read_text().strip())
+        quota = int(quota_path.read_text(encoding="ascii").strip())
+        period = int(period_path.read_text(encoding="ascii").strip())
     except (OSError, ValueError):
         return None
     if quota <= 0 or period <= 0:
@@ -5117,7 +5150,12 @@ def _add_php_implicit_edges(repo_path: Path, modules: list[dict], php_psr4_map: 
     index: dict[str, set[str]] = {}
     for module in php_modules:
         try:
-            raw = (repo_path / module["path"]).read_text(encoding="utf-8", errors="ignore")
+            raw = read_text_lenient(
+                repo_path / module["path"],
+                encoding="utf-8",
+                errors="ignore",
+                max_bytes=MAX_SOURCE_FILE_BYTES,
+            )
         except OSError:
             continue
         code = _php_code_only(raw)
@@ -5304,7 +5342,7 @@ def _add_ruby_constant_edges(repo_path: Path, modules: list[dict]) -> None:
         try:
             if file_path.stat().st_size > MAX_SOURCE_FILE_BYTES:
                 continue
-            defs, refs, autoloads = _ruby_constant_facts(file_path.read_bytes(), parser)
+            defs, refs, autoloads = _ruby_constant_facts(_read_bytes_bounded(file_path), parser)
         except OSError:
             continue
         per_file[module["path"]] = (defs, refs)
@@ -5437,7 +5475,12 @@ def _add_c_include_edges(repo_path: Path, modules: list[dict]) -> None:
         includer = module["path"]
         includer_dir = includer.rsplit("/", 1)[0] if "/" in includer else ""
         try:
-            source = (repo_path / includer).read_text(encoding="utf-8", errors="ignore")
+            source = read_text_lenient(
+                repo_path / includer,
+                encoding="utf-8",
+                errors="ignore",
+                max_bytes=MAX_SOURCE_FILE_BYTES,
+            )
         except OSError:
             continue
         present = set(module.get("imports", []))
@@ -5519,7 +5562,10 @@ def _config_file_hashes(repo_path: Path) -> dict[str, list]:
     hashes: dict[str, str] = {}
     for rel_path in sorted(found):
         try:
-            hashes[rel_path] = hashlib.blake2b((repo_path / rel_path).read_bytes(), digest_size=8).hexdigest()
+            data = read_bytes_or_none(repo_path / rel_path, max_bytes=MAX_SOURCE_FILE_BYTES)
+            if data is None:
+                continue
+            hashes[rel_path] = hashlib.blake2b(data, digest_size=8).hexdigest()
         except OSError:
             continue
     return {
@@ -5583,7 +5629,14 @@ def _compute_resolution_signatures(
             if path.suffix != ".php":
                 continue
             try:
-                code = _php_code_only(path.read_text(encoding="utf-8", errors="ignore"))
+                code = _php_code_only(
+                    read_text_lenient(
+                        path,
+                        encoding="utf-8",
+                        errors="ignore",
+                        max_bytes=MAX_SOURCE_FILE_BYTES,
+                    )
+                )
             except OSError:
                 continue
             ns_match = _PHP_NAMESPACE_RE.search(code)
@@ -5688,7 +5741,7 @@ def build_module_graph(
                 oversized_paths.add(path)
                 unparseable.append({"path": _rel(repo_path, path), "reason": "file exceeds size limit"})
                 continue
-            pre_source = path.read_bytes()
+            pre_source = _read_bytes_bounded(path)
         except OSError as exc:
             # A per-file OSError here (permission denied, a race with the
             # file being removed mid-scan, or - the real, reported trigger -
@@ -5697,7 +5750,9 @@ def build_module_graph(
             # unreadable file, unlike every other per-file failure class in
             # this function (size limit, missing grammar), which already
             # degrades to an unparseable-files entry instead.
-            unparseable.append({"path": _rel(repo_path, path), "reason": f"could not read file: {exc}"})
+            if isinstance(exc, FileTooLargeError):
+                oversized_paths.add(path)
+            unparseable.append({"path": _rel(repo_path, path), "reason": _source_read_error_reason(exc)})
             continue
         tree = pre_parser.parse(pre_source)
         package = _extract_java_package(tree.root_node, pre_source)
@@ -5734,10 +5789,12 @@ def build_module_graph(
                 oversized_paths.add(path)
                 unparseable.append({"path": _rel(repo_path, path), "reason": "file exceeds size limit"})
                 continue
-            pre_source = path.read_bytes()
+            pre_source = _read_bytes_bounded(path)
         except OSError as exc:
             # Same reasoning as the Java pre-pass above.
-            unparseable.append({"path": _rel(repo_path, path), "reason": f"could not read file: {exc}"})
+            if isinstance(exc, FileTooLargeError):
+                oversized_paths.add(path)
+            unparseable.append({"path": _rel(repo_path, path), "reason": _source_read_error_reason(exc)})
             continue
         tree = kotlin_pre_parser.parse(pre_source)
         package = _kotlin_package(tree.root_node, pre_source)
@@ -5773,12 +5830,14 @@ def build_module_graph(
                 oversized_paths.add(path)
                 unparseable.append({"path": _rel(repo_path, path), "reason": "file exceeds size limit"})
                 continue
-            pre_source = path.read_bytes()
+            pre_source = _read_bytes_bounded(path)
         except OSError as exc:
             # Same reasoning as the Java pre-pass above. Not added to
             # csharp_source_paths below - _load_csharp_implicit_usings only
             # needs paths it can actually read.
-            unparseable.append({"path": _rel(repo_path, path), "reason": f"could not read file: {exc}"})
+            if isinstance(exc, FileTooLargeError):
+                oversized_paths.add(path)
+            unparseable.append({"path": _rel(repo_path, path), "reason": _source_read_error_reason(exc)})
             continue
         csharp_source_paths.append(path)
         tree = cs_pre_parser.parse(pre_source)
@@ -5875,7 +5934,7 @@ def build_module_graph(
                 # csharp_prefix_map/swift_target_files to resolve any of these
                 # four languages' imports with.
                 parser.language = ts_language
-                source = path.read_bytes()
+                source = _read_bytes_bounded(path)
                 tree = parser.parse(source)
             else:
                 paths_needing_parse.append(path)
@@ -5885,7 +5944,9 @@ def build_module_graph(
             # OSError (permission denied, a mid-scan race, or a path
             # exceeding Windows' legacy MAX_PATH limit) must degrade to an
             # unparseable-files entry, not crash the whole scan.
-            unparseable.append({"path": rel_path, "reason": f"could not read file: {exc}"})
+            if isinstance(exc, FileTooLargeError):
+                oversized_paths.add(path)
+            unparseable.append({"path": rel_path, "reason": _source_read_error_reason(exc)})
             continue
 
         modules.append(
@@ -5953,7 +6014,7 @@ def build_module_graph(
             except OSError as exc:
                 # Same reasoning as the pre-pass loops above.
                 unparseable.append(
-                    {"path": _rel(repo_path, path), "reason": f"could not read file: {exc}"}
+                    {"path": _rel(repo_path, path), "reason": _source_read_error_reason(exc)}
                 )
                 continue
             modules.append(module)

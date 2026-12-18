@@ -1,0 +1,70 @@
+rules:
+  - id: jwt-verification-disabled
+    languages: [generic]
+    severity: INFO
+    metadata:
+      category: security
+      confidence: LOW
+      fix: "This JWT decoding or verification call disables signature verification. Require a valid signature and an explicit algorithm allowlist."
+      references:
+        - "https://cwe.mitre.org/data/definitions/347.html"
+    message: >
+      This JWT decoding or verification call disables signature verification.
+      Require a valid signature and an explicit algorithm allowlist.
+    paths:
+      include:
+        - "**/*.py"
+        - "**/*.js"
+        - "**/*.jsx"
+        - "**/*.ts"
+        - "**/*.tsx"
+        - "**/*.go"
+        - "**/*.rs"
+        - "**/*.java"
+        - "**/*.kt"
+        - "**/*.rb"
+        - "**/*.php"
+        - "**/*.c"
+        - "**/*.h"
+        - "**/*.cc"
+        - "**/*.cpp"
+        - "**/*.cxx"
+        - "**/*.cs"
+        - "**/*.swift"
+    pattern-regex: >-
+      (?i)(?:\b(?:jwt[._])?(?:decode|verify)\s*\([^\r\n]*(?:verify(?:_signature)?\s*[:=]\s*false|verify\s*[:=]\s*False|,\s*false\s*\))|\bParseUnverified\s*\()
+
+  - id: jwt-token-in-url
+    languages: [generic]
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      fix: "Tokens in URL query strings can leak through logs, history, and referrers. Send credentials in an authorization header or another protected channel."
+      references:
+        - "https://cwe.mitre.org/data/definitions/598.html"
+    message: >
+      Tokens in URL query strings can leak through logs, history, and referrers.
+      Send credentials in an authorization header or another protected channel.
+    paths:
+      include:
+        - "**/*.py"
+        - "**/*.js"
+        - "**/*.jsx"
+        - "**/*.ts"
+        - "**/*.tsx"
+        - "**/*.go"
+        - "**/*.rs"
+        - "**/*.java"
+        - "**/*.kt"
+        - "**/*.rb"
+        - "**/*.php"
+        - "**/*.c"
+        - "**/*.h"
+        - "**/*.cc"
+        - "**/*.cpp"
+        - "**/*.cxx"
+        - "**/*.cs"
+        - "**/*.swift"
+    pattern-regex: >-
+      (?i)(?:https?://[^\s"'`]*[?&](?:access[_-]?)?token=|[?&](?:access[_-]?)?token\s*=)

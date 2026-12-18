@@ -1,0 +1,4 @@
+resources:
+  bucket:
+    acl: private
+    encrypted: true

@@ -17,6 +17,7 @@ from pathlib import Path
 from tokenizers import Tokenizer
 
 from aletheore._lazy import lazy_module
+from aletheore.safe_io import read_text_or_none
 from aletheore.credentials import (
     DEFAULT_CREDENTIALS_PATH,
     HOSTED_EMBEDDINGS_DISCLOSURE,
@@ -31,6 +32,7 @@ lancedb = lazy_module("lancedb")
 logger = logging.getLogger(__name__)
 
 FALLBACK_CHUNK_MAX_LINES = 200
+_MAX_INDEX_SOURCE_BYTES = 2 * 1024 * 1024
 DEFAULT_EMBEDDING_BASE_URL = "http://localhost:11434/v1"
 # Was nomic-embed-text until a real, measured comparison on this repo's own
 # hardware (Apple M4, Metal-accelerated Ollama): the same model as the
@@ -547,22 +549,27 @@ def build_chunks(evidence: dict, repo_path: Path) -> list[dict]:
         file_path = repo_path / module_path
         if not file_path.exists():
             continue
-        try:
-            # split("\n"), never splitlines() - same real bug class found
-            # and fixed elsewhere in this codebase (query.py's
-            # find_symbol_source, scan_worker/jobs.py's
-            # _fetch_symbol_source): splitlines() also breaks on \v, \f,
-            # \x1c-\x1e, NEL, LS, and PS, none of which git treats as a
-            # line boundary (only "\n" is). Every symbol chunk built below
-            # is sliced out of `lines` via symbol["start_line"]/
-            # ["end_line"] - real, \n-based line numbers recorded when
-            # this file was parsed - so a splitlines()-produced `lines`
-            # silently fed the WRONG source text into this file's own
-            # search index the moment one of those characters appeared
-            # anywhere earlier in the file.
-            lines = file_path.read_text(encoding="utf-8", errors="ignore").split("\n")
-        except OSError:
+        # split("\n"), never splitlines() - same real bug class found
+        # and fixed elsewhere in this codebase (query.py's
+        # find_symbol_source, scan_worker/jobs.py's
+        # _fetch_symbol_source): splitlines() also breaks on \v, \f,
+        # \x1c-\x1e, NEL, LS, and PS, none of which git treats as a
+        # line boundary (only "\n" is). Every symbol chunk built below
+        # is sliced out of `lines` via symbol["start_line"]/
+        # ["end_line"] - real, \n-based line numbers recorded when
+        # this file was parsed - so a splitlines()-produced `lines`
+        # silently fed the WRONG source text into this file's own
+        # search index the moment one of those characters appeared
+        # anywhere earlier in the file.
+        text = read_text_or_none(
+            file_path,
+            encoding="utf-8",
+            errors="ignore",
+            max_bytes=_MAX_INDEX_SOURCE_BYTES,
+        )
+        if text is None:
             continue
+        lines = text.split("\n")
         file_context = _file_header_comment(lines)
         if not file_context:
             # A header-less file loses ties it should win: slimphp/Slim's

@@ -1,0 +1,45 @@
+rules:
+  - id: python-case-sensitive-path-compare
+    languages: [python]
+    severity: INFO
+    metadata:
+      category: portability
+      confidence: LOW
+      references:
+        - https://docs.python.org/3/library/os.path.html#os.path.normcase
+      fix: "Direct path equality can disagree across case-sensitive and case-insensitive filesystems. Normalize with the platform-aware path API when comparing filesystem identity."
+    message: >
+      Direct path equality can disagree across case-sensitive and
+      case-insensitive filesystems. Normalize with the platform-aware path API
+      when comparing filesystem identity.
+    patterns:
+      - pattern: $LEFT == $RIGHT
+      - metavariable-regex:
+          metavariable: $LEFT
+          regex: (?i).*(path|filename|filepath|file_name|file_path).*
+      - metavariable-regex:
+          metavariable: $RIGHT
+          regex: (?i).*(path|filename|filepath|file_name|file_path).*
+      - pattern-not: os.path.normcase(...) == os.path.normcase(...)
+
+  - id: javascript-case-sensitive-path-compare
+    languages: [javascript, typescript]
+    severity: INFO
+    metadata:
+      category: portability
+      confidence: LOW
+      references:
+        - https://nodejs.org/api/path.html
+      fix: "Direct path equality can disagree across case-sensitive and case-insensitive filesystems. Normalize with the platform-aware path API when comparing filesystem identity."
+    message: >
+      Direct path equality can disagree across case-sensitive and
+      case-insensitive filesystems. Normalize with the platform-aware path API
+      when comparing filesystem identity.
+    patterns:
+      - pattern: $LEFT === $RIGHT
+      - metavariable-regex:
+          metavariable: $LEFT
+          regex: (?i).*(path|filename|filepath|file_name|file_path).*
+      - metavariable-regex:
+          metavariable: $RIGHT
+          regex: (?i).*(path|filename|filepath|file_name|file_path).*

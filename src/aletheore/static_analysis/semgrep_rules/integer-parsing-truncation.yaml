@@ -1,0 +1,30 @@
+rules:
+  - id: python-division-truncated-to-int
+    languages: [python]
+    severity: INFO
+    metadata:
+      category: correctness
+      confidence: LOW
+      fix: "int(a / b) truncates toward zero and can differ from floor division, especially for negative values. Use // when floor division is intended."
+      references:
+        - "https://cwe.mitre.org/data/definitions/682.html"
+    message: >
+      int(a / b) truncates toward zero and can differ from floor division,
+      especially for negative values. Use // when floor division is intended.
+    pattern: int($LEFT / $RIGHT)
+
+  - id: javascript-parseint-missing-radix
+    languages: [javascript]
+    severity: INFO
+    metadata:
+      category: correctness
+      confidence: MEDIUM
+      fix: "Specify a radix when parsing an integer string so the intended base is explicit. Use 10 for decimal input unless another base is required."
+      references:
+        - "https://cwe.mitre.org/data/definitions/681.html"
+    message: >
+      Specify a radix when parsing an integer string so the intended base is
+      explicit. Use 10 for decimal input unless another base is required.
+    pattern-either:
+      - pattern: parseInt($VALUE)
+      - pattern: Number.parseInt($VALUE)

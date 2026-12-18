@@ -1,0 +1,28 @@
+rules:
+  - id: unbounded-archive-extraction
+    languages: [generic]
+    severity: INFO
+    metadata:
+      category: security
+      confidence: LOW
+      references:
+        - https://cwe.mitre.org/data/definitions/409.html
+      fix: "Review archive extraction for total and per-entry expanded-size limits. Compressed input can expand far beyond its on-disk size."
+    message: >
+      Review archive extraction for total and per-entry expanded-size limits.
+      Compressed input can expand far beyond its on-disk size.
+    paths:
+      include:
+        - "**/*.py"
+        - "**/*.js"
+        - "**/*.jsx"
+        - "**/*.ts"
+        - "**/*.tsx"
+        - "**/*.mjs"
+        - "**/*.cjs"
+        - "**/*.mts"
+        - "**/*.cts"
+        - "**/*.go"
+        - "**/*.java"
+    pattern-regex: >-
+      (?i)(?:\b(?:zip|tar|archive|zipFile|tarFile)\.extract(?:all|_all)\s*\(|\b(?:zip|tar|archive|zipFile|tarFile)\.extractAllTo\s*\(|\b(?:zip|tar|archive|zipFile|tarFile)\.extractAll\s*\(|\b(?:io\.Copy|ioutil\.ReadAll)\s*\([^\r\n]*(?:zip|archive)|\b(?:zip|archive|zipInputStream|tarInputStream)\.transferTo\s*\([^\r\n]*\))

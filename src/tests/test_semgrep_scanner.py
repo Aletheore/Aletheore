@@ -38,9 +38,57 @@ def test_java_command_rule_is_loaded_and_normalized(tmp_path):
     assert result["checked"] is True
     assert result["findings"][0] == {
         "tool": "semgrep", "rule_id": rule_id, "severity": "major", "type": "vulnerability",
-        "path": "Commands.java", "line": 7, "message": "Review variable command",
+        "path": "Commands.java", "line": 7, "message": "Review variable command", "hint": True,
     }
     assert "--config" in run.call_args.args[0]
+
+
+def test_custom_rule_needs_fifty_reviewed_hits_at_eighty_percent_to_leave_hint_view(tmp_path):
+    rule_id = "java-runtime-exec-command-injection"
+
+    def run_with_precision(precision_validation):
+        payload = {"results": [{
+            "check_id": f"local.{rule_id}",
+            "path": str(tmp_path / "Commands.java"),
+            "start": {"line": 7},
+            "extra": {"severity": "WARNING", "message": "Review", "metadata": {
+                "precision_validation": precision_validation,
+            }},
+        }]}
+        with patch("aletheore.static_analysis.semgrep_scanner.shutil.which", return_value="/usr/bin/semgrep"), \
+             patch("aletheore.static_analysis.semgrep_scanner.subprocess.run",
+                   return_value=_mock_run(0, stdout=json.dumps(payload))):
+            return check_semgrep(tmp_path)["findings"][0]
+
+    assert run_with_precision(None)["hint"] is True
+    assert run_with_precision({"sample_size": 49, "precision": 1.0})["hint"] is True
+    assert run_with_precision({"sample_size": 50, "precision": 0.79})["hint"] is True
+    assert "hint" not in run_with_precision({"sample_size": 50, "precision": 0.8})
+
+
+def test_check_semgrep_preserves_custom_rule_fix_and_references(tmp_path):
+    rule_id = "python-unbounded-recursion"
+    fix = "Add an explicit recursion-depth bound before descending into untrusted data."
+    reference = "https://cwe.mitre.org/data/definitions/674.html"
+    payload = {"results": [{
+        "check_id": f"src.aletheore.static_analysis.semgrep_rules.{rule_id}",
+        "path": str(tmp_path / "walker.py"),
+        "start": {"line": 12},
+        "extra": {
+            "severity": "INFO",
+            "message": "Unbounded recursion",
+            "metadata": {"category": "correctness", "fix": fix, "references": [reference], "hint": True},
+        },
+    }]}
+    with patch("aletheore.static_analysis.semgrep_scanner.shutil.which", return_value="/usr/bin/semgrep"), \
+         patch("aletheore.static_analysis.semgrep_scanner.subprocess.run",
+               return_value=_mock_run(1, stdout=json.dumps(payload))):
+        result = check_semgrep(tmp_path)
+
+    finding = result["findings"][0]
+    assert finding["fix"] == fix
+    assert finding["references"] == [reference]
+    assert finding["hint"] is True
 
 
 def test_check_semgrep_resolves_which_to_an_absolute_path(tmp_path):

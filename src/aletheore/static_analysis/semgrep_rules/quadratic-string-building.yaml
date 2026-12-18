@@ -1,0 +1,66 @@
+rules:
+  - id: python-quadratic-string-building
+    languages: [python]
+    severity: INFO
+    metadata:
+      category: performance
+      confidence: LOW
+      hint: true
+      fix: "Repeated string concatenation or front insertion inside a loop can repeatedly copy growing data. Accumulate chunks and join once instead."
+      references:
+        - "https://cwe.mitre.org/data/definitions/407.html"
+    message: >
+      Repeated string concatenation or front insertion inside a loop can
+      repeatedly copy growing data. Accumulate chunks and join once instead.
+    patterns:
+      - pattern-either:
+          - pattern: $TEXT += $PART
+          - pattern: $ITEMS.insert(0, $PART)
+          - pattern: $ITEMS.pop(0)
+      - pattern-inside: |
+          for $ITEM in $ITERABLE:
+            ...
+      - pattern-inside: |
+          def $FUNCTION(...):
+            ...
+            $TEXT: str = ...
+            ...
+
+  - id: javascript-quadratic-string-building
+    languages: [javascript]
+    severity: INFO
+    metadata:
+      category: performance
+      confidence: LOW
+      hint: true
+      fix: "Repeated string concatenation inside a loop can repeatedly copy growing data. Accumulate chunks and join once instead."
+      references:
+        - "https://cwe.mitre.org/data/definitions/407.html"
+    message: >
+      Repeated string concatenation inside a loop can repeatedly copy growing
+      data. Accumulate chunks and join once instead.
+    patterns:
+      - pattern: $TEXT += $PART
+      - pattern-inside: |
+          for (...) {
+            ...
+          }
+
+  - id: java-quadratic-string-building
+    languages: [java]
+    severity: INFO
+    metadata:
+      category: performance
+      confidence: LOW
+      fix: "Repeated string concatenation inside a loop can repeatedly copy growing data. Use StringBuilder or accumulate chunks and join once instead."
+      references:
+        - "https://cwe.mitre.org/data/definitions/407.html"
+    message: >
+      Repeated string concatenation inside a loop can repeatedly copy growing
+      data. Use StringBuilder or accumulate chunks and join once instead.
+    patterns:
+      - pattern: $TEXT += $PART
+      - pattern-inside: |
+          for (...) {
+            ...
+          }

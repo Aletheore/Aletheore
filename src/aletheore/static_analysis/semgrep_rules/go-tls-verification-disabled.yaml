@@ -1,0 +1,14 @@
+rules:
+  - id: go-tls-verification-disabled
+    languages: [go]
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: HIGH
+      references:
+        - https://cwe.mitre.org/data/definitions/295.html
+      fix: "InsecureSkipVerify disables TLS certificate and hostname verification. Keep verification enabled or supply a trusted RootCAs pool."
+    message: >
+      InsecureSkipVerify disables TLS certificate and hostname verification.
+      Keep verification enabled or supply a trusted RootCAs pool.
+    pattern: 'tls.Config{..., InsecureSkipVerify: true, ...}'

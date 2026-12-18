@@ -10,6 +10,7 @@ rules:
       confidence: MEDIUM
       references:
         - https://owasp.org/www-community/attacks/Command_Injection
+      fix: "Review the variable command or executable '$COMMAND'. If untrusted input controls it, Runtime.exec/ProcessBuilder can execute an attacker-chosen program. Prefer a fixed executable with separately validated arguments. This structural check does not prove input provenance or allowlist safety."
     message: >
       Review the variable command or executable '$COMMAND'. If untrusted input controls it,
       Runtime.exec/ProcessBuilder can execute an attacker-chosen program. Prefer a fixed executable

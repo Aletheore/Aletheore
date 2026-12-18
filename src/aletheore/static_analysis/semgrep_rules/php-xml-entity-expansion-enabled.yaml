@@ -1,0 +1,14 @@
+rules:
+  - id: php-xml-entity-expansion-enabled
+    languages: [php]
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: HIGH
+      references:
+        - https://cwe.mitre.org/data/definitions/611.html
+      fix: "Re-enabling external entity loading permits XML entity attacks. Keep entity loading disabled and use a hardened XML parser."
+    message: >
+      Re-enabling external entity loading permits XML entity attacks. Keep
+      entity loading disabled and use a hardened XML parser.
+    pattern: libxml_disable_entity_loader(false)

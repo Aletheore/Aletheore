@@ -1,0 +1,12 @@
+apiVersion: apps/v1
+kind: Deployment
+spec:
+  template:
+    spec:
+      containers:
+        - name: app
+          image: example/app:1
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8080

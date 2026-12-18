@@ -1,0 +1,16 @@
+rules:
+  - id: java-xml-entity-expansion-enabled
+    languages: [java]
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: HIGH
+      references:
+        - https://cwe.mitre.org/data/definitions/611.html
+      fix: "This XML parser enables external entities. Disable external general and parameter entities and reject DTD declarations for untrusted XML."
+    message: >
+      This XML parser enables external entities. Disable external general and
+      parameter entities and reject DTD declarations for untrusted XML.
+    pattern-either:
+      - pattern: $FACTORY.setFeature("http://xml.org/sax/features/external-general-entities", true)
+      - pattern: $FACTORY.setFeature("http://xml.org/sax/features/external-parameter-entities", true)

@@ -425,6 +425,15 @@
           "properties": {
             "declared": {
               "type": "array"
+            },
+            "undeclared": {
+              "type": "array"
+            },
+            "unused": {
+              "type": "array"
+            },
+            "used": {
+              "type": "array"
             }
           },
           "required": [
@@ -762,6 +771,47 @@
           ],
           "type": "object"
         },
+        "network_access_audit": {
+          "properties": {
+            "attempts": {
+              "type": "array"
+            },
+            "checked": {
+              "type": "boolean"
+            },
+            "configured_services": {
+              "type": "array"
+            },
+            "dropped_attempts": {
+              "type": "integer"
+            },
+            "dropped_processes": {
+              "type": "integer"
+            },
+            "expected_domains": {
+              "type": "array"
+            },
+            "external_processes": {
+              "type": "array"
+            },
+            "scope": {
+              "type": "string"
+            },
+            "unplanned_dns_lookups": {
+              "type": "array"
+            }
+          },
+          "required": [
+            "attempts",
+            "checked",
+            "configured_services",
+            "dropped_attempts",
+            "dropped_processes",
+            "external_processes",
+            "scope"
+          ],
+          "type": "object"
+        },
         "secrets": {
           "properties": {
             "findings": {
@@ -812,6 +862,12 @@
             "findings": {
               "items": {
                 "properties": {
+                  "fix": {
+                    "type": "string"
+                  },
+                  "hint": {
+                    "type": "boolean"
+                  },
                   "line": {
                     "type": "integer"
                   },
@@ -820,6 +876,12 @@
                   },
                   "path": {
                     "type": "string"
+                  },
+                  "references": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
                   },
                   "rule_id": {
                     "type": "string"

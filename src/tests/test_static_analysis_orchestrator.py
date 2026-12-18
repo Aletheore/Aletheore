@@ -19,16 +19,25 @@ def _skipped(reason):
 # to be replaced. check_sonarqube is looked up fresh by name on every call
 # instead (see check_static_analysis's own body), which is why that one
 # still works patched individually - see the last test below.
-def _patch_required_scanners(monkeypatch, semgrep=None, gosec=None, bandit=None, trivy=None, pmd=None):
+def _patch_required_scanners(monkeypatch, dependency_lockfiles=None, dependency_lifecycle=None, schema_indexes=None, duplicate_code=None, lock_order=None, test_assertions=None, cli_docs=None, semgrep=None, gosec=None, bandit=None, trivy=None, pmd=None, environment_variables=None, vendored_code=None):
     monkeypatch.setattr(
         static_analysis_module,
         "_SCANNERS",
         (
+            ("dependency_lockfiles", dependency_lockfiles or (lambda repo_path: _checked([]))),
+            ("dependency_lifecycle", dependency_lifecycle or (lambda repo_path: _checked([]))),
+            ("schema_indexes", schema_indexes or (lambda repo_path: _checked([]))),
+            ("duplicate_code", duplicate_code or (lambda repo_path: _checked([]))),
+            ("lock_order", lock_order or (lambda repo_path: _checked([]))),
+            ("test_assertions", test_assertions or (lambda repo_path: _checked([]))),
+            ("cli_docs", cli_docs or (lambda repo_path: _checked([]))),
             ("semgrep", semgrep or (lambda repo_path: _checked([]))),
             ("gosec", gosec or (lambda repo_path: _checked([]))),
             ("bandit", bandit or (lambda repo_path: _checked([]))),
             ("trivy", trivy or (lambda repo_path: _checked([]))),
             ("pmd", pmd or (lambda repo_path: _checked([]))),
+            ("environment_variables", environment_variables or (lambda repo_path: _checked([]))),
+            ("vendored_code", vendored_code or (lambda repo_path: _checked([]))),
         ),
     )
 
@@ -79,7 +88,7 @@ def test_check_static_analysis_aggregates_tools_run_and_skipped(tmp_path, monkey
         result = check_static_analysis(tmp_path)
 
     assert result["checked"] is True
-    assert sorted(result["tools_run"]) == ["bandit", "gosec", "pmd", "semgrep", "trivy"]
+    assert sorted(result["tools_run"]) == ["bandit", "cli_docs", "dependency_lifecycle", "dependency_lockfiles", "duplicate_code", "environment_variables", "gosec", "lock_order", "pmd", "schema_indexes", "semgrep", "test_assertions", "trivy", "vendored_code"]
     assert result["tools_skipped"] == [
         {
             "tool": "bearer",
@@ -92,9 +101,64 @@ def test_check_static_analysis_aggregates_tools_run_and_skipped(tmp_path, monkey
             "separately, and a CPG build is real per-scan JVM/parsing cost, not a fast "
             "stateless subprocess call like the other scanners here)",
         },
+        {
+            "tool": "language_tools",
+            "reason": "skipped (opt-in - pass --check-language-tools; invokes installed isolated compiler and linter front ends)",
+        },
         {"tool": "sonarqube", "reason": "SonarQube not configured (set SONARQUBE_HOST_URL to enable)"},
     ]
     assert result["findings"] == [semgrep_finding, bandit_finding, trivy_finding, pmd_finding]
+
+
+def test_schema_index_orm_coverage_limits_are_reported_as_partial_scanner_coverage(tmp_path, monkeypatch):
+    _patch_required_scanners(
+        monkeypatch,
+        schema_indexes=lambda repo_path: {
+            **_checked([]),
+            "tools_skipped": ["models.py: Python source could not be parsed for ORM models"],
+        },
+    )
+    _patch_optional_scanners(monkeypatch)
+
+    with patch("aletheore.static_analysis.check_sonarqube", return_value=_skipped("not configured")):
+        result = check_static_analysis(tmp_path)
+
+    assert {"tool": "schema_indexes", "reason": "models.py: Python source could not be parsed for ORM models"} in result["tools_skipped"]
+
+
+def test_check_static_analysis_runs_language_tools_only_when_opted_in(tmp_path, monkeypatch):
+    finding = {
+        "tool": "language_tools", "rule_id": "mypy", "severity": "major", "type": "bug",
+        "path": "a.py", "line": 3, "message": "type mismatch", "hint": True,
+    }
+    calls = []
+    _patch_required_scanners(monkeypatch)
+    _patch_optional_scanners(monkeypatch)
+    monkeypatch.setattr(
+        static_analysis_module,
+        "check_language_tools",
+        lambda repo_path: calls.append(repo_path) or {
+            **_checked([finding]),
+            "tools_run": ["python:mypy"],
+            "tools_skipped": ["go: staticcheck not installed"],
+        },
+    )
+    with patch("aletheore.static_analysis.check_sonarqube", return_value=_checked([])):
+        result = check_static_analysis(tmp_path, run_language_tools=True)
+    assert calls == [tmp_path]
+    assert "language_tools" in result["tools_run"]
+    assert finding in result["findings"]
+    assert {"tool": "language_tools", "reason": "go: staticcheck not installed"} in result["tools_skipped"]
+
+
+def test_check_static_analysis_preserves_partial_cli_docs_coverage(tmp_path, monkeypatch):
+    _patch_required_scanners(monkeypatch, cli_docs=lambda repo_path: {
+        **_checked([]), "tools_skipped": ["docs/large.md: exceeds the per-file limit"],
+    })
+    _patch_optional_scanners(monkeypatch)
+    with patch("aletheore.static_analysis.check_sonarqube", return_value=_checked([])):
+        result = check_static_analysis(tmp_path)
+    assert {"tool": "cli_docs", "reason": "docs/large.md: exceeds the per-file limit"} in result["tools_skipped"]
 
 
 def test_check_static_analysis_runs_bearer_when_opted_in(tmp_path, monkeypatch):
@@ -186,6 +250,23 @@ def test_pmd_is_wired_into_the_real_always_on_scanners_tuple():
     assert "pmd" in names
     optional_names = [name for name, _, _ in static_analysis_module._OPTIONAL_SCANNERS]
     assert "pmd" not in optional_names
+
+
+def test_migration_safety_scanner_runs_once_by_default():
+    names = [name for name, _ in static_analysis_module._SCANNERS]
+    assert names.count("migration_safety") == 1
+
+
+def test_duplicate_code_scanner_is_enabled_by_default():
+    names = [name for name, _ in static_analysis_module._SCANNERS]
+    assert names.count("duplicate_code") == 1
+    assert "duplicate_code" not in [name for name, _, _ in static_analysis_module._OPTIONAL_SCANNERS]
+
+
+def test_lock_order_scanner_is_enabled_by_default():
+    names = [name for name, _ in static_analysis_module._SCANNERS]
+    assert names.count("lock_order") == 1
+    assert "lock_order" not in [name for name, _, _ in static_analysis_module._OPTIONAL_SCANNERS]
 
 
 def test_check_static_analysis_passes_sonarqube_host_url_through(tmp_path, monkeypatch):
@@ -288,6 +369,29 @@ def test_check_static_analysis_no_fingerprint_when_file_is_unreadable(tmp_path, 
     assert result["findings"][0].get("content_fingerprint") is None
 
 
+def test_typosquat_hint_flows_through_default_dependency_scanner_aggregation(tmp_path, monkeypatch):
+    from aletheore.static_analysis.dependency_lockfile_scanner import check_dependency_lockfiles
+
+    manifest = tmp_path / "package.json"
+    manifest.write_text('{"dependencies":{"lodahs":"^4.0.0","lodash":"^4.0.0"}}')
+    monkeypatch.setattr(
+        static_analysis_module,
+        "_SCANNERS",
+        (("dependency_lockfiles", check_dependency_lockfiles),),
+    )
+
+    result = static_analysis_module.check_static_analysis(tmp_path)
+
+    finding, = [
+        item for item in result["findings"]
+        if item["rule_id"] == "dependency-name-near-popular-package"
+    ]
+    assert finding["tool"] == "dependency_lockfiles"
+    assert finding["path"] == "package.json"
+    assert finding["hint"] is True
+    assert finding["content_fingerprint"]
+
+
 def test_default_scanners_run_concurrently_but_report_in_fixed_order(tmp_path, monkeypatch):
     # They overlap (stage time ~ the slowest tool) yet tools_run and
     # findings keep _SCANNERS order, so output matches the sequential path.
@@ -295,24 +399,31 @@ def test_default_scanners_run_concurrently_but_report_in_fixed_order(tmp_path, m
     import time
 
     monkeypatch.delenv("ALETHEORE_DISABLE_PARALLEL_PARSE", raising=False)
-    started = threading.Barrier(5, timeout=5)
+    started = threading.Barrier(14, timeout=5)
 
     def scanner(name, delay):
         def run(repo_path):
-            started.wait()  # only passes if all five are running at once
+            started.wait()  # only passes if every required scanner runs at once
             time.sleep(delay)
             return _checked([{"tool": name, "path": "x.py", "line": 1}])
         return run
 
     _patch_required_scanners(
-        monkeypatch,
+        monkeypatch, dependency_lockfiles=scanner("dependency_lockfiles", 0.04),
+        dependency_lifecycle=scanner("dependency_lifecycle", 0.03),
+        schema_indexes=scanner("schema_indexes", 0.035),
+        duplicate_code=scanner("duplicate_code", 0.028), cli_docs=scanner("cli_docs", 0.045),
+        lock_order=scanner("lock_order", 0.019),
+        test_assertions=scanner("test_assertions", 0.032),
         semgrep=scanner("semgrep", 0.05), gosec=scanner("gosec", 0.0), bandit=scanner("bandit", 0.03),
         trivy=scanner("trivy", 0.01), pmd=scanner("pmd", 0.02),
+        environment_variables=scanner("environment_variables", 0.015),
+        vendored_code=scanner("vendored_code", 0.025),
     )
     _patch_optional_scanners(monkeypatch)
     result = static_analysis_module.check_static_analysis(tmp_path)
-    assert result["tools_run"][:5] == ["semgrep", "gosec", "bandit", "trivy", "pmd"]
-    assert [f["tool"] for f in result["findings"]] == ["semgrep", "gosec", "bandit", "trivy", "pmd"]
+    assert result["tools_run"] == ["dependency_lockfiles", "dependency_lifecycle", "schema_indexes", "duplicate_code", "lock_order", "test_assertions", "cli_docs", "semgrep", "gosec", "bandit", "trivy", "pmd", "environment_variables", "vendored_code"]
+    assert [f["tool"] for f in result["findings"]] == ["dependency_lockfiles", "dependency_lifecycle", "schema_indexes", "duplicate_code", "lock_order", "test_assertions", "cli_docs", "semgrep", "gosec", "bandit", "trivy", "pmd", "environment_variables", "vendored_code"]
 
 
 def test_default_scanners_stay_sequential_when_parallelism_is_disabled(tmp_path, monkeypatch):

@@ -1,0 +1,263 @@
+rules:
+  - id: python-unbounded-collection-growth
+    languages: [python]
+    severity: INFO
+    metadata:
+      category: "performance"
+      confidence: "LOW"
+      hint: true
+      fix: "Collection growth inside an unbounded loop can exhaust memory. Add an explicit bound, eviction policy, or backpressure."
+      references:
+        - "https://cwe.mitre.org/data/definitions/400.html"
+    message: >
+      Collection growth inside an unbounded loop can exhaust memory. Add an
+      explicit bound, eviction policy, or backpressure.
+    patterns:
+      - pattern-either:
+          - pattern: $COLLECTION.append(...)
+          - pattern: $COLLECTION.extend(...)
+          - pattern: $COLLECTION.add(...)
+      - pattern-inside: |
+          while True:
+            ...
+
+  - id: javascript-unbounded-collection-growth
+    languages: [javascript, typescript]
+    severity: INFO
+    metadata:
+      category: "performance"
+      confidence: "LOW"
+      hint: true
+      fix: "Collection growth inside an unbounded loop can exhaust memory. Add an explicit bound, eviction policy, or backpressure."
+      references:
+        - "https://cwe.mitre.org/data/definitions/400.html"
+    message: >
+      Collection growth inside an unbounded loop can exhaust memory. Add an
+      explicit bound, eviction policy, or backpressure.
+    patterns:
+      - pattern-either:
+          - pattern: $COLLECTION.push(...)
+          - pattern: $COLLECTION.add(...)
+      - pattern-inside: |
+          while (true) {
+            ...
+          }
+
+  - id: go-unbounded-collection-growth
+    languages: [go]
+    severity: INFO
+    metadata:
+      category: "performance"
+      confidence: "LOW"
+      hint: true
+      fix: "Collection growth inside an unbounded loop can exhaust memory. Add an explicit bound, eviction policy, or backpressure."
+      references:
+        - "https://cwe.mitre.org/data/definitions/400.html"
+    message: >
+      Collection growth inside an unbounded loop can exhaust memory. Add an
+      explicit bound, eviction policy, or backpressure.
+    patterns:
+      - pattern-either:
+          - pattern: $COLLECTION = append($COLLECTION, ...)
+          - pattern: $COLLECTION[$KEY] = $VALUE
+      - pattern-inside: |
+          for {
+            ...
+          }
+
+  - id: rust-unbounded-collection-growth
+    languages: [rust]
+    severity: INFO
+    metadata:
+      category: "performance"
+      confidence: "LOW"
+      hint: true
+      fix: "Collection growth inside an unbounded loop can exhaust memory. Add an explicit bound, eviction policy, or backpressure."
+      references:
+        - "https://cwe.mitre.org/data/definitions/400.html"
+    message: >
+      Collection growth inside an unbounded loop can exhaust memory. Add an
+      explicit bound, eviction policy, or backpressure.
+    patterns:
+      - pattern-either:
+          - pattern: $COLLECTION.push(...)
+          - pattern: $COLLECTION.insert(...)
+      - pattern-inside: |
+          loop {
+            ...
+          }
+
+  - id: java-unbounded-collection-growth
+    languages: [java]
+    severity: INFO
+    metadata:
+      category: "performance"
+      confidence: "LOW"
+      hint: true
+      fix: "Collection growth inside an unbounded loop can exhaust memory. Add an explicit bound, eviction policy, or backpressure."
+      references:
+        - "https://cwe.mitre.org/data/definitions/400.html"
+    message: >
+      Collection growth inside an unbounded loop can exhaust memory. Add an
+      explicit bound, eviction policy, or backpressure.
+    patterns:
+      - pattern-either:
+          - pattern: $COLLECTION.add(...)
+          - pattern: $COLLECTION.put(...)
+      - pattern-inside: |
+          while (true) {
+            ...
+          }
+
+  - id: kotlin-unbounded-collection-growth
+    languages: [kotlin]
+    severity: INFO
+    metadata:
+      category: "performance"
+      confidence: "LOW"
+      hint: true
+      fix: "Collection growth inside an unbounded loop can exhaust memory. Add an explicit bound, eviction policy, or backpressure."
+      references:
+        - "https://cwe.mitre.org/data/definitions/400.html"
+    message: >
+      Collection growth inside an unbounded loop can exhaust memory. Add an
+      explicit bound, eviction policy, or backpressure.
+    patterns:
+      - pattern-either:
+          - pattern: $COLLECTION.add(...)
+          - pattern: $COLLECTION.put(...)
+      - pattern-inside: |
+          while (true) {
+            ...
+          }
+
+  - id: ruby-unbounded-collection-growth
+    languages: [ruby]
+    severity: INFO
+    metadata:
+      category: "performance"
+      confidence: "LOW"
+      hint: true
+      fix: "Collection growth inside an unbounded loop can exhaust memory. Add an explicit bound, eviction policy, or backpressure."
+      references:
+        - "https://cwe.mitre.org/data/definitions/400.html"
+    message: >
+      Collection growth inside an unbounded loop can exhaust memory. Add an
+      explicit bound, eviction policy, or backpressure.
+    patterns:
+      - pattern-either:
+          - pattern: $COLLECTION << ...
+          - pattern: $COLLECTION.push(...)
+          - pattern: $COLLECTION.add(...)
+      - pattern-inside: |
+          loop do
+            ...
+          end
+
+  - id: php-unbounded-collection-growth
+    languages: [php]
+    severity: INFO
+    metadata:
+      category: "performance"
+      confidence: "LOW"
+      hint: true
+      fix: "Collection growth inside an unbounded loop can exhaust memory. Add an explicit bound, eviction policy, or backpressure."
+      references:
+        - "https://cwe.mitre.org/data/definitions/400.html"
+    message: >
+      Collection growth inside an unbounded loop can exhaust memory. Add an
+      explicit bound, eviction policy, or backpressure.
+    patterns:
+      - pattern-either:
+          - pattern: array_push($COLLECTION, ...)
+      - pattern-inside: |
+          while (true) {
+            ...
+          }
+
+  - id: c-unbounded-collection-growth
+    languages: [c]
+    severity: INFO
+    metadata:
+      category: "performance"
+      confidence: "LOW"
+      hint: true
+      fix: "Reallocation inside an unbounded loop can grow memory without a cap. Add an explicit bound, eviction policy, or backpressure."
+      references:
+        - "https://cwe.mitre.org/data/definitions/400.html"
+    message: >
+      Reallocation inside an unbounded loop can grow memory without a cap. Add
+      an explicit bound, eviction policy, or backpressure.
+    patterns:
+      - pattern: $BUFFER = realloc($BUFFER, ...)
+      - pattern-inside: |
+          while (1) {
+            ...
+          }
+
+  - id: cpp-unbounded-collection-growth
+    languages: [cpp]
+    severity: INFO
+    metadata:
+      category: "performance"
+      confidence: "LOW"
+      hint: true
+      fix: "Collection growth inside an unbounded loop can exhaust memory. Add an explicit bound, eviction policy, or backpressure."
+      references:
+        - "https://cwe.mitre.org/data/definitions/400.html"
+    message: >
+      Collection growth inside an unbounded loop can exhaust memory. Add an
+      explicit bound, eviction policy, or backpressure.
+    patterns:
+      - pattern-either:
+          - pattern: $COLLECTION.push_back(...)
+          - pattern: $COLLECTION.emplace_back(...)
+          - pattern: $COLLECTION.insert(...)
+      - pattern-inside: |
+          while (true) {
+            ...
+          }
+
+  - id: csharp-unbounded-collection-growth
+    languages: [csharp]
+    severity: INFO
+    metadata:
+      category: "performance"
+      confidence: "LOW"
+      hint: true
+      fix: "Collection growth inside an unbounded loop can exhaust memory. Add an explicit bound, eviction policy, or backpressure."
+      references:
+        - "https://cwe.mitre.org/data/definitions/400.html"
+    message: >
+      Collection growth inside an unbounded loop can exhaust memory. Add an
+      explicit bound, eviction policy, or backpressure.
+    patterns:
+      - pattern-either:
+          - pattern: $COLLECTION.Add(...)
+          - pattern: $COLLECTION.Enqueue(...)
+      - pattern-inside: |
+          while (true) {
+            ...
+          }
+
+  - id: swift-unbounded-collection-growth
+    languages: [swift]
+    severity: INFO
+    metadata:
+      category: "performance"
+      confidence: "LOW"
+      hint: true
+      fix: "Collection growth inside an unbounded loop can exhaust memory. Add an explicit bound, eviction policy, or backpressure."
+      references:
+        - "https://cwe.mitre.org/data/definitions/400.html"
+    message: >
+      Collection growth inside an unbounded loop can exhaust memory. Add an
+      explicit bound, eviction policy, or backpressure.
+    patterns:
+      - pattern-either:
+          - pattern: $COLLECTION.append(...)
+          - pattern: $COLLECTION.insert(...)
+      - pattern-inside: |
+          while true {
+            ...
+          }

@@ -1,0 +1,105 @@
+rules:
+  - id: python-database-query-in-loop
+    languages: [python]
+    severity: INFO
+    metadata:
+      category: "performance"
+      confidence: "LOW"
+      fix: "This database query runs inside a loop. Consider fetching related rows in one query or batching the lookups to avoid an N+1 query pattern."
+      references:
+        - "https://cwe.mitre.org/data/definitions/400.html"
+    message: >
+      This database query runs inside a loop. Consider fetching related rows
+      in one query or batching the lookups to avoid an N+1 query pattern.
+    patterns:
+      - pattern-either:
+          - pattern: $DB.execute(...)
+          - pattern: $DB.query(...)
+      - pattern-inside: |
+          for $ITEM in $ITEMS:
+            ...
+  - id: javascript-database-query-in-loop
+    languages: [javascript, typescript]
+    severity: INFO
+    metadata:
+      category: "performance"
+      confidence: "LOW"
+      fix: "This ORM query runs inside a loop. Batch the lookup or eager-load the relation to avoid an N+1 query pattern."
+      references:
+        - "https://cwe.mitre.org/data/definitions/400.html"
+    message: >
+      This ORM query runs inside a loop. Batch the lookup or eager-load the
+      relation to avoid an N+1 query pattern.
+    patterns:
+      - pattern-either:
+          - pattern: $DB.findMany(...)
+          - pattern: $DB.findUnique(...)
+          - pattern: $DB.findFirst(...)
+          - pattern: $DB.findAll(...)
+      - pattern-inside: |
+          for (const $ITEM of $ITEMS) {
+            ...
+          }
+  - id: ruby-database-query-in-loop
+    languages: [ruby]
+    severity: INFO
+    metadata:
+      category: "performance"
+      confidence: "LOW"
+      fix: "This ActiveRecord-style query runs inside a loop. Batch or preload the related rows to avoid an N+1 query pattern."
+      references:
+        - "https://cwe.mitre.org/data/definitions/400.html"
+    message: >
+      This ActiveRecord-style query runs inside a loop. Batch or preload the
+      related rows to avoid an N+1 query pattern.
+    patterns:
+      - pattern-either:
+          - pattern: $MODEL.find(...)
+          - pattern: $MODEL.find_by(...)
+          - pattern: $MODEL.where(...)
+      - pattern-inside: |
+          $ITEMS.each do |$ITEM|
+            ...
+          end
+  - id: java-database-query-in-loop
+    languages: [java]
+    severity: INFO
+    metadata:
+      category: "performance"
+      confidence: "LOW"
+      fix: "This repository or entity lookup runs inside a loop. Batch the lookup or fetch related entities together to avoid an N+1 query pattern."
+      references:
+        - "https://cwe.mitre.org/data/definitions/400.html"
+    message: >
+      This repository or entity lookup runs inside a loop. Batch the lookup or
+      fetch related entities together to avoid an N+1 query pattern.
+    patterns:
+      - pattern-either:
+          - pattern: $REPO.findById(...)
+          - pattern: $REPO.findAllById(...)
+          - pattern: $EM.find(...)
+      - pattern-inside: |
+          for ($TYPE $ITEM : $ITEMS) {
+            ...
+          }
+  - id: php-database-query-in-loop
+    languages: [php]
+    severity: INFO
+    metadata:
+      category: "performance"
+      confidence: "LOW"
+      fix: "This repository query runs inside a loop. Batch the lookup or eager-load related rows to avoid an N+1 query pattern."
+      references:
+        - "https://cwe.mitre.org/data/definitions/400.html"
+    message: >
+      This repository query runs inside a loop. Batch the lookup or eager-load
+      related rows to avoid an N+1 query pattern.
+    patterns:
+      - pattern-either:
+          - pattern: $REPO->find(...)
+          - pattern: $REPO->findBy(...)
+          - pattern: $REPO->findOneBy(...)
+      - pattern-inside: |
+          foreach ($ITEMS as $ITEM) {
+            ...
+          }

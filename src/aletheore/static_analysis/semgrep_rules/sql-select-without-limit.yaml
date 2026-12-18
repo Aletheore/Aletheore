@@ -1,0 +1,36 @@
+rules:
+  - id: sql-select-without-limit
+    languages: [generic]
+    severity: INFO
+    metadata:
+      category: performance
+      confidence: LOW
+      hint: true
+      fix: "This SELECT statement has no visible LIMIT clause. If it can return many rows to a client or load them into memory, paginate or constrain the result at the query or API layer."
+      references:
+        - "https://cwe.mitre.org/data/definitions/400.html"
+    message: >
+      This SELECT statement has no visible LIMIT clause. If it can return many
+      rows to a client or load them into memory, paginate or constrain the
+      result at the query or API layer.
+    paths:
+      include:
+        - "**/*.sql"
+        - "**/*.py"
+        - "**/*.js"
+        - "**/*.jsx"
+        - "**/*.ts"
+        - "**/*.tsx"
+        - "**/*.go"
+        - "**/*.rs"
+        - "**/*.java"
+        - "**/*.kt"
+        - "**/*.rb"
+        - "**/*.php"
+        - "**/*.c"
+        - "**/*.cpp"
+        - "**/*.h"
+        - "**/*.cs"
+        - "**/*.swift"
+    pattern-regex: >-
+      (?is)\bselect\b[^;]{0,400}?\bfrom\b(?![^;]{0,400}\blimit\b)

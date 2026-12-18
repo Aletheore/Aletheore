@@ -30,6 +30,7 @@ from aletheore.evidence import (
     write_evidence,
 )
 from aletheore.healthcheck import run_healthcheck, save_healthcheck
+from aletheore.dast import run_dast, save_dast
 from aletheore.history import compute_diff, list_snapshots, save_snapshot
 from aletheore.mcp_arguments import describe_arguments
 from aletheore.managed_audit_client import run_managed_audit_request
@@ -55,6 +56,7 @@ from aletheore.query import (
 )
 from aletheore.repo_config import load_repo_config
 from aletheore.secrets import iter_all_files
+from aletheore.safe_io import read_text_or_none
 from aletheore.search_index import (
     EmbeddingProviderUnavailableError,
     HostedEmbeddingUnavailableError,
@@ -407,9 +409,7 @@ _QUERY_TOOL_DESCRIPTIONS = {
     "secrets": "Secret-scanner findings for one file. target: file path exactly as it appears in evidence.",
     "vulnerabilities": "All dependency vulnerability findings for this repo. Takes no target.",
     "licenses": "All dependency license findings for this repo. Takes no target.",
-    "static-analysis": "Static analysis findings (SonarQube/Semgrep/Bearer/gosec/Bandit/Joern/Trivy/PMD), normalized "
-    "into one shape - {tool, rule_id, severity, type, path, line, message}. Also reports which "
-    "tools actually ran and which were skipped, and why. Takes no target.",
+    "static-analysis": "Static analysis findings, normalized into one shape - {tool, rule_id, severity, type, path, line, message, hint?}. A true hint is advisory and unconfirmed. Also reports which checks ran or were skipped. Takes no target.",
     "endpoints": "All API endpoints mapped from source. Takes no target.",
     "cluster": "The architecture cluster containing this module. target: file path exactly as it appears in evidence.",
     "layer-violations": "Layer-convention violations detected in the architecture. Takes no target.",
@@ -445,9 +445,13 @@ _SEVERITY_RANK = {
 }
 
 
-def _severity_key(finding: object) -> int:
+def _severity_key(finding: object) -> tuple[int, int]:
+    if isinstance(finding, dict) and finding.get("hint") is True:
+        # Keep low-precision candidates in the detailed tail of budgeted
+        # results, even when their nominal rule severity is high.
+        return 1, 0
     severity = finding.get("severity") if isinstance(finding, dict) else None
-    return _SEVERITY_RANK.get(str(severity).lower(), 5)
+    return 0, _SEVERITY_RANK.get(str(severity).lower(), 5)
 
 
 _QUERY_BUDGET_SORT_BY = {"static-analysis": {"findings": _severity_key}}
@@ -498,6 +502,7 @@ _SEARCH_STARTUP_TIMEOUT_SECONDS = 60.0
 # per-line cap without an aggregate budget too.
 _SEARCH_LINE_MAX_CHARS = 500
 _SEARCH_TOTAL_CHAR_BUDGET = 100_000
+_MAX_REPO_SEARCH_FILE_BYTES = 10 * 1024 * 1024
 
 
 def _search_files(repo_path: Path, pattern: str, regex: bool, path_glob: str | None) -> dict:
@@ -514,9 +519,13 @@ def _search_files(repo_path: Path, pattern: str, regex: bool, path_glob: str | N
         rel_path = path.relative_to(repo_path).as_posix()
         if path_glob is not None and not PurePath(rel_path).match(path_glob):
             continue
-        try:
-            text = path.read_text(encoding="utf-8", errors="ignore")
-        except OSError:
+        text = read_text_or_none(
+            path,
+            encoding="utf-8",
+            errors="ignore",
+            max_bytes=_MAX_REPO_SEARCH_FILE_BYTES,
+        )
+        if text is None:
             continue
 
         # split("\n"), never splitlines() - same real bug class already
@@ -1663,6 +1672,43 @@ def _register_healthcheck_tool(mcp_instance: MCPServer, repo_path: Path) -> None
         return _toon_result(result)
 
 
+def _register_dast_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
+    @mcp_instance.tool(
+        name="aletheore_dast",
+        annotations=ToolAnnotations(
+            readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True
+        ),
+    )
+    @_guard_evidence_read_errors
+    def aletheore_dast(
+        base_url: str,
+        crawl: bool = False,
+        render_javascript: bool = False,
+        max_pages: int = 50,
+        max_depth: int = 2,
+        headers: dict[str, str] | None = None,
+    ) -> str:
+        """Run low-impact DAST checks against an authorized running app using mapped routes."""
+        evidence = read_evidence(repo_path)
+        endpoints = evidence["repository"].get("api_endpoints", {}).get("endpoints", [])
+        try:
+            result = run_dast(
+                endpoints,
+                base_url,
+                crawl=crawl,
+                render_javascript=render_javascript,
+                max_pages=max_pages,
+                max_depth=max_depth,
+                headers=headers,
+            )
+            output_path = save_dast(result, repo_path)
+        except ValueError as exc:
+            return _error_result({"error": str(exc)})
+        except OSError as exc:
+            return _error_result({"error": f"could not save DAST results: {exc}"})
+        return _toon_result({"saved_to": str(output_path), "scan": result})
+
+
 def _register_index_tool(mcp_instance: MCPServer, repo_path: Path, effects: frozenset[str]) -> None:
     @mcp_instance.tool(
         name="aletheore_index",
@@ -1887,6 +1933,7 @@ TOOL_REQUIRED_EFFECTS: dict[str, frozenset[str]] = {
     "aletheore_search_codebase": frozenset({EFFECT_NETWORK}),
     "aletheore_scan": frozenset({EFFECT_WRITE, EFFECT_NETWORK}),
     "aletheore_healthcheck": frozenset({EFFECT_WRITE, EFFECT_NETWORK}),
+    "aletheore_dast": frozenset({EFFECT_WRITE, EFFECT_NETWORK}),
     "aletheore_index": frozenset({EFFECT_WRITE, EFFECT_NETWORK}),
     "aletheore_answer": frozenset({EFFECT_NETWORK}),
     "aletheore_managed_audit": frozenset({EFFECT_EXTERNAL, EFFECT_NETWORK}),
@@ -2097,6 +2144,8 @@ def build_server(
         )
     if permitted("aletheore_healthcheck"):
         _register_healthcheck_tool(mcp_instance, repo_path)
+    if permitted("aletheore_dast"):
+        _register_dast_tool(mcp_instance, repo_path)
     if permitted("aletheore_index"):
         _register_index_tool(mcp_instance, repo_path, effects)
     if permitted("aletheore_search_codebase"):

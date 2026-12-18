@@ -380,6 +380,25 @@ def _compute_curated_diff(old: dict, new: dict, renamed_paths: dict[str, str] | 
     )
     result["endpoints"] = {"new": new_endpoints, "resolved": resolved_endpoints}
 
+    # A removed (or method-changed) endpoint can still have literal callers
+    # in a different service in the PR head. Keep this evidence separate
+    # from endpoint identity so older AIR snapshots remain readable and
+    # callers can distinguish "no impact found" from "mapping unavailable".
+    if resolved_endpoints and old_endpoints_checked and new_endpoints_checked:
+        from aletheore.endpoint_clients import find_removed_route_clients
+
+        repo_path = new.get("repo_path")
+        if isinstance(repo_path, str) and Path(repo_path).is_dir():
+            result["removed_route_callers"] = find_removed_route_clients(
+                Path(repo_path), resolved_endpoints
+            )
+        else:
+            result["removed_route_callers"] = {
+                "checked": False,
+                "findings": [],
+                "tools_skipped": ["head repository path is unavailable for cross-service caller matching"],
+            }
+
     result["aggregate_deltas"] = {
         "module_count": len(new["repository"]["modules"]) - len(old["repository"]["modules"]),
         "dependency_graph_edge_count": (
@@ -392,23 +411,62 @@ def _compute_curated_diff(old: dict, new: dict, renamed_paths: dict[str, str] | 
     return result
 
 
-def _flatten(obj, prefix: str = "") -> dict:
+_MAX_DIFF_FLATTEN_DEPTH = 512
+_MAX_DIFF_FLATTEN_NODES = 500_000
+
+
+def _flatten(obj, prefix: str = "") -> tuple[dict, str | None]:
+    """Flatten nested evidence without Python recursion or unbounded work.
+
+    Repository and snapshot data can be hand-edited or hostile. A full diff
+    must not let an unusually deep or wide object crash the scan process. The
+    returned reason lets the caller disclose when the result is partial.
+    """
     flat: dict = {}
-    if isinstance(obj, dict):
-        for key, val in obj.items():
-            new_prefix = f"{prefix}.{key}" if prefix else key
-            flat.update(_flatten(val, new_prefix))
-    elif isinstance(obj, list):
-        for idx, val in enumerate(obj):
-            flat.update(_flatten(val, f"{prefix}[{idx}]"))
-    else:
-        flat[prefix] = obj
-    return flat
+    stack = [("value", obj, prefix, 0)]
+    visited = 0
+    truncated_reason = None
+    while stack:
+        kind, value, current_prefix, depth = stack.pop()
+        if kind == "dict-items":
+            try:
+                key, child = next(value)
+            except StopIteration:
+                continue
+            stack.append((kind, value, current_prefix, depth))
+            child_prefix = f"{current_prefix}.{key}" if current_prefix else str(key)
+            stack.append(("value", child, child_prefix, depth + 1))
+            continue
+        if kind == "list-items":
+            try:
+                index, child = next(value)
+            except StopIteration:
+                continue
+            stack.append((kind, value, current_prefix, depth))
+            stack.append(("value", child, f"{current_prefix}[{index}]", depth + 1))
+            continue
+        visited += 1
+        if visited > _MAX_DIFF_FLATTEN_NODES:
+            truncated_reason = "maximum node count exceeded"
+            break
+        if isinstance(value, dict):
+            if depth >= _MAX_DIFF_FLATTEN_DEPTH:
+                truncated_reason = "maximum nesting depth exceeded"
+                continue
+            stack.append(("dict-items", iter(value.items()), current_prefix, depth))
+        elif isinstance(value, list):
+            if depth >= _MAX_DIFF_FLATTEN_DEPTH:
+                truncated_reason = "maximum nesting depth exceeded"
+                continue
+            stack.append(("list-items", iter(enumerate(value)), current_prefix, depth))
+        else:
+            flat[current_prefix] = value
+    return flat, truncated_reason
 
 
 def _compute_full_diff(old: dict, new: dict) -> dict:
-    old_flat = _flatten(old)
-    new_flat = _flatten(new)
+    old_flat, old_truncated = _flatten(old)
+    new_flat, new_truncated = _flatten(new)
 
     added = [
         {"path": path, "value": value}
@@ -426,7 +484,12 @@ def _compute_full_diff(old: dict, new: dict) -> dict:
         if old_flat[path] != new_flat[path]
     ]
 
-    return {"added": added, "removed": removed, "changed": changed}
+    result = {"added": added, "removed": removed, "changed": changed}
+    truncation_reasons = sorted({reason for reason in (old_truncated, new_truncated) if reason})
+    if truncation_reasons:
+        result["truncated"] = True
+        result["truncation_reasons"] = truncation_reasons
+    return result
 
 
 _HASHED_PREVIEW_PREFIX = "sha256:"
@@ -478,12 +541,16 @@ def _has_legacy_static_analysis_identity(findings: list[dict]) -> bool:
 
 def _static_analysis_identity(finding: dict, coarse: bool) -> tuple:
     if coarse:
-        return (finding.get("tool"), finding.get("rule_id"), finding.get("path"))
+        return (
+            finding.get("tool"), finding.get("rule_id"), finding.get("path"),
+            finding.get("hint") is True,
+        )
     return (
         finding.get("tool"),
         finding.get("rule_id"),
         finding.get("path"),
         finding.get("content_fingerprint") or ("line", finding.get("line")),
+        finding.get("hint") is True,
     )
 
 

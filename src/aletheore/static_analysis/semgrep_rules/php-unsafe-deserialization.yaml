@@ -1,0 +1,14 @@
+rules:
+  - id: php-unsafe-deserialization
+    languages: [php]
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: HIGH
+      references:
+        - https://cwe.mitre.org/data/definitions/502.html
+      fix: "unserialize can construct attacker-controlled PHP objects. Do not use it on untrusted data; prefer JSON or restrict allowed_classes."
+    message: >
+      unserialize can construct attacker-controlled PHP objects. Do not use
+      it on untrusted data; prefer JSON or restrict allowed_classes.
+    pattern: unserialize(...)

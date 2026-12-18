@@ -1,0 +1,17 @@
+rules:
+  - id: python-partial-fallback-return
+    languages: [python]
+    severity: INFO
+    metadata:
+      category: correctness
+      confidence: LOW
+      hint: true
+      fix: "This fallback returns only the base value when the optional part is unresolved. Confirm that dropping the unresolved portion is intentional."
+      references:
+        - "https://cwe.mitre.org/data/definitions/682.html"
+    message: >
+      This fallback returns only the base value when the optional part is
+      unresolved. Confirm that dropping the unresolved portion is intentional.
+    pattern-either:
+      - pattern: return $COMPOSE($BASE, $PART) if $PART is not None else $BASE
+      - pattern: return $COMPOSE($BASE, $PART) if $PART else $BASE

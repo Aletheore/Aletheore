@@ -102,6 +102,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+dast-browser = ["playwright>=1.50,<2.0"]
 dev = ["pytest>=8.0", "pytest-asyncio>=0.24", "pytest-cov>=5.0", "pytest-timeout>=2.3"]
 
 [project.urls]

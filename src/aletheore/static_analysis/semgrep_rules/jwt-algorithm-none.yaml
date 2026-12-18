@@ -1,0 +1,36 @@
+rules:
+  - id: jwt-algorithm-none
+    languages: [generic]
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      references:
+        - https://datatracker.ietf.org/doc/html/rfc8725#section-3.1
+      fix: "This JWT header selects the none algorithm, which provides no signature protection. Require an explicitly allowed signing algorithm and verify the signature before trusting token claims."
+    message: >
+      This JWT header selects the none algorithm, which provides no signature
+      protection. Require an explicitly allowed signing algorithm and verify
+      the signature before trusting token claims.
+    paths:
+      include:
+        - "**/*.py"
+        - "**/*.js"
+        - "**/*.jsx"
+        - "**/*.ts"
+        - "**/*.tsx"
+        - "**/*.go"
+        - "**/*.rs"
+        - "**/*.java"
+        - "**/*.kt"
+        - "**/*.rb"
+        - "**/*.php"
+        - "**/*.c"
+        - "**/*.h"
+        - "**/*.cc"
+        - "**/*.cpp"
+        - "**/*.cxx"
+        - "**/*.cs"
+        - "**/*.swift"
+    pattern-regex: >-
+      (?i)(?:\\?["']alg\\?["']\s*:\s*\\?["']none\\?["']|\balg\s*:\s*["']none["'])

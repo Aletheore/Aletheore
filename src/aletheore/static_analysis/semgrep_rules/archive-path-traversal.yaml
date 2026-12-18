@@ -1,0 +1,88 @@
+rules:
+  - id: python-archive-path-traversal
+    languages: [python]
+    mode: taint
+    severity: INFO
+    metadata:
+      category: security
+      confidence: LOW
+      references:
+        - https://cwe.mitre.org/data/definitions/22.html
+      fix: "Review whether the archive member path is resolved and checked to remain inside the extraction directory before this filesystem write."
+    message: >
+      Review whether the archive member path is resolved and checked to remain
+      inside the extraction directory before this filesystem write.
+    pattern-sources:
+      - pattern: $ENTRY.filename
+      - pattern: $ENTRY.name
+    pattern-sinks:
+      - pattern: open(..., ...)
+      - pattern: pathlib.Path(...).write_bytes(...)
+      - pattern: pathlib.Path(...).write_text(...)
+      - pattern: $PATH.write_bytes(...)
+      - pattern: $PATH.write_text(...)
+
+  - id: javascript-archive-path-traversal
+    languages: [javascript]
+    mode: taint
+    severity: INFO
+    metadata:
+      category: security
+      confidence: LOW
+      references:
+        - https://cwe.mitre.org/data/definitions/22.html
+      fix: "Review whether the archive member path is resolved and checked to remain inside the extraction directory before this filesystem write."
+    message: >
+      Review whether the archive member path is resolved and checked to remain
+      inside the extraction directory before this filesystem write.
+    pattern-sources:
+      - pattern: $ENTRY.entryName
+      - pattern: $ENTRY.fileName
+      - pattern: $ENTRY.name
+    pattern-sinks:
+      - pattern: fs.writeFile(..., ...)
+      - pattern: fs.writeFileSync(..., ...)
+      - pattern: fs.createWriteStream(...)
+      - pattern: writeFileSync(..., ...)
+      - pattern: writeFile(..., ...)
+      - pattern: createWriteStream(...)
+
+  - id: go-archive-path-traversal
+    languages: [go]
+    mode: taint
+    severity: INFO
+    metadata:
+      category: security
+      confidence: LOW
+      references:
+        - https://cwe.mitre.org/data/definitions/22.html
+      fix: "Review whether the archive member path is resolved and checked to remain inside the extraction directory before this filesystem write."
+    message: >
+      Review whether the archive member path is resolved and checked to remain
+      inside the extraction directory before this filesystem write.
+    pattern-sources:
+      - pattern: $HEADER.Name
+    pattern-sinks:
+      - pattern: os.Create(...)
+      - pattern: os.OpenFile(...)
+      - pattern: os.WriteFile(...)
+
+  - id: java-archive-path-traversal
+    languages: [java]
+    mode: taint
+    severity: INFO
+    metadata:
+      category: security
+      confidence: LOW
+      references:
+        - https://cwe.mitre.org/data/definitions/22.html
+      fix: "Review whether the archive member path is resolved and checked to remain inside the extraction directory before this filesystem write."
+    message: >
+      Review whether the archive member path is resolved and checked to remain
+      inside the extraction directory before this filesystem write.
+    pattern-sources:
+      - pattern: $ENTRY.getName()
+    pattern-sinks:
+      - pattern: new FileOutputStream(...)
+      - pattern: Files.copy(..., ...)
+      - pattern: Files.write(..., ...)

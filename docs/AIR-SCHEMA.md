@@ -45,6 +45,12 @@ five external deterministic scanners - see the changelog entry below.
 Version `0.7.0` adds `git.recently_updated`, a recency-ranked file list -
 see the changelog entry below.
 
+Version `0.10.0` adds optional used/undeclared/unused environment-variable evidence.
+
+Version `0.11.0` adds optional `fix` and `references` to static-analysis
+findings. Version `0.12.0` adds optional `hint` classification to those
+findings. Readers of 0.8.x through 0.11.x evidence remain supported.
+
 Version `0.9.0` declares the optional fields the scanner gained after `0.8.1`
 (`cli_version`, `config_warnings`, `repository.unreadable_files`, the extra
 `repository.monorepo` and dependency-check fields, `git.reason`) - see the
@@ -56,7 +62,7 @@ A reader normally refuses evidence from a different `(major, minor)`. The one
 exception is a minor whose bump added optional keys and nothing else: such a
 minor is listed in `_READABLE_EARLIER_MINORS` in `src/aletheore/evidence.py`
 under the build that can still read it, and evidence from it loads without a
-re-scan. Today that is `0.9` reading `0.8`. A minor that removes, renames or
+re-scan. Today `0.9` reads `0.8`, and `0.10` reads both `0.8` and `0.9`. A minor that removes, renames or
 retypes a key must never be listed there.
 
 ## Migration rules
@@ -122,6 +128,10 @@ architecture config, which is the common case.
 
 | Version | Change |
 | --- | --- |
+| `0.13.0` | Added optional `security.network_access_audit`, a bounded record of configured network services, expected DNS domains, DNS/socket attempts visible to the scanning Python process, unexpected DNS lookups, and subprocess executable names. It omits URLs and arguments and explicitly says that native child-process socket traffic and connections served from DNS caches are not captured. Older evidence remains readable; the two DNS-classification fields are optional for earlier 0.13.0 evidence. |
+| `0.12.0` | Added optional `security.static_analysis.findings[].hint` for low-precision patterns that should remain visible in detailed results without becoming inline/blocking findings. Evidence from `0.8.x` through `0.11.x` remains readable. |
+| `0.11.0` | Added optional `security.static_analysis.findings[].fix` and `references`. Custom deterministic rules now supply a one-line remediation and a CWE link; Semgrep findings preserve both in AIR and GitHub check annotations. Existing scanner findings and older evidence remain valid. |
+| `0.10.0` | Added optional `repository.environment_variables.used`, `undeclared` and `unused` lists alongside `declared`. Static literal reads are detected in all 13 supported source languages using bounded reads. Declarations include `.env` templates, Docker `ARG`/`ENV`, GitHub workflow and Compose environment blocks, Terraform variables and fenced documentation examples. Unmatched names are candidates for review, since other deployment injection and dynamic access may not be visible. This adds fields without removing or retyping existing ones, so `0.8.x` and `0.9.x` evidence remains readable. |
 | `0.9.0` | Declared fields the scanner already emitted, all optional: top-level `cli_version` (the CLI that wrote the file, as opposed to `aletheore_version`, the schema version) and `config_warnings`; `repository.unreadable_files` (`{path, reason}`); `repository.monorepo.packages`, `reason` and `manifests_truncated`; `manifest_dirs`, `unreadable_manifest_dirs`, `note` and `reason` on `security.dependency_vulnerabilities` and `security.dependency_licenses`; and `git.reason` when `git.available` is false. Nothing was removed or retyped, so evidence from `0.8.x` is still readable (`_READABLE_EARLIER_MINORS`); every reader already used `.get()` for these keys. |
 | `0.8.1` | Symbol entries (`repository.modules[].symbols.functions`/`classes`/`constants`) leave out fields that would be empty: `params`, `docstring` and `return_type` when null, and `is_pure_declaration` when false. A missing key means exactly what the null or false did. Every in-repo reader already used `.get()` with that default (one hosted reader, `live_docs.py`, was changed to match). On the Linux kernel's 2.9 million `#define` constants these fields were always empty and were about 45% of each entry, most of `air.json`. Not a schema change (symbol entries are not in `AIR_JSON_SCHEMA`, per rule 5), so a patch bump: readers of 0.8.0 and 0.8.1 stay compatible. External tools that index these keys directly (`symbol["docstring"]`) should switch to `.get()`. |
 | `0.8.0` | Added `repository.error_handling`: error types (classes deriving from exception/error bases), raise or throw sites and catch handlers, each with `file`/`line`, plus a per-type summary (`by_error_type`: raised and caught counts). Python, C/C++, JavaScript/TypeScript, Java, C#, PHP, Kotlin, Ruby and Swift (exceptions), plus Go and Rust (errors as values). Lists are capped and `truncated` says when one was cut; the summary counts every site. Optional in the schema (only `checked` is required) so air.json written before 0.8.0 stays valid until its next scan. |

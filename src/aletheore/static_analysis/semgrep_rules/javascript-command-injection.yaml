@@ -1,0 +1,26 @@
+rules:
+  - id: javascript-command-injection
+    languages: [javascript, typescript]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      cwe: "CWE-78: Improper Neutralization of Special Elements used in an OS Command ('OS Command Injection')"
+      references:
+        - https://owasp.org/www-community/attacks/Command_Injection
+      fix: "Untrusted request input reaches a shell command. Prefer execFile or spawn with a fixed executable and an argument array."
+    message: >
+      Untrusted request input reaches a shell command. Prefer execFile or spawn
+      with a fixed executable and an argument array.
+    pattern-sources:
+      - pattern-either:
+          - pattern: $REQ.query.$FIELD
+          - pattern: $REQ.params.$FIELD
+          - pattern: $REQ.body.$FIELD
+    pattern-sinks:
+      - pattern-either:
+          - pattern: child_process.exec($CMD, ...)
+          - pattern: child_process.execSync($CMD, ...)
+          - pattern: exec($CMD, ...)
+          - pattern: execSync($CMD, ...)

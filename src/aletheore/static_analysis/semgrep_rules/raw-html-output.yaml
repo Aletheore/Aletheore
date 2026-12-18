@@ -1,0 +1,26 @@
+rules:
+  - id: raw-html-output
+    languages: [generic]
+    severity: INFO
+    metadata:
+      category: security
+      confidence: LOW
+      references:
+        - https://owasp.org/www-community/attacks/xss/
+      fix: "Review whether this raw HTML sink receives untrusted data. Escape or sanitize content for the output context before rendering it."
+    message: >
+      Review whether this raw HTML sink receives untrusted data. Escape or
+      sanitize content for the output context before rendering it.
+    paths:
+      include:
+        - "**/*.py"
+        - "**/*.js"
+        - "**/*.jsx"
+        - "**/*.ts"
+        - "**/*.tsx"
+        - "**/*.vue"
+        - "**/*.go"
+        - "**/*.rb"
+        - "**/*.erb"
+    pattern-regex: >-
+      (?i)(?:\.innerHTML\s*=|\bdangerouslySetInnerHTML\b|\bv-html\s*=|\btemplate\.HTML\s*\(|\bmark_safe\s*\(|\braw\s*\(|\.html_safe\b|\|\s*safe\b)

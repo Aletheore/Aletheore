@@ -1,12 +1,15 @@
 import asyncio
 import json
 import re
+import shutil
+import subprocess
 import tempfile
 from pathlib import Path
 
 from starlette.testclient import TestClient
 
 from aletheore.dashboard import (
+    DASHBOARD_HTML,
     _watch_evidence_mtime,
     build_app,
     build_evidence_summary,
@@ -128,7 +131,17 @@ def test_build_evidence_summary_shape():
                 "path": "app.py",
                 "line": 4,
                 "message": "state is not freshly random",
-            }
+            },
+            {
+                "tool": "semgrep",
+                "rule_id": "python-linear-membership-in-loop",
+                "severity": "minor",
+                "type": "bug",
+                "path": "app.py",
+                "line": 20,
+                "message": "Possible quadratic membership check",
+                "hint": True,
+            },
         ],
         license_findings=[
             {
@@ -165,7 +178,9 @@ def test_build_evidence_summary_shape():
     assert summary["security"]["licenses"]["reason"] is None
     assert summary["security"]["static_analysis"]["checked"] is True
     assert summary["security"]["static_analysis"]["finding_count"] == 1
+    assert summary["security"]["static_analysis"]["hint_count"] == 1
     assert summary["security"]["static_analysis"]["findings"][0]["rule_id"] == "oauth-state-not-random"
+    assert summary["security"]["static_analysis"]["findings"][1]["hint"] is True
     assert summary["security"]["static_analysis"]["tools_run"] == ["semgrep", "gosec", "bandit"]
     assert summary["security"]["static_analysis"]["tools_skipped"] == [{"tool": "bearer", "reason": "skipped (opt-in)"}]
     assert summary["endpoints"]["checked"] is True
@@ -182,6 +197,18 @@ def test_build_evidence_summary_shape():
             "note": None,
         }
     ]
+
+
+def test_dashboard_embedded_javascript_is_valid_with_review_hints():
+    node = shutil.which("node")
+    if node is None:
+        return
+    scripts = re.findall(r"<script>(.*?)</script>", DASHBOARD_HTML, re.DOTALL | re.IGNORECASE)
+    assert scripts
+    for index, script in enumerate(scripts):
+        result = subprocess.run([node, "--check", "--input-type=commonjs", "-"], input=script,
+                                capture_output=True, text=True, timeout=10, check=False)
+        assert result.returncode == 0, f"dashboard script {index} is invalid: {result.stderr}"
 
 
 def test_build_evidence_summary_preserves_endpoints_checked_false():
@@ -493,7 +520,7 @@ def test_api_mcp_tools_reflects_the_configured_consent_posture(tmp_path):
 
     assert response.status_code == 200
     tools = response.json()
-    assert len(tools) == 46
+    assert len(tools) == 47
     names = {t["name"] for t in tools}
     assert "aletheore_managed_audit" not in names
     assert "aletheore_scan" in names
@@ -503,6 +530,7 @@ def test_api_mcp_tools_reflects_the_configured_consent_posture(tmp_path):
     assert "aletheore_endpoints" in names
     assert "aletheore_page" in names  # the shared paging tool the cut evidence results point at
     assert "aletheore_healthcheck" in names
+    assert "aletheore_dast" in names
     assert "aletheore_list_skills" in names
     assert "aletheore_search_skills" in names
     assert "aletheore_find_external_skills" in names

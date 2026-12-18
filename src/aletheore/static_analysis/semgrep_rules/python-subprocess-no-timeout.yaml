@@ -1,0 +1,19 @@
+rules:
+  - id: python-subprocess-no-timeout
+    languages: [python]
+    severity: INFO
+    metadata:
+      category: reliability
+      confidence: LOW
+      references:
+        - https://docs.python.org/3/library/subprocess.html#subprocess.run
+      fix: "If command arguments or input can be influenced externally, add a finite timeout and handle TimeoutExpired so this process cannot wait forever."
+    message: >
+      If command arguments or input can be influenced externally, add a finite
+      timeout and handle TimeoutExpired so this process cannot wait forever.
+    patterns:
+      - pattern-either:
+          - pattern: subprocess.run(...)
+          - pattern: subprocess.check_output(...)
+      - pattern-not: subprocess.run(..., timeout=..., ...)
+      - pattern-not: subprocess.check_output(..., timeout=..., ...)

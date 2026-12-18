@@ -1,0 +1,4 @@
+<Project><ItemGroup>
+  <PackageReference Include="Example" Version="1.*" /> <!-- ruleid: nuget-floating-dependency-version -->
+  <PackageReference Include="Pinned" Version="1.2.3" />
+</ItemGroup></Project>

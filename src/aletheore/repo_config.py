@@ -2,8 +2,11 @@ import fnmatch
 import json
 from pathlib import Path
 
+from aletheore.safe_io import read_text_or_none
+
 DISABLEABLE_CHECKS = {"vulnerabilities", "licenses", "endpoints", "secrets_history", "schema", "static_analysis"}
 SEVERITY_LEVELS = ("critical", "high", "medium", "low")
+MAX_REPO_CONFIG_BYTES = 1024 * 1024
 
 DEFAULT_CONFIG = {
     "layer_markers": {},
@@ -27,9 +30,8 @@ def load_repo_config(repo_path: Path) -> dict:
     if not config_file.exists():
         return result
 
-    try:
-        text = config_file.read_text(encoding="utf-8", errors="ignore")
-    except OSError:
+    text = read_text_or_none(config_file, encoding="utf-8", errors="ignore", max_bytes=MAX_REPO_CONFIG_BYTES)
+    if text is None:
         return result
     return parse_repo_config(text)
 
@@ -50,7 +52,7 @@ def parse_repo_config(raw_text: str | None) -> dict:
 
     try:
         data = json.loads(raw_text)
-    except json.JSONDecodeError:
+    except (json.JSONDecodeError, RecursionError):
         return result
     if not isinstance(data, dict):
         return result
@@ -111,6 +113,8 @@ def validate_repo_config_text(raw_text: str | None) -> list[str]:
         return []
     try:
         data = json.loads(raw_text)
+    except RecursionError:
+        return [".aletheore.json is nested too deeply to parse; every setting falls back to its default"]
     except json.JSONDecodeError as exc:
         return [
             f".aletheore.json is not valid JSON ({exc.msg} at line {exc.lineno}, column {exc.colno}); "
@@ -186,10 +190,9 @@ def load_repo_config_warnings(repo_path: Path) -> list[str]:
     config_file = repo_path / ".aletheore.json"
     if not config_file.exists():
         return []
-    try:
-        text = config_file.read_text(encoding="utf-8", errors="ignore")
-    except OSError as exc:
-        return [f".aletheore.json could not be read ({exc.strerror or exc.__class__.__name__}); every setting falls back to its default"]
+    text = read_text_or_none(config_file, encoding="utf-8", errors="ignore", max_bytes=MAX_REPO_CONFIG_BYTES)
+    if text is None:
+        return [f".aletheore.json could not be read or exceeds {MAX_REPO_CONFIG_BYTES} bytes; every setting falls back to its default"]
     return validate_repo_config_text(text)
 
 

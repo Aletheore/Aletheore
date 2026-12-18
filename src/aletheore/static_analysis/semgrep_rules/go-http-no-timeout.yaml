@@ -1,0 +1,18 @@
+rules:
+  - id: go-http-no-timeout
+    languages: [go]
+    severity: WARNING
+    metadata:
+      category: reliability
+      confidence: HIGH
+      references:
+        - https://pkg.go.dev/net/http#Get
+      fix: "Package-level net/http requests use a client without a request deadline. Use an http.Client with a finite Timeout or a context deadline."
+    message: >
+      Package-level net/http requests use a client without a request deadline.
+      Use an http.Client with a finite Timeout or a context deadline.
+    pattern-either:
+      - pattern: http.Get(...)
+      - pattern: http.Post(...)
+      - pattern: http.PostForm(...)
+      - pattern: http.Head(...)

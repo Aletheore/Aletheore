@@ -1,0 +1,17 @@
+rules:
+  - id: shell-predictable-temp-file
+    languages: [generic]
+    severity: INFO
+    metadata:
+      category: security
+      confidence: MEDIUM
+      references:
+        - https://cwe.mitre.org/data/definitions/377.html
+      fix: "Avoid fixed temporary paths under /tmp. Use mktemp to create a unique file or directory with safe permissions."
+    message: >
+      Avoid fixed temporary paths under /tmp. Use mktemp to create a unique
+      file or directory with safe permissions.
+    paths:
+      include:
+        - "**/*.sh"
+    pattern-regex: '(?m)(?:^\s*[A-Za-z_][A-Za-z0-9_]*\s*=\s*|>{1,2}\s*)/tmp/[A-Za-z0-9._-]+'

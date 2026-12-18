@@ -11,6 +11,7 @@ from pathlib import Path
 
 from aletheore.git_exec import git_executable
 from aletheore.repo_config import is_ignored, load_repo_config
+from aletheore.safe_io import read_text_or_none
 from aletheore.scanner.detect import IGNORED_DIRS
 
 BINARY_EXTENSIONS = {
@@ -566,8 +567,15 @@ def _legacy_previews_at(repo_path: Path, finding: dict) -> set[str]:
         return set()
     pattern, value_group = pattern_and_group
     try:
-        text = (repo_path / finding["path"]).read_text(encoding="utf-8", errors="ignore")
+        text = read_text_or_none(
+            repo_path / finding["path"],
+            encoding="utf-8",
+            errors="ignore",
+            max_bytes=MAX_SCANNED_FILE_BYTES,
+        )
     except OSError:
+        return set()
+    if text is None:
         return set()
     lines = text.split("\n")  # same line numbering as _scan_file_for_secrets
     if not 1 <= finding["line"] <= len(lines):
@@ -631,8 +639,15 @@ def _scan_file_for_secrets(job: tuple[Path, str]) -> list[dict]:
     path, rel_path = job
     findings: list[dict] = []
     try:
-        text = path.read_text(encoding="utf-8", errors="ignore")
+        text = read_text_or_none(
+            path,
+            encoding="utf-8",
+            errors="ignore",
+            max_bytes=MAX_SCANNED_FILE_BYTES,
+        )
     except OSError:
+        return findings
+    if text is None:
         return findings
 
     # split("\n"), never splitlines() - same bug class already fixed elsewhere in

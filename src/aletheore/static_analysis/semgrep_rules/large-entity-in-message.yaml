@@ -1,0 +1,34 @@
+rules:
+  - id: large-entity-in-message
+    languages: [generic]
+    severity: INFO
+    metadata:
+      category: performance
+      confidence: LOW
+      fix: "This message producer appears to serialize a whole entity. For high-volume or large records, consider publishing an identifier or a small projection and loading details in the consumer."
+      references:
+        - "https://cwe.mitre.org/data/definitions/400.html"
+    message: >
+      This message producer appears to serialize a whole entity. For high-volume
+      or large records, consider publishing an identifier or a small projection
+      and loading details in the consumer.
+    paths:
+      include:
+        - "**/*.py"
+        - "**/*.js"
+        - "**/*.jsx"
+        - "**/*.ts"
+        - "**/*.tsx"
+        - "**/*.go"
+        - "**/*.rs"
+        - "**/*.java"
+        - "**/*.kt"
+        - "**/*.rb"
+        - "**/*.php"
+        - "**/*.c"
+        - "**/*.cpp"
+        - "**/*.h"
+        - "**/*.cs"
+        - "**/*.swift"
+    pattern-regex: >-
+      (?im)^(?=[^\r\n]*(?:(?:\.|->|_)\s*(?:send|publish|emit|produce)|basic_publish|SendMessage)\s*\()(?=[^\r\n]*(?:json\.dumps|JSON\.stringify|json_encode|to_json|toJson|serde_json::to_vec|json\.Marshal|Marshal|serialize|writeValueAsString|JSONEncoder\(\)\.encode)[^\r\n]*\b(?:userRecord|orderRecord|fullRecord|userProfile|user_record|order_record|full_record|user_profile|order|record|entity|object|document)\b)[^\r\n]*$

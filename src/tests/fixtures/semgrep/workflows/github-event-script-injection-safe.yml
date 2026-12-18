@@ -1,0 +1,8 @@
+name: Safe title handling
+on: pull_request
+jobs:
+  test:
+    steps:
+      - run: echo "$TITLE"
+        env:
+          TITLE: ${{ github.event.pull_request.title }}

@@ -11,13 +11,20 @@ Kept in its own module so the shared graph.py only carries thin call sites:
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import tomllib
 from functools import lru_cache
 from pathlib import Path
 
+from aletheore.safe_io import read_text_lenient
+
 _SKIP_DIRS = {"target", ".git", "node_modules", ".aletheore", "vendor", "__pycache__"}
+_MAX_USE_TREE_DEPTH = 128
+_MAX_USE_TREE_NODES = 50_000
+_MAX_RUST_FILE_BYTES = 2 * 1024 * 1024
+logger = logging.getLogger(__name__)
 
 
 @lru_cache(maxsize=4096)
@@ -62,8 +69,15 @@ def module_file_for_dir(directory: Path, src_dir: Path) -> Path | None:
 
 def _load_toml(path: Path) -> dict:
     try:
-        return tomllib.loads(path.read_text(encoding="utf-8", errors="ignore"))
-    except (OSError, tomllib.TOMLDecodeError):
+        return tomllib.loads(
+            read_text_lenient(
+                path,
+                encoding="utf-8",
+                errors="ignore",
+                max_bytes=_MAX_RUST_FILE_BYTES,
+            )
+        )
+    except (OSError, tomllib.TOMLDecodeError, RecursionError):
         return {}
 
 
@@ -218,40 +232,65 @@ def flatten_use(tree: str, keep_glob: bool = False) -> list[str]:
     """`a::{b, c::{d, self}, e as f, g::*}` -> ['a::b', 'a::c::d', 'a::c', 'a::e', 'a::g'] (wildcards drop the star)."""
     tree = re.sub(r"\s+", " ", tree).strip()
 
-    def split_top(s: str) -> list[str]:
+    def split_top(s: str) -> tuple[list[str], bool]:
         parts, depth, cur = [], 0, ""
         for ch in s:
             depth += (ch == "{") - (ch == "}")
             if ch == "," and depth == 0:
                 parts.append(cur)
+                if len(parts) >= _MAX_USE_TREE_NODES:
+                    return parts, True
                 cur = ""
             else:
                 cur += ch
-        return parts + ([cur] if cur.strip() else [])
+        if cur.strip():
+            if len(parts) >= _MAX_USE_TREE_NODES:
+                return parts, True
+            parts.append(cur)
+        return parts, False
 
-    def walk(prefix: str, s: str) -> list[str]:
+    out: list[str] = []
+    stack = [("", tree, 0)]
+    visited = 0
+    truncated = False
+    while stack:
+        prefix, raw, depth = stack.pop()
+        visited += 1
+        if visited > _MAX_USE_TREE_NODES:
+            truncated = True
+            break
+        s = raw.strip()
         s = s.strip()
         brace = s.find("{")
         if brace >= 0:
+            if depth >= _MAX_USE_TREE_DEPTH:
+                truncated = True
+                continue
             head = s[:brace].strip().rstrip(":")
             inner = s[brace + 1 : s.rfind("}")]
             full = f"{prefix}::{head}" if prefix and head else (prefix or head)
-            out: list[str] = []
-            for part in split_top(inner):
-                out.extend(walk(full, part))
-            return out
+            parts, parts_truncated = split_top(inner)
+            truncated |= parts_truncated
+            stack.extend((full, part, depth + 1) for part in reversed(parts))
+            continue
         s = re.sub(r"\s+as\s+\w+$", "", s).strip()
         if keep_glob and (s == "*" or s.endswith("::*")):
             if s == "*":
-                return [f"{prefix}::*"] if prefix else []
-            return [f"{prefix}::{s}" if prefix else s]
+                if prefix:
+                    out.append(f"{prefix}::*")
+                continue
+            out.append(f"{prefix}::{s}" if prefix else s)
+            continue
         if s.endswith("::*"):
             s = s[:-3]
         if s in ("*", "self", ""):
-            return [prefix] if prefix else []
-        return [f"{prefix}::{s}" if prefix else s]
-
-    return [p for p in walk("", tree) if p]
+            if prefix:
+                out.append(prefix)
+            continue
+        out.append(f"{prefix}::{s}" if prefix else s)
+    if truncated:
+        logger.warning("Rust use-tree flattening stopped at its depth or node budget")
+    return [path for path in out if path]
 
 
 
@@ -270,7 +309,12 @@ def _macro_registry(crate_dir: str) -> dict[str, tuple[list[str], list[str]]]:
             if not name.endswith(".rs"):
                 continue
             try:
-                text = Path(dirpath, name).read_text(encoding="utf-8", errors="ignore")
+                text = read_text_lenient(
+                    Path(dirpath, name),
+                    encoding="utf-8",
+                    errors="ignore",
+                    max_bytes=_MAX_RUST_FILE_BYTES,
+                )
             except OSError:
                 continue
             if "macro_rules!" not in text:
@@ -305,7 +349,14 @@ _INCLUDE = re.compile(r"\binclude!\s*\(\s*\"([^\"]+)\"\s*\)")
 def module_items(file_path: str) -> tuple[frozenset[str], tuple[str, ...]]:
     """(names declared in the file, flattened `pub use` paths with a trailing ::* kept for globs)."""
     try:
-        text = clean_source(Path(file_path).read_text(encoding="utf-8", errors="ignore"))
+        text = clean_source(
+            read_text_lenient(
+                Path(file_path),
+                encoding="utf-8",
+                errors="ignore",
+                max_bytes=_MAX_RUST_FILE_BYTES,
+            )
+        )
     except OSError:
         return frozenset(), ()
     text = _strip_macro_defs(text)
@@ -357,7 +408,12 @@ def _arg_macro_registry(crate_dir: str) -> dict[str, list[tuple]]:
             if not name.endswith(".rs"):
                 continue
             try:
-                text = Path(dirpath, name).read_text(encoding="utf-8", errors="ignore")
+                text = read_text_lenient(
+                    Path(dirpath, name),
+                    encoding="utf-8",
+                    errors="ignore",
+                    max_bytes=_MAX_RUST_FILE_BYTES,
+                )
             except OSError:
                 continue
             if "macro_rules!" not in text or "mod $" not in re.sub(r"\s+", " ", text):

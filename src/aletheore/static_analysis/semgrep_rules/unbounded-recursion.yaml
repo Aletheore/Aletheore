@@ -1,0 +1,254 @@
+rules:
+  - id: python-unbounded-recursion
+    languages: [python]
+    severity: INFO
+    metadata:
+      category: correctness
+      confidence: LOW
+      hint: true
+      fix: "This function appears to call itself without a visible depth parameter. Add an explicit recursion or input-depth bound when processing user-controlled trees or nested data."
+      references:
+        - "https://cwe.mitre.org/data/definitions/674.html"
+    message: >
+      This function appears to call itself without a visible depth parameter.
+      Add an explicit recursion or input-depth bound when processing
+      user-controlled trees or nested data.
+    patterns:
+      - pattern: |
+          def $FUNC(...):
+            ...
+            $FUNC(...)
+      - pattern-not-inside: |
+          def $FUNC(..., depth=$DEFAULT, ...):
+            ...
+      - pattern-not-inside: |
+          def $FUNC(..., max_depth=$MAX, ...):
+            ...
+      - pattern-not-inside: |
+          def $FUNC(..., depth, ...):
+            ...
+  - id: javascript-unbounded-recursion
+    languages: [javascript, typescript]
+    severity: INFO
+    metadata:
+      category: "correctness"
+      confidence: "LOW"
+      hint: true
+      fix: "Add an explicit recursion-depth bound when processing user-controlled nested data."
+      references:
+        - "https://cwe.mitre.org/data/definitions/674.html"
+    message: Add an explicit recursion-depth bound when processing user-controlled nested data.
+    patterns:
+      - pattern: |
+          function $FUNC(...) {
+            ...
+            $FUNC(...)
+          }
+      - pattern-not-inside: |
+          function $FUNC(..., depth=$D, ...) { ... }
+      - pattern-not-inside: |
+          function $FUNC(..., maxDepth=$D, ...) { ... }
+      - pattern-not-inside: |
+          function $FUNC(..., depth: $TYPE, ...) { ... }
+      - pattern-not-inside: |
+          function $FUNC(..., maxDepth: $TYPE, ...) { ... }
+  - id: go-unbounded-recursion
+    languages: [go]
+    severity: INFO
+    metadata:
+      category: "correctness"
+      confidence: "LOW"
+      hint: true
+      fix: "Add an explicit recursion-depth bound when processing user-controlled nested data."
+      references:
+        - "https://cwe.mitre.org/data/definitions/674.html"
+    message: Add an explicit recursion-depth bound when processing user-controlled nested data.
+    patterns:
+      - pattern: |
+          func $FUNC(...) {
+            ...
+            $FUNC(...)
+          }
+      - pattern-not-inside: |
+          func $FUNC(..., depth int, ...) { ... }
+      - pattern-not-inside: |
+          func $FUNC(..., maxDepth int, ...) { ... }
+  - id: rust-unbounded-recursion
+    languages: [rust]
+    severity: INFO
+    metadata:
+      category: "correctness"
+      confidence: "LOW"
+      hint: true
+      fix: "Add an explicit recursion-depth bound when processing user-controlled nested data."
+      references:
+        - "https://cwe.mitre.org/data/definitions/674.html"
+    message: Add an explicit recursion-depth bound when processing user-controlled nested data.
+    patterns:
+      - pattern: |
+          fn $FUNC(...) {
+            ...
+            $FUNC(...)
+          }
+      - pattern-not-inside: |
+          fn $FUNC(..., depth: $TYPE, ...) { ... }
+      - pattern-not-inside: |
+          fn $FUNC(..., max_depth: $TYPE, ...) { ... }
+  - id: java-unbounded-recursion
+    languages: [java]
+    severity: INFO
+    metadata:
+      category: "correctness"
+      confidence: "LOW"
+      hint: true
+      fix: "Add an explicit recursion-depth bound when processing user-controlled nested data."
+      references:
+        - "https://cwe.mitre.org/data/definitions/674.html"
+    message: Add an explicit recursion-depth bound when processing user-controlled nested data.
+    patterns:
+      - pattern: |
+          $RET $FUNC(...) {
+            ...
+            $FUNC(...)
+          }
+      - pattern-not-inside: |
+          $RET $FUNC(..., int depth, ...) { ... }
+      - pattern-not-inside: |
+          $RET $FUNC(..., int maxDepth, ...) { ... }
+  - id: kotlin-unbounded-recursion
+    languages: [kotlin]
+    severity: INFO
+    metadata:
+      category: "correctness"
+      confidence: "LOW"
+      hint: true
+      fix: "Add an explicit recursion-depth bound when processing user-controlled nested data."
+      references:
+        - "https://cwe.mitre.org/data/definitions/674.html"
+    message: Add an explicit recursion-depth bound when processing user-controlled nested data.
+    patterns:
+      - pattern: |
+          fun $FUNC(...) {
+            ...
+            $FUNC(...)
+          }
+      - pattern-not-inside: |
+          fun $FUNC(..., depth: Int, ...) { ... }
+      - pattern-not-inside: |
+          fun $FUNC(..., maxDepth: Int, ...) { ... }
+  - id: ruby-unbounded-recursion
+    languages: [ruby]
+    severity: INFO
+    metadata:
+      category: "correctness"
+      confidence: "LOW"
+      hint: true
+      fix: "Add an explicit recursion-depth bound when processing user-controlled nested data."
+      references:
+        - "https://cwe.mitre.org/data/definitions/674.html"
+    message: Add an explicit recursion-depth bound when processing user-controlled nested data.
+    patterns:
+      - pattern: |
+          def $FUNC(...)
+            ...
+            $FUNC(...)
+          end
+      - pattern-not-inside: |
+          def $FUNC(..., depth: ...)
+            ...
+          end
+  - id: php-unbounded-recursion
+    languages: [php]
+    severity: INFO
+    metadata:
+      category: "correctness"
+      confidence: "LOW"
+      hint: true
+      fix: "Add an explicit recursion-depth bound when processing user-controlled nested data."
+      references:
+        - "https://cwe.mitre.org/data/definitions/674.html"
+    message: Add an explicit recursion-depth bound when processing user-controlled nested data.
+    patterns:
+      - pattern: |
+          function walk(...) {
+            ...
+            walk(...);
+          }
+      - pattern-not-inside: |
+          function walk(..., $depth, ...) { ... }
+  - id: c-unbounded-recursion
+    languages: [c]
+    severity: INFO
+    metadata:
+      category: "correctness"
+      confidence: "LOW"
+      hint: true
+      fix: "Add an explicit recursion-depth bound when processing user-controlled nested data."
+      references:
+        - "https://cwe.mitre.org/data/definitions/674.html"
+    message: Add an explicit recursion-depth bound when processing user-controlled nested data.
+    patterns:
+      - pattern: |
+          $RET $FUNC(...) {
+            ...
+            $FUNC(...);
+          }
+      - pattern-not-inside: |
+          $RET $FUNC(..., int depth, ...) { ... }
+  - id: cpp-unbounded-recursion
+    languages: [cpp]
+    severity: INFO
+    metadata:
+      category: "correctness"
+      confidence: "LOW"
+      hint: true
+      fix: "Add an explicit recursion-depth bound when processing user-controlled nested data."
+      references:
+        - "https://cwe.mitre.org/data/definitions/674.html"
+    message: Add an explicit recursion-depth bound when processing user-controlled nested data.
+    patterns:
+      - pattern: |
+          $RET $FUNC(...) {
+            ...
+            $FUNC(...);
+          }
+      - pattern-not-inside: |
+          $RET $FUNC(..., int depth, ...) { ... }
+  - id: csharp-unbounded-recursion
+    languages: [csharp]
+    severity: INFO
+    metadata:
+      category: "correctness"
+      confidence: "LOW"
+      hint: true
+      fix: "Add an explicit recursion-depth bound when processing user-controlled nested data."
+      references:
+        - "https://cwe.mitre.org/data/definitions/674.html"
+    message: Add an explicit recursion-depth bound when processing user-controlled nested data.
+    patterns:
+      - pattern: |
+          $RET $FUNC(...) {
+            ...
+            $FUNC(...);
+          }
+      - pattern-not-inside: |
+          $RET $FUNC(..., int depth, ...) { ... }
+  - id: swift-unbounded-recursion
+    languages: [swift]
+    severity: INFO
+    metadata:
+      category: "correctness"
+      confidence: "LOW"
+      hint: true
+      fix: "Add an explicit recursion-depth bound when processing user-controlled nested data."
+      references:
+        - "https://cwe.mitre.org/data/definitions/674.html"
+    message: Add an explicit recursion-depth bound when processing user-controlled nested data.
+    patterns:
+      - pattern: |
+          func $FUNC(...) {
+            ...
+            $FUNC(...)
+          }
+      - pattern-not-inside: |
+          func $FUNC(..., depth: Int, ...) { ... }

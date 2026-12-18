@@ -1,0 +1,184 @@
+rules:
+  - id: blocking-sleep-in-unbounded-loop-python
+    languages: [python]
+    severity: INFO
+    metadata:
+      category: "performance"
+      confidence: "LOW"
+      fix: "Review this sleep inside an unbounded loop for a deadline, cancellation path, and bounded retry policy."
+      references:
+        - "https://cwe.mitre.org/data/definitions/400.html"
+    message: Review this sleep inside an unbounded loop for a deadline, cancellation path, and bounded retry policy.
+    pattern: |
+      while True:
+        ...
+        time.sleep(...)
+        ...
+  - id: blocking-sleep-in-unbounded-loop-javascript
+    languages: [javascript, typescript]
+    severity: INFO
+    metadata:
+      category: "performance"
+      confidence: "LOW"
+      fix: "Review this delay inside an unbounded loop for a deadline, cancellation path, and bounded retry policy."
+      references:
+        - "https://cwe.mitre.org/data/definitions/400.html"
+    message: Review this delay inside an unbounded loop for a deadline, cancellation path, and bounded retry policy.
+    pattern: |
+      while (true) {
+        ...
+        await sleep(...)
+        ...
+      }
+  - id: blocking-sleep-in-unbounded-loop-go
+    languages: [go]
+    severity: INFO
+    metadata:
+      category: "performance"
+      confidence: "LOW"
+      fix: "Review this sleep inside an unbounded loop for a deadline, cancellation path, and bounded retry policy."
+      references:
+        - "https://cwe.mitre.org/data/definitions/400.html"
+    message: Review this sleep inside an unbounded loop for a deadline, cancellation path, and bounded retry policy.
+    pattern: |
+      for {
+        ...
+        time.Sleep(...)
+        ...
+      }
+  - id: blocking-sleep-in-unbounded-loop-rust
+    languages: [rust]
+    severity: INFO
+    metadata:
+      category: "performance"
+      confidence: "LOW"
+      fix: "Review this sleep inside an unbounded loop for a deadline, cancellation path, and bounded retry policy."
+      references:
+        - "https://cwe.mitre.org/data/definitions/400.html"
+    message: Review this sleep inside an unbounded loop for a deadline, cancellation path, and bounded retry policy.
+    pattern: |
+      loop { std::thread::sleep(...); }
+  - id: blocking-sleep-in-unbounded-loop-java
+    languages: [java]
+    severity: INFO
+    metadata:
+      category: "performance"
+      confidence: "LOW"
+      fix: "Review this sleep inside an unbounded loop for a deadline, cancellation path, and bounded retry policy."
+      references:
+        - "https://cwe.mitre.org/data/definitions/400.html"
+    message: Review this sleep inside an unbounded loop for a deadline, cancellation path, and bounded retry policy.
+    pattern: |
+      while (true) { Thread.sleep(...); }
+  - id: blocking-sleep-in-unbounded-loop-kotlin
+    languages: [kotlin]
+    severity: INFO
+    metadata:
+      category: "performance"
+      confidence: "LOW"
+      fix: "Review this sleep inside an unbounded loop for a deadline, cancellation path, and bounded retry policy."
+      references:
+        - "https://cwe.mitre.org/data/definitions/400.html"
+    message: Review this sleep inside an unbounded loop for a deadline, cancellation path, and bounded retry policy.
+    pattern: |
+      while (true) {
+        ...
+        Thread.sleep(...)
+        ...
+      }
+  - id: blocking-sleep-in-unbounded-loop-ruby
+    languages: [ruby]
+    severity: INFO
+    metadata:
+      category: "performance"
+      confidence: "LOW"
+      fix: "Review this sleep inside an unbounded loop for a deadline, cancellation path, and bounded retry policy."
+      references:
+        - "https://cwe.mitre.org/data/definitions/400.html"
+    message: Review this sleep inside an unbounded loop for a deadline, cancellation path, and bounded retry policy.
+    pattern: |
+      loop do
+        ...
+        sleep(...)
+        ...
+      end
+  - id: blocking-sleep-in-unbounded-loop-php
+    languages: [php]
+    severity: INFO
+    metadata:
+      category: "performance"
+      confidence: "LOW"
+      fix: "Review this sleep inside an unbounded loop for a deadline, cancellation path, and bounded retry policy."
+      references:
+        - "https://cwe.mitre.org/data/definitions/400.html"
+    message: Review this sleep inside an unbounded loop for a deadline, cancellation path, and bounded retry policy.
+    pattern: |
+      while (true) {
+        ...
+        sleep(...);
+        ...
+      }
+  - id: blocking-sleep-in-unbounded-loop-c
+    languages: [c]
+    severity: INFO
+    metadata:
+      category: "performance"
+      confidence: "LOW"
+      fix: "Review this sleep inside an unbounded loop for a deadline, cancellation path, and bounded retry policy."
+      references:
+        - "https://cwe.mitre.org/data/definitions/400.html"
+    message: Review this sleep inside an unbounded loop for a deadline, cancellation path, and bounded retry policy.
+    pattern: |
+      while (1) {
+        ...
+        sleep(...);
+        ...
+      }
+  - id: blocking-sleep-in-unbounded-loop-cpp
+    languages: [cpp]
+    severity: INFO
+    metadata:
+      category: "performance"
+      confidence: "LOW"
+      fix: "Review this sleep inside an unbounded loop for a deadline, cancellation path, and bounded retry policy."
+      references:
+        - "https://cwe.mitre.org/data/definitions/400.html"
+    message: Review this sleep inside an unbounded loop for a deadline, cancellation path, and bounded retry policy.
+    pattern: |
+      while (true) {
+        ...
+        std::this_thread::sleep_for(...);
+        ...
+      }
+  - id: blocking-sleep-in-unbounded-loop-csharp
+    languages: [csharp]
+    severity: INFO
+    metadata:
+      category: "performance"
+      confidence: "LOW"
+      fix: "Review this sleep inside an unbounded loop for a deadline, cancellation path, and bounded retry policy."
+      references:
+        - "https://cwe.mitre.org/data/definitions/400.html"
+    message: Review this sleep inside an unbounded loop for a deadline, cancellation path, and bounded retry policy.
+    pattern: |
+      while (true) {
+        ...
+        Thread.Sleep(...);
+        ...
+      }
+  - id: blocking-sleep-in-unbounded-loop-swift
+    languages: [swift]
+    severity: INFO
+    metadata:
+      category: "performance"
+      confidence: "LOW"
+      fix: "Review this sleep inside an unbounded loop for a deadline, cancellation path, and bounded retry policy."
+      references:
+        - "https://cwe.mitre.org/data/definitions/400.html"
+    message: Review this sleep inside an unbounded loop for a deadline, cancellation path, and bounded retry policy.
+    pattern: |
+      while true {
+        ...
+        Thread.sleep(forTimeInterval: ...)
+        ...
+      }

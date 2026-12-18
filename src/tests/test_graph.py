@@ -2,7 +2,15 @@ from pathlib import Path
 
 import pytest
 
-from aletheore.scanner.graph import MAX_SOURCE_FILE_BYTES, _is_public_symbol, build_module_graph
+from aletheore.scanner.graph import (
+    MAX_SOURCE_FILE_BYTES,
+    PY_LANGUAGE,
+    FileTooLargeError,
+    _is_public_symbol,
+    _read_and_parse,
+    build_module_graph,
+)
+from tree_sitter import Parser
 from conftest import symbol_names
 
 
@@ -15,6 +23,17 @@ def test_build_module_graph_records_oversized_source_without_parsing(tmp_path):
 
     assert modules == []
     assert unparseable == [{"path": "large.py", "reason": "file exceeds size limit"}]
+
+
+def test_parser_read_boundary_rejects_a_file_over_limit(tmp_path):
+    # The module graph checks stat() before reading, but an untrusted file can
+    # grow after that check. The actual parser boundary must enforce the same
+    # budget while reading, even when called directly.
+    path = tmp_path / "growing.py"
+    path.write_bytes(b"x" * (MAX_SOURCE_FILE_BYTES + 1))
+
+    with pytest.raises(FileTooLargeError, match="read limit"):
+        _read_and_parse(path, Parser(), PY_LANGUAGE)
 
 
 def test_build_module_graph_walks_the_repo_tree_only_once(tmp_path, monkeypatch):
