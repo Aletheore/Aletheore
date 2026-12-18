@@ -72,3 +72,32 @@ def test_the_intent_command_says_when_coverage_is_partial():
         "Symbols outside that part show no history here; --json has the full coverage block.")
     assert _intent_coverage_note({"files_blame_checked": 9, "time_limited": False, "files_skipped": []}) is None
     assert "shallow clone" in _intent_coverage_note({"shallow_history": True})
+
+
+def test_a_file_the_scan_missed_is_computed_on_demand(tmp_path):
+    from pathlib import Path as P
+
+    from aletheore.cli import _with_live_file_intent
+
+    repo = make_repo(tmp_path)
+    evidence = {"repository": {"modules": modules("m.py", "older", 1, 2)}}
+    out = _with_live_file_intent(repo, evidence, {"checked": True, "symbols": []}, "m.py")
+    assert [r["symbol"] for r in out["symbols"]] == ["older"] and out["symbols"][0]["commits"][0]["summary"] == "first"
+    # a file already in the stored result is left alone, and an unknown target changes nothing
+    stored = {"checked": True, "symbols": [{"file": "m.py", "symbol": "older"}]}
+    assert _with_live_file_intent(repo, evidence, stored, "m.py") is stored
+    assert _with_live_file_intent(repo, evidence, stored, "nope.py") is stored
+
+
+def test_the_symbol_cap_keeps_the_files_in_active_use(tmp_path, monkeypatch):
+    from aletheore import symbol_intent
+
+    repo = make_repo(tmp_path)  # m.py: one commit, n.py: one commit
+    for i in range(3):
+        (repo / "n.py").write_text(f"def newer(x):\n    return {i}\n")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-qm", f"edit {i}")
+    monkeypatch.setattr(symbol_intent, "_MAX_SYMBOLS", 1)
+    mods = modules("m.py", "older", 1, 2) + modules("n.py", "newer", 1, 2)  # alphabetical order would keep m.py
+    out = build_symbol_intent(repo, mods, enabled=True, remote="")
+    assert [r["symbol"] for r in out["symbols"]] == ["newer"]

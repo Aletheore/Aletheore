@@ -6,13 +6,15 @@ import re
 import subprocess  # nosec B404 B603 - git with a fixed argv, no shell
 import time
 from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from aletheore.git_exec import git_executable
 from aletheore.repo_config import is_ignored
 
 _MAX_SYMBOLS = 20_000
-_MAX_FILES = 500
+_MAX_FILES = 3000
+_WORKERS = 8
 _MAX_ADRS = 300
 _MAX_ADR_BYTES = 512 * 1024
 _MAX_FILE_BYTES = 2 * 1024 * 1024
@@ -159,6 +161,57 @@ def _adr_documents(repo: Path, ignored_paths=None) -> tuple[list[dict], dict]:
     return documents, coverage
 
 
+def _recent_activity(repo: Path) -> dict[str, int]:
+    """Commits per file over the last year: the files people are changing now are the ones whose history matters."""
+    try:
+        result = subprocess.run([git_executable(), "log", "--since=1 year ago", "-n", "5000", "--name-only", "--pretty=format:"],  # nosec B404 B603 - git with a fixed argv, no shell
+                                cwd=repo, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                timeout=15, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return {}
+    counts: dict[str, int] = {}
+    for line in result.stdout.splitlines():
+        if line:
+            counts[line] = counts.get(line, 0) + 1
+    return counts
+
+
+def _blame_file(repo: Path, rel: str, rows: list[dict], started: float):
+    """Blame the symbol ranges of one file. Returns (path, line map, checked, skip reason or None)."""
+    remaining = _TIME_BUDGET_SECONDS - (time.monotonic() - started)
+    if remaining <= 0:
+        return rel, {}, False, "history analysis time limit reached"
+    try:
+        if (repo / rel).stat().st_size > _MAX_FILE_BYTES:
+            return rel, {}, False, "source file too large"
+    except OSError:
+        return rel, {}, False, "source file unavailable"
+    merged = []
+    for start, end in sorted((max(1, row["start_line"]), max(1, row["end_line"])) for row in rows):
+        if merged and start <= merged[-1][1] + 1:
+            merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
+        else:
+            merged.append((start, end))
+    line_map = {}
+    for offset in range(0, len(merged), 100):
+        remaining = _TIME_BUDGET_SECONDS - (time.monotonic() - started)
+        if remaining <= 0:
+            return rel, line_map, True, "history analysis time limit reached"
+        args = [git_executable(), "blame", "--line-porcelain"]
+        for start, end in merged[offset:offset + 100]:
+            args.extend(["-L", f"{start},{end}"])
+        args.extend(["--", rel])
+        try:
+            result = subprocess.run(args, cwd=repo, capture_output=True, text=True,  # nosec B404 B603 - git with a fixed argv, no shell
+                                    encoding="utf-8", errors="replace", timeout=min(5.0, remaining), check=False)
+        except (OSError, subprocess.TimeoutExpired):
+            return rel, line_map, True, "git blame failed or timed out"
+        if result.returncode != 0:
+            return rel, line_map, True, "git blame failed or timed out"
+        line_map.update(_parse_blame(result.stdout))
+    return rel, line_map, True, None
+
+
 def build_symbol_intent(repo: Path, modules: list[dict], *, ignored_paths=None,
                         enabled: bool = True, remote: str | None = None,
                         disabled_reason: str = "git history scan disabled") -> dict:
@@ -170,6 +223,8 @@ def build_symbol_intent(repo: Path, modules: list[dict], *, ignored_paths=None,
         remote = _origin_remote(repo)
     shallow = _is_shallow(repo)
     boundary_lines = 0
+    activity = _recent_activity(repo)
+    modules = sorted(modules or [], key=lambda m: (-activity.get(m.get("path"), 0), str(m.get("path"))))  # the caps below then keep the files in active use
     symbols = _symbols(modules)
     symbols_truncated = sum(len((module.get("symbols") or {}).get("classes") or []) +
                             len((module.get("symbols") or {}).get("functions") or []) for module in modules or []) > len(symbols)
@@ -177,53 +232,15 @@ def build_symbol_intent(repo: Path, modules: list[dict], *, ignored_paths=None,
     for row in symbols:
         by_file[row["file"]].append(row)
     blame_maps, skipped, files_checked = {}, [], 0
-    all_files = list(by_file.items())
-    for rel, rows in all_files[:_MAX_FILES]:
-        remaining = _TIME_BUDGET_SECONDS - (time.monotonic() - started)
-        if remaining <= 0:
-            skipped.append({"path": rel, "reason": "history analysis time limit reached"})
-            break
-        path = repo / rel
-        try:
-            if path.stat().st_size > _MAX_FILE_BYTES:
-                skipped.append({"path": rel, "reason": "source file too large"})
-                continue
-        except OSError:
-            skipped.append({"path": rel, "reason": "source file unavailable"})
-            continue
-        ranges = sorted((max(1, row["start_line"]), max(1, row["end_line"])) for row in rows)
-        merged = []
-        for start, end in ranges:
-            if merged and start <= merged[-1][1] + 1:
-                merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
-            else:
-                merged.append((start, end))
-        line_map = {}
-        failed = False
-        for offset in range(0, len(merged), 100):
-            remaining = _TIME_BUDGET_SECONDS - (time.monotonic() - started)
-            if remaining <= 0:
-                failed = True
-                skipped.append({"path": rel, "reason": "history analysis time limit reached"})
-                break
-            args = [git_executable(), "blame", "--line-porcelain"]
-            for start, end in merged[offset:offset + 100]:
-                args.extend(["-L", f"{start},{end}"])
-            args.extend(["--", rel])
-            try:
-                result = subprocess.run(args, cwd=repo, capture_output=True, text=True,  # nosec B404 B603 - git with a fixed argv, no shell
-                                        encoding="utf-8", errors="replace", timeout=min(5.0, remaining), check=False)
-            except (OSError, subprocess.TimeoutExpired):
-                failed = True
-                break
-            if result.returncode != 0:
-                failed = True
-                break
-            line_map.update(_parse_blame(result.stdout))
-        files_checked += 1
-        if failed:
-            skipped.append({"path": rel, "reason": "git blame failed or timed out"})
-        blame_maps[rel] = line_map
+    all_files = sorted(by_file.items(), key=lambda item: (-activity.get(item[0], 0), item[0]))
+    selected = all_files[:_MAX_FILES]
+    with ThreadPoolExecutor(max_workers=_WORKERS) as pool:
+        for rel, line_map, checked, reason in pool.map(lambda item: _blame_file(repo, item[0], item[1], started), selected):
+            if reason:
+                skipped.append({"path": rel, "reason": reason})
+            if checked:
+                files_checked += 1
+                blame_maps[rel] = line_map
     if len(all_files) > _MAX_FILES:
         skipped.append({"reason": "file cap reached", "files_omitted": len(all_files) - _MAX_FILES})
 
