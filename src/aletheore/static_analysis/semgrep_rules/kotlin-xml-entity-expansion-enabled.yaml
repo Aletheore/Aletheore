@@ -1,0 +1,18 @@
+rules:
+  - id: kotlin-xml-entity-expansion-enabled
+    languages: [kotlin]
+    severity: WARNING
+    metadata:
+      cwe: "CWE-611"
+      category: security
+      confidence: HIGH
+      references:
+        - https://cwe.mitre.org/data/definitions/611.html
+      fix: "Disable external general and parameter entities and reject DTD declarations when parsing untrusted XML."
+    message: >
+      This XML parser enables external entities, which can expose local files
+      or permit entity expansion. Disable external entity processing for
+      untrusted XML.
+    pattern-either:
+      - pattern: $FACTORY.setFeature("http://xml.org/sax/features/external-general-entities", true)
+      - pattern: $FACTORY.setFeature("http://xml.org/sax/features/external-parameter-entities", true)

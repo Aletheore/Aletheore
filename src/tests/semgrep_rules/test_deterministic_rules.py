@@ -785,6 +785,7 @@ CASES = [
     ("python-unbounded-lru-cache", "python-unbounded-lru-cache.py"),
     ("python-xml-external-entities-enabled", "python-xml-external-entities-enabled.py"),
     ("java-xml-entity-expansion-enabled", "java-xml-entity-expansion-enabled.java"),
+    ("kotlin-xml-entity-expansion-enabled", "kotlin-xml-entity-expansion-enabled.kt"),
     ("csharp-xml-entity-expansion-enabled", "csharp-xml-entity-expansion-enabled.cs"),
     ("php-xml-entity-expansion-enabled", "php-xml-entity-expansion-enabled.php"),
     ("ruby-xml-entity-expansion-enabled", "ruby-xml-entity-expansion-enabled.rb"),
@@ -1197,7 +1198,7 @@ def test_every_rule_has_severity_fix_guidance_and_bug_class_reference():
         for rule_file in RULES.glob("*.yaml")
         for rule in yaml.safe_load(rule_file.read_text(encoding="utf-8")).get("rules", [])
     ]
-    assert len(rules) == 400
+    assert len(rules) == 401
     for rule in rules:
         metadata = rule.get("metadata") or {}
         assert rule.get("severity") in {"ERROR", "WARNING", "INFO"}, rule.get("id")
