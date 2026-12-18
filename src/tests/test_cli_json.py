@@ -1,4 +1,4 @@
-"""`--json` on dependents, tests-for, usages and cycles.
+"""`--json` on dependents, tests-for, usages, cycles and verify.
 
 Two things are pinned here: the flag prints the structured answer the text report renders from, and
 the text mode is unchanged by its presence (the report functions keep their own renderer).
@@ -13,6 +13,7 @@ from typer.testing import CliRunner
 from aletheore.cli import app
 from aletheore.cycles import cycles_data, cycles_report
 from aletheore.dependents import dependents_data as dep_data, dependents_report as dep_report
+from aletheore.evidence import EVIDENCE_VERSION
 from aletheore.tests_for import tests_for_data as tf_data, tests_for_report as tf_report
 from aletheore.usages import usages_data as us_data, usages_report as us_report
 
@@ -180,3 +181,174 @@ def test_cycles_text_output_is_unchanged_by_the_json_option(tmp_path: Path):
     ev = _cycle_ev()
     plain = _invoke("cycles", str(tmp_path), evidence=ev)
     assert plain.exit_code == 0 and plain.output.strip() == cycles_report(ev, tmp_path)
+
+
+def _verify_repo(tmp_path: Path, files: dict[str, str] | None = None) -> Path:
+    repo = tmp_path / "repo"
+    (repo / ".aletheore").mkdir(parents=True)
+    files = files if files is not None else {"app.py": "one\ntwo\nthree\n"}
+    for rel, content in files.items():
+        target = repo / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+    evidence = {
+        "aletheore_version": EVIDENCE_VERSION,
+        "repository": {"modules": [{"path": p} for p in files]},
+    }
+    (repo / ".aletheore" / "air.json").write_text(json.dumps(evidence), encoding="utf-8")
+    return repo
+
+
+def test_verify_json_lists_all_verified_citations_and_exits_zero(tmp_path: Path):
+    repo = _verify_repo(tmp_path)
+    report = tmp_path / "report.md"
+    report.write_text("Bug at `app.py:2` and range `app.py:1-3`.\n", encoding="utf-8")
+
+    res = CliRunner().invoke(app, ["verify", str(report), "--path", str(repo), "--json"])
+
+    assert res.exit_code == 0, res.output
+    payload = json.loads(res.stdout)
+    assert payload == {
+        "report": str(report),
+        "citations": [
+            {"file": "app.py", "line": 2, "verified": True},
+            {"file": "app.py", "line": 1, "end_line": 3, "verified": True},
+        ],
+        "total": 2,
+        "verified": 2,
+        "unverified": 0,
+        "all_verified": True,
+        "line_bounds_checked": 2,
+    }
+
+
+def test_verify_json_lists_mixed_results_with_reasons_and_exits_one(tmp_path: Path):
+    repo = _verify_repo(tmp_path)
+    report = tmp_path / "report.md"
+    report.write_text(
+        "Valid `app.py:2`, missing `ghost.py:1`, out-of-bounds `app.py:99`, "
+        "reversed `app.py:3-1`, outside `../../etc/passwd:1`, zero `app.py:0`.\n",
+        encoding="utf-8",
+    )
+
+    res = CliRunner().invoke(app, ["verify", str(report), "--path", str(repo), "--json"])
+
+    assert res.exit_code == 1, res.output
+    payload = json.loads(res.stdout)
+    assert payload["report"] == str(report)
+    assert payload["total"] == 6
+    assert payload["verified"] == 1
+    assert payload["unverified"] == 5
+    assert payload["all_verified"] is False
+    assert payload["line_bounds_checked"] == 2
+    assert payload["citations"] == [
+        {"file": "app.py", "line": 2, "verified": True},
+        {"file": "ghost.py", "line": 1, "verified": False, "reason": "file not found in the scan"},
+        {"file": "app.py", "line": 99, "verified": False, "reason": "file has 3 lines"},
+        {"file": "app.py", "line": 3, "end_line": 1, "verified": False, "reason": "reversed line range"},
+        {"file": "../../etc/passwd", "line": 1, "verified": False, "reason": "path outside the repository"},
+        {"file": "app.py", "line": 0, "verified": False, "reason": "line numbers start at 1"},
+    ]
+
+
+def test_verify_json_empty_report_exits_zero_with_empty_citations(tmp_path: Path):
+    repo = _verify_repo(tmp_path)
+    report = tmp_path / "empty.md"
+    report.write_text("General commentary with no file references.\n", encoding="utf-8")
+
+    res = CliRunner().invoke(app, ["verify", str(report), "--path", str(repo), "--json"])
+
+    assert res.exit_code == 0, res.output
+    assert json.loads(res.stdout) == {
+        "report": str(report),
+        "citations": [],
+        "total": 0,
+        "verified": 0,
+        "unverified": 0,
+        "all_verified": True,
+        "line_bounds_checked": 0,
+    }
+
+
+def test_verify_json_handles_non_ascii_report_path(tmp_path: Path):
+    repo = _verify_repo(tmp_path)
+    report = tmp_path / "rapport-é-报告.md"
+    report.write_text("See `app.py:1`.\n", encoding="utf-8")
+
+    res = CliRunner().invoke(app, ["verify", str(report), "--path", str(repo), "--json"])
+
+    assert res.exit_code == 0, res.output
+    payload = json.loads(res.stdout)
+    assert payload["report"] == str(report)
+    assert payload["verified"] == 1
+
+
+def test_verify_text_output_and_exit_codes_are_unchanged(tmp_path: Path):
+    repo = _verify_repo(tmp_path)
+
+    ok_report = tmp_path / "ok.md"
+    ok_report.write_text("See `app.py:2`.\n", encoding="utf-8")
+    ok_res = CliRunner().invoke(app, ["verify", str(ok_report), "--path", str(repo)])
+    assert ok_res.exit_code == 0
+    assert "1 of 1" in ok_res.output and "All citations verified." in ok_res.output
+    assert not ok_res.output.lstrip().startswith("{")
+
+    bad_report = tmp_path / "bad.md"
+    bad_report.write_text("See `ghost.py:1`.\n", encoding="utf-8")
+    bad_res = CliRunner().invoke(app, ["verify", str(bad_report), "--path", str(repo)])
+    assert bad_res.exit_code == 1
+    assert "0 of 1" in bad_res.output and "Unverified citations:" in bad_res.output and "ghost.py:1" in bad_res.output
+    assert not bad_res.output.lstrip().startswith("{")
+
+    empty_report = tmp_path / "none.md"
+    empty_report.write_text("No citations here.\n", encoding="utf-8")
+    empty_res = CliRunner().invoke(app, ["verify", str(empty_report), "--path", str(repo)])
+    assert empty_res.exit_code == 0
+    assert "No `file:line` citations found" in empty_res.output
+    assert not empty_res.output.lstrip().startswith("{")
+
+
+def test_verify_json_errors_exit_nonzero_without_json_payload(tmp_path: Path):
+    repo = _verify_repo(tmp_path)
+
+    missing = CliRunner().invoke(app, ["verify", str(tmp_path / "nope.md"), "--path", str(repo), "--json"])
+    assert missing.exit_code == 1
+    assert "not found" in " ".join(missing.output.split()) and missing.stdout == ""
+
+    empty_repo = tmp_path / "no_ev"
+    empty_repo.mkdir()
+    report = tmp_path / "r.md"
+    report.write_text("See `app.py:1`.\n", encoding="utf-8")
+    no_ev = CliRunner().invoke(app, ["verify", str(report), "--path", str(empty_repo), "--json"])
+    assert no_ev.exit_code == 1
+    assert "aletheore scan" in " ".join(no_ev.output.split()) and no_ev.stdout == ""
+
+    report_dir = tmp_path / "dir_report.md"
+    report_dir.mkdir()
+    unreadable = CliRunner().invoke(app, ["verify", str(report_dir), "--path", str(repo), "--json"])
+    assert unreadable.exit_code == 1
+    assert "could not read" in " ".join(unreadable.output.split()) and unreadable.stdout == ""
+
+    bad_utf8 = tmp_path / "bad_utf8.md"
+    bad_utf8.write_bytes(b"\xff\xfe invalid")
+    invalid = CliRunner().invoke(app, ["verify", str(bad_utf8), "--path", str(repo), "--json"])
+    assert invalid.exit_code == 1
+    assert "not valid UTF-8" in " ".join(invalid.output.split()) and invalid.stdout == ""
+
+
+def test_verify_json_keeps_report_order_and_gives_every_failure_a_reason(tmp_path: Path):
+    repo = _verify_repo(tmp_path)
+    report = tmp_path / "order.md"
+    report.write_text("First `ghost.py:1`, then `app.py:2`, then `app.py:0`, then `app.py:3`.\n", encoding="utf-8")
+
+    res = CliRunner().invoke(app, ["verify", str(report), "--path", str(repo), "--json"])
+
+    assert res.exit_code == 1, res.output
+    citations = json.loads(res.stdout)["citations"]
+    assert [(c["file"], c["line"], c["verified"]) for c in citations] == [
+        ("ghost.py", 1, False),
+        ("app.py", 2, True),
+        ("app.py", 0, False),
+        ("app.py", 3, True),
+    ]
+    assert all(c.get("reason") for c in citations if not c["verified"])

@@ -44,7 +44,9 @@ from aletheore.adapters.mistral_vibe import MistralVibeAdapter
 from aletheore.adapters.openai_compatible import OpenAICompatibleAdapter
 from aletheore.adapters.opencode import OpenCodeAdapter
 from aletheore.citation_verifier import (
+    _known_file_paths,
     citation_verification_section,
+    extract_citations,
     format_citation,
     load_verifiable_evidence,
     local_line_count_fetcher,
@@ -1526,17 +1528,46 @@ def _diff(
     return 0
 
 
-def _verify(report_path: str, repo_path: str) -> int:
+def _verify_citation_entry(citation: dict, *, verified: bool) -> dict:
+    entry: dict = {
+        "file": citation["file"],
+        "line": citation["line"],
+        "verified": verified,
+    }
+    if "end_line" in citation:
+        entry["end_line"] = citation["end_line"]
+    reason = citation.get("reason")
+    if not verified and not reason:
+        # verify_citations leaves these two without a reason; name them here so every failure has one.
+        reason = "line numbers start at 1" if citation["line"] < 1 else "file not found in the scan"
+    if reason:
+        entry["reason"] = reason
+    return entry
+
+
+def _verify_citations_in_report_order(report_text: str, evidence: dict, result: dict) -> list[dict]:
+    """Every citation with its result, in the order the report lists them (not verified-then-unverified)."""
+    def key(c: dict) -> tuple:
+        return (c["file"], c["line"], c.get("end_line"))
+
+    outcome = {key(c): _verify_citation_entry(c, verified=True) for c in result["verified"]}
+    outcome.update({key(c): _verify_citation_entry(c, verified=False) for c in result["unverified"]})
+    ordered = [outcome[key(c)] for c in extract_citations(report_text, _known_file_paths(evidence)) if key(c) in outcome]
+    return ordered
+
+
+def _verify(report_path: str, repo_path: str, as_json: bool = False) -> int:
+    err_console = _stderr_console if as_json else console
     report_file = Path(report_path)
     if not report_file.exists():
-        console.print(_markup('[bold red]error:[/bold red] report file not found: {}', report_file))
+        err_console.print(_markup('[bold red]error:[/bold red] report file not found: {}', report_file))
         return 1
 
     repo = Path(repo_path).resolve()
     evidence = load_verifiable_evidence(repo)
     if evidence is None:
         evidence_path = repo / ".aletheore" / "air.json"
-        console.print(
+        err_console.print(
             _markup("[bold red]error:[/bold red] no usable evidence at {} - run 'aletheore scan {}' first", evidence_path, repo)
         )
         return 1
@@ -1550,15 +1581,33 @@ def _verify(report_path: str, repo_path: str) -> int:
         # read runs. Same class of bug as the MCP crashes fixed alongside
         # this: a real, unhandled exception two lines below a check that
         # looks like it already guarded against exactly this.
-        console.print(_markup('[bold red]error:[/bold red] could not read {}: {}', report_file, exc))
+        err_console.print(_markup('[bold red]error:[/bold red] could not read {}: {}', report_file, exc))
         return 1
     except UnicodeDecodeError as exc:
-        console.print(_markup('[bold red]error:[/bold red] {} is not valid UTF-8: {}', report_file, exc))
+        err_console.print(_markup('[bold red]error:[/bold red] {} is not valid UTF-8: {}', report_file, exc))
         return 1
     result = verify_citations(report_text, evidence, fetch_line_count=local_line_count_fetcher(repo))
     total = result["total_citations"]
     verified = len(result["verified"])
     unverified = result["unverified"]
+
+    if as_json:
+        citations = _verify_citations_in_report_order(report_text, evidence, result)
+        typer.echo(
+            json.dumps(
+                {
+                    "report": str(report_file),
+                    "citations": citations,
+                    "total": total,
+                    "verified": verified,
+                    "unverified": len(unverified),
+                    "all_verified": result["all_verified"],
+                    "line_bounds_checked": result["line_bounds_checked"],
+                },
+                indent=2,
+            )
+        )
+        return 1 if unverified else 0
 
     if total == 0:
         console.print(_markup('No `file:line` citations found in {}.', report_file))
@@ -4325,13 +4374,15 @@ def diff(
 def verify(
     report: str = typer.Argument(..., help="path to a markdown report to check"),
     repo_path: str = typer.Option(".", "--path", help="repository the report's citations refer to"),
+    as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON instead of the text report"),
 ) -> None:
     """Works on a report from any tool, not just aletheore's own audit -
     it only reads the report's text and the repo's own air.json, both of
     which are just files. Exits 1 if any citation can't be verified, for
-    use as a CI gate on hand-written or third-party reports too."""
+    use as a CI gate on hand-written or third-party reports too.
+    With --json, prints each citation and its result as JSON."""
     _checked_dir(repo_path)
-    raise typer.Exit(code=_verify(report, repo_path))
+    raise typer.Exit(code=_verify(report, repo_path, as_json=as_json))
 
 
 @app.command(
