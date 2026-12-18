@@ -877,6 +877,14 @@ scan evidence or `aletheore diff`.
 aletheore healthcheck . --base-url http://127.0.0.1:5000
 ```
 
+Pass `--json` for machine-readable output: one entry per probed endpoint (method, path, status or
+error, latency) plus a summary of checked, healthy, unhealthy, unreachable and skipped endpoints. The text
+report and the exit code are the same either way.
+
+```bash
+aletheore healthcheck . --base-url http://127.0.0.1:5000 --json
+```
+
 ### `aletheore runtime-error [path] [--file <trace>] [--commit <sha>]`
 
 Resolves a pasted stack trace (Python, Node, Java, Go, Ruby, PHP, and pytest output) to the functions it names in this

@@ -1,13 +1,16 @@
-"""`--json` on dependents, tests-for, usages, cycles, locate and verify.
+"""`--json` on dependents, tests-for, usages, cycles, healthcheck, locate and verify.
 
 Two things are pinned here: the flag prints the structured answer the text report renders from, and
 the text mode is unchanged by its presence (the report functions keep their own renderer).
 """
 
+import http.server
 import json
+import threading
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
 from typer.testing import CliRunner
 
 from aletheore.cli import app
@@ -17,6 +20,7 @@ from aletheore.dependents import dependents_data as dep_data, dependents_report 
 from aletheore.evidence import EVIDENCE_VERSION
 from aletheore.tests_for import tests_for_data as tf_data, tests_for_report as tf_report
 from aletheore.usages import usages_data as us_data, usages_report as us_report
+from tests.air_fixtures import minimal_air_evidence
 
 
 def _ev(graph: dict[str, list[str]], unparseable: int = 0) -> dict:
@@ -236,6 +240,97 @@ def test_locate_text_output_is_unchanged_by_the_json_option(tmp_path: Path):
     assert plain.exit_code == 0 and plain.output.strip() == locate_result(ev, tmp_path, "helper")[0]
     missing = _invoke("locate", "nope", str(tmp_path), evidence=ev)
     assert missing.exit_code == 1 and "no match for 'nope'" in missing.output
+
+
+# --- healthcheck ------------------------------------------------------------------------------------------------
+
+
+class _HealthHandler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response({"/ok": 200, "/missing": 404}.get(self.path, 200))
+        self.end_headers()
+
+    def log_message(self, *args):
+        pass
+
+
+@pytest.fixture
+def health_server():
+    server = http.server.HTTPServer(("127.0.0.1", 0), _HealthHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield f"http://127.0.0.1:{server.server_address[1]}"
+    server.shutdown()
+
+
+def _health_repo(tmp_path: Path, endpoints: list[tuple[str, str]]) -> Path:
+    repo = tmp_path / "hc"
+    (repo / ".aletheore").mkdir(parents=True)
+    evidence = minimal_air_evidence()
+    evidence["repository"]["api_endpoints"] = {
+        "checked": True,
+        "endpoints": [
+            {"method": m, "path": p, "framework": "flask", "file": "app.py", "line": 1, "handler": "h", "unresolved": False}
+            for m, p in endpoints
+        ],
+    }
+    (repo / ".aletheore" / "air.json").write_text(json.dumps(evidence))
+    return repo
+
+
+def test_healthcheck_json_reports_every_probed_endpoint(tmp_path: Path, health_server: str):
+    repo = _health_repo(tmp_path, [("GET", "/ok"), ("GET", "/missing")])
+    res = CliRunner().invoke(app, ["healthcheck", str(repo), "--base-url", health_server, "--json"])
+    assert res.exit_code == 1
+    payload = json.loads(res.output)
+    assert payload["base_url"] == health_server and payload["checked_at"]
+    entries = {e["path"]: e for e in payload["results"]}
+    assert entries["/ok"]["status_code"] == 200 and entries["/ok"]["healthy"] is True
+    assert entries["/missing"]["status_code"] == 404 and entries["/missing"]["healthy"] is False
+    assert all("latency_ms" in e for e in payload["results"])
+    assert payload["summary"] == {"checked": 2, "healthy": 1, "unhealthy": 1, "unreachable": 0, "skipped": 0}
+
+
+def test_healthcheck_json_reports_an_unreachable_endpoint(tmp_path: Path):
+    repo = _health_repo(tmp_path, [("GET", "/ok")])
+    with patch("aletheore.healthcheck._NO_REDIRECT_OPENER.open", side_effect=ConnectionRefusedError(111, "refused")):
+        res = CliRunner().invoke(app, ["healthcheck", str(repo), "--base-url", "http://localhost:5000", "--json"])
+    assert res.exit_code == 1
+    payload = json.loads(res.output)
+    assert payload["results"][0]["reachable"] is False and payload["results"][0]["status_code"] is None
+    assert payload["summary"] == {"checked": 1, "healthy": 0, "unhealthy": 0, "unreachable": 1, "skipped": 0}
+
+
+def test_healthcheck_json_leaves_the_text_report_unchanged(tmp_path: Path, health_server: str):
+    repo = _health_repo(tmp_path, [("GET", "/ok")])
+    plain = CliRunner().invoke(app, ["healthcheck", str(repo), "--base-url", health_server])
+    assert plain.exit_code == 0 and "1 of 1 endpoint(s) healthy" in plain.output
+    res = CliRunner().invoke(app, ["healthcheck", str(repo), "--base-url", health_server, "--json"])
+    assert res.exit_code == 0 and json.loads(res.output)["summary"]["healthy"] == 1
+    assert "endpoint(s) healthy" not in res.output
+
+
+def test_healthcheck_json_with_no_mapped_endpoints(tmp_path: Path):
+    repo = _health_repo(tmp_path, [])
+    res = CliRunner().invoke(app, ["healthcheck", str(repo), "--base-url", "http://localhost:5000", "--json"])
+    assert res.exit_code == 0
+    payload = json.loads(res.output)
+    assert payload["results"] == [] and payload["summary"]["checked"] == 0
+
+
+def test_healthcheck_json_counts_skipped_endpoints_in_the_summary(tmp_path: Path, health_server: str):
+    repo = _health_repo(tmp_path, [("GET", "/ok")])
+    air = repo / ".aletheore" / "air.json"
+    evidence = json.loads(air.read_text())
+    evidence["repository"]["api_endpoints"]["endpoints"].append(
+        {"method": "GET", "path": "<dynamic>", "framework": "flask", "file": "app.py", "line": 2, "handler": "h", "unresolved": True}
+    )
+    air.write_text(json.dumps(evidence))
+    res = CliRunner().invoke(app, ["healthcheck", str(repo), "--base-url", health_server, "--json"])
+    assert res.exit_code == 0
+    payload = json.loads(res.output)
+    assert len(payload["results"]) == 2
+    assert payload["summary"] == {"checked": 1, "healthy": 1, "unhealthy": 0, "unreachable": 0, "skipped": 1}
 
 
 def _verify_repo(tmp_path: Path, files: dict[str, str] | None = None) -> Path:
