@@ -92,3 +92,12 @@ def test_overloads_that_cannot_be_told_apart_give_an_inferred_edge_to_the_first(
     (tmp_path / "p/U.java").write_text("package p;\npublic class U { void f(W w, Object v){ w.write(v.unknown()); } }\n")
     g = build_call_graph(tmp_path, ["java"])
     assert [(e.callee, e.confidence, e.callee_line) for e in g.edges if e.caller == "U.f"] == [("W.write", "inferred", 2)]
+
+
+def test_a_known_argument_type_rules_out_overloads_when_another_argument_is_unknown(tmp_path):
+    g = _graph(tmp_path, {
+        "p/W.java": "package p;\npublic class W {\n  void put(int a, int b) {}\n  void put(String a, int b) {}\n  void put(String a, String b) {}\n}\n",
+        "p/U.java": "package p;\npublic class U {\n  void f(W w, Foreign x) { w.put(\"k\", x.make()); }\n}\n",
+    })
+    # `"k"` is a String, so put(int, int) cannot be the one; the first of the two that remain is named, as inferred.
+    assert [(e.callee, e.confidence, e.callee_line) for e in g.edges if e.caller == "U.f" and e.callee.startswith("W.")] == [("W.put", "inferred", 4)]

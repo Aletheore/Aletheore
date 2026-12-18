@@ -409,8 +409,23 @@ class _Walker:
         n = len(args)
         fitting = [m for m in cands if len(m.params) == n or (m.varargs and n >= len(m.params) - 1)]
         if len(fitting) >= 2 and len({m.owner for m in fitting}) == 1 and not any(m.tparams for m in fitting):
+            fitting = self.narrow_known(fitting, args, env)
             return min(fitting, key=lambda m: m.line), "inferred"
         return None
+
+    def narrow_known(self, fitting: list[_M], args: list[Node], env: "_Scope") -> list[_M]:
+        """Drop the overloads an argument of KNOWN type cannot be passed to, even when other arguments have unknown types;
+        what is left still has to be guessed between, but the guess is among fewer."""
+        atypes = [self.arg_ty(a, env) for a in args]
+        keep = []
+        for m in fitting:
+            if m.varargs or len(m.params) != len(args):
+                keep.append(m)
+                continue
+            if any(a is not None and self.applicable(a, self.param_ty(m, i)) is False for i, a in enumerate(atypes)):
+                continue
+            keep.append(m)
+        return keep or fitting
 
     def pick_exact(self, cands: list[_M], args: list[Node], env: "_Scope"):
         """Java overload resolution in miniature: phases 1-2 (fixed arity, no varargs expansion) then phase 3

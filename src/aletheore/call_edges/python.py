@@ -580,7 +580,9 @@ def _own_names(func: Node, source: bytes) -> tuple[set[str], dict[str, list[Node
 _NAME_ONLY_PARENTS = frozenset(("keyword_argument", "named_expression", "default_parameter", "typed_default_parameter"))
 # Every byte a quoted type expression can hold, quotes and string prefixes included
 _TYPE_STRING_BYTES = bytes(sorted(set(b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.[],| \t\n\r'\"")))
-_TYPE_EXPR = re.compile(rb"[A-Za-z_][\w.]*(?:\s*[\[\],|]\s*|[A-Za-z_][\w.]*|\.\.\.)*")
+# A name may not be split into two adjacent names (the lookahead): without it `[\w.]*` and the repeated name overlap and a string
+# the pattern rejects at its end, such as `responses.user_get_UserResponse[200]`, takes exponential time to fail.
+_TYPE_EXPR = re.compile(rb"[A-Za-z_][\w.]*(?![\w.])(?:\s*[\[\],|]\s*|[A-Za-z_][\w.]*(?![\w.])|\.\.\.)*")
 
 
 def _in_literal(node: Node) -> bool:
