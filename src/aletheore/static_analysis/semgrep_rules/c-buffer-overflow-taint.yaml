@@ -1,0 +1,26 @@
+rules:
+  - id: c-buffer-overflow-taint
+    languages: [c, cpp]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      cwe: "CWE-120"
+      references:
+        - https://cwe.mitre.org/data/definitions/120.html
+        - https://owasp.org/www-community/vulnerabilities/Buffer_Overflow
+      fix: "Use snprintf with the actual destination capacity, or a dynamically sized string, and validate input length before appending."
+    message: External data reaches an unbounded C buffer append or formatting operation; use a capacity-aware API.
+    pattern-sources:
+      - pattern-either:
+          - pattern: $ARGV[$INDEX]
+          - pattern: getenv($KEY)
+    pattern-sinks:
+      - pattern-either:
+          - pattern: strcat($DEST, $SOURCE)
+          - pattern: sprintf($DEST, $FORMAT, ...)
+          - pattern: vsprintf($DEST, $FORMAT, $ARGS)
+          - pattern: std::strcat($DEST, $SOURCE)
+          - pattern: std::sprintf($DEST, $FORMAT, ...)
+          - pattern: std::vsprintf($DEST, $FORMAT, $ARGS)
