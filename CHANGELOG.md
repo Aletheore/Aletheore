@@ -5,8 +5,26 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+## 0.18.1 - 2026-12-18
+
 - Added: `--json` on `locate`. It prints each match with its file, name, kind, line range and source code, and says when the results were cut short or a file changed since the last scan. If nothing matches, it prints an empty list and exits with code 1, as before. The text output is unchanged (`src/tests/test_cli_json.py`, #1919).
 - Added: `--json` on `verify`, listing each citation with its result and summary counts ([#1920](https://github.com/Aletheore/Aletheore/issues/1920)).
+- Added: `--json` on `healthcheck`, listing every probed endpoint with its status, latency and a summary of checked, healthy, unhealthy, unreachable and skipped endpoints ([#1933](https://github.com/Aletheore/Aletheore/pull/1933)).
+- Fixed: `aletheore scan` no longer crashes with a segmentation fault (exit 139) when the parser library is tree-sitter 0.26.0. That one release is now excluded; 0.25.x, 0.26.1 and 0.27 are fine. If you hit it before upgrading: `pipx inject aletheore "tree-sitter==0.26.1" --force`. (#1934)
+- Fixed: the interactive scan question and the MCP static-analysis tool description no longer name the third-party analyzers. The question now reads "Include the sensitive-data flow scan?". (#1935)
+- Fixed: a scan of a large Java repository (Apache Camel) no longer dies in HTTP client extraction. Two crashes: a JDK `HttpClient.send` whose request is built elsewhere, and a bare `get(...)` call in a file that imports JAX-RS. (#1926)
+- Fixed: the Python call-edge scan could run for minutes on a string type annotation (an exponential regex). (#1915)
+- Improved: call edges for Java (overloads that a known argument type cannot fit are ruled out), Kotlin (return types and constructors whose header spans lines) and Swift (values bound with `try` keep their type). (#1916, #1917, #1918)
+- Fixed: the Go data-flow paths (HTTP input to command execution) could never run: the query had a syntax error and, once fixed, used properties current analyzers do not have. On 17 hand-built Go programs it now finds 11 of 12 real flows with 1 false flow of 5; it also treats `mux.Vars` and `Header.Get` as inputs. (#1932)
+- Fixed: event messaging. It reads Go calls that take a context first, NATS request and queue subscriptions, same-file string constants as destinations, and no longer reports builder calls such as `.consumer().name("x")` as consumers. On 745 hand-labelled sites: Go NATS literal destinations 48% to 96%, Python NATS 87% to 100%, RabbitMQ precision 69% to 97%. (#1927)
+- Fixed: service catalogs with more than 100 files (Backstage has 257) are read whole, and Pact files are found outside a folder named `pacts`. (#1929)
+- Fixed: GraphQL directive arguments on a root field (`@deprecated(reason: ...)`) no longer appear as operations. (#1930)
+- Fixed: `aletheore intent`
+  - on a shallow clone (the GitHub Action's default checkout) no longer credits every symbol to the one boundary commit; coverage reports `shallow_history`;
+  - finds ADRs in `doc/adr`, `docs/decisions` and `docs/architecture-decisions`;
+  - labels classes `class` (it said `classe`);
+  - no longer reads a colour like `#000000` in a commit message as issue 0;
+  - scans the files changed in the last year first, 8 at a time, and prints a "Partial coverage" line when a time or size limit cut it short; `aletheore intent <file>` computes a file the stored scan missed. On Apache Camel (89k commits): 28 s instead of a 60 s time-out, 19,163 symbols linked instead of 1,943. (#1936)
 
 ## 0.18.0 - 2026-12-18
 
