@@ -6,6 +6,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 ## Unreleased
 
 - Added: `--json` on `locate`. It prints each match with its file, name, kind, line range and source code, and says when the results were cut short or a file changed since the last scan. If nothing matches, it prints an empty list and exits with code 1, as before. The text output is unchanged (`src/tests/test_cli_json.py`, #1919).
+- Added: `--json` on `verify`, listing each citation with its result and summary counts ([#1920](https://github.com/Aletheore/Aletheore/issues/1920)).
 
 ## 0.18.0 - 2026-12-18
 
