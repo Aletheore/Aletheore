@@ -895,6 +895,9 @@ CASES = [
     ("raw-html-output", "raw-html-output/go.go"),
     ("raw-html-output", "raw-html-output/python.py"),
     ("raw-html-output", "raw-html-output/ruby.rb"),
+    ("go-xss-taint", "raw-html-output/go.go"),
+    ("python-xss-taint", "raw-html-output/python.py"),
+    ("ruby-xss-taint", "raw-html-output/ruby.rb"),
     ("javascript-xss-taint", "xss/javascript.js"),
     ("javascript-xss-taint", "xss/javascript-safe.js"),
     ("javascript-xss-taint", "xss/typescript.ts"),
@@ -1203,7 +1206,7 @@ def test_every_rule_has_severity_fix_guidance_and_bug_class_reference():
         for rule_file in RULES.glob("*.yaml")
         for rule in yaml.safe_load(rule_file.read_text(encoding="utf-8")).get("rules", [])
     ]
-    assert len(rules) == 405
+    assert len(rules) == 408
     for rule in rules:
         metadata = rule.get("metadata") or {}
         assert rule.get("severity") in {"ERROR", "WARNING", "INFO"}, rule.get("id")

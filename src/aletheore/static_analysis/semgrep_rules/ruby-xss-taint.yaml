@@ -1,0 +1,28 @@
+rules:
+  - id: ruby-xss-taint
+    languages: [ruby]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      cwe: "CWE-79"
+      references:
+        - https://cwe.mitre.org/data/definitions/79.html
+        - https://owasp.org/www-community/attacks/xss/
+      fix: "Do not pass request parameters to raw or html_safe; rely on template escaping or sanitize for the HTML context."
+    message: Request parameters reach a Rails raw HTML sink; escape or sanitize the value before rendering.
+    pattern-sources:
+      - pattern-either:
+          - pattern: params[$KEY]
+          - pattern: params.fetch(...)
+          - pattern: request.params[$KEY]
+    pattern-sinks:
+      - pattern-either:
+          - pattern: raw($DATA)
+          - pattern: $DATA.html_safe
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: ERB::Util.html_escape(...)
+          - pattern: ERB::Util.html_escape_once(...)
+          - pattern: sanitize(...)

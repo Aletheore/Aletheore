@@ -1,0 +1,22 @@
+rules:
+  - id: go-xss-taint
+    languages: [go]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      cwe: "CWE-79"
+      references:
+        - https://cwe.mitre.org/data/definitions/79.html
+        - https://owasp.org/www-community/attacks/xss/
+      fix: "Do not convert request data to template.HTML; let html/template escape it, or sanitize with a context-aware HTML sanitizer."
+    message: Request data reaches template.HTML, bypassing Go's contextual HTML escaping.
+    pattern-sources:
+      - pattern-either:
+          - pattern: $REQ.URL.Query().Get(...)
+          - pattern: $REQ.FormValue(...)
+    pattern-sinks:
+      - pattern: template.HTML($DATA)
+    pattern-sanitizers:
+      - pattern: template.HTMLEscapeString(...)
