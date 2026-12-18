@@ -21,6 +21,13 @@ rules:
           - pattern: $REQ.params[$FIELD]
           - pattern: $REQ.body[$FIELD]
           - pattern: new URLSearchParams(...).get(...)
+          - pattern: window.location.search
+          - pattern: window.location.hash
+          - pattern: location.search
+          - pattern: location.hash
+          - pattern: document.URL
+          - pattern: document.documentURI
+          - pattern: document.referrer
     pattern-sinks:
       - pattern-either:
           - pattern: $EL.innerHTML = $DATA
