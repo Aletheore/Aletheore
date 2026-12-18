@@ -546,6 +546,45 @@ def test_main_unknown_command_still_errors():
     assert result.exit_code != 0
 
 
+def test_dast_cli_merges_mapped_and_openapi_routes_and_saves_sarif(tmp_path, monkeypatch):
+    import aletheore.cli as cli
+
+    spec = tmp_path / "openapi.json"
+    spec.write_text(json.dumps({
+        "openapi": "3.0.0",
+        "info": {"title": "fixture", "version": "1"},
+        "paths": {"/from-spec": {"get": {"responses": {"200": {"description": "ok"}}}}},
+    }))
+    mapped = [{"method": "GET", "path": "/from-air"}]
+    monkeypatch.setattr(
+        cli, "load_evidence",
+        lambda _repo: {"repository": {"api_endpoints": {"endpoints": mapped}}},
+    )
+    scan = {
+        "results": [], "findings": [], "truncated": False,
+        "crawl": {"enabled": False},
+    }
+    run = MagicMock(return_value=scan)
+    save = MagicMock(return_value=tmp_path / "dast.sarif")
+    monkeypatch.setattr(cli, "run_dast", run)
+    monkeypatch.setattr(cli, "save_dast_sarif", save)
+
+    result = runner.invoke(app, [
+        "dast", str(tmp_path), "--base-url", "http://localhost:8000",
+        "--openapi", str(spec), "--crawl", "--max-pages", "7",
+        "--format", "sarif", "--output", str(tmp_path / "dast.sarif"),
+    ])
+
+    assert result.exit_code == 0, result.output
+    run.assert_called_once()
+    endpoints, base_url = run.call_args.args
+    assert {item["path"] for item in endpoints} == {"/from-air", "/from-spec"}
+    assert base_url == "http://localhost:8000"
+    assert run.call_args.kwargs["crawl"] is True
+    assert run.call_args.kwargs["max_pages"] == 7
+    save.assert_called_once_with(scan, tmp_path.resolve(), tmp_path / "dast.sarif")
+
+
 def test_mcp_client_configs_cover_the_six_json_targets():
     assert set(_MCP_CLIENT_CONFIGS.keys()) == {
         "claude-code",
