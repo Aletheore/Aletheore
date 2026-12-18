@@ -775,6 +775,18 @@ scan was written (`truncated`). Other kinds reject these flags.
 `answer` retrieves code chunks from that same index, gates low-confidence matches, and then
 uses the selected provider's simple completion path to answer with citations.
 
+### `aletheore locate <query> [path] [--json]`
+
+Finds where the names in `query` are defined and prints the code for each match: a `path::Name Lstart-end` header and the
+source (cut at 40 lines), best matches first. It needs a prior `aletheore scan`. Exits 1 when nothing matches. Pass `--json`
+for the same matches as data (`path`, `name`, `kind`, `start_line`, `end_line`, `source`, `lines_omitted`), plus `truncated`
+and `changed_since_scan`; with no match it prints an empty `matches` list and still exits 1.
+
+```bash
+aletheore locate "parse config" .
+aletheore locate "parse config" . --json
+```
+
 ### `aletheore dependents <file> [path]`
 
 Lists every file that imports `<file>`, directly or through a chain of other imports, as one complete,

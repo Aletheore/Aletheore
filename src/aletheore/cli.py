@@ -4018,7 +4018,7 @@ def explain(
     finally:
         store.close()
     if as_json:
-        typer.echo(json.dumps(data, ensure_ascii=False))
+        typer.echo(json.dumps(data, ensure_ascii=False, indent=2))
         return
     sy = data["symbol"]
     print(f"{sy['id']}  ({sy['kind']}, {sy['path']}:{sy['start_line']}-{sy['end_line']}, {'public' if sy['public'] else 'not public'})")
@@ -4155,7 +4155,7 @@ def locate(
         # Same convention as `usages`: nothing found is a non-zero exit.
         raise typer.Exit(code=1)
 
-        
+
 @app.command(help="import source-to-sink paths from a SARIF 2.1.0 report")
 def ingest_sarif(
     report: str = typer.Argument(..., help="SARIF report produced by a local analysis tool"),

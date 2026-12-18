@@ -301,7 +301,6 @@ def render_locate(cands: list[Candidate], repo_path: Path, **limits) -> str:
     return "\n\n".join(out)
 
 
-
 def _files_changed_since_scan(repo_path: Path, paths: list[str], scanned_at: object) -> list[str]:
     try:
         scan_time = datetime.fromisoformat(str(scanned_at)).timestamp()
@@ -330,12 +329,15 @@ def locate_result(
         text = f"note: {', '.join(changed)} changed since the last scan; line ranges may be off\n\n{text}"
     return text, True
 
+
 def locate_data(evidence: dict, repo_path: Path, query: str) -> dict:
     """The answer `locate_result` renders as text, as data for `aletheore locate --json`."""
     cands = locate(query, repo_path, evidence["repository"]["modules"], all_words=True, require_confidence=False)
     matches, truncated = _select_matches(cands, repo_path)
     changed = _files_changed_since_scan(repo_path, [c.path for c in cands], evidence.get("scanned_at")) if matches else []
     return {"query": query, "matches": matches, "truncated": truncated, "changed_since_scan": changed}
+
+
 def locate_report(evidence: dict, repo_path: Path, query: str, *, no_match_hint: str = "try grep or a literal search") -> str:
     """What the `aletheore locate` command and the `aletheore_locate` MCP tool return for `query`."""
     return locate_result(evidence, repo_path, query, no_match_hint=no_match_hint)[0]
