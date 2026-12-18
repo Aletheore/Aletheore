@@ -1,5 +1,4 @@
-"""`--json` on dependents, tests-for, usages and cycles.
-
+"""`--json` on dependents, tests-for, usages, cycles and locate.
 Two things are pinned here: the flag prints the structured answer the text report renders from, and
 the text mode is unchanged by its presence (the report functions keep their own renderer).
 """
