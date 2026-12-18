@@ -36,6 +36,13 @@ _MAP_STATIC_FILES = {"map.js", "map.css"}
 def build_evidence_summary(evidence: dict) -> dict:
     git = evidence.get("git") or {}
     findings = evidence["security"]["secrets"]["findings"]
+    dependency_inventory = evidence["security"].get("dependency_inventory") or {
+        "checked": False,
+        "reason": "dependency inventory is unavailable in this evidence",
+        "component_count": 0,
+        "components": [],
+    }
+    dependency_components = dependency_inventory.get("components", [])
     real_findings = [
         f for f in findings if not f.get("likely_placeholder", False) and not f.get("accepted", False)
     ]
@@ -73,6 +80,13 @@ def build_evidence_summary(evidence: dict) -> dict:
                     evidence["security"]["dependency_vulnerabilities"]["findings"]
                 ),
                 "findings": evidence["security"]["dependency_vulnerabilities"]["findings"],
+            },
+            "dependencies": {
+                "checked": dependency_inventory.get("checked", False),
+                "reason": dependency_inventory.get("reason"),
+                "component_count": dependency_inventory.get("component_count", len(dependency_components)),
+                "components": dependency_components[:100],
+                "truncated": len(dependency_components) > 100,
             },
             "licenses": {
                 "checked": evidence["security"]["dependency_licenses"]["checked"],
@@ -634,6 +648,11 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     <div id="dead-code" class="tools-list"></div>
   </div>
   <div class="grid">
+    <div class="card">
+      <h2>Dependency Inventory</h2>
+      <div id="dependencies-summary" class="stat"></div>
+      <div id="dependencies" class="tools-list"></div>
+    </div>
     <div class="card">
       <h2>Vulnerability Findings</h2>
       <div id="vulnerabilities-summary" class="stat"></div>
@@ -1665,6 +1684,28 @@ function renderVulnerabilities(data) {
   ).join('');
 }
 
+function renderDependencies(data) {
+  const summary = document.getElementById('dependencies-summary');
+  const el = document.getElementById('dependencies');
+  const components = data.components || [];
+  if (!data.checked) {
+    summary.textContent = 'Not checked';
+    el.innerHTML = '<div class="tool-row">' + escapeHtml(data.reason || 'Dependency inventory is unavailable.') + '</div>';
+    return;
+  }
+  summary.textContent = data.component_count + ' dependencies inventoried';
+  if (components.length === 0) {
+    el.innerHTML = '<div class="tool-row">No dependencies found in supported manifests.</div>';
+    return;
+  }
+  el.innerHTML = components.map(function (component) {
+    return '<div class="tool-row"><span class="tool-name">' + escapeHtml(component.name) +
+      '@' + escapeHtml(component.version) + '</span> <span class="muted">' +
+      escapeHtml(component.ecosystem) + '</span><div class="tool-detail">' +
+      escapeHtml((component.manifests || []).join(', ')) + '</div></div>';
+  }).join('') + (data.truncated ? '<div class="tool-row">Showing the first 100 dependencies; the full inventory is in AIR evidence and `aletheore query dependencies`.</div>' : '');
+}
+
 function renderLicenses(data) {
   const summary = document.getElementById('licenses-summary');
   const repoEl = document.getElementById('licenses-repo');
@@ -1800,6 +1841,7 @@ async function loadAll() {
   renderSecurity(evidence.security);
   renderArchitecture(evidence.architecture);
   renderDeadCode(evidence.dead_code);
+  renderDependencies(evidence.security.dependencies);
   renderVulnerabilities(evidence.security.vulnerabilities);
   renderLicenses(evidence.security.licenses);
   renderEndpoints(evidence.endpoints);
