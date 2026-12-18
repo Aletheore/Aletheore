@@ -29,3 +29,6 @@ rules:
           - pattern: document.writeln($DATA)
           - pattern: $EL.insertAdjacentHTML(..., $DATA)
           - pattern: "$EL.dangerouslySetInnerHTML = {__html: $DATA}"
+          # React's common JSX form is an object literal passed as a prop,
+          # rather than an assignment to an element property.
+          - pattern: "<$TAG ... dangerouslySetInnerHTML={{__html: $DATA}} ... />"

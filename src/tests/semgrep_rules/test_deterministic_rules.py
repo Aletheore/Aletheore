@@ -891,6 +891,8 @@ CASES = [
     ("javascript-xss-taint", "xss/javascript-safe.js"),
     ("javascript-xss-taint", "xss/typescript.ts"),
     ("javascript-xss-taint", "xss/typescript-safe.ts"),
+    ("javascript-xss-taint", "xss/react.jsx"),
+    ("javascript-xss-taint", "xss/react-safe.jsx"),
     ("c-memory-unsafe-copy-taint", "c-memory/example.c"),
     ("c-memory-unsafe-copy-taint", "c-memory/example.cpp"),
     ("c-memory-unsafe-copy-taint", "c-memory/safe.c"),
