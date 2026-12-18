@@ -5,6 +5,8 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Added: `--json` on `locate`. It prints each match with its file, name, kind, line range and source code, and says when the results were cut short or a file changed since the last scan. If nothing matches, it prints an empty list and exits with code 1, as before. The text output is unchanged (`src/tests/test_cli_json.py`, #1919).
+
 ## 0.18.0 - 2026-12-18
 
 - Added: `aletheore scan` also writes a persistent code graph index to `.aletheore/graph.db` (files, symbols and typed edges with a confidence and a call-site line), and three new commands read only that index: `explain` (what a symbol is, who calls it and what it calls), `path A B` (every hop between two symbols, with the weakest hop's confidence) and `neighbors`, all with `--json`. `air.json` is unchanged. `usages`, `dependents`, `tests-for`, `impact` and the MCP tools (including a new `aletheore_explain`) read the index when it describes the same scan and fall back to `air.json` otherwise; `ALETHEORE_NO_CODE_GRAPH_READS=1` turns the index reads off. The index also stores `inherits`, `type_ref` and `value_ref` edges for all twelve call-graph languages, so a subclass, a type annotation or a function passed as a value now shows up in `usages`, `impact` and `tests-for` (`explain` lists them apart from callers; `neighbors` and `path` follow them with `--references`).

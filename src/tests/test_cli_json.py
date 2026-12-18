@@ -11,6 +11,7 @@ from unittest.mock import patch
 from typer.testing import CliRunner
 
 from aletheore.cli import app
+from aletheore.code_locator import locate_data, locate_result
 from aletheore.cycles import cycles_data, cycles_report
 from aletheore.dependents import dependents_data as dep_data, dependents_report as dep_report
 from aletheore.tests_for import tests_for_data as tf_data, tests_for_report as tf_report
@@ -180,3 +181,57 @@ def test_cycles_text_output_is_unchanged_by_the_json_option(tmp_path: Path):
     ev = _cycle_ev()
     plain = _invoke("cycles", str(tmp_path), evidence=ev)
     assert plain.exit_code == 0 and plain.output.strip() == cycles_report(ev, tmp_path)
+
+
+def _locate_ev(tmp_path: Path, body_lines: int = 1, scanned_at: str = "2999-01-01T00:00:00+00:00") -> dict:
+    (tmp_path / "mod.py").write_text("def helper():\n" + "    x = 1\n" * body_lines)
+    function = {"name": "helper", "start_line": 1, "end_line": body_lines + 1}
+    return {
+        "scanned_at": scanned_at,
+        "repository": {"modules": [{"path": "mod.py", "language": "python", "symbols": {"functions": [function]}}]},
+    }
+
+
+def test_locate_json_lists_the_matches_the_text_report_shows(tmp_path: Path):
+    ev = _locate_ev(tmp_path)
+    res = _invoke("locate", "helper", str(tmp_path), "--json", evidence=ev)
+    assert res.exit_code == 0, res.output
+    payload = json.loads(res.output)
+    assert payload == locate_data(ev, tmp_path, "helper")
+    assert payload["matches"] == [
+        {
+            "path": "mod.py",
+            "name": "helper",
+            "kind": "function",
+            "start_line": 1,
+            "end_line": 2,
+            "source": "def helper():\n    x = 1",
+            "lines_omitted": 0,
+        }
+    ]
+    assert payload["truncated"] is False and payload["changed_since_scan"] == []
+    assert "mod.py::helper L1-2\ndef helper():\n    x = 1" == locate_result(ev, tmp_path, "helper")[0]
+
+
+def test_locate_json_without_a_match_is_empty_and_exits_nonzero(tmp_path: Path):
+    res = _invoke("locate", "nope", str(tmp_path), "--json", evidence=_locate_ev(tmp_path))
+    assert res.exit_code == 1
+    assert json.loads(res.output) == {"query": "nope", "matches": [], "truncated": False, "changed_since_scan": []}
+
+
+def test_locate_json_says_when_source_is_cut_or_stale(tmp_path: Path):
+    ev = _locate_ev(tmp_path, body_lines=49, scanned_at="2000-01-01T00:00:00+00:00")
+    payload = json.loads(_invoke("locate", "helper", str(tmp_path), "--json", evidence=ev).output)
+    assert payload["matches"][0]["lines_omitted"] == 10
+    assert len(payload["matches"][0]["source"].splitlines()) == 40
+    assert payload["changed_since_scan"] == ["mod.py"]
+    text = locate_result(ev, tmp_path, "helper")[0]
+    assert "... (10 more lines;" in text and "mod.py changed since the last scan" in text
+
+
+def test_locate_text_output_is_unchanged_by_the_json_option(tmp_path: Path):
+    ev = _locate_ev(tmp_path)
+    plain = _invoke("locate", "helper", str(tmp_path), evidence=ev)
+    assert plain.exit_code == 0 and plain.output.strip() == locate_result(ev, tmp_path, "helper")[0]
+    missing = _invoke("locate", "nope", str(tmp_path), evidence=ev)
+    assert missing.exit_code == 1 and "no match for 'nope'" in missing.output

@@ -4137,19 +4137,25 @@ def neighbors(
 def locate(
     query: str = typer.Argument(..., help="names to look for, as plain words"),
     path: str = typer.Argument(".", help="repository path"),
+    as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON instead of the text report"),
     path_option: Optional[str] = _PATH_OPTION,
 ) -> None:
-    from aletheore.code_locator import locate_result
+    from aletheore.code_locator import locate_data, locate_result
 
     repo = Path(_resolve_path(path, path_option)).resolve()
     evidence = _load_evidence_or_exit(repo)
-    report, matched = locate_result(evidence, repo, query)
-    print(report)
+    if as_json:
+        data = locate_data(evidence, repo, query)
+        typer.echo(json.dumps(data, ensure_ascii=False))
+        matched = bool(data["matches"])
+    else:
+        report, matched = locate_result(evidence, repo, query)
+        print(report)
     if not matched:
         # Same convention as `usages`: nothing found is a non-zero exit.
         raise typer.Exit(code=1)
 
-
+        
 @app.command(help="import source-to-sink paths from a SARIF 2.1.0 report")
 def ingest_sarif(
     report: str = typer.Argument(..., help="SARIF report produced by a local analysis tool"),
