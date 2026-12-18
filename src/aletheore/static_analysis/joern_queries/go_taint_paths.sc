@@ -27,7 +27,7 @@ def nodeJson(node: StoredNode): String = {
       val nodes = flow.elements
       if (nodes.size >= 2 && paths.size < 500) {
         val serialized = nodes.map(nodeJson).mkString(",")
-        paths += s"{\"category\":\"http-input-to-command-execution\",\"source\":${nodeJson(nodes.head)},\"sink\":${nodeJson(nodes.last)},\"nodes":[$serialized]}"
+        paths += s"{\"category\":\"http-input-to-command-execution\",\"source\":${nodeJson(nodes.head)},\"sink\":${nodeJson(nodes.last)},\"nodes\":[$serialized]}"
       }
     }
   }
