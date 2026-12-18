@@ -74,6 +74,11 @@ def extract_graphql_operations(text: str, rel_path: str) -> list[dict]:
                 depth -= 1
                 cursor += 1
                 continue
+            if value == "(" and depth == 1:
+                # a directive's arguments (`@deprecated(reason: "..")`, `@tag(name: "..")`) look like `name:` fields
+                end_args = _matching(tokens, cursor, "(", ")")
+                cursor = (end_args if end_args is not None else cursor) + 1
+                continue
             if depth != 1 or not re.fullmatch(r"[_A-Za-z][_0-9A-Za-z]*", value) or (cursor > 0 and tokens[cursor - 1][0] == "@"):
                 cursor += 1
                 continue
