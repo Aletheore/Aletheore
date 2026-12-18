@@ -1576,7 +1576,7 @@ def _verify(report_path: str, repo_path: str) -> int:
 
 
 def _healthcheck_summary(
-    result: dict, checked: int, healthy: int, unhealthy: list[str], unreachable: list[str]
+    result: dict, checked: int, healthy: int, unhealthy: int, unreachable: int, skipped: int = 0
 ) -> dict:
     return {
         "base_url": result["base_url"],
@@ -1585,8 +1585,9 @@ def _healthcheck_summary(
         "summary": {
             "checked": checked,
             "healthy": healthy,
-            "unhealthy": len(unhealthy),
-            "unreachable": len(unreachable),
+            "unhealthy": unhealthy,
+            "unreachable": unreachable,
+            "skipped": skipped,
         },
     }
 
@@ -1609,7 +1610,7 @@ def _healthcheck(repo_path: str, base_url: str, as_json: bool = False) -> int:
 
     if not endpoints:
         if as_json:
-            print(json.dumps(_healthcheck_summary(result, 0, 0, [], []), indent=2))
+            print(json.dumps(_healthcheck_summary(result, 0, 0, 0, 0, sum(1 for e in result['results'] if e.get('skipped'))), indent=2))
         else:
             print(
                 "No API endpoints are mapped in .aletheore/air.json, so there is nothing to check. "
@@ -1619,31 +1620,32 @@ def _healthcheck(repo_path: str, base_url: str, as_json: bool = False) -> int:
 
     checked = 0
     healthy = 0
-    unhealthy: list[str] = []
-    unreachable: list[str] = []
+    unhealthy = 0
+    unreachable = 0
+    skipped = 0
     for entry in result["results"]:
         method = entry.get("method") or "?"
         if entry.get("skipped"):
+            skipped += 1
             if not as_json:
                 print(f"{method:6} {entry['path']:40} SKIPPED ({entry['reason']})")
             continue
         checked += 1
         note = f" ({entry['note']})" if entry.get("note") else ""
-        label = f"{method} {entry['path']}"
         if not entry["reachable"]:
-            unreachable.append(label)
+            unreachable += 1
             status = f"UNREACHABLE: {entry.get('error') or 'no response'}"
         elif entry.get("healthy", is_healthy_status(entry["status_code"])):
             healthy += 1
             status = str(entry["status_code"])
         else:
-            unhealthy.append(label)
+            unhealthy += 1
             status = f"{entry['status_code']} UNHEALTHY: responded {entry['status_code']}"
         if not as_json:
             print(f"{method:6} {entry['path']:40} {status} {entry['latency_ms']}ms{note}")
 
     if as_json:
-        print(json.dumps(_healthcheck_summary(result, checked, healthy, unhealthy, unreachable), indent=2))
+        print(json.dumps(_healthcheck_summary(result, checked, healthy, unhealthy, unreachable, skipped), indent=2))
     elif not checked:
         print("\nNo concrete endpoints to check (every mapped endpoint is an unresolved routing indirection).")
     else:

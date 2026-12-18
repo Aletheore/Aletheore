@@ -232,7 +232,7 @@ def test_healthcheck_json_reports_every_probed_endpoint(tmp_path: Path, health_s
     assert entries["/ok"]["status_code"] == 200 and entries["/ok"]["healthy"] is True
     assert entries["/missing"]["status_code"] == 404 and entries["/missing"]["healthy"] is False
     assert all("latency_ms" in e for e in payload["results"])
-    assert payload["summary"] == {"checked": 2, "healthy": 1, "unhealthy": 1, "unreachable": 0}
+    assert payload["summary"] == {"checked": 2, "healthy": 1, "unhealthy": 1, "unreachable": 0, "skipped": 0}
 
 
 def test_healthcheck_json_reports_an_unreachable_endpoint(tmp_path: Path):
@@ -242,7 +242,7 @@ def test_healthcheck_json_reports_an_unreachable_endpoint(tmp_path: Path):
     assert res.exit_code == 1
     payload = json.loads(res.output)
     assert payload["results"][0]["reachable"] is False and payload["results"][0]["status_code"] is None
-    assert payload["summary"] == {"checked": 1, "healthy": 0, "unhealthy": 0, "unreachable": 1}
+    assert payload["summary"] == {"checked": 1, "healthy": 0, "unhealthy": 0, "unreachable": 1, "skipped": 0}
 
 
 def test_healthcheck_json_leaves_the_text_report_unchanged(tmp_path: Path, health_server: str):
@@ -260,3 +260,18 @@ def test_healthcheck_json_with_no_mapped_endpoints(tmp_path: Path):
     assert res.exit_code == 0
     payload = json.loads(res.output)
     assert payload["results"] == [] and payload["summary"]["checked"] == 0
+
+
+def test_healthcheck_json_counts_skipped_endpoints_in_the_summary(tmp_path: Path, health_server: str):
+    repo = _health_repo(tmp_path, [("GET", "/ok")])
+    air = repo / ".aletheore" / "air.json"
+    evidence = json.loads(air.read_text())
+    evidence["repository"]["api_endpoints"]["endpoints"].append(
+        {"method": "GET", "path": "<dynamic>", "framework": "flask", "file": "app.py", "line": 2, "handler": "h", "unresolved": True}
+    )
+    air.write_text(json.dumps(evidence))
+    res = CliRunner().invoke(app, ["healthcheck", str(repo), "--base-url", health_server, "--json"])
+    assert res.exit_code == 0
+    payload = json.loads(res.output)
+    assert len(payload["results"]) == 2
+    assert payload["summary"] == {"checked": 1, "healthy": 1, "unhealthy": 0, "unreachable": 0, "skipped": 1}
