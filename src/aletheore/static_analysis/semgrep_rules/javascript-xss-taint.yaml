@@ -23,11 +23,16 @@ rules:
           - pattern: new URLSearchParams(...).get(...)
           - pattern: window.location.search
           - pattern: window.location.hash
+          - pattern: window.location.href
           - pattern: location.search
           - pattern: location.hash
+          - pattern: location.href
+          - pattern: document.location.href
           - pattern: document.URL
           - pattern: document.documentURI
           - pattern: document.referrer
+    pattern-sanitizers:
+      - pattern: DOMPurify.sanitize(...)
     pattern-sinks:
       - pattern-either:
           - pattern: $EL.innerHTML = $DATA
