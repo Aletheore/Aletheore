@@ -5,6 +5,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Added: a static analysis rule for Go request data converted to `template.HTML`, `template.JS` or `template.HTMLAttr`, which turns off `html/template` escaping (`go-template-html-request`).
 - Added: `--json` on `verify`, listing each citation with its result and summary counts ([#1920](https://github.com/Aletheore/Aletheore/issues/1920)).
 
 ## 0.18.0 - 2026-12-18

@@ -1,0 +1,114 @@
+rules:
+  - id: go-template-html-request
+    languages: [go]
+    severity: WARNING
+    metadata:
+      category: security
+      cwe: "CWE-79: Improper Neutralization of Input During Web Page Generation ('Cross-site Scripting')"
+      # MEDIUM: marking request data as trusted markup or script is almost
+      # always a bug, but the rule follows a value inside one function only, so
+      # a request value returned by a helper is not reported, and a sanitizer
+      # the rule does not know is not recognised.
+      confidence: MEDIUM
+      references:
+        - https://pkg.go.dev/html/template#HTML
+        - https://pkg.go.dev/html/template#JS
+        - https://pkg.go.dev/html/template#HTMLAttr
+        - https://owasp.org/www-community/attacks/xss/
+    message: >-
+      Request data is converted to template.HTML, template.JS or
+      template.HTMLAttr. These types tell html/template the value is already
+      safe, so it is inserted without escaping and can run as script in the
+      browser. Pass the plain string to the template and let html/template
+      escape it for the place it lands in.
+    mode: taint
+    pattern-sources:
+      - label: REQUEST
+        pattern-either:
+          - pattern: '($R : *http.Request).FormValue(...)'
+          - pattern: '($R : *http.Request).PostFormValue(...)'
+          # The maps behind them, filled by ParseForm.
+          - pattern: '($R : *http.Request).Form'
+          - pattern: '($R : *http.Request).PostForm'
+          # The url.Values itself, so `q := r.URL.Query(); q.Get("x")` and
+          # `r.URL.Query()["x"]` are covered with `r.URL.Query().Get("x")`.
+          - pattern: '($R : *http.Request).URL.Query()'
+          - pattern: '($R : *http.Request).Header.Get(...)'
+          # Route parameters: net/http (Go 1.22), gorilla/mux and chi.
+          - pattern: '($R : *http.Request).PathValue(...)'
+          - pattern: mux.Vars(...)
+          - pattern: chi.URLParam(...)
+      # An escaper is only safe for its own context: HTML escaping leaves
+      # `alert(1)` intact, so it does not clear template.JS. JavaScript escaping
+      # also escapes < > & ' " and =, so it clears markup as well. A value that
+      # holds both escaped and raw request data is not reported (a missed
+      # finding rather than a false alarm on `"<b>" + html.EscapeString(x) + "</b>"`).
+      - label: HTML_ESCAPED
+        requires: REQUEST
+        pattern-either:
+          - pattern: html.EscapeString(...)
+          - pattern: template.HTMLEscapeString(...)
+          - pattern: template.HTMLEscaper(...)
+          # bluemonday policies; the receiver is not typed because
+          # `p := bluemonday.UGCPolicy()` does not give it a type.
+          - pattern: $POLICY.Sanitize(...)
+          - pattern: $POLICY.SanitizeBytes(...)
+          # Path escaping keeps = and &, so `location=name` survives it: it is
+          # safe in markup, not in script.
+          - pattern: url.PathEscape(...)
+      - label: JS_ESCAPED
+        requires: REQUEST
+        pattern-either:
+          - pattern: template.JSEscapeString(...)
+          - pattern: template.JSEscaper(...)
+    pattern-sanitizers:
+      - pattern-either:
+          # Query escaping leaves no character that can open a tag, end an
+          # attribute or call a function.
+          - pattern: url.QueryEscape(...)
+          # A length, a parsed number or a boolean cannot carry markup.
+          - pattern: len(...)
+          - pattern: strconv.Atoi(...)
+          - pattern: strconv.ParseInt(...)
+          - pattern: strconv.ParseUint(...)
+          - pattern: strconv.ParseFloat(...)
+          - pattern: strconv.ParseBool(...)
+    pattern-sinks:
+      # Only html/template's types. Semgrep resolves an import alias, so
+      # `htmpl "html/template"` with `htmpl.HTML(...)` is covered too. A file
+      # that renames html/template and also imports another package named
+      # `template` is still matched; that is rare.
+      - requires: REQUEST and not HTML_ESCAPED and not JS_ESCAPED
+        patterns:
+          - pattern-inside: |
+              import "html/template"
+              ...
+          - pattern-either:
+              - pattern: template.HTML($X)
+              - pattern: template.HTMLAttr($X)
+          - focus-metavariable: $X
+      - requires: REQUEST and not JS_ESCAPED
+        patterns:
+          - pattern-inside: |
+              import "html/template"
+              ...
+          - pattern: template.JS($X)
+          - focus-metavariable: $X
+      # An escaper's output used as the whole value, where escaping does not
+      # help: an HTMLAttr is a whole attribute, so `onmouseover=alert(1)` passes
+      # through HTML escaping, and a JS value outside quotes is code. Inside a
+      # quoted attribute or string literal the escaped value stays cleared.
+      - requires: REQUEST
+        patterns:
+          - pattern-inside: |
+              import "html/template"
+              ...
+          - pattern-either:
+              - pattern: template.HTMLAttr(html.EscapeString($X))
+              - pattern: template.HTMLAttr(template.HTMLEscapeString($X))
+              - pattern: template.HTMLAttr(template.HTMLEscaper($X))
+              - pattern: template.HTMLAttr($POLICY.Sanitize($X))
+              - pattern: template.HTMLAttr(url.PathEscape($X))
+              - pattern: template.JS(template.JSEscapeString($X))
+              - pattern: template.JS(template.JSEscaper($X))
+          - focus-metavariable: $X
