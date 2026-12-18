@@ -27,5 +27,7 @@ rules:
         - "**/*.cpp"
         - "**/*.cs"
         - "**/*.swift"
+      exclude:
+        - "**/*.java"
     pattern-regex: >-
       (?i)(?:\b(?:set_cookie|setcookie|addcookie|http\.setcookie)\s*\((?![^\n]*(?:httponly|http_only|secure|samesite|same_site))[^\n]*\)|\.cookie\s*\((?![^\n]*(?:httponly|http_only|secure|samesite|same_site))[^\n]*\)|document\.cookie\s*=(?![^\n]*(?:httponly|http_only|secure|samesite|same_site))[^\n]*|\bcookies\s*\[[^]\n]+\]\s*=(?![^\n]*(?:httponly|http_only|secure|samesite|same_site))[^\n]*|\bcookies\.append\s*\((?![^\n]*(?:httponly|http_only|secure|samesite|same_site))[^\n]*\)|set-cookie(?![^\n]*(?:httponly|http_only|secure|samesite|same_site))[^\n]*)

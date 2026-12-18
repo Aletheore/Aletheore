@@ -1,0 +1,39 @@
+rules:
+  - id: java-cookie-flags-unset-hint
+    languages: [java]
+    severity: INFO
+    metadata:
+      cwe: "CWE-614"
+      category: security
+      confidence: MEDIUM
+      hint: true
+      references:
+        - https://owasp.org/www-project-cheat-sheets/cheatsheets/Session_Management_Cheat_Sheet.html
+        - https://cwe.mitre.org/data/definitions/614.html
+      fix: "Set Secure and HttpOnly on the same Cookie object before adding it to the response; review SameSite policy and framework defaults."
+    message: >
+      This Cookie object is added to the response without both Secure and
+      HttpOnly being explicitly enabled in the containing method. Confirm the
+      cookie's purpose and configure protective flags or verify framework defaults.
+    patterns:
+      - pattern: $RESPONSE.addCookie($COOKIE)
+      - pattern-not-inside: |
+          $RET $METHOD(...) {
+            ...
+            $COOKIE.setSecure(true);
+            ...
+            $COOKIE.setHttpOnly(true);
+            ...
+            $RESPONSE.addCookie($COOKIE);
+            ...
+          }
+      - pattern-not-inside: |
+          $RET $METHOD(...) {
+            ...
+            $COOKIE.setHttpOnly(true);
+            ...
+            $COOKIE.setSecure(true);
+            ...
+            $RESPONSE.addCookie($COOKIE);
+            ...
+          }

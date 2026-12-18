@@ -62,7 +62,7 @@ CASES = [
     ("cookie-flags-missing-hint", "cookie-flags/typescript.ts"),
     ("cookie-flags-missing-hint", "cookie-flags/go.go"),
     ("cookie-flags-missing-hint", "cookie-flags/rust.rs"),
-    ("cookie-flags-missing-hint", "cookie-flags/java.java"),
+    ("java-cookie-flags-unset-hint", "cookie-flags/java.java"),
     ("cookie-flags-missing-hint", "cookie-flags/kotlin.kt"),
     ("cookie-flags-missing-hint", "cookie-flags/ruby.rb"),
     ("cookie-flags-missing-hint", "cookie-flags/php.php"),
@@ -70,6 +70,7 @@ CASES = [
     ("cookie-flags-missing-hint", "cookie-flags/cpp.cpp"),
     ("cookie-flags-missing-hint", "cookie-flags/csharp.cs"),
     ("cookie-flags-missing-hint", "cookie-flags/swift.swift"),
+    ("cookie-flags-missing-hint", "cookie-flags/java.java"),
     ("cors-wildcard-with-credentials-hint", "cors/wildcard_credentials.yaml"),
     ("csrf-disabled-python", "csrf/python.py"),
     ("csrf-disabled-ruby", "csrf/ruby.rb"),
@@ -1201,7 +1202,7 @@ def test_every_rule_has_severity_fix_guidance_and_bug_class_reference():
         for rule_file in RULES.glob("*.yaml")
         for rule in yaml.safe_load(rule_file.read_text(encoding="utf-8")).get("rules", [])
     ]
-    assert len(rules) == 403
+    assert len(rules) == 404
     for rule in rules:
         metadata = rule.get("metadata") or {}
         assert rule.get("severity") in {"ERROR", "WARNING", "INFO"}, rule.get("id")
