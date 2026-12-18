@@ -4210,6 +4210,23 @@ def messaging(
         typer.echo(f"{row['broker']}:{row['destination']} ({len(row['producers'])} producer(s), {len(row['consumers'])} consumer(s))")
 
 
+def _intent_coverage_note(coverage: dict) -> str | None:
+    """Say so when the history scan covered only part of the repository (it stops at a time or size limit)."""
+    reasons = []
+    if coverage.get("shallow_history"):
+        reasons.append("this is a shallow clone, so older history is missing")
+    if coverage.get("time_limited"):
+        reasons.append("the history scan hit its time limit")
+    if coverage.get("symbols_truncated"):
+        reasons.append("the symbol cap was reached")
+    if any(isinstance(row, dict) and row.get("reason") == "file cap reached" for row in coverage.get("files_skipped") or []):
+        reasons.append("the file cap was reached")
+    if not reasons:
+        return None
+    return (f"Partial coverage: {coverage.get('files_blame_checked', 0)} file(s) checked; " + ", ".join(reasons) +
+            ". Symbols outside that part show no history here; --json has the full coverage block.")
+
+
 @app.command(help="show blame-linked commit and ADR context for current symbols")
 def intent(
     target: Optional[str] = typer.Argument(None, help="symbol name or file path to filter"),
@@ -4234,6 +4251,9 @@ def intent(
         typer.echo(data.get("reason", "symbol intent was not checked"))
         return
     typer.echo(f"{len(data['symbols'])} symbol(s) with history or decision links")
+    note = _intent_coverage_note(data.get("coverage") or {})
+    if note:
+        typer.echo(note)
     for row in data["symbols"]:
         typer.echo(f"{row['file']}:{row['start_line']} {row['symbol']}")
         for commit in row.get("commits", []):

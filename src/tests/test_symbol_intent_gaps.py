@@ -62,3 +62,13 @@ def test_adr_directories_from_common_tools_are_found(tmp_path):
 def test_a_colour_is_not_an_issue_reference():
     refs = _commit_refs("Change the highlight colour to #000000, fixes #12", None)
     assert [r["number"] for r in refs] == [12]
+
+
+def test_the_intent_command_says_when_coverage_is_partial():
+    from aletheore.cli import _intent_coverage_note
+
+    assert _intent_coverage_note({"files_blame_checked": 160, "time_limited": True, "symbols_truncated": True}) == (
+        "Partial coverage: 160 file(s) checked; the history scan hit its time limit, the symbol cap was reached. "
+        "Symbols outside that part show no history here; --json has the full coverage block.")
+    assert _intent_coverage_note({"files_blame_checked": 9, "time_limited": False, "files_skipped": []}) is None
+    assert "shallow clone" in _intent_coverage_note({"shallow_history": True})
