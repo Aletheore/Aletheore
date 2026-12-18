@@ -891,6 +891,12 @@ CASES = [
     ("javascript-xss-taint", "xss/javascript-safe.js"),
     ("javascript-xss-taint", "xss/typescript.ts"),
     ("javascript-xss-taint", "xss/typescript-safe.ts"),
+    ("c-memory-unsafe-copy-taint", "c-memory/example.c"),
+    ("c-memory-unsafe-copy-taint", "c-memory/example.cpp"),
+    ("c-memory-unsafe-copy-taint", "c-memory/safe.c"),
+    ("c-memory-unsafe-copy-taint", "c-memory/safe.cpp"),
+    ("python-toctou-path-hint", "toctou/unsafe.py"),
+    ("python-toctou-path-hint", "toctou/safe.py"),
     ("command-injection-java-taint-hint", "command-injection-flow/java.java"),
     ("command-injection-go-hint", "command-injection-flow/go.go"),
     ("command-injection-ruby-hint", "command-injection-flow/ruby.rb"),
@@ -1109,7 +1115,7 @@ def test_every_rule_has_severity_fix_guidance_and_bug_class_reference():
         for rule_file in RULES.glob("*.yaml")
         for rule in yaml.safe_load(rule_file.read_text(encoding="utf-8")).get("rules", [])
     ]
-    assert len(rules) == 373
+    assert len(rules) == 375
     for rule in rules:
         metadata = rule.get("metadata") or {}
         assert rule.get("severity") in {"ERROR", "WARNING", "INFO"}, rule.get("id")

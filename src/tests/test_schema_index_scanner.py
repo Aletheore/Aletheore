@@ -135,6 +135,18 @@ def test_understands_postgres_and_sql_server_index_ddl_forms(tmp_path):
     assert check_schema_indexes(tmp_path)["findings"] == []
 
 
+def test_understands_sqlite_create_index_ddl(tmp_path):
+    (tmp_path / "schema.sql").write_text(
+        "CREATE TABLE audit_log (id INTEGER PRIMARY KEY, tenant_id INTEGER, action TEXT);\n"
+        "CREATE INDEX audit_log_tenant_action ON audit_log (tenant_id, action);\n"
+    )
+    (tmp_path / "query.sql").write_text(
+        "SELECT id FROM audit_log WHERE tenant_id = 7 AND action = 'read';\n"
+    )
+
+    assert check_schema_indexes(tmp_path)["findings"] == []
+
+
 def test_understands_mysql_inline_keys_and_composite_leftmost_prefix(tmp_path):
     (tmp_path / "schema.sql").write_text(
         "CREATE TABLE sessions (id BIGINT PRIMARY KEY, tenant_id BIGINT, state VARCHAR(20), "

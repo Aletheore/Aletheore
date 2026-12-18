@@ -1,0 +1,18 @@
+rules:
+  - id: c-memory-unsafe-copy-taint
+    languages: [c, cpp]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      cwe: "CWE-120"
+      references:
+        - https://cwe.mitre.org/data/definitions/120.html
+        - https://owasp.org/www-community/vulnerabilities/Buffer_Overflow
+      fix: "Use a destination-size-aware API and validate the source length against the actual destination capacity."
+    message: Command-line data reaches an unbounded C string copy; use a size-aware copy and validate the destination capacity.
+    pattern-sources:
+      - pattern: $ARGV[$INDEX]
+    pattern-sinks:
+      - pattern: strcpy($DEST, $SOURCE)
