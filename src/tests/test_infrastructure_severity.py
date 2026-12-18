@@ -1,6 +1,6 @@
 import json
-import os
-import stat
+import subprocess
+from pathlib import Path
 
 from aletheore.static_analysis import infrastructure_scanner as scanner
 
@@ -25,12 +25,13 @@ def test_findings_carry_the_curated_severity(tmp_path, monkeypatch):
     report = {"results": {"failed_checks": [
         {"check_id": "CKV_AWS_41", "check_name": "no hard coded keys", "file_path": "/main.tf", "file_line_range": [1, 3], "severity": None},
         {"check_id": "CKV_AWS_18", "check_name": "access logging", "file_path": "/main.tf", "file_line_range": [1, 3], "severity": None}]}}
-    fake = tmp_path / "bin" / "checkov"
-    fake.parent.mkdir()
-    fake.write_text("#!/bin/sh\nwhile [ $# -gt 0 ]; do case $1 in --output-file-path) shift; d=$1;; esac; shift; done\n"
-                    f"printf '%s' '{json.dumps(report)}' > \"$d/results_json.json\"\n")
-    fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
-    monkeypatch.setenv("PATH", f"{fake.parent}{os.pathsep}{os.environ['PATH']}")
+    def fake_run(command, **kwargs):  # no shell script: a #!/bin/sh stub cannot run on Windows
+        out = Path(command[command.index("--output-file-path") + 1])
+        (out / "results_json.json").write_text(json.dumps(report), encoding="utf-8")
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(scanner.shutil, "which", lambda name: str(tmp_path / "checkov"))
+    monkeypatch.setattr(scanner.subprocess, "run", fake_run)
     result = scanner.check_infrastructure(repo)
     assert result["checked"] is True
     assert {f["rule_id"]: f["severity"] for f in result["findings"]} == {"CKV_AWS_41": "critical", "CKV_AWS_18": "minor"}
