@@ -21,10 +21,6 @@ rules:
           - pattern: params
           - pattern: request
           - pattern: cookies
-    pattern-sanitizers:
-      - pattern-either:
-          - pattern: $ALLOW[$X]
-          - pattern: $ALLOW.fetch($X, ...)
     pattern-sinks:
       - patterns:
           - pattern-either:
