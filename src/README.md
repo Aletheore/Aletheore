@@ -272,6 +272,9 @@ Opposite lock acquisition orders across functions are also reported as low-sever
 hints. This check recognizes structured critical sections and common explicit lock/unlock APIs
 across all supported source languages; it compares simple lock expressions and cannot prove that
 two names alias the same runtime lock or that the functions execute concurrently.
+The analyzer also compares format-specific parser siblings in a source file and emits a low-severity
+hint when one has an obvious depth or size guard while another does not. It is a consistency prompt;
+different parsers may have different safe limits or delegate bounds to their libraries.
 Schema/index checks understand common SQL index declarations, including MySQL and MariaDB inline
 keys, and inspect literal embedded SQL across all supported source languages. They report only
 columns that can be resolved against local schema evidence.

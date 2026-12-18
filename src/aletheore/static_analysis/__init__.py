@@ -18,6 +18,7 @@ from aletheore.static_analysis.joern_scanner import check_joern
 from aletheore.static_analysis.language_tools import check_language_tools
 from aletheore.static_analysis.lock_order_scanner import find_lock_order_inversions
 from aletheore.static_analysis.migration_safety_scanner import check_migration_safety
+from aletheore.static_analysis.parser_cap_hint_scanner import find_sibling_parser_cap_gaps
 from aletheore.static_analysis.pmd_scanner import check_pmd
 from aletheore.static_analysis.schema_index_scanner import check_schema_indexes
 from aletheore.static_analysis.test_assertion_scanner import check_test_assertions
@@ -72,6 +73,7 @@ _SCANNERS = (
     ("schema_indexes", check_schema_indexes),
     ("duplicate_code", find_duplicate_code_blocks),
     ("lock_order", find_lock_order_inversions),
+    ("semantic_hints", find_sibling_parser_cap_gaps),
     ("test_assertions", check_test_assertions),
     ("cli_docs", check_cli_docs),
     ("semgrep", check_semgrep),

@@ -6,6 +6,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 ## Unreleased
 
 - Added bounded cross-function lock-order review hints for reversed acquisition of the same simple locks. Structured critical sections and common acquire/release APIs are covered by positive and negative fixtures across all 13 supported source languages; findings ask for concurrency review and do not claim a proven deadlock.
+- Added a low-severity semantic hint when format-specific parser siblings in one source file show different obvious depth or size caps. Fixtures cover all 13 supported source languages; the result asks reviewers to confirm equivalent protection rather than assuming each parser needs the same cap.
 - Added low-confidence floating-version hints for Conan ranges/wildcards and vcpkg lower-bound dependencies. Positive and exact-version controls cover `conanfile.txt`, `conanfile.py`, and `vcpkg.json`; the vcpkg hint asks reviewers to confirm a committed registry baseline because the manifest alone cannot establish resolved reproducibility.
 - Added offline npm/PyPI dependency-name typo hints against a small curated set of common packages. One-edit substitutions and transpositions are covered, while exact popular names and scoped npm packages are controls; these findings ask for publisher verification and do not claim malicious intent.
 - Extended Git/URL dependency review hints to local Go module replacements, Gradle direct URLs, and CMake FetchContent/CPM sources, with module-coordinate and package-manager controls.
