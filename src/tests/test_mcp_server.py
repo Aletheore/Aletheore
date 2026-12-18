@@ -273,6 +273,7 @@ async def test_build_server_registers_expected_tools(tmp_path):
         "aletheore_runtime_error",
         "aletheore_scan",
         "aletheore_healthcheck",
+        "aletheore_dast",
         "aletheore_index",
         "aletheore_search_codebase",
         "aletheore_managed_audit",
@@ -290,7 +291,7 @@ async def test_build_server_registers_expected_tools(tmp_path):
         "aletheore_remove_custom_skill",
     }
     assert expected.issubset(names)
-    assert len(names) == 52
+    assert len(names) == 53
     assert "aletheore_answer" not in names
 
 
@@ -1852,6 +1853,59 @@ async def test_aletheore_healthcheck_tool_returns_results(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_aletheore_dast_tool_scans_mapped_routes_and_saves_report(tmp_path):
+    repo = make_repo_with_evidence(tmp_path)
+    evidence_path = repo / ".aletheore" / "air.json"
+    evidence = json.loads(evidence_path.read_text())
+    evidence["repository"]["api_endpoints"] = {
+        "checked": True,
+        "endpoints": [{"method": "GET", "path": "/health", "file": "app.py", "line": 3}],
+    }
+    evidence_path.write_text(json.dumps(evidence))
+    server = build_server(repo)
+    scan = {"base_url": "http://localhost:5000", "results": [], "findings": []}
+    output = repo / ".aletheore" / "dast" / "report.json"
+
+    with (
+        patch("aletheore.mcp_server.run_dast", return_value=scan) as run_scan,
+        patch("aletheore.mcp_server.save_dast", return_value=output) as save_scan,
+    ):
+        result = await server.call_tool(
+            "aletheore_dast",
+            {
+                "base_url": "http://localhost:5000",
+                "crawl": True,
+                "render_javascript": True,
+                "max_pages": 12,
+                "max_depth": 3,
+                "headers": {"Authorization": "Bearer secret"},
+            },
+        )
+
+    body = tool_result_body(result)["result"]
+    assert body == {"saved_to": str(output), "scan": scan}
+    run_scan.assert_called_once_with(
+        evidence["repository"]["api_endpoints"]["endpoints"],
+        "http://localhost:5000",
+        crawl=True,
+        render_javascript=True,
+        max_pages=12,
+        max_depth=3,
+        headers={"Authorization": "Bearer secret"},
+    )
+    save_scan.assert_called_once_with(scan, repo)
+
+
+@pytest.mark.asyncio
+async def test_aletheore_dast_tool_requires_network_and_write_effects(tmp_path):
+    repo = make_repo_with_evidence(tmp_path)
+    for effects in (frozenset({"write"}), frozenset({"network"})):
+        server = build_server(repo, allow=effects)
+        names = {tool.name for tool in await server.list_tools()}
+        assert "aletheore_dast" not in names
+
+
+@pytest.mark.asyncio
 async def test_aletheore_healthcheck_tool_rejects_file_scheme_base_url(tmp_path):
     # An LLM agent driven by untrusted content in a scanned repo (e.g. a
     # malicious README) could try to point this tool at file:// to read
@@ -2614,8 +2668,8 @@ def test_server_instructions_tell_agents_to_search_hallbook_before_specialist_ta
 # aletheore_change_impact (callers, endpoints and tests a change reaches) adds one more, 50 in all: 29,214 characters measured.
 # aletheore_http_clients adds the paged HTTP evidence query, 51 in all: 29,447 measured.
 # The environment-variables and http-clients targets are now described: 29,541 plus the longest wording change.
-# aletheore_explain (one symbol from the code graph index) adds one more tool, 52 in all: 29,887 characters measured.
-FULL_PROFILE_DEFINITION_CHAR_BUDGET = 29_900
+# aletheore_explain adds tool 52; DAST adds tool 53. The current full profile measures 30,357 characters.
+FULL_PROFILE_DEFINITION_CHAR_BUDGET = 30_600
 
 
 async def _full_profile_tools(tmp_path):
