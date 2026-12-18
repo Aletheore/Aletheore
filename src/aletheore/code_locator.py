@@ -217,7 +217,7 @@ def _innermost(line_no: int, syms: list[Symbol], kind: str) -> Symbol | None:
     return min(inside, key=lambda s: s.end - s.start) if inside else None
 
 
-def render_locate(
+def _select_matches(
     cands: list[Candidate],
     repo_path: Path,
     *,
@@ -226,10 +226,10 @@ def render_locate(
     max_lines: int = 40,
     max_chars: int = 4000,
     rel_cutoff: float = 0.4,
-) -> str:
-    """For each file, the functions whose code holds the matched words: a `path::Name Lstart-end` header and the raw
-    source (cut at `max_lines`), best functions first. Files scoring well below the top file are left out."""
-    blocks: list[tuple[int, int, str]] = []
+) -> tuple[list[dict], bool]:
+    """(the matches to show, best first; whether more were left out to stay under `max_chars`).
+    The text report and the JSON output both use this, so they always show the same matches."""
+    blocks: list[tuple[int, int, dict]] = []
     top = cands[0].score if cands else 0.0
     order = 0
     for c in [c for c in cands if c.path_hit or c.score >= rel_cutoff * top][:max_files]:
@@ -261,22 +261,44 @@ def render_locate(
             name = f"{owner.name}.{sym.name}" if owner else sym.name
             # a class that merely contains the matching method is shown as its signature line, not its whole body
             body = text_lines[sym.start - 1 : sym.start] if sym.kind == "class" and len(found) > 1 else text_lines[sym.start - 1 : sym.end]
-            cut = len(body) > max_lines
-            block = f"{c.path}::{name} L{sym.start}-{sym.end}\n" + "\n".join(body[:max_lines])
-            if cut:
-                block += f"\n... ({len(body) - max_lines} more lines; use aletheore_symbol_source for the whole function)"
-            blocks.append((0 if defines(sym) else 1, order, block))
+            match = {
+                "path": c.path,
+                "name": name,
+                "kind": sym.kind,
+                "start_line": sym.start,
+                "end_line": sym.end,
+                "source": "\n".join(body[:max_lines]),
+                "lines_omitted": max(0, len(body) - max_lines),
+            }
+            blocks.append((0 if defines(sym) else 1, order, match))
             order += 1
-    out: list[str] = []
+    out: list[dict] = []
     used = 0
-    for _, _, block in sorted(blocks, key=lambda t: (t[0], t[1])):
-        if used + len(block) > max_chars and out:
-            out.append("... (more matches not shown; narrow the query)")
-            return "\n\n".join(out)
-        out.append(block)
-        used += len(block)
-    return "\n\n".join(out)
+    for _, _, match in sorted(blocks, key=lambda t: (t[0], t[1])):
+        size = len(_render_match(match))
+        if used + size > max_chars and out:
+            return out, True
+        out.append(match)
+        used += size
+    return out, False
 
+
+def _render_match(match: dict) -> str:
+    block = f"{match['path']}::{match['name']} L{match['start_line']}-{match['end_line']}\n{match['source']}"
+    if match["lines_omitted"]:
+        block += f"\n... ({match['lines_omitted']} more lines; use aletheore_symbol_source for the whole function)"
+    return block
+
+
+def render_locate(cands: list[Candidate], repo_path: Path, **limits) -> str:
+    """For each file, the functions whose code holds the matched words: a `path::Name Lstart-end` header and the raw
+    source (cut at `max_lines`), best functions first. Files scoring well below the top file are left out.
+    `limits` are the keyword arguments of `_select_matches`."""
+    matches, truncated = _select_matches(cands, repo_path, **limits)
+    out = [_render_match(m) for m in matches]
+    if truncated:
+        out.append("... (more matches not shown; narrow the query)")
+    return "\n\n".join(out)
 
 
 def _files_changed_since_scan(repo_path: Path, paths: list[str], scanned_at: object) -> list[str]:
@@ -306,6 +328,14 @@ def locate_result(
     if changed:
         text = f"note: {', '.join(changed)} changed since the last scan; line ranges may be off\n\n{text}"
     return text, True
+
+
+def locate_data(evidence: dict, repo_path: Path, query: str) -> dict:
+    """The answer `locate_result` renders as text, as data for `aletheore locate --json`."""
+    cands = locate(query, repo_path, evidence["repository"]["modules"], all_words=True, require_confidence=False)
+    matches, truncated = _select_matches(cands, repo_path)
+    changed = _files_changed_since_scan(repo_path, [c.path for c in cands], evidence.get("scanned_at")) if matches else []
+    return {"query": query, "matches": matches, "truncated": truncated, "changed_since_scan": changed}
 
 
 def locate_report(evidence: dict, repo_path: Path, query: str, *, no_match_hint: str = "try grep or a literal search") -> str:
