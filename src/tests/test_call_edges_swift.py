@@ -175,3 +175,10 @@ def test_library_types_the_repo_extends_resolve_inits_and_typed_receivers(tmp_pa
     got = {(e.caller, e.callee, e.callee_file) for e in g.edges}
     assert ("f", "URLRequest.init", "E.swift") in got
     assert ("f", "Tag.value", "E.swift") in got
+
+
+def test_a_value_bound_with_try_keeps_its_type_for_later_member_calls(tmp_path):
+    g = _graph(tmp_path, {
+        "S/A.swift": "struct Foo {\n    init(arguments: [String]) throws {}\n    func run() throws {}\n}\nfunc use() throws {\n    let a = try Foo(arguments: [\"x\"])\n    try a.run()\n    let b = try? Foo(arguments: [])\n    try b?.run()\n}\n",
+    })
+    assert sorted((e.line, e.callee) for e in g.edges if e.callee == "Foo.run") == [(7, "Foo.run"), (9, "Foo.run")]
