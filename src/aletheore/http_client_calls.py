@@ -5218,7 +5218,7 @@ def _extended_client(node, source, language, bindings, external_constants=None):
                 }
         if verb in {'get', 'post', 'put', 'delete', 'head', 'options'} and re.search(rb'(?:jakarta|javax)\.ws\.rs\.client\.', source):
             receiver_node = node.child_by_field_name('object')
-            target_calls = [item for item in _walk_nodes(receiver_node)
+            target_calls = [item for item in (_walk_nodes(receiver_node) if receiver_node is not None else [])   # a bare `get(..)` has no receiver
                             if item.type == 'method_invocation'
                             and _text(item.child_by_field_name('name'), source) == 'target']
             target = target_calls[0] if len(target_calls) == 1 else None
@@ -5254,6 +5254,8 @@ def _extended_client(node, source, language, bindings, external_constants=None):
             request = (bindings or {}).get('JdkHttpRequests', {}).get(request_name)
             if request is None:
                 return {'reason': 'dynamic or unsupported request object'}
+            if 'method' not in request:
+                return {'reason': request.get('reason') or 'dynamic or unsupported request object'}   # a builder the scanner could not read: `{'reason': ...}`
             return {'method': request['method'], 'client': receiver + '.' + verb, **{key: value for key, value in request.items() if key != 'method'}}
         apache_types = {'HttpGet': 'GET', 'HttpPost': 'POST', 'HttpPut': 'PUT', 'HttpPatch': 'PATCH',
                         'HttpDelete': 'DELETE', 'HttpHead': 'HEAD', 'HttpOptions': 'OPTIONS', 'HttpTrace': 'TRACE'}
