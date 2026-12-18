@@ -9,3 +9,9 @@ db.execute(query)
 # SQL-looking text in application source is covered by language-specific taint rules,
 # never by the SQL-file-only procedural rule.
 documentation_example = "EXECUTE IMMEDIATE 'SELECT * FROM users WHERE name = ' || p_name;"
+
+script = "SELECT * FROM users WHERE name = '" + request.args.get("name") + "'"
+# ruleid-next-line: sql-injection-python-hint
+db.executescript(script)
+# ok: sql-injection-python-hint
+db.executescript("SELECT * FROM users WHERE name = ?")

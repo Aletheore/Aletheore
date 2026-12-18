@@ -62,6 +62,7 @@ rules:
     pattern-sinks:
       - pattern-either:
           - pattern: $DB.execute($SQL)
+          - pattern: $DB.executescript($SQL)
           - pattern: $DB.query($SQL)
           - pattern: $DB.raw($SQL)
 
