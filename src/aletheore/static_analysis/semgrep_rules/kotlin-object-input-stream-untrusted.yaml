@@ -1,0 +1,80 @@
+rules:
+  - id: kotlin-object-input-stream-untrusted
+    languages: [kotlin]
+    severity: WARNING
+    metadata:
+      category: security
+      cwe:
+        "CWE-502: Deserialization of Untrusted Data"
+      confidence: LOW
+      references:
+        - https://cheatsheetseries.owasp.org/cheatsheets/Deserialization_Cheat_Sheet.html
+        - https://owasp.org/www-community/vulnerabilities/Deserialization_of_untrusted_data
+    message: >
+      ObjectInputStream.readObject() on an HTTP request body or upload can
+      instantiate arbitrary gadget chains and lead to remote code execution.
+      Prefer JSON or another data-only format, or set an ObjectInputFilter
+      allowlist before reading.
+    mode: taint
+    pattern-sources:
+      - pattern-either:
+          # Ktor
+          - pattern: call.receiveStream()
+          - pattern: call.receiveChannel()
+          - pattern: call.receive<ByteArray>()
+          # Spring and the servlet API
+          - pattern: "($REQ : HttpServletRequest).inputStream"
+          - pattern: "($REQ : HttpServletRequest).getInputStream()"
+          - pattern: "($FILE : MultipartFile).inputStream"
+          - pattern: "($FILE : MultipartFile).getInputStream()"
+          - pattern: "($FILE : MultipartFile).bytes"
+          - patterns:
+              - pattern-inside: |
+                  fun $FUNC(..., @RequestBody $BODY: $TYPE, ...) { ... }
+              - pattern: $BODY
+    pattern-sanitizers:
+      # A filter set on the stream cleans it for the reads that follow.
+      - by-side-effect: true
+        patterns:
+          - pattern-either:
+              - pattern: $OIS.setObjectInputFilter($FILTER)
+              - pattern: $OIS.objectInputFilter = $FILTER
+          - metavariable-regex:
+              metavariable: $FILTER
+              regex: '^(?!null$)'
+          - focus-metavariable: $OIS
+    pattern-sinks:
+      # A stream held in a `val`, including `.use { }` on that variable.
+      - patterns:
+          - pattern-either:
+              - pattern: $OIS.readObject()
+              - pattern: $OIS.readUnshared()
+          - pattern-inside: |
+              val $OIS = ObjectInputStream(...)
+              ...
+          - focus-metavariable: $OIS
+      # A stream built and read in one expression.
+      - patterns:
+          - pattern-either:
+              - pattern: ObjectInputStream($STREAM).readObject()
+              - pattern: ObjectInputStream($STREAM).readUnshared()
+          - focus-metavariable: $STREAM
+      # ObjectInputStream(...).use { it.readObject() }, unless the block sets a filter.
+      - patterns:
+          - pattern-either:
+              - pattern: ObjectInputStream($STREAM).use { it.readObject() }
+              - pattern: ObjectInputStream($STREAM).use { ...; it.readObject(); ... }
+              - pattern: ObjectInputStream($STREAM).use { $IN -> $IN.readObject() }
+              - pattern: ObjectInputStream($STREAM).use { $IN -> ...; $IN.readObject(); ... }
+          - pattern-not: ObjectInputStream($STREAM).use { ...; it.setObjectInputFilter($F); ... }
+          - pattern-not: ObjectInputStream($STREAM).use { ...; it.objectInputFilter = $F; ... }
+          - pattern-not: ObjectInputStream($STREAM).use { $IN -> ...; $IN.setObjectInputFilter($F); ... }
+          - pattern-not: ObjectInputStream($STREAM).use { $IN -> ...; $IN.objectInputFilter = $F; ... }
+          - focus-metavariable: $STREAM
+    paths:
+      exclude:
+        - "**/*Test.kt"
+        - "**/*Tests.kt"
+        - "**/Test*.kt"
+        - "**/test/**"
+        - "**/tests/**"
