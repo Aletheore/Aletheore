@@ -263,8 +263,12 @@ rules:
       - pattern-either:
           - pattern: $REQ.getParameter(...)
           - pattern: $REQ.getHeader(...)
+          - pattern: $REQ.getHeaders(...)
           - pattern: $REQ.getQueryString()
           - pattern: $REQ.getRequestURI()
+          - pattern: $REQ.getParameterValues(...)
+          - pattern: $REQ.getParameterMap()
+          - pattern: $REQ.getParameterNames()
       # Spring MVC binds attacker-controlled query and path values directly
       # into handler parameters rather than requiring a servlet accessor.
       - patterns:
@@ -279,6 +283,10 @@ rules:
               $RET $FUNC(..., @PathVariable(...) $TYPE $PARAM, ...) {
                 ...
               }
+    # Deliberately do not add a global SQL-escaping sanitizer here: escaping
+    # safety depends on the driver, SQL dialect, character set, and value
+    # context. The sink models instead target dynamic SQL text, while literal
+    # query templates with separately bound values are covered as safe controls.
     pattern-sinks:
       - pattern-either:
           - patterns:
@@ -290,6 +298,15 @@ rules:
                     ...
                   }
           - patterns:
+              - pattern: $STMT.execute($SQL, ...)
+              - pattern-inside: |
+                  $RET $FUNC(...) {
+                    ...
+                    Statement $STMT = ...;
+                    ...
+                  }
+              - pattern-not: $STMT.execute("...", ...)
+          - patterns:
               - pattern: $STMT.execute($SQL)
               - pattern-inside: |
                   $RET $FUNC(...) {
@@ -299,10 +316,64 @@ rules:
                   }
           - pattern: $STMT.executeQuery($SQL)
           - pattern: $STMT.executeUpdate($SQL)
+          - patterns:
+              - pattern: $STMT.executeUpdate($SQL, ...)
+              - pattern-inside: |
+                  $RET $FUNC(...) {
+                    ...
+                    Statement $STMT = ...;
+                    ...
+                  }
+              - pattern-not: $STMT.executeUpdate("...", ...)
           - pattern: $CONN.prepareStatement($SQL)
+          - patterns:
+              - pattern: $CONN.prepareStatement($SQL, ...)
+              - pattern-not: $CONN.prepareStatement("...", ...)
+          - patterns:
+              - pattern: $CONN.prepareCall($SQL, ...)
+              - pattern-not: $CONN.prepareCall("...", ...)
+          - patterns:
+              - pattern: $CONN.prepareCall($SQL)
+              - pattern-not: $CONN.prepareCall("...")
           - patterns:
               - pattern: $JDBC.query($SQL, ...)
               - pattern-not: $JDBC.query("...", ...)
+          - patterns:
+              - pattern: $JDBC.queryForObject($SQL, ...)
+              - pattern-not: $JDBC.queryForObject("...", ...)
+          - patterns:
+              - pattern: $JDBC.queryForList($SQL, ...)
+              - pattern-not: $JDBC.queryForList("...", ...)
+          - patterns:
+              - pattern: $JDBC.update($SQL, ...)
+              - pattern-not: $JDBC.update("...", ...)
+              - pattern-either:
+                  - pattern-inside: |
+                      $RET $FUNC(..., JdbcTemplate $JDBC, ...) {
+                        ...
+                      }
+                  - pattern-inside: |
+                      $RET $FUNC(..., org.springframework.jdbc.core.JdbcTemplate $JDBC, ...) {
+                        ...
+                      }
+          - patterns:
+              - pattern: $JDBC.execute($SQL)
+              - pattern-not: $JDBC.execute("...")
+              - pattern-either:
+                  - pattern-inside: |
+                      $RET $FUNC(..., JdbcTemplate $JDBC, ...) {
+                        ...
+                      }
+                  - pattern-inside: |
+                      $RET $FUNC(..., org.springframework.jdbc.core.JdbcTemplate $JDBC, ...) {
+                        ...
+                      }
+          - patterns:
+              - pattern: $JDBC.queryForMap($SQL, ...)
+              - pattern-not: $JDBC.queryForMap("...", ...)
+          - patterns:
+              - pattern: $JDBC.batchUpdate($SQL, ...)
+              - pattern-not: $JDBC.batchUpdate("...", ...)
 
   - id: sql-injection-kotlin-hint
     languages: [kotlin]
