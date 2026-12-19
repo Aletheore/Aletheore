@@ -13,3 +13,10 @@ function koaShell(ctx) {
   // ok: javascript-command-injection
   execFile("echo", ["fixed"]);
 }
+
+const cliValue = process.argv[2];
+child_process.execSync(`echo ${cliValue}`); // ruleid: javascript-command-injection
+const configuredCommand = process.env.COMMAND;
+child_process.exec(configuredCommand); // ruleid: javascript-command-injection
+// ok: javascript-command-injection
+child_process.execFileSync("echo", [process.env.MESSAGE]);

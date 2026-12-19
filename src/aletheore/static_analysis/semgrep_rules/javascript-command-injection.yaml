@@ -39,6 +39,9 @@ rules:
           - pattern: $CTX.request.body[$FIELD]
           - pattern: $CTX.query[$FIELD]
           - pattern: $CTX.params[$FIELD]
+          - pattern: process.argv[$INDEX]
+          - pattern: process.env.$FIELD
+          - pattern: process.env[$FIELD]
     pattern-sinks:
       - pattern-either:
           - pattern: child_process.exec($CMD, ...)
