@@ -509,3 +509,16 @@ a valid root-level spec. The OpenAPI suite passes **21 tests**; the full hostile
 repository corpus passes **1 test in 70.30 seconds on macOS** after these
 changes. The local run is bounded by wall-clock and CPU limits; Linux memory
 limits remain a CI-only check.
+
+### Malformed structured-format corpus checks
+
+The hostile child now runs the pinned local Semgrep rules directly against
+OpenAPI, GraphQL, protobuf, and Terraform samples, and requires each target to
+appear in Semgrep's scanned paths or in its explicit error/timeout paths. It
+uses isolated Semgrep logs, settings, and cache paths plus a 60-second process
+bound. When `protoc` is installed, the child also verifies that the malformed
+protobuf is rejected with a syntax diagnostic (rather than treating an
+unsupported parser as a pass). The corpus passed in **70.92 seconds** on
+macOS. Semgrep rule scanning does not prove that GraphQL or Terraform receives
+dedicated syntax validation; no such parser is wired into the source-language
+graph yet.

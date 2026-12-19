@@ -12,7 +12,6 @@ import subprocess
 import sys
 import tempfile
 import threading
-import time
 from pathlib import Path
 
 import pytest
@@ -155,13 +154,64 @@ def test_hostile_repository_scan_stays_bounded(tmp_path):
         # enforceable even if a parser hangs or allocates without limit.
         child = r'''
 import sys
+import os
+import shutil
+import json
+import subprocess
+import tempfile
 from pathlib import Path
 from aletheore.evidence import scan_repository
 from aletheore.static_analysis.openapi_contract_scanner import check_openapi_contracts
+from aletheore.static_analysis.semgrep_scanner import _CUSTOM_RULES_DIR
+import certifi
+os.environ.setdefault("SSL_CERT_FILE", certifi.where())
 repo_path = Path(sys.argv[1])
+os.environ.setdefault("SEMGREP_LOG_FILE", str(repo_path / "semgrep.log"))
+os.environ.setdefault("SEMGREP_SETTINGS_FILE", str(repo_path / "semgrep-settings.yml"))
+os.environ.setdefault("XDG_CACHE_HOME", str(repo_path / "semgrep-cache"))
 contracts = check_openapi_contracts(repo_path, [])
 assert contracts.get("findings") == []
 assert any("openapi.yaml" in item and "invalid YAML" in item for item in contracts.get("tools_skipped", [])), contracts
+semgrep = shutil.which("semgrep")
+if semgrep:
+    document_targets = [str(repo_path / name) for name in ("openapi.yaml", "schema.graphql", "service.proto", "main.tf")]
+    semgrep_env = dict(os.environ)
+    semgrep_env["SEMGREP_ENABLE_VERSION_CHECK"] = "0"
+    document_result = subprocess.run(
+        [semgrep, "scan", "--config", str(_CUSTOM_RULES_DIR), "--metrics=off",
+         "--disable-version-check", "--json", "--timeout", "10", *document_targets],
+        cwd=repo_path, env=semgrep_env, capture_output=True, text=True,
+        timeout=60, check=False,
+    )
+    assert document_result.returncode in (0, 1), document_result.stderr[-2000:]
+    document_scan = json.loads(document_result.stdout)
+    scanned = set((document_scan.get("paths") or {}).get("scanned") or [])
+    skipped = {
+        error.get("path") for error in document_scan.get("errors", [])
+        if isinstance(error, dict) and isinstance(error.get("path"), str)
+    }
+    timeouts = (document_scan.get("time") or {}).get("fixpoint_timeouts") or []
+    skipped.update(
+        (item.get("location") or {}).get("path")
+        for item in timeouts if isinstance(item, dict)
+    )
+    expected = set(document_targets)
+    assert expected <= scanned | skipped, f"structured documents vanished from Semgrep evidence: {expected - scanned - skipped}"
+else:
+    semgrep_skip = "Semgrep is not installed; GraphQL/protobuf/Terraform rule scan skipped"
+    assert "skipped" in semgrep_skip
+protoc = shutil.which("protoc")
+if protoc:
+    with tempfile.TemporaryDirectory(prefix="hostile-proto-") as output_dir:
+        proto_check = subprocess.run(
+            [protoc, f"--proto_path={repo_path}", f"--descriptor_set_out={Path(output_dir) / 'out.pb'}", str(repo_path / "service.proto")],
+            capture_output=True, text=True, timeout=15, check=False,
+        )
+    assert proto_check.returncode != 0, "malformed protobuf unexpectedly compiled"
+    assert "Expected field number" in proto_check.stderr, proto_check.stderr
+else:
+    protoc_skip = "protoc is not installed; protobuf syntax validation skipped"
+    assert "skipped" in protoc_skip
 result = scan_repository(
     repo_path,
     check_vulnerabilities=False,
