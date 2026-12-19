@@ -528,4 +528,5 @@ and `git diff --check` pass. The parent converts those diagnostics into pytest
 warnings because captured stdout from a passing test is hidden by default. The
 full hostile corpus passed in **62.74 seconds** on macOS; no optional-validation
 skip was emitted, so both Semgrep and `protoc` checks ran. The Linux 2 GiB
-memory cap remains CI-only.
+memory cap remains CI-only. A focused regression injects a missing-Semgrep
+marker and verifies it emits one visible pytest warning; it passed (**1 passed**).

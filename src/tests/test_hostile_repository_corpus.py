@@ -26,6 +26,27 @@ def _write(path: Path, content: str | bytes) -> None:
         path.write_bytes(content)
 
 
+def _report_validation_skips(stdout: str) -> int:
+    """Turn optional child validators' skip markers into visible pytest warnings."""
+    skips = [line for line in stdout.splitlines() if line.startswith("VALIDATION SKIPPED:")]
+    for line in skips:
+        # Pytest captures stdout from passing tests by default; warnings remain
+        # visible in its summary so optional validation gaps are not hidden.
+        warnings.warn(line, RuntimeWarning, stacklevel=2)
+    return len(skips)
+
+
+def test_hostile_corpus_reports_optional_validator_skips():
+    with pytest.warns(RuntimeWarning, match="VALIDATION SKIPPED: Semgrep is not installed") as emitted:
+        count = _report_validation_skips(
+            "VALIDATION SKIPPED: Semgrep is not installed; document rule scan skipped\n"
+            "ordinary child output\n"
+        )
+    assert count == 1
+    assert len(emitted) == 1
+    assert _report_validation_skips("") == 0
+
+
 def _build_hostile_repo(root: Path) -> None:
     # Parser recursion, huge config, one-line and malformed source inputs.
     nested = "0"
@@ -308,8 +329,4 @@ for reason in validation_skips:
             f"hostile scan exited {completed.returncode}; stdout={completed.stdout[-2000:]}; "
             f"stderr head={completed.stderr[:4000]}; stderr tail={completed.stderr[-2000:]}"
         )
-        for line in completed.stdout.splitlines():
-            if line.startswith("VALIDATION SKIPPED:"):
-                # Pytest captures stdout from passing tests by default; a
-                # warning keeps optional validation gaps visible in CI output.
-                warnings.warn(line, RuntimeWarning, stacklevel=1)
+        _report_validation_skips(completed.stdout)
