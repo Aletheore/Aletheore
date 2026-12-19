@@ -67,6 +67,19 @@ rules:
           - pattern: exec.Command("bash", "-c", $CMD, ...)
           - pattern: exec.CommandContext(..., "sh", "-c", $CMD, ...)
           - pattern: exec.CommandContext(..., "bash", "-c", $CMD, ...)
+    # Integer conversion strips shell metacharacters from interpolated input.
+    pattern-sanitizers:
+      - pattern: strconv.Atoi(...)
+      - pattern: strconv.ParseInt(...)
+      - by-side-effect: true
+        patterns:
+          - pattern: $NUMBER, _ := strconv.Atoi($VALUE)
+          - focus-metavariable: $NUMBER
+      - by-side-effect: true
+        patterns:
+          - pattern: $NUMBER, _ := strconv.ParseInt($VALUE, ...)
+          - focus-metavariable: $NUMBER
+      - pattern: strconv.Itoa(...)
 
   - id: command-injection-ruby-hint
     languages: [ruby]

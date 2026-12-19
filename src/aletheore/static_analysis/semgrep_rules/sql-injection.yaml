@@ -200,8 +200,6 @@ rules:
       fix: "Use database/sql placeholders and pass request values as separate arguments."
       references: ["https://owasp.org/www-community/attacks/SQL_Injection", "https://cwe.mitre.org/data/definitions/89.html"]
     message: Untrusted input may reach a SQL execution call; use parameter binding.
-    # strconv.Atoi/ParseInt return (value, error); Semgrep preserves taint
-    # through tuple unpacking, so do not claim those conversions sanitize it.
     pattern-sources:
       - pattern-either:
           - pattern: $R.URL.Query().Get(...)
@@ -240,6 +238,8 @@ rules:
           - patterns:
               - pattern: $DB.PrepareContext($DBCTX, $SQL)
               - pattern-not: $DB.PrepareContext($DBCTX, "...")
+    # Go tuple-returning numeric conversions are not treated as sanitizers
+    # while the combined framework source model still reports the safe flow.
   - id: sql-injection-rust-hint
     languages: [rust]
     mode: taint

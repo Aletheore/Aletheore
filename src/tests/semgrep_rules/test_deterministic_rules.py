@@ -1231,6 +1231,7 @@ CASES = [
     ("c-format-string-taint", "format-string/safe.cpp"),
     ("command-injection-java-taint-hint", "command-injection-flow/java.java"),
     ("command-injection-go-hint", "command-injection-flow/go.go"),
+    ("command-injection-go-hint", "command-injection-flow/go-numeric-safe.go"),
     ("command-injection-ruby-hint", "command-injection-flow/ruby.rb"),
     ("command-injection-php-hint", "command-injection-flow/php.php"),
     ("command-injection-c-hint", "command-injection-flow/c.c"),
@@ -1554,27 +1555,24 @@ def test_sql_taint_rules_declare_numeric_sanitizers():
         and rule["id"].startswith("sql-injection-")
         and "dynamic-sql-" not in rule["id"]
     }
-    # Go's strconv.Atoi/ParseInt tuple output is still tainted in Semgrep, so
-    # there is no sound sanitizer entry for that source conversion today.
-    documented_tuple_result = {"sql-injection-go-hint"}
+    documented_unsanitized = {"sql-injection-go-hint"}
     missing = sorted(
         rule_id for rule_id, rule in rules.items()
-        if rule_id not in documented_tuple_result and not rule.get("pattern-sanitizers")
+        if rule_id not in documented_unsanitized and not rule.get("pattern-sanitizers")
     )
     assert not missing, f"SQL taint rules need explicit numeric sanitizer models: {missing}"
 
 
-def test_command_taint_rules_declare_numeric_sanitizers_except_go_tuple_results():
+def test_command_taint_rules_declare_numeric_sanitizers():
     rules = {
         rule["id"]: rule
         for rule_file in RULES.glob("*.yaml")
         for rule in yaml.safe_load(rule_file.read_text(encoding="utf-8")).get("rules", [])
         if rule.get("mode") == "taint" and "command-injection" in rule["id"]
     }
-    documented_tuple_result = {"command-injection-go-hint"}
     missing = sorted(
         rule_id for rule_id, rule in rules.items()
-        if rule_id not in documented_tuple_result and not rule.get("pattern-sanitizers")
+        if not rule.get("pattern-sanitizers")
     )
     assert not missing, f"command taint rules need explicit safe sanitizer models: {missing}"
 
