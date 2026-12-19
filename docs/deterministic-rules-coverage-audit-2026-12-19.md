@@ -271,6 +271,21 @@ partial parses remain unchanged. This is still a development cohort and does
 not establish held-out precision; further work should narrow the remaining
 production-source fixpoints or report them as incomplete coverage.
 
+### Follow-up timeout evidence
+
+Later four-worker full-catalog runs recorded no taint fixpoint timeouts in the
+available pinned snapshots: Django (4,397 scanned files; one partial-parse
+error), Gin (90 files; no errors), and Vue (703 files; four partial-parse
+errors). The preserved Semgrep JSON hashes are `0987287351aa0bdf605dfcd6f6e9f37b8f85a3a849d8c93720b44d2ad0476460`,
+`09a3b2fc9cebbf4715fa48a68383f1c0a36400b9ff6b256cf95edb914ae0778c`, and
+`134abc575ae02010252ff442735caa741ca563e463d9f1d278f5b6259d6addbc`,
+respectively. These are follow-up artifacts from separate revisions/config
+states, so they show that the later bounded-worker runs avoided the previously
+observed fixpoint timeouts, not that the present head has been replayed
+end-to-end. The partial parses remain visible coverage gaps, and full-catalog
+runs should be repeated after changes to rule contents or Semgrep execution
+settings.
+
 The public development cohort pinned FastAPI, Koa, Echo, Apache Commons Text,
 and Grape at exact revisions (3,155 tracked files total). The full catalog
 scan at the then-current head emitted 1,188 findings with three partial-parse
