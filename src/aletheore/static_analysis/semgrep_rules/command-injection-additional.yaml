@@ -113,6 +113,8 @@ rules:
       - pattern-either:
           - pattern: system($CMD)
           - pattern: popen($CMD, ...)
+          - pattern: execl("/bin/sh", ..., "-c", $CMD, ...)
+          - pattern: execlp("sh", ..., "-c", $CMD, ...)
 
   - id: command-injection-cpp-hint
     languages: [cpp]
@@ -135,6 +137,8 @@ rules:
           - pattern: std::system($CMD)
           - pattern: system($CMD)
           - pattern: popen($CMD, ...)
+          - pattern: execl("/bin/sh", ..., "-c", $CMD, ...)
+          - pattern: execlp("sh", ..., "-c", $CMD, ...)
 
   - id: command-injection-csharp-hint
     languages: [csharp]
