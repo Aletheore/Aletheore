@@ -185,7 +185,7 @@ findings remain hints unless their data flow and impact are established; the
 sample is not sufficient to promote any rule. The run also reinforces the
 need to improve timeout and parser coverage, especially on large JavaScript
 and Python projects. Raw JSON scan outputs were kept outside the repository in
-`/private/tmp/aletheore-heldout-{django,gin,vue}.json`.
+`/private/tmp/aletheore-full-catalog-{django,gin,vue}.json`.
 
 The same sample showed test-code pollution in browser HTML rules: 158 of the
 162 Vue `raw-html-output` matches were in tests, and all 11 JavaScript XSS

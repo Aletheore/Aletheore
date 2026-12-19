@@ -1,11 +1,7 @@
 {
   "version": "0.2",
   "language": "en",
-  "ignoreRegExpList": [
-    "pri_[0-9a-z]+",
-    "pro_[0-9a-z]+",
-    "ntfset_[0-9a-z]+"
-  ],
+  "ignoreRegExpList": ["pri_[0-9a-z]+", "pro_[0-9a-z]+", "ntfset_[0-9a-z]+"],
   "ignorePaths": [
     ".git",
     "**/__pycache__/**",
@@ -13,12 +9,7 @@
     "docs/audits/**",
     "src/.aletheore/**"
   ],
-  "files": [
-    "README.md",
-    "*.md",
-    ".github/**/*.md",
-    "docs/**/*.md"
-  ],
+  "files": ["README.md", "*.md", ".github/**/*.md", "docs/**/*.md"],
   "words": [
     "Alamofire",
     "clikt",
@@ -398,6 +389,49 @@
     "akamanocha",
     "nodeexpress",
     "scalaj",
-    "sttp"
+    "sttp",
+    "Atoi",
+    "bsoncxx",
+    "clickjacking",
+    "compileall",
+    "ENAMETOOLONG",
+    "ESAPI",
+    "Fixpoint",
+    "Graphene",
+    "ILIKE",
+    "Itoa",
+    "JNDI",
+    "NONCLUSTERED",
+    "Pipenv",
+    "Pipfile",
+    "Podfile",
+    "Shellwords",
+    "TOCTOU",
+    "decompressobj",
+    "escapeshellarg",
+    "escapeshellcmd",
+    "fixpoint",
+    "fixpoints",
+    "fopen",
+    "frontmatter",
+    "graphqls",
+    "htmlentities",
+    "htmlspecialchars",
+    "ifstream",
+    "libmongoc",
+    "libxmljs",
+    "mongoc",
+    "noent",
+    "ofstream",
+    "overbroad",
+    "perwendel",
+    "println",
+    "protoc",
+    "realpath",
+    "rescan",
+    "setopt",
+    "shlex",
+    "strcpy",
+    "strconv"
   ]
 }
