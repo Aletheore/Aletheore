@@ -19,6 +19,7 @@ FIXTURES = ROOT / "tests" / "fixtures" / "semgrep"
 AUDITED_SECURITY_RULE_PATTERNS = (
     "path-traversal-*",
     "*-archive-path-traversal",
+    "java-zip4j-extraction-path-*",
     "ssrf-*",
     "header-log-injection-*",
     "sql-injection-*",
@@ -1077,6 +1078,7 @@ CASES = [
     ("javascript-archive-path-traversal", "archive-path-traversal/typescript.ts"),
     ("go-archive-path-traversal", "archive-path-traversal/go.go"),
     ("java-archive-path-traversal", "archive-path-traversal/java.java"),
+    ("java-zip4j-extraction-path-not-contained", "archive-path-traversal/java.java"),
     ("javascript-unbounded-cache", "unbounded-cache/javascript.js"),
     ("javascript-unbounded-cache", "unbounded-cache/typescript.ts"),
     ("python-row-wise-dataframe", "python-row-wise-dataframe.py"),
@@ -1708,7 +1710,7 @@ def test_every_rule_has_severity_fix_guidance_and_bug_class_reference():
         for rule_file in RULES.glob("*.yaml")
         for rule in yaml.safe_load(rule_file.read_text(encoding="utf-8")).get("rules", [])
     ]
-    assert len(rules) == 427
+    assert len(rules) == 428
     for rule in rules:
         metadata = rule.get("metadata") or {}
         assert rule.get("severity") in {"ERROR", "WARNING", "INFO"}, rule.get("id")

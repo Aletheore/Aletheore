@@ -10,19 +10,23 @@ Measured from `src/aletheore/static_analysis/semgrep_rules/*.yaml`:
 
 | Measure | Current count |
 | --- | ---: |
-| Rules | 427 |
-| Security category | 225 |
-| Canonical CWE metadata | 371 |
-| Security rules with CWE metadata | 224 of 225 (one documented broad-hint exception) |
+| Rules | 428 |
+| Security category | 226 |
+| Canonical CWE metadata | 372 |
+| Security rules with CWE metadata | 225 of 226 (one documented broad-hint exception) |
 | Taint-mode rules | 118 |
 | Generic-language rules | 98 |
-| Confidence: HIGH / MEDIUM / LOW | 42 / 176 / 209 |
-| Severity: ERROR / WARNING / INFO | 1 / 192 / 234 |
+| Confidence: HIGH / MEDIUM / LOW | 42 / 176 / 210 |
+| Severity: ERROR / WARNING / INFO | 1 / 192 / 235 |
 
 The earlier PR counts (369 rules, 12 CWE-tagged, 84 taint rules) are stale for
 this branch. Most syntax-only rules remain hints; the scanner must not present
 their matches as confirmed taint flows. A high LOW-confidence share remains an
 explicit calibration concern.
+
+The Java Zip4j archive-extraction check added below remains LOW-confidence
+INFO because it models a specific extraction handoff rather than proving
+general archive-entry taint flow.
 
 Python mutable-default and swallowed-exception patterns were downgraded from
 HIGH to MEDIUM after public-source review. The JavaScript XSS taint rule now
@@ -73,9 +77,9 @@ Flask/Django, Express, Spring MVC, Rails and Gin request sources.
 | Finding | Branch evidence | Remaining work |
 | --- | --- | --- |
 | CWE/reporting gaps | Added canonical CWE metadata for hidden agent-instruction content; reclassified the security-adjacent TODO detector as correctness. A catalog test now requires canonical CWE IDs for all concrete security rules. `python-global-home-write` is the only documented exception because it flags a broad review condition without establishing a specific CWE. | Keep tags evidence-based; add a taxonomy mapping only when a rule proves the mapped weakness. |
-| Non-security rules dilute the security count | 225 of 427 rules are security; the rest are useful correctness, performance, supply-chain, portability and reliability checks. Normalized Semgrep findings now retain their rule category, AIR 0.16.0 emits per-category finding counts, and GitHub PR scan comments show category counts separately from confidence tiers. Findings from tools without category metadata are counted as `other`, not guessed as security. The evidence-diff PR comment now includes static-analysis findings, counts new HIGH/MEDIUM/INFO tiers, folds INFO hints by default, and surfaces unexpected scanner skips/timeouts. A shared tier mapper now drives both evidence counts and PR-comment labels, including the severity fallback when confidence metadata is absent; regression coverage verifies critical severity is counted and labeled HIGH consistently. | Keep rule-catalog and observed-finding counts distinct in future release reporting; don't market the full catalog as security rules. |
+| Non-security rules dilute the security count | 226 of 428 rules are security; the rest are useful correctness, performance, supply-chain, portability and reliability checks. Normalized Semgrep findings now retain their rule category, AIR 0.16.0 emits per-category finding counts, and GitHub PR scan comments show category counts separately from confidence tiers. Findings from tools without category metadata are counted as `other`, not guessed as security. The evidence-diff PR comment now includes static-analysis findings, counts new HIGH/MEDIUM/INFO tiers, folds INFO hints by default, and surfaces unexpected scanner skips/timeouts. A shared tier mapper now drives both evidence counts and PR-comment labels, including the severity fallback when confidence metadata is absent; regression coverage verifies critical severity is counted and labeled HIGH consistently. | Keep rule-catalog and observed-finding counts distinct in future release reporting; don't market the full catalog as security rules. |
 | Uneven language depth / cloned hints | The fixture matrix is checked against the live parser-supported languages: C, C++, C#, Go, Java, JavaScript, Kotlin, PHP, Python, Ruby, Rust, Swift and TypeScript. A new catalog guard requires taint-mode rules plus positive fixtures for SQL injection, NoSQL injection, command injection, SSRF, and path traversal in all 13 supported languages; existing controls require safe fixtures for every audited security-rule language. XSS taint now has explicit positive/safe flows for Java servlet responses with OWASP/Spring/Apache encoders, ASP.NET raw HTML with framework HTML encoders, PHP echo/print with `htmlspecialchars`/`htmlentities`, Ktor `ContentType.Text.Html` responses, Actix `text/html` responses with ammonia cleaning, and Vapor `text/html` responses with SwiftSoup, in addition to Go, Ruby, Python, JavaScript, TypeScript, browser, and React cases. C and C++ use a narrow CGI model that requires the same `printf` call to declare `Content-Type: text/html` and write tainted query data; libxml2 entity encoding is modeled as the sanitizer. Ordinary stdout and stream writes are not treated as HTML output. JavaScript/TypeScript command injection models `process.argv` and `process.env`; Python models `os.environ[...]` and `os.getenv(...)`; Java models `System.getenv` and `System.getProperty`; C# models `Environment.GetEnvironmentVariable`; PHP includes `$_ENV`. Go command-injection fixtures cover `os.Getenv` and `exec.CommandContext`. Their positive shell and safe fixed-executable controls pass. A pinned Vue scan returned no findings for the updated Node rule and one unrelated partial-parse warning. Go SSRF fixtures cover `http.NewRequestWithContext` and `http.Client.Get`; the pinned Gin SSRF profile returned zero findings or errors. Python SSRF covers context-scoped `httpx.AsyncClient` and `aiohttp.ClientSession` calls plus `aiohttp.request`; the unsafe flows fire and fixed-URL controls stay quiet, while pinned Django produced no findings/errors/timeouts. | Keep positive and safe fixtures per applicable language; expand language-specific sources, sinks, sanitizers and framework idioms before promoting hint confidence. |
-| Safe behavior and false positives are under-tested | The committed fixture list has 1,290 rule/fixture entries, with 698 explicit `ok` marker lines across 267 rules. A catalog-level test requires a safe control for every language with a positive fixture for each security rule. Three context-only hints are documented exceptions: Terraform state/tfvars by file type, image decoding, and writes to global agent homes. All three are explicitly marked `hint: true`. All rule matches remain hints unless separately validated. | Continue expanding semantic and framework controls, and complete the held-out, manually reviewed real-repository sample. Fixture success is not a precision score. |
+| Safe behavior and false positives are under-tested | The committed fixture list has 1,291 rule/fixture entries and 701 explicit `ok` markers across 268 rules. A catalog-level test requires a safe control for every language with a positive case for each security rule. Three context-only hints are documented exceptions: Terraform state/tfvars by file type, image decoding, and writes to global agent homes. All three are explicitly marked `hint: true`. All rule matches remain hints unless separately validated. | Continue expanding semantic and framework controls, and complete the held-out, manually reviewed real-repository sample. Fixture success is not a precision score. |
 | Missing vulnerability names | Current fixtures and rules include NoSQL, LDAP, XPath, JNDI, browser XSS sinks, XML external-entity settings for Python, Java, Kotlin, C#, PHP and Ruby, plus explicit `libxmljs` `noent: true` detection with JavaScript and TypeScript safe controls; C buffer/format-string/unsafe-copy/use-after-free cases, ReDoS, TOCTOU, CSP/session/clickjacking and SAML checks. Rust has a narrow Axum/Actix NoSQL flow for request-extracted `bson::Document` filters and pipelines into MongoDB `find`, `find_one`, `update_one`, `delete_one`, `find_one_and_update`, `find_one_and_delete`, and `aggregate`. Added C/libmongoc `MHD_lookup_connection_value`/`mg_get_http_var` to `bson_new_from_json` and `mongoc_collection_find_with_opts`; C++ Crow request bodies through `bsoncxx::from_json` into MongoDB `find`/`find_one`; and Swift Vapor `BSONDocument` body decoding into MongoSwift `find`/`findOne`. Their static/fixed-key controls remain quiet. Semgrep 1.177.0 reported one unsafe call and no safe-control calls in each language; the full fixture/catalog suite passed (13 tests). | Audit source/sink semantics and framework coverage; names in a catalog do not establish comprehensive detection. |
 | Lockfile formats | `dependency_lockfile_scanner.py` handles `Pipfile.lock`, `pubspec.lock`, `mix.lock` and `Podfile.lock`. Maven `pom.xml` is handled as a dependency manifest by the advisory scanner, not a lockfile. | Retain format-specific regression tests and state this distinction in SCA coverage summaries. |
 | Lock-order aliases | The current scanner resolves local variable aliases, direct helper-parameter mappings, and bounded same-file helper-summary chains up to four levels, including a wrapper summary used from another file. Tests cover reversed identities and safe identical orders across all 13 supported languages. | Dynamic dispatch, ambiguous same-name overloads, aliasing across control-flow branches, and call chains deeper than four remain unresolved; keep those limits explicit. |
@@ -858,6 +862,37 @@ This synchronized replay confirms zero taint fixpoint timeouts for these
 three pinned snapshots and this tool configuration. It does not establish
 timeout-free operation on other repositories, platforms, or Semgrep versions,
 and it is not held-out precision evidence.
+
+### CWE-Bench-Java Zip4j archive-path sample
+
+Used CWE-Bench-Java metadata revision
+`afe0ebd0adc237abb46255f9cd479b1d71819136` for CVE-2018-1002202 (CWE-22),
+with vulnerable source commit
+`d87ffa2d64ffb3a0a1cf0c7a69c7b19d7015bfde` and dataset-labeled fixed source
+commit `59aeea594ff885e06c25751dc6334dfea1bed8c6`. The existing Java archive
+and path-traversal rules reported zero findings on both 55-file snapshots.
+Added `java-zip4j-extraction-path-not-contained`, a Java-specific LOW/INFO hint
+that models Zip4j's `initExtractFile` handoff to `UnzipEngine`, which crosses a
+helper boundary the OSS taint engine does not follow. Semgrep 1.177.0 reports
+the handoff once in each snapshot with zero scan errors. The rule remains a
+hint; it does not claim general Java archive taint analysis.
+
+Source review found that the dataset-labeled 1.3.3 fix checks
+`candidate.startsWith(root)` without a path-segment boundary. After
+canonicalization, a sibling such as `/extract-root2/payload` still shares the
+`/extract-root` string prefix. The rule therefore continues to report that
+snapshot rather than treating the label as a safe control. Its committed safe
+fixture requires a separator-bounded canonical prefix; a sibling-prefix
+calculation confirms the plain string check passes while the bounded check
+rejects it. This is one paired development case, not a precision measurement
+or a general verdict on all Zip4j releases. No third-party source was copied
+into the project.
+
+References: [CWE-Bench-Java metadata and labels](https://github.com/iris-sast/cwe-bench-java/tree/afe0ebd0adc237abb46255f9cd479b1d71819136),
+[vulnerable Zip4j snapshot](https://github.com/iris-sast/zip4j/commit/d87ffa2d64ffb3a0a1cf0c7a69c7b19d7015bfde),
+[dataset-labeled fixed snapshot](https://github.com/iris-sast/zip4j/commit/59aeea594ff885e06c25751dc6334dfea1bed8c6),
+[GitHub advisory](https://github.com/advisories/GHSA-2rpm-4x8c-pvqg),
+[Zip Slip path-boundary guidance](https://github.com/snyk/zip-slip-vulnerability).
 
 ### Parsed URL alias sinks in Java and Kotlin SSRF rules
 
