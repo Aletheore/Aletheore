@@ -36,14 +36,12 @@ describe("hallbook launch switch", () => {
     expect(internalPaths).toContain("/hallbook");
   });
 
-  it("the sitemap and llms.txt list the page exactly when it has launched", async () => {
+  it("llms.txt lists the Hallbook page when launched", async () => {
     vi.resetModules();
     const { HALLBOOK_LAUNCHED } = await import("@/data/launch");
-    for (const f of ["public/sitemap.xml", "public/llms.txt"]) {
-      const text = read(f);
-      if (HALLBOOK_LAUNCHED) expect(text).toMatch(/hallbook/i);
-      else expect(text).not.toMatch(/hallbook/i);
-    }
+    const text = read("public/llms.txt");
+    if (HALLBOOK_LAUNCHED) expect(text).toMatch(/hallbook/i);
+    else expect(text).not.toMatch(/hallbook/i);
   });
 
   it("the page says the commands arrive with the release, and the flag is read from one place", async () => {

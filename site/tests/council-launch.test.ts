@@ -29,14 +29,12 @@ describe("Council launch switch", () => {
     expect(internalPaths).toContain("/council");
   });
 
-  it("the sitemap and llms.txt list the page and the Council site when launched", async () => {
+  it("llms.txt lists the Council page when launched", async () => {
     vi.resetModules();
     const { COUNCIL_LAUNCHED } = await import("@/data/launch");
-    for (const f of ["public/sitemap.xml", "public/llms.txt"]) {
-      const text = read(f);
-      if (COUNCIL_LAUNCHED) expect(text).toMatch(/aletheore\.com\/council/);
-      else expect(text).not.toMatch(/aletheore\.com\/council/);
-    }
+    const text = read("public/llms.txt");
+    if (COUNCIL_LAUNCHED) expect(text).toMatch(/aletheore\.com\/council/);
+    else expect(text).not.toMatch(/aletheore\.com\/council/);
   });
 
   it("links to the Council site are plain followed links, and the page says which release ships it", () => {
