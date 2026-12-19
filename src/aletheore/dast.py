@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import math
 import posixpath
 import re
 import secrets
@@ -31,6 +32,7 @@ from aletheore.history import _save_json_with_rotation
 MAX_RESPONSE_BYTES = 65_536
 MAX_DAST_ENDPOINTS = 200
 MAX_DAST_WORKERS = 4
+MAX_DAST_TIMEOUT_SECONDS = 30.0
 MAX_OPENAPI_BYTES = 5_000_000
 MAX_DAST_HEADERS = 32
 MAX_HEADER_VALUE_LENGTH = 8_192
@@ -59,6 +61,20 @@ _REDIRECT_PARAMETER_NAMES = {
     "callback", "continue", "destination", "next", "next_url", "redirect",
     "redirect_to", "redirect_uri", "return", "return_to", "return_url", "url",
 }
+
+
+def _validate_dast_timeout(timeout: float) -> float:
+    if (
+        isinstance(timeout, bool)
+        or not isinstance(timeout, (int, float))
+        or not math.isfinite(timeout)
+        or timeout <= 0
+        or timeout > MAX_DAST_TIMEOUT_SECONDS
+    ):
+        raise ValueError(
+            f"timeout must be finite and between 0 and {MAX_DAST_TIMEOUT_SECONDS:g} seconds"
+        )
+    return float(timeout)
 
 
 def _finding(
@@ -465,8 +481,7 @@ def discover_web_routes(
         raise ValueError(f"max_pages must be between 1 and {MAX_DAST_CRAWL_PAGES}")
     if not 0 <= max_depth <= MAX_DAST_CRAWL_DEPTH:
         raise ValueError(f"max_depth must be between 0 and {MAX_DAST_CRAWL_DEPTH}")
-    if timeout <= 0:
-        raise ValueError("timeout must be greater than zero")
+    timeout = _validate_dast_timeout(timeout)
     root = parts_base
     root_origin = _origin(root)
     base_path = root.path.rstrip("/")
@@ -1099,8 +1114,7 @@ def run_dast(
         raise ValueError("base_url must be a root URL without a query string or fragment")
     if render_javascript and not crawl:
         raise ValueError("JavaScript rendering requires crawl=True")
-    if timeout <= 0:
-        raise ValueError("timeout must be greater than zero")
+    timeout = _validate_dast_timeout(timeout)
     if bool(request_bodies) != allow_write_methods:
         raise ValueError("request body probes require both allow_write_methods=True and a nonempty request_bodies map")
     normalized_bodies = {}

@@ -76,6 +76,7 @@ from aletheore.git_exec import git_executable
 from aletheore.git_intel.analyzer import GIT_ANALYSIS_RESOURCE_EXIT_CODE, GitAnalysisError
 from aletheore.healthcheck import is_healthy_status, run_healthcheck, save_healthcheck
 from aletheore.dast import (
+    MAX_DAST_TIMEOUT_SECONDS,
     load_access_rules,
     load_openapi_endpoints,
     load_request_bodies,
@@ -4624,7 +4625,13 @@ def dast(
         "--base-url",
         help="root URL of the authorized running instance, e.g. http://localhost:8000",
     ),
-    timeout: float = typer.Option(5.0, "--timeout", min=0.1, max=30.0, help="request timeout in seconds"),
+    timeout: float = typer.Option(
+        5.0,
+        "--timeout",
+        min=0.1,
+        max=MAX_DAST_TIMEOUT_SECONDS,
+        help="request timeout in seconds",
+    ),
     openapi_spec: Optional[str] = typer.Option(
         None,
         "--openapi",
