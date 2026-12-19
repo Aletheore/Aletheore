@@ -26,4 +26,4 @@ rules:
         - "**/*.go"
         - "**/*.java"
     pattern-regex: >-
-      (?i)(?:\b(?:zip|tar|archive|zipFile|tarFile)\.extract(?:all|_all)\s*\(|\b(?:zip|tar|archive|zipFile|tarFile)\.extractAllTo\s*\(|\b(?:zip|tar|archive|zipFile|tarFile)\.extractAll\s*\(|\b(?:io\.Copy|ioutil\.ReadAll)\s*\([^\r\n]*(?:zip|archive)|\b(?:zip|archive|zipInputStream|tarInputStream)\.transferTo\s*\([^\r\n]*\))
+      (?i)(?:\b(?:zip|tar|archive|zipFile|tarFile)\.extract(?:all|_all)\s*\(|\b(?:zip|tar|archive|zipFile|tarFile)\.extractAllTo\s*\(|\b(?:zip|tar|archive|zipFile|tarFile)\.extractAll\s*\(|\b(?:gzip|zlib|bz2)\.decompress\s*\(|\b(?:gunzipSync|inflateSync|unzipSync)\s*\((?![^)\r\n]*\bmaxOutputLength\s*:)[^\r\n]*\)|\b(?:io\.Copy|ioutil\.ReadAll)\s*\([^\r\n]*(?:zip|archive|gzip)|\b(?:zip|archive|zipInputStream|tarInputStream|gzipInputStream|inflaterInputStream)\.transferTo\s*\([^\r\n]*\))

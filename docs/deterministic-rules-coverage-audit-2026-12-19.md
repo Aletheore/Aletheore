@@ -613,3 +613,22 @@ combined run of **353 passed**. After applying the helper to bundled skill
 metadata, `test_skill_hub.py` and the YAML unit tests passed (**130 tests**).
 The opt-in hostile-repository corpus passed on macOS (**2 tests in 70.40
 seconds**). Ruff passed on all changed production and test files.
+
+### Decompression-bomb rule expansion
+
+`unbounded-archive-extraction` now includes Python `gzip`/`zlib`/`bz2`
+decompression calls, Node `gunzipSync`/`inflateSync`/`unzipSync`, Go `io.Copy`
+from gzip readers, and Java gzip/inflater streams passed to `transferTo`.
+Bounded controls cover Python `decompressobj(..., max_length=...)`, Node's
+`maxOutputLength`, Go `io.CopyN`, and explicit per-entry read limits; existing
+archive total/per-entry size controls remain quiet. The complete deterministic
+Semgrep fixture/catalog suite passed (**13 tests**).
+
+A Semgrep 1.177.0 scan of this single rule over the pinned Django, Gin and Vue
+snapshots scanned 1,542 files and returned three findings, zero errors and zero
+timeouts. All three are Django `zlib.decompress` calls: two read compressed
+cache files and one decompresses a signed payload after signature verification.
+These are contextual review hints, not confirmed vulnerabilities. Gin and Vue
+had no matches. Raw JSON is `/private/tmp/aletheore-archive-rule-cohort-4c98c8ac.json`,
+SHA-256 `c777253c80f23dd4ae5fefcb9da59f6cce5012538203bb40538ed2f69334c67d`.
+This already-used development cohort is not a held-out precision estimate.

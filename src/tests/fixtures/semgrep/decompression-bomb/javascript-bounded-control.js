@@ -17,3 +17,5 @@ async function unpack(archive, entries, destination) {
     await pipeline(archive.openReadStream(entry), fs.createWriteStream(safeDestination(entry.name, destination))); // ok: unbounded-archive-extraction
   }
 }
+
+const expanded = inflateSync(compressed, { maxOutputLength: MAX_ENTRY_BYTES }); // ok: unbounded-archive-extraction

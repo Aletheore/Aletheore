@@ -1,3 +1,4 @@
+import zlib
 from pathlib import PurePosixPath
 
 MAX_ENTRY_BYTES = 8 * 1024 * 1024
@@ -23,3 +24,8 @@ def unpack(archive, destination):
                     break
                 target.write(chunk)
                 remaining -= len(chunk)
+
+
+def decompress_bounded(compressed):
+    decompressor = zlib.decompressobj()
+    return decompressor.decompress(compressed, max_length=MAX_ENTRY_BYTES)  # ok: unbounded-archive-extraction

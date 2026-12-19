@@ -11,4 +11,9 @@ class BoundedUnpack {
       dst.write(buffer, 0, read);
     }
   }
+
+  void unpackGzip(InputStream gzipInputStream, OutputStream dst, byte[] buffer) throws Exception {
+    int read = gzipInputStream.read(buffer, 0, (int) Math.min(buffer.length, MAX_ENTRY_BYTES)); // ok: unbounded-archive-extraction
+    if (read > 0) dst.write(buffer, 0, read);
+  }
 }

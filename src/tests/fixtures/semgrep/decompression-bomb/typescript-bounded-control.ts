@@ -19,3 +19,5 @@ async function unpack(archive: { openReadStream(entry: Entry): unknown }, entrie
     await pipeline(archive.openReadStream(entry), fs.createWriteStream(safeDestination(entry.name, destination))); // ok: unbounded-archive-extraction
   }
 }
+
+const expanded: Buffer = gunzipSync(compressed, { maxOutputLength: MAX_ENTRY_BYTES }); // ok: unbounded-archive-extraction
