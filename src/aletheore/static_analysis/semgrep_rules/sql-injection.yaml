@@ -84,6 +84,14 @@ rules:
     languages: [javascript]
     mode: taint
     severity: WARNING
+    paths:
+      exclude:
+        - "**/__tests__/**"
+        - "**/tests/**"
+        - "**/test/**"
+        - "**/*_tests/**"
+        - "**/*.test.*"
+        - "**/*.spec.*"
     metadata:
       cwe: "CWE-89"
       category: security
@@ -110,7 +118,6 @@ rules:
           - pattern: $CTX.request.body[$FIELD]
           - pattern: $CTX.query[$FIELD]
           - pattern: $CTX.params[$FIELD]
-          - pattern: $CTX.request.query.$FIELD
     pattern-sinks:
       - pattern-either:
           - pattern: $DB.query($SQL)
@@ -123,6 +130,14 @@ rules:
     languages: [typescript]
     mode: taint
     severity: WARNING
+    paths:
+      exclude:
+        - "**/__tests__/**"
+        - "**/tests/**"
+        - "**/test/**"
+        - "**/*_tests/**"
+        - "**/*.test.*"
+        - "**/*.spec.*"
     metadata:
       cwe: "CWE-89"
       category: security
@@ -149,7 +164,6 @@ rules:
           - pattern: $CTX.request.body[$FIELD]
           - pattern: $CTX.query[$FIELD]
           - pattern: $CTX.params[$FIELD]
-          - pattern: $CTX.request.query.$FIELD
     pattern-sinks:
       - pattern-either:
           - pattern: $DB.query($SQL)

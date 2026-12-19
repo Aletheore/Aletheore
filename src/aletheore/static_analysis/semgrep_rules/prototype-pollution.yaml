@@ -3,6 +3,14 @@ rules:
     languages: [javascript, typescript]
     mode: taint
     severity: WARNING
+    paths:
+      exclude:
+        - "**/__tests__/**"
+        - "**/tests/**"
+        - "**/test/**"
+        - "**/*_tests/**"
+        - "**/*.test.*"
+        - "**/*.spec.*"
     metadata:
       cwe: "CWE-1321"
       category: security

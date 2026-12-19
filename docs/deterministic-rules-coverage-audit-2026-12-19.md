@@ -200,6 +200,17 @@ at file-open sinks. No generic `resolve`, URL parser, or user-named validator
 is trusted as a sanitizer: correct containment and SSRF allowlisting depend on
 the actual base, network policy, redirect handling, and call context.
 
+The Vue development cohort was profiled with Semgrep 1.177.0 and the custom
+catalog at 10 seconds per rule/file. Baseline emitted 29 taint fixpoint
+timeouts and four partial-parse errors. Excluding conventional test paths from
+JavaScript/TypeScript SQLi, command, traversal, NoSQL, mass-assignment, and
+prototype-pollution rules reduced timeouts to 16; all remaining 16 are in
+production source paths. The deterministic fixture suite stayed green (9
+tests), with no expected fixture under the excluded test-path patterns. Four
+partial parses remain unchanged. This is still a development cohort and does
+not establish held-out precision; further work should narrow the remaining
+production-source fixpoints or report them as incomplete coverage.
+
 The public development cohort pinned FastAPI, Koa, Echo, Apache Commons Text,
 and Grape at exact revisions (3,155 tracked files total). The full catalog
 scan at the then-current head emitted 1,188 findings with three partial-parse

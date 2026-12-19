@@ -41,6 +41,14 @@ rules:
     languages: [javascript]
     mode: taint
     severity: WARNING
+    paths:
+      exclude:
+        - "**/__tests__/**"
+        - "**/tests/**"
+        - "**/test/**"
+        - "**/*_tests/**"
+        - "**/*.test.*"
+        - "**/*.spec.*"
     metadata:
       cwe: "CWE-22"
       category: security
@@ -71,6 +79,14 @@ rules:
     languages: [typescript]
     mode: taint
     severity: WARNING
+    paths:
+      exclude:
+        - "**/__tests__/**"
+        - "**/tests/**"
+        - "**/test/**"
+        - "**/*_tests/**"
+        - "**/*.test.*"
+        - "**/*.spec.*"
     metadata:
       cwe: "CWE-22"
       category: security
