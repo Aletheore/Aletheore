@@ -489,6 +489,7 @@ _PICKER_ONLY_SUMMARIES = [
     ("intent", "show blame-linked commit and ADR context for current symbols"),
     ("messaging", "show statically matched message producer and consumer destinations"),
     ("service-graph", "map dependencies between already-scanned repositories"),
+    ("map-http-clients", "scan repository roots and map client calls to endpoint routes"),
 ]
 _COMMAND_DESCRIPTIONS = dict(_COMMAND_SUMMARIES + _PICKER_ONLY_SUMMARIES)
 # The picker groups every command above by task, each exactly once.
@@ -497,7 +498,7 @@ _COMMAND_GROUPS = [
         "Scan and explore",
         ["scan", "demo", "index", "query", "locate", "usages", "explain", "path", "neighbors", "dependents", "tests-for", "cycles", "diff", "verify", "healthcheck", "ingest-traces", "runtime-error", "impact"],
     ),
-    ("Dataflow, intent and services", ["ingest-sarif", "query-dataflow", "intent", "messaging", "service-graph"]),
+    ("Dataflow, intent and services", ["ingest-sarif", "query-dataflow", "intent", "messaging", "service-graph", "map-http-clients"]),
     ("Agents and skills", ["mcp", "mcp-install", "audit", "hallbook", "skill-hub", "hook", "tokens", "shield", "council"]),
     ("Dashboard and watch", ["dashboard", "watch", "init"]),
     ("Account", ["login", "logout", "status", "doctor", "config"]),
