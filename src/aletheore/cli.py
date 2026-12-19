@@ -3223,6 +3223,7 @@ def scan(
 ) -> None:
     path = _resolve_path(path, path_option)
     _checked_dir(path)
+    os.environ.setdefault("ALETHEORE_FACTS_WORKERS", "auto")   # a CLI process has a guarded main, so a worker pool is safe here
     for scip_file in exact_index or []:
         if not scip_file.is_file():
             _stderr_console.print(_markup('[bold red]error:[/bold red] exact-edges index not found: {}', scip_file))

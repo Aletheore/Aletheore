@@ -93,3 +93,27 @@ def test_router_is_unchanged_when_the_index_has_no_facts(tmp_path: Path):
 
     (tmp_path / "x.py").write_text("def f():\n    return 1\n")
     assert _facts_pack("how does f work in this project", tmp_path) is None
+
+
+def test_worker_setting_is_opt_in(monkeypatch):
+    monkeypatch.delenv("ALETHEORE_FACTS_WORKERS", raising=False)
+    assert scan._workers() == 1
+    monkeypatch.setenv("ALETHEORE_FACTS_WORKERS", "3")
+    assert scan._workers() == 3
+    monkeypatch.setenv("ALETHEORE_FACTS_WORKERS", "auto")
+    assert 1 <= scan._workers() <= scan.MAX_WORKERS
+    monkeypatch.setenv("ALETHEORE_FACTS_WORKERS", "junk")
+    assert scan._workers() == 1
+
+
+def test_pool_and_serial_paths_give_the_same_facts(tmp_path: Path, monkeypatch):
+    # 45 files is past PARALLEL_MIN_FILES; pytest's own main guard makes the spawn re-import safe
+    for i in range(45):
+        (tmp_path / f"m{i}.py").write_text(f"def f{i}(x):\n    if not x:\n        raise ValueError('no')\n    return g{i}(x)\n\ndef g{i}(x):\n    return x\n")
+    monkeypatch.setenv("ALETHEORE_FACTS_WORKERS", "1")
+    scan.refresh(tmp_path, build_call_graph(tmp_path))
+    serial = store.load(tmp_path)
+    (tmp_path / ".aletheore").rename(tmp_path / "old")
+    monkeypatch.setenv("ALETHEORE_FACTS_WORKERS", "3")
+    scan.refresh(tmp_path, build_call_graph(tmp_path))
+    assert store.load(tmp_path) == serial and len(serial) == 45

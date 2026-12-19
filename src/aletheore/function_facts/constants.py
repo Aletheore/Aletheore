@@ -44,7 +44,7 @@ class ConstantTable:
     lines: dict[tuple[str, str], int] = field(default_factory=dict)              # (file, bare module-level name) -> 1-based line
 
 
-def build_constant_table(repo: Path, files: list[FileFacts]) -> ConstantTable:
+def build_constant_table(repo: Path, files: list[FileFacts], sources: dict[str, bytes] | None = None) -> ConstantTable:
     from aletheore.call_edges.model import source_files
 
     from .spec import _REGISTRY, spec_for
@@ -57,7 +57,7 @@ def build_constant_table(repo: Path, files: list[FileFacts]) -> ConstantTable:
         if wanted is not None and rel not in wanted:
             continue
         try:
-            text = path.read_text(encoding="utf-8", errors="replace")
+            text = sources[rel].decode("utf-8", errors="replace") if sources and rel in sources else path.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
         if len(text) > 1_000_000:

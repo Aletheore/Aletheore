@@ -262,8 +262,29 @@ def extract_file(path: str, source: bytes, spec: LanguageSpec, root: Node | None
     return FileFacts(path, spec.name, functions, bool(root.has_error))
 
 
+_RELEVANT: dict[int, frozenset[str]] = {}
+
+
+def _relevant(spec: LanguageSpec) -> frozenset[str] | None:
+    """Node types `_visit` can act on; None when a hook can classify any node (then nothing is skipped)."""
+    key = id(spec)
+    if key not in _RELEVANT:
+        if spec.stmt_kind is not None or spec.field_target is not None:
+            _RELEVANT[key] = None  # type: ignore[assignment]
+        else:
+            types = set(spec.call_nodes) | set(spec.return_nodes) | set(spec.raise_nodes) | set(spec.assign_nodes) | set(spec.branch_nodes)
+            types |= set(spec.catch_nodes) | set(spec.exit_nodes) | set(spec.guard_nodes) | set(spec.field_nodes)
+            if spec.response_stmt is not None or spec.exit_call is not None:
+                types |= set(spec.response_types)
+            _RELEVANT[key] = frozenset(types)
+    return _RELEVANT[key]
+
+
 def _visit(node: Node, spec: LanguageSpec, src: bytes, coll: _Collector) -> None:
     kind = node.type
+    relevant = _relevant(spec)
+    if relevant is not None and kind not in relevant:
+        return
     line = node.start_point[0] + 1
 
     hook = spec.guard_nodes.get(kind)

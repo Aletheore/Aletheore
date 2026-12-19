@@ -302,6 +302,8 @@ def extract_types(path: str, source: bytes, spec: LanguageSpec, root: Node | Non
                     rel = tuple(f"{f.name}: {f.type_text} ({m.group(0)})" for f in kept for m in [_RELATION.search(" ".join((*f.constraints, f.default or "")))] if m)
                     out.append(TypeFacts(path, ".".join((*outer, name)), kind, node.start_point[0] + 1, kept, tuple(b for b in bases if b), rel, annotations, node.end_point[0] + 1, cut))
                 names = (*outer, name) if name else outer
+        if node.type in spec.function_nodes:
+            continue          # a type declared inside a function body is not part of the data model
         for child in reversed(node.children):
             if child.is_named:
                 stack.append((child, names))

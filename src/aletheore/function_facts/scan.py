@@ -25,6 +25,45 @@ class ScanStats:
     failed_languages: tuple[str, ...] = ()
 
 
+PARALLEL_MIN_FILES = 40          # below this a process pool costs more than it saves
+MAX_WORKERS = 8
+
+
+def _workers() -> int:
+    """ALETHEORE_FACTS_WORKERS: unset or 0 or 1 = one process; "auto" = up to 8; a number = that many. The `aletheore scan`
+    command sets "auto". Library callers stay in one process, because a spawn-based pool re-imports the caller's `__main__`,
+    which is only safe when that script guards its entry point."""
+    raw = os.environ.get("ALETHEORE_FACTS_WORKERS", "").strip().lower()
+    if raw == "auto":
+        return min(MAX_WORKERS, os.cpu_count() or 1)
+    return max(1, min(int(raw), 32)) if raw.isdigit() else 1
+
+
+def _extract_one(job: tuple[str, bytes]) -> tuple[str, FileFacts | None, str]:
+    rel, source = job
+    spec = spec_for(rel)
+    try:
+        root = parse(rel, source, spec)
+        facts = extract_file(rel, source, spec, root)
+        return rel, replace(facts, types=tuple(extract_types(rel, source, spec, root))), spec.name
+    except Exception:  # noqa: BLE001 - one file or language failing must not block the rest
+        return rel, None, spec.name
+
+
+def _extract_all(pending: list[tuple[str, bytes]]) -> dict[str, tuple[FileFacts | None, str]]:
+    """Facts for each changed file. Large batches run in a process pool; any trouble starting it falls back to one process."""
+    workers = _workers()
+    if workers > 1 and len(pending) >= PARALLEL_MIN_FILES:
+        try:
+            from concurrent.futures import ProcessPoolExecutor
+
+            with ProcessPoolExecutor(max_workers=workers) as pool:
+                return {rel: (facts, lang) for rel, facts, lang in pool.map(_extract_one, pending, chunksize=16)}
+        except Exception:  # noqa: BLE001 - a daemonized worker, a broken pool or a missing fork: do it here instead
+            pass
+    return {rel: (facts, lang) for rel, facts, lang in map(_extract_one, pending)}
+
+
 def refresh(repo: Path, graph) -> ScanStats | None:
     """Rebuild the stored facts for `repo` using the scan's call graph. None when disabled or on any failure."""
     if os.environ.get("ALETHEORE_NO_FUNCTION_FACTS") or os.environ.get("ALETHEORE_NO_CODE_GRAPH"):
@@ -43,8 +82,11 @@ def _refresh(repo: Path, graph) -> ScanStats:
     old_sha = store.fingerprints(repo)
     stats = ScanStats()
     failed_langs: set[str] = set()
-    files: list[FileFacts] = []
     shas: dict[str, str] = {}
+    sources: dict[str, bytes] = {}
+    order: list[str] = []
+    reused: dict[str, FileFacts] = {}
+    pending: list[tuple[str, bytes]] = []
     for path in source_files(repo, set(_REGISTRY)):
         rel = path.relative_to(repo).as_posix()
         spec = spec_for(rel)
@@ -58,20 +100,28 @@ def _refresh(repo: Path, graph) -> ScanStats:
             continue
         sha = hashlib.sha256(source).hexdigest()
         shas[rel] = sha
+        sources[rel] = source
+        order.append(rel)
         if old_sha.get(rel) == sha and rel in previous:
-            files.append(previous[rel])
+            reused[rel] = previous[rel]
             stats.reused += 1
+        else:
+            pending.append((rel, source))
+    results = _extract_all(pending)
+    files: list[FileFacts] = []
+    for rel in order:
+        if rel in reused:
+            files.append(reused[rel])
             continue
-        try:
-            root = parse(rel, source, spec)
-            facts = extract_file(rel, source, spec, root)
-            files.append(replace(facts, types=tuple(extract_types(rel, source, spec, root))))
-            stats.parsed += 1
-        except Exception:  # noqa: BLE001 - one file or language failing must not block the rest
+        facts, failed_lang = results[rel]
+        if facts is None:
             stats.failed += 1
-            failed_langs.add(spec.name)
+            failed_langs.add(failed_lang)
+        else:
+            files.append(facts)
+            stats.parsed += 1
     files = resolve.attach_callees(files, graph)
-    table = constants.build_constant_table(repo, files)
+    table = constants.build_constant_table(repo, files, sources)
     files = constants.attach_constant_cards(constants.apply_to_facts(files, table), table)
     store.save(repo, files, shas)
     stats.functions = sum(len(f.functions) for f in files)
