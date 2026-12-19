@@ -7,3 +7,8 @@ func unpackWithGeneratedName(header *tar.Header, destination string) error {
     output := filepath.Join(destination, "member.bin")
     return os.WriteFile(output, []byte("data"), 0600) // ok: go-archive-path-traversal
 }
+
+func unpackWithMemberBase(header *tar.Header, destination string) error {
+    output := filepath.Join(destination, filepath.Base(header.Name))
+    return os.WriteFile(output, []byte("data"), 0600) // ok: go-archive-path-traversal
+}

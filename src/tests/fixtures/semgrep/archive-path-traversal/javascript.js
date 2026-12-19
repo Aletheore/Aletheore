@@ -16,3 +16,17 @@ function unpackWithGeneratedNames(entries, destination) {
     fs.createWriteStream(output); // ok: javascript-archive-path-traversal
   });
 }
+
+function unpackWithMemberBasename(entries, destination) {
+  for (const entry of entries) {
+    const output = path.join(destination, path.basename(entry.entryName));
+    fs.createWriteStream(output); // ok: javascript-archive-path-traversal
+  }
+}
+
+function unpackWithPosixNameOnWindows(entries, destination) {
+  for (const entry of entries) {
+    const output = path.join(destination, path.posix.basename(entry.entryName));
+    fs.createWriteStream(output); // ruleid: javascript-archive-path-traversal
+  }
+}

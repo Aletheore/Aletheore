@@ -16,6 +16,12 @@ rules:
     pattern-sources:
       - pattern: $ENTRY.filename
       - pattern: $ENTRY.name
+    pattern-sanitizers:
+      - pattern: os.path.basename(...)
+      - pattern: pathlib.Path(...).name
+      - pattern: Path(...).name
+      - pattern: PurePath(...).name
+      - pattern: PureWindowsPath(...).name
     pattern-sinks:
       - pattern: open(..., ...)
       - pattern: pathlib.Path(...).write_bytes(...)
@@ -41,6 +47,10 @@ rules:
       - pattern: $ENTRY.entryName
       - pattern: $ENTRY.fileName
       - pattern: $ENTRY.name
+    pattern-sanitizers:
+      - pattern: path.basename(...)
+      - pattern: path.win32.basename(...)
+      - pattern: basename(...)
     pattern-sinks:
       - pattern: fs.writeFile(..., ...)
       - pattern: fs.writeFileSync(..., ...)
@@ -65,6 +75,8 @@ rules:
       inside the extraction directory before this filesystem write.
     pattern-sources:
       - pattern: $HEADER.Name
+    pattern-sanitizers:
+      - pattern: filepath.Base(...)
     pattern-sinks:
       - pattern: os.Create(...)
       - pattern: os.OpenFile(...)
@@ -86,6 +98,10 @@ rules:
       inside the extraction directory before this filesystem write.
     pattern-sources:
       - pattern: $ENTRY.getName()
+    pattern-sanitizers:
+      - pattern: Paths.get(...).getFileName()
+      - pattern: Path.of(...).getFileName()
+      - pattern: new File(...).getName()
     pattern-sinks:
       - pattern: new FileOutputStream(...)
       - pattern: Files.copy(..., ...)

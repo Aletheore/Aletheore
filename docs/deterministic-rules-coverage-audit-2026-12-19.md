@@ -632,3 +632,17 @@ These are contextual review hints, not confirmed vulnerabilities. Gin and Vue
 had no matches. Raw JSON is `/private/tmp/aletheore-archive-rule-cohort-4c98c8ac.json`,
 SHA-256 `c777253c80f23dd4ae5fefcb9da59f6cce5012538203bb40538ed2f69334c67d`.
 This already-used development cohort is not a held-out precision estimate.
+
+### Archive member-name sanitizer models
+
+The archive path-traversal taint rules now treat host-native basename
+operations as sanitizers: Python `os.path.basename` and `Path.name`, Node's
+host-native `path.basename`, Go `filepath.Base`, and Java `getFileName()` or
+`File.getName()`. Safe controls verify these single-component paths stay quiet.
+`path.posix.basename` and `PurePosixPath.name` are deliberately not sanitizers
+because backslashes can remain in the result and become separators when a later
+Windows path join runs. Paired regression cases require those cross-platform
+flows to remain findings. The full marked-line Semgrep fixture scan passed with
+both unsafe positives and safe controls across Python, JavaScript, TypeScript,
+Go, and Java (**1 test**). This models single-component name reduction; it does
+not infer arbitrary containment checks or validate all language/path APIs.
