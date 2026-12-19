@@ -1,7 +1,7 @@
 from unittest.mock import patch
 
 import aletheore.static_analysis as static_analysis_module
-from aletheore.static_analysis import check_static_analysis
+from aletheore.static_analysis import check_static_analysis, downrank_findings_in_unreachable_modules
 
 
 def _checked(findings):
@@ -10,6 +10,32 @@ def _checked(findings):
 
 def _skipped(reason):
     return {"checked": False, "reason": reason, "findings": []}
+
+
+def test_dead_module_findings_remain_visible_as_hints_and_tier_counts_refresh():
+    result = {
+        "checked": True,
+        "tier_counts": {"HIGH": 1, "MEDIUM": 1, "INFO": 0},
+        "findings": [
+            {"tool": "semgrep", "path": "src/orphan.py", "severity": "critical"},
+            {"tool": "semgrep", "path": "src/route.py", "severity": "major"},
+        ],
+    }
+    dead_code = {
+        "unreachable_modules": [
+            {"path": "src/orphan.py", "reason": "no other module imports this file"},
+        ],
+    }
+
+    downrank_findings_in_unreachable_modules(result, dead_code)
+
+    orphan, reachable = result["findings"]
+    assert orphan["unreachable_module"] is True
+    assert orphan["reachability_basis"] == "no imports or recognized entry point in the module graph"
+    assert orphan["hint"] is True
+    assert "unreachable_module" not in reachable
+    assert "hint" not in reachable
+    assert result["tier_counts"] == {"HIGH": 0, "MEDIUM": 1, "INFO": 1}
 
 
 # _SCANNERS/_OPTIONAL_SCANNERS are tuples of function references captured

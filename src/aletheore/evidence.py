@@ -52,7 +52,10 @@ from aletheore.secrets import (
     find_secrets_in_history,
     load_secrets_baseline,
 )
-from aletheore.static_analysis import check_static_analysis as run_static_analysis
+from aletheore.static_analysis import (
+    check_static_analysis as run_static_analysis,
+    downrank_findings_in_unreachable_modules,
+)
 from aletheore.static_analysis.openapi_contract_scanner import check_openapi_contracts
 from aletheore.static_analysis.idor_scanner import check_idor_hints
 from aletheore.static_analysis.upload_scanner import check_upload_handling
@@ -984,6 +987,9 @@ def scan_repository(
             "tools_skipped": [],
             "findings": [],
         }
+
+    if check_static_analysis and static_analysis_data.get("checked"):
+        downrank_findings_in_unreachable_modules(static_analysis_data, dead_code_data)
 
     if map_schema:
         report("Mapping database schema from migrations")

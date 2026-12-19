@@ -371,3 +371,12 @@ Semgrep scanner tests: 27 passed; AIR schema tests: 14 passed; Ruff clean.
 This is a conservative test-context signal, not proof that a production route
 can or cannot reach a finding. General route-to-sink call-graph reachability
 remains open because the existing graph is import-oriented.
+
+Static-analysis findings are now also compared with the completed dead-code
+result, after endpoint mapping has informed that analysis. Findings in modules
+classified as unreachable are retained with `unreachable_module: true`, a
+reachability basis, and `hint: true`; tier counts are recalculated. A
+repository-level test verifies that an orphan module is down-ranked while the
+main entry-point module remains unchanged. This reuses the repository's
+import-graph and recognized-entry-point evidence; it does not prove
+function-level route-to-sink reachability.

@@ -1648,6 +1648,39 @@ def test_openapi_contract_hints_are_merged_into_static_analysis(tmp_path, monkey
     }
 
 
+def test_findings_in_dead_modules_are_downranked_after_dead_code_analysis(tmp_path, monkeypatch):
+    from aletheore import evidence
+
+    repo = make_repo(tmp_path)
+    (repo / "orphan.py").write_text("def dangerous():\n    return eval(user_input)\n")
+    monkeypatch.setattr(evidence, "run_static_analysis", lambda *args, **kwargs: {
+        "checked": True,
+        "tools_run": ["semgrep"],
+        "tools_skipped": [],
+        "tier_counts": {"HIGH": 2, "MEDIUM": 0, "INFO": 0},
+        "findings": [
+            {"tool": "semgrep", "rule_id": "unsafe-eval", "path": "orphan.py",
+             "line": 2, "severity": "critical", "type": "vulnerability", "message": "danger"},
+            {"tool": "semgrep", "rule_id": "unsafe-eval", "path": "main.py",
+             "line": 2, "severity": "critical", "type": "vulnerability", "message": "danger"},
+        ],
+    })
+
+    result = scan_repository(
+        repo, check_vulnerabilities=False, check_licenses=False,
+        check_static_analysis=True, analyze_architecture=False,
+        check_hotspots=False, map_schema=False,
+    )
+
+    static = result["security"]["static_analysis"]
+    orphan, main = static["findings"]
+    assert orphan["path"] == "orphan.py"
+    assert orphan["unreachable_module"] is True
+    assert orphan["hint"] is True
+    assert "unreachable_module" not in main
+    assert static["tier_counts"] == {"HIGH": 1, "MEDIUM": 0, "INFO": 1}
+
+
 def test_idor_hints_are_merged_from_mapped_routes(tmp_path, monkeypatch):
     from aletheore import evidence
 

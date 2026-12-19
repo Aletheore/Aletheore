@@ -211,6 +211,46 @@ def _finding_category(finding: dict) -> str:
     return "other"
 
 
+def downrank_findings_in_unreachable_modules(static_analysis: dict, dead_code: dict) -> None:
+    """Keep findings from graph-unreachable modules visible as non-blocking hints.
+
+    The module graph cannot prove function-level or route-level reachability.
+    This only uses the dead-code pass's stronger file-level result (which also
+    accounts for recognized entry points and route handlers), and never drops
+    findings. Test-only paths are handled independently by Semgrep.
+    """
+    findings = static_analysis.get("findings")
+    unreachable = dead_code.get("unreachable_modules")
+    if not isinstance(findings, list) or not isinstance(unreachable, list):
+        return
+    unreachable_paths = {
+        entry.get("path").replace("\\", "/")
+        for entry in unreachable
+        if isinstance(entry, dict)
+        and isinstance(entry.get("path"), str)
+        and entry.get("path")
+    }
+    if not unreachable_paths:
+        return
+
+    changed = False
+    for finding in findings:
+        if not isinstance(finding, dict) or not isinstance(finding.get("path"), str):
+            continue
+        path = finding["path"].replace("\\", "/")
+        if path not in unreachable_paths:
+            continue
+        finding["unreachable_module"] = True
+        finding["reachability_basis"] = "no imports or recognized entry point in the module graph"
+        finding["hint"] = True
+        changed = True
+    if changed:
+        static_analysis["tier_counts"] = {
+            tier: sum(_finding_tier(finding) == tier for finding in findings if isinstance(finding, dict))
+            for tier in ("HIGH", "MEDIUM", "INFO")
+        }
+
+
 def check_static_analysis(
     repo_path: Path,
     run_bearer: bool = False,
