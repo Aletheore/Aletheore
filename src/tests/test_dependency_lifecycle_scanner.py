@@ -4,6 +4,16 @@ from unittest.mock import patch
 from aletheore.static_analysis import dependency_lifecycle_scanner as scanner
 
 
+def test_json_refuses_non_allowlisted_registry_urls(monkeypatch):
+    def unexpected_open(*_args, **_kwargs):
+        raise AssertionError("non-HTTPS/untrusted URL reached urlopen")
+
+    monkeypatch.setattr(scanner.urllib.request, "urlopen", unexpected_open)
+    assert scanner._json("file:///etc/passwd") is None
+    assert scanner._json("https://example.invalid/package") is None
+    assert scanner._json("https://user:secret@pypi.org/package") is None
+
+
 def _status(latest, **extra):
     return {
         "latest_release": latest,

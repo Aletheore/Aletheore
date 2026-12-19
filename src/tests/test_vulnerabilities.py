@@ -469,6 +469,18 @@ def test_parse_maven_pins_reads_direct_dependencies(tmp_path):
     assert not any(p[0] == "com.example:interpolated" for p in pins)
 
 
+def test_parse_maven_pom_rejects_xml_entities(tmp_path):
+    from aletheore.vulnerabilities import _parse_maven_pom
+
+    pom = tmp_path / "pom.xml"
+    pom.write_text(
+        '<!DOCTYPE project [<!ENTITY xxe SYSTEM "file:///etc/passwd">]>'
+        "<project><dependencies>&xxe;</dependencies></project>",
+        encoding="utf-8",
+    )
+    assert _parse_maven_pom(pom, set()) == []
+
+
 def test_parse_maven_pins_reads_dependencies_from_a_pom_with_no_declared_namespace(tmp_path):
     # Real bug found via audit: every lookup in _parse_maven_pom was
     # namespace-prefixed against "http://maven.apache.org/POM/4.0.0", but
@@ -845,13 +857,13 @@ def test_parse_pip_pins_reads_poetry_dependencies(tmp_path):
         ("Pipfile.lock", '{"default":{"direct-pkg":{"version":"==1.0"}},"develop":{"transitive-pkg":{"version":"==2.0"}}}'),
     ],
 )
-def test_parse_pip_pins_prefers_python_lock_and_includes_transitives(tmp_path, filename, contents):
-    from aletheore.vulnerabilities import _parse_pip_pins
+def test_parse_python_pins_prefers_lock_and_includes_transitives(tmp_path, filename, contents):
+    from aletheore.vulnerabilities import _parse_python_pins
 
     (tmp_path / "requirements.txt").write_text("direct-pkg>=0.1\n")
     (tmp_path / filename).write_text(contents)
 
-    pins = _parse_pip_pins(tmp_path)
+    pins = _parse_python_pins(tmp_path)
 
     assert ("direct-pkg", "1.0", "PyPI") in pins
     assert ("transitive-pkg", "2.0", "PyPI") in pins

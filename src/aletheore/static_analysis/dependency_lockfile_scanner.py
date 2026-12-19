@@ -450,9 +450,12 @@ def _public_registry_exists(ecosystem: str, name: str, cache_bucket: int) -> boo
         url = f"https://registry.npmjs.org/{encoded}"
     else:
         url = f"https://pypi.org/pypi/{urllib.parse.quote(name, safe='')}/json"
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme != "https" or parsed.hostname not in {"registry.npmjs.org", "pypi.org"}:
+        return None
     request = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "Aletheore-SCA"})
     try:
-        with urllib.request.urlopen(
+        with urllib.request.urlopen(  # nosec B310 - generated URL is restricted to HTTPS npm/PyPI hosts
             request,
             timeout=_PUBLIC_REGISTRY_TIMEOUT_SECONDS,
             context=_PUBLIC_REGISTRY_SSL_CONTEXT,

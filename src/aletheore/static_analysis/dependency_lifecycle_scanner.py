@@ -24,6 +24,11 @@ _MAX_RESPONSE_BYTES = 1024 * 1024
 _REQUEST_TIMEOUT_SECONDS = 3
 _TOTAL_LOOKUP_SECONDS = 12
 _MAX_WORKERS = 8
+_ALLOWED_REGISTRY_HOSTS = {
+    "registry.npmjs.org", "pypi.org", "proxy.golang.org", "crates.io",
+    "rubygems.org", "packagist.org", "api.nuget.org", "search.maven.org",
+    "api.github.com",
+}
 _STALE_AFTER = timedelta(days=3 * 365)
 _CACHE_BUCKET_SECONDS = 900
 _SSL_CONTEXT = ssl.create_default_context(cafile=certifi.where())
@@ -54,11 +59,25 @@ def _date(value: object) -> datetime | None:
 
 
 def _json(url: str, *, accept: str = "application/json") -> dict | list | None:
+    try:
+        parsed = urllib.parse.urlsplit(url)
+        if (
+            parsed.scheme != "https"
+            or parsed.hostname not in _ALLOWED_REGISTRY_HOSTS
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.port is not None
+        ):
+            return None
+    except ValueError:
+        return None
     request = urllib.request.Request(
         url,
         headers={"Accept": accept, "User-Agent": "Aletheore-dependency-lifecycle"},
     )
-    with urllib.request.urlopen(request, timeout=_REQUEST_TIMEOUT_SECONDS, context=_SSL_CONTEXT) as response:
+    with urllib.request.urlopen(  # nosec B310 - URL is restricted to an allowlisted HTTPS registry host
+        request, timeout=_REQUEST_TIMEOUT_SECONDS, context=_SSL_CONTEXT
+    ) as response:
         raw = response.read(_MAX_RESPONSE_BYTES + 1)
     if len(raw) > _MAX_RESPONSE_BYTES:
         return None

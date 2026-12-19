@@ -140,7 +140,7 @@ def check_prowler_iac(repo_path: Path, timeout: int | None = None) -> dict:
             "--output-filename", "aletheore-prowler-iac", "--no-banner",
         ]
         try:
-            result = subprocess.run(
+            result = subprocess.run(  # nosec B603 - fixed subcommand and argv list, shell=False
                 command_argv(*command, cwd=output_dir), capture_output=True, text=True,
                 encoding="utf-8", errors="replace", timeout=resolved_timeout + 10,
                 cwd=output_dir,

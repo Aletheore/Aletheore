@@ -6,7 +6,7 @@ import re
 import shutil
 import sqlite3
 import stat
-import subprocess
+import subprocess  # nosec B404 - invokes the located Semgrep CLI with shell=False
 import time
 from pathlib import Path
 
@@ -136,7 +136,7 @@ def _cache_candidate_files(repo_path: Path) -> list[tuple[Path, str]]:
 def _semgrep_cache_version(binary: str, repo_path: Path) -> str | None:
     """Hash all local inputs that can change custom-rule results or target selection."""
     try:
-        version_result = subprocess.run(
+        version_result = subprocess.run(  # nosec B603 - located executable and fixed version argument
             command_argv(binary, "--version"), capture_output=True, text=True,
             encoding="utf-8", errors="replace", timeout=5,
         )

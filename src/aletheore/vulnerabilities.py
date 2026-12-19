@@ -8,7 +8,7 @@ import urllib.error
 import urllib.request
 from concurrent.futures import TimeoutError as FutureTimeoutError
 from pathlib import Path
-from xml.etree import ElementTree
+from aletheore import safe_xml as ElementTree
 
 import yaml
 from tree_sitter import Node
@@ -127,6 +127,22 @@ def _parse_pep508_dependency(dependency: str) -> tuple[str, str, str] | None:
     return (name, version, "PyPI")
 
 
+def _parse_requirements_lock_pins(path: Path) -> list[tuple[str, str, str]]:
+    pins = _DependencyPins()
+    seen = set()
+    for index, line in enumerate(_read_manifest_text(path).splitlines()):
+        if index >= _MAX_LOCKFILE_PACKAGES:
+            pins.truncation_reason = f"{path.name} package count limit exceeded"
+            break
+        match = re.match(r"^\s*([A-Za-z0-9_.-]+)(?:\[[^]]+\])?\s*==\s*([0-9][^\s;#]*)", line)
+        if match:
+            pin = (match.group(1).lower().replace("_", "-"), match.group(2), "PyPI")
+            if pin not in seen:
+                seen.add(pin)
+                pins.append(pin)
+    return pins
+
+
 def _parse_pip_lock_pins(repo_path: Path) -> list[tuple[str, str, str]] | None:
     """Return the resolved Python package tree from a supported lockfile.
 
@@ -191,18 +207,7 @@ def _parse_pip_lock_pins(repo_path: Path) -> list[tuple[str, str, str]] | None:
 
     path = repo_path / "requirements.lock"
     if path.is_file():
-        pins = _DependencyPins()
-        seen = set()
-        for index, line in enumerate(_read_manifest_text(path).splitlines()):
-            if index >= _MAX_LOCKFILE_PACKAGES:
-                pins.truncation_reason = "requirements.lock package count limit exceeded"
-                break
-            match = re.match(r"^\s*([A-Za-z0-9_.-]+)(?:\[[^]]+\])?\s*==\s*([0-9][^\s;#]*)", line)
-            if match:
-                pin = (match.group(1).lower().replace("_", "-"), match.group(2), "PyPI")
-                if pin not in seen:
-                    seen.add(pin)
-                    pins.append(pin)
+        pins = _parse_requirements_lock_pins(path)
         if pins:
             return pins
     return None
@@ -223,9 +228,6 @@ def _parse_python_dependency_value(name: str, value: object) -> tuple[str, str, 
 
 
 def _parse_pip_pins(repo_path: Path) -> list[tuple[str, str, str]]:
-    locked = _parse_pip_lock_pins(repo_path)
-    if locked:
-        return locked
     requirements = repo_path / "requirements.txt"
     pins = []
     if requirements.exists():
@@ -363,10 +365,10 @@ def _is_pypi_lock_source(source) -> bool:
 
 
 def _parse_python_lock_pins(lock_file: Path) -> list[tuple[str, str, str]]:
-    # poetry.lock and uv.lock are both TOML with repeated [[package]] tables.
+    # Poetry, uv, and PDM use TOML with repeated [[package]] tables.
     try:
-        data = tomllib.loads(lock_file.read_text(encoding="utf-8", errors="ignore"))
-    except tomllib.TOMLDecodeError:
+        data = tomllib.loads(_read_manifest_text(lock_file))
+    except (tomllib.TOMLDecodeError, RecursionError):
         return []
     packages = data.get("package", [])
     if not isinstance(packages, list):
@@ -468,6 +470,7 @@ def _parse_python_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     for lock_name, parse in (
         ("poetry.lock", _parse_python_lock_pins),
         ("uv.lock", _parse_python_lock_pins),
+        ("pdm.lock", _parse_python_lock_pins),
         ("Pipfile.lock", _parse_pipfile_lock_pins),
     ):
         lock_file = repo_path / lock_name
@@ -475,6 +478,11 @@ def _parse_python_pins(repo_path: Path) -> list[tuple[str, str, str]]:
             pins = parse(lock_file)
             if pins:
                 return pins
+    requirements_lock = repo_path / "requirements.lock"
+    if requirements_lock.is_file():
+        pins = _parse_requirements_lock_pins(requirements_lock)
+        if pins:
+            return pins
     return _parse_pip_pins(repo_path)
 
 

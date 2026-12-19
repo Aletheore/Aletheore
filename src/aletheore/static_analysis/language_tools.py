@@ -12,7 +12,7 @@ import json
 import os
 import re
 import shutil
-import subprocess
+import subprocess  # nosec B404 - only invokes explicitly located language checkers with shell=False
 import tempfile
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -392,7 +392,7 @@ def check_language_tools(repo_path: Path) -> dict:
                 environment = dict(os.environ)
                 environment.update(extra_env)
                 try:
-                    result = subprocess.run(
+                    result = subprocess.run(  # nosec B603 - PATH-resolved tool; argv list, shell=False
                         command_argv(*argv, cwd=run_cwd),
                         cwd=run_cwd,
                         env=environment,

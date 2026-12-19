@@ -1,6 +1,6 @@
 import os
 import re
-import subprocess
+import subprocess  # nosec B404 - only invokes fixed git commands with shell=False
 from datetime import datetime, timezone
 from pathlib import Path
 

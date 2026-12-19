@@ -1087,3 +1087,41 @@ warnings because the optional pytest-timeout plugin is not installed.
 - Added local detection for Infisical service tokens in the documented `st.<id>.<secret>` form, verified against Infisical's token creation implementation. Synthetic tests cover complete tokens in assignments and URLs, truncated/malformed IDs, partial secrets, suffix boundaries, and preview redaction; 15 provider-token tests pass. The scanner never authenticates to Infisical or retrieves secret values.
 - Fixed manifest discovery to include the Swift `Package.swift`, Pipenv `Pipfile`, Dart `pubspec.yaml`, Elixir `mix.exs`, and CocoaPods `Podfile` project files. Their existing missing-lockfile checks are now reachable; the complete dependency-lockfile suite and explicit manifest-discovery regressions pass (46 tests).
 - The first merged validation exposed import/signature regressions caused by overlapping edits in `detect.py` and `static_analysis/__init__.py`; these are restored. The 20-rule fixture-index gap and older verbose CWE metadata were also corrected and validated before the integrated merge was pushed to the PR branch.
+
+### CI and security follow-up (2026-12-20)
+
+The continued PR validation uncovered several regressions that are now fixed:
+`query` imports its bounded source reader and defines its 2 MiB read cap;
+evidence owner resolution imports its bounded text reader and applies a 512 KiB
+CODEOWNERS cap; the CLI doctor lists Prowler; and the network-plan helper safely
+extracts only the hostname from a configured SonarQube URL. Focused coverage for
+query, CLI doctor/docs, HTTP client-call analysis, schema indexes, and network
+planning passes (**423 tests** across the first two runs). A third focused run
+covering vulnerability parsing, dependency scanners, language tools, Prowler,
+and Semgrep passes **230 tests**. Ruff passes on the new schema/network changes;
+the additional scanner changes pass Ruff with the repository's pre-existing
+`F841` in `language_tools.py` ignored. The local pytest install lacks the
+optional timeout plugin and emits two existing unknown-config warnings.
+
+CodeQL's regex warning on Django filter fields is addressed with a lookup-part
+expression that disallows ambiguous underscore runs; a 20,000-underscore
+regression input and nested lookup positive control exercise it. The network
+disclosure assertion now compares the exact API hostname rather than a
+substring. `graphql-core`'s allowed range now starts at 3.2.12, which contains
+the fix for GHSA-vj8h-fx38-h3vc. At the time of this update, the PR matrix was
+still running. CodeQL reported a neutral status because five configurations
+present on master were not found for this PR, and Vercel reported a deployment
+rate limit.
+
+The next deterministic-scan report also prompted replacing the remaining
+standard-library XML manifest parser with the repository's DTD/entity-rejecting
+`safe_xml` wrapper. Lifecycle and lockfile registry requests now reject any
+non-HTTPS URL, unexpected hostname, credentials, or explicit port before
+opening a connection. Bandit completes with no findings on the reviewed files
+after documenting the shell-free, fixed-argv scanner invocations. Python
+lockfile parsing now covers PDM and `requirements.lock` in the resolved
+vulnerability scan while the direct-dependency parser remains manifest-only;
+positive, malformed/private-source, and safe fallback cases are covered by
+the passing dependency tests. The external check still reported Semgrep
+disabled by its environment and gosec returning no JSON, so its scan was
+incomplete independently of these fixes.
