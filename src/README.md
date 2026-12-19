@@ -894,8 +894,10 @@ It scans mapped routes, optionally crawls same-origin GET pages, and saves the r
 The default crawler parses returned HTML without executing scripts. For a JavaScript-rendered app,
 install the optional browser extra and Chromium, then pass `--crawl --render-javascript`. The
 browser intercepts requests and allows only same-origin GET/HEAD/OPTIONS paths beneath the supplied
-base path; it blocks external resources and all other methods. Page scripts still execute, so use an
-authorized test instance. External CDN assets will not load during this mode.
+base path; it blocks external resources and all other methods. It also caps intercepted browser
+requests at 2,000 per scan, aborts excess requests, and marks the crawl as truncated in its report.
+Page scripts still execute, so use an authorized test instance. External CDN assets will not load
+during this mode.
 
 ```bash
 pip install 'aletheore[dast-browser]'
