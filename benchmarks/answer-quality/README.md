@@ -271,7 +271,7 @@ Same 300 questions, same packs, answered by `gpt-6-luna` instead of the free lig
 | lightning, facts (anchor) | 0.469 | 0.61 | 40% | 2.64 |
 
 - The lightning facts row reproduces round 2 (0.466 coverage, 40% wrong), so this judging pass did not drift against the earlier one.
-- A larger model does not raise coverage much (0.469 to 0.488); it removes the false claims (40% to 5%). The false-claim gate of 10% is met by facts alone, in 10 of 12 sets. The exceptions are FastAPI (39%) and C++ and Express/React at 5% to 8%. The verify pass adds nothing for this model (coverage down 0.016, wrong claims the same).
+- A larger model does not raise coverage much (0.469 to 0.488); it removes the false claims (40% to 5%). The false-claim gate of 10% is met by facts alone, in 11 of 12 sets. The exception is FastAPI (39%, 28% with verify). The verify pass adds nothing for this model (coverage down 0.016, wrong claims the same).
 - The evidence-only arm is nearly empty for the big model too (0.116), so the facts gain over evidence is +0.37.
 - Kinds: behavior 0.50 (gate 0.55, missed), data 0.44 (gate 0.50, missed), route 0.53, impact 0.58, navigation 0.43, cross 0.34.
 - Weakest sets: C 0.25, Swift 0.41, Express/React 0.43, C++ 0.46. Strongest: Spring 0.67, FastAPI 0.65, Go 0.60.
