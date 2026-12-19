@@ -5,6 +5,9 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Added: function facts. Every scan now records, for each function in 12 languages (Python, TypeScript/JavaScript, Java, Kotlin, C#, Go, Rust, PHP, Ruby, Swift, C, C++), the calls it makes in source order (resolved to their definitions where the call graph knows them), the guards that make it stop early and what they do, what it returns and raises with HTTP statuses (named constants such as `HTTP_404_NOT_FOUND` folded to numbers), and the `self`/`this` fields it reads and writes. It also records types with their fields, defaults and constraints, and the literal constants in a file. No model is involved. `aletheore facts <file or function>` prints them, `aletheore_explain` returns the card, and open-ended questions to `aletheore_ask` get a facts pack when the router has no rule for them. A card says what it leaves out (`…(N more calls not shown)`, unresolved calls, partial parses). The pass adds about 6% to a scan of 824 Python files with the worker pool `aletheore scan` uses, 16% in one process; `ALETHEORE_NO_FUNCTION_FACTS=1` turns it off. See `docs/function-facts.md`.
+- Added: `benchmarks/answer-quality/`, a harness that measures how well a model answers questions about a repository from different evidence packs, with 64 questions (56 with verified gold facts) and a model-free pack-recall screen. On that screen the facts pack holds as much of the gold answer as raw source at the same size (0.78 each, against 0.61 for the scan evidence alone). Judged answer quality has not been measured yet.
+
 ## 0.18.1 - 2026-12-18
 
 - Added: a static analysis rule for Go request data converted to `template.HTML`, `template.JS` or `template.HTMLAttr`, which turns off `html/template` escaping (`go-template-html-request`).
