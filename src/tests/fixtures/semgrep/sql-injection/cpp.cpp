@@ -7,6 +7,11 @@ sqlite3_prepare_v2(db, argv[1], -1, &statement, nullptr);
 // ok: sql-injection-cpp-hint
 sqlite3_prepare_v2(db, "SELECT * FROM accounts WHERE name = ?", -1, &statement, nullptr);
 sqlite3_bind_text(statement, 1, argv[1], -1, SQLITE_TRANSIENT);
+std::string query = std::string("SELECT * FROM accounts WHERE name = '") + argv[1] + "'";
+// ruleid-next-line: sql-injection-cpp-hint
+PQexec(connection, query.c_str());
+// ok: sql-injection-cpp-hint
+PQexecParams(connection, "SELECT * FROM accounts WHERE name = $1", 1, nullptr, argv, nullptr, nullptr, 0);
 // ruleid-next-line: sql-injection-cpp-hint
 mysql_real_query(connection, std::getenv("ACCOUNT_QUERY"), query_length);
 const char *name = argv[1];

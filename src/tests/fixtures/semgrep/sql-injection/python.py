@@ -15,3 +15,6 @@ script = "SELECT * FROM users WHERE name = '" + request.args.get("name") + "'"
 db.executescript(script)
 # ok: sql-injection-python-hint
 db.executescript("SELECT * FROM users WHERE name = ?")
+query = "SELECT * FROM accounts WHERE name = '" + request.GET.get("name") + "'"
+# ruleid-next-line: sql-injection-python-hint
+session.execute(query)

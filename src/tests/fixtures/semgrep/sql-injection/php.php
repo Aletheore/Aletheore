@@ -7,3 +7,6 @@ $name = $_POST["name"];
 $sql = "SELECT * FROM accounts WHERE name = '" . $name . "'";
 // ruleid-next-line: sql-injection-php-hint
 $db->exec($sql);
+$rawQuery = "SELECT * FROM accounts WHERE name = '" . $_REQUEST["name"] . "'";
+// ruleid-next-line: sql-injection-php-hint
+$pdo->query($rawQuery);

@@ -6,3 +6,6 @@ const name = req.params.name;
 const sql = `SELECT * FROM accounts WHERE name = '${name}'`;
 // ruleid-next-line: sql-injection-typescript-hint
 db.query(sql);
+const rawQuery = `SELECT * FROM accounts WHERE name = '${req.body.name}'`;
+// ruleid-next-line: sql-injection-typescript-hint
+sequelize.query(rawQuery);

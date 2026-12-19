@@ -6,3 +6,6 @@ val name = request.getParameter("name")
 val sql = "SELECT * FROM accounts WHERE name = '$name'"
 // ruleid-next-line: sql-injection-kotlin-hint
 statement.execute(sql)
+val headerQuery = "SELECT * FROM accounts WHERE name = '" + request.getHeader("X-Account") + "'"
+// ruleid-next-line: sql-injection-kotlin-hint
+connection.prepareStatement(headerQuery)

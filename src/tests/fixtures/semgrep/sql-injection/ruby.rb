@@ -6,3 +6,6 @@ name = params[:name]
 query = "SELECT * FROM accounts WHERE name = '#{name}'"
 # ruleid-next-line: sql-injection-ruby-hint
 db.find_by_sql(query)
+query = "SELECT * FROM accounts WHERE name = '#{params[:name]}'"
+# ruleid-next-line: sql-injection-ruby-hint
+ActiveRecord::Base.connection.execute(query)
