@@ -69,6 +69,23 @@ def test_composite_index_covers_ordered_column_after_equality_prefix(tmp_path):
     assert check_schema_indexes(tmp_path)["findings"] == []
 
 
+def test_group_by_uses_matching_composite_index_prefix(tmp_path):
+    (tmp_path / "schema.sql").write_text(
+        "CREATE TABLE events (tenant_id BIGINT, state TEXT, region TEXT);\n"
+        "CREATE INDEX events_tenant_state ON events (tenant_id, state);\n"
+    )
+    (tmp_path / "query.sql").write_text(
+        "SELECT tenant_id, state FROM events GROUP BY tenant_id, state;\n"
+        "SELECT state FROM events GROUP BY state;\n"
+        "SELECT state FROM events WHERE tenant_id = 7 GROUP BY state;\n"
+    )
+
+    findings = check_schema_indexes(tmp_path)["findings"]
+
+    assert [(finding["line"], "events.state" in finding["message"])
+            for finding in findings] == [(2, True)]
+
+
 def test_resolves_schema_qualified_and_quoted_table_and_index_names(tmp_path):
     migrations = tmp_path / "migrations"
     migrations.mkdir()

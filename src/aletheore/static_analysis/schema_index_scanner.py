@@ -37,6 +37,10 @@ _QUERY = re.compile(rf"\bSELECT\b[\s\S]{{0,1200}}?\bFROM\s+({_QUALIFIED_IDENT})(
 _JOIN_REFERENCE = re.compile(rf"\bJOIN\s+({_QUALIFIED_IDENT})(?:\s+(?:AS\s+)?((?!(?:ON|USING|WHERE|ORDER|GROUP|LIMIT|JOIN|LEFT|RIGHT|INNER|OUTER|CROSS)\b){_IDENT}))?", re.I)
 _STRING_LITERAL = re.compile(r'"""[\s\S]*?"""|\'\'\'[\s\S]*?\'\'\'|`[^`]*`|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\\n])*\'')
 _PREDICATE = re.compile(r"\bWHERE\b([\s\S]*?)(?=\b(?:GROUP\s+BY|ORDER\s+BY|LIMIT|OFFSET|RETURNING|UNION|JOIN|LEFT\s+JOIN|RIGHT\s+JOIN)\b|;|$)", re.I)
+_GROUP_BY = re.compile(
+    r"\bGROUP\s+BY\s+([\s\S]*?)(?=\b(?:HAVING|ORDER\s+BY|LIMIT|OFFSET|RETURNING|UNION)\b|;|$)",
+    re.I,
+)
 _ORDER_BY = re.compile(r"\bORDER\s+BY\s+([^;\n]*)", re.I)
 _COLUMN = re.compile(
     rf"(?<!\w)(?:(?P<qual>{_QUALIFIED_IDENT})\s*\.\s*)?(?P<col>{_IDENT})\s*"
@@ -56,6 +60,7 @@ _FUNCTION_PREDICATE = re.compile(
     r"\bBETWEEN\b|\bIN\s*\(|\bIS\b)",
     re.I,
 )
+_GROUP_COLUMN = re.compile(rf"\s*(?:(?P<qual>{_IDENT})\s*\.\s*)?(?P<col>{_IDENT})\s*\Z", re.I)
 _DJANGO_QUERY = re.compile(
     r"\b(?P<model>[A-Z]\w*)\s*\.\s*objects"
     r"(?P<chain>(?:\s*\.\s*(?:filter|exclude|order_by)\s*\([^)]{0,2048}\)){1,8})",
@@ -379,12 +384,22 @@ def _index_covers_column(
     aliases: dict[str, str],
     table: str,
     query_alias: str | None,
+    group_by_columns: list[str] | None = None,
 ) -> bool:
     columns, predicate = definition
     key = expression_key if expression_key is not None else column
     if key not in columns:
         return False
-    if not all(prefix in equalities for prefix in columns[:columns.index(key)]):
+    position = columns.index(key)
+    equality_prefix = all(prefix in equalities for prefix in columns[:position])
+    grouping_prefix = (
+        expression_key is None
+        and group_by_columns is not None
+        and column in group_by_columns
+        and group_by_columns.index(column) == position
+        and tuple(group_by_columns[:position + 1]) == columns[:position + 1]
+    )
+    if not (equality_prefix or grouping_prefix):
         return False
     return _partial_index_applies(predicate, query_conditions, aliases, table, query_alias)
 
@@ -632,6 +647,7 @@ def check_schema_indexes(repo_path: Path) -> dict:
               tail = match.group(3)
               candidates: list[tuple[str, str | None, bool, str | None]] = []
               query_conditions = [clause.group(1) for clause in _PREDICATE.finditer(tail)]
+              group_by_by_table: dict[str, list[str]] = {}
               for clause in _PREDICATE.finditer(tail):
                   for col in _COLUMN.finditer(clause.group(1)):
                       qualifier = _identifier(col.group("qual")) if col.group("qual") else None
@@ -644,6 +660,17 @@ def check_schema_indexes(repo_path: Path) -> dict:
                           expression.group("op") == "=",
                           _function_index_key(expression.group("function"), expression.group("column")),
                       ))
+              for group in _GROUP_BY.finditer(tail):
+                  for part in group.group(1).split(","):
+                      group_column = _GROUP_COLUMN.fullmatch(part)
+                      if group_column is None:
+                          continue
+                      qualifier = _identifier(group_column.group("qual")) if group_column.group("qual") else None
+                      column = _identifier(group_column.group("col"))
+                      candidates.append((column, qualifier, False, None))
+                      candidate_table = aliases.get(qualifier) if qualifier is not None else table
+                      if candidate_table in catalog:
+                          group_by_by_table.setdefault(candidate_table, []).append(column)
               for order in _ORDER_BY.finditer(tail):
                   for part in order.group(1).split(","):
                       match_column = re.match(rf"\s*(?:(?P<qual>{_IDENT})\.)?(?P<col>{_IDENT})", part)
@@ -664,7 +691,15 @@ def check_schema_indexes(repo_path: Path) -> dict:
                   equalities = equalities_by_table.get(candidate_table, set())
                   if any(
                       _index_covers_column(
-                          index, column, expression_key, equalities, query_conditions, aliases, candidate_table, qualifier
+                          index,
+                          column,
+                          expression_key,
+                          equalities,
+                          query_conditions,
+                          aliases,
+                          candidate_table,
+                          qualifier,
+                          group_by_by_table.get(candidate_table),
                       )
                       for index in catalog[candidate_table]
                   ):
