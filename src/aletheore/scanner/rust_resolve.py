@@ -19,6 +19,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from aletheore import tree_walk
+from aletheore.safe_io import read_text_lenient
 
 
 _SKIP_DIRS = {"target", ".git", "node_modules", ".aletheore", "vendor", "__pycache__"}

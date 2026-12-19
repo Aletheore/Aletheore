@@ -26,7 +26,7 @@ import tree_sitter_typescript as tstypescript
 from tree_sitter import Language, Node, Parser, Tree
 
 from aletheore import tree_walk
-from aletheore.safe_io import read_text_lenient
+from aletheore.safe_io import read_bytes_or_none, read_text_lenient
 from aletheore.repo_config import is_ignored
 from aletheore.scanner.csharp_receivers import ReceiverTypes, definitely_not, normalize_type
 from aletheore.scanner.kotlin_members import MemberResolver, collect_classes, member_files
