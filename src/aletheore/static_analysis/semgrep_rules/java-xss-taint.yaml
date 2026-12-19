@@ -20,11 +20,22 @@ rules:
     pattern-sinks:
       - pattern-either:
           - pattern: $RESPONSE.getWriter().write($DATA)
+          - pattern: $RESPONSE.getWriter().write($DATA, ...)
           - pattern: $RESPONSE.getWriter().print($DATA)
+          - pattern: $RESPONSE.getWriter().println($DATA)
+          - pattern: $RESPONSE.getWriter().append($DATA)
+          - pattern: $RESPONSE.getWriter().printf(..., $DATA, ...)
+          - pattern: $RESPONSE.getWriter().format(..., $DATA, ...)
           - pattern: $WRITER.write($DATA)
+          - pattern: $WRITER.write($DATA, ...)
           - pattern: $WRITER.print($DATA)
+          - pattern: $WRITER.println($DATA)
+          - pattern: $WRITER.append($DATA)
+          - pattern: $WRITER.printf(..., $DATA, ...)
+          - pattern: $WRITER.format(..., $DATA, ...)
     pattern-sanitizers:
       - pattern-either:
           - pattern: org.owasp.encoder.Encode.forHtml(...)
           - pattern: org.springframework.web.util.HtmlUtils.htmlEscape(...)
           - pattern: org.apache.commons.text.StringEscapeUtils.escapeHtml4(...)
+          - pattern: org.owasp.esapi.ESAPI.encoder().encodeForHTML(...)
