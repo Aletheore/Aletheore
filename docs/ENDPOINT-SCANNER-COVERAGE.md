@@ -13,6 +13,16 @@ I reran the Express and Flask apps from `~/dev/aletheore-benchmarks-work/endpoin
 
 The benchmark truth labels routes, not auth, status codes, or payload types. The Express fixture's source declares `express.json()` as the shared middleware; the scanner carried that declaration to 19/19 routes (100% source-declaration precision). Neither app produced auth, status, request-type, or response-type claims, so precision for those fields is undefined on this benchmark, not 100%.
 
+| Metadata field | Predictions | Source-supported predictions | Precision |
+|---|---:|---:|---:|
+| Auth | 0 | 0 | Not measurable (no predictions) |
+| Middleware | 19 | 19 | 100% |
+| Status codes | 0 | 0 | Not measurable (no predictions) |
+| Request type | 0 | 0 | Not measurable (no predictions) |
+| Response type | 0 | 0 | Not measurable (no predictions) |
+
+The benchmark source also contains no route-level auth enforcement, explicit response status, or typed request/response declarations. Those facts make omitted fields consistent with these two fixtures, but do not establish the scanner's precision on protected or typed routes.
+
 ## 46-repository RealWorld corpus
 
 The local corpus at `~/dev/endpoint-realworld-corpus` contains 46 repositories. A fresh `map_api_endpoints` pass completed on all 46 without scan exceptions and returned 1,276 candidates. Filled field counts are 126 auth, 144 middleware, 94 status-code lists (159 individual codes), 336 request types, and 249 response types.
