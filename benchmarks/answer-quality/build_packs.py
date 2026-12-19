@@ -21,7 +21,7 @@ STOP = set("""a an the of to in on for and or is are was were be by with from at
 how does do did if when where whose then than into out up down over under about any all each both other such only own same so
 too very can will just should could would may might must not no nor via per use used uses using file files function functions
 method methods class classes code repo repository""".split())
-ARMS = ("floor", "evidence", "source", "digest", "facts")
+ARMS = ("floor", "evidence", "source", "digest", "facts", "repowise")
 
 
 def toks(text: str) -> set[str]:
@@ -154,6 +154,12 @@ def build(question: dict | str, arm: str, work: Path, question_text: str | None 
         from aletheore.function_facts.render import render_pack
 
         parts.append("FUNCTION FACTS:\n" + render_pack(text, root, budget_tokens=3000))
+    elif arm == "repowise":
+        import repowise_pages as rp
+
+        if not rp.available(repo):
+            raise SystemExit(f"no saved Repowise index for {repo}")
+        parts.append("REPOWISE WIKI PAGES:\n" + rp.pages(repo, text))
     return "\n\n".join(parts)
 
 

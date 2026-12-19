@@ -276,3 +276,15 @@ Same 300 questions, same packs, answered by `gpt-6-luna` instead of the free lig
 - Kinds: behavior 0.50 (gate 0.55, missed), data 0.44 (gate 0.50, missed), route 0.53, impact 0.58, navigation 0.43, cross 0.34.
 - Weakest sets: C 0.25, Swift 0.41, Express/React 0.43, C++ 0.46. Strongest: Spring 0.67, FastAPI 0.65, Go 0.60.
 - Caveats are unchanged: one run, a model judge, packs tuned on these questions, one author per question set.
+
+### Round 3b: Repowise on C and C++ (jq, fmt)
+
+Only two of the twelve repositories had a saved Repowise run (`~/.aletheore-bench/multi-rw-jq` and `multi-rw-fmt`, built 2026-08 with deepseek-v4-flash; the files are identical to the corpus checkouts by hash). Arm `repowise` = the same evidence pack plus the Repowise wiki pages ranked for the question by the index's own BM25 table, at the same 3000-token budget as the facts arm (`repowise_pages.py`). Repowise's vector search and `get_answer` were not used (they need an embedder or an LLM at query time), so this is its pages with plain keyword retrieval, not its best retrieval. Answers by `gpt-6-luna`; judged blind in one separate pass of three systems on the 71 C and C++ questions.
+
+| System | Coverage | Answers with a wrong claim | Useful |
+|---|---|---|---|
+| luna, evidence only | 0.025 | 0% | 0.21 |
+| luna, evidence + Repowise pages | 0.182 | 4% | 1.28 |
+| **luna, evidence + function facts** | **0.353** | 4% | 2.08 |
+
+By set (coverage): C 0.013 / 0.243 / 0.251 and C++ 0.035 / 0.131 / 0.436 for evidence / Repowise / facts. On C the two are level; on C++ facts is more than three times Repowise. By kind, Repowise matches facts on data questions (0.275 vs 0.262) and trails on behavior (0.15 vs 0.36). Two sets, one run, one judging pass; not a verdict on Repowise's best configuration.

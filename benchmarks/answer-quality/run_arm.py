@@ -91,6 +91,8 @@ def main() -> None:
     args = ap.parse_args()
 
     qs = bp.load_questions(verified_only=not args.all)
+    if os.environ.get("REPOS"):  # comma-separated repo names, e.g. rw-c,rw-cpp
+        qs = [q for q in qs if q["repo"] in os.environ["REPOS"].split(",")]
     if os.environ.get("SAMPLE"):
         n = int(os.environ["SAMPLE"])
         qs = qs[:: max(1, len(qs) // n)][:n]
