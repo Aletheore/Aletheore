@@ -89,9 +89,12 @@ def check_gosec(repo_path: Path, timeout: int | None = None) -> dict:
             "findings": [],
         }
 
-    # gosec prints a JSON report on every real run. Empty stdout means it died before that (exit 1 is
-    # also its "issues found" code), so parsing it as {} reported a clean scan for a scanner that did not run.
+    # With -quiet, gosec 2.x exits zero without JSON for a clean repository.
+    # Exit 1 with empty output is still an execution failure (finding reports
+    # use JSON even when issues are present).
     if not result.stdout.strip():
+        if result.returncode == 0 and not result.stderr.strip():
+            return {"checked": True, "reason": None, "findings": []}
         return {
             "checked": False,
             "reason": f"gosec exited {result.returncode} without any output: {(result.stderr or '')[-500:]}",

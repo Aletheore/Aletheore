@@ -1122,6 +1122,9 @@ after documenting the shell-free, fixed-argv scanner invocations. Python
 lockfile parsing now covers PDM and `requirements.lock` in the resolved
 vulnerability scan while the direct-dependency parser remains manifest-only;
 positive, malformed/private-source, and safe fallback cases are covered by
-the passing dependency tests. The external check still reported Semgrep
-disabled by its environment and gosec returning no JSON, so its scan was
-incomplete independently of these fixes.
+the passing dependency tests. A clean gosec run with `-quiet` exits zero with
+empty stdout and stderr; the adapter now accepts that specific result as a
+completed clean scan, while crashes and nonzero empty-output exits remain
+errors (9 focused gosec tests pass). The external check still reported Semgrep
+disabled by its environment, so its security-rule result was incomplete
+independently of these repository fixes.
