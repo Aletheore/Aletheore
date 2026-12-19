@@ -42,3 +42,9 @@ async def aiohttp_proxy(request):
 
 # ruleid-next-line: ssrf-python-hint
 await aiohttp.request("GET", request.args.get("url"))
+
+def drf_proxy(request):
+    # ruleid-next-line: ssrf-python-hint
+    requests.get(request.data.get("url"))
+    # ok: ssrf-python-hint
+    requests.get("https://api.example.test/status")

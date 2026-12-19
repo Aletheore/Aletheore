@@ -25,6 +25,10 @@ rules:
           - pattern: request.values[...]
           - pattern: request.json[...]
           - pattern: request.get_json(...)
+          - pattern: request.data.get(...)
+          - pattern: request.data[...]
+          - pattern: $REQ.data.get(...)
+          - pattern: $REQ.data[...]
           - pattern: request.GET.get(...)
           - pattern: request.POST.get(...)
           - pattern: request.GET[...]

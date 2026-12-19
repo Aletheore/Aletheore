@@ -34,3 +34,9 @@ safe_count = int(os.environ["COUNT"])
 safe_command = f"echo {safe_count}"
 # ok: python-command-injection
 os.system(safe_command)
+
+def drf_shell(request):
+    # ruleid-next-line: python-command-injection
+    os.system("echo " + request.data.get("command"))
+    # ok: python-command-injection
+    subprocess.run(["echo", request.data.get("message")], shell=False)

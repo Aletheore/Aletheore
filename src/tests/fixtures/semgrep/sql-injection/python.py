@@ -32,3 +32,10 @@ safe_id = int(request.args.get("id"))
 safe_query = "SELECT * FROM accounts WHERE id = " + str(safe_id)
 # ok: sql-injection-python-hint
 db.execute(safe_query)
+
+def drf_lookup(request):
+    query = "SELECT * FROM accounts WHERE name = '" + request.data.get("name") + "'"
+    # ruleid-next-line: sql-injection-python-hint
+    db.execute(query)
+    # ok: sql-injection-python-hint
+    db.execute("SELECT * FROM accounts WHERE name = ?", (request.data.get("name"),))

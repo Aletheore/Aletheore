@@ -1682,6 +1682,21 @@ def test_high_traffic_rules_keep_the_named_framework_request_sources():
         source_text = yaml.safe_dump(rules[rule_id].get("pattern-sources", []), sort_keys=True)
         assert "request.get_json" in source_text, f"{rule_id} lost Flask JSON source"
 
+    drf_rule_ids = (
+        "sql-injection-python-hint",
+        "python-command-injection",
+        "ssrf-python-hint",
+        "path-traversal-python-hint",
+        "python-xss-taint",
+        "python-nosql-injection",
+        "header-log-injection-python-hint",
+    )
+    for rule_id in drf_rule_ids:
+        source_text = yaml.safe_dump(rules[rule_id].get("pattern-sources", []), sort_keys=True)
+        assert "request.data" in source_text or "$REQ.data" in source_text, (
+            f"{rule_id} lost Django REST Framework request.data source"
+        )
+
     spring_ssrf_sources = yaml.safe_dump(
         rules["ssrf-java-hint"].get("pattern-sources", []), sort_keys=True
     )

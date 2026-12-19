@@ -72,6 +72,10 @@ rules:
           - pattern: $REQ.query_params[...]
           - pattern: $REQ.path_params[...]
           - pattern: request.get_json(...)
+          - pattern: request.data.get(...)
+          - pattern: request.data[...]
+          - pattern: $REQ.data.get(...)
+          - pattern: $REQ.data[...]
           - pattern: input(...)
     pattern-sinks:
       - pattern-either:

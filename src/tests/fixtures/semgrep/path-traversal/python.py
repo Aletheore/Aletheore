@@ -26,3 +26,9 @@ async def fastapi_download(request):
     open(request.path_params["file"])
     # ok: path-traversal-python-hint
     open("/srv/data/report.txt")
+
+def drf_download(request):
+    # ruleid-next-line: path-traversal-python-hint
+    open(request.data.get("path"))
+    # ok: path-traversal-python-hint
+    open("/srv/data/report.txt")

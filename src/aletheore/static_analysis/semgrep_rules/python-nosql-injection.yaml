@@ -16,6 +16,8 @@ rules:
       - pattern-either:
           - pattern: request.json
           - pattern: request.get_json(...)
+          - pattern: request.data
+          - pattern: $REQ.data
     pattern-sinks:
       - pattern-either:
           - pattern: $COLLECTION.find($QUERY)

@@ -16,6 +16,10 @@ rules:
           - pattern: request.args.get(...)
           - pattern: request.form.get(...)
           - pattern: request.headers.get(...)
+          - pattern: request.data.get(...)
+          - pattern: request.data[...]
+          - pattern: $REQ.data.get(...)
+          - pattern: $REQ.data[...]
     pattern-sinks:
       - pattern-either:
           - pattern: $RESPONSE.headers[$KEY] = $VALUE

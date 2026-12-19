@@ -25,6 +25,7 @@ rules:
           - pattern: $REQ.POST[...]
           - pattern: $REQ.query_params[...]
           - pattern: $REQ.data[...]
+          - pattern: $REQ.data.get(...)
     pattern-sinks:
       - pattern-either:
           - pattern: mark_safe($DATA)
