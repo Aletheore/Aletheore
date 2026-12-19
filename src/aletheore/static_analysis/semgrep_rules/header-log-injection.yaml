@@ -52,16 +52,11 @@ rules:
       - pattern-either:
           - pattern: $RES.setHeader($KEY, $VALUE)
           - pattern: $RES.append($KEY, $VALUE)
-          - pattern: $LOGGER.error($VALUE, ...)
-          - pattern: $LOGGER.warn($VALUE, ...)
-          - pattern: $LOGGER.info($VALUE, ...)
-          - pattern: $LOGGER.debug($VALUE, ...)
-          - pattern: $LOGGER.log($VALUE, ...)
-          - pattern: $LOGGER.trace($VALUE, ...)
-          - pattern: $LOGGER.fatal($VALUE, ...)
-          - pattern: $LOGGER.critical($VALUE, ...)
-          - pattern: $LOGGER.exception($VALUE, ...)
-          - pattern: console.$METHOD($VALUE, ...)
+      - patterns:
+          - pattern: $LOGGER.$METHOD($VALUE, ...)
+          - metavariable-regex:
+              metavariable: $METHOD
+              regex: '^(error|warn|info|debug|log|trace|fatal|critical|exception)$'
 
   - id: header-log-injection-typescript-hint
     languages: [typescript]
@@ -92,16 +87,11 @@ rules:
       - pattern-either:
           - pattern: $RES.setHeader($KEY, $VALUE)
           - pattern: $RES.append($KEY, $VALUE)
-          - pattern: $LOGGER.error($VALUE, ...)
-          - pattern: $LOGGER.warn($VALUE, ...)
-          - pattern: $LOGGER.info($VALUE, ...)
-          - pattern: $LOGGER.debug($VALUE, ...)
-          - pattern: $LOGGER.log($VALUE, ...)
-          - pattern: $LOGGER.trace($VALUE, ...)
-          - pattern: $LOGGER.fatal($VALUE, ...)
-          - pattern: $LOGGER.critical($VALUE, ...)
-          - pattern: $LOGGER.exception($VALUE, ...)
-          - pattern: console.$METHOD($VALUE, ...)
+      - patterns:
+          - pattern: $LOGGER.$METHOD($VALUE, ...)
+          - metavariable-regex:
+              metavariable: $METHOD
+              regex: '^(error|warn|info|debug|log|trace|fatal|critical|exception)$'
 
   - id: header-log-injection-go-hint
     languages: [go]
