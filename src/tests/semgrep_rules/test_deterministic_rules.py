@@ -1044,6 +1044,7 @@ CASES = [
     ("unbounded-request-stream-read", "unbounded-stream-read/typescript.ts"),
     ("unbounded-request-stream-read", "unbounded-stream-read/go.go"),
     ("unbounded-request-stream-read", "unbounded-stream-read/java.java"),
+    ("python-unbounded-request-body-read", "unbounded-stream-read/python-request-body.py"),
     ("unbounded-archive-extraction", "decompression-bomb/python.py"),
     ("unbounded-archive-extraction", "decompression-bomb/javascript.js"),
     ("unbounded-archive-extraction", "decompression-bomb/typescript.ts"),
@@ -1684,7 +1685,7 @@ def test_every_rule_has_severity_fix_guidance_and_bug_class_reference():
         for rule_file in RULES.glob("*.yaml")
         for rule in yaml.safe_load(rule_file.read_text(encoding="utf-8")).get("rules", [])
     ]
-    assert len(rules) == 424
+    assert len(rules) == 425
     for rule in rules:
         metadata = rule.get("metadata") or {}
         assert rule.get("severity") in {"ERROR", "WARNING", "INFO"}, rule.get("id")

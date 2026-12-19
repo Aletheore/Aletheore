@@ -10,14 +10,14 @@ Measured from `src/aletheore/static_analysis/semgrep_rules/*.yaml`:
 
 | Measure | Current count |
 | --- | ---: |
-| Rules | 424 |
-| Security category | 222 |
-| Canonical CWE metadata | 368 |
-| Security rules with CWE metadata | 221 of 222 (one documented broad-hint exception) |
+| Rules | 425 |
+| Security category | 223 |
+| Canonical CWE metadata | 369 |
+| Security rules with CWE metadata | 222 of 223 (one documented broad-hint exception) |
 | Taint-mode rules | 118 |
 | Generic-language rules | 98 |
-| Confidence: HIGH / MEDIUM / LOW | 42 / 174 / 208 |
-| Severity: ERROR / WARNING / INFO | 1 / 190 / 233 |
+| Confidence: HIGH / MEDIUM / LOW | 42 / 174 / 209 |
+| Severity: ERROR / WARNING / INFO | 1 / 190 / 234 |
 
 The earlier PR counts (369 rules, 12 CWE-tagged, 84 taint rules) are stale for
 this branch. Most syntax-only rules remain hints; the scanner must not present
@@ -73,9 +73,9 @@ Flask/Django, Express, Spring MVC, Rails and Gin request sources.
 | Finding | Branch evidence | Remaining work |
 | --- | --- | --- |
 | CWE/reporting gaps | Added canonical CWE metadata for hidden agent-instruction content; reclassified the security-adjacent TODO detector as correctness. A catalog test now requires canonical CWE IDs for all concrete security rules. `python-global-home-write` is the only documented exception because it flags a broad review condition without establishing a specific CWE. | Keep tags evidence-based; add a taxonomy mapping only when a rule proves the mapped weakness. |
-| Non-security rules dilute the security count | 222 of 424 rules are security; the rest are useful correctness, performance, supply-chain, portability and reliability checks. Normalized Semgrep findings now retain their rule category, AIR 0.16.0 emits per-category finding counts, and GitHub PR scan comments show category counts separately from confidence tiers. Findings from tools without category metadata are counted as `other`, not guessed as security. The evidence-diff PR comment now includes static-analysis findings, counts new HIGH/MEDIUM/INFO tiers, folds INFO hints by default, and surfaces unexpected scanner skips/timeouts. A shared tier mapper now drives both evidence counts and PR-comment labels, including the severity fallback when confidence metadata is absent; regression coverage verifies critical severity is counted and labeled HIGH consistently. | Keep rule-catalog and observed-finding counts distinct in future release reporting; don't market the full catalog as security rules. |
+| Non-security rules dilute the security count | 223 of 425 rules are security; the rest are useful correctness, performance, supply-chain, portability and reliability checks. Normalized Semgrep findings now retain their rule category, AIR 0.16.0 emits per-category finding counts, and GitHub PR scan comments show category counts separately from confidence tiers. Findings from tools without category metadata are counted as `other`, not guessed as security. The evidence-diff PR comment now includes static-analysis findings, counts new HIGH/MEDIUM/INFO tiers, folds INFO hints by default, and surfaces unexpected scanner skips/timeouts. A shared tier mapper now drives both evidence counts and PR-comment labels, including the severity fallback when confidence metadata is absent; regression coverage verifies critical severity is counted and labeled HIGH consistently. | Keep rule-catalog and observed-finding counts distinct in future release reporting; don't market the full catalog as security rules. |
 | Uneven language depth / cloned hints | The fixture matrix is checked against the live parser-supported languages: C, C++, C#, Go, Java, JavaScript, Kotlin, PHP, Python, Ruby, Rust, Swift and TypeScript. A new catalog guard requires taint-mode rules plus positive fixtures for SQL injection, NoSQL injection, command injection, SSRF, and path traversal in all 13 supported languages; existing controls require safe fixtures for every audited security-rule language. XSS taint now has explicit positive/safe flows for Java servlet responses with OWASP/Spring/Apache encoders, ASP.NET raw HTML with framework HTML encoders, PHP echo/print with `htmlspecialchars`/`htmlentities`, Ktor `ContentType.Text.Html` responses, Actix `text/html` responses with ammonia cleaning, and Vapor `text/html` responses with SwiftSoup, in addition to Go, Ruby, Python, JavaScript, TypeScript, browser, and React cases. C and C++ use a narrow CGI model that requires the same `printf` call to declare `Content-Type: text/html` and write tainted query data; libxml2 entity encoding is modeled as the sanitizer. Ordinary stdout and stream writes are not treated as HTML output. JavaScript/TypeScript command injection models `process.argv` and `process.env`; Python models `os.environ[...]` and `os.getenv(...)`; Java models `System.getenv` and `System.getProperty`; C# models `Environment.GetEnvironmentVariable`; PHP includes `$_ENV`. Go command-injection fixtures cover `os.Getenv` and `exec.CommandContext`. Their positive shell and safe fixed-executable controls pass. A pinned Vue scan returned no findings for the updated Node rule and one unrelated partial-parse warning. Go SSRF fixtures cover `http.NewRequestWithContext` and `http.Client.Get`; the pinned Gin SSRF profile returned zero findings or errors. Python SSRF covers context-scoped `httpx.AsyncClient` and `aiohttp.ClientSession` calls plus `aiohttp.request`; the unsafe flows fire and fixed-URL controls stay quiet, while pinned Django produced no findings/errors/timeouts. | Keep positive and safe fixtures per applicable language; expand language-specific sources, sinks, sanitizers and framework idioms before promoting hint confidence. |
-| Safe behavior and false positives are under-tested | The committed fixture list has 1,287 rule/fixture entries, with 680 explicit `ok` marker lines across 264 rules. A catalog-level test requires a safe control for every language with a positive fixture for each security rule. Three context-only hints are documented exceptions: Terraform state/tfvars by file type, image decoding, and writes to global agent homes. All three are explicitly marked `hint: true`. All rule matches remain hints unless separately validated. | Continue expanding semantic and framework controls, and complete the held-out, manually reviewed real-repository sample. Fixture success is not a precision score. |
+| Safe behavior and false positives are under-tested | The committed fixture list has 1,288 rule/fixture entries, with 684 explicit `ok` marker lines across 261 rules. A catalog-level test requires a safe control for every language with a positive fixture for each security rule. Three context-only hints are documented exceptions: Terraform state/tfvars by file type, image decoding, and writes to global agent homes. All three are explicitly marked `hint: true`. All rule matches remain hints unless separately validated. | Continue expanding semantic and framework controls, and complete the held-out, manually reviewed real-repository sample. Fixture success is not a precision score. |
 | Missing vulnerability names | Current fixtures and rules include NoSQL, LDAP, XPath, JNDI, browser XSS sinks, XML external-entity settings for Python, Java, Kotlin, C#, PHP and Ruby, plus explicit `libxmljs` `noent: true` detection with JavaScript and TypeScript safe controls; C buffer/format-string/unsafe-copy/use-after-free cases, ReDoS, TOCTOU, CSP/session/clickjacking and SAML checks. Rust has a narrow Axum/Actix NoSQL flow for request-extracted `bson::Document` filters and pipelines into MongoDB `find`, `find_one`, `update_one`, `delete_one`, `find_one_and_update`, `find_one_and_delete`, and `aggregate`. Added C/libmongoc `MHD_lookup_connection_value`/`mg_get_http_var` to `bson_new_from_json` and `mongoc_collection_find_with_opts`; C++ Crow request bodies through `bsoncxx::from_json` into MongoDB `find`/`find_one`; and Swift Vapor `BSONDocument` body decoding into MongoSwift `find`/`findOne`. Their static/fixed-key controls remain quiet. Semgrep 1.177.0 reported one unsafe call and no safe-control calls in each language; the full fixture/catalog suite passed (13 tests). | Audit source/sink semantics and framework coverage; names in a catalog do not establish comprehensive detection. |
 | Lockfile formats | `dependency_lockfile_scanner.py` handles `Pipfile.lock`, `pubspec.lock`, `mix.lock` and `Podfile.lock`. Maven `pom.xml` is handled as a dependency manifest by the advisory scanner, not a lockfile. | Retain format-specific regression tests and state this distinction in SCA coverage summaries. |
 | Lock-order aliases | The current scanner resolves local variable aliases and direct helper-parameter mappings, including unambiguous cross-file helpers. Tests cover reversed identities and safe identical orders. | Chained helper summaries and alias resolution across control-flow branches are intentionally not inferred; keep those limits explicit and add cases before extending the analysis. |
@@ -702,11 +702,11 @@ zero errors (down from 85 findings before the SQL-shape refinement). The 29
 remaining hits are still only reviewed on this development snapshot, so this
 is not a precision estimate; both checks remain INFO performance hints. The
 full deterministic Semgrep fixture/catalog suite passed **13 tests** after the
-split. The catalog now contains 424 rules, including 368 with CWE metadata,
+split. The catalog now contains 425 rules, including 369 with CWE metadata,
 98 generic-language rules, 118 taint rules, and confidence counts
-42/174/208 (HIGH/MEDIUM/LOW); severity counts are 1/190/233
-(ERROR/WARNING/INFO). Across the catalog, 1,287 rule/fixture pairs and 680
-explicit `ok` marker lines across 264 rules were counted. Rule-catalog hash:
+42/174/209 (HIGH/MEDIUM/LOW); severity counts are 1/190/234
+(ERROR/WARNING/INFO). Across the catalog, 1,288 rule/fixture pairs and 684
+explicit `ok` marker lines across 261 rules were counted. Rule-catalog hash:
 `0242623d3d5b6d98567dbe85ebd0352e6d11209b0f90b614c2180d2428ec6693`; focused
 scan JSON hash:
 `2814f0dd3fe43d28d4c8ecb2fd09ead5882815764f9262feff417ac272e097f3`.
@@ -738,3 +738,21 @@ control. The complete deterministic Semgrep fixture/catalog suite passed
 **13 tests** on Semgrep 1.177.0. These checks remain LOW-confidence INFO hints:
 they do not prove arguments are externally controlled, and they do not infer
 deadlines from arbitrary context variables or process-wide client setup.
+
+### Bounded request and stream reads (R13)
+
+The R13 rule previously treated any zero-argument `.readLine()` and JavaScript
+`req.body.read()` as unbounded body reads. Those are not reliable signals:
+Node readable streams return the next chunk from `read()` without an argument,
+and ordinary buffered readers may not be connected to an HTTP request. The
+generic rule now limits those patterns to request-owned stream accessors and
+servlet request readers. A Python-specific rule preserves the explicit
+`request.body.read()` / `req.body.read()` case while excluding calls with a
+finite limit. Positive and safe controls now cover Python request streams and
+`get_data`, Go `io.ReadAll` with `LimitReader` and `http.MaxBytesReader`, Java
+servlet readers versus unrelated `BufferedReader`, and Node/TypeScript chunk
+reads versus full-body convenience methods. The focused deterministic fixture
+suite passes (13 tests); it emits two existing warnings because this Python
+environment does not have the pytest-timeout plugin. Fixture coverage is still
+pattern-level evidence, not proof that middleware limits or framework settings
+are effective at runtime.
