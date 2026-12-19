@@ -194,6 +194,7 @@ CASES = [
     ("sql-injection-rust-hint", "sql-injection/rust.rs"),
     ("sql-injection-java-hint", "sql-injection/java.java"),
     ("sql-injection-java-hint", "sql-injection/java-overloaded-sinks.java"),
+    ("sql-injection-java-hint", "sql-injection/java-servlet-cookie-sources.java"),
     ("sql-injection-java-hint", "sql-injection/java-typed-execute.java"),
     ("sql-injection-java-hint", "sql-injection/java-wrapper-control.java"),
     ("sql-injection-kotlin-hint", "sql-injection/kotlin.kt"),

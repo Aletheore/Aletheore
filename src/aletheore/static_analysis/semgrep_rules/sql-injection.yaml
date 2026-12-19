@@ -269,6 +269,32 @@ rules:
           - pattern: $REQ.getParameterValues(...)
           - pattern: $REQ.getParameterMap()
           - pattern: $REQ.getParameterNames()
+      # Cookie values are attacker-controlled, but the array and cookie object
+      # are often stored before getValue() reaches the dynamic query.
+      - patterns:
+          - pattern: $COOKIE.getValue()
+          - pattern-inside: |
+              $RET $FUNC(...) {
+                ...
+                javax.servlet.http.Cookie[] $COOKIES = $REQ.getCookies();
+                ...
+                for (javax.servlet.http.Cookie $COOKIE : $COOKIES) {
+                  ...
+                }
+                ...
+              }
+      - patterns:
+          - pattern: $COOKIE.getValue()
+          - pattern-inside: |
+              $RET $FUNC(...) {
+                ...
+                Cookie[] $COOKIES = $REQ.getCookies();
+                ...
+                for (Cookie $COOKIE : $COOKIES) {
+                  ...
+                }
+                ...
+              }
       # Spring MVC binds attacker-controlled query and path values directly
       # into handler parameters rather than requiring a servlet accessor.
       - patterns:
