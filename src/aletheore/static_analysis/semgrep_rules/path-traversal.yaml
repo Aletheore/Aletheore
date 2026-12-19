@@ -11,6 +11,8 @@ rules:
       fix: "Resolve the candidate path and verify it remains beneath the intended root before any file access."
       references: ["https://cwe.mitre.org/data/definitions/22.html", "https://owasp.org/www-community/attacks/Path_Traversal"]
     message: Request-controlled data may reach a filesystem path; resolve it and enforce containment beneath the intended root.
+    # Do not treat normalize/canonicalize alone as a sanitizer: the resulting
+    # path still needs a containment check against the intended root.
     pattern-sources:
       - pattern-either:
           - pattern: request.args.get(...)
@@ -183,9 +185,28 @@ rules:
     pattern-sources:
       - pattern-either:
           - pattern: $REQ.getParameter(...)
+          - pattern: $REQ.getParameterValues(...)
+          - pattern: $REQ.getParameterMap()
+          - pattern: $REQ.getParameterNames()
           - pattern: $REQ.getPathInfo()
           - pattern: $REQ.getRequestURI()
           - pattern: $REQ.getServletPath()
+          - pattern: $REQ.getCookies()
+          - pattern: $REQ.getQueryString()
+      # Servlet cookie values are attacker-controlled even when the array and
+      # Cookie objects are stored before the selected value reaches a path.
+      - patterns:
+          - pattern: $COOKIE.getValue()
+          - pattern-inside: |
+              $RET $FUNC(...) {
+                ...
+                javax.servlet.http.Cookie[] $COOKIES = $REQ.getCookies();
+                ...
+                for (javax.servlet.http.Cookie $COOKIE : $COOKIES) {
+                  ...
+                }
+                ...
+              }
       - patterns:
           - pattern: $PARAM
           - pattern-inside: |
@@ -201,7 +222,23 @@ rules:
     pattern-sinks:
       - pattern-either:
           - pattern: new FileInputStream($PATH)
+          - pattern: new FileInputStream(new File($PATH))
+          - pattern: new java.io.FileInputStream($PATH)
+          - pattern: new java.io.FileInputStream(new java.io.File($PATH))
           - pattern: new FileOutputStream($PATH)
+          - pattern: new FileOutputStream($PATH, $APPEND)
+          - pattern: new java.io.FileOutputStream($PATH)
+          - pattern: new java.io.FileOutputStream($PATH, $APPEND)
+          - pattern: new FileReader($PATH)
+          - pattern: new java.io.FileReader($PATH)
+          - pattern: new FileWriter($PATH)
+          - pattern: new FileWriter($PATH, $APPEND)
+          - pattern: new java.io.FileWriter($PATH)
+          - pattern: new java.io.FileWriter($PATH, $APPEND)
+          - pattern: new RandomAccessFile($PATH, $MODE)
+          - pattern: new java.io.RandomAccessFile($PATH, $MODE)
+          - pattern: Files.newInputStream($PATH, ...)
+          - pattern: Files.newOutputStream($PATH, ...)
           - pattern: Files.readString($PATH, ...)
           - pattern: Files.write($PATH, ...)
           - pattern: $LOADER.getResource($PATH)

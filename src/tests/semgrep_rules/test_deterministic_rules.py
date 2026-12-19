@@ -102,6 +102,7 @@ CASES = [
     ("path-traversal-go-hint", "path-traversal/go.go"),
     ("path-traversal-rust-hint", "path-traversal/rust.rs"),
     ("path-traversal-java-hint", "path-traversal/java.java"),
+    ("path-traversal-java-hint", "path-traversal/java-servlet-apis.java"),
     ("java-classpath-resource-path-unvalidated-hint", "path-traversal/java-classpath-resource.java"),
     ("path-traversal-kotlin-hint", "path-traversal/kotlin.kt"),
     ("path-traversal-ruby-hint", "path-traversal/ruby.rb"),
