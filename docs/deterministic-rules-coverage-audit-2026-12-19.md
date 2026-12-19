@@ -338,6 +338,17 @@ timeout; two-worker and repeated four-worker full scans both returned the same
 four-worker cap is retained for throughput and the newly visible omission
 reporting remains the safety net when an individual event occurs.
 
+To avoid duplicate taint fixpoint work on TypeScript sources, the JavaScript
+variants of SQL injection, SSRF, path traversal, and header/log injection now
+exclude `.ts`, `.tsx`, `.mts`, and `.cts`; their TypeScript counterparts own
+those extensions. On the pinned 703-file Vue snapshot, the four rule families
+ran as an isolated profile across 319 JavaScript/TypeScript files: 0 findings,
+0 fixpoint timeouts, and one pre-existing partial-parse warning in
+`runtime-dom/src/jsx.ts`. The full deterministic Semgrep fixture/catalog suite
+passed (10 tests), including TypeScript positives and safe controls. This
+only establishes the observed outcome for this cohort/profile; it does not
+resolve every timeout in the full 410-rule catalog.
+
 ### Swift SSRF sink precision
 
 The Swift SSRF rule no longer treats `URL(string: untrusted)` by itself as a

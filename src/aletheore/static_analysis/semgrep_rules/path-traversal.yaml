@@ -49,6 +49,10 @@ rules:
         - "**/*_tests/**"
         - "**/*.test.*"
         - "**/*.spec.*"
+        - "**/*.ts"
+        - "**/*.tsx"
+        - "**/*.mts"
+        - "**/*.cts"
     metadata:
       cwe: "CWE-22"
       category: security

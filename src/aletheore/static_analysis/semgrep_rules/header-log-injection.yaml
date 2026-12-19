@@ -43,6 +43,10 @@ rules:
         - "**/*_tests/**"
         - "**/*.test.*"
         - "**/*.spec.*"
+        - "**/*.ts"
+        - "**/*.tsx"
+        - "**/*.mts"
+        - "**/*.cts"
     pattern-sources:
       - pattern-either:
           - pattern: $REQ.query.$FIELD
