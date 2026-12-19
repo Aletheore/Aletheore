@@ -16,16 +16,16 @@ const lum = (hex: string) => {
 };
 const contrast = (a: string, b: string) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
 
-describe("the dark theme", () => {
-  it("is a dark Ember theme, with red only as the error colour", () => {
-    expect(token("paper")).toBe("#120B09");
-    expect(token("stamp")).toBe("#FF6B3D");
-    expect(token("error")).toBe("#E0584A");
-    expect(css).toContain("color-scheme: dark");
+describe("the light paper theme", () => {
+  it("is the light paper theme: stone paper, ink text and one stamp red", () => {
+    expect(token("paper")).toBe("#F7F5F2");
+    expect(token("stamp")).toBe("#A33327");
+    expect(token("error")).toBe("#A33327");
+    expect(css).toContain("color-scheme: light");
   });
-  it("keeps every text colour readable on the page, raised and terminal backgrounds", () => {
+  it("keeps every text colour readable on the page and raised backgrounds", () => {
     for (const fg of ["ink", "muted", "faint", "stamp", "success", "needs"]) {
-      for (const bg of ["paper", "raised", "term"]) {
+      for (const bg of ["paper", "raised"]) {
         expect(contrast(token(fg), token(bg)), `${fg} on ${bg}`).toBeGreaterThanOrEqual(4.5);
       }
     }
