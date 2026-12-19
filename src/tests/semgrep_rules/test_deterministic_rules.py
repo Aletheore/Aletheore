@@ -1403,6 +1403,7 @@ CASES = [
     ("java-object-input-stream-untrusted", "java-object-input-stream-untrusted.java"),
     ("js-child-process-exec-template", "js-child-process-exec-template.js"),
     ("js-eval-express-request", "js-eval-express-request.js"),
+    ("js-eval-express-request", "js-eval-express-request/__tests__/eval.test.js"),
     ("js-open-redirect-express", "js-open-redirect-express.js"),
     ("kotlin-runtime-exec-concat", "kotlin-runtime-exec-concat.kt"),
     ("php-include-user-input", "php-include-user-input.php"),

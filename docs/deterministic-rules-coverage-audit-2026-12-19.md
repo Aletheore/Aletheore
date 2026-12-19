@@ -369,6 +369,35 @@ The 16 remaining hits were all in FastAPI upload/body examples without a
 visible limit. The deterministic rule suite passed (9 tests); the pinned
 cohort scan had no Semgrep errors. No project source was built or executed.
 
+### Current-head Vue timeout replay and fix (2026-12-20)
+
+Replayed the 450-rule catalog at PR head `213b738584841d9d83d28a116b6b5770ad3cfc03`
+against the pinned Vue snapshot `c4718f17f1b168317f326c916419ca26696ffced`
+with Semgrep 1.177.0, four workers, and a 10-second per-rule timeout. The scan
+reported 308 findings from 22 rules, four TypeScript partial-parse errors, and
+two taint fixpoint timeouts. Both timeouts were from
+`js-eval-express-request` in Vue `__tests__` files; its path exclusions covered
+`test/` and `tests/` but omitted the common `__tests__/` convention.
+
+Added `**/__tests__/**` to that rule's exclusions and a deliberately unsafe
+test-only fixture with an `ok` marker. The focused rule replay then scanned 319
+eligible files with zero findings, errors, or timeouts. The deterministic
+fixture/catalog gate passed (**13 tests**). A full replay on the updated
+catalog scanned 703 files with 110 applicable rules and 308 findings from 22
+rules; it had zero fixpoint timeout warnings. Four partial
+parses remain in `compiler-sfc/src/parse.ts`,
+`runtime-core/__tests__/helpers/useId.spec.ts`, `runtime-dom/src/jsx.ts`, and
+`server-renderer/src/helpers/ssrRenderSlot.ts`; overall parsing was reported as
+~99.9%. The full replay took 168.8 seconds. Its output SHA-256 is
+`dee996606e84d374a0d779c8b787f6799e4bddb86ed3a033951031b1ca7ee124`, and the
+updated sorted-filename/NUL/content/NUL catalog SHA-256 is
+`6bf31057acd57cbc0445dae0652c95704fcf25adb93baf114754d0ab32c5744e`.
+
+The Vue snapshot is part of the development/refinement cohort, so these results
+measure scan reliability and test the timeout fix; they are not held-out
+precision evidence. The four TypeScript parse gaps remain visible and the
+scanner records them as incomplete coverage.
+
 ### Current-catalog source review and refinements
 
 On branch head `c4c36cf8`, Semgrep 1.177.0 ran the then-current 410-rule

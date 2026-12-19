@@ -133,3 +133,4 @@ rules:
       exclude:
         - "**/test/**"
         - "**/tests/**"
+        - "**/__tests__/**"
