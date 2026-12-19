@@ -126,6 +126,8 @@ def _exit_in(block: Node | None, spec: LanguageSpec, src: bytes) -> Node | None:
     for child in block.named_children:
         if _is_exit(child, spec, src):
             return child
+        if child.type == "expression_statement" and child.named_children and _is_exit(child.named_children[0], spec, src):
+            return child.named_children[0]
         if child.type in _STMT_LISTS:
             found = _exit_in(child, spec, src)
             if found is not None:
@@ -134,7 +136,7 @@ def _exit_in(block: Node | None, spec: LanguageSpec, src: bytes) -> Node | None:
 
 
 def _raise_parts(node: Node, spec: LanguageSpec, src: bytes) -> Raise:
-    expr = next((c for c in node.named_children), None)
+    expr = next((c for c in node.named_children if not c.type.endswith("_keyword")), None)
     args_after: Node | None = None
     if expr is not None and expr.type == "argument_list":          # Ruby: raise Foo, "message"
         args_after, expr = expr, (expr.named_children[0] if expr.named_children else None)
@@ -218,6 +220,8 @@ def extract_file(path: str, source: bytes, spec: LanguageSpec) -> FileFacts:
     stack: list[tuple[Node, tuple[str, ...], _Collector | None]] = [(root, (), None)]
     while stack:
         node, classes, coll = stack.pop()
+        if not node.is_named:
+            continue          # keyword and punctuation tokens: `return` the token shares its name with the `return` node
         kind = node.type
         child_classes, child_coll = classes, coll
 
@@ -257,8 +261,10 @@ def _visit(node: Node, spec: LanguageSpec, src: bytes, coll: _Collector) -> None
 
     if kind in spec.response_types:
         text = None
-        if spec.response_stmt is not None or spec.exit_call is not None:
-            text = text_of(node, src, 400)
+        parent = node.parent
+        inside_return = parent is not None and (_kind(parent, spec, src) == "return" or (parent.type == "argument_list" and parent.parent is not None and _kind(parent.parent, spec, src) == "return"))
+        if (spec.response_stmt is not None or spec.exit_call is not None) and not inside_return:
+            text = text_of(node, src, 400).rstrip("; ")
         if text is not None and spec.response_stmt is not None and spec.response_stmt.match(text):
             coll.returns.append(Ret(line, text[:TEXT_CAP], status_of(spec, text)))
         elif text is not None and spec.exit_call is not None and spec.exit_call.match(text):
