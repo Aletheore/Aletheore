@@ -7,6 +7,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 - Added: a low-confidence Kubernetes security hint for container manifests that explicitly set `runAsUser: 0`, with a non-root safe control.
 - Added: a low-confidence Kubernetes security hint for an explicit `seccompProfile.type: Unconfined`, with a `RuntimeDefault` safe control.
+- Added: a low-confidence Kubernetes security hint for manifests that explicitly enable ServiceAccount token automounting, with a `false` safe control.
 - Fixed: Kubernetes hardening hints now recognize nested overlay and Helm chart template paths for host access, privilege escalation, root UID, missing limits, and missing probes.
 - Added: `aletheore scan` and `aletheore audit` accept `--prowler-report PATH` to import bounded, redacted Prowler JSON-OCSF cloud posture checks into optional AIR `security.cloud_posture` evidence. Imports never run Prowler or call cloud APIs; imported failures remain hints and omit resource/account identifiers. AIR evidence schema is now 0.25.0, and prior additive versions remain readable.
 - Added: `aletheore cloud-report PATH --output FILE` writes the same normalized, redacted Prowler posture report as a standalone artifact.

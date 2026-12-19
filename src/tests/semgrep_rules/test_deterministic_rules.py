@@ -95,6 +95,7 @@ AUDITED_SECURITY_RULE_PATTERNS = (
     "kubernetes-privilege-escalation-enabled",
     "kubernetes-container-runs-as-root",
     "kubernetes-seccomp-unconfined",
+    "kubernetes-service-account-token-automount",
     "kubernetes-container-missing-resource-limits",
     "kubernetes-container-missing-health-probe",
     "graphql-complexity-limit-not-obvious",
@@ -246,6 +247,8 @@ CASES = [
     ("kubernetes-container-runs-as-root", "containers/k8s/run-as-root.yml"),
     ("kubernetes-container-runs-as-root", "containers/k8s/run-as-nonroot.yml"),
     ("kubernetes-seccomp-unconfined", "containers/k8s/seccomp-unconfined.yml"),
+    ("kubernetes-service-account-token-automount", "containers/k8s/service-account-token-automount.yml"),
+    ("kubernetes-service-account-token-automount", "containers/k8s/service-account-token-disabled.yml"),
     ("kubernetes-seccomp-unconfined", "containers/k8s/seccomp-runtime-default.yml"),
     ("kubernetes-seccomp-unconfined", "containers/k8s/overlays/prod/deployment.yaml"),
     ("kubernetes-seccomp-unconfined", "containers/charts/demo/templates/deployment.yaml"),
@@ -1816,7 +1819,7 @@ def test_every_rule_has_severity_fix_guidance_and_bug_class_reference():
         for rule_file in RULES.glob("*.yaml")
         for rule in yaml.safe_load(rule_file.read_text(encoding="utf-8")).get("rules", [])
     ]
-    assert len(rules) == 459
+    assert len(rules) == 460
     for rule in rules:
         metadata = rule.get("metadata") or {}
         assert rule.get("severity") in {"ERROR", "WARNING", "INFO"}, rule.get("id")
