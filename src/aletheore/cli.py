@@ -2602,6 +2602,7 @@ _COMMAND_RUNS = {
     "index": ["index", "."], "watch": ["watch", "."],
 }
 _COMMAND_PROMPTS = {
+    "map-http-clients": ["First repository root", "Second repository root"],
     "diff": ["Baseline evidence file (old air.json)", "Evidence file to compare (new air.json)"],
     "verify": ["Report to check (path to a markdown file)"],
     "healthcheck": ["Base URL of the running server (for example http://localhost:8000)"],
