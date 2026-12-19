@@ -78,12 +78,13 @@ def test_group_by_uses_matching_composite_index_prefix(tmp_path):
         "SELECT tenant_id, state FROM events GROUP BY tenant_id, state;\n"
         "SELECT state FROM events GROUP BY state;\n"
         "SELECT state FROM events WHERE tenant_id = 7 GROUP BY state;\n"
+        "SELECT state FROM events WHERE tenant_id = 7 OR region = 5 GROUP BY state;\n"
     )
 
     findings = check_schema_indexes(tmp_path)["findings"]
 
     assert [(finding["line"], "events.state" in finding["message"])
-            for finding in findings] == [(2, True)]
+            for finding in findings] == [(2, True), (4, False), (4, True)]
 
 
 def test_resolves_schema_qualified_and_quoted_table_and_index_names(tmp_path):

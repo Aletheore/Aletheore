@@ -648,18 +648,33 @@ def check_schema_indexes(repo_path: Path) -> dict:
               candidates: list[tuple[str, str | None, bool, str | None]] = []
               query_conditions = [clause.group(1) for clause in _PREDICATE.finditer(tail)]
               group_by_by_table: dict[str, list[str]] = {}
+              equalities_by_table: dict[str, set[str]] = {}
               for clause in _PREDICATE.finditer(tail):
+                  # An equality on only one side of OR does not constrain every
+                  # row, so it cannot safely satisfy a composite index prefix
+                  # for another filter, sort, or GROUP BY column.
+                  equality_applies_to_all_rows = not re.search(r"\bOR\b", clause.group(1), re.I)
                   for col in _COLUMN.finditer(clause.group(1)):
                       qualifier = _identifier(col.group("qual")) if col.group("qual") else None
-                      candidates.append((_identifier(col.group("col")), qualifier, col.group("op") == "=", None))
+                      column = _identifier(col.group("col"))
+                      is_equality = col.group("op") == "="
+                      candidates.append((column, qualifier, is_equality, None))
+                      candidate_table = aliases.get(qualifier) if qualifier is not None else table
+                      if equality_applies_to_all_rows and is_equality and candidate_table in catalog:
+                          equalities_by_table.setdefault(candidate_table, set()).add(column)
                   for expression in _FUNCTION_PREDICATE.finditer(clause.group(1)):
                       qualifier = _identifier(expression.group("qual")) if expression.group("qual") else None
+                      expression_key = _function_index_key(expression.group("function"), expression.group("column"))
+                      is_equality = expression.group("op") == "="
                       candidates.append((
                           _identifier(expression.group("column")),
                           qualifier,
-                          expression.group("op") == "=",
-                          _function_index_key(expression.group("function"), expression.group("column")),
+                          is_equality,
+                          expression_key,
                       ))
+                      candidate_table = aliases.get(qualifier) if qualifier is not None else table
+                      if equality_applies_to_all_rows and is_equality and candidate_table in catalog:
+                          equalities_by_table.setdefault(candidate_table, set()).add(expression_key)
               for group in _GROUP_BY.finditer(tail):
                   for part in group.group(1).split(","):
                       group_column = _GROUP_COLUMN.fullmatch(part)
@@ -679,11 +694,6 @@ def check_schema_indexes(repo_path: Path) -> dict:
                           candidates.append((_identifier(match_column.group("col")), qualifier, False, None))
               query_offset = segment_offset + match.start()
               line = text.count("\n", 0, query_offset) + 1
-              equalities_by_table: dict[str, set[str]] = {}
-              for column, qualifier, equality, expression_key in candidates:
-                  candidate_table = aliases.get(qualifier) if qualifier is not None else table
-                  if equality and candidate_table in catalog:
-                      equalities_by_table.setdefault(candidate_table, set()).add(expression_key or column)
               for column, qualifier, _equality, expression_key in candidates:
                   candidate_table = aliases.get(qualifier) if qualifier is not None else table
                   if candidate_table not in catalog:
