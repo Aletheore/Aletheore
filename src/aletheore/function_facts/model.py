@@ -61,6 +61,7 @@ class FunctionFacts:
     raises: tuple[Raise, ...] = ()
     fields: tuple[FieldAccess, ...] = ()
     flags: tuple[str, ...] = ()
+    omitted: tuple[tuple[str, int], ...] = ()   # (kind, how many were dropped by the per-function caps)
 
 
 @dataclass(frozen=True)
@@ -83,6 +84,6 @@ def file_from_dict(d: dict) -> FileFacts:
             signature=fd["signature"], decorators=tuple(fd["decorators"]), docstring=fd["docstring"],
             calls=tuple(Call(**c) for c in fd["calls"]), guards=tuple(Guard(**g) for g in fd["guards"]),
             returns=tuple(Ret(**r) for r in fd["returns"]), raises=tuple(Raise(**r) for r in fd["raises"]),
-            fields=tuple(FieldAccess(**a) for a in fd["fields"]), flags=tuple(fd["flags"]),
+            fields=tuple(FieldAccess(**a) for a in fd["fields"]), flags=tuple(fd["flags"]), omitted=tuple((k, n) for k, n in fd.get("omitted", ())),
         ))
     return FileFacts(d["file"], d["language"], tuple(fns), bool(d["partial"]))

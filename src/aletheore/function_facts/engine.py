@@ -58,9 +58,13 @@ class _Collector:
     truncated: bool = False
 
 
-def _callee_and_args(node: Node) -> tuple[Node | None, Node | None]:
+def _call_parts(node: Node, spec: LanguageSpec, src: bytes) -> tuple[str, tuple[int, int], Node | None] | None:
+    if spec.call_parts is not None:
+        return spec.call_parts(node, src)
     callee = node.child_by_field_name("function") or node.child_by_field_name("constructor")
-    return callee, node.child_by_field_name("arguments")
+    if callee is None:
+        return None
+    return text_of(callee, src, 120), callee.end_point, node.child_by_field_name("arguments")
 
 
 def _first_string(args: Node | None, src: bytes) -> str | None:
@@ -79,9 +83,9 @@ def _raise_parts(node: Node, spec: LanguageSpec, src: bytes) -> Raise:
     expr = next((c for c in node.named_children), None)
     exc, message = "", None
     if expr is not None:
-        callee, args = _callee_and_args(expr) if expr.type in spec.call_nodes else (None, None)
-        if callee is not None:
-            exc, message = text_of(callee, src, 80), _first_string(args, src)
+        parts = _call_parts(expr, spec, src) if expr.type in spec.call_nodes else None
+        if parts is not None:
+            exc, message = parts[0][:80], _first_string(parts[2], src)
         else:
             exc = text_of(expr, src, 80)
     return Raise(node.start_point[0] + 1, exc, message, status_of(spec, text_of(node, src, 400)))
@@ -140,8 +144,8 @@ def extract_file(path: str, source: bytes, spec: LanguageSpec) -> FileFacts:
             done.append(child_coll)
             child_classes = ()
         elif kind in spec.class_nodes:
-            name = node.child_by_field_name("name")
-            child_classes = (*classes, text_of(name, source, 80) or "<anonymous>")
+            name = spec.class_name(node, source) if spec.class_name is not None else text_of(node.child_by_field_name("name"), source, 80)
+            child_classes = (*classes, name or "<anonymous>")
         elif kind == "decorator":
             continue
         elif coll is not None:
@@ -158,13 +162,13 @@ def _visit(node: Node, spec: LanguageSpec, src: bytes, coll: _Collector) -> None
     kind = node.type
     line = node.start_point[0] + 1
     if kind in spec.call_nodes:
-        callee, args = _callee_and_args(node)
-        if callee is not None:
+        parts = _call_parts(node, spec, src)
+        if parts is not None:
+            callee_text, end, args = parts
             args_text = text_of(args, src, 120)
             if args_text.startswith("(") and args_text.endswith(")"):
                 args_text = args_text[1:-1]
-            order = (callee.end_point[0], callee.end_point[1])
-            coll.calls.append((order, Call(callee.end_point[0] + 1 if callee.type in ("attribute", "member_expression") else line, text_of(callee, src, 120), args_text)))
+            coll.calls.append(((end[0], end[1]), Call(end[0] + 1, callee_text, args_text)))
     elif kind in spec.return_nodes:
         text = text_of(node, src, 400)
         body = text[len("return"):].strip() if text.startswith("return") else text
@@ -209,9 +213,11 @@ def _exit_in(block: Node | None, spec: LanguageSpec, src: bytes) -> Node | None:
 
 
 def _guard_from_branch(node: Node, spec: LanguageSpec, src: bytes, coll: _Collector) -> None:
-    cond = node.child_by_field_name("condition")
-    action = _exit_in(node.child_by_field_name("consequence"), spec, src)
-    if cond is None or action is None:
+    parts = spec.branch_parts(node, src) if spec.branch_parts is not None else (node.child_by_field_name("condition"), node.child_by_field_name("consequence"))
+    if parts is None or parts[0] is None:
+        return
+    cond, action = parts[0], _exit_in(parts[1], spec, src)
+    if action is None:
         return
     text = text_of(cond, src, 400)
     if cond.type == "parenthesized_expression" and text.startswith("(") and text.endswith(")"):
@@ -248,7 +254,13 @@ def _build(path: str, c: _Collector, spec: LanguageSpec, src: bytes) -> Function
     node = c.node
     flags: list[str] = []
     calls = [call for _, call in sorted(c.calls, key=lambda t: t[0])]
-    if len(calls) > MAX_CALLS or len(c.guards) > MAX_GUARDS or len(c.returns) > MAX_RETURNS or len(c.raises) > MAX_RAISES or len(c.fields) > MAX_FIELDS:
+    omitted = tuple(
+        (kind, len(items) - cap)
+        for kind, items, cap in (("calls", calls, MAX_CALLS), ("guards", c.guards, MAX_GUARDS), ("returns", c.returns, MAX_RETURNS),
+                                 ("raises", c.raises, MAX_RAISES), ("fields", c.fields, MAX_FIELDS))
+        if len(items) > cap
+    )
+    if omitted:
         flags.append("truncated")
     if node.has_error:
         flags.append("partial_parse")
@@ -266,4 +278,5 @@ def _build(path: str, c: _Collector, spec: LanguageSpec, src: bytes) -> Function
         raises=tuple(c.raises[:MAX_RAISES]),
         fields=tuple(c.fields[:MAX_FIELDS]),
         flags=tuple(flags),
+        omitted=omitted,
     )

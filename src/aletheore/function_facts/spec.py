@@ -28,6 +28,10 @@ class LanguageSpec:
     self_names: frozenset[str] = frozenset()      # `self` / `this`: receivers whose fields are tracked
     docstring: Callable[[Node, bytes], str | None] = lambda node, src: None
     response_stmt: re.Pattern | None = None       # an expression statement matching this sends a response (a return)
+    # Hooks for grammars whose nodes do not use the common field names. Each returns None when the node does not apply.
+    call_parts: Callable[[Node, bytes], tuple[str, tuple[int, int], Node | None] | None] | None = None   # (callee text, callee end (row, col), args node)
+    branch_parts: Callable[[Node, bytes], tuple[Node, Node] | None] | None = None                        # (condition, consequence)
+    class_name: Callable[[Node, bytes], str] | None = None
     extra: dict = field(default_factory=dict)     # language hooks that do not fit a table
 
 
