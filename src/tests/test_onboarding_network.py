@@ -57,7 +57,7 @@ def test_network_plan_accounts_for_installed_scanners_and_environment(monkeypatc
     assert "source" in next(entry["sends"] for entry in plan if entry["service"] == "SonarQube")
     registry_plan = next(entry for entry in plan if entry["service"] == "Package registries (dependency metadata)")
     assert registry_plan["enabled"] is True
-    assert "api.github.com" in registry_plan["domains"]
+    assert any(domain == "api.github.com" for domain in registry_plan["domains"])
     monkeypatch.setenv("ALETHEORE_DISABLE_SEMGREP", "1")
     assert not scan_network_plan(vulnerabilities=False, licenses=False, static_analysis=True)[2]["enabled"]
     monkeypatch.setenv("ALETHEORE_CRASH_REPORTING", "off")

@@ -72,7 +72,8 @@ _SQLALCHEMY_QUERY = re.compile(
     r"(?P<chain>(?:\s*\.\s*(?:filter|filter_by|where|order_by|join|outerjoin|options|distinct)\s*\([^)]{0,2048}\)){1,12})",
     re.I,
 )
-_DJANGO_FIELDS = re.compile(r"\b([A-Za-z_]\w*)(?:__[A-Za-z_]\w*)*\s*=")
+_DJANGO_LOOKUP_PART = r"[A-Za-z_](?:[A-Za-z0-9]|_(?!_))*"
+_DJANGO_FIELDS = re.compile(rf"\b({_DJANGO_LOOKUP_PART})(?:__{_DJANGO_LOOKUP_PART})*\s*=")
 _ORDER_FIELDS = re.compile(r"['\"]-?([A-Za-z_]\w*)['\"]|\b[A-Z]\w*\.([A-Za-z_]\w*)\b")
 _SQLALCHEMY_FIELDS = re.compile(r"\b[A-Z]\w*\.([A-Za-z_]\w*)\s*(?:==|!=|>=|<=|>|<|\.asc\s*\(|\.desc\s*\()")
 _SQLALCHEMY_EQUALITIES = re.compile(r"\b[A-Z]\w*\.([A-Za-z_]\w*)\s*==")

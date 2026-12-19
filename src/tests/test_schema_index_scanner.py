@@ -449,6 +449,13 @@ def test_checks_django_model_meta_table_and_declared_index(tmp_path):
     assert findings[0]["line"] == 9
 
 
+def test_django_lookup_field_regex_handles_nested_lookup_and_long_underscores():
+    from aletheore.static_analysis.schema_index_scanner import _DJANGO_FIELDS
+
+    assert _DJANGO_FIELDS.findall("tenant_id__icontains='x'") == ["tenant_id"]
+    assert _DJANGO_FIELDS.findall("field=" + ("_" * 20_000)) == ["field"]
+
+
 def test_orm_check_requires_an_explicit_table_name(tmp_path):
     (tmp_path / "models.py").write_text(
         "class Account(Base):\n"

@@ -8,6 +8,16 @@ from aletheore.preferences import is_crash_reporting_enabled
 from aletheore.static_analysis.semgrep_scanner import _semgrep_disabled
 
 
+def _configured_hostname(value: str) -> str | None:
+    try:
+        parsed = urlsplit(value.strip())
+        if parsed.scheme.lower() not in {"http", "https"} or not parsed.hostname:
+            return None
+        return parsed.hostname.lower()
+    except ValueError:
+        return None
+
+
 def scan_network_plan(*, vulnerabilities: bool, licenses: bool, static_analysis: bool, exact_edges: bool = False) -> list[dict]:
     """Describe potential traffic, not a packet trace or a request-count estimate."""
     semgrep = static_analysis and not _semgrep_disabled() and bool(shutil.which("semgrep"))
