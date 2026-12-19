@@ -994,6 +994,9 @@ def scan_repository(
             **{f"git.{k}": git_data[k] for k in ("hotspots", "high_risk_files", "file_ownership") if isinstance(git_data, dict) and k in git_data},
         }, architecture={"inputs": architecture_in, "fingerprint": architecture_fingerprint(dependency_graph, architecture_in),
                          **architecture_out})
+        from aletheore.function_facts.scan import refresh as refresh_function_facts
+
+        refresh_function_facts(repo_path, uncapped_graph)  # never raises: the facts are an extra, like the index
 
     return {
         "aletheore_version": EVIDENCE_VERSION,

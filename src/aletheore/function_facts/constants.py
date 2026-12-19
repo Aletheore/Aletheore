@@ -150,7 +150,10 @@ def _literal(expr: str) -> str | None:
 
 def _http_status(expr: str) -> str | None:
     parts = re.split(r"\.|::", expr.strip())
-    if len(parts) < 2 or parts[-2].lower() not in _STATUS_HOLDERS:
+    if len(parts) == 1:
+        bare = re.fullmatch(r"HTTP_([1-5]\d\d)_\w+", parts[0])       # `from starlette.status import HTTP_404_NOT_FOUND`
+        return bare.group(1) if bare else None
+    if parts[-2].lower() not in _STATUS_HOLDERS:
         return None
     attr = parts[-1]
     num = re.search(r"(?<!\d)([1-5]\d\d)(?!\d)", attr)

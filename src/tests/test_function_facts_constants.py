@@ -21,6 +21,7 @@ def test_fold_named_http_status(tmp_path: Path):
     assert fold("HttpStatusCode.NotFound", "a.kt", t) == "404"
     assert fold("StatusCode::NOT_FOUND", "a.rs", t) == "404"
     assert fold("HttpStatus.NO_SUCH_THING", "a.java", t) is None
+    assert fold("HTTP_400_BAD_REQUEST", "a.py", t) == "400"
 
 
 def test_fold_settings_default_prefix(tmp_path: Path):

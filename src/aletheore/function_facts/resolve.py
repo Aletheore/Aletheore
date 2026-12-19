@@ -50,11 +50,11 @@ def attach_callees(files: list[FileFacts], graph: CallGraph) -> list[FileFacts]:
                     e = sorted(cands, key=lambda x: (x.confidence != "resolved", x.callee_file, x.callee))[0]
                     calls.append(replace(c, resolved_file=e.callee_file, resolved_name=e.callee, confidence=e.confidence))
                 elif _last(c.callee_text) in defined:
-                    calls.append(replace(c, confidence="unresolved"))
+                    calls.append(replace(c, resolved_file=None, resolved_name=None, confidence="unresolved"))
                     unresolved = True
                 else:
-                    calls.append(replace(c, confidence="external"))
-            flags = fn.flags + (("unresolved_calls",) if unresolved and "unresolved_calls" not in fn.flags else ())
+                    calls.append(replace(c, resolved_file=None, resolved_name=None, confidence="external"))
+            flags = tuple(x for x in fn.flags if x != "unresolved_calls") + (("unresolved_calls",) if unresolved else ())
             fns.append(replace(fn, calls=tuple(calls), flags=flags))
         out.append(replace(f, functions=tuple(fns)))
     return out
