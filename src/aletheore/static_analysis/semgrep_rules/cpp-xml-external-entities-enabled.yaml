@@ -1,0 +1,28 @@
+rules:
+  - id: cpp-xml-external-entities-enabled
+    languages: [cpp]
+    severity: WARNING
+    metadata:
+      cwe: "CWE-611"
+      category: security
+      confidence: MEDIUM
+      references:
+        - https://cwe.mitre.org/data/definitions/611.html
+        - https://gnome.pages.gitlab.gnome.org/libxml2/html/parser_8h.html
+      fix: "Do not enable XML_PARSE_NOENT or XML_PARSE_DTDLOAD for untrusted XML; use an explicit no-external-entities policy."
+    message: >
+      libxml2 options enable entity substitution or DTD loading, which can
+      resolve external entities. Keep these options disabled for untrusted XML.
+    pattern-either:
+      - pattern: xmlReadMemory(..., ..., ..., ..., XML_PARSE_NOENT)
+      - pattern: xmlReadMemory(..., ..., ..., ..., XML_PARSE_DTDLOAD)
+      - pattern: xmlReadMemory(..., ..., ..., ..., $FLAGS | XML_PARSE_NOENT)
+      - pattern: xmlReadMemory(..., ..., ..., ..., $FLAGS | XML_PARSE_DTDLOAD)
+      - pattern: xmlReadMemory(..., ..., ..., ..., XML_PARSE_NOENT | $FLAGS)
+      - pattern: xmlReadMemory(..., ..., ..., ..., XML_PARSE_DTDLOAD | $FLAGS)
+      - pattern: xmlReadFile(..., ..., XML_PARSE_NOENT)
+      - pattern: xmlReadFile(..., ..., XML_PARSE_DTDLOAD)
+      - pattern: xmlReadFile(..., ..., $FLAGS | XML_PARSE_NOENT)
+      - pattern: xmlReadFile(..., ..., $FLAGS | XML_PARSE_DTDLOAD)
+      - pattern: xmlReadFile(..., ..., XML_PARSE_NOENT | $FLAGS)
+      - pattern: xmlReadFile(..., ..., XML_PARSE_DTDLOAD | $FLAGS)

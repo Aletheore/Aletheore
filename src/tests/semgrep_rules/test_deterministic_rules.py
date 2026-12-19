@@ -1026,6 +1026,9 @@ CASES = [
     ("csharp-xml-entity-expansion-enabled", "csharp-xml-entity-expansion-enabled.cs"),
     ("php-xml-entity-expansion-enabled", "php-xml-entity-expansion-enabled.php"),
     ("ruby-xml-entity-expansion-enabled", "ruby-xml-entity-expansion-enabled.rb"),
+    ("c-xml-external-entities-enabled", "xml-xxe/libxml2.c"),
+    ("cpp-xml-external-entities-enabled", "xml-xxe/libxml2.cpp"),
+    ("swift-xml-external-entities-enabled", "xml-xxe/swift.swift"),
     ("python-yaml-alias-bomb", "python-yaml-alias-bomb.py"),
     ("ruby-yaml-alias-bomb", "ruby-yaml-alias-bomb.rb"),
     ("javascript-yaml-alias-bomb", "javascript-yaml-alias-bomb.js"),
@@ -1781,7 +1784,7 @@ def test_every_rule_has_severity_fix_guidance_and_bug_class_reference():
         for rule_file in RULES.glob("*.yaml")
         for rule in yaml.safe_load(rule_file.read_text(encoding="utf-8")).get("rules", [])
     ]
-    assert len(rules) == 450
+    assert len(rules) == 453
     for rule in rules:
         metadata = rule.get("metadata") or {}
         assert rule.get("severity") in {"ERROR", "WARNING", "INFO"}, rule.get("id")

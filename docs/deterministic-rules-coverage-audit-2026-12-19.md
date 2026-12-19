@@ -10,14 +10,14 @@ Measured from `src/aletheore/static_analysis/semgrep_rules/*.yaml`:
 
 | Measure | Current count |
 | --- | ---: |
-| Rules | 450 |
-| Security category | 248 |
-| Canonical CWE metadata | 394 |
-| Security rules with canonical CWE metadata | 247 of 248 (one documented broad-hint exception) |
+| Rules | 453 |
+| Security category | 251 |
+| Canonical CWE metadata | 397 |
+| Security rules with canonical CWE metadata | 250 of 251 (one documented broad-hint exception) |
 | Taint-mode rules | 134 |
 | Generic-language rules | 99 |
-| Confidence: HIGH / MEDIUM / LOW | 50 / 183 / 217 |
-| Severity: ERROR / WARNING / INFO | 16 / 198 / 236 |
+| Confidence: HIGH / MEDIUM / LOW | 51 / 185 / 217 |
+| Severity: ERROR / WARNING / INFO | 16 / 201 / 236 |
 
 The earlier PR counts (369 rules, 12 CWE-tagged, 84 taint rules) are stale for
 this branch. Most syntax-only rules remain hints; the scanner must not present
@@ -251,6 +251,14 @@ must map to a supported scanner surface and deterministic validation. The
 existing bounded DAST engine remains the execution boundary for web/API
 checks; Nuclei must honor that boundary rather than introducing unrestricted
 target discovery.
+
+XXE coverage now includes explicitly dangerous libxml2 entity/DTD flags in C
+and C++, and Foundation XMLParser external-entity resolution in Swift. Their
+positive cases check enabled parser options and their same-language controls
+check disabled/no-external-entity configurations. Go is not assigned an XXE
+rule for `encoding/xml`, whose decoder does not retrieve external entities.
+This extension covers known risky parser configurations; it does not claim
+that all XML libraries in every language are modeled.
 
 ### Additional scanner-quality goals
 
