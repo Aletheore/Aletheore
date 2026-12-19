@@ -50,7 +50,9 @@ def _clean_path(raw: str, *, strip_prefix: bool = True) -> str | None:
 
     `rename from`/`rename to` paths carry no prefix, so for those strip_prefix=False: a file
     renamed from a/x.py to b/x.py really is under directories named a and b."""
-    path = raw.split("\t")[0].strip()
+    # Rename lines are not padded and carry no tab/timestamp, so only the line
+    # ending goes: a name that itself ends in a space keeps it.
+    path = raw.split("\t")[0].strip() if strip_prefix else raw.rstrip("\r\n")
     if path == "/dev/null":
         return None
     if len(path) >= 2 and path[0] == '"' and path[-1] == '"':
