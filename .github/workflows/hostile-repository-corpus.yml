@@ -26,4 +26,6 @@ jobs:
 
       - name: Scan hostile repository corpus with time and memory limits
         working-directory: src
-        run: ALETHEORE_RUN_HOSTILE_REPOSITORY_CORPUS=1 pytest -q tests/test_hostile_repository_corpus.py
+        run:
+          ALETHEORE_RUN_HOSTILE_REPOSITORY_CORPUS=1 pytest -q
+          tests/test_hostile_repository_corpus.py
