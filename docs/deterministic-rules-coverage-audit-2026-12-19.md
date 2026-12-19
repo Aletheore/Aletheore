@@ -167,3 +167,23 @@ the missing-radix rule reports an integer-form field, and two empty catches
 intentionally ignore malformed JSON. The catch rule's confidence was lowered
 from HIGH to MEDIUM; all three remain review hints. These projects informed
 rule refinements, so they are not a held-out precision estimate.
+
+### Hostile-repository corpus run (2026-12-19)
+
+Ran `ALETHEORE_RUN_HOSTILE_REPOSITORY_CORPUS=1 pytest -q
+src/tests/test_hostile_repository_corpus.py` at branch head `90f68b4c` on macOS.
+It passed in 51.15 seconds. The single generated repository includes a deeply
+nested lockfile and TOML, a YAML alias bomb, a million-key JSON object, large
+and malformed source files, 100,000 tiny files, a 500-level directory tree,
+symlink loops/out-of-root targets, repeated imports, 100,000 call sites, a
+10,000-function cycle, changing and unreadable files, and malformed OpenAPI,
+GraphQL, protobuf, and Terraform documents. The child scan exited normally and
+asserted that oversized inputs were explicitly skipped while ordinary and
+hostile source paths remained represented in evidence.
+
+The local macOS run enforces wall-clock and CPU limits; the POSIX address-space
+limit in this test is applied only on Linux. `.github/workflows/tests.yml`
+calls `.github/workflows/hostile-repository-corpus.yml` on Ubuntu, where the
+test applies a 2 GiB address-space limit and 240-second CPU limit. The local
+pass proves bounded behavior for this generated corpus on macOS, not the Linux
+memory cap; the workflow remains the authoritative check for that bound.
