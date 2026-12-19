@@ -34,4 +34,4 @@ rules:
         - "**/*.cs"
         - "**/*.swift"
     pattern-regex: >-
-      (?is)\bselect\b[^;]{0,400}?\bfrom\b(?![^;]{0,400}\blimit\b)
+      (?ims)(?:^|["'`])\s*select\b[^;]{0,400}?\bfrom\b(?![^;]{0,400}\blimit\b)
