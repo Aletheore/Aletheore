@@ -1491,6 +1491,26 @@ def test_high_traffic_taint_classes_cover_every_supported_source_language():
     )
 
 
+def test_sql_taint_rules_declare_numeric_sanitizers_where_results_are_expression_valued():
+    rules = {
+        rule["id"]: rule
+        for rule_file in RULES.glob("*.yaml")
+        for rule in yaml.safe_load(rule_file.read_text(encoding="utf-8")).get("rules", [])
+        if rule.get("mode") == "taint"
+        and rule["id"].startswith("sql-injection-")
+        and "dynamic-sql-" not in rule["id"]
+    }
+    # Go's strconv.Atoi/ParseInt return (value, error); Semgrep currently
+    # carries taint through tuple unpacking. Do not claim a sanitizer there
+    # until the result value can be modeled without hiding the error path.
+    documented_tuple_result = {"sql-injection-go-hint"}
+    missing = sorted(
+        rule_id for rule_id, rule in rules.items()
+        if rule_id not in documented_tuple_result and not rule.get("pattern-sanitizers")
+    )
+    assert not missing, f"SQL taint rules need explicit numeric sanitizer models: {missing}"
+
+
 def test_security_rules_have_machine_readable_cwe_metadata():
     # This broad review hint does not map cleanly to one CWE without claiming
     # a specific weakness the matched write does not prove.

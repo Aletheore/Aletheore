@@ -20,3 +20,7 @@ async function koaQuery(ctx: KoaContext, db: Db) {
   // ok: sql-injection-typescript-hint
   await db.query("SELECT * FROM users WHERE name = ?", ["fixed"]);
 }
+const safeId = Number(req.query.id);
+const safeQuery = `SELECT * FROM accounts WHERE id = ${safeId}`;
+// ok: sql-injection-typescript-hint
+db.query(safeQuery);

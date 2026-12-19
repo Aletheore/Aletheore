@@ -13,3 +13,6 @@ db.ExecuteSqlRaw(rawSql);
 db.Database.ExecuteSqlRaw(rawSql);
 // ok: sql-injection-csharp-hint
 db.Database.ExecuteSqlRaw("SELECT * FROM accounts WHERE name = {0}", Request.Query["name"]);
+var safeId = int.Parse(Request.Query["id"]);
+// ok: sql-injection-csharp-hint
+db.FromSqlRaw("SELECT * FROM accounts WHERE id = " + safeId);

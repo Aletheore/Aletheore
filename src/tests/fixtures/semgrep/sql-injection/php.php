@@ -10,3 +10,6 @@ $db->exec($sql);
 $rawQuery = "SELECT * FROM accounts WHERE name = '" . $_REQUEST["name"] . "'";
 // ruleid-next-line: sql-injection-php-hint
 $pdo->query($rawQuery);
+$safeId = (int) $_GET["id"];
+// ok: sql-injection-php-hint
+$db->query("SELECT * FROM accounts WHERE id = " . $safeId);

@@ -25,3 +25,8 @@ db.executescript("SELECT * FROM users WHERE name = ?")
 query = "SELECT * FROM accounts WHERE name = '" + request.GET.get("name") + "'"
 # ruleid-next-line: sql-injection-python-hint
 session.execute(query)
+# Numeric parsing converts untrusted text to a primitive numeric value.
+safe_id = int(request.args.get("id"))
+safe_query = "SELECT * FROM accounts WHERE id = " + str(safe_id)
+# ok: sql-injection-python-hint
+db.execute(safe_query)

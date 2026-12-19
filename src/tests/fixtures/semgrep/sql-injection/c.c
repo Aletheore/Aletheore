@@ -14,3 +14,7 @@ char query[256];
 // ruleid-next-line: sql-injection-c-hint
 snprintf(query, sizeof(query), "SELECT * FROM accounts WHERE name = '%s'", name);
 sqlite3_exec(db, query, callback, 0, 0);
+int safe_id = atoi(argv[1]);
+snprintf(query, sizeof(query), "SELECT * FROM accounts WHERE id = %d", safe_id);
+// ok: sql-injection-c-hint
+sqlite3_exec(db, query, callback, 0, 0);

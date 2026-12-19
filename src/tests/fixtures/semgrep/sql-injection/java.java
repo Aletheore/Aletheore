@@ -31,3 +31,8 @@ class SpringAccountController {
         return jdbc.query(sql, accountMapper);
     }
 }
+void numericIdIsNotSqlSyntax(HttpServletRequest request, JdbcTemplate jdbc) {
+    int id = Integer.parseInt(request.getParameter("id"));
+    // ok: sql-injection-java-hint
+    jdbc.query("SELECT * FROM accounts WHERE id = " + id, rowMapper);
+}

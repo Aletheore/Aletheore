@@ -79,7 +79,11 @@ rules:
           - pattern: $DB.query($SQL)
           - pattern: $DB.raw($SQL)
           - pattern: $SESSION.execute($SQL)
-
+    # Numeric parsing removes SQL metacharacters by producing a number.
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: int($VALUE)
+          - pattern: float($VALUE)
   - id: sql-injection-javascript-hint
     languages: [javascript]
     mode: taint
@@ -129,7 +133,12 @@ rules:
           - pattern: $DB.raw($SQL)
           - pattern: $SEQUELIZE.query($SQL)
           - pattern: $KNEX.raw($SQL)
-
+    # Numeric parsing removes SQL metacharacters by producing a number.
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: Number($VALUE)
+          - pattern: parseInt($VALUE, ...)
+          - pattern: parseFloat($VALUE)
   - id: sql-injection-typescript-hint
     languages: [typescript]
     mode: taint
@@ -173,7 +182,12 @@ rules:
           - pattern: $DB.query($SQL)
           - pattern: $DB.execute($SQL)
           - pattern: $DB.raw($SQL)
-
+    # Numeric parsing removes SQL metacharacters by producing a number.
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: Number($VALUE)
+          - pattern: parseInt($VALUE, ...)
+          - pattern: parseFloat($VALUE)
   - id: sql-injection-go-hint
     languages: [go]
     mode: taint
@@ -186,6 +200,9 @@ rules:
       fix: "Use database/sql placeholders and pass request values as separate arguments."
       references: ["https://owasp.org/www-community/attacks/SQL_Injection", "https://cwe.mitre.org/data/definitions/89.html"]
     message: Untrusted input may reach a SQL execution call; use parameter binding.
+    # strconv.Atoi/ParseInt return (value, error); the current Semgrep taint
+    # engine preserves taint through tuple unpacking, so do not claim those
+    # conversions sanitize the numeric result until a focused model proves it.
     pattern-sources:
       - pattern-either:
           - pattern: $R.URL.Query().Get(...)
@@ -224,7 +241,6 @@ rules:
           - patterns:
               - pattern: $DB.PrepareContext($DBCTX, $SQL)
               - pattern-not: $DB.PrepareContext($DBCTX, "...")
-
   - id: sql-injection-rust-hint
     languages: [rust]
     mode: taint
@@ -246,7 +262,12 @@ rules:
           - pattern: sqlx::query($SQL)
           - pattern: sqlx::query_as!($TYPE, $SQL, ...)
           - pattern: diesel::sql_query($SQL)
-
+    # Numeric parsing removes SQL metacharacters by producing a number.
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: $VALUE.parse::<i64>()
+          - pattern: $VALUE.parse::<i64>().unwrap()
+          - pattern: $VALUE.parse::<i64>().expect(...)
   - id: sql-injection-java-hint
     languages: [java]
     mode: taint
@@ -492,7 +513,11 @@ rules:
           - patterns:
               - pattern: $JDBC.batchUpdate($SQL, ...)
               - pattern-not: $JDBC.batchUpdate("...", ...)
-
+    # Numeric parsing removes SQL metacharacters by producing a number.
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: Integer.parseInt($VALUE)
+          - pattern: Long.parseLong($VALUE)
   - id: sql-injection-kotlin-hint
     languages: [kotlin]
     mode: taint
@@ -517,7 +542,11 @@ rules:
           - pattern: $STMT.executeUpdate($SQL)
           - pattern: $CONN.prepareStatement($SQL)
           - pattern: $JDBC.query($SQL, ...)
-
+    # Numeric parsing removes SQL metacharacters by producing a number.
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: $VALUE.toInt()
+          - pattern: $VALUE.toLong()
   - id: sql-injection-ruby-hint
     languages: [ruby]
     mode: taint
@@ -541,7 +570,11 @@ rules:
           - pattern: $DB.find_by_sql($SQL)
           - pattern: $DB.connection.execute($SQL)
           - pattern: ActiveRecord::Base.connection.execute($SQL)
-
+    # Numeric parsing removes SQL metacharacters by producing a number.
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: Integer($VALUE)
+          - pattern: Float($VALUE)
   - id: sql-injection-php-hint
     languages: [php]
     mode: taint
@@ -565,7 +598,13 @@ rules:
           - pattern: mysqli_query($DB, $SQL)
           - pattern: mysqli_multi_query($DB, $SQL)
           - pattern: $PDO->query($SQL)
-
+    # Numeric parsing removes SQL metacharacters by producing a number.
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: (int) $VALUE
+          - pattern: (float) $VALUE
+          - pattern: intval($VALUE)
+          - pattern: floatval($VALUE)
   - id: sql-injection-c-hint
     languages: [c]
     mode: taint
@@ -594,7 +633,11 @@ rules:
               - metavariable-regex:
                   metavariable: $FORMAT
                   regex: (?i).*(SELECT|INSERT|UPDATE|DELETE|DROP).*
-
+    # Numeric parsing removes SQL metacharacters by producing a number.
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: atoi($VALUE)
+          - pattern: strtol($VALUE, ..., ...)
   - id: sql-injection-cpp-hint
     languages: [cpp]
     mode: taint
@@ -618,7 +661,12 @@ rules:
           - pattern: PQexec($DB, $SQL)
           - pattern: mysql_query($SQL, ...)
           - pattern: mysql_real_query($DB, $SQL, ...)
-
+    # Numeric parsing removes SQL metacharacters by producing a number.
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: std::stoi($VALUE)
+          - pattern: std::stol($VALUE)
+          - pattern: std::stoll($VALUE)
   - id: sql-injection-csharp-hint
     languages: [csharp]
     mode: taint
@@ -642,7 +690,13 @@ rules:
           - pattern: $DB.ExecuteSqlRaw($SQL)
           - pattern: $DB.Database.ExecuteSqlRaw($SQL)
           - pattern: new SqlCommand($SQL, ...)
-
+    # Numeric parsing removes SQL metacharacters by producing a number.
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: int.Parse($VALUE)
+          - pattern: long.Parse($VALUE)
+          - pattern: Convert.ToInt32($VALUE)
+          - pattern: Convert.ToInt64($VALUE)
   - id: sql-injection-swift-hint
     languages: [swift]
     mode: taint
@@ -663,3 +717,8 @@ rules:
       - pattern-either:
           - pattern: $DB.query($SQL)
           - pattern: $DB.execute($SQL)
+    # Numeric parsing removes SQL metacharacters by producing a number.
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: Int($VALUE)
+          - pattern: Double($VALUE)

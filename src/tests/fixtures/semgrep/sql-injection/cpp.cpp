@@ -18,3 +18,7 @@ const char *name = argv[1];
 std::string query = std::string("SELECT * FROM accounts WHERE name = '") + name + "'";
 // ruleid-next-line: sql-injection-cpp-hint
 sqlite3_exec(db, query.c_str(), callback, 0, 0);
+int safe_id = std::stoi(argv[1]);
+std::string safe_query = "SELECT * FROM accounts WHERE id = " + std::to_string(safe_id);
+// ok: sql-injection-cpp-hint
+PQexec(connection, safe_query.c_str());
