@@ -1019,6 +1019,27 @@ def _extract_flask_fastapi_routes(
 
                 paths = [compose(mp) for mp in mount_prefixes] if mount_prefixes else [compose(None)]
                 line = decorator.start_point[0] + 1
+                route_metadata = _endpoint_handler_metadata(definition, source, route_node=n)
+                if definition is not None and definition.type == "function_definition":
+                    for route_arg in args.named_children:
+                        if route_arg.type != "keyword_argument":
+                            continue
+                        key_node = route_arg.child_by_field_name("name")
+                        value_node = route_arg.child_by_field_name("value")
+                        if key_node is None or value_node is None:
+                            continue
+                        key_text = source[key_node.start_byte:key_node.end_byte].decode(errors="replace")
+                        value_text = source[value_node.start_byte:value_node.end_byte].decode(errors="replace")
+                        if key_text == "response_model" and value_node.type in {"identifier", "attribute", "subscript"}:
+                            route_metadata["response_type"] = value_text
+                        elif key_text == "status_code" and value_node.type == "integer":
+                            route_metadata["status_codes"] = sorted(set(route_metadata["status_codes"]) | {int(value_text)})
+                        elif key_text == "dependencies":
+                            dependencies = re.findall(r"Depends\(\s*([A-Za-z_]\w*)", value_text)
+                            route_metadata["middleware"] = list(dict.fromkeys(route_metadata["middleware"] + dependencies))
+                            auth_dependencies = [name for name in dependencies if re.search(r"auth|login|user|session|token", name, re.I)]
+                            if auth_dependencies:
+                                route_metadata["auth"] = {"evidence": auth_dependencies, "source": "route dependency"}
 
                 # FastAPI's `url_path_for()` resolves the explicit `name=` on
                 # APIRouter decorators. Preserve that symbol so client URL
@@ -1061,6 +1082,7 @@ def _extract_flask_fastapi_routes(
                                     "file": rel_path,
                                     "line": line,
                                     "handler": handler,
+                                    **route_metadata,
                                     **({"route_name": route_name} if route_name else {}),
                                     "unresolved": bp_unresolved,
                                     "note": bp_note,
@@ -1077,6 +1099,7 @@ def _extract_flask_fastapi_routes(
                                 "file": rel_path,
                                 "line": line,
                                 "handler": handler,
+                                **route_metadata,
                                 **({"route_name": route_name} if route_name else {}),
                                 "unresolved": bp_unresolved,
                                 "note": bp_note,
@@ -1214,7 +1237,76 @@ def _express_handler_label(node: Node | None, source: bytes) -> str:
         return "unknown"
     if node.type == "identifier":
         return source[node.start_byte : node.end_byte].decode(errors="replace")
+    if node.type == "member_expression":
+        return source[node.start_byte : node.end_byte].decode(errors="replace")
+    if node.type in {"arrow_function", "function_expression"}:
+        named = node.child_by_field_name("name")
+        if named is not None:
+            return source[named.start_byte:named.end_byte].decode(errors="replace")
+        # Inline Express callbacks often delegate to a named controller/service
+        # function. Use the first non-response call target as a graph-linkable
+        # handler label while retaining the inline span separately.
+        body = node.child_by_field_name("body")
+        if body is not None:
+            for child in _walk_tree(body):
+                if child.type != "call_expression":
+                    continue
+                target = child.child_by_field_name("function")
+                if target is None:
+                    continue
+                label = source[target.start_byte:target.end_byte].decode(errors="replace")
+                if label and not re.match(r"(?:res|reply|response|next)\.", label):
+                    return label
     return "<inline handler>"
+
+
+def _endpoint_comment(source: bytes, node: Node) -> str | None:
+    before = source[:node.start_byte].decode("utf-8", errors="replace")
+    close = before.rfind("*/")
+    opening = before.rfind("/**", 0, close) if close >= 0 else -1
+    if opening < 0 or before[close + 2:].strip():
+        return None
+    body = before[opening + 3:close]
+    lines = [re.sub(r"^\s*\* ?", "", line).rstrip() for line in body.splitlines()]
+    return "\n".join(lines).strip() or None
+
+
+def _endpoint_handler_metadata(node: Node | None, source: bytes, *, middleware: list[str] | None = None, route_node: Node | None = None) -> dict:
+    handler_source = source[node.start_byte:node.end_byte].decode("utf-8", errors="replace") if node is not None else ""
+    docstring = _endpoint_comment(source, route_node or node) if (route_node is not None or node is not None) else None
+    request_types, response_type = [], None
+    middleware = list(middleware or [])
+    if node is not None:
+        parameters = node.child_by_field_name("parameters")
+        if parameters is not None:
+            for parameter in parameters.named_children:
+                type_node = parameter.child_by_field_name("type")
+                if type_node is None and parameter.type == "typed_parameter":
+                    type_node = parameter.child_by_field_name("type")
+                if type_node is not None:
+                    request_types.append(source[type_node.start_byte:type_node.end_byte].decode(errors="replace").lstrip(": "))
+        return_node = node.child_by_field_name("return_type")
+        if return_node is None and node.type == "function_definition":
+            return_node = node.child_by_field_name("return_type")
+        if return_node is not None:
+            response_type = source[return_node.start_byte:return_node.end_byte].decode(errors="replace").lstrip(": ")
+        if node.type == "function_definition":
+            dependency_source = source[node.start_byte:node.end_byte].decode("utf-8", errors="replace")
+            middleware.extend(re.findall(r"Depends\(\s*([A-Za-z_]\w*)", dependency_source))
+    middleware = list(dict.fromkeys(middleware))
+    auth_evidence = [name for name in middleware if re.search(r"auth|login|user|session|token|protect|guard", name, re.I)]
+    if docstring:
+        auth_evidence.extend(re.findall(r"(?im)^\s*@auth\s+(.+?)\s*$", docstring))
+    statuses = sorted({int(value) for value in re.findall(r"\.(?:status|code)\s*\(\s*(\d{3})", handler_source)})
+    return {
+        "handler_end_line": node.end_point[0] + 1 if node is not None else None,
+        "docstring": docstring,
+        "auth": {"evidence": list(dict.fromkeys(auth_evidence)), "source": "middleware or route documentation"} if auth_evidence else None,
+        "middleware": middleware,
+        "request_type": ", ".join(dict.fromkeys(request_types)) or None,
+        "response_type": response_type,
+        "status_codes": statuses,
+    }
 
 
 def _looks_like_express_path(path: str) -> bool:
@@ -1227,6 +1319,30 @@ def _looks_like_express_path(path: str) -> bool:
     # starts with "/" (or is the "*" wildcard) - this cheaply rejects the
     # overwhelming majority of false positives with no risk to real routes.
     return path == "*" or path.startswith("/")
+
+
+def _looks_like_test_path(path: str) -> bool:
+    parts = {part.lower() for part in Path(path).parts}
+    name = Path(path).name.lower()
+    return bool(parts & {"test", "tests", "__tests__", "e2e", "spec", "integration_tests"}) or name.startswith(("test_", "spec_")) or name.endswith(("_test.py", ".spec.ts", ".spec.js", ".e2e.ts"))
+
+
+def _deduplicate_fastapi_partial_mounts(endpoints: list[dict]) -> list[dict]:
+    """Drop a partial dynamic mount when this same declaration has a static default path."""
+    static_default_keys = {
+        (item.get("file"), item.get("line"), item.get("method"), item.get("handler"), item.get("route_name"))
+        for item in endpoints
+        if item.get("framework") == "flask_or_fastapi"
+        and "route prefix may come from a settings default" in (item.get("note") or "")
+    }
+    return [
+        item for item in endpoints
+        if not (
+            item.get("framework") == "flask_or_fastapi"
+            and "router mount prefix is dynamic" in (item.get("note") or "")
+            and (item.get("file"), item.get("line"), item.get("method"), item.get("handler"), item.get("route_name")) in static_default_keys
+        )
+    ]
 
 
 _NEXT_APP_ROUTE = re.compile(r"^((?:[^/]+/)*?(?:src/)?)app/((?:[^/]+/)*)route\.(?:ts|js|tsx|jsx)$")
@@ -1919,7 +2035,13 @@ def _extract_express_routes(root: Node, source: bytes, rel_path: str) -> list[di
                         path = _js_string_literal_text(named[0], source)
                         if _looks_like_express_path(path):
                             line = n.start_point[0] + 1
-                            handler_node = named[1] if len(named) > 1 else None
+                            route_handlers = named[1:]
+                            handler_node = route_handlers[-1] if route_handlers else None
+                            middleware_nodes = route_handlers[:-1]
+                            middleware = [
+                                source[item.start_byte:item.end_byte].decode(errors="replace")
+                                for item in middleware_nodes
+                            ]
 
                             if method_name in _EXPRESS_ROUTE_METHODS:
                                 entries.append(
@@ -1932,6 +2054,9 @@ def _extract_express_routes(root: Node, source: bytes, rel_path: str) -> list[di
                                         "file": rel_path,
                                         "line": line,
                                         "handler": _express_handler_label(handler_node, source),
+                                        **_endpoint_handler_metadata(
+                                            handler_node, source, middleware=middleware, route_node=n
+                                        ),
                                         "unresolved": False,
                                         "note": None,
                                     }
@@ -3440,6 +3565,53 @@ def _spring_annotations(node: Node) -> list[Node]:
     if modifiers is None:
         return []
     return [c for c in modifiers.children if c.type in ("annotation", "marker_annotation")]
+
+
+def _extract_spring_graphql_routes(root: Node, source: bytes, rel_path: str) -> list[dict]:
+    entries = []
+    operations = {"QueryMapping": "query", "MutationMapping": "mutation", "SubscriptionMapping": "subscription"}
+    for method_node in _walk_tree(root):
+        if method_node.type != "method_declaration":
+            continue
+        name_node = method_node.child_by_field_name("name")
+        handler = source[name_node.start_byte:name_node.end_byte].decode(errors="replace") if name_node else "unknown"
+        for annotation in _spring_annotations(method_node):
+            annotation_name = annotation.child_by_field_name("name")
+            if annotation_name is None:
+                continue
+            short_name = source[annotation_name.start_byte:annotation_name.end_byte].decode(errors="replace").split(".")[-1]
+            operation = operations.get(short_name)
+            if operation is None:
+                continue
+            paths, present = _spring_paths_from_args(_spring_annotation_args(annotation), source)
+            if present and not paths:
+                continue
+            field = paths[0] if paths else handler
+            parameters = method_node.child_by_field_name("parameters")
+            return_node = method_node.child_by_field_name("type")
+            security = []
+            for scope in (method_node, method_node.parent):
+                if scope is None:
+                    continue
+                for candidate in _spring_annotations(scope):
+                    candidate_name = candidate.child_by_field_name("name")
+                    if candidate_name is None:
+                        continue
+                    value = source[candidate_name.start_byte:candidate_name.end_byte].decode(errors="replace").split(".")[-1]
+                    if re.search(r"PreAuthorize|PostAuthorize|Secured|RolesAllowed", value):
+                        security.append(value)
+            entries.append({
+                "method": None, "path": "", "protocol": "graphql", "operation": operation,
+                "field": field, "framework": "spring_graphql", "file": rel_path,
+                "line": annotation.start_point[0] + 1, "handler": handler,
+                "handler_end_line": method_node.end_point[0] + 1,
+                "auth": {"evidence": list(dict.fromkeys(security)), "source": "Spring authorization annotation"} if security else None,
+                "middleware": [],
+                "request_type": source[parameters.start_byte:parameters.end_byte].decode(errors="replace") if parameters is not None else None,
+                "response_type": source[return_node.start_byte:return_node.end_byte].decode(errors="replace") if return_node is not None else None,
+                "docstring": None, "status_codes": [], "unresolved": False, "note": None,
+            })
+    return entries
 
 
 def _spring_class_prefix(method_node: Node, source: bytes) -> tuple[list[str], bool]:
@@ -6983,6 +7155,8 @@ def map_api_endpoints(
             tree = parsers["java"].parse(source)
             endpoints.extend(extract_with_rules(tree.root_node, source, rel_path, "java"))
             endpoints.extend(_extract_spring_boot_routes(tree.root_node, source, rel_path))
+            if b"QueryMapping" in source or b"MutationMapping" in source or b"SubscriptionMapping" in source:
+                endpoints.extend(_extract_spring_graphql_routes(tree.root_node, source, rel_path))
             if b"ws.rs" in source:
                 endpoints.extend(
                     _extract_jaxrs_routes(tree.root_node, source, rel_path, jaxrs_application_path, jaxrs_ambiguous_application_path, jaxrs_constants)
@@ -7237,6 +7411,42 @@ def map_api_endpoints(
                                    'confidence': 'inferred',
                                    'note': convention_note})
         endpoints.extend(candidates)
+
+    # Normalize GraphQL as its own protocol shape and link SDL fields to
+    # uniquely matching Spring resolver declarations.
+    for endpoint in endpoints:
+        if endpoint.get("protocol") == "graphql" and "operation" not in endpoint:
+            old_method = endpoint.get("method")
+            endpoint["operation"] = (old_method or "").lower()
+            old_handler = endpoint.get("handler", "")
+            endpoint["field"] = old_handler.rsplit(".", 1)[-1] if old_handler else ""
+            endpoint["method"] = None
+            endpoint["path"] = ""
+    resolver_index: dict[tuple[str, str], list[dict]] = {}
+    for endpoint in endpoints:
+        if endpoint.get("protocol") == "graphql" and endpoint.get("framework") == "spring_graphql":
+            resolver_index.setdefault((endpoint.get("operation", ""), endpoint.get("field", "")), []).append(endpoint)
+    for endpoint in endpoints:
+        if endpoint.get("protocol") != "graphql" or endpoint.get("framework") == "spring_graphql":
+            continue
+        candidates = resolver_index.get((endpoint.get("operation", ""), endpoint.get("field", "")), [])
+        if len(candidates) == 1:
+            resolver = candidates[0]
+            endpoint["handler"] = resolver["handler"]
+            endpoint["resolver"] = {"file": resolver["file"], "line": resolver["line"], "handler": resolver["handler"]}
+
+    for endpoint in endpoints:
+        endpoint["is_test"] = _looks_like_test_path(endpoint.get("file", ""))
+        endpoint.setdefault("handler_end_line", None)
+        endpoint.setdefault("docstring", None)
+        endpoint.setdefault("auth", None)
+        endpoint.setdefault("middleware", [])
+        endpoint.setdefault("request_type", None)
+        endpoint.setdefault("response_type", None)
+        endpoint.setdefault("status_codes", [])
+        endpoint.setdefault("protocol", "http")
+        endpoint.setdefault("confidence", "inferred" if endpoint.get("unresolved") or endpoint.get("note") else "matched")
+    endpoints = _deduplicate_fastapi_partial_mounts(endpoints)
 
     from aletheore.openapi_drift import compare_contract_routes
     if len(endpoints) > MAX_ENDPOINTS or drawn_truncated:

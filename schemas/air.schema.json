@@ -366,14 +366,38 @@
                   "consumer": {
                     "type": "string"
                   },
+                  "auth": {
+                    "type": ["object", "null"]
+                  },
+                  "docstring": {
+                    "type": ["string", "null"]
+                  },
+                  "field": {
+                    "type": ["string", "null"]
+                  },
                   "file": {
                     "type": "string"
+                  },
+                  "handler": {
+                    "type": "string"
+                  },
+                  "handler_end_line": {
+                    "type": ["integer", "null"]
+                  },
+                  "is_test": {
+                    "type": "boolean"
                   },
                   "line": {
                     "type": "integer"
                   },
+                  "middleware": {
+                    "type": "array"
+                  },
                   "method": {
-                    "type": "string"
+                    "type": ["string", "null"]
+                  },
+                  "operation": {
+                    "type": ["string", "null"]
                   },
                   "operationId": {
                     "type": [
@@ -390,7 +414,19 @@
                   "request_schema_refs": {
                     "type": "array"
                   },
+                  "request_type": {
+                    "type": ["string", "null"]
+                  },
+                  "resolver": {
+                    "type": ["object", "null"]
+                  },
+                  "response_type": {
+                    "type": ["string", "null"]
+                  },
                   "response_schema_refs": {
+                    "type": "array"
+                  },
+                  "status_codes": {
                     "type": "array"
                   },
                   "service": {

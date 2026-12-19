@@ -92,9 +92,10 @@ def extract_graphql_operations(text: str, rel_path: str) -> list[dict]:
                 after = end_args + 1
             if after < closing and tokens[after][0] == ":":
                 operations.append({
-                    "method": method, "path": f"/{type_name}/{name}", "protocol": "graphql",
+                    "method": None, "path": "", "protocol": "graphql",
+                    "operation": method.lower(), "field": name,
                     "framework": "graphql_schema", "file": rel_path, "line": tokens[cursor][1],
-                    "handler": f"{type_name}.{name}", "operationId": f"{type_name}.{name}",
+                    "handler": name, "operationId": f"{type_name}.{name}",
                     "evidence_type": "contract", "confidence": "matched",
                 })
                 if len(operations) >= 50_000:
@@ -104,7 +105,7 @@ def extract_graphql_operations(text: str, rel_path: str) -> list[dict]:
                 cursor += 1
     unique = {}
     for operation in operations:
-        unique.setdefault((operation["method"], operation["path"], operation["file"]), operation)
+        unique.setdefault((operation["operation"], operation["field"], operation["file"]), operation)
     return list(unique.values())
 
 
