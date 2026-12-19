@@ -332,6 +332,19 @@ test applies a 2 GiB address-space limit and 240-second CPU limit. The local
 pass proves bounded behavior for this generated corpus on macOS, not the Linux
 memory cap; the workflow remains the authoritative check for that bound.
 
+After the fix, the opt-in hostile corpus passed on macOS in 58.05 seconds. Its
+child invokes the OpenAPI contract scanner directly; this exposed an uncaught
+`ENAMETOOLONG` from `Path.is_symlink()` while the inventory walked the
+500-level directory tree. `_inventory` now prunes directories and skips
+candidate files when symlink/stat inspection raises `OSError`, recording a
+bounded skip reason. A focused 500-level regression test, seeded malformed-
+input mutations, deep JSON rejection, and YAML depth-budget rejection pass
+(20 OpenAPI tests total). The local pass does not establish parser behavior
+for GraphQL, protobuf, or Terraform: their files are present in the corpus,
+but the child disables static analysis and does not call document-specific
+parsers for those formats. Those formats need explicit parser/skip-path
+coverage before the hostile-input matrix is complete.
+
 ### Semgrep timeout follow-up
 
 Semgrep 1.177.0 can report taint fixpoint timeouts only in

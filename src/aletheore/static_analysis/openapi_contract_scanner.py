@@ -410,15 +410,32 @@ def _inventory(repo: Path) -> tuple[list[Path], list[str]]:
         if directories_seen > _MAX_DIRECTORIES:
             skipped.append(f"OpenAPI inventory reached its {_MAX_DIRECTORIES}-directory cap")
             break
-        dirs[:] = [name for name in dirs if name not in excluded and not (Path(current) / name).is_symlink()]
+        safe_dirs = []
+        for name in dirs:
+            if name in excluded:
+                continue
+            directory = Path(current) / name
+            try:
+                is_symlink = directory.is_symlink()
+            except OSError as exc:
+                skipped.append(
+                    f"{directory.relative_to(repo).as_posix()}: "
+                    f"could not inspect directory ({type(exc).__name__})"
+                )
+                continue
+            if not is_symlink:
+                safe_dirs.append(name)
+        dirs[:] = safe_dirs
         for name in sorted(names):
             path = Path(current) / name
-            if path.is_symlink() or not _SPEC_NAME.fullmatch(name):
+            if not _SPEC_NAME.fullmatch(name):
                 continue
             try:
+                if path.is_symlink():
+                    continue
                 size = path.stat().st_size
             except OSError:
-                skipped.append(f"{path.relative_to(repo).as_posix()}: could not stat API specification")
+                skipped.append(f"{path.relative_to(repo).as_posix()}: could not inspect API specification")
                 continue
             if size > _MAX_SPEC_BYTES:
                 skipped.append(f"{path.relative_to(repo).as_posix()}: API specification exceeds the file size limit")

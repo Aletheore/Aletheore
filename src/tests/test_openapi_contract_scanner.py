@@ -1,4 +1,5 @@
 import json
+import os
 import random
 from pathlib import Path
 
@@ -145,6 +146,27 @@ def test_reports_directory_inventory_cap(tmp_path, monkeypatch):
     result = check_openapi_contracts(tmp_path, [])
 
     assert any("directory cap" in reason for reason in result["tools_skipped"])
+
+
+@pytest.mark.skipif(os.name != "posix", reason="deep directory setup uses dirfd syscalls")
+def test_inventory_reports_and_skips_paths_exceeding_os_path_limits(tmp_path):
+    (tmp_path / "openapi.json").write_text('{"openapi":"3.0.0","paths":{}}')
+    directory_fd = os.open(tmp_path, os.O_RDONLY)
+    try:
+        for _ in range(500):
+            os.mkdir("d", dir_fd=directory_fd)
+            child_fd = os.open("d", os.O_RDONLY, dir_fd=directory_fd)
+            os.close(directory_fd)
+            directory_fd = child_fd
+    finally:
+        os.close(directory_fd)
+
+    from aletheore.static_analysis.openapi_contract_scanner import _inventory
+
+    files, skipped = _inventory(tmp_path)
+
+    assert [path.name for path in files] == ["openapi.json"]
+    assert any("could not inspect directory" in reason for reason in skipped)
 
 
 def test_matches_route_evidence_from_every_supported_source_language(tmp_path):
