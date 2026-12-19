@@ -99,6 +99,31 @@ def test_auth_sibling_comparison_covers_every_supported_language(tmp_path):
         assert result["tools_skipped"] == [], language
 
 
+def test_fastapi_auth_dependency_in_handler_signature_is_scoped_to_that_handler(tmp_path):
+    path = "routes.py"
+    (tmp_path / path).write_text(
+        "def current_user():\n    ...\n"
+        "def protected_route(user = Depends(get_current_user)):\n    return user\n"
+        "def database_route(db = Depends(get_db)):\n    return db\n"
+        "def open_route():\n    return {'ok': True}\n"
+    )
+    endpoints = [
+        {"method": "GET", "path": route, "file": path, "line": line,
+         "framework": "fastapi", "handler": handler}
+        for route, handler, line in (
+            ("/protected", "protected_route", 3),
+            ("/database", "database_route", 5),
+            ("/open", "open_route", 7),
+        )
+    ]
+
+    result = check_route_auth_siblings(tmp_path, endpoints)
+
+    assert [finding["path"] for finding in result["findings"]] == [path, path]
+    assert [finding["line"] for finding in result["findings"]] == [5, 7]
+    assert result["tools_skipped"] == []
+
+
 _IDOR_HANDLERS = [
     ("python", ".py", 'def get_user(request):\n user_id = request.path_params.get("user_id")\n user = User.objects.get(pk=user_id)\n return user\n', "get_user"),
     ("javascript", ".js", 'function getUser(req) { const userId = req.params.user_id; return users.findById(userId); }', "getUser"),

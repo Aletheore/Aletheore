@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 
 from aletheore.scanner.graph import LANGUAGE_BY_EXTENSION
+from aletheore.static_analysis.openapi_contract_scanner import _HANDLER_DECLARATIONS
 from aletheore.static_analysis.openapi_contract_scanner import _handler_body
 from aletheore.safe_io import read_text_or_none
 
@@ -33,6 +34,12 @@ _AUTH_SIGNAL = re.compile(
     r"login_required|require_?auth|auth_?required|authenticate|authorize|"
     r"isAuthenticated|checkAuth|verify_?(?:token|jwt)|validate_?(?:token|jwt)|"
     r"RolesAllowed|PreAuthorize|RequireAuthorization|authMiddleware|protect",
+    re.IGNORECASE,
+)
+_AUTH_DEPENDENCY = re.compile(
+    r"\b(?:Depends|Security)\s*\(\s*(?:[A-Za-z_]\w*\.)?"
+    r"(?:get_current_(?:user|active_user)|current_user|require_?(?:auth|user)|"
+    r"authenticate(?:_user)?|verify_(?:token|jwt))\b",
     re.IGNORECASE,
 )
 
@@ -142,11 +149,8 @@ def check_route_auth_siblings(repo_path: Path, endpoints: list[dict]) -> dict:
                 skipped.append(reason)
         else:
             state = bool(_AUTH_SIGNAL.search(body))
-        lines = text.splitlines()
-        line = endpoint.get("line", 1)
-        if isinstance(line, int) and line > 0:
-            route_context = "\n".join(lines[max(0, line - 5):line])
-            if _AUTH_SIGNAL.search(route_context):
+            declaration = _handler_declaration(language, text, endpoint.get("handler"))
+            if declaration and _AUTH_DEPENDENCY.search(declaration):
                 state = True
         key = (str(Path(file_name).parent), str(endpoint.get("framework") or ""))
         groups.setdefault(key, []).append((endpoint, state))
@@ -178,3 +182,32 @@ def check_route_auth_siblings(repo_path: Path, endpoints: list[dict]) -> dict:
     if len(endpoints) > 500:
         skipped.append("route-auth sibling review was capped at 500 mapped routes")
     return {"checked": True, "findings": findings, "tools_skipped": skipped[:100]}
+
+
+def _handler_declaration(language: str, text: str, handler: object) -> str | None:
+    """Return only a bounded handler signature, avoiding auth matches elsewhere in the file."""
+    if not isinstance(handler, str) or not handler:
+        return None
+    name = re.split(r"[.:#]", handler.strip())[-1]
+    if not re.fullmatch(r"[A-Za-z_$][A-Za-z0-9_$]*", name):
+        return None
+    pattern = _HANDLER_DECLARATIONS.get(language)
+    match = re.search(pattern.replace("{name}", re.escape(name)), text) if pattern else None
+    if not match:
+        return None
+    line_start = text.rfind("\n", 0, match.start()) + 1
+    decorator_start = line_start
+    lines = text[:line_start].splitlines(keepends=True)
+    decorators = []
+    for item in reversed(lines[-5:]):
+        if not re.match(r"\s*@", item):
+            break
+        decorators.append(item)
+        decorator_start -= len(item)
+    limit = min(len(text), match.start() + 2048)
+    if language == "python":
+        end = text.find(":", match.end(), limit)
+        return text[decorator_start:end + 1] if end >= 0 else None
+    end_candidates = [position for marker in ("{", "\n") if (position := text.find(marker, match.end(), limit)) >= 0]
+    end = min(end_candidates) if end_candidates else limit
+    return text[decorator_start:end]
