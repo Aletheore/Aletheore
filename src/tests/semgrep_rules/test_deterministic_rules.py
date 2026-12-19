@@ -1185,6 +1185,12 @@ CASES = [
     ("csharp-nosql-injection", "nosql/safe.cs"),
     ("rust-nosql-injection", "nosql/unsafe.rs"),
     ("rust-nosql-injection", "nosql/safe.rs"),
+    ("c-nosql-injection", "nosql/unsafe.c"),
+    ("c-nosql-injection", "nosql/safe.c"),
+    ("cpp-nosql-injection", "nosql/unsafe.cpp"),
+    ("cpp-nosql-injection", "nosql/safe.cpp"),
+    ("swift-nosql-injection", "nosql/unsafe.swift"),
+    ("swift-nosql-injection", "nosql/safe.swift"),
     ("python-ldap-injection", "ldap/unsafe.py"),
     ("python-ldap-injection", "ldap/safe.py"),
     ("java-jndi-injection", "jndi/unsafe.java"),
@@ -1676,7 +1682,7 @@ def test_every_rule_has_severity_fix_guidance_and_bug_class_reference():
         for rule_file in RULES.glob("*.yaml")
         for rule in yaml.safe_load(rule_file.read_text(encoding="utf-8")).get("rules", [])
     ]
-    assert len(rules) == 420
+    assert len(rules) == 423
     for rule in rules:
         metadata = rule.get("metadata") or {}
         assert rule.get("severity") in {"ERROR", "WARNING", "INFO"}, rule.get("id")
