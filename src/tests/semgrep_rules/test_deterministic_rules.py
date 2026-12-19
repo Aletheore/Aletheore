@@ -93,6 +93,7 @@ AUDITED_SECURITY_RULE_PATTERNS = (
     "container-host-access-enabled",
     "ruby-constantize-request",
     "kubernetes-privilege-escalation-enabled",
+    "kubernetes-container-runs-as-root",
     "kubernetes-container-missing-resource-limits",
     "kubernetes-container-missing-health-probe",
     "graphql-complexity-limit-not-obvious",
@@ -239,6 +240,8 @@ CASES = [
     ("container-host-access-enabled", "containers/k8s/no-host-access.yml"),
     ("kubernetes-privilege-escalation-enabled", "containers/k8s/privilege-escalation.yml"),
     ("kubernetes-privilege-escalation-enabled", "containers/k8s/no-privilege-escalation.yml"),
+    ("kubernetes-container-runs-as-root", "containers/k8s/run-as-root.yml"),
+    ("kubernetes-container-runs-as-root", "containers/k8s/run-as-nonroot.yml"),
     ("kubernetes-container-missing-resource-limits", "containers/k8s/missing-limits.yml"),
     ("kubernetes-container-missing-resource-limits", "containers/k8s/with-limits.yml"),
     ("kubernetes-container-missing-health-probe", "containers/k8s/missing-probe.yml"),
@@ -1798,7 +1801,7 @@ def test_every_rule_has_severity_fix_guidance_and_bug_class_reference():
         for rule_file in RULES.glob("*.yaml")
         for rule in yaml.safe_load(rule_file.read_text(encoding="utf-8")).get("rules", [])
     ]
-    assert len(rules) == 457
+    assert len(rules) == 458
     for rule in rules:
         metadata = rule.get("metadata") or {}
         assert rule.get("severity") in {"ERROR", "WARNING", "INFO"}, rule.get("id")
