@@ -1386,6 +1386,91 @@
             "external_processes",
             "scope"
           ]
+        },
+        "cloud_posture": {
+          "type": "object",
+          "properties": {
+            "schema_version": {
+              "type": "integer"
+            },
+            "source": {
+              "type": "string"
+            },
+            "summary": {
+              "type": "object",
+              "properties": {
+                "records_total": {
+                  "type": "integer"
+                },
+                "status_counts": {
+                  "type": "object"
+                },
+                "provider_record_counts": {
+                  "type": "object"
+                },
+                "failed_checks_imported": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "failed_checks_imported",
+                "provider_record_counts",
+                "records_total",
+                "status_counts"
+              ]
+            },
+            "findings": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "tool": {
+                    "type": "string"
+                  },
+                  "provider": {
+                    "type": "string"
+                  },
+                  "check_id": {
+                    "type": "string"
+                  },
+                  "severity": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "type": "string"
+                  },
+                  "resource_types": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "hint": {
+                    "type": "boolean"
+                  },
+                  "evidence_type": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "check_id",
+                  "evidence_type",
+                  "hint",
+                  "provider",
+                  "resource_types",
+                  "severity",
+                  "status",
+                  "tool"
+                ]
+              }
+            }
+          },
+          "required": [
+            "findings",
+            "schema_version",
+            "source",
+            "summary"
+          ]
         }
       },
       "required": [

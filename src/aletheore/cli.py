@@ -723,8 +723,16 @@ def _scan(
     trust_repo_indexes: bool = False,
     scip_auto: bool | None = None,
     check_language_tools: bool = False,
+    prowler_report_path: str | None = None,
 ) -> tuple[int, dict, Path]:
     repo = Path(repo_path).resolve()
+    cloud_posture = None
+    if prowler_report_path is not None:
+        try:
+            cloud_posture = import_prowler_ocsf(Path(prowler_report_path).expanduser().resolve())
+        except (OSError, ValueError, RuntimeError) as exc:
+            _stderr_console.print(_markup('[bold red]error:[/bold red] Prowler report: {}', exc))
+            return 1, {}, repo
     (
         resolved_vulnerabilities, resolved_git_history, resolved_licenses,
         resolved_endpoints, resolved_schema, resolved_static_analysis,
@@ -772,6 +780,8 @@ def _scan(
             )
         if coverage_evidence is not None:
             evidence["coverage"] = coverage_evidence
+        if cloud_posture is not None:
+            evidence.setdefault("security", {})["cloud_posture"] = cloud_posture
     except GitAnalysisError as exc:
         console.print(_markup('[bold red]error:[/bold red] {}', exc))
         return GIT_ANALYSIS_RESOURCE_EXIT_CODE, {}, repo
@@ -793,6 +803,10 @@ def _scan(
             "[yellow]Warning: secrets history scan timed out - findings reflect a partial scan[/yellow]"
         )
     result_lines.extend(_scip_result_lines(evidence))
+    if cloud_posture is not None:
+        result_lines.append(
+            f"Prowler cloud posture: {cloud_posture['summary']['failed_checks_imported']} failed check(s) imported as hints"
+        )
     result_lines.extend(f"Exact edges: {n}" for n in scip_notes)
     _print_result("Scan complete", result_lines)
     return 0, evidence, evidence_path
@@ -920,6 +934,7 @@ def _audit(
     check_bearer: bool | None = None,
     check_joern: bool | None = None,
     check_infrastructure: bool | None = None,
+    prowler_report_path: str | None = None,
 ) -> int:
     if forced_agent is not None:
         # Fail before the (slow) scan, not after it: a mistyped or missing agent
@@ -939,6 +954,7 @@ def _audit(
         repo_path, check_vulnerabilities, scan_git_history, check_licenses, map_endpoints, map_schema,
         check_static_analysis, check_bearer, check_joern,
         check_infrastructure=check_infrastructure,
+        prowler_report_path=prowler_report_path,
     )
     if scan_exit_code != 0:
         return scan_exit_code
@@ -1009,6 +1025,7 @@ def _managed_audit(
     check_bearer: bool | None = None,
     check_joern: bool | None = None,
     check_infrastructure: bool | None = None,
+    prowler_report_path: str | None = None,
 ) -> int:
     resolved_token = token or get_api_key(
         "ALETHEORE_API_TOKEN", "aletheore-managed-audit", disclosure=HOSTED_EMBEDDINGS_DISCLOSURE
@@ -1028,6 +1045,7 @@ def _managed_audit(
         check_bearer,
         check_joern,
         check_infrastructure=check_infrastructure,
+        prowler_report_path=prowler_report_path,
     )
     if scan_exit_code != 0:
         return scan_exit_code
@@ -3294,6 +3312,10 @@ def audit(
         "--check-infrastructure/--no-check-infrastructure",
         help="include opt-in local infrastructure checks (Checkov and Prowler IaC when installed; no cloud account scan)",
     ),
+    prowler_report: Optional[str] = typer.Option(
+        None, "--prowler-report",
+        help="import an operator-run Prowler JSON-OCSF report into AIR; does not run a cloud scan (normalized posture is included in managed-audit evidence)",
+    ),
 ) -> None:
     path = _resolve_path(path, path_option)
     _checked_dir(path)
@@ -3317,6 +3339,7 @@ def audit(
                 check_bearer,
                 check_joern,
                 check_infrastructure,
+                prowler_report,
             )
         )
     if token is not None:
@@ -3326,7 +3349,7 @@ def audit(
     exit_code = _audit(
         path, agent, check_vulnerabilities, scan_git_history, check_licenses, map_endpoints, map_schema,
         check_static_analysis, check_bearer, check_joern,
-        check_infrastructure,
+        check_infrastructure, prowler_report,
     )
     if exit_code == 0:
         _stderr_console.print(_free_pr_review_nudge())
@@ -3391,6 +3414,10 @@ def scan(
         None,
         "--check-infrastructure/--no-check-infrastructure",
         help="include opt-in local infrastructure checks (Checkov and Prowler IaC when installed; no cloud account scan)",
+    ),
+    prowler_report: Optional[str] = typer.Option(
+        None, "--prowler-report",
+        help="import an operator-run Prowler JSON-OCSF report into AIR; does not run a cloud scan (normalized posture is included in managed-audit evidence)",
     ),
     check_language_tools: bool = typer.Option(
         False,
@@ -3466,6 +3493,7 @@ def scan(
         trust_repo_indexes=bool(exact_edges) or bool(os.environ.get("ALETHEORE_TRUST_REPO_INDEXES")),
         scip_auto=exact_edges,
         check_language_tools=check_language_tools,
+        prowler_report_path=prowler_report,
     )
     if exit_code == 0:
         _stderr_console.print(_free_pr_review_nudge())

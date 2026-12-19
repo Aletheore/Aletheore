@@ -67,6 +67,22 @@ def _arr(items: dict | None = None) -> dict:
 # Detectors add their own extra keys and must stay free to; over-specifying
 # here would turn a harmless additive change into a CI failure.
 _SECRET_FINDING = _obj({"path": _STR, "line": _INT, "pattern": _STR})
+_CLOUD_POSTURE_FINDING = _obj({
+    "tool": _STR, "provider": _STR, "check_id": _STR, "severity": _STR,
+    "status": _STR, "resource_types": _arr(_STR), "hint": _BOOL,
+    "evidence_type": _STR,
+})
+_CLOUD_POSTURE = _obj({
+    "schema_version": _INT,
+    "source": _STR,
+    "summary": _obj({
+        "records_total": _INT,
+        "status_counts": _ANY_OBJECT,
+        "provider_record_counts": _ANY_OBJECT,
+        "failed_checks_imported": _INT,
+    }),
+    "findings": _arr(_CLOUD_POSTURE_FINDING),
+})
 _ERROR_TYPE = _obj({"name": _STR, "file": _STR, "line": _INT, "bases": _ANY_LIST})
 _RAISE_SITE = _obj({"file": _STR, "line": _INT, "error_type": _STR, "function": _STR})
 _HANDLER = _obj({"file": _STR, "line": _INT, "catches": _ANY_LIST, "function": _STR})
@@ -412,6 +428,9 @@ AIR_JSON_SCHEMA: dict = {
                     }
                 ), "tier_counts", "category_counts"),
                 "network_access_audit": _NETWORK_ACCESS_AUDIT,
+                # External Prowler cloud-account evidence is optional and has
+                # no source-code path; imported findings remain explicit hints.
+                "cloud_posture": _CLOUD_POSTURE,
             },
             required=[
                 "secrets",

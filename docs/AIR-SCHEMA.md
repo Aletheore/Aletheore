@@ -45,6 +45,8 @@ five external deterministic scanners - see the changelog entry below.
 Version `0.7.0` adds `git.recently_updated`, a recency-ranked file list -
 see the changelog entry below.
 
+Version `0.25.0` adds optional `security.cloud_posture`, imported from operator-run Prowler JSON-OCSF reports. It stores redacted provider/status summaries and failed-check hints without resource identifiers. `aletheore scan` and `aletheore audit` accept `--prowler-report PATH`; import never runs Prowler or calls cloud APIs.
+
 Version `0.22.0` adds WebSocket client calls and route candidates to `repository.http_clients`, and `repository.api_protocol_clients` for generated gRPC calls and GraphQL operation fields linked to protocol contracts. Links remain static candidates, with ambiguity and source locations preserved. It also adds repository-local AsyncAPI reference-resolution coverage; remote references are never fetched. Version `0.21.0` adds local AsyncAPI 2.x and 3.x send/receive operations to `repository.event_messaging.asyncapi_contracts`; contract claims remain distinct from code sites and observed delivery. Version `0.20.0` adds local `repository.service_catalog` entities from Backstage catalog files, including ownership, system and explicit dependency references. Version `0.19.0` adds optional `consumer` endpoint metadata and imports Pact HTTP interactions as contract expectations, not server routes. Version `0.18.0` adds optional `protocol` and `service` fields to API endpoints and maps GraphQL schema operations and Protocol Buffer service methods. Protocol Buffers describe the service interface; the transport is not inferred. Version `0.17.0` adds optional Joern source-to-sink paths to `security.static_analysis.dataflow_paths`. Version `0.16.0` adds optional `git.symbol_intent`, linking current symbols to blame-grounded commits, explicit issue/PR references in commit subjects, and named ADRs. Version `0.15.0` adds optional `repository.event_messaging`, with statically extracted literal destinations and cautious same-name producer/consumer candidates. Version `0.14.0` adds optional OpenAPI operation metadata and contract drift candidates to `repository.api_endpoints`; the comparison reports static unmatched candidates and preserves schema references without reading example values.
 
 Version `0.9.0` declares the optional fields the scanner gained after `0.8.1`
@@ -68,7 +70,7 @@ A reader normally refuses evidence from a different `(major, minor)`. The one
 exception is a minor whose bump added optional keys and nothing else: such a
 minor is listed in `_READABLE_EARLIER_MINORS` in `src/aletheore/evidence.py`
 under the build that can still read it, and evidence from it loads without a
-re-scan. The current reader is `0.24`, which accepts all previously additive minors through `0.8`. A minor that removes, renames or
+re-scan. The current reader is `0.25`, which accepts all previously additive minors through `0.8`. A minor that removes, renames or
 retypes a key must never be listed there.
 
 ## Migration rules
@@ -134,6 +136,7 @@ architecture config, which is the common case.
 
 | Version | Change |
 | --- | --- |
+| `0.25.0` | Added optional `security.cloud_posture` for redacted Prowler JSON-OCSF reports. `scan` and `audit` accept `--prowler-report`; imported failed checks remain hints without source-file locations. No report leaves the key absent, and evidence through `0.24.x` remains readable. |
 | `0.24.0` | Added optional confidence, category, canonical CWE, fix guidance, references and hint metadata to normalized static-analysis findings; added HIGH/MEDIUM/INFO tier counts and per-category finding counts. Existing findings without these fields remain valid. |
 | `0.23.0` | Added optional top-level `coverage` evidence from LCOV, Cobertura, or coverage.py JSON. `aletheore scan --coverage PATH` selects a report explicitly; otherwise conventional report paths are checked in documented priority order and the selection is reported. The section includes normalized per-file line and branch evidence plus aggregate and producer-reported totals. `aletheore query coverage FILE` accepts repository-relative, absolute, and Windows-style paths. No report leaves the section absent, and no existing AIR keys were removed or retyped, so `0.11.x` and earlier readable minors remain compatible. |
 | `0.22.0` | Added separate WebSocket client and route candidates, protocol-client evidence for gRPC and GraphQL, and bounded repository-local AsyncAPI references. Remote references, execution, service identity and delivery are not inferred. |
