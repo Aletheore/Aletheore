@@ -3678,6 +3678,28 @@ def _extract_spring_boot_routes(root: Node, source: bytes, rel_path: str) -> lis
         handler = "unknown"
         if name_node is not None:
             handler = source[name_node.start_byte : name_node.end_byte].decode(errors="replace")
+        parameters_node = n.child_by_field_name("parameters")
+        return_node = n.child_by_field_name("type")
+        security_annotations = []
+        for scope in (n, parent):
+            if scope is None:
+                continue
+            for security_annotation in _spring_annotations(scope):
+                security_name = security_annotation.child_by_field_name("name")
+                if security_name is None:
+                    continue
+                security_value = source[security_name.start_byte:security_name.end_byte].decode(errors="replace").split(".")[-1]
+                if re.search(r"PreAuthorize|PostAuthorize|Secured|RolesAllowed", security_value):
+                    security_annotations.append(security_value)
+        route_metadata = {
+            "handler_end_line": n.end_point[0] + 1,
+            "docstring": _endpoint_comment(source, n),
+            "auth": {"evidence": list(dict.fromkeys(security_annotations)), "source": "Spring authorization annotation"} if security_annotations else None,
+            "middleware": [],
+            "request_type": source[parameters_node.start_byte:parameters_node.end_byte].decode(errors="replace") if parameters_node is not None else None,
+            "response_type": source[return_node.start_byte:return_node.end_byte].decode(errors="replace") if return_node is not None else None,
+            "status_codes": [],
+        }
         prefixes, prefix_unresolved = _spring_class_prefix(n, source)
         note = _spring_class_prefix_note(n, source)
 
@@ -3714,6 +3736,7 @@ def _extract_spring_boot_routes(root: Node, source: bytes, rel_path: str) -> lis
                                 "file": rel_path,
                                 "line": ann.start_point[0] + 1,
                                 "handler": handler,
+                                **route_metadata,
                                 "unresolved": prefix_unresolved or method_unreadable,  # a class prefix or method constraint could not be read
                                 "note": note or ("RequestMapping method is not a RequestMethod constant" if method_unreadable else None),
                             }
@@ -3770,6 +3793,12 @@ def _extract_jaxrs_routes(
             method_path = next((text for name, text in annotations if name == "Path"), None)
             name_node = method.child_by_field_name("name")
             handler = source[name_node.start_byte : name_node.end_byte].decode(errors="replace") if name_node is not None else "unknown"
+            route_metadata = _endpoint_handler_metadata(method, source)
+            return_type = method.child_by_field_name("type")
+            if return_type is not None:
+                route_metadata["response_type"] = source[return_type.start_byte:return_type.end_byte].decode(errors="replace")
+            security = [name for name, _value in annotations if name in {"RolesAllowed", "DenyAll"}]
+            route_metadata["auth"] = {"evidence": security, "source": "JAX-RS authorization annotation"} if security else None
             parts = [p for p in (application_path, class_path, method_path) if p and p.strip("/")]
             path = "/" + "/".join(p.strip("/") for p in parts)
             for verb in verbs:
@@ -3781,6 +3810,7 @@ def _extract_jaxrs_routes(
                         "file": rel_path,
                         "line": method.start_point[0] + 1,
                         "handler": handler,
+                        **route_metadata,
                         "unresolved": False,
                         "note": (
                             "prefix from @ApplicationPath found elsewhere in the repository" if application_path
