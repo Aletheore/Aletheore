@@ -61,9 +61,12 @@ and held-out precision measurement also remain follow-up work.
 
 SQL injection and command injection rules now explicitly treat numeric parsing
 as a sanitizer where the language returns a numeric expression, with safe-flow
-fixtures in the applicable languages. Go's `strconv.Atoi`/`ParseInt` tuple
-results remain tainted until Semgrep can model the value separately from its
-error result; no blanket sanitizer was added for them.
+fixtures in the applicable languages. Go's tuple-returning
+`strconv.Atoi`/`ParseInt` results remain tainted because the current Semgrep
+engine preserves taint through tuple unpacking; the rules do not claim those
+conversions are sanitizers. A new catalog regression test checks that SQL,
+command-injection, SSRF and path-traversal taint rules retain the expected
+Flask/Django, Express, Spring MVC, Rails and Gin request sources.
 
 | Finding | Branch evidence | Remaining work |
 | --- | --- | --- |

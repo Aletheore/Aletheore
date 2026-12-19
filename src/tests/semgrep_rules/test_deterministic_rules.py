@@ -1491,7 +1491,61 @@ def test_high_traffic_taint_classes_cover_every_supported_source_language():
     )
 
 
-def test_sql_taint_rules_declare_numeric_sanitizers_where_results_are_expression_valued():
+def test_high_traffic_rules_keep_the_named_framework_request_sources():
+    rules = {
+        rule["id"]: rule
+        for rule_file in RULES.glob("*.yaml")
+        for rule in yaml.safe_load(rule_file.read_text(encoding="utf-8")).get("rules", [])
+    }
+    framework_rules = {
+        "Flask and Django": {
+            "rules": [
+                "sql-injection-python-hint", "python-command-injection",
+                "ssrf-python-hint", "path-traversal-python-hint",
+            ],
+            "sources": ["request.args", "request.GET"],
+        },
+        "Express": {
+            "rules": [
+                "sql-injection-javascript-hint", "javascript-command-injection",
+                "ssrf-javascript-hint", "path-traversal-javascript-hint",
+            ],
+            "sources": ["$REQ.query"],
+        },
+        "Spring MVC": {
+            "rules": [
+                "sql-injection-java-hint", "command-injection-java-taint-hint",
+                "ssrf-java-hint", "path-traversal-java-hint",
+            ],
+            "sources": ["@RequestParam", "@PathVariable"],
+        },
+        "Rails": {
+            "rules": [
+                "sql-injection-ruby-hint", "command-injection-ruby-hint",
+                "ssrf-ruby-hint", "path-traversal-ruby-hint",
+            ],
+            "sources": ["params["],
+        },
+        "Gin": {
+            "rules": [
+                "sql-injection-go-hint", "command-injection-go-hint",
+                "ssrf-go-hint", "path-traversal-go-hint",
+            ],
+            "sources": ["$CTX.Query", "$CTX.Param", "$CTX.DefaultQuery"],
+        },
+    }
+    missing = {}
+    for framework, requirement in framework_rules.items():
+        for rule_id in requirement["rules"]:
+            rule = rules[rule_id]
+            source_text = yaml.safe_dump(rule.get("pattern-sources", []), sort_keys=True)
+            absent = [source for source in requirement["sources"] if source not in source_text]
+            if absent:
+                missing[rule_id] = {"framework": framework, "sources": absent}
+    assert not missing, f"high-traffic taint models lost framework sources: {missing}"
+
+
+def test_sql_taint_rules_declare_numeric_sanitizers():
     rules = {
         rule["id"]: rule
         for rule_file in RULES.glob("*.yaml")
@@ -1500,9 +1554,8 @@ def test_sql_taint_rules_declare_numeric_sanitizers_where_results_are_expression
         and rule["id"].startswith("sql-injection-")
         and "dynamic-sql-" not in rule["id"]
     }
-    # Go's strconv.Atoi/ParseInt return (value, error); Semgrep currently
-    # carries taint through tuple unpacking. Do not claim a sanitizer there
-    # until the result value can be modeled without hiding the error path.
+    # Go's strconv.Atoi/ParseInt tuple output is still tainted in Semgrep, so
+    # there is no sound sanitizer entry for that source conversion today.
     documented_tuple_result = {"sql-injection-go-hint"}
     missing = sorted(
         rule_id for rule_id, rule in rules.items()

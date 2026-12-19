@@ -200,9 +200,8 @@ rules:
       fix: "Use database/sql placeholders and pass request values as separate arguments."
       references: ["https://owasp.org/www-community/attacks/SQL_Injection", "https://cwe.mitre.org/data/definitions/89.html"]
     message: Untrusted input may reach a SQL execution call; use parameter binding.
-    # strconv.Atoi/ParseInt return (value, error); the current Semgrep taint
-    # engine preserves taint through tuple unpacking, so do not claim those
-    # conversions sanitize the numeric result until a focused model proves it.
+    # strconv.Atoi/ParseInt return (value, error); Semgrep preserves taint
+    # through tuple unpacking, so do not claim those conversions sanitize it.
     pattern-sources:
       - pattern-either:
           - pattern: $R.URL.Query().Get(...)
