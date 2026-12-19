@@ -452,8 +452,11 @@ def test_checks_django_model_meta_table_and_declared_index(tmp_path):
 def test_django_lookup_field_regex_handles_nested_lookup_and_long_underscores():
     from aletheore.static_analysis.schema_index_scanner import _DJANGO_FIELDS
 
-    assert _DJANGO_FIELDS.findall("tenant_id__icontains='x'") == ["tenant_id"]
+    lookup_fields = _DJANGO_FIELDS.findall("tenant_id__icontains='x'")
+    assert [field.split("__", 1)[0] for field in lookup_fields] == ["tenant_id"]
     assert _DJANGO_FIELDS.findall("field=" + ("_" * 20_000)) == ["field"]
+    repeated_lookup = _DJANGO_FIELDS.findall("field" + "__A" * 5_000 + "='x'")
+    assert [field.split("__", 1)[0] for field in repeated_lookup] == ["field"]
 
 
 def test_orm_check_requires_an_explicit_table_name(tmp_path):

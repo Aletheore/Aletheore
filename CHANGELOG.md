@@ -6,6 +6,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 ## Unreleased
 
 - Fixed: route-authorization sibling hints recognize handler-scoped FastAPI `Depends`/`Security` authentication and examine only decorators attached to that handler, preventing protected handler names from making neighboring routes look protected.
+- Fixed: Django ORM lookup-field parsing no longer uses a nested underscore regex that could backtrack heavily on long lookup chains; the parser still maps nested lookups to their leading model field.
 - Added: a low-confidence Kubernetes security hint for container manifests that explicitly set `runAsUser: 0`, with a non-root safe control.
 - Added: a low-confidence Kubernetes security hint for an explicit `seccompProfile.type: Unconfined`, with a `RuntimeDefault` safe control.
 - Added: a low-confidence Kubernetes security hint for manifests that explicitly enable ServiceAccount token automounting, with a `false` safe control.

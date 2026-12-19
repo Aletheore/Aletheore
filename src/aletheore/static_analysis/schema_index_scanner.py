@@ -72,8 +72,7 @@ _SQLALCHEMY_QUERY = re.compile(
     r"(?P<chain>(?:\s*\.\s*(?:filter|filter_by|where|order_by|join|outerjoin|options|distinct)\s*\([^)]{0,2048}\)){1,12})",
     re.I,
 )
-_DJANGO_LOOKUP_PART = r"[A-Za-z_](?:[A-Za-z0-9]|_(?!_))*"
-_DJANGO_FIELDS = re.compile(rf"\b({_DJANGO_LOOKUP_PART})(?:__{_DJANGO_LOOKUP_PART})*\s*=")
+_DJANGO_FIELDS = re.compile(r"\b([A-Za-z_]\w*)\s*=")
 _ORDER_FIELDS = re.compile(r"['\"]-?([A-Za-z_]\w*)['\"]|\b[A-Z]\w*\.([A-Za-z_]\w*)\b")
 _SQLALCHEMY_FIELDS = re.compile(r"\b[A-Z]\w*\.([A-Za-z_]\w*)\s*(?:==|!=|>=|<=|>|<|\.asc\s*\(|\.desc\s*\()")
 _SQLALCHEMY_EQUALITIES = re.compile(r"\b[A-Z]\w*\.([A-Za-z_]\w*)\s*==")
@@ -533,11 +532,12 @@ def _python_orm_findings(
                     if method_name == "order_by":
                         candidates.update(next((group for group in item if group), "").lower() for item in _ORDER_FIELDS.findall(args))
                         continue
-                    filter_fields = {field.split("__", 1)[0].lower() for field in _DJANGO_FIELDS.findall(args)}
+                    django_fields = _DJANGO_FIELDS.findall(args)
+                    filter_fields = {field.split("__", 1)[0].lower() for field in django_fields}
                     candidates.update(filter_fields)
                     if method_name == "filter":
                         equalities.update(
-                            field.lower() for field in _DJANGO_FIELDS.findall(args)
+                            field.lower() for field in django_fields
                             if "__" not in field
                         )
             else:
