@@ -4,8 +4,11 @@ http.Get(r.URL.Query().Get("url"))
 http.Get(c.Query("target"))
 // ok: ssrf-go-hint
 http.Get("https://api.example.test/status")
-// ruleid-next-line: ssrf-go-hint
+// URL request construction alone does not perform network I/O.
 http.NewRequestWithContext(ctx, "GET", r.FormValue("url"), nil)
+outboundRequest, _ := http.NewRequestWithContext(ctx, "GET", r.FormValue("url"), nil)
+// ruleid-next-line: ssrf-go-hint
+client.Do(outboundRequest)
 client.Get(c.Query("target")) // ruleid: ssrf-go-hint
 // ok: ssrf-go-hint
 http.NewRequestWithContext(ctx, "GET", "https://api.example.test/status", nil)

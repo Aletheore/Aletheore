@@ -339,6 +339,16 @@ deterministic fixture/catalog suite passed (10 tests).
 
 Spring MVC annotated handler inputs are also modeled in Java command-injection,
 SSRF, and path-traversal rules. Fixtures verify `@RequestParam` values reaching
-shell execution and URL construction, and `@PathVariable` values reaching file
-access; existing positive controls for fixed executables and URLs remain quiet.
+shell execution and outbound URL streaming, and `@PathVariable` values reaching
+file access; existing positive controls for fixed executables and URLs remain quiet.
 The full deterministic Semgrep fixture/catalog suite passed (10 tests).
+
+### SSRF network-operation sink precision
+
+Java and Kotlin SSRF checks now require URL stream/connection operations or
+the existing HTTP client send APIs; constructing `URL` alone is a safe control.
+Go no longer treats `http.NewRequest` or `http.NewRequestWithContext` as a
+request sink: tainted request values must reach `Client.Do`. C# `new Uri(...)`
+is likewise no longer a sink; actual `HttpClient` calls remain covered. The
+fixtures exercise each distinction, including request values stored in a Go
+request variable. Full deterministic Semgrep fixture/catalog suite: 10 passed.

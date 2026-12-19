@@ -1,11 +1,18 @@
-// ruleid-next-line: ssrf-java-hint
+// ok: ssrf-java-hint -- parsing a URL is not an outbound request
 new URL(request.getParameter("url"));
 // ok: ssrf-java-hint
 new URL("https://api.example.test/status");
+// ruleid-next-line: ssrf-java-hint
+new URL(request.getParameter("url")).openStream();
 
 class SpringProxyController {
     public URL proxy(@RequestParam("url") String target) throws Exception {
-        // ruleid-next-line: ssrf-java-hint
+        // URL construction alone does not make a request.
         return new URL(target);
+    }
+
+    public InputStream fetch(@RequestParam("url") String target) throws Exception {
+        // ruleid-next-line: ssrf-java-hint
+        return new URL(target).openStream();
     }
 }
