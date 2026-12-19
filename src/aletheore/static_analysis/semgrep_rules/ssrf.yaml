@@ -36,6 +36,14 @@ rules:
       fix: "Validate destination host and scheme against an allowlist, disable or revalidate redirects, and guard private-network destinations."
       references: ["https://owasp.org/www-community/attacks/Server_Side_Request_Forgery", "https://cwe.mitre.org/data/definitions/918.html"]
     message: Untrusted input may control an outbound URL; validate destinations and redirects against an allowlist.
+    paths:
+      exclude:
+        - "**/__tests__/**"
+        - "**/tests/**"
+        - "**/test/**"
+        - "**/*_tests/**"
+        - "**/*.test.*"
+        - "**/*.spec.*"
     pattern-sources:
       - pattern-either:
           - pattern: $REQ.query.$FIELD
@@ -64,6 +72,14 @@ rules:
       fix: "Validate destination host and scheme against an allowlist, disable or revalidate redirects, and guard private-network destinations."
       references: ["https://owasp.org/www-community/attacks/Server_Side_Request_Forgery", "https://cwe.mitre.org/data/definitions/918.html"]
     message: Untrusted input may control an outbound URL; validate destinations and redirects against an allowlist.
+    paths:
+      exclude:
+        - "**/__tests__/**"
+        - "**/tests/**"
+        - "**/test/**"
+        - "**/*_tests/**"
+        - "**/*.test.*"
+        - "**/*.spec.*"
     pattern-sources:
       - pattern-either:
           - pattern: $REQ.query.$FIELD

@@ -68,5 +68,17 @@ rules:
         - "**/*.cxx"
         - "**/*.cs"
         - "**/*.swift"
+      exclude:
+        - "**/__tests__/**"
+        - "**/tests/**"
+        - "**/test/**"
+        - "**/*_tests/**"
+        - "**/test_*.py"
+        - "**/*_test.py"
+        - "**/*_test.go"
+        - "**/*Test.java"
+        - "**/*Tests.cs"
+        - "**/*.test.*"
+        - "**/*.spec.*"
     pattern-regex: >-
       (?i)(?:https?://[^\s"'`]*[?&](?:access[_-]?)?token=|[?&](?:access[_-]?)?token\s*=)

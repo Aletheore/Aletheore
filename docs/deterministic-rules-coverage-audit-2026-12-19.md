@@ -41,7 +41,7 @@ observations.
 | CWE/reporting gaps | Added canonical CWE metadata for hidden agent-instruction content; reclassified the security-adjacent TODO detector as correctness. A catalog test now requires canonical CWE IDs for all concrete security rules. `python-global-home-write` is the only documented exception because it flags a broad review condition without establishing a specific CWE. | Keep tags evidence-based; add a taxonomy mapping only when a rule proves the mapped weakness. |
 | Non-security rules dilute the security count | 209 of 410 rules are security; the rest are useful correctness, performance, supply-chain, portability and reliability checks. | Report category counts separately in scanner output and release notes; don't market the full catalog as security rules. |
 | Uneven language depth / cloned hints | The fixture matrix is checked against the live parser-supported languages: C, C++, C#, Go, Java, JavaScript, Kotlin, PHP, Python, Ruby, Rust, Swift and TypeScript. Several sink classes now have explicit safe controls, including JavaScript/TypeScript XSS, XML parser settings, and C/C++ unsafe-memory patterns. | Keep positive and safe fixtures per applicable language; expand language-specific sources, sinks, sanitizers and framework idioms before promoting hint confidence. |
-| Safe behavior and false positives are under-tested | The fixture list now has 1,245 rule/fixture rows; 499 rows explicitly mark safe controls across 246 rules. A catalog-level test requires a safe control for every language with a positive fixture for each security rule. Three context-only hints are documented exceptions: Terraform state/tfvars by file type, image decoding, and writes to global agent homes. All three are explicitly marked `hint: true`. | Continue expanding semantic and framework controls, and complete the held-out, manually reviewed real-repository sample. Fixture success is not a precision score. |
+| Safe behavior and false positives are under-tested | The fixture list now has 1,251 rule/fixture rows; 528 rows explicitly mark safe controls across 246 rules. A catalog-level test requires a safe control for every language with a positive fixture for each security rule. Three context-only hints are documented exceptions: Terraform state/tfvars by file type, image decoding, and writes to global agent homes. All three are explicitly marked `hint: true`. | Continue expanding semantic and framework controls, and complete the held-out, manually reviewed real-repository sample. Fixture success is not a precision score. |
 | Missing vulnerability names | Current fixtures and rules include NoSQL, LDAP, XPath, JNDI, browser XSS sinks, XML external-entity settings, C buffer/format-string/unsafe-copy/use-after-free cases, ReDoS, TOCTOU, CSP/session/clickjacking and SAML checks. | Audit source/sink semantics and framework coverage; names in a catalog do not establish comprehensive detection. |
 | Lockfile formats | `dependency_lockfile_scanner.py` handles `Pipfile.lock`, `pubspec.lock`, `mix.lock` and `Podfile.lock`. Maven `pom.xml` is handled as a dependency manifest by the advisory scanner, not a lockfile. | Retain format-specific regression tests and state this distinction in SCA coverage summaries. |
 | Lock-order aliases | The current scanner resolves local variable aliases and direct helper-parameter mappings, including unambiguous cross-file helpers. Tests cover reversed identities and safe identical orders. | Chained helper summaries and alias resolution across control-flow branches are intentionally not inferred; keep those limits explicit and add cases before extending the analysis. |
@@ -126,6 +126,36 @@ safety, ReDoS/TOCTOU/session/CSP/SAML coverage, added lockfile formats, SQL
 dialect fixtures, and GitHub App DB/Redis integration. Keep the lock-order
 alias-resolution limitation explicit. Do not describe missing language
 support (Dart/Scala) as a supported-language gap.
+
+### Current-catalog source review and refinements
+
+On branch head `c4c36cf8`, Semgrep 1.177.0 ran the then-current 410-rule
+catalog against the same pinned Django, Gin, and Vue snapshots. It scanned
+5,190 tracked files and reported 1,117 findings. Five partial-parse warnings
+remained, and the profiler recorded four taint fixpoint timeouts in two large
+Vue test files. These repositories had already informed development, so this
+is a refinement sample, not held-out evaluation. The catalog emitted seven
+`jwt-token-in-url` findings in Vue test files. `oauth-state-not-random` emitted
+21 Django migration-state findings because it matched the generic variable
+name `state` without requiring OAuth use.
+
+The OAuth rule now requires the assigned value to be returned as the `state`
+key in the same function. Its unsafe positive fixture now exercises that
+parameter use, and a `ProjectState` migration object is an explicit safe
+control. A rule-only rescan of the pinned Django snapshot reported zero OAuth
+state findings while the deterministic fixture suite kept the unsafe positive
+case. `jwt-token-in-url` now excludes conventional test paths; its Vue rule
+scan reported zero findings. JavaScript/TypeScript SSRF and header/log taint
+rules now exclude those test paths as well, with paired test-like safe
+controls. A targeted rescan of the affected rule files on Vue reported zero
+findings and no fixpoint timeout. These exclusions reduce test-code
+pollution; they do not establish production-source precision or measure
+security recall.
+
+Five existing security/config fixture files were present only as ignored local
+files (`.claude/settings.json`, `.vscode/tasks.json`, and `.mcp.json`). They
+are now force-added to the branch so clean CI checkouts exercise the same MCP,
+agent configuration, and editor-task cases as the local run.
 
 Current development snapshots contain 52 unique findings across three
 repositories and four scan cohorts (Spark Java: 6; Django REST Framework

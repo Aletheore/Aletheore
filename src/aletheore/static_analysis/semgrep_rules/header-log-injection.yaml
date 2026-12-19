@@ -35,6 +35,14 @@ rules:
       fix: "Reject CR and LF characters in values used for HTTP headers and structured logs; rely on framework encoding only after verifying its behavior."
       references: ["https://cwe.mitre.org/data/definitions/113.html", "https://cwe.mitre.org/data/definitions/117.html"]
     message: Request data may reach an HTTP header or log sink; reject control characters and use structured logging.
+    paths:
+      exclude:
+        - "**/__tests__/**"
+        - "**/tests/**"
+        - "**/test/**"
+        - "**/*_tests/**"
+        - "**/*.test.*"
+        - "**/*.spec.*"
     pattern-sources:
       - pattern-either:
           - pattern: $REQ.query.$FIELD
@@ -67,6 +75,14 @@ rules:
       fix: "Reject CR and LF characters in values used for HTTP headers and structured logs; rely on framework encoding only after verifying its behavior."
       references: ["https://cwe.mitre.org/data/definitions/113.html", "https://cwe.mitre.org/data/definitions/117.html"]
     message: Request data may reach an HTTP header or log sink; reject control characters and use structured logging.
+    paths:
+      exclude:
+        - "**/__tests__/**"
+        - "**/tests/**"
+        - "**/test/**"
+        - "**/*_tests/**"
+        - "**/*.test.*"
+        - "**/*.spec.*"
     pattern-sources:
       - pattern-either:
           - pattern: $REQ.query.$FIELD
