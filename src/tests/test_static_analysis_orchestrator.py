@@ -141,6 +141,30 @@ def test_route_handler_context_uses_real_endpoint_and_import_graph(tmp_path):
     assert "route_handler_context" not in result["findings"][1]
 
 
+def test_route_handler_context_reports_import_graph_budget_exhaustion(monkeypatch):
+    monkeypatch.setattr(
+        static_analysis_module,
+        "_ROUTE_IMPORT_RESOLUTION_NODE_BUDGET",
+        1,
+    )
+    result = {"findings": [{"path": "handlers.js", "line": 3}]}
+    modules = [
+        {"path": "routes.js", "imports": ["handlers.js"], "symbols": {"functions": []}},
+        {"path": "handlers.js", "imports": [], "symbols": {"functions": [
+            {"name": "search", "start_line": 1, "end_line": 4},
+        ]}},
+    ]
+    endpoints = [{
+        "file": "routes.js", "handler": "search", "method": "GET",
+        "path": "/search", "framework": "express", "unresolved": False,
+    }]
+
+    annotate_route_reachable_findings(result, modules, endpoints)
+
+    assert "route_handler_context" not in result["findings"][0]
+    assert result["tools_skipped"][0]["tool"] == "route_handler_context"
+
+
 # _SCANNERS/_OPTIONAL_SCANNERS are tuples of function references captured
 # at import time - patching the individual check_X names in the module
 # namespace (e.g. "aletheore.static_analysis.check_semgrep") does not

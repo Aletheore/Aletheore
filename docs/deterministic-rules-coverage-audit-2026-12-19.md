@@ -408,7 +408,9 @@ the complete resulting AIR document against the deep schema.
 Static findings whose line falls inside a uniquely resolved named endpoint
 handler now carry route context, including handlers imported through the
 module graph. The resolver fails closed on ambiguous handlers and incomplete
-import closures. This supports triage but does not imply branch execution or
-infer helper calls. Validation used real Express endpoint extraction and the
-current JavaScript import graph; static-analysis orchestrator and AIR schema
-tests: 39 passed, Ruff clean. General helper-call reachability remains open.
+import closures; cross-file lookup has a shared graph-node budget and reports
+a scanner skip if exhausted. This supports triage but does not imply branch
+execution or infer helper calls. Validation used real Express endpoint
+extraction and the current JavaScript import graph; static-analysis
+orchestrator and AIR schema tests: 40 passed, Ruff clean. General helper-call
+reachability remains open.

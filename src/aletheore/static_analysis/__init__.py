@@ -254,6 +254,7 @@ def downrank_findings_in_unreachable_modules(static_analysis: dict, dead_code: d
 
 _ROUTE_HANDLER_NAME = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*\Z")
 _NON_NAMED_ROUTE_HANDLERS = {"unknown", "include(...)", "resources(...)"}
+_ROUTE_IMPORT_RESOLUTION_NODE_BUDGET = 250_000
 
 
 def annotate_route_reachable_findings(
@@ -283,6 +284,8 @@ def annotate_route_reachable_findings(
 
     route_files = {path for path in modules_by_path}
     reachability_cache: dict[str, set[str]] = {}
+    remaining_resolution_nodes = [_ROUTE_IMPORT_RESOLUTION_NODE_BUDGET]
+    resolution_cap_hit = [False]
 
     def imported_closure(start_path: str) -> set[str]:
         cached = reachability_cache.get(start_path)
@@ -290,10 +293,11 @@ def annotate_route_reachable_findings(
             return cached
         seen: set[str] = set()
         pending = [start_path]
-        while pending and len(seen) < 20_000:
+        while pending and len(seen) < 20_000 and remaining_resolution_nodes[0] > 0:
             current = pending.pop()
             if current in seen:
                 continue
+            remaining_resolution_nodes[0] -= 1
             seen.add(current)
             module = modules_by_path.get(current)
             if not isinstance(module, dict):
@@ -307,6 +311,8 @@ def annotate_route_reachable_findings(
         # Do not resolve handlers from a truncated closure: a duplicate
         # function name beyond the cap could otherwise look unique.
         complete = not pending
+        if not complete:
+            resolution_cap_hit[0] = True
         result = seen if complete else set()
         reachability_cache[start_path] = result
         return result
@@ -327,7 +333,6 @@ def annotate_route_reachable_findings(
         name = re.split(r"[.:#]", handler.strip())[-1]
         if not _ROUTE_HANDLER_NAME.fullmatch(name):
             continue
-        reachable_paths = imported_closure(endpoint_file)
         direct_module = modules_by_path.get(endpoint_file)
         candidates: list[tuple[str, dict]] = []
         if isinstance(direct_module, dict):
@@ -343,6 +348,7 @@ def annotate_route_reachable_findings(
         # A same-file definition is unambiguous with respect to module
         # resolution and takes precedence over imported names.
         if not candidates:
+            reachable_paths = imported_closure(endpoint_file)
             for candidate_path in reachable_paths - {endpoint_file}:
                 candidate_module = modules_by_path.get(candidate_path)
                 symbols = candidate_module.get("symbols", {}) if isinstance(candidate_module, dict) else {}
@@ -381,6 +387,14 @@ def annotate_route_reachable_findings(
             finding["route_handler_context"] = True
             finding["route_context_basis"] = "finding line is inside a uniquely mapped HTTP handler"
             finding["routes"] = matches[:5]
+
+    if resolution_cap_hit[0]:
+        skipped = static_analysis.setdefault("tools_skipped", [])
+        if isinstance(skipped, list):
+            skipped.append({
+                "tool": "route_handler_context",
+                "reason": "route handler import resolution reached its bounded graph-node budget; remaining handlers were left unannotated",
+            })
 
 
 def check_static_analysis(
