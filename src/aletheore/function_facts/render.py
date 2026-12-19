@@ -51,6 +51,12 @@ def _one_line(fn: FunctionFacts) -> str:
     return f"{fn.qualified_name} ({fn.file}:{fn.start_line}-{fn.end_line}){doc}"
 
 
+def _with_outcomes(fn: FunctionFacts) -> str:
+    bits = [f"raises {x.exc_type}" + (f" [status {x.status}]" if x.status else "") + (f" {x.message!r}" if x.message else "") for x in fn.raises[:3]]
+    bits += [f"returns{' [status ' + x.status + ']' if x.status else ''} {x.text[:50]}" for x in fn.returns[:1]]
+    return _one_line(fn) + ("; " + "; ".join(bits) if bits else "")
+
+
 def render_pack(question: str, repo, budget_tokens: int = 5000) -> str:
     """The evidence a model gets for one question: cards for the best-matching functions, laid out for the kind of
     question, within a size budget. Anything left out is counted at the end."""
@@ -96,6 +102,9 @@ def render_pack(question: str, repo, budget_tokens: int = 5000) -> str:
                         callees.append(_one_line(target))
                 if callees:
                     add("  callees defined in this repository:\n" + "\n".join(f"    {x}" for x in callees[:8]))
+                refs = retrieve.referenced_functions(cand.function, repo)
+                if refs:
+                    add("  handed on without a call here (dependencies, middleware, callbacks):\n" + "\n".join(f"    {_with_outcomes(x)}" for x in refs))
             if i == 0 and kind == "impact":
                 callers = retrieve.callers_of(cand.function, repo)
                 if callers:

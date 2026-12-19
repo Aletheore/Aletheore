@@ -77,6 +77,29 @@ def load_functions(repo: Path) -> list[FunctionFacts]:
     return _CACHE[key]
 
 
+_TEST_PATH = re.compile(r"(^|/)(tests?|__tests__|e2e|spec|specs)(/|$)|(^|/)test_[^/]*$|[._-](test|spec)\.\w+$|Tests?\.\w+$", re.I)
+
+
+def _is_test_path(path: str) -> bool:
+    return bool(_TEST_PATH.search(path))
+
+
+def referenced_functions(fn: FunctionFacts, repo: Path, limit: int = 6) -> list[FunctionFacts]:
+    """Functions the repository defines that `fn` hands on without calling: `Depends(get_user)`, middleware in a route
+    registration, callbacks. Matched by a name that is defined exactly once."""
+    by_name: dict[str, list[FunctionFacts]] = {}
+    for other in load_functions(repo):
+        by_name.setdefault(other.qualified_name.split(".")[-1], []).append(other)
+    called = {c.resolved_name for c in fn.calls if c.resolved_name}
+    out: list[FunctionFacts] = []
+    for c in fn.calls:
+        for name in re.findall(r"[A-Za-z_][A-Za-z0-9_]*", c.args_text):
+            hits = by_name.get(name, [])
+            if len(hits) == 1 and hits[0] is not fn and hits[0].qualified_name not in called and hits[0] not in out:
+                out.append(hits[0])
+    return out[:limit]
+
+
 def _paths_in(question: str) -> list[str]:
     return [m.rstrip("?.,") for m in re.findall(r"(/[\w\-./:{}]+)", question)]
 
@@ -109,6 +132,8 @@ def rank(question: str, repo: Path, k: int = 8) -> list[Candidate]:
                 score += 8.0
         if score > 0:
             scored.append((score, fn))
+    if not re.search(r"\btests?\b|\bspec\b|\bfixtures?\b", question, re.I):
+        scored = [(score * (0.35 if _is_test_path(fn.file) else 1.0), fn) for score, fn in scored]
     scored.sort(key=lambda t: (-t[0], t[1].file, t[1].start_line))
     # call-graph proximity: a function the best match calls (or is called by) gets a little of its score
     if scored:

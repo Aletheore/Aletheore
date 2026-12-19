@@ -115,3 +115,8 @@ def test_caps_set_truncated_flag():
 
 def test_unknown_suffix_has_no_spec():
     assert spec_for("README.md") is None
+
+
+def test_python_raise_message_from_keyword_argument():
+    _, fns = _fns(b"def f():\n    raise HTTPException(status_code=400, detail=strings.TAKEN)\n    raise ValueError(message='bad')\n", "m.py")
+    assert [r.message for r in fns["f"].raises] == ["strings.TAKEN", "bad"]

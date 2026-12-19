@@ -59,3 +59,12 @@ def test_apply_to_facts_folds_statuses(tmp_path: Path):
                        raises=(Raise(2, "E", None, "HttpStatus.NOT_FOUND"),))
     out = apply_to_facts([FileFacts("a.py", "python", (fn,))], t)[0].functions[0]
     assert [r.status for r in out.returns] == ["201", "200"] and out.raises[0].status == "404"
+
+
+def test_fold_module_attribute_and_raise_message(tmp_path: Path):
+    repo = _repo(tmp_path, {"res/strings.py": 'USERNAME_TAKEN = "user with this username already exists"\n'})
+    t = build_constant_table(repo, [])
+    assert fold("strings.USERNAME_TAKEN", "api/users.py", t) == "user with this username already exists"
+    fn = FunctionFacts("api/users.py", "f", 1, 3, "def f()", raises=(Raise(2, "HTTPException", "strings.USERNAME_TAKEN", "400"),))
+    out = apply_to_facts([FileFacts("api/users.py", "python", (fn,))], t)[0].functions[0]
+    assert out.raises[0].message == "user with this username already exists"

@@ -198,6 +198,9 @@ def _lookup(name: str, file: str, table: ConstantTable) -> tuple[str, str] | Non
         hit = table.by_class.get(head, {}).get(attr)
         if hit is not None:
             return hit
+        modules = [(f, vals[attr]) for f, vals in table.by_file.items() if attr in vals and Path(f).stem == head]
+        if len(modules) == 1:        # `strings.USERNAME_TAKEN`: a module-level constant in strings.py
+            return modules[0]
         cands = [v for cls, members in table.by_class.items() if head.lower() in cls.lower() for a, v in members.items() if a == attr]
         return cands[0] if len(cands) == 1 else None
     own = table.by_file.get(file, {}).get(name)
@@ -214,6 +217,11 @@ def apply_to_facts(files: list[FileFacts], table: ConstantTable) -> list[FileFac
             return status
         return fold(status, file, table) or status
 
+    def message(msg: str | None, file: str) -> str | None:
+        if not msg or not _IDENT.fullmatch(msg):
+            return msg
+        return fold(msg, file, table) or msg
+
     out: list[FileFacts] = []
     for f in files:
         fns: list[FunctionFacts] = []
@@ -221,7 +229,7 @@ def apply_to_facts(files: list[FileFacts], table: ConstantTable) -> list[FileFac
             fns.append(replace(
                 fn,
                 returns=tuple(replace(r, status=code(r.status, fn.file)) for r in fn.returns),
-                raises=tuple(replace(r, status=code(r.status, fn.file)) for r in fn.raises),
+                raises=tuple(replace(r, status=code(r.status, fn.file), message=message(r.message, fn.file)) for r in fn.raises),
             ))
         out.append(replace(f, functions=tuple(fns)))
     return out

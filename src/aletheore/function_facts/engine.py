@@ -27,6 +27,7 @@ _CATCH_PREFIX = {"except_clause": "except", "except_group_clause": "except", "re
 _ARG_WRAPPERS = frozenset({"argument", "value_argument"})
 _STRINGS = frozenset({"string", "string_literal", "template_string", "interpreted_string_literal", "raw_string_literal", "encapsed_string", "line_string_literal"})
 
+_MESSAGE_KW = re.compile(r"\b(?:detail|message|msg|reason|error)\s*=\s*([^,)]+)")
 _NAME_TAIL = re.compile(r"[A-Za-z_$][\w$]*$")
 _PARSERS: dict[int, Parser] = {}
 
@@ -147,6 +148,10 @@ def _raise_parts(node: Node, spec: LanguageSpec, src: bytes) -> Raise:
         parts = _call_parts(expr, spec, src) if expr.type in spec.call_nodes else None
         if parts is not None:
             exc, message = parts[0][:80], _first_string(parts[2], src)
+            if message is None and parts[2] is not None:
+                kw = _MESSAGE_KW.search(text_of(parts[2], src, 400))
+                if kw:
+                    message = kw.group(1).strip().strip("\"'`")[:120]       # a constant's name until constants.py folds it
         else:
             exc = text_of(expr, src, 80)
     if args_after is not None and len(args_after.named_children) > 1:
