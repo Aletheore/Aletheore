@@ -65,6 +65,22 @@ def test_rejects_invalid_report_shapes(tmp_path, contents, message):
         import_prowler_ocsf(report)
 
 
+def test_rejects_json_exceeding_nesting_limit(tmp_path):
+    report = tmp_path / "deep.json"
+    report.write_text("[" * 300 + "0" + "]" * 300, encoding="utf-8")
+    with pytest.raises(ValueError, match="JSON nesting limit"):
+        import_prowler_ocsf(report)
+
+
+def test_json_depth_guard_ignores_brackets_inside_escaped_strings(tmp_path):
+    report = tmp_path / "brackets-in-string.json"
+    record = _record()
+    record["message"] = "[" * 300 + "\\\"{" + "]" * 300
+    report.write_text(json.dumps([record]), encoding="utf-8")
+    normalized = import_prowler_ocsf(report)
+    assert normalized["summary"]["failed_checks_imported"] == 1
+
+
 def test_rejects_non_prowler_ocsf_and_unknown_status(tmp_path):
     report = tmp_path / "invalid.json"
     record = _record()

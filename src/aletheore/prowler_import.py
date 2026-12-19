@@ -13,6 +13,7 @@ from pathlib import Path
 
 MAX_REPORT_BYTES = 64 * 1024 * 1024
 MAX_RECORDS = 50_000
+MAX_JSON_DEPTH = 256
 _PROVIDERS = {
     "aws": "aws", "amazon web services": "aws",
     "azure": "azure", "microsoft azure": "azure",
@@ -23,6 +24,30 @@ _SEVERITIES = {"critical", "high", "medium", "low", "informational", "unknown"}
 _STATUSES = {"FAIL", "PASS", "MANUAL", "MUTED"}
 _CHECK_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$")
 _RESOURCE_TYPE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:/ -]{0,119}$")
+
+
+def _check_json_depth(raw: bytes) -> None:
+    """Reject deeply nested JSON before constructing attacker-controlled objects."""
+    depth = 0
+    in_string = False
+    escaped = False
+    for byte in raw:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif byte == 0x5C:
+                escaped = True
+            elif byte == 0x22:
+                in_string = False
+            continue
+        if byte == 0x22:
+            in_string = True
+        elif byte in (0x5B, 0x7B):  # [ or {
+            depth += 1
+            if depth > MAX_JSON_DEPTH:
+                raise ValueError(f"Prowler report exceeds the {MAX_JSON_DEPTH}-level JSON nesting limit")
+        elif byte in (0x5D, 0x7D):  # ] or }
+            depth -= 1
 
 
 def _provider(record: dict) -> str:
@@ -47,12 +72,15 @@ def import_prowler_ocsf(report_path: Path) -> dict:
         raise ValueError(f"Prowler report could not be read: {exc}") from exc
     if len(raw) > MAX_REPORT_BYTES:
         raise ValueError(f"Prowler report exceeds the {MAX_REPORT_BYTES}-byte size limit")
+    _check_json_depth(raw)
     try:
         document = json.loads(raw.decode("utf-8"))
     except UnicodeDecodeError as exc:
         raise ValueError("Prowler report must be UTF-8 JSON-OCSF") from exc
     except json.JSONDecodeError as exc:
         raise ValueError(f"Prowler report is not valid JSON-OCSF: {exc.msg}") from exc
+    except RecursionError as exc:
+        raise ValueError("Prowler report exceeds the supported JSON nesting depth") from exc
     if not isinstance(document, list):
         raise ValueError("Prowler JSON-OCSF report must be an array")
     if len(document) > MAX_RECORDS:
