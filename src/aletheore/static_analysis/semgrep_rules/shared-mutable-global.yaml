@@ -14,7 +14,10 @@ rules:
       handlers can reach it, protect the shared state with a lock or use a
       concurrency-safe data structure.
     patterns:
-      - pattern: $GLOBAL[$KEY] = $VALUE
+      - pattern-either:
+          - pattern: $GLOBAL[$KEY] = $VALUE
+          - pattern: $GLOBAL.append($VALUE)
+          - pattern: $GLOBAL.extend($VALUES)
       - pattern-inside: |
           def $FUNC(...):
             ...
@@ -36,7 +39,18 @@ rules:
     message: >
       This callback mutates globalThis state. If concurrent events or requests
       can reach it, serialize access or keep state local to the handler.
-    pattern: globalThis.$GLOBAL[$KEY] = $VALUE
+    pattern-either:
+      - pattern: globalThis.$GLOBAL[$KEY] = $VALUE
+      - patterns:
+          - pattern: $GLOBAL[$KEY] = $VALUE
+          - pattern-inside: |
+              const $GLOBAL = {...}
+              ...
+              async function $FUNC(...) {
+                ...
+                await $AWAITABLE
+                ...
+              }
   - id: go-shared-global-mutation-in-goroutine
     languages: [generic]
     severity: INFO
@@ -54,4 +68,4 @@ rules:
       include:
         - "**/*.go"
     pattern-regex: >-
-      (?is)^(?=[\s\S]*\bvar\s+[A-Za-z_]\w*\s*=\s*map\[)(?=[\s\S]*\bgo\s+func\s*\(\s*\)\s*\{)(?=[\s\S]*\b[A-Za-z_]\w*\s*\[[^\]]+\]\s*=)(?![\s\S]*\.Lock\s*\(\))[\s\S]*
+      (?is)\bvar\s+(?P<global>[A-Za-z_]\w*)\s*=\s*map\[[^\]]+\][\s\S]{0,8192}?\bgo\s+func\s*\(\s*\)\s*\{(?![\s\S]{0,2048}?\b(?P<lock>[A-Za-z_]\w*)\.Lock\s*\(\s*\)[\s\S]{0,2048}?\b(?P=global)\s*\[[\s\S]{0,2048}?\b(?P=lock)\.Unlock\s*\(\s*\))[\s\S]{0,2048}?\b(?P=global)\s*\[

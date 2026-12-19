@@ -350,6 +350,7 @@ CASES = [
     ("javascript-shared-global-mutation", "shared-global/typescript-local.ts"),
     ("go-shared-global-mutation-in-goroutine", "shared-global/go-positive.go"),
     ("go-shared-global-mutation-in-goroutine", "shared-global/go-locked.go"),
+    ("go-shared-global-mutation-in-goroutine", "shared-global/go-unrelated-activity.go"),
     ("python-database-query-in-loop", "n-plus-one/python-positive.py"),
     ("python-database-query-in-loop", "n-plus-one/python-control.py"),
     ("javascript-database-query-in-loop", "n-plus-one/javascript-positive.js"),
