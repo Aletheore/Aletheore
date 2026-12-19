@@ -31,5 +31,39 @@ rules:
         - "**/*.h"
         - "**/*.cs"
         - "**/*.swift"
+      exclude:
+        - "**/*.py"
     pattern-regex: >-
-      (?im)^(?![^\n]*\b(?:transaction_[A-Za-z]*|transaction|beginTransaction|begin_transaction|atomic|transactional|commit)\b)(?=[^\n]*\b(?:handle|create|update|save|process|submit|register|checkout|transfer|delete|remove|post)[A-Za-z0-9_]*\b)(?=[^\n]*\b(?:insert|save|create)[A-Za-z0-9_]*\s*\()[^\n]*\b(?:update|delete|remove|write)[A-Za-z0-9_]*\s*\([^\n]*$
+      (?im)^(?!\s*(?:#|//|/\*|\*|["']))(?![^\n]*\b(?:transaction_[A-Za-z]*|transaction|beginTransaction|begin_transaction|atomic|transactional|commit)\b)(?=[^\n]*\b(?:handle|create|update|save|process|submit|register|checkout|transfer|delete|remove|post)[A-Za-z0-9_]*\b)(?=[^\n]*\b(?:insert|save|create)[A-Za-z0-9_]*\s*\()[^\n]*\b(?:update|delete|remove|write)[A-Za-z0-9_]*\s*\([^\n]*$
+
+  - id: python-multiple-writes-without-transaction
+    languages: [python]
+    severity: INFO
+    metadata:
+      cwe: "CWE-667"
+      category: performance
+      confidence: LOW
+      hint: true
+      fix: "Review whether these persistence writes need an atomic transaction; this structural hint cannot determine database boundaries or consistency requirements."
+      references:
+        - "https://cwe.mitre.org/data/definitions/667.html"
+    message: >
+      This function performs multiple persistence writes without an obvious
+      transaction. Review whether partial completion can leave inconsistent
+      state; this hint cannot determine database boundaries.
+    patterns:
+      - pattern: |
+          def $FUNC(...):
+            ...
+            $OBJ.$WRITE1(...)
+            ...
+            $OBJ.$WRITE2(...)
+      - metavariable-regex:
+          metavariable: $WRITE1
+          regex: "^(insert|save|create)$"
+      - metavariable-regex:
+          metavariable: $WRITE2
+          regex: "^(update|delete|remove|write)$"
+      - pattern-not-inside: |
+          with transaction.atomic(...):
+            ...

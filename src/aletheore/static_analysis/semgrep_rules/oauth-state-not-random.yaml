@@ -77,6 +77,11 @@ rules:
       - pattern-not: $STATE = $X["state"]
       - pattern-not: $STATE = $X.get("state") or $DEFAULT
       - pattern-not: $STATE = $X.get("state", $DEFAULT)
+      # Python's object pickling protocol calls this method __getstate__; its
+      # local state mapping is unrelated to OAuth or CSRF tokens.
+      - pattern-not-inside: |
+          def __getstate__(...):
+            ...
     paths:
       exclude:
         - "**/*test*.py"

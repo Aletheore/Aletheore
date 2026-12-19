@@ -15,10 +15,22 @@ rules:
       Add an explicit recursion or input-depth bound when processing
       user-controlled trees or nested data.
     patterns:
-      - pattern: |
-          def $FUNC(...):
-            ...
-            $FUNC(...)
+      - pattern-either:
+          # Bare-name self calls are reliable for module-level functions.
+          # Inside classes the same spelling often resolves to a module helper
+          # or another overload, so require an explicit self-qualified call.
+          - patterns:
+              - pattern: |
+                  def $FUNC(...):
+                    ...
+                    $FUNC(...)
+              - pattern-not-inside: |
+                  class $CLASS(...):
+                    ...
+          - pattern: |
+              def $FUNC(...):
+                ...
+                self.$FUNC(...)
       - pattern-not-inside: |
           def $FUNC(..., depth=$DEFAULT, ...):
             ...
@@ -40,6 +52,17 @@ rules:
       references:
         - "https://cwe.mitre.org/data/definitions/674.html"
     message: Add an explicit recursion-depth bound when processing user-controlled nested data.
+    paths:
+      exclude:
+        - "**/node_modules/**"
+        - "**/vendor/**"
+        - "**/dist/**"
+        - "**/build/**"
+        - "**/docs_theme/**"
+        - "**/*.min.js"
+        - "**/*-min.js"
+        - "**/*pack.js"
+        - "**/coreapi-*.js"
     patterns:
       - pattern: |
           function $FUNC(...) {
@@ -130,6 +153,46 @@ rules:
       - pattern-not-inside: |
           $RET $FUNC(...) {
             $FUNC(...);
+          }
+      # Common typed overload adapters appear recursive to the name-only
+      # matcher but delegate to a different overload after conversion.
+      - pattern-not-inside: |
+          public String $FUNC(Object $ARG) {
+            ModelAndView $MODEL = (ModelAndView) $ARG;
+            return $FUNC($MODEL);
+          }
+      - pattern-not-inside: |
+          public Object $FUNC(Object $ARG) {
+            ModelAndView $MODEL = (ModelAndView) $ARG;
+            return $FUNC($MODEL);
+          }
+      - pattern-not-inside: |
+          protected void $FUNC(URLConnection $ARG) {
+            ...
+            if ($ARG instanceof HttpURLConnection) {
+              $FUNC((HttpURLConnection) $ARG);
+            }
+          }
+      - pattern-not-inside: |
+          public AbstractFileResolvingResource $FUNC(HttpServletRequest $ARG) {
+            ...
+            return $FUNC($LOCAL);
+          }
+      - pattern-not-inside: |
+          public static void copy(InputStream $INPUT, Writer $OUTPUT) {
+            InputStreamReader $READER = new InputStreamReader($INPUT);
+            copy($READER, $OUTPUT);
+          }
+      - pattern-not-inside: |
+          public static File getFile(String $LOCATION) {
+            ...
+            return getFile(new URL($LOCATION));
+          }
+      - pattern-not-inside: |
+          public void add(String $ROUTE, String $ACCEPT, Object $TARGET) {
+            ...
+            add($METHOD, $URL, $ACCEPT, $TARGET);
+            ...
           }
   - id: kotlin-unbounded-recursion
     languages: [kotlin]

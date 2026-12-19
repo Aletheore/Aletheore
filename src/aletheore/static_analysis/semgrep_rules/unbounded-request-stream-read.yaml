@@ -26,5 +26,16 @@ rules:
         - "**/*.cts"
         - "**/*.go"
         - "**/*.java"
+      exclude:
+        - "**/tests/**"
+        - "**/test.py"
+        - "**/tests.py"
+        - "**/testing.py"
+        - "**/test_*.py"
+        - "**/*_test.go"
+        - "**/*.test.js"
+        - "**/*.test.ts"
+        - "**/*.spec.js"
+        - "**/*.spec.ts"
     pattern-regex: >-
       (?i)(?:\b(?:io|ioutil)\.ReadAll\s*\(\s*[A-Za-z_]\w*\.Body\s*\)|\b(?:request|req|body|requestBody|request_body)\.body\.read\s*\(\s*\)|\b(?:request|req|body|requestBody|request_body)\.read\s*\(\s*\)|\b(?:request|req|httpRequest)\.(?:text|json|arrayBuffer|formData)\s*\(\s*\)|\b(?:request|req|httpRequest)\.getInputStream\s*\(\s*\)\s*\.readAllBytes\s*\(\s*\)|\b[A-Za-z_]\w*\.readLine\s*\(\s*\))

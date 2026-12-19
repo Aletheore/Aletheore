@@ -45,3 +45,14 @@ rules:
     message: >
       Array.includes inside another loop can become quadratic as both inputs
       grow. Use a Set for repeated membership checks when appropriate.
+    paths:
+      exclude:
+        - "**/node_modules/**"
+        - "**/vendor/**"
+        - "**/dist/**"
+        - "**/build/**"
+        - "**/docs_theme/**"
+        - "**/*.min.js"
+        - "**/*-min.js"
+        - "**/*pack.js"
+        - "**/coreapi-*.js"

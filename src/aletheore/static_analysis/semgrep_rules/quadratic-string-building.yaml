@@ -41,6 +41,17 @@ rules:
     message: >
       Repeated string concatenation inside a loop can repeatedly copy growing
       data. Accumulate chunks and join once instead.
+    paths:
+      exclude:
+        - "**/node_modules/**"
+        - "**/vendor/**"
+        - "**/dist/**"
+        - "**/build/**"
+        - "**/docs_theme/**"
+        - "**/*.min.js"
+        - "**/*-min.js"
+        - "**/*pack.js"
+        - "**/coreapi-*.js"
     patterns:
       - pattern: $TEXT += $PART
       - pattern-inside: |

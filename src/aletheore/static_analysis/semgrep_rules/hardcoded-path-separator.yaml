@@ -12,9 +12,18 @@ rules:
     message: >
       String concatenation with a path separator is not portable and can
       produce malformed paths. Use pathlib or os.path.join instead.
-    pattern-either:
-      - pattern: $BASE + "/" + $PART
-      - pattern: $BASE + "\\" + $PART
+    patterns:
+      - pattern-either:
+          - pattern: $BASE + "/" + $PART
+          - pattern: $BASE + "\\" + $PART
+      # Django template loader names use forward slashes on every platform.
+      - pattern-not-inside: |
+          def $FUNC(...):
+            ...
+            $NAME = $BASE + "/" + $PART
+            ...
+            loader.get_template($NAME)
+            ...
 
   - id: go-hardcoded-path-separator
     languages: [go]

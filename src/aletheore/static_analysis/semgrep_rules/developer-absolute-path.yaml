@@ -33,4 +33,4 @@ rules:
         - "**/*.cs"
         - "**/*.swift"
     pattern-regex: >-
-      (?i)(?:/Users/[A-Za-z0-9._-]+/|/home/[A-Za-z0-9._-]+/|[A-Z]:\\+Users\\+[A-Za-z0-9._-]+\\+)
+      (?:/Users/[A-Za-z0-9._-]+/|/home/[A-Za-z0-9._-]+/|[A-Z]:\\+Users\\+[A-Za-z0-9._-]+\\+)

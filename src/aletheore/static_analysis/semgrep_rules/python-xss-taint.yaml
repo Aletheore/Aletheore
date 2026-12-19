@@ -19,6 +19,12 @@ rules:
           - pattern: $REQ.GET.get(...)
           - pattern: $REQ.POST.get(...)
           - pattern: $REQ.query_params.get(...)
+          - pattern: $REQ.args[...]
+          - pattern: $REQ.form[...]
+          - pattern: $REQ.GET[...]
+          - pattern: $REQ.POST[...]
+          - pattern: $REQ.query_params[...]
+          - pattern: $REQ.data[...]
     pattern-sinks:
       - pattern-either:
           - pattern: mark_safe($DATA)

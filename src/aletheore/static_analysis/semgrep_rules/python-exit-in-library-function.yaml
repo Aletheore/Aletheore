@@ -24,3 +24,12 @@ rules:
       - pattern-not-inside: |
           def main(...):
             ...
+      # Test runner modules intentionally terminate after reporting their
+      # aggregate exit code; that is a CLI boundary, not a library function.
+      - pattern-not-inside: |
+          def runtests(...):
+            ...
+    paths:
+      exclude:
+        - "**/runtests.py"
+        - "**/run_tests.py"

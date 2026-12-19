@@ -32,4 +32,4 @@ rules:
         - "**/*.cxx"
         - "**/*.cs"
         - "**/*.swift"
-    pattern-regex: '(?:\b0\.0\.0\.0(?::\d+)?\b|\bINADDR_ANY\b|\bIPAddress\.Any\b)'
+    pattern-regex: '(?m)^(?!\s*(?://|/\*|\*|#)).*(?:\b0\.0\.0\.0(?::\d+)?\b|\bINADDR_ANY\b|\bIPAddress\.Any\b)'

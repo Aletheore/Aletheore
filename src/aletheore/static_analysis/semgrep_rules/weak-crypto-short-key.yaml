@@ -34,4 +34,4 @@ rules:
         - "**/*.cs"
         - "**/*.swift"
     pattern-regex: >-
-      (?i)\b(?:aes[_-]?key|encryption[_-]?key|secret[_-]?key|key)\b\s*(?::[^=\r\n]+)?\s*(?::=|(?<![!<>=])=(?!=))\s*["'][^"'\r\n]{1,15}["']
+      (?i)\b(?:aes[_-]?key|encryption[_-]?key|secret[_-]?key|private[_-]?key|signing[_-]?key|hmac[_-]?key|crypto[_-]?key|jwt[_-]?key)\b\s*(?::[^=\r\n]+)?\s*(?::=|(?<![!<>=])=(?!=))\s*["'][^"'\r\n]{1,15}["']

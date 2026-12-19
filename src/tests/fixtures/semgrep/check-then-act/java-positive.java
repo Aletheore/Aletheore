@@ -5,4 +5,14 @@ class Cache {
       cache.put(key, value);
     }
   }
+
+  void collectLocally(List<Route> routes) {
+    Map<String, Route> acceptedTypes = new HashMap<>();
+    for (Route route : routes) {
+      // ok: java-check-then-act-map-update
+      if (!acceptedTypes.containsKey(route.type())) {
+        acceptedTypes.put(route.type(), route);
+      }
+    }
+  }
 }

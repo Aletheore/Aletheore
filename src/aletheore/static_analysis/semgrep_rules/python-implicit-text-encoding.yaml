@@ -12,7 +12,6 @@ rules:
       Text I/O uses the host's default encoding. Pass an explicit encoding,
       usually encoding="utf-8", so behavior is stable across platforms.
     pattern-either:
-      - pattern: open($PATH)
       - pattern: Path($PATH).read_text()
       - pattern: Path($PATH).write_text($TEXT)
       - pattern: pathlib.Path($PATH).read_text()

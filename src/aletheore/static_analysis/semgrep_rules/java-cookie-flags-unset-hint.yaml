@@ -27,6 +27,16 @@ rules:
             $RESPONSE.addCookie($COOKIE);
             ...
           }
+      # Deletion cookies are intentionally short-lived and are not session
+      # credentials that need these transport flags.
+      - pattern-not-inside: |
+          public void removeCookie(...) {
+            ...
+            $COOKIE.setMaxAge(0);
+            ...
+            $RESPONSE.addCookie($COOKIE);
+            ...
+          }
       - pattern-not-inside: |
           $RET $METHOD(...) {
             ...

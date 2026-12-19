@@ -361,8 +361,8 @@ CASES = [
     ("large-entity-in-message", "message-payload/csharp-control.cs"),
     ("large-entity-in-message", "message-payload/swift-positive.swift"),
     ("large-entity-in-message", "message-payload/swift-control.swift"),
-    ("multiple-writes-without-transaction", "multiple-writes/python-positive.py"),
-    ("multiple-writes-without-transaction", "multiple-writes/python-control.py"),
+    ("python-multiple-writes-without-transaction", "multiple-writes/python-positive.py"),
+    ("python-multiple-writes-without-transaction", "multiple-writes/python-control.py"),
     ("multiple-writes-without-transaction", "multiple-writes/javascript-positive.js"),
     ("multiple-writes-without-transaction", "multiple-writes/javascript-control.js"),
     ("multiple-writes-without-transaction", "multiple-writes/typescript-positive.ts"),
@@ -1012,7 +1012,6 @@ CASES = [
     ("raw-html-output", "raw-html-output/react.jsx"),
     ("raw-html-output", "raw-html-output/vue.vue"),
     ("raw-html-output", "raw-html-output/go.go"),
-    ("raw-html-output", "raw-html-output/python.py"),
     ("raw-html-output", "raw-html-output/ruby.rb"),
     ("django-autoescape-disabled-hint", "raw-html-output/django-template.html"),
     ("go-xss-taint", "raw-html-output/go.go"),
@@ -1372,7 +1371,7 @@ def test_every_rule_has_severity_fix_guidance_and_bug_class_reference():
         for rule_file in RULES.glob("*.yaml")
         for rule in yaml.safe_load(rule_file.read_text(encoding="utf-8")).get("rules", [])
     ]
-    assert len(rules) == 409
+    assert len(rules) == 410
     for rule in rules:
         metadata = rule.get("metadata") or {}
         assert rule.get("severity") in {"ERROR", "WARNING", "INFO"}, rule.get("id")

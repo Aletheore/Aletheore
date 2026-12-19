@@ -45,6 +45,14 @@ rules:
             ...
             $FILE.read(...)
             ...
+    paths:
+      exclude:
+        - "**/tests/**"
+        - "**/test.py"
+        - "**/tests.py"
+        - "**/testing.py"
+        - "**/test_*.py"
+        - "**/*_test.py"
 
   - id: unbounded-whole-file-read
     languages: [generic]

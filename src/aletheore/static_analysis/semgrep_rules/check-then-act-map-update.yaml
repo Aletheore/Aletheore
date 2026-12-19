@@ -36,7 +36,16 @@ rules:
       This map update follows a separate membership check. Concurrent callers
       can both pass the check; use a lock or an atomic operation such as
       ConcurrentMap.putIfAbsent.
-    pattern: |
-      if (!$MAP.containsKey($KEY)) {
-        $MAP.put($KEY, $VALUE);
-      }
+    # A map created inside this method is confined to the current invocation;
+    # separate callers cannot race on that local instance.
+    patterns:
+      - pattern: |
+          if (!$MAP.containsKey($KEY)) {
+            $MAP.put($KEY, $VALUE);
+          }
+      - pattern-not-inside: |
+          $RET $FUNC(...) {
+            ...
+            Map<$KEY_TYPE, $VALUE_TYPE> $MAP = new $MAP_IMPL<>(...);
+            ...
+          }
