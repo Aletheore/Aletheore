@@ -185,6 +185,20 @@ def _add_content_fingerprints(findings: list[dict], repo_path: Path) -> list[dic
     return findings
 
 
+def _finding_tier(finding: dict) -> str:
+    if finding.get("hint") is True or str(finding.get("confidence", "")).upper() == "LOW":
+        return "INFO"
+    confidence = str(finding.get("confidence", "")).upper()
+    if confidence in {"HIGH", "MEDIUM"}:
+        return confidence
+    severity = str(finding.get("severity", "")).lower()
+    if severity in {"blocker", "critical"}:
+        return "HIGH"
+    if severity == "major":
+        return "MEDIUM"
+    return "INFO"
+
+
 def check_static_analysis(
     repo_path: Path,
     run_bearer: bool = False,
@@ -278,5 +292,9 @@ def check_static_analysis(
         "checked": True,
         "tools_run": tools_run,
         "tools_skipped": tools_skipped,
+        "tier_counts": {
+            tier: sum(_finding_tier(finding) == tier for finding in findings)
+            for tier in ("HIGH", "MEDIUM", "INFO")
+        },
         "findings": _add_content_fingerprints(findings, repo_path),
     }

@@ -152,6 +152,54 @@ def test_check_semgrep_normalizes_a_real_finding_shape(tmp_path):
     ]
 
 
+def test_check_semgrep_preserves_rule_confidence_and_reports_partial_skips(tmp_path):
+    payload = {
+        "results": [{
+            "check_id": "local.sql-injection-python",
+            "path": str(tmp_path / "app.py"),
+            "start": {"line": 12},
+            "extra": {"severity": "WARNING", "message": "Untrusted SQL flow", "metadata": {
+                "category": "security", "confidence": "HIGH",
+            }},
+        }],
+        "errors": [
+            {"type": ["Timeout", {}], "rule_id": "local.slow-rule",
+             "path": "pkg/query.py", "message": "Rule exceeded timeout\nmore detail"},
+            {"type": ["PartialParsing", []], "path": "pkg/partial.py",
+             "message": "Parser could not read this file\nmore detail"},
+        ],
+    }
+    with patch("aletheore.static_analysis.semgrep_scanner.shutil.which", return_value="/usr/bin/semgrep"), \
+         patch("aletheore.static_analysis.semgrep_scanner.subprocess.run",
+               return_value=_mock_run(0, stdout=json.dumps(payload))):
+        result = check_semgrep(tmp_path)
+
+    assert result["findings"][0]["confidence"] == "HIGH"
+    assert len(result["tools_skipped"]) == 2
+    assert "slow-rule" in result["tools_skipped"][0]
+    assert "pkg/query.py" in result["tools_skipped"][0]
+    assert "PartialParsing" in result["tools_skipped"][1]
+
+
+def test_low_confidence_custom_rule_is_always_an_info_hint(tmp_path):
+    payload = {"results": [{
+        "check_id": "local.broad-hint",
+        "path": str(tmp_path / "app.py"),
+        "start": {"line": 4},
+        "extra": {"severity": "WARNING", "message": "Review context", "metadata": {
+            "confidence": "LOW",
+            "precision_validation": {"sample_size": 50, "precision": 0.95},
+        }},
+    }]}
+    with patch("aletheore.static_analysis.semgrep_scanner.shutil.which", return_value="/usr/bin/semgrep"), \
+         patch("aletheore.static_analysis.semgrep_scanner.subprocess.run",
+               return_value=_mock_run(0, stdout=json.dumps(payload))):
+        finding = check_semgrep(tmp_path)["findings"][0]
+
+    assert finding["confidence"] == "LOW"
+    assert finding["hint"] is True
+
+
 def test_relative_path_normalizes_to_forward_slashes_even_on_windows(tmp_path, monkeypatch):
     # Real bug found on Windows CI: _relative_path used str(Path(...)),
     # which renders with the OS's native separator - a backslash-joined
@@ -364,6 +412,8 @@ def test_check_semgrep_loads_the_custom_rules_when_the_directory_exists(tmp_path
 
     assert result["checked"] is True
     assert cmd[cmd.index("--config") + 1] == str(rules)
+    assert cmd[cmd.index("--timeout") + 1] == "10"
+    assert cmd[cmd.index("--timeout-threshold") + 1] == "3"
 
 
 def test_check_semgrep_still_runs_registry_rules_when_the_custom_rules_directory_is_missing(tmp_path):

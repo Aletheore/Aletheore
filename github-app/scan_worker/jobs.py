@@ -1273,6 +1273,23 @@ def _static_analysis_annotations(findings: list[dict]) -> list[dict]:
     return annotations
 
 
+def _static_analysis_finding_tier(finding: dict) -> str:
+    """Map normalized evidence confidence to the review's three display tiers."""
+    if finding.get("hint") is True:
+        return "INFO"
+    confidence = str(finding.get("confidence") or "").upper()
+    if confidence in {"HIGH", "MEDIUM"}:
+        return confidence
+    # Non-Semgrep tools do not all publish confidence. Retain their existing
+    # normalized severity meaning while keeping INFO findings out of HIGH.
+    severity = str(finding.get("severity") or "").lower()
+    if severity in {"blocker", "critical"}:
+        return "HIGH"
+    if severity == "major":
+        return "MEDIUM"
+    return "INFO"
+
+
 def _maybe_create_static_analysis_check_run(
     client: httpx.Client,
     token: str,
@@ -1329,6 +1346,8 @@ def _maybe_create_static_analysis_check_run(
     new_findings = diff.get("static_analysis", {}).get("new", [])
     confirmed_findings = [finding for finding in new_findings if finding.get("hint") is not True]
     review_hints = [finding for finding in new_findings if finding.get("hint") is True]
+    tier_counts = {tier: sum(_static_analysis_finding_tier(f) == tier for f in new_findings)
+                   for tier in ("HIGH", "MEDIUM", "INFO")}
     # compute_diff's own tools_skipped filtering already drops the normal,
     # expected case (bearer/joern not opted in, SonarQube not configured) -
     # anything that survives here means a default-on scanner (semgrep/
@@ -1348,13 +1367,20 @@ def _maybe_create_static_analysis_check_run(
             f"- `{finding.get('path')}:{finding.get('line')}` - {finding.get('message')}"
             for finding in confirmed_findings
         ]
+        summary_lines.insert(0, "Tier counts: " + " · ".join(
+            f"{tier} {tier_counts[tier]}" for tier in ("HIGH", "MEDIUM", "INFO")
+        ))
+        summary = "\n".join(summary_lines)
         if review_hints:
-            summary_lines += ["", "Detailed review hints (non-blocking):"]
-            summary_lines.extend(
+            hint_lines = "\n".join(
                 f"- `{finding.get('path')}:{finding.get('line')}` - {finding.get('message')}"
                 for finding in review_hints
             )
-        summary = "\n".join(summary_lines) + skip_note
+            summary += (
+                f"\n\n<details><summary>Review hints ({len(review_hints)}, non-blocking)</summary>\n\n"
+                f"{hint_lines}\n</details>"
+            )
+        summary += skip_note
         create_check_run(
             client, token, repo_full_name, head_sha,
             "failure" if confirmed_findings else "neutral" if unexpected_skips else "success",

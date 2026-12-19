@@ -2427,9 +2427,38 @@ def test_maybe_create_static_analysis_check_run_keeps_hints_non_blocking(monkeyp
     assert len(created) == 1
     conclusion, summary, annotations = created[0]
     assert conclusion == "success"
-    assert "Detailed review hints (non-blocking)" in summary
+    assert "Tier counts: HIGH 0 · MEDIUM 0 · INFO 1" in summary
+    assert "<details><summary>Review hints (1, non-blocking)</summary>" in summary
     assert "module.py:8" in summary
     assert annotations == []
+
+
+def test_maybe_create_static_analysis_check_run_counts_confidence_tiers(monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", "postgresql://unused")
+    monkeypatch.setattr("scan_worker.jobs.get_installation_row", lambda *a, **k: {"plan": "air"})
+    created = []
+    monkeypatch.setattr(
+        "scan_worker.jobs.create_check_run",
+        lambda client, token, repo, sha, conclusion, summary, dsn=None, name="", annotations=None: created.append(
+            (conclusion, summary, annotations)
+        ),
+    )
+    from scan_worker.jobs import _maybe_create_static_analysis_check_run
+
+    findings = [
+        {"path": "a.py", "line": 3, "message": "confirmed", "confidence": "HIGH"},
+        {"path": "b.py", "line": 5, "message": "possible", "confidence": "MEDIUM"},
+        {"path": "c.py", "line": 8, "message": "review", "confidence": "HIGH", "hint": True},
+    ]
+    _maybe_create_static_analysis_check_run(
+        client=None, token="tok", repo_full_name="octocat/hello-world", head_sha="sha1",
+        installation_id=1, diff={"static_analysis": {"new": findings, "resolved": []}},
+    )
+
+    assert len(created) == 1
+    assert "Tier counts: HIGH 1 · MEDIUM 1 · INFO 1" in created[0][1]
+    assert "Review hints (1, non-blocking)" in created[0][1]
+    assert [annotation["path"] for annotation in created[0][2]] == ["a.py", "b.py"]
 
 
 def test_maybe_create_static_analysis_check_run_reports_neutral_when_a_default_on_scanner_was_skipped(

@@ -38,6 +38,11 @@ SEMGREP_PER_FILE_SECONDS = 0.05
 # large enough repo - flagged in the integration scope doc as worth a
 # second look, not silently accepted as fine just because it's bounded.
 SEMGREP_MAX_TIMEOUT_SECONDS = 1800
+# Semgrep applies this per rule/file pair. Keep its per-file rule timeout
+# explicit so a rule that cannot finish is reported as a partial result,
+# rather than silently losing coverage behind Semgrep's implicit default.
+SEMGREP_RULE_TIMEOUT_SECONDS = 10
+SEMGREP_TIMEOUT_THRESHOLD = 3
 
 # Semgrep's own three-level severity (ERROR/WARNING/INFO) has no
 # blocker/critical split, so ERROR is mapped to "critical" rather than
@@ -168,7 +173,11 @@ def check_semgrep(repo_path: Path, timeout: int | None = None) -> dict:
         cmd += ["--config", str(_CUSTOM_RULES_DIR)]
     else:
         logger.warning("semgrep custom rules not found at %s; running registry rules only", _CUSTOM_RULES_DIR)
-    cmd += ["--json", "--quiet", str(repo_path)]
+    cmd += [
+        "--timeout", str(SEMGREP_RULE_TIMEOUT_SECONDS),
+        "--timeout-threshold", str(SEMGREP_TIMEOUT_THRESHOLD),
+        "--json", "--quiet", str(repo_path),
+    ]
     # Real bug found live wiring this up: passing --metrics=off alongside
     # --config=auto is a hard Semgrep error ("Cannot create auto config
     # when metrics are off"), exit code 2, empty stdout - json.loads("{}")
@@ -280,7 +289,45 @@ def check_semgrep(repo_path: Path, timeout: int | None = None) -> dict:
             or (type(precision_samples) is int and precision_samples >= 50
                 and type(precision_rate) in (int, float) and precision_rate >= 0.8)
         )
-        if metadata.get("hint") is True or not precision_validated:
+        confidence = metadata.get("confidence")
+        if isinstance(confidence, str) and confidence.strip().upper() in {"HIGH", "MEDIUM", "LOW"}:
+            finding["confidence"] = confidence.strip().upper()
+        if (metadata.get("hint") is True or not precision_validated
+                or finding.get("confidence") == "LOW"):
             finding["hint"] = True
         findings.append(finding)
-    return {"checked": True, "reason": None, "findings": filter_findings(findings, repo_path)}
+
+    # Semgrep emits partial parse and per-rule timeout details in JSON while
+    # still returning a successful scan status. Preserve those omissions in
+    # the scanner summary so downstream coverage checks never call a partial
+    # run clean. Include rule and file for timeouts; cap display volume while
+    # retaining an overflow count for very large repositories.
+    skipped: list[str] = []
+    errors = payload.get("errors") or []
+    for error in errors:
+        if not isinstance(error, dict):
+            continue
+        error_type = error.get("type")
+        if isinstance(error_type, list) and error_type:
+            error_type = error_type[0]
+        error_type = str(error_type or "scan error")
+        path = error.get("path")
+        relative = _relative_path(path, repo_path) if isinstance(path, str) and path else None
+        message = str(error.get("message") or "").splitlines()[0][:240]
+        if error_type.lower() == "timeout":
+            rule_id = _clean_rule_id(str(error.get("rule_id") or "unknown rule"), custom_rule_ids)
+            location = f" on {relative}" if relative else ""
+            skipped.append(f"rule {rule_id} timed out{location}: {message}".rstrip(": "))
+        else:
+            location = f" at {relative}" if relative else ""
+            skipped.append(f"{error_type}{location}: {message}".rstrip(": "))
+    tools_skipped = skipped[:100]
+    if len(skipped) > len(tools_skipped):
+        tools_skipped.append(f"{len(skipped) - len(tools_skipped)} additional Semgrep rule/file errors omitted")
+
+    return {
+        "checked": True,
+        "reason": None,
+        "findings": filter_findings(findings, repo_path),
+        "tools_skipped": tools_skipped,
+    }

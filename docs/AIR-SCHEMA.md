@@ -49,7 +49,8 @@ Version `0.10.0` adds optional used/undeclared/unused environment-variable evide
 
 Version `0.11.0` adds optional `fix` and `references` to static-analysis
 findings. Version `0.12.0` adds optional `hint` classification to those
-findings. Readers of 0.8.x through 0.11.x evidence remain supported.
+findings. Version `0.15.0` adds optional Semgrep `confidence` metadata to
+those findings. Readers of 0.8.x through 0.14.x evidence remain supported.
 
 Version `0.9.0` declares the optional fields the scanner gained after `0.8.1`
 (`cli_version`, `config_warnings`, `repository.unreadable_files`, the extra
@@ -128,6 +129,7 @@ architecture config, which is the common case.
 
 | Version | Change |
 | --- | --- |
+| `0.15.0` | Added optional `security.static_analysis.findings[].confidence` for normalized Semgrep findings and `security.static_analysis.tier_counts` (HIGH/MEDIUM/INFO) for scanner output. Older evidence remains valid without these fields. |
 | `0.14.0` | Added optional `security.static_analysis.findings[].cwe`, containing canonical CWE identifiers for Semgrep findings. Older findings and evidence remain valid without this field. |
 | `0.13.0` | Added optional `security.network_access_audit`, a bounded record of configured network services, expected DNS domains, DNS/socket attempts visible to the scanning Python process, unexpected DNS lookups, and subprocess executable names. It omits URLs and arguments and explicitly says that native child-process socket traffic and connections served from DNS caches are not captured. Older evidence remains readable; the two DNS-classification fields are optional for earlier 0.13.0 evidence. |
 | `0.12.0` | Added optional `security.static_analysis.findings[].hint` for low-precision patterns that should remain visible in detailed results without becoming inline/blocking findings. Evidence from `0.8.x` through `0.11.x` remains readable. |

@@ -89,6 +89,7 @@ def test_check_static_analysis_aggregates_tools_run_and_skipped(tmp_path, monkey
         result = check_static_analysis(tmp_path)
 
     assert result["checked"] is True
+    assert result["tier_counts"] == {"HIGH": 2, "MEDIUM": 2, "INFO": 0}
     assert sorted(result["tools_run"]) == ["bandit", "cli_docs", "dependency_lifecycle", "dependency_lockfiles", "duplicate_code", "environment_variables", "gosec", "lock_order", "pmd", "schema_indexes", "semantic_hints", "semgrep", "test_assertions", "trivy", "vendored_code"]
     assert result["tools_skipped"] == [
         {

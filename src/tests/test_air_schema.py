@@ -22,8 +22,8 @@ from tests.air_fixtures import minimal_air_evidence
 # stays "compatible" by version check while actually having a different
 # shape - which is exactly the silent drift the version field exists to
 # prevent. See docs/AIR-SCHEMA.md for the migration rules.
-EXPECTED_SCHEMA_FINGERPRINT = "5e9f77e59a0cb3df"
-EXPECTED_EVIDENCE_VERSION = "0.14.0"
+EXPECTED_SCHEMA_FINGERPRINT = "acae8c8110f88bac"
+EXPECTED_EVIDENCE_VERSION = "0.15.0"
 
 
 def test_schema_changes_require_an_evidence_version_bump():

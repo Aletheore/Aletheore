@@ -1,188 +1,81 @@
 {
-  "$id": "https://aletheore.com/schemas/air.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aletheore.com/schemas/air.schema.json",
+  "title": "Aletheore Intermediate Representation (AIR)",
   "description": "Deterministic repository evidence produced by `aletheore scan`.",
+  "type": "object",
+  "required": [
+    "aletheore_version",
+    "architecture",
+    "git",
+    "repo_path",
+    "repository",
+    "scanned_at",
+    "security"
+  ],
   "properties": {
     "aletheore_version": {
       "type": "string"
-    },
-    "architecture": {
-      "properties": {
-        "clusters": {
-          "items": {
-            "properties": {
-              "id": {
-                "type": "integer"
-              },
-              "modules": {
-                "type": "array"
-              }
-            },
-            "required": [
-              "id",
-              "modules"
-            ],
-            "type": "object"
-          },
-          "type": "array"
-        },
-        "config_applied": {
-          "type": [
-            "object",
-            "null"
-          ]
-        },
-        "cross_cluster_edges": {
-          "type": "array"
-        },
-        "layer_violations": {
-          "properties": {
-            "convention_detected": {
-              "type": "boolean"
-            },
-            "layers": {
-              "type": "array"
-            },
-            "violations": {
-              "type": "array"
-            }
-          },
-          "required": [
-            "convention_detected",
-            "layers",
-            "violations"
-          ],
-          "type": "object"
-        }
-      },
-      "required": [
-        "clusters",
-        "config_applied",
-        "cross_cluster_edges",
-        "layer_violations"
-      ],
-      "type": "object"
     },
     "cli_version": {
       "type": "string"
     },
     "config_warnings": {
+      "type": "array",
       "items": {
         "type": "string"
-      },
-      "type": "array"
+      }
     },
-    "git": {
-      "properties": {
-        "available": {
-          "type": "boolean"
-        },
-        "branches": {
-          "items": {
-            "properties": {
-              "name": {
-                "type": "string"
-              },
-              "type": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "name",
-              "type"
-            ],
-            "type": "object"
-          },
-          "type": "array"
-        },
-        "commit_cadence": {
-          "properties": {
-            "most_recent_week_partial": {
-              "type": "boolean"
-            },
-            "trend": {
-              "type": "string"
-            },
-            "weekly_counts": {
-              "type": "array"
-            }
-          },
-          "required": [
-            "most_recent_week_partial",
-            "trend",
-            "weekly_counts"
-          ],
-          "type": "object"
-        },
-        "file_ownership": {
-          "type": "object"
-        },
-        "history_depth_limited": {
-          "type": "boolean"
-        },
-        "hotspots": {
-          "type": "array"
-        },
-        "ownership": {
-          "items": {
-            "properties": {
-              "commit_count": {
-                "type": "integer"
-              },
-              "email": {
-                "type": "string"
-              },
-              "percent": {
-                "type": "number"
-              }
-            },
-            "required": [
-              "commit_count",
-              "email",
-              "percent"
-            ],
-            "type": "object"
-          },
-          "type": "array"
-        },
-        "reason": {
-          "type": "string"
-        },
-        "recently_updated": {
-          "type": "array"
-        },
-        "repo_age_days": {
-          "type": "integer"
-        },
-        "total_commits": {
-          "type": "integer"
-        }
-      },
-      "required": [
-        "available"
-      ],
-      "type": "object"
+    "scanned_at": {
+      "type": "string"
     },
     "repo_path": {
       "type": "string"
     },
     "repository": {
+      "type": "object",
       "properties": {
-        "ai_usage": {
-          "properties": {
-            "local_inference": {
-              "type": "array"
+        "languages": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "file_count": {
+                "type": "integer"
+              },
+              "loc": {
+                "type": "integer"
+              }
             },
-            "mcp": {
+            "required": [
+              "file_count",
+              "loc",
+              "name"
+            ]
+          }
+        },
+        "frameworks": {
+          "type": "array"
+        },
+        "ai_usage": {
+          "type": "object",
+          "properties": {
+            "providers": {
               "type": "array"
             },
             "orchestration": {
               "type": "array"
             },
-            "providers": {
+            "vector_stores": {
               "type": "array"
             },
-            "vector_stores": {
+            "local_inference": {
+              "type": "array"
+            },
+            "mcp": {
               "type": "array"
             }
           },
@@ -192,16 +85,310 @@
             "orchestration",
             "providers",
             "vector_stores"
-          ],
-          "type": "object"
+          ]
+        },
+        "policy_docs": {
+          "type": "array"
+        },
+        "build_tools": {
+          "type": "array"
+        },
+        "monorepo": {
+          "type": "object",
+          "properties": {
+            "detected": {
+              "type": "boolean"
+            },
+            "workspaces": {
+              "type": "array"
+            },
+            "packages": {
+              "type": "array"
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "manifests_truncated": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "detected",
+            "workspaces"
+          ]
+        },
+        "database": {
+          "type": "object",
+          "properties": {
+            "orm_frameworks": {
+              "type": "array"
+            },
+            "migration_directories": {
+              "type": "array"
+            },
+            "schema_files": {
+              "type": "array"
+            },
+            "schema": {
+              "type": "object",
+              "properties": {
+                "checked": {
+                  "type": "boolean"
+                },
+                "tables": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "columns": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "name": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string"
+                            },
+                            "primary_key": {
+                              "type": "boolean"
+                            },
+                            "nullable": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "name",
+                            "nullable",
+                            "primary_key",
+                            "type"
+                          ]
+                        }
+                      },
+                      "file": {
+                        "type": "string"
+                      },
+                      "line": {
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "columns",
+                      "file",
+                      "line",
+                      "name"
+                    ]
+                  }
+                },
+                "relations": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "from_table": {
+                        "type": "string"
+                      },
+                      "from_column": {
+                        "type": "string"
+                      },
+                      "to_table": {
+                        "type": "string"
+                      },
+                      "to_column": {
+                        "type": "string"
+                      },
+                      "file": {
+                        "type": "string"
+                      },
+                      "line": {
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "file",
+                      "from_column",
+                      "from_table",
+                      "line",
+                      "to_column",
+                      "to_table"
+                    ]
+                  }
+                },
+                "indexes": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "table": {
+                        "type": "string"
+                      },
+                      "columns": {
+                        "type": "array"
+                      },
+                      "unique": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "columns",
+                      "name",
+                      "table",
+                      "unique"
+                    ]
+                  }
+                },
+                "unsupported": {
+                  "type": "array"
+                },
+                "sources": {
+                  "type": "array"
+                }
+              },
+              "required": [
+                "checked",
+                "indexes",
+                "relations",
+                "sources",
+                "tables",
+                "unsupported"
+              ]
+            }
+          },
+          "required": [
+            "migration_directories",
+            "orm_frameworks",
+            "schema",
+            "schema_files"
+          ]
+        },
+        "infrastructure": {
+          "type": "object",
+          "properties": {
+            "docker_compose_services": {
+              "type": "array"
+            },
+            "kubernetes_manifests": {
+              "type": "array"
+            },
+            "terraform_files": {
+              "type": "array"
+            },
+            "helm_charts": {
+              "type": "array"
+            }
+          },
+          "required": [
+            "docker_compose_services",
+            "helm_charts",
+            "kubernetes_manifests",
+            "terraform_files"
+          ]
+        },
+        "environment_variables": {
+          "type": "object",
+          "properties": {
+            "declared": {
+              "type": "array"
+            },
+            "used": {
+              "type": "array"
+            },
+            "undeclared": {
+              "type": "array"
+            },
+            "unused": {
+              "type": "array"
+            }
+          },
+          "required": [
+            "declared"
+          ]
+        },
+        "modules": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "language": {
+                "type": "string"
+              },
+              "imports": {
+                "type": "array"
+              },
+              "imported_by": {
+                "type": "array"
+              },
+              "import_confidence": {
+                "type": "object"
+              }
+            },
+            "required": [
+              "imported_by",
+              "imports",
+              "language",
+              "path"
+            ]
+          }
+        },
+        "dependency_graph": {
+          "type": "object",
+          "properties": {
+            "nodes": {
+              "type": "array"
+            },
+            "edges": {
+              "type": "array"
+            }
+          },
+          "required": [
+            "edges",
+            "nodes"
+          ]
+        },
+        "unparseable_files": {
+          "type": "array"
+        },
+        "unreadable_files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path",
+              "reason"
+            ]
+          }
         },
         "api_endpoints": {
+          "type": "object",
           "properties": {
             "checked": {
               "type": "boolean"
             },
             "endpoints": {
+              "type": "array",
               "items": {
+                "type": "object",
                 "properties": {
                   "file": {
                     "type": "string"
@@ -221,181 +408,25 @@
                   "line",
                   "method",
                   "path"
-                ],
-                "type": "object"
-              },
-              "type": "array"
+                ]
+              }
             }
           },
           "required": [
             "checked",
             "endpoints"
-          ],
-          "type": "object"
-        },
-        "build_tools": {
-          "type": "array"
-        },
-        "database": {
-          "properties": {
-            "migration_directories": {
-              "type": "array"
-            },
-            "orm_frameworks": {
-              "type": "array"
-            },
-            "schema": {
-              "properties": {
-                "checked": {
-                  "type": "boolean"
-                },
-                "indexes": {
-                  "items": {
-                    "properties": {
-                      "columns": {
-                        "type": "array"
-                      },
-                      "name": {
-                        "type": "string"
-                      },
-                      "table": {
-                        "type": "string"
-                      },
-                      "unique": {
-                        "type": "boolean"
-                      }
-                    },
-                    "required": [
-                      "columns",
-                      "name",
-                      "table",
-                      "unique"
-                    ],
-                    "type": "object"
-                  },
-                  "type": "array"
-                },
-                "relations": {
-                  "items": {
-                    "properties": {
-                      "file": {
-                        "type": "string"
-                      },
-                      "from_column": {
-                        "type": "string"
-                      },
-                      "from_table": {
-                        "type": "string"
-                      },
-                      "line": {
-                        "type": "integer"
-                      },
-                      "to_column": {
-                        "type": "string"
-                      },
-                      "to_table": {
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "file",
-                      "from_column",
-                      "from_table",
-                      "line",
-                      "to_column",
-                      "to_table"
-                    ],
-                    "type": "object"
-                  },
-                  "type": "array"
-                },
-                "sources": {
-                  "type": "array"
-                },
-                "tables": {
-                  "items": {
-                    "properties": {
-                      "columns": {
-                        "items": {
-                          "properties": {
-                            "name": {
-                              "type": "string"
-                            },
-                            "nullable": {
-                              "type": "boolean"
-                            },
-                            "primary_key": {
-                              "type": "boolean"
-                            },
-                            "type": {
-                              "type": "string"
-                            }
-                          },
-                          "required": [
-                            "name",
-                            "nullable",
-                            "primary_key",
-                            "type"
-                          ],
-                          "type": "object"
-                        },
-                        "type": "array"
-                      },
-                      "file": {
-                        "type": "string"
-                      },
-                      "line": {
-                        "type": "integer"
-                      },
-                      "name": {
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "columns",
-                      "file",
-                      "line",
-                      "name"
-                    ],
-                    "type": "object"
-                  },
-                  "type": "array"
-                },
-                "unsupported": {
-                  "type": "array"
-                }
-              },
-              "required": [
-                "checked",
-                "indexes",
-                "relations",
-                "sources",
-                "tables",
-                "unsupported"
-              ],
-              "type": "object"
-            },
-            "schema_files": {
-              "type": "array"
-            }
-          },
-          "required": [
-            "migration_directories",
-            "orm_frameworks",
-            "schema",
-            "schema_files"
-          ],
-          "type": "object"
+          ]
         },
         "dead_code": {
+          "type": "object",
           "properties": {
-            "entry_points_detected": {
-              "type": "array"
-            },
             "unreachable_modules": {
               "type": "array"
             },
             "unused_dependencies": {
+              "type": "array"
+            },
+            "entry_points_detected": {
               "type": "array"
             }
           },
@@ -403,59 +434,107 @@
             "entry_points_detected",
             "unreachable_modules",
             "unused_dependencies"
-          ],
-          "type": "object"
-        },
-        "dependency_graph": {
-          "properties": {
-            "edges": {
-              "type": "array"
-            },
-            "nodes": {
-              "type": "array"
-            }
-          },
-          "required": [
-            "edges",
-            "nodes"
-          ],
-          "type": "object"
-        },
-        "environment_variables": {
-          "properties": {
-            "declared": {
-              "type": "array"
-            },
-            "undeclared": {
-              "type": "array"
-            },
-            "unused": {
-              "type": "array"
-            },
-            "used": {
-              "type": "array"
-            }
-          },
-          "required": [
-            "declared"
-          ],
-          "type": "object"
+          ]
         },
         "error_handling": {
+          "type": "object",
           "properties": {
-            "by_error_type": {
+            "checked": {
+              "type": "boolean"
+            },
+            "error_types": {
+              "type": "array",
               "items": {
+                "type": "object",
                 "properties": {
-                  "caught": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "file": {
+                    "type": "string"
+                  },
+                  "line": {
                     "type": "integer"
+                  },
+                  "bases": {
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "bases",
+                  "file",
+                  "line",
+                  "name"
+                ]
+              }
+            },
+            "raise_sites": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "file": {
+                    "type": "string"
+                  },
+                  "line": {
+                    "type": "integer"
+                  },
+                  "error_type": {
+                    "type": "string"
+                  },
+                  "function": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "error_type",
+                  "file",
+                  "function",
+                  "line"
+                ]
+              }
+            },
+            "handlers": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "file": {
+                    "type": "string"
+                  },
+                  "line": {
+                    "type": "integer"
+                  },
+                  "catches": {
+                    "type": "array"
+                  },
+                  "function": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "catches",
+                  "file",
+                  "function",
+                  "line"
+                ]
+              }
+            },
+            "by_error_type": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
                   },
                   "defined_in": {
                     "type": "string"
                   },
-                  "name": {
-                    "type": "string"
-                  },
                   "raised": {
+                    "type": "integer"
+                  },
+                  "caught": {
                     "type": "integer"
                   }
                 },
@@ -464,91 +543,8 @@
                   "defined_in",
                   "name",
                   "raised"
-                ],
-                "type": "object"
-              },
-              "type": "array"
-            },
-            "checked": {
-              "type": "boolean"
-            },
-            "error_types": {
-              "items": {
-                "properties": {
-                  "bases": {
-                    "type": "array"
-                  },
-                  "file": {
-                    "type": "string"
-                  },
-                  "line": {
-                    "type": "integer"
-                  },
-                  "name": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "bases",
-                  "file",
-                  "line",
-                  "name"
-                ],
-                "type": "object"
-              },
-              "type": "array"
-            },
-            "handlers": {
-              "items": {
-                "properties": {
-                  "catches": {
-                    "type": "array"
-                  },
-                  "file": {
-                    "type": "string"
-                  },
-                  "function": {
-                    "type": "string"
-                  },
-                  "line": {
-                    "type": "integer"
-                  }
-                },
-                "required": [
-                  "catches",
-                  "file",
-                  "function",
-                  "line"
-                ],
-                "type": "object"
-              },
-              "type": "array"
-            },
-            "raise_sites": {
-              "items": {
-                "properties": {
-                  "error_type": {
-                    "type": "string"
-                  },
-                  "file": {
-                    "type": "string"
-                  },
-                  "function": {
-                    "type": "string"
-                  },
-                  "line": {
-                    "type": "integer"
-                  }
-                },
-                "required": [
-                  "error_type",
-                  "file",
-                  "function",
-                  "line"
-                ],
-                "type": "object"
-              },
-              "type": "array"
+                ]
+              }
             },
             "truncated": {
               "type": "boolean"
@@ -556,136 +552,7 @@
           },
           "required": [
             "checked"
-          ],
-          "type": "object"
-        },
-        "frameworks": {
-          "type": "array"
-        },
-        "infrastructure": {
-          "properties": {
-            "docker_compose_services": {
-              "type": "array"
-            },
-            "helm_charts": {
-              "type": "array"
-            },
-            "kubernetes_manifests": {
-              "type": "array"
-            },
-            "terraform_files": {
-              "type": "array"
-            }
-          },
-          "required": [
-            "docker_compose_services",
-            "helm_charts",
-            "kubernetes_manifests",
-            "terraform_files"
-          ],
-          "type": "object"
-        },
-        "languages": {
-          "items": {
-            "properties": {
-              "file_count": {
-                "type": "integer"
-              },
-              "loc": {
-                "type": "integer"
-              },
-              "name": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "file_count",
-              "loc",
-              "name"
-            ],
-            "type": "object"
-          },
-          "type": "array"
-        },
-        "modules": {
-          "items": {
-            "properties": {
-              "import_confidence": {
-                "type": "object"
-              },
-              "imported_by": {
-                "type": "array"
-              },
-              "imports": {
-                "type": "array"
-              },
-              "language": {
-                "type": "string"
-              },
-              "path": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "imported_by",
-              "imports",
-              "language",
-              "path"
-            ],
-            "type": "object"
-          },
-          "type": "array"
-        },
-        "monorepo": {
-          "properties": {
-            "detected": {
-              "type": "boolean"
-            },
-            "manifests_truncated": {
-              "type": "boolean"
-            },
-            "packages": {
-              "type": "array"
-            },
-            "reason": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "workspaces": {
-              "type": "array"
-            }
-          },
-          "required": [
-            "detected",
-            "workspaces"
-          ],
-          "type": "object"
-        },
-        "policy_docs": {
-          "type": "array"
-        },
-        "unparseable_files": {
-          "type": "array"
-        },
-        "unreadable_files": {
-          "items": {
-            "properties": {
-              "path": {
-                "type": "string"
-              },
-              "reason": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "path",
-              "reason"
-            ],
-            "type": "object"
-          },
-          "type": "array"
+          ]
         }
       },
       "required": [
@@ -703,125 +570,118 @@
         "monorepo",
         "policy_docs",
         "unparseable_files"
-      ],
-      "type": "object"
+      ]
     },
-    "scanned_at": {
-      "type": "string"
+    "git": {
+      "type": "object",
+      "properties": {
+        "available": {
+          "type": "boolean"
+        },
+        "branches": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "type"
+            ]
+          }
+        },
+        "commit_cadence": {
+          "type": "object",
+          "properties": {
+            "weekly_counts": {
+              "type": "array"
+            },
+            "trend": {
+              "type": "string"
+            },
+            "most_recent_week_partial": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "most_recent_week_partial",
+            "trend",
+            "weekly_counts"
+          ]
+        },
+        "ownership": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "email": {
+                "type": "string"
+              },
+              "commit_count": {
+                "type": "integer"
+              },
+              "percent": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "commit_count",
+              "email",
+              "percent"
+            ]
+          }
+        },
+        "file_ownership": {
+          "type": "object"
+        },
+        "repo_age_days": {
+          "type": "integer"
+        },
+        "total_commits": {
+          "type": "integer"
+        },
+        "history_depth_limited": {
+          "type": "boolean"
+        },
+        "hotspots": {
+          "type": "array"
+        },
+        "recently_updated": {
+          "type": "array"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "available"
+      ]
     },
     "security": {
+      "type": "object",
       "properties": {
-        "dependency_licenses": {
-          "properties": {
-            "checked": {
-              "type": "boolean"
-            },
-            "findings": {
-              "type": "array"
-            },
-            "manifest_dirs": {
-              "type": "array"
-            },
-            "note": {
-              "type": "string"
-            },
-            "reason": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "unreadable_manifest_dirs": {
-              "type": "array"
-            }
-          },
-          "required": [
-            "checked",
-            "findings"
-          ],
-          "type": "object"
-        },
-        "dependency_vulnerabilities": {
-          "properties": {
-            "checked": {
-              "type": "boolean"
-            },
-            "findings": {
-              "type": "array"
-            },
-            "manifest_dirs": {
-              "type": "array"
-            },
-            "note": {
-              "type": "string"
-            },
-            "reason": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "unreadable_manifest_dirs": {
-              "type": "array"
-            }
-          },
-          "required": [
-            "checked",
-            "findings"
-          ],
-          "type": "object"
-        },
-        "network_access_audit": {
-          "properties": {
-            "attempts": {
-              "type": "array"
-            },
-            "checked": {
-              "type": "boolean"
-            },
-            "configured_services": {
-              "type": "array"
-            },
-            "dropped_attempts": {
-              "type": "integer"
-            },
-            "dropped_processes": {
-              "type": "integer"
-            },
-            "expected_domains": {
-              "type": "array"
-            },
-            "external_processes": {
-              "type": "array"
-            },
-            "scope": {
-              "type": "string"
-            },
-            "unplanned_dns_lookups": {
-              "type": "array"
-            }
-          },
-          "required": [
-            "attempts",
-            "checked",
-            "configured_services",
-            "dropped_attempts",
-            "dropped_processes",
-            "external_processes",
-            "scope"
-          ],
-          "type": "object"
-        },
         "secrets": {
+          "type": "object",
           "properties": {
+            "scanned_files": {
+              "type": "integer"
+            },
             "findings": {
+              "type": "array",
               "items": {
+                "type": "object",
                 "properties": {
-                  "line": {
-                    "type": "integer"
-                  },
                   "path": {
                     "type": "string"
+                  },
+                  "line": {
+                    "type": "integer"
                   },
                   "pattern": {
                     "type": "string"
@@ -831,19 +691,14 @@
                   "line",
                   "path",
                   "pattern"
-                ],
-                "type": "object"
-              },
-              "type": "array"
-            },
-            "history_findings": {
-              "type": "array"
+                ]
+              }
             },
             "history_scanned_commits": {
               "type": "integer"
             },
-            "scanned_files": {
-              "type": "integer"
+            "history_findings": {
+              "type": "array"
             }
           },
           "required": [
@@ -851,43 +706,106 @@
             "history_findings",
             "history_scanned_commits",
             "scanned_files"
-          ],
-          "type": "object"
+          ]
         },
-        "static_analysis": {
+        "dependency_vulnerabilities": {
+          "type": "object",
           "properties": {
             "checked": {
               "type": "boolean"
             },
             "findings": {
+              "type": "array"
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "note": {
+              "type": "string"
+            },
+            "manifest_dirs": {
+              "type": "array"
+            },
+            "unreadable_manifest_dirs": {
+              "type": "array"
+            }
+          },
+          "required": [
+            "checked",
+            "findings"
+          ]
+        },
+        "dependency_licenses": {
+          "type": "object",
+          "properties": {
+            "checked": {
+              "type": "boolean"
+            },
+            "findings": {
+              "type": "array"
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "note": {
+              "type": "string"
+            },
+            "manifest_dirs": {
+              "type": "array"
+            },
+            "unreadable_manifest_dirs": {
+              "type": "array"
+            }
+          },
+          "required": [
+            "checked",
+            "findings"
+          ]
+        },
+        "static_analysis": {
+          "type": "object",
+          "properties": {
+            "checked": {
+              "type": "boolean"
+            },
+            "tools_run": {
+              "type": "array"
+            },
+            "tools_skipped": {
+              "type": "array"
+            },
+            "tier_counts": {
+              "type": "object",
+              "properties": {
+                "HIGH": {
+                  "type": "integer"
+                },
+                "MEDIUM": {
+                  "type": "integer"
+                },
+                "INFO": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "HIGH",
+                "INFO",
+                "MEDIUM"
+              ]
+            },
+            "findings": {
+              "type": "array",
               "items": {
+                "type": "object",
                 "properties": {
-                  "cwe": {
-                    "items": {
-                      "type": "string"
-                    },
-                    "type": "array"
-                  },
-                  "fix": {
+                  "tool": {
                     "type": "string"
-                  },
-                  "hint": {
-                    "type": "boolean"
-                  },
-                  "line": {
-                    "type": "integer"
-                  },
-                  "message": {
-                    "type": "string"
-                  },
-                  "path": {
-                    "type": "string"
-                  },
-                  "references": {
-                    "items": {
-                      "type": "string"
-                    },
-                    "type": "array"
                   },
                   "rule_id": {
                     "type": "string"
@@ -895,10 +813,37 @@
                   "severity": {
                     "type": "string"
                   },
-                  "tool": {
+                  "type": {
                     "type": "string"
                   },
-                  "type": {
+                  "path": {
+                    "type": "string"
+                  },
+                  "line": {
+                    "type": "integer"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "cwe": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "fix": {
+                    "type": "string"
+                  },
+                  "references": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "hint": {
+                    "type": "boolean"
+                  },
+                  "confidence": {
                     "type": "string"
                   }
                 },
@@ -910,16 +855,8 @@
                   "severity",
                   "tool",
                   "type"
-                ],
-                "type": "object"
-              },
-              "type": "array"
-            },
-            "tools_run": {
-              "type": "array"
-            },
-            "tools_skipped": {
-              "type": "array"
+                ]
+              }
             }
           },
           "required": [
@@ -927,8 +864,48 @@
             "findings",
             "tools_run",
             "tools_skipped"
-          ],
-          "type": "object"
+          ]
+        },
+        "network_access_audit": {
+          "type": "object",
+          "properties": {
+            "checked": {
+              "type": "boolean"
+            },
+            "scope": {
+              "type": "string"
+            },
+            "configured_services": {
+              "type": "array"
+            },
+            "expected_domains": {
+              "type": "array"
+            },
+            "attempts": {
+              "type": "array"
+            },
+            "unplanned_dns_lookups": {
+              "type": "array"
+            },
+            "external_processes": {
+              "type": "array"
+            },
+            "dropped_attempts": {
+              "type": "integer"
+            },
+            "dropped_processes": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "attempts",
+            "checked",
+            "configured_services",
+            "dropped_attempts",
+            "dropped_processes",
+            "external_processes",
+            "scope"
+          ]
         }
       },
       "required": [
@@ -936,19 +913,64 @@
         "dependency_vulnerabilities",
         "secrets",
         "static_analysis"
-      ],
-      "type": "object"
+      ]
+    },
+    "architecture": {
+      "type": "object",
+      "properties": {
+        "clusters": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "integer"
+              },
+              "modules": {
+                "type": "array"
+              }
+            },
+            "required": [
+              "id",
+              "modules"
+            ]
+          }
+        },
+        "cross_cluster_edges": {
+          "type": "array"
+        },
+        "layer_violations": {
+          "type": "object",
+          "properties": {
+            "convention_detected": {
+              "type": "boolean"
+            },
+            "layers": {
+              "type": "array"
+            },
+            "violations": {
+              "type": "array"
+            }
+          },
+          "required": [
+            "convention_detected",
+            "layers",
+            "violations"
+          ]
+        },
+        "config_applied": {
+          "type": [
+            "object",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "clusters",
+        "config_applied",
+        "cross_cluster_edges",
+        "layer_violations"
+      ]
     }
-  },
-  "required": [
-    "aletheore_version",
-    "architecture",
-    "git",
-    "repo_path",
-    "repository",
-    "scanned_at",
-    "security"
-  ],
-  "title": "Aletheore Intermediate Representation (AIR)",
-  "type": "object"
+  }
 }

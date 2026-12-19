@@ -139,6 +139,15 @@ support. Prioritize one class at a time, preserve syntax hints when they add
 useful coverage, and only promote a finding when the source-to-sink flow and
 severity are supported by tests.
 
+Semgrep findings now retain normalized HIGH/MEDIUM/LOW confidence in AIR
+0.15.0; LOW-confidence findings stay non-blocking hints. Scanner output and
+the GitHub scan check show HIGH/MEDIUM/INFO tier counts, and the check wraps
+hint details in a collapsed section. Semgrep's per-rule/file time limit is
+explicitly set to 10 seconds; its JSON timeout and partial-parse errors flow
+into `tools_skipped` with the affected rule and path, so downstream checks can
+report incomplete scans.
+Focused scanner, schema, and GitHub check-run tests cover these changes.
+
 The public development cohort pinned FastAPI, Koa, Echo, Apache Commons Text,
 and Grape at exact revisions (3,155 tracked files total). The full catalog
 scan at the then-current head emitted 1,188 findings with three partial-parse

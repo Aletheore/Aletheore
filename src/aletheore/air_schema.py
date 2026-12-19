@@ -97,6 +97,8 @@ _STATIC_ANALYSIS_FINDING = _obj(
         # evidence while downstream review surfaces can keep them out of
         # blocking/inline findings.
         "hint": _BOOL,
+        # Semgrep's declared rule confidence, normalized for output tiering.
+        "confidence": _STR,
     },
     required=["tool", "rule_id", "severity", "type", "path", "line", "message"],
 )
@@ -323,14 +325,15 @@ AIR_JSON_SCHEMA: dict = {
                     {"checked": _BOOL, "findings": _ANY_LIST, **_DEPENDENCY_CHECK_OPTIONAL},
                     required=["checked", "findings"],
                 ),
-                "static_analysis": _obj(
+                "static_analysis": _with_optional(_obj(
                     {
                         "checked": _BOOL,
                         "tools_run": _ANY_LIST,
                         "tools_skipped": _ANY_LIST,
+                        "tier_counts": _obj({"HIGH": _INT, "MEDIUM": _INT, "INFO": _INT}),
                         "findings": _arr(_STATIC_ANALYSIS_FINDING),
                     }
-                ),
+                ), "tier_counts"),
                 "network_access_audit": _NETWORK_ACCESS_AUDIT,
             },
             required=[
