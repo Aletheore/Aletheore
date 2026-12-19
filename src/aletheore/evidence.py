@@ -992,7 +992,7 @@ def scan_repository(
     if check_static_analysis and static_analysis_data.get("checked"):
         if map_endpoints:
             annotate_route_reachable_findings(
-                static_analysis_data, modules, api_endpoints_data.get("endpoints", [])
+                static_analysis_data, modules, api_endpoints_data.get("endpoints", []), repo_path
             )
         downrank_findings_in_unreachable_modules(static_analysis_data, dead_code_data)
 

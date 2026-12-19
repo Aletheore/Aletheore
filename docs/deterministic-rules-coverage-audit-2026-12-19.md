@@ -407,10 +407,16 @@ the complete resulting AIR document against the deep schema.
 
 Static findings whose line falls inside a uniquely resolved named endpoint
 handler now carry route context, including handlers imported through the
-module graph. The resolver fails closed on ambiguous handlers and incomplete
-import closures; cross-file lookup has a shared graph-node budget and reports
-a scanner skip if exhausted. This supports triage but does not imply branch
-execution or infer helper calls. Validation used real Express endpoint
-extraction and the current JavaScript import graph; static-analysis
-orchestrator and AIR schema tests: 40 passed, Ruff clean. General helper-call
-reachability remains open.
+module graph. A bounded, lazy AST pass follows unique bare/local and direct
+import calls from those handlers across the supported parser languages; it
+also constrains `self`/`this` calls to their enclosing class where the language
+uses implicit member calls. Ambiguous targets and arbitrary object receivers
+are left unannotated. Both function traversal and total AST-node traversal
+have shared budgets; exhaustion is reported as a scanner skip, and a partial
+AST is never used to claim reachability. This is triage evidence only: it does
+not prove branch execution, dynamic dispatch, alias/wrapper resolution, or
+general interprocedural data flow, and it does not promote finding severity.
+Validation covers an actual Express route → imported handler → imported SQL
+helper path, an unrelated helper that stays unannotated, and Java class-scope
+disambiguation. Static-analysis orchestrator and AIR schema tests: 42 passed;
+Ruff and `git diff --check` clean.

@@ -115,8 +115,16 @@ def test_route_handler_context_uses_real_endpoint_and_import_graph(tmp_path):
     )
     handlers = tmp_path / "handlers.js"
     handlers.write_text(
+        'import { runQuery } from "./store";\n'
         "export function search(req, res) {\n"
         "  const query = req.query.q;\n"
+        "  runQuery(query);\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    store = tmp_path / "store.js"
+    store.write_text(
+        "export function runQuery(query) {\n"
         "  db.query(`SELECT * FROM records WHERE q = ${query}`);\n"
         "}\n"
         "export function unused() {\n"
@@ -128,17 +136,87 @@ def test_route_handler_context_uses_real_endpoint_and_import_graph(tmp_path):
     endpoints = map_api_endpoints(tmp_path)["endpoints"]
     result = {
         "findings": [
-            {"path": "handlers.js", "line": 3, "rule_id": "sql-injection-javascript-hint"},
-            {"path": "handlers.js", "line": 6, "rule_id": "sql-injection-javascript-hint"},
+            {"path": "store.js", "line": 2, "rule_id": "sql-injection-javascript-hint"},
+            {"path": "store.js", "line": 5, "rule_id": "sql-injection-javascript-hint"},
         ]
     }
 
     assert any(endpoint.get("handler") == "search" for endpoint in endpoints)
-    annotate_route_reachable_findings(result, modules, endpoints)
+    annotate_route_reachable_findings(result, modules, endpoints, tmp_path)
 
-    assert result["findings"][0]["route_handler_context"] is True
+    assert result["findings"][0]["route_call_context"] is True
     assert result["findings"][0]["routes"][0]["path"] == "/search"
-    assert "route_handler_context" not in result["findings"][1]
+    assert result["findings"][0]["routes"][0]["call_path"] == ["search", "runQuery"]
+    assert "route_call_context" not in result["findings"][1]
+
+
+def test_route_call_context_resolves_self_calls_within_class_scope(tmp_path):
+    source = tmp_path / "Controller.java"
+    source.write_text(
+        "class Controller {\n"
+        "  void handle() { this.execute(); }\n"
+        "  void execute() { query.run(); }\n"
+        "}\n"
+        "class Other {\n"
+        "  void execute() { unsafe.run(); }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    modules = [{
+        "path": "Controller.java", "language": "java", "imports": [],
+        "symbols": {
+            "classes": [
+                {"name": "Controller", "start_line": 1, "end_line": 4},
+                {"name": "Other", "start_line": 5, "end_line": 7},
+            ],
+            "functions": [
+                {"name": "handle", "start_line": 2, "end_line": 2},
+                {"name": "execute", "start_line": 3, "end_line": 3},
+                {"name": "execute", "start_line": 6, "end_line": 6},
+            ],
+        },
+    }]
+    result = {"findings": [
+        {"path": "Controller.java", "line": 3, "rule_id": "sql-injection"},
+        {"path": "Controller.java", "line": 6, "rule_id": "sql-injection"},
+    ]}
+    endpoints = [{
+        "file": "Controller.java", "handler": "handle", "method": "GET",
+        "path": "/search", "framework": "spring", "unresolved": False,
+    }]
+
+    annotate_route_reachable_findings(result, modules, endpoints, tmp_path)
+
+    assert result["findings"][0].get("route_call_context") is True
+    assert "route_call_context" not in result["findings"][1]
+
+
+def test_route_call_context_fails_closed_when_ast_budget_is_exhausted(tmp_path, monkeypatch):
+    from aletheore.static_analysis import _ROUTE_CALL_AST_NODE_BUDGET
+
+    handler = tmp_path / "routes.js"
+    handler.write_text("function handle() { helper(); }\nfunction helper() { sink(); }\n", encoding="utf-8")
+    modules = [{
+        "path": "routes.js", "language": "javascript", "imports": [],
+        "symbols": {"functions": [
+            {"name": "handle", "start_line": 1, "end_line": 1},
+            {"name": "helper", "start_line": 2, "end_line": 2},
+        ]},
+    }]
+    result = {"findings": [{"path": "routes.js", "line": 2, "rule_id": "sink"}]}
+    endpoints = [{
+        "file": "routes.js", "handler": "handle", "method": "GET",
+        "path": "/", "framework": "express", "unresolved": False,
+    }]
+    monkeypatch.setattr(
+        "aletheore.static_analysis._ROUTE_CALL_AST_NODE_BUDGET",
+        min(_ROUTE_CALL_AST_NODE_BUDGET, 1),
+    )
+
+    annotate_route_reachable_findings(result, modules, endpoints, tmp_path)
+
+    assert "route_call_context" not in result["findings"][0]
+    assert any("AST-node budget" in skip["reason"] for skip in result["tools_skipped"])
 
 
 def test_route_handler_context_reports_import_graph_budget_exhaustion(monkeypatch):

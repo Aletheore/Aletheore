@@ -255,20 +255,31 @@ def downrank_findings_in_unreachable_modules(static_analysis: dict, dead_code: d
 _ROUTE_HANDLER_NAME = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*\Z")
 _NON_NAMED_ROUTE_HANDLERS = {"unknown", "include(...)", "resources(...)"}
 _ROUTE_IMPORT_RESOLUTION_NODE_BUDGET = 250_000
+_ROUTE_CALL_RESOLUTION_NODE_BUDGET = 250_000
+_ROUTE_CALL_AST_NODE_BUDGET = 2_000_000
+_ROUTE_CALL_NODE_TYPES = {
+    "call", "call_expression", "method_invocation", "invocation_expression",
+    "function_call_expression", "member_call_expression", "nullsafe_member_call_expression",
+}
+_ROUTE_SAFE_SELF_RECEIVERS = {"self", "this", "cls", "Self", "$this"}
+_ROUTE_IMPLICIT_MEMBER_CALL_LANGUAGES = {"cpp", "csharp", "java", "kotlin", "ruby", "swift"}
 
 
 def annotate_route_reachable_findings(
     static_analysis: dict,
     modules: list[dict],
     endpoints: list[dict],
+    repo_path: Path | None = None,
 ) -> None:
     """Attach route evidence only when a finding is inside a mapped handler.
 
     Module imports are useful for resolving a named handler imported by a
     route file, but they do not prove that arbitrary functions in those
     modules are called. Therefore a finding is annotated only when its line
-    falls inside the uniquely resolved handler's extracted function range.
-    Unresolved, inline, ambiguous, and helper-function cases remain unknown.
+    falls inside the uniquely resolved handler's extracted function range
+    or a bounded AST call path from that handler. Only bare and explicit
+    self/this calls are followed; ambiguous or unsupported receiver calls
+    remain unknown.
     """
     findings = static_analysis.get("findings")
     if not isinstance(findings, list) or not findings or not modules or not endpoints:
@@ -317,7 +328,17 @@ def annotate_route_reachable_findings(
         reachability_cache[start_path] = result
         return result
 
-    handler_ranges: dict[str, list[tuple[int, int, dict]]] = {}
+    functions_by_path: dict[str, list[dict]] = {}
+    for path, module in modules_by_path.items():
+        symbols = module.get("symbols", {})
+        functions = symbols.get("functions", []) if isinstance(symbols, dict) else []
+        if isinstance(functions, list):
+            functions_by_path[path] = [symbol for symbol in functions if isinstance(symbol, dict)]
+
+    def function_key(path: str, symbol: dict) -> tuple[str, str, int, int]:
+        return path, str(symbol.get("name") or ""), symbol.get("start_line", 0), symbol.get("end_line", 0)
+
+    root_routes: dict[tuple[str, str, int, int], list[dict]] = {}
     for endpoint in endpoints[:5_000]:
         if not isinstance(endpoint, dict) or endpoint.get("unresolved"):
             continue
@@ -370,7 +391,221 @@ def annotate_route_reachable_findings(
             "framework": endpoint.get("framework"),
             "handler": name,
         }
-        handler_ranges.setdefault(path, []).append((start_line, end_line, route))
+        root_routes.setdefault(function_key(path, symbol), []).append(route)
+
+    target_findings: dict[tuple[str, str, int, int], list[dict]] = {}
+    finding_target_key: dict[int, tuple[str, str, int, int]] = {}
+    for finding in findings:
+        if not isinstance(finding, dict):
+            continue
+        path, line = finding.get("path"), finding.get("line")
+        if not isinstance(path, str) or not isinstance(line, int):
+            continue
+        path = path.replace("\\", "/")
+        containing = [
+            symbol for symbol in functions_by_path.get(path, [])
+            if isinstance(symbol.get("start_line"), int)
+            and isinstance(symbol.get("end_line"), int)
+            and symbol["start_line"] <= line <= symbol["end_line"]
+        ]
+        if not containing:
+            continue
+        smallest_span = min(symbol["end_line"] - symbol["start_line"] for symbol in containing)
+        innermost = [
+            symbol for symbol in containing
+            if symbol["end_line"] - symbol["start_line"] == smallest_span
+        ]
+        if len(innermost) == 1:
+            key = function_key(path, innermost[0])
+            target_findings.setdefault(key, []).append(finding)
+            finding_target_key[id(finding)] = key
+
+    # Parse only function bodies encountered while following a route. The
+    # whole repository was already indexed, but retaining every AST in AIR
+    # would be expensive; this bounded lazy pass uses the same language matrix.
+    from tree_sitter import Parser
+    from aletheore.scanner.graph import LANGUAGE_BY_EXTENSION
+
+    call_cache_by_path: dict[str, dict[tuple[str, str, int, int], dict[str, set[bool]]] | None] = {}
+    remaining_ast_nodes = [_ROUTE_CALL_AST_NODE_BUDGET]
+    call_ast_cap_hit = [False]
+
+    def call_names_for(key: tuple[str, str, int, int]) -> dict[str, set[bool]]:
+        path = key[0]
+        if path not in call_cache_by_path:
+            module_path = Path(path)
+            language = LANGUAGE_BY_EXTENSION.get(module_path.suffix.lower())
+            if language is None or repo_path is None:
+                call_cache_by_path[path] = None
+            else:
+                text = read_text_or_none(
+                    repo_path / path, encoding="utf-8", errors="ignore", max_bytes=2 * 1024 * 1024
+                )
+                if text is None:
+                    call_cache_by_path[path] = None
+                else:
+                    parser = Parser()
+                    parser.language = language[1]
+                    source = text.encode("utf-8", errors="ignore")
+                    tree = parser.parse(source)
+                    if tree.root_node.has_error:
+                        call_cache_by_path[path] = None
+                    else:
+                        names_by_function = {
+                            function_key(path, symbol): {}
+                            for symbol in functions_by_path.get(path, [])
+                            if isinstance(symbol.get("start_line"), int)
+                            and isinstance(symbol.get("end_line"), int)
+                        }
+                        stack = [tree.root_node]
+                        while stack and remaining_ast_nodes[0] > 0:
+                            node = stack.pop()
+                            remaining_ast_nodes[0] -= 1
+                            if node.type in _ROUTE_CALL_NODE_TYPES:
+                                line = node.start_point[0] + 1
+                                owners = [
+                                    symbol for symbol in functions_by_path.get(path, [])
+                                    if isinstance(symbol.get("start_line"), int)
+                                    and isinstance(symbol.get("end_line"), int)
+                                    and symbol["start_line"] <= line <= symbol["end_line"]
+                                ]
+                                if owners:
+                                    owner_span = min(symbol["end_line"] - symbol["start_line"] for symbol in owners)
+                                    owner = [symbol for symbol in owners if symbol["end_line"] - symbol["start_line"] == owner_span]
+                                    callee = next(
+                                        (node.child_by_field_name(field) for field in ("function", "name", "method")
+                                         if node.child_by_field_name(field) is not None),
+                                        None,
+                                    )
+                                    if callee is None and node.named_children:
+                                        callee = node.named_children[0]
+                                    if len(owner) == 1 and callee is not None:
+                                        callee_text = source[callee.start_byte:callee.end_byte].decode("utf-8", errors="ignore").strip()
+                                        receiver_node = node.child_by_field_name("object") or node.child_by_field_name("receiver")
+                                        receiver_text = (
+                                            source[receiver_node.start_byte:receiver_node.end_byte].decode("utf-8", errors="ignore").strip()
+                                            if receiver_node is not None else ""
+                                        )
+                                        qualified_self_call = False
+                                        if receiver_text:
+                                            qualified_self_call = receiver_text in _ROUTE_SAFE_SELF_RECEIVERS
+                                        elif re.search(r"(?:\.|->|::)", callee_text):
+                                            qualifier = re.split(r"\.|->|::", callee_text)[0].strip()
+                                            qualified_self_call = qualifier in _ROUTE_SAFE_SELF_RECEIVERS
+                                        else:
+                                            qualified_self_call = True
+                                        match = re.search(r"([A-Za-z_$][A-Za-z0-9_$]*)\s*\Z", callee_text)
+                                        owner_key = function_key(path, owner[0])
+                                        if qualified_self_call and match and owner_key in names_by_function:
+                                            # A bare call is represented by False;
+                                            # a self/this call by True. Other object
+                                            # receivers were already discarded above.
+                                            raw_callee = callee_text
+                                            is_qualified_self = bool(receiver_text) or bool(
+                                                re.search(r"(?:self|this|cls|Self|\$this)\s*(?:\.|->|::)", raw_callee)
+                                            )
+                                            names_by_function[owner_key].setdefault(match.group(1), set()).add(
+                                                is_qualified_self
+                                            )
+                            stack.extend(reversed(node.children))
+                        if stack:
+                            # Do not cache or use a partial call graph from a
+                            # truncated AST walk; it could imply false paths.
+                            call_cache_by_path[path] = None
+                            call_ast_cap_hit[0] = True
+                        else:
+                            call_cache_by_path[path] = names_by_function
+        names_by_function = call_cache_by_path[path]
+        return names_by_function.get(key, {}) if names_by_function is not None else {}
+
+    class_scope_cache: dict[tuple[str, str, int, int], tuple[str, int, int] | None] = {}
+
+    def class_scope(key: tuple[str, str, int, int]) -> tuple[str, int, int] | None:
+        if key in class_scope_cache:
+            return class_scope_cache[key]
+        path, _name, start_line, end_line = key
+        module = modules_by_path.get(path, {})
+        symbols = module.get("symbols", {}) if isinstance(module, dict) else {}
+        classes = symbols.get("classes", []) if isinstance(symbols, dict) else []
+        containing = [
+            symbol for symbol in classes
+            if isinstance(symbol, dict)
+            and isinstance(symbol.get("start_line"), int)
+            and isinstance(symbol.get("end_line"), int)
+            and symbol["start_line"] <= start_line
+            and end_line <= symbol["end_line"]
+        ]
+        if not containing:
+            class_scope_cache[key] = None
+            return None
+        smallest = min(symbol["end_line"] - symbol["start_line"] for symbol in containing)
+        matches = [symbol for symbol in containing if symbol["end_line"] - symbol["start_line"] == smallest]
+        result = (str(matches[0].get("name") or ""), matches[0]["start_line"], matches[0]["end_line"]) if len(matches) == 1 else None
+        class_scope_cache[key] = result
+        return result
+
+    def call_targets(key: tuple[str, str, int, int]) -> set[tuple[str, str, int, int]]:
+        path = key[0]
+        direct_functions = functions_by_path.get(path, [])
+        targets: set[tuple[str, str, int, int]] = set()
+        modules = modules_by_path.get(path, {})
+        imports = modules.get("imports", []) if isinstance(modules, dict) else []
+        imported_paths = [candidate for candidate in imports if isinstance(candidate, str) and candidate in modules_by_path]
+        source_scope = class_scope(key)
+        language = str(modules.get("language") or "") if isinstance(modules, dict) else ""
+        call_refs = call_names_for(key)
+        for name, receiver_modes in call_refs.items():
+            for self_call in receiver_modes:
+                local = [symbol for symbol in direct_functions if symbol.get("name") == name]
+                if self_call:
+                    local = [symbol for symbol in local if class_scope(function_key(path, symbol)) == source_scope and source_scope is not None]
+                elif source_scope is not None and language in _ROUTE_IMPLICIT_MEMBER_CALL_LANGUAGES:
+                    local = [symbol for symbol in local if class_scope(function_key(path, symbol)) == source_scope]
+                else:
+                    local = [symbol for symbol in local if class_scope(function_key(path, symbol)) is None]
+                if len(local) == 1:
+                    targets.add(function_key(path, local[0]))
+                    continue
+                if local or self_call:
+                    continue
+                imported = [
+                    (candidate_path, symbol)
+                    for candidate_path in imported_paths
+                    for symbol in functions_by_path.get(candidate_path, [])
+                    if symbol.get("name") == name and class_scope(function_key(candidate_path, symbol)) is None
+                ]
+                if len(imported) == 1:
+                    candidate_path, symbol = imported[0]
+                    targets.add(function_key(candidate_path, symbol))
+        return targets
+
+    route_matches: dict[tuple[str, str, int, int], list[dict]] = {}
+    remaining_call_nodes = [_ROUTE_CALL_RESOLUTION_NODE_BUDGET]
+    call_resolution_cap_hit = [False]
+    for root, routes in root_routes.items():
+        previous: dict[tuple[str, str, int, int], tuple[str, str, int, int] | None] = {root: None}
+        pending_nodes = [root]
+        pending_index = 0
+        while pending_index < len(pending_nodes) and remaining_call_nodes[0] > 0:
+            current = pending_nodes[pending_index]
+            pending_index += 1
+            remaining_call_nodes[0] -= 1
+            for candidate in call_targets(current):
+                if candidate in previous:
+                    continue
+                previous[candidate] = current
+                pending_nodes.append(candidate)
+        if pending_index < len(pending_nodes):
+            call_resolution_cap_hit[0] = True
+        for target in target_findings.keys() & previous.keys():
+            reverse_path = [target]
+            cursor = previous[target]
+            while cursor is not None:
+                reverse_path.append(cursor)
+                cursor = previous[cursor]
+            call_path = [node[1] for node in reversed(reverse_path)]
+            for route in routes:
+                route_matches.setdefault(target, []).append({**route, "call_path": call_path})
 
     for finding in findings:
         if not isinstance(finding, dict):
@@ -378,14 +613,15 @@ def annotate_route_reachable_findings(
         path, line = finding.get("path"), finding.get("line")
         if not isinstance(path, str) or not isinstance(line, int):
             continue
-        matches = [
-            route
-            for start_line, end_line, route in handler_ranges.get(path.replace("\\", "/"), [])
-            if start_line <= line <= end_line
-        ]
-        if matches:
+        key = finding_target_key.get(id(finding))
+        matches = route_matches.get(key, []) if key is not None else []
+        if matches and key in root_routes:
             finding["route_handler_context"] = True
             finding["route_context_basis"] = "finding line is inside a uniquely mapped HTTP handler"
+        elif matches:
+            finding["route_call_context"] = True
+            finding["route_context_basis"] = "bounded AST call path from a mapped route handler"
+        if matches:
             finding["routes"] = matches[:5]
 
     if resolution_cap_hit[0]:
@@ -394,6 +630,20 @@ def annotate_route_reachable_findings(
             skipped.append({
                 "tool": "route_handler_context",
                 "reason": "route handler import resolution reached its bounded graph-node budget; remaining handlers were left unannotated",
+            })
+    if call_resolution_cap_hit[0]:
+        skipped = static_analysis.setdefault("tools_skipped", [])
+        if isinstance(skipped, list):
+            skipped.append({
+                "tool": "route_handler_context",
+                "reason": "route call resolution reached its bounded function-node budget; remaining handlers were left unannotated",
+            })
+    if call_ast_cap_hit[0]:
+        skipped = static_analysis.setdefault("tools_skipped", [])
+        if isinstance(skipped, list):
+            skipped.append({
+                "tool": "route_handler_context",
+                "reason": "route call resolution reached its bounded AST-node budget; remaining functions were left unannotated",
             })
 
 
