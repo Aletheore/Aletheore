@@ -1,5 +1,6 @@
 import pytest
 
+import aletheore.http_client_calls as http_calls
 from aletheore.http_client_calls import map_http_clients
 
 
@@ -11,6 +12,20 @@ def test_http_client_extractor_covers_every_scanner_source_extension():
     assert set(_LANGUAGES) == set(LANGUAGE_BY_EXTENSION)
     assert set(LANGUAGE_BY_EXTENSION) | set(_TEXT_CLIENT_SUFFIXES) >= (
         set(LANGUAGE_BY_EXTENSION) | KNOWN_SOURCE_EXTENSIONS_WITHOUT_GRAMMAR)
+
+
+def test_parent_scope_lookup_stops_at_the_configured_hop_limit(monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(http_calls, '_MAX_UP', 3)
+    outer = SimpleNamespace(type='class_declaration', parent=None)
+    current = outer
+    for _ in range(4):
+        current = SimpleNamespace(type='block', parent=current)
+    leaf = SimpleNamespace(type='call', parent=current)
+
+    assert http_calls._parent_of_type(leaf, {'class_declaration'}) is None
+    assert http_calls._parent_of_type(leaf, {'block'}) is current
 
 
 def test_scala_scalaj_and_sttp_clients_resolve_static_requests(tmp_path):

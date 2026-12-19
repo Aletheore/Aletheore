@@ -910,6 +910,18 @@ _MAX_DATA_DEPTH = 32  # nesting levels read from repository data files (JSON, YA
 _MAX_UP = 400  # enclosing nodes examined per call site; real code nests far less, hostile code can nest without end
 
 
+def _parent_of_type(node, types):
+    """Return the nearest matching ancestor, with a fixed bound for hostile trees."""
+    parent = getattr(node, 'parent', None)
+    hops = 0
+    while parent is not None and hops < _MAX_UP:
+        if parent.type in types:
+            return parent
+        parent = parent.parent
+        hops += 1
+    return None
+
+
 def _symbol(node, source):
     parent = node.parent
     hops = 0
@@ -3327,9 +3339,7 @@ def _go_bindings(root, source, external_constants=None):
 
 
 def _angular_receivers(node, source):
-    parent = node.parent
-    while parent is not None and parent.type not in {'class_declaration', 'class'}:
-        parent = parent.parent
+    parent = _parent_of_type(node, {'class_declaration', 'class'})
     if parent is None:
         return set()
     result, stack = set(), [parent]
@@ -3987,9 +3997,7 @@ def _kotlin_jdk_url_connections(root, source, external_constants=None):
     nodes = list(_walk_nodes(root))
 
     def scope_of(node):
-        parent = node.parent
-        while parent is not None and parent.type != 'function_declaration':
-            parent = parent.parent
+        parent = _parent_of_type(node, {'function_declaration'})
         return parent.start_byte if parent is not None else None
 
     for node in nodes:
@@ -4228,9 +4236,7 @@ def _java_declarative_request(node, source, external_constants=None):
         return [(_text(ann.child_by_field_name('name'), source).split('.')[-1], ann.child_by_field_name('arguments'))
                 for ann in _spring_annotations(target)]
 
-    parent = node.parent
-    while parent is not None and parent.type not in {'interface_declaration', 'class_declaration'}:
-        parent = parent.parent
+    parent = _parent_of_type(node, {'interface_declaration', 'class_declaration'})
     if parent is None or parent.type != 'interface_declaration':
         return None
     class_annotations = dict(annotations(parent))
@@ -4372,9 +4378,7 @@ def _kotlin_retrofit_declarative_request(node, source, external_constants=None):
     """Extract Retrofit method annotations from a Kotlin API interface."""
     if node.type != 'function_declaration':
         return None
-    parent = node.parent
-    while parent is not None and parent.type != 'class_declaration':
-        parent = parent.parent
+    parent = _parent_of_type(node, {'class_declaration'})
     if parent is None or not re.match(r'\s*interface\b', _text(parent, source)):
         return None
     imports = {}
@@ -4442,9 +4446,7 @@ def _csharp_declarative_request(node, source):
     """Extract declarative Refit and RestEase interface requests."""
     if node.type != 'method_declaration' or not any(marker in source for marker in (b'Refit', b'RestEase')):
         return None
-    parent = node.parent
-    while parent is not None and parent.type not in {'interface_declaration', 'class_declaration'}:
-        parent = parent.parent
+    parent = _parent_of_type(node, {'interface_declaration', 'class_declaration'})
     if parent is None or parent.type != 'interface_declaration':
         return None
     text = _text(node, source)
@@ -5055,9 +5057,7 @@ def _extended_client(node, source, language, bindings, external_constants=None):
         else:
             # A receiver introduced by a Net::HTTP.start block is also a
             # recognizable HTTP session, although its origin is not known.
-            parent = node.parent
-            while parent is not None and parent.type not in {'block', 'do_block'}:
-                parent = parent.parent
+            parent = _parent_of_type(node, {'block', 'do_block'})
             outer = parent.parent if parent else None
             params = parent.child_by_field_name('parameters') if parent else None
             if not (outer and outer.type == 'call' and _text(outer.child_by_field_name('receiver'), source) == 'Net::HTTP'

@@ -73,6 +73,14 @@ creates a new RegExp object on each iteration. Added positive literals beside
 the existing dynamic-pattern cases; the precompiled object controls outside
 the loops remain quiet. The Python rule retains its dynamic-pattern guard.
 
+### Q3: Bound every syntax-tree ancestor walk
+
+The HTTP client mapper had several uncapped parent climbs in framework and
+scope discovery. They now share a 400-ancestor bound, matching the mapper's
+existing bound for nearby ancestry lookups; a scope beyond the bound is treated
+as unresolved. A regression test verifies both that a nearby scope is found
+and that an enclosing scope beyond the cap is not traversed.
+
 ### Framework source models added in the latest iteration
 
 The high-traffic taint rules already model Flask/Django request accessors,
@@ -230,10 +238,10 @@ plan:
 
 | Repository | Intended use in Aletheore | Scope and status |
 | --- | --- | --- |
-| [projectdiscovery/nuclei](https://github.com/projectdiscovery/nuclei) | Study template metadata and DAST checks; consider a bounded optional local-target adapter alongside the existing DAST engine. | Not yet integrated. Any execution must be explicitly enabled, limited to an authorized base URL, time and request budgets, and a reviewed template set; no broad recon or infrastructure targeting. |
+| [Nuclei](https://github.com/projectdiscovery/nuclei) | Study template metadata and DAST checks; consider a bounded optional local-target adapter alongside the existing DAST engine. | Not yet integrated. Any execution must be explicitly enabled, limited to an authorized base URL, time and request budgets, and a reviewed template set; no broad recon or infrastructure targeting. |
 | [PayloadsAllTheThings](https://github.com/swisskyrepo/PayloadsAllTheThings) | Mine attack and sanitizer edge cases for deterministic positive/negative fixtures and payload-aware rule tests. | Research/test source only; do not ship a raw payload corpus as active probes. Preserve attribution and license review for copied material. |
 | [HackTricks](https://github.com/HackTricks-wiki/hacktricks) | Security-review reference for additional vulnerability classes and defensive checks. | Research source only; convert validated defensive ideas into repository-local rules and fixtures. |
-| [reconftw](https://github.com/six2dez/reconftw) | Identify recon coverage ideas that can be expressed as safe local inventory or explicitly authorized checks. | No direct integration planned for broad active-recon orchestration; it exceeds the bounded code-analysis and web/API scanner scope. |
+| [`reconftw`](https://github.com/six2dez/reconftw) | Identify recon coverage ideas that can be expressed as safe local inventory or explicitly authorized checks. | No direct integration planned for broad active-recon orchestration; it exceeds the bounded code-analysis and web/API scanner scope. |
 | [awesome-security-hardening](https://github.com/decalage2/awesome-security-hardening) | Find platform hardening baselines that can become local configuration checks and safe controls. | Research source; prioritize checks with deterministic local file evidence. |
 | [prowler](https://github.com/prowler-cloud/prowler) | Local infrastructure-as-code policy analysis. | Implemented as optional local Prowler IaC SARIF integration. Cloud account posture scans are not implemented. |
 | [Infisical](https://github.com/Infisical/infisical) | Detect documented credential patterns and test secret redaction. | Implemented for the service-token form; no authentication or secret retrieval. |
