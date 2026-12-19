@@ -8,3 +8,10 @@ const shellCommand: string = req.query["command"];
 child_process.spawn(shellCommand, { shell: true });
 // ok: javascript-command-injection
 child_process.spawn("git", ["status"], { shell: false });
+
+function koaShell(ctx: KoaContext) {
+  // ruleid-next-line: javascript-command-injection
+  exec("echo " + ctx.params.name);
+  // ok: javascript-command-injection
+  execFile("echo", ["fixed"]);
+}

@@ -2,3 +2,10 @@
 fetch(req.query.url);
 // ok: ssrf-typescript-hint
 fetch("https://api.example.test/status");
+
+async function koaProxy(ctx: KoaContext) {
+  // ruleid-next-line: ssrf-typescript-hint
+  await fetch(ctx.params.url);
+  // ok: ssrf-typescript-hint
+  await fetch("https://api.example.test/status");
+}

@@ -12,3 +12,11 @@ sequelize.query(rawQuery);
 const bracketQuery = `SELECT * FROM accounts WHERE name = '${req.body['name']}'`;
 // ruleid-next-line: sql-injection-typescript-hint
 db.raw(bracketQuery);
+
+async function koaQuery(ctx: KoaContext, db: Db) {
+  const query = "SELECT * FROM users WHERE name = '" + ctx.params.name + "'";
+  // ruleid-next-line: sql-injection-typescript-hint
+  await db.query(query);
+  // ok: sql-injection-typescript-hint
+  await db.query("SELECT * FROM users WHERE name = ?", ["fixed"]);
+}

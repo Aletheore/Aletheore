@@ -186,6 +186,13 @@ quoted input remains quiet. The complete deterministic fixture suite passed
 again (9 tests; two warnings are from the optional pytest timeout plugin being
 absent).
 
+JavaScript and TypeScript SQL injection, command injection, path traversal,
+SSRF, and browser-XSS taint rules now recognize Koa's `ctx.query`/`ctx.params`
+and `ctx.request.query`/`ctx.request.params` source forms. Paired Koa fixtures
+verify tainted flows reach their corresponding sinks while fixed SQL values,
+constant file paths/URLs, safe process APIs, and text-node output stay quiet.
+The complete deterministic Semgrep fixture suite passed (9 tests).
+
 The public development cohort pinned FastAPI, Koa, Echo, Apache Commons Text,
 and Grape at exact revisions (3,155 tracked files total). The full catalog
 scan at the then-current head emitted 1,188 findings with three partial-parse

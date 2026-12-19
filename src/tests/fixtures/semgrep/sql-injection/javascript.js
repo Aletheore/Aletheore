@@ -9,3 +9,11 @@ db.execute(sql);
 const rawQuery = `SELECT * FROM accounts WHERE name = '${req.query['name']}'`;
 // ruleid-next-line: sql-injection-javascript-hint
 knex.raw(rawQuery);
+
+async function koaQuery(ctx, db) {
+  const query = "SELECT * FROM users WHERE name = '" + ctx.query.name + "'";
+  // ruleid-next-line: sql-injection-javascript-hint
+  await db.query(query);
+  // ok: sql-injection-javascript-hint
+  await db.query("SELECT * FROM users WHERE name = ?", ["fixed"]);
+}

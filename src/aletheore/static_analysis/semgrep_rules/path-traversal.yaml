@@ -50,6 +50,11 @@ rules:
           - pattern: $REQ.query.$FIELD
           - pattern: $REQ.params.$FIELD
           - pattern: $REQ.body.$FIELD
+          - pattern: $CTX.request.query.$FIELD
+          - pattern: $CTX.request.params.$FIELD
+          - pattern: $CTX.request.body.$FIELD
+          - pattern: $CTX.query.$FIELD
+          - pattern: $CTX.params.$FIELD
     pattern-sinks:
       - pattern-either:
           - pattern: fs.readFile($PATH, ...)
@@ -75,6 +80,11 @@ rules:
           - pattern: $REQ.query.$FIELD
           - pattern: $REQ.params.$FIELD
           - pattern: $REQ.body.$FIELD
+          - pattern: $CTX.request.query.$FIELD
+          - pattern: $CTX.request.params.$FIELD
+          - pattern: $CTX.request.body.$FIELD
+          - pattern: $CTX.query.$FIELD
+          - pattern: $CTX.params.$FIELD
     pattern-sinks:
       - pattern-either:
           - pattern: fs.readFile($PATH, ...)
