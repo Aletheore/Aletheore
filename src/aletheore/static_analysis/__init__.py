@@ -215,6 +215,22 @@ def _finding_category(finding: dict) -> str:
     return "other"
 
 
+def refresh_finding_summary(static_analysis: dict) -> None:
+    """Recompute finding aggregates after evidence-stage scanners add context."""
+    findings = static_analysis.get("findings")
+    if not isinstance(findings, list):
+        return
+    valid_findings = [finding for finding in findings if isinstance(finding, dict)]
+    static_analysis["tier_counts"] = {
+        tier: sum(_finding_tier(finding) == tier for finding in valid_findings)
+        for tier in ("HIGH", "MEDIUM", "INFO")
+    }
+    static_analysis["category_counts"] = {
+        category: sum(_finding_category(finding) == category for finding in valid_findings)
+        for category in _FINDING_CATEGORIES
+    }
+
+
 def downrank_findings_in_unreachable_modules(static_analysis: dict, dead_code: dict) -> None:
     """Keep findings from graph-unreachable modules visible as non-blocking hints.
 
@@ -249,10 +265,7 @@ def downrank_findings_in_unreachable_modules(static_analysis: dict, dead_code: d
         finding["hint"] = True
         changed = True
     if changed:
-        static_analysis["tier_counts"] = {
-            tier: sum(_finding_tier(finding) == tier for finding in findings if isinstance(finding, dict))
-            for tier in ("HIGH", "MEDIUM", "INFO")
-        }
+        refresh_finding_summary(static_analysis)
 
 
 _ROUTE_HANDLER_NAME = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*\Z")

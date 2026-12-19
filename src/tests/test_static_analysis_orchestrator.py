@@ -7,6 +7,7 @@ from aletheore.static_analysis import (
     annotate_route_reachable_findings,
     check_static_analysis,
     downrank_findings_in_unreachable_modules,
+    refresh_finding_summary,
 )
 
 
@@ -42,6 +43,31 @@ def test_dead_module_findings_remain_visible_as_hints_and_tier_counts_refresh():
     assert "unreachable_module" not in reachable
     assert "hint" not in reachable
     assert result["tier_counts"] == {"HIGH": 0, "MEDIUM": 1, "INFO": 1}
+
+
+def test_finding_summary_refresh_includes_evidence_stage_findings():
+    result = {
+        "findings": [
+            {"confidence": "HIGH", "category": "security"},
+            {"hint": True, "category": "correctness"},
+            {"confidence": "MEDIUM", "category": "supply-chain"},
+        ],
+        "tier_counts": {"HIGH": 1, "MEDIUM": 0, "INFO": 0},
+        "category_counts": {"security": 1},
+    }
+
+    refresh_finding_summary(result)
+
+    assert result["tier_counts"] == {"HIGH": 1, "MEDIUM": 1, "INFO": 1}
+    assert result["category_counts"] == {
+        "security": 1,
+        "correctness": 1,
+        "supply-chain": 1,
+        "performance": 0,
+        "portability": 0,
+        "reliability": 0,
+        "other": 0,
+    }
 
 
 def test_route_reachability_requires_a_unique_handler_and_finding_line_inside_it():
