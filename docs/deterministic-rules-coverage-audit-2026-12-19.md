@@ -24,6 +24,11 @@ this branch. Most syntax-only rules remain hints; the scanner must not present
 their matches as confirmed taint flows. A high LOW-confidence share remains an
 explicit calibration concern.
 
+The scanner forces custom findings without recorded validation on at least 50
+public-repository hits and at least 80% precision into the detailed-view hint
+path. No rule in the current development sample is promoted using these
+observations.
+
 ## Findings and follow-up
 
 | Finding | Branch evidence | Remaining work |
@@ -35,8 +40,8 @@ explicit calibration concern.
 | Missing vulnerability names | Current fixtures and rules include NoSQL, LDAP, XPath, JNDI, browser XSS sinks, XML external-entity settings, C buffer/format-string/unsafe-copy/use-after-free cases, ReDoS, TOCTOU, CSP/session/clickjacking and SAML checks. | Audit source/sink semantics and framework coverage; names in a catalog do not establish comprehensive detection. |
 | Lockfile formats | `dependency_lockfile_scanner.py` handles `Pipfile.lock`, `pubspec.lock`, `mix.lock` and `Podfile.lock`. Maven `pom.xml` is handled as a dependency manifest by the advisory scanner, not a lockfile. | Retain format-specific regression tests and state this distinction in SCA coverage summaries. |
 | Lock-order aliases | The current scanner resolves local variable aliases and direct helper-parameter mappings, including unambiguous cross-file helpers. Tests cover reversed identities and safe identical orders. | Chained helper summaries and alias resolution across control-flow branches are intentionally not inferred; keep those limits explicit and add cases before extending the analysis. |
-| SQL index dialects | Schema parsing uses sqlglot, but dialect-specific index behavior still needs a tested matrix. | Add positive and negative D3 cases for PostgreSQL, SQLite, SQL Server, MySQL and MariaDB; document unsupported DDL explicitly. |
-| GitHub App integration | Unit coverage without the backing database and Redis does not verify those integration paths. | Add service-backed integration coverage for `semantic_checks.py` and `jobs.py`, or clearly separate unverified deployment paths from unit-tested behavior. |
+| SQL index dialects | Existing positive fixtures cover PostgreSQL, SQL Server, SQLite, and MySQL inline indexes. Added a parametrized negative-index case for PostgreSQL `USING btree`, SQL Server `NONCLUSTERED`/bracketed identifiers, SQLite, and MariaDB's MySQL-compatible inline `KEY` syntax. The scanner is a bounded SQL-pattern hint, not a database planner. | Run `test_schema_index_scanner.py`; retain explicit supported syntax and add other dialect-specific index forms only with fixtures. |
+| GitHub App integration | `semantic_checks.py` is deterministic/pure analysis and is covered by direct tests. `jobs.py` includes `test_sweep_end_to_end_against_real_postgres_redis_and_a_live_http_target`, which exercises Postgres persistence, Redis-backed RQ scheduling/serialization, and a loopback HTTP endpoint. A current run of `test_jobs.py` and `test_semantic_checks.py` had 488 passed, 25 skipped, and two environment-blocked failures; both failures passed when rerun with network/service access. The exact Postgres/Redis end-to-end test also passed independently. | Retain the service-backed job test and run it in CI with the isolated compose stack. Document which optional integrations account for the skips; don't label pure semantic checks as database integration. |
 
 ## External evaluation limits
 

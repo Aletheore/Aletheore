@@ -165,6 +165,41 @@ def test_understands_mysql_inline_keys_and_composite_leftmost_prefix(tmp_path):
     assert findings == []
 
 
+@pytest.mark.parametrize(
+    ("schema", "query"),
+    [
+        (
+            "CREATE UNLOGGED TABLE accounting.entries (id BIGINT, tenant_id BIGINT, state TEXT);\n"
+            "CREATE INDEX entries_tenant ON accounting.entries USING btree (tenant_id);\n",
+            "SELECT id FROM accounting.entries WHERE state = 'open';\n",
+        ),
+        (
+            "CREATE TABLE [sales].[orders] (id INT, state NVARCHAR(20), status NVARCHAR(20));\n"
+            "CREATE NONCLUSTERED INDEX IX_orders_state ON [sales].[orders] (state);\n",
+            "SELECT id FROM [sales].[orders] WHERE status = 'open';\n",
+        ),
+        (
+            "CREATE TABLE audit_log (id INTEGER PRIMARY KEY, tenant_id INTEGER, action TEXT);\n"
+            "CREATE INDEX audit_log_tenant ON audit_log (tenant_id);\n",
+            "SELECT id FROM audit_log WHERE action = 'read';\n",
+        ),
+        (
+            "CREATE TABLE `sessions` (id BIGINT PRIMARY KEY, tenant_id BIGINT, state VARCHAR(20), "
+            "KEY `ix_sessions_tenant` (`tenant_id`)) ENGINE=InnoDB;\n",
+            "SELECT id FROM `sessions` WHERE state = 'expired';\n",
+        ),
+    ],
+    ids=["postgresql", "sql-server", "sqlite", "mariadb-mysql-compatible"],
+)
+def test_reports_missing_filter_index_across_sql_dialects(tmp_path, schema, query):
+    (tmp_path / "schema.sql").write_text(schema)
+    (tmp_path / "query.sql").write_text(query)
+
+    findings = check_schema_indexes(tmp_path)["findings"]
+
+    assert len(findings) == 1
+
+
 def test_reports_mysql_inline_key_missing_filter_column(tmp_path):
     (tmp_path / "schema.sql").write_text(
         "CREATE TABLE sessions (id BIGINT PRIMARY KEY, tenant_id BIGINT, state VARCHAR(20), "
