@@ -43,6 +43,7 @@ MAX_DAST_ROLES = 16
 MAX_DAST_CRAWL_PAGES = 200
 MAX_DAST_CRAWL_DEPTH = 5
 MAX_DAST_CRAWL_LINKS = 1_000
+MAX_DAST_BROWSER_REQUESTS = 2_000
 _HEADER_NAME_RE = re.compile(r"^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")
 _FORBIDDEN_REQUEST_HEADERS = {
     "host", "content-length", "connection", "transfer-encoding", "content-type",
@@ -493,6 +494,7 @@ def discover_web_routes(
     links_truncated = False
     response_truncations = 0
     requests_attempted = 0
+    browser_requests_truncated = False
     request_headers = dict(headers or {})
     request_headers.setdefault("user-agent", "Aletheore-DAST/1")
     browser_manager = None
@@ -520,17 +522,20 @@ def discover_web_routes(
             browser_context = browser.new_context(extra_http_headers=request_headers)
 
             def route_browser_request(route) -> None:
-                nonlocal requests_attempted
+                nonlocal requests_attempted, browser_requests_truncated
                 requests_attempted += 1
                 request = route.request
                 request_parts = urllib.parse.urlsplit(request.url)
                 allowed = (
-                    request.method.upper() in {"GET", "HEAD", "OPTIONS"}
+                    requests_attempted <= MAX_DAST_BROWSER_REQUESTS
+                    and request.method.upper() in {"GET", "HEAD", "OPTIONS"}
                     and _origin(request_parts) == root_origin
                     and request_parts.username is None
                     and request_parts.password is None
                     and _path_is_within_base(request_parts.path or "/", base_path)
                 )
+                if requests_attempted > MAX_DAST_BROWSER_REQUESTS:
+                    browser_requests_truncated = True
                 if allowed:
                     route.continue_()
                 else:
@@ -635,7 +640,12 @@ def discover_web_routes(
         "pages_visited": len(visited_urls),
         "requests_attempted": requests_attempted,
         "javascript_rendering": render_javascript,
-        "truncated": any(url not in visited_urls for url, _depth in queue) or links_truncated,
+        "truncated": (
+            any(url not in visited_urls for url, _depth in queue)
+            or links_truncated
+            or browser_requests_truncated
+        ),
+        "browser_requests_truncated": browser_requests_truncated,
         "response_truncations": response_truncations,
     }
 
@@ -1299,9 +1309,16 @@ def run_dast(
                 "javascript_rendering": crawl_result["javascript_rendering"],
                 "truncated": crawl_result["truncated"],
                 "response_truncations": crawl_result["response_truncations"],
+                "browser_requests_truncated": crawl_result.get("browser_requests_truncated", False),
             }
             if crawl_result is not None
-            else {"enabled": False, "pages_visited": 0, "javascript_rendering": False, "truncated": False}
+            else {
+                "enabled": False,
+                "pages_visited": 0,
+                "javascript_rendering": False,
+                "truncated": False,
+                "browser_requests_truncated": False,
+            }
         ),
     }
 

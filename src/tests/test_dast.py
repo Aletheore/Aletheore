@@ -190,6 +190,7 @@ def test_crawler_discovers_post_forms_only_when_write_form_opt_in_is_enabled(mon
 def test_javascript_crawler_finds_client_rendered_routes_and_filters_browser_requests(monkeypatch):
     import aletheore.dast as dast
 
+    monkeypatch.setattr(dast, "MAX_DAST_BROWSER_REQUESTS", 5)
     decisions = []
 
     class BrowserRequest:
@@ -295,6 +296,9 @@ def test_javascript_crawler_finds_client_rendered_routes_and_filters_browser_req
     assert ("http://example.test/outside", "GET", "abort") in decisions
     assert ("http://example.test/app/api", "POST", "abort") in decisions
     assert ("http://example.test/app/assets/app.js", "GET", "continue") in decisions
+    assert ("http://example.test/app/client?from=render", "GET", "abort") in decisions
+    assert discovery["browser_requests_truncated"] is True
+    assert discovery["truncated"] is True
 
 
 def test_javascript_crawler_reports_missing_chromium_and_stops_playwright(monkeypatch):
@@ -428,6 +432,7 @@ def test_run_dast_includes_crawled_routes_in_security_checks(monkeypatch):
     assert result["crawl"] == {
         "enabled": True, "pages_visited": 4, "javascript_rendering": False,
         "truncated": False, "response_truncations": 0,
+        "browser_requests_truncated": False,
     }
     assert all(request.get_method() != "POST" for request in opener.requests)
 
