@@ -521,4 +521,9 @@ protobuf is rejected with a syntax diagnostic (rather than treating an
 unsupported parser as a pass). The corpus passed in **70.92 seconds** on
 macOS. Semgrep rule scanning does not prove that GraphQL or Terraform receives
 dedicated syntax validation; no such parser is wired into the source-language
-graph yet.
+graph yet. When Semgrep or `protoc` is unavailable, the child now prints an
+explicit `VALIDATION SKIPPED` diagnostic captured by pytest, rather than
+asserting against a hardcoded message and silently passing. `compileall`, Ruff,
+and `git diff --check` pass. The full hostile corpus passed again in **75.44
+seconds** on macOS; no optional-validation skip was emitted, so both Semgrep
+and `protoc` checks ran. The Linux 2 GiB memory cap remains CI-only.

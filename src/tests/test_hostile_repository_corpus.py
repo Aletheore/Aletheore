@@ -173,6 +173,7 @@ contracts = check_openapi_contracts(repo_path, [])
 assert contracts.get("findings") == []
 assert any("openapi.yaml" in item and "invalid YAML" in item for item in contracts.get("tools_skipped", [])), contracts
 semgrep = shutil.which("semgrep")
+validation_skips = []
 if semgrep:
     document_targets = [str(repo_path / name) for name in ("openapi.yaml", "schema.graphql", "service.proto", "main.tf")]
     semgrep_env = dict(os.environ)
@@ -198,8 +199,9 @@ if semgrep:
     expected = set(document_targets)
     assert expected <= scanned | skipped, f"structured documents vanished from Semgrep evidence: {expected - scanned - skipped}"
 else:
-    semgrep_skip = "Semgrep is not installed; GraphQL/protobuf/Terraform rule scan skipped"
-    assert "skipped" in semgrep_skip
+    validation_skips.append(
+        "Semgrep is not installed; GraphQL/protobuf/Terraform rule scan skipped"
+    )
 protoc = shutil.which("protoc")
 if protoc:
     with tempfile.TemporaryDirectory(prefix="hostile-proto-") as output_dir:
@@ -210,8 +212,7 @@ if protoc:
     assert proto_check.returncode != 0, "malformed protobuf unexpectedly compiled"
     assert "Expected field number" in proto_check.stderr, proto_check.stderr
 else:
-    protoc_skip = "protoc is not installed; protobuf syntax validation skipped"
-    assert "skipped" in protoc_skip
+    validation_skips.append("protoc is not installed; protobuf syntax validation skipped")
 result = scan_repository(
     repo_path,
     check_vulnerabilities=False,
@@ -266,6 +267,8 @@ oversized_manifest = next(
 )
 assert oversized_manifest is not None, "oversized repository manifest was not reported as skipped"
 assert "read limit" in oversized_manifest.get("reason", ""), oversized_manifest
+for reason in validation_skips:
+    print("VALIDATION SKIPPED:", reason)
 '''
 
         def _limit_child() -> None:
@@ -304,3 +307,8 @@ assert "read limit" in oversized_manifest.get("reason", ""), oversized_manifest
             f"hostile scan exited {completed.returncode}; stdout={completed.stdout[-2000:]}; "
             f"stderr head={completed.stderr[:4000]}; stderr tail={completed.stderr[-2000:]}"
         )
+        if completed.stdout.strip():
+            # Optional document parsers are genuinely optional in the core
+            # hostile-corpus job; make any omitted validation visible in pytest
+            # output instead of asserting against a locally constructed string.
+            print(completed.stdout.strip())
