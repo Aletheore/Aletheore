@@ -5,7 +5,8 @@ rules:
     metadata:
       cwe: "CWE-390"
       category: correctness
-      confidence: HIGH
+      confidence: MEDIUM
+      hint: true
       references:
         - https://cwe.mitre.org/data/definitions/390.html
       fix: "This exception handler discards the failure. Handle the expected error, add context, or re-raise it so callers can respond correctly."

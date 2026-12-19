@@ -16,13 +16,18 @@ Measured from `src/aletheore/static_analysis/semgrep_rules/*.yaml`:
 | Security rules with CWE metadata | 208 of 209 (one documented broad-hint exception) |
 | Taint-mode rules | 106 |
 | Generic-language rules | 97 |
-| Confidence: HIGH / MEDIUM / LOW | 43 / 160 / 207 |
+| Confidence: HIGH / MEDIUM / LOW | 41 / 162 / 207 |
 | Severity: ERROR / WARNING / INFO | 1 / 177 / 232 |
 
 The earlier PR counts (369 rules, 12 CWE-tagged, 84 taint rules) are stale for
 this branch. Most syntax-only rules remain hints; the scanner must not present
 their matches as confirmed taint flows. A high LOW-confidence share remains an
 explicit calibration concern.
+
+Python mutable-default and swallowed-exception patterns were downgraded from
+HIGH to MEDIUM after public-source review. The JavaScript XSS taint rule now
+recognizes `marked(..., {sanitize: true})` as a sanitizer, with a matching
+safe-control fixture.
 
 The scanner forces custom findings without recorded validation on at least 50
 public-repository hits and at least 80% precision into the detailed-view hint
@@ -51,7 +56,12 @@ snapshot reports 59.7% unique-pair agreement on 211 CWE-comparable findings;
 it is a planted corpus, was used during development, and does not meet the
 backlog's requirement for a manually reviewed public-repository sample. A
 targeted Python scan produced zero findings and therefore cannot estimate
-precision. No hit-rate claim is made here.
+precision. `PUBLIC_REPOSITORY_REVIEW_2026-12-19.md` now records a deterministic
+manual triage of 50 observed public-repository hits: 14 confirmed dependency
+policy findings, one potential portability issue, four contextual/benign
+matches, and 31 unconfirmed hints. Its conservative confirmed lower bound is
+28%, below the target; the snapshots were used during development and the
+sample is not held out. No rule is promoted from this evidence.
 
 Do not download or execute third-party benchmark applications in normal test
 runs. Keep corpus acquisition and scoring opt-in, pin revisions and licenses,

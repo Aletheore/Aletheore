@@ -33,6 +33,10 @@ rules:
           - pattern: document.referrer
     pattern-sanitizers:
       - pattern: DOMPurify.sanitize(...)
+      # marked's sanitize option prevents generated HTML from retaining
+      # scriptable markup. Require the option at the call site; plain marked()
+      # calls remain tainted and report at the sink.
+      - pattern: 'marked($DATA, {..., sanitize: true, ...})'
     pattern-sinks:
       - pattern-either:
           - pattern: $EL.innerHTML = $DATA

@@ -1,4 +1,4 @@
 function Greeting({ req }) {
   const name = req.query.name;
-  return <div>{name}</div>;
+  return <div dangerouslySetInnerHTML={{__html: marked(name, {sanitize: true})}} />;
 }

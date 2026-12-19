@@ -4,7 +4,8 @@ rules:
     severity: WARNING
     metadata:
       category: correctness
-      confidence: HIGH
+      confidence: MEDIUM
+      hint: true
       references:
         - https://docs.python.org/3/faq/programming.html#why-are-default-values-shared-between-objects
       fix: "Mutable default '$DEFAULT' is created once when the function is defined and is shared by later calls. Use None (or a sentinel) and create the list or dictionary inside the function."
