@@ -23,6 +23,8 @@ class LanguageSpec:
     decorators: Callable[[Node, bytes], tuple[str, ...]]
     function_name: Callable[[Node, bytes], str]   # name inside its scope; "" when the function has none
     status_literals: re.Pattern                   # first non-empty group is a status code or constant as written
+    exit_nodes: frozenset[str] = frozenset()      # statements that leave the function or loop: a branch that holds one is a guard
+    catch_nodes: frozenset[str] = frozenset()     # `except` / `catch` clauses
     self_names: frozenset[str] = frozenset()      # `self` / `this`: receivers whose fields are tracked
     docstring: Callable[[Node, bytes], str | None] = lambda node, src: None
     response_stmt: re.Pattern | None = None       # an expression statement matching this sends a response (a return)

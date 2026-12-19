@@ -178,6 +178,10 @@ def _visit(node: Node, spec: LanguageSpec, src: bytes, coll: _Collector) -> None
             coll.seen_fields.add((target, "write"))
             coll.fields.append(FieldAccess(line, target, "write"))
             coll.written.add(left.id)
+    elif kind in spec.branch_nodes:
+        _guard_from_branch(node, spec, src, coll)
+    elif kind in spec.catch_nodes:
+        _guard_from_catch(node, spec, src, coll)
     elif kind == "expression_statement" and spec.response_stmt is not None:
         text = text_of(node, src, 400)
         if spec.response_stmt.match(text):
@@ -187,6 +191,51 @@ def _visit(node: Node, spec: LanguageSpec, src: bytes, coll: _Collector) -> None
         if target is not None and not _inner_of_longer_field(node) and (target, "read") not in coll.seen_fields:
             coll.seen_fields.add((target, "read"))
             coll.fields.append(FieldAccess(line, target, "read"))
+
+
+def _is_exit(node: Node, spec: LanguageSpec, src: bytes) -> bool:
+    if node.type in spec.exit_nodes:
+        return True
+    return node.type == "expression_statement" and spec.response_stmt is not None and bool(spec.response_stmt.match(text_of(node, src, 400)))
+
+
+def _exit_in(block: Node | None, spec: LanguageSpec, src: bytes) -> Node | None:
+    """The statement that leaves: the block itself when it is one statement, else its first exiting direct child."""
+    if block is None:
+        return None
+    if _is_exit(block, spec, src):
+        return block
+    return next((c for c in block.named_children if _is_exit(c, spec, src)), None)
+
+
+def _guard_from_branch(node: Node, spec: LanguageSpec, src: bytes, coll: _Collector) -> None:
+    cond = node.child_by_field_name("condition")
+    action = _exit_in(node.child_by_field_name("consequence"), spec, src)
+    if cond is None or action is None:
+        return
+    text = text_of(cond, src, 400)
+    if cond.type == "parenthesized_expression" and text.startswith("(") and text.endswith(")"):
+        text = text[1:-1].strip()
+    text = text if len(text) <= CONDITION_CAP else text[: CONDITION_CAP - 1] + "…"
+    coll.guards.append(Guard(node.start_point[0] + 1, text, text_of(action, src), action.start_point[0] + 1))
+
+
+def _guard_from_catch(node: Node, spec: LanguageSpec, src: bytes, coll: _Collector) -> None:
+    body = node.child_by_field_name("body") or next((c for c in reversed(node.named_children) if c.type in ("block", "statement_block")), None)
+    if body is None:
+        return
+    action = next((c for c in body.named_children if c.type != "comment"), None)
+    if action is None:
+        return
+    exit_stmt = _exit_in(body, spec, src)
+    action = exit_stmt or action
+    if node.type == "catch_clause":
+        param = node.child_by_field_name("parameter")
+        cond = f"catch ({text_of(param, src, 60)})" if param is not None else "catch"
+    else:
+        caught = " ".join(text_of(c, src, 120) for c in node.named_children if c.type != "block")
+        cond = f"except {caught}".rstrip()
+    coll.guards.append(Guard(node.start_point[0] + 1, cond, text_of(action, src), action.start_point[0] + 1))
 
 
 def _inner_of_longer_field(node: Node) -> bool:
