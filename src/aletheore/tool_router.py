@@ -678,6 +678,19 @@ def reads_call_graph(question: str, target: str | None, evidence: dict) -> bool:
     return decision.confidence not in ("none", "low") and decision.intent in CALL_GRAPH_INTENTS
 
 
+def _facts_pack(question: str, repo_path: Path) -> str | None:
+    """The deterministic function-facts pack for an open-ended question, or None when the index holds no facts."""
+    try:
+        from aletheore.function_facts.render import render_pack
+        from aletheore.function_facts.retrieve import load_functions
+
+        if not load_functions(repo_path):
+            return None
+        return render_pack(question, repo_path, budget_tokens=2500)
+    except Exception:  # noqa: BLE001 - facts are an extra; never break the router
+        return None
+
+
 def answer(
     question: str,
     target: str | None,
@@ -710,6 +723,7 @@ def answer(
     # An explicit target that did not resolve must not quietly turn into a repo-wide search: the low-confidence reply below tells
     # the caller its file was not recognised.
     target_dropped = bool(target) and decision.target is None
+    facts_pack = _facts_pack(question, repo_path) if open_ended and not target_dropped else None
     if semantic and open_ended and not target_dropped:
         hits, unavailable = _semantic_answer(question, repo_path, search, allow_hosted)
         if hits:
@@ -719,6 +733,7 @@ def answer(
             return {
                 "routed_to": "aletheore_search_codebase",
                 "confidence": "low" if keyword_only else "medium",
+                **({"function_facts": facts_pack} if facts_pack else {}),
                 "answer": hits,
                 "note": (
                     "keyword matches only: the semantic index is incomplete or unreadable, so these are not ranked by meaning; "
@@ -729,6 +744,13 @@ def answer(
             }
         if unavailable:
             result["next"] = unavailable
+    if facts_pack and decision.confidence == "none":
+        return {
+            "routed_to": "aletheore_explain",
+            "confidence": "medium",
+            "answer": facts_pack,
+            "note": "from static analysis of the indexed code, not a model; call aletheore_explain on a function for its full card",
+        }
     if decision.confidence == "none":
         result["answer"] = "No clear match for this question."
         result["try"] = decision.candidates

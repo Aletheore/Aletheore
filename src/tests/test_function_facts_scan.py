@@ -62,3 +62,34 @@ def test_disabled_by_environment(tmp_path: Path, monkeypatch):
     monkeypatch.setenv("ALETHEORE_NO_FUNCTION_FACTS", "1")
     repo = _repo(tmp_path)
     assert scan.refresh(repo, build_call_graph(repo)) is None and store.load(repo) == []
+
+
+def test_a_real_scan_writes_facts_and_the_surfaces_read_them(tmp_path: Path):
+    from aletheore.code_graph.store import SQLiteCodeGraphStore, default_code_graph_path
+    from aletheore.mcp_server import _function_card
+    from aletheore.tool_router import _facts_pack
+    from tests.test_code_graph_scan import make, scan
+
+    repo = make(tmp_path)
+    scan(repo)
+    names = {fn.qualified_name for f in store.load(repo) for fn in f.functions}
+    assert {"f", "g", "h"} <= names
+
+    s = SQLiteCodeGraphStore(default_code_graph_path(repo), read_only=True)
+    try:
+        sym = s.symbols_named("g")[0]
+    finally:
+        s.close()
+    card = _function_card(repo, sym)
+    assert card is not None and "g  (a.py:5-6)" in card and "f()" in card
+
+    pack = _facts_pack("What does g do when it runs and what does it call?", repo)
+    assert pack is not None and "g  (a.py" in pack
+    assert _facts_pack("anything", tmp_path / "nowhere") is None
+
+
+def test_router_is_unchanged_when_the_index_has_no_facts(tmp_path: Path):
+    from aletheore.tool_router import _facts_pack
+
+    (tmp_path / "x.py").write_text("def f():\n    return 1\n")
+    assert _facts_pack("how does f work in this project", tmp_path) is None

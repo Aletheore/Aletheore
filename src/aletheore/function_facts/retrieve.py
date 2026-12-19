@@ -85,7 +85,8 @@ def rank(question: str, repo: Path, k: int = 8) -> list[Candidate]:
     fns = load_functions(repo)
     q_tokens = set(tokens(question))
     paths = _paths_in(question)
-    if not fns or not (q_tokens or paths):
+    words = set(re.findall(r"[A-Za-z_]\w*", question))
+    if not fns or not (q_tokens or paths or words):
         return []
     df: dict[str, int] = {}
     fields = [_fn_fields(fn) for fn in fns]
@@ -100,6 +101,8 @@ def rank(question: str, repo: Path, k: int = 8) -> list[Candidate]:
         for weight, toks in fs:
             for t in q_tokens & toks:
                 score += weight * math.log(1 + n / (1 + df.get(t, 0)))
+        if fn.qualified_name.split(".")[-1] in words and fn.qualified_name.split(".")[-1] not in _STOP:
+            score += 6.0          # the question names this function exactly (also covers one-letter names)
         deco = " ".join(fn.decorators)
         for p in paths:
             if p.rstrip("/") and p.rstrip("/") in deco:
