@@ -20,10 +20,15 @@ rules:
           - pattern: request.form.get(...)
           - pattern: request.values.get(...)
           - pattern: request.json[...]
+          - pattern: request.args[...]
+          - pattern: request.form[...]
+          - pattern: sys.argv[...]
+          - pattern: os.environ.get(...)
     pattern-sinks:
       - pattern-either:
           - pattern: os.system($CMD)
           - pattern: os.popen($CMD)
           - pattern: subprocess.$METHOD($CMD, ..., shell=True, ...)
+          - pattern: asyncio.create_subprocess_shell($CMD, ...)
     pattern-sanitizers:
       - pattern: shlex.quote(...)

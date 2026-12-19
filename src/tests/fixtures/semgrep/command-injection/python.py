@@ -4,3 +4,9 @@ os.system("echo " + name)  # ruleid: python-command-injection
 import shlex
 safe_name = shlex.quote(input())
 os.system("echo " + safe_name)  # ok: python-command-injection
+
+async def shell_from_request(request):
+    # ruleid-next-line: python-command-injection
+    await asyncio.create_subprocess_shell(request.args["command"])
+    # ok: python-command-injection
+    await asyncio.create_subprocess_exec("echo", request.args["command"])

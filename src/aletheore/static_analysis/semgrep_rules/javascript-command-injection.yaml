@@ -18,9 +18,21 @@ rules:
           - pattern: $REQ.query.$FIELD
           - pattern: $REQ.params.$FIELD
           - pattern: $REQ.body.$FIELD
+          - pattern: $REQ.query[$FIELD]
+          - pattern: $REQ.params[$FIELD]
+          - pattern: $REQ.body[$FIELD]
     pattern-sinks:
       - pattern-either:
           - pattern: child_process.exec($CMD, ...)
           - pattern: child_process.execSync($CMD, ...)
           - pattern: exec($CMD, ...)
           - pattern: execSync($CMD, ...)
+      - patterns:
+          - pattern-either:
+              - pattern: child_process.spawn($CMD, $OPTIONS)
+              - pattern: child_process.spawn($CMD, $ARGS, $OPTIONS)
+              - pattern: child_process.spawnSync($CMD, $OPTIONS)
+              - pattern: child_process.spawnSync($CMD, $ARGS, $OPTIONS)
+          - metavariable-pattern:
+              metavariable: $OPTIONS
+              pattern: '{ ..., shell: true, ... }'

@@ -3,3 +3,8 @@ declare const child_process: { exec(command: string): void; execFile(command: st
 const name: string = req.query.name;
 child_process.exec(`echo ${name}`); // ruleid: javascript-command-injection
 child_process.execFile("echo", [name]); // ok: javascript-command-injection
+const shellCommand: string = req.query["command"];
+// ruleid-next-line: javascript-command-injection
+child_process.spawn(shellCommand, { shell: true });
+// ok: javascript-command-injection
+child_process.spawn("git", ["status"], { shell: false });
