@@ -1410,6 +1410,51 @@ def test_every_declared_semgrep_language_has_a_positive_fixture():
     )
 
 
+def test_high_traffic_taint_classes_cover_every_supported_source_language():
+    rules = {
+        rule["id"]: rule
+        for rule_file in RULES.glob("*.yaml")
+        for rule in yaml.safe_load(rule_file.read_text(encoding="utf-8")).get("rules", [])
+    }
+    classes = {
+        "SQL injection": lambda rule_id: rule_id.startswith("sql-injection-")
+        and not rule_id.startswith("sql-injection-dynamic-sql-"),
+        "command injection": lambda rule_id: "command-injection" in rule_id,
+        "SSRF": lambda rule_id: rule_id.startswith("ssrf-"),
+        "path traversal": lambda rule_id: rule_id.startswith("path-traversal-")
+        and "archive" not in rule_id,
+    }
+    supported = {language for language, _grammar in LANGUAGE_BY_EXTENSION.values()}
+    missing = {}
+    for class_name, matches_rule in classes.items():
+        taint_languages = {
+            language
+            for rule_id, rule in rules.items()
+            if matches_rule(rule_id) and rule.get("mode") == "taint"
+            for language in rule.get("languages", [])
+        }
+        positive_languages = {
+            language
+            for rule_id, fixture_name in CASES
+            if matches_rule(rule_id)
+            and re.search(
+                rf"ruleid(?:-next-line)?:\s*{re.escape(rule_id)}\b",
+                (FIXTURES / fixture_name).read_text(encoding="utf-8"),
+            )
+            for language in _fixture_languages(fixture_name)
+        }
+        missing[class_name] = {
+            "taint rules": sorted(supported - taint_languages),
+            "positive fixtures": sorted(supported - positive_languages),
+        }
+    missing = {
+        class_name: gaps
+        for class_name, gaps in missing.items()
+        if gaps["taint rules"] or gaps["positive fixtures"]
+    }
+    assert not missing, f"high-traffic taint classes lack supported-language coverage: {missing}"
+
+
 def test_security_rules_have_machine_readable_cwe_metadata():
     # This broad review hint does not map cleanly to one CWE without claiming
     # a specific weakness the matched write does not prove.
