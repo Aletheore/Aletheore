@@ -14,8 +14,13 @@ rules:
     pattern-sources:
       - pattern-either:
           - pattern: request.args.get(...)
+          - pattern: request.args[...]
           - pattern: request.form.get(...)
+          - pattern: request.form[...]
+          - pattern: request.values.get(...)
+          - pattern: request.values[...]
           - pattern: request.json[...]
+          - pattern: request.get_json(...)
           - pattern: request.GET.get(...)
           - pattern: request.POST.get(...)
           - pattern: request.GET[...]

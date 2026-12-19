@@ -19,6 +19,7 @@ rules:
           - pattern: request.args.get(...)
           - pattern: request.form.get(...)
           - pattern: request.values.get(...)
+          - pattern: request.values[...]
           - pattern: request.json[...]
           - pattern: request.GET.get(...)
           - pattern: request.POST.get(...)
@@ -28,8 +29,6 @@ rules:
           - pattern: $REQ.path_params.get(...)
           - pattern: $REQ.query_params[...]
           - pattern: $REQ.path_params[...]
-          - pattern: request.values.get(...)
-          - pattern: request.json[...]
           - pattern: request.args[...]
           - pattern: request.form[...]
           - pattern: sys.argv[...]

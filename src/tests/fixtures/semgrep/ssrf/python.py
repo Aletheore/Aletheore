@@ -2,6 +2,15 @@
 requests.get(request.args.get("url"))
 # ruleid-next-line: ssrf-python-hint
 requests.get(request.GET.get("url"))
+# Flask values, indexed query/form values, and parsed JSON are request taint.
+# ruleid-next-line: ssrf-python-hint
+requests.get(request.values.get("url"))
+# ruleid-next-line: ssrf-python-hint
+requests.get(request.args["url"])
+# ruleid-next-line: ssrf-python-hint
+requests.get(request.form["url"])
+# ruleid-next-line: ssrf-python-hint
+requests.get(request.get_json().get("url"))
 # ok: ssrf-python-hint
 requests.get("https://api.example.test/status")
 # FastAPI query and route parameters are tainted URL sources.

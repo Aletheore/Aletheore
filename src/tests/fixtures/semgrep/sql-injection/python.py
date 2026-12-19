@@ -1,5 +1,7 @@
 # ruleid-next-line: sql-injection-python-hint
 db.execute("SELECT * FROM accounts WHERE name = '" + request.args.get("name") + "'")
+# ruleid-next-line: sql-injection-python-hint
+db.execute("SELECT * FROM accounts WHERE name = '" + request.values["name"] + "'")
 # ok: sql-injection-python-hint
 db.execute("SELECT * FROM accounts WHERE name = ?", (request.args.get("name"),))
 # FastAPI request models expose the same untrusted sources through query/path params.

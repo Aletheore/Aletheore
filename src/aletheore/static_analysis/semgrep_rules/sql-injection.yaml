@@ -61,6 +61,7 @@ rules:
           - pattern: request.args.get(...)
           - pattern: request.form.get(...)
           - pattern: request.values.get(...)
+          - pattern: request.values[...]
           - pattern: request.json[...]
           - pattern: request.args[...]
           - pattern: request.form[...]

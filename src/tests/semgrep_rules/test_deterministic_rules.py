@@ -1557,6 +1557,21 @@ def test_high_traffic_rules_keep_the_named_framework_request_sources():
                 missing[rule_id] = {"framework": framework, "sources": absent}
     assert not missing, f"high-traffic taint models lost framework sources: {missing}"
 
+    for rule_id in (
+        "sql-injection-python-hint",
+        "python-command-injection",
+        "ssrf-python-hint",
+        "path-traversal-python-hint",
+    ):
+        source_text = yaml.safe_dump(rules[rule_id].get("pattern-sources", []), sort_keys=True)
+        required_flask_sources = ["request.values", "request.values[", "request.args", "request.form"]
+        absent = [source for source in required_flask_sources if source not in source_text]
+        assert not absent, f"{rule_id} lost Flask request sources: {absent}"
+
+    for rule_id in ("ssrf-python-hint", "path-traversal-python-hint"):
+        source_text = yaml.safe_dump(rules[rule_id].get("pattern-sources", []), sort_keys=True)
+        assert "request.get_json" in source_text, f"{rule_id} lost Flask JSON source"
+
     spring_ssrf_sources = yaml.safe_dump(
         rules["ssrf-java-hint"].get("pattern-sources", []), sort_keys=True
     )

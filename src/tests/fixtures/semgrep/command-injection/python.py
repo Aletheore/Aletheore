@@ -15,6 +15,8 @@ def django_shell(request):
     os.system("echo " + request.GET.get("name"))
     # ruleid-next-line: python-command-injection
     os.system("echo " + request.POST["name"])
+    # ruleid-next-line: python-command-injection
+    os.system("echo " + request.values["name"])
 
 async def shell_from_request(request):
     # ruleid-next-line: python-command-injection

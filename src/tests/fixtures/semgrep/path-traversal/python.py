@@ -2,6 +2,15 @@
 open(request.GET.get("path"))
 # ok: path-traversal-python-hint
 open("/srv/data/report.txt")
+# Flask MultiDict, form, and JSON request values are user-controlled paths.
+# ruleid-next-line: path-traversal-python-hint
+open(request.values.get("path"))
+# ruleid-next-line: path-traversal-python-hint
+open(request.args["path"])
+# ruleid-next-line: path-traversal-python-hint
+open(request.form["path"])
+# ruleid-next-line: path-traversal-python-hint
+open(request.get_json().get("path"))
 from werkzeug.utils import safe_join
 safe_download_path = safe_join("/srv/data", request.args.get("path"))
 # ok: path-traversal-python-hint

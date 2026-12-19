@@ -767,3 +767,18 @@ requires query/path parameters on all four Java high-traffic rules and checks
 header/cookie sources specifically for SSRF. The new marked-line cases and narrowed catalog guard passed in the complete
 deterministic fixture/catalog suite (13 tests). Two pytest configuration
 warnings note that the optional pytest-timeout plugin is absent.
+
+### Flask request source coverage across high-traffic taint rules
+
+A source-model review found that SSRF and path-traversal taint rules accepted
+Flask `request.args.get`, `request.form.get`, and Django `request.GET`/`POST`,
+but missed common Flask `request.args[...]`, `request.form[...]`,
+`request.values`, and `request.get_json()` values. Added those sources to both
+rules, with request-to-network and request-to-file positives. Extended the
+Python command and SQL rules to cover indexed `request.values` and removed
+duplicate command-source entries. The framework guard now requires Flask
+`args`, `form`, and `values` sources across SQL, command, SSRF, and path rules,
+and JSON sources for SSRF/path. The full marked-line fixture/catalog suite
+passed (13 tests); two warnings note the absent optional pytest-timeout plugin.
+These fixtures verify taint propagation patterns, not deployment-level request
+validation.
