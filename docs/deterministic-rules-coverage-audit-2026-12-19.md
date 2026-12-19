@@ -308,5 +308,10 @@ a generated JavaScript template remained. On the pinned Vue checkout (703
 tracked files), the full catalog took 149 seconds, returned 308 findings, and
 had zero fixpoint timeouts; four partial-parse warnings remained. These are
 bounded performance observations, not precision measurements. Django and Gin
-high-traffic taint subsets also completed without timeouts; the full Gin
-catalog has not been profiled in this follow-up.
+high-traffic taint subsets completed without timeouts. The full Gin catalog
+produced 96 findings and one hidden fixpoint timeout in the Go header/log hint
+on its first four-worker run. The isolated rule/file run completed without a
+timeout; two-worker and repeated four-worker full scans both returned the same
+96 findings with no fixpoint timeout. This event did not reproduce, so the
+four-worker cap is retained for throughput and the newly visible omission
+reporting remains the safety net when an individual event occurs.

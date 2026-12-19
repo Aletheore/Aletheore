@@ -2510,6 +2510,47 @@ def test_maybe_create_static_analysis_check_run_reports_neutral_when_a_default_o
     assert "registry unreachable" in summary
 
 
+def test_maybe_create_static_analysis_check_run_shows_rule_timeout_omissions(monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", "postgresql://unused")
+    monkeypatch.setattr("scan_worker.jobs.get_installation_row", lambda *a, **k: {"plan": "air"})
+    created = []
+    monkeypatch.setattr(
+        "scan_worker.jobs.create_check_run",
+        lambda client, token, repo, sha, conclusion, summary, dsn=None, name="", annotations=None: created.append(
+            (conclusion, summary)
+        ),
+    )
+    from scan_worker.jobs import _maybe_create_static_analysis_check_run
+
+    _maybe_create_static_analysis_check_run(
+        client=None,
+        token="tok",
+        repo_full_name="octocat/hello-world",
+        head_sha="sha1",
+        installation_id=1,
+        diff={
+            "static_analysis": {
+                "new": [],
+                "resolved": [],
+                "unexpected_tool_skips": [{
+                    "tool": "semgrep",
+                    "reason": (
+                        "rule header-log-injection-go-hint timed out at "
+                        "context.go: 1 taint rule hit a fixpoint timeout"
+                    ),
+                }],
+            }
+        },
+    )
+
+    assert len(created) == 1
+    conclusion, summary = created[0]
+    assert conclusion == "neutral"
+    assert "result may be incomplete" in summary
+    assert "header-log-injection-go-hint timed out" in summary
+    assert "context.go" in summary
+
+
 def test_maybe_create_static_analysis_check_run_fails_with_new_findings_even_when_a_scanner_was_also_skipped(
     monkeypatch,
 ):
