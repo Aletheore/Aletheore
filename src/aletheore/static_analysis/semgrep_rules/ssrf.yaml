@@ -16,6 +16,10 @@ rules:
           - pattern: request.args.get(...)
           - pattern: request.form.get(...)
           - pattern: request.json[...]
+          - pattern: request.GET.get(...)
+          - pattern: request.POST.get(...)
+          - pattern: request.GET[...]
+          - pattern: request.POST[...]
           - pattern: input(...)
     pattern-sinks:
       - pattern-either:

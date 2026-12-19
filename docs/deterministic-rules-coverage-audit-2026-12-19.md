@@ -164,6 +164,13 @@ sanitizers: a tainted Gin query parameter passed as a bound argument must stay
 quiet, while concatenation into the SQL string must still match. The supported
 Go fixture matrix verifies both cases.
 
+Django `request.GET`/`request.POST` sources are now covered for Python SSRF
+and path traversal alongside the existing Flask request sources. Regression
+fixtures verify both source forms. Express-style `req.query`/`req.params`,
+Spring `getParameter`, and Rails `params` are already represented in the
+corresponding high-traffic source rules; continue adding safe wrapper and
+sanitizer fixtures before treating those as framework-complete.
+
 The public development cohort pinned FastAPI, Koa, Echo, Apache Commons Text,
 and Grape at exact revisions (3,155 tracked files total). The full catalog
 scan at the then-current head emitted 1,188 findings with three partial-parse
