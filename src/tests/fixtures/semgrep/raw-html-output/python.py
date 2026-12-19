@@ -4,4 +4,4 @@ def render(request):
 
 def render_safe(request):
     user_input = request.GET.get("name")
-    return mark_safe(html.escape(user_input))  # ok: python-xss-taint
+    return mark_safe(html.escape(user_input))  # ok: python-xss-taint; ok: raw-html-output
