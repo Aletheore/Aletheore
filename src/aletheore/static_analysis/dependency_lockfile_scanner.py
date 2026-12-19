@@ -18,7 +18,7 @@ import yaml
 from concurrent.futures import TimeoutError as FutureTimeoutError
 from functools import lru_cache
 from pathlib import Path
-from xml.etree import ElementTree
+from aletheore import safe_xml as ElementTree
 
 import certifi
 

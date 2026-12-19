@@ -1,8 +1,8 @@
 import re
 import tomllib
-import xml.etree.ElementTree as ET
 from pathlib import Path
 
+from aletheore import safe_xml as ET
 from aletheore.safe_io import read_text_lenient
 from aletheore.repo_config import is_ignored
 from aletheore.scanner.detect import IGNORED_DIRS

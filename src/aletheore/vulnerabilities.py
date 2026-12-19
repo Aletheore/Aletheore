@@ -9,7 +9,7 @@ import urllib.request
 from concurrent.futures import TimeoutError as FutureTimeoutError
 from pathlib import Path
 
-from xml.etree import ElementTree
+from aletheore import safe_xml as ElementTree
 
 import certifi
 import yaml
@@ -712,7 +712,7 @@ def _parse_maven_pom(pom: Path, seen: set[Path]) -> list[tuple[str, str, str]]:
     seen.add(pom)
     try:
         root = ElementTree.fromstring(_read_manifest_text(pom))
-    except ElementTree.ParseError:
+    except (ElementTree.ParseError, RecursionError):
         return []
     root = _strip_xml_namespace_prefixes(root)
     properties = {
@@ -857,7 +857,7 @@ def _parse_directory_package_versions(repo_path: Path) -> dict[str, str]:
         return {}
     try:
         root = ElementTree.fromstring(_read_manifest_text(props))
-    except ElementTree.ParseError:
+    except (ElementTree.ParseError, RecursionError):
         return {}
     versions = {}
     for package in _xml_descendants(root, "PackageVersion"):
@@ -889,7 +889,7 @@ def _parse_nuget_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     for project_file in sorted(repo_path.rglob("*.csproj")):
         try:
             root = ElementTree.fromstring(_read_manifest_text(project_file))
-        except ElementTree.ParseError:
+        except (ElementTree.ParseError, RecursionError):
             continue
         for package in _xml_descendants(root, "PackageReference"):
             name = package.attrib.get("Include") or package.attrib.get("Update")

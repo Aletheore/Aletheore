@@ -10,7 +10,7 @@ from collections.abc import Callable
 from concurrent.futures import TimeoutError as FutureTimeoutError
 from pathlib import Path
 
-from xml.etree import ElementTree
+from aletheore import safe_xml as ElementTree
 
 import certifi
 
