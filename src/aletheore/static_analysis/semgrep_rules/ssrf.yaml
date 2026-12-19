@@ -235,6 +235,9 @@ rules:
           - pattern: new URL($URL).openConnection(...).connect(...)
           - pattern: new URL($URL).openConnection(...).getInputStream(...)
           - pattern: $REST.getForObject($URL, ...)
+          - pattern: $WEBCLIENT.get().uri($URL).retrieve().bodyToMono(...)
+          - pattern: $WEBCLIENT.get().uri($URL).retrieve().bodyToEntity(...)
+          - pattern: $WEBCLIENT.post().uri($URL).retrieve().bodyToMono(...)
           - pattern: $CLIENT.send($REQUEST, ...)
 
   - id: ssrf-kotlin-hint

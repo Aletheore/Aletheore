@@ -29,3 +29,17 @@ class SpringProxyController {
         return new URL(target).openStream();
     }
 }
+
+class SpringWebClientProxyController {
+    private WebClient webClient;
+
+    public Mono<String> fetch(@RequestParam("url") String target) {
+        // ruleid-next-line: ssrf-java-hint
+        return webClient.get().uri(target).retrieve().bodyToMono(String.class);
+    }
+
+    public Mono<String> fetchFixed(@RequestParam("url") String ignoredTarget) {
+        // ok: ssrf-java-hint
+        return webClient.get().uri("https://api.example.test/status").retrieve().bodyToMono(String.class);
+    }
+}
