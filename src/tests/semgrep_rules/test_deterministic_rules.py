@@ -1,7 +1,7 @@
 """Real-Semgrep fixtures for deterministic Python correctness rules."""
 
-import json
 import fnmatch
+import json
 import os
 import re
 import shutil
@@ -1221,6 +1221,26 @@ def test_every_declared_semgrep_language_has_a_positive_fixture():
     assert supported <= fixture_languages, (
         f"supported source languages have no positive Semgrep fixture: {sorted(supported - fixture_languages)}"
     )
+
+
+def test_security_rules_have_machine_readable_cwe_metadata():
+    # This broad review hint does not map cleanly to one CWE without claiming
+    # a specific weakness the matched write does not prove.
+    cwe_exceptions = {"python-global-home-write"}
+    missing = []
+    for path in sorted(RULES.glob("*.yaml")):
+        document = yaml.safe_load(path.read_text(encoding="utf-8"))
+        for rule in document.get("rules", []):
+            if rule.get("metadata", {}).get("category") != "security":
+                continue
+            cwe = rule.get("metadata", {}).get("cwe")
+            if not cwe and rule["id"] not in cwe_exceptions:
+                missing.append(rule["id"])
+            elif cwe:
+                cwes = cwe if isinstance(cwe, list) else [cwe]
+                if not cwes or any(not re.fullmatch(r"CWE-\d+", str(item)) for item in cwes):
+                    missing.append(f"{rule['id']} (non-canonical CWE: {cwe!r})")
+    assert not missing, f"security rules need canonical CWE metadata: {missing}"
 
 
 def test_audited_security_rules_keep_safe_controls_in_each_fixture_language():

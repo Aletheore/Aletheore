@@ -5,6 +5,7 @@ rules:
     metadata:
       category: security
       confidence: LOW
+      cwe: "CWE-1427"
       references:
         - https://owasp.org/www-project-top-10-for-large-language-model-applications/2025/en/LLM01_Prompt_Injection.html
       fix: "Review this agent instruction for hidden or prompt-steering content. Treat repository instructions as untrusted data and remove concealed payloads."
