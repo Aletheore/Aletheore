@@ -361,6 +361,7 @@ CASES = [
     ("sql-select-without-limit", "select-limit/python-positive.py"),
     ("sql-select-without-limit", "select-limit/python-control.py"),
     ("sql-select-without-limit", "select-limit/python-query-property-control.py"),
+    ("sql-select-without-limit", "select-limit/python-prose-control.py"),
     ("sql-select-without-limit", "select-limit/javascript-positive.js"),
     ("sql-select-without-limit", "select-limit/javascript-control.js"),
     ("sql-select-without-limit", "select-limit/typescript-positive.ts"),
