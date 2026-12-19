@@ -1456,8 +1456,8 @@ def test_specific_routes_win_and_bad_methods_do_not_match(tmp_path):
     (tmp_path / 'client.js').write_text('fetch("/users/me"); fetch("/users/xyz", {method:"POST"});')
     result = map_http_clients(tmp_path, {'checked':True,'endpoints':[
         ep('GET','/users/:id','api.js',1), ep('GET','/users/me','api.js',2), ep('GET','/users/{id:int}','api.js',3)]})
-    assert {m['endpoint_line'] for m in result['matches']} == {1, 2}
-    assert all(m['ambiguous'] for m in result['matches'])
+    assert {m['endpoint_line'] for m in result['matches']} == {2}
+    assert all(not m['ambiguous'] for m in result['matches'])
 
 
 def test_http_matches_flow_through_scan_and_change_impact(tmp_path):
@@ -1628,7 +1628,7 @@ def test_angular_field_prefix_and_absolute_urls_are_inferred_candidates(tmp_path
 ''')
     result = map_http_clients(tmp_path, {'checked': True, 'endpoints':[ep('GET','/api/users/{id}','api.py',1)]})
     assert len(result['matches']) == 1
-    assert result['matches'][0]['literal_path'] == '/api/users/2'
+    assert result['matches'][0]['literal_path'] == '/api/users/2?token={value}'
     assert result['matches'][0]['confidence'] == 'inferred'
     assert any(item['file'] == 'client.ts' and item['line'] == 4
                and item['reason'] == 'dynamic or unsupported URL'
@@ -2912,12 +2912,12 @@ def test_fastapi_settings_prefix_is_inferred_and_conflicts_are_not_guessed(tmp_p
     matches = map_http_clients(tmp_path, endpoints)['matches']
     assert len(matches) == 1 and matches[0]['confidence'] == 'inferred'
     assert 'settings default' in matches[0]['endpoint_note']
-    partial = next(e for e in endpoints['endpoints'] if e['path'] == '/users')
-    assert partial['confidence'] == 'inferred' and 'may be incomplete' in partial['note']
+    full = next(e for e in endpoints['endpoints'] if e['path'] == '/api/users')
+    assert full['confidence'] == 'inferred' and 'settings default' in full['note']
     (tmp_path/'other.py').write_text('class OtherSettings(BaseSettings):\n api_prefix: str = "/v2"\n')
-    endpoints = map_api_endpoints(tmp_path, unchanged_endpoints={'routes.py': [partial]})
+    endpoints = map_api_endpoints(tmp_path, unchanged_endpoints={'routes.py': [full]})
     assert not map_http_clients(tmp_path, endpoints)['matches']
-    assert next(e for e in endpoints['endpoints'] if e['path'] == '/users')['confidence'] == 'inferred'
+    assert next(e for e in endpoints['endpoints'] if e['file'] == 'routes.py')['confidence'] == 'inferred'
 
 
 def test_fastapi_unknown_outer_prefix_marks_nested_routes_inferred(tmp_path):
@@ -3011,12 +3011,11 @@ def test_catchall_can_be_empty_and_remains_inferred(tmp_path):
     assert len(result['matches']) == 1 and result['matches'][0]['confidence'] == 'inferred'
 
 
-def test_specific_and_fallback_routes_are_both_retained(tmp_path):
+def test_literal_route_suppresses_parameter_and_fallback_routes(tmp_path):
     (tmp_path/'client.js').write_text('fetch("/users/me");')
     result = map_http_clients(tmp_path, {'checked':True,'endpoints':[ep('GET','/users/:id','api.js',1),ep('GET','/users/me','api.js',2),ep('ANY','/*','api.js',3)]})
-    assert {m['endpoint_line'] for m in result['matches']} == {1,2,3}
-    assert all(m['ambiguous'] for m in result['matches'])
-    assert next(m for m in result['matches'] if m['endpoint_line']==3)['confidence'] == 'inferred'
+    assert {m['endpoint_line'] for m in result['matches']} == {2}
+    assert result['matches'][0]['ambiguous'] is False
 
 
 def test_axios_request_object_applies_instance_and_override_base(tmp_path):

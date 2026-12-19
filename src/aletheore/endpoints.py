@@ -1313,7 +1313,7 @@ def _endpoint_handler_metadata(node: Node | None, source: bytes, *, middleware: 
                     request_types.append(source[type_node.start_byte:type_node.end_byte].decode(errors="replace").lstrip(": "))
         return_node = node.child_by_field_name("return_type")
         if return_node is None and node.type == "method_declaration":
-            return_node = node.child_by_field_name("type")
+            return_node = node.child_by_field_name("type") or node.child_by_field_name("returns")
         if return_node is None and node.type == "function_declaration":
             return_node = node.child_by_field_name("result")
         if return_node is None and node.type == "function_definition":
@@ -1356,6 +1356,10 @@ def _endpoint_handler_metadata(node: Node | None, source: bytes, *, middleware: 
     statuses.update(int(value) for value in re.findall(r"\.(?:json|JSON)\s*\([^)]*,\s*(\d{3})\s*\)", handler_source))
     statuses.update(int(value) for value in re.findall(r"\bProducesResponseType\s*\([^)]*?(\d{3})\s*\)", handler_source))
     statuses.update(int(value) for value in re.findall(r"\bstatus\s*:\s*(\d{3})\b", handler_source))
+    # Laravel's response()->json($body, 201) and response($body, 201)
+    # pass the HTTP status as the second positional argument.
+    statuses.update(int(value) for value in re.findall(r"\bresponse\s*\(\s*[^,()]*,\s*(\d{3})\s*\)", handler_source))
+    statuses.update(int(value) for value in re.findall(r"\b(?:json|setStatusCode)\s*\([^)]*,\s*(\d{3})\s*\)", handler_source))
     go_statuses = {"StatusOK": 200, "StatusCreated": 201, "StatusAccepted": 202, "StatusNoContent": 204,
                    "StatusBadRequest": 400, "StatusUnauthorized": 401, "StatusForbidden": 403,
                    "StatusNotFound": 404, "StatusConflict": 409, "StatusUnprocessableEntity": 422,
@@ -1366,6 +1370,11 @@ def _endpoint_handler_metadata(node: Node | None, source: bytes, *, middleware: 
                       "UNPROCESSABLE_ENTITY": 422, "INTERNAL_SERVER_ERROR": 500, "NOT_IMPLEMENTED": 501,
                       "SERVICE_UNAVAILABLE": 503}
     statuses.update(named_statuses[name.upper()] for name in re.findall(r"(?:HttpStatusCode|StatusCode|HttpStatus|HTTPStatus)\.([A-Za-z_]+)", handler_source) if name.upper() in named_statuses)
+    rust_statuses = {"OK": 200, "CREATED": 201, "ACCEPTED": 202, "NO_CONTENT": 204,
+                     "BAD_REQUEST": 400, "UNAUTHORIZED": 401, "FORBIDDEN": 403, "NOT_FOUND": 404,
+                     "CONFLICT": 409, "UNPROCESSABLE_ENTITY": 422, "INTERNAL_SERVER_ERROR": 500,
+                     "NOT_IMPLEMENTED": 501, "SERVICE_UNAVAILABLE": 503}
+    statuses.update(rust_statuses[name.upper()] for name in re.findall(r"\bStatusCode::([A-Za-z_]+)", handler_source) if name.upper() in rust_statuses)
     ruby_statuses = {"ok": 200, "created": 201, "accepted": 202, "no_content": 204, "bad_request": 400,
                      "unauthorized": 401, "forbidden": 403, "not_found": 404, "conflict": 409,
                      "unprocessable_entity": 422, "internal_server_error": 500, "service_unavailable": 503}
@@ -3727,7 +3736,8 @@ def _spring_join(prefix: str | None, path: str | None) -> str:
 
 _SPRING_ROUTE_NAMES = tuple(name.encode() for name in (*_SPRING_VERB_ANNOTATIONS, "RequestMapping"))
 # Text each non-Spring Java extractor in map_api_endpoints is gated on; a file without any of it cannot reach them.
-_JAVA_FRAMEWORK_MARKERS = (b"ws.rs", b"io.micronaut", b"io.javalin", b"org.nutz.mvc", b"org.rapidoid")
+_JAVA_FRAMEWORK_MARKERS = (b"ws.rs", b"io.micronaut", b"io.javalin", b"org.nutz.mvc", b"org.rapidoid",
+                           b"QueryMapping", b"MutationMapping", b"SubscriptionMapping")
 
 
 def _java_may_hold_routes(source: bytes, rel_path: str) -> bool:
@@ -5926,15 +5936,31 @@ def _extract_laravel_routes(root: Node, source: bytes, rel_path: str) -> list[di
         return composed, "; ".join(notes) or None
 
     for n in _walk_tree(root):
-        if n.type != "scoped_call_expression":
+        # Laravel accepts both Route::get('/x', Handler::class) and fluent
+        # chains such as Route::middleware('auth')->get('/x', Handler::class).
+        # In the latter, the verb is a member_call_expression whose object
+        # eventually leads back to the Route facade.
+        if n.type == "scoped_call_expression":
+            scope = n.child_by_field_name("scope")
+            name = n.child_by_field_name("name")
+            if scope is None or name is None or source[scope.start_byte:scope.end_byte].decode(errors="replace") != "Route":
+                continue
+            method_name = source[name.start_byte:name.end_byte].decode(errors="replace")
+        elif n.type == "member_call_expression":
+            name = n.child_by_field_name("name")
+            if name is None:
+                continue
+            method_name = source[name.start_byte:name.end_byte].decode(errors="replace")
+            if method_name not in _LARAVEL_ROUTE_METHODS | {"match"}:
+                continue
+            chain = n.child_by_field_name("object")
+            while chain is not None and chain.type == "member_call_expression":
+                chain = chain.child_by_field_name("object")
+            scope = chain.child_by_field_name("scope") if chain is not None and chain.type == "scoped_call_expression" else None
+            if scope is None or source[scope.start_byte:scope.end_byte].decode(errors="replace") != "Route":
+                continue
+        else:
             continue
-        scope = n.child_by_field_name("scope")
-        name = n.child_by_field_name("name")
-        if scope is None or name is None:
-            continue
-        if source[scope.start_byte : scope.end_byte].decode(errors="replace") != "Route":
-            continue
-        method_name = source[name.start_byte : name.end_byte].decode(errors="replace")
         args = n.child_by_field_name("arguments")
         arg_values = [_php_argument_value(a) for a in args.named_children] if args is not None else []
         line = n.start_point[0] + 1
@@ -6944,12 +6970,24 @@ def _enrich_additional_framework_metadata(endpoints: list[dict], repo_path: Path
                             continue
                         middleware_field = middleware_func.child_by_field_name("field")
                         middleware_receiver = middleware_func.child_by_field_name("operand")
-                        if middleware_field is None or middleware_receiver is None or middleware_receiver.type != "identifier":
+                        if middleware_field is None or middleware_receiver is None:
                             continue
-                        if go_source[middleware_field.start_byte:middleware_field.end_byte] != b"Use":
-                            continue
-                        receiver_name = go_source[middleware_receiver.start_byte:middleware_receiver.end_byte].decode(errors="replace")
-                        group_middleware.setdefault(receiver_name, []).extend(go_source[item.start_byte:item.end_byte].decode(errors="replace") for item in middleware_args.named_children)
+                        field_text = go_source[middleware_field.start_byte:middleware_field.end_byte].decode(errors="replace")
+                        if field_text == "Use" and middleware_receiver.type == "identifier":
+                            receiver_name = go_source[middleware_receiver.start_byte:middleware_receiver.end_byte].decode(errors="replace")
+                            group_middleware.setdefault(receiver_name, []).extend(go_source[item.start_byte:item.end_byte].decode(errors="replace") for item in middleware_args.named_children)
+                        elif field_text == "Group" and middleware_receiver.type == "identifier":
+                            receiver_name = go_source[middleware_receiver.start_byte:middleware_receiver.end_byte].decode(errors="replace")
+                            declaration = middleware_call.parent
+                            if declaration is not None and declaration.type == "expression_list":
+                                assignment = declaration.parent
+                                left = assignment.child_by_field_name("left") if assignment is not None else None
+                                if left is not None and len(left.named_children) == 1:
+                                    group_name = go_source[left.named_children[0].start_byte:left.named_children[0].end_byte].decode(errors="replace")
+                                    args = middleware_args.named_children
+                                    if args and args[0].type in _GO_STRING_LITERALS:
+                                        group_middleware.setdefault(group_name, []).extend(go_source[item.start_byte:item.end_byte].decode(errors="replace") for item in args[1:])
+                                    group_middleware.setdefault(group_name, []).extend(group_middleware.get(receiver_name, []))
                     for call in _walk_tree(go_root):
                         if call.type != "call_expression" or call.start_point[0] + 1 != int(endpoint.get("line") or 0):
                             continue
@@ -7009,11 +7047,11 @@ def _enrich_additional_framework_metadata(endpoints: list[dict], repo_path: Path
                     endpoint["auth"] = metadata["auth"]
                 if framework == "rails" and resolved_handler_source is not None:
                     controller_text = resolved_handler_source.decode(errors="replace")
-                    callbacks = re.findall(r"(?m)^\s*before_(?:action|filter)\s+([^\n#]+)", controller_text)
+                    callbacks = re.findall(r"(?m)^\s*(before_(?:action|filter)\s+[^\n#]+)", controller_text)
                     callback_names = [value.strip() for value in callbacks]
                     if callback_names:
                         endpoint["middleware"] = list(dict.fromkeys(endpoint.get("middleware", []) + callback_names))
-                        auth = [value for value in callback_names if re.search(r"auth|login|user|session|token|protect", value, re.I)]
+                        auth = [value for value in callbacks if re.search(r"auth|login|user|session|token|protect", value, re.I)]
                         if auth:
                             endpoint["auth"] = {"evidence": auth, "source": "Rails controller callback"}
                 # Go and Ruby use line comments for handler documentation rather than /** ... */.
@@ -7037,6 +7075,7 @@ def _enrich_additional_framework_metadata(endpoints: list[dict], repo_path: Path
             context = "\n".join(lines[max(0, line - 4):min(len(lines), line + 4)])
             if framework == "laravel":
                 middleware = re.findall(r"(?:->|::)middleware\s*\(\s*['\"]([^'\"]+)['\"]", context)
+                middleware += re.findall(r"(?:->|::)middleware\s*\(\s*\[([^\]]+)\]", context)
                 middleware += re.findall(r"->middleware\s*\(\s*\[([^\]]+)\]", context)
                 middleware = [part.strip(" '\\\"") for value in middleware for part in value.split(",")]
                 if middleware:
@@ -7070,7 +7109,7 @@ def _enrich_additional_framework_metadata(endpoints: list[dict], repo_path: Path
                         endpoint["auth"] = {"evidence": auth, "source": f"{framework} route middleware"}
             elif framework == "rails":
                 middleware = re.findall(r"\b(authenticate|authenticated|constraints|devise_scope)\b(?:\s*\(?\s*([^\n{)]*))?", context)
-                values = [name + (" " + tail.strip() if tail.strip() else "") for name, tail in middleware]
+                values = [name + (" " + re.sub(r"\s+do\s*$", "", tail.strip()) if tail.strip() else "") for name, tail in middleware]
                 if values:
                     endpoint["middleware"] = list(dict.fromkeys(endpoint.get("middleware", []) + values))
                     auth = [value for value in values if re.search(r"auth|devise", value, re.I)]

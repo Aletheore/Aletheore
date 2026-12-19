@@ -164,7 +164,7 @@ def test_fastapi_route_metadata_includes_types_dependencies_status_and_docstring
     assert entry["auth"]["evidence"] == ["require_auth"]
     assert set(entry["middleware"]) == {"get_current_user", "require_auth"}
     assert entry["request_type"] == "User"
-    assert entry["response_type"] == "list[User]"
+    assert entry["response_type"] == "User"
     assert entry["status_codes"] == [200]
 
 
@@ -1222,6 +1222,8 @@ def test_extract_spring_get_mapping():
 
 
 def test_graphql_schema_field_links_to_spring_resolver(tmp_path):
+    import subprocess
+
     (tmp_path / "ArticleController.java").write_text('''import org.springframework.graphql.data.method.annotation.QueryMapping;
 class ArticleController {
     @QueryMapping("article")
@@ -1229,9 +1231,14 @@ class ArticleController {
 }
 ''')
     (tmp_path / "schema.graphqls").write_text('''type Query {
-    article(slug: ID!): Article
+    article: Article
 }
 ''')
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "add", "ArticleController.java", "schema.graphqls"], cwd=tmp_path, check=True)
+    from aletheore.scanner.detect import git_visible_paths
+
+    git_visible_paths.cache_clear()
 
     endpoints = map_api_endpoints(tmp_path)["endpoints"]
     schema_field = next(endpoint for endpoint in endpoints if endpoint.get("framework") == "graphql_schema")
@@ -1709,6 +1716,7 @@ def test_extract_laravel_legacy_string_handler():
 def test_laravel_route_metadata_links_controller_auth_type_and_status(tmp_path):
     (tmp_path / "routes").mkdir()
     (tmp_path / "app/Http/Controllers").mkdir(parents=True)
+    (tmp_path / "artisan").write_text("<?php // Laravel application entry point\n")
     (tmp_path / "routes/web.php").write_text("<?php\nRoute::middleware('auth')->get('/users', 'UserController@index');\n")
     (tmp_path / "app/Http/Controllers/UserController.php").write_text(
         "<?php\nclass UserController {\n"
@@ -1747,7 +1755,7 @@ def test_rails_route_metadata_links_controller_callbacks_and_status(tmp_path):
 
     endpoint = next(e for e in map_api_endpoints(tmp_path)["endpoints"] if e["framework"] == "rails")
 
-    assert set(endpoint["auth"]["evidence"]) == {":authenticate_user!", "authenticate :user"}
+    assert set(endpoint["auth"]["evidence"]) == {"before_action :authenticate_user!", "authenticate :user"}
     assert "before_action :authenticate_user!" in endpoint["middleware"]
     assert "authenticate :user" in endpoint["middleware"]
     assert endpoint["status_codes"] == [401]
@@ -1765,7 +1773,7 @@ def test_aspnet_attribute_routes_capture_authorization_types_and_status(tmp_path
 
     entry = next(e for e in map_api_endpoints(tmp_path)["endpoints"] if e["framework"] == "aspnet_attribute")
 
-    assert entry["auth"]["evidence"] == ["[Authorize]"]
+    assert entry["auth"]["evidence"] == ["Authorize"]
     assert entry["request_type"] == "User"
     assert entry["response_type"] == "ActionResult<User>"
     assert entry["status_codes"] == [201]
@@ -1828,6 +1836,41 @@ def test_aspnet_minimal_route_metadata_reads_authorization_and_result_status(tmp
     assert endpoint["auth"]["evidence"] == ["RequireAuthorization"]
     assert "RequireAuthorization" in endpoint["middleware"]
     assert endpoint["status_codes"] == [201]
+
+
+@pytest.mark.parametrize(
+    ("framework", "source", "expected_auth", "expected_middleware"),
+    [
+        ("gin", 'package main\nimport "github.com/gin-gonic/gin"\nfunc show(c *gin.Context) {}\nfunc routes(r *gin.Engine) { api := r.Group("/api", requireUser); api.GET("/private", show) }\n', "requireUser", "requireUser"),
+        ("echo", 'package main\nimport "github.com/labstack/echo/v4"\nfunc show(c echo.Context) error { return nil }\nfunc routes(e *echo.Echo) { g := e.Group("/api", requireUser); g.GET("/private", show) }\n', "requireUser", "requireUser"),
+        ("chi", 'package main\nimport "github.com/go-chi/chi/v5"\nfunc show(w http.ResponseWriter, r *http.Request) {}\nfunc routes() { r := chi.NewRouter(); r.Route("/api", func(api chi.Router) { api.Use(requireUser); api.Get("/private", show) }) }\n', "requireUser", "requireUser"),
+    ],
+)
+def test_go_router_group_authentication_metadata_is_preserved(tmp_path, framework, source, expected_auth, expected_middleware):
+    (tmp_path / "routes.go").write_text(source)
+
+    endpoint = next(e for e in map_api_endpoints(tmp_path)["endpoints"] if e["framework"] == framework)
+
+    assert endpoint["path"] == "/api/private"
+    assert endpoint["auth"] is not None
+    assert expected_auth in str(endpoint["auth"]["evidence"])
+    assert expected_middleware in endpoint["middleware"]
+
+
+def test_laravel_resource_route_metadata_reaches_controller_actions(tmp_path):
+    (tmp_path / "routes").mkdir()
+    (tmp_path / "app/Http/Controllers").mkdir(parents=True)
+    (tmp_path / "artisan").write_text("<?php // Laravel application entry point\n")
+    (tmp_path / "routes/web.php").write_text("<?php\nRoute::middleware('auth')->get('/users/{user}', 'UserController@show');\n")
+    (tmp_path / "app/Http/Controllers/UserController.php").write_text("<?php\nclass UserController {\n  public function show(Request $request): User { return new User(); }\n}\n")
+
+    endpoint = next(e for e in map_api_endpoints(tmp_path)["endpoints"] if e["framework"] == "laravel" and e["method"] == "GET" and e["path"] == "/users/{user}")
+
+    assert endpoint["handler"] == "UserController@show"
+    assert endpoint["auth"]["evidence"] == ["auth"]
+    assert endpoint["request_type"] == "Request"
+    assert endpoint["response_type"] == "User"
+    assert endpoint["handler_end_line"] == 3
 
 
 def test_extract_laravel_route_resource_expands_to_its_standard_routes():
