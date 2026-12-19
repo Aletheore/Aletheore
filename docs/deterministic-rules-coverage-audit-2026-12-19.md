@@ -45,16 +45,18 @@ their covered languages. This iteration extends the Go models to Gin's
 command injection, SSRF, and path traversal. Spring MVC `@RequestParam` and
 `@PathVariable` parameters are now explicit SSRF sources as well as existing
 SQL/command/path sources. Positive and safe parameter-binding controls were
-added to the Go fixtures. The scanner does not yet prove route-to-sink
-reachability at function level; its current dead-module graph can only
-demote module-unreachable matches, so those results remain review hints.
+added to the Go fixtures. A bounded AST pass now follows unique local and
+direct-import calls from mapped route handlers to finding lines, and records
+route context when a path is resolved. This path evidence does not prove that
+the branch executes or that tainted data follows the path; dead-module
+reachability remains a separate demotion signal.
 
 The taint rules remain hints until sanitization and precision are validated
 per framework. Parameterized SQL APIs are modeled as safe sinks/controls,
 while arbitrary user-defined validators are intentionally not trusted as
 sanitizers. Findings whose sink line is inside a uniquely resolved mapped
 handler now carry route context metadata. This does not prove branch-level
-execution or helper-call reachability; explicit framework sanitizer models
+execution or dataflow through helpers; explicit framework sanitizer models
 and held-out precision measurement also remain follow-up work.
 
 | Finding | Branch evidence | Remaining work |
@@ -156,10 +158,14 @@ traversal, SSRF and XSS; framework-aware source/sink models and code-graph
 reachability to down-rank test-only or unreachable code; confidence-based
 severity tiers and tier counts in reports; collapsed hint output; per-rule
 timeouts with explicit skipped-rule reporting; and per-file-hash result-cache
-integration. These are now part of the continuing work, not claims of current
-support. Prioritize one class at a time, preserve syntax hints when they add
-useful coverage, and only promote a finding when the source-to-sink flow and
-severity are supported by tests.
+integration. The branch now has high-traffic taint rules across the 13
+supported languages, framework source/sink models, bounded route-to-sink
+call-path context, confidence tiers, collapsed hint details, per-rule timeout
+reporting, and content-hash cache integration. These are implemented
+capabilities with documented limits, not proof of production precision.
+Continue strengthening sanitizer models, route relevance, and held-out
+validation; preserve useful syntax hints and promote findings only when
+source-to-sink behavior and severity are supported by evidence.
 
 Semgrep findings now retain normalized HIGH/MEDIUM/LOW confidence and rule
 category in AIR 0.16.0; LOW-confidence findings stay non-blocking hints. Scanner output and
@@ -181,10 +187,12 @@ seeding, unchanged reuse, changed-file invalidation, mid-scan mutation, and
 hosted bypass. The installed Semgrep 1.177.0 binary initially aborted because
 its OCaml TLS trust anchors were unavailable; setting `SSL_CERT_FILE` to the
 system bundle and redirecting its log/settings/cache paths to `/tmp` allowed
-the real deterministic rules suite to pass. The scanner's `graph.py` is primarily an
-import/module graph; current route reachability helpers are framework-specific,
-and there is no complete function call graph available to filter arbitrary
-SAST hits. Generic route-to-sink reachability remains open work.
+the real deterministic rules suite to pass. The import/module graph still
+cannot filter arbitrary findings by route reachability. The separate bounded
+AST resolver follows unique local and direct-import calls from mapped handlers,
+but does not model dynamic dispatch, arbitrary receivers, aliases, or full taint
+flow; its result is context metadata, not proof or automatic severity
+promotion.
 
 The route-source model now has Gin-style `c.Query`/`c.Param` coverage for Go
 SQL injection, SSRF, and path traversal. Direct database/sql query patterns
@@ -411,8 +419,9 @@ therefore keep them visible in the collapsed hint section. A negative naming
 control prevents `contest_routes.py` from being classified as a test. Focused
 Semgrep scanner tests: 27 passed; AIR schema tests: 14 passed; Ruff clean.
 This is a conservative test-context signal, not proof that a production route
-can or cannot reach a finding. General route-to-sink call-graph reachability
-remains open because the existing graph is import-oriented.
+can or cannot reach a finding. A bounded AST pass now annotates findings reached
+through unique local/direct-import call paths from mapped handlers. It is not a
+complete call graph and does not prove execution or taint propagation.
 
 Static-analysis findings are now also compared with the completed dead-code
 result, after endpoint mapping has informed that analysis. Findings in modules
@@ -420,8 +429,9 @@ classified as unreachable are retained with `unreachable_module: true`, a
 reachability basis, and `hint: true`; tier counts are recalculated. A
 repository-level test verifies that an orphan module is down-ranked while the
 main entry-point module remains unchanged. This reuses the repository's
-import-graph and recognized-entry-point evidence; it does not prove
-function-level route-to-sink reachability. The integration test also validates
+import-graph and recognized-entry-point evidence; the separate bounded AST
+resolver adds unique function call paths from mapped handlers but does not prove
+branch execution or function-level taint propagation. The integration test also validates
 the complete resulting AIR document against the deep schema.
 
 ### Mapped route handler context
