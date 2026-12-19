@@ -2,7 +2,7 @@
 
 ## Method and limits
 
-This is a deterministic, manually triaged 50-hit sample from 52 observed findings. The selection key is SHA-256 over `aletheore-public-review-v1|<cohort>|<path>|<rule-id>|<line>`, sorted ascending; the first 50 rows are included. The two unselected rows are reported below. The scanner branch was `6c5e4772`.
+This is a deterministic, manually triaged 50-hit sample from 52 observed findings. The selection key is SHA-256 over `aletheore-public-review-v1|<cohort>|<path>|<rule-id>|<line>`, sorted ascending; the first 50 rows are included. The two unselected rows are reported below. The scanner branch was `6c5e4772`; Semgrep reported version `1.177.0`.
 
 These snapshots were already used during rule refinement, so this is **not held-out precision evidence** and cannot promote a rule. The Django REST Framework scans also emitted timeout warnings for other rules/files; the population is observed findings, not a complete recall census. The React/Redux RealWorld snapshot has no npm lockfile. All custom findings remain detailed-view hints under the 50-hit/80% promotion gate.
 

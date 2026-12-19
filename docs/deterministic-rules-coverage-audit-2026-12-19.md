@@ -80,9 +80,10 @@ still need individual manual review; it is not a precision estimate. A
 deterministic public-repository audit is being assembled separately; the
 held-out 50-hit target is not yet complete.
 
-Current development snapshots contain 52 unique findings across four
-projects (Spark: 6; Django REST Framework Python: 27; its maintained docs API
-JavaScript: 3; React/Redux RealWorld: 16). These are scanner observations, not
+Current development snapshots contain 52 unique findings across three
+repositories and four scan cohorts (Spark Java: 6; Django REST Framework
+Python: 27; its maintained docs API JavaScript: 3; React/Redux RealWorld: 16).
+These are scanner observations, not
 true-positive labels. The three JavaScript findings were manually inspected:
 the missing-radix rule reports an integer-form field, and two empty catches
 intentionally ignore malformed JSON. The catch rule's confidence was lowered
