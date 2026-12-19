@@ -15,8 +15,6 @@ from pathlib import Path
 
 import build_packs as bp
 
-SET_OF = {"fastapi": "fastapi", "spring": "spring", "exr": "exr"}
-
 
 def main() -> None:
     ap = argparse.ArgumentParser()
@@ -44,7 +42,7 @@ def main() -> None:
         order = sorted(answers)
         rng.shuffle(order)
         labelled = {f"S{i + 1}": answers[name] for i, name in enumerate(order)}
-        st = SET_OF[q["id"].split("-")[0]]
+        st = q["id"].split("-")[0]
         inputs.setdefault(st, []).append({"id": q["id"], "question": q["question"], "gold_facts": q["gold_facts"], "answers": labelled})
         mapping.setdefault(st, {}).update({f"{q['id']}|S{i + 1}": name for i, name in enumerate(order)})
     for st, items in inputs.items():

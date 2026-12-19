@@ -113,7 +113,7 @@ def call_edges(rep: dict, files: list[str]) -> list[str]:
 def build(question: dict | str, arm: str, work: Path, question_text: str | None = None, top_k: int = 6, src_k: int = 3, src_cap: int = 5000) -> str:
     """The pack for one question. `question` is a question record (preferred) or an id string with `question_text`."""
     if isinstance(question, str):
-        qid, text, repo = question, question_text or "", {"fastapi": "rw-fastapi", "spring": "rw-spring", "exr": "rw-combined"}[question.split("-")[0]]
+        qid, text, repo = question, question_text or "", {"fastapi": "rw-fastapi", "spring": "rw-spring", "exr": "rw-combined"}.get(question.split("-")[0], "rw-" + question.split("-")[0])
     else:
         qid, text, repo = question["id"], question["question"], question["repo"]
     if arm == "floor":
