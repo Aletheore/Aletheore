@@ -189,21 +189,32 @@ rules:
           - pattern: $R.PostFormValue(...)
           - pattern: $CTX.Query(...)
           - pattern: $CTX.Param(...)
-    pattern-sanitizers:
-      - pattern: $DB.Query("...", ...)
-      - pattern: $DB.QueryContext(..., "...", ...)
-      - pattern: $DB.Exec("...", ...)
-      - pattern: $DB.ExecContext(..., "...", ...)
-      - pattern: $DB.QueryRow("...", ...)
-      - pattern: $DB.Prepare("...")
     pattern-sinks:
       - pattern-either:
-          - pattern: $DB.Query($SQL)
-          - pattern: $DB.QueryContext(..., $SQL)
-          - pattern: $DB.Exec($SQL)
-          - pattern: $DB.ExecContext(..., $SQL)
-          - pattern: $DB.QueryRow($SQL)
-          - pattern: $DB.Prepare($SQL)
+          - patterns:
+              - pattern: $DB.Query($SQL)
+              - pattern-not: $DB.Query("...", ...)
+          - patterns:
+              - pattern: $DB.QueryContext($DBCTX, $SQL)
+              - pattern-not: $DB.QueryContext($DBCTX, "...", ...)
+          - patterns:
+              - pattern: $DB.Exec($SQL)
+              - pattern-not: $DB.Exec("...", ...)
+          - patterns:
+              - pattern: $DB.ExecContext($DBCTX, $SQL)
+              - pattern-not: $DB.ExecContext($DBCTX, "...", ...)
+          - patterns:
+              - pattern: $DB.QueryRow($SQL)
+              - pattern-not: $DB.QueryRow("...", ...)
+          - patterns:
+              - pattern: $DB.QueryRowContext($DBCTX, $SQL)
+              - pattern-not: $DB.QueryRowContext($DBCTX, "...", ...)
+          - patterns:
+              - pattern: $DB.Prepare($SQL)
+              - pattern-not: $DB.Prepare("...")
+          - patterns:
+              - pattern: $DB.PrepareContext($DBCTX, $SQL)
+              - pattern-not: $DB.PrepareContext($DBCTX, "...")
 
   - id: sql-injection-rust-hint
     languages: [rust]
