@@ -44,3 +44,65 @@ def render_function(f: FunctionFacts, budget_chars: int = 2000) -> str:
     if len(text) > budget_chars:
         text = text[: budget_chars - 40].rsplit("\n", 1)[0] + "\n  …(card cut to fit the size budget)"
     return text
+
+
+def _one_line(fn: FunctionFacts) -> str:
+    doc = f" - {fn.docstring}" if fn.docstring else ""
+    return f"{fn.qualified_name} ({fn.file}:{fn.start_line}-{fn.end_line}){doc}"
+
+
+def render_pack(question: str, repo, budget_tokens: int = 5000) -> str:
+    """The evidence a model gets for one question: cards for the best-matching functions, laid out for the kind of
+    question, within a size budget. Anything left out is counted at the end."""
+    from . import retrieve
+
+    functions = retrieve.load_functions(repo)
+    if not functions:
+        return "No function facts: not indexed yet, run aletheore scan."
+    kind = retrieve.classify_question(question)
+    budget = budget_tokens * 4
+    found = retrieve.rank(question, repo, k=8)
+    if not found:
+        return f"Question kind: {kind}\nNo function matched the question's terms."
+    lines = [f"Question kind: {kind}", "Evidence from static analysis of the code (no model wrote it):", ""]
+    used = sum(len(x) + 1 for x in lines)
+    by_key = {(f.file, f.qualified_name): f for f in functions}
+    shown = 0
+
+    def add(block: str) -> bool:
+        nonlocal used
+        if used + len(block) + 1 > budget:
+            return False
+        lines.append(block)
+        used += len(block) + 1
+        return True
+
+    if kind == "navigation":
+        for cand in found:
+            if not add(_one_line(cand.function)):
+                break
+            shown += 1
+    else:
+        for i, cand in enumerate(found):
+            room = min(2400 if i == 0 else 1400, max(budget - used - 1, 0))
+            if room < 200 or not add(render_function(cand.function, room)):
+                break
+            shown += 1
+            if i == 0 and kind in ("behavior", "route", "cross", "data"):
+                callees = []
+                for c in cand.function.calls:
+                    target = by_key.get((c.resolved_file, c.resolved_name)) if c.resolved_name else None
+                    if target is not None and target is not cand.function and _one_line(target) not in callees:
+                        callees.append(_one_line(target))
+                if callees:
+                    add("  callees defined in this repository:\n" + "\n".join(f"    {x}" for x in callees[:8]))
+            if i == 0 and kind == "impact":
+                callers = retrieve.callers_of(cand.function, repo)
+                if callers:
+                    add("  called by:\n" + "\n".join(f"    {f.qualified_name} ({f.file}:{f.start_line}) at L{line}" for f, line in callers[:12]))
+                else:
+                    add("  called by: no resolved callers in the index")
+    if shown < len(found):
+        lines.append(f"…({len(found) - shown} more matching functions not shown)")
+    lines.append("Not checked: runtime values, dynamic dispatch, and any code the scan did not index.")
+    return "\n".join(lines)
