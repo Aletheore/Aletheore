@@ -1,0 +1,23 @@
+rules:
+  - id: c-xss-taint
+    languages: [c]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      cwe: "CWE-79"
+      hint: true
+      references:
+        - https://cwe.mitre.org/data/definitions/79.html
+        - https://owasp.org/www-community/attacks/xss/
+      fix: "Encode CGI query data before writing an HTML response body."
+    message: CGI query data reaches printf output marked as text/html; encode it for the HTML context.
+    pattern-sources:
+      - pattern-either:
+          - pattern: getenv("QUERY_STRING")
+          - pattern: getenv("REQUEST_URI")
+    pattern-sinks:
+      - pattern: 'printf("Content-Type: text/html\r\n\r\n%s", $DATA)'
+    pattern-sanitizers:
+      - pattern: xmlEncodeSpecialChars($DOC, $DATA)

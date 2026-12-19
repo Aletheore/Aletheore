@@ -1128,6 +1128,10 @@ CASES = [
     ("rust-xss-taint", "xss/rust-safe.rs"),
     ("swift-xss-taint", "xss/swift.swift"),
     ("swift-xss-taint", "xss/swift-safe.swift"),
+    ("c-xss-taint", "xss/c.c"),
+    ("c-xss-taint", "xss/c-safe.c"),
+    ("cpp-xss-taint", "xss/cpp.cpp"),
+    ("cpp-xss-taint", "xss/cpp-safe.cpp"),
     ("javascript-xss-taint", "xss/javascript.js"),
     ("javascript-xss-taint", "xss/javascript-safe.js"),
     ("javascript-xss-taint", "xss/typescript.ts"),
@@ -1466,20 +1470,18 @@ def test_high_traffic_taint_classes_cover_every_supported_source_language():
     }
     assert not missing, f"high-traffic taint classes lack supported-language coverage: {missing}"
 
-    # These are the supported languages with modeled web request sources and
-    # raw HTML response sinks. C/C++ remain explicit gaps until a framework or
-    # CGI response context can distinguish HTML responses from ordinary stdout.
+    # Cover raw HTML web responses in all supported languages, using a
+    # deliberately narrow CGI contract for C/C++ instead of arbitrary stdout.
     xss_languages = {
         language
         for rule_id, rule in rules.items()
         if rule_id.endswith("-xss-taint") and rule.get("mode") == "taint"
         for language in rule.get("languages", [])
     }
-    web_output_languages = supported - {"c", "cpp"}
-    assert xss_languages == web_output_languages, (
-        f"XSS taint coverage differs from modeled web-output languages: "
-        f"missing={sorted(web_output_languages - xss_languages)}, "
-        f"unexpected={sorted(xss_languages - web_output_languages)}"
+    assert xss_languages == supported, (
+        f"XSS taint coverage differs from supported languages: "
+        f"missing={sorted(supported - xss_languages)}, "
+        f"unexpected={sorted(xss_languages - supported)}"
     )
 
 
@@ -1580,7 +1582,7 @@ def test_every_rule_has_severity_fix_guidance_and_bug_class_reference():
         for rule_file in RULES.glob("*.yaml")
         for rule in yaml.safe_load(rule_file.read_text(encoding="utf-8")).get("rules", [])
     ]
-    assert len(rules) == 416
+    assert len(rules) == 418
     for rule in rules:
         metadata = rule.get("metadata") or {}
         assert rule.get("severity") in {"ERROR", "WARNING", "INFO"}, rule.get("id")
