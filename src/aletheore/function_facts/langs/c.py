@@ -22,7 +22,11 @@ def function_name(node: Node, src: bytes) -> str:
     return "".join(text(inner, src).split()) if inner is not None else ""
 
 
-EXIT_CALL = re.compile(r"^(?:exit|_exit|_Exit|abort|exit_group|quick_exit)\s*\(")
+# Process exits, and the conventional names of a helper whose job is to throw or abort (`throw_format_error(...)`, `FMT_THROW(...)`,
+# `fatal(...)`, `die(...)`, `panic(...)`): such a call ends the function, so a branch that holds one is a guard.
+EXIT_CALL = re.compile(
+    r"^(?:[\w:]+::)?(?:exit|_exit|_Exit|abort|exit_group|quick_exit|FMT_THROW|die|panic|fatal\w*|throw_\w+|\w+_fatal|\w*_?abort\w*|terminate)\s*\("
+)
 
 SPEC = register(LanguageSpec(
     name="c",

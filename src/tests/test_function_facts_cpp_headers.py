@@ -39,7 +39,7 @@ def test_header_in_a_cpp_repository_is_read_as_cpp(tmp_path: Path):
     (base,) = [f for f in got if f.file == "include/base.h"]
     fn = [x for x in base.functions if x.qualified_name.endswith("parse_arg_id")][0]
     assert [c.callee_text for c in fn.calls] == ["throw_format_error", "is_name_start"]
-    assert [g.condition for g in fn.guards] == ["is_name_start(*begin)"]      # a call that happens to throw is not an exit
+    assert [g.condition for g in fn.guards] == ["begin == end", "is_name_start(*begin)"]      # throw_format_error(...) is a throwing helper: an exit
 
 
 def test_header_in_a_c_only_repository_stays_c(tmp_path: Path):

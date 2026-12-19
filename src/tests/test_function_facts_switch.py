@@ -42,3 +42,10 @@ def test_java_ts_go_php_cases():
     assert [x.condition for x in _fns(php, "a.php")["f"].guards] == ["case 1", "default"]
     cs = "class A { int F(int c) { switch (c) { case 1: Send(); return 1; default: return 0; } } }"
     assert [x.condition for x in _fns(cs, "A.cs")["A.F"].guards] == ["case 1", "default"]
+
+
+def test_a_throwing_helper_call_is_an_exit():
+    src = "int f(int c) {\n  if (c < 0) throw_format_error(\"bad\");\n  if (!c) FMT_THROW(std::runtime_error(\"zero\"));\n  return c;\n}\n"
+    f = _fns(src, "a.cpp")["f"]
+    assert [(g.condition, g.action) for g in f.guards] == [("c < 0", 'throw_format_error("bad");'), ("!c", 'FMT_THROW(std::runtime_error("zero"));')]
+    assert [r.exc_type for r in f.raises] == ['throw_format_error("bad")', 'FMT_THROW(std::runtime_error("zero"))']
