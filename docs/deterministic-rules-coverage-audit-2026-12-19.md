@@ -347,7 +347,17 @@ ran as an isolated profile across 319 JavaScript/TypeScript files: 0 findings,
 `runtime-dom/src/jsx.ts`. The full deterministic Semgrep fixture/catalog suite
 passed (10 tests), including TypeScript positives and safe controls. This
 only establishes the observed outcome for this cohort/profile; it does not
-resolve every timeout in the full 410-rule catalog.
+resolve every timeout in the full 413-rule catalog.
+
+After that scope change, a full Semgrep 1.177.0 run of the 413-rule catalog
+against the same pinned Vue revision (`c4718f17f1b168317f326c916419ca26696ffced`)
+scanned all 703 tracked files. Semgrep selected 106 applicable rules, returned
+308 findings, four partial-parse warnings, and zero ordinary or taint fixpoint
+timeouts. The parser warnings are confined to `compiler-sfc/src/parse.ts`,
+`runtime-core/__tests__/helpers/useId.spec.ts`, `runtime-dom/src/jsx.ts`, and
+`server-renderer/src/helpers/ssrRenderSlot.ts`. This is a bounded result on
+one pinned JavaScript-heavy repository, not a guarantee for other repositories
+or a precision measurement.
 
 ### Swift SSRF sink precision
 
