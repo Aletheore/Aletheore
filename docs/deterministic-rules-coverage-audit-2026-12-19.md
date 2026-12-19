@@ -1137,3 +1137,13 @@ scanner. All in-repository `scan_repository()` call sites now state their
 language-tools choice explicitly; benchmark and Shield call sites also pin
 infrastructure checks off to preserve their existing bounded behavior.
 Focused MCP schema/dispatch and CLI language-tool tests pass.
+
+The dedicated hostile-repository CI job initially hit pytest's global
+120-second per-test timeout while scanning its 100,000-file fixture. The test
+already gives its child scan a 300-second wall limit, so it now has a specific
+360-second pytest allowance; the workflow's 15-minute job limit still bounds
+the complete job. The opt-in corpus test passed locally in 220.89 seconds.
+This local environment does not have the optional `pytest-timeout` plugin, so
+it reports the repository's existing timeout-config warnings; CI installs the
+development dependencies, including that plugin. The correction was pushed to
+PR #1942 as `5f3f9a24`.
