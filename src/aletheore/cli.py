@@ -454,6 +454,7 @@ def _print_query_result(result: object) -> None:
 
 _COMMAND_SUMMARIES = [
     ("scan", "run the scanner, write evidence, no LLM call"),
+    ("dast", "run bounded dynamic checks against an authorized web or API target"),
     ("demo", "take a guided tour of scans, queries and coding-agent evidence"),
     ("audit", "scan, then have a coding agent write a grounded report"),
     ("index", "build the semantic search index used by 'query search-codebase' and 'query answer'"),
@@ -505,7 +506,7 @@ _COMMAND_DESCRIPTIONS = dict(_COMMAND_SUMMARIES + _PICKER_ONLY_SUMMARIES)
 _COMMAND_GROUPS = [
     (
         "Scan and explore",
-        ["scan", "demo", "index", "query", "locate", "usages", "explain", "path", "neighbors", "dependents", "tests-for", "cycles", "diff", "verify", "healthcheck", "ingest-traces", "runtime-error", "impact"],
+        ["scan", "dast", "demo", "index", "query", "locate", "usages", "explain", "path", "neighbors", "dependents", "tests-for", "cycles", "diff", "verify", "healthcheck", "ingest-traces", "runtime-error", "impact"],
     ),
     ("Dataflow, intent and services", ["ingest-sarif", "query-dataflow", "intent", "messaging", "service-graph"]),
     ("Agents and skills", ["mcp", "mcp-install", "audit", "hallbook", "skill-hub", "hook", "tokens", "shield", "council"]),

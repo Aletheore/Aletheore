@@ -223,6 +223,27 @@ credential chains. Prowler account posture checks remain incomplete and must
 be a separately selected, explicit opt-in that reports provider coverage,
 permissions, and skipped checks.
 
+### Additional repositories supplied for scanner coverage
+
+These source repositories are retained here as part of the ongoing coverage
+plan:
+
+| Repository | Intended use in Aletheore | Scope and status |
+| --- | --- | --- |
+| [projectdiscovery/nuclei](https://github.com/projectdiscovery/nuclei) | Study template metadata and DAST checks; consider a bounded optional local-target adapter alongside the existing DAST engine. | Not yet integrated. Any execution must be explicitly enabled, limited to an authorized base URL, time and request budgets, and a reviewed template set; no broad recon or infrastructure targeting. |
+| [PayloadsAllTheThings](https://github.com/swisskyrepo/PayloadsAllTheThings) | Mine attack and sanitizer edge cases for deterministic positive/negative fixtures and payload-aware rule tests. | Research/test source only; do not ship a raw payload corpus as active probes. Preserve attribution and license review for copied material. |
+| [HackTricks](https://github.com/HackTricks-wiki/hacktricks) | Security-review reference for additional vulnerability classes and defensive checks. | Research source only; convert validated defensive ideas into repository-local rules and fixtures. |
+| [reconftw](https://github.com/six2dez/reconftw) | Identify recon coverage ideas that can be expressed as safe local inventory or explicitly authorized checks. | No direct integration planned for broad active-recon orchestration; it exceeds the bounded code-analysis and web/API scanner scope. |
+| [awesome-security-hardening](https://github.com/decalage2/awesome-security-hardening) | Find platform hardening baselines that can become local configuration checks and safe controls. | Research source; prioritize checks with deterministic local file evidence. |
+| [prowler](https://github.com/prowler-cloud/prowler) | Local infrastructure-as-code policy analysis. | Implemented as optional local Prowler IaC SARIF integration. Cloud account posture scans are not implemented. |
+| [Infisical](https://github.com/Infisical/infisical) | Detect documented credential patterns and test secret redaction. | Implemented for the service-token form; no authentication or secret retrieval. |
+
+The research list does not itself imply product integration. Each candidate
+must map to a supported scanner surface and deterministic validation. The
+existing bounded DAST engine remains the execution boundary for web/API
+checks; Nuclei must honor that boundary rather than introducing unrestricted
+target discovery.
+
 ### Additional scanner-quality goals
 
 The user's follow-up asks for taint upgrades on SQL/command injection, path
