@@ -836,6 +836,29 @@ This refresh confirms the earlier TypeScript taint-timeout narrowing still
 holds at the current catalog revision on Vue; it does not establish that all
 rules are timeout-free on other repositories or architectures.
 
+### Synchronized 427-rule timeout replay across three repositories
+
+The same Semgrep 1.177.0 command and custom-rule catalog was replayed against
+the pinned Django, Gin, and Vue snapshots at code head
+`49f15fbab5dd85d070ff6d8a56df4662bfb329f2` (PR head `c8de7b11` contains only
+this audit update). Each run used four workers, a 10-second per-rule/file
+timeout, and a three-timeout threshold. Results were:
+
+| Snapshot | Files | Findings | Fixpoint timeouts | Parse errors | JSON SHA-256 |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Django | 4,397 | 629 | 0 | 1 | `e316c44fba24326d335ae7a9faa84b81de469d597e057e578cda98bd9309cc2d` |
+| Gin | 90 | 96 | 0 | 0 | `70c22d403f4f041638bc31faf4a522836c32c9d091c8a67a3912a7592d42bee5` |
+| Vue | 703 | 308 | 0 | 4 | `91fda5ac766a8af1c1384a06f6023d93d4f31ee1f37b5a7c9777eb8190244d55` |
+
+All reported omissions are explicit: Django's single partial parse is the
+template `django/views/templates/i18n_catalog.js`; Vue's four partial parses
+are listed in the preceding replay entry. The custom catalog hash for all
+three runs is `414f2dd93cd461a14f357d815fac04506afeb24b832a7d0faaa615fb02a4c0ff`.
+This synchronized replay confirms zero taint fixpoint timeouts for these
+three pinned snapshots and this tool configuration. It does not establish
+timeout-free operation on other repositories, platforms, or Semgrep versions,
+and it is not held-out precision evidence.
+
 ### Parsed URL alias sinks in Java and Kotlin SSRF rules
 
 The SSRF fixtures now pass request-derived URLs through URL parsers and
