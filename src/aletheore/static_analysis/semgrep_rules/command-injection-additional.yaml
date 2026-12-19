@@ -36,6 +36,7 @@ rules:
           - pattern: $R.URL.Query().Get(...)
           - pattern: $R.FormValue(...)
           - pattern: os.Args[$INDEX]
+          - pattern: os.Getenv(...)
     pattern-sinks:
       - pattern-either:
           - pattern: exec.Command("sh", "-c", $CMD, ...)
