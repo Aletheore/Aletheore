@@ -819,6 +819,23 @@ SHA-256 (sorted YAML basename, NUL, file bytes, NUL):
 This demonstrates zero taint fixpoints on this pinned Vue snapshot at this
 catalog revision; it does not establish timeout-free behavior on other repos.
 
+### Current 427-rule Vue timeout replay
+
+Replayed the full current custom catalog at `49f15fbab5dd85d070ff6d8a56df4662bfb329f2`
+against the same pinned 703-file Vue snapshot with Semgrep 1.177.0, four
+workers, a 10-second per-rule/file timeout, and a three-timeout threshold. The
+run completed with 308 findings across 107 applicable rules, zero taint
+fixpoint timeouts, and four partial-parse errors. Those parser errors are in
+`compiler-sfc/src/parse.ts`, `runtime-core/__tests__/helpers/useId.spec.ts`,
+`runtime-dom/src/jsx.ts`, and `server-renderer/src/helpers/ssrRenderSlot.ts`;
+they remain explicit scan errors rather than silent omissions. The JSON output
+SHA-256 is `91fda5ac766a8af1c1384a06f6023d93d4f31ee1f37b5a7c9777eb8190244d55`,
+and the sorted-filename/NUL/content/NUL custom catalog SHA-256 is
+`414f2dd93cd461a14f357d815fac04506afeb24b832a7d0faaa615fb02a4c0ff`.
+This refresh confirms the earlier TypeScript taint-timeout narrowing still
+holds at the current catalog revision on Vue; it does not establish that all
+rules are timeout-free on other repositories or architectures.
+
 ### Parsed URL alias sinks in Java and Kotlin SSRF rules
 
 The SSRF fixtures now pass request-derived URLs through URL parsers and
