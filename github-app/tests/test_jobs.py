@@ -2428,6 +2428,7 @@ def test_maybe_create_static_analysis_check_run_keeps_hints_non_blocking(monkeyp
     conclusion, summary, annotations = created[0]
     assert conclusion == "success"
     assert "Tier counts: HIGH 0 · MEDIUM 0 · INFO 1" in summary
+    assert "Categories: other 1" in summary
     assert "<details><summary>Review hints (1, non-blocking)</summary>" in summary
     assert "module.py:8" in summary
     assert annotations == []
@@ -2446,8 +2447,8 @@ def test_maybe_create_static_analysis_check_run_counts_confidence_tiers(monkeypa
     from scan_worker.jobs import _maybe_create_static_analysis_check_run
 
     findings = [
-        {"path": "a.py", "line": 3, "message": "confirmed", "confidence": "HIGH"},
-        {"path": "b.py", "line": 5, "message": "possible", "confidence": "MEDIUM"},
+        {"path": "a.py", "line": 3, "message": "confirmed", "confidence": "HIGH", "category": "security"},
+        {"path": "b.py", "line": 5, "message": "possible", "confidence": "MEDIUM", "category": "correctness"},
         {"path": "c.py", "line": 8, "message": "review", "confidence": "HIGH", "hint": True},
     ]
     _maybe_create_static_analysis_check_run(
@@ -2457,6 +2458,7 @@ def test_maybe_create_static_analysis_check_run_counts_confidence_tiers(monkeypa
 
     assert len(created) == 1
     assert "Tier counts: HIGH 1 · MEDIUM 1 · INFO 1" in created[0][1]
+    assert "Categories: security 1 · correctness 1 · other 1" in created[0][1]
     assert "Review hints (1, non-blocking)" in created[0][1]
     assert [annotation["path"] for annotation in created[0][2]] == ["a.py", "b.py"]
 

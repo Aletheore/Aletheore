@@ -199,6 +199,18 @@ def _finding_tier(finding: dict) -> str:
     return "INFO"
 
 
+_FINDING_CATEGORIES = (
+    "security", "correctness", "supply-chain", "performance", "portability", "reliability", "other",
+)
+
+
+def _finding_category(finding: dict) -> str:
+    category = finding.get("category")
+    if isinstance(category, str) and category in _FINDING_CATEGORIES[:-1]:
+        return category
+    return "other"
+
+
 def check_static_analysis(
     repo_path: Path,
     run_bearer: bool = False,
@@ -295,6 +307,10 @@ def check_static_analysis(
         "tier_counts": {
             tier: sum(_finding_tier(finding) == tier for finding in findings)
             for tier in ("HIGH", "MEDIUM", "INFO")
+        },
+        "category_counts": {
+            category: sum(_finding_category(finding) == category for finding in findings)
+            for category in _FINDING_CATEGORIES
         },
         "findings": _add_content_fingerprints(findings, repo_path),
     }

@@ -99,6 +99,9 @@ _STATIC_ANALYSIS_FINDING = _obj(
         "hint": _BOOL,
         # Semgrep's declared rule confidence, normalized for output tiering.
         "confidence": _STR,
+        # Semgrep's upstream category taxonomy is preserved when available;
+        # non-Semgrep tools remain unclassified rather than being guessed.
+        "category": _STR,
     },
     required=["tool", "rule_id", "severity", "type", "path", "line", "message"],
 )
@@ -331,9 +334,18 @@ AIR_JSON_SCHEMA: dict = {
                         "tools_run": _ANY_LIST,
                         "tools_skipped": _ANY_LIST,
                         "tier_counts": _obj({"HIGH": _INT, "MEDIUM": _INT, "INFO": _INT}),
+                        "category_counts": _obj({
+                            "security": _INT,
+                            "correctness": _INT,
+                            "supply-chain": _INT,
+                            "performance": _INT,
+                            "portability": _INT,
+                            "reliability": _INT,
+                            "other": _INT,
+                        }),
                         "findings": _arr(_STATIC_ANALYSIS_FINDING),
                     }
-                ), "tier_counts"),
+                ), "tier_counts", "category_counts"),
                 "network_access_audit": _NETWORK_ACCESS_AUDIT,
             },
             required=[

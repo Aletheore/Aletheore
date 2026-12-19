@@ -38,7 +38,7 @@ def test_java_command_rule_is_loaded_and_normalized(tmp_path):
     assert result["checked"] is True
     assert result["findings"][0] == {
         "tool": "semgrep", "rule_id": rule_id, "severity": "major", "type": "vulnerability",
-        "path": "Commands.java", "line": 7, "message": "Review variable command", "hint": True,
+        "path": "Commands.java", "line": 7, "message": "Review variable command", "category": "security", "hint": True,
     }
     assert "--config" in run.call_args.args[0]
 
@@ -145,6 +145,7 @@ def test_check_semgrep_normalizes_a_real_finding_shape(tmp_path):
             "rule_id": "go.lang.security.audit.xss.import-text-template.import-text-template",
             "severity": "major",
             "type": "vulnerability",
+            "category": "security",
             "path": "pkg/queries.go",
             "line": 6,
             "message": "Importing text/template risks XSS.",

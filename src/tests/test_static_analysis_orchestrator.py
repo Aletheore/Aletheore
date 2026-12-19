@@ -66,7 +66,7 @@ def _patch_optional_scanners(monkeypatch, bearer=None, joern=None):
 
 
 def test_check_static_analysis_aggregates_tools_run_and_skipped(tmp_path, monkeypatch):
-    semgrep_finding = {"tool": "semgrep", "rule_id": "r1", "severity": "major", "type": "bug", "path": "a.py", "line": 1, "message": "m"}
+    semgrep_finding = {"tool": "semgrep", "rule_id": "r1", "severity": "major", "type": "bug", "path": "a.py", "line": 1, "message": "m", "category": "security"}
     bandit_finding = {"tool": "bandit", "rule_id": "B602", "severity": "critical", "type": "vulnerability", "path": "b.py", "line": 2, "message": "m"}
     trivy_finding = {"tool": "trivy", "rule_id": "openai-api-key", "severity": "critical", "type": "privacy", "path": "c.env", "line": 1, "message": "m"}
     pmd_finding = {"tool": "pmd", "rule_id": "NullAssignment", "severity": "major", "type": "bug", "path": "d.java", "line": 3, "message": "m"}
@@ -90,6 +90,10 @@ def test_check_static_analysis_aggregates_tools_run_and_skipped(tmp_path, monkey
 
     assert result["checked"] is True
     assert result["tier_counts"] == {"HIGH": 2, "MEDIUM": 2, "INFO": 0}
+    assert result["category_counts"] == {
+        "security": 1, "correctness": 0, "supply-chain": 0, "performance": 0,
+        "portability": 0, "reliability": 0, "other": 3,
+    }
     assert sorted(result["tools_run"]) == ["bandit", "cli_docs", "dependency_lifecycle", "dependency_lockfiles", "duplicate_code", "environment_variables", "gosec", "lock_order", "pmd", "schema_indexes", "semantic_hints", "semgrep", "test_assertions", "trivy", "vendored_code"]
     assert result["tools_skipped"] == [
         {

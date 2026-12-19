@@ -39,14 +39,14 @@ def run(repo: Path, *args: str):
     subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
 
 
-def test_evidence_version_is_0_14_0():
-    # 0.14.0 adds optional CWE tags to normalized static-analysis findings. The minor
-    # bump and schema fingerprint must move together; see docs/AIR-SCHEMA.md.
-    assert EVIDENCE_VERSION == "0.14.0"
+def test_evidence_version_is_0_16_0():
+    # 0.16.0 adds optional category metadata and counts. The minor bump and schema
+    # fingerprint must move together; see docs/AIR-SCHEMA.md.
+    assert EVIDENCE_VERSION == "0.16.0"
 
 
 def test_evidence_from_previous_additive_minors_is_still_readable():
-    # 0.14.0 adds only optional keys, so all supported earlier 0.x minors
+    # 0.16.0 adds only optional keys, so all supported earlier 0.x minors
     # load without a rescan.
     assert is_evidence_version_compatible("0.8.0") is True
     assert is_evidence_version_compatible("0.8.1") is True
@@ -55,9 +55,11 @@ def test_evidence_from_previous_additive_minors_is_still_readable():
     assert is_evidence_version_compatible("0.11.0") is True
     assert is_evidence_version_compatible("0.12.0") is True
     assert is_evidence_version_compatible("0.13.0") is True
+    assert is_evidence_version_compatible("0.14.0") is True
+    assert is_evidence_version_compatible("0.15.0") is True
     # Anything older, or from a later minor, is still refused.
     assert is_evidence_version_compatible("0.7.0") is False
-    assert is_evidence_version_compatible("0.15.0") is False
+    assert is_evidence_version_compatible("0.17.0") is False
 
 
 def test_a_0_8_evidence_file_loads_under_the_current_schema(tmp_path):
@@ -69,6 +71,20 @@ def test_a_0_8_evidence_file_loads_under_the_current_schema(tmp_path):
     path = tmp_path / "air.json"
     path.write_text(json.dumps(evidence), encoding="utf-8")
     assert load_evidence_file(path)["aletheore_version"] == "0.8.1"
+
+
+def test_a_0_15_evidence_without_category_fields_loads_under_0_16(tmp_path):
+    from tests.air_fixtures import minimal_air_evidence
+
+    evidence = minimal_air_evidence()
+    evidence["aletheore_version"] = "0.15.0"
+    path = tmp_path / "air-015.json"
+    path.write_text(json.dumps(evidence), encoding="utf-8")
+
+    loaded = load_evidence_file(path)
+
+    assert loaded["aletheore_version"] == "0.15.0"
+    assert "category_counts" not in loaded["security"]["static_analysis"]
 
 
 def make_repo(tmp_path: Path) -> Path:

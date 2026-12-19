@@ -1290,6 +1290,16 @@ def _static_analysis_finding_tier(finding: dict) -> str:
     return "INFO"
 
 
+_STATIC_ANALYSIS_CATEGORIES = (
+    "security", "correctness", "supply-chain", "performance", "portability", "reliability", "other",
+)
+
+
+def _static_analysis_finding_category(finding: dict) -> str:
+    category = finding.get("category")
+    return category if isinstance(category, str) and category in _STATIC_ANALYSIS_CATEGORIES[:-1] else "other"
+
+
 def _maybe_create_static_analysis_check_run(
     client: httpx.Client,
     token: str,
@@ -1348,6 +1358,11 @@ def _maybe_create_static_analysis_check_run(
     review_hints = [finding for finding in new_findings if finding.get("hint") is True]
     tier_counts = {tier: sum(_static_analysis_finding_tier(f) == tier for f in new_findings)
                    for tier in ("HIGH", "MEDIUM", "INFO")}
+    category_names = _STATIC_ANALYSIS_CATEGORIES
+    category_counts = {
+        category: sum(_static_analysis_finding_category(finding) == category for finding in new_findings)
+        for category in category_names
+    }
     # compute_diff's own tools_skipped filtering already drops the normal,
     # expected case (bearer/joern not opted in, SonarQube not configured) -
     # anything that survives here means a default-on scanner (semgrep/
@@ -1369,6 +1384,10 @@ def _maybe_create_static_analysis_check_run(
         ]
         summary_lines.insert(0, "Tier counts: " + " · ".join(
             f"{tier} {tier_counts[tier]}" for tier in ("HIGH", "MEDIUM", "INFO")
+        ))
+        summary_lines.insert(1, "Categories: " + " · ".join(
+            f"{category} {category_counts[category]}" for category in category_names
+            if category_counts[category]
         ))
         summary = "\n".join(summary_lines)
         if review_hints:

@@ -799,6 +799,41 @@
                 "MEDIUM"
               ]
             },
+            "category_counts": {
+              "type": "object",
+              "properties": {
+                "security": {
+                  "type": "integer"
+                },
+                "correctness": {
+                  "type": "integer"
+                },
+                "supply-chain": {
+                  "type": "integer"
+                },
+                "performance": {
+                  "type": "integer"
+                },
+                "portability": {
+                  "type": "integer"
+                },
+                "reliability": {
+                  "type": "integer"
+                },
+                "other": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "correctness",
+                "other",
+                "performance",
+                "portability",
+                "reliability",
+                "security",
+                "supply-chain"
+              ]
+            },
             "findings": {
               "type": "array",
               "items": {
@@ -844,6 +879,9 @@
                     "type": "boolean"
                   },
                   "confidence": {
+                    "type": "string"
+                  },
+                  "category": {
                     "type": "string"
                   }
                 },

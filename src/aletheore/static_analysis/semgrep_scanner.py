@@ -71,6 +71,9 @@ _CATEGORY_TYPE_MAP = {
     "portability": "bug",
     "compatibility": "bug",
 }
+_CATEGORY_COUNT_BUCKETS = {
+    "security", "correctness", "supply-chain", "performance", "portability", "reliability",
+}
 
 
 def _scaled_timeout(repo_path: Path) -> int:
@@ -523,6 +526,11 @@ def check_semgrep(repo_path: Path, timeout: int | None = None) -> dict:
             "line": (item.get("start") or {}).get("line", 0),
             "message": (extra.get("message") or "").strip(),
         }
+        normalized_category = str(category).strip().lower()
+        if normalized_category:
+            finding["category"] = (
+                normalized_category if normalized_category in _CATEGORY_COUNT_BUCKETS else "other"
+            )
         cwe_ids = _normalize_cwe(metadata.get("cwe"))
         if cwe_ids:
             finding["cwe"] = cwe_ids
