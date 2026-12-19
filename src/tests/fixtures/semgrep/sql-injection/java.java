@@ -4,7 +4,7 @@ statement.executeQuery("SELECT * FROM accounts WHERE name = '" + request.getPara
 statement.executeQuery("SELECT * FROM accounts WHERE name = ?");
 String name = request.getParameter("name");
 String sql = "SELECT * FROM accounts WHERE name = '" + name + "'";
-// ruleid-next-line: sql-injection-java-hint
+// The untyped execute name alone is not enough to establish a JDBC sink.
 statement.execute(sql);
 String headerQuery = "SELECT * FROM accounts WHERE name = '" + request.getHeader("X-Account") + "'";
 // ruleid-next-line: sql-injection-java-hint

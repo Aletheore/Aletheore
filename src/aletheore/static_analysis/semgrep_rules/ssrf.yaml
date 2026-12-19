@@ -45,7 +45,12 @@ rules:
       - pattern-either:
           - pattern: fetch($URL, ...)
           - pattern: axios.$METHOD($URL, ...)
-          - pattern: $HTTP.get($URL, ...)
+          - pattern: http.get($URL, ...)
+          - pattern: https.get($URL, ...)
+          - pattern: http.request($URL, ...)
+          - pattern: https.request($URL, ...)
+          - pattern: got($URL, ...)
+          - pattern: got.$METHOD($URL, ...)
 
   - id: ssrf-typescript-hint
     languages: [typescript]
@@ -68,7 +73,12 @@ rules:
       - pattern-either:
           - pattern: fetch($URL, ...)
           - pattern: axios.$METHOD($URL, ...)
-          - pattern: $HTTP.get($URL, ...)
+          - pattern: http.get($URL, ...)
+          - pattern: https.get($URL, ...)
+          - pattern: http.request($URL, ...)
+          - pattern: https.request($URL, ...)
+          - pattern: got($URL, ...)
+          - pattern: got.$METHOD($URL, ...)
 
   - id: ssrf-go-hint
     languages: [go]

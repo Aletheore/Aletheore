@@ -201,7 +201,22 @@ rules:
           - pattern: $REQ.getQueryString()
     pattern-sinks:
       - pattern-either:
-          - pattern: $STMT.execute($SQL)
+          - patterns:
+              - pattern: $STMT.execute($SQL)
+              - pattern-inside: |
+                  $RET $FUNC(...) {
+                    ...
+                    Statement $STMT = ...;
+                    ...
+                  }
+          - patterns:
+              - pattern: $STMT.execute($SQL)
+              - pattern-inside: |
+                  $RET $FUNC(...) {
+                    ...
+                    java.sql.Statement $STMT = ...;
+                    ...
+                  }
           - pattern: $STMT.executeQuery($SQL)
           - pattern: $STMT.executeUpdate($SQL)
           - pattern: $CONN.prepareStatement($SQL)

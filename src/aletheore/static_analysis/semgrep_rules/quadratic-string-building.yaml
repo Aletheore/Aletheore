@@ -64,6 +64,12 @@ rules:
     patterns:
       - pattern: $TEXT += $PART
       - pattern-inside: |
-          for (...) {
+          void $METHOD(...) {
+            ...
+            String $TEXT = ...;
+            ...
+            for (...) {
+              ...
+            }
             ...
           }

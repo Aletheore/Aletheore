@@ -120,6 +120,17 @@ rules:
           $RET $FUNC(..., int depth, ...) { ... }
       - pattern-not-inside: |
           $RET $FUNC(..., int maxDepth, ...) { ... }
+      # Ignore thin overloads that only delegate to another overload. These
+      # are not recursive algorithms, but the name-only pattern above sees
+      # both declarations as self-calls.
+      - pattern-not-inside: |
+          $RET $FUNC(...) {
+            return $FUNC(...);
+          }
+      - pattern-not-inside: |
+          $RET $FUNC(...) {
+            $FUNC(...);
+          }
   - id: kotlin-unbounded-recursion
     languages: [kotlin]
     severity: INFO

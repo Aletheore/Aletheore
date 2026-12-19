@@ -44,7 +44,15 @@ rules:
       - pattern-either:
           - pattern: $RES.setHeader($KEY, $VALUE)
           - pattern: $RES.append($KEY, $VALUE)
-          - pattern: $LOGGER.$METHOD($VALUE, ...)
+          - pattern: $LOGGER.error($VALUE, ...)
+          - pattern: $LOGGER.warn($VALUE, ...)
+          - pattern: $LOGGER.info($VALUE, ...)
+          - pattern: $LOGGER.debug($VALUE, ...)
+          - pattern: $LOGGER.log($VALUE, ...)
+          - pattern: $LOGGER.trace($VALUE, ...)
+          - pattern: $LOGGER.fatal($VALUE, ...)
+          - pattern: $LOGGER.critical($VALUE, ...)
+          - pattern: $LOGGER.exception($VALUE, ...)
           - pattern: console.$METHOD($VALUE, ...)
 
   - id: header-log-injection-typescript-hint
@@ -68,7 +76,15 @@ rules:
       - pattern-either:
           - pattern: $RES.setHeader($KEY, $VALUE)
           - pattern: $RES.append($KEY, $VALUE)
-          - pattern: $LOGGER.$METHOD($VALUE, ...)
+          - pattern: $LOGGER.error($VALUE, ...)
+          - pattern: $LOGGER.warn($VALUE, ...)
+          - pattern: $LOGGER.info($VALUE, ...)
+          - pattern: $LOGGER.debug($VALUE, ...)
+          - pattern: $LOGGER.log($VALUE, ...)
+          - pattern: $LOGGER.trace($VALUE, ...)
+          - pattern: $LOGGER.fatal($VALUE, ...)
+          - pattern: $LOGGER.critical($VALUE, ...)
+          - pattern: $LOGGER.exception($VALUE, ...)
           - pattern: console.$METHOD($VALUE, ...)
 
   - id: header-log-injection-go-hint
@@ -135,7 +151,15 @@ rules:
       - pattern-either:
           - pattern: $RES.setHeader($KEY, $VALUE)
           - pattern: $RES.addHeader($KEY, $VALUE)
-          - pattern: $LOGGER.$METHOD($VALUE, ...)
+          - pattern: $LOGGER.error($VALUE, ...)
+          - pattern: $LOGGER.warn($VALUE, ...)
+          - pattern: $LOGGER.info($VALUE, ...)
+          - pattern: $LOGGER.debug($VALUE, ...)
+          - pattern: $LOGGER.trace($VALUE, ...)
+          - pattern: $LOGGER.fatal($VALUE, ...)
+          - pattern: $LOGGER.log($VALUE, ...)
+          - pattern: System.out.println($VALUE)
+          - pattern: System.err.println($VALUE)
 
   - id: header-log-injection-kotlin-hint
     languages: [kotlin]

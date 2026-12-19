@@ -29,7 +29,7 @@ explicit calibration concern.
 | Finding | Branch evidence | Remaining work |
 | --- | --- | --- |
 | CWE/reporting gaps | Added canonical CWE metadata for hidden agent-instruction content; reclassified the security-adjacent TODO detector as correctness. A catalog test now requires canonical CWE IDs for all concrete security rules. `python-global-home-write` is the only documented exception because it flags a broad review condition without establishing a specific CWE. | Keep tags evidence-based; add a taxonomy mapping only when a rule proves the mapped weakness. |
-| Non-security rules dilute the security count | 210 of 409 rules are security; the rest are useful correctness, performance, supply-chain, portability and reliability checks. | Report category counts separately in scanner output and release notes; don't market the full catalog as security rules. |
+| Non-security rules dilute the security count | 209 of 409 rules are security; the rest are useful correctness, performance, supply-chain, portability and reliability checks. | Report category counts separately in scanner output and release notes; don't market the full catalog as security rules. |
 | Uneven language depth / cloned hints | The fixture matrix is checked against the live parser-supported languages: C, C++, C#, Go, Java, JavaScript, Kotlin, PHP, Python, Ruby, Rust, Swift and TypeScript. Several sink classes now have explicit safe controls, including JavaScript/TypeScript XSS, XML parser settings, and C/C++ unsafe-memory patterns. | Keep positive and safe fixtures per applicable language; expand language-specific sources, sinks, sanitizers and framework idioms before promoting hint confidence. |
 | Safe behavior and false positives are under-tested | The fixture list currently has 1,194 rule/fixture rows; 364 rows explicitly mark safe controls across 192 rules. The audited-class test requires controls by fixture language for selected injection, memory-safety, request, header, session, token and weak-crypto families. | Add explicit safe controls for the remaining security rules and build a held-out, manually reviewed real-repository sample. Fixture success is not a precision score. |
 | Missing vulnerability names | Current fixtures and rules include NoSQL, LDAP, XPath, JNDI, browser XSS sinks, XML external-entity settings, C buffer/format-string/unsafe-copy/use-after-free cases, ReDoS, TOCTOU, CSP/session/clickjacking and SAML checks. | Audit source/sink semantics and framework coverage; names in a catalog do not establish comprehensive detection. |
@@ -51,3 +51,16 @@ precision. No hit-rate claim is made here.
 Do not download or execute third-party benchmark applications in normal test
 runs. Keep corpus acquisition and scoring opt-in, pin revisions and licenses,
 and score fixed/vulnerable pairs against held-out labels.
+
+## Public-project precision work in progress
+
+A fixed public Spark Java snapshot (`perwendel/spark` at
+`030e9d00125cbd1ad759668f85488aba1019c668`) was scanned with the full 409-rule
+catalog. Review and rule refinements reduced its observed findings from 71 to
+28, then to 22. The latest change requires the Java quadratic-string-building
+hint to apply to a declared `String` accumulator in a method containing a loop;
+this removed six numeric-counter false positives while preserving the positive
+string fixture. The full deterministic Semgrep fixture test passes (8 tests).
+This is one fixed project snapshot and the remaining findings still need
+individual manual review; it is not a precision estimate. The larger
+held-out, manually reviewed sample remains incomplete.
