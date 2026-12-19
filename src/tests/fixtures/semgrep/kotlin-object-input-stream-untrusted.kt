@@ -67,6 +67,58 @@ fun filterRemoved(request: HttpServletRequest): Any {
     return input.readObject()
 }
 
+fun valUse(request: HttpServletRequest, filter: ObjectInputFilter): Any {
+    val input = ObjectInputStream(request.inputStream)
+    // ruleid: kotlin-object-input-stream-untrusted
+    return input.use {
+        it.readObject()
+    }
+}
+
+fun valUseFiltered(request: HttpServletRequest, filter: ObjectInputFilter): Any {
+    val input = ObjectInputStream(request.inputStream)
+    // ok: kotlin-object-input-stream-untrusted
+    return input.use {
+        it.setObjectInputFilter(filter)
+        it.readObject()
+    }
+}
+
+fun nullFilterInUse(request: HttpServletRequest, filter: ObjectInputFilter): Any {
+    // ruleid: kotlin-object-input-stream-untrusted
+    return ObjectInputStream(request.inputStream).use {
+        it.setObjectInputFilter(null)
+        it.readObject()
+    }
+}
+
+fun nullFilterPropertyInUse(request: HttpServletRequest, filter: ObjectInputFilter): Any {
+    // ruleid: kotlin-object-input-stream-untrusted
+    return ObjectInputStream(request.inputStream).use {
+        it.objectInputFilter = null
+        it.readObject()
+    }
+}
+
+fun filterAfterRead(request: HttpServletRequest, filter: ObjectInputFilter): Any {
+    // ruleid: kotlin-object-input-stream-untrusted
+    return ObjectInputStream(request.inputStream).use {
+        val value = it.readObject()
+        it.setObjectInputFilter(filter)
+        value
+    }
+}
+
+suspend fun ktorRenamed(ctx: ApplicationCall): Any {
+    // ruleid: kotlin-object-input-stream-untrusted
+    return ObjectInputStream(ctx.receiveStream()).readObject()
+}
+
+suspend fun ApplicationCall.ktorImplicit(): Any {
+    // ruleid: kotlin-object-input-stream-untrusted
+    return ObjectInputStream(receiveStream()).readObject()
+}
+
 fun localFile(): Any {
     // ok: kotlin-object-input-stream-untrusted
     return ObjectInputStream(FileInputStream("config.ser")).readObject()

@@ -19,9 +19,13 @@ rules:
     pattern-sources:
       - pattern-either:
           # Ktor
-          - pattern: call.receiveStream()
-          - pattern: call.receiveChannel()
-          - pattern: call.receive<ByteArray>()
+          # Any receiver name, or the implicit ApplicationCall receiver.
+          - pattern: $CALL.receiveStream()
+          - pattern: receiveStream()
+          - pattern: $CALL.receiveChannel()
+          - pattern: receiveChannel()
+          - pattern: $CALL.receive<ByteArray>()
+          - pattern: receive<ByteArray>()
           # Spring and the servlet API
           - pattern: "($REQ : HttpServletRequest).inputStream"
           - pattern: "($REQ : HttpServletRequest).getInputStream()"
@@ -59,18 +63,52 @@ rules:
               - pattern: ObjectInputStream($STREAM).readObject()
               - pattern: ObjectInputStream($STREAM).readUnshared()
           - focus-metavariable: $STREAM
-      # ObjectInputStream(...).use { it.readObject() }, unless the block sets a filter.
+      # ObjectInputStream(...).use { it.readObject() }, unless a filter is set before the read.
       - patterns:
           - pattern-either:
               - pattern: ObjectInputStream($STREAM).use { it.readObject() }
               - pattern: ObjectInputStream($STREAM).use { ...; it.readObject(); ... }
               - pattern: ObjectInputStream($STREAM).use { $IN -> $IN.readObject() }
               - pattern: ObjectInputStream($STREAM).use { $IN -> ...; $IN.readObject(); ... }
-          - pattern-not: ObjectInputStream($STREAM).use { ...; it.setObjectInputFilter($F); ... }
-          - pattern-not: ObjectInputStream($STREAM).use { ...; it.objectInputFilter = $F; ... }
-          - pattern-not: ObjectInputStream($STREAM).use { $IN -> ...; $IN.setObjectInputFilter($F); ... }
-          - pattern-not: ObjectInputStream($STREAM).use { $IN -> ...; $IN.objectInputFilter = $F; ... }
+          - pattern-not: ObjectInputStream($STREAM).use { ...; it.setObjectInputFilter($F); ...; it.readObject(); ... }
+          - pattern-not: ObjectInputStream($STREAM).use { ...; it.objectInputFilter = $F; ...; it.readObject(); ... }
+          - pattern-not: ObjectInputStream($STREAM).use { $IN -> ...; $IN.setObjectInputFilter($F); ...; $IN.readObject(); ... }
+          - pattern-not: ObjectInputStream($STREAM).use { $IN -> ...; $IN.objectInputFilter = $F; ...; $IN.readObject(); ... }
           - focus-metavariable: $STREAM
+      # The same, with the filter set to null before the read, which removes it.
+      - patterns:
+          - pattern-either:
+              - pattern: ObjectInputStream($STREAM).use { ...; it.setObjectInputFilter(null); ...; it.readObject(); ... }
+              - pattern: ObjectInputStream($STREAM).use { ...; it.objectInputFilter = null; ...; it.readObject(); ... }
+              - pattern: ObjectInputStream($STREAM).use { $IN -> ...; $IN.setObjectInputFilter(null); ...; $IN.readObject(); ... }
+              - pattern: ObjectInputStream($STREAM).use { $IN -> ...; $IN.objectInputFilter = null; ...; $IN.readObject(); ... }
+          - focus-metavariable: $STREAM
+      # A stream held in a `val` and read through `.use { }`.
+      - patterns:
+          - pattern-either:
+              - pattern: $OIS.use { it.readObject() }
+              - pattern: $OIS.use { ...; it.readObject(); ... }
+              - pattern: $OIS.use { $IN -> $IN.readObject() }
+              - pattern: $OIS.use { $IN -> ...; $IN.readObject(); ... }
+          - pattern-not: $OIS.use { ...; it.setObjectInputFilter($F); ...; it.readObject(); ... }
+          - pattern-not: $OIS.use { ...; it.objectInputFilter = $F; ...; it.readObject(); ... }
+          - pattern-not: $OIS.use { $IN -> ...; $IN.setObjectInputFilter($F); ...; $IN.readObject(); ... }
+          - pattern-not: $OIS.use { $IN -> ...; $IN.objectInputFilter = $F; ...; $IN.readObject(); ... }
+          - pattern-inside: |
+              val $OIS = ObjectInputStream(...)
+              ...
+          - focus-metavariable: $OIS
+      # The same, with the filter set to null before the read, which removes it.
+      - patterns:
+          - pattern-either:
+              - pattern: $OIS.use { ...; it.setObjectInputFilter(null); ...; it.readObject(); ... }
+              - pattern: $OIS.use { ...; it.objectInputFilter = null; ...; it.readObject(); ... }
+              - pattern: $OIS.use { $IN -> ...; $IN.setObjectInputFilter(null); ...; $IN.readObject(); ... }
+              - pattern: $OIS.use { $IN -> ...; $IN.objectInputFilter = null; ...; $IN.readObject(); ... }
+          - pattern-inside: |
+              val $OIS = ObjectInputStream(...)
+              ...
+          - focus-metavariable: $OIS
     paths:
       exclude:
         - "**/*Test.kt"
