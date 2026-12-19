@@ -135,7 +135,7 @@ profile rather than treating it as current coverage.
 
 ## Current full catalog scan — PR #1942 head `7901095f`
 
-The 419-rule catalog at commit `7901095f` scanned the same 2,740 Java files
+The 419-rule catalog at commit `7901095f` (before the SQL cookie-source follow-up) scanned the same 2,740 Java files
 with Semgrep 1.177.0. Semgrep selected 75 applicable rules (39 Java-specific,
 36 multi-language), produced 2,179 findings, parsed approximately 100% of
 lines, and reported zero scan errors, ordinary rule timeouts, or taint fixpoint
@@ -176,20 +176,24 @@ remains a review hint; the focused profile describes its remaining constant-
 branch and context limitations. These are development results on the same
 inspected planted corpus, not held-out precision evidence or promotion proof.
 
-## Focused Java taint follow-ups — PR #1942 head `14e721d4`
+## Focused Java taint profiles
 
-After the full-catalog run, fixture-backed Java source/sink models were added
-for servlet and JDBC APIs. Semgrep 1.177.0 scanned the same 2,740 Java files
-with each focused rule file; both profiles parsed approximately 100% of lines
-and reported zero scan errors and zero taint fixpoint timeouts.
+Fixture-backed Java source/sink profiles cover servlet and JDBC APIs. The SQL
+profile reflects rule revision `b406dc14`; the path profile reflects
+`14e721d4`. Semgrep 1.177.0 scanned the same 2,740 Java files with each
+focused rule file; both profiles parsed approximately 100% of lines and
+reported zero scan errors and zero taint fixpoint timeouts.
 
 | Focused rule | Findings | Eligible labeled cases | TP | FP | FN | TN | Precision | Recall |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| SQL injection (CWE-89) | 237 | 504 | 148 | 89 | 124 | 143 | 62.4% | 54.4% |
+| SQL injection (CWE-89) | 263 | 504 | 165 | 98 | 107 | 134 | 62.7% | 60.7% |
 | Path traversal (CWE-22) | 93 | 268 | 49 | 44 | 84 | 91 | 52.7% | 36.8% |
 
-The SQL rule covers `getHeaders`, parameter maps/arrays, overloaded JDBC
-`prepareStatement`/`prepareCall`, and typed Spring `JdbcTemplate` query,
+The focused SQL profile tests the cookie-source change made after the full
+catalog scan above. The SQL rule covers `getHeaders`, servlet cookie values read
+inside typed cookie loops, parameter maps/arrays, overloaded JDBC
+`prepareStatement`/`prepareCall`,
+and typed Spring `JdbcTemplate` query,
 batch, update, and execute sinks. Safe bound-value controls stay quiet; a
 regression control keeps untyped `MessageDigest.update` out of the SQL sink.
 The rule deliberately avoids a global SQL escaping sanitizer because safety
@@ -206,9 +210,9 @@ benchmark cases use a request value behind a compile-time constant branch; the
 bounded flow analysis does not prove that branch, contributing false positives.
 The precision remains hint-level and should not be generalized beyond this corpus.
 
-Rule-file SHA-256 values: SQL `6fa996cd1eb04fc003a378c24e183d983f95f5f2c15c1e4728f989509dcbe6c3`,
+Rule-file SHA-256 values: SQL `fc05b44d94b6149e07d54fa7bc02a51cebd43c398232ce8b042bc3014431a09a`,
 path `d99161f771b3f07916506a81094f7649e440d9c38617d25671a6ac0a91f2c52d`.
-Scan JSON SHA-256 values: SQL `de062304a0f71da7075d2fc0548ccfdee63fdd6871559dd33657f66b28494b08`,
+Scan JSON SHA-256 values: SQL `557d0b19179d04a2b43f564dc766f1d8ba70cf14ce2fb6b244828d7e08e59181`,
 path `31fea5ccf2ef5c43240699edbbb43c68958a1c6469554d723c230204de2f9e18`.
 These focused runs are development evidence on the already inspected planted
 corpus, are not held out, and do not promote the rules out of INFO hint status.
