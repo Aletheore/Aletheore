@@ -89,12 +89,25 @@ class TypeFacts:
 
 
 @dataclass(frozen=True)
+class TestFact:
+    __test__ = False                       # not a pytest class
+    test_file: str
+    test_name: str
+    line: int
+    target_file: str | None
+    target_name: str | None
+    route: str | None                      # `PUT /api/user` when the test calls a route by its literal path
+    expectation: str                       # the test's name in words, then the statuses and exceptions it asserts
+
+
+@dataclass(frozen=True)
 class FileFacts:
     file: str
     language: str
     functions: tuple[FunctionFacts, ...]
     partial: bool = False
     types: tuple[TypeFacts, ...] = ()
+    tests: tuple[TestFact, ...] = ()
 
 
 def file_to_dict(f: FileFacts) -> dict:
@@ -119,4 +132,5 @@ def file_from_dict(d: dict) -> FileFacts:
         )
         for t in d.get("types", ())
     )
-    return FileFacts(d["file"], d["language"], tuple(fns), bool(d["partial"]), types)
+    tests = tuple(TestFact(**t) for t in d.get("tests", ()))
+    return FileFacts(d["file"], d["language"], tuple(fns), bool(d["partial"]), types, tests)

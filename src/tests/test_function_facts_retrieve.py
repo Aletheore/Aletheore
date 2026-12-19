@@ -115,5 +115,13 @@ def test_render_uses_no_third_party_engine_names(tmp_path: Path):
     assert not re.search(r"bearer|semgrep|trivy|bandit|codeql|gitleaks|osv", pack, re.I)
 
 
+def test_clause_guards_render_without_if():
+    from aletheore.function_facts.model import Guard
+
+    fn = FunctionFacts("a.ts", "h", 1, 5, "function h()", guards=(Guard(2, "catch (error)", "next(error);", 3), Guard(4, "x == 0", "return 1", 4)))
+    text = render_function(fn)
+    assert "L2 catch (error) -> next(error);" in text and "L4 if x == 0 -> return 1" in text
+
+
 def test_empty_index_says_so(tmp_path: Path):
     assert "not indexed yet" in render_pack("anything", tmp_path)

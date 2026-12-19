@@ -8,7 +8,7 @@ import os
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from . import constants, resolve, store
+from . import assertions, constants, resolve, store
 from .build import MAX_FILE_BYTES, _skip
 from .datamodel import extract_types
 from .engine import extract_file, parse
@@ -120,7 +120,7 @@ def _refresh(repo: Path, graph) -> ScanStats:
         else:
             files.append(facts)
             stats.parsed += 1
-    files = resolve.attach_callees(files, graph)
+    files = assertions.attach_tests(resolve.attach_callees(files, graph), sources)
     table = constants.build_constant_table(repo, files, sources)
     files = constants.attach_constant_cards(constants.apply_to_facts(files, table), table)
     store.save(repo, files, shas)

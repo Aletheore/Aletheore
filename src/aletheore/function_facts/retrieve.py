@@ -199,3 +199,13 @@ def rank_types(question: str, repo: Path, k: int = 4, min_score: float = 0.0) ->
             scored.append((score, t))
     scored.sort(key=lambda x: (-x[0], x[1].file, x[1].start_line))
     return [t for score, t in scored[:k] if score >= min_score]
+
+
+def tests_for(fn: FunctionFacts, repo: Path, limit: int = 5) -> list:
+    """Test facts whose target is `fn`, or that call the route `fn` is registered at."""
+    out = []
+    for f in store.load(repo):
+        for t in f.tests:
+            if t.target_file == fn.file and t.target_name == fn.qualified_name:
+                out.append(t)
+    return out[:limit]

@@ -17,6 +17,14 @@ def _call(c) -> str:
     return text
 
 
+_CLAUSE = re.compile(r"^(catch|except|rescue|when|match)\b")
+
+
+def _guard_head(condition: str) -> str:
+    """`if <condition>` for a branch; a catch, except, rescue, when or match clause already reads as one."""
+    return condition if _CLAUSE.match(condition) else f"if {condition}"
+
+
 def render_function(f: FunctionFacts, budget_chars: int = 2000) -> str:
     omitted = dict(f.omitted)
     lines = [f"{f.qualified_name}  ({f.file}:{f.start_line}-{f.end_line})", f"  {f.signature}"]
@@ -24,7 +32,7 @@ def render_function(f: FunctionFacts, budget_chars: int = 2000) -> str:
     if f.docstring:
         lines.append(f"  doc: {f.docstring}")
     sections = (
-        ("guards", [f"L{g.line} if {g.condition} -> {g.action}" for g in f.guards]),
+        ("guards", [f"L{g.line} {_guard_head(g.condition)} -> {g.action}" for g in f.guards]),
         ("calls", [_call(c) for c in f.calls]),
         ("returns", [f"L{r.line} {r.text}" + (f" [status {r.status}]" if r.status else "") for r in f.returns]),
         ("raises", [f"L{r.line} {r.exc_type}" + (f" [status {r.status}]" if r.status else "") + (f" {r.message!r}" if r.message else "") for r in f.raises]),
@@ -119,6 +127,11 @@ def render_pack(question: str, repo, budget_tokens: int = 5000) -> str:
                 refs = retrieve.referenced_functions(cand.function, repo)
                 if refs:
                     add("  handed on without a call here (dependencies, middleware, callbacks):\n" + "\n".join(f"    {_with_outcomes(x)}" for x in refs))
+            if i == 0 and kind in ("behavior", "route", "cross", "data", "impact"):
+                tests = retrieve.tests_for(cand.function, repo)
+                if tests:
+                    add("  tests that call it:\n" + "\n".join(
+                        f"    {t.test_name} ({t.test_file}:{t.line}): " + (f"{t.route} " if t.route else "") + t.expectation[:160] for t in tests))
             if i == 0 and kind == "impact":
                 callers = retrieve.callers_of(cand.function, repo)
                 if callers:
