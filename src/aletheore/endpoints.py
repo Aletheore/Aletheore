@@ -1264,7 +1264,11 @@ def _endpoint_comment(source: bytes, node: Node) -> str | None:
     before = source[:node.start_byte].decode("utf-8", errors="replace")
     close = before.rfind("*/")
     opening = before.rfind("/**", 0, close) if close >= 0 else -1
-    if opening < 0 or before[close + 2:].strip():
+    if opening < 0:
+        return None
+    between = before[close + 2:]
+    between = re.sub(r"(?m)^\s*@[$\w.]+(?:\s*\(.*\))?\s*$", "", between)
+    if between.strip():
         return None
     body = before[opening + 3:close]
     lines = [re.sub(r"^\s*\* ?", "", line).rstrip() for line in body.splitlines()]
@@ -6500,6 +6504,25 @@ def _extract_nestjs_routes(root: Node, source: bytes, rel_path: str, global_pref
             if member.type == "method_definition":
                 name_node = member.child_by_field_name("name")
                 handler = source[name_node.start_byte : name_node.end_byte].decode(errors="replace") if name_node is not None else "unknown"
+                route_metadata = _endpoint_handler_metadata(member, source)
+                guards, middleware, status_codes = [], [], []
+                for scope_decorators in (pending, [child for child in cls.children if child.type == "decorator"]):
+                    for scope_decorator in scope_decorators:
+                        info = _nest_decorator(scope_decorator, source)
+                        if info is None:
+                            continue
+                        args_text = source[info[1].start_byte:info[1].end_byte].decode(errors="replace") if info[1] is not None else ""
+                        if info[0] in {"UseGuards", "UseInterceptors", "UsePipes"}:
+                            middleware.append(info[0] + (args_text if args_text else ""))
+                        if info[0] == "UseGuards":
+                            guards.append(args_text or "UseGuards")
+                        if info[0] == "HttpCode" and info[1] is not None:
+                            status = next((arg for arg in info[1].named_children if arg.type == "number"), None)
+                            if status is not None:
+                                status_codes.append(int(source[status.start_byte:status.end_byte].decode(errors="replace")))
+                route_metadata["middleware"] = list(dict.fromkeys(middleware))
+                route_metadata["auth"] = {"evidence": list(dict.fromkeys(guards)), "source": "NestJS guard decorator"} if guards else None
+                route_metadata["status_codes"] = sorted(set(status_codes))
                 for dec in pending:
                     info = _nest_decorator(dec, source)
                     if info is None or info[0] not in _NEST_VERBS:
@@ -6512,6 +6535,7 @@ def _extract_nestjs_routes(root: Node, source: bytes, rel_path: str, global_pref
                             entries.append({
                                 "method": _NEST_VERBS[info[0]], "path": "/" + "/".join(parts), "framework": "nestjs",
                                 "file": rel_path, "line": dec.start_point[0] + 1, "handler": handler,
+                                **route_metadata,
                                 "unresolved": unresolved,
                                 "note": note or ("route path is not a string literal" if unresolved else (
                                     "composed with app.setGlobalPrefix()" if global_prefix else None)),
