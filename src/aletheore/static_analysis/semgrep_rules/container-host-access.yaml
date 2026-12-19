@@ -21,9 +21,17 @@ rules:
         - "**/compose*.yaml"
         - "**/k8s/*.yml"
         - "**/k8s/*.yaml"
+        - "**/k8s/**/*.yml"
+        - "**/k8s/**/*.yaml"
         - "**/kubernetes/*.yml"
         - "**/kubernetes/*.yaml"
+        - "**/kubernetes/**/*.yml"
+        - "**/kubernetes/**/*.yaml"
         - "**/manifests/*.yml"
         - "**/manifests/*.yaml"
+        - "**/manifests/**/*.yml"
+        - "**/manifests/**/*.yaml"
+        - "**/charts/**/templates/**/*.yml"
+        - "**/charts/**/templates/**/*.yaml"
     pattern-regex: >-
       (?im)^\s*(?:privileged\s*:\s*true|hostNetwork\s*:\s*true|hostPID\s*:\s*true|hostIPC\s*:\s*true|hostPath\s*:)

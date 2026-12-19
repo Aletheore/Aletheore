@@ -1,8 +1,11 @@
+# ruleid: kubernetes-container-missing-resource-limits ruleid: kubernetes-container-missing-health-probe
 apiVersion: apps/v1
 kind: Deployment
 spec:
   template:
     spec:
+      # ruleid-next-line: container-host-access-enabled
+      hostNetwork: true
       containers:
         - name: app
           securityContext:
