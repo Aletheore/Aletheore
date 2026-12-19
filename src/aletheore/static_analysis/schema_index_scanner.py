@@ -29,7 +29,7 @@ _CREATE_TABLE_START = re.compile(rf"\bCREATE\s+(?:(?:TEMP|TEMPORARY|UNLOGGED)\s+
 _CREATE_INDEX = re.compile(
     rf"\bCREATE\s+(?:(?:UNIQUE|FULLTEXT|SPATIAL)\s+)?(?:(?:CLUSTERED|NONCLUSTERED)\s+)?"
     rf"INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?{_QUALIFIED_IDENT}\s+ON\s+({_QUALIFIED_IDENT})"
-    rf"(?:\s+USING\s+{_IDENT})?\s*\(([^)]*)\)(?:\s+WHERE\s+([\s\S]*?))?(?=;|$)",
+    rf"(?:\s+USING\s+{_IDENT})?\s*\(",
     re.I | re.S,
 )
 _ALTER_TABLE = re.compile(rf"\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?({_QUALIFIED_IDENT})\s+([\s\S]*?)(?=;|$)", re.I)
@@ -40,6 +40,18 @@ _PREDICATE = re.compile(r"\bWHERE\b([\s\S]*?)(?=\b(?:GROUP\s+BY|ORDER\s+BY|LIMIT
 _ORDER_BY = re.compile(r"\bORDER\s+BY\s+([^;\n]*)", re.I)
 _COLUMN = re.compile(
     rf"(?<!\w)(?:(?P<qual>{_QUALIFIED_IDENT})\s*\.\s*)?(?P<col>{_IDENT})\s*"
+    r"(?P<op>=|<>|!=|>=|<=|>|<|\bILIKE\b|\bLIKE\b|\bSIMILAR\s+TO\b|"
+    r"\bBETWEEN\b|\bIN\s*\(|\bIS\b)",
+    re.I,
+)
+_FUNCTION_INDEX_EXPRESSION = re.compile(
+    rf"(?P<function>{_QUALIFIED_IDENT})\s*\(\s*"
+    rf"(?:(?P<qual>{_IDENT})\s*\.\s*)?(?P<column>{_IDENT})\s*\)",
+    re.I,
+)
+_FUNCTION_PREDICATE = re.compile(
+    rf"(?P<function>{_QUALIFIED_IDENT})\s*\(\s*"
+    rf"(?:(?P<qual>{_IDENT})\s*\.\s*)?(?P<column>{_IDENT})\s*\)\s*"
     r"(?P<op>=|<>|!=|>=|<=|>|<|\bILIKE\b|\bLIKE\b|\bSIMILAR\s+TO\b|"
     r"\bBETWEEN\b|\bIN\s*\(|\bIS\b)",
     re.I,
@@ -72,6 +84,23 @@ def _identifier(value: str) -> str:
     elif value.startswith("[") and value.endswith("]"):
         value = value[1:-1].replace("]]", "]")
     return value.lower()
+
+
+def _function_index_key(function: str, column: str) -> str:
+    return f"@expr:{_identifier(function)}({_identifier(column)})"
+
+
+def _index_key(value: str) -> str:
+    """Normalize a simple column or one-argument function index key."""
+    value = re.sub(r"\s+(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?\s*$", "", value.strip(), flags=re.I)
+    if re.fullmatch(_IDENT, value):
+        return _identifier(value)
+    expression = _FUNCTION_INDEX_EXPRESSION.fullmatch(value)
+    if expression:
+        return _function_index_key(expression.group("function"), expression.group("column"))
+    # Preserve complex syntax as an opaque key. It cannot accidentally match
+    # a simple column or a different expression in the bounded query parser.
+    return "@expr:" + re.sub(r"\s+", "", value).lower()
 
 
 def _mask_sql_comments(text: str) -> str:
@@ -179,6 +208,31 @@ def _split_table_elements(body: str) -> list[str]:
     return elements
 
 
+def _matching_parenthesis(text: str, opening: int) -> int | None:
+    """Find a closing parenthesis while ignoring quoted strings and identifiers."""
+    depth = 0
+    quote: str | None = None
+    index = opening
+    while index < len(text):
+        char = text[index]
+        if quote:
+            if char == quote:
+                if index + 1 < len(text) and text[index + 1] == quote:
+                    index += 2
+                    continue
+                quote = None
+        elif char in {"'", '"', "`", "["}:
+            quote = "]" if char == "[" else char
+        elif char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth == 0:
+                return index
+        index += 1
+    return None
+
+
 _IndexDefinition = tuple[tuple[str, ...], str | None]
 
 
@@ -228,14 +282,23 @@ def _index_catalog(repo: Path, sql_files: list[Path]) -> dict[str, list[_IndexDe
             table = _identifier(match.group(1))
             if table not in catalog:
                 continue
+            closing = _matching_parenthesis(text, match.end() - 1)
+            if closing is None:
+                continue
             columns = tuple(
-                _identifier(part.split()[0])
-                for part in match.group(2).split(",")
-                if part.strip() and not part.strip().startswith("(")
+                _index_key(part)
+                for part in _split_table_elements(text[match.end():closing])
+                if part.strip()
             )
             if columns:
-                predicate = match.group(3)
-                catalog[table].append((columns, predicate.strip() if predicate else None))
+                suffix = text[closing + 1:]
+                predicate_match = re.match(
+                    r"\s*(?:INCLUDE\s*\([^)]*\)\s*)?WHERE\s+([\s\S]*?)(?=;|$)",
+                    suffix,
+                    re.I,
+                )
+                predicate = predicate_match.group(1).strip() if predicate_match else None
+                catalog[table].append((columns, predicate))
         for match in _ALTER_TABLE.finditer(text):
             table = _identifier(match.group(1))
             if table not in catalog:
@@ -310,6 +373,7 @@ def _partial_index_applies(
 def _index_covers_column(
     definition: _IndexDefinition,
     column: str,
+    expression_key: str | None,
     equalities: set[str],
     query_conditions: list[str],
     aliases: dict[str, str],
@@ -317,9 +381,10 @@ def _index_covers_column(
     query_alias: str | None,
 ) -> bool:
     columns, predicate = definition
-    if column not in columns:
+    key = expression_key if expression_key is not None else column
+    if key not in columns:
         return False
-    if not all(prefix in equalities for prefix in columns[:columns.index(column)]):
+    if not all(prefix in equalities for prefix in columns[:columns.index(key)]):
         return False
     return _partial_index_applies(predicate, query_conditions, aliases, table, query_alias)
 
@@ -475,7 +540,7 @@ def _python_orm_findings(
             line = text.count("\n", 0, match.start()) + 1
             for column in sorted(candidates):
                 if any(
-                    _index_covers_column(index, column, equalities, [], {}, table, None)
+                    _index_covers_column(index, column, None, equalities, [], {}, table, None)
                     for index in table_indexes
                 ):
                     continue
@@ -565,33 +630,41 @@ def check_schema_indexes(repo_path: Path) -> dict:
                       if joined.group(2):
                           aliases[_identifier(joined.group(2))] = joined_table
               tail = match.group(3)
-              candidates: list[tuple[str, str | None, bool]] = []
+              candidates: list[tuple[str, str | None, bool, str | None]] = []
               query_conditions = [clause.group(1) for clause in _PREDICATE.finditer(tail)]
               for clause in _PREDICATE.finditer(tail):
                   for col in _COLUMN.finditer(clause.group(1)):
                       qualifier = _identifier(col.group("qual")) if col.group("qual") else None
-                      candidates.append((_identifier(col.group("col")), qualifier, col.group("op") == "="))
+                      candidates.append((_identifier(col.group("col")), qualifier, col.group("op") == "=", None))
+                  for expression in _FUNCTION_PREDICATE.finditer(clause.group(1)):
+                      qualifier = _identifier(expression.group("qual")) if expression.group("qual") else None
+                      candidates.append((
+                          _identifier(expression.group("column")),
+                          qualifier,
+                          expression.group("op") == "=",
+                          _function_index_key(expression.group("function"), expression.group("column")),
+                      ))
               for order in _ORDER_BY.finditer(tail):
                   for part in order.group(1).split(","):
                       match_column = re.match(rf"\s*(?:(?P<qual>{_IDENT})\.)?(?P<col>{_IDENT})", part)
                       if match_column:
                           qualifier = _identifier(match_column.group("qual")) if match_column.group("qual") else None
-                          candidates.append((_identifier(match_column.group("col")), qualifier, False))
+                          candidates.append((_identifier(match_column.group("col")), qualifier, False, None))
               query_offset = segment_offset + match.start()
               line = text.count("\n", 0, query_offset) + 1
               equalities_by_table: dict[str, set[str]] = {}
-              for column, qualifier, equality in candidates:
+              for column, qualifier, equality, expression_key in candidates:
                   candidate_table = aliases.get(qualifier) if qualifier is not None else table
                   if equality and candidate_table in catalog:
-                      equalities_by_table.setdefault(candidate_table, set()).add(column)
-              for column, qualifier, _equality in candidates:
+                      equalities_by_table.setdefault(candidate_table, set()).add(expression_key or column)
+              for column, qualifier, _equality, expression_key in candidates:
                   candidate_table = aliases.get(qualifier) if qualifier is not None else table
                   if candidate_table not in catalog:
                       continue
                   equalities = equalities_by_table.get(candidate_table, set())
                   if any(
                       _index_covers_column(
-                          index, column, equalities, query_conditions, aliases, candidate_table, qualifier
+                          index, column, expression_key, equalities, query_conditions, aliases, candidate_table, qualifier
                       )
                       for index in catalog[candidate_table]
                   ):

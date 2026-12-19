@@ -169,6 +169,23 @@ def test_detects_postgres_ilike_and_standard_range_predicates(tmp_path):
     }
 
 
+def test_matches_functional_index_only_for_the_same_filter_expression(tmp_path):
+    (tmp_path / "schema.sql").write_text(
+        "CREATE TABLE users (id BIGINT, email TEXT);\n"
+        "CREATE INDEX users_lower_email_idx ON users (lower(email));\n"
+    )
+    (tmp_path / "query.sql").write_text(
+        "SELECT id FROM users WHERE lower(email) = 'a@example.test';\n"
+        "SELECT id FROM users WHERE email = 'a@example.test';\n"
+        "SELECT id FROM users WHERE upper(email) = 'A@EXAMPLE.TEST';\n"
+    )
+
+    findings = check_schema_indexes(tmp_path)["findings"]
+
+    assert [finding["line"] for finding in findings] == [2, 3]
+    assert all("users.email" in finding["message"] for finding in findings)
+
+
 @pytest.mark.parametrize(
     "index_ddl",
     [
