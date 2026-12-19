@@ -41,6 +41,38 @@ The checks below inspect source declarations rather than treating absent labels 
 
 These checks measure source-level extraction precision on fields that have declarations to verify. They are not a corpus-wide runtime benchmark: the corpus has no independent labels for omissions, middleware execution, or policies supplied outside the repository. Auth remains the highest-risk field; downstream consumers should use `field_provenance` and treat unknown as unknown.
 
+## Multi-framework fixture scan
+
+I also scanned the source apps in `benchmarks/otel-map/apps/` with the current endpoint scanner, ignoring vendored/build directories and test routes. This checks parser reach and metadata population on these fixtures; it does not score metadata correctness. Each fixture has ten declared routes. The Express HTTP-only entry shares the Express app source.
+
+|Framework fixture|Routes found|Auth|Middleware|Status|Request type|Response type|
+|---|---:|---:|---:|---:|---:|---:|
+|Actix|10|0|3|0|5|10|
+|aiohttp|10|0|0|0|0|0|
+|ASP.NET Core|10|0|8|0|5|8|
+|Django|10|0|0|0|0|0|
+|Echo|10|0|10|10|10|10|
+|Express|10|0|0|0|0|0|
+|Express HTTP-only variant|10|0|0|0|0|0|
+|Falcon|10|0|0|0|0|0|
+|FastAPI|10|0|0|1|5|0|
+|Fastify|10|0|0|1|0|0|
+|Fiber|10|0|0|0|0|0|
+|Flask|10|0|0|0|0|0|
+|Gin|10|0|10|10|10|0|
+|Hono|10|0|0|1|0|0|
+|Koa|10|0|0|0|0|0|
+|Laravel|10|0|0|1|4|0|
+|NestJS|10|0|0|1|5|0|
+|Next.js|10|0|0|0|0|0|
+|Rails|10|0|8|0|0|0|
+|Sinatra|10|0|0|0|0|0|
+|Spring Boot|10|0|0|1|5|10|
+|Starlette|10|0|0|0|0|0|
+|Tornado|10|0|0|0|0|0|
+
+The zero cells mean that the scanner found no value for that field in this fixture's source. Frameworks absent from these sample apps are shown in the RealWorld corpus table below; a zero route count there is corpus absence, not proof of unsupported syntax. Auth is zero across these small OTEL apps, so the RealWorld auth declarations above provide the available positive source checks.
+
 ## Framework coverage in this corpus
 
 Each cell after “routes” is the number of records where that metadata field is populated. A zero means no values were found in this corpus pass. It does not establish lack of parser support; fixture coverage is a separate question.
