@@ -24,4 +24,4 @@ rules:
         - "**/*.tsx"
         - "**/*.java"
     pattern-regex: >-
-      (?i)(?:re\.(?:compile|search|match)|new\s+RegExp|Pattern\.compile)\s*\([^\n]*(?:\([^)]*[+*][^)]*\)[+*]|\([^)]*\|[^)]*\)[*+])
+      (?i)(?:re\.(?:compile|search|match)|new\s+RegExp|Pattern\.compile)\s*\([^\n]*(?:\([^)]*[+*][^)]*\)[+*]|\((?:\?:)?([^()|]+)\|(?:\1[^()|]*|[^()|]*\1)\)[*+])
