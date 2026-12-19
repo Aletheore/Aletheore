@@ -2,3 +2,14 @@
 std::ifstream(argv[1]);
 // ok: path-traversal-cpp-hint
 std::ifstream("/srv/data/report.txt");
+
+char joined_path[256];
+// ruleid-next-line: path-traversal-cpp-format-buffer-hint
+snprintf(joined_path, sizeof(joined_path), "/srv/data/%s", argv[1]);
+std::ifstream(joined_path);
+
+char fixed_path[256];
+// ok: path-traversal-cpp-format-buffer-hint
+snprintf(fixed_path, sizeof(fixed_path), "/srv/data/report.txt");
+// ok: path-traversal-cpp-hint
+std::ifstream(fixed_path);

@@ -409,6 +409,49 @@ rules:
           - pattern: std::ifstream($PATH, ...)
           - pattern: std::ofstream($PATH, ...)
 
+  - id: path-traversal-c-format-buffer-hint
+    languages: [c]
+    severity: WARNING
+    metadata:
+      cwe: "CWE-22"
+      category: security
+      confidence: MEDIUM
+      hint: true
+      fix: "Resolve the candidate path and verify it remains beneath the intended root before any file access."
+      references: ["https://cwe.mitre.org/data/definitions/22.html", "https://owasp.org/www-community/attacks/Path_Traversal"]
+    message: Request-controlled argv data is formatted into a buffer that later reaches a file open; verify containment beneath the intended root.
+    patterns:
+      - pattern: |
+          snprintf($PATH, ..., ..., argv[$INDEX]);
+          ...
+          fopen($PATH, ...);
+
+  - id: path-traversal-cpp-format-buffer-hint
+    languages: [cpp]
+    severity: WARNING
+    metadata:
+      cwe: "CWE-22"
+      category: security
+      confidence: MEDIUM
+      hint: true
+      fix: "Resolve the candidate path and verify it remains beneath the intended root before any file access."
+      references: ["https://cwe.mitre.org/data/definitions/22.html", "https://owasp.org/www-community/attacks/Path_Traversal"]
+    message: Request-controlled argv data is formatted into a buffer that later reaches a file open; verify containment beneath the intended root.
+    patterns:
+      - pattern-either:
+          - pattern: |
+              snprintf($PATH, ..., ..., argv[$INDEX]);
+              ...
+              std::ifstream($PATH, ...);
+          - pattern: |
+              snprintf($PATH, ..., ..., argv[$INDEX]);
+              ...
+              std::ofstream($PATH, ...);
+          - pattern: |
+              snprintf($PATH, ..., ..., argv[$INDEX]);
+              ...
+              fopen($PATH, ...);
+
   - id: path-traversal-csharp-hint
     languages: [csharp]
     mode: taint

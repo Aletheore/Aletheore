@@ -2,3 +2,14 @@
 fopen(argv[1], "rb");
 // ok: path-traversal-c-hint
 fopen("/srv/data/report.txt", "rb");
+
+char joined_path[256];
+// ruleid-next-line: path-traversal-c-format-buffer-hint
+snprintf(joined_path, sizeof(joined_path), "/srv/data/%s", argv[1]);
+fopen(joined_path, "rb");
+
+char fixed_path[256];
+// ok: path-traversal-c-format-buffer-hint
+snprintf(fixed_path, sizeof(fixed_path), "/srv/data/report.txt");
+// ok: path-traversal-c-hint
+fopen(fixed_path, "rb");

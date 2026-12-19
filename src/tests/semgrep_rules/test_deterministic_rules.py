@@ -108,7 +108,9 @@ CASES = [
     ("path-traversal-ruby-hint", "path-traversal/ruby.rb"),
     ("path-traversal-php-hint", "path-traversal/php.php"),
     ("path-traversal-c-hint", "path-traversal/c.c"),
+    ("path-traversal-c-format-buffer-hint", "path-traversal/c.c"),
     ("path-traversal-cpp-hint", "path-traversal/cpp.cpp"),
+    ("path-traversal-cpp-format-buffer-hint", "path-traversal/cpp.cpp"),
     ("path-traversal-csharp-hint", "path-traversal/csharp.cs"),
     ("path-traversal-swift-hint", "path-traversal/swift.swift"),
     ("header-log-injection-python-hint", "header-log-injection/python.py"),
@@ -1706,7 +1708,7 @@ def test_every_rule_has_severity_fix_guidance_and_bug_class_reference():
         for rule_file in RULES.glob("*.yaml")
         for rule in yaml.safe_load(rule_file.read_text(encoding="utf-8")).get("rules", [])
     ]
-    assert len(rules) == 425
+    assert len(rules) == 427
     for rule in rules:
         metadata = rule.get("metadata") or {}
         assert rule.get("severity") in {"ERROR", "WARNING", "INFO"}, rule.get("id")
