@@ -49,6 +49,7 @@ def main() -> None:
     arms = args.arm or ["floor", "evidence", "digest", "facts"]
     qs = bp.load_questions(args.questions, verified_only=not args.all)
     table: dict[str, dict[str, list[float]]] = {a: defaultdict(list) for a in arms}
+    by_set: dict[str, dict[str, list[float]]] = {a: defaultdict(list) for a in arms}
     chars: dict[str, list[int]] = {a: [] for a in arms}
     for q in qs:
         for a in arms:
@@ -60,12 +61,17 @@ def main() -> None:
             s = sum(recall(pack, g["fact"], args.min_share) for g in q["gold_facts"]) / len(q["gold_facts"])
             table[a][q["kind"]].append(s)
             table[a]["ALL"].append(s)
+            by_set[a][q["id"].split("-")[0]].append(s)
     kinds = sorted({k for a in arms for k in table[a] if k != "ALL"}) + ["ALL"]
     print(f"pack recall (share of gold facts whose tokens the pack holds; {len(qs)} questions, min share {args.min_share})")
     print(f"{'arm':10}" + "".join(f"{k:>12}" for k in kinds) + f"{'avg chars':>12}")
     for a in arms:
         print(f"{a:10}" + "".join(f"{sum(table[a][k]) / len(table[a][k]):12.2f}" if table[a][k] else f"{'-':>12}" for k in kinds)
               + f"{sum(chars[a]) // len(chars[a]):12,}")
+    sets = sorted({k for a in arms for k in by_set[a]})
+    print(f"\nby question set (id prefix)\n{'arm':10}" + "".join(f"{k:>9}" for k in sets))
+    for a in arms:
+        print(f"{a:10}" + "".join(f"{sum(by_set[a][k]) / len(by_set[a][k]):9.2f}" if by_set[a][k] else f"{'-':>9}" for k in sets))
 
 
 if __name__ == "__main__":

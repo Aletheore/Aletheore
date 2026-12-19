@@ -101,6 +101,57 @@ varies by set); differences of a few hundredths between arms are inside the nois
 questions, and the questions were written before it existed but the pack's cards (types, constants, route cards) were added
 after looking at where recall was low, so 0.53 is optimistic for unseen repositories.
 
+### Cutting false claims (second judging pass, same 56 questions, five systems judged together)
+
+`run_arm.py --mode careful` adds a prompt that forbids unsupported "only/all/never" claims; `--mode verify` runs a second call
+that deletes every statement the evidence does not directly support from the first answer. The judges were told to be strict
+about wrong claims, so absolute false-claim shares are higher than in the table above (the same facts answers went from 23% to
+32% between passes: judge strictness moves these numbers more than any change to the pack). Compare only within this table.
+
+| System | coverage | wrong claims per answer | answers with a wrong claim | useful |
+|---|---|---|---|---|
+| facts | 0.524 | 0.48 | 32% | 2.89 |
+| facts + careful prompt | 0.520 | 0.52 | 32% | 2.77 |
+| facts + verify pass | 0.510 | **0.32** | **23%** | 2.89 |
+| raw source | 0.485 | 0.55 | 32% | 2.70 |
+| raw source + verify pass | 0.475 | 0.34 | 23% | 2.62 |
+
+The careful prompt does nothing. The verify pass cuts wrong claims per answer by about a third and the share of answers with
+one by nine points, for about 0.01 of coverage, on both packs. It costs a second model call per answer. It does not get to the
+plan's 10% target. The deterministic claim guard (`function_facts/claim_guard.py`) flags none of the 13 wrong facts answers in
+the first pass: the errors are misreadings and over-claims ("only call site", "triggers only on X"), not invented files, symbols
+or statuses, so a check of names against the index cannot catch them.
+
+### The other nine languages (judged; `facts` against `evidence` only, the same small model, blind sub-agent judges)
+
+One question set per language, written by an agent that read only the source (`validate_questions.py` finds no problem in any;
+a lexical check that each fact's identifiers appear near its pointer passes for 74% of 1,327 facts, the rest being mostly
+paraphrases, and the weakest pointers I read by hand were right). Questions where either system produced no answer (14 free-API
+rate-limit failures) are left out. 227 questions in all.
+
+| Language (repo) | questions | evidence coverage | facts coverage | facts: answers with a wrong claim |
+|---|---|---|---|---|
+| Go (gin) | 28 | 0.077 | 0.640 | 46% |
+| Kotlin (http4k) | 21 | 0.106 | 0.590 | 19% |
+| Rust (axum) | 18 | 0.126 | 0.517 | 33% |
+| Ruby (rails) | 22 | 0.101 | 0.481 | 36% |
+| C# (aspnet) | 31 | 0.040 | 0.434 | 23% |
+| Swift (vapor) | 18 | 0.078 | 0.388 | 39% |
+| PHP (laravel) | 21 | 0.165 | 0.351 | 19% |
+| C++ (fmt) | 36 | 0.052 | 0.185 | 56% |
+| C (jq) | 32 | 0.019 | 0.134 | 34% |
+| all nine | 227 | 0.077 | 0.392 | 35% |
+
+The scan evidence alone answers almost nothing on these repositories (0.08), so the 0.31 gain is large but the baseline here is
+weaker than on the first three apps (0.32). Against the plan's per-language gate: (a) beating the evidence arm by 0.15: met for
+seven of nine languages, missed for C (+0.12) and C++ (+0.13). (b) behavior at least 0.55 and data at least 0.50: missed overall
+(behavior 0.37, data 0.36, over all nine; route 0.47, impact 0.63). (c) at most 10% of answers with a false claim: missed in every
+language (19% to 56%). C and C++ are the weak spots: the questions are about a command line and a formatting library, the
+judged answers are short on gold facts, and jq's builtins are partly written in jq's own language, which is not indexed.
+
+What is not measured: a large model on these sets, Repowise on the same questions, and any run of the verify pass on the nine
+new languages.
+
 ### Pack recall (model-free, this implementation)
 
 `pack_recall.py` counts the share of each gold fact's distinctive tokens (identifiers, status codes, quoted strings) that
@@ -132,6 +183,6 @@ false claims are **not** measured here: that needs judged model answers (not run
 
 ## Not done
 
-- Question sets for Kotlin, Go, Rust, C#, PHP, Ruby, Swift, C and C++ (plan task 2), and so no per-language gate.
 - A large-model run of the `facts` arm (needs a cost estimate and approval), and Repowise rerun on the same 56 questions.
-- A way to cut false claims: the facts pack gives a model more true material but not fewer wrong statements.
+- A false-claim rate under 10% (the verify pass gets 23% on the first three apps, not lower).
+- Language sets are written by one agent each: no second author checked them.

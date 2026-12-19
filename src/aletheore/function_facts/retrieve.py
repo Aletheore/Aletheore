@@ -21,8 +21,13 @@ _RULES: tuple[tuple[str, re.Pattern], ...] = (
 )
 
 
+_EXPLAINS = re.compile(r"\b(how (?:does|do|is|are|can)|what (?:does|do|happens|is the)|why (?:does|do|is)|under what|in what order)\b", re.I)
+
+
 def classify_question(question: str) -> str:
     for kind, pattern in _RULES:
+        if kind == "navigation" and _EXPLAINS.search(question):
+            continue          # "how does X work and where is it" asks for the behavior; the location comes with it
         if pattern.search(question):
             return kind
     return "behavior"

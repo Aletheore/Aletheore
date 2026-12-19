@@ -77,6 +77,15 @@ def main() -> None:
             a = per.get(k)
             line += f"{(str(a['coverage']) + '/' + str(a['wrong_per_answer']) + '/' + str(a['useful'])) if a else '-':>18}"
         print(line)
+    sets = sorted({st for per in out["by_set"].values() for st in per})
+    print("\nBY QUESTION SET (coverage / answers with a wrong claim)")
+    print("  " + " " * 28 + "".join(f"{k:>14}" for k in sets))
+    for s, per in out["by_set"].items():
+        line = f"  {s:28}"
+        for k in sets:
+            a = per.get(k)
+            line += f"{(str(a['coverage']) + '/' + str(a['answers_with_wrong'])) if a else '-':>14}"
+        print(line)
 
 
 if __name__ == "__main__":

@@ -37,8 +37,8 @@ def main() -> None:
             p = d / f"{q['id']}.json"
             if p.exists():
                 answers[name] = json.load(open(p)).get("answer") or ""
-        if not answers:
-            continue
+        if len(answers) < len(systems) or not all(answers.values()):
+            continue          # compare systems only on questions every one of them answered
         order = sorted(answers)
         rng.shuffle(order)
         labelled = {f"S{i + 1}": answers[name] for i, name in enumerate(order)}

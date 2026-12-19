@@ -119,8 +119,10 @@ def render_pack(question: str, repo, budget_tokens: int = 5000) -> str:
                 break
             shown += 1
     if kind == "navigation":
-        for cand in found:
-            if not add(_one_line(cand.function)):
+        for i, cand in enumerate(found):
+            # the top two get their cards: a location question still needs to know what the function does
+            block = render_function(cand.function, min(1400, max(budget - used - 1, 0))) if i < 2 else _one_line(cand.function)
+            if not add(block):
                 break
             shown += 1
     else:
