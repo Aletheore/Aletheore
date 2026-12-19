@@ -34,6 +34,26 @@ def test_openapi_loader_survives_deterministic_malformed_input_mutations():
         ), f"loader returned an inconsistent result for {name} mutation"
 
 
+def test_openapi_loader_rejects_deep_json_and_yaml_with_clear_reasons():
+    from aletheore.static_analysis.openapi_contract_scanner import _load_spec
+
+    json_payload, json_reason = _load_spec(
+        Path("openapi.json"), '{"openapi":"3.0.0","paths":' + "[" * 10_000 + "0" + "]" * 10_000
+    )
+    assert json_payload is None
+    assert json_reason == "invalid JSON"
+
+    # This stays syntactically valid but exceeds the explicit depth budget.
+    yaml_payload, yaml_reason = _load_spec(
+        Path("openapi.yaml"),
+        "openapi: 3.0.0\npaths:\n  /x:\n    get:\n"
+        + "".join(" " * (6 + depth * 2) + "x:\n" for depth in range(82))
+        + " " * 172 + "value: 1\n",
+    )
+    assert yaml_payload is None
+    assert yaml_reason is not None and "depth" in yaml_reason
+
+
 def _endpoint(path, method="GET", file="app/routes.py", line=2):
     return {"path": path, "method": method, "file": file, "line": line}
 
