@@ -75,8 +75,10 @@ and held-out precision measurement also remain follow-up work.
 ## External evaluation limits
 
 `benchmarks/deterministic-sast-corpora/` records a pinned OWASP Java Benchmark
-run and one CWE-Bench Java vulnerable/fixed path-traversal pair. The OWASP
-snapshot reports 59.7% unique-pair agreement on 211 CWE-comparable findings;
+run and one CWE-Bench Java vulnerable/fixed path-traversal pair. The historical
+409-rule OWASP snapshot reports 59.7% unique-pair agreement on 211
+CWE-comparable findings. A full scan of the 418-rule PR head reports 61.7%
+case-level precision but only 11.5% recall over 2,614 eligible labeled cases;
 it is a planted corpus, was used during development, and does not meet the
 backlog's requirement for a manually reviewed public-repository sample. A
 targeted Python scan produced zero findings and therefore cannot estimate

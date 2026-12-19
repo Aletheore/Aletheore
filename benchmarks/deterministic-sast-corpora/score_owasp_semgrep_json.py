@@ -14,6 +14,8 @@ import json
 import re
 from pathlib import Path
 
+import yaml
+
 
 def load_labels(path: Path) -> dict[str, dict[str, object]]:
     labels: dict[str, dict[str, object]] = {}
@@ -31,12 +33,42 @@ def load_labels(path: Path) -> dict[str, dict[str, object]]:
     return labels
 
 
-def score(results_path: Path, labels_path: Path) -> dict[str, object]:
+def load_supported_cwes(rules_dir: Path) -> set[int]:
+    """Return canonical CWEs advertised by security rules in the catalog."""
+    supported: set[int] = set()
+    for path in sorted(rules_dir.glob("*.yaml")):
+        payload = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        for rule in payload.get("rules", []):
+            metadata = rule.get("metadata", {})
+            if metadata.get("category") != "security":
+                continue
+            match = re.fullmatch(r"CWE-(\d+)", str(metadata.get("cwe", "")))
+            if match:
+                supported.add(int(match.group(1)))
+    return supported
+
+
+def _classification_metrics(counts: collections.Counter[str]) -> dict[str, object]:
+    tp, fp, fn, tn = (counts[name] for name in ("TP", "FP", "FN", "TN"))
+    precision = tp / (tp + fp) if tp + fp else None
+    recall = tp / (tp + fn) if tp + fn else None
+    specificity = tn / (tn + fp) if tn + fp else None
+    f1 = (2 * precision * recall / (precision + recall)
+          if precision is not None and recall is not None and precision + recall else None)
+    return {
+        "tp": tp, "fp": fp, "fn": fn, "tn": tn,
+        "precision": precision, "recall": recall,
+        "specificity": specificity, "f1": f1,
+    }
+
+
+def score(results_path: Path, labels_path: Path, rules_dir: Path | None = None) -> dict[str, object]:
     payload = json.loads(results_path.read_text(encoding="utf-8"))
     labels = load_labels(labels_path)
     raw = collections.Counter()
     excluded = collections.Counter()
     pairs: dict[tuple[str, str], tuple[str, int]] = {}
+    detected_cases: set[tuple[str, int]] = set()
 
     for result in payload.get("results", []):
         raw["all_findings"] += 1
@@ -62,12 +94,42 @@ def score(results_path: Path, labels_path: Path) -> dict[str, object]:
         rule_id = result.get("check_id", "").rsplit(".", 1)[-1]
         key = (rule_id, path.stem)
         pairs[key] = (outcome, label["cwe"])
+        detected_cases.add((path.stem, label["cwe"]))
         raw[outcome] += 1
 
     unique = collections.Counter(outcome for outcome, _ in pairs.values())
     by_cwe: dict[str, collections.Counter[str]] = collections.defaultdict(collections.Counter)
     for outcome, cwe in pairs.values():
         by_cwe[str(cwe)][outcome] += 1
+
+    case_metrics = None
+    case_by_cwe: dict[str, dict[str, object]] = {}
+    supported_cwes: set[int] = set()
+    if rules_dir is not None:
+        supported_cwes = load_supported_cwes(rules_dir)
+        eligible = {
+            (test_id, int(label["cwe"])): bool(label["vulnerable"])
+            for test_id, label in labels.items()
+            if label["cwe"] in supported_cwes
+        }
+        case_counts: collections.Counter[str] = collections.Counter()
+        counts_by_cwe: dict[int, collections.Counter[str]] = collections.defaultdict(collections.Counter)
+        for case, vulnerable in eligible.items():
+            outcome = (
+                "TP" if vulnerable else "FP"
+            ) if case in detected_cases else (
+                "FN" if vulnerable else "TN"
+            )
+            case_counts[outcome] += 1
+            counts_by_cwe[case[1]][outcome] += 1
+        case_metrics = _classification_metrics(case_counts)
+        case_metrics["eligible_cases"] = len(eligible)
+        case_metrics["eligible_cwes"] = len({cwe for _test_id, cwe in eligible})
+        case_metrics["unscorable_cases"] = len(labels) - len(eligible)
+        case_by_cwe = {
+            str(cwe): _classification_metrics(counts)
+            for cwe, counts in sorted(counts_by_cwe.items())
+        }
 
     raw_hits = raw["TP"] + raw["FP"]
     unique_hits = unique["TP"] + unique["FP"]
@@ -85,6 +147,9 @@ def score(results_path: Path, labels_path: Path) -> dict[str, object]:
         "unique_fp": unique["FP"],
         "unique_precision": unique["TP"] / unique_hits if unique_hits else None,
         "unique_by_cwe": {cwe: dict(counts) for cwe, counts in sorted(by_cwe.items())},
+        "case_level": case_metrics,
+        "case_level_by_cwe": case_by_cwe,
+        "catalog_security_cwes": sorted(supported_cwes),
         "excluded_findings": dict(excluded),
     }
 
@@ -93,8 +158,12 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("semgrep_json", type=Path)
     parser.add_argument("expectedresults_csv", type=Path)
+    parser.add_argument(
+        "--rules-dir", type=Path,
+        help="rule catalog directory; enables case-level precision and recall for its security CWEs",
+    )
     args = parser.parse_args()
-    print(json.dumps(score(args.semgrep_json, args.expectedresults_csv), indent=2, sort_keys=True))
+    print(json.dumps(score(args.semgrep_json, args.expectedresults_csv, args.rules_dir), indent=2, sort_keys=True))
 
 
 if __name__ == "__main__":

@@ -80,7 +80,54 @@ sample, so it does not qualify any rule for promotion out of hint status.
 The exact Semgrep JSON used for this snapshot has SHA-256
 `d46f3cfabe72f3fbe15e0dd5b4348edb24aa3dc3277f2748402ab8b35857c5b2`.
 The benchmark revision, expected-results checksum, Semgrep version, and
-reproduction procedure above remain unchanged.
+reproduction procedure above remain unchanged. The original recorded figures
+are finding/unique-pair agreement and do not include case-level recall. The
+scorer now also computes case-level TP/FP/FN/TN, precision, recall, specificity,
+and F1 for the CWEs declared by security rules in a supplied catalog. Rerun the
+historical JSON with the current catalog to produce those additional metrics;
+they are not inferred retroactively here.
+
+## Full catalog scan — PR #1942 head `03e60ce0`
+
+The current PR catalog was rescanned against the same pinned benchmark. The
+catalog contained 418 rules (catalog SHA-256
+`f696aa6c744d2b52658d229e063b31e37ccfd684e5bb40bb19ecb48bff66e8df`); Semgrep
+was 1.177.0. The scan covered 2,740 tracked Java files, ran 75 applicable
+rules (39 Java-specific and 36 multi-language), produced 1,877 findings, and
+parsed approximately 100% of lines. Semgrep reported zero errors, ordinary
+rule timeouts, and taint fixpoint timeouts. Scan JSON SHA-256:
+`0e5149deff9c28e7e8ee39ed8ed5811165aae8685a77513ba753467bf5cd6364`.
+
+Case-level scoring treats a benchmark case as detected when at least one
+security finding has the exact expected CWE. It evaluates 2,614 cases across
+the 10 CWEs that intersect both the benchmark labels and the security catalog;
+126 cases with other CWEs are reported as unscorable.
+
+| Case-level outcome | Count |
+| --- | ---: |
+| True positives | 153 |
+| False positives | 95 |
+| False negatives | 1,179 |
+| True negatives | 1,187 |
+| Precision | 61.7% |
+| Recall | 11.5% |
+| Specificity | 92.6% |
+| F1 | 19.4% |
+
+| CWE family | TP | FP | FN | TN |
+| --- | ---: | ---: | ---: | ---: |
+| CWE-78 command injection | 46 | 49 | 80 | 76 |
+| CWE-89 SQL injection | 19 | 9 | 253 | 223 |
+| CWE-22 path traversal | 0 | 0 | 133 | 135 |
+| CWE-79 XSS | 17 | 6 | 229 | 203 |
+| CWE-90 LDAP injection | 4 | 4 | 23 | 28 |
+
+The low recall is material: these taint rules are a bounded set of source/sink
+models, not broad detection of every planted flow. The result is development
+evidence from a corpus already inspected during rule work. It must not be used
+as held-out precision or to promote a rule; it identifies SQL injection, path
+traversal, XSS, and command injection as immediate coverage and model-quality
+follow-ups.
 
 ## Limits
 
@@ -101,5 +148,12 @@ semgrep scan \
 
 python benchmarks/deterministic-sast-corpora/score_owasp_semgrep_json.py \
   /tmp/aletheore-owasp-semgrep.json \
-  /path/to/BenchmarkJava/expectedresults-1.2.csv
+  /path/to/BenchmarkJava/expectedresults-1.2.csv \
+  --rules-dir src/aletheore/static_analysis/semgrep_rules
 ```
+
+With `--rules-dir`, labeled cases whose CWE is present in at least one
+security rule are eligible for case-level classification. Cases for CWEs
+outside that catalog are reported as unscorable and do not inflate false
+negatives. Without `--rules-dir`, the scorer retains the historical
+finding-level and unique-pair metrics and sets `case_level` to `null`.
