@@ -1006,6 +1006,8 @@ CASES = [
     ("python-parse-missing-recursionerror", "python-parse-missing-recursionerror.py"),
     ("python-unbounded-lru-cache", "python-unbounded-lru-cache.py"),
     ("python-xml-external-entities-enabled", "python-xml-external-entities-enabled.py"),
+    ("javascript-xml-external-entities-enabled", "javascript-xml-entity-expansion-enabled.js"),
+    ("javascript-xml-external-entities-enabled", "javascript-xml-entity-expansion-enabled.ts"),
     ("java-xml-entity-expansion-enabled", "java-xml-entity-expansion-enabled.java"),
     ("kotlin-xml-entity-expansion-enabled", "kotlin-xml-entity-expansion-enabled.kt"),
     ("csharp-xml-entity-expansion-enabled", "csharp-xml-entity-expansion-enabled.cs"),
@@ -1584,7 +1586,7 @@ def test_every_rule_has_severity_fix_guidance_and_bug_class_reference():
         for rule_file in RULES.glob("*.yaml")
         for rule in yaml.safe_load(rule_file.read_text(encoding="utf-8")).get("rules", [])
     ]
-    assert len(rules) == 418
+    assert len(rules) == 419
     for rule in rules:
         metadata = rule.get("metadata") or {}
         assert rule.get("severity") in {"ERROR", "WARNING", "INFO"}, rule.get("id")
