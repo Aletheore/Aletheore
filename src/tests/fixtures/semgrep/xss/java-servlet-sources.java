@@ -8,6 +8,8 @@ class SearchServlet {
         String name = request.getParameter("name");
         response.getWriter().println(name); // ruleid: java-xss-taint
 
+        response.getWriter().write(request.getQueryString()); // ruleid: java-xss-taint
+
         String header = request.getHeader("X-Label");
         response.getWriter().printf("<p>%s</p>", header); // ruleid: java-xss-taint
 

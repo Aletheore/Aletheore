@@ -17,6 +17,7 @@ rules:
       - pattern-either:
           - pattern: $REQUEST.getParameter(...)
           - pattern: $REQUEST.getHeader(...)
+          - pattern: $REQUEST.getQueryString()
     pattern-sinks:
       - pattern-either:
           - pattern: $RESPONSE.getWriter().write($DATA)
