@@ -3269,7 +3269,7 @@ def audit(
     check_infrastructure: Optional[bool] = typer.Option(
         None,
         "--check-infrastructure/--no-check-infrastructure",
-        help="include deeper local infrastructure policy checks in static analysis (opt-in)",
+        help="include opt-in local infrastructure checks (Checkov and Prowler IaC when installed; no cloud account scan)",
     ),
 ) -> None:
     path = _resolve_path(path, path_option)
@@ -3367,7 +3367,7 @@ def scan(
     check_infrastructure: Optional[bool] = typer.Option(
         None,
         "--check-infrastructure/--no-check-infrastructure",
-        help="include deeper local infrastructure policy checks in static analysis (opt-in)",
+        help="include opt-in local infrastructure checks (Checkov and Prowler IaC when installed; no cloud account scan)",
     ),
     check_language_tools: bool = typer.Option(
         False,

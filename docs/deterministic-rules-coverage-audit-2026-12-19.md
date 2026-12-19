@@ -215,11 +215,13 @@ support (Dart/Scala) as a supported-language gap.
 
 Hardening follow-up from the user's security-repository list added a
 Kubernetes `allowPrivilegeEscalation: true` configuration hint, with an
-explicit `false` safe control. This improves source-level Kubernetes
-configuration coverage but does not provide Prowler's credentialed cloud
-posture checks. A future Prowler adapter must remain opt-in, report provider
-and check coverage, and make skipped checks visible; it is not represented as
-implemented in this PR.
+explicit `false` safe control. The existing opt-in infrastructure check now
+also runs Prowler's local IaC provider when installed, parses bounded SARIF,
+contains report paths to the repository, and accepts Prowler's documented
+findings exit code. This adapter does not invoke cloud providers or read their
+credential chains. Prowler account posture checks remain incomplete and must
+be a separately selected, explicit opt-in that reports provider coverage,
+permissions, and skipped checks.
 
 ### Additional scanner-quality goals
 

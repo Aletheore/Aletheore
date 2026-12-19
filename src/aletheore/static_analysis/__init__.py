@@ -738,6 +738,10 @@ def check_static_analysis(
                 tools_run.append(name)
                 findings.extend(result["findings"])
                 dataflow_paths.extend(result.get("dataflow_paths", []))
+                tools_skipped.extend(
+                    {"tool": name, "reason": reason}
+                    for reason in result.get("tools_skipped", [])
+                )
             else:
                 tools_skipped.append({"tool": name, "reason": result["reason"]})
         else:

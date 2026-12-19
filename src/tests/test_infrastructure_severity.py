@@ -1,8 +1,10 @@
 import json
 import subprocess
+from types import SimpleNamespace
 from pathlib import Path
 
 from aletheore.static_analysis import infrastructure_scanner as scanner
+from aletheore.static_analysis import prowler_scanner
 
 
 def test_a_failed_exposure_or_secret_check_is_not_minor():
@@ -31,10 +33,12 @@ def test_findings_carry_the_curated_severity(tmp_path, monkeypatch):
         return subprocess.CompletedProcess(command, 0, "", "")
 
     monkeypatch.setattr(scanner.shutil, "which", lambda name: str(tmp_path / "checkov"))
+    monkeypatch.setattr(prowler_scanner, "shutil", SimpleNamespace(which=lambda name: None))
     monkeypatch.setattr(scanner.subprocess, "run", fake_run)
     result = scanner.check_infrastructure(repo)
     assert result["checked"] is True
     assert {f["rule_id"]: f["severity"] for f in result["findings"]} == {"CKV_AWS_41": "critical", "CKV_AWS_18": "minor"}
+    assert result["tools_skipped"] == ["Prowler IaC: Prowler is not installed"]
 
 
 def test_a_leading_slash_report_path_resolves_inside_the_repo(tmp_path):

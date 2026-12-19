@@ -35,14 +35,15 @@ and safe behavior.
 | [HackTricks](https://github.com/HackTricks-wiki/hacktricks) | Security research | Find attack paths and hardening details that suggest deterministic checks. | Treat as research, not ground truth; verify claims against primary documentation and add safe controls. |
 | [reconftw](https://github.com/six2dez/reconftw) | Authorized recon | Inform future in-scope asset discovery and program-scope ingestion. | Do not run against targets without explicit authorization; discovery never grants scan permission. |
 | [awesome-security-hardening](https://github.com/decalage2/awesome-security-hardening) | Configuration hardening | Map relevant CIS-style checks and hardening tools to deterministic configuration rules. | Pin the actual standard/tool versions and add positive and safe configuration fixtures. |
-| [Prowler](https://github.com/prowler-cloud/prowler) | Cloud posture | Evaluate an optional CSPM adapter for AWS, Azure, GCP, and Kubernetes findings. | Keep cloud credentials and account access opt-in; report provider coverage and skipped checks explicitly. |
+| [Prowler](https://github.com/prowler-cloud/prowler) | IaC hardening; future cloud posture | Its [local IaC provider](https://prowler.com/open-source) can review Terraform, Kubernetes, and other infrastructure configuration; the [official action guide](https://github.com/prowler-cloud/prowler/blob/master/docs/user-guide/tutorials/prowler-app-github-action.mdx) documents SARIF output. The broader AWS/Azure/GCP/Kubernetes account checks remain a separate integration. | Local IaC review is available through the existing opt-in `--check-infrastructure` flag and does not invoke cloud providers or their credential chain. Any future account scan must require explicit provider selection and report permissions, provider coverage, and skipped checks. |
 | [Infisical](https://github.com/Infisical/infisical) | Secret management | Added a narrow detector for Infisical service-token syntax, with synthetic positive, malformed-token, boundary, and redaction controls. | Detection is local and format-based; it does not authenticate to Infisical or retrieve managed secret values. |
 
 Hardening research has also produced a deterministic Kubernetes rule for an
 explicit `allowPrivilegeEscalation: true` setting, with a paired
-`allowPrivilegeEscalation: false` safe control. This is a source-level
-configuration hint; it does not replace runtime cloud posture checks. A
-credentialed Prowler adapter remains a separate, opt-in integration proposal.
+`allowPrivilegeEscalation: false` safe control. The optional infrastructure
+check now also invokes Prowler's local IaC provider when installed and
+normalizes its SARIF findings. This does not use cloud credentials or replace
+Prowler's live account posture checks; those remain a separate integration.
 
 ## Evaluation procedure
 

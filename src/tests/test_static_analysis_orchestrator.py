@@ -493,6 +493,24 @@ def test_check_static_analysis_survives_a_scanner_raising_unexpectedly(tmp_path,
     assert "AttributeError" in bandit_skip["reason"]
 
 
+def test_nested_infrastructure_scanner_skips_are_visible(tmp_path, monkeypatch):
+    monkeypatch.setattr(static_analysis_module, "_SCANNERS", (("placeholder", lambda repo_path: _checked([])),))
+    monkeypatch.setattr(
+        static_analysis_module,
+        "_OPTIONAL_SCANNERS",
+        (("infrastructure", lambda repo_path: {
+            "checked": True, "findings": [],
+            "tools_skipped": ["Prowler IaC: Prowler is not installed"],
+        }, "skipped"),),
+    )
+
+    result = check_static_analysis(tmp_path, run_infrastructure=True)
+
+    assert {entry["tool"]: entry["reason"] for entry in result["tools_skipped"]}["infrastructure"] == (
+        "Prowler IaC: Prowler is not installed"
+    )
+
+
 def test_trivy_is_wired_into_the_real_always_on_scanners_tuple():
     # Real regression this guards against: Trivy briefly lived in
     # _OPTIONAL_SCANNERS during development, before real timing data
