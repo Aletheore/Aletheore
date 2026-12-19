@@ -340,6 +340,20 @@ rules:
                     java.sql.Statement $STMT = ...;
                     ...
                   }
+          - patterns:
+              - pattern: $STMT.execute($SQL, ...)
+              - pattern-either:
+                  - pattern-inside: |
+                      $RET $FUNC(..., java.sql.Statement $STMT, ...) {
+                        ...
+                      }
+                  - pattern-inside: |
+                      $RET $FUNC(...) {
+                        ...
+                        java.sql.Statement $STMT = ...;
+                        ...
+                      }
+              - pattern-not: $STMT.execute("...", ...)
           - pattern: $STMT.executeQuery($SQL)
           - pattern: $STMT.executeUpdate($SQL)
           - patterns:
@@ -351,6 +365,43 @@ rules:
                     ...
                   }
               - pattern-not: $STMT.executeUpdate("...", ...)
+          - patterns:
+              - pattern: $STMT.executeUpdate($SQL, ...)
+              - pattern-either:
+                  - pattern-inside: |
+                      $RET $FUNC(..., java.sql.Statement $STMT, ...) {
+                        ...
+                      }
+                  - pattern-inside: |
+                      $RET $FUNC(...) {
+                        ...
+                        java.sql.Statement $STMT = ...;
+                        ...
+                      }
+              - pattern-not: $STMT.executeUpdate("...", ...)
+          - patterns:
+              - pattern: $STMT.addBatch($SQL)
+              - pattern-either:
+                  - pattern-inside: |
+                      $RET $FUNC(..., Statement $STMT, ...) {
+                        ...
+                      }
+                  - pattern-inside: |
+                      $RET $FUNC(..., java.sql.Statement $STMT, ...) {
+                        ...
+                      }
+                  - pattern-inside: |
+                      $RET $FUNC(...) {
+                        ...
+                        Statement $STMT = ...;
+                        ...
+                      }
+                  - pattern-inside: |
+                      $RET $FUNC(...) {
+                        ...
+                        java.sql.Statement $STMT = ...;
+                        ...
+                      }
           - pattern: $CONN.prepareStatement($SQL)
           - patterns:
               - pattern: $CONN.prepareStatement($SQL, ...)
@@ -397,6 +448,47 @@ rules:
           - patterns:
               - pattern: $JDBC.queryForMap($SQL, ...)
               - pattern-not: $JDBC.queryForMap("...", ...)
+          - patterns:
+              - pattern: $ENTITY_MANAGER.createNativeQuery($SQL, ...)
+              - pattern-not: $ENTITY_MANAGER.createNativeQuery("...", ...)
+              - pattern-either:
+                  - pattern-inside: |
+                      $RET $FUNC(..., jakarta.persistence.EntityManager $ENTITY_MANAGER, ...) {
+                        ...
+                      }
+                  - pattern-inside: |
+                      $RET $FUNC(..., javax.persistence.EntityManager $ENTITY_MANAGER, ...) {
+                        ...
+                      }
+                  - pattern-inside: |
+                      $RET $FUNC(..., org.hibernate.Session $ENTITY_MANAGER, ...) {
+                        ...
+                      }
+          - patterns:
+              - pattern: $ENTITY_MANAGER.createQuery($SQL, ...)
+              - pattern-not: $ENTITY_MANAGER.createQuery("...", ...)
+              - pattern-either:
+                  - pattern-inside: |
+                      $RET $FUNC(..., jakarta.persistence.EntityManager $ENTITY_MANAGER, ...) {
+                        ...
+                      }
+                  - pattern-inside: |
+                      $RET $FUNC(..., javax.persistence.EntityManager $ENTITY_MANAGER, ...) {
+                        ...
+                      }
+                  - pattern-inside: |
+                      $RET $FUNC(..., org.hibernate.Session $ENTITY_MANAGER, ...) {
+                        ...
+                      }
+          - patterns:
+              - pattern: $JDBC.queryForRowSet($SQL, ...)
+              - pattern-not: $JDBC.queryForRowSet("...", ...)
+          - patterns:
+              - pattern: $JDBC.queryForLong($SQL)
+              - pattern-not: $JDBC.queryForLong("...")
+          - patterns:
+              - pattern: $JDBC.queryForInt($SQL)
+              - pattern-not: $JDBC.queryForInt("...")
           - patterns:
               - pattern: $JDBC.batchUpdate($SQL, ...)
               - pattern-not: $JDBC.batchUpdate("...", ...)
