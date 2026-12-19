@@ -1,65 +1,77 @@
 "use client";
+import Image from "next/image";
 import Link from "next/link";
-import { useEffect, useState } from "react";
-import { Menu } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { getStartedHref, navLinks, prefetchFor } from "@/data/site-links";
-import { cn } from "@/lib/utils";
+import { usePathname } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
+import { getStartedHref, moreLinks, prefetchFor, primaryLinks, type SiteLink } from "@/data/site-links";
 import { FollowDialog } from "./follow-dialog";
-import { Logo } from "./logo";
+
+const here = (path: string, href: string) => (href === "/" ? path === "/" : path === href || path.startsWith(href + "/"));
+
+function NavLink({ l, path, onClick }: { l: SiteLink; path: string; onClick?: () => void }) {
+  return l.external ? (
+    <a href={l.href} rel="noopener">{l.label}</a>
+  ) : (
+    <Link href={l.href} prefetch={prefetchFor(l.href)} onClick={onClick} aria-current={here(path, l.href) ? "page" : undefined}>{l.label}</Link>
+  );
+}
 
 export function Header() {
-  const [scrolled, setScrolled] = useState(false);
-  const [followOpen, setFollowOpen] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
+  const path = usePathname();
+  // Menus are tied to the page they were opened on, so navigating closes them without an effect.
+  const [openAt, setOpenAt] = useState<string | null>(null);
+  const [moreAt, setMoreAt] = useState<string | null>(null);
+  const open = openAt === path;
+  const more = moreAt === path;
+  const setOpen = (v: boolean | ((x: boolean) => boolean)) => setOpenAt((cur) => ((typeof v === "function" ? v(cur === path) : v) ? path : null));
+  const setMore = (v: boolean | ((x: boolean) => boolean)) => setMoreAt((cur) => ((typeof v === "function" ? v(cur === path) : v) ? path : null));
+  const [follow, setFollow] = useState(false);
+  const moreRef = useRef<HTMLLIElement>(null);
 
+  useEffect(() => { document.body.classList.toggle("menu", open); }, [open]);
   useEffect(() => {
-    const update = () => setScrolled(window.scrollY > 40);
-    update();
-    window.addEventListener("scroll", update, { passive: true });
-    return () => window.removeEventListener("scroll", update);
-  }, []);
+    if (!more) return;
+    const close = (e: PointerEvent) => { if (!moreRef.current?.contains(e.target as Node)) setMore(false); };
+    document.addEventListener("pointerdown", close);
+    return () => document.removeEventListener("pointerdown", close);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [more]);
 
   return (
-    <header
-      className={cn(
-        "sticky top-0 z-40 border-b border-line bg-paper/90 backdrop-blur transition-shadow",
-        scrolled && "shadow-[0_12px_34px_rgba(22,20,15,0.08)]",
-      )}
-    >
-      <nav aria-label="Main" className="mx-auto flex max-w-[1080px] items-center justify-between px-8 py-[18px]">
-        <Logo />
-        <div className="hidden items-center gap-[22px] text-[13.5px] min-[1060px]:flex">
-          {navLinks.map((l) =>
-            l.external ? (
-              <a key={l.href} href={l.href} className="text-muted hover:text-ink" rel="noopener">{l.label}</a>
-            ) : (
-              <Link key={l.href} href={l.href} prefetch={prefetchFor(l.href)} className="text-muted hover:text-ink">{l.label}</Link>
-            ),
-          )}
-          <Button variant="ghost" onClick={() => setFollowOpen(true)} aria-haspopup="dialog">Follow Updates</Button>
-          <Button asChild><a href={getStartedHref}>Get Started</a></Button>
+    <>
+      <a className="skip" href="#main">Skip to content</a>
+      <header className={`nav${open ? " open" : ""}`}>
+        <div className="nav__in">
+          <Link className="brand" href="/" aria-label="Aletheore home">
+            <Image src="/logo-mark.png" alt="" width={26} height={26} priority />aletheore
+          </Link>
+          <nav aria-label="Main">
+            <ul>
+              {primaryLinks.map((l) => <li key={l.href}><NavLink l={l} path={path} /></li>)}
+              <li ref={moreRef} className="more" onKeyDown={(e) => { if (e.key === "Escape") setMore(false); }}>
+                <button type="button" aria-expanded={more} aria-haspopup="menu" onClick={() => setMore((v) => !v)}>More <span aria-hidden="true">▾</span></button>
+                {more ? (
+                  <div className="more__menu" role="menu">
+                    {moreLinks.map((l) => <NavLink key={l.href} l={l} path={path} onClick={() => setMore(false)} />)}
+                    <button type="button" onClick={() => { setMore(false); setFollow(true); }} aria-haspopup="dialog">Follow Updates</button>
+                  </div>
+                ) : null}
+              </li>
+            </ul>
+          </nav>
+          <div className="nav__cta">
+            <a className="pill pill--solid pill--sm" href={getStartedHref}>Get Started</a>
+            <button type="button" className="burger" aria-label="Menu" aria-expanded={open} onClick={() => setOpen((v) => !v)}><i /></button>
+          </div>
         </div>
-        <Dialog open={menuOpen} onOpenChange={setMenuOpen}>
-          <DialogTrigger asChild>
-            <button className="inline-flex size-10 items-center justify-center rounded-[4px] border border-line min-[1060px]:hidden" aria-label="Open menu">
-              <Menu className="size-5" aria-hidden="true" />
-            </button>
-          </DialogTrigger>
-          <DialogContent side="right">
-            <DialogTitle className="mb-6 font-display text-base font-bold">Menu</DialogTitle>
-            <div className="flex flex-col gap-1">
-              {navLinks.map((l) => (
-                <a key={l.href} href={l.href} onClick={() => setMenuOpen(false)} className="rounded-[4px] px-2 py-2.5 text-[15px] hover:bg-paper">{l.label}</a>
-              ))}
-              <button onClick={() => { setMenuOpen(false); setFollowOpen(true); }} className="rounded-[4px] px-2 py-2.5 text-left text-[15px] hover:bg-paper">Follow Updates</button>
-              <Button asChild className="mt-4"><a href={getStartedHref}>Get Started</a></Button>
-            </div>
-          </DialogContent>
-        </Dialog>
-      </nav>
-      <FollowDialog open={followOpen} onOpenChange={setFollowOpen} />
-    </header>
+        <div className="progress" aria-hidden="true" />
+      </header>
+      <div className="drawer">
+        {[...primaryLinks, ...moreLinks].map((l) => <NavLink key={l.href} l={l} path={path} onClick={() => setOpen(false)} />)}
+        <a href="#" onClick={(e) => { e.preventDefault(); setOpen(false); setFollow(true); }}>Follow Updates</a>
+        <a className="pill pill--solid" href={getStartedHref}>Get Started</a>
+      </div>
+      <FollowDialog open={follow} onOpenChange={setFollow} />
+    </>
   );
 }

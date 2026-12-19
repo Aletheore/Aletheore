@@ -223,4 +223,3 @@ def check_environment_variables(repo_path: Path) -> dict:
                     "hint": True,
                 })
     return {"checked": True, "findings": findings, "tools_skipped": tools_skipped}
-

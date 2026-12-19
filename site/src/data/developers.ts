@@ -99,7 +99,7 @@ const kindLines: TermLine[] = [
 terminals.push({ id: "kinds", label: "query kinds", copy: "aletheore query", lines: kindLines });
 
 export const terminalNote =
-  "Real output from scanning the Aletheore repository itself. The path is shortened and the one-per-package licence progress lines are collapsed to one; nothing else is edited. The query kinds are the CLI's own listing for the released version.";
+  "Historical output from scanning the Aletheore repository before the hosted app moved. The path is shortened and the one-per-package licence progress lines are collapsed to one; nothing else is edited. The query kinds are the CLI's own listing for the released version.";
 
 export const queryHead = {
   eyebrow: "Query kinds",
@@ -142,7 +142,7 @@ export const mcpTools = {
 export const mcpSetup = {
   title: "Connect your coding agent",
   code: "aletheore mcp-install . --target cursor",
-  body: "This writes client configuration so Cursor can launch the repository's MCP server. Restart or reload the client as needed. Other supported targets include Claude Code, VS Code, Kiro, Opencode, Antigravity, Codex CLI, and Claude Desktop; list the current options with aletheore mcp-install --help.",
+  body: "This writes client configuration so Cursor can launch the repository's MCP server. Restart or reload the client as needed. Other supported targets include Claude Code, VS Code, Kiro, Opencode, Antigravity, Roo Code, Zed, Gemini CLI, Codex CLI, Claude Desktop, and Windsurf; list the current options with aletheore mcp-install --help.",
 };
 export const languageSupport = {
   title: "Languages",

@@ -1,0 +1,29 @@
+RealWorld endpoint benchmark, first run before any fix (2026-12-09), scanner at e1a52f6f
+impl       listed  strict R   loose R
+fastapi        20   0/19      19/19
+flask          19  19/19      19/19
+django         20  18/19      18/19
+rails          28  19/19      19/19
+fastify         0   0/19       0/19
+koa            16   0/19      15/19
+hono            1   0/19       0/19
+ktor           19   0/19      19/19
+javalin         9   6/19       8/19
+actix          20  19/19      19/19
+rocket         19  19/19      19/19
+axum           22   0/19      19/19
+symfony         0   0/19       0/19
+phoenix         0   0/19       0/19
+quarkus         0   0/19       0/19
+hapi       scan failed
+adonis          0   0/19       0/19
+nest           21  19/19      19/19
+express        22  19/19      19/19
+gin            29  19/19      19/19
+aspnet         19   0/19      19/19
+spring         19   0/19      19/19
+laravel        22  19/19      19/19
+fiber           0   0/19       0/19
+echo           20   0/19      19/19
+micronaut       0   0/19       0/19
+sanic           0   0/19       0/19

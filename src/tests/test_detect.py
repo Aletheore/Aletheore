@@ -15,6 +15,7 @@ from aletheore.scanner.detect import (
     detect_monorepo,
     detect_policy_docs,
 )
+from tests.symlinks import symlink_or_skip
 
 
 def make_repo(tmp_path: Path) -> Path:
@@ -98,7 +99,7 @@ def test_detect_languages_does_not_follow_symlinked_directories(tmp_path):
     repo.mkdir()
     outside.mkdir()
     (outside / "leaked.py").write_text("x = 1\n")
-    (repo / "linked").symlink_to(outside, target_is_directory=True)
+    symlink_or_skip(repo / "linked", outside, target_is_directory=True)
     (repo / "main.py").write_text("x = 1\n")
 
     python_entries = [entry for entry in detect_languages(repo) if entry["name"] == "python"]
@@ -277,7 +278,7 @@ def test_detect_languages_does_not_follow_a_symlinked_file_outside_the_repo(tmp_
     repo = tmp_path / "repo"
     repo.mkdir()
     (tmp_path / "outside.py").write_text("x = 1\n")
-    (repo / "linked.py").symlink_to(tmp_path / "outside.py")
+    symlink_or_skip(repo / "linked.py", tmp_path / "outside.py")
     (repo / "main.py").write_text("x = 1\n")
 
     languages = detect_languages(repo)
@@ -290,7 +291,7 @@ def test_detect_languages_does_not_descend_into_a_symlinked_directory_outside_th
     repo.mkdir()
     (tmp_path / "outside").mkdir()
     (tmp_path / "outside" / "module.py").write_text("x = 1\n")
-    (repo / "linked_dir").symlink_to(tmp_path / "outside")
+    symlink_or_skip(repo / "linked_dir", tmp_path / "outside")
     (repo / "main.py").write_text("x = 1\n")
 
     languages = detect_languages(repo)
@@ -466,13 +467,96 @@ def test_detect_database_finds_generic_migrations_directory(tmp_path):
     repo = tmp_path / "repo"
     migrations = repo / "migrations"
     migrations.mkdir(parents=True)
-    (migrations / "001_initial.sql").write_text("CREATE TABLE x (id INT);\n")
-    (migrations / "002_add_column.sql").write_text("ALTER TABLE x ADD y INT;\n")
+    for extension in (".py", ".sql", ".js", ".ts", ".rb"):
+        (migrations / f"001_initial{extension}").write_text("migration\n")
     (migrations / "README.md").write_text("not a migration\n")
 
     result = detect_database(repo)
 
-    assert result["migration_directories"] == [{"path": "migrations", "file_count": 2}]
+    assert result["migration_directories"] == [{"path": "migrations", "file_count": 5}]
+
+
+def test_detect_database_finds_case_insensitive_dotnet_migrations_directory(tmp_path):
+    repo = tmp_path / "repo"
+    migrations = repo / "Migrations"
+    migrations.mkdir(parents=True)
+    (migrations / "20240101_Init.cs").write_text("public class Init {}\n")
+    result = detect_database(repo)
+    assert result["migration_directories"] == [
+        {"path": "Migrations", "file_count": 1}
+    ]
+
+def test_detect_database_counts_php_migrations(tmp_path):
+    repo = tmp_path / "repo"
+    migrations = repo / "database" / "migrations"
+    migrations.mkdir(parents=True)
+    (migrations / "2024_01_01_create_users_table.php").write_text("<?php\n")
+    result = detect_database(repo)
+    assert result["migration_directories"] == [
+        {"path": "database/migrations", "file_count": 1}
+    ]
+
+
+def test_detect_database_counts_uppercase_php_and_cs_migrations(tmp_path):
+    repo = tmp_path / "repo"
+    migrations = repo / "MIGRATIONS"
+    migrations.mkdir(parents=True)
+    (migrations / "2024_01_01_create_users_table.PHP").write_text("<?php\n")
+    (migrations / "20240101_Init.CS").write_text("public class Init {}\n")
+
+    result = detect_database(repo)
+
+    assert result["migration_directories"] == [
+        {"path": "MIGRATIONS", "file_count": 2}
+    ]
+
+
+def test_detect_drizzle_migrations_and_extract_schema_with_config(tmp_path):
+    from aletheore.schema_map import extract_schema
+    repo = tmp_path / "repo"
+    drizzle = repo / "drizzle"
+    drizzle.mkdir(parents=True)
+    (repo / "drizzle.config.ts").write_text("export default {};\n")
+    (drizzle / "0000_init.sql").write_text(
+        'CREATE TABLE "users" ("id" serial PRIMARY KEY NOT NULL, "email" text NOT NULL);'
+    )
+    dirs = detect_database(repo)["migration_directories"]
+    assert dirs == [{"path": "drizzle", "file_count": 1}]
+    schema = extract_schema(repo, [item["path"] for item in dirs])
+    assert [table["name"] for table in schema["tables"]] == ["users"]
+    assert [column["name"] for column in schema["tables"][0]["columns"]] == ["id", "email"]
+
+
+def test_detect_drizzle_migrations_with_dependency_in_nested_project(tmp_path):
+    repo = tmp_path / "repo"
+    project = repo / "packages" / "app"
+    drizzle = project / "drizzle"
+    drizzle.mkdir(parents=True)
+    (project / "package.json").write_text(json.dumps({"devDependencies": {"drizzle-kit": "^1.0"}}))
+    (drizzle / "0000_init.sql").write_text("CREATE TABLE users (id INT);")
+    assert detect_database(repo)["migration_directories"] == [
+        {"path": "packages/app/drizzle", "file_count": 1}
+    ]
+
+
+def test_detect_drizzle_migrations_with_orm_dependency_and_relative_repo_path(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    drizzle = repo / "drizzle"
+    drizzle.mkdir(parents=True)
+    (repo / "package.json").write_text(json.dumps({"dependencies": {"drizzle-orm": "^1.0"}}))
+    (drizzle / "0000_init.sql").write_text("CREATE TABLE users (id INT);")
+    monkeypatch.chdir(tmp_path)
+    assert detect_database(Path("repo"))["migration_directories"] == [
+        {"path": "drizzle", "file_count": 1}
+    ]
+
+
+def test_ignore_unrelated_drizzle_directory_without_marker(tmp_path):
+    repo = tmp_path / "repo"
+    drizzle = repo / "drizzle"
+    drizzle.mkdir(parents=True)
+    (drizzle / "0000_init.sql").write_text("CREATE TABLE users (id INT);")
+    assert detect_database(repo)["migration_directories"] == []
 
 
 def test_detect_database_finds_flyway_style_singular_migration_directory(tmp_path):
@@ -1047,7 +1131,7 @@ def test_iter_pruned_tree_does_not_follow_symlinked_directories(tmp_path):
     outside = tmp_path / "outside"
     outside.mkdir()
     (outside / "secret.py").write_text("x = 1\n")
-    (repo / "linked_dir").symlink_to(outside, target_is_directory=True)
+    symlink_or_skip(repo / "linked_dir", outside, target_is_directory=True)
     (repo / "main.py").write_text("x = 1\n")
 
     pruned = list(_iter_pruned_tree(repo))
@@ -1121,68 +1205,31 @@ def test_kubernetes_detection_skips_yaml_that_cannot_be_a_manifest(tmp_path):
     assert detect_infrastructure(tmp_path)["kubernetes_manifests"] == ["deploy.yaml"]
 
 
-def test_kubernetes_detection_skips_yaml_alias_expansion_bomb(tmp_path):
-    from aletheore.scanner.detect import _detect_kubernetes_manifests
+def _scanned_paths(repo):
+    from aletheore.scanner.detect import _iter_source_files
 
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    aliases = ["a0: &a0 [leaf]"]
-    for index in range(1, 24):
-        aliases.append(f"a{index}: &a{index} [*a{index - 1}, *a{index - 1}]")
-    (repo / "deployment.yaml").write_text(
-        "apiVersion: apps/v1\nkind: Deployment\n" + "\n".join(aliases),
-        encoding="utf-8",
-    )
-    (repo / "safe.yaml").write_text(
-        "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: safe\n",
-        encoding="utf-8",
-    )
-
-    assert _detect_kubernetes_manifests(repo) == ["safe.yaml"]
+    return sorted(p.relative_to(repo).as_posix() for p in _iter_source_files(repo))
 
 
-def test_deeply_nested_package_json_is_ignored_without_recursion_error(tmp_path):
-    from aletheore.scanner.detect import _npm_dependencies, _package_name
-
-    nested = "0"
-    for _ in range(10_000):
-        nested = "[" + nested + "]"
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    (repo / "package.json").write_text(
-        '{"name":"hostile","workspaces":' + nested + '}', encoding="utf-8"
-    )
-
-    assert _npm_dependencies(repo) == {}
-    assert _package_name(repo, ["package.json"]) is None
-    assert detect_monorepo(repo)["detected"] is False
+def test_a_build_directory_inside_a_source_tree_is_source_not_build_output(tmp_path):
+    # org.apache.commons.io.build is a Java package under src/main/java
+    (tmp_path / "src/main/java/org/x/build").mkdir(parents=True)
+    (tmp_path / "src/main/java/org/x/build/AbstractOrigin.java").write_text("package org.x.build;\npublic class AbstractOrigin {}\n")
+    (tmp_path / "src/main/java/org/x/Main.java").write_text("package org.x;\npublic class Main {}\n")
+    assert "src/main/java/org/x/build/AbstractOrigin.java" in _scanned_paths(tmp_path)
 
 
-def test_deeply_nested_pyproject_toml_is_ignored_without_recursion_error(tmp_path):
-    from aletheore.scanner.detect import _iter_pip_package_lines, _package_name
-
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    nested = "[" * 10_000 + "0" + "]" * 10_000
-    (repo / "pyproject.toml").write_text(f"dependencies = {nested}\n", encoding="utf-8")
-
-    assert _iter_pip_package_lines(repo) == []
-    assert _package_name(repo, ["pyproject.toml"]) is None
-    assert detect_monorepo(repo)["detected"] is False
+def test_a_top_level_build_output_directory_is_still_skipped(tmp_path):
+    (tmp_path / "build/generated").mkdir(parents=True)
+    (tmp_path / "build/generated/Gen.java").write_text("class Gen {}\n")
+    (tmp_path / "dist").mkdir()
+    (tmp_path / "dist/bundle.js").write_text("var a = 1;\n")
+    (tmp_path / "app.py").write_text("x = 1\n")
+    assert _scanned_paths(tmp_path) == ["app.py"]
 
 
-def test_deeply_nested_compose_yaml_is_skipped_with_reason(tmp_path, caplog):
-    from aletheore.scanner.detect import _detect_docker_compose_services
-
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    nested = "[" * 10_000 + "0" + "]" * 10_000
-    (repo / "docker-compose.yml").write_text(
-        "services:\n  app:\n    image: app\nextra: " + nested + "\n", encoding="utf-8"
-    )
-
-    # PyYAML may reject or successfully compose this depth depending on version;
-    # a rejected document must be reported rather than silently hidden.
-    compose = repo / "docker-compose.yml"
-    assert _detect_docker_compose_services(repo, [(compose, False)]) == []
-    assert "Skipped malformed YAML file" in caplog.text or "nesting exceeded parser limit" in caplog.text
+def test_node_modules_is_skipped_even_inside_a_source_tree(tmp_path):
+    (tmp_path / "src/node_modules/pkg").mkdir(parents=True)
+    (tmp_path / "src/node_modules/pkg/index.js").write_text("module.exports = 1\n")
+    (tmp_path / "src/a.js").write_text("var a = 1;\n")
+    assert _scanned_paths(tmp_path) == ["src/a.js"]

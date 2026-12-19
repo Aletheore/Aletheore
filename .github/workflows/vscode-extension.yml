@@ -1,0 +1,186 @@
+name: VS Code extension
+
+on:
+  pull_request:
+    paths:
+      - "vscode/**"
+      - "benchmarks/vscode-extension/**"
+      - ".github/workflows/vscode-extension.yml"
+  push:
+    branches:
+      - master
+      - main
+    paths:
+      - "vscode/**"
+      - "benchmarks/vscode-extension/**"
+      - ".github/workflows/vscode-extension.yml"
+
+# A newer push to the same pull request supersedes the running job; a push to
+# the default branch is never cancelled by a later one.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Extension tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: vscode
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: vscode/package-lock.json
+      - name: Install
+        run: npm ci
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Unit tests
+        run: npm test
+      - name: Bundle sanity
+        run: |
+          test -s out/extension.js
+          bytes=$(wc -c < out/extension.js)
+          echo "out/extension.js: ${bytes} bytes"
+          test "${bytes}" -lt 500000
+
+  # The transport benchmark on one small, pinned repository. Its p50s are
+  # compared with a baseline recorded on the same runner class: a regression
+  # above 20% is a red run. Until that baseline is committed the job records
+  # one and passes, so the gate can never be armed by a guess.
+  benchmark:
+    name: Extension benchmark (gate)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      BASELINE: benchmarks/vscode-extension/results/itsdangerous-ci-baseline.json
+      BENCH_REPO: bench-repos/itsdangerous
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: vscode/package-lock.json
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+      - name: Install Aletheore
+        run: python -m pip install --disable-pip-version-check -e src
+      - name: Check out the pinned benchmark repository
+        run:
+          git clone --depth 1 --branch 2.2.0 https://github.com/pallets/itsdangerous.git
+          "${BENCH_REPO}"
+      - name: Scan it
+        working-directory: bench-repos/itsdangerous
+        run: aletheore scan .
+      - name: Install and compile the extension
+        working-directory: vscode
+        run: npm ci && npm run compile
+      - name: Gate unit tests (a rise under the floor passes, a 2x slowdown fails)
+        run: node --test benchmarks/vscode-extension/gate.test.mjs
+      - name: Benchmark against the committed baseline
+        run: |
+          args=(--repo "${BENCH_REPO}" --label itsdangerous
+                --labels benchmarks/vscode-extension/labels/itsdangerous.json
+                --baseline "${BASELINE}" --runs 3 --floor-ms 1.5
+                --samples 20 --correctness 10 --cold 3
+                --run-dir benchmarks/vscode-extension/results/gate-runs
+                --out benchmarks/vscode-extension/results/itsdangerous-ci-gate.json)
+          if [ -f "${BASELINE}" ]; then
+            node benchmarks/vscode-extension/gate.mjs "${args[@]}"
+          else
+            node benchmarks/vscode-extension/gate.mjs "${args[@]}" --write-baseline
+            echo "::warning::No CI baseline was committed yet; this run recorded one. \
+          Commit the itsdangerous-ci-baseline.json artifact to arm the gate."
+          fi
+      - name: Activation and memory (plain Node with a vscode stub)
+        run:
+          node benchmarks/vscode-extension/activation.mjs --runs 5 --out
+          benchmarks/vscode-extension/results/activation-ci.json
+      - name: Upload the benchmark output
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: vscode-extension-benchmark
+          path: |
+            benchmarks/vscode-extension/results/itsdangerous-ci-gate.json
+            benchmarks/vscode-extension/results/gate-runs/*.json
+            benchmarks/vscode-extension/results/itsdangerous-ci-baseline.json
+            benchmarks/vscode-extension/results/activation-ci.json
+          if-no-files-found: warn
+
+  # Activation and memory in the real extension host. `activation.mjs` measures
+  # the bundle in plain Node with a stub; this job launches VS Code through
+  # @vscode/test-electron and calls activate() from inside the host, so the
+  # numbers cover the real vscode API and the host process's own memory. The
+  # medians are compared with a baseline recorded on this runner class: an
+  # activation above twice the baseline and 150 ms over it, or a host RSS more
+  # than 20% above it, is a red run.
+  extension-host:
+    name: Extension host (activation + memory)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # One place for the pinned build: the cache key and the harness argument are
+    # read from here, so a bump cannot leave the two disagreeing. The baseline is
+    # of this build too: the gate refuses another one until a baseline is
+    # recorded for it.
+    env:
+      VSCODE_VERSION: "1.150.0"
+      BASELINE: benchmarks/vscode-extension/results/host-ci-baseline.json
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: vscode/package-lock.json
+      - name: Install and compile the extension
+        working-directory: vscode
+        run: npm ci && npm run compile
+      - name: Harness argument tests (a run count that measures nothing is refused)
+        run: node --test benchmarks/vscode-extension/host/run.test.mjs
+      - name: Gate unit tests (the runner's noise passes, a regression fails)
+        run: node --test benchmarks/vscode-extension/host/gate.test.mjs
+      - name: Cache the pinned VS Code download
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .vscode-test
+          key: vscode-test-${{ runner.os }}-${{ env.VSCODE_VERSION }}
+      - name: Measure activation and host memory
+        # A display is required: xvfb provides one on the runner. The version is
+        # pinned so the uploaded artifact stays comparable between runs, and the
+        # step above makes the pin cheap.
+        run: |
+          xvfb-run -a node benchmarks/vscode-extension/host/run.mjs --runs 5 \
+            --vscode-version "${VSCODE_VERSION}" \
+            --out benchmarks/vscode-extension/results/host-ci.json
+      - name: Gate activation and host memory against the committed baseline
+        run: |
+          node benchmarks/vscode-extension/host/gate.mjs --baseline "${BASELINE}" \
+            --measured benchmarks/vscode-extension/results/host-ci.json \
+            --out benchmarks/vscode-extension/results/host-ci-gate.json
+      - name: Upload the host measurement
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: vscode-extension-host
+          path: |
+            benchmarks/vscode-extension/results/host-ci.json
+            benchmarks/vscode-extension/results/host-ci-gate.json
+          if-no-files-found: warn

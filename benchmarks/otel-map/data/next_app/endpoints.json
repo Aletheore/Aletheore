@@ -1,0 +1,102 @@
+[
+ {
+  "method": "GET",
+  "path": "/api/v1/items/{id}",
+  "framework": "nextjs",
+  "file": "app/api/v1/items/[id]/route.js",
+  "line": 2,
+  "handler": "GET",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/items",
+  "framework": "nextjs",
+  "file": "app/api/v1/items/route.js",
+  "line": 2,
+  "handler": "GET",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/files/{...name}",
+  "framework": "nextjs",
+  "file": "app/files/[...name]/route.js",
+  "line": 2,
+  "handler": "GET",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/health",
+  "framework": "nextjs",
+  "file": "app/health/route.js",
+  "line": 2,
+  "handler": "GET",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "POST",
+  "path": "/orders",
+  "framework": "nextjs",
+  "file": "app/orders/route.js",
+  "line": 2,
+  "handler": "POST",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/",
+  "framework": "nextjs",
+  "file": "app/route.js",
+  "line": 2,
+  "handler": "GET",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "DELETE",
+  "path": "/users/{id}/posts/{pid}",
+  "framework": "nextjs",
+  "file": "app/users/[id]/posts/[pid]/route.js",
+  "line": 6,
+  "handler": "DELETE",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/users/{id}/posts/{pid}",
+  "framework": "nextjs",
+  "file": "app/users/[id]/posts/[pid]/route.js",
+  "line": 2,
+  "handler": "GET",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/users/{id}",
+  "framework": "nextjs",
+  "file": "app/users/[id]/route.js",
+  "line": 2,
+  "handler": "GET",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/users/me",
+  "framework": "nextjs",
+  "file": "app/users/me/route.js",
+  "line": 2,
+  "handler": "GET",
+  "unresolved": false,
+  "note": null
+ }
+]

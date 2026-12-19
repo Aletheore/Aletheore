@@ -1,0 +1,7 @@
+Traceback (most recent call last):
+  File "/srv/app/main.py", line 2, in <module>
+    totals([{'a': 1, 'b': 0}])
+  File "/srv/app/app/rep.py", line 2, in totals
+    return [row['a'] / row['b'] for row in rows]  # CRASH
+            ~~~~~~~~~^~~~~~~~~~
+ZeroDivisionError: division by zero

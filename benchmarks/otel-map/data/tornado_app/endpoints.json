@@ -1,0 +1,102 @@
+[
+ {
+  "method": "GET",
+  "path": "/",
+  "framework": "tornado",
+  "file": "app.py",
+  "line": 90,
+  "handler": "Index",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/health",
+  "framework": "tornado",
+  "file": "app.py",
+  "line": 91,
+  "handler": "Health",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/users/me",
+  "framework": "tornado",
+  "file": "app.py",
+  "line": 92,
+  "handler": "Me",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/users/{param:\\d+}",
+  "framework": "tornado",
+  "file": "app.py",
+  "line": 93,
+  "handler": "User",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/users/{param}/posts/{param}",
+  "framework": "tornado",
+  "file": "app.py",
+  "line": 94,
+  "handler": "Post",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "DELETE",
+  "path": "/users/{param}/posts/{param}",
+  "framework": "tornado",
+  "file": "app.py",
+  "line": 94,
+  "handler": "Post",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/files/{param:.*}",
+  "framework": "tornado",
+  "file": "app.py",
+  "line": 95,
+  "handler": "File",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "POST",
+  "path": "/orders",
+  "framework": "tornado",
+  "file": "app.py",
+  "line": 96,
+  "handler": "Orders",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/items",
+  "framework": "tornado",
+  "file": "app.py",
+  "line": 97,
+  "handler": "Items",
+  "unresolved": false,
+  "note": null
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/items/{param:\\d+}",
+  "framework": "tornado",
+  "file": "app.py",
+  "line": 98,
+  "handler": "Item",
+  "unresolved": false,
+  "note": null
+ }
+]

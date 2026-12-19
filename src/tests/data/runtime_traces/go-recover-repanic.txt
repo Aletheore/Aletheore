@@ -1,0 +1,12 @@
+panic: first [recovered, repanicked]
+
+goroutine 1 [running]:
+main.main.func1()
+	/srv/app/main.go:6 +0x28
+panic({0x10471dbe0?, 0x10472b460?})
+	/opt/homebrew/Cellar/go/1.25.4/libexec/src/runtime/panic.go:783 +0x120
+main.first(...)
+	/srv/app/main.go:12
+main.main()
+	/srv/app/main.go:8 +0x4c
+exit status 2

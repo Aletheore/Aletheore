@@ -50,6 +50,9 @@ LAYER_FOLDER_MARKERS = {
 }
 
 
+_CLUSTER_SEED = 20240601  # any fixed value: the clusters are then the same on every scan of the same graph
+
+
 def build_clusters(
     dependency_graph: dict, resolution: float = 1.0, extra_edges: list[tuple[str, str]] | None = None
 ) -> tuple[list[dict], list[dict]]:
@@ -93,7 +96,7 @@ def build_clusters(
     ]
 
     import networkx as nx
-    from networkx.algorithms.community import greedy_modularity_communities
+    from networkx.algorithms.community import louvain_communities
 
     graph = nx.Graph()
     graph.add_nodes_from(nodes)
@@ -101,7 +104,13 @@ def build_clusters(
     if extra_edges:
         graph.add_edges_from((a, b) for a, b in extra_edges if a in kept and b in kept)
 
-    communities = list(greedy_modularity_communities(graph, resolution=resolution))
+    # Louvain, not greedy modularity (Clauset-Newman-Moore): CNM is pure Python and took 183 s on the 11,700 non-test
+    # modules of Apache Camel, Louvain takes about a second there and scores higher modularity (0.61 against 0.55).
+    # The seed makes the result repeatable; the sort gives stable ids (largest cluster first, ties by first module).
+    communities = sorted(
+        louvain_communities(graph, resolution=resolution, seed=_CLUSTER_SEED),
+        key=lambda community: (-len(community), min(community)),
+    )
 
     cluster_of: dict[str, int] = {}
     clusters = []
@@ -230,3 +239,53 @@ def detect_layer_violations(
             )
 
     return {"convention_detected": True, "layers": layers, "violations": violations}
+
+
+# What detect_layer_violations would say had it run, plus why it did not: the shape a scan writes when architecture
+# analysis is off (the watcher's quick rescans). Every reader expects convention_detected, layers and violations.
+SKIPPED_LAYER_VIOLATIONS = {
+    "convention_detected": False,
+    "layers": [],
+    "violations": [],
+    "checked": False,
+    "reason": "skipped (architecture analysis disabled)",
+}
+
+
+def architecture_inputs(config: dict | None, extra_edges: list[tuple[str, str]] | None, analyzed: bool = True) -> dict:
+    """Everything the architecture sections depend on besides the module graph itself, as plain JSON: the clustering
+    resolution, the repo's own layer markers, the non-import edges that sway clustering (Rails associations, read from
+    the files at scan time) and whether the analysis ran at all. The code graph index stores this, so it can compute the
+    sections from its own import edges instead of storing them."""
+    return {
+        "analyzed": bool(analyzed),
+        "resolution": config["cluster_resolution"] if config else 1.0,
+        "layer_markers": config["layer_markers"] if config else None,
+        "extra_edges": [list(e) for e in extra_edges or []],
+    }
+
+
+def analyze_architecture(dependency_graph: dict, inputs: dict) -> dict:
+    """The three architecture sections of the evidence (clusters, cross_cluster_edges, layer_violations) from a module
+    graph and `architecture_inputs`. The scan and the code graph index both call this, so the two cannot disagree."""
+    if not inputs.get("analyzed"):
+        return {"clusters": [], "cross_cluster_edges": [], "layer_violations": dict(SKIPPED_LAYER_VIOLATIONS)}
+    clusters, cross_cluster_edges = build_clusters(
+        dependency_graph,
+        resolution=inputs["resolution"],
+        extra_edges=[tuple(e) for e in inputs["extra_edges"]] or None,
+    )
+    return {
+        "clusters": clusters,
+        "cross_cluster_edges": cross_cluster_edges,
+        "layer_violations": detect_layer_violations(dependency_graph, custom_markers=inputs["layer_markers"]),
+    }
+
+
+def architecture_fingerprint(dependency_graph: dict, inputs: dict) -> str:
+    """A hash of every input of analyze_architecture. Same fingerprint, same sections (the clustering is seeded)."""
+    import hashlib
+
+    payload = json.dumps([dependency_graph.get("nodes") or [], dependency_graph.get("edges") or [], inputs],
+                         separators=(",", ":"), sort_keys=True)
+    return hashlib.sha256(payload.encode()).hexdigest()

@@ -1,0 +1,83 @@
+{
+  "label": "flask",
+  "repo": "/Users/underline/bench-repos/flask",
+  "commit": "ab81496",
+  "aletheore": "aletheore 0.15.0",
+  "node": "v26.14.0",
+  "platform": "darwin-arm64",
+  "files": 35,
+  "generatedAt": "2026-12-09T13:56:58.259Z",
+  "features": {
+    "cold": {
+      "trials": 5,
+      "p50": 653.5,
+      "p95": 841.5,
+      "max": 841.5
+    },
+    "dependents": {
+      "queries": 35,
+      "p50": 1.4,
+      "p95": 6.2,
+      "max": 36.3,
+      "correctness": {
+        "checked": 35,
+        "identical": 35,
+        "mismatches": 0,
+        "capped": 0,
+        "subsetViolations": 0,
+        "examples": [],
+        "subsetExamples": []
+      }
+    },
+    "calls": {
+      "queries": 15,
+      "p50": 4.1,
+      "p95": 10.6,
+      "max": 10.6,
+      "correctness": {
+        "checked": 15,
+        "identical": 15,
+        "mismatches": 0,
+        "capped": 0,
+        "subsetViolations": 0,
+        "examples": [],
+        "subsetExamples": []
+      }
+    },
+    "secrets": {
+      "queries": 35,
+      "p50": 1.3,
+      "p95": 2,
+      "max": 5.2,
+      "correctness": {
+        "checked": 35,
+        "identical": 35,
+        "mismatches": 0,
+        "capped": 0,
+        "subsetViolations": 0,
+        "examples": [],
+        "subsetExamples": []
+      }
+    },
+    "staticAnalysis": {
+      "queries": 1,
+      "checked": 1,
+      "findings": 0,
+      "skipped": 8,
+      "equalToCli": true
+    },
+    "testsFor": {
+      "queries": 20,
+      "p50": 468,
+      "p95": 928.5,
+      "max": 1133.4,
+      "correctness": {
+        "checked": 0,
+        "mismatches": 0,
+        "note": "the extension runs this command itself"
+      }
+    }
+  },
+  "serverRssKb": 39536,
+  "scanDirKb": 2892
+}

@@ -17,6 +17,9 @@ import logging
 import os
 from pathlib import Path, PureWindowsPath
 
+from aletheore import tree_walk
+
+
 _SKIP_DIRS = {"node_modules", ".git", ".aletheore", "dist", "build", ".next", "coverage", "__pycache__"}
 _CONFIG_NAMES = ("tsconfig.json", "jsconfig.json")
 _STD_CONDITIONS = ("import", "default", "node", "require")
@@ -166,7 +169,7 @@ class _RepoConfig:
         self.packages: dict[str, tuple[Path, dict]] = {}
         self.tsconfigs: list[_TsConfig] = []
         custom: list[str] = []
-        for base, dirs, names in os.walk(repo):
+        for base, dirs, names in tree_walk.walk(repo):
             dirs[:] = sorted(d for d in dirs if d not in _SKIP_DIRS and not d.startswith("."))
             here = Path(base)
             if "package.json" in names:

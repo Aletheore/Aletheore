@@ -14,6 +14,7 @@ import os
 from functools import lru_cache
 from pathlib import Path
 
+from aletheore import tree_walk
 from aletheore.repo_config import is_ignored, load_repo_config
 from aletheore.scanner.detect import IGNORED_DIRS, _nested_git_roots, git_visible_paths
 
@@ -21,21 +22,19 @@ from aletheore.scanner.detect import IGNORED_DIRS, _nested_git_roots, git_visibl
 # them is a manifest directory), plus the two suffix families.
 MANIFEST_FILENAMES = frozenset(
     {
-        "package.json", "package-lock.json",
-        "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb",
-        "requirements.txt", "pyproject.toml", "Pipfile", "Pipfile.lock",
-        "requirements.lock", "poetry.lock", "uv.lock", "pdm.lock",
+        "package.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock",
+        "requirements.txt", "pyproject.toml", "poetry.lock", "uv.lock", "Pipfile.lock",
         "go.mod",
         "Cargo.toml", "Cargo.lock",
         "pom.xml",
         "Gemfile", "Gemfile.lock",
         "composer.json", "composer.lock",
         "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts",
-        "Package.resolved",
-        "Package.swift",
         "gradle.lockfile",
+        "Package.resolved",
+        "pubspec.lock",
         "Directory.Packages.props", "packages.lock.json",
-        "pubspec.yaml", "pubspec.lock", "mix.exs", "mix.lock", "Podfile", "Podfile.lock",
+        "mix.lock",
     }
 )
 MANIFEST_SUFFIXES = (".csproj", ".gemspec")
@@ -54,8 +53,7 @@ _ECOSYSTEM_BY_MANIFEST = {
     "package.json": "npm", "requirements.txt": "PyPI", "pyproject.toml": "PyPI",
     "go.mod": "Go", "Cargo.toml": "crates.io", "pom.xml": "Maven", "Gemfile": "RubyGems",
     "composer.json": "Packagist", "build.gradle": "Maven", "build.gradle.kts": "Maven",
-    "Package.swift": "SwiftPM",
-    "Pipfile": "PyPI", "pubspec.yaml": "Pub", "mix.exs": "Hex", "Podfile": "CocoaPods",
+    "pubspec.lock": "Pub",
 }
 
 # Directories whose manifests are never the project's own dependencies, on top
@@ -104,7 +102,7 @@ def _collect_named(repo_path: Path, patterns: list[str], matches) -> dict[str, s
     else:
         nested = [str(root) for root in _nested_git_roots(repo_path)]
         root_str = str(repo_path)
-        for dirpath, dirnames, filenames in os.walk(repo_path, followlinks=False):
+        for dirpath, dirnames, filenames in tree_walk.walk(repo_path, followlinks=False):
             rel_dir = "." if dirpath == root_str else Path(dirpath).relative_to(repo_path).as_posix()
             dirnames[:] = [
                 d for d in dirnames

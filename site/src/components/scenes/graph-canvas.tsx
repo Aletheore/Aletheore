@@ -24,9 +24,10 @@ type Props = {
   alt: string;
 };
 
-const INK = 0x16140f;
-const STAMP = 0xa33327;
-const FAINT = 0xc9c3b5;
+// Colours match the dark theme (--color-ink, --color-stamp in globals.css); faint is the dimmed state while a step is focused.
+const INK = 0xf1eee6;
+const STAMP = 0xffffff;
+const FAINT = 0x4a463c;
 
 export function GraphCanvas({ graph, activeIds = [], activeLabel, focus = false, edgeMode = "none", zoom = 0.5, orbit = 0, interactive = false, className, staticSrc, alt }: Props) {
   const host = useRef<HTMLDivElement>(null);
@@ -320,7 +321,7 @@ export function GraphCanvas({ graph, activeIds = [], activeLabel, focus = false,
         <span
           ref={labelRef}
           aria-hidden="true"
-          className="pointer-events-none absolute left-0 top-0 whitespace-nowrap rounded-[3px] bg-stamp px-2 py-1 font-display text-[11px] font-semibold text-paper opacity-0 transition-opacity duration-300"
+          className="pointer-events-none absolute left-0 top-0 hidden whitespace-nowrap rounded-[3px] md:block bg-stamp px-2 py-1 font-display text-[11px] font-semibold text-paper opacity-0 transition-opacity duration-300"
         >
           {activeLabel}
         </span>

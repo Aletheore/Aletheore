@@ -1,0 +1,10 @@
+Traceback (most recent call last):
+  File "/srv/app/main.py", line 2, in <module>
+    Billing().charge(-5)
+  File "/srv/app/app/billing.py", line 3, in charge
+    return self._apply(amount)
+           ^^^^^^^^^^^^^^^^^^^
+  File "/srv/app/app/billing.py", line 6, in _apply
+    raise ValueError('negative')  # CRASH
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ValueError: negative

@@ -568,8 +568,10 @@ def pull_merge_custom_skills(timeout: float = 10.0) -> None:
 
         valid_entries = []
         for entry in server_skills:
-            name = entry["name"]
+            name = entry.get("name") if isinstance(entry, dict) else None
             try:
+                if not isinstance(name, str):
+                    raise ValueError("entry without a name")
                 _check_server_name(name)
             except ValueError:
                 logger.warning("skill hub sync: ignoring unsafe skill name from server: %r", name)

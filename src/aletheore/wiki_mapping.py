@@ -52,11 +52,14 @@ def _key_symbols(module: dict) -> list[dict]:
             "start_line": s["start_line"], "end_line": s["end_line"],
             "is_public": s.get("is_public", True),
         }
-        for kind, group in (("function", "functions"), ("class", "classes"), ("constant", "constants"))
+        for kind, group in (
+            ("function", "functions"), ("class", "classes"), ("constant", "constants"),
+            ("property", "properties"), ("field", "fields"),
+        )
         for s in symbols.get(group, []) or []
         # A private module-level binding is an implementation detail, but a
         # private function or class can still be the bulk of a file's logic.
-        if kind != "constant" or s.get("is_public", True)
+        if kind not in ("constant", "property", "field") or s.get("is_public", True)
     ]
     entries.sort(
         key=lambda e: (
@@ -149,6 +152,8 @@ def rank_files_by_importance(evidence: dict) -> list[dict]:
             len(symbols.get("functions", []) or [])
             + len(symbols.get("classes", []) or [])
             + len(symbols.get("constants", []) or [])
+            + len(symbols.get("properties", []) or [])
+            + len(symbols.get("fields", []) or [])
         )
 
     max_symbols = max((symbol_count(m) for m in modules), default=0)

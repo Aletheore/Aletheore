@@ -2197,3 +2197,47 @@ def test_rails_resources_controller_override_resolves_the_real_controller(tmp_pa
     ]
     result = find_dead_code(tmp_path, modules, config=None, api_endpoints=api_endpoints)
     assert result["unreachable_modules"] == []
+
+
+def test_android_manifest_entry_points_do_not_index_every_source_file_when_there_is_no_manifest(tmp_path):
+    # Two full-tree globs (every .kt, then every .java) used to run before the manifest search, on every repository:
+    # 9 s of a 74 s rebuild on Apache Camel, which has no Android manifest.
+    from pathlib import Path as _Path
+    from unittest.mock import patch
+
+    from aletheore.dead_code import _android_manifest_entry_points
+
+    (tmp_path / "A.kt").write_text("class A")
+    (tmp_path / "B.java").write_text("class B {}")
+    globbed = []
+    real = _Path.rglob
+    with patch.object(_Path, "rglob", lambda self, pattern: (globbed.append(pattern), real(self, pattern))[1]):
+        assert _android_manifest_entry_points(tmp_path) == set()
+    assert globbed == ["AndroidManifest.xml"]
+
+
+def test_android_manifest_entry_points_still_resolve_a_component_to_its_unique_source_file(tmp_path):
+    from aletheore.dead_code import _android_manifest_entry_points
+
+    app = tmp_path / "app" / "src" / "main"
+    (app / "java" / "demo").mkdir(parents=True)
+    (app / "java" / "demo" / "MainActivity.kt").write_text("class MainActivity")
+    (app / "AndroidManifest.xml").write_text(
+        '<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application>'
+        '<activity android:name=".MainActivity"/></application></manifest>'
+    )
+    assert _android_manifest_entry_points(tmp_path) == {"app/src/main/java/demo/MainActivity.kt"}
+
+
+def test_android_manifest_that_is_not_valid_xml_builds_no_index(tmp_path):
+    from pathlib import Path as _Path
+    from unittest.mock import patch
+
+    from aletheore.dead_code import _android_manifest_entry_points
+
+    (tmp_path / "AndroidManifest.xml").write_text("<manifest")
+    globbed = []
+    real = _Path.rglob
+    with patch.object(_Path, "rglob", lambda self, pattern: (globbed.append(pattern), real(self, pattern))[1]):
+        assert _android_manifest_entry_points(tmp_path) == set()
+    assert globbed == ["AndroidManifest.xml"]

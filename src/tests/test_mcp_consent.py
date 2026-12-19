@@ -6,6 +6,7 @@ import pytest
 
 from aletheore.evidence import EVIDENCE_VERSION
 from aletheore.mcp_server import (
+    EFFECT_EXEC,
     EFFECT_EXTERNAL,
     EFFECT_NETWORK,
     EFFECT_WRITE,
@@ -16,7 +17,7 @@ from aletheore.mcp_server import (
 )
 from tests.air_fixtures import minimal_air_evidence
 
-ALL_EFFECTS = frozenset({EFFECT_WRITE, EFFECT_NETWORK, EFFECT_EXTERNAL})
+ALL_EFFECTS = frozenset({EFFECT_WRITE, EFFECT_NETWORK, EFFECT_EXTERNAL, EFFECT_EXEC})
 
 
 def make_repo(tmp_path: Path) -> Path:

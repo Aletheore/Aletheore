@@ -1,0 +1,12 @@
+  + Exception Group Traceback (most recent call last):
+  |   File "/srv/app/main.py", line 2, in <module>
+  |     go()
+  |   File "/srv/app/app/multi.py", line 2, in go
+  |     raise ExceptionGroup('multi', [ValueError('a'), TypeError('b')])  # CRASH
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  | ExceptionGroup: multi (2 sub-exceptions)
+  +-+---------------- 1 ----------------
+    | ValueError: a
+    +---------------- 2 ----------------
+    | TypeError: b
+    +------------------------------------

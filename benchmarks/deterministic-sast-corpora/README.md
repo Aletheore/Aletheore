@@ -21,6 +21,23 @@ release when recording results.
 | Nuclei templates | Understand DAST checks and payload patterns | Network/request checks are not source-code SAST rules. | Keep out of deterministic SAST tests. Review template licensing before reuse. |
 | Live bounty scope aggregators | Identify currently authorized DAST assets | Scope is time-sensitive and program-specific; a listed target is not blanket authorization for arbitrary scanning. | Not a SAST corpus. Never use these lists to start active scans in this project. |
 
+## Additional scanner and research integrations
+
+These user-supplied repositories broaden the roadmap beyond SAST datasets.
+Treat each as a separate source of rules or integration ideas; do not copy
+payloads or templates into production without checking licensing, provenance,
+and safe behavior.
+
+| Source | Workstream | Intended use | Integration boundary |
+| --- | --- | --- | --- |
+| [projectdiscovery/nuclei](https://github.com/projectdiscovery/nuclei) | DAST | Compare its template model and supported protocols with the bounded web/API engine; use selected templates as inspiration for opt-in, authorized checks. | No unrestricted network scans. Preserve per-target budgets, request caps, timeouts, and visible omissions. Check template licensing before reuse. |
+| [PayloadsAllTheThings](https://github.com/swisskyrepo/PayloadsAllTheThings) | Payload research | Discover parser, encoding, and bypass edge cases for SAST fixtures and local DAST regression tests. | Keep production checks safe and non-destructive; validate each case and retain attribution/license metadata. |
+| [HackTricks](https://github.com/HackTricks-wiki/hacktricks) | Security research | Find attack paths and hardening details that suggest deterministic checks. | Treat as research, not ground truth; verify claims against primary documentation and add safe controls. |
+| [reconftw](https://github.com/six2dez/reconftw) | Authorized recon | Inform future in-scope asset discovery and program-scope ingestion. | Do not run against targets without explicit authorization; discovery never grants scan permission. |
+| [awesome-security-hardening](https://github.com/decalage2/awesome-security-hardening) | Configuration hardening | Map relevant CIS-style checks and hardening tools to deterministic configuration rules. | Pin the actual standard/tool versions and add positive and safe configuration fixtures. |
+| [Prowler](https://github.com/prowler-cloud/prowler) | Cloud posture | Evaluate an optional CSPM adapter for AWS, Azure, GCP, and Kubernetes findings. | Keep cloud credentials and account access opt-in; report provider coverage and skipped checks explicitly. |
+| [Infisical](https://github.com/Infisical/infisical) | Secret management | Expand secret formats and identify safe integration points for managed-secret metadata. | Do not fetch or expose secret values; use synthetic fixtures and preserve redaction. |
+
 ## Evaluation procedure
 
 1. Fetch corpora only into an explicitly configured external directory. Record upstream URL, commit/release, checksums, license metadata, scanner/rule revision, and dataset subset in the result artifact.

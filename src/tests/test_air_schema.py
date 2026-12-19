@@ -22,8 +22,8 @@ from tests.air_fixtures import minimal_air_evidence
 # stays "compatible" by version check while actually having a different
 # shape - which is exactly the silent drift the version field exists to
 # prevent. See docs/AIR-SCHEMA.md for the migration rules.
-EXPECTED_SCHEMA_FINGERPRINT = "03887fc968a541c0"
-EXPECTED_EVIDENCE_VERSION = "0.16.0"
+EXPECTED_SCHEMA_FINGERPRINT = "41922e3b8ca28692"
+EXPECTED_EVIDENCE_VERSION = "0.24.0"
 
 
 def test_schema_changes_require_an_evidence_version_bump():
@@ -53,6 +53,40 @@ def _valid_evidence(**overrides) -> dict:
 def test_the_minimal_instance_helper_is_itself_valid():
     # Every test below rests on this, so it gets asserted rather than assumed.
     assert validate_evidence(_valid_evidence(), deep=True) == []
+
+
+def test_coverage_is_optional_but_valid_when_present():
+    evidence = _valid_evidence()
+    assert validate_evidence(evidence, deep=True) == []
+
+    evidence["coverage"] = {
+        "format": "lcov",
+        "report_path": "coverage/lcov.info",
+        "files": [
+            {
+                "path": "src/app.py",
+                "covered_lines": [1],
+                "missed_lines": [2],
+                "covered_branches": None,
+                "missed_branches": None,
+            }
+        ],
+        "totals": {
+            "covered_lines": 1,
+            "total_lines": 2,
+            "line_percent": 50.0,
+            "covered_branches": None,
+            "total_branches": None,
+            "branch_percent": None,
+        },
+        "reported_totals": {
+            "covered_lines": None,
+            "total_lines": None,
+            "covered_branches": None,
+            "total_branches": None,
+        },
+    }
+    assert validate_evidence(evidence, deep=True) == []
 
 
 @pytest.fixture(scope="module")
@@ -85,6 +119,21 @@ def scanned_repo(tmp_path_factory):
 def test_scan_output_conforms_to_the_schema(scanned_repo):
     _repo, evidence = scanned_repo
     assert validate_evidence(evidence, deep=True) == []
+
+
+def test_scan_without_static_analysis_keeps_the_schema_shape(tmp_path):
+    evidence = scan_repository(
+        tmp_path,
+        check_vulnerabilities=False,
+        check_licenses=False,
+        check_static_analysis=False,
+        scan_git_history=False,
+    )
+
+    assert validate_evidence(evidence, deep=True) == []
+    static_analysis = evidence['security']['static_analysis']
+    assert static_analysis['checked'] is False
+    assert static_analysis['dataflow_paths'] == []
 
 
 def test_schema_covers_every_path_consumers_index(scanned_repo):
@@ -162,48 +211,18 @@ def test_git_unavailable_repo_is_valid_with_only_the_available_flag():
     assert validate_evidence(_valid_evidence(git={"available": False})) == []
 
 
-def test_static_analysis_remediation_metadata_is_optional_but_typed():
+def test_previous_evidence_minor_without_new_protocol_fields_stays_readable():
     evidence = _valid_evidence()
-    evidence["security"]["static_analysis"] = {
-        "checked": True,
-        "tools_run": ["semgrep"],
-        "tools_skipped": [],
-        "findings": [{
-            "tool": "semgrep",
-            "rule_id": "python-unbounded-recursion",
-            "severity": "minor",
-            "type": "bug",
-            "path": "walker.py",
-            "line": 12,
-            "message": "Add a recursion-depth bound.",
-            "cwe": ["CWE-674"],
-            "fix": "Add a depth argument and stop at the configured limit.",
-            "references": ["https://cwe.mitre.org/data/definitions/674.html"],
-            "hint": True,
-        }],
+    evidence["aletheore_version"] = "0.21.0"
+    evidence["repository"].pop("api_protocol_clients", None)
+    evidence["repository"]["http_clients"] = {
+        "checked": True, "routes_checked": True, "calls": [], "matches": [],
+        "websocket_calls": [], "websocket_matches": [], "coverage": {},
     }
+    evidence["repository"]["http_clients"].pop("websocket_calls")
+    evidence["repository"]["http_clients"].pop("websocket_matches")
 
     assert validate_evidence(evidence, deep=True) == []
-
-    evidence["security"]["static_analysis"]["findings"][0]["references"] = "not-a-list"
-    assert any(
-        "security.static_analysis.findings[0].references" in problem
-        for problem in validate_evidence(evidence, deep=True)
-    )
-    evidence["security"]["static_analysis"]["findings"][0]["references"] = [
-        "https://cwe.mitre.org/data/definitions/674.html"
-    ]
-    evidence["security"]["static_analysis"]["findings"][0]["cwe"] = "CWE-674"
-    assert any(
-        "security.static_analysis.findings[0].cwe" in problem
-        for problem in validate_evidence(evidence, deep=True)
-    )
-    evidence["security"]["static_analysis"]["findings"][0]["cwe"] = ["CWE-674"]
-    evidence["security"]["static_analysis"]["findings"][0]["hint"] = "maybe"
-    assert any(
-        "security.static_analysis.findings[0].hint" in problem
-        for problem in validate_evidence(evidence, deep=True)
-    )
 
 
 def test_load_evidence_file_rejects_malformed_evidence(tmp_path):
@@ -226,7 +245,7 @@ def test_load_evidence_file_accepts_a_real_scan(scanned_repo, tmp_path):
     assert load_evidence_file(path)["aletheore_version"] == EVIDENCE_VERSION
 
 
-def test_published_schema_file_matches_the_module(scanned_repo):
+def test_published_schema_file_matches_the_module():
     """The checked-in schema file is what external consumers fetch. If it
     drifts from AIR_JSON_SCHEMA it is worse than not shipping one.
     """

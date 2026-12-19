@@ -1024,4 +1024,3 @@ def check_openapi_contracts(repo_path: Path, endpoints: list[dict]) -> dict:
     tools_skipped.extend(response_skipped)
     unique = {(item["rule_id"], item["path"], item["line"], item["message"]): item for item in findings}
     return {"checked": True, "findings": list(unique.values()), "tools_skipped": tools_skipped}
-

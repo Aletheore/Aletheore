@@ -520,7 +520,7 @@ def test_api_mcp_tools_reflects_the_configured_consent_posture(tmp_path):
 
     assert response.status_code == 200
     tools = response.json()
-    assert len(tools) == 47
+    assert len(tools) == 51
     names = {t["name"] for t in tools}
     assert "aletheore_managed_audit" not in names
     assert "aletheore_scan" in names
@@ -717,3 +717,81 @@ def test_evidence_routes_answer_404_with_a_message_when_there_is_no_scan(tmp_pat
         response = client.get(route)
         assert response.status_code == 404
         assert "aletheore scan" in response.json()["error"]
+
+
+def _write_snapshots(repo, specs):
+    history_dir = repo / ".aletheore" / "history"
+    history_dir.mkdir(parents=True)
+    for name, scanned_at, modules in specs:
+        (history_dir / name).write_text(json.dumps(make_evidence(scanned_at, module_count=modules)))
+    return history_dir
+
+
+def test_history_summary_parses_each_snapshot_once_not_on_every_request(tmp_path, monkeypatch):
+    # Every /api/history request used to parse every snapshot in full (220 MB each on Apache Camel, up to 20 kept).
+    from aletheore import history
+
+    repo = tmp_path / "repo"
+    _write_snapshots(repo, [("a.json", "2026-07-15T10:00:00+00:00", 2), ("b.json", "2026-07-15T11:00:00+00:00", 3)])
+    parsed = []
+    real = history._parse_snapshot_summary
+    monkeypatch.setattr(history, "_parse_snapshot_summary", lambda path: (parsed.append(path.name), real(path))[1])
+
+    first = build_history_summary(repo)
+    second = build_history_summary(repo)
+    assert first == second and [e["module_count"] for e in first] == [2, 3]
+    assert sorted(parsed) == ["a.json", "b.json"]
+
+
+def test_history_summary_reparses_a_snapshot_that_changed(tmp_path):
+    repo = tmp_path / "repo"
+    history_dir = _write_snapshots(repo, [("a.json", "2026-07-15T10:00:00+00:00", 2)])
+    assert build_history_summary(repo)[0]["module_count"] == 2
+    (history_dir / "a.json").write_text(json.dumps(make_evidence("2026-07-15T10:00:00+00:00", module_count=5)))
+    assert build_history_summary(repo)[0]["module_count"] == 5
+
+
+def test_a_saved_snapshot_never_needs_parsing_for_the_history_summary(tmp_path, monkeypatch):
+    from aletheore import history
+
+    repo = tmp_path / "repo"
+    history.save_snapshot(make_evidence("2026-07-15T10:00:00+00:00", module_count=4), repo)
+
+    def refuse(path):
+        raise AssertionError("parsed a snapshot that was just saved")
+
+    monkeypatch.setattr(history, "_parse_snapshot_summary", refuse)
+    assert [e["module_count"] for e in build_history_summary(repo)] == [4]
+
+
+def test_the_summary_cache_is_not_mistaken_for_a_snapshot(tmp_path):
+    from aletheore import history
+
+    repo = tmp_path / "repo"
+    history.save_snapshot(make_evidence("2026-07-15T10:00:00+00:00"), repo)
+    build_history_summary(repo)
+    assert len(history.list_snapshots(repo)) == 1
+
+
+def test_history_endpoint_does_not_block_the_event_loop(tmp_path, monkeypatch):
+    import time
+
+    import httpx
+
+    from aletheore import dashboard
+
+    repo = tmp_path / "repo"
+    monkeypatch.setattr(dashboard, "build_history_summary", lambda _repo: (time.sleep(0.6), [])[1])
+    app = build_app(repo)
+
+    async def scenario():
+        ticks = 0
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8000") as client:
+            request = asyncio.create_task(client.get("/api/history"))
+            while not request.done():
+                await asyncio.sleep(0.05)
+                ticks += 1
+            assert (await request).status_code == 200
+        return ticks
+
+    assert asyncio.run(scenario()) >= 6  # a blocked loop would manage about one tick

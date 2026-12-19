@@ -235,4 +235,3 @@ def find_removed_route_clients(repo_path: Path, endpoints: list[dict]) -> dict:
 
     findings.sort(key=lambda item: (item["endpoint_method"], item["endpoint_path"], item["client_service"], item["file"], item["line"]))
     return {"checked": True, "findings": findings, "tools_skipped": skipped}
-

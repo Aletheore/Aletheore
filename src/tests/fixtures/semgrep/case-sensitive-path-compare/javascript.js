@@ -5,4 +5,3 @@ function sameFile(leftPath, rightPath) {
 function sameLabel(left, right) {
   return left === right;
 }
-

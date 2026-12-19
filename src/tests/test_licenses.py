@@ -38,6 +38,19 @@ def test_categorize_license_recognizes_permissive_spdx_identifiers_missing_from_
     assert categorize_license("WTFPL") == "permissive"  # truncate-utf8-bytes
 
 
+def test_categorize_license_recognizes_public_domain_dedications_as_permissive():
+    assert categorize_license("CC0-1.0") == "permissive"
+    assert categorize_license("Public Domain") == "permissive"
+    assert categorize_license("Public-Domain") == "permissive"
+    assert categorize_license("PublicDomain") == "permissive"
+
+
+def test_categorize_license_keeps_no_grant_markers_unknown():
+    # "no license grant" and "look at the file" are not public domain.
+    assert categorize_license("UNLICENSED") == "unknown"
+    assert categorize_license("SEE LICENSE IN LICENSE.txt") == "unknown"
+
+
 def test_categorize_license_recognizes_strong_copyleft():
     assert categorize_license("GPL v3") == "copyleft-strong"
     assert categorize_license("GNU General Public License v2") == "copyleft-strong"
@@ -676,7 +689,8 @@ def test_check_dependency_licenses_checks_dependencies_concurrently_not_serially
         elapsed = time.monotonic() - start
 
     assert result["checked"] is True
-    assert elapsed < 1.0, f"took {elapsed:.2f}s - lookups are not running concurrently"
+    # a serial run takes >= 3.0s; the limit leaves headroom for a busy CI runner (macOS 3.14 took 1.10s against 1.0)
+    assert elapsed < 2.0, f"took {elapsed:.2f}s - lookups are not running concurrently"
 
 
 def test_check_dependency_licenses_on_progress_not_called_with_no_pins(tmp_path):
@@ -1142,3 +1156,32 @@ def test_check_dependency_licenses_reports_a_gradle_dependency(tmp_path):
     assert result["findings"][0]["ecosystem"] == "Maven"
     assert result["findings"][0]["package"] == "com.example:some-gpl-thing"
     assert result["findings"][0]["category"] == "copyleft-strong"
+
+
+def _npm_repo(tmp_path, names):
+    (tmp_path / "package.json").write_text(json.dumps({"dependencies": {n: "1.0.0" for n in names}}))
+    return tmp_path
+
+
+def test_check_dependency_licenses_falls_back_inline_when_threads_run_out(tmp_path):
+    repo = _npm_repo(tmp_path, ["a", "b", "c"])
+    with (
+        patch("aletheore.licenses.ThreadPoolExecutor.submit", side_effect=RuntimeError("can't start new thread")),
+        patch("aletheore.licenses._fetch_one_license_cached", return_value="GPL-3.0"),
+    ):
+        result = check_dependency_licenses(repo, timeout=1, cache_path=tmp_path / "cache.json")
+    assert result["checked"] is True
+    assert sorted(f["package"] for f in result["findings"]) == ["a", "b", "c"]
+
+
+def test_check_dependency_licenses_inline_fallback_stops_at_its_budget(tmp_path):
+    repo = _npm_repo(tmp_path, ["a", "b", "c"])
+    fetch = MagicMock(return_value="GPL-3.0")
+    with (
+        patch("aletheore.licenses.ThreadPoolExecutor.submit", side_effect=RuntimeError("can't start new thread")),
+        patch("aletheore.licenses._fetch_one_license_cached", fetch),
+        patch("aletheore.licenses.LICENSE_INLINE_FALLBACK_BUDGET_SECONDS", -1),
+    ):
+        result = check_dependency_licenses(repo, timeout=1, cache_path=tmp_path / "cache.json")
+    fetch.assert_not_called()
+    assert result["checked"] is True

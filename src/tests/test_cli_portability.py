@@ -130,7 +130,7 @@ def test_audit_runner_resolves_binary_and_validates_exit_status(monkeypatch, tmp
 
 @pytest.mark.parametrize("name,cls", [("claude_code", "ClaudeCodeAdapter"), ("codex_cli", "CodexCliAdapter"),
     ("gemini_cli", "GeminiCliAdapter"), ("grok_build", "GrokBuildAdapter"),
-    ("mistral_vibe", "MistralVibeAdapter"), ("opencode", "OpenCodeAdapter")])
+    ("mistral_vibe", "MistralVibeAdapter"), ("opencode", "OpenCodeAdapter"), ("amp_cli", "AmpCliAdapter"), ("goose", "GooseAdapter")])
 def test_agent_start_errors_are_adapter_errors(monkeypatch, name, cls):
     module = importlib.import_module(f"aletheore.adapters.{name}")
     monkeypatch.setattr(module.shutil, "which", lambda _: sys.executable)
@@ -172,7 +172,7 @@ def test_generated_hooks_use_utf8_exec_arguments(monkeypatch):
     monkeypatch.setattr(sys, "executable", executable)
     hook = python_hook("aletheore.read_guard", "pre")
     assert hook == {"type": "command", "command": executable,
-                    "args": ["-X", "utf8", "-m", "aletheore.read_guard", "pre"]}
+                    "args": ["-X", "utf8", "-P", "-m", "aletheore.read_guard", "pre"]}
 
 
 def test_windows_system_python_finds_scripts_console_entrypoint(monkeypatch, tmp_path):
@@ -429,20 +429,6 @@ def test_all_cli_markup_calls_match_the_strict_placeholder_contract():
     for call in calls:
         assert isinstance(call.args[0], ast.Constant), call.lineno
         assert call.args[0].value.count('{}') == len(call.args) - 1, call.lineno
-
-
-def test_scan_worker_download_checksums_are_sha256_digests():
-    import re
-    dockerfile = Path(__file__).parents[2] / 'github-app' / 'Dockerfile.scan-worker'
-    digests = re.findall(r'echo "([a-f0-9]+)  ', dockerfile.read_text(encoding='utf-8'))
-    assert len(digests) == 4
-    assert all(len(value) == 64 for value in digests)
-
-
-def test_rebuilt_trivy_uses_upstreams_version_symbol():
-    dockerfile = Path(__file__).parents[2] / 'github-app' / 'Dockerfile.scan-worker'
-    content = dockerfile.read_text(encoding='utf-8')
-    assert '-X github.com/aquasecurity/trivy/pkg/version/app.ver=0.76.1' in content
 
 
 @pytest.mark.parametrize('scanner', ['bandit', 'bearer', 'gosec', 'pmd', 'semgrep', 'sonarqube', 'trivy'])

@@ -1,3 +1,4 @@
+import codecs
 import json
 from collections import Counter
 from pathlib import Path
@@ -8,6 +9,54 @@ from aletheore.vulnerabilities import filter_by_severity
 
 def _history_dir(repo_path: Path) -> Path:
     return repo_path / ".aletheore" / "history"
+
+
+_HEADER_BYTES = 65536
+
+
+def _scanned_at_from_header(path: Path) -> str | None:
+    """The top-level "scanned_at" of a snapshot, read from the first 64 KB, or None when the header cannot say.
+
+    A snapshot of a big repository is 150 MB or more, and ordering them (done at the end of every scan, to rotate
+    old ones, and by the changes tool) parsed every one in full. Evidence writes `scanned_at` among its first keys,
+    so the top-level keys are walked from the start of the file, each value decoded only if it fits in the header.
+    None (not found before a value that does not fit, or anything unexpected) sends the caller to the full parse,
+    which is what this function replaced, so the answer is the same either way."""
+    try:
+        with path.open("rb") as handle:
+            head = handle.read(_HEADER_BYTES)
+        text = codecs.getincrementaldecoder("utf-8")().decode(head, final=False)
+    except (OSError, UnicodeDecodeError):
+        return None
+    decoder = json.JSONDecoder()
+
+    def skip(index: int) -> int:
+        while index < len(text) and text[index] in " \t\r\n":
+            index += 1
+        return index
+
+    index = skip(0)
+    if text[index : index + 1] != "{":
+        return None
+    index = skip(index + 1)
+    while index < len(text):
+        try:
+            key, index = decoder.raw_decode(text, index)
+            index = skip(index)
+            if text[index : index + 1] != ":":
+                return None
+            value, index = decoder.raw_decode(text, skip(index + 1))
+        except json.JSONDecodeError:
+            return None
+        if index >= len(text):
+            return None  # the value may have been cut off by the header limit
+        if key == "scanned_at":
+            return value if isinstance(value, str) else ""
+        index = skip(index)
+        if text[index : index + 1] != ",":
+            return None
+        index = skip(index + 1)
+    return None
 
 
 def _snapshot_sort_key(path: Path) -> tuple[str, int]:
@@ -32,8 +81,12 @@ def _snapshot_sort_key(path: Path) -> tuple[str, int]:
     # scan` runs seconds apart, common in CI or a fast local loop), not
     # cosmetic display-order noise: it discarded a newer scan's real
     # evidence while keeping an older one.
+    scanned_at = _scanned_at_from_header(path)
+    if scanned_at is not None:
+        return (scanned_at, path.stat().st_mtime_ns)
     try:
-        scanned_at = json.loads(path.read_text(encoding="utf-8")).get("scanned_at", "")
+        data = json.loads(path.read_text(encoding="utf-8"))
+        scanned_at = data.get("scanned_at", "") if isinstance(data, dict) else ""
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         # Flash Review finding: read_text() can raise UnicodeDecodeError
         # for a non-UTF-8 *.json file, which this only caught OSError/
@@ -70,13 +123,108 @@ def _save_json_with_rotation(data: dict, directory: Path, timestamp: str, keep: 
         snapshot_path = directory / f"{safe_name}-{suffix}.json"
         suffix += 1
 
-    snapshot_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    # Compact, like air.json: indent=2 selects the pure-Python encoder (3.4 s against 0.8 s on Camel) and is 43% larger.
+    snapshot_path.write_text(json.dumps(data, separators=(",", ":")), encoding="utf-8")
     _rotate(directory, keep)
     return snapshot_path
 
 
 def save_snapshot(evidence: dict, repo_path: Path, keep: int = 20) -> Path:
-    return _save_json_with_rotation(evidence, _history_dir(repo_path), evidence["scanned_at"], keep)
+    path = _save_json_with_rotation(evidence, _history_dir(repo_path), evidence["scanned_at"], keep)
+    try:
+        from aletheore.map_layout import save_layout
+
+        save_layout(evidence, repo_path)  # remembers where the map's boxes sit; never lets a scan fail
+    except Exception:  # noqa: BLE001  # nosec B110 - a layout hint is optional and must never fail a scan
+        pass
+    # The evidence is in hand, so record the summary the dashboard's History tab needs now rather than have it parse
+    # this snapshot (150 MB or more on a big repository) later.
+    _remember_summary(path, _summary_entry(evidence))
+    return path
+
+
+_SUMMARY_CACHE = ".summaries.cache"  # not *.json, so list_snapshots never takes it for a snapshot
+
+
+def _summary_entry(evidence: object) -> dict | None:
+    """What the History tab plots for one snapshot, or None for one missing an expected key or shaped wrong."""
+    try:
+        vulnerabilities = evidence["security"]["dependency_vulnerabilities"]  # type: ignore[index]
+        return {
+            "scanned_at": evidence["scanned_at"],  # type: ignore[index]
+            "module_count": len(evidence["repository"]["modules"]),  # type: ignore[index]
+            "secrets_findings": len(evidence["security"]["secrets"]["findings"]),  # type: ignore[index]
+            # None, not 0, when the scan skipped the check: 0 would read as "all vulnerabilities fixed".
+            "vulnerability_findings": len(vulnerabilities["findings"]) if vulnerabilities.get("checked", True) else None,
+        }
+    except (KeyError, TypeError, AttributeError):
+        return None
+
+
+def _parse_snapshot_summary(path: Path) -> dict | None:
+    try:
+        return _summary_entry(json.loads(path.read_text(encoding="utf-8")))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+
+
+def _read_summary_cache(history_dir: Path) -> dict:
+    try:
+        loaded = json.loads((history_dir / _SUMMARY_CACHE).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return {}
+    return loaded if isinstance(loaded, dict) else {}
+
+
+def _write_summary_cache(history_dir: Path, cache: dict) -> None:
+    try:
+        temporary = history_dir / (_SUMMARY_CACHE + ".tmp")
+        temporary.write_text(json.dumps(cache, separators=(",", ":")), encoding="utf-8")
+        temporary.replace(history_dir / _SUMMARY_CACHE)
+    except OSError:
+        pass  # a cache: losing it costs one parse next time
+
+
+def _fingerprint(path: Path) -> list[int]:
+    stat = path.stat()
+    return [stat.st_size, stat.st_mtime_ns]
+
+
+def _remember_summary(path: Path, summary: dict | None) -> None:
+    try:
+        cache = _read_summary_cache(path.parent)
+        cache[path.name] = {"fingerprint": _fingerprint(path), "summary": summary}
+        _write_summary_cache(path.parent, cache)
+    except OSError:
+        pass
+
+
+def snapshot_summaries(repo_path: Path) -> list[dict]:
+    """The History tab's entry for every readable snapshot, oldest first. Each snapshot is parsed once and its summary
+    kept beside it (keyed by file size and modification time), so a request costs a directory listing, not a
+    re-read of every snapshot."""
+    history_dir = _history_dir(repo_path)
+    if not history_dir.exists():
+        return []
+    cache = _read_summary_cache(history_dir)
+    fresh: dict = {}
+    entries: list[dict] = []
+    for path in _sorted_snapshots(history_dir):
+        try:
+            fingerprint = _fingerprint(path)
+        except OSError:
+            continue
+        cached = cache.get(path.name)
+        if isinstance(cached, dict) and cached.get("fingerprint") == fingerprint:
+            summary = cached.get("summary")
+        else:
+            summary = _parse_snapshot_summary(path)
+        fresh[path.name] = {"fingerprint": fingerprint, "summary": summary}
+        if summary is not None:
+            entries.append(summary)
+    if fresh != cache:
+        _write_summary_cache(history_dir, fresh)
+    return entries
 
 
 def list_snapshots(repo_path: Path) -> list[Path]:

@@ -49,6 +49,12 @@ ARGUMENT_DESCRIPTIONS: dict[str, dict[str, str]] = {
     "aletheore_ownership": {
         "target": "Optional repo-relative file path for that file's owners; leave empty for the repo-wide breakdown.",
     },
+    "aletheore_environment_variables": {
+        "target": "Optional exact variable name.",
+    },
+    "aletheore_http_clients": {
+        "target": "Optional file path or URL path to filter by.",
+    },
     "aletheore_secrets": {
         "target": "Repo-relative file path to filter the findings by, e.g. src/config.py.",
     },
@@ -109,6 +115,12 @@ ARGUMENT_DESCRIPTIONS: dict[str, dict[str, str]] = {
         "regex": "True to treat pattern as a regular expression instead of literal text.",
         "path_glob": "Optional glob that limits the search to matching repo-relative paths, e.g. 'src/*.py'.",
     },
+    "aletheore_lsp_references": {
+        "file": "Repo-relative path of the file that declares the symbol, e.g. src/app.py.",
+        "line": "1-based line of the declaration (the line that holds the symbol's name).",
+        "symbol": "The declared name alone, e.g. my_function (not path::name).",
+        "include_tests": "True to also count test, example and docs files as callers (default false).",
+    },
     "aletheore_ast_pattern": {
         "language": "Language of the files to search: python, javascript, typescript, go, rust, java, kotlin, ruby, php, c, cpp, csharp or swift.",
         "query": "Tree-sitter S-expression query with at least one @capture naming what to return.",
@@ -118,8 +130,27 @@ ARGUMENT_DESCRIPTIONS: dict[str, dict[str, str]] = {
         "symbol": "Function or class name alone, e.g. my_function (not path::name).",
         "max_lines": "Lines of source to return before cutting a long symbol (default 120); 0 returns everything.",
     },
+    "aletheore_calls": {
+        "file": "Repo-relative file path as in the scan.",
+        "symbol": "Function, Class.method or class; empty for the whole file.",
+        "direction": "callers, callees or both.",
+        "limit": "Max edges per side, 1-200.",
+    },
     "aletheore_verify_citations": {
         "report_text": "The full report text; every file:line citation in it is checked against the evidence and file lengths.",
+    },
+    "aletheore_change_impact": {
+        "target": "FILE or FILE:SYMBOL; several separated by spaces.",
+        "diff_base": "'working' for uncommitted changes, or a ref (BASE...HEAD).",
+        "depth": "Caller hops, 1-10.",
+        "limit": "Most callers listed, 1-1000.",
+    },
+    "aletheore_explain": {
+        "symbol": "Name, FILE:NAME, Class.method, path::name.",
+    },
+    "aletheore_runtime_error": {
+        "trace": "Stack trace text as printed.",
+        "commit": "Commit the crashing code was built from, if known; files changed since it are downgraded.",
     },
     "aletheore_find_evidence_for_endpoint": {
         "method": "HTTP verb of the endpoint, e.g. GET.",

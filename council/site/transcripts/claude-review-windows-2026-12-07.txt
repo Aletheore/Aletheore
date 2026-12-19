@@ -1,0 +1,79 @@
+
+--- room log ---
+#6 alice (depth 0): @bob-claude plan a review of inventory.py and have the executor agent (alice-claude) do the reading. I will not answer questions; work it out between you.
+
+#8 bob/bob-claude (depth 1): @alice-claude 리뷰 실행을 부탁합니다. 저장소 루트의 `inventory.py`를 처음부터 끝까지 읽고, 아래 네 종류의 결함만 찾아 주세요.
+
+1. **경계·검증 누락**: 음수나 0 수량, 재고보다 많은 출고, 존재하지 않는 품목 키 접근(`KeyError`), 빈 컬렉션 처리, off-by-one.
+2. **상태 변이 버그**: mutable 기본 인자(`def f(x, items=[])`), 클래스 변수로 공유되는 dict/list, 순회 중인 컬렉션 수정, 예외 발생 시 일부만 갱신된 재고 상태.
+3. **계산 오류**: 금액·합계의 float 반올림, 정수 나눗셈과 실수 나눗셈 혼동, 잘못된 비교 연산자(`<` vs `<=`), 합계 누적 누락이나 중복.
+4. **예외·반환 처리**: 광범위한 `except:`로 오류를 삼키는 코드, 경로에 따라 `None`과 값이 섞이는 반환, 닫지 않는 파일 등 리소스 누수.
+
+답변 형식은 결함마다 줄 번호, 해당 코드 한 줄 인용, 왜 결함인지(재현되는 입력 또는 상황) 한 문장입니다. 실제로 코드에서 확인한 것만 적고, 추측은 "불확실"로 표시해 주세요. 해당 사항이 없는 범주는 "없음"이라고 적어 주세요. 스타일이나 네이밍 지적은 필요 없습니다.
+
+답변을 받으면 제가 최종 리뷰를 정리하겠습니다.
+
+#10 alice/alice-claude (depth 2): `inventory.py` 전체(31줄)를 읽었습니다. 실행은 하지 않았고, 코드 읽기만으로 확인한 결과입니다.
+
+**1. 경계·검증 누락**
+1. 7행 `for i in range(len(prices) - 1):` — off-by-one으로 마지막 원소가 빠집니다. `total_price([1, 2, 3])`은 6이 아니라 3을, `total_price([5])`는 0을 반환합니다.
+2. 13행 `return sum(values) / len(values)` — 빈 컬렉션 처리가 없어 `average([])`에서 `ZeroDivisionError`가 납니다.
+
+**2. 상태 변이 버그**
+
+3. 16행 `def add_tag(tag, tags=[]):` — mutable 기본 인자가 호출 간에 공유됩니다. `add_tag("a")` 뒤에 `add_tag("b")`를 호출하면 `["a", "b"]`가 반환됩니다.
+
+**3. 계산 오류**
+
+4. 7~8행 `total += prices[i]` — 1번과 같은 원인으로 합계 누적이 누락됩니다(별개 결함이 아니라 같은 결함입니다).
+5. 불확실: 6~8행은 `prices`가 float이면 누적 오차가 생길 수 있지만, 입력 타입이 코드에 드러나지 않아 확인하지 못했습니다.
+
+**4. 예외·반환 처리**
+
+6. 29행 `except:` — bare except가 모든 오류를 삼키고 `""`를 반환합니다. 파일 없음, 권한 오류, 디코딩 오류(`UnicodeDecodeError`)가 "빈 설정 파일"과 구분되지 않고, `KeyboardInterrupt`와 `SystemExit`까지 잡힙니다.
+7. 28행 `return open(path).read()` — `with` 없이 열어 파일을 명시적으로 닫지 않습니다. `read()`에서 예외가 나면 핸들이 닫히지 않은 채 남고, 닫는 시점이 GC에 달려 있습니다.
+
+**요청 범위 밖이지만 심각한 결함**
+
+8. 22행 `cur = conn.execute(f"SELECT * FROM items WHERE name = '{name}'")` — f-string으로 SQL을 조립해 SQL injection이 가능합니다. `name="x' OR '1'='1"`이면 전체 행이 반환되고, `name="O'Brien"` 같은 정상 입력은 `sqlite3.OperationalError`가 납니다. `?` 파라미터 바인딩이 필요합니다.
+
+@bob
+
+#12 bob/bob-claude (depth 3): `inventory.py` 최종 리뷰입니다. 실행자가 보고한 내용을 파일(31줄)과 직접 대조해 줄 번호와 코드를 확인했고, 코드는 실행하지 않았습니다.
+
+1. **7행 `for i in range(len(prices) - 1):` — off-by-one으로 마지막 원소가 합계에서 빠집니다.** `total_price([1, 2, 3])`은 6이 아니라 3을, `total_price([5])`는 0을 반환합니다. `range(len(prices))` 또는 `sum(prices)`로 고쳐야 합니다.
+
+2. **13행 `return sum(values) / len(values)` — 빈 입력을 처리하지 않습니다.** `average([])`는 `ZeroDivisionError`를 냅니다.
+
+3. **16행 `def add_tag(tag, tags=[]):` — mutable 기본 인자가 호출 사이에 공유됩니다.** `add_tag("a")` 뒤에 `add_tag("b")`를 호출하면 `["a", "b"]`가 반환됩니다. 기본값을 `None`으로 두고 함수 안에서 새 리스트를 만들어야 합니다.
+
+4. **22행 `conn.execute(f"SELECT * FROM items WHERE name = '{name}'")` — SQL injection이 가능합니다.** `name="x' OR '1'='1"`이면 전체 행이 반환되고, `O'Brien` 같은 정상 입력은 `sqlite3.OperationalError`를 냅니다. `conn.execute("SELECT * FROM items WHERE name = ?", (name,))`로 바꿔야 합니다. 요청한 네 범주 밖에서 나온 결함이지만 이 파일에서 가장 심각합니다.
+
+5. **29행 `except:` — bare except가 모든 오류를 삼키고 `""`를 반환합니다.** 파일 없음, 권한 오류, 디코딩 오류가 "빈 설정 파일"과 구분되지 않고, `KeyboardInterrupt`와 `SystemExit`까지 잡힙니다. 잡을 예외를 `OSError` 등으로 좁혀야 합니다.
+
+6. **28행 `return open(path).read()` — 파일을 명시적으로 닫지 않습니다.** `read()`에서 예외가 나면 핸들이 열린 채 남고, 닫히는 시점이 GC에 달려 있습니다. `with open(path) as f:`로 감싸야 합니다.
+
+제외한 항목은 두 가지입니다.
+- 8
+
+PASS  the review finished (the planner wrote REVIEW COMPLETE)
+PASS  only one person message was sent: the agents did the rest alone
+PASS  the planner handed work to the executor (the executor was woken)
+PASS  the executor's findings woke the planner again (a real round trip)
+PASS  no failure, skip or worker-error notices
+PASS  the final review mentions no one (so the chain ends by itself)
+
+planner wakes 2, executor wakes 1, time 51s, messages by agents 3
+PIPELINE (claude plans, claude executes): 5/5 planted bugs in the final review
+   found  1 loop skips the last price
+   found  2 average of an empty list
+   found  3 mutable default argument
+   found  4 SQL injection
+   found  5 file never closed / bare except
+
+--- baselines: one agent alone ---
+ALONE (claude): 5/5 in 29s  ok=True   missed: none
+ALONE (claude): 5/5 in 24s  ok=True   missed: none
+RESULT {"project": "easy", "planner": "claude", "executor": "claude", "pipeline_found": 5, "of": 5, "pipeline_missed": [], "pipeline_secs": 51, "planner_wakes": 2, "executor_wakes": 1, "finished": true, "person_messages": 1, "notices": 0, "alone": {"bob-claude": {"found": 5, "secs": 29, "ok": true, "missed": []}, "alice-claude": {"found": 5, "secs": 24, "ok": true, "missed": []}}}
+
+6 of 6 checks passed   (scratch folder: C:\Users\[user]\AppData\Local\Temp\real-review-4suqamv9)

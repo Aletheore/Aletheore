@@ -1,0 +1,18 @@
+Traceback (most recent call last):
+  File "/srv/app/main.py", line 3, in <module>
+    asyncio.run(main())
+  File "/Library/Frameworks/Python.framework/Versions/3.12/lib/python3.12/asyncio/runners.py", line 195, in run
+    return runner.run(main)
+           ^^^^^^^^^^^^^^^^
+  File "/Library/Frameworks/Python.framework/Versions/3.12/lib/python3.12/asyncio/runners.py", line 118, in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Library/Frameworks/Python.framework/Versions/3.12/lib/python3.12/asyncio/base_events.py", line 691, in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+  File "/srv/app/app/jobs.py", line 10, in main
+    await fetch()
+  File "/srv/app/app/jobs.py", line 6, in fetch
+    raise KeyError('x')  # CRASH
+    ^^^^^^^^^^^^^^^^^^^
+KeyError: 'x'

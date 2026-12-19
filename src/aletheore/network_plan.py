@@ -8,18 +8,11 @@ from aletheore.preferences import is_crash_reporting_enabled
 from aletheore.static_analysis.semgrep_scanner import _semgrep_disabled
 
 
-def _configured_hostname(value: str) -> str | None:
-    try:
-        return urlsplit(value).hostname
-    except ValueError:
-        return None
-
-
-def scan_network_plan(*, vulnerabilities: bool, licenses: bool, static_analysis: bool) -> list[dict]:
+def scan_network_plan(*, vulnerabilities: bool, licenses: bool, static_analysis: bool, exact_edges: bool = False) -> list[dict]:
     """Describe potential traffic, not a packet trace or a request-count estimate."""
     semgrep = static_analysis and not _semgrep_disabled() and bool(shutil.which("semgrep"))
     sonar = static_analysis and bool(os.environ.get("SONARQUBE_HOST_URL")) and bool(shutil.which("sonar-scanner"))
-    return [
+    plan = [
         {
             "service": "OSV.dev",
             "enabled": vulnerabilities,
@@ -69,4 +62,30 @@ def scan_network_plan(*, vulnerabilities: bool, licenses: bool, static_analysis:
             "sends": "Dependency names and versions to public registries for confusion and lifecycle checks; bounded by lookup caps and cache.",
             "disable": "--no-check-static-analysis",
         },
+    ]
+    if exact_edges:
+        plan.append({
+            "service": "Aletheore exact-edge tooling",
+            "enabled": exact_edges,
+            "sends": "Nothing about your repository. The first time a language needs it, one pinned, checksum-verified "
+                     "download of the tool and its language runtime (hundreds of MB) from the vendor's official release page "
+                     "(GitHub, npm, NuGet, nodejs.org, go.dev, Adoptium, Microsoft, rust-lang.org) into ~/.aletheore/indexers; "
+                     "after that it runs locally from the cache.",
+            "disable": "--no-exact-edges, ALETHEORE_NO_EXACT_EDGES=1, or ALETHEORE_NO_INDEXER_DOWNLOAD=1 to use only what is already cached",
+        })
+    return plan
+
+
+_SHIELD_OFF = "ALETHEORE_SHIELD_OFFLINE=1 or registry_lookups: false in the shield config"
+
+
+def shield_network_plan(*, registry_lookups: bool) -> list[dict]:
+    """Describe the package-registry lookups Shield's guard may make."""
+    sends = (
+        "Only the package name of each newly added dependency, to check that it exists and when it was first published. "
+        "Never versions, repository names, file paths or source code."
+    )
+    return [
+        {"service": "PyPI registry", "enabled": registry_lookups, "sends": sends, "disable": _SHIELD_OFF},
+        {"service": "npm registry", "enabled": registry_lookups, "sends": sends, "disable": _SHIELD_OFF},
     ]

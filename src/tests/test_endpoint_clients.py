@@ -123,4 +123,3 @@ def test_dotnet_post_as_json_async_preserves_method_and_route_match(tmp_path):
 
     assert len(result["findings"]) == 1
     assert result["findings"][0]["client_method"] == "POST"
-

@@ -1,0 +1,9 @@
+name: Aletheore CodeQL config
+# The Semgrep rule fixtures are deliberately vulnerable samples that the bundled rules must detect.
+# CodeQL reports each of them as a real finding, so they are left out of the scan.
+paths-ignore:
+  - src/tests/fixtures
+  # Minimal instrumented sample apps for the OTel mapping benchmark; they answer fixed JSON bodies and are never deployed.
+  - benchmarks/otel-map/apps
+  # Go programs with deliberate request-to-exec.Command flows: the ground truth for the Go taint query benchmark.
+  - benchmarks/go-taint/fixtures

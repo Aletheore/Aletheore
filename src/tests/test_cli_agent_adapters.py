@@ -4,9 +4,12 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from aletheore.adapters.amp_cli import AmpCliAdapter
 from aletheore.adapters.base import AdapterInvocationError
 from aletheore.adapters.codex_cli import CodexCliAdapter
+from aletheore.adapters.cursor_agent import CursorAgentAdapter
 from aletheore.adapters.gemini_cli import GeminiCliAdapter
+from aletheore.adapters.goose import GooseAdapter
 from aletheore.adapters.grok_build import GrokBuildAdapter
 from aletheore.adapters.mistral_vibe import MistralVibeAdapter
 
@@ -28,6 +31,9 @@ from aletheore.adapters.mistral_vibe import MistralVibeAdapter
             ["mistral-vibe", "--prompt", "do the audit", "--auto-approve", "--output", "text"],
         ),
         (GrokBuildAdapter, "grok-build", "grok", ["grok", "-p", "do the audit"]),
+        (AmpCliAdapter, "amp-cli", "amp", ["amp", "-x", "do the audit"]),
+        (CursorAgentAdapter, "cursor-agent", "cursor-agent", ["cursor-agent", "-p", "do the audit"]),
+        (GooseAdapter, "goose", "goose", ["goose", "run", "-t", "do the audit"]),
     ],
 )
 def test_cli_adapter_contract(adapter_cls, name, binary, expected_command):
@@ -55,6 +61,10 @@ def test_cli_adapter_contract(adapter_cls, name, binary, expected_command):
     args, kwargs = run.call_args
     assert args[0] == resolved_command
     assert kwargs["cwd"] == "/some/repo"
+    assert kwargs["stdin"] == subprocess.DEVNULL
+    assert kwargs["timeout"] == 600
+    assert kwargs["encoding"] == "utf-8"
+    assert kwargs["errors"] == "replace"
 
     with patch(f"{module_name}.shutil.which", return_value=f"/usr/local/bin/{binary}"), \
          patch(f"{module_name}.subprocess.run") as run:
@@ -76,6 +86,9 @@ def test_cli_adapter_contract(adapter_cls, name, binary, expected_command):
         (GeminiCliAdapter, "gemini"),
         (MistralVibeAdapter, "mistral-vibe"),
         (GrokBuildAdapter, "grok"),
+        (AmpCliAdapter, "amp"),
+        (CursorAgentAdapter, "cursor-agent"),
+        (GooseAdapter, "goose"),
     ],
 )
 def test_cli_adapter_invoke_resolves_which_to_an_absolute_path(adapter_cls, binary):
@@ -100,9 +113,12 @@ def test_cli_adapter_invoke_resolves_which_to_an_absolute_path(adapter_cls, bina
 @pytest.mark.parametrize(
     ("module_name", "adapter_cls_name"),
     [
+        ("aletheore.adapters.amp_cli", "AmpCliAdapter"),
         ("aletheore.adapters.claude_code", "ClaudeCodeAdapter"),
         ("aletheore.adapters.codex_cli", "CodexCliAdapter"),
+        ("aletheore.adapters.cursor_agent", "CursorAgentAdapter"),
         ("aletheore.adapters.gemini_cli", "GeminiCliAdapter"),
+        ("aletheore.adapters.goose", "GooseAdapter"),
         ("aletheore.adapters.grok_build", "GrokBuildAdapter"),
         ("aletheore.adapters.mistral_vibe", "MistralVibeAdapter"),
         ("aletheore.adapters.opencode", "OpenCodeAdapter"),
@@ -117,3 +133,11 @@ def test_invoke_refuses_to_fall_back_to_a_bare_binary_name_when_which_finds_noth
         with pytest.raises(AdapterInvocationError, match="not installed or not on PATH"):
             adapter.invoke("do the audit", cwd="/some/untrusted/repo")
     run.assert_not_called()
+
+
+def test_cursor_agent_raises_on_os_error():
+    adapter = CursorAgentAdapter()
+    with patch("aletheore.adapters.cursor_agent.shutil.which", return_value="/usr/local/bin/cursor-agent"), \
+         patch("aletheore.adapters.cursor_agent.subprocess.run", side_effect=OSError("permission denied")):
+        with pytest.raises(AdapterInvocationError, match="could not start"):
+            adapter.invoke("do the audit", cwd="/some/repo")

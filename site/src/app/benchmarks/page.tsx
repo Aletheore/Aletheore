@@ -62,26 +62,22 @@ function comprehensionRows(): BarRow[] {
 export default function BenchmarksPage() {
   return (
     <>
-      <PageHead eyebrow={B.head.eyebrow} title={B.head.title}>
+      <PageHead eyebrow={B.head.eyebrow} title={<>We publish the rows<br />we <span className="serif">lose</span>, too.</>} wide>
         <p>{B.head.intro}</p>
       </PageHead>
 
-      <div className="mx-auto max-w-[1080px] px-8">
+      <div className="wrap" style={{ paddingBottom: "2rem" }}>
         <Terminal terms={[{ id: "repro", label: "Reproduce it yourself", copy: B.head.reproduce, lines: B.head.reproduce.split("\n").map((text) => ({ text, kind: "cmd" as const })) }]} />
       </div>
 
-      <nav aria-label="Sections" className="sticky top-[76px] z-10 mt-10 border-y border-line bg-paper/90 backdrop-blur">
-        <ul className="mx-auto flex max-w-[1080px] gap-1 overflow-x-auto px-8 py-2 font-display text-[12px]">
+      <div className="with-toc">
+        <nav className="toc" aria-label="Sections">
+          <h6>Benchmarks</h6>
           {B.toc.map((t) => (
-            <li key={t.id} className="flex-none">
-              <a href={`#${t.id}`} className="block rounded-[3px] px-2.5 py-1.5 text-muted hover:bg-raised hover:text-ink focus-visible:outline-2 focus-visible:outline-stamp">
-                {t.label}
-                {t.fresh ? <span className="ml-1 text-stamp" aria-label="new">*</span> : null}
-              </a>
-            </li>
+            <a key={t.id} href={`#${t.id}`}>{t.label}{t.fresh ? <span className="fresh">NEW</span> : null}</a>
           ))}
-        </ul>
-      </nav>
+        </nav>
+        <div>
 
       <Section id="pr-review-head-to-head" eyebrow={B.prReview.eyebrow} title={B.prReview.title} intro={B.prReview.intro}>
         <div className="grid gap-10 md:grid-cols-2">
@@ -98,7 +94,7 @@ export default function BenchmarksPage() {
           <BarList caption="Accurate findings per run, in absolute terms, not a rate" rows={accurateRows()} max={100} />
         </div>
         <div className="mt-10"><DataTable caption="Full PR review comparison with intervals" {...asRecords(T.prRecall)} oursKey="Aletheore" /></div>
-        <div className="mt-8 grid gap-6 lg:grid-cols-2">
+        <div className="mt-8 grid grid-cols-1 gap-6 lg:grid-cols-2">
           <Callout title={B.prReview.gap.title} tone="warn">{B.prReview.gap.body}</Callout>
           <div>
             <h3 className="mb-3 font-display text-[13.5px] font-bold">{B.prReview.pairwise.title}</h3>
@@ -139,7 +135,7 @@ export default function BenchmarksPage() {
         </div>
         <div className="mt-8"><DataTable caption="SWE-PRBench scores and generation cost" {...asRecords(T.swePr)} oursKey="Aletheore" /></div>
         <p className="mt-2 text-[12px] text-faint">*Competitor costs are priced at Aletheore&apos;s bare-mode token volume for the same 100 tasks; per-file mode makes more calls, which is why our own figure is higher there.</p>
-        <div className="mt-8 grid gap-6 lg:grid-cols-2">
+        <div className="mt-8 grid grid-cols-1 gap-6 lg:grid-cols-2">
           <div>
             <h3 className="mb-3 font-display text-[13.5px] font-bold">Bare mode against per-file completeness</h3>
             <DataTable caption="Bare mode against per-file completeness" {...asRecords(T.perFile)} />
@@ -271,7 +267,7 @@ export default function BenchmarksPage() {
         <ul className="flex flex-col gap-3">
           {B.lose.items.map((t) => (
             <li key={t} className="flex gap-3 border border-line bg-raised p-4 text-[13.5px] leading-[1.65] text-muted">
-              <span className="font-display text-stamp" aria-hidden="true">!</span>
+              <span className="font-display text-needs" aria-hidden="true">!</span>
               <span>{t}</span>
             </li>
           ))}
@@ -285,9 +281,11 @@ export default function BenchmarksPage() {
             <p className="mt-3 max-w-[60ch] text-[14px] leading-[1.7] text-muted">{B.closing.body}</p>
           </div>
           <div className="flex flex-wrap gap-3">
-            <Button asChild><a href={B.head.repoHref} rel="noopener">View aletheore-benchmarks on GitHub</a></Button>
+            <Button asChild className="max-w-full whitespace-normal text-center"><a href={B.head.repoHref} rel="noopener">View aletheore-benchmarks on GitHub</a></Button>
             <Button asChild variant="secondary"><a href="/dogfooding">See a raw scan instead</a></Button>
           </div>
+        </div>
+      </div>
         </div>
       </div>
     </>

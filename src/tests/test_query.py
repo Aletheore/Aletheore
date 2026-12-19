@@ -683,7 +683,9 @@ def test_query_functions_registry_has_all_kinds_with_correct_requires_target():
         "vulnerabilities": False,
         "licenses": False,
         "static-analysis": False,
+        "coverage": True,
         "endpoints": False,
+        "http-clients": False,
         "cluster": True,
         "layer-violations": False,
         "dead-code": False,
@@ -766,6 +768,7 @@ def test_find_repo_overview_summarizes_the_real_evidence_shape():
         "module_count": 2,
         "cluster_count": 1,
         "cross_cluster_edge_count": 1,
+        "http_summary": {"checked": False, "routes_checked": False},
         "git": {
             "repo_age_days": 400,
             "total_commits": 1200,

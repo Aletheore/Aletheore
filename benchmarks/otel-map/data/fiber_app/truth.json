@@ -1,0 +1,560 @@
+[
+ {
+  "trace_id": "86b4ee17f5e149b9a8afed4959123a2d",
+  "method": "GET",
+  "path": "/",
+  "status": 200,
+  "route": "/",
+  "handler": "index",
+  "file": "main.go"
+ },
+ {
+  "trace_id": "9a042e47bc0b468bb5d8fbc66da89f31",
+  "method": "GET",
+  "path": "/health",
+  "status": 200,
+  "route": "/health",
+  "handler": "health",
+  "file": "main.go"
+ },
+ {
+  "trace_id": "a560b8ac278d45a19e208bb6bc7ba0f4",
+  "method": "HEAD",
+  "path": "/health",
+  "status": 200,
+  "route": "/health",
+  "handler": "health",
+  "file": "main.go"
+ },
+ {
+  "trace_id": "28d03ced4abc45e0abdc2f29963f24e6",
+  "method": "GET",
+  "path": "/health/",
+  "status": 200,
+  "route": "/health",
+  "handler": "health",
+  "file": "main.go"
+ },
+ {
+  "trace_id": "e21705aacfdd40e08061ab5a474f2bc1",
+  "method": "GET",
+  "path": "/users/1",
+  "status": 200,
+  "route": "/users/:id",
+  "handler": "getuser",
+  "file": "main.go"
+ },
+ {
+  "trace_id": "6d248277a9ba4a61afeb3160b4acccee",
+  "method": "GET",
+  "path": "/users/7",
+  "status": 200,
+  "route": "/users/:id",
+  "handler": "getuser",
+  "file": "main.go"
+ },
+ {
+  "trace_id": "ad6fb212abaa4bcc80dd8bdfde3ad895",
+  "method": "GET",
+  "path": "/users/42",
+  "status": 200,
+  "route": "/users/:id",
+  "handler": "getuser",
+  "file": "main.go"
+ },
+ {
+  "trace_id": "5b1442b892b64443abb4b3b0c78cfc6d",
+  "method": "GET",
+  "path": "/users/1001",
+  "status": 200,
+  "route": "/users/:id",
+  "handler": "getuser",
+  "file": "main.go"
+ },
+ {
+  "trace_id": "8749057f0fa3448aa17d4d305842abb5",
+  "method": "GET",
+  "path": "/users/99999",
+  "status": 200,
+  "route": "/users/:id",
+  "handler": "getuser",
+  "file": "main.go"
+ },
+ {
+  "trace_id": "50b0d3ce451649239cb712c146b3bf61",
+  "method": "GET",
+  "path": "/users/3?verbose=1&x=a%2Fb",
+  "status": 200,
+  "route": "/users/:id",
+  "handler": "getuser",
+  "file": "main.go"
+ },
+ {
+  "trace_id": "a3f697415ddc4b53bb04f614f8c56be5",
+  "method": "GET",
+  "path": "/users/8?verbose=1&x=a%2Fb",
+  "status": 200,
+  "route": "/users/:id",
+  "handler": "getuser",
+  "file": "main.go"
+ },
+ {
+  "trace_id": "f99d4a42c577403a90c766338cd7de88",
+  "method": "GET",
+  "path": "/users/me",
+  "status": 200,
+  "route": "/users/me",
+  "handler": "me",
+  "file": "main.go"
+ },
+ {
+  "trace_id": "48f34f9064ad4ff19d0421185cae27e3",
+  "method": "GET",
+  "path": "/users/abc",
+  "status": 200,
+  "route": "/users/:id",
+  "handler": "getuser",
+  "file": "main.go"
+ },
+ {
+  "trace_id": "2d98da31dd6a4f978a12ff935be3ade9",
+  "method": "GET",
+  "path": "/users/7.5",
+  "status": 200,
+  "route": "/users/:id",
+  "handler": "getuser",
+  "file": "main.go"
+ },
+ {
+  "trace_id": "d91bac0f4e144018b6d6b3f8c46aab68",
+  "method": "GET",
+  "path": "/users/-4",
+  "status": 200,
+  "route": "/users/:id",
+  "handler": "getuser",
+  "file": "main.go"
+ },
+ {
+  "trace_id": "dcd990fb921b4b3a99f144d6543a431f",
+  "method": "GET",
+  "path": "/users/3/posts/9",
+  "status": 200,
+  "route": "/users/:id/posts/:pid",
+  "handler": "userpost",
+  "file": "main.go"
+ },
+ {
+  "trace_id": "1d17345eebaf43d895a65728c8a4f28e",
+  "method": "GET",
+  "path": "/users/10/posts/20",
+  "status": 200,
+  "route": "/users/:id/posts/:pid",
+  "handler": "userpost",
+  "file": "main.go"
+ },
+ {
+  "trace_id": "7850467468c043a0a3078dd72dc5e2a9",
+  "method": "GET",
+  "path": "/users/ann/posts/post-1",
+  "status": 200,
+  "route": "/users/:id/posts/:pid",
+  "handler": "userpost",
+  "file": "main.go"
+ },
+ {
+  "trace_id": "f3da5017346448fbb977939c815fd557",
+  "method": "GET",
+  "path": "/users/5/posts/6",
+  "status": 200,
+  "route": "/users/:id/posts/:pid",
+  "handler": "userpost",
+  "file": "main.go"
+ },
+ {
+  "trace_id": "6ed86977f9514349ba2b891efdfeccaf",
+  "method": "DELETE",
+  "path": "/users/3/posts/9",
+  "status": 200,
+  "route": "/users/:id/posts/:pid",
+  "handler": "userpostdelete",
+  "file": "main.go"
+ },
+ {
+  "trace_id": "c963e766bc4243f78643147894bb5eb9",
+  "method": "DELETE",
+  "path": "/users/4/posts/4",
+  "status": 200,
+  "route": "/users/:id/posts/:pid",
+  "handler": "userpostdelete",
+  "file": "main.go"
+ },
+ {
+  "trace_id": "57dd668bdda1464aa87e54d0d29cbd71",
+  "method": "PUT",
+  "path": "/users/3/posts/9",
+  "status": 405,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "46d62a05e8314e4c83a3b9dcb35a0b87",
+  "method": "GET",
+  "path": "/files/a.txt",
+  "status": 200,
+  "route": "/files/*",
+  "handler": "getfile",
+  "file": "main.go"
+ },
+ {
+  "trace_id": "0a3033fac84d45a8855e3126a6d629b0",
+  "method": "GET",
+  "path": "/files/a/b/c.txt",
+  "status": 200,
+  "route": "/files/*",
+  "handler": "getfile",
+  "file": "main.go"
+ },
+ {
+  "trace_id": "dd8db497862b4cbdb91f2a8cd69a257b",
+  "method": "GET",
+  "path": "/files/docs/readme.md",
+  "status": 200,
+  "route": "/files/*",
+  "handler": "getfile",
+  "file": "main.go"
+ },
+ {
+  "trace_id": "d331ff39ed1e401098b5bac036e4583e",
+  "method": "GET",
+  "path": "/files/x",
+  "status": 200,
+  "route": "/files/*",
+  "handler": "getfile",
+  "file": "main.go"
+ },
+ {
+  "trace_id": "3d93483179c343a2ad75e842826181d5",
+  "method": "GET",
+  "path": "/files/",
+  "status": 200,
+  "route": "/files/*",
+  "handler": "getfile",
+  "file": "main.go"
+ },
+ {
+  "trace_id": "d4d7628625604fef8fd98f6d140d197a",
+  "method": "POST",
+  "path": "/orders",
+  "status": 201,
+  "route": "/orders",
+  "handler": "createorder",
+  "file": "main.go"
+ },
+ {
+  "trace_id": "28bd391812de4cf19065124ddfad4fd4",
+  "method": "POST",
+  "path": "/orders",
+  "status": 201,
+  "route": "/orders",
+  "handler": "createorder",
+  "file": "main.go"
+ },
+ {
+  "trace_id": "b63d9adef3284e87a4257e0beccbbd25",
+  "method": "GET",
+  "path": "/orders",
+  "status": 405,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "c4a3e019ab92454ab9af07c5df26765a",
+  "method": "DELETE",
+  "path": "/orders",
+  "status": 405,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "e515583f2c1b4ed48211d84c8453b5a6",
+  "method": "PUT",
+  "path": "/orders",
+  "status": 405,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "ef8535acc6d24eeebc30232170a74066",
+  "method": "GET",
+  "path": "/api/v1/items",
+  "status": 200,
+  "route": "/api/v1/items",
+  "handler": "listitems",
+  "file": "main.go"
+ },
+ {
+  "trace_id": "398df2e07acd40c894c511d7391e74bd",
+  "method": "GET",
+  "path": "/api/v1/items/",
+  "status": 200,
+  "route": "/api/v1/items",
+  "handler": "listitems",
+  "file": "main.go"
+ },
+ {
+  "trace_id": "fc3427510593495e832471883a58f666",
+  "method": "GET",
+  "path": "/api/v1/items/1",
+  "status": 200,
+  "route": "/api/v1/items/:id",
+  "handler": "getitem",
+  "file": "main.go"
+ },
+ {
+  "trace_id": "a46b3ae7b36347029a350c0993fe8d17",
+  "method": "GET",
+  "path": "/api/v1/items/5",
+  "status": 200,
+  "route": "/api/v1/items/:id",
+  "handler": "getitem",
+  "file": "main.go"
+ },
+ {
+  "trace_id": "bad38b8e1ae5492f9909ba95a417bd8b",
+  "method": "GET",
+  "path": "/api/v1/items/500",
+  "status": 200,
+  "route": "/api/v1/items/:id",
+  "handler": "getitem",
+  "file": "main.go"
+ },
+ {
+  "trace_id": "51142c7e7a3d4cb3922bb50196a8099f",
+  "method": "GET",
+  "path": "/api/v1/items/x",
+  "status": 200,
+  "route": "/api/v1/items/:id",
+  "handler": "getitem",
+  "file": "main.go"
+ },
+ {
+  "trace_id": "be23af9e3ec74a2b9f3052c14a835fc0",
+  "method": "POST",
+  "path": "/api/v1/items",
+  "status": 405,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "9a366d7779db4190a51cfaf085808ed7",
+  "method": "GET",
+  "path": "/api/v1/nope",
+  "status": 404,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "b509dfeefded4f0dbbcc4bc3c9425f92",
+  "method": "GET",
+  "path": "/api/v2/items",
+  "status": 404,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "ff9455f1eeda422f901e13b8e7551898",
+  "method": "GET",
+  "path": "/nope",
+  "status": 404,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "f89826fd66d54818aeb1c0d7731eb2ac",
+  "method": "GET",
+  "path": "/nope/deeper/path",
+  "status": 404,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "86bca37a2de84c1493d04cba04d3888d",
+  "method": "GET",
+  "path": "/users",
+  "status": 404,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "d3ca87c48e93424eac73f22e672bca28",
+  "method": "GET",
+  "path": "/favicon.ico",
+  "status": 404,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "6be8bbf5cf024d3287b155a32549b43b",
+  "method": "GET",
+  "path": "/robots.txt",
+  "status": 404,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "aa04eb08186c4462b07bab1860909361",
+  "method": "GET",
+  "path": "/health",
+  "status": 200,
+  "route": "/health",
+  "handler": "health",
+  "file": "main.go"
+ },
+ {
+  "trace_id": "ae3b50dd702c47048d62083ebc2bc233",
+  "method": "HEAD",
+  "path": "/health",
+  "status": 200,
+  "route": "/health",
+  "handler": "health",
+  "file": "main.go"
+ },
+ {
+  "trace_id": "0640870afa3241198eb6a4e115d0d6e1",
+  "method": "GET",
+  "path": "/users/7",
+  "status": 200,
+  "route": "/users/:id",
+  "handler": "getuser",
+  "file": "main.go"
+ },
+ {
+  "trace_id": "5b283790ef2b4eb3a316c2afa45f5051",
+  "method": "GET",
+  "path": "/users/3/posts/9",
+  "status": 200,
+  "route": "/users/:id/posts/:pid",
+  "handler": "userpost",
+  "file": "main.go"
+ },
+ {
+  "trace_id": "919c87be1a5c4249a0b3d1f99cfce370",
+  "method": "DELETE",
+  "path": "/users/3/posts/9",
+  "status": 200,
+  "route": "/users/:id/posts/:pid",
+  "handler": "userpostdelete",
+  "file": "main.go"
+ },
+ {
+  "trace_id": "7fcc015af8e340c5aa4effcffa4f7619",
+  "method": "PUT",
+  "path": "/users/3/posts/9",
+  "status": 405,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "7e1763a9fe94441c93957f4c868fda5f",
+  "method": "GET",
+  "path": "/api/v1/items",
+  "status": 200,
+  "route": "/api/v1/items",
+  "handler": "listitems",
+  "file": "main.go"
+ },
+ {
+  "trace_id": "c0c3a36f3bfc43e6a80d1246d6e1369b",
+  "method": "POST",
+  "path": "/api/v1/items",
+  "status": 405,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "725220f99a114a59bfc8aab90e10ce99",
+  "method": "GET",
+  "path": "/health",
+  "status": 200,
+  "route": "/health",
+  "handler": "health",
+  "file": "main.go"
+ },
+ {
+  "trace_id": "da12eb5d7a9f4765aa81121f61d6fa8d",
+  "method": "HEAD",
+  "path": "/health",
+  "status": 200,
+  "route": "/health",
+  "handler": "health",
+  "file": "main.go"
+ },
+ {
+  "trace_id": "d6cd0030e20145f1972eb03161f984b2",
+  "method": "GET",
+  "path": "/users/7",
+  "status": 200,
+  "route": "/users/:id",
+  "handler": "getuser",
+  "file": "main.go"
+ },
+ {
+  "trace_id": "93eb422c8cd9410e8b22df2d32d36e3a",
+  "method": "GET",
+  "path": "/users/3/posts/9",
+  "status": 200,
+  "route": "/users/:id/posts/:pid",
+  "handler": "userpost",
+  "file": "main.go"
+ },
+ {
+  "trace_id": "7200f526c8a84bcbb7be72ff30d66b67",
+  "method": "DELETE",
+  "path": "/users/3/posts/9",
+  "status": 200,
+  "route": "/users/:id/posts/:pid",
+  "handler": "userpostdelete",
+  "file": "main.go"
+ },
+ {
+  "trace_id": "91bc84ec638742af95b6cd1827aea194",
+  "method": "PUT",
+  "path": "/users/3/posts/9",
+  "status": 405,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "7ecccc892d1f45f98b511b81a2bd5f39",
+  "method": "GET",
+  "path": "/api/v1/items",
+  "status": 200,
+  "route": "/api/v1/items",
+  "handler": "listitems",
+  "file": "main.go"
+ },
+ {
+  "trace_id": "8298d70ad0fd462f9dca7f99404edfd4",
+  "method": "POST",
+  "path": "/api/v1/items",
+  "status": 405,
+  "route": null,
+  "handler": null,
+  "file": null
+ }
+]

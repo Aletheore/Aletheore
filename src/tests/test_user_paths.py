@@ -5,6 +5,7 @@ import sys
 import pytest
 
 from aletheore import user_paths
+from tests.symlinks import symlink_or_skip
 
 _posix_only = pytest.mark.skipif(sys.platform == "win32", reason="POSIX permission bits only")
 
@@ -87,7 +88,7 @@ def test_trusted_private_dir_never_trusts_a_preexisting_symlink_without_getuid(t
     real_dir = tmp_path / "elsewhere"
     real_dir.mkdir()
     link = tmp_path / "aletheore-home-user"
-    link.symlink_to(real_dir)
+    symlink_or_skip(link, real_dir)
 
     result = user_paths._trusted_private_dir(link)
 

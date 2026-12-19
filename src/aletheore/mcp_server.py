@@ -66,7 +66,7 @@ from aletheore.search_index import (
 )
 from aletheore.code_locator import locate_report
 from aletheore import skill_hub
-from aletheore.toon_encoding import ToonEncodingError, to_toon
+from aletheore.toon_encoding import ToonEncodingError, to_toon, toon_length
 from aletheore.watch import EVIDENCE_WRITE_LOCK, BackgroundWatcher, start_background_watch, watching_disabled_by_env
 
 
@@ -81,21 +81,41 @@ from aletheore.watch import EVIDENCE_WRITE_LOCK, BackgroundWatcher, start_backgr
 # rewrite that lands in the same second, size is a cheap extra check from
 # the same stat() call. Nothing here ever mutates the returned dict, so
 # sharing one parsed copy across calls is safe.
-_evidence_cache: dict[Path, tuple[tuple[float, int], dict]] = {}
+# The third item is the same evidence with the call graph rebuilt from the
+# code graph index, made on the first read that asks for it (calls=True).
+_evidence_cache: dict[Path, tuple[tuple, dict, dict | None]] = {}
 
 
-def read_evidence(repo_path: Path) -> dict:
+class NoScanEvidenceError(FileNotFoundError):
+    """Raised when `.aletheore/air.json` does not exist yet for a repository."""
+
+
+def read_evidence(repo_path: Path, calls: bool = False) -> dict:
+    """The scan evidence, with imports and the fact sections from the code graph index when it is from this very scan.
+
+    calls: also rebuild `repository.call_graph` from the index. Only tools that walk calls ask for it (change impact,
+    tests-for through `aletheore_ask`, the `aletheore_calls` fallback, the managed audit upload); the rebuild decodes
+    every edge, which made the first call of a fresh server several times slower for tools that never read it. Without
+    it the section is the one `air.json` holds, which the index gate found identical."""
     evidence_path = repo_path / ".aletheore" / "air.json"
     if not evidence_path.exists():
-        raise FileNotFoundError(
+        raise NoScanEvidenceError(
             f"no evidence found at {evidence_path} - ask the user/operator to run 'aletheore scan {repo_path}' first; "
             "use the scan tool only if it is listed and authorized"
         )
     stat = evidence_path.stat()
-    cache_key = (stat.st_mtime, stat.st_size)
+    from aletheore.code_graph.store import default_code_graph_path
+
+    try:
+        gstat = default_code_graph_path(repo_path).stat()
+        graph_key = (gstat.st_mtime, gstat.st_size)
+    except OSError:
+        graph_key = None
+    # a new scan rewrites both files; the kill switch changes what is read, so it is part of the key
+    cache_key = (stat.st_mtime, stat.st_size, graph_key, bool(os.environ.get("ALETHEORE_NO_CODE_GRAPH_READS")))
     cached = _evidence_cache.get(repo_path)
     if cached is not None and cached[0] == cache_key:
-        return cached[1]
+        return _with_calls(repo_path, cached) if calls else cached[1]
     # Routes through the same version-compatibility AND schema-shape checks
     # every other evidence reader (CLI query/index/diff/healthcheck) uses,
     # rather than a bare json.loads - a truncated or hand-edited air.json
@@ -106,8 +126,25 @@ def read_evidence(repo_path: Path) -> dict:
     # both re-exported from aletheore.evidence so callers of either module
     # catch the same exception types).
     evidence = load_evidence_file(evidence_path)
-    _evidence_cache[repo_path] = (cache_key, evidence)
-    return evidence
+    # imports and the fact sections come from the code graph index when it was written by this very scan; the call
+    # graph only when a tool asks for it (calls=True)
+    from aletheore.code_graph.source import evidence_on_index
+
+    evidence = evidence_on_index(evidence, repo_path, sections=True)
+    entry = (cache_key, evidence, None)
+    _evidence_cache[repo_path] = entry
+    return _with_calls(repo_path, entry) if calls else evidence
+
+
+def _with_calls(repo_path: Path, entry: tuple) -> dict:
+    """The cached evidence with the index's call graph, rebuilt once per scan."""
+    key, evidence, with_calls = entry
+    if with_calls is None:
+        from aletheore.code_graph.source import with_call_graph_on_index
+
+        with_calls = with_call_graph_on_index(evidence, repo_path)
+        _evidence_cache[repo_path] = (key, evidence, with_calls)
+    return with_calls
 
 
 def _guard_evidence_read_errors(tool_func: Callable[..., str]) -> Callable[..., str]:
@@ -122,6 +159,8 @@ def _guard_evidence_read_errors(tool_func: Callable[..., str]) -> Callable[..., 
     def wrapped(*args, **kwargs):
         try:
             return tool_func(*args, **kwargs)
+        except NoScanEvidenceError as exc:
+            return _error_result({"error": str(exc), "code": "no_scan"})
         except (FileNotFoundError, IncompatibleEvidenceVersionError, MalformedEvidenceError) as exc:
             return _error_result({"error": str(exc)})
 
@@ -176,7 +215,12 @@ actual vocabulary using aletheore_list, aletheore_symbols or aletheore_locate be
 
 Use aletheore_ask once for repository-shape questions rather than walking every file. Inspect routed_to and confidence.
 On 'no clear match', continue without rephrasing the same question. Prefer direct import, symbol and source tools for
-known targets; reserve semantic retrieval for open-ended questions. Graph reach is resolved import reach, not proof
+known targets; reserve semantic retrieval for open-ended questions. Before changing a function or reviewing a diff, call
+aletheore_change_impact (a FILE:SYMBOL, or diff_base "working") to see its callers, affected endpoints and tests; it lists
+what the call graph could not see and does not infer behaviour change. When the user pastes a stack trace (frames with
+file names and line numbers), call aletheore_runtime_error with it, and the commit it ran on if known, to find the functions
+it names. A frame marked inferred or weak is less certain; its note says why, for example that the code changed since the
+trace. Graph reach is resolved import reach, not proof
 that every runtime caller was found. Test matches are candidates, not executed tests or measured coverage. Ownership
 reflects Git history, not assigned responsibility. Unreferenced-code and security findings need investigation; absent
 findings or skipped scanners are not proof of safety. AI answers are interpretations to verify against source.
@@ -260,6 +304,12 @@ def _instructions_for_profile(
             "aletheore_index builds the semantic index and writes local data; configured embedding services may "
             "use the network. It does not replace a full scan for structural evidence."
         )
+    if "aletheore_lsp_references" in available_effect_tools:
+        paragraphs.append(
+            "aletheore_lsp_references starts a language server for this repository (first call can return "
+            "status warming; call again). It is live analysis, separate from scan evidence. Treat its lists as a "
+            "verified subset: PHP and Ruby are low confidence, and no_result or UNVERIFIED hits are not proof."
+        )
     progress_tools = available_effect_tools & {"aletheore_scan", "aletheore_index"}
     if progress_tools:
         paragraphs.append(
@@ -312,6 +362,14 @@ def _flag_error_results(tool_func: Callable[..., Any]) -> Callable[..., Any]:
     return wrapped
 
 
+def _toon_size(data: object) -> int:
+    """Characters of `_toon_result(data)`, without the round-trip check (only the size is wanted)."""
+    try:
+        return toon_length({"result": data})
+    except ToonEncodingError:
+        return len(json.dumps({"result": data}))
+
+
 def _toon_result(data: object) -> str:
     # Every tool result is TOON-encoded rather than returned as a plain dict
     # (which MCPServer would otherwise auto-serialize to JSON) - this is the
@@ -339,29 +397,27 @@ def _budget_result(data: object) -> "str | _ToolError":
 def _metered_budget(repo_path: Path, data: object, *, record: bool = True, **options) -> str | _ToolError:
     """Reuse budget measurements and the final serialization for the meter and response."""
     original_chars = None
-    last_data = None
-    last_text = ""
 
     def size_of(value):
-        nonlocal original_chars, last_data, last_text
-        last_data = value
-        last_text = _toon_result(value)
+        # Sizing only: the budget measures large intermediate results, and the round-trip check that guards delivered
+        # text would decode every one of them (half the cost). The text actually returned is verified below.
+        nonlocal original_chars
+        size = _toon_size(value)
         if value is data:
-            original_chars = len(last_text)
-        return len(last_text)
+            original_chars = size
+        return size
 
     bounded = apply_budget(data, size_of=size_of, **options)
     if isinstance(bounded, BudgetError):
         return _error_result(bounded)
-    if bounded is not last_data:
-        size_of(bounded)
+    last_text = _toon_result(bounded)
     if record and isinstance(bounded, dict) and isinstance(bounded.get("_budget"), dict):
         delivered_chars = len(last_text)
         try:
             # Current apply_budget measures the original overview by identity.
             # Keep recording correct if a future implementation measures a copy.
             if original_chars is None:
-                original_chars = len(_toon_result(data))
+                original_chars = _toon_size(data)
             if delivered_chars < original_chars:
                 from aletheore.token_meter import record_mcp_trim
 
@@ -383,6 +439,7 @@ _TOOL_NAME_TO_QUERY_KIND = {
     "aletheore_licenses": "licenses",
     "aletheore_static_analysis": "static-analysis",
     "aletheore_endpoints": "endpoints",
+    "aletheore_http_clients": "http-clients",
     "aletheore_cluster": "cluster",
     "aletheore_layer_violations": "layer-violations",
     "aletheore_dead_code": "dead-code",
@@ -409,15 +466,18 @@ _QUERY_TOOL_DESCRIPTIONS = {
     "secrets": "Secret-scanner findings for one file. target: file path exactly as it appears in evidence.",
     "vulnerabilities": "All dependency vulnerability findings for this repo. Takes no target.",
     "licenses": "All dependency license findings for this repo. Takes no target.",
-    "static-analysis": "Static analysis findings, normalized into one shape - {tool, rule_id, severity, type, path, line, message, hint?}. A true hint is advisory and unconfirmed. Also reports which checks ran or were skipped. Takes no target.",
+    "static-analysis": "Static analysis findings from Aletheore's built-in and optional analyzers, normalized "
+    "into one shape - {tool, rule_id, severity, type, path, line, message}. Also reports which "
+    "tools actually ran and which were skipped, and why. Takes no target.",
     "endpoints": "All API endpoints mapped from source. Takes no target.",
+    "http-clients": "HTTP and WebSocket calls, route candidates, gRPC and GraphQL contract links, and unmatched evidence. Optional target: exact file or route path.",
     "cluster": "The architecture cluster containing this module. target: file path exactly as it appears in evidence.",
     "layer-violations": "Layer-convention violations detected in the architecture. Takes no target.",
     "dead-code": "Candidates for unreferenced functions/classes and unused dependencies; verify runtime usage. Takes no target.",
     "hotspots": "Files with the most git churn/co-change activity. Takes no target.",
     "database": "Detected database usage - ORMs, connection strings, migrations. Takes no target.",
-    "infrastructure": "Detected infrastructure config - Docker, CI, IaC files. Takes no target.",
-    "environment-variables": "Environment variables referenced in the codebase. Takes no target.",
+    "infrastructure": "Infrastructure config and Terraform references. Takes no target.",
+    "environment-variables": "Config reads and declarations, names only. target: exact name (optional).",
     "error-handling": "Where the code defines, raises and catches errors: error types, raise or throw sites "
     "and catch handlers (file and line), plus per-type counts. Python, C/C++, JS/TS, Java, C#, PHP, Kotlin, "
     "Ruby, Swift, Go and Rust. Takes no target.",
@@ -625,8 +685,9 @@ def _stop_search_process(process) -> None:
 EFFECT_WRITE = "write"  # writes files: under the repo (.aletheore/ evidence) or the user's home config dir (custom skills)
 EFFECT_NETWORK = "network"  # outbound requests (OSV, registries, health probes, embeddings)
 EFFECT_EXTERNAL = "external"  # transmits repository evidence to a third-party service
+EFFECT_EXEC = "exec"  # starts a language server process for this repository (some run its Gradle/Maven/MSBuild)
 
-_ALL_EFFECTS = frozenset({EFFECT_WRITE, EFFECT_NETWORK, EFFECT_EXTERNAL})
+_ALL_EFFECTS = frozenset({EFFECT_WRITE, EFFECT_NETWORK, EFFECT_EXTERNAL, EFFECT_EXEC})
 
 # Reading evidence is the server's reason to exist and is always permitted, so
 # it isn't an effect class - the empty set means "read-only".
@@ -647,6 +708,10 @@ _ALL_EFFECTS = frozenset({EFFECT_WRITE, EFFECT_NETWORK, EFFECT_EXTERNAL})
 # by itself, that consent - see build_server's `required_effects`. Strix
 # security review, 2026-10-15: this comment used to claim selection alone
 # was sufficient, which it never was for a requires_consent adapter.)
+#
+# `exec` is also off by default: aletheore_lsp_references launches a language server on the repository, and some of
+# those (jdtls, kotlin-language-server, csharp-ls) run the repository's own build tooling. Even when it is granted,
+# those three additionally need ALETHEORE_LSP_TRUST=1 (see lsp_bridge.TRUST_REQUIRED).
 _DEFAULT_ALLOWED_EFFECTS = frozenset({EFFECT_WRITE, EFFECT_NETWORK})
 
 _ALLOW_ENV_VAR = "ALETHEORE_MCP_ALLOW"
@@ -701,7 +766,7 @@ def _register_query_wrapper_tools(mcp_instance: MCPServer, repo_path: Path, only
     # mandatory for ownership) meant the wrapper generated a zero-argument tool(),
     # so an MCP caller could never pass a target at all, even though the
     # underlying query already supported one.
-    optional_target_kinds = {"ownership"}
+    optional_target_kinds = {"ownership", "environment-variables", "http-clients"}
 
     # Read once, when the server is built, so every call this session uses
     # the same budget rather than re-reading the env on every tool call.
@@ -730,7 +795,21 @@ def _register_query_wrapper_tools(mcp_instance: MCPServer, repo_path: Path, only
             # generic query-wrapper tool gets it now, not just the no-target
             # ones - including the "requires a target" and "optional target"
             # branches below, which previously had no cap whatsoever.
-            def budgeted(result, target):
+            def budgeted(result, target, section=None, offset=0, limit=None, filter=None):  # noqa: A002
+                if section is not None or offset or limit is not None or filter is not None:
+                    # A client written before paging moved to aletheore_page: honour the four arguments it still sends
+                    # (they are not in the published schema) exactly as aletheore_page would.
+                    return _metered_budget(
+                        repo_path, result,
+                        record=False,
+                        budget_chars=query_budget_chars,
+                        section=section,
+                        offset=offset,
+                        limit=limit,
+                        filter=filter,
+                        sort_by=_QUERY_BUDGET_SORT_BY.get(kind),
+                        scope=(target or "repo-wide") if kind in optional_target_kinds else None,
+                    )
                 return _metered_budget(
                     repo_path, result,
                     budget_chars=query_budget_chars,
@@ -740,31 +819,34 @@ def _register_query_wrapper_tools(mcp_instance: MCPServer, repo_path: Path, only
 
             if requires_target:
 
-                def tool(target: str) -> str:
+                def tool(target: str, section: str | None = None, offset: int = 0, limit: int | None = None,
+                         filter: str | None = None) -> str:  # noqa: A002
                     evidence = read_evidence(repo_path)
                     try:
                         result = func(evidence, target)
                     except (ModuleNotFoundInEvidenceError, BranchNotFoundInEvidenceError) as exc:
                         return _error_result({"error": str(exc)})
-                    return budgeted(result, target)
+                    return budgeted(result, target, section, offset, limit, filter)
 
                 return tool, True
 
             if kind in optional_target_kinds:
 
-                def tool(target: str | None = None) -> str:
+                def tool(target: str | None = None, section: str | None = None, offset: int = 0,
+                         limit: int | None = None, filter: str | None = None) -> str:  # noqa: A002
                     evidence = read_evidence(repo_path)
                     try:
                         result = func(evidence, target)
                     except (ModuleNotFoundInEvidenceError, BranchNotFoundInEvidenceError) as exc:
                         return _error_result({"error": str(exc)})
-                    return budgeted(result, target)
+                    return budgeted(result, target, section, offset, limit, filter)
 
                 return tool, True
 
-            def tool() -> str:
+            def tool(section: str | None = None, offset: int = 0, limit: int | None = None,
+                     filter: str | None = None) -> str:  # noqa: A002
                 evidence = read_evidence(repo_path)
-                return budgeted(func(evidence, None), None)
+                return budgeted(func(evidence, None), None, section, offset, limit, filter)
 
             return tool, True
 
@@ -776,6 +858,7 @@ def _register_query_wrapper_tools(mcp_instance: MCPServer, repo_path: Path, only
         )
 
     _reject_unknown_arguments(mcp_instance, set(_TOOL_NAME_TO_QUERY_KIND))
+    _hide_legacy_paging_arguments(mcp_instance, set(_TOOL_NAME_TO_QUERY_KIND))
 
     pageable = {
         name: (*QUERY_FUNCTIONS[kind], kind in optional_target_kinds, kind)
@@ -810,6 +893,29 @@ def _reject_unknown_arguments(mcp_instance: MCPServer, tool_names: set[str]) -> 
             arg_model.model_rebuild(force=True)
         except Exception:  # noqa: BLE001 - same reason: skip this tool, keep the others
             logging.getLogger(__name__).warning("could not reject unknown arguments for %s", tool.name)
+
+
+_LEGACY_PAGING_ARGUMENTS = ("section", "offset", "limit", "filter")
+
+
+def _hide_legacy_paging_arguments(mcp_instance: MCPServer, tool_names: set[str]) -> None:
+    """Keep accepting section, offset, limit and filter on the evidence tools, but leave them out of the published schema.
+
+    Paging moved to aletheore_page to save about 1,900 tokens a turn in tool definitions, which rejected every client
+    still sending those arguments. They are declared on the tools so they validate and work, and removed from the schema
+    here, so an agent is not told about them (the saving stays) while an older client keeps working. Any other unknown
+    argument is still rejected (see `_reject_unknown_arguments`). Reaches the tool's public `parameters` schema."""
+    try:
+        tools = list(mcp_instance._tool_manager.list_tools())
+    except Exception:  # noqa: BLE001 - same reason as _reject_unknown_arguments
+        logging.getLogger(__name__).warning("could not hide the legacy paging arguments: FastMCP internals differ")
+        return
+    for tool in tools:
+        if tool.name not in tool_names:
+            continue
+        properties = tool.parameters.get("properties") or {}
+        for name in _LEGACY_PAGING_ARGUMENTS:
+            properties.pop(name, None)
 
 
 def _how_to_page(tool_name: str, target: str | None) -> str:
@@ -1167,12 +1273,15 @@ def _skill_summary(meta: skill_hub.SkillMeta) -> dict:
 def _register_ask_tool(
     mcp_instance: MCPServer, repo_path: Path, *, only_tool: bool = False, effects: frozenset[str] = frozenset()
 ) -> None:
+    # Not open-world on purpose: test_effectful_tools_are_distinguishable_from_read_only_ones reserves openWorldHint=True for gated
+    # tools. The semantic fallback only runs when the network effect is allowed and says so in its reply (`note`, `next`).
     @mcp_instance.tool(name="aletheore_ask", annotations=READ_ONLY_ANNOTATIONS)
     @_guard_evidence_read_errors
     def aletheore_ask(question: str, target: str | None = None) -> str:
         """Ask about this codebase in plain language and get the relevant code back with file paths and line ranges.
         Use it first for "how does X work", "where is X handled" and "how are X and Y related" questions, before
-        grepping or reading files by hand (semantic search, when an index exists), and for structure questions:
+        grepping or reading files by hand (semantic search: needs an index from `aletheore index` and network access, else it
+        says no clear match), and for structure questions:
 
         resolved impact if a file changes, candidate tests for a file, who owns it, what changes most or
         together, where something is defined, secrets, vulnerabilities, dead code, layer violations, endpoints,
@@ -1183,6 +1292,8 @@ def _register_ask_tool(
         from aletheore import tool_router
 
         evidence = read_evidence(repo_path)
+        if tool_router.reads_call_graph(question, target, evidence):
+            evidence = read_evidence(repo_path, calls=True)
         result = tool_router.answer(
             question, target, evidence, repo_path,
             semantic=EFFECT_NETWORK in effects, allow_hosted=EFFECT_EXTERNAL in effects,
@@ -1414,6 +1525,45 @@ def _register_search_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
         return _toon_result(result)
 
 
+_LSP_OUTPUT_MAX_CHARS = 8000
+_LSP_CALL_BUDGET_SECONDS = 25.0  # a cold server can need minutes; the call returns status "warming" instead of blocking
+
+
+def _register_lsp_references_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
+    @mcp_instance.tool(
+        name="aletheore_lsp_references",
+        annotations=ToolAnnotations(
+            readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=True,
+        ),
+    )
+    async def aletheore_lsp_references(file: str, line: int, symbol: str, include_tests: bool = False) -> str:
+        """Live language-server answer to "who references this declaration?" (file, 1-based line, symbol name).
+        Not part of the scan. Lists server references, text hits verified as this declaration, hits that resolve to a
+        different same-name declaration, and UNVERIFIED hits. no_result, warming and low confidence are not proof of
+        no callers; confirm with aletheore_search."""
+        import asyncio
+
+        from aletheore import lsp_bridge
+
+        if not symbol or not symbol.strip():
+            return _error_result({"error": "symbol must not be empty"})
+        if line < 1:
+            return _error_result({"error": "line must be 1 or greater"})
+        try:
+            budget = float(os.environ.get("ALETHEORE_LSP_BUDGET", _LSP_CALL_BUDGET_SECONDS))
+        except ValueError:
+            budget = _LSP_CALL_BUDGET_SECONDS
+        answer = await asyncio.to_thread(
+            lsp_bridge.references, repo_path, file, line, symbol.strip(), include_tests, None, None, budget,
+        )
+        if answer["status"] in ("error", "unsupported"):
+            return _error_result({"error": "; ".join(answer["notes"]) or answer["status"]})
+        text = lsp_bridge.render(answer)
+        if len(text) > _LSP_OUTPUT_MAX_CHARS:
+            text = text[:_LSP_OUTPUT_MAX_CHARS] + "\n... output truncated; narrow with a more specific symbol or file"
+        return text
+
+
 def _register_ast_pattern_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
     @mcp_instance.tool(name="aletheore_ast_pattern", annotations=READ_ONLY_ANNOTATIONS)
     def aletheore_ast_pattern(language: str, query: str) -> str:
@@ -1528,6 +1678,32 @@ def _register_symbol_source_tool(mcp_instance: MCPServer, repo_path: Path) -> No
             return _error_result({"error": str(exc)})
 
 
+def _register_calls_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
+    @mcp_instance.tool(name="aletheore_calls", annotations=READ_ONLY_ANNOTATIONS)
+    @_guard_evidence_read_errors
+    def aletheore_calls(file: str, symbol: str = "", direction: str = "both", limit: int = 50) -> str:
+        """Callers and callees of a function, method ("Class.method") or class in file; empty symbol means the whole file.
+        direction: callers, callees or both. Resolved edges only (not Ruby/PHP), so an empty list is not proof; see `note`."""
+        from aletheore.call_edges.query import calls_from_index, find_calls
+
+        # straight from the index when it is the same scan as air.json: no evidence is loaded or rebuilt
+        result = calls_from_index(repo_path, file, symbol or None)
+        if result is None:
+            try:
+                evidence = read_evidence(repo_path, calls=True)
+            except Exception:  # noqa: BLE001 - no scan yet: computed on demand
+                evidence = None
+            result = find_calls(repo_path, file, symbol or None, evidence)
+        if direction == "callers":
+            result["callees"] = []
+        elif direction == "callees":
+            result["callers"] = []
+        cap = max(1, min(int(limit), 200))
+        result["callers"] = result["callers"][:cap]
+        result["callees"] = result["callees"][:cap]
+        return _toon_result(result)
+
+
 def _register_verify_citations_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
     @mcp_instance.tool(name="aletheore_verify_citations", annotations=READ_ONLY_ANNOTATIONS)
     @_guard_evidence_read_errors
@@ -1546,6 +1722,77 @@ def _register_verify_citations_tool(mcp_instance: MCPServer, repo_path: Path) ->
         return _toon_result(result)
 
 
+def _register_change_impact_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
+    @mcp_instance.tool(name="aletheore_change_impact", annotations=READ_ONLY_ANNOTATIONS)
+    @_guard_evidence_read_errors
+    def aletheore_change_impact(target: str = "", diff_base: str = "", depth: int = 3, limit: int = 200) -> str:
+        """Callers, endpoints, HTTP clients and tests a change reaches; lists limits."""
+        from aletheore.change_impact import ImpactError, change_impact
+        from aletheore.diff_symbols import DiffError, git_changes
+
+        base = diff_base.strip()
+        ref = None if base.lower() in ("working", "head") else base
+        try:
+            changes = git_changes(repo_path, ref) if base else None
+            result = change_impact(read_evidence(repo_path, calls=True), repo_path, targets=target.split(), changes=changes, base_ref=ref,
+                                   depth=max(1, min(depth, 10)), limit=max(1, min(limit, 1000)))
+        except (ImpactError, DiffError) as exc:
+            return _error_result({"error": str(exc)})
+        return _toon_result(result)
+
+
+def _register_explain_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
+    @mcp_instance.tool(name="aletheore_explain", annotations=READ_ONLY_ANNOTATIONS)
+    def aletheore_explain(symbol: str) -> str:
+        """One symbol: callers, callees, tests, churn, owners and what the scan found inside it."""
+        from aletheore.code_graph import queries
+        from aletheore.code_graph.store import CodeGraphUnavailable, SQLiteCodeGraphStore, default_code_graph_path
+
+        try:
+            store = SQLiteCodeGraphStore(default_code_graph_path(repo_path), read_only=True)
+        except CodeGraphUnavailable as exc:
+            return _error_result({"error": f"{exc}; ask the user/operator to run 'aletheore scan {repo_path}'", "code": "no_index"})
+        try:
+            with store.snapshot():
+                if store.meta() is None:
+                    return _error_result({"error": f"the code graph index is empty; ask the user/operator to run 'aletheore scan {repo_path}'", "code": "no_index"})
+                try:
+                    found = queries.resolve_selector(store, symbol, str(repo_path))
+                except queries.GraphQueryError as exc:
+                    return _error_result({"error": str(exc)})
+                try:
+                    evidence = read_evidence(repo_path)
+                except Exception:  # noqa: BLE001 - freshness is advice; the answer does not depend on it
+                    evidence = None
+                fresh = queries.freshness(store, evidence, repo_path)
+                if len(found) > 1:
+                    return _toon_result({"definitions": [{"id": s.id, "kind": s.kind, "line": s.start_line} for s in found[:20]],
+                                         "note": "several definitions; call again with one id", "freshness": fresh})
+                answer = dict(queries.explain(store, found[0]))
+                if fresh.get("stale"):
+                    answer["stale"] = True
+                    answer["stale_reason"] = fresh.get("reason")
+                return _toon_result(answer)
+        finally:
+            store.close()
+
+
+def _register_runtime_error_tool(mcp_instance: MCPServer, repo_path: Path) -> None:
+    @mcp_instance.tool(name="aletheore_runtime_error", annotations=READ_ONLY_ANNOTATIONS)
+    @_guard_evidence_read_errors
+    def aletheore_runtime_error(trace: str, commit: str = "") -> str:
+        """Use when given a stack trace (Python, Node, Java, Go, Ruby, PHP, pytest): maps it to repo functions, with a confidence per frame."""
+        from aletheore.runtime_resolve import CommitError, resolve_runtime_error
+
+        try:
+            result = resolve_runtime_error(read_evidence(repo_path), trace, commit=commit or None)
+        except CommitError as exc:
+            return _error_result({"error": str(exc)})
+        if result is None:
+            return _error_result({"error": "no stack frames found in the text given"})
+        return _toon_result(result)
+
+
 def _register_code_evidence_tools(mcp_instance: MCPServer, repo_path: Path) -> None:
     @mcp_instance.tool(name="aletheore_find_evidence_for_endpoint", annotations=READ_ONLY_ANNOTATIONS)
     @_guard_evidence_read_errors
@@ -1556,7 +1803,11 @@ def _register_code_evidence_tools(mcp_instance: MCPServer, repo_path: Path) -> N
         path: the route path exactly as it appears in evidence (e.g.
         "/users/{id}"), not combined with the method into one string."""
         evidence = read_evidence(repo_path)
-        return _toon_result(find_code_evidence_for_endpoint(evidence, f"{method} {path}", repo_path))
+        result = find_code_evidence_for_endpoint(evidence, f"{method} {path}", repo_path)
+        from aletheore.trace_evidence.query import attach_observed_traffic
+
+        attach_observed_traffic(result, evidence, repo_path)
+        return _toon_result(result)
 
     @mcp_instance.tool(name="aletheore_find_evidence_for_symbol", annotations=READ_ONLY_ANNOTATIONS)
     @_guard_evidence_read_errors
@@ -1771,10 +2022,9 @@ def _register_search_codebase_tool(
         ),
     )
     def aletheore_search_codebase(query: str, k: int = 10, language: str | None = None) -> str:
-        """Find the code that implements a behaviour or concept from a plain-language query. Use this
-        first for "how does X work", "where is X handled" and "how are X and Y related" questions,
-        before grepping: it ranks code by meaning and exact identifiers and returns the file, symbol
-        and line range, which usually saves several grep and read rounds. language: optional filter,
+        """Find the code that implements a behaviour or concept from a plain-language query. Use it
+        for "how does X work" and "where is X handled" questions before grepping: it ranks code by
+        meaning and exact identifiers and returns file, symbol and line range. language: optional filter,
         e.g. 'python', 'typescript' -
         use it on a polyglot repo when the question is about one stack, since
         an unfiltered search ranks every language's chunks against each other.
@@ -1813,8 +2063,7 @@ def _register_answer_tool(
         ),
     )
     def aletheore_answer(question: str, k: int = 5) -> str:
-        """Answer a "how does X work" style question about this repository from the semantic index, citing
-        the code it used. Prefer it over reading many files by hand for questions about behaviour."""
+        """Answer a "how does X work" style question about this repository from the semantic index, citing the code it used."""
         try:
             return _toon_result(
                 answer_question(
@@ -1854,7 +2103,7 @@ def _register_managed_audit_tool(mcp_instance: MCPServer, repo_path: Path) -> No
             return _error_result(
                 {"error": "no managed-audit token available (run 'aletheore login', set ALETHEORE_API_TOKEN, or pass token)"}
             )
-        evidence = read_evidence(repo_path)
+        evidence = read_evidence(repo_path, calls=True)  # the whole evidence is uploaded, call graph included
         return _toon_result({"report": run_managed_audit_request(evidence, resolved_token)})
 
 
@@ -1937,6 +2186,7 @@ TOOL_REQUIRED_EFFECTS: dict[str, frozenset[str]] = {
     "aletheore_index": frozenset({EFFECT_WRITE, EFFECT_NETWORK}),
     "aletheore_answer": frozenset({EFFECT_NETWORK}),
     "aletheore_managed_audit": frozenset({EFFECT_EXTERNAL, EFFECT_NETWORK}),
+    "aletheore_lsp_references": frozenset({EFFECT_EXEC}),
     # Network too: skill_hub.add_custom_skill pushes the skill to the user's
     # Hallbook account whenever a personal token is saved.
     "aletheore_add_custom_skill": frozenset({EFFECT_WRITE, EFFECT_NETWORK}),
@@ -2115,7 +2365,11 @@ def build_server(
     _register_search_tool(mcp_instance, repo_path)
     _register_ast_pattern_tool(mcp_instance, repo_path)
     _register_symbol_source_tool(mcp_instance, repo_path)
+    _register_calls_tool(mcp_instance, repo_path)
     _register_verify_citations_tool(mcp_instance, repo_path)
+    _register_runtime_error_tool(mcp_instance, repo_path)
+    _register_change_impact_tool(mcp_instance, repo_path)
+    _register_explain_tool(mcp_instance, repo_path)
     _register_code_evidence_tools(mcp_instance, repo_path)
 
     withheld: list[str] = []
@@ -2158,6 +2412,8 @@ def build_server(
         _register_remove_custom_skill_tool(mcp_instance, repo_path)
     if answer_adapter is not None and permitted("aletheore_answer"):
         _register_answer_tool(mcp_instance, repo_path, answer_adapter, effects)
+    if permitted("aletheore_lsp_references"):
+        _register_lsp_references_tool(mcp_instance, repo_path)
 
     if watching:
         ensure_watcher(repo_path, allow_hosted=allow_hosted)

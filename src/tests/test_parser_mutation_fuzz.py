@@ -82,4 +82,3 @@ def test_short_mutation_fuzz_run_survives_for_every_supported_language(tmp_path,
     observed_paths = {module["path"] for module in modules}
     observed_paths.update(item["path"] for item in unparseable)
     assert expected_paths <= observed_paths
-

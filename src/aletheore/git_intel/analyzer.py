@@ -22,6 +22,9 @@ HOTSPOT_LIMIT = 30
 # evidence stays small.
 HIGH_RISK_THRESHOLD = 0.8
 HIGH_RISK_LIMIT = 500
+# Scores are percentiles within the repository, so in a tiny one nearly every file lands above the threshold; below this
+# many files there is no meaningful "high risk" subset.
+HIGH_RISK_MIN_FILES = 10
 RECENTLY_UPDATED_LIMIT = 10
 CADENCE_WEEKS_RETURNED = 52
 
@@ -343,6 +346,13 @@ def _last_commit_at(churn: FileChurnTotal) -> datetime | None:
     return churn.recent_commits[0].committed_at if churn.recent_commits else None
 
 
+def _bugfix_history(churn: FileChurnTotal) -> tuple[int, bool]:
+    """Count bug-fix-like subjects in the retained recent history window."""
+    recent = churn.recent_commits
+    count = sum(bool(_BUGFIX_SUBJECT.search(commit.subject)) for commit in recent)
+    return count, len(recent) < churn.churn_count
+
+
 def _average_rank_percentiles(values: list[float]) -> list[float]:
     """Percentile rank in (0, 1] of each value among `values`, ties sharing
     their average rank so equal inputs never get an arbitrary ordering."""
@@ -385,13 +395,6 @@ def _file_size(repo_path: Path, path: str) -> int:
         return 0
 
 
-def _bugfix_history(churn: FileChurnTotal) -> tuple[int, bool]:
-    """Return bug-related recent commit count and whether its capped sample is incomplete."""
-    recent = churn.recent_commits
-    count = sum(bool(_BUGFIX_SUBJECT.search(commit.subject)) for commit in recent)
-    return count, len(recent) < churn.churn_count
-
-
 def _live_files_and_risk(
     snapshot: GraphSnapshot, repo_path: Path | None
 ) -> tuple[dict[str, FileChurnTotal], dict[str, float]]:
@@ -405,16 +408,12 @@ def _live_files_and_risk(
     return live, file_risk_scores({path: churn.churn_count for path, churn in live.items()}, sizes)
 
 
-def _high_risk_summary(snapshot: GraphSnapshot, repo_path: Path | None) -> list[dict]:
-    live, risk = _live_files_and_risk(snapshot, repo_path)
+def _high_risk_summary(snapshot: GraphSnapshot, repo_path: Path | None, live_risk=None) -> list[dict]:
+    live, risk = live_risk or _live_files_and_risk(snapshot, repo_path)
+    if len(live) < HIGH_RISK_MIN_FILES:
+        return []
     flagged = [
-        {
-            "path": path,
-            "risk_score": score,
-            "churn_count": live[path].churn_count,
-            "recent_bugfix_commit_count": _bugfix_history(live[path])[0],
-            "bugfix_history_truncated": _bugfix_history(live[path])[1],
-        }
+        {"path": path, "risk_score": score, "churn_count": live[path].churn_count}
         for path, score in risk.items()
         if score >= HIGH_RISK_THRESHOLD
     ]
@@ -422,11 +421,16 @@ def _high_risk_summary(snapshot: GraphSnapshot, repo_path: Path | None) -> list[
     return flagged[:HIGH_RISK_LIMIT]
 
 
-def high_risk_from_snapshot(snapshot: GraphSnapshot, repo_path: Path) -> list[dict]:
+def live_risk_from_snapshot(snapshot: GraphSnapshot, repo_path: Path):
+    """The live files and their risk scores, computed once so hotspots and the high-risk list share one pass over the tree."""
+    return _live_files_and_risk(snapshot, repo_path)
+
+
+def high_risk_from_snapshot(snapshot: GraphSnapshot, repo_path: Path, live_risk=None) -> list[dict]:
     """The files whose risk score is at or above HIGH_RISK_THRESHOLD, from a snapshot the
     caller already synced. Unlike the capped hotspots list this is what a PR review looks
     changed files up in."""
-    return _high_risk_summary(snapshot, repo_path)
+    return _high_risk_summary(snapshot, repo_path, live_risk)
 
 
 def compute_high_risk_files(
@@ -447,10 +451,10 @@ def compute_high_risk_files(
 
 
 def _hotspots_summary(
-    snapshot: GraphSnapshot, modules: list[dict], repo_path: Path | None = None
+    snapshot: GraphSnapshot, modules: list[dict], repo_path: Path | None = None, live_risk=None
 ) -> list[dict]:
     dependents_by_path = {module["path"]: len(module.get("imported_by", [])) for module in modules}
-    live, risk = _live_files_and_risk(snapshot, repo_path)
+    live, risk = live_risk or _live_files_and_risk(snapshot, repo_path)
     hotspots = []
     for path, churn in live.items():
         partners = sorted(
@@ -471,9 +475,8 @@ def _hotspots_summary(
                 "bugfix_history_truncated": _bugfix_history(churn)[1],
             }
         )
-    return sorted(
-        hotspots, key=lambda item: (-item["risk_score"], -item["churn_count"], item["path"])
-    )[:HOTSPOT_LIMIT]
+    # Still ordered by churn, as before: risk_score is an added field, so which files make the list does not change.
+    return sorted(hotspots, key=lambda item: (-item["churn_count"], item["path"]))[:HOTSPOT_LIMIT]
 
 
 def _recently_updated_summary(snapshot: GraphSnapshot, repo_path: Path | None = None) -> list[dict]:
@@ -524,9 +527,9 @@ def compute_hotspots(
     return _hotspots_summary(snapshot, modules, repo_path)
 
 
-def hotspots_from_snapshot(snapshot: GraphSnapshot, modules: list[dict], repo_path: Path) -> list[dict]:
+def hotspots_from_snapshot(snapshot: GraphSnapshot, modules: list[dict], repo_path: Path, live_risk=None) -> list[dict]:
     """compute_hotspots for a snapshot the caller already synced to HEAD."""
-    return _hotspots_summary(snapshot, modules, repo_path)
+    return _hotspots_summary(snapshot, modules, repo_path, live_risk)
 
 
 def recently_updated_from_snapshot(snapshot: GraphSnapshot, repo_path: Path) -> list[dict]:

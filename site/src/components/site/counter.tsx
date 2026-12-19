@@ -26,6 +26,7 @@ export function Counter({ value, className, duration = 1400 }: { value: string; 
           const t = Math.min(1, (now - start) / duration);
           node.textContent = formatCounter(spec.target * easeOutCubic(t), spec);
           if (t < 1) raf = requestAnimationFrame(tick);
+          else node.classList.add("ctr-flash");
         };
         raf = requestAnimationFrame(tick);
       },

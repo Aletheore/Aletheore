@@ -121,3 +121,10 @@ def test_slicing_a_non_list_says_so_instead_of_no_such_path():
     out = read(_evidence(10), "git.total_commits[0:2]")
     assert out is not None and "not a list" in out
     assert read(_evidence(10), "nope.nothing[0:2]") is None
+
+
+def test_a_single_oversized_text_value_is_cut_with_a_marker():
+    text = "word " * 5000
+    out = read({"blob": text}, "blob", max_chars=1000)
+    assert out.endswith("[... cut at 1000 characters ...]")
+    assert len(out) < 1200

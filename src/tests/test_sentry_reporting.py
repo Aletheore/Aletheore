@@ -64,7 +64,13 @@ def test_init_cli_sentry_disables_default_pii(monkeypatch, _reset_sentry_client,
 
     init_cli_sentry()
 
-    assert sentry_sdk.get_client().options["send_default_pii"] is False
+    dc = sentry_sdk.get_client().options["data_collection"]
+    assert dc["user_info"] is False
+    assert dc["cookies"] == {"mode": "off"}
+    assert dc["http_headers"] == {"request": {"mode": "off"}}
+    assert dc["http_bodies"] == []
+    assert dc["url_query_params"] == {"mode": "off"}
+    assert dc["stack_frame_variables"] is False
 
 
 def test_init_cli_sentry_tags_release_with_installed_version(

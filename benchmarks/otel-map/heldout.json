@@ -1,0 +1,4 @@
+{
+ "apps": [],
+ "note": "No held-out app remains unread. Sets 1 to 6 were each scored once before their misses were read; the recorded outputs are heldout-first-run.txt, heldout-final-run.txt and heldout-first-run-3.txt to -6.txt, and RESULTS.md explains what reading the misses found. Add a new app to this list before changing the mapper again, and score it once before reading its misses."
+}

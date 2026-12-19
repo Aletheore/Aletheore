@@ -1,0 +1,99 @@
+{
+  "label": "itsdangerous",
+  "repo": "/tmp/ale-check/repos/itsdangerous",
+  "commit": "096c8d4",
+  "aletheore": "aletheore 0.17.0",
+  "node": "v26.14.0",
+  "platform": "darwin-arm64",
+  "files": 9,
+  "labels": "benchmarks/vscode-extension/labels/itsdangerous.json",
+  "generatedAt": "2026-12-11T14:02:12.069Z",
+  "features": {
+    "cold": {
+      "trials": 5,
+      "p50": 633.7,
+      "p95": 793.8,
+      "max": 793.8
+    },
+    "dependents": {
+      "queries": 15,
+      "failed": 0,
+      "sharedFailures": 0,
+      "p50": 1.3,
+      "p95": 6.5,
+      "max": 6.5,
+      "correctness": {
+        "checked": 15,
+        "identical": 15,
+        "mismatches": 0,
+        "capped": 0,
+        "subsetViolations": 0,
+        "labelChecked": 15,
+        "labelMismatches": 0,
+        "examples": [],
+        "subsetExamples": [],
+        "labelExamples": []
+      }
+    },
+    "calls": {
+      "queries": 10,
+      "failed": 0,
+      "sharedFailures": 0,
+      "p50": 1.5,
+      "p95": 6.1,
+      "max": 6.1,
+      "correctness": {
+        "checked": 10,
+        "identical": 10,
+        "mismatches": 0,
+        "capped": 0,
+        "subsetViolations": 0,
+        "labelChecked": 0,
+        "labelMismatches": 0,
+        "examples": [],
+        "subsetExamples": [],
+        "labelExamples": []
+      }
+    },
+    "secrets": {
+      "queries": 9,
+      "failed": 0,
+      "sharedFailures": 0,
+      "p50": 1.1,
+      "p95": 1.3,
+      "max": 1.3,
+      "correctness": {
+        "checked": 9,
+        "identical": 9,
+        "mismatches": 0,
+        "capped": 0,
+        "subsetViolations": 0,
+        "labelChecked": 0,
+        "labelMismatches": 0,
+        "examples": [],
+        "subsetExamples": [],
+        "labelExamples": []
+      }
+    },
+    "staticAnalysis": {
+      "queries": 1,
+      "checked": 1,
+      "findings": 0,
+      "skipped": 8,
+      "equalToCli": true
+    },
+    "testsFor": {
+      "queries": 9,
+      "p50": 412.9,
+      "p95": 435.9,
+      "max": 435.9,
+      "correctness": {
+        "checked": 0,
+        "mismatches": 0,
+        "note": "the extension runs this command itself"
+      }
+    }
+  },
+  "serverRssKb": 64400,
+  "scanDirKb": 396
+}

@@ -15,6 +15,20 @@ def _isolate_license_and_vulnerability_caches(tmp_path, monkeypatch):
         "aletheore.vulnerabilities.DEFAULT_VULNERABILITY_CACHE_PATH",
         tmp_path / "vulnerability-cache.json",
     )
+    monkeypatch.setattr(
+        "aletheore.shield.registry.DEFAULT_REGISTRY_CACHE_PATH", tmp_path / "shield-registry-cache.json"
+    )
+
+
+@pytest.fixture(autouse=True)
+def _no_real_exact_edge_tools(tmp_path, monkeypatch):
+    """Exact-edge analysis is on by default and would download and run real tools during any test that scans a repo.
+    Switch it off for the whole suite; tests that exercise it opt back in (see test_scip_scan.py)."""
+    monkeypatch.setenv("ALETHEORE_NO_EXACT_EDGES", "1")
+    monkeypatch.setenv("ALETHEORE_NO_INDEXER_DOWNLOAD", "1")
+    monkeypatch.setenv("ALETHEORE_INDEXER_DIR", str(tmp_path / "indexer-cache"))
+    monkeypatch.setenv("ALETHEORE_NO_SANDBOX", "1")  # tests that want the real sandbox unset it
+    monkeypatch.setenv("ALETHEORE_CONSENT_FILE", str(tmp_path / "consent" / "exact-edges-consent.json"))
 
 
 @pytest.fixture(autouse=True)

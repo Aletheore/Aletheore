@@ -17,6 +17,141 @@
     "aletheore_version": {
       "type": "string"
     },
+    "coverage": {
+      "type": "object",
+      "properties": {
+        "format": {
+          "type": "string"
+        },
+        "report_path": {
+          "type": "string"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "covered_lines": {
+                "type": "array",
+                "items": {
+                  "type": "integer"
+                }
+              },
+              "missed_lines": {
+                "type": "array",
+                "items": {
+                  "type": "integer"
+                }
+              },
+              "covered_branches": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "missed_branches": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "covered_branches",
+              "covered_lines",
+              "missed_branches",
+              "missed_lines",
+              "path"
+            ]
+          }
+        },
+        "totals": {
+          "type": "object",
+          "properties": {
+            "covered_lines": {
+              "type": "integer"
+            },
+            "total_lines": {
+              "type": "integer"
+            },
+            "line_percent": {
+              "type": "number"
+            },
+            "covered_branches": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "total_branches": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "branch_percent": {
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "branch_percent",
+            "covered_branches",
+            "covered_lines",
+            "line_percent",
+            "total_branches",
+            "total_lines"
+          ]
+        },
+        "reported_totals": {
+          "type": "object",
+          "properties": {
+            "covered_lines": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "total_lines": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "covered_branches": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "total_branches": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "covered_branches",
+            "covered_lines",
+            "total_branches",
+            "total_lines"
+          ]
+        }
+      },
+      "required": [
+        "files",
+        "format",
+        "report_path",
+        "reported_totals",
+        "totals"
+      ]
+    },
     "cli_version": {
       "type": "string"
     },
@@ -28,6 +163,27 @@
     },
     "scanned_at": {
       "type": "string"
+    },
+    "scan_state": {
+      "type": "object",
+      "properties": {
+        "commit": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dirty": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "commit",
+        "dirty"
+      ]
     },
     "repo_path": {
       "type": "string"
@@ -118,6 +274,25 @@
           "required": [
             "detected",
             "workspaces"
+          ]
+        },
+        "service_catalog": {
+          "type": "object",
+          "properties": {
+            "checked": {
+              "type": "boolean"
+            },
+            "entities": {
+              "type": "array"
+            },
+            "coverage": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "checked",
+            "coverage",
+            "entities"
           ]
         },
         "database": {
@@ -285,6 +460,9 @@
             },
             "helm_charts": {
               "type": "array"
+            },
+            "terraform_references": {
+              "type": "object"
             }
           },
           "required": [
@@ -300,13 +478,19 @@
             "declared": {
               "type": "array"
             },
-            "used": {
+            "reads": {
               "type": "array"
             },
-            "undeclared": {
+            "read_coverage": {
+              "type": "object"
+            },
+            "declaration_sites": {
               "type": "array"
             },
-            "unused": {
+            "declaration_coverage": {
+              "type": "object"
+            },
+            "matches": {
               "type": "array"
             }
           },
@@ -401,6 +585,27 @@
                   },
                   "path": {
                     "type": "string"
+                  },
+                  "operationId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "protocol": {
+                    "type": "string"
+                  },
+                  "service": {
+                    "type": "string"
+                  },
+                  "consumer": {
+                    "type": "string"
+                  },
+                  "request_schema_refs": {
+                    "type": "array"
+                  },
+                  "response_schema_refs": {
+                    "type": "array"
                   }
                 },
                 "required": [
@@ -410,11 +615,189 @@
                   "path"
                 ]
               }
+            },
+            "unresolved_includes": {
+              "type": "array"
+            },
+            "truncated": {
+              "type": "boolean"
+            },
+            "total": {
+              "type": "integer"
+            },
+            "total_is_lower_bound": {
+              "type": "boolean"
+            },
+            "contract_drift": {
+              "type": "object"
             }
           },
           "required": [
             "checked",
             "endpoints"
+          ]
+        },
+        "http_clients": {
+          "type": "object",
+          "properties": {
+            "checked": {
+              "type": "boolean"
+            },
+            "routes_checked": {
+              "type": "boolean"
+            },
+            "calls": {
+              "type": "array"
+            },
+            "matches": {
+              "type": "array"
+            },
+            "websocket_calls": {
+              "type": "array"
+            },
+            "websocket_matches": {
+              "type": "array"
+            },
+            "coverage": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "calls",
+            "checked",
+            "coverage",
+            "matches",
+            "routes_checked"
+          ]
+        },
+        "api_protocol_clients": {
+          "type": "object",
+          "properties": {
+            "checked": {
+              "type": "boolean"
+            },
+            "grpc_calls": {
+              "type": "array"
+            },
+            "grpc_matches": {
+              "type": "array"
+            },
+            "graphql_calls": {
+              "type": "array"
+            },
+            "graphql_matches": {
+              "type": "array"
+            },
+            "graphql_coverage": {
+              "type": "object",
+              "properties": {
+                "contract_operations": {
+                  "type": "integer"
+                },
+                "documents_seen": {
+                  "type": "integer"
+                },
+                "operations_seen": {
+                  "type": "integer"
+                },
+                "truncated": {
+                  "type": "boolean"
+                },
+                "skipped_files": {
+                  "type": "array"
+                },
+                "limitations": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "contract_operations",
+                "documents_seen",
+                "limitations",
+                "operations_seen",
+                "skipped_files",
+                "truncated"
+              ]
+            },
+            "coverage": {
+              "type": "object",
+              "properties": {
+                "contract_operations": {
+                  "type": "integer"
+                },
+                "source_files_seen": {
+                  "type": "integer"
+                },
+                "truncated": {
+                  "type": "boolean"
+                },
+                "skipped_files": {
+                  "type": "array"
+                },
+                "limitations": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "contract_operations",
+                "limitations",
+                "skipped_files",
+                "source_files_seen",
+                "truncated"
+              ]
+            }
+          },
+          "required": [
+            "checked",
+            "coverage",
+            "graphql_calls",
+            "graphql_coverage",
+            "graphql_matches",
+            "grpc_calls",
+            "grpc_matches"
+          ]
+        },
+        "event_messaging": {
+          "type": "object",
+          "properties": {
+            "checked": {
+              "type": "boolean"
+            },
+            "brokers": {
+              "type": "array"
+            },
+            "producers": {
+              "type": "array"
+            },
+            "consumers": {
+              "type": "array"
+            },
+            "links": {
+              "type": "array"
+            },
+            "asyncapi_contracts": {
+              "type": "array"
+            },
+            "contract_links": {
+              "type": "array"
+            },
+            "asyncapi_coverage": {
+              "type": "object"
+            },
+            "coverage": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "asyncapi_contracts",
+            "asyncapi_coverage",
+            "brokers",
+            "checked",
+            "consumers",
+            "contract_links",
+            "coverage",
+            "links",
+            "producers"
           ]
         },
         "dead_code": {
@@ -434,6 +817,38 @@
             "entry_points_detected",
             "unreachable_modules",
             "unused_dependencies"
+          ]
+        },
+        "call_graph": {
+          "type": "object",
+          "properties": {
+            "checked": {
+              "type": "boolean"
+            },
+            "reason": {
+              "type": "string"
+            },
+            "version": {
+              "type": "integer"
+            },
+            "languages": {
+              "type": "array"
+            },
+            "files": {
+              "type": "array"
+            },
+            "edges": {
+              "type": "array"
+            },
+            "truncated": {
+              "type": "boolean"
+            },
+            "stats": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "checked"
           ]
         },
         "error_handling": {
@@ -569,6 +984,7 @@
         "modules",
         "monorepo",
         "policy_docs",
+        "service_catalog",
         "unparseable_files"
       ]
     },
@@ -654,6 +1070,28 @@
         },
         "recently_updated": {
           "type": "array"
+        },
+        "symbol_intent": {
+          "type": "object",
+          "properties": {
+            "checked": {
+              "type": "boolean"
+            },
+            "symbols": {
+              "type": "array"
+            },
+            "coverage": {
+              "type": "object"
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "checked",
+            "coverage",
+            "symbols"
+          ]
         },
         "reason": {
           "type": "string"
@@ -895,10 +1333,14 @@
                   "type"
                 ]
               }
+            },
+            "dataflow_paths": {
+              "type": "array"
             }
           },
           "required": [
             "checked",
+            "dataflow_paths",
             "findings",
             "tools_run",
             "tools_skipped"

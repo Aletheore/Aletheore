@@ -1,4 +1,3 @@
-import difflib
 import posixpath
 import re
 from collections import deque
@@ -7,9 +6,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from aletheore.evidence_resolution import resolve_code_evidence
-from aletheore.safe_io import read_text_or_none
-
-_MAX_QUERY_SOURCE_BYTES = 2 * 1024 * 1024
+from aletheore.fuzzy import close_matches
 
 
 class ModuleNotFoundInEvidenceError(Exception):
@@ -36,6 +33,10 @@ class SymbolNotFoundInEvidenceError(Exception):
         super().__init__(f"'{symbol_name}' is not present in {module_path}'s symbols")
         self.module_path = module_path
         self.symbol_name = symbol_name
+
+
+class CoverageTargetError(Exception):
+    """Coverage evidence or the requested file is unavailable."""
 
 
 def normalize_module_target(evidence: dict, file_path: str | None) -> str | None:
@@ -74,7 +75,7 @@ def _module_path_suggestions(evidence: dict, wanted: str) -> list[str]:
     paths = [m["path"] for m in evidence["repository"]["modules"] if m.get("path")]
     base = posixpath.basename(wanted)
     same_name = [p for p in paths if base and posixpath.basename(p) == base]
-    close = difflib.get_close_matches(wanted, paths, n=3, cutoff=0.5)
+    close = close_matches(wanted, paths, n=3, cutoff=0.5)
     return list(dict.fromkeys(same_name + close))[:3]
 
 
@@ -153,6 +154,8 @@ def find_symbol_source(
         module["symbols"]["functions"]
         + module["symbols"]["classes"]
         + module["symbols"].get("constants", [])
+        + module["symbols"].get("properties", [])
+        + module["symbols"].get("fields", [])
     )
     entry = next((symbol for symbol in symbols if symbol["name"] == symbol_name), None)
     if entry is None:
@@ -233,6 +236,51 @@ def find_static_analysis(evidence: dict, target: str | None) -> dict:
     return evidence["security"]["static_analysis"]
 
 
+def find_coverage_for_file(evidence: dict, target: str | None) -> dict:
+    if not target or not target.strip():
+        raise CoverageTargetError("coverage query requires a file path")
+    coverage = evidence.get("coverage")
+    if not coverage:
+        raise CoverageTargetError(
+            "no coverage evidence recorded; run 'aletheore scan --coverage PATH' "
+            "or add a conventional coverage report and scan again"
+        )
+
+    from aletheore.coverage_reports import normalize_source_path
+
+    wanted = normalize_source_path(target, evidence.get("repo_path") or ".")
+    files = coverage.get("files", [])
+    entry = next((item for item in files if item.get("path") == wanted), None)
+    if entry is None:
+        paths = [item["path"] for item in files if item.get("path")]
+        suggestions = close_matches(wanted, paths, n=3, cutoff=0.5)
+        message = f"'{target}' (normalized to '{wanted}') has no coverage entry"
+        if suggestions:
+            message += f"; did you mean: {', '.join(suggestions)}?"
+        raise CoverageTargetError(message)
+
+    covered_lines = len(entry["covered_lines"])
+    total_lines = covered_lines + len(entry["missed_lines"])
+    covered_branches = entry.get("covered_branches")
+    missed_branches = entry.get("missed_branches")
+    total_branches = (
+        None
+        if covered_branches is None or missed_branches is None
+        else covered_branches + missed_branches
+    )
+    return {
+        **entry,
+        "line_percent": round(covered_lines * 100 / total_lines, 2) if total_lines else 0.0,
+        "branch_percent": (
+            round(covered_branches * 100 / total_branches, 2)
+            if covered_branches is not None and total_branches
+            else None
+        ),
+        "format": coverage["format"],
+        "report_path": coverage["report_path"],
+    }
+
+
 def find_endpoints(evidence: dict, target: str | None) -> dict:
     return evidence["repository"]["api_endpoints"]
 
@@ -277,17 +325,17 @@ def evidence_target_not_found_message(evidence: dict, kind: str, target: str | N
         names = []
         for module in evidence["repository"]["modules"]:
             symbols = module.get("symbols", {})
-            for group in ("functions", "classes", "constants"):
+            for group in ("functions", "classes", "constants", "properties", "fields"):
                 names += [e["name"] for e in symbols.get(group, []) if e.get("name")]
-        close = difflib.get_close_matches(target, list(dict.fromkeys(names)), n=3, cutoff=0.6)
+        close = close_matches(target, list(dict.fromkeys(names)), n=3, cutoff=0.6)
         return _not_found("symbol", target, close)
     if kind == "evidence-for-dependency":
         imports = sorted({i for m in evidence["repository"]["modules"] for i in m.get("imports", [])})
-        close = difflib.get_close_matches(target, imports, n=3, cutoff=0.6)
+        close = close_matches(target, imports, n=3, cutoff=0.6)
         return _not_found("dependency", target, close)
     if kind == "evidence-for-endpoint":
         labels = [f"{(e.get('method') or '?').upper()} {_endpoint_path(e)}" for e in _endpoint_list(evidence)]
-        close = difflib.get_close_matches(target, labels, n=3, cutoff=0.5)
+        close = close_matches(target, labels, n=3, cutoff=0.5)
         message = _not_found("endpoint", target, close)
         return message + (
             "\nExpected 'METHOD /path' (for example 'GET /users') or a bare path (for example '/users')."
@@ -345,7 +393,8 @@ _BLAST_RADIUS_MAX_TRANSITIVE = 50
 # already hardened twice this session for aletheore_search and
 # aletheore_ast_pattern.
 _BLAST_RADIUS_MAX_DIRECT = 50
-# Same shape as tests_for._TEST_PATH, local so the count of test files in a blast radius needs no extra import.
+# The test-LOCATION rule: a blast radius counts a test file as a test wherever it lives, which is broader than
+# tests_for._TEST_PATH, whose question is whether a runner collects the file at all.
 _BLAST_TEST_PATH = re.compile(
     r"(^|/)(tests?|testing|__tests__|spec)/|_test\.|\.test\.|\.spec\.|(^|/)test_[^/]*$|/testdata/|conftest"
     # PascalCase test files and test projects: FooTests.cs, FooTest.java, UnitTests/, Foo.Tests/
@@ -433,6 +482,11 @@ def find_blast_radius(
         "transitive_dependents": transitive_dependents,
         "transitive_dependents_truncated": truncated,
     }
+    # When some direct dependents are test files, say which are not: a caller asking for "the source files that import
+    # X" gets the list directly instead of filtering the mixed one (a cheap model drops or keeps the wrong entries).
+    non_test_direct = [path for path in direct_dependents if not _BLAST_TEST_PATH.search(path)]
+    if len(non_test_direct) != len(direct_dependents):
+        result["direct_dependents_non_test"] = non_test_direct[:_BLAST_RADIUS_MAX_DIRECT]
 
     if symbol:
         call_pattern = re.compile(r"\b" + re.escape(symbol) + r"\s*\(")
@@ -495,7 +549,10 @@ def _has_symbol(module: dict, symbol_name: str) -> bool:
     symbols = module["symbols"]
     return any(
         entry["name"] == symbol_name
-        for entry in symbols["functions"] + symbols["classes"] + symbols.get("constants", [])
+        for entry in (
+            symbols["functions"] + symbols["classes"] + symbols.get("constants", [])
+            + symbols.get("properties", []) + symbols.get("fields", [])
+        )
     )
 
 
@@ -842,15 +899,11 @@ _CYCLES_LISTED = 5
 _CYCLE_MEMBERS_LISTED = 25
 
 
-def find_import_cycles(evidence: dict, scope: str | None = None, ignore_test_files: bool = False) -> dict:
-    """Circular imports: groups of modules that import each other, directly or through a chain.
-
-    Each group is a strongly connected component of the import graph with at least two modules (or a module that
-    imports itself). For every group an ordered `example_cycle` is given (each module imports the next, the last
-    imports the first), the shortest one found. Test files are included unless `ignore_test_files` (a "non-test"
-    question) removes them from the graph. `scope` limits the graph to a directory.
-    """
-    prefix = (scope or "").strip("/")
+def import_cycle_components(
+    evidence: dict, prefix: str = "", ignore_test_files: bool = False
+) -> tuple[list[list[str]], list[str], dict[str, list[str]]]:
+    """Uncapped cycle data behind `find_import_cycles`: (groups of 2+ mutually importing modules, self-importing
+    modules, the import graph followed). Nothing here is truncated for listing."""
     modules = evidence["repository"]["modules"]
     keep: set[str] = set()
     for module in modules:
@@ -872,6 +925,19 @@ def find_import_cycles(evidence: dict, scope: str | None = None, ignore_test_fil
     }
     groups = [c for c in _strongly_connected(keep, graph) if len(c) >= 2]
     self_importers = sorted(p for p, targets in graph.items() if p in targets)
+    return groups, self_importers, graph
+
+
+def find_import_cycles(evidence: dict, scope: str | None = None, ignore_test_files: bool = False) -> dict:
+    """Circular imports: groups of modules that import each other, directly or through a chain.
+
+    Each group is a strongly connected component of the import graph with at least two modules (or a module that
+    imports itself). For every group an ordered `example_cycle` is given (each module imports the next, the last
+    imports the first), the shortest one found. Test files are included unless `ignore_test_files` (a "non-test"
+    question) removes them from the graph. `scope` limits the graph to a directory.
+    """
+    prefix = (scope or "").strip("/")
+    groups, self_importers, graph = import_cycle_components(evidence, prefix, ignore_test_files)
     groups.sort(key=lambda c: (-len(c), c[0]))
     listed = []
     for component in groups[:_CYCLES_LISTED]:
@@ -911,7 +977,129 @@ def find_error_handling(evidence: dict, target: str | None) -> dict:
 
 
 def find_environment_variables(evidence: dict, target: str | None) -> dict:
-    return evidence["repository"]["environment_variables"]
+    block = evidence["repository"]["environment_variables"]
+    if not target:
+        return block
+    result = {key: value for key, value in block.items() if key not in {"declared", "reads", "declaration_sites", "matches"}}
+    for key in ("declared", "reads", "declaration_sites", "matches"):
+        if key in block:
+            result[key] = [item for item in block[key] if item.get("name") == target]
+    result["target"] = target
+    return result
+
+
+def _http_route_drift_candidates(unmatched_calls: list[dict], endpoints: list[dict]) -> list[dict]:
+    """Suggest nearby route candidates without turning repository-wide hints into drift claims."""
+    from difflib import SequenceMatcher
+    from aletheore.trace_evidence.routes import matches as route_matches, parse_template, path_segments
+
+    candidates = []
+    prepared = []
+    comparisons = 0
+    comparison_limit = 100_000
+    candidates_truncated = False
+    for endpoint in endpoints:
+        if endpoint.get('unresolved') or endpoint.get('protocol') not in (None, 'http'):
+            continue
+        shape = parse_template(endpoint.get('path'))
+        if shape is None:
+            continue
+        method = str(endpoint.get('method') or '').upper()
+        if method in {'', '*', 'ALL'}:
+            method = 'ANY'
+        prepared.append((endpoint, shape, method))
+    for call in unmatched_calls:
+        call_path = str(call.get('path') or '')
+        call_parts = path_segments(call_path)
+        method_hints = []
+        path_hints = []
+        for endpoint, shape, route_method in prepared:
+            comparisons += 1
+            if comparisons > comparison_limit:
+                candidates_truncated = True
+                return candidates, candidates_truncated
+            if route_matches(shape, call_parts):
+                if route_method not in {call.get('method'), 'ANY'}:
+                    method_hints.append((endpoint, route_method))
+                continue
+            if route_method != call.get('method') or len(shape.segments) != len(call_parts):
+                continue
+            scores = []
+            literal_changes = 0
+            for value, segment in zip(call_parts, shape.segments):
+                kind, route_value = segment
+                if kind != 'lit':
+                    scores.append(1.0)
+                    continue
+                score = SequenceMatcher(None, value.lower(), route_value.lower()).ratio()
+                scores.append(score)
+                literal_changes += value.lower() != route_value.lower()
+            score = sum(scores) / len(scores) if scores else 0.0
+            if literal_changes and score >= 0.68:
+                path_hints.append((score, endpoint, route_method))
+        for endpoint, route_method in method_hints:
+            candidates.append({'kind': 'method_mismatch_candidate', 'call_file': call.get('file'),
+                               'call_line': call.get('line'), 'call_method': call.get('method'),
+                               'call_path': call_path, 'route_file': endpoint.get('file'),
+                               'route_line': endpoint.get('line'), 'route_method': route_method,
+                               'route_path': endpoint.get('path'), 'score': 1.0, 'confidence': 'inferred',
+                               'note': 'same path has a different method; service ownership and runtime dispatch are unverified'})
+        path_hints.sort(key=lambda item: (-item[0], item[1].get('file') or '', item[1].get('path') or ''))
+        for score, endpoint, route_method in path_hints[:3]:
+            candidates.append({'kind': 'near_path_candidate', 'call_file': call.get('file'),
+                               'call_line': call.get('line'), 'call_method': call.get('method'),
+                               'call_path': call_path, 'route_file': endpoint.get('file'),
+                               'route_line': endpoint.get('line'), 'route_method': route_method,
+                               'route_path': endpoint.get('path'), 'score': round(score, 3),
+                               'confidence': 'inferred',
+                               'note': 'similar path candidate only; service ownership and runtime dispatch are unverified'})
+    return candidates, candidates_truncated
+
+
+def find_http_clients(evidence: dict, target: str | None) -> dict:
+    repo = evidence.get('repository') or {}
+    block = repo.get('http_clients') or {}
+    if not block.get('checked'):
+        return {'checked': False, 'reason': 'HTTP client evidence unavailable; rescan the repository'}
+    routes = repo.get('api_endpoints') or {}
+    calls = block.get('calls') or []
+    matches = block.get('matches') or []
+    websocket_calls = block.get('websocket_calls') or []
+    websocket_matches = block.get('websocket_matches') or []
+    protocol_clients = repo.get('api_protocol_clients') or {}
+    matched = {(m['call_file'], m['call_line'], m.get('call_column'), m['method'], m['literal_path']) for m in matches}
+    matched_routes = {m['endpoint_index'] for m in matches}
+    unmatched = [c for c in calls if (c['file'], c['line'], c.get('column'), c['method'], c['path']) not in matched]
+    unreferenced = [e for i,e in enumerate(routes.get('endpoints') or []) if i not in matched_routes and not e.get('unresolved')]
+    drift_candidates, drift_candidates_truncated = (
+        _http_route_drift_candidates(unmatched, routes.get('endpoints') or [])
+        if routes.get('checked') else ([], False))
+    if target:
+        matches = [m for m in matches if target in {m['call_file'], m['literal_path'], m['endpoint_file'], m['endpoint_path']}]
+        selected = {(m['call_file'], m['call_line'], m.get('call_column'), m['method'], m['literal_path']) for m in matches}
+        calls = [c for c in calls if target in {c['file'], c['path']} or (c['file'], c['line'], c.get('column'), c['method'], c['path']) in selected]
+        unmatched = [c for c in unmatched if target in {c['file'], c['path']}]
+        unreferenced = [e for e in unreferenced if target in {e['file'], e['path']}]
+        drift_candidates = [candidate for candidate in drift_candidates
+                            if target in {candidate.get('call_file'), candidate.get('call_path'),
+                                          candidate.get('route_file'), candidate.get('route_path')}]
+        websocket_matches = [m for m in websocket_matches
+                             if target in {m.get('call_file'), m.get('path'), m.get('endpoint_file'), m.get('endpoint_path')}]
+        websocket_calls = [c for c in websocket_calls if target in {c.get('file'), c.get('path')}]
+        protocol_clients = {**protocol_clients,
+                            'grpc_calls': [c for c in protocol_clients.get('grpc_calls', []) if target in {c.get('file'), c.get('rpc')}],
+                            'grpc_matches': [m for m in protocol_clients.get('grpc_matches', [])
+                                             if target in {m.get('call_file'), m.get('rpc'), m.get('service'), m.get('contract_file')}],
+                            'graphql_calls': [c for c in protocol_clients.get('graphql_calls', []) if target in {c.get('file'), c.get('operation'), c.get('field')}],
+                            'graphql_matches': [m for m in protocol_clients.get('graphql_matches', [])
+                                                if target in {m.get('call_file'), m.get('operation'), m.get('field'), m.get('contract_file')} ]}
+    return {'checked': True, 'routes_checked': bool(routes.get('checked')), 'target': target,
+            'calls': calls, 'matches': matches, 'unmatched_calls': unmatched, 'routes_without_candidates': unreferenced,
+            'drift_candidates': drift_candidates, 'drift_candidates_truncated': drift_candidates_truncated,
+            'websocket_calls': websocket_calls, 'websocket_matches': websocket_matches,
+            'api_protocol_clients': protocol_clients,
+            'coverage': block.get('coverage'), 'routes_truncated': bool(routes.get('truncated')),
+            'limitations': 'No match does not mean a route is unused, or a client is broken. Other services, dynamic paths and incomplete coverage can explain missing links.'}
 
 
 def find_hotspots(evidence: dict, target: str | None) -> list[dict]:
@@ -946,6 +1134,18 @@ def find_repo_overview(evidence: dict) -> dict:
     git = evidence["git"]
     arch = evidence["architecture"]
     dependency_graph = repo["dependency_graph"]
+    clients = repo.get('http_clients') or {}
+    routes = repo.get('api_endpoints') or {}
+    http_summary = {'checked': bool(clients.get('checked')), 'routes_checked': bool(routes.get('checked'))}
+    if http_summary['checked']:
+        calls, links = clients.get('calls') or [], clients.get('matches') or []
+        matched = {(m['call_file'], m['call_line'], m.get('call_column'), m['method'], m['literal_path']) for m in links}
+        coverage = clients.get('coverage') or {}
+        http_summary.update(call_count=len(calls), candidate_count=len(links),
+                            unmatched_call_count=sum((c['file'], c['line'], c.get('column'), c['method'], c['path']) not in matched for c in calls),
+                            unresolved_call_count=len(coverage.get('unresolved_calls') or []),
+                            skipped_file_count=len(coverage.get('skipped_files') or []),
+                            routes_truncated=bool(routes.get('truncated')))
     # A repo with no commits yields git == {"available": False} and nothing
     # else (see air_schema.py). Only `available` is safe to read
     # unconditionally there - signal that honestly instead of indexing into
@@ -971,6 +1171,7 @@ def find_repo_overview(evidence: dict) -> dict:
         "module_count": len(repo["modules"]),
         "cluster_count": len(arch["clusters"]),
         "cross_cluster_edge_count": len(arch["cross_cluster_edges"]),
+        "http_summary": http_summary,
         "git": git_summary,
     }
 
@@ -985,7 +1186,9 @@ QUERY_FUNCTIONS: dict[str, tuple[Callable[[dict, str | None], Any], bool]] = {
     "vulnerabilities": (find_vulnerabilities, False),
     "licenses": (find_licenses, False),
     "static-analysis": (find_static_analysis, False),
+    "coverage": (find_coverage_for_file, True),
     "endpoints": (find_endpoints, False),
+    "http-clients": (find_http_clients, False),
     "cluster": (find_cluster, True),
     "layer-violations": (find_layer_violations, False),
     "dead-code": (find_dead_code_evidence, False),

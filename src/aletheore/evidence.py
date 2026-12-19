@@ -1,4 +1,5 @@
 import errno
+import functools
 import hashlib
 import json
 import os
@@ -11,9 +12,15 @@ from contextvars import copy_context
 from datetime import datetime, timezone
 from pathlib import Path
 
-from aletheore import __version__
+from aletheore import __version__, tree_walk
 from aletheore.air_schema import validate_evidence
-from aletheore.architecture import build_clusters, detect_layer_violations, load_architecture_config
+from aletheore.scan_state import scan_state
+from aletheore.architecture import (
+    analyze_architecture as analyze_architecture_sections,
+    architecture_fingerprint,
+    architecture_inputs,
+    load_architecture_config,
+)
 from aletheore.dead_code import find_dead_code
 from aletheore.endpoints import map_api_endpoints
 from aletheore.error_handling import map_error_handling
@@ -21,6 +28,7 @@ from aletheore.evidence_resolution import find_symbol_at_location
 from aletheore.git_intel.analyzer import (
     finish_git_analysis,
     high_risk_from_snapshot,
+    live_risk_from_snapshot,
     hotspots_from_snapshot,
     prepare_git_analysis,
     recently_updated_from_snapshot,
@@ -28,8 +36,7 @@ from aletheore.git_intel.analyzer import (
 from aletheore.licenses import check_dependency_licenses
 from aletheore.model_associations import rails_model_association_edges
 from aletheore.manifests import clear_manifest_cache
-from aletheore.network_audit import with_network_audit
-from aletheore.repo_config import load_repo_config, load_repo_config_warnings
+from aletheore.repo_config import config_scip_paths, load_repo_config, load_repo_config_warnings
 from aletheore.safe_io import collect_unreadable, reset_unreadable
 from aletheore.schema_map import extract_schema, skipped_schema
 from aletheore.scanner.detect import (
@@ -68,28 +75,32 @@ from aletheore.static_analysis.webhook_signature_scanner import (
 from aletheore.toon_encoding import ToonEncodingError, to_toon
 from aletheore.vulnerabilities import check_vulnerabilities as check_dependency_vulnerabilities
 
-EVIDENCE_VERSION = "0.16.0"
+EVIDENCE_VERSION = "0.24.0"
 
 # Earlier (major, minor) versions this build still reads, keyed by its own (major, minor).
-# A minor goes here only when the bump added optional keys and nothing else: 0.9.0 declared
+# A minor goes here only when the bump added optional keys and nothing else: 0.10.0 added the optional
+# repository.call_graph, 0.11.0 added the optional scan_state (the commit scanned and whether the tree was dirty), and 0.9.0 declared
 # cli_version, config_warnings, repository.unreadable_files, the extra monorepo and
-# dependency-check fields and git.reason, 0.10.0 declared environment-variable evidence,
-# 0.11.0 declares optional static-analysis fix/reference fields, and 0.12.0
-# declares optional static-analysis hint classification. 0.13.0 adds the
-# optional scan-time network access audit. 0.14.0 adds canonical CWE tags to
-# normalized static-analysis findings; 0.15.0 adds optional Semgrep confidence
-# metadata and 0.16.0 adds optional category metadata and category counts to
-# normalized static-analysis findings. Anything that removes or retypes a key
-# must not be listed.
+# dependency-check fields and git.reason, all optional, and every reader treats a missing
+# one as "not recorded". Version 0.12 adds optional coverage evidence.
+# Anything that removes or retypes a key must not be listed.
 _READABLE_EARLIER_MINORS: dict[tuple[int, int], frozenset[tuple[int, int]]] = {
     (0, 9): frozenset({(0, 8)}),
-    (0, 10): frozenset({(0, 8), (0, 9)}),
-    (0, 11): frozenset({(0, 8), (0, 9), (0, 10)}),
-    (0, 12): frozenset({(0, 8), (0, 9), (0, 10), (0, 11)}),
-    (0, 13): frozenset({(0, 8), (0, 9), (0, 10), (0, 11), (0, 12)}),
-    (0, 14): frozenset({(0, 8), (0, 9), (0, 10), (0, 11), (0, 12), (0, 13)}),
-    (0, 15): frozenset({(0, 8), (0, 9), (0, 10), (0, 11), (0, 12), (0, 13), (0, 14)}),
-    (0, 16): frozenset({(0, 8), (0, 9), (0, 10), (0, 11), (0, 12), (0, 13), (0, 14), (0, 15)}),
+    (0, 10): frozenset({(0, 9), (0, 8)}),
+    (0, 11): frozenset({(0, 10), (0, 9), (0, 8)}),
+    (0, 12): frozenset({(0, 11), (0, 10), (0, 9), (0, 8)}),
+    (0, 13): frozenset({(0, 12), (0, 11), (0, 10), (0, 9), (0, 8)}),
+    (0, 14): frozenset({(0, 13), (0, 12), (0, 11), (0, 10), (0, 9), (0, 8)}),
+    (0, 15): frozenset({(0, 14), (0, 13), (0, 12), (0, 11), (0, 10), (0, 9), (0, 8)}),
+    (0, 16): frozenset({(0, 15), (0, 14), (0, 13), (0, 12), (0, 11), (0, 10), (0, 9), (0, 8)}),
+    (0, 17): frozenset({(0, 16), (0, 15), (0, 14), (0, 13), (0, 12), (0, 11), (0, 10), (0, 9), (0, 8)}),
+    (0, 18): frozenset({(0, 17), (0, 16), (0, 15), (0, 14), (0, 13), (0, 12), (0, 11), (0, 10), (0, 9), (0, 8)}),
+    (0, 19): frozenset({(0, 18), (0, 17), (0, 16), (0, 15), (0, 14), (0, 13), (0, 12), (0, 11), (0, 10), (0, 9), (0, 8)}),
+    (0, 20): frozenset({(0, 19), (0, 18), (0, 17), (0, 16), (0, 15), (0, 14), (0, 13), (0, 12), (0, 11), (0, 10), (0, 9), (0, 8)}),
+    (0, 21): frozenset({(0, 20), (0, 19), (0, 18), (0, 17), (0, 16), (0, 15), (0, 14), (0, 13), (0, 12), (0, 11), (0, 10), (0, 9), (0, 8)}),
+    (0, 22): frozenset({(0, 21), (0, 20), (0, 19), (0, 18), (0, 17), (0, 16), (0, 15), (0, 14), (0, 13), (0, 12), (0, 11), (0, 10), (0, 9), (0, 8)}),
+    (0, 23): frozenset({(0, 22), (0, 21), (0, 20), (0, 19), (0, 18), (0, 17), (0, 16), (0, 15), (0, 14), (0, 13), (0, 12), (0, 11), (0, 10), (0, 9), (0, 8)}),
+    (0, 24): frozenset({(0, 23), (0, 22), (0, 21), (0, 20), (0, 19), (0, 18), (0, 17), (0, 16), (0, 15), (0, 14), (0, 13), (0, 12), (0, 11), (0, 10), (0, 9), (0, 8)}),
 }
 
 
@@ -580,7 +591,19 @@ class _Overlap:
         return box["value"]
 
 
-@with_network_audit
+def _in_scan_scope(function):
+    """Run a scan with directory listings shared between its stages (see tree_walk): the tree is listed once, not once
+    per stage. The scope ends with the call, so the next scan lists the tree afresh."""
+
+    @functools.wraps(function)
+    def scoped(*args, **kwargs):
+        with tree_walk.scan_scope():
+            return function(*args, **kwargs)
+
+    return scoped
+
+
+@_in_scan_scope
 def scan_repository(
     repo_path: Path,
     check_vulnerabilities: bool = True,
@@ -608,6 +631,10 @@ def scan_repository(
     # scan.
     analyze_architecture: bool = True,
     check_hotspots: bool = True,
+    map_call_edges: bool = True,
+    # SCIP index files (from --scip); `.aletheore.json` scip.index entries are added to them. Used only when map_call_edges.
+    scip_paths: list[Path] | None = None,
+    trust_repo_indexes: bool = False,
     # Why a caller-supplied reason rather than a fixed literal: this section
     # is skipped for two unrelated causes - an explicit --no-map-schema, or
     # an installation without the entitlement - and a reader who sees
@@ -616,10 +643,14 @@ def scan_repository(
     # matching every other check it runs.
     map_schema_skip_reason: str = "skipped (--no-map-schema)",
     progress: Callable[[str], None] | None = None,
+    # Shield's first scan must not edit the user's .gitignore (it hides .aletheore/ through info/exclude instead).
+    edit_gitignore: bool = True,
+    run_infrastructure: bool = False,
 ) -> dict:
     report = progress or _noop_progress
     repo_path = repo_path.resolve()
-    ignored_paths = load_repo_config(repo_path)["ignored_paths"]
+    repo_config = load_repo_config(repo_path)
+    ignored_paths = repo_config["ignored_paths"]
     # A typo in .aletheore.json must not pass silently: each problem is
     # warned on stderr and recorded in the evidence (`config_warnings`); the
     # scan itself carries on with the defaults for whatever was invalid.
@@ -649,7 +680,8 @@ def scan_repository(
     # confirmed empirically). Running it first makes every scan - including
     # the very first one - already reflect whatever .gitignore state results,
     # so counts are stable and reproducible from the first call onward.
-    _ensure_aletheore_dir_gitignored(repo_path)
+    if edit_gitignore:
+        _ensure_aletheore_dir_gitignored(repo_path)
     # Created up front (it's gitignored by now) so the per-file cache in
     # file_cache.py can fill on the very first scan rather than the second.
     try:
@@ -664,9 +696,29 @@ def scan_repository(
     policy_docs = detect_policy_docs(repo_path)
     build_tools = detect_build_tools(repo_path)
     monorepo = detect_monorepo(repo_path)
+    from aletheore.service_catalog import extract_service_catalog
+    service_catalog = extract_service_catalog(repo_path, ignored_paths)
     database = detect_database(repo_path)
     infrastructure = detect_infrastructure(repo_path)
+    from aletheore.scanner.terraform_refs import detect_terraform_references
+    try:
+        infrastructure["terraform_references"] = detect_terraform_references(repo_path, ignored_paths)
+    except Exception:  # noqa: BLE001 - an evidence extra must never fail the scan
+        infrastructure["terraform_references"] = {"edges": [], "skipped_files": [], "limitations": "Terraform references could not be read."}
     environment_variables = detect_environment_variables(repo_path)
+    from aletheore.scanner.env_reads import detect_env_reads
+    try:
+        environment_variables.update(detect_env_reads(repo_path, ignored_paths))
+    except Exception:  # noqa: BLE001
+        environment_variables.setdefault("reads", [])
+    from aletheore.scanner.config_declarations import detect_declarations, join_configuration
+    try:
+        environment_variables.update(detect_declarations(repo_path, ignored_paths))
+    except Exception:  # noqa: BLE001
+        environment_variables.setdefault("declaration_sites", [])
+    environment_variables["matches"] = join_configuration(environment_variables["reads"], environment_variables["declaration_sites"])
+    from aletheore.event_messaging import extract_event_messaging
+    event_messaging = extract_event_messaging(repo_path, ignored_paths)
 
     # The hosted worker's own cache (env var) takes priority when set; a
     # plain local `aletheore scan` has no such env var, so it falls back to
@@ -741,6 +793,7 @@ def scan_repository(
             repo_path,
             run_bearer=run_bearer,
             run_joern=run_joern,
+            run_infrastructure=run_infrastructure,
             run_language_tools=run_language_tools,
             sonarqube_host_url=sonarqube_host_url,
         )
@@ -786,33 +839,17 @@ def scan_repository(
     architecture_config = load_architecture_config(repo_path)
     if analyze_architecture:
         report("Clustering modules and checking layer conventions")
-        resolution = architecture_config["cluster_resolution"] if architecture_config else 1.0
-        custom_markers = architecture_config["layer_markers"] if architecture_config else None
         extra_edges = _rails_model_association_edges(repo_path, dependency_graph)
-        clusters, cross_cluster_edges = build_clusters(
-            dependency_graph, resolution=resolution, extra_edges=extra_edges
-        )
-        layer_violations = detect_layer_violations(dependency_graph, custom_markers=custom_markers)
     else:
-        clusters, cross_cluster_edges = [], []
-        # Matches detect_layer_violations' real return shape exactly
-        # (convention_detected/layers/violations - confirmed against its
-        # source, not guessed) plus checked/reason: a shape missing any of
-        # the first three fails validate_evidence's schema check (found by
-        # a first version of this that omitted "layers" - MalformedEvidenceError
-        # on the very next load_evidence call, worse than the KeyError this
-        # was written to avoid). dashboard.py/mcp_server.py read
-        # convention_detected/violations directly - a bare skip marker
-        # missing those would KeyError the next time either reads evidence
-        # written during a watch session, before the next full `aletheore
-        # scan`.
-        layer_violations = {
-            "convention_detected": False,
-            "layers": [],
-            "violations": [],
-            "checked": False,
-            "reason": "skipped (architecture analysis disabled)",
-        }
+        # analyze_architecture writes the skipped shape (convention_detected/layers/violations plus checked/reason):
+        # a shape missing any of the first three fails validate_evidence's schema check, and dashboard.py and
+        # mcp_server.py read convention_detected/violations directly, also in evidence a watch session wrote.
+        extra_edges = []
+    architecture_in = architecture_inputs(architecture_config, extra_edges, analyzed=analyze_architecture)
+    architecture_out = analyze_architecture_sections(dependency_graph, architecture_in)
+    clusters = architecture_out["clusters"]
+    cross_cluster_edges = architecture_out["cross_cluster_edges"]
+    layer_violations = architecture_out["layer_violations"]
 
     if map_endpoints:
         report("Mapping API endpoints")
@@ -826,11 +863,34 @@ def scan_repository(
             "endpoints": [],
         }
 
+    report("Matching HTTP clients to routes")
+    from aletheore.http_client_calls import map_http_clients
+    http_clients_data = map_http_clients(repo_path, api_endpoints_data, ignored_paths)
+    from aletheore.api_protocol_clients import map_grpc_clients
+    api_protocol_clients_data = map_grpc_clients(repo_path, api_endpoints_data, ignored_paths)
+    from aletheore.api_protocol_clients import map_graphql_clients
+    api_protocol_clients_data.update(map_graphql_clients(repo_path, api_endpoints_data, ignored_paths))
+
     report("Mapping error handling")
     try:
         error_handling_data = map_error_handling(repo_path, ignored_paths=ignored_paths)
     except Exception:  # noqa: BLE001 - an evidence extra must never fail the scan
         error_handling_data = {"checked": False}
+
+    report("Mapping call edges")
+    uncapped_graph = None
+    if map_call_edges:
+        try:
+            from aletheore.call_edges.store import build_call_section
+
+            # an index named by the scanned repository's own .aletheore.json is attacker-controlled input (every edge in it
+            # would be marked exact), so it is read only when the user's own scan asks for it
+            all_scip = [Path(p) for p in (scip_paths or [])] + (config_scip_paths(repo_path)[0] if trust_repo_indexes else [])
+            call_graph_data, uncapped_graph = build_call_section(repo_path, ignored_paths, all_scip or None)
+        except Exception:  # noqa: BLE001 - an evidence extra must never fail the scan
+            call_graph_data = {"checked": False, "reason": "call edge extraction failed"}
+    else:
+        call_graph_data = {"checked": False, "reason": "skipped"}
 
     report("Detecting dead code")
     # api_endpoints computed just above (not re-parsed here) - dead code's
@@ -849,9 +909,21 @@ def scan_repository(
         report("Computing git hotspots")
         # From the snapshot prepare_git_analysis already synced to HEAD, rather
         # than syncing and loading the graph store twice more.
-        git_data["hotspots"] = hotspots_from_snapshot(git_prepared["_snapshot"], modules, repo_path)
-        git_data["high_risk_files"] = high_risk_from_snapshot(git_prepared["_snapshot"], repo_path)
+        live_risk = live_risk_from_snapshot(git_prepared["_snapshot"], repo_path)
+        git_data["hotspots"] = hotspots_from_snapshot(git_prepared["_snapshot"], modules, repo_path, live_risk)
+        git_data["high_risk_files"] = high_risk_from_snapshot(git_prepared["_snapshot"], repo_path, live_risk)
         git_data["recently_updated"] = recently_updated_from_snapshot(git_prepared["_snapshot"], repo_path)
+
+    try:
+        from aletheore.symbol_intent import build_symbol_intent
+        git_data["symbol_intent"] = build_symbol_intent(
+            repo_path, modules, ignored_paths=ignored_paths,
+            enabled=bool(scan_git_history and git_data.get("available")),
+            disabled_reason=("git history scan disabled" if not scan_git_history else "git repository is unavailable"),
+        )
+    except Exception:  # noqa: BLE001 - history links are an optional evidence extra
+        git_data["symbol_intent"] = {"checked": False, "reason": "symbol history mapping failed",
+                                     "symbols": [], "coverage": {"symbols_total": 0, "symbols_with_links": 0}}
 
     if check_vulnerabilities:
         report("Checking dependencies for known vulnerabilities (OSV.dev)")
@@ -896,8 +968,12 @@ def scan_repository(
             static_analysis_data = overlap.result("static_analysis")
         else:
             static_analysis_data = run_static_analysis(
-                repo_path, run_bearer=run_bearer, run_joern=run_joern,
-                run_language_tools=run_language_tools, sonarqube_host_url=sonarqube_host_url
+                repo_path,
+                run_bearer=run_bearer,
+                run_joern=run_joern,
+                run_infrastructure=run_infrastructure,
+                run_language_tools=run_language_tools,
+                sonarqube_host_url=sonarqube_host_url,
             )
         if map_endpoints and static_analysis_data.get("checked"):
             try:
@@ -988,6 +1064,7 @@ def scan_repository(
             "tools_run": [],
             "tools_skipped": [],
             "findings": [],
+            "dataflow_paths": [],
         }
 
     if check_static_analysis and static_analysis_data.get("checked"):
@@ -1018,6 +1095,22 @@ def scan_repository(
 
     report("Done")
 
+    scanned_at = datetime.now(timezone.utc).isoformat()
+    state = scan_state(repo_path)
+    if uncapped_graph is not None:
+        from aletheore.code_graph.refresh import refresh_code_graph
+
+        # stamped with the evidence's own scan time, so a long scan does not make a fresh index look old
+        refresh_code_graph(repo_path, modules, uncapped_graph, scanned_at, EVIDENCE_VERSION, state.get("commit"), call_graph_data, {
+            "repository.api_endpoints": api_endpoints_data, "repository.error_handling": error_handling_data,
+            "repository.dead_code": dead_code_data, "security.secrets": secrets_data, "security.static_analysis": static_analysis_data,
+            "repository.database": {**database, "schema": schema_data}, "repository.infrastructure": infrastructure,
+            "repository.environment_variables": environment_variables, "security.dependency_vulnerabilities": vulnerabilities_data,
+            "security.dependency_licenses": licenses_data,
+            **{f"git.{k}": git_data[k] for k in ("hotspots", "high_risk_files", "file_ownership") if isinstance(git_data, dict) and k in git_data},
+        }, architecture={"inputs": architecture_in, "fingerprint": architecture_fingerprint(dependency_graph, architecture_in),
+                         **architecture_out})
+
     return {
         "aletheore_version": EVIDENCE_VERSION,
         # The CLI/library version that wrote this file. aletheore_version above
@@ -1025,7 +1118,9 @@ def scan_repository(
         # compatibility), which is not the same thing.
         "cli_version": __version__,
         "config_warnings": config_warnings,
-        "scanned_at": datetime.now(timezone.utc).isoformat(),
+        "scanned_at": scanned_at,
+        # The commit this scan describes and whether the working tree had edits on top of it.
+        "scan_state": state,
         "repo_path": str(repo_path),
         "repository": {
             "languages": languages,
@@ -1034,6 +1129,7 @@ def scan_repository(
             "policy_docs": policy_docs,
             "build_tools": build_tools,
             "monorepo": monorepo,
+            "service_catalog": service_catalog,
             "database": {**database, "schema": schema_data},
             "infrastructure": infrastructure,
             "environment_variables": environment_variables,
@@ -1045,7 +1141,11 @@ def scan_repository(
             # also in unparseable_files above.
             "unreadable_files": collect_unreadable(repo_path),
             "api_endpoints": api_endpoints_data,
+            "http_clients": http_clients_data,
+            "api_protocol_clients": api_protocol_clients_data,
+            "event_messaging": event_messaging,
             "error_handling": error_handling_data,
+            "call_graph": call_graph_data,
             "dead_code": dead_code_data,
         },
         "git": git_data,
@@ -1194,13 +1294,14 @@ def ensure_air_toon(repo_path: Path) -> Path:
     return toon_path
 
 
-def write_evidence(evidence: dict, repo_path: Path) -> Path:
+def write_evidence(evidence: dict, repo_path: Path, edit_gitignore: bool = True) -> Path:
     # Usually already a no-op by the time evidence written via
     # scan_repository() gets here - see the call at the top of
     # scan_repository for why it moved there. Kept here too as a safety net
     # for any caller that writes evidence without going through
     # scan_repository.
-    _ensure_aletheore_dir_gitignored(repo_path)
+    if edit_gitignore:
+        _ensure_aletheore_dir_gitignored(repo_path)
     aletheore_dir = repo_path / ".aletheore"
     try:
         aletheore_dir.mkdir(parents=True, exist_ok=True)

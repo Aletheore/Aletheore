@@ -98,4 +98,3 @@ def test_scanner_reports_when_bounded_inventory_skips_files(tmp_path, monkeypatc
     result = check_environment_variables(tmp_path)
     assert result["checked"] is True
     assert any("environment scan file limit" in reason for reason in result["tools_skipped"])
-

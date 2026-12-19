@@ -1388,10 +1388,67 @@ CASES = [
     ("test-network-or-clock-dependency", "test-clock-network/test_cpp.cpp"),
     ("test-network-or-clock-dependency", "test-clock-network/test_csharp.cs"),
     ("test-network-or-clock-dependency", "test-clock-network/test_swift.swift"),
+    ("csharp-binaryformatter-deserialize", "csharp-binaryformatter-deserialize.cs"),
+    ("csharp-process-start-command-injection", "csharp-process-start-command-injection.cs"),
+    ("go-exec-shell-c-request", "go-exec-shell-c-request.go"),
+    ("go-responsewriter-reflected-xss", "go-responsewriter-reflected-xss.go"),
+    ("go-template-html-request", "go-template-html-request.go"),
+    ("java-object-input-stream-untrusted", "java-object-input-stream-untrusted.java"),
+    ("js-child-process-exec-template", "js-child-process-exec-template.js"),
+    ("js-eval-express-request", "js-eval-express-request.js"),
+    ("js-open-redirect-express", "js-open-redirect-express.js"),
+    ("kotlin-runtime-exec-concat", "kotlin-runtime-exec-concat.kt"),
+    ("php-include-user-input", "php-include-user-input.php"),
+    ("php-shell-exec-user-input", "php-shell-exec-user-input.php"),
+    ("php-sql-user-input", "php-sql-user-input.php"),
+    ("php-unserialize-user-input", "php-unserialize-user-input.php"),
+    ("ruby-marshal-load-untrusted", "ruby-marshal-load-untrusted.rb"),
+    ("ruby-shell-command-request", "ruby-shell-command-request.rb"),
+    ("ruby-yaml-load-untrusted", "ruby-yaml-unsafe-load-untrusted.rb"),
+    ("ruby-yaml-unsafe-load-untrusted", "ruby-yaml-unsafe-load-untrusted.rb"),
+    ("rust-command-shell-c-nonliteral", "rust-command-shell-c-nonliteral.rs"),
+    ("swift-unarchive-object-insecure", "swift-unarchive-object-insecure.swift"),
 ]
 MARKER_FREE_EXPECTED_LINES = {
     ("vcpkg-floating-dependency-version", "floating-dependency-versions/vcpkg.json"): {8},
 }
+STANDALONE_COMMENT_NEXT_LINE_RULES = {
+    "csharp-binaryformatter-deserialize",
+    "csharp-process-start-command-injection",
+    "go-exec-shell-c-request",
+    "go-responsewriter-reflected-xss",
+    "go-template-html-request",
+    "java-object-input-stream-untrusted",
+    "js-child-process-exec-template",
+    "js-eval-express-request",
+    "js-open-redirect-express",
+    "kotlin-runtime-exec-concat",
+    "php-include-user-input",
+    "php-shell-exec-user-input",
+    "php-sql-user-input",
+    "php-unserialize-user-input",
+    "ruby-marshal-load-untrusted",
+    "ruby-shell-command-request",
+    "ruby-yaml-load-untrusted",
+    "ruby-yaml-unsafe-load-untrusted",
+    "rust-command-shell-c-nonliteral",
+    "swift-unarchive-object-insecure",
+}
+
+
+def _marker_comment_is_standalone(line):
+    """True when a rule marker occupies a comment-only line before the sink."""
+    comment_positions = [position for token in ("//", "#", "/*")
+                         if (position := line.find(token)) >= 0]
+    if not comment_positions:
+        return False
+    position = min(comment_positions)
+    if line[:position].strip():
+        return False
+    if line.startswith("/*", position):
+        end = line.find("*/", position + 2)
+        return end >= 0 and not line[end + 2:].strip()
+    return True
 
 
 def _fixture_languages(fixture_name):
@@ -1606,9 +1663,14 @@ def test_command_taint_rules_declare_numeric_sanitizers():
         for rule in yaml.safe_load(rule_file.read_text(encoding="utf-8")).get("rules", [])
         if rule.get("mode") == "taint" and "command-injection" in rule["id"]
     }
+    # This rule treats Process.Start's executable-name fields as sinks. A
+    # numeric parse is not a safe sanitizer there: it can still select an
+    # attacker-chosen executable. Keep the rule's direct/safe controls rather
+    # than applying a global sanitizer that would hide that case.
+    sanitizer_exceptions = {"csharp-process-start-command-injection"}
     missing = sorted(
         rule_id for rule_id, rule in rules.items()
-        if not rule.get("pattern-sanitizers")
+        if not rule.get("pattern-sanitizers") and rule_id not in sanitizer_exceptions
     )
     assert not missing, f"command taint rules need explicit safe sanitizer models: {missing}"
 
@@ -1710,7 +1772,7 @@ def test_every_rule_has_severity_fix_guidance_and_bug_class_reference():
         for rule_file in RULES.glob("*.yaml")
         for rule in yaml.safe_load(rule_file.read_text(encoding="utf-8")).get("rules", [])
     ]
-    assert len(rules) == 428
+    assert len(rules) == 448
     for rule in rules:
         metadata = rule.get("metadata") or {}
         assert rule.get("severity") in {"ERROR", "WARNING", "INFO"}, rule.get("id")
@@ -1878,6 +1940,10 @@ def test_all_deterministic_rules_match_only_their_marked_lines(tmp_path):
                     2
                     if f"ruleid-next-line: {rule_id}" in line
                     or (
+                        rule_id in STANDALONE_COMMENT_NEXT_LINE_RULES
+                        and _marker_comment_is_standalone(line)
+                    )
+                    or (
                         fixture_name == "java-runtime-exec-command-injection.java"
                         and f"ruleid: {rule_id}" in line
                         and line.lstrip().startswith("//")
@@ -1920,4 +1986,3 @@ def test_all_deterministic_rules_match_only_their_marked_lines(tmp_path):
         f"unexpected findings: {sorted(actual - expected)}"
     )
     assert expected
-

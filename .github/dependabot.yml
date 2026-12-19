@@ -5,6 +5,10 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+    groups:
+      codeql-action:
+        patterns:
+          - "github/codeql-action/*"
   - package-ecosystem: "npm"
     directory: "/"
     schedule:
@@ -32,10 +36,11 @@ updates:
       - dependency-name: "flask"
       - dependency-name: "requests"
   - package-ecosystem: "pip"
-    directory: "/github-app"
+    directory: "/"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
-    ignore:
-      - dependency-name: "flask"
-      - dependency-name: "requests"
+    exclude-paths:
+      # Semgrep's pins are a hash-locked set resolved together (pip install --require-hashes); bumping single
+      # packages in it breaks the install, so it is regenerated from requirements-semgrep.txt, not by Dependabot.
+      - "requirements-semgrep.lock.txt"

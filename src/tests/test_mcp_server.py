@@ -5,6 +5,8 @@ import time
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import json
+
 import pytest
 import toon
 
@@ -257,6 +259,7 @@ async def test_build_server_registers_expected_tools(tmp_path):
         "aletheore_database",
         "aletheore_infrastructure",
         "aletheore_environment_variables",
+        "aletheore_http_clients",
         "aletheore_error_handling",
         "aletheore_changes",
         "aletheore_neighborhood",
@@ -267,8 +270,12 @@ async def test_build_server_registers_expected_tools(tmp_path):
         "aletheore_search",
         "aletheore_ast_pattern",
         "aletheore_symbol_source",
+        "aletheore_calls",
         "aletheore_locate",
         "aletheore_verify_citations",
+        "aletheore_change_impact",
+        "aletheore_explain",
+        "aletheore_runtime_error",
         "aletheore_scan",
         "aletheore_healthcheck",
         "aletheore_dast",
@@ -289,7 +296,7 @@ async def test_build_server_registers_expected_tools(tmp_path):
         "aletheore_remove_custom_skill",
     }
     assert expected.issubset(names)
-    assert len(names) == 48
+    assert len(names) == 52
     assert "aletheore_answer" not in names
 
 
@@ -661,6 +668,25 @@ async def test_aletheore_overview_returns_repo_summary(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_aletheore_calls_lists_callers_and_callees_from_the_stored_call_graph(tmp_path):
+    repo = make_repo_with_evidence(tmp_path)
+    evidence_path = repo / ".aletheore" / "air.json"
+    evidence = json.loads(evidence_path.read_text())
+    evidence["repository"]["call_graph"] = {
+        "checked": True, "version": 1, "languages": ["python"], "files": ["a.py"],
+        "edges": [[0, "bar", 7, 0, "foo", 1, 0]], "truncated": False,
+        "stats": {"call_sites": 1, "edges": 1, "external": 0, "unresolved": 0},
+    }
+    evidence_path.write_text(json.dumps(evidence))
+    server = build_server(repo)
+
+    result = await server.call_tool("aletheore_calls", {"file": "a.py", "symbol": "foo", "direction": "callers"})
+
+    text = result.content[0].text
+    assert "bar" in text and "a.py:7" in text and "source: scan" in text
+
+
+@pytest.mark.asyncio
 async def test_aletheore_symbol_source_returns_exact_source(tmp_path):
     repo = make_repo_with_evidence(tmp_path)
     server = build_server(repo)
@@ -714,6 +740,59 @@ async def test_aletheore_verify_citations_reports_verified_and_unverified(tmp_pa
 
 
 @pytest.mark.asyncio
+async def test_aletheore_change_impact_reports_the_changed_symbol_and_what_the_call_graph_could_not_see(tmp_path):
+    repo = make_repo_with_evidence(tmp_path)
+    server = build_server(repo)
+
+    result = await server.call_tool("aletheore_change_impact", {"target": "a.py:foo"})
+
+    body = tool_result_body(result)["result"]
+    assert [(c["kind"], c["symbol"]) for c in body["changed"]] == [("symbol", "foo")]
+    assert body["coverage"]["call_graph_available"] is False  # the fixture evidence has no call graph: said, not hidden
+    assert any("behaviour change is not inferred" in line for line in body["limits"])
+
+
+@pytest.mark.asyncio
+async def test_aletheore_change_impact_reports_errors_as_tool_errors(tmp_path):
+    server = build_server(make_repo_with_evidence(tmp_path))
+
+    unknown = await server.call_tool("aletheore_change_impact", {"target": "no/such.py"})
+    neither = await server.call_tool("aletheore_change_impact", {})
+    bad_ref = await server.call_tool("aletheore_change_impact", {"diff_base": "--output=x"})
+
+    assert "no/such.py" in tool_result_body(unknown)["result"]["error"]
+    assert "targets" in tool_result_body(neither)["result"]["error"] or "diff" in tool_result_body(neither)["result"]["error"]
+    assert "not a ref" in tool_result_body(bad_ref)["result"]["error"]
+
+
+@pytest.mark.asyncio
+async def test_aletheore_runtime_error_resolves_the_innermost_frame(tmp_path):
+    repo = make_repo_with_evidence(tmp_path)
+    if (repo / "a.py").exists():
+        os.utime(repo / "a.py", (0, 0))  # not modified after the fixture's scan date
+    server = build_server(repo)
+
+    trace = 'Traceback (most recent call last):\n  File "/srv/app/a.py", line 1, in foo\nValueError: bad\n'
+    result = await server.call_tool("aletheore_runtime_error", {"trace": trace})
+
+    body = tool_result_body(result)["result"]
+    assert body["exception_type"] == "ValueError"
+    resolution = body["frames"][-1]["resolution"]
+    assert resolution["file"] == "a.py"
+    assert resolution["symbol"] == "foo"
+    assert resolution["confidence"] == "exact"
+
+
+@pytest.mark.asyncio
+async def test_aletheore_runtime_error_flags_text_without_frames_as_an_error(tmp_path):
+    server = build_server(make_repo_with_evidence(tmp_path))
+
+    result = await server.call_tool("aletheore_runtime_error", {"trace": "nothing useful"})
+
+    assert "no stack frames" in tool_result_body(result)["result"]["error"]
+
+
+@pytest.mark.asyncio
 async def test_aletheore_find_evidence_for_endpoint_returns_location(tmp_path):
     repo = make_repo_with_evidence(tmp_path)
     server = build_server(repo)
@@ -726,6 +805,35 @@ async def test_aletheore_find_evidence_for_endpoint_returns_location(tmp_path):
     assert body["file"] == "a.py"
     assert body["line"] == 1
     assert body["symbol"] == "foo"
+
+
+@pytest.mark.asyncio
+async def test_endpoint_evidence_carries_observed_traffic_only_after_traces_are_ingested(tmp_path):
+    from aletheore.mcp_server import read_evidence
+    from aletheore.trace_evidence.store import ingest
+
+    repo = make_repo_with_evidence(tmp_path)
+    server = build_server(repo)
+    args = {"method": "GET", "path": "/health"}
+    before = tool_result_body(await server.call_tool("aletheore_find_evidence_for_endpoint", args))["result"]
+    assert "observed_traffic" not in before
+
+    def attrs(**kv):
+        return [{"key": k, "value": ({"intValue": str(v)} if isinstance(v, int) else {"stringValue": v})} for k, v in kv.items()]
+
+    span = {"name": "GET /health", "kind": 2, "startTimeUnixNano": "1", "endTimeUnixNano": "2",
+            "attributes": attrs(**{"http.request.method": "GET", "http.route": "/health", "url.path": "/health",
+                                   "http.response.status_code": 200})}
+    export = {"resourceSpans": [{"resource": {"attributes": attrs(**{"service.name": "svc"})},
+                                 "scopeSpans": [{"scope": {"name": "lib"}, "spans": [span, span]}]}]}
+    traces = tmp_path / "t.jsonl"
+    traces.write_text(json.dumps(export) + "\n")
+    ingest(repo, read_evidence(repo), [traces])
+
+    after = tool_result_body(await server.call_tool("aletheore_find_evidence_for_endpoint", args))["result"]
+    assert after["file"] == "a.py"
+    traffic = after["observed_traffic"]
+    assert (traffic["observed"], traffic["spans"], traffic["status_codes"]) == (True, 2, {"200": 2})
 
 
 @pytest.mark.asyncio
@@ -792,6 +900,36 @@ async def test_aletheore_environment_variables_tool_returns_toon_results(tmp_pat
     result = await server.call_tool("aletheore_environment_variables", {})
 
     assert tool_result_body(result)["result"]["declared"][0]["name"] == "FOO"
+
+
+@pytest.mark.asyncio
+async def test_aletheore_environment_variables_supports_exact_name(tmp_path):
+    repo = make_repo_with_evidence(tmp_path)
+    server = build_server(repo)
+
+    result = tool_result_body(await server.call_tool("aletheore_environment_variables", {"target": "FOO"}))["result"]
+    assert result["target"] == "FOO"
+    assert result["declared"] == [{"name": "FOO", "source": ".env.example"}]
+    result = tool_result_body(await server.call_tool("aletheore_environment_variables", {"target": "OTHER"}))["result"]
+    assert result["declared"] == []
+
+
+@pytest.mark.asyncio
+async def test_aletheore_http_clients_supports_exact_path(tmp_path):
+    from aletheore.http_client_calls import map_http_clients
+    repo = make_repo_with_evidence(tmp_path)
+    (repo/'client.js').write_text('fetch("/users"); fetch("/missing");')
+    path = repo/'.aletheore'/'air.json'
+    evidence = json.loads(path.read_text())
+    routes = {'checked':True,'endpoints':[{'method':'GET','path':'/users','file':'api.py','line':1}]}
+    evidence['repository']['api_endpoints'] = routes
+    evidence['repository']['http_clients'] = map_http_clients(repo,routes)
+    path.write_text(json.dumps(evidence))
+    server = build_server(repo)
+    result = tool_result_body(await server.call_tool('aletheore_http_clients', {'target':'/missing'}))['result']
+    assert result['target'] == '/missing'
+    assert result['unmatched_calls'][0]['path'] == '/missing'
+    assert result['matches'] == []
 
 
 @pytest.mark.asyncio
@@ -1250,7 +1388,9 @@ async def test_aletheore_overview_reports_no_evidence_yet_as_an_error_not_a_cras
 
     result = await server.call_tool("aletheore_overview", {})
 
-    assert "run 'aletheore scan" in tool_result_body(result)["result"]["error"]
+    body = tool_result_body(result)["result"]
+    assert "run 'aletheore scan" in body["error"]
+    assert body["code"] == "no_scan"
 
 
 def make_repo_with_files(tmp_path: Path, files: dict[str, str]) -> Path:
@@ -2528,10 +2668,13 @@ def test_server_instructions_tell_agents_to_search_hallbook_before_specialist_ta
 
 # Measured on master: 35,459 characters over 46 tools. The paging sentence moved into the server instructions (33,821)
 # and the four paging arguments moved off 18 tools onto one aletheore_page tool (26,979, 47 tools).
-# The router's semantic-search fallback then lengthened the aletheore_ask / aletheore_search_codebase /
-# aletheore_answer descriptions on purpose (search-tool use rose from 0 of 144 runs to 3 of 24), which
-# brought the total to 27,501; DAST now includes descriptions for all six arguments, bringing the measured total to 28,515.
-FULL_PROFILE_DEFINITION_CHAR_BUDGET = 28_700
+# aletheore_calls (call edges) adds one tool, 48 in all: 28,182 characters measured.
+# aletheore_runtime_error (stack trace to symbols) adds one more, 49 in all: 28,469 characters measured; its `commit` argument adds 146: 28,615.
+# aletheore_change_impact (callers, endpoints and tests a change reaches) adds one more, 50 in all: 29,214 characters measured.
+# aletheore_http_clients adds the paged HTTP evidence query, 51 in all: 29,447 measured.
+# The environment-variables and http-clients targets are now described: 29,541 plus the longest wording change.
+# aletheore_explain (one symbol from the code graph index) adds one more tool, 52 in all: 29,887 characters measured.
+FULL_PROFILE_DEFINITION_CHAR_BUDGET = 29_900
 
 
 async def _full_profile_tools(tmp_path):
@@ -2577,3 +2720,88 @@ async def test_tool_descriptions_do_not_carry_docstring_indentation_on_any_pytho
     _compact_tool_schemas(server)
 
     assert {t.name: t.description for t in tools} == expected
+
+
+TARGET_SWEEP_CASES: dict[str, dict] = {
+    "aletheore_ask": {"question": "What does nonexistent_symbol_xyz do?", "target": "no/such/module.py"},
+    "aletheore_ast_pattern": {"language": "python", "query": "nonexistent_ast_pattern_xyz"},
+    "aletheore_branch": {"target": "no/such/module.py"},
+    "aletheore_calls": {"file": "no/such/module.py", "symbol": "nonexistent_symbol_xyz"},
+    "aletheore_cluster": {"target": "no/such/module.py"},
+    "aletheore_environment_variables": {"target": "NONEXISTENT_ENV_XYZ"},
+    "aletheore_http_clients": {"target": "/nonexistent/endpoint/xyz"},
+    "aletheore_find_evidence_for_dependency": {"dependency": "nonexistent-pkg-xyz"},
+    "aletheore_find_evidence_for_endpoint": {"method": "GET", "path": "/nonexistent/endpoint/xyz"},
+    "aletheore_find_evidence_for_symbol": {"symbol": "nonexistent_symbol_xyz"},
+    "aletheore_get_blast_radius": {"target": "no/such/module.py", "symbol": "nonexistent_symbol_xyz"},
+    "aletheore_get_skill": {"skill_id": "nonexistent-skill-xyz"},
+    "aletheore_get_skill_file": {"skill_id": "nonexistent-skill-xyz", "path": "SKILL.md"},
+    "aletheore_imported_by": {"target": "no/such/module.py"},
+    "aletheore_imports": {"target": "no/such/module.py"},
+    "aletheore_list": {"kind": "modules", "filter": "nonexistent_filter_xyz"},
+    "aletheore_locate": {"query": "nonexistent_symbol_xyz"},
+    "aletheore_neighborhood": {"target": "no/such/module.py"},
+    "aletheore_ownership": {"target": "no/such/module.py"},
+    "aletheore_page": {"tool": "aletheore_imports", "section": "imports", "target": "no/such/module.py"},
+    "aletheore_search": {"pattern": "nonexistent_pattern_xyz"},
+    "aletheore_search_codebase": {"query": "nonexistent_query_xyz"},
+    "aletheore_search_skills": {"query": "nonexistent_skill_xyz"},
+    "aletheore_secrets": {"target": "no/such/module.py"},
+    "aletheore_symbol_path": {
+        "source": "no/such/a.py",
+        "source_symbol": "missing_a",
+        "target": "no/such/b.py",
+        "target_symbol": "missing_b",
+    },
+    "aletheore_symbol_source": {"module": "no/such/module.py", "symbol": "nonexistent_symbol_xyz"},
+    "aletheore_symbols": {"target": "no/such/module.py"},
+    "aletheore_verify_citations": {"report_text": "See `no/such/module.py:99` for details."},
+    "aletheore_change_impact": {"target": "no/such/module.py"},
+    "aletheore_explain": {"symbol": "no/such/module.py:nothing"},
+    "aletheore_runtime_error": {"trace": "not a stack trace"},
+}
+
+EXEMPT_TOOLS: dict[str, str] = {
+    "aletheore_add_custom_skill": "mutating write tool, not a target lookup",
+    "aletheore_changes": "repo-wide git diff summary without a target parameter",
+    "aletheore_database": "repo-wide database summary without a target parameter",
+    "aletheore_dead_code": "repo-wide dead code summary without a target parameter",
+    "aletheore_endpoints": "repo-wide endpoint list without a target parameter",
+    "aletheore_error_handling": "repo-wide error handling summary without a target parameter",
+    "aletheore_find_external_skills": "network skill search tool",
+    "aletheore_find_skill": "task-description matcher, not a repo target lookup",
+    "aletheore_healthcheck": "live HTTP healthcheck against a base_url (network)",
+    "aletheore_hotspots": "repo-wide hotspots summary without a target parameter",
+    "aletheore_index": "builds semantic search index for the repo",
+    "aletheore_infrastructure": "repo-wide infrastructure summary without a target parameter",
+    "aletheore_layer_violations": "repo-wide layer violations summary without a target parameter",
+    "aletheore_licenses": "repo-wide license summary without a target parameter",
+    "aletheore_list_skills": "lists installed skills by optional category",
+    "aletheore_managed_audit": "external hosted audit tool",
+    "aletheore_overview": "repo-wide overview without a target parameter",
+    "aletheore_remove_custom_skill": "mutating write tool, not a target lookup",
+    "aletheore_scan": "runs evidence scan over the whole repo",
+    "aletheore_static_analysis": "repo-wide static analysis summary without a target parameter",
+    "aletheore_vulnerabilities": "repo-wide vulnerability summary without a target parameter",
+}
+
+
+@pytest.mark.asyncio
+async def test_mcp_tool_inventory_matches_sweep_and_exempt_table(tmp_path):
+    repo = make_repo_with_evidence(tmp_path)
+    server = build_server(repo, allow=frozenset({"write", "network", "external"}))
+    registered = {t.name for t in await server.list_tools()}
+    covered = set(TARGET_SWEEP_CASES) | set(EXEMPT_TOOLS)
+    assert set(TARGET_SWEEP_CASES).isdisjoint(EXEMPT_TOOLS)
+    assert covered == registered
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tool_name,args", sorted(TARGET_SWEEP_CASES.items()))
+async def test_mcp_target_tools_return_error_or_empty_on_unknown_target(tmp_path, tool_name, args):
+    repo = make_repo_with_evidence(tmp_path)
+    server = build_server(repo, allow=frozenset({"write", "network", "external"}))
+    result = await server.call_tool(tool_name, args)
+    body = tool_result_body(result)
+    assert body is not None
+    assert "Traceback (most recent call last)" not in str(body)

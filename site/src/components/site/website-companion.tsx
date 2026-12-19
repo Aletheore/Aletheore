@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
 import { AletheoreMascot } from "./aletheore-mascot";
+import { useScrollPose } from "./use-scroll-pose";
 import { companionDemoAnswer } from "@/lib/companion-demo";
 import { COMPANION_STARTERS, type CompanionAnswer } from "@/lib/companion/types";
 
@@ -29,6 +30,7 @@ export function WebsiteCompanion({ live = false }: { live?: boolean }) {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const sequence = useRef(0);
   const controller = useRef<AbortController | null>(null);
+  const sp = useScrollPose(!open && !pending);
   const bubbleId = useId();
   const titleId = useId();
 
@@ -177,9 +179,9 @@ export function WebsiteCompanion({ live = false }: { live?: boolean }) {
         <span className="companion-bubble__tail" aria-hidden="true" />
       </dialog>
       <button ref={trigger} type="button" className="companion-trigger" aria-label="Chat with Theo" aria-expanded={open} aria-controls={bubbleId} aria-haspopup="dialog" onPointerEnter={(event) => { if (event.pointerType !== "touch") setHovered(true); }} onPointerLeave={() => setHovered(false)} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} onClick={() => { if (open) dismiss(); else setOpen(true); }}>
-        <span className="companion-character"><AletheoreMascot pose={pending ? "typing" : open ? "waving" : hovered || focused ? "curious" : "neutral"} motion={pending ? "typing" : "none"} size={104} /></span>
+        <span className="companion-character"><span className="companion-lean" style={{ ["--lean" as string]: `${hovered || focused ? 0 : sp.lean}deg` }}><AletheoreMascot pose={pending ? "typing" : open ? "waving" : hovered || focused ? "curious" : sp.pose} motion={pending ? "typing" : open || hovered || focused ? "none" : sp.motion} size={104} /></span></span>
         <span className="companion-ground" aria-hidden="true" />
-        <span className="companion-label" aria-hidden="true">{pending ? "One moment…" : open ? "Here to help" : "Ask Theo ↗"}</span>
+        <span className="companion-label" aria-hidden="true">{pending ? "One moment…" : open ? "Here to help" : hovered || focused ? "Ask Theo ↗" : sp.label ?? "Ask Theo ↗"}</span>
       </button>
     </div>
   );

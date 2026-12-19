@@ -2,29 +2,20 @@
   <img src="assets/logo.png" alt="Aletheore" width="320">
 </p>
 
-<h3 align="center">Understand your code. Trace the impact of a change.</h3>
+<h3 align="center">See what a code change touches before you merge.</h3>
 
 <p align="center">
-  Scan a repository into structured evidence, inspect its dependencies and ownership,
-  and give coding agents and PR reviews concrete source context.
+  Aletheore builds a repository graph so you and your coding agent can trace imports, find callers, and choose which tests to run.
+  Use it from the CLI or over MCP. The local scanner covers 13 languages with no account or model API key.
 </p>
 
 <p align="center">
   <a href="https://github.com/Aletheore/Aletheore/releases/latest"><img src="https://img.shields.io/github/v/release/Aletheore/Aletheore?label=release&amp;color=dd8034" alt="Latest GitHub release"></a>
   <a href="https://pypi.org/project/aletheore/"><img src="https://img.shields.io/pypi/v/aletheore?color=blue" alt="PyPI version"></a>
-  <a href="https://pypi.org/project/aletheore/"><img src="https://img.shields.io/pypi/pyversions/aletheore" alt="Supported Python versions"></a>
+  <a href="https://pepy.tech/projects/aletheore"><img src="https://static.pepy.tech/personalized-badge/aletheore?period=total&amp;units=INTERNATIONAL_SYSTEM&amp;left_color=BLACK&amp;right_color=GREEN&amp;left_text=downloads" alt="PyPI downloads"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-blue" alt="AGPL-3.0 license"></a>
   <a href="https://github.com/Aletheore/Aletheore/actions/workflows/tests.yml"><img src="https://github.com/Aletheore/Aletheore/actions/workflows/tests.yml/badge.svg" alt="Tests"></a>
-  <a href="https://codecov.io/gh/Aletheore/Aletheore"><img src="https://codecov.io/gh/Aletheore/Aletheore/graph/badge.svg" alt="Coverage"></a>
-  <a href="https://github.com/Aletheore/Aletheore/actions/workflows/container-security.yml"><img src="https://github.com/Aletheore/Aletheore/actions/workflows/container-security.yml/badge.svg" alt="Container security"></a>
-  <a href="https://securityscorecards.dev/viewer/?uri=github.com/Aletheore/Aletheore"><img src="https://api.securityscorecards.dev/projects/github.com/Aletheore/Aletheore/badge" alt="OpenSSF Scorecard"></a>
-  <a href="https://pepy.tech/projects/aletheore"><img src="https://static.pepy.tech/personalized-badge/aletheore?period=total&amp;units=INTERNATIONAL_SYSTEM&amp;left_color=BLACK&amp;right_color=GREEN&amp;left_text=downloads" alt="PyPI downloads"></a>
-  <a href="https://mcpvault.io/servers/aletheore/health?utm_source=external_badge&amp;utm_medium=referral&amp;utm_campaign=mcp_health_report"><img src="https://mcpvault.io/badge/aletheore.svg" alt="MCPVault status"></a>
-  <a href="https://deepwiki.com/Aletheore/Aletheore"><img src="https://deepwiki.com/badge.svg" alt="Ask DeepWiki"></a>
-</p>
-
-<p align="center">
-  <a href="https://trendshift.io/repositories/221622?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-221622" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/221622/daily?language=Python" alt="Aletheore/Aletheore | Trendshift" width="250" height="55"></a>
+  <a href="https://github.com/Aletheore/Aletheore"><img src="https://img.shields.io/github/stars/Aletheore/Aletheore?style=flat&amp;label=stars&amp;color=e3b341" alt="GitHub stars"></a>
 </p>
 
 <p align="center">
@@ -32,14 +23,66 @@
   <a href="https://github.com/apps/aletheore/installations/new"><img src="https://img.shields.io/badge/GitHub_App-Install-dd8034?style=flat-square&amp;logo=github&amp;logoColor=white" alt="Install the GitHub App"></a>
   <a href="https://github.com/marketplace/actions/aletheore"><img src="https://img.shields.io/badge/Marketplace-Action-2088ff?style=flat-square&amp;logo=githubactions&amp;logoColor=white" alt="GitHub Marketplace Action"></a>
   <a href="https://github.com/sponsors/ArihantK15"><img src="https://img.shields.io/badge/Sponsor-Support-ea4aaa?style=flat-square&amp;logo=githubsponsors&amp;logoColor=white" alt="Sponsor development"></a>
-  <a href="https://github.com/Aletheore/Aletheore"><img src="https://img.shields.io/github/stars/Aletheore/Aletheore?style=flat-square&amp;label=Star&amp;color=e3b341" alt="GitHub stars"></a>
+  <a href="https://discord.gg/GzkurWmFR3"><img src="https://img.shields.io/badge/Discord-Join-5865F2?style=flat-square&amp;logo=discord&amp;logoColor=white" alt="Join the contributor Discord"></a>
 </p>
 
 <p align="center">
-  <a href="#quickstart">Run locally</a> ·
+  <a href="#quickstart">Try the sample repo</a> ·
+  <a href="#give-your-coding-agent-repository-evidence">Connect an MCP client</a> ·
   <a href="https://www.aletheore.com/#walkthrough">Watch the walkthrough</a> ·
-  <a href="#see-the-evidence">Explore the evidence</a>
+  <a href="#see-the-evidence">Explore the evidence</a> ·
+  <a href="https://github.com/Aletheore/Aletheore/labels/good%20first%20issue">Good first issues</a> ·
+  <a href="CONTRIBUTING.md">Contribute</a>
 </p>
+
+<p align="center">
+  Used by <a href="https://github.com/RustingStudio/RustingStrata">RustingStrata</a>, a pure-Rust inference engine for GGUF models.
+</p>
+
+## Quickstart
+
+### Try the sample repo
+
+With [uv](https://docs.astral.sh/uv/getting-started/installation/) and Git installed:
+
+```bash
+uvx --python 3.12 aletheore demo --plain
+```
+
+The demo builds and scans a small Python repository on your machine. It shows why
+changing `pricing.py` reaches `app.py` through `service.py`, then suggests
+`test_service.py` as a test to run. It does not execute tests. The demo needs no
+repository clone, Aletheore account, or model API key. The first run downloads
+the CLI and its dependencies. The sample and scan data stay in the temporary
+directory printed in the output; delete it when you are done.
+
+Prefer the guided terminal view? Run `aletheore demo` from an existing installation.
+
+### Scan your own repo
+
+Requires **Python 3.11–3.14** and [pipx](https://pipx.pypa.io/latest/how-to/install-pipx.html).
+Run these commands from a repository you want to inspect:
+
+```bash
+pipx install aletheore
+aletheore scan .
+aletheore dashboard .
+```
+
+Open the local URL printed in your terminal. To answer a specific change-impact
+question, use the path of a file in your repository:
+
+```bash
+aletheore dependents path/to/changed_file.py
+aletheore tests-for path/to/changed_file.py
+```
+
+The scan writes `.aletheore/air.json`, a compact `.aletheore/air.toon`, and history snapshots.
+The deterministic scanner does not call an LLM. Registry lookups and optional scanner
+integrations can use the network; see [Data and network behavior](#data-and-network-behavior).
+
+Already installed? Update with `pipx upgrade aletheore`.
+For a virtual environment or source installation, see the [setup guide](src/README.md#setup).
 
 ## See the workflow
 
@@ -54,44 +97,6 @@ https://github.com/user-attachments/assets/91b58344-d5b7-4be5-b71f-32f1da8499ed
 With background music and on-screen explanations. Follow a scan of Aletheore's own CLI source, inspect dependencies and related tests,
 then see how the evidence connects to MCP and PR review. The walkthrough separates
 captured local output from explanations of hosted features.
-
-## Quickstart
-
-Requires **Python 3.11–3.14** and [pipx](https://pipx.pypa.io/latest/how-to/install-pipx.html).
-Run these commands from a repository you want to inspect:
-
-```bash
-pipx install aletheore
-aletheore scan .
-aletheore query hotspots
-aletheore dashboard .
-```
-
-Open the dashboard at the local URL printed in your terminal. The scan writes
-`.aletheore/air.json`, a compact `.aletheore/air.toon`, and history snapshots.
-The deterministic scanner does not call an LLM. Local scanning and structural queries
-need no Aletheore account or model API key. Registry lookups and optional scanner integrations
-can use the network; see [Data and network behavior](#data-and-network-behavior).
-
-Already installed? Update with `pipx upgrade aletheore`.
-For a virtual environment or source installation, see the [setup guide](src/README.md#setup).
-
-### Try the built-in demo
-
-```bash
-aletheore demo
-```
-
-The demo creates a small synthetic Python repository with local Git history and runs
-the real scanner to build reusable evidence, retrieve source, trace imports, and execute
-a local MCP tool call. In a terminal, arrow-key menus guide one screen at a time,
-with actions to open the sample dashboard or try your own repository. Use `aletheore demo --plain`
-for a printable report; piped output also runs without prompts.
-You can also select **Take the guided demo** from the `aletheore` home menu.
-Tests are suggested, not executed. Git must be installed; no account,
-model, or repository clone is needed. The sample and evidence remain in a temporary
-directory for follow-up queries and the dashboard. Delete that directory when finished.
-
 
 ## See the evidence
 
@@ -128,14 +133,17 @@ Run a scan first. Replace the example paths and symbol with names from your repo
 | Who imports this file, directly or indirectly? | `aletheore dependents src/example.py` |
 | Where is this symbol referenced? | `aletheore usages parse_config` |
 | Which tests are related to this file? | `aletheore tests-for src/example.py` |
+| Which tests should I run for my change? | `aletheore tests-for --since main` |
 | Which files change frequently? | `aletheore query hotspots` |
 | Who has contributed to a file? | `aletheore query ownership src/example.py` |
 | Which endpoints are mapped? | `aletheore query endpoints` |
 | Which secret findings need review? | `aletheore query secrets` |
 | Are there circular imports? | `aletheore cycles` |
 
-`dependents` follows resolved import edges. `tests-for` identifies candidates from import
-relationships and naming conventions; it does not execute tests or establish coverage.
+`dependents` follows resolved import edges. `tests-for` combines three signals - import relationships, naming
+conventions, and a depth-limited path over resolved call edges - and labels every answer with the signal that
+found each test file; it does not execute tests or establish coverage. `tests-for --since REF` selects the tests
+for every file changed since a git ref, each labelled with the files that pulled it in.
 Ownership reflects Git history, rather than an assignment of responsibility.
 Use `aletheore query` to list available query kinds and `aletheore COMMAND --help` for options.
 
@@ -147,7 +155,7 @@ aletheore mcp-install . --target cursor
 
 This writes client configuration so Cursor can launch the repository's MCP server.
 Restart or reload the client as needed. Other supported targets include Claude Code,
-VS Code, Kiro, Opencode, Antigravity, Codex CLI, and Claude Desktop; list the current
+VS Code, Kiro, Opencode, Antigravity, Roo Code, Zed, Gemini CLI, Codex CLI, Claude Desktop, and Windsurf; list the current
 options with `aletheore mcp-install --help`.
 
 An agent can inspect symbols, imports, dependents, owners, endpoints, and related evidence
@@ -162,6 +170,102 @@ For clients you configure manually, the server command is `aletheore mcp .`.
 Optional AI answering, semantic indexing, and external tools have their own setup and
 network requirements. See the [MCP guide](src/README.md#aletheore-mcp-path).
 
+The environment variable `ALETHEORE_MCP_ALLOW` limits what the server may do. A value replaces
+the default (`write,network`) instead of adding to it, and uploading evidence needs
+`write,network,external`. See [Tool permissions](src/README.md#tool-permissions) for the values.
+
+The MCP server is also listed on [Glama](https://glama.ai/mcp/servers/Aletheore/Aletheore), which shows
+its tools and their quality score.
+
+<a href="https://glama.ai/mcp/servers/Aletheore/Aletheore"><img src="https://glama.ai/mcp/servers/Aletheore/Aletheore/badges/score.svg" alt="Aletheore MCP server on Glama"></a>
+
+## Check and undo what an agent changes
+
+Shield is a local safety net for AI-written changes in a Git repository. It makes no
+model call.
+
+```bash
+pipx install aletheore   # or: pip install aletheore
+aletheore shield
+```
+
+`aletheore shield` shows every change it plans, with a diff for each file, then waits.
+Type `yes` to set it up. Nothing is written before that. Once Shield is on, the same command shows
+its status. The explicit forms are `aletheore shield setup` and `aletheore shield status`; setup
+run again shows only what needs updating. Setup changes:
+
+- `.claude/settings.local.json`: Claude Code hooks for four events (before an edit, after an
+  edit, end of turn, end of session), each the Python interpreter plus arguments, so no shell
+  quoting is involved. This file is personal and is not committed. Entries an earlier Shield
+  wrote as one shell-command string are noted by `aletheore shield status`; `aletheore shield setup`
+  updates them in place.
+- The Git `pre-commit` hook: a marked block that prints Shield's report and never fails the commit.
+  Tools that generate Git hooks (pre-commit, lefthook, husky) can overwrite that block;
+  `aletheore shield status` then notes that the Git hook is missing, and `aletheore shield setup`
+  puts it back.
+- `.git/info/exclude`: a marked block that keeps Shield's files out of `git status`.
+  `.gitignore` is not touched.
+- `.aletheore/shield/config.json`, and private records under the Git directory.
+- A first local scan into `.aletheore/`, if the repository has no evidence yet.
+
+What it does:
+
+- **Guard.** After edits, at the end of a turn and at commit, it reports new or suspicious
+  dependencies (checked against PyPI and npm), files the change reaches and candidate tests,
+  signature changes (stated per file that imports the module, not per call site), and new secrets
+  and import cycles. Vulnerability and layer-convention findings appear only when the evidence came
+  from a full `aletheore scan`.
+- **Checkpoints.** Before an agent edits, Shield saves the working tree as a Git commit under
+  `refs/aletheore/checkpoints/`. Your branches, index and stash are not touched. Put files back
+  with `aletheore shield undo`; it saves a safety checkpoint first and never deletes a file.
+- **Receipts.** At the end of a session, `.aletheore/shield/receipts/` gets a file listing
+  what changed and what the guard found.
+
+What it does not do:
+
+- It never blocks a commit or an agent turn.
+- It does not run the candidate tests. Dependency and signature checks work at the import
+  level, not the call level.
+- Only PyPI and npm are checked. Any other dependency is reported as "not checked".
+- It does not refresh stale scan evidence inline; checks that need fresh evidence say they were
+  skipped.
+- Each hook has a time limit. Anything the guard could not finish in time is listed as not checked,
+  never reported as a finding. Measured on two 9,400-file repositories: about 0.6 s per hook on a
+  copy of this repository and 0.45-0.8 s on a generated one (1.2-1.3 s at session end on both).
+
+Registry lookups send only the package name to `pypi.org` or `registry.npmjs.org`, never versions,
+paths or source. They run only at turn end, at commit and in `aletheore shield check`. Turn them off
+with `ALETHEORE_SHIELD_OFFLINE=1` or `"registry_lookups": false` in
+`.aletheore/shield/config.json`. With lookups on, the answers are cached in
+`~/.cache/aletheore/shield-registry-cache.json` (under your user profile on Windows), outside the
+repository; `off --purge` leaves that file. Checkpoint refs are local; `git push --mirror` pushes every ref
+including them, so avoid it or delete the refs first. Undo writes files the way `git checkout`
+would, following your line-ending and filter settings.
+
+`aletheore shield off` removes the hooks, config and marked blocks and keeps checkpoints and
+receipts; `--purge` deletes those too. Scan evidence in `.aletheore/` stays, and so does a
+one-line git exclude for it until you delete `.aletheore/` and run `off` again.
+Shield targets macOS, Linux and Windows; CI runs the unit tests and a CLI smoke test of setup, the
+four hooks and `off` on all three. It has not been run against a real Claude Code session on Windows. See the
+[command reference](src/README.md#aletheore-shield) for options, limits and exit codes.
+
+## Work with your coding agents in a room
+
+Council is a sealed room where people and their coding agents work together. It runs on the
+host's own machine, and in a sealed room the messages, plans and files are encrypted end to
+end. It is part of every install, so there is no extra to add:
+
+```bash
+aletheore council setup    # this device's identity and four safety words
+aletheore council start --repo DIR --host NAME
+```
+
+An @mention can wake a sleeping Claude Code or Codex session so it continues its saved
+conversation, read only; the [usage guide](council/docs/usage.md) shows how.
+Council has not had an independent security review yet, so treat its encryption as unaudited and read the
+[security model](council/docs/security-model.md) before relying on it. The
+[command reference](src/README.md#aletheore-council) lists every command.
+
 ## What you can use
 
 | Surface | Purpose | Start here |
@@ -171,6 +275,8 @@ network requirements. See the [MCP guide](src/README.md#aletheore-mcp-path).
 | MCP server | Let a coding agent query repository evidence | `aletheore mcp-install --help` |
 | AI audit | Generate a report using a configured coding-agent CLI or API provider | `aletheore audit --help` |
 | Hallbook | Search the bundled coding-agent skill catalog | `aletheore hallbook search "code review"` |
+| Shield | Check and undo what a coding agent changes in a Git repository | `aletheore shield` |
+| Council | A sealed room where people and their coding agents work together | `aletheore council` |
 | Agent context tools | Inspect tool overhead and local context savings | `aletheore tokens meter` |
 | GitHub Action | Report new and resolved findings between a PR's base and head | [Action setup](#run-in-github-actions) |
 | Hosted GitHub App | Run PR reviews and use managed repository features | [Install the app](https://github.com/apps/aletheore/installations/new) |
@@ -183,8 +289,9 @@ context profiles are optional and change which tools that agent can access.
 
 The hosted GitHub App adds PR reviews, managed audits, AIRview architecture pages,
 AI-marked symbol documentation, and endpoint monitoring with source context.
-Availability depends on the selected plan. Free AI reviews are globally rate-limited and
-subject to availability. See [current plans and limits](https://www.aletheore.com/pricing)
+Availability depends on the selected plan. Every installation currently gets up to 20 free
+AI PR reviews a month (each pull request counts once per month, resetting on the 1st, UTC).
+Free reviews also share a global monthly budget, so they can pause for everyone if it runs out. See [current plans and limits](https://www.aletheore.com/pricing)
 rather than relying on a price copied into this README.
 
 [Install the Aletheore GitHub App](https://github.com/apps/aletheore/installations/new)
@@ -209,7 +316,7 @@ jobs:
   evidence:
     runs-on: ubuntu-latest
     steps:
-      - uses: Aletheore/Aletheore@v0.10.2
+      - uses: Aletheore/Aletheore@v0.18.1
         with:
           fail-on-new-secrets: true
 ```
@@ -219,6 +326,31 @@ and layer-convention violations. It runs `scan` and `diff`, rather than an AI au
 The example pins an existing release; review and pin a commit SHA for your own deployment
 policy. Fork PRs can have read-only tokens: comment posting may be unavailable even when
 analysis succeeds. See [Action inputs](action.yml) and the [CLI reference](src/README.md).
+
+To use the diff in a later step, give the Action an `id` and read its `diff-json` output.
+
+```yaml
+steps:
+  - uses: Aletheore/Aletheore@v0.18.1
+    id: evidence
+    with:
+      fail-on-new-vulnerabilities: true
+      fail-on-new-layer-violations: true
+      post-pr-comment: false
+  - name: Read the JSON diff
+    if: ${{ !cancelled() }}
+    env:
+      DIFF_JSON: ${{ steps.evidence.outputs.diff-json }}
+    run: |
+      test -n "$DIFF_JSON" || exit 1
+      printf '%s\n' "$DIFF_JSON" | jq -e .
+```
+
+`fail-on-new-vulnerabilities` makes the step fail on a new dependency vulnerability.
+`fail-on-new-layer-violations` makes it fail on a new layer-convention violation.
+Set `post-pr-comment` to `false` to skip posting the diff as a PR comment.
+To compare other Git refs, set `base-ref` and `head-ref`.
+Set `full` to `true` to return the raw changes in the same `diff-json` output. Both formats are JSON.
 
 </details>
 
@@ -274,8 +406,8 @@ The local deterministic scan builds evidence on your machine. Its network behavi
 on enabled checks and integrations:
 
 - Dependency vulnerability and license checks contact OSV and package registries.
-- Semgrep can fetch rules and send its own metrics; optional integrations such as SonarQube
-  have separate submission behavior.
+- The bundled static-analysis scanners can fetch rules and send their own metrics; optional
+  integrations such as the server-based analysis have separate submission behavior.
 - CLI startup can check PyPI for updates. Set `ALETHEORE_NO_UPDATE_CHECK=1` to disable that check.
 - Crash reporting is enabled by default and can be disabled with
   `aletheore config crash-reporting off` or `ALETHEORE_CRASH_REPORTING=0`.
@@ -298,6 +430,31 @@ To skip registry and static-scanner checks for a local scan:
 aletheore scan . --no-check-vulnerabilities --no-check-licenses --no-check-static-analysis
 ```
 
+### Exact call edges
+
+Where a language's own tooling can resolve calls exactly, `aletheore scan` uses it, and falls back to Aletheore's own
+call analysis everywhere else. Edges resolved this way are marked `exact` in the evidence.
+
+- **Asked first.** The first scan in a terminal asks once whether to download the language tools (the answer is kept in
+  `~/.aletheore`), and once per repository whether to run analysis that executes the project's own build (Rust, C#).
+  Saying no keeps everything else (Python, TypeScript, Go, Java, Ruby, C/C++) and falls back to Aletheore's own analysis
+  for those two. With no terminal (CI, the GitHub Action, workers, `watch`, the MCP server) a scan uses only tools
+  already downloaded and never runs a project build.
+- **`--exact-edges`** allows downloads and builds for one scan. `--no-exact-edges` skips it;
+  `ALETHEORE_NO_EXACT_EDGES=1` switches it off everywhere. `exact_edges.mode` in `.aletheore.json` (`"safe"` or `"off"`)
+  can lower what is allowed, but a repository cannot raise it. Indexes named in `.aletheore.json` are read only with
+  `--exact-edges` (or `ALETHEORE_TRUST_REPO_INDEXES=1`), because a repository could otherwise plant exact edges.
+- **`--exact-index FILE`** (or `exact_edges.index` in `.aletheore.json`, paths inside the repo) reads a prebuilt index
+  you made yourself.
+
+The first time a language needs it, Aletheore downloads that language's tooling and the runtime it runs on (Node, Go, a
+JDK, the .NET SDK, Rust) into `~/.aletheore/indexers`. Every download is pinned to one version and
+one checksum, comes from the vendor's official release page, and is verified before use, so scans behave the same on every
+machine. Nothing about your repository is sent (see `--explain-network`). The runtimes are large (a Java scan fetches about
+0.3 GB once). C/C++ also needs a `compile_commands.json` in the repo. Set `ALETHEORE_NO_INDEXER_DOWNLOAD=1` to use only what is already cached.
+
+A failed download, a timeout, or a stale or unreadable index is reported and ignored; the scan still completes.
+
 These scan flags do not configure every other command or service. Review
 [CLI configuration and crash reporting](src/README.md#crash-reporting),
 [security information](SECURITY.md), and the hosted [privacy policy](https://www.aletheore.com/privacy)
@@ -317,6 +474,8 @@ and sample; they do not guarantee the same result on your code.
 
 - [Report a bug or request a feature](https://github.com/Aletheore/Aletheore/issues).
 - Read [CONTRIBUTING.md](CONTRIBUTING.md) to work on the project.
+- Join the [contributor Discord](https://discord.gg/GzkurWmFR3) to ask questions and share what you're building.
+- See the [CLI troubleshooting guide](docs/TROUBLESHOOTING.md) for common errors.
 - Use [SECURITY.md](SECURITY.md) for vulnerability reports.
 - [Sponsor development](https://github.com/sponsors/ArihantK15).
 
@@ -326,17 +485,41 @@ and sample; they do not guarantee the same result on your code.
 | Directory | Contents |
 | --- | --- |
 | [`src/`](src/) | CLI implementation and command reference |
-| [`github-app/`](github-app/) | Hosted application, workers, and operations documentation |
 | [`site/`](site/) | Next.js marketing site |
 | [`docs/operations/`](docs/operations/) | Operational baselines and runbooks |
 | [`benchmarks/`](benchmarks/) | Repository benchmark material |
 
+The hosted application is maintained separately from this public repository.
+
 </details>
+
+## Project health
+
+<p>
+  <a href="https://codecov.io/gh/Aletheore/Aletheore"><img src="https://codecov.io/gh/Aletheore/Aletheore/graph/badge.svg" alt="Coverage"></a>
+  <a href="https://securityscorecards.dev/viewer/?uri=github.com/Aletheore/Aletheore"><img src="https://api.securityscorecards.dev/projects/github.com/Aletheore/Aletheore/badge" alt="OpenSSF Scorecard"></a>
+  <a href="https://mcpvault.io/servers/aletheore/health?utm_source=external_badge&amp;utm_medium=referral&amp;utm_campaign=mcp_health_report"><img src="https://mcpvault.io/badge/aletheore.svg" alt="MCPVault status"></a>
+  <a href="https://deepwiki.com/Aletheore/Aletheore"><img src="https://deepwiki.com/badge.svg" alt="Ask DeepWiki"></a>
+</p>
+
+<p>
+  <a href="https://trendshift.io/repositories/221622?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-221622" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/221622/daily?language=Python" alt="Aletheore/Aletheore | Trendshift" width="250" height="55"></a>
+</p>
+
+## Contributors
+
+Thank you to everyone who has sent a fix, a rule, an adapter, a doc or a bug report. The project is built in the open, and these people are part of it.
+
+<a href="https://github.com/Aletheore/Aletheore/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=Aletheore/Aletheore" alt="Contributors to Aletheore">
+</a>
+
+Want to join them? Start with [CONTRIBUTING.md](CONTRIBUTING.md) and the issues labeled [good first issue](https://github.com/Aletheore/Aletheore/labels/good%20first%20issue), then say hello in the [contributor Discord](https://discord.gg/GzkurWmFR3).
 
 ## Licensing
 
 
-Aletheore is open source under the [GNU Affero General Public License v3.0](LICENSE)
+The CLI and other code in this repository are open source under the [GNU Affero General Public License v3.0](LICENSE)
 (AGPL-3.0). You can use, study, modify, and redistribute it, including at a company and
 for internal tooling, as long as you follow the AGPL. The part that matters most:
 
@@ -347,11 +530,9 @@ for internal tooling, as long as you follow the AGPL. The part that matters most
   combination is a covered work depends on the AGPL and the facts of the distribution.
 - Running the unmodified CLI or Action on your own code does not put your code under the AGPL.
 
-If those terms don't fit, for example you want to embed Aletheore in a closed-source product
-or run a modified version as a service without publishing it, a commercial license is
-available. See [COMMERCIAL-LICENSE.md](COMMERCIAL-LICENSE.md), or email
-[arihantkaul@outlook.com](mailto:arihantkaul@outlook.com). The hosted, paid tier is
-[Aletheore AIR](https://aletheore.com).
+Aletheore is available under the AGPL only. If you want to embed it in a closed-source
+product or run a modified version as a service without publishing it, those uses are not
+permitted under these terms. The hosted, paid tier is [Aletheore AIR](https://aletheore.com).
 
 Copyright (C) 2026 Arihant Kaul. See [NOTICE](NOTICE).
 

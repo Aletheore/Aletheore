@@ -1,0 +1,560 @@
+[
+ {
+  "trace_id": "48839cdbcdd44fb790a41d47dc60daac",
+  "method": "GET",
+  "path": "/",
+  "status": 200,
+  "route": "/",
+  "handler": "index",
+  "file": "src/main.rs"
+ },
+ {
+  "trace_id": "c57eb95bd0084b1e988b320e5b7a29fa",
+  "method": "GET",
+  "path": "/health",
+  "status": 200,
+  "route": "/health",
+  "handler": "health",
+  "file": "src/main.rs"
+ },
+ {
+  "trace_id": "a8aa25ddc4714160bcb5554247a98539",
+  "method": "HEAD",
+  "path": "/health",
+  "status": 405,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "e7dbf124b3364cdd91962e1910e8dd6e",
+  "method": "GET",
+  "path": "/health/",
+  "status": 404,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "79ec7c7fa11c497b8220805408721084",
+  "method": "GET",
+  "path": "/users/1",
+  "status": 200,
+  "route": "/users/{id}",
+  "handler": "get_user",
+  "file": "src/main.rs"
+ },
+ {
+  "trace_id": "b9100a94ffd34292896c27eeacd3907e",
+  "method": "GET",
+  "path": "/users/7",
+  "status": 200,
+  "route": "/users/{id}",
+  "handler": "get_user",
+  "file": "src/main.rs"
+ },
+ {
+  "trace_id": "67baca57abe74b3180f2528dc27df24e",
+  "method": "GET",
+  "path": "/users/42",
+  "status": 200,
+  "route": "/users/{id}",
+  "handler": "get_user",
+  "file": "src/main.rs"
+ },
+ {
+  "trace_id": "07e5ebe7c5004f0f8050ec33e4de4dbf",
+  "method": "GET",
+  "path": "/users/1001",
+  "status": 200,
+  "route": "/users/{id}",
+  "handler": "get_user",
+  "file": "src/main.rs"
+ },
+ {
+  "trace_id": "3ce8fbc9bdf24b328c320ed0ebc609fb",
+  "method": "GET",
+  "path": "/users/99999",
+  "status": 200,
+  "route": "/users/{id}",
+  "handler": "get_user",
+  "file": "src/main.rs"
+ },
+ {
+  "trace_id": "796fdc9a9c24465d9455d6919ff0e4b1",
+  "method": "GET",
+  "path": "/users/3?verbose=1&x=a%2Fb",
+  "status": 200,
+  "route": "/users/{id}",
+  "handler": "get_user",
+  "file": "src/main.rs"
+ },
+ {
+  "trace_id": "a17e7b559d334a11a50e4952205f1b49",
+  "method": "GET",
+  "path": "/users/8?verbose=1&x=a%2Fb",
+  "status": 200,
+  "route": "/users/{id}",
+  "handler": "get_user",
+  "file": "src/main.rs"
+ },
+ {
+  "trace_id": "45707687fc8f4fdcabac5cab1266b707",
+  "method": "GET",
+  "path": "/users/me",
+  "status": 200,
+  "route": "/users/me",
+  "handler": "me",
+  "file": "src/main.rs"
+ },
+ {
+  "trace_id": "cbd9125ac44a43e1bc5996c863add40c",
+  "method": "GET",
+  "path": "/users/abc",
+  "status": 404,
+  "route": "/users/{id}",
+  "handler": "get_user",
+  "file": "src/main.rs"
+ },
+ {
+  "trace_id": "75aab499ed874291802004a7707f0d8a",
+  "method": "GET",
+  "path": "/users/7.5",
+  "status": 404,
+  "route": "/users/{id}",
+  "handler": "get_user",
+  "file": "src/main.rs"
+ },
+ {
+  "trace_id": "477711418e674df1ac71715a558c70a9",
+  "method": "GET",
+  "path": "/users/-4",
+  "status": 404,
+  "route": "/users/{id}",
+  "handler": "get_user",
+  "file": "src/main.rs"
+ },
+ {
+  "trace_id": "4e71804bc35f4ee6ad4a9d50239af032",
+  "method": "GET",
+  "path": "/users/3/posts/9",
+  "status": 200,
+  "route": "/users/{id}/posts/{pid}",
+  "handler": "user_post",
+  "file": "src/main.rs"
+ },
+ {
+  "trace_id": "9d255a9c69d2460cb03327d869fb1376",
+  "method": "GET",
+  "path": "/users/10/posts/20",
+  "status": 200,
+  "route": "/users/{id}/posts/{pid}",
+  "handler": "user_post",
+  "file": "src/main.rs"
+ },
+ {
+  "trace_id": "3e45727d534d4e8986c0ab2cf14f2565",
+  "method": "GET",
+  "path": "/users/ann/posts/post-1",
+  "status": 200,
+  "route": "/users/{id}/posts/{pid}",
+  "handler": "user_post",
+  "file": "src/main.rs"
+ },
+ {
+  "trace_id": "a5180d4612aa44ba90ed819b12d64cbc",
+  "method": "GET",
+  "path": "/users/5/posts/6",
+  "status": 200,
+  "route": "/users/{id}/posts/{pid}",
+  "handler": "user_post",
+  "file": "src/main.rs"
+ },
+ {
+  "trace_id": "a35fa7241e094db5a9f1871329c7a5a7",
+  "method": "DELETE",
+  "path": "/users/3/posts/9",
+  "status": 200,
+  "route": "/users/{id}/posts/{pid}",
+  "handler": "user_post",
+  "file": "src/main.rs"
+ },
+ {
+  "trace_id": "ce9bb38450864bb79c5e8cbb070947dd",
+  "method": "DELETE",
+  "path": "/users/4/posts/4",
+  "status": 200,
+  "route": "/users/{id}/posts/{pid}",
+  "handler": "user_post",
+  "file": "src/main.rs"
+ },
+ {
+  "trace_id": "e689aaafefb34b89a3e01bb27d670a68",
+  "method": "PUT",
+  "path": "/users/3/posts/9",
+  "status": 405,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "60959b6a36434075852ef348e6d886f2",
+  "method": "GET",
+  "path": "/files/a.txt",
+  "status": 200,
+  "route": "/files/{name:.*}",
+  "handler": "get_file",
+  "file": "src/main.rs"
+ },
+ {
+  "trace_id": "a5d161dc3cbd46bc932bfb986f9c8d05",
+  "method": "GET",
+  "path": "/files/a/b/c.txt",
+  "status": 200,
+  "route": "/files/{name:.*}",
+  "handler": "get_file",
+  "file": "src/main.rs"
+ },
+ {
+  "trace_id": "1c57fa6bf7104add81ecb9b1a2850a2f",
+  "method": "GET",
+  "path": "/files/docs/readme.md",
+  "status": 200,
+  "route": "/files/{name:.*}",
+  "handler": "get_file",
+  "file": "src/main.rs"
+ },
+ {
+  "trace_id": "be587c693cce4f4695e7caee8358a164",
+  "method": "GET",
+  "path": "/files/x",
+  "status": 200,
+  "route": "/files/{name:.*}",
+  "handler": "get_file",
+  "file": "src/main.rs"
+ },
+ {
+  "trace_id": "3ed7726162ed471fb1d5165284c3a1b5",
+  "method": "GET",
+  "path": "/files/",
+  "status": 200,
+  "route": "/files/{name:.*}",
+  "handler": "get_file",
+  "file": "src/main.rs"
+ },
+ {
+  "trace_id": "5ff2d16246434ec29c699fa994b0ad4b",
+  "method": "POST",
+  "path": "/orders",
+  "status": 201,
+  "route": "/orders",
+  "handler": "create_order",
+  "file": "src/main.rs"
+ },
+ {
+  "trace_id": "6a49733586a84c72886a85fc5837460b",
+  "method": "POST",
+  "path": "/orders",
+  "status": 201,
+  "route": "/orders",
+  "handler": "create_order",
+  "file": "src/main.rs"
+ },
+ {
+  "trace_id": "f29fb117d079403b808ed298ae98058c",
+  "method": "GET",
+  "path": "/orders",
+  "status": 405,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "1606214c1a854369901060553fcbe2e5",
+  "method": "DELETE",
+  "path": "/orders",
+  "status": 405,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "fe4bbd03752941eea225e6ae1a8aa162",
+  "method": "PUT",
+  "path": "/orders",
+  "status": 405,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "65c24ad41c504e18b910de65aaccf14a",
+  "method": "GET",
+  "path": "/api/v1/items",
+  "status": 200,
+  "route": "/api/v1/items",
+  "handler": "list_items",
+  "file": "src/main.rs"
+ },
+ {
+  "trace_id": "a05c890848d34046954948b4072de72c",
+  "method": "GET",
+  "path": "/api/v1/items/",
+  "status": 404,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "616c6a73241d4fe7901062c75e5e51ca",
+  "method": "GET",
+  "path": "/api/v1/items/1",
+  "status": 200,
+  "route": "/api/v1/items/{id}",
+  "handler": "get_item",
+  "file": "src/main.rs"
+ },
+ {
+  "trace_id": "458b096da40d4cd28ffdda5fb2713df9",
+  "method": "GET",
+  "path": "/api/v1/items/5",
+  "status": 200,
+  "route": "/api/v1/items/{id}",
+  "handler": "get_item",
+  "file": "src/main.rs"
+ },
+ {
+  "trace_id": "cd56ad10bcb84aa497c0a499dff59a95",
+  "method": "GET",
+  "path": "/api/v1/items/500",
+  "status": 200,
+  "route": "/api/v1/items/{id}",
+  "handler": "get_item",
+  "file": "src/main.rs"
+ },
+ {
+  "trace_id": "38d489c546534b02a44026fcc9922793",
+  "method": "GET",
+  "path": "/api/v1/items/x",
+  "status": 404,
+  "route": "/api/v1/items/{id}",
+  "handler": "get_item",
+  "file": "src/main.rs"
+ },
+ {
+  "trace_id": "90d3ade7770847649b2623bccddb548a",
+  "method": "POST",
+  "path": "/api/v1/items",
+  "status": 405,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "7ce008e151c84d2c86d127a5932bba73",
+  "method": "GET",
+  "path": "/api/v1/nope",
+  "status": 404,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "aed486974ba946fe84ac9cbe27ccdae9",
+  "method": "GET",
+  "path": "/api/v2/items",
+  "status": 404,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "92349baf81ea49c5878a3a80068a1cd6",
+  "method": "GET",
+  "path": "/nope",
+  "status": 404,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "26c1df6186314ca198c58dea348527a7",
+  "method": "GET",
+  "path": "/nope/deeper/path",
+  "status": 404,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "fa4eb10aa2a1491b99f4b4e35985aa84",
+  "method": "GET",
+  "path": "/users",
+  "status": 404,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "a2e8256abf734827867aaa4cb1958fad",
+  "method": "GET",
+  "path": "/favicon.ico",
+  "status": 404,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "fb9438a4ec064120bd219b31d00e58ff",
+  "method": "GET",
+  "path": "/robots.txt",
+  "status": 404,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "97b0cacdb352418eae5fa7518477aa01",
+  "method": "GET",
+  "path": "/health",
+  "status": 200,
+  "route": "/health",
+  "handler": "health",
+  "file": "src/main.rs"
+ },
+ {
+  "trace_id": "f7dd7f6acab34cce82323c72159b69b7",
+  "method": "HEAD",
+  "path": "/health",
+  "status": 405,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "d2fa3527589344ca8347af3cc4762431",
+  "method": "GET",
+  "path": "/users/7",
+  "status": 200,
+  "route": "/users/{id}",
+  "handler": "get_user",
+  "file": "src/main.rs"
+ },
+ {
+  "trace_id": "7f0a41f7315943bbb1e8b2871c2c596c",
+  "method": "GET",
+  "path": "/users/3/posts/9",
+  "status": 200,
+  "route": "/users/{id}/posts/{pid}",
+  "handler": "user_post",
+  "file": "src/main.rs"
+ },
+ {
+  "trace_id": "be776a6ce0524c4294e59f800f8f4c57",
+  "method": "DELETE",
+  "path": "/users/3/posts/9",
+  "status": 200,
+  "route": "/users/{id}/posts/{pid}",
+  "handler": "user_post",
+  "file": "src/main.rs"
+ },
+ {
+  "trace_id": "e1a047f91efa4775b028fb9c10d14a6c",
+  "method": "PUT",
+  "path": "/users/3/posts/9",
+  "status": 405,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "b8e453e07d20436780e783a43e756e6c",
+  "method": "GET",
+  "path": "/api/v1/items",
+  "status": 200,
+  "route": "/api/v1/items",
+  "handler": "list_items",
+  "file": "src/main.rs"
+ },
+ {
+  "trace_id": "e52d5515494f43e7b7675845d60e1019",
+  "method": "POST",
+  "path": "/api/v1/items",
+  "status": 405,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "9118107739db4b0baf637fd474926675",
+  "method": "GET",
+  "path": "/health",
+  "status": 200,
+  "route": "/health",
+  "handler": "health",
+  "file": "src/main.rs"
+ },
+ {
+  "trace_id": "af5fb9ace75848a7ace76be331416463",
+  "method": "HEAD",
+  "path": "/health",
+  "status": 405,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "0b61f15abfbc4041a00d102982076de1",
+  "method": "GET",
+  "path": "/users/7",
+  "status": 200,
+  "route": "/users/{id}",
+  "handler": "get_user",
+  "file": "src/main.rs"
+ },
+ {
+  "trace_id": "ee11c820a3584387af86227e2de95e7b",
+  "method": "GET",
+  "path": "/users/3/posts/9",
+  "status": 200,
+  "route": "/users/{id}/posts/{pid}",
+  "handler": "user_post",
+  "file": "src/main.rs"
+ },
+ {
+  "trace_id": "f6825183cb7042e6af990e5a303b7a72",
+  "method": "DELETE",
+  "path": "/users/3/posts/9",
+  "status": 200,
+  "route": "/users/{id}/posts/{pid}",
+  "handler": "user_post",
+  "file": "src/main.rs"
+ },
+ {
+  "trace_id": "df14f589ab844dc9b7b75235be1dc498",
+  "method": "PUT",
+  "path": "/users/3/posts/9",
+  "status": 405,
+  "route": null,
+  "handler": null,
+  "file": null
+ },
+ {
+  "trace_id": "e52c29d87da245aaa247ec6604dc5a01",
+  "method": "GET",
+  "path": "/api/v1/items",
+  "status": 200,
+  "route": "/api/v1/items",
+  "handler": "list_items",
+  "file": "src/main.rs"
+ },
+ {
+  "trace_id": "32047f79ecaf4d4cb5262bcdd8ca96c0",
+  "method": "POST",
+  "path": "/api/v1/items",
+  "status": 405,
+  "route": null,
+  "handler": null,
+  "file": null
+ }
+]

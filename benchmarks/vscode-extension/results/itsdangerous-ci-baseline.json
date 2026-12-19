@@ -1,0 +1,99 @@
+{
+  "label": "itsdangerous",
+  "repo": "pallets/itsdangerous",
+  "commit": "096c8d4",
+  "aletheore": "aletheore 0.17.0",
+  "node": "v22.23.5",
+  "platform": "linux-x64",
+  "files": 9,
+  "labels": "benchmarks/vscode-extension/labels/itsdangerous.json",
+  "generatedAt": "2026-12-11T16:20:08.685Z",
+  "features": {
+    "cold": {
+      "trials": 3,
+      "p50": 1234.7,
+      "p95": 1256.5,
+      "max": 1256.5
+    },
+    "dependents": {
+      "queries": 15,
+      "failed": 0,
+      "sharedFailures": 0,
+      "p50": 2.8,
+      "p95": 5.3,
+      "max": 5.3,
+      "correctness": {
+        "checked": 15,
+        "identical": 15,
+        "mismatches": 0,
+        "capped": 0,
+        "subsetViolations": 0,
+        "labelChecked": 15,
+        "labelMismatches": 0,
+        "examples": [],
+        "subsetExamples": [],
+        "labelExamples": []
+      }
+    },
+    "calls": {
+      "queries": 10,
+      "failed": 0,
+      "sharedFailures": 0,
+      "p50": 3.6,
+      "p95": 8.1,
+      "max": 8.1,
+      "correctness": {
+        "checked": 10,
+        "identical": 10,
+        "mismatches": 0,
+        "capped": 0,
+        "subsetViolations": 0,
+        "labelChecked": 0,
+        "labelMismatches": 0,
+        "examples": [],
+        "subsetExamples": [],
+        "labelExamples": []
+      }
+    },
+    "secrets": {
+      "queries": 9,
+      "failed": 0,
+      "sharedFailures": 0,
+      "p50": 2.4,
+      "p95": 3,
+      "max": 3,
+      "correctness": {
+        "checked": 9,
+        "identical": 9,
+        "mismatches": 0,
+        "capped": 0,
+        "subsetViolations": 0,
+        "labelChecked": 0,
+        "labelMismatches": 0,
+        "examples": [],
+        "subsetExamples": [],
+        "labelExamples": []
+      }
+    },
+    "staticAnalysis": {
+      "queries": 1,
+      "checked": 1,
+      "findings": 0,
+      "skipped": 8,
+      "equalToCli": true
+    },
+    "testsFor": {
+      "queries": 9,
+      "p50": 644.3,
+      "p95": 656,
+      "max": 656,
+      "correctness": {
+        "checked": 0,
+        "mismatches": 0,
+        "note": "the extension runs this command itself"
+      }
+    }
+  },
+  "serverRssKb": 117268,
+  "scanDirKb": 412
+}

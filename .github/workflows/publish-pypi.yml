@@ -14,6 +14,7 @@ jobs:
   build-and-publish:
     needs: hostile-repository-corpus
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     environment: pypi
     permissions:
       contents: read

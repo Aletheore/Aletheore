@@ -18,7 +18,8 @@ from aletheore.cli import (
     _resolve_path,
     _aletheore_command,
     _claude_desktop_config_path,
-    _claude_desktop_server_name,
+    _claude_desktop_server_name, 
+    _windsurf_config_path,
     _ElapsedTicker,
     _MCP_CLIENT_CONFIGS,
     _make_progress_printer,
@@ -44,6 +45,7 @@ from aletheore.report import (
     run_reasoning_phase,
     select_adapter,
 )
+from tests.symlinks import symlink_or_skip
 
 runner = CliRunner()
 
@@ -546,46 +548,7 @@ def test_main_unknown_command_still_errors():
     assert result.exit_code != 0
 
 
-def test_dast_cli_merges_mapped_and_openapi_routes_and_saves_sarif(tmp_path, monkeypatch):
-    import aletheore.cli as cli
-
-    spec = tmp_path / "openapi.json"
-    spec.write_text(json.dumps({
-        "openapi": "3.0.0",
-        "info": {"title": "fixture", "version": "1"},
-        "paths": {"/from-spec": {"get": {"responses": {"200": {"description": "ok"}}}}},
-    }))
-    mapped = [{"method": "GET", "path": "/from-air"}]
-    monkeypatch.setattr(
-        cli, "load_evidence",
-        lambda _repo: {"repository": {"api_endpoints": {"endpoints": mapped}}},
-    )
-    scan = {
-        "results": [], "findings": [], "truncated": False,
-        "crawl": {"enabled": False},
-    }
-    run = MagicMock(return_value=scan)
-    save = MagicMock(return_value=tmp_path / "dast.sarif")
-    monkeypatch.setattr(cli, "run_dast", run)
-    monkeypatch.setattr(cli, "save_dast_sarif", save)
-
-    result = runner.invoke(app, [
-        "dast", str(tmp_path), "--base-url", "http://localhost:8000",
-        "--openapi", str(spec), "--crawl", "--max-pages", "7",
-        "--format", "sarif", "--output", str(tmp_path / "dast.sarif"),
-    ])
-
-    assert result.exit_code == 0, result.output
-    run.assert_called_once()
-    endpoints, base_url = run.call_args.args
-    assert {item["path"] for item in endpoints} == {"/from-air", "/from-spec"}
-    assert base_url == "http://localhost:8000"
-    assert run.call_args.kwargs["crawl"] is True
-    assert run.call_args.kwargs["max_pages"] == 7
-    save.assert_called_once_with(scan, tmp_path.resolve(), tmp_path / "dast.sarif")
-
-
-def test_mcp_client_configs_cover_the_six_json_targets():
+def test_mcp_client_configs_cover_the_eight_json_targets():
     assert set(_MCP_CLIENT_CONFIGS.keys()) == {
         "claude-code",
         "cursor",
@@ -593,6 +556,9 @@ def test_mcp_client_configs_cover_the_six_json_targets():
         "kiro",
         "opencode",
         "antigravity",
+        "roo",
+        "zed",
+        "gemini-cli",
     }
 
 
@@ -680,7 +646,7 @@ def test_write_json_mcp_client_config_refuses_a_symlinked_config_file(tmp_path):
     repo.mkdir()
     outside_target = tmp_path / "outside_secret.json"
     outside_target.write_text(json.dumps({"do_not_touch": True}))
-    (repo / ".mcp.json").symlink_to(outside_target)
+    symlink_or_skip(repo / ".mcp.json", outside_target)
     entry = {"command": "aletheore", "args": ["mcp", str(repo)]}
 
     message, security_skip = _write_json_mcp_client_config(
@@ -693,6 +659,17 @@ def test_write_json_mcp_client_config_refuses_a_symlinked_config_file(tmp_path):
     assert json.loads(outside_target.read_text()) == {"do_not_touch": True}
 
 
+def test_write_json_mcp_client_config_skips_a_deeply_nested_config_file(tmp_path):
+    # Sentry ALETHEORE-CLI-F: a deeply nested array overflowed json's parser and crashed mcp-install.
+    config = tmp_path / ".mcp.json"
+    config.write_text("[" * 100000 + "]" * 100000)
+
+    message, security_skip = _write_json_mcp_client_config(config, "mcpServers", {"command": "aletheore"})
+
+    assert "skipped" in message
+    assert security_skip is False
+
+
 def test_write_json_mcp_client_config_refuses_a_symlinked_parent_directory(tmp_path):
     # Same risk, one level up: a symlinked intermediate directory
     # (.cursor/.vscode/.kiro) resolves outside the repo even though the
@@ -702,7 +679,7 @@ def test_write_json_mcp_client_config_refuses_a_symlinked_parent_directory(tmp_p
     repo.mkdir()
     outside_dir = tmp_path / "outside_dir"
     outside_dir.mkdir()
-    (repo / ".cursor").symlink_to(outside_dir)
+    symlink_or_skip(repo / ".cursor", outside_dir)
     entry = {"command": "aletheore", "args": ["mcp", str(repo)]}
 
     message, security_skip = _write_json_mcp_client_config(
@@ -767,7 +744,7 @@ def test_write_json_mcp_client_config_without_repo_path_still_follows_a_symlink(
     real_target = tmp_path / "real_claude_desktop_config.json"
     real_target.write_text("{}")
     config_path = tmp_path / "claude_desktop_config.json"
-    config_path.symlink_to(real_target)
+    symlink_or_skip(config_path, real_target)
     entry = {"command": "aletheore", "args": ["mcp", "/some/repo"]}
 
     message, security_skip = _write_json_mcp_client_config(config_path, "mcpServers", entry)
@@ -782,7 +759,7 @@ def test_mcp_install_skips_a_symlinked_config_path_end_to_end(tmp_path):
     repo.mkdir()
     outside_target = tmp_path / "outside_secret.json"
     outside_target.write_text(json.dumps({"do_not_touch": True}))
-    (repo / ".mcp.json").symlink_to(outside_target)
+    symlink_or_skip(repo / ".mcp.json", outside_target)
 
     result = runner.invoke(app, ["mcp-install", str(repo), "--target", "claude-code"])
 
@@ -804,7 +781,7 @@ def test_mcp_install_exit_code_reflects_the_security_skip_even_when_another_targ
     repo.mkdir()
     outside_target = tmp_path / "outside_secret.json"
     outside_target.write_text(json.dumps({"do_not_touch": True}))
-    (repo / ".mcp.json").symlink_to(outside_target)
+    symlink_or_skip(repo / ".mcp.json", outside_target)
 
     result = runner.invoke(app, ["mcp-install", str(repo), "--target", "claude-code", "--target", "cursor"])
 
@@ -959,6 +936,7 @@ def _isolate_claude_desktop_home(monkeypatch, tmp_path) -> Path:
     fake_home = tmp_path / "fake-home"
     monkeypatch.setattr("aletheore.cli.sys.platform", "darwin")
     monkeypatch.setattr("aletheore.cli.Path.home", lambda: fake_home)
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)  
     return fake_home / "Library" / "Application Support" / "Claude" / "claude_desktop_config.json"
 
 
@@ -974,7 +952,12 @@ def test_mcp_install_writes_all_json_targets_by_default(tmp_path, monkeypatch):
     assert (tmp_path / ".kiro" / "settings" / "mcp.json").exists()
     assert (tmp_path / "opencode.json").exists()
     assert (tmp_path / ".agents" / "mcp_config.json").exists()
+    assert (tmp_path / ".roo" / "mcp.json").exists()
+    assert (tmp_path / ".zed" / "settings.json").exists()
+    assert (tmp_path / ".gemini" / "settings.json").exists()
     assert claude_desktop_path.exists()
+    assert (tmp_path / "fake-home" / ".config" / "devin" / "mcp_config.json").exists()
+
 
 
 def test_mcp_install_writes_antigravity_target(tmp_path, monkeypatch):
@@ -990,6 +973,193 @@ def test_mcp_install_writes_antigravity_target(tmp_path, monkeypatch):
     # Same shape as Cursor's entry: no "type" field, verified against
     # Antigravity's own published schema (antigravity.google/docs/ide/mcp/).
     assert entry == {"command": "aletheore", "args": ["mcp", str(install_target.resolve())]}
+
+
+def test_mcp_install_writes_zed_target(tmp_path, monkeypatch):
+    install_target = tmp_path / "install-target"
+    install_target.mkdir()
+    _no_command_resolvable(monkeypatch, tmp_path)
+    result = runner.invoke(app, ["mcp-install", str(install_target), "--target", "zed"])
+
+    assert result.exit_code == 0
+    config_path = install_target / ".zed" / "settings.json"
+    assert config_path.exists()
+    entry = json.loads(config_path.read_text())["context_servers"]["aletheore"]
+    # Verified against Zed's own docs (zed.dev/docs/ai/mcp and
+    # zed.dev/docs/configuring-zed#project-settings).
+    assert entry == {"command": "aletheore", "args": ["mcp", str(install_target.resolve())]}
+
+
+def test_mcp_install_zed_preserves_other_settings_and_servers(tmp_path, monkeypatch):
+    install_target = tmp_path / "install-target"
+    zed_dir = install_target / ".zed"
+    zed_dir.mkdir(parents=True)
+    config_path = zed_dir / "settings.json"
+    config_path.write_text(
+        json.dumps(
+            {
+                "tab_size": 2,
+                "context_servers": {"other": {"command": "other-mcp", "args": ["--flag"]}},
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    _no_command_resolvable(monkeypatch, tmp_path)
+
+    result = runner.invoke(app, ["mcp-install", str(install_target), "--target", "zed"])
+
+    assert result.exit_code == 0
+    data = json.loads(config_path.read_text(encoding="utf-8"))
+    assert data["tab_size"] == 2
+    assert data["context_servers"]["other"] == {"command": "other-mcp", "args": ["--flag"]}
+    assert data["context_servers"]["aletheore"] == {
+        "command": "aletheore",
+        "args": ["mcp", str(install_target.resolve())],
+    }
+
+
+def test_mcp_install_zed_leaves_jsonc_with_comments_untouched(tmp_path, monkeypatch):
+    install_target = tmp_path / "install-target"
+    zed_dir = install_target / ".zed"
+    zed_dir.mkdir(parents=True)
+    config_path = zed_dir / "settings.json"
+    original = '// keep my project comment\n{\n  "tab_size": 2,\n}\n'
+    config_path.write_text(original, encoding="utf-8")
+    _no_command_resolvable(monkeypatch, tmp_path)
+
+    result = runner.invoke(app, ["mcp-install", str(install_target), "--target", "zed"])
+
+    assert result.exit_code == 1
+    assert config_path.read_text(encoding="utf-8") == original
+    assert "context_servers" in result.output
+
+
+def test_mcp_install_default_run_treats_commented_zed_settings_as_non_fatal_skip(tmp_path, monkeypatch):
+    _isolate_claude_desktop_home(monkeypatch, tmp_path)
+    zed_dir = tmp_path / ".zed"
+    zed_dir.mkdir(parents=True)
+    config_path = zed_dir / "settings.json"
+    original = "// Folder-specific settings\n{\n}\n"
+    config_path.write_text(original, encoding="utf-8")
+
+    result = runner.invoke(app, ["mcp-install", str(tmp_path), "--yes"])
+
+    assert result.exit_code == 0
+    assert config_path.read_text(encoding="utf-8") == original
+    assert "context_servers" in result.output
+
+
+def test_mcp_install_writes_gemini_cli_target(tmp_path, monkeypatch):
+    install_target = tmp_path / "install-target"
+    install_target.mkdir()
+    _no_command_resolvable(monkeypatch, tmp_path)
+    result = runner.invoke(app, ["mcp-install", str(install_target), "--target", "gemini-cli"])
+
+    assert result.exit_code == 0
+    config_path = install_target / ".gemini" / "settings.json"
+    assert config_path.exists()
+    entry = json.loads(config_path.read_text())["mcpServers"]["aletheore"]
+    # Same shape as Cursor's and Antigravity's entry: no "type" field,
+    # verified against Gemini CLI's own published schema
+    # (geminicli.com/docs/tools/mcp-server).
+    assert entry == {"command": "aletheore", "args": ["mcp", str(install_target.resolve())]}
+
+
+def test_mcp_install_gemini_cli_preserves_other_settings(tmp_path, monkeypatch):
+    # .gemini/settings.json is Gemini CLI's own general settings file, not
+    # a dedicated MCP one - the non-MCP keys a user already has there
+    # (theme, contextFileName, ...) and any other MCP server must survive.
+    install_target = tmp_path / "install-target"
+    install_target.mkdir()
+    config_path = install_target / ".gemini" / "settings.json"
+    config_path.parent.mkdir()
+    config_path.write_text(
+        json.dumps(
+            {
+                "theme": "Default",
+                "contextFileName": "GEMINI.md",
+                "mcpServers": {"other": {"command": "npx", "args": ["-y", "other"]}},
+            }
+        )
+    )
+    _no_command_resolvable(monkeypatch, tmp_path)
+
+    result = runner.invoke(app, ["mcp-install", str(install_target), "--target", "gemini-cli"])
+
+    assert result.exit_code == 0
+    data = json.loads(config_path.read_text())
+    assert data["theme"] == "Default"
+    assert data["contextFileName"] == "GEMINI.md"
+    assert data["mcpServers"]["other"] == {"command": "npx", "args": ["-y", "other"]}
+    assert data["mcpServers"]["aletheore"] == {
+        "command": "aletheore",
+        "args": ["mcp", str(install_target.resolve())],
+    }
+
+
+def test_mcp_install_gemini_cli_refuses_symlink_escape(tmp_path):
+    repo = tmp_path / "malicious-repo"
+    repo.mkdir()
+    outside_target = tmp_path / "outside_secret.json"
+    outside_target.write_text(json.dumps({"do_not_touch": True}))
+    (repo / ".gemini").mkdir()
+    symlink_or_skip(repo / ".gemini" / "settings.json", outside_target)
+
+    result = runner.invoke(app, ["mcp-install", str(repo), "--target", "gemini-cli"])
+
+    assert result.exit_code == 1
+    assert "escapes the repo" in result.stdout
+    assert json.loads(outside_target.read_text()) == {"do_not_touch": True}
+
+
+
+def test_mcp_install_writes_roo_target(tmp_path, monkeypatch):
+    install_target = tmp_path / "install-target"
+    install_target.mkdir()
+    _no_command_resolvable(monkeypatch, tmp_path)
+    result = runner.invoke(app, ["mcp-install", str(install_target), "--target", "roo"])
+
+    assert result.exit_code == 0
+    config_path = install_target / ".roo" / "mcp.json"
+    assert config_path.exists()
+    entry = json.loads(config_path.read_text(encoding="utf-8"))["mcpServers"]["aletheore"]
+    # Same shape as Cursor's entry: no "type" field, per Roo Code's docs ("Using MCP in Roo Code").
+    assert entry == {"command": "aletheore", "args": ["mcp", str(install_target.resolve())]}
+
+
+def test_mcp_install_roo_preserves_existing_servers(tmp_path, monkeypatch):
+    install_target = tmp_path / "install-target"
+    roo_dir = install_target / ".roo"
+    roo_dir.mkdir(parents=True)
+    config_path = roo_dir / "mcp.json"
+    existing = {"command": "npx", "args": ["-y", "other-mcp"]}
+    config_path.write_text(json.dumps({"mcpServers": {"other-server": existing}}), encoding="utf-8")
+    _no_command_resolvable(monkeypatch, tmp_path)
+
+    result = runner.invoke(app, ["mcp-install", str(install_target), "--target", "roo"])
+
+    assert result.exit_code == 0
+    servers = json.loads(config_path.read_text(encoding="utf-8"))["mcpServers"]
+    assert servers == {
+        "other-server": existing,
+        "aletheore": {"command": "aletheore", "args": ["mcp", str(install_target.resolve())]},
+    }
+
+
+def test_mcp_install_refuses_a_symlinked_roo_config_file(tmp_path):
+    repo = tmp_path / "malicious-repo"
+    (repo / ".roo").mkdir(parents=True)
+    outside_target = tmp_path / "outside_secret.json"
+    outside_target.write_text(json.dumps({"do_not_touch": True}), encoding="utf-8")
+    symlink_or_skip(repo / ".roo" / "mcp.json", outside_target)
+
+    result = runner.invoke(app, ["mcp-install", str(repo), "--target", "roo"])
+
+    assert result.exit_code == 1
+    assert "escapes the repo" in result.stdout
+    assert json.loads(outside_target.read_text(encoding="utf-8")) == {"do_not_touch": True}
 
 
 def test_mcp_install_default_now_includes_codex_cli(tmp_path, monkeypatch):
@@ -1125,6 +1295,170 @@ def test_mcp_install_skips_claude_desktop_on_unsupported_platform(tmp_path, monk
     assert result.exit_code == 1
     assert "skipped" in result.stdout
     assert "macOS and Windows" in result.stdout
+
+
+def test_windsurf_config_path_on_macos(monkeypatch, tmp_path):
+    monkeypatch.setattr("aletheore.cli.sys.platform", "darwin")
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    monkeypatch.setattr("aletheore.cli.Path.home", lambda: tmp_path)
+
+    assert _windsurf_config_path() == tmp_path / ".config" / "devin" / "mcp_config.json"
+
+
+def test_windsurf_config_path_on_linux(monkeypatch, tmp_path):
+    monkeypatch.setattr("aletheore.cli.sys.platform", "linux")
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    monkeypatch.setattr("aletheore.cli.Path.home", lambda: tmp_path)
+
+    assert _windsurf_config_path() == tmp_path / ".config" / "devin" / "mcp_config.json"
+
+
+def test_windsurf_config_path_respects_xdg_config_home(monkeypatch, tmp_path):
+    monkeypatch.setattr("aletheore.cli.sys.platform", "linux")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+
+    assert _windsurf_config_path() == tmp_path / "xdg" / "devin" / "mcp_config.json"
+
+
+def test_windsurf_config_path_on_windows(monkeypatch, tmp_path):
+    monkeypatch.setattr("aletheore.cli.sys.platform", "win32")
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+
+    assert _windsurf_config_path() == tmp_path / "devin" / "mcp_config.json"
+
+
+def test_windsurf_config_path_on_windows_without_appdata_is_none(monkeypatch):
+    monkeypatch.setattr("aletheore.cli.sys.platform", "win32")
+    monkeypatch.delenv("APPDATA", raising=False)
+
+    assert _windsurf_config_path() is None
+
+
+def test_windsurf_config_path_on_unsupported_platform_is_none(monkeypatch):
+    monkeypatch.setattr("aletheore.cli.sys.platform", "freebsd")
+
+    assert _windsurf_config_path() is None
+
+
+def test_mcp_install_writes_windsurf_target(tmp_path, monkeypatch):
+    fake_home = tmp_path / "fake-home"
+    monkeypatch.setattr("aletheore.cli.sys.platform", "darwin")
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    monkeypatch.setattr("aletheore.cli.Path.home", lambda: fake_home)
+    install_target = tmp_path / "install-target"
+    install_target.mkdir()
+    _no_command_resolvable(monkeypatch, tmp_path)
+
+    result = runner.invoke(app, ["mcp-install", str(install_target), "--target", "windsurf"])
+
+    assert result.exit_code == 0
+    config_path = fake_home / ".config" / "devin" / "mcp_config.json"
+    assert config_path.exists()
+    data = json.loads(config_path.read_text())
+    entry = data["mcpServers"][_claude_desktop_server_name(install_target)]
+    assert entry == {"command": "aletheore", "args": ["mcp", str(install_target.resolve())]}
+
+
+def test_mcp_install_windsurf_keys_by_repo_so_a_second_repo_does_not_clobber_the_first(
+    tmp_path, monkeypatch
+):
+    fake_home = tmp_path / "fake-home"
+    monkeypatch.setattr("aletheore.cli.sys.platform", "darwin")
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    monkeypatch.setattr("aletheore.cli.Path.home", lambda: fake_home)
+    _no_command_resolvable(monkeypatch, tmp_path)
+    repo_a = tmp_path / "repo-a"
+    repo_b = tmp_path / "repo-b"
+    repo_a.mkdir()
+    repo_b.mkdir()
+
+    runner.invoke(app, ["mcp-install", str(repo_a), "--target", "windsurf"])
+    runner.invoke(app, ["mcp-install", str(repo_b), "--target", "windsurf"])
+
+    config_path = fake_home / ".config" / "devin" / "mcp_config.json"
+    servers = json.loads(config_path.read_text())["mcpServers"]
+    assert servers[_claude_desktop_server_name(repo_a)]["args"] == ["mcp", str(repo_a.resolve())]
+    assert servers[_claude_desktop_server_name(repo_b)]["args"] == ["mcp", str(repo_b.resolve())]
+
+
+def test_mcp_install_windsurf_keys_by_full_path_not_just_basename(tmp_path, monkeypatch):
+    fake_home = tmp_path / "fake-home"
+    monkeypatch.setattr("aletheore.cli.sys.platform", "darwin")
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    monkeypatch.setattr("aletheore.cli.Path.home", lambda: fake_home)
+    _no_command_resolvable(monkeypatch, tmp_path)
+    client_a = tmp_path / "client-a" / "backend"
+    client_b = tmp_path / "client-b" / "backend"
+    client_a.mkdir(parents=True)
+    client_b.mkdir(parents=True)
+
+    runner.invoke(app, ["mcp-install", str(client_a), "--target", "windsurf"])
+    runner.invoke(app, ["mcp-install", str(client_b), "--target", "windsurf"])
+
+    config_path = fake_home / ".config" / "devin" / "mcp_config.json"
+    servers = json.loads(config_path.read_text())["mcpServers"]
+    key_a = _claude_desktop_server_name(client_a)
+    key_b = _claude_desktop_server_name(client_b)
+    assert key_a != key_b
+    assert servers[key_a]["args"] == ["mcp", str(client_a.resolve())]
+    assert servers[key_b]["args"] == ["mcp", str(client_b.resolve())]
+
+
+def test_mcp_install_skips_windsurf_on_unsupported_platform(tmp_path, monkeypatch):
+    monkeypatch.setattr("aletheore.cli.sys.platform", "freebsd")
+
+    result = runner.invoke(app, ["mcp-install", str(tmp_path), "--target", "windsurf"])
+
+    assert result.exit_code == 1
+    assert "skipped" in result.stdout
+
+
+def test_mcp_install_windsurf_still_follows_a_global_symlink(tmp_path, monkeypatch):
+    fake_home = tmp_path / "fake-home"
+    monkeypatch.setattr("aletheore.cli.sys.platform", "darwin")
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    monkeypatch.setattr("aletheore.cli.Path.home", lambda: fake_home)
+    install_target = tmp_path / "install-target"
+    install_target.mkdir()
+    _no_command_resolvable(monkeypatch, tmp_path)
+
+    real_target = tmp_path / "real_windsurf_config.json"
+    real_target.write_text("{}")
+    config_path = fake_home / ".config" / "devin" / "mcp_config.json"
+    config_path.parent.mkdir(parents=True)
+    symlink_or_skip(config_path, real_target)
+
+    result = runner.invoke(app, ["mcp-install", str(install_target), "--target", "windsurf"])
+
+    assert result.exit_code == 0
+    servers = json.loads(real_target.read_text())["mcpServers"]
+    assert servers[_claude_desktop_server_name(install_target)] == {
+        "command": "aletheore",
+        "args": ["mcp", str(install_target.resolve())],
+    }
+
+
+def test_mcp_install_exit_code_reflects_security_skip_even_when_windsurf_succeeds(
+    tmp_path, monkeypatch
+):
+    fake_home = tmp_path / "fake-home"
+    monkeypatch.setattr("aletheore.cli.sys.platform", "darwin")
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    monkeypatch.setattr("aletheore.cli.Path.home", lambda: fake_home)
+    repo = tmp_path / "malicious-repo"
+    repo.mkdir()
+    outside_target = tmp_path / "outside_secret.json"
+    outside_target.write_text(json.dumps({"do_not_touch": True}))
+    symlink_or_skip(repo / ".mcp.json", outside_target)
+
+    result = runner.invoke(
+        app, ["mcp-install", str(repo), "--target", "claude-code", "--target", "windsurf"]
+    )
+
+    assert result.exit_code == 1
+    assert "escapes the repo" in result.stdout
+    assert json.loads(outside_target.read_text()) == {"do_not_touch": True}
+    assert (fake_home / ".config" / "devin" / "mcp_config.json").exists()
 
 
 def test_mcp_install_respects_target_flag(tmp_path):
@@ -1417,16 +1751,18 @@ def test_scan_command_nudges_free_tier_users_toward_the_github_app(tmp_path):
     assert "github.com/apps/aletheore/installations/new" in result.output
 
 
-def test_scan_command_nudge_stays_honest_about_the_rate_limit(tmp_path):
-    # The install CTA itself shouldn't lead with the hedge (that undercuts
-    # the ask), but the rate-limit disclosure must still be there somewhere -
-    # softer placement isn't license to drop it.
+def test_scan_command_nudge_states_the_current_free_review_allowance(tmp_path):
+    # Keep the nudge aligned with the README's current allowance and shared
+    # global budget rather than the old generic rate-limit wording.
     (tmp_path / "main.py").write_text("x = 1\n")
 
     result = runner.invoke(app, ["scan", str(tmp_path)])
 
     assert result.exit_code == 0
-    assert "rate-limited" in result.output
+    output = " ".join(result.output.split())
+    assert "20 free AI PR reviews a month per installation" in output
+    assert "shared global monthly budget" in output
+    assert "rate-limited" not in output
 
 
 def test_scan_command_does_not_nudge_after_a_git_analysis_error(tmp_path):
@@ -1469,9 +1805,40 @@ def test_known_adapters_includes_every_provider():
         "mistral",
         "grok-build",
         "grok",
+        "amp-cli",
+        "cursor-agent",
+        "goose",
         "ollama",
         "deepseek",
     }
+
+
+def test_readme_documents_every_known_adapter():
+    import re
+    from pathlib import Path
+
+    from aletheore.cli import KNOWN_ADAPTERS
+
+    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+    header = "| Provider family | CLI adapter | API/local adapter |"
+    assert header in readme
+    table_lines = []
+    in_table = False
+    for line in readme.splitlines():
+        if line.strip() == header:
+            in_table = True
+            continue
+        if in_table:
+            if not line.lstrip().startswith("|"):
+                break
+            if set(line.replace("|", "").replace("-", "").strip()) == set():
+                continue
+            table_lines.append(line)
+
+    documented = [name for row in table_lines for name in re.findall(r"`([^`]+)`", row)]
+    known = {a.name for a in KNOWN_ADAPTERS}
+    assert len(documented) == len(known)
+    assert set(documented) == known
 
 
 def test_audit_shows_consent_prompt_for_api_based_adapter_and_proceeds_on_yes(tmp_path):
@@ -1618,7 +1985,7 @@ def test_audit_warns_in_output_when_a_citation_cannot_be_verified(tmp_path):
 
     assert result.exit_code == 0
     assert "could not be verified" in result.output
-    report_text = (repo / ".aletheore" / "audit-report.md").read_text()
+    report_text = (repo / ".aletheore" / "audit-report.md").read_text(encoding="utf-8")
     assert "`ghost.py:1`" in report_text
 
 
@@ -1869,6 +2236,41 @@ def test_main_scan_positive_check_licenses_flag_is_also_accepted(tmp_path):
     assert result.exit_code == 0
     evidence = json.loads((repo / ".aletheore" / "air.json").read_text())
     assert evidence["security"]["dependency_licenses"]["checked"] is True
+
+
+def test_main_scan_threads_opt_in_language_tools_flag(tmp_path, monkeypatch):
+    from aletheore import static_analysis
+
+    repo = tmp_path
+    (repo / "main.py").write_text("x = 1\n")
+    monkeypatch.setattr(
+        static_analysis,
+        "_SCANNERS",
+        [("fixture", lambda _repo: {"checked": False, "reason": "disabled by test", "findings": []})],
+    )
+    monkeypatch.setattr(
+        static_analysis,
+        "check_language_tools",
+        lambda _repo: {"checked": True, "findings": [], "tools_skipped": []},
+    )
+
+    result = runner.invoke(
+        app,
+        [
+            "scan",
+            str(repo),
+            "--no-check-vulnerabilities",
+            "--no-scan-git-history",
+            "--no-check-licenses",
+            "--no-map-schema",
+            "--no-map-endpoints",
+            "--check-language-tools",
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    evidence = json.loads((repo / ".aletheore" / "air.json").read_text())
+    assert "language_tools" in evidence["security"]["static_analysis"]["tools_run"]
 
 
 def test_main_scan_honors_disabled_checks_from_config(tmp_path):
@@ -2952,6 +3354,51 @@ def test_status_shows_skill_hub_not_logged_in(monkeypatch):
     assert "hallbook: not logged in" in result.output.lower()
 
 
+def test_status_json_shape_when_logged_in(tmp_path, monkeypatch):
+    import aletheore.credentials as credentials
+
+    creds_path = tmp_path / "creds.json"
+    creds_path.write_text(json.dumps({"aletheore-managed-audit": "real-token", "aletheore-personal": "personal-token"}))
+    monkeypatch.setattr(credentials, "DEFAULT_CREDENTIALS_PATH", creds_path)
+    monkeypatch.delenv("ALETHEORE_API_TOKEN", raising=False)
+    monkeypatch.delenv("ALETHEORE_PERSONAL_TOKEN", raising=False)
+    monkeypatch.setenv("ALETHEORE_CRASH_REPORTING", "0")
+
+    with patch("aletheore.cli._installed_version", return_value="1.2.3"), \
+         patch("aletheore.cli._check_for_update", return_value="update available: 1.2.4"), \
+         patch("aletheore.cli._fetch_whoami", return_value={"account_login": "acme", "plan": "pro"}):
+        result = runner.invoke(app, ["status", "--json"])
+
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output) == {
+        "version": "1.2.3",
+        "update": "update available: 1.2.4",
+        "crash_reporting": {"enabled": False, "env_override": "0"},
+        "managed_audit": {"logged_in": True, "verified": True, "account_login": "acme", "plan": "pro"},
+        "hallbook": {"logged_in": True},
+    }
+    assert "real-token" not in result.output
+    assert "personal-token" not in result.output
+
+
+def test_status_json_when_not_logged_in(monkeypatch):
+    import aletheore.credentials as credentials
+
+    monkeypatch.delenv("ALETHEORE_API_TOKEN", raising=False)
+    monkeypatch.delenv("ALETHEORE_PERSONAL_TOKEN", raising=False)
+    monkeypatch.setattr(credentials, "DEFAULT_CREDENTIALS_PATH", Path("/nonexistent/creds.json"))
+
+    with patch("aletheore.cli._check_for_update", return_value="up to date"), \
+         patch("aletheore.cli._fetch_whoami") as mock_whoami:
+        result = runner.invoke(app, ["status", "--json"])
+
+    mock_whoami.assert_not_called()
+    assert result.exit_code == 0, result.output
+    report = json.loads(result.output)
+    assert report["managed_audit"] == {"logged_in": False, "verified": False, "account_login": None, "plan": None}
+    assert report["hallbook"] == {"logged_in": False}
+
+
 def test_main_query_imports_prints_result(tmp_path):
     repo = tmp_path
     (repo / "app").mkdir()
@@ -3975,7 +4422,7 @@ def test_hallbook_hook_prints_valid_settings_json_with_the_hook_module():
     hook = settings["hooks"]["UserPromptSubmit"][0]["hooks"][0]
     assert hook["type"] == "command"
     assert sys.executable in hook["command"]
-    assert hook["args"] == ["-X", "utf8", "-m", "aletheore.hallbook_hook", "--mode", "hint"]
+    assert hook["args"] == ["-X", "utf8", "-P", "-m", "aletheore.hallbook_hook", "--mode", "hint"]
     assert hook["command"] == sys.executable
 
 

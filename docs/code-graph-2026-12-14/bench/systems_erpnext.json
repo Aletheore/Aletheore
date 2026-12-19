@@ -1,0 +1,54 @@
+{
+ "repo": "/private/tmp/claude-501/s/193838886750/scratchpad/cg/erpnext",
+ "reps": 5,
+ "before": {
+  "cold": {
+   "init_ms": 809.24,
+   "first_call_ms": 111.27,
+   "second_call_ms": 24.18
+  },
+  "warm_ms_median": {
+   "aletheore_calls": 100.76,
+   "aletheore_imported_by": 1.65,
+   "aletheore_hotspots": 5.79,
+   "aletheore_dead_code": 21.45
+  },
+  "warm_ms_p90": {
+   "aletheore_calls": 172.21,
+   "aletheore_imported_by": 1.67,
+   "aletheore_hotspots": 5.86,
+   "aletheore_dead_code": 21.46
+  },
+  "response_bytes_median": {
+   "aletheore_calls": 1360,
+   "aletheore_imported_by": 466,
+   "aletheore_hotspots": 5799,
+   "aletheore_dead_code": 15305
+  }
+ },
+ "after": {
+  "cold": {
+   "init_ms": 812.7,
+   "first_call_ms": 610.52,
+   "second_call_ms": 24.61
+  },
+  "warm_ms_median": {
+   "aletheore_calls": 3.86,
+   "aletheore_imported_by": 1.59,
+   "aletheore_hotspots": 5.66,
+   "aletheore_dead_code": 21.18
+  },
+  "warm_ms_p90": {
+   "aletheore_calls": 8.06,
+   "aletheore_imported_by": 1.68,
+   "aletheore_hotspots": 5.72,
+   "aletheore_dead_code": 21.41
+  },
+  "response_bytes_median": {
+   "aletheore_calls": 1360,
+   "aletheore_imported_by": 466,
+   "aletheore_hotspots": 5799,
+   "aletheore_dead_code": 15305
+  }
+ }
+}
