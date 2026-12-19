@@ -20,9 +20,7 @@ Both runs scanned 2,740 Java files and parsed approximately 100% of their lines.
 
 The benchmark has 2,740 labeled cases: 1,415 vulnerable and 1,325 safe. For an alert to be scored, the result had to target a named benchmark case, be categorized as security, and carry a CWE that exactly matched that case's expected CWE. Findings that failed any of those checks were left unscored. The baseline and revised results were:
 
-| Metric | Count |
-| --- | ---: |
-| Measurement | Baseline | Revised |
+| Metric | Baseline | Revised |
 | --- | ---: | ---: |
 | Comparable findings | 173 | 61 |
 | Vulnerable-case matches | 94 | 52 |
@@ -87,16 +85,16 @@ and F1 for the CWEs declared by security rules in a supplied catalog. Rerun the
 historical JSON with the current catalog to produce those additional metrics;
 they are not inferred retroactively here.
 
-## Full catalog scan — PR #1942 head `03e60ce0`
+## Full catalog scan — rule catalog at `01335a6f`
 
-The current PR catalog was rescanned against the same pinned benchmark. The
-catalog contained 418 rules (catalog SHA-256
-`f696aa6c744d2b52658d229e063b31e37ccfd684e5bb40bb19ecb48bff66e8df`); Semgrep
+The catalog at commit `01335a6f` was scanned against the same pinned benchmark.
+It contained 418 rules (catalog SHA-256
+`9f3fcd048a0f36a618d3214863ce57e47bc5d4417bb0ab8532b9fae450ae3085`); Semgrep
 was 1.177.0. The scan covered 2,740 tracked Java files, ran 75 applicable
-rules (39 Java-specific and 36 multi-language), produced 1,877 findings, and
+rules (39 Java-specific and 36 multi-language), produced 2,086 findings, and
 parsed approximately 100% of lines. Semgrep reported zero errors, ordinary
 rule timeouts, and taint fixpoint timeouts. Scan JSON SHA-256:
-`0e5149deff9c28e7e8ee39ed8ed5811165aae8685a77513ba753467bf5cd6364`.
+`755c770480db525655301e3e86fe4fbb5bc91267a2075cb7e719fd0d9d5ed48b`.
 
 Case-level scoring treats a benchmark case as detected when at least one
 security finding has the exact expected CWE. It evaluates 2,614 cases across
@@ -105,29 +103,68 @@ the 10 CWEs that intersect both the benchmark labels and the security catalog;
 
 | Case-level outcome | Count |
 | --- | ---: |
-| True positives | 153 |
-| False positives | 95 |
-| False negatives | 1,179 |
-| True negatives | 1,187 |
+| True positives | 282 |
+| False positives | 175 |
+| False negatives | 1,050 |
+| True negatives | 1,107 |
 | Precision | 61.7% |
-| Recall | 11.5% |
-| Specificity | 92.6% |
-| F1 | 19.4% |
+| Recall | 21.2% |
+| Specificity | 86.3% |
+| F1 | 31.5% |
 
 | CWE family | TP | FP | FN | TN |
 | --- | ---: | ---: | ---: | ---: |
-| CWE-78 command injection | 46 | 49 | 80 | 76 |
-| CWE-89 SQL injection | 19 | 9 | 253 | 223 |
 | CWE-22 path traversal | 0 | 0 | 133 | 135 |
+| CWE-78 command injection | 46 | 49 | 80 | 76 |
 | CWE-79 XSS | 17 | 6 | 229 | 203 |
+| CWE-89 SQL injection | 148 | 89 | 124 | 143 |
 | CWE-90 LDAP injection | 4 | 4 | 23 | 28 |
+| CWE-327 weak crypto | 0 | 27 | 130 | 89 |
+| CWE-328 weak hash | 28 | 0 | 101 | 107 |
+| CWE-330 randomness | 0 | 0 | 218 | 275 |
+| CWE-614 cookie flags | 36 | 0 | 0 | 31 |
+| CWE-643 XPath injection | 3 | 0 | 12 | 20 |
 
 The low recall is material: these taint rules are a bounded set of source/sink
 models, not broad detection of every planted flow. The result is development
 evidence from a corpus already inspected during rule work. It must not be used
-as held-out precision or to promote a rule; it identifies SQL injection, path
-traversal, XSS, and command injection as immediate coverage and model-quality
-follow-ups.
+as held-out precision or to promote a rule; it identifies path traversal, XSS, and command injection as immediate
+coverage and model-quality follow-ups. The full-catalog run predates the Java
+servlet path-traversal additions below; compare its CWE-22 row with the focused
+profile rather than treating it as current coverage.
+
+## Focused Java taint follow-ups — PR #1942 head `c858d6cd`
+
+After the full-catalog run, fixture-backed Java source/sink models were added
+for servlet and JDBC APIs. Semgrep 1.177.0 scanned the same 2,740 Java files
+with each focused rule file; both profiles parsed approximately 100% of lines
+and reported zero scan errors and zero taint fixpoint timeouts.
+
+| Focused rule | Findings | Eligible labeled cases | TP | FP | FN | TN | Precision | Recall |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| SQL injection (CWE-89) | 237 | 504 | 148 | 89 | 124 | 143 | 62.4% | 54.4% |
+| Path traversal (CWE-22) | 71 | 268 | 39 | 32 | 94 | 103 | 54.9% | 29.3% |
+
+The SQL rule covers `getHeaders`, parameter maps/arrays, overloaded JDBC
+`prepareStatement`/`prepareCall`, and typed Spring `JdbcTemplate` query,
+batch, update, and execute sinks. Safe bound-value controls stay quiet; a
+regression control keeps untyped `MessageDigest.update` out of the SQL sink.
+The rule deliberately avoids a global SQL escaping sanitizer because safety
+depends on driver, dialect, encoding, and SQL value context; it models dynamic
+SQL text at sinks and excludes literal templates with separately bound values.
+
+The path rule adds servlet cookie, parameter map/array, and query-string
+sources; fully qualified and overloaded `FileInputStream`, `FileOutputStream`,
+`FileReader`, `FileWriter`, and `RandomAccessFile` sinks; and matching fixture
+controls. It does not treat `normalize()` or `canonicalize()` alone as a
+sanitizer because the path still needs a root-containment check.
+
+Rule-file SHA-256 values: SQL `6fa996cd1eb04fc003a378c24e183d983f95f5f2c15c1e4728f989509dcbe6c3`,
+path `3243dd2faff3f898f7ba80b0f39cf27ee1d09119db9d4f0e8ff9009dfa359428`.
+Scan JSON SHA-256 values: SQL `de062304a0f71da7075d2fc0548ccfdee63fdd6871559dd33657f66b28494b08`,
+path `15e536bc76b12f79d508909ea59608fa685a84acb3eb5d30be55b355f8ad4ff4`.
+These focused runs are development evidence on the already inspected planted
+corpus, are not held out, and do not promote the rules out of INFO hint status.
 
 ## Limits
 

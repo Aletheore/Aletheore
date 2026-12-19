@@ -69,7 +69,7 @@ and held-out precision measurement also remain follow-up work.
 | Lockfile formats | `dependency_lockfile_scanner.py` handles `Pipfile.lock`, `pubspec.lock`, `mix.lock` and `Podfile.lock`. Maven `pom.xml` is handled as a dependency manifest by the advisory scanner, not a lockfile. | Retain format-specific regression tests and state this distinction in SCA coverage summaries. |
 | Lock-order aliases | The current scanner resolves local variable aliases and direct helper-parameter mappings, including unambiguous cross-file helpers. Tests cover reversed identities and safe identical orders. | Chained helper summaries and alias resolution across control-flow branches are intentionally not inferred; keep those limits explicit and add cases before extending the analysis. |
 | SQL index dialects | Existing positive fixtures cover PostgreSQL, SQL Server, SQLite, and MySQL inline indexes. Added a parametrized negative-index case for PostgreSQL `USING btree`, SQL Server `NONCLUSTERED`/bracketed identifiers, SQLite, and MariaDB's MySQL-compatible inline `KEY` syntax. The scanner is a bounded SQL-pattern hint, not a database planner. | Run `test_schema_index_scanner.py`; retain explicit supported syntax and add other dialect-specific index forms only with fixtures. |
-| SQL injection parameter binding | All 13 supported source languages have SQL injection fixtures with unsafe flows and safe parameterized query controls. Expanded Go database/sql coverage for `QueryContext`, `ExecContext`, `QueryRowContext`, and `PrepareContext`. The new `ExecContext` control exposed that a broad taint sanitizer could suppress dynamic SQL; Go sinks now target these APIs while excluding calls with literal SQL strings. Unsafe context API fixtures fire and parameterized controls stay quiet. The focused SQL rule scan on pinned Django and Gin snapshots returned zero findings, errors, and fixpoint timeouts after this change. | Continue adding framework-specific sources, sinks, and safe controls per language before upgrading SQL findings above review-hint confidence; these two scans don't prove recall. |
+| SQL injection parameter binding | All 13 supported source languages have unsafe-flow and safe parameter-binding fixtures. Java now covers servlet header and parameter map/array sources, JDBC `prepareCall` and multi-argument `prepareStatement`, plus typed Spring `JdbcTemplate` query/batch/update/execute APIs. Literal SQL templates with separately bound values remain safe controls; untyped `MessageDigest.update` is explicitly tested as a non-sink. A focused pinned OWASP Java rule profile found 148 TP, 89 FP, 124 FN and 143 TN across 504 CWE-89 cases (54.4% recall); findings remain INFO hints. No global SQL escaping sanitizer is modeled because safety depends on driver, dialect, encoding, and value context. | Continue improving source/sink coverage and branch-sensitive precision in all supported languages; do not promote from this development corpus. |
 | GitHub App integration | `semantic_checks.py` is deterministic/pure analysis and is covered by direct tests. `jobs.py` includes `test_sweep_end_to_end_against_real_postgres_redis_and_a_live_http_target`, which exercises Postgres persistence, Redis-backed RQ scheduling/serialization, and a loopback HTTP endpoint. A current run of `test_jobs.py` and `test_semantic_checks.py` had 488 passed, 25 skipped, and two environment-blocked failures; both failures passed when rerun with network/service access. The exact Postgres/Redis end-to-end test also passed independently. | Retain the service-backed job test and run it in CI with the isolated compose stack. Document which optional integrations account for the skips; don't label pure semantic checks as database integration. |
 
 ## External evaluation limits
@@ -77,10 +77,13 @@ and held-out precision measurement also remain follow-up work.
 `benchmarks/deterministic-sast-corpora/` records a pinned OWASP Java Benchmark
 run and one CWE-Bench Java vulnerable/fixed path-traversal pair. The historical
 409-rule OWASP snapshot reports 59.7% unique-pair agreement on 211
-CWE-comparable findings. A full scan of the 418-rule PR head reports 61.7%
-case-level precision but only 11.5% recall over 2,614 eligible labeled cases;
-it is a planted corpus, was used during development, and does not meet the
-backlog's requirement for a manually reviewed public-repository sample. A
+CWE-comparable findings. A full 418-rule scan at `01335a6f` reports 61.7%
+case-level precision and 21.2% recall over 2,614 eligible labeled cases; it
+predates the latest Java path-traversal expansion. Focused profiles at head
+`c858d6cd` report 54.4% SQL-injection recall and 29.3% path-traversal recall,
+with precision 62.4% and 54.9% respectively. These scans use a planted corpus
+already inspected during development and do not satisfy the backlog's
+requirement for held-out/manual public-repository precision. A
 targeted Python scan produced zero findings and therefore cannot estimate
 precision. `PUBLIC_REPOSITORY_REVIEW_2026-12-19.md` now records a deterministic
 manual triage of 50 observed public-repository hits: 14 confirmed dependency
