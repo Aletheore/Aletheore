@@ -323,6 +323,28 @@ def test_cross_file_helper_with_same_lock_identity_order_stays_quiet(tmp_path):
     ("extension", "helper_source", "caller_source"),
     [
         (
+            ".py",
+            "def acquire_pair(first, second):\n"
+            "    with first:\n"
+            "        with second:\n"
+            "            work()\n",
+            "from lock_helpers import acquire_pair\n"
+            "def forward(): acquire_pair(lock_a, lock_b)\n"
+            "def reverse(): acquire_pair(lock_b, lock_a)\n",
+        ),
+        (
+            ".js",
+            "function acquirePair(first, second) { first.acquire(); second.acquire(); work(); second.release(); first.release(); }\n",
+            "function forward() { acquirePair(lock_a, lock_b); }\n"
+            "function reverse() { acquirePair(lock_b, lock_a); }\n",
+        ),
+        (
+            ".ts",
+            "function acquirePair(first: Mutex, second: Mutex) { first.acquire(); second.acquire(); work(); second.release(); first.release(); }\n",
+            "function forward() { acquirePair(lock_a, lock_b); }\n"
+            "function reverse() { acquirePair(lock_b, lock_a); }\n",
+        ),
+        (
             ".go",
             "package sample\n"
             "import \"sync\"\n"
@@ -332,14 +354,58 @@ def test_cross_file_helper_with_same_lock_identity_order_stays_quiet(tmp_path):
             "func reverse() { acquirePair(lock_b, lock_a) }\n",
         ),
         (
+            ".rs",
+            "fn acquire_pair(first: &Mutex, second: &Mutex) { let _a = first.lock().unwrap(); let _b = second.lock().unwrap(); work(); }\n",
+            "fn forward() { acquire_pair(&lock_a, &lock_b); }\n"
+            "fn reverse() { acquire_pair(&lock_b, &lock_a); }\n",
+        ),
+        (
             ".c",
             "void acquirePair(pthread_mutex_t *first, pthread_mutex_t *second) { pthread_mutex_lock(first); pthread_mutex_lock(second); work(); pthread_mutex_unlock(second); pthread_mutex_unlock(first); }\n",
             "void forward() { acquirePair(&lock_a, &lock_b); }\n"
             "void reverse() { acquirePair(&lock_b, &lock_a); }\n",
         ),
+        (
+            ".cpp",
+            "void acquirePair(Mutex& first, Mutex& second) { first.lock(); second.lock(); work(); second.unlock(); first.unlock(); }\n",
+            "void forward() { acquirePair(lock_a, lock_b); }\n"
+            "void reverse() { acquirePair(lock_b, lock_a); }\n",
+        ),
+        (
+            ".java",
+            "package sample; class LockHelpers { static void acquirePair(Object first, Object second) { synchronized (first) { synchronized (second) { work(); } } } }\n",
+            "package sample; import static sample.LockHelpers.acquirePair; class Callers { void forward() { acquirePair(lock_a, lock_b); } void reverse() { acquirePair(lock_b, lock_a); } }\n",
+        ),
+        (
+            ".kt",
+            "package sample\nfun acquirePair(first: Any, second: Any) { synchronized(first) { synchronized(second) { work() } } }\n",
+            "package sample\nimport sample.acquirePair\nfun forward() { acquirePair(lock_a, lock_b) }\nfun reverse() { acquirePair(lock_b, lock_a) }\n",
+        ),
+        (
+            ".cs",
+            "namespace Sample { public static class LockHelpers { public static void AcquirePair(object first, object second) { lock (first) { lock (second) { Work(); } } } } }\n",
+            "using static Sample.LockHelpers; namespace Sample { class Callers { void Forward() { AcquirePair(lock_a, lock_b); } void Reverse() { AcquirePair(lock_b, lock_a); } } }\n",
+        ),
+        (
+            ".php",
+            "<?php function acquirePair($first, $second) { flock($first, LOCK_EX); flock($second, LOCK_EX); work(); flock($second, LOCK_UN); flock($first, LOCK_UN); }\n",
+            "<?php function forward() { acquirePair($lock_a, $lock_b); } function reverse() { acquirePair($lock_b, $lock_a); }\n",
+        ),
+        (
+            ".rb",
+            "def acquire_pair(first, second); first.synchronize { second.synchronize { work() } }; end\n",
+            "def forward; acquire_pair(lock_a, lock_b); end\n"
+            "def reverse; acquire_pair(lock_b, lock_a); end\n",
+        ),
+        (
+            ".swift",
+            "func acquirePair(_ first: Lock, _ second: Lock) { first.lock(); second.lock(); work(); second.unlock(); first.unlock() }\n",
+            "func forward() { acquirePair(lock_a, lock_b) }\n"
+            "func reverse() { acquirePair(lock_b, lock_a) }\n",
+        ),
     ],
 )
-def test_instantiates_cross_file_helpers_in_go_and_c(tmp_path, extension, helper_source, caller_source):
+def test_instantiates_cross_file_helpers_in_supported_languages(tmp_path, extension, helper_source, caller_source):
     (tmp_path / f"lock_helpers{extension}").write_text(helper_source)
     (tmp_path / f"callers{extension}").write_text(caller_source)
 
