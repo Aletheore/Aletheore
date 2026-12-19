@@ -75,6 +75,9 @@ def export_html(repo_path: Path, out: Path, *, include_source: bool = True) -> P
 
     grab("/api/findings")
     grab("/api/endpoints")
+    # The unified navigation pages use the same summary/history feeds as the classic dashboard.
+    grab("/api/evidence")
+    grab("/api/history")
     budget = SOURCE_BUDGET if include_source else 0
     for node in _hottest_first(first["nodes"]):
         for direction in ("breaks", "depends_on"):
