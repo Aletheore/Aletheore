@@ -177,9 +177,52 @@ on disk, so only the deterministic measures are re-measured here. The pack-recal
 already 0.84 with half its functions missing, because a large pack contains many of the right words), which is the main reason
 to distrust it as a stand-in for judged answers.
 
-What is still weak: jq's builtins are written in jq's own language (`src/builtin.jq`), which is not indexed (8% of its gold
+What was still weak after those three changes: jq's builtins are written in jq's own language (`src/builtin.jq`), which is not indexed (8% of its gold
 pointers); a call that happens to throw (`throw_format_error(...)`) is not recognised as an exit; and half of the gold functions
 are still outside the top 8 for C++ (47% inside).
+
+### Round 2: all twelve sets, after the C and C++ fixes (judged blind, one pass, 298 questions, 20 December 2026)
+
+The same small model, the new packs (grammar and macro handling for C and C++, switch cases, richer branch actions, stemmed
+retrieval, throwing helpers as exits), the verify pass on every answer, and the earlier evidence-only answers as the baseline.
+Three systems judged together by twelve judge agents (one per set), so the columns compare within this pass only; this pass was
+stricter again about wrong claims (the same kind of facts answers now count 40% wrong, against 23% and 32% in the earlier passes).
+
+| System | coverage | wrong claims per answer | answers with a wrong claim | useful (0-5) |
+|---|---|---|---|---|
+| evidence only | 0.120 | 0.23 | 17% | 0.93 |
+| evidence + facts | **0.466** | 0.59 | 40% | 2.69 |
+| evidence + facts + verify pass | 0.450 | **0.34** | **26%** | 2.64 |
+
+By kind (coverage, facts / facts+verify): behavior 0.45 / 0.44, data 0.47 / 0.46, route 0.53 / 0.51, impact 0.53 / 0.53,
+navigation 0.42 / 0.39, cross 0.29 / 0.29.
+
+By set (coverage: evidence, facts, facts+verify; share of answers with a wrong claim for facts and facts+verify):
+
+| Set | evidence | facts | +verify | wrong: facts | wrong: +verify |
+|---|---|---|---|---|---|
+| Go (gin) | 0.05 | 0.60 | 0.54 | 46% | 36% |
+| Spring | 0.53 | 0.65 | 0.63 | 33% | 22% |
+| Kotlin | 0.13 | 0.59 | 0.59 | 30% | 22% |
+| FastAPI | 0.35 | 0.55 | 0.55 | 44% | 28% |
+| Rust | 0.12 | 0.55 | 0.52 | 39% | 22% |
+| PHP | 0.15 | 0.53 | 0.51 | 27% | 12% |
+| Ruby | 0.11 | 0.48 | 0.48 | 22% | 13% |
+| C# | 0.04 | 0.47 | 0.47 | 26% | 10% |
+| Express and React | 0.12 | 0.38 | 0.37 | 50% | 25% |
+| Swift | 0.05 | 0.42 | 0.39 | 30% | 17% |
+| C++ (fmt) | 0.04 | 0.36 | 0.35 | 61% | 45% |
+| C (jq) | 0.02 | 0.21 | 0.19 | 56% | 44% |
+
+C went from 0.13 to 0.21 and C++ from 0.19 to 0.36 (the earlier numbers were from the earlier pass and different judges, so the
+comparison is indicative, not exact). Against the plan's gate, per language: (a) beating the evidence answers by 0.15: met in
+eleven of twelve sets (Spring misses: +0.11, its evidence arm is already strong at 0.53); C is met by a margin of 0.19 and C++ by
+0.31. (b) behavior at least 0.55: missed (0.45); data at least 0.50: missed (0.47). (c) at most 10% of answers with a false
+claim: met only by C# with the verify pass (10%), missed everywhere else (12% to 61%). The earlier 10% target looks out of reach
+for a 30B-class model on these questions: the verify pass gets 26% overall.
+
+C and C++ are still the weakest: C 0.21 and C++ 0.36 against 0.47 to 0.60 for most of the others, and they have the most false
+claims (more than 40% even after verifying).
 
 ### Pack recall (model-free, this implementation)
 
