@@ -52,8 +52,10 @@ demote module-unreachable matches, so those results remain review hints.
 The taint rules remain hints until sanitization and precision are validated
 per framework. Parameterized SQL APIs are modeled as safe sinks/controls,
 while arbitrary user-defined validators are intentionally not trusted as
-sanitizers. Route reachability, explicit framework sanitizer models, and
-held-out precision measurement remain follow-up work.
+sanitizers. Findings whose sink line is inside a uniquely resolved mapped
+handler now carry route context metadata. This does not prove branch-level
+execution or helper-call reachability; explicit framework sanitizer models
+and held-out precision measurement also remain follow-up work.
 
 | Finding | Branch evidence | Remaining work |
 | --- | --- | --- |
@@ -400,3 +402,13 @@ main entry-point module remains unchanged. This reuses the repository's
 import-graph and recognized-entry-point evidence; it does not prove
 function-level route-to-sink reachability. The integration test also validates
 the complete resulting AIR document against the deep schema.
+
+### Mapped route handler context
+
+Static findings whose line falls inside a uniquely resolved named endpoint
+handler now carry route context, including handlers imported through the
+module graph. The resolver fails closed on ambiguous handlers and incomplete
+import closures. This supports triage but does not imply branch execution or
+infer helper calls. Validation used real Express endpoint extraction and the
+current JavaScript import graph; static-analysis orchestrator and AIR schema
+tests: 39 passed, Ruff clean. General helper-call reachability remains open.

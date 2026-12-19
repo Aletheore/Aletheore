@@ -1,4 +1,5 @@
 import hashlib
+import re
 from pathlib import Path
 
 from aletheore.network_audit import ContextPropagatingThreadPoolExecutor
@@ -249,6 +250,137 @@ def downrank_findings_in_unreachable_modules(static_analysis: dict, dead_code: d
             tier: sum(_finding_tier(finding) == tier for finding in findings if isinstance(finding, dict))
             for tier in ("HIGH", "MEDIUM", "INFO")
         }
+
+
+_ROUTE_HANDLER_NAME = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*\Z")
+_NON_NAMED_ROUTE_HANDLERS = {"unknown", "include(...)", "resources(...)"}
+
+
+def annotate_route_reachable_findings(
+    static_analysis: dict,
+    modules: list[dict],
+    endpoints: list[dict],
+) -> None:
+    """Attach route evidence only when a finding is inside a mapped handler.
+
+    Module imports are useful for resolving a named handler imported by a
+    route file, but they do not prove that arbitrary functions in those
+    modules are called. Therefore a finding is annotated only when its line
+    falls inside the uniquely resolved handler's extracted function range.
+    Unresolved, inline, ambiguous, and helper-function cases remain unknown.
+    """
+    findings = static_analysis.get("findings")
+    if not isinstance(findings, list) or not findings or not modules or not endpoints:
+        return
+
+    modules_by_path = {
+        module.get("path"): module
+        for module in modules
+        if isinstance(module, dict) and isinstance(module.get("path"), str)
+    }
+    if not modules_by_path:
+        return
+
+    route_files = {path for path in modules_by_path}
+    reachability_cache: dict[str, set[str]] = {}
+
+    def imported_closure(start_path: str) -> set[str]:
+        cached = reachability_cache.get(start_path)
+        if cached is not None:
+            return cached
+        seen: set[str] = set()
+        pending = [start_path]
+        while pending and len(seen) < 20_000:
+            current = pending.pop()
+            if current in seen:
+                continue
+            seen.add(current)
+            module = modules_by_path.get(current)
+            if not isinstance(module, dict):
+                continue
+            imports = module.get("imports", [])
+            if isinstance(imports, list):
+                pending.extend(
+                    imported for imported in imports
+                    if isinstance(imported, str) and imported in route_files and imported not in seen
+                )
+        # Do not resolve handlers from a truncated closure: a duplicate
+        # function name beyond the cap could otherwise look unique.
+        complete = not pending
+        result = seen if complete else set()
+        reachability_cache[start_path] = result
+        return result
+
+    handler_ranges: dict[str, list[tuple[int, int, dict]]] = {}
+    for endpoint in endpoints[:5_000]:
+        if not isinstance(endpoint, dict) or endpoint.get("unresolved"):
+            continue
+        endpoint_file = endpoint.get("file")
+        handler = endpoint.get("handler")
+        if not isinstance(endpoint_file, str) or not isinstance(handler, str):
+            continue
+        endpoint_file = endpoint_file.replace("\\", "/")
+        if handler in _NON_NAMED_ROUTE_HANDLERS or any(token in handler for token in ("<", "...", "lambda", "=>")):
+            continue
+        # Framework extractors use simple names, receiver.method, or
+        # Controller#action. Keep the terminal symbol and reject expressions.
+        name = re.split(r"[.:#]", handler.strip())[-1]
+        if not _ROUTE_HANDLER_NAME.fullmatch(name):
+            continue
+        reachable_paths = imported_closure(endpoint_file)
+        direct_module = modules_by_path.get(endpoint_file)
+        candidates: list[tuple[str, dict]] = []
+        if isinstance(direct_module, dict):
+            direct_symbols = direct_module.get("symbols", {})
+            direct_functions = (
+                direct_symbols.get("functions", []) if isinstance(direct_symbols, dict) else []
+            )
+            candidates.extend(
+                (endpoint_file, symbol)
+                for symbol in direct_functions
+                if isinstance(symbol, dict) and symbol.get("name") == name
+            )
+        # A same-file definition is unambiguous with respect to module
+        # resolution and takes precedence over imported names.
+        if not candidates:
+            for candidate_path in reachable_paths - {endpoint_file}:
+                candidate_module = modules_by_path.get(candidate_path)
+                symbols = candidate_module.get("symbols", {}) if isinstance(candidate_module, dict) else {}
+                functions = symbols.get("functions", []) if isinstance(symbols, dict) else []
+                candidates.extend(
+                    (candidate_path, symbol)
+                    for symbol in functions
+                    if isinstance(symbol, dict) and symbol.get("name") == name
+                )
+        if len(candidates) != 1:
+            continue
+        path, symbol = candidates[0]
+        start_line, end_line = symbol.get("start_line"), symbol.get("end_line")
+        if not isinstance(start_line, int) or not isinstance(end_line, int) or start_line < 1 or end_line < start_line:
+            continue
+        route = {
+            "method": endpoint.get("method"),
+            "path": endpoint.get("path"),
+            "framework": endpoint.get("framework"),
+            "handler": name,
+        }
+        handler_ranges.setdefault(path, []).append((start_line, end_line, route))
+
+    for finding in findings:
+        if not isinstance(finding, dict):
+            continue
+        path, line = finding.get("path"), finding.get("line")
+        if not isinstance(path, str) or not isinstance(line, int):
+            continue
+        matches = [
+            route
+            for start_line, end_line, route in handler_ranges.get(path.replace("\\", "/"), [])
+            if start_line <= line <= end_line
+        ]
+        if matches:
+            finding["route_handler_context"] = True
+            finding["route_context_basis"] = "finding line is inside a uniquely mapped HTTP handler"
+            finding["routes"] = matches[:5]
 
 
 def check_static_analysis(

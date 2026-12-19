@@ -1,7 +1,13 @@
 from unittest.mock import patch
 
 import aletheore.static_analysis as static_analysis_module
-from aletheore.static_analysis import check_static_analysis, downrank_findings_in_unreachable_modules
+from aletheore.endpoints import map_api_endpoints
+from aletheore.scanner.graph import build_module_graph
+from aletheore.static_analysis import (
+    annotate_route_reachable_findings,
+    check_static_analysis,
+    downrank_findings_in_unreachable_modules,
+)
 
 
 def _checked(findings):
@@ -36,6 +42,103 @@ def test_dead_module_findings_remain_visible_as_hints_and_tier_counts_refresh():
     assert "unreachable_module" not in reachable
     assert "hint" not in reachable
     assert result["tier_counts"] == {"HIGH": 0, "MEDIUM": 1, "INFO": 1}
+
+
+def test_route_reachability_requires_a_unique_handler_and_finding_line_inside_it():
+    result = {
+        "findings": [
+            {"path": "src/routes.py", "line": 5, "rule_id": "sql-injection"},
+            {"path": "src/routes.py", "line": 12, "rule_id": "sql-injection"},
+            {"path": "src/helpers.py", "line": 4, "rule_id": "ssrf"},
+            {"path": "src/helpers.py", "line": 14, "rule_id": "ssrf"},
+            {"path": "src/helpers.py", "line": 20, "rule_id": "ssrf"},
+        ]
+    }
+    modules = [
+        {
+            "path": "src/routes.py",
+            "imports": ["src/helpers.py", "src/other.py"],
+            "symbols": {"functions": [
+                {"name": "show_user", "start_line": 3, "end_line": 8},
+                {"name": "unrelated", "start_line": 10, "end_line": 13},
+            ]},
+        },
+        {
+            "path": "src/helpers.py",
+            "imports": [],
+            "symbols": {"functions": [
+                {"name": "fetch_remote", "start_line": 2, "end_line": 7},
+                {"name": "other", "start_line": 12, "end_line": 16},
+                {"name": "ambiguous", "start_line": 18, "end_line": 22},
+            ]},
+        },
+        {
+            "path": "src/other.py",
+            "imports": [],
+            "symbols": {"functions": [
+                {"name": "ambiguous", "start_line": 2, "end_line": 8},
+            ]},
+        },
+    ]
+    endpoints = [
+        {
+            "file": "src/routes.py", "handler": "show_user", "method": "GET",
+            "path": "/users/{id}", "framework": "flask", "unresolved": False,
+        },
+        {
+            "file": "src/routes.py", "handler": "fetch_remote", "method": "GET",
+            "path": "/proxy", "framework": "express", "unresolved": False,
+        },
+        {
+            "file": "src/routes.py", "handler": "ambiguous", "method": "GET",
+            "path": "/ambiguous", "framework": "express", "unresolved": False,
+        },
+    ]
+
+    annotate_route_reachable_findings(result, modules, endpoints)
+
+    assert result["findings"][0]["route_handler_context"] is True
+    assert result["findings"][0]["routes"][0]["path"] == "/users/{id}"
+    assert "route_handler_context" not in result["findings"][1]
+    assert result["findings"][2]["route_handler_context"] is True
+    assert result["findings"][2]["routes"][0]["handler"] == "fetch_remote"
+    assert "route_handler_context" not in result["findings"][3]
+    assert "route_handler_context" not in result["findings"][4]
+
+
+def test_route_handler_context_uses_real_endpoint_and_import_graph(tmp_path):
+    routes = tmp_path / "routes.js"
+    routes.write_text(
+        'import { search } from "./handlers";\n'
+        'app.get("/search", search);\n',
+        encoding="utf-8",
+    )
+    handlers = tmp_path / "handlers.js"
+    handlers.write_text(
+        "export function search(req, res) {\n"
+        "  const query = req.query.q;\n"
+        "  db.query(`SELECT * FROM records WHERE q = ${query}`);\n"
+        "}\n"
+        "export function unused() {\n"
+        "  db.query(`SELECT * FROM records WHERE q = ${req.query.q}`);\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    modules, _graph, _unparseable = build_module_graph(tmp_path)
+    endpoints = map_api_endpoints(tmp_path)["endpoints"]
+    result = {
+        "findings": [
+            {"path": "handlers.js", "line": 3, "rule_id": "sql-injection-javascript-hint"},
+            {"path": "handlers.js", "line": 6, "rule_id": "sql-injection-javascript-hint"},
+        ]
+    }
+
+    assert any(endpoint.get("handler") == "search" for endpoint in endpoints)
+    annotate_route_reachable_findings(result, modules, endpoints)
+
+    assert result["findings"][0]["route_handler_context"] is True
+    assert result["findings"][0]["routes"][0]["path"] == "/search"
+    assert "route_handler_context" not in result["findings"][1]
 
 
 # _SCANNERS/_OPTIONAL_SCANNERS are tuples of function references captured
