@@ -7,6 +7,9 @@ from typing import Any
 
 from aletheore.evidence_resolution import resolve_code_evidence
 from aletheore.fuzzy import close_matches
+from aletheore.safe_io import read_text_or_none
+
+_MAX_QUERY_SOURCE_BYTES = 2 * 1024 * 1024
 
 
 class ModuleNotFoundInEvidenceError(Exception):

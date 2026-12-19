@@ -6,7 +6,9 @@ from typing import Any
 
 from aletheore.git_exec import git_executable
 from aletheore.dead_code import _package_import_names, external_importers
+from aletheore.safe_io import read_text_lenient
 
+_MAX_CODEOWNERS_BYTES = 512 * 1024
 CONFIDENCE_ORDER = {"unavailable": 0, "weak": 1, "inferred": 2, "exact": 3}
 CANONICAL_FIELDS = (
     "kind",
