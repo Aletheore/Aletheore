@@ -462,6 +462,21 @@ measure scan reliability and test the timeout fix; they are not held-out
 precision evidence. The four TypeScript parse gaps remain visible and the
 scanner records them as incomplete coverage.
 
+### Current PR-head Vue timeout replay (2026-12-20)
+
+Repeated the full-catalog replay against the same pinned Vue snapshot at PR
+head `529005daa` using Semgrep 1.177.0, four workers, and a 10-second
+per-rule timeout. The report contains 308 findings; Semgrep reports no skipped
+rules and no taint fixpoint timeouts. Four partial-parse errors remain in
+`compiler-sfc/src/parse.ts`,
+`runtime-core/__tests__/helpers/useId.spec.ts`,
+`runtime-dom/src/jsx.ts`, and `server-renderer/src/helpers/ssrRenderSlot.ts`.
+The JSON report SHA-256 is
+`085057aae14ec18ef9e79459c41807558ced418c772809a79880fb4207bc191d`.
+This replay confirms timeout behavior on the pinned development cohort only;
+it does not measure precision on unseen repositories, and the parser gaps still
+limit coverage in those files.
+
 ### Current-catalog source review and refinements
 
 On branch head `c4c36cf8`, Semgrep 1.177.0 ran the then-current 410-rule
