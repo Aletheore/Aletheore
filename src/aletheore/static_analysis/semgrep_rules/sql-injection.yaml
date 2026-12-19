@@ -122,6 +122,10 @@ rules:
           - pattern: $REQ.query.$FIELD
           - pattern: $REQ.params.$FIELD
           - pattern: $REQ.body.$FIELD
+          - pattern: $REQ.query[$FIELD]
+          - pattern: $REQ.params[$FIELD]
+          - pattern: $REQ.body[$FIELD]
+          - pattern: $CTX.request.query.$FIELD
     pattern-sinks:
       - pattern-either:
           - pattern: $DB.query($SQL)

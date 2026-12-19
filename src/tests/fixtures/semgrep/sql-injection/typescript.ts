@@ -9,3 +9,6 @@ db.query(sql);
 const rawQuery = `SELECT * FROM accounts WHERE name = '${req.body.name}'`;
 // ruleid-next-line: sql-injection-typescript-hint
 sequelize.query(rawQuery);
+const bracketQuery = `SELECT * FROM accounts WHERE name = '${req.body['name']}'`;
+// ruleid-next-line: sql-injection-typescript-hint
+db.raw(bracketQuery);
