@@ -16,13 +16,21 @@ anything it can't cite back to a specific field in it.
 
 This is the real, working CLI package — the same code that runs in CI (a real test suite,
 1,600+ tests across this package and the hosted service) and in production behind the hosted
-GitHub App, which is maintained separately. Full project overview: [`../README.md`](../README.md).
+GitHub App, which is maintained separately. [Full project overview on GitHub](https://github.com/Aletheore/Aletheore).
 
 ## Quickstart
 
+With [uv](https://docs.astral.sh/uv/getting-started/installation/) and Git installed,
+try the built-in sample without cloning a repository or creating an account:
+
+```bash
+uvx --python 3.12 aletheore demo --plain
+```
+
+To scan your own repository with Python 3.11–3.14 and pipx:
+
 ```bash
 pipx install aletheore
-aletheore demo           # optional: real scan of a small synthetic sample
 aletheore scan .
 cat .aletheore/air.json   # the evidence everything else reads from
 ```
