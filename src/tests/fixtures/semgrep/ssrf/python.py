@@ -12,3 +12,20 @@ async def fastapi_proxy(request):
     await requests.get(request.path_params["url"])
     # ok: ssrf-python-hint
     await requests.get("https://api.example.test/status")
+
+async def async_httpx_proxy(request):
+    async with httpx.AsyncClient() as client:
+        # ruleid-next-line: ssrf-python-hint
+        await client.get(request.query_params.get("url"))
+        # ok: ssrf-python-hint
+        await client.get("https://api.example.test/status")
+
+async def aiohttp_proxy(request):
+    async with aiohttp.ClientSession() as session:
+        # ruleid-next-line: ssrf-python-hint
+        await session.get(request.args.get("url"))
+        # ok: ssrf-python-hint
+        await session.get("https://api.example.test/status")
+
+# ruleid-next-line: ssrf-python-hint
+await aiohttp.request("GET", request.args.get("url"))

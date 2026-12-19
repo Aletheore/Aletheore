@@ -29,8 +29,19 @@ rules:
       - pattern-either:
           - pattern: requests.$METHOD($URL, ...)
           - pattern: httpx.$METHOD($URL, ...)
+          - pattern: aiohttp.request($METHOD, $URL, ...)
           - pattern: urllib.request.urlopen($URL, ...)
           - pattern: urlopen($URL, ...)
+      - patterns:
+          - pattern: await $CLIENT.$METHOD($URL, ...)
+          - pattern-inside: |
+              async with httpx.AsyncClient(...) as $CLIENT:
+                ...
+      - patterns:
+          - pattern: await $SESSION.$METHOD($URL, ...)
+          - pattern-inside: |
+              async with aiohttp.ClientSession(...) as $SESSION:
+                ...
 
   - id: ssrf-javascript-hint
     languages: [javascript]
