@@ -26,7 +26,12 @@ _QUERY_SUFFIXES = _SQL_SUFFIXES | {".py", ".js", ".jsx", ".ts", ".tsx", ".go", "
 _IDENT = r'(?:"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]+\]|[A-Za-z_]\w*)'
 _QUALIFIED_IDENT = rf"{_IDENT}(?:\s*\.\s*{_IDENT})*"
 _CREATE_TABLE_START = re.compile(rf"\bCREATE\s+(?:(?:TEMP|TEMPORARY|UNLOGGED)\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?({_QUALIFIED_IDENT})\s*\(", re.I)
-_CREATE_INDEX = re.compile(rf"\bCREATE\s+(?:(?:UNIQUE|FULLTEXT|SPATIAL)\s+)?(?:(?:CLUSTERED|NONCLUSTERED)\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?{_QUALIFIED_IDENT}\s+ON\s+({_QUALIFIED_IDENT})(?:\s+USING\s+{_IDENT})?\s*\(([^)]*)\)", re.I | re.S)
+_CREATE_INDEX = re.compile(
+    rf"\bCREATE\s+(?:(?:UNIQUE|FULLTEXT|SPATIAL)\s+)?(?:(?:CLUSTERED|NONCLUSTERED)\s+)?"
+    rf"INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?{_QUALIFIED_IDENT}\s+ON\s+({_QUALIFIED_IDENT})"
+    rf"(?:\s+USING\s+{_IDENT})?\s*\(([^)]*)\)(?:\s+WHERE\s+([\s\S]*?))?(?=;|$)",
+    re.I | re.S,
+)
 _ALTER_TABLE = re.compile(rf"\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?({_QUALIFIED_IDENT})\s+([\s\S]*?)(?=;|$)", re.I)
 _QUERY = re.compile(rf"\bSELECT\b[\s\S]{{0,1200}}?\bFROM\s+({_QUALIFIED_IDENT})(?:\s+(?:AS\s+)?((?!(?:WHERE|ORDER|GROUP|LIMIT|JOIN|LEFT|RIGHT|INNER|OUTER|CROSS)\b){_IDENT}))?([\s\S]{{0,1000}}?)(?:;|$)", re.I)
 _JOIN_REFERENCE = re.compile(rf"\bJOIN\s+({_QUALIFIED_IDENT})(?:\s+(?:AS\s+)?((?!(?:ON|USING|WHERE|ORDER|GROUP|LIMIT|JOIN|LEFT|RIGHT|INNER|OUTER|CROSS)\b){_IDENT}))?", re.I)
@@ -169,8 +174,11 @@ def _split_table_elements(body: str) -> list[str]:
     return elements
 
 
-def _index_catalog(repo: Path, sql_files: list[Path]) -> dict[str, list[tuple[str, ...]]]:
-    catalog: dict[str, list[tuple[str, ...]]] = {}
+_IndexDefinition = tuple[tuple[str, ...], str | None]
+
+
+def _index_catalog(repo: Path, sql_files: list[Path]) -> dict[str, list[_IndexDefinition]]:
+    catalog: dict[str, list[_IndexDefinition]] = {}
     schemas: list[tuple[Path, str]] = []
     for path in sql_files:
         text = read_text_or_none(path, max_bytes=_MAX_FILE_BYTES)
@@ -183,13 +191,13 @@ def _index_catalog(repo: Path, sql_files: list[Path]) -> dict[str, list[tuple[st
             for key in re.finditer(r"\bPRIMARY\s+KEY\s*\(([^)]*)\)", body, re.I):
                 columns = tuple(_identifier(part.split()[0]) for part in key.group(1).split(",") if part.strip())
                 if columns:
-                    indexes.append(columns)
+                    indexes.append((columns, None))
             for element in _split_table_elements(body):
                 if re.match(r"\s*(?:CONSTRAINT|PRIMARY|UNIQUE|FOREIGN|CHECK)\b", element, re.I):
                     continue
                 column = re.match(rf"\s*({_IDENT})\s+([\s\S]*)", element)
                 if column and re.search(r"\b(?:PRIMARY\s+KEY|UNIQUE)\b", column.group(2), re.I):
-                    indexes.append((_identifier(column.group(1)),))
+                    indexes.append(((_identifier(column.group(1)),), None))
             for constraint in re.finditer(r"\bUNIQUE\s*\(([^)]*)\)", body, re.I):
                 columns = tuple(
                     _identifier(part.split()[0])
@@ -197,7 +205,7 @@ def _index_catalog(repo: Path, sql_files: list[Path]) -> dict[str, list[tuple[st
                     if part.strip()
                 )
                 if columns:
-                    indexes.append(columns)
+                    indexes.append((columns, None))
             # MySQL and MariaDB commonly declare secondary indexes inline
             # inside CREATE TABLE rather than with a separate CREATE INDEX.
             for key in re.finditer(
@@ -209,7 +217,7 @@ def _index_catalog(repo: Path, sql_files: list[Path]) -> dict[str, list[tuple[st
                     if part.strip() and re.match(_IDENT, part.strip())
                 )
                 if columns:
-                    indexes.append(columns)
+                    indexes.append((columns, None))
     for _path, text in schemas:
         for match in _CREATE_INDEX.finditer(text):
             table = _identifier(match.group(1))
@@ -221,7 +229,8 @@ def _index_catalog(repo: Path, sql_files: list[Path]) -> dict[str, list[tuple[st
                 if part.strip() and not part.strip().startswith("(")
             )
             if columns:
-                catalog[table].append(columns)
+                predicate = match.group(3)
+                catalog[table].append((columns, predicate.strip() if predicate else None))
         for match in _ALTER_TABLE.finditer(text):
             table = _identifier(match.group(1))
             if table not in catalog:
@@ -245,7 +254,7 @@ def _index_catalog(repo: Path, sql_files: list[Path]) -> dict[str, list[tuple[st
                         if part.strip()
                     )
                     if columns:
-                        catalog[table].append(columns)
+                        catalog[table].append((columns, None))
                     continue
                 added_index = re.search(
                     rf"\b(?:KEY|INDEX)\s+(?:{_IDENT}\s*)?\(([^)]*)\)",
@@ -259,8 +268,55 @@ def _index_catalog(repo: Path, sql_files: list[Path]) -> dict[str, list[tuple[st
                         if part.strip()
                     )
                     if columns:
-                        catalog[table].append(columns)
+                        catalog[table].append((columns, None))
     return catalog
+
+
+def _partial_index_applies(
+    predicate: str | None,
+    query_conditions: list[str],
+    aliases: dict[str, str],
+    table: str,
+    query_alias: str | None,
+) -> bool:
+    """Treat partial indexes as usable only when a simple query predicate implies them."""
+    if predicate is None:
+        return True
+    index_condition = re.sub(r"\s+", "", predicate).lower()
+    if not index_condition:
+        return False
+    for query_condition in query_conditions:
+        # A matching term on one side of OR does not imply the partial-index
+        # predicate for every row. Keep this conservative instead of claiming
+        # that the partial index covers a query the planner may not use it for.
+        if re.search(r"\bOR\b", query_condition, re.I):
+            continue
+        normalized = re.sub(r"\s+", "", query_condition).lower()
+        alias = query_alias if query_alias and aliases.get(query_alias) == table else table
+        normalized = normalized.replace(f"{alias.lower()}.", "")
+        if re.search(
+            rf"(?<![a-z0-9_.]){re.escape(index_condition)}(?![a-z0-9_.])",
+            normalized,
+        ):
+            return True
+    return False
+
+
+def _index_covers_column(
+    definition: _IndexDefinition,
+    column: str,
+    equalities: set[str],
+    query_conditions: list[str],
+    aliases: dict[str, str],
+    table: str,
+    query_alias: str | None,
+) -> bool:
+    columns, predicate = definition
+    if column not in columns:
+        return False
+    if not all(prefix in equalities for prefix in columns[:columns.index(column)]):
+        return False
+    return _partial_index_applies(predicate, query_conditions, aliases, table, query_alias)
 
 
 def _literal_string(node: ast.AST) -> str | None:
@@ -372,7 +428,7 @@ def _python_orm_findings(
     text: str,
     rel: str,
     models: dict[str, tuple[str, list[tuple[str, ...]]]],
-    indexes: dict[str, list[tuple[str, ...]]],
+    indexes: dict[str, list[_IndexDefinition]],
 ) -> list[dict]:
     findings = []
     for pattern, is_django in ((_DJANGO_QUERY, True), (_SQLALCHEMY_QUERY, False)):
@@ -414,8 +470,7 @@ def _python_orm_findings(
             line = text.count("\n", 0, match.start()) + 1
             for column in sorted(candidates):
                 if any(
-                    column in index
-                    and all(prefix in equalities for prefix in index[:index.index(column)])
+                    _index_covers_column(index, column, equalities, [], {}, table, None)
                     for index in table_indexes
                 ):
                     continue
@@ -477,7 +532,7 @@ def check_schema_indexes(repo_path: Path) -> dict:
         if model_mapping is None:
             continue
         table, model_indexes = model_mapping
-        catalog.setdefault(table, []).extend(model_indexes)
+        catalog.setdefault(table, []).extend((index, None) for index in model_indexes)
     findings = []
     if not catalog and not orm_models:
         return {"checked": True, "reason": None, "findings": findings, "tools_skipped": skipped[:100]}
@@ -506,6 +561,7 @@ def check_schema_indexes(repo_path: Path) -> dict:
                           aliases[_identifier(joined.group(2))] = joined_table
               tail = match.group(3)
               candidates: list[tuple[str, str | None, bool]] = []
+              query_conditions = [clause.group(1) for clause in _PREDICATE.finditer(tail)]
               for clause in _PREDICATE.finditer(tail):
                   for col in _COLUMN.finditer(clause.group(1)):
                       qualifier = _identifier(col.group("qual")) if col.group("qual") else None
@@ -529,8 +585,9 @@ def check_schema_indexes(repo_path: Path) -> dict:
                       continue
                   equalities = equalities_by_table.get(candidate_table, set())
                   if any(
-                      column in index
-                      and all(prefix in equalities for prefix in index[:index.index(column)])
+                      _index_covers_column(
+                          index, column, equalities, query_conditions, aliases, candidate_table, qualifier
+                      )
                       for index in catalog[candidate_table]
                   ):
                       continue

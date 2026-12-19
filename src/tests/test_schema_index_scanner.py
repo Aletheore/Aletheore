@@ -147,6 +147,35 @@ def test_understands_sqlite_create_index_ddl(tmp_path):
     assert check_schema_indexes(tmp_path)["findings"] == []
 
 
+@pytest.mark.parametrize(
+    "index_ddl",
+    [
+        "CREATE INDEX users_active_email ON users (email) WHERE deleted_at IS NULL;",
+        "CREATE NONCLUSTERED INDEX users_active_email ON users (email) WHERE deleted_at IS NULL;",
+    ],
+    ids=["postgresql-sqlite-partial", "sqlserver-filtered"],
+)
+def test_partial_index_only_covers_queries_with_its_predicate(tmp_path, index_ddl):
+    (tmp_path / "schema.sql").write_text(
+        "CREATE TABLE users (id INTEGER, email TEXT, deleted_at TIMESTAMP);\n"
+        + index_ddl
+    )
+    (tmp_path / "query.sql").write_text(
+        "SELECT id FROM users WHERE email = 'a@example.test';\n"
+        "SELECT id FROM users AS u WHERE u.email = 'a@example.test' "
+        "AND (u.deleted_at IS NULL);\n"
+        "SELECT id FROM users WHERE email = 'a@example.test' "
+        "AND (deleted_at IS NULL OR 1 = 1);\n"
+        "SELECT u.id FROM users u JOIN users v ON v.id = u.id "
+        "WHERE u.email = 'a@example.test' AND v.deleted_at IS NULL;\n"
+    )
+
+    findings = check_schema_indexes(tmp_path)["findings"]
+    email_findings = [finding for finding in findings if "users.email" in finding["message"]]
+
+    assert [finding["line"] for finding in email_findings] == [1, 3, 4]
+
+
 def test_understands_mysql_inline_keys_and_composite_leftmost_prefix(tmp_path):
     (tmp_path / "schema.sql").write_text(
         "CREATE TABLE sessions (id BIGINT PRIMARY KEY, tenant_id BIGINT, state VARCHAR(20), "
