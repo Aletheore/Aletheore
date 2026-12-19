@@ -1,6 +1,7 @@
 rules:
   - id: python-yaml-alias-bomb
     languages: [python]
+    mode: taint
     severity: INFO
     metadata:
       cwe: "CWE-776"
@@ -9,11 +10,51 @@ rules:
       hint: true
       references:
         - https://cwe.mitre.org/data/definitions/776.html
-      fix: "If this YAML is untrusted, aliases can create unexpectedly large or recursive structures. Bound the node count or reject aliases before traversing the result."
+        - https://pyyaml.org/wiki/PyYAMLDocumentation
+      fix: "Untrusted YAML aliases can create shared or recursive structures that expand during later traversal. Reject aliases or enforce node and depth limits before traversing the parsed value."
     message: >
-      If this YAML is untrusted, aliases can create unexpectedly large or
-      recursive structures. Bound the node count or reject aliases before
-      traversing the result.
-    pattern-either:
-      - pattern: yaml.load(...)
-      - pattern: yaml.safe_load(...)
+      Untrusted YAML reaches a loader that accepts aliases. Shared or
+      recursive structures can expand during later traversal; reject aliases
+      or enforce node and depth limits before walking the parsed value.
+    pattern-sources:
+      - pattern-either:
+          - pattern: input(...)
+          - pattern: sys.stdin.read(...)
+          - pattern: request.args[...]
+          - pattern: request.args.get(...)
+          - pattern: request.form[...]
+          - pattern: request.form.get(...)
+          - pattern: request.values[...]
+          - pattern: request.values.get(...)
+          - pattern: request.json
+          - pattern: request.get_json(...)
+          - pattern: request.get_data(...)
+          - pattern: request.data
+          - pattern: request.body
+          - pattern: request.body()
+          - pattern: request.query_params[...]
+          - pattern: request.query_params.get(...)
+          - pattern: request.path_params[...]
+          - pattern: request.path_params.get(...)
+          - pattern: request.GET[...]
+          - pattern: request.GET.get(...)
+          - pattern: request.POST[...]
+          - pattern: request.POST.get(...)
+          - pattern: $REQ.query_params[...]
+          - pattern: $REQ.query_params.get(...)
+          - pattern: $REQ.path_params[...]
+          - pattern: $REQ.path_params.get(...)
+    pattern-sinks:
+      - pattern-either:
+          - pattern: yaml.load($DATA, ...)
+          - pattern: yaml.load_all($DATA, ...)
+          - pattern: yaml.full_load($DATA, ...)
+          - pattern: yaml.full_load_all($DATA, ...)
+          - pattern: yaml.safe_load($DATA)
+          - pattern: yaml.safe_load_all($DATA)
+          - pattern: load($DATA, ...)
+          - pattern: load_all($DATA, ...)
+          - pattern: full_load($DATA, ...)
+          - pattern: full_load_all($DATA, ...)
+          - pattern: safe_load($DATA)
+          - pattern: safe_load_all($DATA)
