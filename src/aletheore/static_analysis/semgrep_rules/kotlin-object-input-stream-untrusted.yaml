@@ -82,6 +82,14 @@ rules:
               - pattern: ObjectInputStream($STREAM).use { ...; it.objectInputFilter = null; ...; it.readObject(); ... }
               - pattern: ObjectInputStream($STREAM).use { $IN -> ...; $IN.setObjectInputFilter(null); ...; $IN.readObject(); ... }
               - pattern: ObjectInputStream($STREAM).use { $IN -> ...; $IN.objectInputFilter = null; ...; $IN.readObject(); ... }
+          - pattern-not: ObjectInputStream($STREAM).use { ...; it.setObjectInputFilter(null); ...; it.setObjectInputFilter($G); ...; it.readObject(); ... }
+          - pattern-not: ObjectInputStream($STREAM).use { ...; it.setObjectInputFilter(null); ...; it.objectInputFilter = $G; ...; it.readObject(); ... }
+          - pattern-not: ObjectInputStream($STREAM).use { ...; it.objectInputFilter = null; ...; it.setObjectInputFilter($G); ...; it.readObject(); ... }
+          - pattern-not: ObjectInputStream($STREAM).use { ...; it.objectInputFilter = null; ...; it.objectInputFilter = $G; ...; it.readObject(); ... }
+          - pattern-not: ObjectInputStream($STREAM).use { $IN -> ...; $IN.setObjectInputFilter(null); ...; $IN.setObjectInputFilter($G); ...; $IN.readObject(); ... }
+          - pattern-not: ObjectInputStream($STREAM).use { $IN -> ...; $IN.setObjectInputFilter(null); ...; $IN.objectInputFilter = $G; ...; $IN.readObject(); ... }
+          - pattern-not: ObjectInputStream($STREAM).use { $IN -> ...; $IN.objectInputFilter = null; ...; $IN.setObjectInputFilter($G); ...; $IN.readObject(); ... }
+          - pattern-not: ObjectInputStream($STREAM).use { $IN -> ...; $IN.objectInputFilter = null; ...; $IN.objectInputFilter = $G; ...; $IN.readObject(); ... }
           - focus-metavariable: $STREAM
       # A stream held in a `val` and read through `.use { }`.
       - patterns:
@@ -105,6 +113,14 @@ rules:
               - pattern: $OIS.use { ...; it.objectInputFilter = null; ...; it.readObject(); ... }
               - pattern: $OIS.use { $IN -> ...; $IN.setObjectInputFilter(null); ...; $IN.readObject(); ... }
               - pattern: $OIS.use { $IN -> ...; $IN.objectInputFilter = null; ...; $IN.readObject(); ... }
+          - pattern-not: $OIS.use { ...; it.setObjectInputFilter(null); ...; it.setObjectInputFilter($G); ...; it.readObject(); ... }
+          - pattern-not: $OIS.use { ...; it.setObjectInputFilter(null); ...; it.objectInputFilter = $G; ...; it.readObject(); ... }
+          - pattern-not: $OIS.use { ...; it.objectInputFilter = null; ...; it.setObjectInputFilter($G); ...; it.readObject(); ... }
+          - pattern-not: $OIS.use { ...; it.objectInputFilter = null; ...; it.objectInputFilter = $G; ...; it.readObject(); ... }
+          - pattern-not: $OIS.use { $IN -> ...; $IN.setObjectInputFilter(null); ...; $IN.setObjectInputFilter($G); ...; $IN.readObject(); ... }
+          - pattern-not: $OIS.use { $IN -> ...; $IN.setObjectInputFilter(null); ...; $IN.objectInputFilter = $G; ...; $IN.readObject(); ... }
+          - pattern-not: $OIS.use { $IN -> ...; $IN.objectInputFilter = null; ...; $IN.setObjectInputFilter($G); ...; $IN.readObject(); ... }
+          - pattern-not: $OIS.use { $IN -> ...; $IN.objectInputFilter = null; ...; $IN.objectInputFilter = $G; ...; $IN.readObject(); ... }
           - pattern-inside: |
               val $OIS = ObjectInputStream(...)
               ...

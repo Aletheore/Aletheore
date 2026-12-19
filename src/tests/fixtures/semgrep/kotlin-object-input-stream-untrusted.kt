@@ -119,6 +119,15 @@ suspend fun ApplicationCall.ktorImplicit(): Any {
     return ObjectInputStream(receiveStream()).readObject()
 }
 
+fun nullThenFilterInUse(request: HttpServletRequest, filter: ObjectInputFilter): Any {
+    // ok: kotlin-object-input-stream-untrusted
+    return ObjectInputStream(request.inputStream).use {
+        it.setObjectInputFilter(null)
+        it.setObjectInputFilter(filter)
+        it.readObject()
+    }
+}
+
 fun localFile(): Any {
     // ok: kotlin-object-input-stream-untrusted
     return ObjectInputStream(FileInputStream("config.ser")).readObject()
