@@ -30,6 +30,7 @@ AUDITED_SECURITY_RULE_PATTERNS = (
     "*xml*entity*enabled",
     "*-xss-taint",
     "raw-html-output",
+    "thymeleaf-unescaped-output",
     "*command-injection*",
     "regex-catastrophic-backtracking",
     "*toctou-path-hint",
@@ -104,6 +105,7 @@ AUDITED_SECURITY_RULE_PATTERNS = (
 )
 CASES = [
     ("ruby-constantize-request", "ruby-constantize-request.rb"),
+    ("thymeleaf-unescaped-output", "xss/templates/messages.html"),
     ("path-traversal-python-hint", "path-traversal/python.py"),
     ("path-traversal-javascript-hint", "path-traversal/javascript.js"),
     ("path-traversal-typescript-hint", "path-traversal/typescript.ts"),
@@ -1819,7 +1821,7 @@ def test_every_rule_has_severity_fix_guidance_and_bug_class_reference():
         for rule_file in RULES.glob("*.yaml")
         for rule in yaml.safe_load(rule_file.read_text(encoding="utf-8")).get("rules", [])
     ]
-    assert len(rules) == 460
+    assert len(rules) == 461
     for rule in rules:
         metadata = rule.get("metadata") or {}
         assert rule.get("severity") in {"ERROR", "WARNING", "INFO"}, rule.get("id")
