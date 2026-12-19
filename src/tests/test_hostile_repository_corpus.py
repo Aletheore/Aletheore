@@ -185,6 +185,7 @@ from pathlib import Path
 from aletheore.evidence import scan_repository
 from aletheore.static_analysis.openapi_contract_scanner import check_openapi_contracts
 from aletheore.static_analysis.semgrep_scanner import _CUSTOM_RULES_DIR
+from aletheore.static_analysis.structured_syntax_scanner import check_structured_syntax
 import certifi
 os.environ.setdefault("SSL_CERT_FILE", certifi.where())
 repo_path = Path(sys.argv[1])
@@ -194,6 +195,9 @@ os.environ.setdefault("XDG_CACHE_HOME", str(repo_path / "semgrep-cache"))
 contracts = check_openapi_contracts(repo_path, [])
 assert contracts.get("findings") == []
 assert any("openapi.yaml" in item and "invalid YAML" in item for item in contracts.get("tools_skipped", [])), contracts
+structured = check_structured_syntax(repo_path)
+assert any("schema.graphql: invalid GRAPHQL syntax" in item for item in structured.get("tools_skipped", [])), structured
+assert any("main.tf: invalid HCL syntax" in item for item in structured.get("tools_skipped", [])), structured
 semgrep = shutil.which("semgrep")
 validation_skips = []
 if semgrep:

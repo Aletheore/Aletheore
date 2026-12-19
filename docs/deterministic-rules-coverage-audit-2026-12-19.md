@@ -530,3 +530,26 @@ full hostile corpus passed in **62.74 seconds** on macOS; no optional-validation
 skip was emitted, so both Semgrep and `protoc` checks ran. The Linux 2 GiB
 memory cap remains CI-only. A focused regression injects a missing-Semgrep
 marker and verifies it emits one visible pytest warning; it passed (**1 passed**).
+
+### Dedicated GraphQL and Terraform syntax validation
+
+Static analysis now parses `.graphql`, `.graphqls`, and `.gql` files with
+`graphql-core`, enforcing a 50,000-token ceiling, and `.tf`, `.tfvars`, and
+`.hcl` files with Tree-sitter HCL. Terraform `.tf.json`/`.tfvars.json` files
+are checked with Python's JSON parser. Per-file (1 MiB), total (16 MiB), and
+file-count (2,000) limits are reported through `tools_skipped`; Terraform is
+never evaluated, and parse failures are coverage skips rather than vulnerability
+findings. The scanner is part of the default static-analysis stage. It scans
+eight HCL/Terraform files in this repository with no parser skips. Focused
+syntax and orchestrator tests pass (**35 tests**), including exact file-count
+and total-byte budget boundaries. The hostile corpus passed in **68.80 seconds**
+on macOS with both GraphQL and HCL parse failures reported. GraphQL validation uses
+the pure-Python `graphql-core` parser, constrained to the 3.2 patch line so it
+remains compatible with Graphene/graphql-relay stacks that require `<3.3`; the
+scanner API was additionally smoke-tested against GraphQL Core 3.3.2 in a
+temporary package target. HCL uses the maintained Tree-sitter HCL grammar
+package. This validates syntax only, not Terraform provider semantics, GraphQL
+schema correctness, or vulnerability presence.
+An isolated `pip install --dry-run --no-deps .` also resolved the build backend
+and prepared package metadata successfully; runtime dependency resolution is
+not included in that dry run.

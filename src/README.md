@@ -266,6 +266,9 @@ drift, environment and CLI documentation drift, vendored code, and tests that ha
 assertion or explicit failure check. Test-assertion results are low-severity review hints: framework
 conventions vary, so the scanner reports syntax or resource limits as skipped coverage instead of
 claiming a clean result.
+It validates GraphQL documents/schemas and Terraform HCL/JSON syntax with bounded file, byte, and
+GraphQL-token budgets. It does not evaluate Terraform or report parser errors as vulnerabilities;
+invalid or over-budget files appear in `tools_skipped` so the scan summary shows the coverage gap.
 It also reports substantial identical AST code blocks across files as low-severity duplication
 hints; short common bodies are excluded, and the scanner reports parse and inventory limits.
 Opposite lock acquisition orders across functions are also reported as low-severity concurrency
