@@ -152,6 +152,35 @@ judged answers are short on gold facts, and jq's builtins are partly written in 
 What is not measured: a large model on these sets, Repowise on the same questions, and any run of the verify pass on the nine
 new languages.
 
+### Why C and C++ were weak, and what changed
+
+Three causes, found by checking where each gold pointer lands (inside an extracted function? inside a retrieved one?):
+
+1. **C++ headers were read with the C grammar** (C++: 39% of gold pointers fell on lines in no extracted function). `.h` files
+   were always sent to the C grammar, which cannot read templates; a header counts as C only in a repository with no C++
+   sources (the scanner's own rule, now used here too). The call-edge extractor's macro handling (blanking decoration macros
+   such as `FMT_CONSTEXPR`, repairing conditional directives in the middle of a declaration) was not used either. After the
+   fix, fmt went from 3,266 functions to 4,673 and from 119 types to 498, and the share of gold pointers outside any function
+   fell from 39% to 2%.
+2. **Parsers are state machines and the facts did not say so.** Only `if` branches that leave were recorded, and only their
+   final `return`; `switch`/`case` clauses were not recorded at all, though fmt's and jq's format and option parsers are made of
+   them. Now every `case X:` / `default:` clause is a guard (C, C++, Java, C#, JS/TS, Go, PHP) and a branch's action carries the
+   two statements before its exit (`on_text(c); log(c); return 1;`).
+3. **Retrieval, in every language** (not specific to C): only 50% of gold functions were in the top 8 and 72% in the top 30, worst
+   for C++ (39%), PHP, Swift and C (43%). Questions say "integer range" where code says `parse_nonnegative_int`, and quote error
+   messages the ranking did not look at. Ranking now stems words, expands code abbreviations (`int`, `fmt`, `arg`, `spec`...) and
+   also reads signatures, raise messages, returns and guard actions. Top-8 recall: 59% overall (C 57%, C++ 47%), top 30: 82%.
+
+Pack recall after the three changes: C 0.54 (was 0.48), C++ 0.85 (0.84), all twelve sets 0.75 (0.72). The judged coverage for
+C (0.13) and C++ (0.19) above predates these changes and has not been re-run: the free-API key used for the answers was no longer
+on disk, so only the deterministic measures are re-measured here. The pack-recall screen could not see problem 1 (C++ was
+already 0.84 with half its functions missing, because a large pack contains many of the right words), which is the main reason
+to distrust it as a stand-in for judged answers.
+
+What is still weak: jq's builtins are written in jq's own language (`src/builtin.jq`), which is not indexed (8% of its gold
+pointers); a call that happens to throw (`throw_format_error(...)`) is not recognised as an exit; and half of the gold functions
+are still outside the top 8 for C++ (47% inside).
+
 ### Pack recall (model-free, this implementation)
 
 `pack_recall.py` counts the share of each gold fact's distinctive tokens (identifiers, status codes, quoted strings) that

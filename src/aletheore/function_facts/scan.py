@@ -8,12 +8,12 @@ import os
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from . import assertions, constants, resolve, store
+from . import assertions, constants, cpp_prep, resolve, store
 from .build import MAX_FILE_BYTES, _skip
 from .datamodel import extract_types
-from .engine import extract_file, parse
+from .engine import extract_file
 from .model import FileFacts
-from .spec import _REGISTRY, spec_for
+from .spec import _REGISTRY, spec_for, spec_named
 
 
 @dataclass
@@ -39,18 +39,18 @@ def _workers() -> int:
     return max(1, min(int(raw), 32)) if raw.isdigit() else 1
 
 
-def _extract_one(job: tuple[str, bytes]) -> tuple[str, FileFacts | None, str]:
-    rel, source = job
-    spec = spec_for(rel)
+def _extract_one(job: tuple) -> tuple[str, FileFacts | None, str]:
+    rel, source, spec_name, ctx = job
+    spec = spec_named(spec_name)
     try:
-        root = parse(rel, source, spec)
-        facts = extract_file(rel, source, spec, root)
-        return rel, replace(facts, types=tuple(extract_types(rel, source, spec, root))), spec.name
+        src, root = cpp_prep.parse(rel, source, spec, ctx)
+        facts = extract_file(rel, src, spec, root)
+        return rel, replace(facts, types=tuple(extract_types(rel, src, spec, root))), spec.name
     except Exception:  # noqa: BLE001 - one file or language failing must not block the rest
-        return rel, None, spec.name
+        return rel, None, spec_name
 
 
-def _extract_all(pending: list[tuple[str, bytes]]) -> dict[str, tuple[FileFacts | None, str]]:
+def _extract_all(pending: list[tuple]) -> dict[str, tuple[FileFacts | None, str]]:
     """Facts for each changed file. Large batches run in a process pool; any trouble starting it falls back to one process."""
     workers = _workers()
     if workers > 1 and len(pending) >= PARALLEL_MIN_FILES:
@@ -84,29 +84,31 @@ def _refresh(repo: Path, graph) -> ScanStats:
     failed_langs: set[str] = set()
     shas: dict[str, str] = {}
     sources: dict[str, bytes] = {}
-    order: list[str] = []
-    reused: dict[str, FileFacts] = {}
-    pending: list[tuple[str, bytes]] = []
     for path in source_files(repo, set(_REGISTRY)):
-        rel = path.relative_to(repo).as_posix()
-        spec = spec_for(rel)
-        if spec is None:
-            continue
         try:
-            source = path.read_bytes()
+            data = path.read_bytes()
         except OSError:
             continue
-        if len(source) > MAX_FILE_BYTES or _skip(source):
+        if len(data) <= MAX_FILE_BYTES and not _skip(data):
+            sources[path.relative_to(repo).as_posix()] = data
+    specs, ctx, ctx_digest = cpp_prep.plan(sources)
+    order: list[str] = []
+    reused: dict[str, FileFacts] = {}
+    pending: list[tuple] = []
+    for rel, source in sources.items():
+        spec = specs.get(rel)
+        if spec is None:
             continue
-        sha = hashlib.sha256(source).hexdigest()
+        in_family = rel.lower().endswith(cpp_prep.C_FAMILY)
+        # the stored facts of a C or C++ file also depend on the grammar chosen for it and on the macros defined elsewhere
+        sha = hashlib.sha256(source + (spec.name.encode() + ctx_digest.encode() if in_family else b"")).hexdigest()
         shas[rel] = sha
-        sources[rel] = source
         order.append(rel)
         if old_sha.get(rel) == sha and rel in previous:
             reused[rel] = previous[rel]
             stats.reused += 1
         else:
-            pending.append((rel, source))
+            pending.append((rel, source, spec.name, ctx if in_family else None))
     results = _extract_all(pending)
     files: list[FileFacts] = []
     for rel in order:

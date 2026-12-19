@@ -38,12 +38,41 @@ whose when where why how if then that this these those it its as into out up dow
 function method code file class""".split())
 _SPLIT = re.compile(r"[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+|\d+")
 
+# What code abbreviates, in the words a question uses. Both sides are mapped before matching, so `int` in a function name
+# meets `integer` in a question.
+_ABBR = {
+    "int": "integer", "num": "number", "nums": "number", "str": "string", "arg": "argument", "args": "argument", "argv": "argument",
+    "spec": "specification", "specs": "specification", "fmt": "format", "idx": "index", "len": "length", "buf": "buffer",
+    "ptr": "pointer", "cfg": "configuration", "conf": "configuration", "config": "configuration", "err": "error", "msg": "message",
+    "ctx": "context", "param": "parameter", "params": "parameter", "val": "value", "init": "initialize", "alloc": "allocate",
+    "dest": "destination", "dst": "destination", "src": "source", "cb": "callback", "req": "request", "resp": "response",
+    "res": "response", "auth": "authenticate", "authn": "authenticate", "authenticated": "authenticate", "env": "environment",
+    "dir": "directory", "tmp": "temporary", "max": "maximum", "min": "minimum", "ref": "reference", "attr": "attribute",
+    "obj": "object", "elem": "element", "iter": "iterator", "cmd": "command", "opt": "option", "opts": "option", "util": "utility",
+    "impl": "implementation", "repo": "repository", "db": "database", "uid": "user", "doc": "document", "docs": "document",
+}
+
+
+def stem(word: str) -> str:
+    """A crude stem: abbreviations to their long form, then plural, -ing, -ed and -er endings off, a final e and a doubled
+    consonant dropped. Applied to both a question and the code, so only consistency matters."""
+    w = _ABBR.get(word, word)
+    for suffix in ("ing", "ers", "er", "ed", "es", "s"):
+        if w.endswith(suffix) and len(w) - len(suffix) >= 3 and not (suffix == "s" and w.endswith("ss")):
+            w = w[: -len(suffix)]
+            break
+    if len(w) > 4 and w.endswith("e"):
+        w = w[:-1]
+    if len(w) > 3 and w[-1] == w[-2] and w[-1] not in "aeiouls":
+        w = w[:-1]
+    return _ABBR.get(w, w)
+
 
 def tokens(text: str) -> list[str]:
     out: list[str] = []
     for word in re.findall(r"[A-Za-z_][A-Za-z0-9_]*|\d+", text):
         parts = [p.lower() for p in _SPLIT.findall(word)]
-        out.extend(p for p in parts if p and p not in _STOP and len(p) > 1)
+        out.extend(stem(p) for p in parts if p and p not in _STOP and len(p) > 1)
     return out
 
 
@@ -59,9 +88,14 @@ def _fn_fields(fn: FunctionFacts) -> list[tuple[float, set[str]]]:
         (1.5, set(tokens(fn.file))),
         (2.5, set(tokens(" ".join(fn.decorators)))),
         (1.0, set(tokens(fn.docstring or ""))),
+        (1.0, set(tokens(fn.signature))),
         (1.0, set(tokens(" ".join(c.callee_text for c in fn.calls)))),
         (1.0, set(tokens(" ".join(r.exc_type for r in fn.raises)))),
+        (1.5, set(tokens(" ".join(r.message or "" for r in fn.raises)))),       # error messages are what questions quote
         (0.7, set(tokens(" ".join(g.condition for g in fn.guards)))),
+        (0.4, set(tokens(" ".join(g.action for g in fn.guards)))),
+        (0.5, set(tokens(" ".join(r.text for r in fn.returns)))),
+        (0.3, set(tokens(" ".join(c.args_text for c in fn.calls)))),
     ]
 
 

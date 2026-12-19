@@ -35,6 +35,7 @@ SPEC = register(LanguageSpec(
     raise_nodes=frozenset(),
     branch_nodes=frozenset({"if_statement"}),
     exit_nodes=frozenset({"return_statement", "continue_statement", "break_statement"}),
+    case_nodes=frozenset({"expression_case", "default_case", "type_case"}),
     assign_nodes=frozenset(),
     decorators=lambda node, src: (),
     function_name=_name,

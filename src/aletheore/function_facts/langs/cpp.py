@@ -25,6 +25,7 @@ SPEC = register(LanguageSpec(
     function_name=function_name,
     status_literals=re.compile(r"(?!)"),
     exit_call=EXIT_CALL,
+    case_nodes=frozenset({"case_statement"}),
     self_names=frozenset({"this"}),
     field_nodes=frozenset({"field_expression"}),
 ))

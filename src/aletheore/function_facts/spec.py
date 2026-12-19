@@ -51,6 +51,7 @@ class LanguageSpec:
     status_literals: re.Pattern                   # first non-empty group is a status code or constant as written
     exit_nodes: frozenset[str] = frozenset()      # statements that leave the function or loop: a branch that holds one is a guard
     catch_nodes: frozenset[str] = frozenset()     # `except` / `catch` clauses
+    case_nodes: frozenset[str] = frozenset()      # `case X:` / `default:` clauses of a switch: each is recorded with its action
     self_names: frozenset[str] = frozenset()      # `self` / `this`: receivers whose fields are tracked
     docstring: Callable[[Node, bytes], str | None] = lambda node, src: None
     response_stmt: re.Pattern | None = None       # a statement matching this sends a response (a return)
@@ -89,6 +90,11 @@ def spec_for(path: str) -> LanguageSpec | None:
     _load_languages()
     dot = path.rfind(".")
     return _REGISTRY.get(path[dot:].lower()) if dot != -1 else None
+
+
+def spec_named(name: str) -> LanguageSpec | None:
+    _load_languages()
+    return next((s for s in _REGISTRY.values() if s.name == name), None)
 
 
 _loaded = False

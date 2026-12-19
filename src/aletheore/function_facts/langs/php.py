@@ -54,6 +54,7 @@ SPEC = register(LanguageSpec(
     branch_nodes=frozenset({"if_statement", "else_if_clause"}),
     exit_nodes=frozenset({"return_statement", "throw_expression", "continue_statement", "break_statement"}),
     catch_nodes=frozenset({"catch_clause"}),
+    case_nodes=frozenset({"case_statement", "default_statement"}),
     assign_nodes=frozenset({"assignment_expression"}),
     decorators=_decorators,
     decorator_nodes=_decorator_nodes,

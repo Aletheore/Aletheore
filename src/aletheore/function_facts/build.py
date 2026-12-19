@@ -6,7 +6,7 @@ from pathlib import Path
 from dataclasses import replace
 
 from .datamodel import extract_types
-from .engine import extract_file, parse
+from .engine import extract_file
 from .model import FileFacts
 from .spec import _REGISTRY, spec_for
 
@@ -22,25 +22,30 @@ def _skip(source: bytes) -> bool:
 
 
 def extract_repo(repo: Path, only: set[str] | None = None) -> list[FileFacts]:
-    """Facts for each source file, in path order. `only` limits the walk to those repo-relative paths."""
+    """Facts for each source file, in path order. `only` limits the walk to those repo-relative paths (the grammar and macro
+    choices for C and C++ still look at the whole repository)."""
     from aletheore.call_edges.model import source_files
 
-    _spec_for = spec_for  # ensures the language modules are registered before reading the registry
-    _spec_for("x.py")
-    out: list[FileFacts] = []
+    from . import cpp_prep
+
+    spec_for("x.py")  # registers the language modules before the registry is read
+    sources: dict[str, bytes] = {}
     for path in source_files(repo, set(_REGISTRY)):
-        rel = path.relative_to(repo).as_posix()
-        if only is not None and rel not in only:
+        try:
+            data = path.read_bytes()
+        except OSError:
             continue
-        spec = spec_for(rel)
-        if spec is None:
+        if not _skip(data):
+            sources[path.relative_to(repo).as_posix()] = data
+    specs, ctx, _ = cpp_prep.plan(sources)
+    out: list[FileFacts] = []
+    for rel, source in sources.items():
+        spec = specs.get(rel)
+        if spec is None or (only is not None and rel not in only):
             continue
         try:
-            source = path.read_bytes()
-            if _skip(source):
-                continue
-            root = parse(rel, source, spec)
-            out.append(replace(extract_file(rel, source, spec, root), types=tuple(extract_types(rel, source, spec, root))))
+            src, root = cpp_prep.parse(rel, source, spec, ctx if rel.lower().endswith(cpp_prep.C_FAMILY) else None)
+            out.append(replace(extract_file(rel, src, spec, root), types=tuple(extract_types(rel, src, spec, root))))
         except Exception:  # noqa: BLE001 - a file the grammar chokes on must not stop the scan
             continue
     return out

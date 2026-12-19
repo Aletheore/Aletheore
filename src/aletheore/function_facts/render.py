@@ -17,7 +17,7 @@ def _call(c) -> str:
     return text
 
 
-_CLAUSE = re.compile(r"^(catch|except|rescue|when|match)\b")
+_CLAUSE = re.compile(r"^(catch|except|rescue|when|match|case|default)\b")
 
 
 def _guard_head(condition: str) -> str:

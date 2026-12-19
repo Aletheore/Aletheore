@@ -13,7 +13,7 @@ from .model import Call, FieldAccess, FileFacts, FunctionFacts, Guard, Raise, Re
 from .spec import LanguageSpec
 
 MAX_CALLS = 40
-MAX_GUARDS = 20
+MAX_GUARDS = 30
 MAX_RETURNS = 10
 MAX_RAISES = 10
 MAX_FIELDS = 30
@@ -273,7 +273,7 @@ def _relevant(spec: LanguageSpec) -> frozenset[str] | None:
             _RELEVANT[key] = None  # type: ignore[assignment]
         else:
             types = set(spec.call_nodes) | set(spec.return_nodes) | set(spec.raise_nodes) | set(spec.assign_nodes) | set(spec.branch_nodes)
-            types |= set(spec.catch_nodes) | set(spec.exit_nodes) | set(spec.guard_nodes) | set(spec.field_nodes)
+            types |= set(spec.catch_nodes) | set(spec.exit_nodes) | set(spec.guard_nodes) | set(spec.field_nodes) | set(spec.case_nodes)
             if spec.response_stmt is not None or spec.exit_call is not None:
                 types |= set(spec.response_types)
             _RELEVANT[key] = frozenset(types)
@@ -334,6 +334,8 @@ def _visit(node: Node, spec: LanguageSpec, src: bytes, coll: _Collector) -> None
         _guard_from_branch(node, spec, src, coll)
     elif kind in spec.catch_nodes:
         _guard_from_catch(node, spec, src, coll)
+    elif kind in spec.case_nodes:
+        _guard_from_case(node, spec, src, coll)
     elif (kind in spec.field_nodes or spec.field_target is not None) and node.id not in coll.written and not _is_callee(node, spec):
         target = _field_target(node, spec, src)
         if target is not None and not _inner_of_longer_field(node, spec) and (target, "read") not in coll.seen_fields:
@@ -361,7 +363,49 @@ def _guard_from_branch(node: Node, spec: LanguageSpec, src: bytes, coll: _Collec
         text = text_of(cond, src, 400)
         if cond.type in ("parenthesized_expression", "condition_clause") and text.startswith("(") and text.endswith(")"):
             text = text[1:-1].strip()
-    coll.guards.append(Guard(node.start_point[0] + 1, cap_condition(text), text_of(action, src), action.start_point[0] + 1))
+    coll.guards.append(Guard(node.start_point[0] + 1, cap_condition(text), _action_text(action, src), action.start_point[0] + 1))
+
+
+def _action_text(action: Node, src: bytes) -> str:
+    """The exit statement, preceded by up to two statements in front of it in the same block: `on_text(c); log(c); return 1;`
+    says what the branch does, where the `return` alone does not."""
+    parent = action.parent
+    if parent is None or parent.type not in _STMT_LISTS:
+        return text_of(action, src)
+    before = [c for c in parent.named_children if c.end_byte <= action.start_byte and c.type != "comment"]
+    parts = [text_of(c, src, 90) for c in before[-2:]] + [text_of(action, src)]
+    joined = " ".join(parts)
+    return joined if len(joined) <= 200 else joined[:199] + "…"
+
+
+_CASE_NOISE = ("label", "comment")
+
+
+def _guard_from_case(node: Node, spec: LanguageSpec, src: bytes, coll: _Collector) -> None:
+    """One guard per `case X:` / `default:` clause: the condition is the label, the action is what the clause does."""
+    kids = node.named_children
+    label = node.child_by_field_name("value")
+    if label is None:
+        label = next((k for k in kids if k.type.endswith("label") and not k.type.startswith("default")), None)
+    if label is None and kids and not text_of(node, src, 12).startswith("default") and not any(k.type.startswith("default") for k in kids):
+        label = kids[0]          # C#: `case 1:` has the value as its first child and no label node
+    is_default = "default" in node.type or any(k.type.startswith("default") for k in kids if k.type.endswith("label")) or text_of(node, src, 12).startswith("default")
+    body = [k for k in kids if k != label and not any(k.type.endswith(n) for n in _CASE_NOISE) and not k.type.startswith("default")]
+    if label is not None and label.type.endswith("label"):
+        label_text = text_of(label, src, 80).removeprefix("case").strip().rstrip(":").strip()
+    else:
+        label_text = text_of(label, src, 80) if label is not None else ""
+    if label_text == "default" or label_text.startswith("default "):
+        label_text, is_default = "", True
+    statements: list[Node] = []
+    for k in body:
+        statements += [c for c in k.named_children if c.type != "comment"] if k.type in _STMT_LISTS else [k]
+    if not statements and not is_default:
+        return                                   # a label that falls through to the next one carries no action
+    cond = "default" if is_default and not label_text else f"case {label_text}"
+    action = " ".join(text_of(c, src, 90) for c in statements[:3])
+    action = action if len(action) <= 200 else action[:199] + "…"
+    coll.guards.append(Guard(node.start_point[0] + 1, cap_condition(cond), action or "falls through", (statements[0] if statements else node).start_point[0] + 1))
 
 
 def _guard_from_catch(node: Node, spec: LanguageSpec, src: bytes, coll: _Collector) -> None:
