@@ -115,9 +115,10 @@ button.chip:hover, a.chip:hover { border-color: var(--ink); color: var(--ink); }
 .bar-row > span:first-child { font-size: .92rem; }
 .bar-row small { display: block; color: var(--faint); font-size: .78rem; }
 .bar-track { height: 14px; border-radius: 999px; background: var(--paper-2); overflow: hidden; }
-.bar-fill { display: block; height: 100%; border-radius: 999px; background: var(--line-strong); width: 0; transition: width 1.2s var(--out); }
+.bar-fill { display: block; height: 100%; border-radius: 999px; background: var(--line-strong); width: var(--w); transition: width 1.2s var(--out); }
+.js .bar-fill { width: 0; }
 .bar-row.ours .bar-fill { background: var(--stamp); }
-.is-in .bar-fill, .bar-fill.is-in { width: var(--w); }
+.js .is-in .bar-fill, .js .bar-fill.is-in { width: var(--w); }
 .bar-row b { font-family: var(--mono); font-weight: 500; font-size: .85rem; font-variant-numeric: tabular-nums; min-width: 5rem; text-align: right; }
 .bar-row.ours b { color: var(--stamp); }
 
@@ -187,7 +188,7 @@ pre.code { background: var(--ink-2); color: #E8E2D4; border-radius: 16px; paddin
   .with-toc { grid-template-columns: 1fr; } .toc { display: none; }
   .bar-row { grid-template-columns: 1fr auto; } .bar-row .bar-track { grid-column: 1 / -1; order: 3; }
 }
-@media (prefers-reduced-motion: reduce) { .js [data-reveal] { opacity: 1; transform: none; transition: none; } .bar-fill { transition: none; width: var(--w); } }
+@media (prefers-reduced-motion: reduce) { .js [data-reveal] { opacity: 1; transform: none; transition: none; } .js .bar-fill { transition: none; width: var(--w); } }
 
 /* polish */
 h1, h2, h3 { text-wrap: balance; }

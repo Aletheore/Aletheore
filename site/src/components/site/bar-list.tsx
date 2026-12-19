@@ -12,7 +12,7 @@ export type BarRow = {
   other?: { label: string; value: number; display: string };
 };
 
-/** Horizontal bars. The server HTML carries the real widths; <Motion/> adds .is-in when the block scrolls into view and they grow from 0. */
+/** Horizontal bars. Inline widths keep the server-rendered bars visible without JavaScript; <Motion/> animates them when available. */
 export function BarList({ rows, max = 100, caption }: { rows: BarRow[]; max?: number; caption: string }) {
   return (
     <figure className="bars" data-reveal>
@@ -21,13 +21,13 @@ export function BarList({ rows, max = 100, caption }: { rows: BarRow[]; max?: nu
         <div key={r.label}>
           <div className={`bar-row${r.ours ? " ours" : ""}`}>
             <span title={r.label}>{r.label}{r.note ? <small>{r.note}</small> : null}</span>
-            <span className="bar-track" aria-hidden="true"><span className="bar-fill" style={{ "--w": `${barWidth(r.value, max).toFixed(2)}%` } as React.CSSProperties} /></span>
+            <span className="bar-track" aria-hidden="true"><span className="bar-fill" style={{ width: `${barWidth(r.value, max).toFixed(2)}%`, "--w": `${barWidth(r.value, max).toFixed(2)}%` } as React.CSSProperties} /></span>
             <b>{r.display}</b>
           </div>
           {r.other ? (
             <div className="bar-row bar-row--other">
               <span title={r.other.label}>{r.other.label}</span>
-              <span className="bar-track" aria-hidden="true"><span className="bar-fill" style={{ "--w": `${barWidth(r.other.value, max).toFixed(2)}%` } as React.CSSProperties} /></span>
+              <span className="bar-track" aria-hidden="true"><span className="bar-fill" style={{ width: `${barWidth(r.other.value, max).toFixed(2)}%`, "--w": `${barWidth(r.other.value, max).toFixed(2)}%` } as React.CSSProperties} /></span>
               <b>{r.other.display}</b>
             </div>
           ) : null}
