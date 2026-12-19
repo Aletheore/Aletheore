@@ -261,7 +261,7 @@ This extension covers known risky parser configurations; it does not claim
 that all XML libraries in every language are modeled.
 
 Injection coverage now also models OpenLDAP search-filter parameters in C and
-C++, Python lxml XPath expressions, and browser XPath expressions built from
+C++, Python XPath expressions, and browser XPath expressions built from
 URL data in JavaScript/TypeScript. Each new rule has positive and safe-control
 fixtures. These additions target the corresponding library APIs; they do not
 claim LDAP or XPath applicability in languages whose common supported APIs do
