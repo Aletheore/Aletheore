@@ -1,8 +1,8 @@
 """Find directly evidenced opposite lock acquisition orders across functions.
 
 This deliberately emits review hints: it matches simple lock identifiers,
-local direct aliases, and lexically overlapping critical sections, without
-claiming interprocedural alias or path conditions it cannot prove.
+bounded local aliases, bounded helper-summary chains, and lexically overlapping
+critical sections, without claiming arbitrary alias or path conditions.
 """
 
 from __future__ import annotations
@@ -20,6 +20,8 @@ _MAX_FILES = 5_000
 _MAX_FILE_BYTES = 2 * 1024 * 1024
 _MAX_TOTAL_BYTES = 32 * 1024 * 1024
 _MAX_FINDINGS = 200
+_MAX_HELPER_SUMMARY_DEPTH = 4
+_MAX_HELPER_SUMMARIES_PER_NAME = 32
 _FUNCTION_NODES = {
     "function_definition", "function_declaration", "function_item", "method_declaration",
     "method", "arrow_function", "function_expression", "function", "constructor_declaration",
@@ -128,6 +130,54 @@ def _body_alias_assignments(body, source: bytes) -> list[tuple[int, str, str]]:
 
 def _resolve_alias(value: str, aliases: dict[str, str]) -> str:
     return aliases.get(value, value)
+
+
+def _instantiated_helper_edges(
+    body,
+    source: bytes,
+    summaries: dict[str, list[tuple[tuple[str, ...], set[tuple[str, str]]]]],
+) -> set[tuple[str, str]]:
+    """Instantiate bounded callee lock summaries in one function body."""
+    calls = []
+    stack = [body]
+    while stack:
+        node = stack.pop()
+        if node is not body and node.type in _FUNCTION_NODES:
+            continue
+        if node.type in _CALL_NODES:
+            calls.append(node)
+        stack.extend(reversed(node.named_children))
+
+    aliases: dict[str, str] = {}
+    assignments = _body_alias_assignments(body, source)
+    assignment_index = 0
+    edges: set[tuple[str, str]] = set()
+    for node in sorted(calls, key=lambda call_node: call_node.start_byte):
+        while assignment_index < len(assignments) and assignments[assignment_index][0] < node.start_byte:
+            _position, alias_name, target = assignments[assignment_index]
+            if alias_name != target:
+                aliases[alias_name] = _resolve_alias(target, aliases)
+            else:
+                aliases.pop(alias_name, None)
+            assignment_index += 1
+        call = _call_name_and_arguments(node, source)
+        if not call:
+            continue
+        callee, arguments = call
+        for params, helper_edges in summaries.get(callee, []):
+            if len(arguments) != len(params):
+                continue
+            actuals = {}
+            for parameter, argument in zip(params, arguments):
+                actual = _lock_path(argument)
+                actuals[parameter] = _resolve_alias(actual, aliases) if actual else None
+            for left, right in helper_edges:
+                actual_left = actuals.get(left, left)
+                actual_right = actuals.get(right, right)
+                if actual_left is None or actual_right is None or actual_left == actual_right:
+                    continue
+                edges.add((actual_left, actual_right))
+    return edges
 
 
 def _body(function):
@@ -458,6 +508,29 @@ def find_lock_order_inversions(repo_path: Path) -> dict:
                 helper_summaries[name].append((params, edges))
                 cross_file_helper_summaries.append((relative, language, name, params, edges))
 
+        # Summarize wrappers that acquire locks only by calling another local
+        # helper. Each round adds at most one additional call edge, and the
+        # fixed depth/name caps keep this proportional to the parsed source.
+        summary_signatures = {
+            name: {(params, frozenset(edges)) for params, edges in entries}
+            for name, entries in helper_summaries.items()
+        }
+        for _depth in range(_MAX_HELPER_SUMMARY_DEPTH):
+            summary_snapshot = {name: list(entries) for name, entries in helper_summaries.items()}
+            additions = []
+            for _body_node, _key, name, _line, params, _direct_edges in file_functions:
+                if not params or len(helper_summaries.get(name, [])) >= _MAX_HELPER_SUMMARIES_PER_NAME:
+                    continue
+                edges = _instantiated_helper_edges(_body_node, source, summary_snapshot)
+                signature = (params, frozenset(edges))
+                known = summary_signatures.setdefault(name, set())
+                if edges and signature not in known:
+                    known.add(signature)
+                    additions.append((name, params, edges))
+            for name, params, edges in additions:
+                helper_summaries[name].append((params, edges))
+                cross_file_helper_summaries.append((relative, language, name, params, edges))
+
         for body, caller_key, caller_name, _line, _params, _edges in file_functions:
             calls = []
             stack = [body]
@@ -512,7 +585,7 @@ def find_lock_order_inversions(repo_path: Path) -> dict:
                         if actual_right == right and right in params:
                             continue
                         if actual_left in _params or actual_right in _params:
-                            continue  # Do not chain helper summaries interprocedurally.
+                            continue  # Keep parameter-dependent edges in the caller's summary.
                         site = (
                             caller_key[0],
                             f"{caller_name} via {callee}@{node.start_point.column}",

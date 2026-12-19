@@ -150,6 +150,8 @@ void acquirePair(Object first, Object second) { synchronized (first) { synchroni
 void forward() { acquirePair(lock_a, lock_b); }
 void reverse() { acquirePair(lock_b, lock_a); }
 }
+
+
 """,
     ".cs": """class Locks {
 void AcquirePair(object first, object second) { lock (first) { lock (second) { Work(); } } }
@@ -185,6 +187,83 @@ void reverse() { acquirePair(&lock_b, &lock_a); }
     ".cpp": """void acquirePair(Mutex& first, Mutex& second) { first.lock(); second.lock(); work(); second.unlock(); first.unlock(); }
 void forward() { acquirePair(lock_a, lock_b); }
 void reverse() { acquirePair(lock_b, lock_a); }
+""",
+}
+
+
+_CHAINED_HELPER_LOCK_ORDER = {
+    ".py": """def acquire_pair(first, second):
+    with first:
+        with second:
+            work()
+def wrapper(one, two): acquire_pair(one, two)
+def forward(): wrapper(lock_a, lock_b)
+def reverse(): wrapper(lock_b, lock_a)
+""",
+    ".js": """function acquirePair(first, second) { first.acquire(); second.acquire(); work(); second.release(); first.release(); }
+function wrapper(one, two) { acquirePair(one, two); }
+function forward() { wrapper(lock_a, lock_b); }
+function reverse() { wrapper(lock_b, lock_a); }
+""",
+    ".ts": """function acquirePair(first: Mutex, second: Mutex) { first.acquire(); second.acquire(); work(); second.release(); first.release(); }
+function wrapper(one: Mutex, two: Mutex) { acquirePair(one, two); }
+function forward() { wrapper(lock_a, lock_b); }
+function reverse() { wrapper(lock_b, lock_a); }
+""",
+    ".go": """func acquirePair(first *sync.Mutex, second *sync.Mutex) { first.Lock(); second.Lock(); work(); second.Unlock(); first.Unlock() }
+func wrapper(one *sync.Mutex, two *sync.Mutex) { acquirePair(one, two) }
+func forward() { wrapper(lock_a, lock_b) }
+func reverse() { wrapper(lock_b, lock_a) }
+""",
+    ".rs": """fn acquire_pair(first: &Mutex, second: &Mutex) { let _a = first.lock().unwrap(); let _b = second.lock().unwrap(); work(); }
+fn wrapper(one: &Mutex, two: &Mutex) { acquire_pair(one, two); }
+fn forward() { wrapper(&lock_a, &lock_b); }
+fn reverse() { wrapper(&lock_b, &lock_a); }
+""",
+    ".java": """class Locks {
+void acquirePair(Object first, Object second) { synchronized (first) { synchronized (second) { work(); } } }
+void wrapper(Object one, Object two) { acquirePair(one, two); }
+void forward() { wrapper(lock_a, lock_b); }
+void reverse() { wrapper(lock_b, lock_a); }
+}
+""",
+    ".kt": """fun acquirePair(first: Any, second: Any) { synchronized(first) { synchronized(second) { work() } } }
+fun wrapper(one: Any, two: Any) { acquirePair(one, two) }
+fun forward() { wrapper(lock_a, lock_b) }
+fun reverse() { wrapper(lock_b, lock_a) }
+""",
+    ".cs": """class Locks {
+void AcquirePair(object first, object second) { lock (first) { lock (second) { Work(); } } }
+void Wrapper(object one, object two) { AcquirePair(one, two); }
+void Forward() { Wrapper(lock_a, lock_b); }
+void Reverse() { Wrapper(lock_b, lock_a); }
+}
+""",
+    ".php": """<?php
+function acquirePair($first, $second) { flock($first, LOCK_EX); flock($second, LOCK_EX); work(); flock($second, LOCK_UN); flock($first, LOCK_UN); }
+function wrapper($one, $two) { acquirePair($one, $two); }
+function forward() { wrapper($lock_a, $lock_b); }
+function reverse() { wrapper($lock_b, $lock_a); }
+""",
+    ".rb": """def acquire_pair(first, second); first.synchronize { second.synchronize { work() } }; end
+def wrapper(one, two); acquire_pair(one, two); end
+def forward; wrapper(lock_a, lock_b); end
+def reverse; wrapper(lock_b, lock_a); end
+""",
+    ".swift": """func acquirePair(_ first: Lock, _ second: Lock) { first.lock(); second.lock(); work(); second.unlock(); first.unlock() }
+func wrapper(_ one: Lock, _ two: Lock) { acquirePair(one, two) }
+func forward() { wrapper(lock_a, lock_b) }
+func reverse() { wrapper(lock_b, lock_a) }
+""",
+    ".c": """void acquirePair(pthread_mutex_t *first, pthread_mutex_t *second) { pthread_mutex_lock(first); pthread_mutex_lock(second); work(); pthread_mutex_unlock(second); pthread_mutex_unlock(first); }
+void wrapper(pthread_mutex_t *one, pthread_mutex_t *two) { acquirePair(one, two); }
+void forward() { wrapper(&lock_a, &lock_b); }
+void reverse() { wrapper(&lock_b, &lock_a); }
+""",
+    ".cpp": """void acquirePair(Mutex& first, Mutex& second) { first.lock(); second.lock(); work(); second.unlock(); first.unlock(); }
+void wrapper(Mutex& one, Mutex& two) { acquirePair(one, two); }
+void forward() { wrapper(lock_a, lock_b); }
+void reverse() { wrapper(lock_b, lock_a); }
 """,
 }
 
@@ -275,6 +354,27 @@ def test_helper_calls_with_matching_identity_order_stay_quiet(tmp_path):
     assert find_lock_order_inversions(tmp_path)["findings"] == []
 
 
+@pytest.mark.parametrize("extension", sorted(_CHAINED_HELPER_LOCK_ORDER))
+def test_instantiates_chained_same_file_helpers_in_supported_languages(tmp_path, extension):
+    (tmp_path / f"chained{extension}").write_text(_CHAINED_HELPER_LOCK_ORDER[extension])
+
+    result = find_lock_order_inversions(tmp_path)
+
+    assert len(result["findings"]) == 1
+    assert result["findings"][0]["rule_id"] == "opposite-lock-order"
+
+
+@pytest.mark.parametrize("extension", sorted(_CHAINED_HELPER_LOCK_ORDER))
+def test_chained_helpers_with_same_lock_order_stay_quiet(tmp_path, extension):
+    source = _CHAINED_HELPER_LOCK_ORDER[extension]
+    source = source.replace("&lock_b, &lock_a", "&lock_a, &lock_b")
+    source = source.replace("$lock_b, $lock_a", "$lock_a, $lock_b")
+    source = source.replace("lock_b, lock_a", "lock_a, lock_b")
+    (tmp_path / f"chained{extension}").write_text(source)
+
+    assert find_lock_order_inversions(tmp_path)["findings"] == []
+
+
 def test_instantiates_unambiguous_cross_file_helper_with_local_aliases(tmp_path):
     (tmp_path / "lock_helpers.py").write_text(
         "def acquire_pair(first, second):\n"
@@ -314,6 +414,46 @@ def test_cross_file_helper_with_same_lock_identity_order_stays_quiet(tmp_path):
         "    acquire_pair(lock_a, lock_b)\n"
         "def second():\n"
         "    acquire_pair(lock_a, lock_b)\n"
+    )
+
+    assert find_lock_order_inversions(tmp_path)["findings"] == []
+
+
+def test_instantiates_cross_file_wrapper_that_calls_a_local_lock_helper(tmp_path):
+    (tmp_path / "lock_helpers.py").write_text(
+        "def acquire_pair(first, second):\n"
+        "    with first:\n"
+        "        with second:\n"
+        "            work()\n"
+        "def wrapper(one, two):\n"
+        "    acquire_pair(one, two)\n"
+    )
+    (tmp_path / "callers.py").write_text(
+        "from lock_helpers import wrapper\n"
+        "def forward(): wrapper(lock_a, lock_b)\n"
+        "def reverse(): wrapper(lock_b, lock_a)\n"
+    )
+
+    result = find_lock_order_inversions(tmp_path)
+
+    assert len(result["findings"]) == 1
+    assert result["findings"][0]["path"] == "callers.py"
+    assert "via wrapper" in result["findings"][0]["message"]
+
+
+def test_cross_file_wrapper_with_same_lock_order_stays_quiet(tmp_path):
+    (tmp_path / "lock_helpers.py").write_text(
+        "def acquire_pair(first, second):\n"
+        "    with first:\n"
+        "        with second:\n"
+        "            work()\n"
+        "def wrapper(one, two):\n"
+        "    acquire_pair(one, two)\n"
+    )
+    (tmp_path / "callers.py").write_text(
+        "from lock_helpers import wrapper\n"
+        "def forward(): wrapper(lock_a, lock_b)\n"
+        "def second(): wrapper(lock_a, lock_b)\n"
     )
 
     assert find_lock_order_inversions(tmp_path)["findings"] == []
