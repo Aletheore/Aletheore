@@ -48,9 +48,56 @@ _STORE_SIGNAL = {
 _VALIDATION_SIGNALS = {
     "type": re.compile(r"content.?type|mime.?type|allowed.?types?|file.?extension|extension.?allow|is_allowed_type", re.I),
     "size": re.compile(r"(?:file|upload|content).{0,24}(?:size|length)|(?:size|length).{0,24}(?:file|upload)|max.?bytes|MAX_\w*SIZE|size_limit", re.I),
-    "filename": re.compile(r"secure_filename|basename|GetFileName|sanitize\w*name|safe_filename|filename.{0,24}(?:valid|safe|clean|sanitize)", re.I),
+    "filename": re.compile(r"secure_filename|basename|filepath\.Base|\.getFileName\b|Path\.GetFileName|\.fileName\b|lastPathComponent|sanitize\w*name|safe_filename|filename.{0,24}(?:valid|safe|clean|sanitize)", re.I),
 }
 _UPLOAD_ROUTE = re.compile(r"upload|file|attachment|import", re.I)
+
+
+def _without_comments(language: str, text: str) -> str:
+    """Mask source comments so prose cannot stand in for upload validation."""
+    hash_comments = language in {"python", "ruby", "php"}
+    block_comments = language not in {"python", "ruby"}
+    output = list(text)
+    index = 0
+    quote = ""
+    while index < len(text):
+        if quote:
+            if text[index] == "\\":
+                index += 2
+                continue
+            if text.startswith(quote, index):
+                index += len(quote)
+                quote = ""
+                continue
+            index += 1
+            continue
+        if text.startswith("\"\"\"", index) or text.startswith("'''", index):
+            quote = text[index:index + 3]
+            index += 3
+            continue
+        if text[index] in {"'", '"', "`"}:
+            quote = text[index]
+            index += 1
+            continue
+        line_comment = (hash_comments and text[index] == "#") or text.startswith("//", index)
+        block_comment = block_comments and text.startswith("/*", index)
+        if line_comment:
+            end = text.find("\n", index)
+            end = len(text) if end < 0 else end
+            for position in range(index, end):
+                output[position] = " "
+            index = end
+            continue
+        if block_comment:
+            end = text.find("*/", index + 2)
+            end = len(text) if end < 0 else end + 2
+            for position in range(index, end):
+                if output[position] != "\n":
+                    output[position] = " "
+            index = end
+            continue
+        index += 1
+    return "".join(output)
 
 
 def check_upload_handling(repo_path: Path, endpoints: list[dict]) -> dict:
@@ -116,7 +163,8 @@ def check_upload_handling(repo_path: Path, endpoints: list[dict]) -> dict:
         store_signal = _STORE_SIGNAL.get(language)
         if not upload_signal or not store_signal or not upload_signal.search(context) or not store_signal.search(body):
             continue
-        missing = [name for name, pattern in _VALIDATION_SIGNALS.items() if not pattern.search(context)]
+        validation_context = _without_comments(language, context)
+        missing = [name for name, pattern in _VALIDATION_SIGNALS.items() if not pattern.search(validation_context)]
         if not missing:
             continue
         line = endpoint.get("line", 1)

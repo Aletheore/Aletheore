@@ -9,6 +9,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 - Fixed: Django ORM lookup-field parsing no longer uses a nested underscore regex that could backtrack heavily on long lookup chains; the parser still maps nested lookups to their leading model field.
 - Improved: C and C++ SQL injection taint rules now model libmicrohttpd and Crow request parameters as sources; concatenated SQL flows are positive and SQLite bind-parameter flows remain quiet.
 - Improved: shared-mutable-state hints now cover Python module-level list append/extend, JavaScript/TypeScript module objects mutated after an `await`, and name-linked Go package maps written inside goroutines; Go fixtures include mutex and unrelated-activity safe controls.
+- Fixed: upload-review hints no longer treat comments as proof of file type, size, or filename validation. Safe filename cues include Go `filepath.Base`, Java `Path.getFileName`, Kotlin `fileName`, and Swift `lastPathComponent`, with positive and safe-handler coverage across all 13 supported languages.
 - Added: a low-confidence Kubernetes security hint for container manifests that explicitly set `runAsUser: 0`, with a non-root safe control.
 - Added: a low-confidence Kubernetes security hint for an explicit `seccompProfile.type: Unconfined`, with a `RuntimeDefault` safe control.
 - Added: a low-confidence Kubernetes security hint for manifests that explicitly enable ServiceAccount token automounting, with a `false` safe control.
