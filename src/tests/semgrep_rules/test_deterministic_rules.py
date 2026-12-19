@@ -78,6 +78,7 @@ AUDITED_SECURITY_RULE_PATTERNS = (
     "shell-predictable-temp-file",
     "infrastructure-default-credential",
     "ruby-constantize-request",
+    "kotlin-object-input-stream-untrusted",
     "python-predictable-temp-file",
     "c-tls-verification-disabled",
     "agent-instruction-hidden-content",
@@ -104,6 +105,7 @@ AUDITED_SECURITY_RULE_PATTERNS = (
     "weak-crypto-*",
 )
 CASES = [
+    ("kotlin-object-input-stream-untrusted", "kotlin-object-input-stream-untrusted.kt"),
     ("ruby-constantize-request", "ruby-constantize-request.rb"),
     ("thymeleaf-unescaped-output", "xss/templates/messages.html"),
     ("path-traversal-python-hint", "path-traversal/python.py"),
@@ -1471,6 +1473,7 @@ STANDALONE_COMMENT_NEXT_LINE_RULES = {
     "js-eval-express-request",
     "js-open-redirect-express",
     "kotlin-runtime-exec-concat",
+    "kotlin-object-input-stream-untrusted",
     "php-include-user-input",
     "php-shell-exec-user-input",
     "php-sql-user-input",
@@ -1837,7 +1840,7 @@ def test_every_rule_has_severity_fix_guidance_and_bug_class_reference():
         for rule_file in RULES.glob("*.yaml")
         for rule in yaml.safe_load(rule_file.read_text(encoding="utf-8")).get("rules", [])
     ]
-    assert len(rules) == 461
+    assert len(rules) == 462
     for rule in rules:
         metadata = rule.get("metadata") or {}
         assert rule.get("severity") in {"ERROR", "WARNING", "INFO"}, rule.get("id")
