@@ -4,3 +4,7 @@ while (retry) { // ruleid: unbounded-retry-loop
 while (retry && attempts < MAX_RETRIES) {
   client.request();
 }
+// ok: unbounded-retry-loop
+for (let attempt = 0; attempt < 3; attempt++) {
+  client.request();
+}

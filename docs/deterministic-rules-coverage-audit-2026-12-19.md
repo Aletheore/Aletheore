@@ -1267,3 +1267,13 @@ The Python path-traversal rule now recognizes `Path(...).open()` and the
 positive; a fixed path using the fully qualified constructor is a quiet
 control. These syntactic sink models do not claim that all dynamically stored
 Path objects are resolved.
+
+### Fixed-count retry loops
+
+The unbounded-retry hint now recognizes common finite attempt bounds in loop
+headers, including numeric comparisons, Python `range`, Kotlin `until`, Ruby
+exclusive ranges, and Swift half-open ranges. Each of the 13 supported source
+languages has a bounded retry loop marked as a quiet control; the complete
+deterministic fixture/catalog gate passed (13 tests). This remains a lexical
+hint: it does not prove that other loops terminate or that their retry policy
+has appropriate backoff.
