@@ -193,6 +193,13 @@ verify tainted flows reach their corresponding sinks while fixed SQL values,
 constant file paths/URLs, safe process APIs, and text-node output stay quiet.
 The complete deterministic Semgrep fixture suite passed (9 tests).
 
+Python path traversal now treats the framework containment helpers
+`werkzeug.utils.safe_join` and `django.utils._os.safe_join` as sanitizers.
+Fixtures verify request-derived paths passed through either helper stay quiet
+at file-open sinks. No generic `resolve`, URL parser, or user-named validator
+is trusted as a sanitizer: correct containment and SSRF allowlisting depend on
+the actual base, network policy, redirect handling, and call context.
+
 The public development cohort pinned FastAPI, Koa, Echo, Apache Commons Text,
 and Grape at exact revisions (3,155 tracked files total). The full catalog
 scan at the then-current head emitted 1,188 findings with three partial-parse

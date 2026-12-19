@@ -32,6 +32,10 @@ rules:
           - pattern: pathlib.Path($PATH).write_text(...)
           - pattern: pathlib.Path($PATH).read_bytes(...)
           - pattern: pathlib.Path($PATH).write_bytes(...)
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: werkzeug.utils.safe_join(...)
+          - pattern: django.utils._os.safe_join(...)
 
   - id: path-traversal-javascript-hint
     languages: [javascript]
