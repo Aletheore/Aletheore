@@ -59,7 +59,7 @@ export function Bars({ title, rows, max }: { title: string; rows: BarRowData[]; 
       {rows.map((r) => (
         <div className={`bar-row${r.ours ? " ours" : ""}`} key={r.label}>
           <span>{r.label}{r.note ? <small>{r.note}</small> : null}</span>
-          <span className="bar-track"><span className="bar-fill" style={{ "--w": `${Math.max(1.5, (r.v / m) * 100).toFixed(1)}%` } as React.CSSProperties} /></span>
+          <span className="bar-track"><span className="bar-fill" style={{ width: `${Math.max(1.5, (r.v / m) * 100).toFixed(1)}%`, "--w": `${Math.max(1.5, (r.v / m) * 100).toFixed(1)}%` } as React.CSSProperties} /></span>
           <b>{r.display}</b>
         </div>
       ))}

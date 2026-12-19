@@ -5,8 +5,8 @@ type Skill = { title: string; description: string; shelf: string; license: strin
 type Example = { confidence: string; note?: string; top?: Skill | null; alternatives?: { title: string }[] };
 
 export function HallbookLookup({ queries, examples }: { queries: readonly string[]; examples: Record<string, Example> }) {
-  const [q, setQ] = useState(queries[0]);
-  const x = examples[q];
+  const [q, setQ] = useState(queries[0] ?? "");
+  const x = examples[q] ?? { confidence: "low", top: null };
   return (
     <div className="lookup" id="lookup">
       <div className="lookup__in">
