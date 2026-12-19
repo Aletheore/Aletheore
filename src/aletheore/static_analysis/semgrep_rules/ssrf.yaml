@@ -198,13 +198,13 @@ rules:
       - patterns:
           - pattern: $PARAM
           - pattern-inside: |
-              $RET $FUNC(..., @RequestParam(...) $TYPE $PARAM, ...) {
+              $RET $FUNC(..., @RequestHeader(...) $TYPE $PARAM, ...) {
                 ...
               }
       - patterns:
           - pattern: $PARAM
           - pattern-inside: |
-              $RET $FUNC(..., @PathVariable(...) $TYPE $PARAM, ...) {
+              $RET $FUNC(..., @CookieValue(...) $TYPE $PARAM, ...) {
                 ...
               }
       - patterns:

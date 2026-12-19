@@ -756,3 +756,14 @@ suite passes (13 tests); it emits two existing warnings because this Python
 environment does not have the pytest-timeout plugin. Fixture coverage is still
 pattern-level evidence, not proof that middleware limits or framework settings
 are effective at runtime.
+
+### Spring MVC SSRF source refinement
+
+Review of the Spring MVC SSRF source list found duplicated `@RequestParam` and
+`@PathVariable` source patterns where header and cookie input patterns were
+missing. Replaced the duplicates with `@RequestHeader` and `@CookieValue`, and
+added paired positive flows into outbound URL opens. The framework guard now
+requires query/path parameters on all four Java high-traffic rules and checks
+header/cookie sources specifically for SSRF. The new marked-line cases and narrowed catalog guard passed in the complete
+deterministic fixture/catalog suite (13 tests). Two pytest configuration
+warnings note that the optional pytest-timeout plugin is absent.

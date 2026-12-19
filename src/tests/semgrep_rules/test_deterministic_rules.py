@@ -1557,6 +1557,12 @@ def test_high_traffic_rules_keep_the_named_framework_request_sources():
                 missing[rule_id] = {"framework": framework, "sources": absent}
     assert not missing, f"high-traffic taint models lost framework sources: {missing}"
 
+    spring_ssrf_sources = yaml.safe_dump(
+        rules["ssrf-java-hint"].get("pattern-sources", []), sort_keys=True
+    )
+    assert "@RequestHeader" in spring_ssrf_sources
+    assert "@CookieValue" in spring_ssrf_sources
+
 
 def test_sql_taint_rules_declare_numeric_sanitizers():
     rules = {

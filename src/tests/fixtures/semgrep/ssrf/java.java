@@ -15,4 +15,14 @@ class SpringProxyController {
         // ruleid-next-line: ssrf-java-hint
         return new URL(target).openStream();
     }
+
+    public InputStream fetchHeader(@RequestHeader("X-Target") String target) throws Exception {
+        // ruleid-next-line: ssrf-java-hint
+        return new URL(target).openStream();
+    }
+
+    public InputStream fetchCookie(@CookieValue("target") String target) throws Exception {
+        // ruleid-next-line: ssrf-java-hint
+        return new URL(target).openStream();
+    }
 }
