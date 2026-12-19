@@ -112,7 +112,7 @@ def main() -> int:
             rows.append({"id": s.id, "lang": s.lang, "error": problem or "no stderr"})
             continue
         shutil.rmtree(repo / "out", ignore_errors=True)
-        if runner.invoke(app, ["scan", str(repo), "--no-check-vulnerabilities", "--no-check-licenses"]).exit_code != 0:
+        if runner.invoke(app, ["scan", str(repo), "--no-check-vulnerabilities", "--no-check-licenses", "--no-check-infrastructure"]).exit_code != 0:
             rows.append({"id": s.id, "lang": s.lang, "error": "our scan failed"})
             continue
         evidence = load_evidence(repo)

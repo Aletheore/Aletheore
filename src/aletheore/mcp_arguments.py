@@ -163,6 +163,8 @@ ARGUMENT_DESCRIPTIONS: dict[str, dict[str, str]] = {
         "scan_git_history": "Walk git history for secrets as well as the working tree.",
         "check_licenses": "Check dependency licenses (needs network).",
         "map_endpoints": "Map the API endpoints the code declares.",
+        "check_infrastructure": "Run optional local Checkov and Prowler IaC checks; this does not scan cloud accounts.",
+        "check_language_tools": "Run installed language-specific compilers and linters; project build scripts are not executed.",
     },
     "aletheore_healthcheck": {"base_url": "Base URL of a running instance, e.g. http://localhost:8000; mapped GET endpoints are requested against it."},
     "aletheore_dast": {

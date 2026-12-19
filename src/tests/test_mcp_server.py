@@ -5,8 +5,6 @@ import time
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-import json
-
 import pytest
 import toon
 
@@ -347,6 +345,38 @@ async def test_compaction_keeps_what_a_client_needs_to_call_the_tools(tmp_path):
     # read-only tools keep the hints a client uses to skip a permission prompt
     assert imports.annotations.read_only_hint is True and imports.annotations.open_world_hint is False
     assert imports.annotations.destructive_hint is None and imports.annotations.idempotent_hint is None
+
+    scan = by_name["aletheore_scan"].input_schema["properties"]
+    assert scan["check_infrastructure"]["type"] == "boolean"
+    assert "cloud accounts" in scan["check_infrastructure"]["description"]
+    assert scan["check_language_tools"]["type"] == "boolean"
+    assert "project build scripts are not executed" in scan["check_language_tools"]["description"]
+
+
+@pytest.mark.asyncio
+async def test_aletheore_scan_passes_optional_scanner_flags(tmp_path, monkeypatch):
+    from aletheore import mcp_server
+
+    calls = []
+    monkeypatch.setattr(mcp_server, "scan_repository", lambda *_args, **kwargs: calls.append(kwargs) or {})
+    monkeypatch.setattr(mcp_server, "write_evidence", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(mcp_server, "save_snapshot", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(mcp_server, "_scan_summary", lambda _evidence: {})
+    server = build_server(tmp_path)
+
+    await server.call_tool(
+        "aletheore_scan",
+        {"check_infrastructure": True, "check_language_tools": True},
+    )
+
+    assert calls == [{
+        "check_vulnerabilities": True,
+        "scan_git_history": True,
+        "check_licenses": True,
+        "map_endpoints": True,
+        "run_infrastructure": True,
+        "run_language_tools": True,
+    }]
 
 
 def test_compaction_preserves_non_simple_any_of_schemas():

@@ -448,6 +448,7 @@ def rebuild(
         check_hotspots=False,
         map_call_edges=False,
         check_static_analysis=False,
+        run_language_tools=False,
         edit_gitignore=edit_gitignore,
     )
     _carry_forward_skipped_analysis(evidence, repo_path)

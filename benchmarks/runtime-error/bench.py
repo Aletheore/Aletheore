@@ -163,7 +163,7 @@ def _drift_row(scenario, runner, root: Path, stderr: str, resolver, use_commit: 
     target = drift_root / truth[1]
     crash_text = scenario.files[truth[1]].splitlines()[_marker_line(scenario.files[truth[1]], "CRASH") - 1].strip()
     _apply_drift(kind, scenario, target, truth)
-    runner.invoke(app, ["scan", str(drift_root), "--no-check-vulnerabilities", "--no-check-licenses"])
+    runner.invoke(app, ["scan", str(drift_root), "--no-check-vulnerabilities", "--no-check-licenses", "--no-check-infrastructure"])
     evidence = load_evidence(drift_root)
     text = stderr.replace(str(root), str(drift_root))
     try:
@@ -223,7 +223,7 @@ def main() -> int:
             continue
         # outputs the build/run itself created must not be scanned as app code
         shutil.rmtree(root / "out", ignore_errors=True)
-        scanned = runner.invoke(app, ["scan", str(root), "--no-check-vulnerabilities", "--no-check-licenses"])
+        scanned = runner.invoke(app, ["scan", str(root), "--no-check-vulnerabilities", "--no-check-licenses", "--no-check-infrastructure"])
         if scanned.exit_code != 0:
             rows.append({"id": scenario.id, "lang": scenario.lang, "supported": scenario.supported, "error": f"scan failed: {scanned.output[-200:]}"})
             continue

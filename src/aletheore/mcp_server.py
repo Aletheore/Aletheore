@@ -1873,6 +1873,8 @@ def _register_scan_tool(
         scan_git_history: bool = True,
         check_licenses: bool = True,
         map_endpoints: bool = True,
+        check_infrastructure: bool = False,
+        check_language_tools: bool = False,
     ) -> str:
         """Run the deterministic Aletheore scanner and save evidence for this repository."""
         # Shared with the background watcher's rebuilds so the two never write
@@ -1884,6 +1886,8 @@ def _register_scan_tool(
                 scan_git_history=scan_git_history,
                 check_licenses=check_licenses,
                 map_endpoints=map_endpoints,
+                run_infrastructure=check_infrastructure,
+                run_language_tools=check_language_tools,
             )
             try:
                 write_evidence(evidence, repo_path)

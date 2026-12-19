@@ -1128,3 +1128,12 @@ completed clean scan, while crashes and nonzero empty-output exits remain
 errors (9 focused gosec tests pass). The external check still reported Semgrep
 disabled by its environment, so its security-rule result was incomplete
 independently of these repository fixes.
+
+The optional local infrastructure and language-tool checks are now exposed
+through the MCP scan tool as explicit opt-ins, with schema descriptions that
+make clear Prowler does not scan cloud accounts and language checks do not run
+project build scripts. The MCP path passes both toggles through to the shared
+scanner. All in-repository `scan_repository()` call sites now state their
+language-tools choice explicitly; benchmark and Shield call sites also pin
+infrastructure checks off to preserve their existing bounded behavior.
+Focused MCP schema/dispatch and CLI language-tool tests pass.
