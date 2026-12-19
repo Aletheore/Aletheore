@@ -66,6 +66,10 @@ rules:
           - pattern: request.form[...]
           - pattern: request.GET.get(...)
           - pattern: request.POST.get(...)
+          - pattern: $REQ.query_params.get(...)
+          - pattern: $REQ.path_params.get(...)
+          - pattern: $REQ.query_params[...]
+          - pattern: $REQ.path_params[...]
           - pattern: request.get_json(...)
           - pattern: input(...)
     pattern-sinks:

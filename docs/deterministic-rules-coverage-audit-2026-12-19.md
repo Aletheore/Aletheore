@@ -171,6 +171,14 @@ Spring `getParameter`, and Rails `params` are already represented in the
 corresponding high-traffic source rules; continue adding safe wrapper and
 sanitizer fixtures before treating those as framework-complete.
 
+FastAPI `request.query_params` and `request.path_params` accessors are now
+modeled as taint sources for Python SQL injection, command injection, path
+traversal, and SSRF. The deterministic fixtures cover both accessor forms;
+the SQL control binds the value as a separate query parameter and stays quiet,
+and SSRF/path controls use constant destinations and paths. This improves
+source coverage but does not establish full framework route reachability or
+turn these findings into confirmed production flows.
+
 The public development cohort pinned FastAPI, Koa, Echo, Apache Commons Text,
 and Grape at exact revisions (3,155 tracked files total). The full catalog
 scan at the then-current head emitted 1,188 findings with three partial-parse

@@ -5,6 +5,10 @@ import shlex
 safe_name = shlex.quote(input())
 os.system("echo " + safe_name)  # ok: python-command-injection
 
+async def fastapi_shell(request):
+    # ruleid-next-line: python-command-injection
+    await asyncio.create_subprocess_shell("echo " + request.query_params.get("name"))
+
 async def shell_from_request(request):
     # ruleid-next-line: python-command-injection
     await asyncio.create_subprocess_shell(request.args["command"])

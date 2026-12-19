@@ -20,6 +20,10 @@ rules:
           - pattern: request.POST.get(...)
           - pattern: request.GET[...]
           - pattern: request.POST[...]
+          - pattern: $REQ.query_params.get(...)
+          - pattern: $REQ.path_params.get(...)
+          - pattern: $REQ.query_params[...]
+          - pattern: $REQ.path_params[...]
           - pattern: input(...)
     pattern-sinks:
       - pattern-either:

@@ -2,6 +2,13 @@
 db.execute("SELECT * FROM accounts WHERE name = '" + request.args.get("name") + "'")
 # ok: sql-injection-python-hint
 db.execute("SELECT * FROM accounts WHERE name = ?", (request.args.get("name"),))
+# FastAPI request models expose the same untrusted sources through query/path params.
+async def fastapi_query(request):
+    query = "SELECT * FROM users WHERE name = '" + request.query_params.get("name") + "'"
+    # ruleid-next-line: sql-injection-python-hint
+    await db.execute(query)
+    # ok: sql-injection-python-hint
+    await db.execute("SELECT * FROM users WHERE name = ?", (request.path_params.get("name"),))
 name = request.form.get("name")
 query = "SELECT * FROM accounts WHERE name = '{}'".format(name)
 # ruleid-next-line: sql-injection-python-hint
