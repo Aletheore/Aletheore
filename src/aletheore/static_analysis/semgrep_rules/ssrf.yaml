@@ -270,7 +270,18 @@ rules:
     pattern-sinks:
       - pattern-either:
           - pattern: file_get_contents($URL, ...)
+      - patterns:
           - pattern: curl_init($URL)
+          - pattern-inside: |
+              $HANDLE = curl_init($URL);
+              ...
+              curl_exec($HANDLE);
+      - patterns:
+          - pattern: curl_setopt($HANDLE, CURLOPT_URL, $URL)
+          - pattern-inside: |
+              ...
+              curl_exec($HANDLE);
+              ...
 
   - id: ssrf-c-hint
     languages: [c]
@@ -289,7 +300,12 @@ rules:
           - pattern: argv[$INDEX]
           - pattern: getenv(...)
     pattern-sinks:
-      - pattern: curl_easy_setopt($HANDLE, CURLOPT_URL, $URL)
+      - patterns:
+          - pattern: curl_easy_setopt($HANDLE, CURLOPT_URL, $URL)
+          - pattern-inside: |
+              ...
+              curl_easy_perform($HANDLE);
+              ...
 
   - id: ssrf-cpp-hint
     languages: [cpp]
@@ -308,7 +324,12 @@ rules:
           - pattern: argv[$INDEX]
           - pattern: std::getenv(...)
     pattern-sinks:
-      - pattern: curl_easy_setopt($HANDLE, CURLOPT_URL, $URL)
+      - patterns:
+          - pattern: curl_easy_setopt($HANDLE, CURLOPT_URL, $URL)
+          - pattern-inside: |
+              ...
+              curl_easy_perform($HANDLE);
+              ...
 
   - id: ssrf-csharp-hint
     languages: [csharp]

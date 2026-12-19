@@ -353,6 +353,13 @@ is likewise no longer a sink; actual `HttpClient` calls remain covered. The
 fixtures exercise each distinction, including request values stored in a Go
 request variable. Full deterministic Semgrep fixture/catalog suite: 10 passed.
 
+libcurl configuration is now distinguished from executed requests as well.
+PHP `curl_init(url)` and `curl_setopt` count only when their matching handle is
+passed to `curl_exec`; C and C++ `curl_easy_setopt` count only when the same
+handle reaches `curl_easy_perform`. Fixtures cover configured-but-unexecuted
+handles and executed unsafe/fixed destinations. The focused full-catalog
+fixture assertion passed after these changes.
+
 ### Test-code hint down-ranking
 
 Semgrep findings in conventional `test`, `tests`, `__tests__`, `spec`, or
