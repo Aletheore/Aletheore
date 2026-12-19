@@ -23,5 +23,12 @@ rules:
         - "**/*.ts"
         - "**/*.tsx"
         - "**/*.java"
+        - "**/*.kt"
+        - "**/*.cs"
+        - "**/*.rb"
+        - "**/*.php"
+        - "**/*.swift"
+        - "**/*.c"
+        - "**/*.cpp"
     pattern-regex: >-
-      (?i)(?:re\.(?:compile|search|match)|new\s+RegExp|Pattern\.compile)\s*\([^\n]*(?:\([^)]*[+*][^)]*\)[+*]|\((?:\?:)?([^()|]+)\|(?:\1[^()|]*|[^()|]*\1)\)[*+])
+      (?i)(?:re\.(?:compile|search|match)|new\s+RegExp|Pattern\.compile|(?:new\s+)?Regex(?:\.(?:IsMatch|Match|Replace))?|Regex\.(?:IsMatch|Match|Replace)|Regexp\.(?:new|compile)|preg_match|NSRegularExpression|std::regex(?:\s+\w+)?|regcomp)\s*\([^\n]*(?:\([^)]*[+*][^)]*\)[+*]|\((?:\?:)?([^()|]+)\|(?:\1[^()|]*|[^()|]*\1)\)[*+])

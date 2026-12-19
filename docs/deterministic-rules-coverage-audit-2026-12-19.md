@@ -267,6 +267,13 @@ fixtures. These additions target the corresponding library APIs; they do not
 claim LDAP or XPath applicability in languages whose common supported APIs do
 not expose these same sinks.
 
+The ReDoS hint now checks selected backtracking-regex constructors in C,
+C++, C#, Kotlin, PHP, Ruby, and Swift in addition to Python, JavaScript,
+TypeScript, and Java. Fixtures pair nested-quantifier or overlapping-pattern
+examples with safe simple expressions. Go's regexp and Rust's standard regex
+crate are excluded because those engines provide linear-time matching; this
+does not cover third-party backtracking regex engines in those languages.
+
 ### Additional scanner-quality goals
 
 The user's follow-up asks for taint upgrades on SQL/command injection, path
