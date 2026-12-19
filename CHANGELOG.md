@@ -5,6 +5,8 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Improved: endpoint records now omit empty metadata and carry per-field provenance; auth booleans require explicit policy/configuration, while name-only hints leave the requirement unknown. FastAPI router dependencies, Express app/router mounts, Rails callback filters and base-controller callbacks, Laravel route-group middleware, and Spring exception-advice statuses now flow to applicable routes. Default evidence, map, query, dashboard, CLI and MCP route lists exclude test routes. Coverage and evaluation limits are documented in [Endpoint scanner coverage](docs/ENDPOINT-SCANNER-COVERAGE.md).
+
 ## 0.18.1 - 2026-12-18
 
 - Added: a static analysis rule for Go request data converted to `template.HTML`, `template.JS` or `template.HTMLAttr`, which turns off `html/template` escaping (`go-template-html-request`).
@@ -24,8 +26,8 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 - Fixed: `aletheore intent`
   - on a shallow clone (the GitHub Action's default checkout) no longer credits every symbol to the one boundary commit; coverage reports `shallow_history`;
   - finds ADRs in `doc/adr`, `docs/decisions` and `docs/architecture-decisions`;
-  - labels classes `class` (it said `classe`);
-  - no longer reads a colour like `#000000` in a commit message as issue 0;
+  - uses `class` as the label for classes;
+  - no longer reads a color like `#000000` in a commit message as issue 0;
   - scans the files changed in the last year first, 8 at a time, and prints a "Partial coverage" line when a time or size limit cut it short; `aletheore intent <file>` computes a file the stored scan missed. On Apache Camel (89k commits): 28 s instead of a 60 s time-out, 19,163 symbols linked instead of 1,943. (#1936)
 
 ## 0.18.0 - 2026-12-18

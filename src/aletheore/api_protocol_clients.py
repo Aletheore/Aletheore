@@ -601,8 +601,9 @@ def map_graphql_clients(repo: Path, endpoints: dict, ignored_paths=None) -> dict
     by_field: dict[tuple[str, str], list[dict]] = {}
     for endpoint in contracts:
         handler = endpoint.get("handler") or ""
-        field = handler.rsplit(".", 1)[-1]
-        by_field.setdefault(((endpoint.get("method") or "QUERY").upper(), field), []).append(endpoint)
+        field = endpoint.get("field") or handler.rsplit(".", 1)[-1]
+        operation = endpoint.get("operation") or endpoint.get("method") or "QUERY"
+        by_field.setdefault((operation.upper(), field), []).append(endpoint)
 
     calls, links, skipped, unresolved_imports = [], [], [], []
     documents_seen, operations_seen, truncated = 0, 0, False
@@ -809,7 +810,7 @@ def map_graphql_clients(repo: Path, endpoints: dict, ignored_paths=None) -> dict
                     links.append({"call_file": rel, "call_line": line + line_offset,
                                   "operation": operation, "field": field,
                                   "contract_file": endpoint["file"], "contract_line": endpoint["line"],
-                                  "contract_handler": endpoint.get("handler"),
+                                  "contract_handler": endpoint.get("operationId") or endpoint.get("handler"),
                                   "evidence_type": "contract-candidate", "source": source_kind,
                                   "confidence": "matched" if len(targets) == 1 else "inferred",
                                   "ambiguous": len(targets) > 1,

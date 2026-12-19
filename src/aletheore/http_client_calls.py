@@ -2,8 +2,9 @@
 
 Recognizable HTTP APIs are joined by method and path. An absolute URL or
 partly resolved base yields only an inferred candidate: a path match cannot
-prove service identity, runtime execution or successful routing. Query strings,
-fragments and absolute URL origins are never stored.
+prove service identity, runtime execution or successful routing. Query
+parameter names are retained while values, fragments and absolute URL origins
+are discarded.
 """
 from __future__ import annotations
 
@@ -13,7 +14,7 @@ import posixpath
 from collections import defaultdict
 from pathlib import Path
 from html.parser import HTMLParser
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import parse_qsl, quote_plus, urljoin, urlsplit
 
 from tree_sitter import Language, Parser
 import tree_sitter_c as c
@@ -829,11 +830,25 @@ def _normalise_websocket_url(value: str) -> dict:
             return {'reason': 'dynamic or unsupported URL'}
         if parsed.scheme.lower() not in {'ws', 'wss', 'http', 'https'} or not parsed.netloc:
             return {'reason': 'URL is not a WebSocket URL'}
-        return {'path': parsed.path or '/', 'confidence': 'inferred', 'note': 'WebSocket origin is not verified'}
+        return {'path': (parsed.path or '/') + _safe_query_suffix(parsed.query), 'confidence': 'inferred', 'note': 'WebSocket origin is not verified'}
     if not value.startswith('/') or value.startswith('//'):
         return {'reason': 'URL is not root-relative'}
-    return {'path': value.split('?', 1)[0].split('#', 1)[0], 'confidence': 'inferred',
+    value = value.split('#', 1)[0]
+    path, _separator, query = value.partition('?')
+    return {'path': path + _safe_query_suffix(query), 'confidence': 'inferred',
             'note': 'WebSocket path is static; connection origin and runtime dispatch are not verified'}
+
+
+def _is_test_source(path: str) -> bool:
+    parts = {part.lower() for part in Path(path).parts}
+    name = Path(path).name.lower()
+    return (
+        bool(parts & {'test', 'tests', '__tests__', '__test__', 'e2e', 'spec', 'specs', 'integration_tests', 'integrationtests'})
+        or bool(re.search(r'(?:^|[._-])(test|tests|spec|e2e|integration)(?:[._-]|$)', name))
+        or bool(re.match(r'^(test|spec|e2e)[A-Z]', Path(path).name))
+        or bool(re.match(r'^(Test|Tests|Spec|E2E)[A-Z]', Path(path).name))
+        or bool(re.search(r'(?:Test|Tests|Spec|E2E|Integration)\.[^.]+$', Path(path).name))
+    )
 
 
 def _extract_websocket_calls(source: bytes, rel: str) -> list[dict]:
@@ -870,8 +885,9 @@ def match_websocket_calls(calls, endpoints):
             routes.append((index, endpoint, shape))
     links = []
     for call in calls:
+        route_path = call['path'].split('?', 1)[0]
         found = [(index, endpoint, shape) for index, endpoint, shape in routes
-                 if _compatible(call['path'], shape)]
+                 if _compatible(route_path, shape)]
         for index, endpoint, _shape in found:
             links.append({'call_file': call['file'], 'call_line': call['line'], 'call_column': call.get('column'),
                           'client': call['client'], 'path': call['path'], 'endpoint_index': index,
@@ -880,6 +896,9 @@ def match_websocket_calls(calls, endpoints):
                           'endpoint_framework': endpoint.get('framework'),
                           'evidence_type': 'static-candidate', 'source': call['source'], 'confidence': 'inferred',
                           'endpoint_confidence': endpoint.get('confidence'), 'ambiguous': len(found) > 1,
+                          'call_is_test': call.get('is_test', False),
+                          **({'call_repository': call['repository']} if call.get('repository') else {}),
+                          **({'endpoint_repository': endpoint['repository']} if endpoint.get('repository') else {}),
                           'note': 'matching WebSocket path is a static candidate; origin, upgrade negotiation and runtime connection are unverified'})
     return links
 
@@ -925,6 +944,51 @@ def _symbol(node, source):
                 return _text(name, source)
         parent = parent.parent
     return None
+
+
+def _attach_missing_call_symbols(repo_path, calls, source_files):
+    """Recover enclosing symbols for adapters that only emit source coordinates."""
+    by_file = defaultdict(list)
+    for call in calls:
+        if not call.get('symbol'):
+            by_file[call.get('file', '')].append(call)
+    call_types = {'call', 'call_expression', 'invocation_expression', 'scoped_call_expression',
+                  'member_call_expression', 'method_invocation'}
+    paths = {path.relative_to(repo_path).as_posix(): path for path in source_files}
+    for rel, missing in by_file.items():
+        path = paths.get(rel)
+        language = _LANGUAGES.get(path.suffix.lower()) if path is not None else None
+        if language is None:
+            continue
+        try:
+            source = read_bytes_or_none(path)
+            if source is None or len(source) > _MAX_BYTES:
+                continue
+            root = Parser(language[1]).parse(source).root_node
+        except (OSError, ValueError, RecursionError):
+            continue
+        candidates = []
+        pending = [root]
+        while pending:
+            node = pending.pop()
+            pending.extend(reversed(node.named_children))
+            if node.type not in call_types:
+                continue
+            symbol = _symbol(node, source)
+            if symbol:
+                candidates.append((node.start_point.row + 1, node.start_point.column + 1, symbol))
+        by_line = defaultdict(list)
+        for line, column, symbol in candidates:
+            by_line[line].append((column, symbol))
+        for call in missing:
+            nearby = by_line.get(call.get('line'), [])
+            if not nearby:
+                continue
+            column = call.get('column') or 1
+            distance = min(abs(candidate_column - column) for candidate_column, _symbol_name in nearby)
+            best = {name for candidate_column, name in nearby if abs(candidate_column - column) == distance}
+            if distance <= 12 and len(best) == 1:
+                call['symbol'] = next(iter(best))
 
 
 def _literal(node, source):
@@ -2247,6 +2311,9 @@ def _normalise_url(value, inferred=False):
         return {'reason': 'dynamic or unsupported URL'}
     note = None
     if value.startswith('{base}'):
+        value, _fragment_marker, _fragment = value.partition('#')
+        value, _query_marker, query = value.partition('?')
+        query_suffix = _safe_query_suffix(query)
         value = value[len('{base}'):]
         # A bare unknown base + id offers no useful routing evidence.
         if sum(bool(p) and p != '{param}' for p in value.split('/')) < 2:
@@ -2259,8 +2326,14 @@ def _normalise_url(value, inferred=False):
             return {'reason': 'dynamic or unsupported URL'}
         if (parsed.scheme and parsed.scheme.lower() not in {'http', 'https'}) or not parsed.netloc:
             return {'reason': 'URL is not root-relative'}
-        value, inferred, note = parsed.path or '/', True, 'absolute URL origin not verified'
-    value = value.split('?', 1)[0].split('#', 1)[0]
+        value = parsed.path or '/'
+        query_suffix = _safe_query_suffix(parsed.query)
+        inferred, note = True, 'absolute URL origin not verified'
+    else:
+        value, _fragment_marker, _fragment = value.partition('#')
+        value, _query, query = value.partition('?')
+        query_suffix = _safe_query_suffix(query)
+    value += query_suffix
     if not value.startswith('/') or value.startswith('//'):
         return {'reason': 'URL is not root-relative'}
     if any('{param}' in segment and segment != '{param}' for segment in value.split('/')):
@@ -2268,6 +2341,19 @@ def _normalise_url(value, inferred=False):
         note = '; '.join(filter(None, (note, 'partially interpolated URL segment may differ at runtime')))
     return {'path': value, 'confidence': 'inferred' if inferred else 'matched',
             'note': note or ('URL uses a locally resolved value that may differ at runtime' if inferred else None)}
+
+
+def _safe_query_suffix(query: str) -> str:
+    """Retain query parameter names while redacting values from evidence."""
+    if not query:
+        return ''
+    try:
+        values = parse_qsl(query, keep_blank_values=True, strict_parsing=False)
+    except ValueError:
+        return '?{query}'
+    if not values:
+        return '?{query}'
+    return '?' + '&'.join(f'{quote_plus(key)}={{value}}' for key, _value in values)
 
 
 def _method_option(node, source):
@@ -5975,7 +6061,8 @@ class _FormParser(HTMLParser):
             return
         action = fields.get(key) or ""
         method = (fields.get("method") or "GET").upper() if tag == "form" else "GET"
-        path = action.split("?", 1)[0].split("#", 1)[0]
+        action = action.split("#", 1)[0]
+        path, _separator, query = action.partition("?")
         if method not in {"GET", "POST"} or not path.startswith("/") or path.startswith("//"):
             return
         line, column = self.getpos()
@@ -5987,6 +6074,7 @@ class _FormParser(HTMLParser):
             self.unresolved.append({"file": self.rel, "line": line, "column": column,
                                     "symbol": None, "reason": "dynamic or unsupported URL"})
             return
+        path += _safe_query_suffix(query)
         if substitutions and not path.split('{param}', 1)[0].strip('/'):
             self.unresolved.append({"file": self.rel, "line": line, "column": column,
                                     "symbol": None, "reason": "dynamic or unsupported URL"})
@@ -7798,6 +7886,11 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
                         unresolved.append({'file': rel, 'line': item.line, 'column': item.column, 'symbol': item.symbol, 'reason': reason})
             except Exception:  # noqa: BLE001 - a supplemental extractor cannot abort the scan
                 skipped.append({'path': rel, 'reason': 'additional client pattern analysis failed'})
+    _attach_missing_call_symbols(repo_path, calls, source_files)
+    for call in calls:
+        call['is_test'] = _is_test_source(call.get('file', ''))
+    for call in websocket_calls:
+        call['is_test'] = _is_test_source(call.get('file', ''))
     calls.sort(key=lambda c: (c['file'], c['line'], c.get('column') or 0, c['method'], c['path']))
     links = match_http_calls(calls, endpoints)
     websocket_calls.sort(key=lambda c: (c['file'], c['line'], c.get('column') or 0, c['path']))
@@ -7835,7 +7928,7 @@ def match_http_calls(calls, endpoints):
         routes_by_method[method].append((idx, endpoint, shape, optional))
     links = []
     for call in calls:
-        segments = path_segments(call['path'])
+        segments = path_segments(call['path'].split('?', 1)[0])
         first = segments[0].lower() if segments else ''
         methods = {call['method'], 'ANY'}
         if call['method'] == 'HEAD':
@@ -7844,18 +7937,20 @@ def match_http_calls(calls, endpoints):
         candidates = ([route for method in methods for route in routes_by_method.get(method, ())]
                       if '{param}' in first else
                       [route for method in methods for bucket in buckets for route in route_index.get((method, bucket), ())])
+        route_path = call['path'].split('?', 1)[0]
         found = [(idx, ep, shape, optional) for idx, ep, shape, optional in candidates
-                 if _compatible(call['path'], shape, optional)]
-        # Do not choose the most specific route: declaration order, mounts,
-        # middleware and framework-specific dispatch can change which runs.
+                 if _compatible(route_path, shape, optional)]
+        if found:
+            best_score = max(_route_specificity(shape, optional) for _idx, _ep, shape, optional in found)
+            found = [item for item in found if _route_specificity(item[2], item[3]) == best_score]
         for idx, endpoint, shape, optional in sorted(found, key=lambda item: item[0]):
             head_inferred = call['method'] == 'HEAD' and (endpoint.get('method') or '').upper() == 'GET'
             contract = endpoint.get('framework') == 'openapi'
             catchall = any(segment[0] == 'rest' for segment in shape.segments)
             wildcard_literal = any(value == '{param}' and segment[0] in {'lit', 'pat'}
                                    for value, segment in zip(segments, shape.segments))
-            slash_uncertain = call['path'] != '/' and endpoint.get('path') != '/' and call['path'].endswith('/') != (endpoint.get('path') or '').endswith('/')
-            repeated_slash = '//' in call['path'] or '//' in (endpoint.get('path') or '')
+            slash_uncertain = route_path != '/' and endpoint.get('path') != '/' and route_path.endswith('/') != (endpoint.get('path') or '').endswith('/')
+            repeated_slash = '//' in route_path or '//' in (endpoint.get('path') or '')
             route_parts = path_segments(endpoint.get('path') or '')
             case_uncertain = any(segment[0] == 'lit' and value != '{param}' and value != original
                                  for value, segment, original in zip(segments, shape.segments, route_parts))
@@ -7886,5 +7981,71 @@ def match_http_calls(calls, endpoints):
                           'endpoint_path': endpoint['path'], 'endpoint_method': endpoint['method'], 'endpoint_framework': endpoint.get('framework'), 'evidence_type': 'contract-candidate' if contract else 'static-match' if confidence == 'matched' else 'static-candidate', 'source': call['source'],
                           'confidence': confidence, 'endpoint_confidence': endpoint.get('confidence'),
                           'endpoint_note': endpoint.get('note'), 'call_note': note, 'ambiguous': len(found) > 1,
+                          'call_is_test': call.get('is_test', False),
+                          **({'call_repository': call['repository']} if call.get('repository') else {}),
+                          **({'endpoint_repository': endpoint['repository']} if endpoint.get('repository') else {}),
                           **({'contract_reference_files': endpoint['contract_reference_files']} if endpoint.get('contract_reference_files') else {})})
     return links
+
+
+def map_http_clients_multi_repo(repo_paths, ignored_paths=None):
+    """Scan independent repositories together and link client calls to any route set.
+
+    Repository labels are directory names (with numeric suffixes when names
+    collide); absolute checkout paths are never written into evidence.
+    """
+    from aletheore.endpoints import map_api_endpoints
+
+    roots = [Path(repo_paths)] if isinstance(repo_paths, (str, Path)) else [Path(path) for path in repo_paths]
+    endpoints, calls, websocket_calls, repositories, coverage = [], [], [], [], []
+    used_labels = set()
+    for root in roots:
+        base = root.name or 'repository'
+        label, suffix = base, 2
+        while label in used_labels:
+            label, suffix = f'{base}-{suffix}', suffix + 1
+        used_labels.add(label)
+        endpoint_result = map_api_endpoints(root, ignored_paths=ignored_paths)
+        client_result = map_http_clients(root, endpoint_result, ignored_paths)
+        repositories.append({'name': label, 'endpoints': len(endpoint_result.get('endpoints', [])),
+                             'calls': len(client_result.get('calls', []))})
+        coverage.append({
+            'repository': label,
+            'http': client_result.get('coverage'),
+            'routes_truncated': endpoint_result.get('truncated', False),
+            'unresolved_routes': sum(bool(endpoint.get('unresolved')) for endpoint in endpoint_result.get('endpoints', [])),
+            'unresolved_route_includes': len(endpoint_result.get('unresolved_includes') or []),
+        })
+        endpoints.extend({**endpoint, 'repository': label} for endpoint in endpoint_result.get('endpoints', []))
+        calls.extend({**call, 'repository': label} for call in client_result.get('calls', []))
+        websocket_calls.extend({**call, 'repository': label} for call in client_result.get('websocket_calls', []))
+    aggregate_endpoints = {'checked': True, 'endpoints': endpoints}
+    calls.sort(key=lambda c: (c.get('repository', ''), c['file'], c['line'], c.get('column') or 0, c['method'], c['path']))
+    websocket_calls.sort(key=lambda c: (c.get('repository', ''), c['file'], c['line'], c.get('column') or 0, c['path']))
+    http_links = match_http_calls(calls, aggregate_endpoints)
+    websocket_links = match_websocket_calls(websocket_calls, aggregate_endpoints)
+    cross_http, local_http = [], []
+    for link in http_links:
+        target = cross_http if link.get('call_repository') != link.get('endpoint_repository') else local_http
+        target.append(link)
+    cross_websocket, local_websocket = [], []
+    for link in websocket_links:
+        target = cross_websocket if link.get('call_repository') != link.get('endpoint_repository') else local_websocket
+        target.append(link)
+    return {
+        'checked': True, 'repositories': repositories, 'coverage': coverage, 'routes_checked': True,
+        'calls': calls, 'matches': cross_http, 'local_matches': local_http,
+        'websocket_calls': websocket_calls,
+        'websocket_matches': cross_websocket, 'local_websocket_matches': local_websocket,
+    }
+
+
+def _route_specificity(shape, optional=frozenset()):
+    """Prefer literal routes over parameter and catch-all routes; keep ties."""
+    score = 0
+    for index, segment in enumerate(shape.segments):
+        kind = segment[0]
+        score += {'lit': 4, 'pat': 2, 'param': 1, 'rest': -4}.get(kind, 0)
+        if index in optional:
+            score -= 1
+    return score

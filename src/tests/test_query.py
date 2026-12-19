@@ -290,6 +290,15 @@ def test_find_endpoints_returns_the_whole_block_ignoring_target():
     assert result == make_evidence()["repository"]["api_endpoints"]
 
 
+def test_find_endpoints_excludes_legacy_test_routes_by_default():
+    evidence = make_evidence()
+    evidence["repository"]["api_endpoints"]["endpoints"].append({
+        "method": "GET", "path": "/fixture", "file": "tests/routes.py", "is_test": True,
+    })
+    result = find_endpoints(evidence, None)
+    assert [endpoint["path"] for endpoint in result["endpoints"]] == ["/users"]
+
+
 def test_find_code_evidence_for_endpoint_returns_handler_location():
     result = find_code_evidence_for_endpoint(make_evidence(), "GET /users")
 

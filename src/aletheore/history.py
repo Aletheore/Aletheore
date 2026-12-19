@@ -522,8 +522,8 @@ def _compute_curated_diff(old: dict, new: dict, renamed_paths: dict[str, str] | 
     result["layer_violations"] = {"new": new_violations, "resolved": resolved_violations}
 
     new_endpoints, resolved_endpoints = _new_and_resolved(
-        old_api_endpoints["endpoints"],
-        new_api_endpoints["endpoints"],
+        [e for e in old_api_endpoints["endpoints"] if not e.get("is_test")],
+        [e for e in new_api_endpoints["endpoints"] if not e.get("is_test")],
         ("method", "path"),
     )
     result["endpoints"] = {"new": new_endpoints, "resolved": resolved_endpoints}

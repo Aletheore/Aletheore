@@ -120,7 +120,7 @@ def build_evidence_summary(evidence: dict) -> dict:
         "endpoints": {
             "checked": evidence["repository"]["api_endpoints"]["checked"],
             "reason": evidence["repository"]["api_endpoints"].get("reason"),
-            "endpoints": evidence["repository"]["api_endpoints"]["endpoints"],
+            "endpoints": [e for e in evidence["repository"]["api_endpoints"]["endpoints"] if not e.get("is_test")],
         },
     }
 

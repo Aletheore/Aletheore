@@ -83,7 +83,7 @@ def _stale(stored: dict, evidence_endpoints: list[dict]) -> list[dict]:
 
 
 def _evidence_endpoints(evidence: dict) -> list[dict]:
-    return ((evidence.get("repository") or {}).get("api_endpoints") or {}).get("endpoints") or []
+    return [e for e in (((evidence.get("repository") or {}).get("api_endpoints") or {}).get("endpoints") or []) if not e.get("is_test")]
 
 
 _METHODS = {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "ANY"}
