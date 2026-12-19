@@ -157,8 +157,13 @@ def test_hostile_repository_scan_stays_bounded(tmp_path):
 import sys
 from pathlib import Path
 from aletheore.evidence import scan_repository
+from aletheore.static_analysis.openapi_contract_scanner import check_openapi_contracts
+repo_path = Path(sys.argv[1])
+contracts = check_openapi_contracts(repo_path, [])
+assert contracts.get("findings") == []
+assert any("openapi.yaml" in item and "invalid YAML" in item for item in contracts.get("tools_skipped", [])), contracts
 result = scan_repository(
-    Path(sys.argv[1]),
+    repo_path,
     check_vulnerabilities=False,
     scan_git_history=False,
     check_licenses=False,

@@ -1,8 +1,37 @@
 import json
+import random
+from pathlib import Path
 
 import pytest
 
 from aletheore.static_analysis.openapi_contract_scanner import check_openapi_contracts
+
+
+def test_openapi_loader_survives_deterministic_malformed_input_mutations():
+    """Exercise parser boundaries with a small reproducible mutation corpus."""
+    from aletheore.static_analysis.openapi_contract_scanner import _load_spec
+
+    valid = [
+        ("openapi.json", '{"openapi":"3.0.0","paths":{"/x":{"get":{"responses":{}}}}}'),
+        ("openapi.yaml", "openapi: 3.0.0\npaths:\n  /x:\n    get:\n      responses: {}\n"),
+    ]
+    mutations: list[tuple[str, str]] = []
+    rng = random.Random(1942)
+    for name, seed in valid:
+        # Truncation boundaries catch incomplete UTF-8-independent JSON/YAML
+        # tokens. Deterministic edits add delimiter, scalar, and alias noise.
+        mutations.extend((name, seed[:offset]) for offset in range(0, len(seed), max(1, len(seed) // 40)))
+        for _ in range(80):
+            offset = rng.randrange(len(seed) + 1)
+            replacement = rng.choice(("[", "]", "{", "}", "*x", "&x", "\u0000", "\ud800", "\n:"))
+            mutations.append((name, seed[:offset] + replacement + seed[offset:]))
+        mutations.extend((name, seed + ("[" * depth) + ("0" if name.endswith("json") else "x") + ("]" * depth)) for depth in (8, 32, 80, 120))
+
+    for name, text in mutations:
+        payload, reason = _load_spec(Path(name), text)
+        assert (payload is None and isinstance(reason, str)) or (
+            isinstance(payload, dict) and reason is None
+        ), f"loader returned an inconsistent result for {name} mutation"
 
 
 def _endpoint(path, method="GET", file="app/routes.py", line=2):
