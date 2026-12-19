@@ -137,6 +137,8 @@ rules:
           - pattern: http.Get($URL)
           - pattern: http.Post($URL, ...)
           - pattern: http.NewRequest($METHOD, $URL, ...)
+          - pattern: http.NewRequestWithContext($CTX, $METHOD, $URL, ...)
+          - pattern: $CLIENT.Get($URL)
 
   - id: ssrf-rust-hint
     languages: [rust]
