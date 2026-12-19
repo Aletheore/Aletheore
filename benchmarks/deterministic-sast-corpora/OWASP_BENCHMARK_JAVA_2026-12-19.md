@@ -218,36 +218,37 @@ from 24.8% to 30.8%, and precision moved from 60.2% to 60.6%. The SQL rule
 remains a hint; these are development results from the same inspected planted
 corpus, not held-out precision evidence or promotion proof.
 
-## Current full catalog scan — PR #1942 head `dace5646`
+## Current full catalog scan — PR #1942 head `03e90034`
 
 The next 419-rule scan includes expanded Java servlet writer sinks for
 `println`, overloaded `write`, `append`, `printf`, and `format`, plus an ESAPI
-HTML-encoding sanitizer. It keeps the original `getParameter` and `getHeader`
-sources: wider source experiments increased recall but produced additional
-safe-case alerts and taint fixpoint timeouts. Semgrep 1.177.0 scanned the same
-2,740 files with four workers, parsed approximately 100% of lines, and reported
-zero errors or timeouts. The run produced 2,447 findings. Scan JSON SHA-256:
-`57b9d49b5c0c1af0074e93ab0247250bad55aec6ab44b32d86963a80125066cf`.
+HTML-encoding sanitizer. It adds `getQueryString` alongside the existing
+`getParameter` and `getHeader` sources. Broader enumeration, map/name and cookie
+source experiments produced more safe-case alerts; high-complexity variants
+also timed out in exploratory runs. Semgrep 1.177.0 scanned the same 2,740
+files with four workers, parsed approximately 100% of lines, and reported zero
+errors or timeouts. The run produced 2,559 findings. Scan JSON SHA-256:
+`587f3b75c70611c806ea4ae800dfddf41ead8e38d3c427d96c7995604d607bcc`.
 
 Case-level scoring covers the same 2,614 cases over 10 supported CWEs; 126
 cases remain unscorable.
 
 | Case-level outcome | Count |
 | --- | ---: |
-| True positives | 456 |
-| False positives | 283 |
-| False negatives | 876 |
-| True negatives | 999 |
-| Precision | 61.7% |
-| Recall | 34.2% |
-| Specificity | 77.9% |
-| F1 | 44.0% |
+| True positives | 495 |
+| False positives | 301 |
+| False negatives | 837 |
+| True negatives | 981 |
+| Precision | 62.2% |
+| Recall | 37.2% |
+| Specificity | 76.5% |
+| F1 | 46.5% |
 
 | CWE family | TP | FP | FN | TN |
 | --- | ---: | ---: | ---: | ---: |
 | CWE-22 path traversal | 49 | 44 | 84 | 91 |
 | CWE-78 command injection | 46 | 49 | 80 | 76 |
-| CWE-79 XSS | 63 | 22 | 183 | 187 |
+| CWE-79 XSS | 102 | 40 | 144 | 169 |
 | CWE-89 SQL injection | 227 | 137 | 45 | 95 |
 | CWE-90 LDAP injection | 4 | 4 | 23 | 28 |
 | CWE-327 weak crypto | 0 | 27 | 130 | 89 |
@@ -256,11 +257,11 @@ cases remain unscorable.
 | CWE-614 cookie flags | 36 | 0 | 0 | 31 |
 | CWE-643 XPath injection | 3 | 0 | 12 | 20 |
 
-Relative to `ba810cfe`, this iteration found 46 additional vulnerable CWE-79
-cases and 16 additional safe CWE-79 cases. Java XSS case-level recall increased
-from 6.9% to 25.6%, with 74.1% precision; the syntax-specific rule remains an
-INFO hint because this corpus does not establish production precision. The
-overall scan also improved to 34.2% recall with 61.7% precision. These are
+Relative to `ba810cfe`, this iteration found 85 additional vulnerable CWE-79
+cases and 34 additional safe CWE-79 cases. Java XSS case-level recall increased
+from 6.9% to 41.5%, with 71.8% precision; the rule remains an INFO hint because
+this corpus does not establish production precision. Overall recall improved
+to 37.2% with 62.2% precision. These are
 development measurements on the inspected planted corpus, not held-out
 promotion evidence.
 
@@ -268,7 +269,7 @@ promotion evidence.
 
 Fixture-backed Java source/sink profiles cover servlet and JDBC APIs. The SQL
 profile reflects rule revision `ba810cfe`; the path profile reflects
-`14e721d4`; the servlet XSS profile reflects `dace5646`. Semgrep 1.177.0
+`14e721d4`; the servlet XSS profile reflects `03e90034`. Semgrep 1.177.0
 scanned the same 2,740 Java files with four workers and a 10-second per-rule
 limit; each focused profile parsed approximately 100% of lines and reported
 zero scan errors and zero taint fixpoint timeouts.
@@ -277,7 +278,7 @@ zero scan errors and zero taint fixpoint timeouts.
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | SQL injection (CWE-89) | 364 | 504 | 227 | 137 | 45 | 95 | 62.4% | 83.5% |
 | Path traversal (CWE-22) | 93 | 268 | 49 | 44 | 84 | 91 | 52.7% | 36.8% |
-| Java servlet XSS (CWE-79) | 201 | 455 | 63 | 22 | 183 | 187 | 74.1% | 25.6% |
+| Java servlet XSS (CWE-79) | 313 | 455 | 102 | 40 | 144 | 169 | 71.8% | 41.5% |
 
 The focused SQL profile tests the cookie-source change made after the full
 catalog scan above. The SQL rule covers `getHeaders`, servlet cookie values read
@@ -302,10 +303,10 @@ The precision remains hint-level and should not be generalized beyond this corpu
 
 Rule-file SHA-256 values: SQL `8f906a440184f80467e4016b7a3a7140d4fe73cf9842c155d7de5c53b2d67afa`,
 path `d99161f771b3f07916506a81094f7649e440d9c38617d25671a6ac0a91f2c52d`,
-Java servlet XSS `8b643f7d6fce9759f7e32823080224858430b7ffb79460cb7212085ad99b32d0`.
+Java servlet XSS `40ec555b9f56c089ed1ecf50486779bbd690da4173d897a5ddfed2c9cf0a3940`.
 Scan JSON SHA-256 values: SQL `cb1196c3f3be0ddb32b3e2eeee386bbbe676211b0482c1c404ca1fb96b10659a`,
 path `31fea5ccf2ef5c43240699edbbb43c68958a1c6469554d723c230204de2f9e18`,
-Java servlet XSS `47a3fb7343cf8a537b8fad8f8a9e1a2eef63caa41f0dd717079cc6a689e00ae2`.
+Java servlet XSS filtered result `05fc7ce52aa1e9ecc4ad8bc5ff7e12bf468d0d8d8209f0f6593512c8c5b7083b`.
 These focused runs are development evidence on the already inspected planted
 corpus, are not held out, and do not promote the rules out of INFO hint status.
 
