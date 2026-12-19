@@ -38,7 +38,12 @@ _JOIN_REFERENCE = re.compile(rf"\bJOIN\s+({_QUALIFIED_IDENT})(?:\s+(?:AS\s+)?((?
 _STRING_LITERAL = re.compile(r'"""[\s\S]*?"""|\'\'\'[\s\S]*?\'\'\'|`[^`]*`|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\\n])*\'')
 _PREDICATE = re.compile(r"\bWHERE\b([\s\S]*?)(?=\b(?:GROUP\s+BY|ORDER\s+BY|LIMIT|OFFSET|RETURNING|UNION|JOIN|LEFT\s+JOIN|RIGHT\s+JOIN)\b|;|$)", re.I)
 _ORDER_BY = re.compile(r"\bORDER\s+BY\s+([^;\n]*)", re.I)
-_COLUMN = re.compile(rf"(?<!\w)(?:(?P<qual>{_QUALIFIED_IDENT})\s*\.\s*)?(?P<col>{_IDENT})\s*(?P<op>=|<>|!=|>=|<=|>|<|\bLIKE\b|\bIN\s*\(|\bIS\b)", re.I)
+_COLUMN = re.compile(
+    rf"(?<!\w)(?:(?P<qual>{_QUALIFIED_IDENT})\s*\.\s*)?(?P<col>{_IDENT})\s*"
+    r"(?P<op>=|<>|!=|>=|<=|>|<|\bILIKE\b|\bLIKE\b|\bSIMILAR\s+TO\b|"
+    r"\bBETWEEN\b|\bIN\s*\(|\bIS\b)",
+    re.I,
+)
 _DJANGO_QUERY = re.compile(
     r"\b(?P<model>[A-Z]\w*)\s*\.\s*objects"
     r"(?P<chain>(?:\s*\.\s*(?:filter|exclude|order_by)\s*\([^)]{0,2048}\)){1,8})",

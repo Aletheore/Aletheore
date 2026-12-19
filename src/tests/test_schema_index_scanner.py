@@ -147,6 +147,28 @@ def test_understands_sqlite_create_index_ddl(tmp_path):
     assert check_schema_indexes(tmp_path)["findings"] == []
 
 
+def test_detects_postgres_ilike_and_standard_range_predicates(tmp_path):
+    (tmp_path / "schema.sql").write_text(
+        "CREATE TABLE users (id BIGINT, email TEXT, age INTEGER, display_name TEXT, status TEXT);\n"
+        "CREATE INDEX users_status_idx ON users (status);\n"
+    )
+    (tmp_path / "query.sql").write_text(
+        "SELECT id FROM users WHERE email ILIKE '%@example.test';\n"
+        "SELECT id FROM users WHERE age BETWEEN 18 AND 35;\n"
+        "SELECT id FROM users WHERE display_name SIMILAR TO '(A|B)%';\n"
+        "SELECT id FROM users WHERE status ILIKE 'active%';\n"
+    )
+
+    findings = check_schema_indexes(tmp_path)["findings"]
+
+    assert {(finding["line"], finding["message"].split(" on ", 1)[1].split(",", 1)[0])
+            for finding in findings} == {
+        (1, "users.email"),
+        (2, "users.age"),
+        (3, "users.display_name"),
+    }
+
+
 @pytest.mark.parametrize(
     "index_ddl",
     [
