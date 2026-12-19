@@ -94,6 +94,7 @@ AUDITED_SECURITY_RULE_PATTERNS = (
     "ruby-constantize-request",
     "kubernetes-privilege-escalation-enabled",
     "kubernetes-container-runs-as-root",
+    "kubernetes-seccomp-unconfined",
     "kubernetes-container-missing-resource-limits",
     "kubernetes-container-missing-health-probe",
     "graphql-complexity-limit-not-obvious",
@@ -244,6 +245,10 @@ CASES = [
     ("kubernetes-privilege-escalation-enabled", "containers/k8s/no-privilege-escalation.yml"),
     ("kubernetes-container-runs-as-root", "containers/k8s/run-as-root.yml"),
     ("kubernetes-container-runs-as-root", "containers/k8s/run-as-nonroot.yml"),
+    ("kubernetes-seccomp-unconfined", "containers/k8s/seccomp-unconfined.yml"),
+    ("kubernetes-seccomp-unconfined", "containers/k8s/seccomp-runtime-default.yml"),
+    ("kubernetes-seccomp-unconfined", "containers/k8s/overlays/prod/deployment.yaml"),
+    ("kubernetes-seccomp-unconfined", "containers/charts/demo/templates/deployment.yaml"),
     ("kubernetes-container-runs-as-root", "containers/k8s/overlays/prod/deployment.yaml"),
     ("kubernetes-container-runs-as-root", "containers/charts/demo/templates/deployment.yaml"),
     ("kubernetes-container-missing-resource-limits", "containers/k8s/missing-limits.yml"),
@@ -1811,7 +1816,7 @@ def test_every_rule_has_severity_fix_guidance_and_bug_class_reference():
         for rule_file in RULES.glob("*.yaml")
         for rule in yaml.safe_load(rule_file.read_text(encoding="utf-8")).get("rules", [])
     ]
-    assert len(rules) == 458
+    assert len(rules) == 459
     for rule in rules:
         metadata = rule.get("metadata") or {}
         assert rule.get("severity") in {"ERROR", "WARNING", "INFO"}, rule.get("id")

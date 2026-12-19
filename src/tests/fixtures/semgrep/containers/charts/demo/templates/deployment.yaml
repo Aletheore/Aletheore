@@ -4,6 +4,8 @@ kind: Deployment
 spec:
   template:
     spec:
+      seccompProfile: # ruleid: kubernetes-seccomp-unconfined
+        type: Unconfined
       # ruleid-next-line: container-host-access-enabled
       hostNetwork: true
       containers:
