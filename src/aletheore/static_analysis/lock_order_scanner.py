@@ -391,6 +391,12 @@ def find_lock_order_inversions(repo_path: Path) -> dict:
     repo = Path(repo_path).resolve()
     parser_by_language: dict[str, Parser] = {}
     functions: dict[tuple[str, str], dict[tuple[str, str, int], tuple[int, str]]] = defaultdict(dict)
+    cross_file_helper_summaries: list[
+        tuple[str, str, str, tuple[str, ...], set[tuple[str, str]]]
+    ] = []
+    pending_cross_file_calls: list[
+        tuple[tuple[str, str, int], str, tuple[str, ...], str, str, list[str], dict[str, str], int, int]
+    ] = []
     skipped: list[str] = []
     checked_languages: set[str] = set()
     files = total_bytes = 0
@@ -450,6 +456,7 @@ def find_lock_order_inversions(repo_path: Path) -> dict:
         for _body_node, _key, name, _line, params, edges in file_functions:
             if params and edges:
                 helper_summaries[name].append((params, edges))
+                cross_file_helper_summaries.append((relative, language, name, params, edges))
 
         for body, caller_key, caller_name, _line, _params, _edges in file_functions:
             calls = []
@@ -476,6 +483,20 @@ def find_lock_order_inversions(repo_path: Path) -> dict:
                 if not call:
                     continue
                 callee, arguments = call
+                # Defer cross-file calls until all helper summaries have been
+                # collected. Preserve the caller's source-ordered aliases so
+                # variables passed by name resolve to the same lock identity.
+                pending_cross_file_calls.append((
+                    caller_key,
+                    caller_name,
+                    _params,
+                    language,
+                    callee,
+                    arguments,
+                    dict(aliases),
+                    node.start_point.row + 1,
+                    node.start_point.column,
+                ))
                 for params, helper_edges in helper_summaries.get(callee, []):
                     if len(arguments) != len(params):
                         continue
@@ -501,6 +522,43 @@ def find_lock_order_inversions(repo_path: Path) -> dict:
                             node.start_point.row + 1,
                             language,
                         )
+
+    for (
+        caller_key, caller_name, caller_params, language, callee, arguments,
+        aliases, call_line, call_column,
+    ) in pending_cross_file_calls:
+        candidates = [
+            (params, edges)
+            for helper_path, helper_language, helper_name, params, edges in cross_file_helper_summaries
+            if helper_path != caller_key[0]
+            and helper_language == language
+            and helper_name == callee
+            and len(params) == len(arguments)
+        ]
+        # Same-name helpers in multiple files or overload sets are ambiguous;
+        # keep this bounded analysis quiet rather than guessing which body runs.
+        if len(candidates) != 1:
+            continue
+        params, helper_edges = candidates[0]
+        actuals = {}
+        for parameter, argument in zip(params, arguments):
+            actual = _lock_path(argument)
+            actuals[parameter] = _resolve_alias(actual, aliases) if actual else None
+        for left, right in helper_edges:
+            actual_left = actuals.get(left) or left
+            actual_right = actuals.get(right) or right
+            if actual_left == left and left in params:
+                continue
+            if actual_right == right and right in params:
+                continue
+            if actual_left in caller_params or actual_right in caller_params:
+                continue  # Do not chain helper summaries interprocedurally.
+            site = (
+                caller_key[0],
+                f"{caller_name} via {callee}@{call_column}",
+                call_line,
+            )
+            functions[(actual_left, actual_right)][site] = (call_line, language)
 
     findings: list[dict] = []
     seen: set[tuple[str, str, int, str, str]] = set()

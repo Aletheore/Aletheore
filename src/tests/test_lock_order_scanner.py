@@ -275,6 +275,99 @@ def test_helper_calls_with_matching_identity_order_stay_quiet(tmp_path):
     assert find_lock_order_inversions(tmp_path)["findings"] == []
 
 
+def test_instantiates_unambiguous_cross_file_helper_with_local_aliases(tmp_path):
+    (tmp_path / "lock_helpers.py").write_text(
+        "def acquire_pair(first, second):\n"
+        "    with first:\n"
+        "        with second:\n"
+        "            work()\n"
+    )
+    (tmp_path / "callers.py").write_text(
+        "from lock_helpers import acquire_pair\n"
+        "def forward():\n"
+        "    first = lock_a\n"
+        "    second = lock_b\n"
+        "    acquire_pair(first, second)\n"
+        "def reverse():\n"
+        "    first = lock_b\n"
+        "    second = lock_a\n"
+        "    acquire_pair(first, second)\n"
+    )
+
+    result = find_lock_order_inversions(tmp_path)
+
+    assert len(result["findings"]) == 1
+    assert result["findings"][0]["path"] == "callers.py"
+    assert "via acquire_pair" in result["findings"][0]["message"]
+
+
+def test_cross_file_helper_with_same_lock_identity_order_stays_quiet(tmp_path):
+    (tmp_path / "lock_helpers.py").write_text(
+        "def acquire_pair(first, second):\n"
+        "    with first:\n"
+        "        with second:\n"
+        "            work()\n"
+    )
+    (tmp_path / "callers.py").write_text(
+        "from lock_helpers import acquire_pair\n"
+        "def first():\n"
+        "    acquire_pair(lock_a, lock_b)\n"
+        "def second():\n"
+        "    acquire_pair(lock_a, lock_b)\n"
+    )
+
+    assert find_lock_order_inversions(tmp_path)["findings"] == []
+
+
+@pytest.mark.parametrize(
+    ("extension", "helper_source", "caller_source"),
+    [
+        (
+            ".go",
+            "package sample\n"
+            "import \"sync\"\n"
+            "func acquirePair(first *sync.Mutex, second *sync.Mutex) { first.Lock(); second.Lock(); work(); second.Unlock(); first.Unlock() }\n",
+            "package sample\n"
+            "func forward() { acquirePair(lock_a, lock_b) }\n"
+            "func reverse() { acquirePair(lock_b, lock_a) }\n",
+        ),
+        (
+            ".c",
+            "void acquirePair(pthread_mutex_t *first, pthread_mutex_t *second) { pthread_mutex_lock(first); pthread_mutex_lock(second); work(); pthread_mutex_unlock(second); pthread_mutex_unlock(first); }\n",
+            "void forward() { acquirePair(&lock_a, &lock_b); }\n"
+            "void reverse() { acquirePair(&lock_b, &lock_a); }\n",
+        ),
+    ],
+)
+def test_instantiates_cross_file_helpers_in_go_and_c(tmp_path, extension, helper_source, caller_source):
+    (tmp_path / f"lock_helpers{extension}").write_text(helper_source)
+    (tmp_path / f"callers{extension}").write_text(caller_source)
+
+    result = find_lock_order_inversions(tmp_path)
+
+    assert len(result["findings"]) == 1
+    assert result["findings"][0]["path"] == f"callers{extension}"
+
+
+def test_skips_ambiguous_cross_file_helper_names(tmp_path):
+    helper = (
+        "def acquire_pair(first, second):\n"
+        "    with first:\n"
+        "        with second:\n"
+        "            work()\n"
+    )
+    (tmp_path / "helper_one.py").write_text(helper)
+    (tmp_path / "helper_two.py").write_text(helper)
+    (tmp_path / "callers.py").write_text(
+        "def forward():\n"
+        "    acquire_pair(lock_a, lock_b)\n"
+        "def reverse():\n"
+        "    acquire_pair(lock_b, lock_a)\n"
+    )
+
+    assert find_lock_order_inversions(tmp_path)["findings"] == []
+
+
 def test_non_overlapping_acquisitions_are_not_reported(tmp_path):
     (tmp_path / "locks.go").write_text(
         "func first() { lock_a.Lock(); work(); lock_a.Unlock(); lock_b.Lock(); work(); lock_b.Unlock() }\n"
