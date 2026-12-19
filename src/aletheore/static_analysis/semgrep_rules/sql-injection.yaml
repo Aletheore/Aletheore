@@ -205,13 +205,84 @@ rules:
           - pattern: $R.URL.Query().Get(...)
           - pattern: $R.FormValue(...)
           - pattern: $R.PostFormValue(...)
-          # Gin binds attacker-controlled query, path, and form values through
-          # its Context API rather than net/http request accessors.
+      # Scope Gin's generic `Query` method to Gin handler parameters: without
+      # this type context it also matches the nested net/http `URL.Query()`
+      # accessor and taints the query-values container before numeric parsing.
+      - patterns:
           - pattern: $CTX.Query(...)
+          - pattern-either:
+              - pattern-inside: |
+                  func $HANDLER(..., $CTX *gin.Context, ...) {
+                    ...
+                  }
+              - pattern-inside: |
+                  func ($RECEIVER $RECEIVER_TYPE) $HANDLER(..., $CTX *gin.Context, ...) {
+                    ...
+                  }
+              - pattern-inside: |
+                  func(..., $CTX *gin.Context, ...) {
+                    ...
+                  }
+      - patterns:
           - pattern: $CTX.DefaultQuery(...)
+          - pattern-either:
+              - pattern-inside: |
+                  func $HANDLER(..., $CTX *gin.Context, ...) {
+                    ...
+                  }
+              - pattern-inside: |
+                  func ($RECEIVER $RECEIVER_TYPE) $HANDLER(..., $CTX *gin.Context, ...) {
+                    ...
+                  }
+              - pattern-inside: |
+                  func(..., $CTX *gin.Context, ...) {
+                    ...
+                  }
+      - patterns:
           - pattern: $CTX.Param(...)
+          - pattern-either:
+              - pattern-inside: |
+                  func $HANDLER(..., $CTX *gin.Context, ...) {
+                    ...
+                  }
+              - pattern-inside: |
+                  func ($RECEIVER $RECEIVER_TYPE) $HANDLER(..., $CTX *gin.Context, ...) {
+                    ...
+                  }
+              - pattern-inside: |
+                  func(..., $CTX *gin.Context, ...) {
+                    ...
+                  }
+      - patterns:
           - pattern: $CTX.PostForm(...)
+          - pattern-either:
+              - pattern-inside: |
+                  func $HANDLER(..., $CTX *gin.Context, ...) {
+                    ...
+                  }
+              - pattern-inside: |
+                  func ($RECEIVER $RECEIVER_TYPE) $HANDLER(..., $CTX *gin.Context, ...) {
+                    ...
+                  }
+              - pattern-inside: |
+                  func(..., $CTX *gin.Context, ...) {
+                    ...
+                  }
+      - patterns:
           - pattern: $CTX.GetPostForm(...)
+          - pattern-either:
+              - pattern-inside: |
+                  func $HANDLER(..., $CTX *gin.Context, ...) {
+                    ...
+                  }
+              - pattern-inside: |
+                  func ($RECEIVER $RECEIVER_TYPE) $HANDLER(..., $CTX *gin.Context, ...) {
+                    ...
+                  }
+              - pattern-inside: |
+                  func(..., $CTX *gin.Context, ...) {
+                    ...
+                  }
     pattern-sinks:
       - pattern-either:
           - patterns:
@@ -238,8 +309,21 @@ rules:
           - patterns:
               - pattern: $DB.PrepareContext($DBCTX, $SQL)
               - pattern-not: $DB.PrepareContext($DBCTX, "...")
-    # Go tuple-returning numeric conversions are not treated as sanitizers
-    # while the combined framework source model still reports the safe flow.
+    # Atoi/ParseInt yield integer values even though they also return an error.
+    # The side-effect sanitizer covers the assigned numeric value; Itoa emits
+    # only a decimal representation of that value.
+    pattern-sanitizers:
+      - pattern: strconv.Atoi(...)
+      - pattern: strconv.ParseInt(...)
+      - by-side-effect: true
+        patterns:
+          - pattern: $NUMBER, _ := strconv.Atoi($VALUE)
+          - focus-metavariable: $NUMBER
+      - by-side-effect: true
+        patterns:
+          - pattern: $NUMBER, _ := strconv.ParseInt($VALUE, ...)
+          - focus-metavariable: $NUMBER
+      - pattern: strconv.Itoa(...)
   - id: sql-injection-rust-hint
     languages: [rust]
     mode: taint

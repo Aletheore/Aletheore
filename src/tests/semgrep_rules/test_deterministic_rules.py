@@ -191,6 +191,7 @@ CASES = [
     ("sql-injection-javascript-hint", "sql-injection/javascript.js"),
     ("sql-injection-typescript-hint", "sql-injection/typescript.ts"),
     ("sql-injection-go-hint", "sql-injection/go.go"),
+    ("sql-injection-go-hint", "sql-injection/go-gin-context.go"),
     ("sql-injection-rust-hint", "sql-injection/rust.rs"),
     ("sql-injection-java-hint", "sql-injection/java.java"),
     ("sql-injection-java-hint", "sql-injection/java-overloaded-sinks.java"),
@@ -1555,10 +1556,9 @@ def test_sql_taint_rules_declare_numeric_sanitizers():
         and rule["id"].startswith("sql-injection-")
         and "dynamic-sql-" not in rule["id"]
     }
-    documented_unsanitized = {"sql-injection-go-hint"}
     missing = sorted(
         rule_id for rule_id, rule in rules.items()
-        if rule_id not in documented_unsanitized and not rule.get("pattern-sanitizers")
+        if not rule.get("pattern-sanitizers")
     )
     assert not missing, f"SQL taint rules need explicit numeric sanitizer models: {missing}"
 
