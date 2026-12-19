@@ -364,6 +364,16 @@ passed (10 tests), including TypeScript positives and safe controls. This
 only establishes the observed outcome for this cohort/profile; it does not
 resolve every timeout in the full 413-rule catalog.
 
+The complete 419-rule catalog at PR head `7901095f` was then scanned on this
+same pinned Vue revision. It took 224 seconds, returned 308 findings, and
+reported zero fixpoint timeouts. Four partial-parse errors remained in
+`compiler-sfc/src/parse.ts`, `runtime-core/__tests__/helpers/useId.spec.ts`,
+`runtime-dom/src/jsx.ts`, and `server-renderer/src/helpers/ssrRenderSlot.ts`.
+The full Semgrep JSON has SHA-256
+`ba20921aefaeb224be1d67cc9edb3ecc2dbf546c242f43b35e286c46d3072cf5`. This is
+evidence for this fixed snapshot and Semgrep version; it does not imply that
+all repositories or rules are timeout-free.
+
 After that scope change, a full Semgrep 1.177.0 run of the 413-rule catalog
 against the same pinned Vue revision (`c4718f17f1b168317f326c916419ca26696ffced`)
 scanned all 703 tracked files. Semgrep selected 106 applicable rules, returned
