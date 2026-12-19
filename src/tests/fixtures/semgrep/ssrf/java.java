@@ -42,4 +42,14 @@ class SpringWebClientProxyController {
         // ok: ssrf-java-hint
         return webClient.get().uri("https://api.example.test/status").retrieve().bodyToMono(String.class);
     }
+
+    public Mono<String> fetchJson(@RequestBody String target) {
+        // ruleid-next-line: ssrf-java-hint
+        return webClient.post().uri(target).retrieve().bodyToMono(String.class);
+    }
+
+    public Mono<String> fetchJsonFixed(@RequestBody String ignoredTarget) {
+        // ok: ssrf-java-hint
+        return webClient.post().uri("https://api.example.test/status").retrieve().bodyToMono(String.class);
+    }
 }

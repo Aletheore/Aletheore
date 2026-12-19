@@ -1687,6 +1687,7 @@ def test_high_traffic_rules_keep_the_named_framework_request_sources():
     )
     assert "@RequestHeader" in spring_ssrf_sources
     assert "@CookieValue" in spring_ssrf_sources
+    assert "@RequestBody" in spring_ssrf_sources
 
 
 def test_sql_taint_rules_declare_numeric_sanitizers():

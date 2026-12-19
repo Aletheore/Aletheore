@@ -225,6 +225,12 @@ rules:
       - patterns:
           - pattern: $PARAM
           - pattern-inside: |
+              $RET $FUNC(..., @RequestBody $TYPE $PARAM, ...) {
+                ...
+              }
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
               $RET $FUNC(..., @PathVariable(...) $TYPE $PARAM, ...) {
                 ...
               }
