@@ -327,3 +327,12 @@ and stored tainted URLs reaching a request, and fixed URL controls. The full
 deterministic Semgrep fixture/catalog suite passed (10 tests). This verifies
 the modeled call shapes; it does not claim broad framework or URLRequest
 property-flow coverage.
+
+### Spring MVC SQL source and binding coverage
+
+The Java SQL taint rule now models values bound by Spring MVC
+`@RequestParam` and `@PathVariable` handler parameters. The fixture confirms
+both sources flow into dynamically assembled SQL, while a literal query with
+the input passed as a bind argument stays quiet. This exposed an overbroad
+`JdbcTemplate.query` sink, which now excludes literal SQL arguments. The full
+deterministic fixture/catalog suite passed (10 tests).

@@ -9,3 +9,25 @@ statement.execute(sql);
 String headerQuery = "SELECT * FROM accounts WHERE name = '" + request.getHeader("X-Account") + "'";
 // ruleid-next-line: sql-injection-java-hint
 connection.prepareStatement(headerQuery);
+
+class SpringAccountController {
+    @GetMapping("/accounts")
+    public List<Account> find(@RequestParam("name") String accountName) {
+        String sql = "SELECT * FROM accounts WHERE name = '" + accountName + "'";
+        // ruleid-next-line: sql-injection-java-hint
+        return jdbc.query(sql, accountMapper);
+    }
+
+    @GetMapping("/safe-accounts")
+    public List<Account> findSafe(@PathVariable("name") String accountName) {
+        // ok: sql-injection-java-hint
+        return jdbc.query("SELECT * FROM accounts WHERE name = ?", accountMapper, accountName);
+    }
+
+    @GetMapping("/accounts/{name}")
+    public List<Account> findByPath(@PathVariable("name") String accountName) {
+        String sql = "SELECT * FROM accounts WHERE name = '" + accountName + "'";
+        // ruleid-next-line: sql-injection-java-hint
+        return jdbc.query(sql, accountMapper);
+    }
+}

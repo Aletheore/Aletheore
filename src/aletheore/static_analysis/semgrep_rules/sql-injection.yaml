@@ -255,6 +255,20 @@ rules:
           - pattern: $REQ.getParameter(...)
           - pattern: $REQ.getHeader(...)
           - pattern: $REQ.getQueryString()
+      # Spring MVC binds attacker-controlled query and path values directly
+      # into handler parameters rather than requiring a servlet accessor.
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              $RET $FUNC(..., @RequestParam(...) $TYPE $PARAM, ...) {
+                ...
+              }
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              $RET $FUNC(..., @PathVariable(...) $TYPE $PARAM, ...) {
+                ...
+              }
     pattern-sinks:
       - pattern-either:
           - patterns:
@@ -276,7 +290,9 @@ rules:
           - pattern: $STMT.executeQuery($SQL)
           - pattern: $STMT.executeUpdate($SQL)
           - pattern: $CONN.prepareStatement($SQL)
-          - pattern: $JDBC.query($SQL, ...)
+          - patterns:
+              - pattern: $JDBC.query($SQL, ...)
+              - pattern-not: $JDBC.query("...", ...)
 
   - id: sql-injection-kotlin-hint
     languages: [kotlin]
