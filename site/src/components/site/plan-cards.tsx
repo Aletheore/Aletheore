@@ -55,7 +55,7 @@ function PlanCard({ plan, price, priceNote, interval }: { plan: Plan; price: str
   const tone = plan.flagship ? "pill--solid" : "pill--ghost";
   return (
     <article data-tier={plan.id === "community" ? undefined : plan.id} className={`card plan${plan.flagship ? " plan--flag" : ""}`} data-reveal>
-      {plan.flagship ? <span className="plan__tag">Most picked</span> : null}
+      {plan.flagship ? <span className="plan__tag">Recommended</span> : null}
       <h3>{plan.name}</h3>
       <div className="price"><span key={price}>{price}</span><small>{priceNote}</small></div>
       <p style={{ marginTop: "1rem" }}>{plan.desc}</p>

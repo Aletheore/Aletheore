@@ -41,8 +41,8 @@ export default function HallbookPage() {
       <Section id="no-setup">
         <Shead eyebrow="2" title="Nothing to install per skill, per agent" intro={hallbookCopy.noSetup} />
         <div className="steps3">
-          <article className="card card--flat" data-reveal><span className="card__n">01</span><h3>Connect once</h3><CopyPre code="aletheore mcp-install . --target cursor" /><p style={{ fontSize: ".92rem" }}>As you would any MCP server. Nothing to copy, no plugin to install, no restart.</p></article>
-          <article className="card card--flat" data-reveal style={dim(1)}><span className="card__n">02</span><h3>Ask your agent</h3><CopyPre code="Use the Aletheore skills available to you." /><p style={{ fontSize: ".92rem" }}>One line in the prompt moves usage from {r.useNothing.display} to {r.useSaid.display}.</p></article>
+          <article className="card card--flat" data-reveal><span className="card__n">01</span><h3>Connect once</h3>{HALLBOOK_LAUNCHED ? <CopyPre code="aletheore mcp-install . --target cursor" /> : null}<p style={{ fontSize: ".92rem" }}>As you would any MCP server. Nothing to copy, no plugin to install, no restart.</p></article>
+          <article className="card card--flat" data-reveal style={dim(1)}><span className="card__n">02</span><h3>Ask your agent</h3>{HALLBOOK_LAUNCHED ? <CopyPre code="Use the Aletheore skills available to you." /> : null}<p style={{ fontSize: ".92rem" }}>One line in the prompt moves usage from {r.useNothing.display} to {r.useSaid.display}.</p></article>
           <article className="card card--flat" data-reveal style={dim(2)}><span className="card__n">03</span><h3>Folders we never write to</h3>
             <div className="readers">{["~/.claude/skills", "~/.codex/skills", "~/.agents/skills"].map((f) => <span className="chip" style={{ textDecoration: "line-through" }} key={f}>{f}</span>)}</div></article>
         </div>
@@ -85,9 +85,27 @@ export default function HallbookPage() {
           { label: "One line in AGENTS.md", v: r.useAgentsMd.value, display: r.useAgentsMd.display },
           { label: "Nothing said", v: r.useNothing.value, display: r.useNothing.display },
         ]} />
+        <div className="tbl" data-reveal role="region" aria-label="The same question on other agents" tabIndex={0} style={{ marginTop: "2rem" }}>
+          <table>
+            <caption>The same question on other agents, counted in runs that called Hallbook. Small samples, so read the direction, not the decimals. &ldquo;Snippet&rdquo; is the one line in the agent&apos;s own instructions file.</caption>
+            <thead><tr><th>Agent</th><th className="num">Nothing said</th><th className="num">Snippet</th><th className="num">Say it</th></tr></thead>
+            <tbody>{r.agentUse.rows.map((a) => <tr key={a.agent}><td>{a.agent}</td><td className="num">{a.nothing[0]} of {a.nothing[1]}</td><td className="num">{a.snippet[0]} of {a.snippet[1]}</td><td className="num">{a.say[0]} of {a.say[1]}</td></tr>)}</tbody>
+          </table>
+        </div>
         <div className="callout" style={{ marginTop: "2rem" }} data-reveal><b>{hallbookCopy.benchmark.question}</b><p>{hallbookCopy.benchmark.body} {hallbookCopy.benchmark.marked}</p></div>
         <Small>{hallbookCopy.access.before + hallbookCopy.access.marked + hallbookCopy.access.after}</Small>
       </Section>
+      {HALLBOOK_LAUNCHED ? (
+        <Section id="install">
+          <Shead eyebrow="Use it" title="Install it. Then just ask your agent to use the skills." />
+          <div className="steps3">
+            <article className="card card--flat" data-reveal><span className="card__n">1</span><h3>Install and start the server</h3><CopyPre code={"pip install aletheore\naletheore mcp ."} /></article>
+            <article className="card card--flat" data-reveal><span className="card__n">2</span><h3>Say it</h3><CopyPre code="Use the Aletheore skills available to you for this task." /></article>
+            <article className="card card--flat" data-reveal><span className="card__n">3</span><h3>Or make it automatic</h3><CopyPre code="aletheore hallbook hook" /><p style={{ fontSize: ".92rem" }}>A Claude Code prompt hook.</p></article>
+          </div>
+          <Small>Built on MCP, so any MCP agent can call it. We have tried it with OpenCode, Antigravity CLI, Codex CLI and Claude Code subagents. Agents rarely reach for it on their own, so add the one line to your prompt or use the hook.</Small>
+        </Section>
+      ) : null}
       <Cta />
     </>
   );

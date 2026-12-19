@@ -1,5 +1,5 @@
 :root {
-  --paper: #F7F5F2; --paper-2: #F0EDE6; --raised: #FFFFFF; --ink: #16140F; --ink-2: #0E0D0A; --muted: #5C574C; --faint: #8A8374;
+  --paper: #F7F5F2; --paper-2: #F0EDE6; --raised: #FFFFFF; --ink: #16140F; --ink-2: #0E0D0A; --muted: #5C574C; --faint: #756F61;
   --line: #DDD8CB; --line-strong: #C4BEAC; --stamp: #A33327; --stamp-soft: #F3E3E0; --ok: #3D6B41; --ok-soft: #E3EEE3; --warn: #9A6A12; --warn-soft: #F6ECD3;
   --sans: var(--font-geist), 'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
   --mono: var(--font-plex-mono), 'IBM Plex Mono', ui-monospace, 'SF Mono', Menlo, monospace;
@@ -11,10 +11,12 @@
 html, body { background: var(--paper); color: var(--ink); margin: 0; overflow-x: clip; }
 html { scroll-padding-top: 6rem; }
 body { font-family: var(--sans); line-height: 1.55; -webkit-font-smoothing: antialiased; letter-spacing: -0.01em; }
-a { color: inherit; text-decoration: none; }
-img { max-width: 100%; }
-:focus-visible { outline: 2px solid var(--stamp); outline-offset: 3px; border-radius: 4px; }
-h1, h2, h3, h4, p, ul, ol, dl, figure { margin: 0; }
+@layer base {
+  a { color: inherit; text-decoration: none; }
+  img { max-width: 100%; }
+  :focus-visible { outline: 2px solid var(--stamp); outline-offset: 3px; border-radius: 4px; }
+  h1, h2, h3, h4, p, ul, ol, dl, figure { margin: 0; }
+}
 code, .mono { font-family: var(--mono); }
 .skip { position: absolute; left: -999px; top: 0; background: var(--ink); color: var(--paper); padding: .6rem 1rem; z-index: 100; } .skip:focus { left: 0; }
 .eyebrow { font-family: var(--mono); font-size: .76rem; letter-spacing: .14em; text-transform: uppercase; color: var(--stamp); display: block; }
@@ -384,3 +386,10 @@ details.more { margin-top: 1.2rem; } details.more summary { cursor: pointer; fon
 .bg-term { --c-ink:#F2EEE4; --c-muted:#C9C4B6; --c-faint:#9A9384; --c-line:#3A372E; --c-raised:#16140F; --c-stamp:#E0705F; color: #E8E2D4; border-radius: 22px; }
 .bar-row--other { padding-top: 0; } .bar-row--other > span:first-child { color: var(--faint); font-size: .82rem; } .bar-row--other .bar-fill { background: var(--line); } .bar-row--other b { color: var(--muted); }
 .bars figure, figure.bars { margin: 1.5rem 0 0; }
+
+.callout--warn { border-color: var(--warn); background: var(--warn-soft); }
+@media (prefers-reduced-motion: reduce) {
+  .stage { height: auto !important; } .stage__pin { position: static; height: auto; min-height: 0; overflow: visible; padding-block: 4rem; }
+  .reel__track { flex-wrap: wrap; transform: none !important; }
+  .flow-bar { display: none; }
+}

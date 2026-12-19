@@ -11,7 +11,7 @@ const fmtMonth = (ym: string) => new Date(`${ym}-01T00:00:00Z`).toLocaleDateStri
 
 export function ChangelogList() {
   // /changelog#security opens on the security filter until the visitor picks another.
-  const hash = useSyncExternalStore(() => () => {}, () => location.hash, () => "");
+  const hash = useSyncExternalStore((cb) => { addEventListener("hashchange", cb); return () => removeEventListener("hashchange", cb); }, () => location.hash, () => "");
   const [picked, setTag] = useState<"all" | ChangelogTag | null>(null);
   const tag = picked ?? (hash === "#security" ? "security" : "all");
   const [q, setQ] = useState("");

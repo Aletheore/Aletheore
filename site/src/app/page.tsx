@@ -88,7 +88,7 @@ export default function Home() {
           <div data-reveal>
             <span className="eyebrow">{home.docs.eyebrow}</span>
             <div className="shead" style={{ margin: 0 }}><h2>{home.docs.title}</h2></div>
-            <p style={{ color: "var(--muted)", fontSize: "1.08rem", marginTop: "1.2rem" }}>{home.docs.body.split(". ").slice(0, 3).join(". ")}.</p>
+            <p style={{ color: "var(--muted)", fontSize: "1.08rem", marginTop: "1.2rem" }}>{home.docs.body.split(". ").slice(0, 3).join(". ").replace(/\.?$/, ".")}</p>
           </div>
           <ul className="dlist">
             {home.docs.points.map((p, i) => <li data-reveal style={{ "--i": i } as React.CSSProperties} key={p.title}><b>{p.title}</b><span>{p.body}</span></li>)}

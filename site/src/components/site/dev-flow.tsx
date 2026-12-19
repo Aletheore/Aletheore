@@ -42,7 +42,7 @@ export function DevFlow({ steps }: { steps: FlowStep[] }) {
         <div className="term" role="img" aria-label="Terminal output for the active step">
           <div className="term__bar"><i /><i /><i /><span>{cur0.label}</span></div>
           <div className="term__body" ref={body} key={active}>
-            {cur0.lines.map((l, i) => <div key={i} className={`l${l.kind === "cmd" ? " cmd" : ""}`} style={{ opacity: 0 }}>{l.text}</div>)}
+            {cur0.lines.map((l, i) => <div key={i} className={`l${l.kind === "cmd" ? " cmd" : ""}`}>{l.text}</div>)}
           </div>
         </div>
       </div>

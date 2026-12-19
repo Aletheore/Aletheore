@@ -4,7 +4,8 @@ const slug = (s: string) => s.toLowerCase().replace(/<[^>]+>/g, "").replace(/&[a
 export function LegalPage({ title, updated, html }: { title: string; updated: string; html: string }) {
   const toc: [string, string][] = [];
   const body = html.replace(/<h2>([\s\S]*?)<\/h2>/g, (_, t: string) => {
-    const id = slug(t);
+    let id = slug(t) || "section";
+    if (toc.some(([x]) => x === id)) id = `${id}-${toc.length}`;
     toc.push([id, t.replace(/<[^>]+>/g, "")]);
     return `<h2 id="${id}">${t}</h2>`;
   });

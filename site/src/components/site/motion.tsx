@@ -48,10 +48,12 @@ export function Motion() {
     const onClick = (e: MouseEvent) => {
       const b = (e.target as HTMLElement).closest<HTMLButtonElement>(".copy button");
       if (!b) return;
-      void navigator.clipboard?.writeText(b.dataset.copy ?? "");
+      if (!navigator.clipboard) return;
       const o = b.textContent;
-      b.textContent = "Copied";
-      setTimeout(() => { b.textContent = o; }, 1400);
+      navigator.clipboard.writeText(b.dataset.copy ?? "").then(() => {
+        b.textContent = "Copied";
+        setTimeout(() => { b.textContent = o; }, 1400);
+      }, () => {});
     };
     document.addEventListener("click", onClick);
     stops.push(() => document.removeEventListener("click", onClick));
@@ -59,7 +61,7 @@ export function Motion() {
     // Scroll progress bar and the contents list.
     const prog = document.querySelector<HTMLElement>(".progress");
     const links = $$<HTMLAnchorElement>(".toc a");
-    const targets = links.map((a) => document.querySelector(a.getAttribute("href") ?? "#")).filter(Boolean) as Element[];
+    const targets = links.map((a) => document.getElementById(decodeURIComponent((a.getAttribute("href") ?? "").slice(1)))).filter(Boolean) as Element[];
     stops.push(onFrame(() => {
       if (prog) prog.style.transform = `scaleX(${clamp(scrollY / Math.max(1, document.documentElement.scrollHeight - innerHeight))})`;
       if (targets.length) {

@@ -20,6 +20,11 @@ export function onFrame(fn: () => void): () => void {
 /** Progress (0 to 1) through a tall section whose child is position: sticky. render runs only while it is on screen and the progress moved. */
 export function drive(section: HTMLElement, render: (p: number) => void): () => void {
   let last = -1;
+  if (typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    // No scroll-jacking: show the finished state once.
+    render(1);
+    return () => {};
+  }
   return onFrame(() => {
     const r = section.getBoundingClientRect();
     if (r.bottom < 0 || r.top > innerHeight) return;
