@@ -112,6 +112,8 @@ rules:
       - pattern-either:
           - pattern: $REQ.URL.Query().Get(...)
           - pattern: $REQ.FormValue(...)
+          - pattern: $CTX.Query(...)
+          - pattern: $CTX.Param(...)
     pattern-sinks:
       - pattern-either:
           - pattern: http.Get($URL)

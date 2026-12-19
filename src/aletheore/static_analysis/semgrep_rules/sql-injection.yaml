@@ -151,6 +151,13 @@ rules:
           - pattern: $R.PostFormValue(...)
           - pattern: $CTX.Query(...)
           - pattern: $CTX.Param(...)
+    pattern-sanitizers:
+      - pattern: $DB.Query("...", ...)
+      - pattern: $DB.QueryContext(..., "...", ...)
+      - pattern: $DB.Exec("...", ...)
+      - pattern: $DB.ExecContext(..., "...", ...)
+      - pattern: $DB.QueryRow("...", ...)
+      - pattern: $DB.Prepare("...")
     pattern-sinks:
       - pattern-either:
           - pattern: $DB.Query($SQL)
