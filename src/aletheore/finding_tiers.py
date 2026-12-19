@@ -9,6 +9,11 @@ def finding_tier(finding: dict) -> str:
     """
     if finding.get("hint") is True or str(finding.get("confidence", "")).upper() == "LOW":
         return "INFO"
+    evidence_type = finding.get("evidence_type")
+    if evidence_type == "confirmed_flow":
+        return "HIGH"
+    if evidence_type == "dangerous_api_variable_input":
+        return "MEDIUM"
     confidence = str(finding.get("confidence", "")).upper()
     if confidence in {"HIGH", "MEDIUM"}:
         return confidence

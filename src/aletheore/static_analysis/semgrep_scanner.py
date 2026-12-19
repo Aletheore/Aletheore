@@ -349,8 +349,9 @@ def _normalize_cwe(value: object) -> list[str]:
     return identifiers
 
 
-def _custom_rule_ids() -> set[str]:
-    ids: set[str] = set()
+def _custom_rule_metadata() -> dict[str, dict]:
+    """Load only rule evidence metadata needed to normalize custom findings."""
+    rules: dict[str, dict] = {}
     for yaml_file in _CUSTOM_RULES_DIR.glob("*.yaml"):
         try:
             data = yaml.safe_load(yaml_file.read_text(encoding="utf-8"))
@@ -359,8 +360,20 @@ def _custom_rule_ids() -> set[str]:
         for rule in (data or {}).get("rules", []):
             rule_id = rule.get("id")
             if rule_id:
-                ids.add(rule_id)
-    return ids
+                metadata = rule.get("metadata") or {}
+                if not isinstance(metadata, dict):
+                    metadata = {}
+                mode = str(rule.get("mode", "")).strip().lower()
+                evidence_type = metadata.get("evidence_type")
+                if evidence_type not in {"confirmed_flow", "dangerous_api_variable_input"}:
+                    evidence_type = "confirmed_flow" if mode == "taint" else None
+                rules[rule_id] = {"evidence_type": evidence_type}
+    return rules
+
+
+def _custom_rule_ids() -> set[str]:
+    # Retain the small helper for callers/tests that only need normalized IDs.
+    return set(_custom_rule_metadata())
 
 
 def _clean_rule_id(check_id: str, custom_rule_ids: set[str]) -> str:
@@ -556,7 +569,8 @@ def check_semgrep(repo_path: Path, timeout: int | None = None) -> dict:
     has_custom_rules = any(_CUSTOM_RULES_DIR.glob("*.yaml"))
     if not has_custom_rules:
         logger.warning("semgrep custom rules not found at %s; running registry rules only", _CUSTOM_RULES_DIR)
-    custom_rule_ids = _custom_rule_ids()
+    custom_rule_metadata = _custom_rule_metadata()
+    custom_rule_ids = set(custom_rule_metadata)
     cache_plan = _prepare_semgrep_cache(repo_path, binary) if has_custom_rules else None
     if cache_plan and cache_plan["incremental"]:
         payload, error = _run_incremental_semgrep(binary, repo_path, timeout, cache_plan)
@@ -601,6 +615,9 @@ def check_semgrep(repo_path: Path, timeout: int | None = None) -> dict:
             "line": (item.get("start") or {}).get("line", 0),
             "message": (extra.get("message") or "").strip(),
         }
+        rule_evidence = custom_rule_metadata.get(normalized_rule_id, {}).get("evidence_type")
+        if rule_evidence:
+            finding["evidence_type"] = rule_evidence
         normalized_category = str(category).strip().lower()
         if normalized_category:
             finding["category"] = (

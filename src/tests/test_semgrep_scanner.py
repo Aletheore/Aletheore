@@ -69,6 +69,28 @@ def test_custom_rule_needs_fifty_reviewed_hits_at_eighty_percent_to_leave_hint_v
     assert "hint" not in run_with_precision({"sample_size": 50, "precision": 0.8})
 
 
+def test_taint_rule_marks_flow_evidence_but_precision_gate_keeps_unvalidated_hit_as_hint(tmp_path):
+    rules_dir = tmp_path / "rules"
+    rules_dir.mkdir()
+    (rules_dir / "taint.yaml").write_text(
+        "rules:\n  - id: local-taint\n    mode: taint\n    metadata:\n      confidence: MEDIUM\n",
+        encoding="utf-8",
+    )
+    payload = {"results": [{
+        "check_id": "local.local-taint", "path": str(tmp_path / "app.py"),
+        "start": {"line": 3}, "extra": {"severity": "WARNING", "message": "flow",
+        "metadata": {"confidence": "MEDIUM"}},
+    }]}
+    with patch("aletheore.static_analysis.semgrep_scanner._CUSTOM_RULES_DIR", rules_dir), \
+         patch("aletheore.static_analysis.semgrep_scanner.shutil.which", return_value="/usr/bin/semgrep"), \
+         patch("aletheore.static_analysis.semgrep_scanner.subprocess.run",
+               return_value=_mock_run(0, stdout=json.dumps(payload))):
+        finding = check_semgrep(tmp_path)["findings"][0]
+
+    assert finding["evidence_type"] == "confirmed_flow"
+    assert finding["hint"] is True
+
+
 def test_check_semgrep_preserves_custom_rule_fix_and_references(tmp_path):
     rule_id = "python-unbounded-recursion"
     fix = "Add an explicit recursion-depth bound before descending into untrusted data."
