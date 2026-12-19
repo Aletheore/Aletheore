@@ -1,0 +1,24 @@
+rules:
+  - id: kubernetes-privilege-escalation-enabled
+    languages: [generic]
+    severity: INFO
+    metadata:
+      cwe: "CWE-250"
+      category: security
+      confidence: MEDIUM
+      fix: "Set allowPrivilegeEscalation to false unless the container has a reviewed requirement for elevated privileges."
+      references:
+        - "https://cwe.mitre.org/data/definitions/250.html"
+    message: >
+      This Kubernetes container explicitly allows privilege escalation. Set
+      allowPrivilegeEscalation to false unless elevated privileges are required.
+    paths:
+      include:
+        - "**/k8s/*.yml"
+        - "**/k8s/*.yaml"
+        - "**/kubernetes/*.yml"
+        - "**/kubernetes/*.yaml"
+        - "**/manifests/*.yml"
+        - "**/manifests/*.yaml"
+    pattern-regex: >-
+      (?im)^\s*allowPrivilegeEscalation\s*:\s*true\s*(?:#.*)?$

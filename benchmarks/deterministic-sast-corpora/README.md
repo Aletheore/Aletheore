@@ -38,6 +38,12 @@ and safe behavior.
 | [Prowler](https://github.com/prowler-cloud/prowler) | Cloud posture | Evaluate an optional CSPM adapter for AWS, Azure, GCP, and Kubernetes findings. | Keep cloud credentials and account access opt-in; report provider coverage and skipped checks explicitly. |
 | [Infisical](https://github.com/Infisical/infisical) | Secret management | Added a narrow detector for Infisical service-token syntax, with synthetic positive, malformed-token, boundary, and redaction controls. | Detection is local and format-based; it does not authenticate to Infisical or retrieve managed secret values. |
 
+Hardening research has also produced a deterministic Kubernetes rule for an
+explicit `allowPrivilegeEscalation: true` setting, with a paired
+`allowPrivilegeEscalation: false` safe control. This is a source-level
+configuration hint; it does not replace runtime cloud posture checks. A
+credentialed Prowler adapter remains a separate, opt-in integration proposal.
+
 ## Evaluation procedure
 
 1. Fetch corpora only into an explicitly configured external directory. Record upstream URL, commit/release, checksums, license metadata, scanner/rule revision, and dataset subset in the result artifact.
