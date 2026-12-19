@@ -1451,6 +1451,7 @@ def test_high_traffic_taint_classes_cover_every_supported_source_language():
     classes = {
         "SQL injection": lambda rule_id: rule_id.startswith("sql-injection-")
         and not rule_id.startswith("sql-injection-dynamic-sql-"),
+        "NoSQL injection": lambda rule_id: rule_id.endswith("-nosql-injection"),
         "command injection": lambda rule_id: "command-injection" in rule_id,
         "SSRF": lambda rule_id: rule_id.startswith("ssrf-"),
         "path traversal": lambda rule_id: rule_id.startswith("path-traversal-")
