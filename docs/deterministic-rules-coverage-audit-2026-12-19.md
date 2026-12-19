@@ -379,4 +379,5 @@ reachability basis, and `hint: true`; tier counts are recalculated. A
 repository-level test verifies that an orphan module is down-ranked while the
 main entry-point module remains unchanged. This reuses the repository's
 import-graph and recognized-entry-point evidence; it does not prove
-function-level route-to-sink reachability.
+function-level route-to-sink reachability. The integration test also validates
+the complete resulting AIR document against the deep schema.

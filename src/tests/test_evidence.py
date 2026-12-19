@@ -17,6 +17,7 @@ from aletheore.evidence import (
     scan_repository,
     write_evidence,
 )
+from aletheore.air_schema import validate_evidence
 from tests.air_fixtures import minimal_air_evidence
 
 
@@ -1679,6 +1680,7 @@ def test_findings_in_dead_modules_are_downranked_after_dead_code_analysis(tmp_pa
     assert orphan["hint"] is True
     assert "unreachable_module" not in main
     assert static["tier_counts"] == {"HIGH": 1, "MEDIUM": 0, "INFO": 1}
+    assert validate_evidence(result, deep=True) == []
 
 
 def test_idor_hints_are_merged_from_mapped_routes(tmp_path, monkeypatch):
