@@ -11,9 +11,12 @@ rules:
     message: >
       If command arguments or input can be influenced externally, add a finite
       timeout and handle TimeoutExpired so this process cannot wait forever.
-    patterns:
-      - pattern-either:
+    pattern-either:
+      - patterns:
           - pattern: subprocess.run(...)
+          - pattern-not: subprocess.run(..., timeout=..., ...)
+      - pattern: subprocess.run(..., timeout=None, ...)
+      - patterns:
           - pattern: subprocess.check_output(...)
-      - pattern-not: subprocess.run(..., timeout=..., ...)
-      - pattern-not: subprocess.check_output(..., timeout=..., ...)
+          - pattern-not: subprocess.check_output(..., timeout=..., ...)
+      - pattern: subprocess.check_output(..., timeout=None, ...)

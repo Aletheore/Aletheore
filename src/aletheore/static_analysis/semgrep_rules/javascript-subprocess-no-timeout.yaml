@@ -11,6 +11,9 @@ rules:
     message: >
       If command arguments can be influenced externally, add a finite timeout
       and handle the timeout error so this process cannot wait forever.
-    pattern-either:
-      - pattern: child_process.exec($COMMAND)
-      - pattern: child_process.execSync($COMMAND)
+    patterns:
+      - pattern-either:
+          - pattern: child_process.exec($COMMAND, ...)
+          - pattern: child_process.execSync($COMMAND, ...)
+      - pattern-not: 'child_process.exec($COMMAND, {..., timeout: ..., ...}, ...)'
+      - pattern-not: 'child_process.execSync($COMMAND, {..., timeout: ..., ...}, ...)'

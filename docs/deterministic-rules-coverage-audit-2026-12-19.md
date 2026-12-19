@@ -723,3 +723,18 @@ deterministic Semgrep fixture/catalog suite, including all supported-language
 and safe-control checks, passed **13 tests** with Semgrep 1.177.0. This closes
 that fetch-options gap but does not model timeouts configured in shared
 clients or timers that abort a controller elsewhere.
+
+### Subprocess timeout semantics
+
+The R12 review found three gaps in the timeout hints. Python's broad
+`pattern-not` treated `timeout=None` as bounded; the rule now reports explicit
+`None` for both `subprocess.run` and `check_output`, while retaining finite
+timeout controls. The Go rule now reports `exec.CommandContext` with
+`context.Background()` or `context.TODO()`; the safe fixture uses
+`context.WithTimeout`, because a cancellable context alone does not establish
+a deadline. Node's `exec`/`execSync` rule now inspects options objects, keeps
+no-timeout options as findings, and treats an explicit `timeout` as the safe
+control. The complete deterministic Semgrep fixture/catalog suite passed
+**13 tests** on Semgrep 1.177.0. These checks remain LOW-confidence INFO hints:
+they do not prove arguments are externally controlled, and they do not infer
+deadlines from arbitrary context variables or process-wide client setup.

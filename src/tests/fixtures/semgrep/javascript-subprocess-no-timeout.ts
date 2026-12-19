@@ -5,3 +5,6 @@ function unbounded(command: string): void {
 function bounded(command: string): void {
   return child_process.exec(command, { timeout: 5000 }); // ok: javascript-subprocess-no-timeout
 }
+function optionsWithoutDeadline(command: string): void {
+  return child_process.exec(command, { cwd: "/tmp" }); // ruleid: javascript-subprocess-no-timeout
+}
