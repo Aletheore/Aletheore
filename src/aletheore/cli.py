@@ -1529,7 +1529,9 @@ def _dast(
         crawl_mode = "JavaScript-rendered" if result["crawl"].get("javascript_rendering") else "same-origin HTML"
         print(f"Crawled {result['crawl']['pages_visited']} {crawl_mode} page(s).")
         if result["crawl"]["truncated"]:
-            print("Crawl stopped at a configured page or link limit.")
+            print("Crawl stopped at a configured page, link, or browser-request limit.")
+        if result["crawl"].get("browser_requests_truncated"):
+            print("Rendered browser request limit reached.")
         if result["crawl"].get("response_truncations"):
             print(f"{result['crawl']['response_truncations']} page response(s) were capped at 64 KiB.")
     if not result["results"]:
