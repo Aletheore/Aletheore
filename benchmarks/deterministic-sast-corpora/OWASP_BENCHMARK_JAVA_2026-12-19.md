@@ -133,7 +133,7 @@ coverage and model-quality follow-ups. The full-catalog run predates the Java
 servlet path-traversal additions below; compare its CWE-22 row with the focused
 profile rather than treating it as current coverage.
 
-## Focused Java taint follow-ups — PR #1942 head `c858d6cd`
+## Focused Java taint follow-ups — PR #1942 head `14e721d4`
 
 After the full-catalog run, fixture-backed Java source/sink models were added
 for servlet and JDBC APIs. Semgrep 1.177.0 scanned the same 2,740 Java files
@@ -143,7 +143,7 @@ and reported zero scan errors and zero taint fixpoint timeouts.
 | Focused rule | Findings | Eligible labeled cases | TP | FP | FN | TN | Precision | Recall |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | SQL injection (CWE-89) | 237 | 504 | 148 | 89 | 124 | 143 | 62.4% | 54.4% |
-| Path traversal (CWE-22) | 71 | 268 | 39 | 32 | 94 | 103 | 54.9% | 29.3% |
+| Path traversal (CWE-22) | 93 | 268 | 49 | 44 | 84 | 91 | 52.7% | 36.8% |
 
 The SQL rule covers `getHeaders`, parameter maps/arrays, overloaded JDBC
 `prepareStatement`/`prepareCall`, and typed Spring `JdbcTemplate` query,
@@ -153,16 +153,20 @@ The rule deliberately avoids a global SQL escaping sanitizer because safety
 depends on driver, dialect, encoding, and SQL value context; it models dynamic
 SQL text at sinks and excludes literal templates with separately bound values.
 
-The path rule adds servlet cookie, parameter map/array, and query-string
+The path rule adds servlet header values (`getHeader`/`getHeaders`), imported
+and fully qualified cookie loop sources, parameter map/array and query-string
 sources; fully qualified and overloaded `FileInputStream`, `FileOutputStream`,
-`FileReader`, `FileWriter`, and `RandomAccessFile` sinks; and matching fixture
+`FileReader`, `FileWriter`, and `RandomAccessFile` sinks; and safe fixed-path
 controls. It does not treat `normalize()` or `canonicalize()` alone as a
-sanitizer because the path still needs a root-containment check.
+sanitizer because the path still needs a root-containment check. Some safe-labeled
+benchmark cases use a request value behind a compile-time constant branch; the
+bounded flow analysis does not prove that branch, contributing false positives.
+The precision remains hint-level and should not be generalized beyond this corpus.
 
 Rule-file SHA-256 values: SQL `6fa996cd1eb04fc003a378c24e183d983f95f5f2c15c1e4728f989509dcbe6c3`,
-path `3243dd2faff3f898f7ba80b0f39cf27ee1d09119db9d4f0e8ff9009dfa359428`.
+path `d99161f771b3f07916506a81094f7649e440d9c38617d25671a6ac0a91f2c52d`.
 Scan JSON SHA-256 values: SQL `de062304a0f71da7075d2fc0548ccfdee63fdd6871559dd33657f66b28494b08`,
-path `15e536bc76b12f79d508909ea59608fa685a84acb3eb5d30be55b355f8ad4ff4`.
+path `31fea5ccf2ef5c43240699edbbb43c68958a1c6469554d723c230204de2f9e18`.
 These focused runs are development evidence on the already inspected planted
 corpus, are not held out, and do not promote the rules out of INFO hint status.
 
