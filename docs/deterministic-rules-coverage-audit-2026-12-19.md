@@ -286,6 +286,25 @@ end-to-end. The partial parses remain visible coverage gaps, and full-catalog
 runs should be repeated after changes to rule contents or Semgrep execution
 settings.
 
+Replayed the current PR head (`a232443a`, 423 rules in 245 YAML files) against
+the same three pinned snapshots using Semgrep 1.177.0, `--jobs 4`, and an
+explicit 10-second per-rule timeout. The SHA-256 over sorted YAML filenames
+and file bytes is
+`a78d967f686d39fc0139ab9d357c3524df8ebe8ab1bc359be9951c630e73f1b0`.
+The local catalog scan reported 685 findings on Django (4,397 files; 263.2s),
+96 on Gin (90 files; 25.6s), and 308 on Vue (703 files; 231.2s). All three
+reported zero rule timeouts and zero skipped rules. Django had one partial
+parse in `django/views/templates/i18n_catalog.js`; Vue had four partial parses
+in TypeScript/JavaScript files; Gin had no errors. The raw output hashes
+(Django/Gin/Vue) are
+`2c7708cc14985496541ae5057e76f7020ff5ec7f4a7af04257888d93231f7ea4`,
+`4ee5fdc3440a8f1039240c2109b3f57b4d12096f1475943c6414ec4739aa0752`, and
+`64d8fca09127e23b87345a74b118bbce2480cadfaf9047885d827e2b09aad075`.
+This closes the timeout replay gap for these exact snapshots and settings,
+but not parser coverage, other repository shapes, or precision. The full
+scanner still reports every timeout and partial parse as an
+incomplete-coverage diagnostic.
+
 The public development cohort pinned FastAPI, Koa, Echo, Apache Commons Text,
 and Grape at exact revisions (3,155 tracked files total). The full catalog
 scan at the then-current head emitted 1,188 findings with three partial-parse
