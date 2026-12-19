@@ -146,6 +146,15 @@ hint details in a collapsed section. Semgrep's per-rule/file time limit is
 explicitly set to 10 seconds; its JSON timeout and partial-parse errors flow
 into `tools_skipped` with the affected rule and path, so downstream checks can
 report incomplete scans.
+
+The existing `file_cache.py` per-file hash cache is not wired into Semgrep; its
+current call sites are LOC, secret scanning, and error handling. The local
+cache is intentionally disabled for hosted scans of untrusted checkouts, so
+adding a trusted hosted cache needs a separate cache ownership/isolation
+design. The scanner's `graph.py` is primarily an import/module graph; current
+route reachability helpers are framework-specific, and there is no complete
+function call graph available to filter arbitrary SAST hits. Treat both
+per-file Semgrep caching and generic route-to-sink reachability as open work.
 Focused scanner, schema, and GitHub check-run tests cover these changes.
 
 The public development cohort pinned FastAPI, Koa, Echo, Apache Commons Text,
