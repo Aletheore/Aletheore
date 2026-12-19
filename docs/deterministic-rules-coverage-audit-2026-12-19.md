@@ -161,11 +161,13 @@ and safe fixtures still included. This reduces test-only noise; it does not
 establish precision for the remaining production-source hints.
 
 The sample also exposed `sql-select-without-limit` matching Python's
-`self.select` attribute as SQL. Its generic pattern now requires `SELECT` at
-a line start or inside a quoted string, and a safe fixture covers that shape.
-The focused rule scan on the same Django snapshot dropped from 101 findings to
-85, and the erroneous match in `django/db/models/sql/compiler.py` disappeared;
-the existing cross-language SQL positive/control fixtures still pass.
+`self.select` attribute as SQL. Its original generic pattern was narrowed to
+SQL-shaped line starts or quoted strings, and a safe fixture covers the
+attribute collision. The focused rule scan on the same Django snapshot
+dropped from 101 findings to 85, and the erroneous match in
+`django/db/models/sql/compiler.py` disappeared. A later full-catalog replay
+found a second false positive in the `AutocompleteMixin` docstring, which the
+latest refinement below addresses.
 
 The additional gap list from the user is tracked against current code in the
 preceding audit rows: language-specific injection and XSS rules, C/C++ memory
@@ -686,3 +688,21 @@ flows to remain findings. The full marked-line Semgrep fixture scan passed with
 both unsafe positives and safe controls across Python, JavaScript, TypeScript,
 Go, and Java (**1 test**). This models single-component name reduction; it does
 not infer arbitrary containment checks or validate all language/path APIs.
+
+### SQL row-limit hint: Python prose false positive
+
+Source review of the fresh 4,397-file Django replay found the row-limit hint
+matching “Select widget mixin … from AutocompleteJsonView” in a Python
+docstring as SQL. The regex now requires a SQL-shaped projection, table
+identifier, and a SQL clause or statement boundary. An exact docstring fixture
+is a safe control. On the pinned Django snapshot, the rule-only result count
+dropped from 85 to 30; the docstring no longer fires, with zero scan errors.
+Review of the remaining 30 matches found 29 executable database-query
+statements and one query-shaped code example in a Django SQL docstring. This is
+a source-reviewed tuning result on a development snapshot, not a precision
+estimate; the rule remains an INFO performance hint. The current full
+deterministic Semgrep fixture/catalog suite passed **13 tests** at `20c1076c`.
+Rule-catalog hash:
+`6116e1fa16976054b240b34aab32184e30b09beef375f2ba72f3ac053298a2af`; focused
+scan JSON hash:
+`0595b93f1f782ad957cf71d197aba74ea631a1990c692c5d4143193307ded9d5`.
