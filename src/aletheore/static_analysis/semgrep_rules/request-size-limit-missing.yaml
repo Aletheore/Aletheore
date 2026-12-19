@@ -22,4 +22,4 @@ rules:
         - "**/*.go"
         - "**/*.java"
     pattern-regex: >-
-      (?is)^(?=[\s\S]*(?:express\.json\s*\(|bodyParser\.(?:json|urlencoded)\s*\(|Flask\s*\(|FastAPI\s*\(|@SpringBootApplication|MultipartConfig|http\.Server\s*\{))(?![\s\S]*(?:MAX_CONTENT_LENGTH|MaxBytesReader|bodyLimit|bodyParser\.json\s*\([^)]*limit|express\.json\s*\([^)]*limit|max-file-size|max-request-size|maxRequestSize|RequestSizeLimit))[\s\S]*
+      (?s)^(?=[\s\S]*(?:express\.json\s*\(|bodyParser\.(?:json|urlencoded)\s*\(|(?=[\s\S]*(?:Flask\s*\(|FastAPI\s*\())(?=[\s\S]*@(?:\w+\.)?(?:get|post|put|patch|delete)\s*\()|@SpringBootApplication|MultipartConfig|(?=[\s\S]*http\.Server\s*\{)(?=[\s\S]*func\s+main\s*\()))(?=[\s\S]*(?:express\.json\s*\(|bodyParser\.(?:json|urlencoded)\s*\(|request\.(?:body|json|form|files|get_data|get_json|stream)|UploadFile|File\s*\(|req\.(?:body|file|files)|multer\s*\(|ParseMultipartForm|FormFile\s*\(|r\.Body|MultipartFile|getInputStream\s*\(|getPart\s*\())(?![\s\S]*(?:MAX_CONTENT_LENGTH|MaxBytesReader|bodyLimit|max_body_size|bodyParser\.json\s*\([^)]*limit|express\.json\s*\([^)]*limit|max-file-size|max-request-size|maxRequestSize|RequestSizeLimit))[\s\S]*

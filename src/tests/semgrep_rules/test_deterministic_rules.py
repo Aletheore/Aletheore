@@ -245,6 +245,7 @@ CASES = [
     ("request-size-limit-not-obvious", "request-limits/go-configured.go"),
     ("request-size-limit-not-obvious", "request-limits/java-missing.java"),
     ("request-size-limit-not-obvious", "request-limits/java-configured.java"),
+    ("request-size-limit-not-obvious", "request-limits/python-app-no-body.py"),
     ("graphql-complexity-limit-not-obvious", "graphql-limits/python-missing.py"),
     ("graphql-complexity-limit-not-obvious", "graphql-limits/python-configured.py"),
     ("graphql-complexity-limit-not-obvious", "graphql-limits/javascript-missing.js"),
