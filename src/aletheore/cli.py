@@ -3764,6 +3764,36 @@ def service_graph_command(
         print(f"  note: {limit}")
 
 
+@app.command(name="map-http-clients", help="Scan two or more repository roots together and match HTTP clients to routes across them.")
+def map_http_clients_command(
+    repositories: list[str] = typer.Argument(..., help="Paths to two or more client/server repository roots"),
+    as_json: bool = typer.Option(False, "--json", help="Print machine-readable JSON"),
+) -> None:
+    if len(repositories) < 2:
+        raise typer.BadParameter("provide at least two repository roots")
+    roots = [Path(_resolve_path(path, None)).resolve() for path in repositories]
+    for root in roots:
+        _checked_dir(root)
+    from aletheore.http_client_calls import map_http_clients_multi_repo
+
+    result = map_http_clients_multi_repo(roots)
+    if as_json:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return
+    print(f"{len(result['repositories'])} repositories, {len(result['calls'])} HTTP calls, {len(result['matches'])} cross-repository route candidates:")
+    for link in result['matches']:
+        ambiguous = " [ambiguous]" if link.get('ambiguous') else ""
+        print(f"  {link['call_repository']}/{link['call_file']}:{link['call_line']} -> "
+              f"{link['endpoint_repository']}/{link['endpoint_file']}:{link['endpoint_line']} "
+              f"{link['method']} {link['literal_path']} [{link['confidence']}]{ambiguous}")
+    matched_sites = {(link.get('call_repository'), link['call_file'], link['call_line'], link.get('call_column'))
+                     for link in result['matches']}
+    unmatched = sum((call.get('repository'), call['file'], call['line'], call.get('column')) not in matched_sites
+                    for call in result['calls'])
+    if unmatched:
+        print(f"  {unmatched} call sites without cross-repository route candidates")
+
+
 @app.command(
     name="impact",
     help=(
