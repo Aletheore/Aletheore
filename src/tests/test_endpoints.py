@@ -1744,7 +1744,7 @@ def test_rails_route_metadata_links_controller_callbacks_and_status(tmp_path):
         "  end\n"
         "end\n"
     )
-    (tmp_path / "app/controllers/users_controller.rb").write_text(
+    controller_source = (
         "class UsersController < ApplicationController\n"
         "  before_action :authenticate_user!\n"
         "  def show\n"
@@ -1752,6 +1752,7 @@ def test_rails_route_metadata_links_controller_callbacks_and_status(tmp_path):
         "  end\n"
         "end\n"
     )
+    (tmp_path / "app/controllers/users_controller.rb").write_bytes(controller_source.replace("\n", "\r\n").encode())
 
     endpoint = next(e for e in map_api_endpoints(tmp_path)["endpoints"] if e["framework"] == "rails")
 

@@ -7047,8 +7047,11 @@ def _enrich_additional_framework_metadata(endpoints: list[dict], repo_path: Path
                     endpoint["auth"] = metadata["auth"]
                 if framework == "rails" and resolved_handler_source is not None:
                     controller_text = resolved_handler_source.decode(errors="replace")
-                    callbacks = re.findall(r"(?m)^\s*(before_(?:action|filter)\s+[^\n#]+)", controller_text)
-                    callback_names = [value.strip() for value in callbacks]
+                    callbacks = [
+                        value.strip()
+                        for value in re.findall(r"(?m)^\s*(before_(?:action|filter)\s+[^\n#]+)", controller_text)
+                    ]
+                    callback_names = callbacks
                     if callback_names:
                         endpoint["middleware"] = list(dict.fromkeys(endpoint.get("middleware", []) + callback_names))
                         auth = [value for value in callbacks if re.search(r"auth|login|user|session|token|protect", value, re.I)]
