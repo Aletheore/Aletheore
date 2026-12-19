@@ -1,3 +1,4 @@
+import ast
 import json
 import re
 from pathlib import Path
@@ -1111,6 +1112,13 @@ def _extract_flask_fastapi_routes(
 
 def _extract_django_routes(root: Node, source: bytes, rel_path: str) -> list[dict]:
     entries: list[dict] = []
+    function_definitions: dict[str, list[Node]] = {}
+    for node in _walk_tree(root):
+        if node.type != "function_definition":
+            continue
+        name = node.child_by_field_name("name")
+        if name is not None:
+            function_definitions.setdefault(source[name.start_byte:name.end_byte].decode(errors="replace"), []).append(node)
     # Plain lists of path() calls other than `urlpatterns` (`api_patterns = [...]`), so `include(api_patterns)` in the
     # same file can be followed.
     named_lists: dict[str, Node] = {}
@@ -1151,7 +1159,7 @@ def _extract_django_routes(root: Node, source: bytes, rel_path: str) -> list[dic
                 if first is not None and first.type == "string":
                     expand(list(nested.named_children), prefix + _string_literal_text(first, source), depth + 1)
                     continue
-            entry = _django_call_to_entry(item, source, rel_path)
+            entry = _django_call_to_entry(item, source, rel_path, function_definitions)
             if entry is not None:
                 entry = dict(entry, path=prefix + entry["path"]) if prefix else entry
                 entries.append(entry)
@@ -1179,7 +1187,7 @@ def _extract_django_routes(root: Node, source: bytes, rel_path: str) -> list[dic
     return entries
 
 
-def _django_call_to_entry(call: Node, source: bytes, rel_path: str) -> dict | None:
+def _django_call_to_entry(call: Node, source: bytes, rel_path: str, function_definitions: dict[str, list[Node]] | None = None) -> dict | None:
     if call.type != "call":
         return None
     func = call.child_by_field_name("function")
@@ -1211,9 +1219,22 @@ def _django_call_to_entry(call: Node, source: bytes, rel_path: str) -> dict | No
         }
 
     handler = "unknown"
+    route_metadata = {}
     if len(positional) >= 2:
         view = positional[1]
         handler = source[view.start_byte : view.end_byte].decode(errors="replace")
+        handler_name = handler.rsplit(".", 1)[-1]
+        definitions = (function_definitions or {}).get(handler_name, []) if view.type == "identifier" else []
+        if len(definitions) == 1:
+            definition = definitions[0]
+            route_metadata = _endpoint_handler_metadata(definition, source, route_node=definition)
+            wrapper = definition.parent if definition.parent is not None and definition.parent.type == "decorated_definition" else None
+            decorators = [child for child in wrapper.children if child.type == "decorator"] if wrapper is not None else []
+            decorator_names = [source[child.start_byte:child.end_byte].decode(errors="replace") for child in decorators]
+            auth = [value for value in decorator_names if re.search(r"login_required|permission_required|user_passes_test|staff_member_required", value, re.I)]
+            route_metadata["middleware"] = list(dict.fromkeys(route_metadata.get("middleware", []) + decorator_names))
+            if auth:
+                route_metadata["auth"] = {"evidence": auth, "source": "Django authorization decorator"}
 
     return {
         "method": "ANY",
@@ -1222,6 +1243,7 @@ def _django_call_to_entry(call: Node, source: bytes, rel_path: str) -> dict | No
         "file": rel_path,
         "line": line,
         "handler": handler,
+        **route_metadata,
         "unresolved": False,
         "note": None,
     }
@@ -1297,6 +1319,16 @@ def _endpoint_handler_metadata(node: Node | None, source: bytes, *, middleware: 
         if node.type == "function_definition":
             dependency_source = source[node.start_byte:node.end_byte].decode("utf-8", errors="replace")
             middleware.extend(re.findall(r"Depends\(\s*([A-Za-z_]\w*)", dependency_source))
+            if docstring is None:
+                body = node.child_by_field_name("body")
+                first_statement = body.named_children[0] if body is not None and body.named_children else None
+                literal = next((child for child in first_statement.named_children if child.type == "string"), None) if first_statement is not None and first_statement.type == "expression_statement" else None
+                if literal is not None:
+                    try:
+                        value = ast.literal_eval(source[literal.start_byte:literal.end_byte].decode("utf-8", errors="replace"))
+                        docstring = value if isinstance(value, str) else None
+                    except (SyntaxError, ValueError):
+                        docstring = None
     middleware = list(dict.fromkeys(middleware))
     auth_evidence = [name for name in middleware if re.search(r"auth|login|user|session|token|protect|guard", name, re.I)]
     if docstring:
