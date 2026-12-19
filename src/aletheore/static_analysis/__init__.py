@@ -3,6 +3,7 @@ import re
 from bisect import bisect_right
 from pathlib import Path
 
+from aletheore.finding_tiers import finding_tier as _finding_tier
 from aletheore.network_audit import ContextPropagatingThreadPoolExecutor
 from aletheore.safe_io import read_text_or_none
 from aletheore.static_analysis.bandit_scanner import check_bandit
@@ -187,20 +188,6 @@ def _add_content_fingerprints(findings: list[dict], repo_path: Path) -> list[dic
         else:
             finding["content_fingerprint"] = None
     return findings
-
-
-def _finding_tier(finding: dict) -> str:
-    if finding.get("hint") is True or str(finding.get("confidence", "")).upper() == "LOW":
-        return "INFO"
-    confidence = str(finding.get("confidence", "")).upper()
-    if confidence in {"HIGH", "MEDIUM"}:
-        return confidence
-    severity = str(finding.get("severity", "")).lower()
-    if severity in {"blocker", "critical"}:
-        return "HIGH"
-    if severity == "major":
-        return "MEDIUM"
-    return "INFO"
 
 
 _FINDING_CATEGORIES = (

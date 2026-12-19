@@ -2,6 +2,8 @@
 
 import re
 
+from aletheore.finding_tiers import finding_tier
+
 COMMENT_MARKER = "<!-- aletheore-diff -->"
 
 FILE_OVERVIEW_TRUNCATION_CAP = 20
@@ -45,17 +47,6 @@ def _static_analysis_section(diff: dict) -> list[str]:
     if not findings and not resolved and not section.get("unexpected_tool_skips"):
         return []
 
-    def finding_tier(finding: dict) -> str:
-        tier = str(finding.get("confidence", "")).upper()
-        if finding.get("hint") is True or tier == "LOW":
-            return "INFO"
-        if tier in {"HIGH", "MEDIUM"}:
-            return tier
-        severity = str(finding.get("severity", "")).lower()
-        return "HIGH" if severity in {"critical", "blocker"} else (
-            "MEDIUM" if severity == "major" else "INFO"
-        )
-
     tiers = {tier: sum(finding_tier(item) == tier for item in findings)
              for tier in ("HIGH", "MEDIUM", "INFO")}
     confirmed = [item for item in findings if finding_tier(item) != "INFO"]
@@ -68,7 +59,7 @@ def _static_analysis_section(diff: dict) -> list[str]:
     for finding in confirmed[:STATIC_FINDING_COMMENT_CAP]:
         location = f"{finding.get('path', '?')}:{finding.get('line', '?')}"
         rule = finding.get("rule_id", finding.get("tool", "static analysis"))
-        lines.append(f"- **{str(finding.get('confidence', 'MEDIUM')).upper()}** `{location}` ({rule}): {finding.get('message', '')}")
+        lines.append(f"- **{finding_tier(finding)}** `{location}` ({rule}): {finding.get('message', '')}")
     if len(confirmed) > STATIC_FINDING_COMMENT_CAP:
         lines.append(f"- {len(confirmed) - STATIC_FINDING_COMMENT_CAP} additional confirmed finding(s) omitted")
     if hints:
