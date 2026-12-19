@@ -8,6 +8,12 @@ char joined_path[256];
 snprintf(joined_path, sizeof(joined_path), "/srv/data/%s", argv[1]);
 fopen(joined_path, "rb");
 
+// ruleid-next-line: path-traversal-c-format-buffer-hint
+char *user_path = argv[1];
+char aliased_path[256];
+snprintf(aliased_path, sizeof(aliased_path), "/srv/data/%s", user_path);
+fopen(aliased_path, "rb");
+
 char fixed_path[256];
 // ok: path-traversal-c-format-buffer-hint
 snprintf(fixed_path, sizeof(fixed_path), "/srv/data/report.txt");

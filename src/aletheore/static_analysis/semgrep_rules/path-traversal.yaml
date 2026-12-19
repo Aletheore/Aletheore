@@ -421,10 +421,23 @@ rules:
       references: ["https://cwe.mitre.org/data/definitions/22.html", "https://owasp.org/www-community/attacks/Path_Traversal"]
     message: Request-controlled argv data is formatted into a buffer that later reaches a file open; verify containment beneath the intended root.
     patterns:
-      - pattern: |
-          snprintf($PATH, ..., ..., argv[$INDEX]);
-          ...
-          fopen($PATH, ...);
+      - pattern-either:
+          - pattern: |
+              snprintf($PATH, ..., ..., argv[$INDEX]);
+              ...
+              fopen($PATH, ...);
+          - pattern: |
+              char *$VALUE = argv[$INDEX];
+              ...
+              snprintf($PATH, ..., ..., $VALUE);
+              ...
+              fopen($PATH, ...);
+          - pattern: |
+              $VALUE = argv[$INDEX];
+              ...
+              snprintf($PATH, ..., ..., $VALUE);
+              ...
+              fopen($PATH, ...);
 
   - id: path-traversal-cpp-format-buffer-hint
     languages: [cpp]
@@ -449,6 +462,42 @@ rules:
               std::ofstream($PATH, ...);
           - pattern: |
               snprintf($PATH, ..., ..., argv[$INDEX]);
+              ...
+              fopen($PATH, ...);
+          - pattern: |
+              char *$VALUE = argv[$INDEX];
+              ...
+              snprintf($PATH, ..., ..., $VALUE);
+              ...
+              std::ifstream($PATH, ...);
+          - pattern: |
+              char *$VALUE = argv[$INDEX];
+              ...
+              snprintf($PATH, ..., ..., $VALUE);
+              ...
+              std::ofstream($PATH, ...);
+          - pattern: |
+              char *$VALUE = argv[$INDEX];
+              ...
+              snprintf($PATH, ..., ..., $VALUE);
+              ...
+              fopen($PATH, ...);
+          - pattern: |
+              $VALUE = argv[$INDEX];
+              ...
+              snprintf($PATH, ..., ..., $VALUE);
+              ...
+              std::ifstream($PATH, ...);
+          - pattern: |
+              $VALUE = argv[$INDEX];
+              ...
+              snprintf($PATH, ..., ..., $VALUE);
+              ...
+              std::ofstream($PATH, ...);
+          - pattern: |
+              $VALUE = argv[$INDEX];
+              ...
+              snprintf($PATH, ..., ..., $VALUE);
               ...
               fopen($PATH, ...);
 
