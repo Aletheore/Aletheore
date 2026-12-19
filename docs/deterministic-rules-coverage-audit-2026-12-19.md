@@ -75,15 +75,17 @@ and held-out precision measurement also remain follow-up work.
 
 ## External evaluation limits
 
-`benchmarks/deterministic-sast-corpora/` records a pinned OWASP Java Benchmark
-run and one CWE-Bench Java vulnerable/fixed path-traversal pair. The historical
-409-rule OWASP snapshot reports 59.7% unique-pair agreement on 211
-CWE-comparable findings. A full 418-rule scan at `01335a6f` reports 61.7% case-level precision and
-21.2% recall over 2,614 eligible labeled cases. The latest 419-rule scan at
-`7901095f` (before the Java SQL source/sink expansions) reports 60.2% precision and 24.8% recall (331 TP, 219 FP, 1,001
-FN, 1,063 TN), with no scan errors or timeouts. Focused profiles at
-The focused SQL profile at `ba810cfe` reports 83.5% recall (62.4% precision);
-the path profile at `14e721d4` reports 36.8% recall (52.7% precision). These scans use a planted corpus
+`benchmarks/deterministic-sast-corpora/` records pinned OWASP Java Benchmark
+runs and one CWE-Bench Java vulnerable/fixed path-traversal pair. The historical
+409-rule snapshot reports 59.7% unique-pair agreement on 211 CWE-comparable
+findings. The 418-rule scan at `01335a6f` reports 61.7% case-level precision
+and 21.2% recall over 2,614 eligible cases. The 419-rule scan at `7901095f`,
+before the latest Java SQL source/sink expansions, reports 60.2% precision and
+24.8% recall (331 TP, 219 FP, 1,001 FN, 1,063 TN). The latest full scan at
+`ba810cfe` reports 60.6% precision and 30.8% recall (410 TP, 267 FP, 922 FN,
+1,015 TN), with zero scan errors or timeouts. Focused profiles report 83.5% SQL
+recall (62.4% precision) at `ba810cfe`, and 36.8% path-traversal recall (52.7%
+precision) at `14e721d4`. These scans use a planted corpus
 already inspected during development and do not satisfy the backlog's
 requirement for held-out/manual public-repository precision. A
 targeted Python scan produced zero findings and therefore cannot estimate

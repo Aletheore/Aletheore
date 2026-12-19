@@ -133,7 +133,7 @@ coverage and model-quality follow-ups. The full-catalog run predates the Java
 servlet path-traversal additions below; compare its CWE-22 row with the focused
 profile rather than treating it as current coverage.
 
-## Latest full catalog scan — PR #1942 head `7901095f`
+## Previous full catalog scan — PR #1942 head `7901095f`
 
 The 419-rule catalog at commit `7901095f` (before the subsequent Java SQL source and sink expansions) scanned the same 2,740 Java files
 with Semgrep 1.177.0. Semgrep selected 75 applicable rules (39 Java-specific,
@@ -175,6 +175,48 @@ from 21.2% to 24.8%, while precision fell from 61.7% to 60.2%. The path rule
 remains a review hint; the focused profile describes its remaining constant-
 branch and context limitations. These are development results on the same
 inspected planted corpus, not held-out precision evidence or promotion proof.
+
+## Current full catalog scan — PR #1942 head `ba810cfe`
+
+After the Java SQL source and sink expansion, the 419-rule catalog scanned the
+same 2,740 Java files with Semgrep 1.177.0. Semgrep selected 75 applicable
+rules (39 Java-specific and 36 multi-language), produced 2,306 findings,
+parsed approximately 100% of lines, and reported zero scan errors, ordinary
+rule timeouts, and taint fixpoint timeouts. Scan JSON SHA-256:
+`e732cb5559fac3bf1cb35b70b105d0df1b7b9d75c7bb1b6720f455954fd1ac85`.
+
+Case-level scoring covered 2,614 cases across the 10 catalog-supported CWEs;
+126 other cases are unscorable.
+
+| Case-level outcome | Count |
+| --- | ---: |
+| True positives | 410 |
+| False positives | 267 |
+| False negatives | 922 |
+| True negatives | 1,015 |
+| Precision | 60.6% |
+| Recall | 30.8% |
+| Specificity | 79.2% |
+| F1 | 40.8% |
+
+| CWE family | TP | FP | FN | TN |
+| --- | ---: | ---: | ---: | ---: |
+| CWE-22 path traversal | 49 | 44 | 84 | 91 |
+| CWE-78 command injection | 46 | 49 | 80 | 76 |
+| CWE-79 XSS | 17 | 6 | 229 | 203 |
+| CWE-89 SQL injection | 227 | 137 | 45 | 95 |
+| CWE-90 LDAP injection | 4 | 4 | 23 | 28 |
+| CWE-327 weak crypto | 0 | 27 | 130 | 89 |
+| CWE-328 weak hash | 28 | 0 | 101 | 107 |
+| CWE-330 randomness | 0 | 0 | 218 | 275 |
+| CWE-614 cookie flags | 36 | 0 | 0 | 31 |
+| CWE-643 XPath injection | 3 | 0 | 12 | 20 |
+
+Compared with the previous 419-rule full scan, Java SQL source/sink additions
+identified 79 more vulnerable cases and 48 more safe cases. Overall recall rose
+from 24.8% to 30.8%, and precision moved from 60.2% to 60.6%. The SQL rule
+remains a hint; these are development results from the same inspected planted
+corpus, not held-out precision evidence or promotion proof.
 
 ## Focused Java taint profiles
 
