@@ -45,14 +45,17 @@ def _unquote(body: str) -> str:
     return _ESCAPE.sub(one, body.encode("utf-8").decode("latin-1")).encode("latin-1").decode("utf-8", errors="replace")
 
 
-def _clean_path(raw: str) -> str | None:
-    """A `---`/`+++` path: no `a/`/`b/` prefix, no trailing tab, no C quoting; None for /dev/null."""
+def _clean_path(raw: str, *, strip_prefix: bool = True) -> str | None:
+    """A `---`/`+++` path: no `a/`/`b/` prefix, no trailing tab, no C quoting; None for /dev/null.
+
+    `rename from`/`rename to` paths carry no prefix, so for those strip_prefix=False: a file
+    renamed from a/x.py to b/x.py really is under directories named a and b."""
     path = raw.split("\t")[0].strip()
     if path == "/dev/null":
         return None
     if len(path) >= 2 and path[0] == '"' and path[-1] == '"':
         path = _unquote(path[1:-1])
-    return path[2:] if path[:2] in ("a/", "b/") else path
+    return path[2:] if strip_prefix and path[:2] in ("a/", "b/") else path
 
 
 def parse_unified_diff(text: str) -> list[FileChange]:
@@ -94,9 +97,9 @@ def parse_unified_diff(text: str) -> list[FileChange]:
         elif line.startswith("deleted file mode"):
             cur["status"] = "deleted"
         elif line.startswith("rename from "):
-            cur["status"], cur["rename_from"] = "renamed", _clean_path(line[len("rename from "):])
+            cur["status"], cur["rename_from"] = "renamed", _clean_path(line[len("rename from "):], strip_prefix=False)
         elif line.startswith("rename to "):
-            cur["rename_to"] = _clean_path(line[len("rename to "):])
+            cur["rename_to"] = _clean_path(line[len("rename to "):], strip_prefix=False)
         elif line.startswith("Binary files ") or line.startswith("GIT binary patch"):
             cur["binary"] = True
         elif line.startswith("--- ") and not cur["hunks"]:

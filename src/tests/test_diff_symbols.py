@@ -104,6 +104,17 @@ def test_a_rename_with_no_edits_is_kept_with_no_hunks():
     assert (change.path, change.old_path, change.status, change.hunks) == ("q.py", "p.py", "renamed", [])
 
 
+def test_a_rename_between_directories_named_a_and_b_keeps_both():
+    # Real git output for `git mv a/x.py b/x.py`: rename from/to carry no a/ b/ prefix,
+    # so those are the directories the file moved between, not prefixes to strip.
+    diff = ("diff --git a/a/x.py b/b/x.py\nsimilarity index 100%\n"
+            "rename from a/x.py\nrename to b/x.py\n")
+
+    [change] = parse_unified_diff(diff)
+
+    assert (change.path, change.old_path, change.status) == ("b/x.py", "a/x.py", "renamed")
+
+
 def test_binary_and_mode_only_changes_are_skipped():
     assert parse_unified_diff(BINARY_AND_MODE) == []
 
