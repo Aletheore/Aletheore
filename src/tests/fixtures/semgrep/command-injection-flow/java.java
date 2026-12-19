@@ -10,3 +10,10 @@ class SpringCommandController {
         new ProcessBuilder("sh", "-c", "echo " + command).start();
     }
 }
+class NumericCommandController {
+    void run() throws Exception {
+        int count = Integer.parseInt(System.getenv("COUNT"));
+        // ok: command-injection-java-taint-hint
+        new ProcessBuilder("sh", "-c", "echo " + count).start();
+    }
+}

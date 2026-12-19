@@ -59,6 +59,12 @@ handler now carry route context metadata. This does not prove branch-level
 execution or dataflow through helpers; explicit framework sanitizer models
 and held-out precision measurement also remain follow-up work.
 
+SQL injection and command injection rules now explicitly treat numeric parsing
+as a sanitizer where the language returns a numeric expression, with safe-flow
+fixtures in the applicable languages. Go's `strconv.Atoi`/`ParseInt` tuple
+results remain tainted until Semgrep can model the value separately from its
+error result; no blanket sanitizer was added for them.
+
 | Finding | Branch evidence | Remaining work |
 | --- | --- | --- |
 | CWE/reporting gaps | Added canonical CWE metadata for hidden agent-instruction content; reclassified the security-adjacent TODO detector as correctness. A catalog test now requires canonical CWE IDs for all concrete security rules. `python-global-home-write` is the only documented exception because it flags a broad review condition without establishing a specific CWE. | Keep tags evidence-based; add a taxonomy mapping only when a rule proves the mapped weakness. |

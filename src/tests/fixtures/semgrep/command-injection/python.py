@@ -28,3 +28,7 @@ environment_arg = os.getenv("MESSAGE")
 os.system("echo " + environment_arg)  # ruleid: python-command-injection
 # ok: python-command-injection
 subprocess.run(["echo", os.environ["MESSAGE"]], shell=False)
+safe_count = int(os.environ["COUNT"])
+safe_command = f"echo {safe_count}"
+# ok: python-command-injection
+os.system(safe_command)

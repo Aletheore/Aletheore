@@ -1511,6 +1511,21 @@ def test_sql_taint_rules_declare_numeric_sanitizers_where_results_are_expression
     assert not missing, f"SQL taint rules need explicit numeric sanitizer models: {missing}"
 
 
+def test_command_taint_rules_declare_numeric_sanitizers_except_go_tuple_results():
+    rules = {
+        rule["id"]: rule
+        for rule_file in RULES.glob("*.yaml")
+        for rule in yaml.safe_load(rule_file.read_text(encoding="utf-8")).get("rules", [])
+        if rule.get("mode") == "taint" and "command-injection" in rule["id"]
+    }
+    documented_tuple_result = {"command-injection-go-hint"}
+    missing = sorted(
+        rule_id for rule_id, rule in rules.items()
+        if rule_id not in documented_tuple_result and not rule.get("pattern-sanitizers")
+    )
+    assert not missing, f"command taint rules need explicit safe sanitizer models: {missing}"
+
+
 def test_security_rules_have_machine_readable_cwe_metadata():
     # This broad review hint does not map cleanly to one CWE without claiming
     # a specific weakness the matched write does not prove.

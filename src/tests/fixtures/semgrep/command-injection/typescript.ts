@@ -22,3 +22,6 @@ const configuredCommand: string = process.env["COMMAND"];
 child_process.exec(configuredCommand); // ruleid: javascript-command-injection
 // ok: javascript-command-injection
 child_process.execFileSync("echo", [process.env["MESSAGE"]]);
+const safeCount = Number(process.argv[2]);
+// ok: javascript-command-injection
+child_process.exec(`echo ${safeCount}`);

@@ -21,3 +21,9 @@ rules:
       - pattern-either:
           - pattern: std::process::Command::new("sh").arg("-c").arg($CMD)
           - pattern: std::process::Command::new("bash").arg("-c").arg($CMD)
+    # Numeric parsing removes shell metacharacters by producing a number.
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: $VALUE.parse::<i64>()
+          - pattern: $VALUE.parse::<i64>().unwrap()
+          - pattern: $VALUE.parse::<i64>().expect(...)

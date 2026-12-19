@@ -33,7 +33,11 @@ rules:
           - pattern: new ProcessBuilder("sh", "-c", $CMD, ...)
           - pattern: new ProcessBuilder("bash", "-c", $CMD, ...)
           - pattern: Runtime.getRuntime().exec(new String[] {"sh", "-c", $CMD, ...})
-
+    # Numeric parsing removes shell metacharacters by producing a number.
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: Integer.parseInt($VALUE)
+          - pattern: Long.parseLong($VALUE)
   - id: command-injection-go-hint
     languages: [go]
     mode: taint
@@ -90,7 +94,9 @@ rules:
           - pattern: IO.popen($CMD)
     pattern-sanitizers:
       - pattern: Shellwords.escape(...)
-
+      - pattern-either:
+          - pattern: Integer($VALUE)
+          - pattern: Float($VALUE)
   - id: command-injection-php-hint
     languages: [php]
     mode: taint
@@ -118,7 +124,11 @@ rules:
           - pattern: popen($CMD, ...)
     pattern-sanitizers:
       - pattern: escapeshellarg(...)
-
+      - pattern-either:
+          - pattern: (int) $VALUE
+          - pattern: (float) $VALUE
+          - pattern: intval($VALUE)
+          - pattern: floatval($VALUE)
   - id: command-injection-c-hint
     languages: [c]
     mode: taint
@@ -141,7 +151,11 @@ rules:
           - pattern: popen($CMD, ...)
           - pattern: execl("/bin/sh", ..., "-c", $CMD, ...)
           - pattern: execlp("sh", ..., "-c", $CMD, ...)
-
+    # Numeric parsing removes shell metacharacters by producing a number.
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: atoi($VALUE)
+          - pattern: strtol($VALUE, ..., ...)
   - id: command-injection-cpp-hint
     languages: [cpp]
     mode: taint
@@ -165,7 +179,12 @@ rules:
           - pattern: popen($CMD, ...)
           - pattern: execl("/bin/sh", ..., "-c", $CMD, ...)
           - pattern: execlp("sh", ..., "-c", $CMD, ...)
-
+    # Numeric parsing removes shell metacharacters by producing a number.
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: std::stoi($VALUE)
+          - pattern: std::stol($VALUE)
+          - pattern: std::stoll($VALUE)
   - id: command-injection-csharp-hint
     languages: [csharp]
     mode: taint
@@ -189,7 +208,13 @@ rules:
           - pattern: Process.Start($CMD)
           - pattern: Process.Start("cmd.exe", $CMD)
           - pattern: new ProcessStartInfo("cmd.exe", $CMD)
-
+    # Numeric parsing removes shell metacharacters by producing a number.
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: int.Parse($VALUE)
+          - pattern: long.Parse($VALUE)
+          - pattern: Convert.ToInt32($VALUE)
+          - pattern: Convert.ToInt64($VALUE)
   - id: command-injection-swift-hint
     languages: [swift]
     mode: taint
@@ -210,3 +235,8 @@ rules:
       - pattern-either:
           - pattern: 'Process.launchedProcess(launchPath: "/bin/sh", arguments: ["-c", $CMD])'
           - pattern: $PROCESS.arguments = ["-c", $CMD]
+    # Numeric parsing removes shell metacharacters by producing a number.
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: Int($VALUE)
+          - pattern: Double($VALUE)

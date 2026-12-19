@@ -21,3 +21,8 @@ rules:
       - pattern-either:
           - pattern: Runtime.getRuntime().exec($CMD)
           - pattern: ProcessBuilder($CMD)
+    # Numeric parsing removes shell metacharacters by producing a number.
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: $VALUE.toInt()
+          - pattern: $VALUE.toLong()

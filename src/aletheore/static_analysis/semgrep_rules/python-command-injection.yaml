@@ -44,3 +44,6 @@ rules:
           - pattern: asyncio.create_subprocess_shell($CMD, ...)
     pattern-sanitizers:
       - pattern: shlex.quote(...)
+      - pattern-either:
+          - pattern: int($VALUE)
+          - pattern: float($VALUE)

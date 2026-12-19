@@ -57,3 +57,9 @@ rules:
           - metavariable-pattern:
               metavariable: $OPTIONS
               pattern: '{ ..., shell: true, ... }'
+    # Numeric parsing removes shell metacharacters by producing a number.
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: Number($VALUE)
+          - pattern: parseInt($VALUE, ...)
+          - pattern: parseFloat($VALUE)
