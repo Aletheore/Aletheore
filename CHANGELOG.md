@@ -5,7 +5,7 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
-- Improved: endpoint records now omit empty metadata and carry per-field provenance that separates source declarations from name-based auth inferences. FastAPI router dependencies, Express app/router mounts, Rails callback filters and base-controller callbacks, Laravel route-group middleware, and Spring exception-advice statuses now flow to applicable routes. Default evidence, map, query, dashboard, CLI and MCP route lists exclude test routes. Coverage and evaluation limits are documented in [Endpoint scanner coverage](docs/ENDPOINT-SCANNER-COVERAGE.md).
+- Improved: endpoint records now omit empty metadata and carry per-field provenance; auth booleans require explicit policy/configuration, while name-only hints leave the requirement unknown. FastAPI router dependencies, Express app/router mounts, Rails callback filters and base-controller callbacks, Laravel route-group middleware, and Spring exception-advice statuses now flow to applicable routes. Default evidence, map, query, dashboard, CLI and MCP route lists exclude test routes. Coverage and evaluation limits are documented in [Endpoint scanner coverage](docs/ENDPOINT-SCANNER-COVERAGE.md).
 
 ## 0.18.1 - 2026-12-18
 

@@ -193,6 +193,8 @@ def test_fastapi_optional_auth_dependency_is_not_reported_as_required(tmp_path):
     )
     endpoint = next(e for e in map_api_endpoints(tmp_path)["endpoints"] if e["path"].endswith("public"))
     assert endpoint["auth"]["required"] is False
+    assert endpoint["field_provenance"]["auth"]["source"] == "authorization_policy_configuration"
+    assert endpoint["field_provenance"]["auth"]["confidence"] == "declared"
 
 
 def test_endpoint_metadata_omits_empty_fields_and_tracks_each_source(tmp_path):

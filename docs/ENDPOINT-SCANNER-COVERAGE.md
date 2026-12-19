@@ -27,17 +27,19 @@ The benchmark source also contains no route-level auth enforcement, explicit res
 
 The local corpus at `~/dev/endpoint-realworld-corpus` contains 46 repositories. A fresh `map_api_endpoints` pass completed on all 46 without scan exceptions and returned 1,276 candidates. Filled field counts are 126 auth, 144 middleware, 94 status-code lists (159 individual codes), 336 request types, and 249 response types.
 
-The following checks inspect the code evidence, rather than treating absent gold labels as negative examples. Auth policy evidence and middleware evidence are present in the corresponding repository source for 126/126 and 144/144 claims. All 159 individual status values were source-checked. Handler signatures corroborated 336/336 request-type and 249/249 response-type values after removing untyped parameter names and empty parameter-list artifacts. These are source-grounded extraction checks, not runtime authorization tests or independently curated semantic gold labels; they do not measure recall. In particular, only 51 routes claim `auth.required: true`, and this corpus audit does not establish that all runtime auth behavior is captured.
+The checks below inspect source declarations rather than treating absent labels as negatives. The 126 populated auth fields break down into 51 `required: true` declarations, 9 `required: false` declarations, and 66 `required: null` candidates. The 60 boolean claims come from policy/configuration syntax; the 66 unknowns are name-based middleware or callback hints and are excluded from auth precision. Name-only hints such as `authenticate_optional` now stay unknown. All 159 individual status values were source-checked. Handler signatures corroborated 336/336 request-type and 249/249 response-type values after removing untyped parameter names and empty parameter-list artifacts. These are source-grounded extraction checks, not runtime authorization tests or independently curated semantic gold labels; they do not measure recall.
 
-|Field|Corpus claims checked|Source-supported|Precision on checked claims|Scope|
+|Field / claim|Corpus claims checked|Source-supported|Precision on checked claims|Scope|
 |---|---:|---:|---:|---|
-|Auth policy|126|126|100% evidence-location check|Does not establish runtime enforcement or recall; `required` is true on 51, false on 14, unknown on 61 records|
-|Middleware|144|144|100% evidence-location check|Declaration and inherited evidence are present; not a runtime execution check|
+|Auth `required: true`|51|51|100% source-policy match|39 decorator/attribute declarations and 12 required-auth configs; runtime enforcement and recall not tested|
+|Auth `required: false`|9|9|100% source-policy match|7 anonymous/optional declarations and 2 explicit `required=False` dependencies; runtime behavior not tested|
+|Auth `required: null`|66|—|Not scored|Name-based middleware/callback hints only; no protected/open boolean is asserted|
+|Middleware|144|144|100% evidence-location check|Declaration evidence is present; independent runtime execution/attachment labels are unavailable|
 |Status codes|159 values|159|100% source check|Declared/returned values, not all possible runtime statuses|
 |Request type|336|336|100% signature check|Handler parameter annotations/declarations|
 |Response type|249|249|100% signature check|Handler return annotations/declarations|
 
-These percentages are precision on source-checkable positive claims only. They are not a corpus-wide benchmark: the corpus has no independent labels for omissions, and a source declaration does not guarantee runtime behavior. Auth remains the highest-risk field; downstream consumers should use `field_provenance` and treat unknown as unknown.
+These checks measure source-level extraction precision on fields that have declarations to verify. They are not a corpus-wide runtime benchmark: the corpus has no independent labels for omissions, middleware execution, or policies supplied outside the repository. Auth remains the highest-risk field; downstream consumers should use `field_provenance` and treat unknown as unknown.
 
 ## Framework coverage in this corpus
 
@@ -96,6 +98,6 @@ Compact UTF-8 JSON projection over the same 1,276 route records. The baseline co
 |View|Bytes|Bytes per endpoint|
 |---|---:|---:|
 |Original route fields|269,838|211.47|
-|Full records with populated metadata and provenance|803,623|629.80|
+|Full records with populated metadata and provenance|803,636|629.81|
 
-The extra populated data adds 533,785 bytes (+197.8%) on this projection. MCP query results have a 20,000-character page budget. The full-profile tool-definition test uses a separate 29,900-character limit and measured 29,880 characters locally (20 characters of slack); the 27,600 figure mentioned in review is not the limit currently encoded by that test.
+The extra populated data adds 533,798 bytes (+197.8%) on this projection. MCP query results have a 20,000-character page budget. The full-profile tool-definition test uses a separate 29,900-character limit and measured 29,880 characters locally (20 characters of slack); the 27,600 figure mentioned in review is not the limit currently encoded by that test.

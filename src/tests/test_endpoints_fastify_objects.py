@@ -41,7 +41,8 @@ def test_fastify_optional_auth_is_not_reported_as_required(tmp_path):
         "fastify.route({ method: 'GET', url: '/public', preHandler: server.authenticate_optional, handler: h })\n"
     )
     endpoint = next(e for e in map_api_endpoints(tmp_path)["endpoints"] if e["framework"] == "fastify")
-    assert endpoint["auth"]["required"] is False
+    assert endpoint["auth"]["required"] is None
+    assert endpoint["field_provenance"]["auth"]["confidence"] == "inferred"
 
 
 def test_typescript_file_and_shorthand_verbs_are_not_doubled(tmp_path):

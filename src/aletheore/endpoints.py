@@ -1520,13 +1520,33 @@ def _is_auth_related_evidence(value: object) -> bool:
 def _auth_requirement(evidence: list[str], source: str = "") -> bool | None:
     """Return true/false only when evidence states a policy; keep naming conventions unknown."""
     text = " ".join([source, *(str(item) for item in evidence)])
-    if re.search(r"required\s*=\s*false|optional\s*=\s*true|mode\s*[:=]\s*['\"]?(?:optional|try)\b|optional|anonymous|anon|guest|public|IS_ANONYMOUS|PermitAll|AllowAnonymous|permitAll", text, re.I):
+    if re.search(
+        r"required\s*=\s*false|optional\s*=\s*true|mode\s*[:=]\s*['\"]?(?:optional|try)\b|"
+        r"IS_ANONYMOUS|PermitAll|AllowAnonymous|permitAll|@auth\s+(?:false|none|public|optional)\b",
+        text,
+        re.I,
+    ):
         return False
     if re.search(r"IS_AUTHENTICATED|isAuthenticated\s*\(|@(?:Authorize|PreAuthorize|IsGranted|RolesAllowed|Security)\b|\bAuthorize(?:Attribute)?\b|RequireAuthorization|is_granted\s*\(\s*['\"]ROLE_", text, re.I):
         return True
     if source == "Hapi route auth configuration" and evidence:
         return True
     return None
+
+
+def _auth_policy_is_declared(evidence: list[str], source: str = "") -> bool:
+    """Distinguish policy syntax from a middleware/function name hint."""
+    text = " ".join([source, *(str(item) for item in evidence)])
+    return bool(re.search(
+        r"required\s*=\s*(?:true|false)|optional\s*=\s*(?:true|false)|"
+        r"mode\s*[:=]\s*['\"]?(?:optional|try|required)\b|"
+        r"IS_ANONYMOUS|PermitAll|AllowAnonymous|permitAll|RequireAuthorization|"
+        r"@(?:Authorize|PreAuthorize|IsGranted|RolesAllowed|Security)\b|"
+        r"@auth\s+(?:false|true|none|public|optional|protected|required)\b|"
+        r"\bauth\s*[:=]\s*['\"][^'\"]+['\"]",
+        text,
+        re.I,
+    ) or (source == "Hapi route auth configuration" and bool(evidence)))
 
 
 def _java_auth_annotations(node: Node, source: bytes) -> list[str]:
@@ -1566,7 +1586,12 @@ def _endpoint_field_provenance(endpoint: dict) -> dict:
         auth_evidence = auth.get("evidence") or []
         auth["required"] = auth.get("required") if auth.get("required") is not None else _auth_requirement(auth_evidence, auth_source)
         if auth_source == "middleware or route documentation":
-            source = "documentation_annotation" if any("@auth" in str(item).lower() for item in auth_evidence) else "middleware_name_heuristic"
+            if any("@auth" in str(item).lower() for item in auth_evidence):
+                source = "documentation_annotation"
+            elif auth.get("required") is not None or _auth_policy_is_declared(auth_evidence):
+                source = "authorization_policy_configuration"
+            else:
+                source = "middleware_name_heuristic"
         elif "decorator" in auth_source.lower() or "attribute" in auth_source.lower() or "annotation" in auth_source.lower():
             source = "authorization_decorator_or_attribute"
         elif "group" in auth_source.lower():
