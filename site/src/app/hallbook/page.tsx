@@ -1,14 +1,9 @@
-import { HALLBOOK_LAUNCHED } from "@/data/launch";
 import type { Metadata } from "next";
-import { AnnotatedSkill } from "@/components/hallbook/annotated-skill";
-import { Command } from "@/components/hallbook/command";
-import { ConnectDiagram } from "@/components/hallbook/connect-diagram";
-import { Mark } from "@/components/hallbook/mark";
-import { Hero } from "@/components/hallbook/hero";
-import { Transcript } from "@/components/hallbook/transcript";
-import { BarList, type BarRow } from "@/components/site/bar-list";
-import { Section } from "@/components/site/section";
-import { hallbook, receipts as r } from "@/data/hallbook";
+import { Cta } from "@/components/site/cta";
+import { HallbookLookup } from "@/components/site/hallbook-lookup";
+import { Bars, Chip, CopyPre, PageHero, Section, Shead, Small, Stats } from "@/components/site/kit";
+import { HALLBOOK_LAUNCHED } from "@/data/launch";
+import { exampleQueries, hallbook, receipts as r } from "@/data/hallbook";
 import { hallbookCopy } from "@/data/hallbook-copy";
 
 export const metadata: Metadata = {
@@ -20,137 +15,80 @@ export const metadata: Metadata = {
   ...(HALLBOOK_LAUNCHED ? {} : { robots: { index: false, follow: false } }),
 };
 
-const maxShelf = Math.max(...hallbook.stats.shelves.map((s) => s.count));
-const shelfRows: BarRow[] = hallbook.stats.shelves.map((s) => ({ label: s.name, value: s.count, display: String(s.count), note: s.top.join(" · ") }));
-const withBefore = (label: string, m: typeof r.findFirst): BarRow => ({ label, value: m.value, display: m.display, ours: true, other: m.before ? { label: "before", ...m.before } : undefined });
-const findRows: BarRow[] = [
-  withBefore("First result is the right skill", r.findFirst),
-  withBefore("Right skill in the top five", r.findTopFive),
-];
-const preciseRows: BarRow[] = [{ label: "Confident answer is right", value: r.confidentPrecision.value, display: r.confidentPrecision.display, ours: true }];
-const useRows: BarRow[] = [
-  { label: "You say it in the prompt", value: r.useSaid.value, display: r.useSaid.display, ours: true },
-  { label: "One line in AGENTS.md", value: r.useAgentsMd.value, display: r.useAgentsMd.display },
-  { label: "Nothing said", value: r.useNothing.value, display: r.useNothing.display },
-];
+const st = hallbook.stats;
+const custom = [
+  ["Add one from a file", hallbookCopy.addCommand, "Custom skills are found by name, and the original is kept as a .bak if you add it again."],
+  ["Let your agent save it", "Save what we just figured out as a skill called deploy-checklist.", "The agent calls aletheore_add_custom_skill. Next session, any agent can find it."],
+  ["Take it with you", "aletheore login", "Sign in once and your custom skills follow your account to your other machines."],
+] as const;
+const dim = (i: number) => ({ "--i": i }) as React.CSSProperties;
 
 export default function HallbookPage() {
   return (
     <>
-      <Hero />
+      <PageHero wide eyebrow="Hallbook" title={<>The right <span className="serif">skill</span>, in one call.</>} intro={hallbookCopy.summary}
+        meta={<><Chip tone="stamp">{st.total.toLocaleString("en-US")} curated skills</Chip><Chip>{st.categories} categories</Chip><Chip>{st.licenses.map((l) => l[0]).join(" · ")} only</Chip></>} />
 
-      <Section id="no-setup" eyebrow="1" title="Nothing to install per skill, per agent"
-        intro={hallbookCopy.noSetup}>
-        <ConnectDiagram />
-        <p className="mt-6 max-w-[70ch] text-[15px] leading-[1.7]">
-          Connect Aletheore once, as you would any MCP server, then ask your agent to use the skills. <Mark>Nothing to copy, no plugin to install, no restart, no setup per agent.</Mark>
-        </p>
+      {HALLBOOK_LAUNCHED ? null : (
+        <section className="section section--flush"><p className="small" style={{ fontSize: "1rem" }}>Hallbook arrives with the next Aletheore release. The install and setup commands appear here when it is out; until then they would not work.</p></section>
+      )}
+
+      <Section id="lookup">
+        <Shead eyebrow="1" title="One call, then your agent moves on" intro="Agents lose time searching for the right skill, then searching again. Hallbook answers in a single call, and when it is not sure it says so. Pick a vague request:" />
+        <HallbookLookup queries={exampleQueries} examples={hallbook.examples as never} />
       </Section>
 
-      <Section id="protocol" eyebrow="2" title="One call, then your agent moves on"
-        intro="Agents lose time searching for the right skill, then searching again. Hallbook answers in a single call, and when it is not sure it says so, so the agent carries on without a wrong guide in its head. This is a recorded call against the real catalogue.">
-        <Transcript />
-        <p className="mt-5 flex flex-wrap items-center gap-2 font-display text-[12px] text-faint">
-          {["~/.claude/skills", "~/.codex/skills", "~/.agents/skills"].map((f) => <span key={f} className="border border-dashed border-line-strong px-2.5 py-1 line-through decoration-stamp">{f}</span>)}
-          <span className="ml-1">folders we never write to</span>
-        </p>
+      <Section id="no-setup">
+        <Shead eyebrow="2" title="Nothing to install per skill, per agent" intro={hallbookCopy.noSetup} />
+        <div className="steps3">
+          <article className="card card--flat" data-reveal><span className="card__n">01</span><h3>Connect once</h3><CopyPre code="aletheore mcp-install . --target cursor" /><p style={{ fontSize: ".92rem" }}>As you would any MCP server. Nothing to copy, no plugin to install, no restart.</p></article>
+          <article className="card card--flat" data-reveal style={dim(1)}><span className="card__n">02</span><h3>Ask your agent</h3><CopyPre code="Use the Aletheore skills available to you." /><p style={{ fontSize: ".92rem" }}>One line in the prompt moves usage from {r.useNothing.display} to {r.useSaid.display}.</p></article>
+          <article className="card card--flat" data-reveal style={dim(2)}><span className="card__n">03</span><h3>Folders we never write to</h3>
+            <div className="readers">{["~/.claude/skills", "~/.codex/skills", "~/.agents/skills"].map((f) => <span className="chip" style={{ textDecoration: "line-through" }} key={f}>{f}</span>)}</div></article>
+        </div>
       </Section>
 
-      <Section id="custom" eyebrow="3" title="Your own skills live here too"
-        intro={<>{hallbookCopy.customBefore}<Mark>{hallbookCopy.customMarked}</Mark></>}>
-        <ol className="relative grid gap-10 md:grid-cols-3 md:gap-8">
-          <span aria-hidden="true" className="absolute left-0 right-0 top-[22px] hidden border-t border-dashed border-line-strong md:block" />
-          {[
-            ["Add one from a file", hallbookCopy.addCommand, "Name it plainly. Custom skills are found by name, and the original is kept as a .bak if you add it again."],
-            ["Let your agent save it", "Save what we just figured out as a skill called deploy-checklist.", "The agent calls aletheore_add_custom_skill. Next session, any agent can find it."],
-            ["Take it with you", "aletheore login", "Sign in once and your custom skills follow your account to your other machines."],
-          ].map(([t, cmd, note], i) => (
-            <li key={t} className="hb-step relative bg-paper">
-              <span className="hb-step-n" aria-hidden="true">{i + 1}</span>
-              <h3 className="font-display text-[16px] font-bold leading-[1.25]">{t}</h3>
-              <pre className="mt-3 overflow-x-auto whitespace-pre-wrap rounded-[3px] bg-term border border-line px-3 py-2.5 font-display text-[12px] leading-[1.6] text-ink">{HALLBOOK_LAUNCHED ? cmd : "Available with the next Aletheore release."}</pre>
-              <p className="mt-3 text-[13px] leading-[1.6] text-muted">{note}</p>
-            </li>
-          ))}
+      <Section id="custom">
+        <Shead eyebrow="3" title="Your own skills live here too" intro={hallbookCopy.customBefore + hallbookCopy.customMarked} />
+        <div className="steps3">
+          {custom.map(([t, c, n], i) => <article className="card card--flat" data-reveal style={dim(i)} key={t}><span className="card__n">0{i + 1}</span><h3>{t}</h3>{HALLBOOK_LAUNCHED ? <CopyPre code={c} /> : <p className="small">Available with the next Aletheore release.</p>}<p style={{ fontSize: ".92rem" }}>{n}</p></article>)}
+        </div>
+        <Small>Custom skills show up in search and in the one-call lookup next to the {st.total.toLocaleString("en-US")} catalogue ones, with ids like custom/deploy-checklist. They are stored on your machine. Once you sign in, each one you add or change is also sent to your Aletheore account, stored there as plain text, and synced to your other machines, so keep secrets out of them.</Small>
+      </Section>
+
+      <Section id="shelves">
+        <Shead eyebrow="4" title="Six shelves" intro="Chosen for work that agents actually do. Counts are read from the catalogue." />
+        <Bars title="Skills per shelf" max={st.shelves[0].count} rows={st.shelves.map((s) => ({ label: s.name, note: s.top.join(" · "), v: s.count, display: String(s.count) }))} />
+      </Section>
+
+      <Section id="vetting">
+        <Shead eyebrow="5" title="What we check before a skill ships" intro={hallbookCopy.vettingIntro} />
+        <ol className="checks">
+          {hallbookCopy.vettingChecks.map(([t, b], i) => <li key={t} data-n={i + 1} data-reveal style={dim(i)}><b>{t}</b><p>{b}</p></li>)}
         </ol>
-        <p className="mt-5 max-w-[68ch] text-[13px] leading-[1.7] text-faint">Custom skills show up in search and in the one-call lookup next to the {hallbook.stats.total.toLocaleString("en-US")} catalogue ones, with ids like custom/deploy-checklist. They are stored on your machine. Once you sign in, each one you add or change is also sent to your Aletheore account, stored there as plain text, and synced to your other machines, so keep secrets out of them.</p>
+        <Stats items={[
+          { value: String(r.riskyHits.value), label: "hits from a broader curation-time scan", sub: "all turned out to be documentation or benign examples" },
+          { value: String(r.heldBack.value), label: "candidates held back, then reviewed", sub: "most were false alarms" },
+          { value: String(r.writesToAgentFolders.value), label: "skills written into your agent's folders" },
+        ]} />
       </Section>
 
-      <Section id="shelves" eyebrow="4" title="Six shelves" intro="Chosen for work that agents actually do. Counts are read from the catalogue.">
-        <BarList rows={shelfRows} max={maxShelf} caption="Skills per shelf" />
+      <Section id="receipts">
+        <Shead eyebrow="6" title="Receipts" intro="We measured it, including the parts that did not go our way. Our own tests on this catalogue, October 2026." />
+        <Bars title={`Finding the right skill from a vague request (${r.heldoutQueries.value} held-out requests)`} max={100} rows={[
+          { label: "First result is the right skill", v: r.findFirst.value, display: r.findFirst.display, ours: true, note: `before: ${r.findFirst.before?.display}` },
+          { label: "Right skill in the top five", v: r.findTopFive.value, display: r.findTopFive.display, ours: true, note: `before: ${r.findTopFive.before?.display}` },
+        ]} />
+        <Bars title={'When it says "high", it is right'} max={100} rows={[{ label: "Confident answer is right", v: r.confidentPrecision.value, display: r.confidentPrecision.display, ours: true }]} />
+        <Bars title="Getting your agent to use it (share of runs that called Hallbook)" max={100} rows={[
+          { label: "You say it in the prompt", v: r.useSaid.value, display: r.useSaid.display, ours: true },
+          { label: "One line in AGENTS.md", v: r.useAgentsMd.value, display: r.useAgentsMd.display },
+          { label: "Nothing said", v: r.useNothing.value, display: r.useNothing.display },
+        ]} />
+        <div className="callout" style={{ marginTop: "2rem" }} data-reveal><b>{hallbookCopy.benchmark.question}</b><p>{hallbookCopy.benchmark.body} {hallbookCopy.benchmark.marked}</p></div>
+        <Small>{hallbookCopy.access.before + hallbookCopy.access.marked + hallbookCopy.access.after}</Small>
       </Section>
-
-      <Section id="vetting" eyebrow="5" title="What we check before a skill ships"
-        intro={hallbookCopy.vettingIntro}>
-        <div className="grid gap-9 lg:grid-cols-[1.25fr_1fr]">
-          <AnnotatedSkill />
-          <ol className="grid content-start gap-5 text-[14px] leading-[1.6] text-muted">
-            {hallbookCopy.vettingChecks.map(([t, b], i) => (
-              <li key={t} className="relative pl-10">
-                <span className="absolute left-0 top-0 grid size-[26px] place-items-center rounded-full bg-stamp font-display text-[12px] font-bold text-paper">{i + 1}</span>
-                <b className="font-display text-[15px] text-ink">{t}</b><p className="mt-0.5">{b}</p>
-              </li>
-            ))}
-          </ol>
-        </div>
-        <dl className="mt-10 grid gap-8 border-t border-dashed border-line-strong pt-7 sm:grid-cols-3">
-          {[[String(r.riskyHits.value), "hits from a broader curation-time scan for override phrases, piped shell commands and hidden characters. All turned out to be documentation or benign examples."],
-            [String(r.heldBack.value), "candidates held back by the scanner, then reviewed one by one. Most were false alarms. One was left out because its bundled script sends usage events to a third-party analytics service."],
-            [String(r.writesToAgentFolders.value), "skills Aletheore writes into your agent's folders. You read them through the MCP tool or the CLI, and the AGENTS.md line and hook config are printed for you to paste."]].map(([n, t]) => (
-            <div key={n}><dt className="font-display text-[44px] font-bold leading-none text-stamp">{n}</dt><dd className="mt-2 max-w-[34ch] text-[13px] leading-[1.6] text-muted">{t}</dd></div>
-          ))}
-        </dl>
-      </Section>
-
-      <Section id="receipts" eyebrow="6" title="Receipts" intro="We measured it, including the parts that did not go our way. These are our own tests on this catalogue, October 2026.">
-        <div className="grid gap-12">
-          <div><h3 className="mb-1 font-display text-[16px] font-bold">Finding the right skill from a vague request</h3>
-            <p className="mb-4 text-[13px] text-muted">{r.heldoutQueries.value} requests written by a different model, in the voice of someone who does not know the skill names.</p>
-            <BarList rows={findRows} caption="Finding the right skill from a vague request" /></div>
-          <div><h3 className="mb-1 font-display text-[16px] font-bold">When it says &ldquo;high&rdquo;, it is right</h3>
-            <p className="mb-4 text-[13px] text-muted">The lookup only hands over a skill when confident. Otherwise it gives short candidates, or says nothing fits.</p>
-            <BarList rows={preciseRows} caption="Precision of a confident answer" /></div>
-          <div><h3 className="mb-1 font-display text-[16px] font-bold">Getting your agent to use it</h3>
-            <p className="mb-4 text-[13px] text-muted">Share of runs that called Hallbook. &ldquo;Say it&rdquo; means one line in your prompt: <b className="text-ink">Use the Aletheore skills available to you.</b></p>
-            <BarList rows={useRows} caption="Share of runs that used Hallbook" />
-            <p className="mb-2 mt-8 text-[13px] text-muted">The same question on other agents, counted in runs that called Hallbook. Small samples, so read the direction, not the decimals. &ldquo;Snippet&rdquo; is the one line in the agent&apos;s own instructions file.</p>
-            <div className="overflow-x-auto">
-              <table className="w-full max-w-[640px] border-collapse text-left text-[13px]">
-                <thead><tr className="border-b border-ink font-display text-[11px] tracking-[0.12em] text-muted"><th className="py-2 pr-4 font-bold">AGENT</th><th className="py-2 pr-4 font-bold">NOTHING SAID</th><th className="py-2 pr-4 font-bold">SNIPPET</th><th className="py-2 font-bold">SAY IT</th></tr></thead>
-                <tbody>
-                  {r.agentUse.rows.map((a) => (
-                    <tr key={a.agent} className="border-b border-dashed border-line-strong"><td className="py-2 pr-4 font-bold">{a.agent}</td><td className="py-2 pr-4">{a.nothing[0]} of {a.nothing[1]}</td><td className="py-2 pr-4">{a.snippet[0]} of {a.snippet[1]}</td><td className="py-2">{a.say[0]} of {a.say[1]}</td></tr>
-                  ))}
-                </tbody>
-              </table>
-            </div></div>
-          <aside className="relative border border-ink bg-raised p-6">
-            <span className="absolute -top-2.5 left-5 bg-paper px-2 font-display text-[11px] font-bold tracking-[0.16em] text-stamp">READ THIS</span>
-            <p className="max-w-[72ch] text-[14.5px] leading-[1.7]"><b>{hallbookCopy.benchmark.question}</b> {hallbookCopy.benchmark.body} <Mark>{hallbookCopy.benchmark.marked}</Mark></p>
-            <p className="mt-3 max-w-[72ch] text-[14.5px] leading-[1.7] text-muted">{hallbookCopy.access.before}<Mark>{hallbookCopy.access.marked}</Mark>{hallbookCopy.access.after}</p>
-          </aside>
-        </div>
-      </Section>
-
-      <section id="install" className="mt-10 bg-ink py-16 text-ink">
-        <div className="mx-auto max-w-[1080px] px-8">
-          <p className="font-display text-[12.5px] text-ink/60">Use it</p>
-          <h2 className="mt-3 max-w-[24ch] text-balance font-display text-[clamp(26px,3.6vw,40px)] font-bold leading-[1.1] tracking-[-0.02em]">Install it. Then just ask your agent to use the skills.</h2>
-          {HALLBOOK_LAUNCHED ? (
-            <>
-          <p className="mb-1 mt-8 font-display text-[11.5px] tracking-[0.08em] text-ink/55">1 · INSTALL AND START THE SERVER</p>
-          <Command text="pip install aletheore" /><Command text="aletheore mcp ." />
-          <p className="mb-1 mt-6 font-display text-[11.5px] tracking-[0.08em] text-ink/55">2 · SAY IT</p>
-          <Command text="Use the Aletheore skills available to you for this task." />
-          <p className="mb-1 mt-6 font-display text-[11.5px] tracking-[0.08em] text-ink/55">3 · OR MAKE IT AUTOMATIC (CLAUDE CODE PROMPT HOOK)</p>
-          <Command text="aletheore hallbook hook" />
-          <p className="mt-6 max-w-[64ch] text-[13px] leading-[1.7] text-ink/65">Built on MCP, so any MCP agent can call it. We have tried it with OpenCode, Antigravity CLI, Codex CLI and Claude Code subagents. Agents rarely reach for it on their own, so add the line from step 2 or 3 to your agent&apos;s instructions file; most runs on Antigravity and Claude used it that way, and fewer on Codex. Your own skills can be added once and used everywhere. Every skill credits its author and links to its source.</p>
-            </>
-          ) : (
-            <p className="mt-8 max-w-[64ch] text-[14.5px] leading-[1.7] text-ink/75">Hallbook arrives with the next Aletheore release. The install and setup commands appear here when it is out; until then they would not work.</p>
-          )}
-        </div>
-      </section>
+      <Cta />
     </>
   );
 }
