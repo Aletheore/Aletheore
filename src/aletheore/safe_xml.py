@@ -23,8 +23,16 @@ MAX_XML_BYTES = 8 * 1024 * 1024
 
 def fromstring(source: str | bytes) -> Any:
     try:
+        if isinstance(source, bytes):
+            raw = source
+        else:
+            if len(source) > MAX_XML_BYTES:
+                raise ParseError(f"XML document exceeds {MAX_XML_BYTES}-byte limit")
+            raw = source.encode("utf-8")
+        if len(raw) > MAX_XML_BYTES:
+            raise ParseError(f"XML document exceeds {MAX_XML_BYTES}-byte limit")
         return _ElementTree.fromstring(
-            source,
+            raw,
             forbid_dtd=True,
             forbid_entities=True,
             forbid_external=True,

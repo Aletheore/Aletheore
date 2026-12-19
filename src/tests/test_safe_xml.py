@@ -26,6 +26,11 @@ def test_safe_xml_rejects_internal_dtd_and_entity_expansion():
         safe_xml.fromstring(_INTERNAL_ENTITY)
 
 
+def test_safe_xml_fromstring_rejects_oversized_remote_documents():
+    with pytest.raises(safe_xml.ParseError, match="byte limit"):
+        safe_xml.fromstring(b" " * (safe_xml.MAX_XML_BYTES + 1))
+
+
 def test_safe_xml_rejects_external_entities_without_opening_the_target(tmp_path):
     secret = tmp_path / "secret.txt"
     secret.write_text("must not be read", encoding="utf-8")
@@ -92,6 +97,18 @@ def test_remote_maven_pom_dtd_is_treated_as_unknown_license(monkeypatch):
         licenses.urllib.request,
         "urlopen",
         lambda *_args, **_kwargs: io.BytesIO(_INTERNAL_ENTITY),
+    )
+
+    assert licenses._fetch_one_license(("org.example:unsafe", "1.0", "Maven"), 1) is None
+
+
+def test_remote_oversized_maven_pom_is_treated_as_unknown_license(monkeypatch):
+    from aletheore import licenses
+
+    monkeypatch.setattr(
+        licenses.urllib.request,
+        "urlopen",
+        lambda *_args, **_kwargs: io.BytesIO(b" " * (safe_xml.MAX_XML_BYTES + 1)),
     )
 
     assert licenses._fetch_one_license(("org.example:unsafe", "1.0", "Maven"), 1) is None

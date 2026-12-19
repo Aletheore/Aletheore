@@ -570,3 +570,26 @@ not included in that dry run.
 - Scoped Gin `Context` query/path/form sources to typed Gin handler parameters, including named handlers, methods, and inline route handlers. This prevents Gin's generic `Query()` pattern from also matching the nested net/http `URL.Query()` accessor.
 - Added valid Go fixtures for all five Gin request accessors. Unsafe request-to-SQL flows still fire; `Atoi`/`ParseInt` tuple results and `Itoa` values stay quiet; separately bound SQL parameters remain safe.
 - Focused Semgrep 1.177.0 scan of the Go SQL fixtures returned the expected 12 positive findings with zero errors. Full deterministic Semgrep fixture/catalog suite: **13 passed**; optional pytest-timeout configuration warnings remain.
+
+### Current-head scan and XML hardening follow-up
+
+Branch head `a797e8c9` was scanned against the pinned Vue revision
+with Semgrep 1.177.0, four workers, a 10-second per-rule/file timeout, and local
+rules only. All 703 tracked files were scanned; the run returned 308 findings,
+zero timeout errors, and four partial-parse errors in
+`compiler-sfc/src/parse.ts`, `runtime-core/__tests__/helpers/useId.spec.ts`,
+`runtime-dom/src/jsx.ts`, and `server-renderer/src/helpers/ssrRenderSlot.ts`.
+The raw JSON is `/private/tmp/aletheore-vue-full-a797e8c9.json` with SHA-256
+`134abc575ae02010252ff442735caa741ca563e463d9f1d278f5b6259d6addbc`. This
+confirms the no-timeout result only for this Semgrep version, catalog, and
+snapshot; the parser warnings remain visible omissions.
+
+Repository and registry XML readers for Maven, NuGet, and Android manifests now
+share `safe_xml`, which rejects DTDs and entity declarations and caps both
+file-backed and in-memory XML documents (including fetched Maven POMs) at 8 MiB.
+Regression cases cover ordinary namespaced Maven XML, internal and external
+entities, oversized local and fetched documents, and all affected readers.
+The focused XML, vulnerability, dependency lockfile, Android dead-code, and
+license suites passed together (**317 tests**). This closes those entity and
+oversized-file paths; it does not prove every XML consumer elsewhere in the
+product uses the bounded parser.
