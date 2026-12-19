@@ -39,6 +39,12 @@ rules:
     pattern-sinks:
       - pattern-either:
           - pattern: open($PATH, ...)
+          - pattern: Path($PATH).open(...)
+          - pattern: pathlib.Path($PATH).open(...)
+          - pattern: Path($PATH).read_text(...)
+          - pattern: Path($PATH).write_text(...)
+          - pattern: Path($PATH).read_bytes(...)
+          - pattern: Path($PATH).write_bytes(...)
           - pattern: pathlib.Path($PATH).read_text(...)
           - pattern: pathlib.Path($PATH).write_text(...)
           - pattern: pathlib.Path($PATH).read_bytes(...)

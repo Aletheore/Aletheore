@@ -32,3 +32,12 @@ def drf_download(request):
     open(request.data.get("path"))
     # ok: path-traversal-python-hint
     open("/srv/data/report.txt")
+
+from pathlib import Path
+import pathlib
+
+def pathlib_download(request):
+    # ruleid-next-line: path-traversal-python-hint
+    Path(request.data.get("path")).open()
+    # ok: path-traversal-python-hint
+    pathlib.Path("/srv/data/report.txt").open()
