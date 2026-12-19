@@ -154,6 +154,10 @@ def _build_hostile_repo(root: Path) -> None:
     os.environ.get("ALETHEORE_RUN_HOSTILE_REPOSITORY_CORPUS") != "1",
     reason="run in the dedicated bounded-resource CI job",
 )
+# This opt-in adversarial corpus creates 100,000 files and runs a complete scan
+# in a child with its own 300-second wall limit; the ordinary 120-second test
+# timeout would kill the guard before that explicit resource bound can apply.
+@pytest.mark.timeout(360)
 def test_hostile_repository_scan_stays_bounded(tmp_path):
     # macOS has a small PATH_MAX; keep the corpus root short while still
     # letting pytest own cleanup of the generated tree.
