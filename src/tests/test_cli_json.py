@@ -1,20 +1,26 @@
-"""`--json` on dependents, tests-for, usages and cycles.
+"""`--json` on dependents, tests-for, usages, cycles, healthcheck, locate and verify.
 
 Two things are pinned here: the flag prints the structured answer the text report renders from, and
 the text mode is unchanged by its presence (the report functions keep their own renderer).
 """
 
+import http.server
 import json
+import threading
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
 from typer.testing import CliRunner
 
 from aletheore.cli import app
+from aletheore.code_locator import locate_data, locate_result
 from aletheore.cycles import cycles_data, cycles_report
 from aletheore.dependents import dependents_data as dep_data, dependents_report as dep_report
+from aletheore.evidence import EVIDENCE_VERSION
 from aletheore.tests_for import tests_for_data as tf_data, tests_for_report as tf_report
 from aletheore.usages import usages_data as us_data, usages_report as us_report
+from tests.air_fixtures import minimal_air_evidence
 
 
 def _ev(graph: dict[str, list[str]], unparseable: int = 0) -> dict:
@@ -180,3 +186,319 @@ def test_cycles_text_output_is_unchanged_by_the_json_option(tmp_path: Path):
     ev = _cycle_ev()
     plain = _invoke("cycles", str(tmp_path), evidence=ev)
     assert plain.exit_code == 0 and plain.output.strip() == cycles_report(ev, tmp_path)
+
+
+def _locate_ev(tmp_path: Path, body_lines: int = 1, scanned_at: str = "2999-01-01T00:00:00+00:00") -> dict:
+    (tmp_path / "mod.py").write_text("def helper():\n" + "    x = 1\n" * body_lines)
+    function = {"name": "helper", "start_line": 1, "end_line": body_lines + 1}
+    return {
+        "scanned_at": scanned_at,
+        "repository": {"modules": [{"path": "mod.py", "language": "python", "symbols": {"functions": [function]}}]},
+    }
+
+
+def test_locate_json_lists_the_matches_the_text_report_shows(tmp_path: Path):
+    ev = _locate_ev(tmp_path)
+    res = _invoke("locate", "helper", str(tmp_path), "--json", evidence=ev)
+    assert res.exit_code == 0, res.output
+    payload = json.loads(res.output)
+    assert payload == locate_data(ev, tmp_path, "helper")
+    assert payload["matches"] == [
+        {
+            "path": "mod.py",
+            "name": "helper",
+            "kind": "function",
+            "start_line": 1,
+            "end_line": 2,
+            "source": "def helper():\n    x = 1",
+            "lines_omitted": 0,
+        }
+    ]
+    assert payload["truncated"] is False and payload["changed_since_scan"] == []
+    assert "mod.py::helper L1-2\ndef helper():\n    x = 1" == locate_result(ev, tmp_path, "helper")[0]
+
+
+def test_locate_json_without_a_match_is_empty_and_exits_nonzero(tmp_path: Path):
+    res = _invoke("locate", "nope", str(tmp_path), "--json", evidence=_locate_ev(tmp_path))
+    assert res.exit_code == 1
+    assert json.loads(res.output) == {"query": "nope", "matches": [], "truncated": False, "changed_since_scan": []}
+
+
+def test_locate_json_says_when_source_is_cut_or_stale(tmp_path: Path):
+    ev = _locate_ev(tmp_path, body_lines=49, scanned_at="2000-01-01T00:00:00+00:00")
+    payload = json.loads(_invoke("locate", "helper", str(tmp_path), "--json", evidence=ev).output)
+    assert payload["matches"][0]["lines_omitted"] == 10
+    assert len(payload["matches"][0]["source"].splitlines()) == 40
+    assert payload["changed_since_scan"] == ["mod.py"]
+    text = locate_result(ev, tmp_path, "helper")[0]
+    assert "... (10 more lines;" in text and "mod.py changed since the last scan" in text
+
+
+def test_locate_text_output_is_unchanged_by_the_json_option(tmp_path: Path):
+    ev = _locate_ev(tmp_path)
+    plain = _invoke("locate", "helper", str(tmp_path), evidence=ev)
+    assert plain.exit_code == 0 and plain.output.strip() == locate_result(ev, tmp_path, "helper")[0]
+    missing = _invoke("locate", "nope", str(tmp_path), evidence=ev)
+    assert missing.exit_code == 1 and "no match for 'nope'" in missing.output
+
+
+# --- healthcheck ------------------------------------------------------------------------------------------------
+
+
+class _HealthHandler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response({"/ok": 200, "/missing": 404}.get(self.path, 200))
+        self.end_headers()
+
+    def log_message(self, *args):
+        pass
+
+
+@pytest.fixture
+def health_server():
+    server = http.server.HTTPServer(("127.0.0.1", 0), _HealthHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield f"http://127.0.0.1:{server.server_address[1]}"
+    server.shutdown()
+
+
+def _health_repo(tmp_path: Path, endpoints: list[tuple[str, str]]) -> Path:
+    repo = tmp_path / "hc"
+    (repo / ".aletheore").mkdir(parents=True)
+    evidence = minimal_air_evidence()
+    evidence["repository"]["api_endpoints"] = {
+        "checked": True,
+        "endpoints": [
+            {"method": m, "path": p, "framework": "flask", "file": "app.py", "line": 1, "handler": "h", "unresolved": False}
+            for m, p in endpoints
+        ],
+    }
+    (repo / ".aletheore" / "air.json").write_text(json.dumps(evidence))
+    return repo
+
+
+def test_healthcheck_json_reports_every_probed_endpoint(tmp_path: Path, health_server: str):
+    repo = _health_repo(tmp_path, [("GET", "/ok"), ("GET", "/missing")])
+    res = CliRunner().invoke(app, ["healthcheck", str(repo), "--base-url", health_server, "--json"])
+    assert res.exit_code == 1
+    payload = json.loads(res.output)
+    assert payload["base_url"] == health_server and payload["checked_at"]
+    entries = {e["path"]: e for e in payload["results"]}
+    assert entries["/ok"]["status_code"] == 200 and entries["/ok"]["healthy"] is True
+    assert entries["/missing"]["status_code"] == 404 and entries["/missing"]["healthy"] is False
+    assert all("latency_ms" in e for e in payload["results"])
+    assert payload["summary"] == {"checked": 2, "healthy": 1, "unhealthy": 1, "unreachable": 0, "skipped": 0}
+
+
+def test_healthcheck_json_reports_an_unreachable_endpoint(tmp_path: Path):
+    repo = _health_repo(tmp_path, [("GET", "/ok")])
+    with patch("aletheore.healthcheck._NO_REDIRECT_OPENER.open", side_effect=ConnectionRefusedError(111, "refused")):
+        res = CliRunner().invoke(app, ["healthcheck", str(repo), "--base-url", "http://localhost:5000", "--json"])
+    assert res.exit_code == 1
+    payload = json.loads(res.output)
+    assert payload["results"][0]["reachable"] is False and payload["results"][0]["status_code"] is None
+    assert payload["summary"] == {"checked": 1, "healthy": 0, "unhealthy": 0, "unreachable": 1, "skipped": 0}
+
+
+def test_healthcheck_json_leaves_the_text_report_unchanged(tmp_path: Path, health_server: str):
+    repo = _health_repo(tmp_path, [("GET", "/ok")])
+    plain = CliRunner().invoke(app, ["healthcheck", str(repo), "--base-url", health_server])
+    assert plain.exit_code == 0 and "1 of 1 endpoint(s) healthy" in plain.output
+    res = CliRunner().invoke(app, ["healthcheck", str(repo), "--base-url", health_server, "--json"])
+    assert res.exit_code == 0 and json.loads(res.output)["summary"]["healthy"] == 1
+    assert "endpoint(s) healthy" not in res.output
+
+
+def test_healthcheck_json_with_no_mapped_endpoints(tmp_path: Path):
+    repo = _health_repo(tmp_path, [])
+    res = CliRunner().invoke(app, ["healthcheck", str(repo), "--base-url", "http://localhost:5000", "--json"])
+    assert res.exit_code == 0
+    payload = json.loads(res.output)
+    assert payload["results"] == [] and payload["summary"]["checked"] == 0
+
+
+def test_healthcheck_json_counts_skipped_endpoints_in_the_summary(tmp_path: Path, health_server: str):
+    repo = _health_repo(tmp_path, [("GET", "/ok")])
+    air = repo / ".aletheore" / "air.json"
+    evidence = json.loads(air.read_text())
+    evidence["repository"]["api_endpoints"]["endpoints"].append(
+        {"method": "GET", "path": "<dynamic>", "framework": "flask", "file": "app.py", "line": 2, "handler": "h", "unresolved": True}
+    )
+    air.write_text(json.dumps(evidence))
+    res = CliRunner().invoke(app, ["healthcheck", str(repo), "--base-url", health_server, "--json"])
+    assert res.exit_code == 0
+    payload = json.loads(res.output)
+    assert len(payload["results"]) == 2
+    assert payload["summary"] == {"checked": 1, "healthy": 1, "unhealthy": 0, "unreachable": 0, "skipped": 1}
+
+
+def _verify_repo(tmp_path: Path, files: dict[str, str] | None = None) -> Path:
+    repo = tmp_path / "repo"
+    (repo / ".aletheore").mkdir(parents=True)
+    files = files if files is not None else {"app.py": "one\ntwo\nthree\n"}
+    for rel, content in files.items():
+        target = repo / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+    evidence = {
+        "aletheore_version": EVIDENCE_VERSION,
+        "repository": {"modules": [{"path": p} for p in files]},
+    }
+    (repo / ".aletheore" / "air.json").write_text(json.dumps(evidence), encoding="utf-8")
+    return repo
+
+
+def test_verify_json_lists_all_verified_citations_and_exits_zero(tmp_path: Path):
+    repo = _verify_repo(tmp_path)
+    report = tmp_path / "report.md"
+    report.write_text("Bug at `app.py:2` and range `app.py:1-3`.\n", encoding="utf-8")
+
+    res = CliRunner().invoke(app, ["verify", str(report), "--path", str(repo), "--json"])
+
+    assert res.exit_code == 0, res.output
+    payload = json.loads(res.stdout)
+    assert payload == {
+        "report": str(report),
+        "citations": [
+            {"file": "app.py", "line": 2, "verified": True},
+            {"file": "app.py", "line": 1, "end_line": 3, "verified": True},
+        ],
+        "total": 2,
+        "verified": 2,
+        "unverified": 0,
+        "all_verified": True,
+        "line_bounds_checked": 2,
+    }
+
+
+def test_verify_json_lists_mixed_results_with_reasons_and_exits_one(tmp_path: Path):
+    repo = _verify_repo(tmp_path)
+    report = tmp_path / "report.md"
+    report.write_text(
+        "Valid `app.py:2`, missing `ghost.py:1`, out-of-bounds `app.py:99`, "
+        "reversed `app.py:3-1`, outside `../../etc/passwd:1`, zero `app.py:0`.\n",
+        encoding="utf-8",
+    )
+
+    res = CliRunner().invoke(app, ["verify", str(report), "--path", str(repo), "--json"])
+
+    assert res.exit_code == 1, res.output
+    payload = json.loads(res.stdout)
+    assert payload["report"] == str(report)
+    assert payload["total"] == 6
+    assert payload["verified"] == 1
+    assert payload["unverified"] == 5
+    assert payload["all_verified"] is False
+    assert payload["line_bounds_checked"] == 2
+    assert payload["citations"] == [
+        {"file": "app.py", "line": 2, "verified": True},
+        {"file": "ghost.py", "line": 1, "verified": False, "reason": "file not found in the scan"},
+        {"file": "app.py", "line": 99, "verified": False, "reason": "file has 3 lines"},
+        {"file": "app.py", "line": 3, "end_line": 1, "verified": False, "reason": "reversed line range"},
+        {"file": "../../etc/passwd", "line": 1, "verified": False, "reason": "path outside the repository"},
+        {"file": "app.py", "line": 0, "verified": False, "reason": "line numbers start at 1"},
+    ]
+
+
+def test_verify_json_empty_report_exits_zero_with_empty_citations(tmp_path: Path):
+    repo = _verify_repo(tmp_path)
+    report = tmp_path / "empty.md"
+    report.write_text("General commentary with no file references.\n", encoding="utf-8")
+
+    res = CliRunner().invoke(app, ["verify", str(report), "--path", str(repo), "--json"])
+
+    assert res.exit_code == 0, res.output
+    assert json.loads(res.stdout) == {
+        "report": str(report),
+        "citations": [],
+        "total": 0,
+        "verified": 0,
+        "unverified": 0,
+        "all_verified": True,
+        "line_bounds_checked": 0,
+    }
+
+
+def test_verify_json_handles_non_ascii_report_path(tmp_path: Path):
+    repo = _verify_repo(tmp_path)
+    report = tmp_path / "rapport-é-报告.md"
+    report.write_text("See `app.py:1`.\n", encoding="utf-8")
+
+    res = CliRunner().invoke(app, ["verify", str(report), "--path", str(repo), "--json"])
+
+    assert res.exit_code == 0, res.output
+    payload = json.loads(res.stdout)
+    assert payload["report"] == str(report)
+    assert payload["verified"] == 1
+
+
+def test_verify_text_output_and_exit_codes_are_unchanged(tmp_path: Path):
+    repo = _verify_repo(tmp_path)
+
+    ok_report = tmp_path / "ok.md"
+    ok_report.write_text("See `app.py:2`.\n", encoding="utf-8")
+    ok_res = CliRunner().invoke(app, ["verify", str(ok_report), "--path", str(repo)])
+    assert ok_res.exit_code == 0
+    assert "1 of 1" in ok_res.output and "All citations verified." in ok_res.output
+    assert not ok_res.output.lstrip().startswith("{")
+
+    bad_report = tmp_path / "bad.md"
+    bad_report.write_text("See `ghost.py:1`.\n", encoding="utf-8")
+    bad_res = CliRunner().invoke(app, ["verify", str(bad_report), "--path", str(repo)])
+    assert bad_res.exit_code == 1
+    assert "0 of 1" in bad_res.output and "Unverified citations:" in bad_res.output and "ghost.py:1" in bad_res.output
+    assert not bad_res.output.lstrip().startswith("{")
+
+    empty_report = tmp_path / "none.md"
+    empty_report.write_text("No citations here.\n", encoding="utf-8")
+    empty_res = CliRunner().invoke(app, ["verify", str(empty_report), "--path", str(repo)])
+    assert empty_res.exit_code == 0
+    assert "No `file:line` citations found" in empty_res.output
+    assert not empty_res.output.lstrip().startswith("{")
+
+
+def test_verify_json_errors_exit_nonzero_without_json_payload(tmp_path: Path):
+    repo = _verify_repo(tmp_path)
+
+    missing = CliRunner().invoke(app, ["verify", str(tmp_path / "nope.md"), "--path", str(repo), "--json"])
+    assert missing.exit_code == 1
+    assert "not found" in " ".join(missing.output.split()) and missing.stdout == ""
+
+    empty_repo = tmp_path / "no_ev"
+    empty_repo.mkdir()
+    report = tmp_path / "r.md"
+    report.write_text("See `app.py:1`.\n", encoding="utf-8")
+    no_ev = CliRunner().invoke(app, ["verify", str(report), "--path", str(empty_repo), "--json"])
+    assert no_ev.exit_code == 1
+    assert "aletheore scan" in " ".join(no_ev.output.split()) and no_ev.stdout == ""
+
+    report_dir = tmp_path / "dir_report.md"
+    report_dir.mkdir()
+    unreadable = CliRunner().invoke(app, ["verify", str(report_dir), "--path", str(repo), "--json"])
+    assert unreadable.exit_code == 1
+    assert "could not read" in " ".join(unreadable.output.split()) and unreadable.stdout == ""
+
+    bad_utf8 = tmp_path / "bad_utf8.md"
+    bad_utf8.write_bytes(b"\xff\xfe invalid")
+    invalid = CliRunner().invoke(app, ["verify", str(bad_utf8), "--path", str(repo), "--json"])
+    assert invalid.exit_code == 1
+    assert "not valid UTF-8" in " ".join(invalid.output.split()) and invalid.stdout == ""
+
+
+def test_verify_json_keeps_report_order_and_gives_every_failure_a_reason(tmp_path: Path):
+    repo = _verify_repo(tmp_path)
+    report = tmp_path / "order.md"
+    report.write_text("First `ghost.py:1`, then `app.py:2`, then `app.py:0`, then `app.py:3`.\n", encoding="utf-8")
+
+    res = CliRunner().invoke(app, ["verify", str(report), "--path", str(repo), "--json"])
+
+    assert res.exit_code == 1, res.output
+    citations = json.loads(res.stdout)["citations"]
+    assert [(c["file"], c["line"], c["verified"]) for c in citations] == [
+        ("ghost.py", 1, False),
+        ("app.py", 2, True),
+        ("app.py", 0, False),
+        ("app.py", 3, True),
+    ]
+    assert all(c.get("reason") for c in citations if not c["verified"])

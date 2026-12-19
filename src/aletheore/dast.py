@@ -1,7 +1,8 @@
 """Low-impact dynamic checks for a running application.
 
 The scanner uses GET requests and non-mutating OPTIONS preflights, does not
-follow redirects, and bounds response sizes, route count, and concurrency.
+follow redirects, and bounds response sizes, browser request count, route
+count, and concurrency.
 Credentials are sent only when the caller supplies explicit request headers.
 It is opt-in: callers must provide the base URL of an application they are
 authorized to assess.

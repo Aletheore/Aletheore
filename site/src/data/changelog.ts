@@ -31,6 +31,13 @@ export type ChangelogEntry = {
 export const changelogEntries: ChangelogEntry[] = [
   {
     date: "2026-12-18",
+    title: "Aletheore 0.18.1: a scan crash fixed, and Go data flow, messaging and intent made to work on real repositories",
+    tags: ["fix"],
+    body: "Aletheore 0.18.1 is on PyPI (pip install --upgrade aletheore). It fixes a segmentation fault that could stop a scan on machines that resolve tree-sitter 0.26.0, which is now excluded. The scan question and the MCP tool list no longer name third-party analyzers. Scanning Apache Camel exposed two crashes in HTTP client extraction, both fixed. Go data-flow paths now run (they could not before), event messaging reads Go context-first calls, NATS requests and same-file constants, large Backstage catalogs and Pact files are found, infrastructure findings carry a severity, a new rule flags Go request data converted to template.HTML, JS or HTMLAttr, locate, verify and healthcheck gain --json output, and aletheore intent handles shallow clones, more ADR folders and large repositories (Camel: 28 seconds, 19,163 symbols linked instead of 1,943).",
+    link: { label: "Full changelog", href: "https://github.com/Aletheore/Aletheore/blob/master/CHANGELOG.md" },
+  },
+  {
+    date: "2026-12-18",
     title: "Aletheore 0.18.0: a code graph index, exact call edges, coverage reports and an architecture map",
     tags: ["feature"],
     body: "Aletheore 0.18.0 is on PyPI (pip install --upgrade aletheore). A scan now writes a code graph index, and new explain, path and neighbors commands read it; usages, dependents, tests-for, impact and the MCP tools use it when it matches the scan. Calls are resolved exactly where a language's own tooling can (TypeScript, Python, Go, Ruby, C and C++, Java, Rust, C#), in a sandbox with no network. A scan reads LCOV, Cobertura and coverage.py reports, aletheore impact and aletheore runtime-error are new, and the dashboard opens on an interactive architecture map. mcp-install also writes config for Windsurf, Roo Code, Zed and Gemini CLI.",

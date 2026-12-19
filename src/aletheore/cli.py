@@ -44,7 +44,9 @@ from aletheore.adapters.mistral_vibe import MistralVibeAdapter
 from aletheore.adapters.openai_compatible import OpenAICompatibleAdapter
 from aletheore.adapters.opencode import OpenCodeAdapter
 from aletheore.citation_verifier import (
+    _known_file_paths,
     citation_verification_section,
+    extract_citations,
     format_citation,
     load_verifiable_evidence,
     local_line_count_fetcher,
@@ -1537,17 +1539,46 @@ def _diff(
     return 0
 
 
-def _verify(report_path: str, repo_path: str) -> int:
+def _verify_citation_entry(citation: dict, *, verified: bool) -> dict:
+    entry: dict = {
+        "file": citation["file"],
+        "line": citation["line"],
+        "verified": verified,
+    }
+    if "end_line" in citation:
+        entry["end_line"] = citation["end_line"]
+    reason = citation.get("reason")
+    if not verified and not reason:
+        # verify_citations leaves these two without a reason; name them here so every failure has one.
+        reason = "line numbers start at 1" if citation["line"] < 1 else "file not found in the scan"
+    if reason:
+        entry["reason"] = reason
+    return entry
+
+
+def _verify_citations_in_report_order(report_text: str, evidence: dict, result: dict) -> list[dict]:
+    """Every citation with its result, in the order the report lists them (not verified-then-unverified)."""
+    def key(c: dict) -> tuple:
+        return (c["file"], c["line"], c.get("end_line"))
+
+    outcome = {key(c): _verify_citation_entry(c, verified=True) for c in result["verified"]}
+    outcome.update({key(c): _verify_citation_entry(c, verified=False) for c in result["unverified"]})
+    ordered = [outcome[key(c)] for c in extract_citations(report_text, _known_file_paths(evidence)) if key(c) in outcome]
+    return ordered
+
+
+def _verify(report_path: str, repo_path: str, as_json: bool = False) -> int:
+    err_console = _stderr_console if as_json else console
     report_file = Path(report_path)
     if not report_file.exists():
-        console.print(_markup('[bold red]error:[/bold red] report file not found: {}', report_file))
+        err_console.print(_markup('[bold red]error:[/bold red] report file not found: {}', report_file))
         return 1
 
     repo = Path(repo_path).resolve()
     evidence = load_verifiable_evidence(repo)
     if evidence is None:
         evidence_path = repo / ".aletheore" / "air.json"
-        console.print(
+        err_console.print(
             _markup("[bold red]error:[/bold red] no usable evidence at {} - run 'aletheore scan {}' first", evidence_path, repo)
         )
         return 1
@@ -1561,15 +1592,33 @@ def _verify(report_path: str, repo_path: str) -> int:
         # read runs. Same class of bug as the MCP crashes fixed alongside
         # this: a real, unhandled exception two lines below a check that
         # looks like it already guarded against exactly this.
-        console.print(_markup('[bold red]error:[/bold red] could not read {}: {}', report_file, exc))
+        err_console.print(_markup('[bold red]error:[/bold red] could not read {}: {}', report_file, exc))
         return 1
     except UnicodeDecodeError as exc:
-        console.print(_markup('[bold red]error:[/bold red] {} is not valid UTF-8: {}', report_file, exc))
+        err_console.print(_markup('[bold red]error:[/bold red] {} is not valid UTF-8: {}', report_file, exc))
         return 1
     result = verify_citations(report_text, evidence, fetch_line_count=local_line_count_fetcher(repo))
     total = result["total_citations"]
     verified = len(result["verified"])
     unverified = result["unverified"]
+
+    if as_json:
+        citations = _verify_citations_in_report_order(report_text, evidence, result)
+        typer.echo(
+            json.dumps(
+                {
+                    "report": str(report_file),
+                    "citations": citations,
+                    "total": total,
+                    "verified": verified,
+                    "unverified": len(unverified),
+                    "all_verified": result["all_verified"],
+                    "line_bounds_checked": result["line_bounds_checked"],
+                },
+                indent=2,
+            )
+        )
+        return 1 if unverified else 0
 
     if total == 0:
         console.print(_markup('No `file:line` citations found in {}.', report_file))
@@ -1706,7 +1755,9 @@ def _dast(
         crawl_mode = "JavaScript-rendered" if result["crawl"].get("javascript_rendering") else "same-origin HTML"
         print(f"Crawled {result['crawl']['pages_visited']} {crawl_mode} page(s).")
         if result["crawl"]["truncated"]:
-            print("Crawl stopped at a configured page or link limit.")
+            print("Crawl stopped at a configured page, link, or browser-request limit.")
+        if result["crawl"].get("browser_requests_truncated"):
+            print("Rendered browser request limit reached.")
         if result["crawl"].get("response_truncations"):
             print(f"{result['crawl']['response_truncations']} page response(s) were capped at 64 KiB.")
     if not result["results"]:
@@ -1741,7 +1792,24 @@ def _dast(
     return 0
 
 
-def _healthcheck(repo_path: str, base_url: str) -> int:
+def _healthcheck_summary(
+    result: dict, checked: int, healthy: int, unhealthy: int, unreachable: int, skipped: int = 0
+) -> dict:
+    return {
+        "base_url": result["base_url"],
+        "checked_at": result["checked_at"],
+        "results": result["results"],
+        "summary": {
+            "checked": checked,
+            "healthy": healthy,
+            "unhealthy": unhealthy,
+            "unreachable": unreachable,
+            "skipped": skipped,
+        },
+    }
+
+
+def _healthcheck(repo_path: str, base_url: str, as_json: bool = False) -> int:
     repo = Path(repo_path).resolve()
     try:
         evidence = load_evidence(repo)
@@ -1758,44 +1826,53 @@ def _healthcheck(repo_path: str, base_url: str) -> int:
     save_healthcheck(result, repo)
 
     if not endpoints:
-        print(
-            "No API endpoints are mapped in .aletheore/air.json, so there is nothing to check. "
-            "Run `aletheore scan` on a repo that defines HTTP routes first."
-        )
+        if as_json:
+            print(json.dumps(_healthcheck_summary(result, 0, 0, 0, 0, sum(1 for e in result['results'] if e.get('skipped'))), indent=2))
+        else:
+            print(
+                "No API endpoints are mapped in .aletheore/air.json, so there is nothing to check. "
+                "Run `aletheore scan` on a repo that defines HTTP routes first."
+            )
         return 0
 
     checked = 0
     healthy = 0
-    unhealthy: list[str] = []
-    unreachable: list[str] = []
+    unhealthy = 0
+    unreachable = 0
+    skipped = 0
     for entry in result["results"]:
         method = entry.get("method") or "?"
         if entry.get("skipped"):
-            print(f"{method:6} {entry['path']:40} SKIPPED ({entry['reason']})")
+            skipped += 1
+            if not as_json:
+                print(f"{method:6} {entry['path']:40} SKIPPED ({entry['reason']})")
             continue
         checked += 1
         note = f" ({entry['note']})" if entry.get("note") else ""
-        label = f"{method} {entry['path']}"
         if not entry["reachable"]:
-            unreachable.append(label)
+            unreachable += 1
             status = f"UNREACHABLE: {entry.get('error') or 'no response'}"
         elif entry.get("healthy", is_healthy_status(entry["status_code"])):
             healthy += 1
             status = str(entry["status_code"])
         else:
-            unhealthy.append(label)
+            unhealthy += 1
             status = f"{entry['status_code']} UNHEALTHY: responded {entry['status_code']}"
-        print(f"{method:6} {entry['path']:40} {status} {entry['latency_ms']}ms{note}")
+        if not as_json:
+            print(f"{method:6} {entry['path']:40} {status} {entry['latency_ms']}ms{note}")
 
-    if not checked:
+    if as_json:
+        print(json.dumps(_healthcheck_summary(result, checked, healthy, unhealthy, unreachable, skipped), indent=2))
+    elif not checked:
         print("\nNo concrete endpoints to check (every mapped endpoint is an unresolved routing indirection).")
+    else:
+        print(f"\n{healthy} of {checked} endpoint(s) healthy (2xx or 3xx).")
+        if unhealthy:
+            print(f"{len(unhealthy)} responded with an error status (4xx or 5xx).")
+        if unreachable:
+            print(f"{len(unreachable)} unreachable (no HTTP response).")
+    if not checked:
         return 0
-
-    print(f"\n{healthy} of {checked} endpoint(s) healthy (2xx or 3xx).")
-    if unhealthy:
-        print(f"{len(unhealthy)} responded with an error status (4xx or 5xx).")
-    if unreachable:
-        print(f"{len(unreachable)} unreachable (no HTTP response).")
     return 0 if healthy == checked else 1
 
 
@@ -4187,7 +4264,7 @@ def explain(
     finally:
         store.close()
     if as_json:
-        typer.echo(json.dumps(data, ensure_ascii=False))
+        typer.echo(json.dumps(data, ensure_ascii=False, indent=2))
         return
     sy = data["symbol"]
     print(f"{sy['id']}  ({sy['kind']}, {sy['path']}:{sy['start_line']}-{sy['end_line']}, {'public' if sy['public'] else 'not public'})")
@@ -4306,14 +4383,20 @@ def neighbors(
 def locate(
     query: str = typer.Argument(..., help="names to look for, as plain words"),
     path: str = typer.Argument(".", help="repository path"),
+    as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON instead of the text report"),
     path_option: Optional[str] = _PATH_OPTION,
 ) -> None:
-    from aletheore.code_locator import locate_result
+    from aletheore.code_locator import locate_data, locate_result
 
     repo = Path(_resolve_path(path, path_option)).resolve()
     evidence = _load_evidence_or_exit(repo)
-    report, matched = locate_result(evidence, repo, query)
-    print(report)
+    if as_json:
+        data = locate_data(evidence, repo, query)
+        typer.echo(json.dumps(data, ensure_ascii=False))
+        matched = bool(data["matches"])
+    else:
+        report, matched = locate_result(evidence, repo, query)
+        print(report)
     if not matched:
         # Same convention as `usages`: nothing found is a non-zero exit.
         raise typer.Exit(code=1)
@@ -4494,13 +4577,15 @@ def diff(
 def verify(
     report: str = typer.Argument(..., help="path to a markdown report to check"),
     repo_path: str = typer.Option(".", "--path", help="repository the report's citations refer to"),
+    as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON instead of the text report"),
 ) -> None:
     """Works on a report from any tool, not just aletheore's own audit -
     it only reads the report's text and the repo's own air.json, both of
     which are just files. Exits 1 if any citation can't be verified, for
-    use as a CI gate on hand-written or third-party reports too."""
+    use as a CI gate on hand-written or third-party reports too.
+    With --json, prints each citation and its result as JSON."""
     _checked_dir(repo_path)
-    raise typer.Exit(code=_verify(report, repo_path))
+    raise typer.Exit(code=_verify(report, repo_path, as_json=as_json))
 
 
 @app.command(
@@ -4693,6 +4778,7 @@ def healthcheck(
         "--base-url",
         help="base URL of the running instance to check, e.g. http://localhost:8000",
     ),
+    as_json: bool = typer.Option(False, "--json", help="print machine-readable JSON instead of the text report"),
 ) -> None:
     path = _resolve_path(path, path_option)
     _checked_dir(path)
@@ -4707,7 +4793,7 @@ def healthcheck(
             "\nOnly GET endpoints are probed, and no request body is ever sent.", style="dim"
         )
         raise typer.Exit(code=1)
-    raise typer.Exit(code=_healthcheck(path, base_url))
+    raise typer.Exit(code=_healthcheck(path, base_url, as_json=as_json))
 
 
 config_app = typer.Typer(help="manage local CLI preferences")

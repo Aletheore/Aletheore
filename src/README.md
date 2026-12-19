@@ -4,6 +4,8 @@
 
 # Aletheore
 
+<!-- mcp-name: io.github.aletheore/aletheore -->
+
 Evidence-grounded repository intelligence: a deterministic scanner (tree-sitter + git log, no
 LLM, fully unit-tested) reads a repository and writes `.aletheore/air.json` — languages, module
 dependency graph, modularity-based clusters, git ownership and commit cadence, secrets,
@@ -14,13 +16,21 @@ anything it can't cite back to a specific field in it.
 
 This is the real, working CLI package — the same code that runs in CI (a real test suite,
 1,600+ tests across this package and the hosted service) and in production behind the hosted
-GitHub App, which is maintained separately. Full project overview: [`../README.md`](../README.md).
+GitHub App, which is maintained separately. [Full project overview on GitHub](https://github.com/Aletheore/Aletheore).
 
 ## Quickstart
 
+With [uv](https://docs.astral.sh/uv/getting-started/installation/) and Git installed,
+try the built-in sample without cloning a repository or creating an account:
+
+```bash
+uvx --python 3.12 aletheore demo --plain
+```
+
+To scan your own repository with Python 3.11–3.14 and pipx:
+
 ```bash
 pipx install aletheore
-aletheore demo           # optional: real scan of a small synthetic sample
 aletheore scan .
 cat .aletheore/air.json   # the evidence everything else reads from
 ```
@@ -775,6 +785,18 @@ scan was written (`truncated`). Other kinds reject these flags.
 `answer` retrieves code chunks from that same index, gates low-confidence matches, and then
 uses the selected provider's simple completion path to answer with citations.
 
+### `aletheore locate <query> [path] [--json]`
+
+Finds where the names in `query` are defined and prints the code for each match: a `path::Name Lstart-end` header and the
+source (cut at 40 lines), best matches first. It needs a prior `aletheore scan`. Exits 1 when nothing matches. Pass `--json`
+for the same matches as data (`path`, `name`, `kind`, `start_line`, `end_line`, `source`, `lines_omitted`), plus `truncated`
+and `changed_since_scan`; with no match it prints an empty `matches` list and still exits 1.
+
+```bash
+aletheore locate "parse config" .
+aletheore locate "parse config" . --json
+```
+
 ### `aletheore dependents <file> [path]`
 
 Lists every file that imports `<file>`, directly or through a chain of other imports, as one complete,
@@ -837,15 +859,18 @@ code scanning). Incompatible with `--full`, since SARIF needs the curated diff s
 aletheore diff old/air.json new/air.json --format sarif
 ```
 
-### `aletheore verify <report.md> [--path <repo>]`
+### `aletheore verify <report.md> [--path <repo>] [--json]`
 
 Checks a report's `file:line` citations against a repository's evidence - works on any
 markdown report, not just one `aletheore audit` produced, since it only reads the report's
 text and `<repo>/.aletheore/air.json`. Exits 1 if any citation can't be verified, so it also
-works as a CI gate on hand-written or third-party reports.
+works as a CI gate on hand-written or third-party reports. Pass `--json` to print each
+citation and its verification result as structured JSON with the same exit code. Citations
+are listed in the order they appear in the report, and every unverified one carries a `reason`.
 
 ```bash
 aletheore verify audit-report.md --path .
+aletheore verify audit-report.md --path . --json
 ```
 
 ### `aletheore healthcheck [path] --base-url <url>`
@@ -860,6 +885,14 @@ scan evidence or `aletheore diff`.
 
 ```bash
 aletheore healthcheck . --base-url http://127.0.0.1:5000
+```
+
+Pass `--json` for machine-readable output: one entry per probed endpoint (method, path, status or
+error, latency) plus a summary of checked, healthy, unhealthy, unreachable and skipped endpoints.
+The text report and the exit code are the same either way.
+
+```bash
+aletheore healthcheck . --base-url http://127.0.0.1:5000 --json
 ```
 
 ### `aletheore dast [path] --base-url <url>`

@@ -1526,7 +1526,12 @@ def test_dast_cli_can_crawl_without_preexisting_air(tmp_path, monkeypatch):
         captured.update(endpoints=endpoints, base_url=base_url, kwargs=kwargs)
         return {
             "checked_at": "now", "truncated": False,
-            "crawl": {"enabled": True, "pages_visited": 2, "truncated": False},
+            "crawl": {
+                "enabled": True,
+                "pages_visited": 2,
+                "truncated": True,
+                "browser_requests_truncated": True,
+            },
             "results": [{"endpoint": {"path": "/"}}], "findings": [],
         }
 
@@ -1541,6 +1546,8 @@ def test_dast_cli_can_crawl_without_preexisting_air(tmp_path, monkeypatch):
     assert captured["endpoints"] == []
     assert captured["kwargs"]["crawl"] is True
     assert "Crawled 2 same-origin HTML page(s)" in result.output
+    assert "Crawl stopped at a configured page, link, or browser-request limit." in result.output
+    assert "Rendered browser request limit reached." in result.output
 
 
 def test_dast_cli_writes_valid_sarif_output(tmp_path, monkeypatch):

@@ -155,7 +155,7 @@ def extract_citations(report_text: str, known_paths: set[str] | None = None) -> 
     it, citations of extensionless files are invisible - pass the scan's
     file inventory to catch those too.
     """
-    citations = []
+    found: list[tuple[int, dict]] = []
     seen: set[tuple[str, int, int | None]] = set()
     report_text = _URL_PATTERN.sub(lambda m: " " * len(m.group(0)), report_text)
     report_text = _BACKSLASH_PATH_PATTERN.sub(lambda m: m.group(1).replace("\\", "/") + ":", report_text)
@@ -183,8 +183,9 @@ def extract_citations(report_text: str, known_paths: set[str] | None = None) -> 
                 citation["end_line"] = end_line
             if is_outside_repo(file_path):
                 citation["reason"] = OUTSIDE_REPO_REASON
-            citations.append(citation)
-    return citations
+            found.append((match.start(), citation))
+    # Each pattern is scanned on its own, so put the citations back in the order the report lists them.
+    return [citation for _, citation in sorted(found, key=lambda item: item[0])]
 
 
 def verify_citations(
