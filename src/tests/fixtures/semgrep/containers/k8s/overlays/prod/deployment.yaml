@@ -1,0 +1,10 @@
+apiVersion: apps/v1
+kind: Deployment
+spec:
+  template:
+    spec:
+      containers:
+        - name: app
+          securityContext:
+            runAsUser: 0 # ruleid: kubernetes-container-runs-as-root
+            allowPrivilegeEscalation: true # ruleid: kubernetes-privilege-escalation-enabled
