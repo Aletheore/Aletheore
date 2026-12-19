@@ -181,6 +181,34 @@ def test_reports_mysql_inline_key_missing_filter_column(tmp_path):
 
 
 @pytest.mark.parametrize(
+    ("schema", "query"),
+    [
+        (
+            "CREATE TABLE sessions (id BIGINT, state VARCHAR(20));\n"
+            "ALTER TABLE sessions ADD KEY ix_sessions_state (state);\n",
+            "SELECT id FROM sessions WHERE state = 'open';\n",
+        ),
+        (
+            "CREATE TABLE public.users (id BIGINT, email TEXT);\n"
+            "ALTER TABLE public.users ADD CONSTRAINT uq_users_email UNIQUE (email);\n",
+            "SELECT id FROM public.users WHERE email = 'person@example.test';\n",
+        ),
+        (
+            "CREATE TABLE [sales].[orders] (id INT, state NVARCHAR(20));\n"
+            "ALTER TABLE [sales].[orders] ADD CONSTRAINT PK_orders PRIMARY KEY CLUSTERED (id);\n",
+            "SELECT state FROM [sales].[orders] WHERE id = 7;\n",
+        ),
+    ],
+    ids=["mysql-add-key", "postgres-unique-constraint", "sqlserver-primary-key"],
+)
+def test_understands_indexes_added_with_alter_table(tmp_path, schema, query):
+    (tmp_path / "schema.sql").write_text(schema)
+    (tmp_path / "query.sql").write_text(query)
+
+    assert check_schema_indexes(tmp_path)["findings"] == []
+
+
+@pytest.mark.parametrize(
     "declaration",
     ["email TEXT UNIQUE", "email DECIMAL(10, 2) UNIQUE", "CONSTRAINT uq_users_email UNIQUE (email)"],
 )

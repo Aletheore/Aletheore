@@ -27,6 +27,7 @@ _IDENT = r'(?:"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]+\]|[A-Za-z_]\w*)'
 _QUALIFIED_IDENT = rf"{_IDENT}(?:\s*\.\s*{_IDENT})*"
 _CREATE_TABLE_START = re.compile(rf"\bCREATE\s+(?:(?:TEMP|TEMPORARY|UNLOGGED)\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?({_QUALIFIED_IDENT})\s*\(", re.I)
 _CREATE_INDEX = re.compile(rf"\bCREATE\s+(?:(?:UNIQUE|FULLTEXT|SPATIAL)\s+)?(?:(?:CLUSTERED|NONCLUSTERED)\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?{_QUALIFIED_IDENT}\s+ON\s+({_QUALIFIED_IDENT})(?:\s+USING\s+{_IDENT})?\s*\(([^)]*)\)", re.I | re.S)
+_ALTER_TABLE = re.compile(rf"\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?({_QUALIFIED_IDENT})\s+([\s\S]*?)(?=;|$)", re.I)
 _QUERY = re.compile(rf"\bSELECT\b[\s\S]{{0,1200}}?\bFROM\s+({_QUALIFIED_IDENT})(?:\s+(?:AS\s+)?((?!(?:WHERE|ORDER|GROUP|LIMIT|JOIN|LEFT|RIGHT|INNER|OUTER|CROSS)\b){_IDENT}))?([\s\S]{{0,1000}}?)(?:;|$)", re.I)
 _JOIN_REFERENCE = re.compile(rf"\bJOIN\s+({_QUALIFIED_IDENT})(?:\s+(?:AS\s+)?((?!(?:ON|USING|WHERE|ORDER|GROUP|LIMIT|JOIN|LEFT|RIGHT|INNER|OUTER|CROSS)\b){_IDENT}))?", re.I)
 _STRING_LITERAL = re.compile(r'"""[\s\S]*?"""|\'\'\'[\s\S]*?\'\'\'|`[^`]*`|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\\n])*\'')
@@ -221,6 +222,44 @@ def _index_catalog(repo: Path, sql_files: list[Path]) -> dict[str, list[tuple[st
             )
             if columns:
                 catalog[table].append(columns)
+        for match in _ALTER_TABLE.finditer(text):
+            table = _identifier(match.group(1))
+            if table not in catalog:
+                continue
+            for element in _split_table_elements(match.group(2)):
+                # ALTER TABLE ADD INDEX/KEY is common in MySQL and MariaDB;
+                # PostgreSQL and SQL Server migrations commonly add primary
+                # or unique constraints this way. Do not treat foreign keys
+                # as indexes: SQL Server and PostgreSQL do not create those
+                # automatically.
+                primary_or_unique = re.search(
+                    r"\b(?:PRIMARY\s+KEY|UNIQUE(?:\s+(?:KEY|INDEX))?)"
+                    r"(?:\s+(?:CLUSTERED|NONCLUSTERED))?\s*\(([^)]*)\)",
+                    element,
+                    re.I,
+                )
+                if primary_or_unique:
+                    columns = tuple(
+                        _identifier(part.split()[0])
+                        for part in primary_or_unique.group(1).split(",")
+                        if part.strip()
+                    )
+                    if columns:
+                        catalog[table].append(columns)
+                    continue
+                added_index = re.search(
+                    rf"\b(?:KEY|INDEX)\s+(?:{_IDENT}\s*)?\(([^)]*)\)",
+                    element,
+                    re.I,
+                )
+                if added_index:
+                    columns = tuple(
+                        _identifier(part.split()[0])
+                        for part in added_index.group(1).split(",")
+                        if part.strip()
+                    )
+                    if columns:
+                        catalog[table].append(columns)
     return catalog
 
 
