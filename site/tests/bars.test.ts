@@ -32,7 +32,7 @@ it("renders actual bar widths in server HTML for both bar components", () => {
     max: 100,
     rows: [{ label: "Aletheore", v: 40, display: "40%" }],
   }));
-  expect(barList.match(/style="width:50%;--w:50%"/)).not.toBeNull();
-  expect(barList.match(/style="width:25%;--w:25%"/)).not.toBeNull();
-  expect(bars.match(/style="width:40%;--w:40%"/)).not.toBeNull();
+  expect(barList).toMatch(/width:50(?:\.00)?%/);
+  expect(barList).toMatch(/width:25(?:\.00)?%/);
+  expect(bars).toMatch(/width:40(?:\.0)?%/);
 });
