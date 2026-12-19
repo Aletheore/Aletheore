@@ -61,7 +61,7 @@ rules:
     paths:
       include: ["**/package.json"]
     pattern-regex: >-
-      (?im)["'][^"']+["']\s*:\s*["'](?:git\+|github:|gitlab:|bitbucket:|https?://|file:)[^"']*["']
+      (?im)["'](?:dependencies|devDependencies|optionalDependencies|peerDependencies)["']\s*:\s*\{[^}]*["'][^"']+["']\s*:\s*["'](?:git\+|github:|gitlab:|bitbucket:|https?://|file:)[^"']*["']
 
   - id: python-url-git-dependency
     languages: [generic]

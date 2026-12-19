@@ -80,6 +80,36 @@ still need individual manual review; it is not a precision estimate. A
 deterministic public-repository audit is being assembled separately; the
 held-out 50-hit target is not yet complete.
 
+### Additional pinned cohort (2026-12-19)
+
+Ran the frozen 410-rule catalog (Semgrep 1.177.0, catalog SHA-256
+`9d0399bf83ea2aef77e8440d00e5179658a277debd2bf3dd9a519870db1d2988`) against
+three new source snapshots not used during rule refinement: Django
+`75c356457b9c742933124e6dc2eb7422135c5c30`, Gin
+`c46982bef4e631cd6e8af239a581325625c73dcc`, and Vue
+`c4718f17f1b168317f326c916419ca26696ffced`. The scans produced 1,332 findings
+and 28 Semgrep errors (23 rule timeouts and 5 partial-parse errors). These
+counts describe scan output only; they are not true-positive, recall, or
+precision measurements. No third-party project was built or executed.
+
+A SHA-256-selected 50-finding sample was inspected at source context. It
+surfaced a definite rule-quality defect: `npm-url-git-dependency` matched
+package `repository`/`homepage` metadata as though it were a dependency. The
+rule now scopes matches to npm dependency sections, with a safe metadata
+fixture alongside the existing positive Git dependency fixture. Other sampled
+findings remain hints unless their data flow and impact are established; the
+sample is not sufficient to promote any rule. The run also reinforces the
+need to improve timeout and parser coverage, especially on large JavaScript
+and Python projects. Raw JSON scan outputs were kept outside the repository in
+`/private/tmp/aletheore-heldout-{django,gin,vue}.json`.
+
+The additional gap list from the user is tracked against current code in the
+preceding audit rows: language-specific injection and XSS rules, C/C++ memory
+safety, ReDoS/TOCTOU/session/CSP/SAML coverage, added lockfile formats, SQL
+dialect fixtures, and GitHub App DB/Redis integration. Keep the lock-order
+alias-resolution limitation explicit. Do not describe missing language
+support (Dart/Scala) as a supported-language gap.
+
 Current development snapshots contain 52 unique findings across three
 repositories and four scan cohorts (Spark Java: 6; Django REST Framework
 Python: 27; its maintained docs API JavaScript: 3; React/Redux RealWorld: 16).

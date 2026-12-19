@@ -478,6 +478,7 @@ CASES = [
     ("github-actions-secret-in-command", "workflows/github-actions-secret-in-command-block.yml"),
     ("github-actions-secret-in-command", "workflows/github-actions-secret-in-command-safe.yml"),
     ("npm-url-git-dependency", "url-git-dependency/package.json"),
+    ("npm-url-git-dependency", "url-git-dependency/package-safe-metadata.json"),
     ("go-local-replacement-dependency", "url-git-dependency/go.mod"),
     ("gradle-url-dependency", "url-git-dependency/build.gradle"),
     ("cmake-url-git-dependency", "url-git-dependency/CMakeLists.txt"),

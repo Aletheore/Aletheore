@@ -1,6 +1,6 @@
 {
-  "dependencies": {
-    "private-lib": "git+https://github.com/example/private-lib.git#deadbeef", // ruleid: npm-url-git-dependency
+  "dependencies": { // ruleid: npm-url-git-dependency
+    "private-lib": "git+https://github.com/example/private-lib.git#deadbeef",
     "stable": "1.2.3"
   }
 }
