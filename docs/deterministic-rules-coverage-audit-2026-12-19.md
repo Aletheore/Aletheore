@@ -834,3 +834,22 @@ resolution. A sanitizer must match the same value and a reviewed destination
 policy; treating parsing alone as safety would create false negatives. The
 expanded full marked-line Semgrep fixture replay and catalog guard suite passed
 **13 tests** with no unexpected or missing findings.
+
+### C/C++ formatted path flows from direct and aliased argv input
+
+The CASTLE C micro-benchmark review exposed path construction missed by the
+direct `fopen(argv[...])` taint rule: input formatted into a local path buffer
+with `snprintf` before the file open. Semgrep's OSS engine in this environment
+did not honor the proposed generic `pattern-propagators` model, including a
+minimal `strcpy` propagation probe, so that draft was removed. Added bounded
+same-function sequence hints for direct `argv` formatting and a local `char *`
+alias assigned from `argv` before `snprintf`; C covers `fopen`, while C++ also
+covers `ifstream`/`ofstream`. Fixed literal formatted paths are explicit safe
+controls in both languages. These rules are syntax sequence hints and do not
+claim arbitrary variable, helper, or cross-file dataflow.
+
+The complete deterministic Semgrep fixture/catalog suite passed **13 tests**
+on Semgrep 1.177.0, including expected finding-line checks and safe controls.
+The work was pushed in commits `fc12ab52` and `450371f0`. The 250-case CASTLE
+scan that surfaced the gap had already informed development and is not held-out
+precision evidence; one C input also produced a partial-parse warning.
