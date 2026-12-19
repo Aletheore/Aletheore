@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import warnings
 from pathlib import Path
 
 import pytest
@@ -307,8 +308,8 @@ for reason in validation_skips:
             f"hostile scan exited {completed.returncode}; stdout={completed.stdout[-2000:]}; "
             f"stderr head={completed.stderr[:4000]}; stderr tail={completed.stderr[-2000:]}"
         )
-        if completed.stdout.strip():
-            # Optional document parsers are genuinely optional in the core
-            # hostile-corpus job; make any omitted validation visible in pytest
-            # output instead of asserting against a locally constructed string.
-            print(completed.stdout.strip())
+        for line in completed.stdout.splitlines():
+            if line.startswith("VALIDATION SKIPPED:"):
+                # Pytest captures stdout from passing tests by default; a
+                # warning keeps optional validation gaps visible in CI output.
+                warnings.warn(line, RuntimeWarning, stacklevel=1)

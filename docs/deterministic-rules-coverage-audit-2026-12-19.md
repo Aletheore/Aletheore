@@ -524,6 +524,8 @@ dedicated syntax validation; no such parser is wired into the source-language
 graph yet. When Semgrep or `protoc` is unavailable, the child now prints an
 explicit `VALIDATION SKIPPED` diagnostic captured by pytest, rather than
 asserting against a hardcoded message and silently passing. `compileall`, Ruff,
-and `git diff --check` pass. The full hostile corpus passed again in **75.44
-seconds** on macOS; no optional-validation skip was emitted, so both Semgrep
-and `protoc` checks ran. The Linux 2 GiB memory cap remains CI-only.
+and `git diff --check` pass. The parent converts those diagnostics into pytest
+warnings because captured stdout from a passing test is hidden by default. The
+full hostile corpus passed in **62.74 seconds** on macOS; no optional-validation
+skip was emitted, so both Semgrep and `protoc` checks ran. The Linux 2 GiB
+memory cap remains CI-only.
