@@ -8,3 +8,9 @@ def unpack(archive, destination):
 
 with open(os.path.join(destination, "manifest.json"), "wb") as stream:
     stream.write(b"{}")
+
+def unpack_with_generated_names(archive, destination):
+    for index, member in enumerate(archive.infolist()):
+        output = os.path.join(destination, f"member-{index}.bin")
+        with open(output, "wb") as stream:  # ok: python-archive-path-traversal
+            stream.write(archive.read(member))

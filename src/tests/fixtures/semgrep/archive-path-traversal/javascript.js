@@ -9,3 +9,10 @@ function unpack(entries, destination) {
 }
 
 fs.createWriteStream(path.join(destination, "manifest.json"));
+
+function unpackWithGeneratedNames(entries, destination) {
+  entries.forEach((entry, index) => {
+    const output = path.join(destination, `member-${index}.bin`);
+    fs.createWriteStream(output); // ok: javascript-archive-path-traversal
+  });
+}
