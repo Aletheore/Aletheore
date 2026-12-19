@@ -87,6 +87,7 @@ from aletheore.dast import (
     save_dast,
     save_dast_sarif,
 )
+from aletheore.nuclei_import import import_nuclei_jsonl
 from aletheore.evidence_diff import real_new_secrets, vulnerability_check_skipped_in
 from aletheore.history import compute_diff, list_snapshots, save_snapshot, to_sarif
 from aletheore.managed_audit_client import ManagedAuditError, run_managed_audit_request
@@ -1655,6 +1656,7 @@ def _dast(
     role_header_options: list[str] | None = None,
     access_rules_path: str | None = None,
     render_javascript: bool = False,
+    nuclei_report_path: str | None = None,
 ) -> int:
     repo = Path(repo_path).resolve()
     if output_format not in {"json", "sarif"}:
@@ -1730,6 +1732,15 @@ def _dast(
             print(f"error: duplicate --header name {name!r}", file=sys.stderr)
             return 1
         headers[name] = value.strip()
+    nuclei_import = None
+    if nuclei_report_path is not None:
+        try:
+            nuclei_import = import_nuclei_jsonl(
+                Path(nuclei_report_path).expanduser().resolve(), base_url
+            )
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
     try:
         result = run_dast(
             endpoints,
@@ -1748,11 +1759,21 @@ def _dast(
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
+    if nuclei_import is not None:
+        result["findings"].extend(nuclei_import["findings"])
+        result["nuclei_import"] = nuclei_import["summary"]
     if output_format == "sarif":
         output = save_dast_sarif(result, repo, Path(output_path) if output_path else None)
     else:
         output = save_dast(result, repo, output_path=Path(output_path) if output_path else None)
     print(f"DAST results saved to {output}")
+    if result.get("nuclei_import"):
+        imported = result["nuclei_import"]
+        print(
+            "Imported {} in-scope Nuclei finding(s); ignored {} out-of-scope result(s).".format(
+                imported["findings_imported"], imported["out_of_scope_ignored"]
+            )
+        )
     if result["truncated"]:
         print("Route coverage capped at 200 endpoints.")
     if result.get("crawl", {}).get("enabled"):
@@ -4762,6 +4783,11 @@ def dast(
     access_rules: Optional[str] = typer.Option(
         None, "--access-rules", help="local JSON map of GET routes to allowed role names",
     ),
+    nuclei_report: Optional[str] = typer.Option(
+        None,
+        "--nuclei-report",
+        help="import a Nuclei JSONL report and keep only findings on this target origin; does not run Nuclei",
+    ),
 ) -> None:
     path = _resolve_path(path, path_option)
     _checked_dir(path)
@@ -4773,7 +4799,7 @@ def dast(
         code=_dast(
             path, base_url, timeout, openapi_spec, headers, output_format, output,
             crawl, max_pages, max_depth, allow_write_methods, request_bodies,
-            role_headers, access_rules, render_javascript,
+            role_headers, access_rules, render_javascript, nuclei_report,
         )
     )
 

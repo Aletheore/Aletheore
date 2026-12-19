@@ -1618,6 +1618,8 @@ def dast_to_sarif(result: dict) -> dict:
                 "path": finding.get("path"),
                 "parameter": finding.get("parameter"),
                 "evidence": finding.get("evidence"),
+                "hint": finding.get("hint", False),
+                "evidenceType": finding.get("evidence_type"),
             },
         }
         file_path = finding.get("file")

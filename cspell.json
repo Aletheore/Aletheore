@@ -215,6 +215,8 @@
     "netlink",
     "networkx",
     "nomic",
+    "Nuclei",
+    "JSONL",
     "notoffice",
     "opencode",
     "openvswitch",
