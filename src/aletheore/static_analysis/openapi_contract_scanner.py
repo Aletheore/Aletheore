@@ -405,7 +405,16 @@ def _inventory(repo: Path) -> tuple[list[Path], list[str]]:
     skipped = []
     total_bytes = 0
     directories_seen = 0
-    for current, dirs, names in os.walk(repo, followlinks=False):
+
+    def on_walk_error(error: OSError) -> None:
+        filename = error.filename
+        try:
+            relative = Path(filename).relative_to(repo).as_posix() if filename else "<unknown>"
+        except ValueError:
+            relative = Path(filename).name if filename else "<unknown>"
+        skipped.append(f"{relative}: directory traversal failed ({type(error).__name__})")
+
+    for current, dirs, names in os.walk(repo, followlinks=False, onerror=on_walk_error):
         directories_seen += 1
         if directories_seen > _MAX_DIRECTORIES:
             skipped.append(f"OpenAPI inventory reached its {_MAX_DIRECTORIES}-directory cap")

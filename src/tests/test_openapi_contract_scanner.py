@@ -148,6 +148,25 @@ def test_reports_directory_inventory_cap(tmp_path, monkeypatch):
     assert any("directory cap" in reason for reason in result["tools_skipped"])
 
 
+def test_inventory_reports_os_walk_errors_instead_of_silently_dropping_directories(tmp_path, monkeypatch):
+    from aletheore.static_analysis import openapi_contract_scanner
+
+    spec = tmp_path / "openapi.json"
+    spec.write_text('{"openapi":"3.0.0","paths":{}}')
+
+    def walk_with_error(root, *, followlinks, onerror):
+        assert followlinks is False
+        onerror(PermissionError(13, "permission denied", str(Path(root) / "blocked")))
+        yield str(root), [], ["openapi.json"]
+
+    monkeypatch.setattr(openapi_contract_scanner.os, "walk", walk_with_error)
+
+    files, skipped = openapi_contract_scanner._inventory(tmp_path)
+
+    assert files == [spec]
+    assert any("blocked: directory traversal failed (PermissionError)" in reason for reason in skipped)
+
+
 @pytest.mark.skipif(os.name != "posix", reason="deep directory setup uses dirfd syscalls")
 def test_inventory_reports_and_skips_paths_exceeding_os_path_limits(tmp_path):
     (tmp_path / "openapi.json").write_text('{"openapi":"3.0.0","paths":{}}')
