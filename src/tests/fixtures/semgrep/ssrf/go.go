@@ -6,6 +6,10 @@ http.Get(c.Query("target"))
 http.Get("https://api.example.test/status")
 // URL request construction alone does not perform network I/O.
 http.NewRequestWithContext(ctx, "GET", r.FormValue("url"), nil)
+parsedTarget, _ := url.Parse(r.FormValue("url"))
+parsedRequest, _ := http.NewRequestWithContext(ctx, "GET", parsedTarget.String(), nil)
+// ruleid-next-line: ssrf-go-hint
+client.Do(parsedRequest)
 outboundRequest, _ := http.NewRequestWithContext(ctx, "GET", r.FormValue("url"), nil)
 // ruleid-next-line: ssrf-go-hint
 client.Do(outboundRequest)

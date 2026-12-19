@@ -1,3 +1,7 @@
+# URL parsing and syntax validation are intentionally not sanitizers here.
+# They do not constrain the destination host/IP range, redirect destination, or
+# DNS resolution. Add a sanitizer only for a vetted policy that proves those
+# checks for the exact value used by the outbound request.
 rules:
   - id: ssrf-python-hint
     languages: [python]
@@ -227,6 +231,7 @@ rules:
     pattern-sinks:
       - pattern-either:
           - pattern: new URL($URL).openStream(...)
+          - pattern: $URL.openStream(...)
           - pattern: new URL($URL).openConnection(...).connect(...)
           - pattern: new URL($URL).openConnection(...).getInputStream(...)
           - pattern: $REST.getForObject($URL, ...)
@@ -249,6 +254,7 @@ rules:
     pattern-sinks:
       - pattern-either:
           - pattern: URL($URL).openStream(...)
+          - pattern: $URL.openStream(...)
           - pattern: URL($URL).openConnection(...).connect(...)
           - pattern: URL($URL).openConnection(...).getInputStream(...)
           - pattern: $REST.getForObject($URL, ...)

@@ -2,6 +2,9 @@
 new URL(request.getParameter("url"));
 // ok: ssrf-java-hint
 new URL("https://api.example.test/status");
+URL parsedTarget = new URL(request.getParameter("url"));
+// ruleid-next-line: ssrf-java-hint
+parsedTarget.openStream();
 // ruleid-next-line: ssrf-java-hint
 new URL(request.getParameter("url")).openStream();
 

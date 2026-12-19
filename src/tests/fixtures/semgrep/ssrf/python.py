@@ -13,6 +13,10 @@ requests.get(request.form["url"])
 requests.get(request.get_json().get("url"))
 # ok: ssrf-python-hint
 requests.get("https://api.example.test/status")
+# Parsing or validating URL syntax does not enforce a destination allowlist.
+parsed_url = urllib.parse.urlsplit(request.args.get("url"))
+# ruleid-next-line: ssrf-python-hint
+requests.get(parsed_url.geturl())
 # FastAPI query and route parameters are tainted URL sources.
 async def fastapi_proxy(request):
     # ruleid-next-line: ssrf-python-hint

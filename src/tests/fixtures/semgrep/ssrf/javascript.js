@@ -2,6 +2,9 @@
 fetch(req.query.url);
 // ok: ssrf-javascript-hint
 fetch("https://api.example.test/status");
+const parsedTarget = new URL(req.query.url);
+// ruleid-next-line: ssrf-javascript-hint
+fetch(parsedTarget);
 
 async function koaProxy(ctx) {
   // ruleid-next-line: ssrf-javascript-hint

@@ -818,3 +818,19 @@ SHA-256 (sorted YAML basename, NUL, file bytes, NUL):
 `84806355bb51a4be4f6689ab0d61deafb6b53e84afad88d7904afa045f1392e9`.
 This demonstrates zero taint fixpoints on this pinned Vue snapshot at this
 catalog revision; it does not establish timeout-free behavior on other repos.
+
+### Parsed URL alias sinks in Java and Kotlin SSRF rules
+
+The SSRF fixtures now pass request-derived URLs through URL parsers and
+constructors before reaching network operations. This exposed a Java/Kotlin
+gap: taint propagated into a URL object held in a variable, but the rules only
+recognized inline `URL(...).openStream()` sinks. Added variable `.openStream()`
+sinks and fixtures for Java/Kotlin, alongside parser-to-request cases for
+Python, JavaScript, TypeScript, Go, Ruby, Rust, C#, and Swift.
+
+URL parsing or syntax validation is intentionally not modeled as an SSRF
+sanitizer: neither proves an allowed destination, safe redirects, nor safe DNS
+resolution. A sanitizer must match the same value and a reviewed destination
+policy; treating parsing alone as safety would create false negatives. The
+expanded full marked-line Semgrep fixture replay and catalog guard suite passed
+**13 tests** with no unexpected or missing findings.
