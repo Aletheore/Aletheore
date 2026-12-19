@@ -7,6 +7,32 @@ from typing import Callable
 
 from tree_sitter import Language, Node
 
+from .model import Guard
+
+# Library helpers that answer with a fixed HTTP status, as (pattern, status). They are matched against the text of a
+# return, a raise or a response statement when no status literal is written there. Listed per language in
+# docs/function-facts.md so a reader can see exactly what is assumed.
+STATUS_HELPERS: dict[str, tuple[tuple[str, str], ...]] = {
+    "java": (
+        (r"ResponseEntity\s*\.\s*ok\s*\(", "200"), (r"ResponseEntity\s*\.\s*created\s*\(", "201"),
+        (r"ResponseEntity\s*\.\s*accepted\s*\(", "202"), (r"ResponseEntity\s*\.\s*noContent\s*\(", "204"),
+        (r"ResponseEntity\s*\.\s*badRequest\s*\(", "400"), (r"ResponseEntity\s*\.\s*notFound\s*\(", "404"),
+        (r"ResponseEntity\s*\.\s*unprocessableEntity\s*\(", "422"),
+    ),
+    "csharp": (
+        (r"\bOk\s*\(", "200"), (r"\bCreated(?:AtAction|AtRoute)?\s*\(", "201"), (r"\bAccepted\s*\(", "202"),
+        (r"\bNoContent\s*\(", "204"), (r"\bBadRequest\s*\(", "400"), (r"\bUnauthorized\s*\(", "401"),
+        (r"\bForbid\s*\(", "403"), (r"\bNotFound\s*\(", "404"), (r"\bConflict\s*\(", "409"),
+        (r"\bUnprocessableEntity\s*\(", "422"),
+    ),
+    "rust": (
+        (r"HttpResponse::Ok\s*\(", "200"), (r"HttpResponse::Created\s*\(", "201"), (r"HttpResponse::NoContent\s*\(", "204"),
+        (r"HttpResponse::BadRequest\s*\(", "400"), (r"HttpResponse::Unauthorized\s*\(", "401"),
+        (r"HttpResponse::Forbidden\s*\(", "403"), (r"HttpResponse::NotFound\s*\(", "404"),
+        (r"HttpResponse::Conflict\s*\(", "409"), (r"HttpResponse::InternalServerError\s*\(", "500"),
+    ),
+}
+
 
 @dataclass(frozen=True)
 class LanguageSpec:
@@ -27,12 +53,27 @@ class LanguageSpec:
     catch_nodes: frozenset[str] = frozenset()     # `except` / `catch` clauses
     self_names: frozenset[str] = frozenset()      # `self` / `this`: receivers whose fields are tracked
     docstring: Callable[[Node, bytes], str | None] = lambda node, src: None
-    response_stmt: re.Pattern | None = None       # an expression statement matching this sends a response (a return)
+    response_stmt: re.Pattern | None = None       # a statement matching this sends a response (a return)
+    exit_call: re.Pattern | None = None           # a statement matching this ends the request or process (a raise)
+    response_types: frozenset[str] = frozenset({"expression_statement"})   # node types `response_stmt` / `exit_call` apply to
+    field_nodes: frozenset[str] = frozenset({"attribute", "member_expression", "member_access_expression"})
+    status_helpers: tuple[tuple[re.Pattern, str], ...] = ()
+    tail_returns: bool = False                    # the last expression of a function body is its return value (Rust)
+    class_scopes: bool = False                    # a class body runs code (Ruby DSL calls such as before_action)
     # Hooks for grammars whose nodes do not use the common field names. Each returns None when the node does not apply.
     call_parts: Callable[[Node, bytes], tuple[str, tuple[int, int], Node | None] | None] | None = None   # (callee text, callee end (row, col), args node)
-    branch_parts: Callable[[Node, bytes], tuple[Node, Node] | None] | None = None                        # (condition, consequence)
+    branch_parts: Callable[[Node, bytes], tuple[Node | str, Node | None] | None] | None = None           # (condition, consequence)
     class_name: Callable[[Node, bytes], str] | None = None
-    extra: dict = field(default_factory=dict)     # language hooks that do not fit a table
+    stmt_kind: Callable[[Node, bytes], str | None] | None = None            # "return" | "raise" | "jump" for nodes the tables cannot tell apart
+    field_target: Callable[[Node, bytes], str | None] | None = None         # text of a tracked field access, else None
+    assign_left: Callable[[Node], Node | None] | None = None
+    guard_nodes: dict[str, Callable[[Node, bytes], Guard | None]] = field(default_factory=dict)
+    decorator_nodes: Callable[[Node], list[Node]] | None = None             # nodes inside the function node that are decorators
+    extra: dict = field(default_factory=dict)
+
+
+def helpers(language: str) -> tuple[tuple[re.Pattern, str], ...]:
+    return tuple((re.compile(p), code) for p, code in STATUS_HELPERS.get(language, ()))
 
 
 _REGISTRY: dict[str, LanguageSpec] = {}
