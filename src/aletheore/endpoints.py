@@ -1360,7 +1360,13 @@ def _looks_like_express_path(path: str) -> bool:
 def _looks_like_test_path(path: str) -> bool:
     parts = {part.lower() for part in Path(path).parts}
     name = Path(path).name.lower()
-    return bool(parts & {"test", "tests", "__tests__", "e2e", "spec", "integration_tests"}) or name.startswith(("test_", "spec_")) or name.endswith(("_test.py", ".spec.ts", ".spec.js", ".e2e.ts"))
+    return (
+        bool(parts & {"test", "tests", "__tests__", "__test__", "e2e", "spec", "specs", "integration_tests", "integrationtests"})
+        or bool(re.search(r"(?:^|[._-])(test|tests|spec|e2e|integration)(?:[._-]|$)", name))
+        or bool(re.match(r"^(test|spec|e2e)[A-Z]", Path(path).name))
+        or bool(re.match(r"^(Test|Tests|Spec|E2E)[A-Z]", Path(path).name))
+        or bool(re.search(r"(?:Test|Tests|Spec|E2E|Integration)\.[^.]+$", Path(path).name))
+    )
 
 
 def _deduplicate_fastapi_partial_mounts(endpoints: list[dict]) -> list[dict]:

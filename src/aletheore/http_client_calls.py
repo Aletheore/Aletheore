@@ -830,17 +830,25 @@ def _normalise_websocket_url(value: str) -> dict:
             return {'reason': 'dynamic or unsupported URL'}
         if parsed.scheme.lower() not in {'ws', 'wss', 'http', 'https'} or not parsed.netloc:
             return {'reason': 'URL is not a WebSocket URL'}
-        return {'path': parsed.path or '/', 'confidence': 'inferred', 'note': 'WebSocket origin is not verified'}
+        return {'path': (parsed.path or '/') + _safe_query_suffix(parsed.query), 'confidence': 'inferred', 'note': 'WebSocket origin is not verified'}
     if not value.startswith('/') or value.startswith('//'):
         return {'reason': 'URL is not root-relative'}
-    return {'path': value.split('?', 1)[0].split('#', 1)[0], 'confidence': 'inferred',
+    value = value.split('#', 1)[0]
+    path, _separator, query = value.partition('?')
+    return {'path': path + _safe_query_suffix(query), 'confidence': 'inferred',
             'note': 'WebSocket path is static; connection origin and runtime dispatch are not verified'}
 
 
 def _is_test_source(path: str) -> bool:
     parts = {part.lower() for part in Path(path).parts}
     name = Path(path).name.lower()
-    return bool(parts & {'test', 'tests', '__tests__', 'e2e', 'spec', 'integration_tests'}) or name.startswith(('test_', 'spec_')) or name.endswith(('_test.py', '.spec.ts', '.spec.js', '.e2e.ts'))
+    return (
+        bool(parts & {'test', 'tests', '__tests__', '__test__', 'e2e', 'spec', 'specs', 'integration_tests', 'integrationtests'})
+        or bool(re.search(r'(?:^|[._-])(test|tests|spec|e2e|integration)(?:[._-]|$)', name))
+        or bool(re.match(r'^(test|spec|e2e)[A-Z]', Path(path).name))
+        or bool(re.match(r'^(Test|Tests|Spec|E2E)[A-Z]', Path(path).name))
+        or bool(re.search(r'(?:Test|Tests|Spec|E2E|Integration)\.[^.]+$', Path(path).name))
+    )
 
 
 def _extract_websocket_calls(source: bytes, rel: str) -> list[dict]:
@@ -877,8 +885,9 @@ def match_websocket_calls(calls, endpoints):
             routes.append((index, endpoint, shape))
     links = []
     for call in calls:
+        route_path = call['path'].split('?', 1)[0]
         found = [(index, endpoint, shape) for index, endpoint, shape in routes
-                 if _compatible(call['path'], shape)]
+                 if _compatible(route_path, shape)]
         for index, endpoint, _shape in found:
             links.append({'call_file': call['file'], 'call_line': call['line'], 'call_column': call.get('column'),
                           'client': call['client'], 'path': call['path'], 'endpoint_index': index,
@@ -2302,6 +2311,9 @@ def _normalise_url(value, inferred=False):
         return {'reason': 'dynamic or unsupported URL'}
     note = None
     if value.startswith('{base}'):
+        value, _fragment_marker, _fragment = value.partition('#')
+        value, _query_marker, query = value.partition('?')
+        query_suffix = _safe_query_suffix(query)
         value = value[len('{base}'):]
         # A bare unknown base + id offers no useful routing evidence.
         if sum(bool(p) and p != '{param}' for p in value.split('/')) < 2:
@@ -2314,12 +2326,14 @@ def _normalise_url(value, inferred=False):
             return {'reason': 'dynamic or unsupported URL'}
         if (parsed.scheme and parsed.scheme.lower() not in {'http', 'https'}) or not parsed.netloc:
             return {'reason': 'URL is not root-relative'}
-        value = (parsed.path or '/') + _safe_query_suffix(parsed.query)
+        value = parsed.path or '/'
+        query_suffix = _safe_query_suffix(parsed.query)
         inferred, note = True, 'absolute URL origin not verified'
     else:
-        value, _fragment, fragment = value.partition('#')
+        value, _fragment_marker, _fragment = value.partition('#')
         value, _query, query = value.partition('?')
-        value += _safe_query_suffix(query)
+        query_suffix = _safe_query_suffix(query)
+    value += query_suffix
     if not value.startswith('/') or value.startswith('//'):
         return {'reason': 'URL is not root-relative'}
     if any('{param}' in segment and segment != '{param}' for segment in value.split('/')):
@@ -6047,7 +6061,8 @@ class _FormParser(HTMLParser):
             return
         action = fields.get(key) or ""
         method = (fields.get("method") or "GET").upper() if tag == "form" else "GET"
-        path = action.split("?", 1)[0].split("#", 1)[0]
+        action = action.split("#", 1)[0]
+        path, _separator, query = action.partition("?")
         if method not in {"GET", "POST"} or not path.startswith("/") or path.startswith("//"):
             return
         line, column = self.getpos()
@@ -6059,6 +6074,7 @@ class _FormParser(HTMLParser):
             self.unresolved.append({"file": self.rel, "line": line, "column": column,
                                     "symbol": None, "reason": "dynamic or unsupported URL"})
             return
+        path += _safe_query_suffix(query)
         if substitutions and not path.split('{param}', 1)[0].strip('/'):
             self.unresolved.append({"file": self.rel, "line": line, "column": column,
                                     "symbol": None, "reason": "dynamic or unsupported URL"})

@@ -15,6 +15,7 @@ from aletheore.endpoints import (
     _extract_rails_routes,
     _extract_spring_boot_routes,
     _extract_vapor_routes,
+    _looks_like_test_path,
     map_api_endpoints,
 )
 from aletheore.scanner.graph import (
@@ -137,18 +138,34 @@ def test_extract_fastapi_verb_decorator_labeled_ambiguous():
 
     entries = _extract_flask_fastapi_routes(root, source, "app/api.py")
 
-    assert entries == [
-        {
-            "method": "GET",
-            "path": "/items/{item_id}",
-            "framework": "flask_or_fastapi",
-            "file": "app/api.py",
-            "line": 1,
-            "handler": "read_item",
-            "unresolved": False,
-            "note": None,
-        }
-    ]
+    assert len(entries) == 1
+    entry = entries[0]
+    assert (entry["method"], entry["path"], entry["framework"], entry["handler"]) == (
+        "GET", "/items/{item_id}", "flask_or_fastapi", "read_item"
+    )
+    assert entry["handler_end_line"] == 3
+    assert entry["middleware"] == []
+    assert entry["status_codes"] == []
+    assert entry["auth"] is None
+
+
+def test_fastapi_route_metadata_includes_types_dependencies_status_and_docstring():
+    root, source = parse_python(
+        '@router.get("/users", response_model=User, status_code=200, dependencies=[Depends(require_auth)])\n'
+        'def list_users(current_user: User = Depends(get_current_user)) -> list[User]:\n'
+        '    """List users available to the caller."""\n'
+        '    return []\n'
+    )
+
+    entry = _extract_flask_fastapi_routes(root, source, "app/api.py")[0]
+
+    assert entry["handler_end_line"] == 4
+    assert entry["docstring"] == "List users available to the caller."
+    assert entry["auth"]["evidence"] == ["require_auth"]
+    assert set(entry["middleware"]) == {"get_current_user", "require_auth"}
+    assert entry["request_type"] == "User"
+    assert entry["response_type"] == "list[User]"
+    assert entry["status_codes"] == [200]
 
 
 def test_map_api_endpoints_labels_sanic_routes(tmp_path):
@@ -662,28 +679,34 @@ def test_extract_express_get_route_with_named_handler():
 
     entries = _extract_express_routes(root, source, "server.js")
 
-    assert entries == [
-        {
-            "method": "GET",
-            "path": "/users",
-            "framework": "express",
-            "file": "server.js",
-            "line": 1,
-            "handler": "listUsers",
-            "unresolved": False,
-            "note": None,
-        }
-    ]
+    assert len(entries) == 1
+    entry = entries[0]
+    assert (entry["method"], entry["path"], entry["handler"]) == ("GET", "/users", "listUsers")
+    assert entry["handler_end_line"] == 1
+    assert entry["middleware"] == []
+    assert entry["status_codes"] == []
+    assert entry["auth"] is None
 
 
 def test_extract_express_route_with_inline_arrow_handler():
-    root, source = parse_js('app.post("/users", (req, res) => { res.send("ok"); });\n')
+    root, source = parse_js('app.post("/users", (req, res) => { createUser(req, res); res.status(201).send("ok"); });\n')
 
     entries = _extract_express_routes(root, source, "server.js")
 
     assert len(entries) == 1
     assert entries[0]["method"] == "POST"
-    assert entries[0]["handler"] == "<inline handler>"
+    assert entries[0]["handler"] == "createUser"
+    assert entries[0]["handler_end_line"] == 1
+    assert entries[0]["status_codes"] == [201]
+
+
+def test_express_route_records_auth_middleware():
+    root, source = parse_js('app.get("/private", auth.required, async (req, res) => { res.send("ok"); });\n')
+
+    entry = _extract_express_routes(root, source, "routes.js")[0]
+
+    assert entry["middleware"] == ["auth.required"]
+    assert entry["auth"] == {"evidence": ["auth.required"], "source": "middleware or route documentation"}
 
 
 def test_extract_express_router_all_maps_to_any():
@@ -1189,18 +1212,49 @@ def test_extract_spring_get_mapping():
 
     entries = _extract_spring_boot_routes(root, source, "UserController.java")
 
-    assert entries == [
-        {
-            "method": "GET",
-            "path": "/{id}",
-            "framework": "spring_boot",
-            "file": "UserController.java",
-            "line": 2,
-            "handler": "getUser",
-            "unresolved": False,
-            "note": None,
-        }
-    ]
+    assert len(entries) == 1
+    entry = entries[0]
+    assert (entry["method"], entry["path"], entry["handler"]) == ("GET", "/{id}", "getUser")
+    assert entry["handler_end_line"] == 3
+    assert entry["request_type"] == "(Long id)"
+    assert entry["response_type"] == "User"
+    assert entry["auth"] is None
+
+
+def test_graphql_schema_field_links_to_spring_resolver(tmp_path):
+    (tmp_path / "ArticleController.java").write_text('''import org.springframework.graphql.data.method.annotation.QueryMapping;
+class ArticleController {
+    @QueryMapping("article")
+    Article findArticle(String slug) { return null; }
+}
+''')
+    (tmp_path / "schema.graphqls").write_text('''type Query {
+    article(slug: ID!): Article
+}
+''')
+
+    endpoints = map_api_endpoints(tmp_path)["endpoints"]
+    schema_field = next(endpoint for endpoint in endpoints if endpoint.get("framework") == "graphql_schema")
+
+    assert schema_field["protocol"] == "graphql"
+    assert schema_field["operation"] == "query"
+    assert schema_field["field"] == "article"
+    assert schema_field["method"] is None and schema_field["path"] == ""
+    assert schema_field["resolver"]["handler"] == "findArticle"
+    assert schema_field["resolver"]["file"] == "ArticleController.java"
+
+
+@pytest.mark.parametrize("path", [
+    "tests/test_routes.py", "src/client.test.tsx", "spec/user.spec.js", "e2e/app.e2e.js",
+    "integration/api.integration.ts", "src/TestRoutes.java", "src/UserControllerTest.java", "src/testApi.py",
+])
+def test_test_source_classifier_recognizes_common_framework_conventions(path):
+    assert _looks_like_test_path(path)
+
+
+@pytest.mark.parametrize("path", ["src/contest.py", "src/latest.py", "src/route.py"])
+def test_test_source_classifier_does_not_match_substrings(path):
+    assert not _looks_like_test_path(path)
 
 
 def test_extract_spring_request_mapping_with_explicit_method():
