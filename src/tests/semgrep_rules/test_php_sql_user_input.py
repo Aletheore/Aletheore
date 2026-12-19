@@ -88,7 +88,7 @@ class PhpSqlUserInputRuleTests(unittest.TestCase):
     def test_reported_severity_and_confidence(self):
         extras = [item["extra"] for item in self.payload["results"]]
         self.assertTrue(extras)
-        self.assertEqual({extra["metadata"]["confidence"] for extra in extras}, {"HIGH"})
+        self.assertEqual({extra["metadata"]["confidence"] for extra in extras}, {"MEDIUM"})
         self.assertEqual({extra["severity"] for extra in extras}, {"ERROR"})
 
     def test_supported_php_files_parse_without_errors(self):

@@ -5,7 +5,7 @@ rules:
     metadata:
       category: security
       cwe: "CWE-89: Improper Neutralization of Special Elements used in an SQL Command ('SQL Injection')"
-      confidence: HIGH
+      confidence: MEDIUM
       references:
         - https://www.php.net/manual/en/mysqli.prepare.php
         - https://www.php.net/manual/en/pdo.prepare.php
@@ -16,6 +16,8 @@ rules:
       `query`/`exec` SQL string without escaping or integer casting. Use a
       prepared statement with bound parameters (`prepare` + `bind_param` or
       `execute`) instead of concatenating or interpolating user input into SQL.
+      Note that escaping helpers like `mysqli_real_escape_string` only protect
+      quoted string literals and are not safe in unquoted SQL contexts.
     mode: taint
     pattern-sources:
       - pattern-either:
