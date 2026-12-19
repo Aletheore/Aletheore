@@ -10,6 +10,7 @@ from typer.testing import CliRunner
 
 from aletheore.cli import app
 from aletheore.dast import (
+    MAX_DAST_TIMEOUT_SECONDS,
     dast_to_sarif,
     discover_web_routes,
     load_request_bodies,
@@ -672,9 +673,21 @@ def test_dast_rejects_unsafe_or_ambiguous_base_urls(url, message):
         run_dast([], url)
 
 
-def test_dast_rejects_nonpositive_timeout():
+@pytest.mark.parametrize("timeout", [0, -1, float("nan"), float("inf"), 30.1, True])
+def test_dast_rejects_nonfinite_nonpositive_and_unbounded_timeouts(timeout):
     with pytest.raises(ValueError, match="timeout"):
-        run_dast([], "http://localhost", timeout=0)
+        run_dast([], "http://localhost", timeout=timeout)
+
+
+@pytest.mark.parametrize("timeout", [0, -1, float("nan"), float("inf"), 30.1, True])
+def test_crawler_rejects_nonfinite_nonpositive_and_unbounded_timeouts(timeout):
+    with pytest.raises(ValueError, match="timeout"):
+        discover_web_routes("http://localhost", timeout=timeout)
+
+
+def test_dast_accepts_the_maximum_finite_timeout_without_requests():
+    result = run_dast([], "http://localhost", timeout=MAX_DAST_TIMEOUT_SECONDS)
+    assert result["requests_attempted"] == 0
 
 
 @pytest.mark.parametrize("timeout", [float("nan"), float("inf"), 31])

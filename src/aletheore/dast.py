@@ -63,6 +63,20 @@ _REDIRECT_PARAMETER_NAMES = {
 }
 
 
+def _validate_dast_timeout(timeout: float) -> float:
+    if (
+        isinstance(timeout, bool)
+        or not isinstance(timeout, (int, float))
+        or not math.isfinite(timeout)
+        or timeout <= 0
+        or timeout > MAX_DAST_TIMEOUT_SECONDS
+    ):
+        raise ValueError(
+            f"timeout must be finite and between 0 and {MAX_DAST_TIMEOUT_SECONDS:g} seconds"
+        )
+    return float(timeout)
+
+
 def _finding(
     rule_id: str,
     severity: str,
