@@ -6,4 +6,6 @@ class InsecureHostnameVerifier {
             return true;
         }
     };
+
+    HostnameVerifier safeVerifier = HttpsURLConnection.getDefaultHostnameVerifier(); // ok: java-tls-verification-disabled
 }

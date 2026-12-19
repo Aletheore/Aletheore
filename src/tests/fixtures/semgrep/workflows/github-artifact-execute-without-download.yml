@@ -4,4 +4,4 @@ jobs:
   tests:
     runs-on: ubuntu-latest
     steps:
-      - run: ./scripts/test.sh
+      - run: ./scripts/test.sh # ok: github-artifact-download-and-execute

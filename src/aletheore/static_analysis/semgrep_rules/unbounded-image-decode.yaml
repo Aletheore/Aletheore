@@ -6,6 +6,7 @@ rules:
       cwe: "CWE-409"
       category: security
       confidence: LOW
+      hint: true
       references:
         - https://cwe.mitre.org/data/definitions/409.html
       fix: "Review image decoding for a pixel or dimension limit before decoding untrusted content. Small compressed images can expand to large memory use."

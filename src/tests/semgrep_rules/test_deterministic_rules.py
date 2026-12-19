@@ -44,6 +44,54 @@ AUDITED_SECURITY_RULE_PATTERNS = (
     "session-cookie-insecure-setting",
     "x-frame-options-protection-disabled",
     "java-saml-signature-validation-disabled",
+    "trojan-source-control-character",
+    "world-writable-permissions",
+    "bind-all-interfaces",
+    "sensitive-value-in-logs",
+    "unbounded-request-stream-read",
+    "unbounded-archive-extraction",
+    "github-event-script-injection",
+    "github-self-hosted-runner-on-pr",
+    "github-cache-shared-across-trust-boundaries",
+    "github-actions-secret-in-command",
+    "github-workflow-write-all-permissions",
+    "github-workflow-missing-permissions",
+    "github-artifact-download-and-execute",
+    "github-pull-request-target-head-checkout",
+    "request-size-limit-not-obvious",
+    "unsafe-archive-member-name",
+    "python-follow-symlinks",
+    "java-follow-symlinks",
+    "python-check-then-use-race",
+    "go-check-then-use-race",
+    "c-check-then-use-race",
+    "infrastructure-public-or-unencrypted-resource",
+    "c-predictable-temp-file",
+    "java-unsafe-deserialization",
+    "csharp-tls-verification-disabled",
+    "swift-tls-verification-disabled",
+    "java-tls-verification-disabled",
+    "go-manual-symlink-walk",
+    "vscode-folder-open-task",
+    "shell-predictable-temp-file",
+    "infrastructure-default-credential",
+    "python-predictable-temp-file",
+    "c-tls-verification-disabled",
+    "agent-instruction-hidden-content",
+    "mcp-risky-server-command",
+    "agent-config-hooks",
+    "tooling-dotfile-override",
+    "git-config-code-execution",
+    "npm-install-time-script",
+    "python-setup-install-command",
+    "cargo-build-script-command",
+    "dockerfile-secret-layer",
+    "dockerfile-no-user",
+    "dockerfile-remote-code",
+    "container-host-access-enabled",
+    "kubernetes-container-missing-resource-limits",
+    "kubernetes-container-missing-health-probe",
+    "graphql-complexity-limit-not-obvious",
     "jwt-*",
     "weak-crypto-*",
 )
@@ -180,11 +228,11 @@ CASES = [
     ("kubernetes-container-missing-health-probe", "containers/k8s/with-probe.yml"),
     ("infrastructure-default-credential", "containers/k8s/default-credential.yml"),
     ("infrastructure-default-credential", "containers/k8s/secret-reference.yml"),
-    ("terraform-state-or-tfvars-file", "infrastructure/terraform/secret.tfvars"),
     ("infrastructure-public-or-unencrypted-resource", "infrastructure/terraform/public-admin-ingress.tf"),
     ("infrastructure-public-or-unencrypted-resource", "infrastructure/terraform/restricted-ingress.tf"),
     ("infrastructure-public-or-unencrypted-resource", "infrastructure/cloud/public-bucket.yaml"),
     ("infrastructure-public-or-unencrypted-resource", "infrastructure/cloud/private-bucket.yaml"),
+    ("terraform-state-or-tfvars-file", "infrastructure/terraform/secret.tfvars"),
     ("request-size-limit-not-obvious", "request-limits/python-missing.py"),
     ("request-size-limit-not-obvious", "request-limits/python-configured.py"),
     ("request-size-limit-not-obvious", "request-limits/javascript-missing.js"),
@@ -475,9 +523,36 @@ CASES = [
     ("github-self-hosted-runner-on-pr", "workflows/github-self-hosted-runner-on-pr.yml"),
     ("github-self-hosted-runner-on-pr", "workflows/github-self-hosted-runner-scheduled.yml"),
     ("github-self-hosted-runner-on-pr", "workflows/github-hosted-runner-on-pr.yml"),
+    ("github-event-script-injection", "workflows/github-event-script-injection-safe.yml"),
     ("github-actions-secret-in-command", "workflows/github-actions-secret-in-command-single.yml"),
     ("github-actions-secret-in-command", "workflows/github-actions-secret-in-command-block.yml"),
     ("github-actions-secret-in-command", "workflows/github-actions-secret-in-command-safe.yml"),
+    ("github-cache-shared-across-trust-boundaries", "workflows/github-cache-key-includes-pr-identity.yml"),
+    ("github-artifact-download-and-execute", "workflows/github-artifact-download-read-only.yml"),
+    ("github-artifact-download-and-execute", "workflows/github-artifact-execute-without-download.yml"),
+    ("github-pull-request-target-head-checkout", "workflows/github-pull-request-target-safe.yml"),
+    ("github-workflow-write-all-permissions", "workflows/github-workflow-explicit-read-permissions.yml"),
+    ("github-workflow-missing-permissions", "workflows/github-workflow-explicit-read-permissions.yml"),
+    ("mcp-risky-server-command", "mcp-config/safe/mcp.json"),
+    ("agent-config-hooks", "agent-config/safe/.claude/settings.json"),
+    ("tooling-dotfile-override", "tooling-config/safe/.npmrc"),
+    ("tooling-dotfile-override", "tooling-config/safe/.yarnrc"),
+    ("tooling-dotfile-override", "tooling-config/safe/.yarnrc.yml"),
+    ("git-config-code-execution", "repo-config/safe/.gitattributes"),
+    ("git-config-code-execution", "repo-config/safe/.gitconfig"),
+    ("npm-install-time-script", "install-time-scripts/package-safe.json"),
+    ("python-setup-install-command", "install-time-scripts/setup-safe.py"),
+    ("cargo-build-script-command", "install-time-scripts/build-safe.rs"),
+    ("dockerfile-secret-layer", "containers/safe-build/Dockerfile"),
+    ("dockerfile-no-user", "containers/with-user/Dockerfile"),
+    ("dockerfile-remote-code", "containers/safe-build/Dockerfile"),
+    ("container-host-access-enabled", "containers/k8s/no-host-access.yml"),
+    ("kubernetes-container-missing-resource-limits", "containers/k8s/with-limits.yml"),
+    ("kubernetes-container-missing-health-probe", "containers/k8s/with-probe.yml"),
+    ("graphql-complexity-limit-not-obvious", "graphql-limits/python-configured.py"),
+    ("graphql-complexity-limit-not-obvious", "graphql-limits/javascript-configured.js"),
+    ("graphql-complexity-limit-not-obvious", "graphql-limits/go-configured.go"),
+    ("graphql-complexity-limit-not-obvious", "graphql-limits/java-configured.java"),
     ("npm-url-git-dependency", "url-git-dependency/package.json"),
     ("npm-url-git-dependency", "url-git-dependency/package-safe-metadata.json"),
     ("go-local-replacement-dependency", "url-git-dependency/go.mod"),
@@ -813,6 +888,19 @@ CASES = [
     ("trojan-source-control-character", "trojan-source/csharp.cs"),
     ("trojan-source-control-character", "trojan-source/swift.swift"),
     ("trojan-source-control-character", "trojan-source/safe.py"),
+    ("trojan-source-control-character", "trojan-source-safe/c.c"),
+    ("trojan-source-control-character", "trojan-source-safe/cpp.cpp"),
+    ("trojan-source-control-character", "trojan-source-safe/csharp.cs"),
+    ("trojan-source-control-character", "trojan-source-safe/go.go"),
+    ("trojan-source-control-character", "trojan-source-safe/java.java"),
+    ("trojan-source-control-character", "trojan-source-safe/javascript.js"),
+    ("trojan-source-control-character", "trojan-source-safe/kotlin.kt"),
+    ("trojan-source-control-character", "trojan-source-safe/php.php"),
+    ("trojan-source-control-character", "trojan-source-safe/python.py"),
+    ("trojan-source-control-character", "trojan-source-safe/ruby.rb"),
+    ("trojan-source-control-character", "trojan-source-safe/rust.rs"),
+    ("trojan-source-control-character", "trojan-source-safe/swift.swift"),
+    ("trojan-source-control-character", "trojan-source-safe/typescript.ts"),
     ("tooling-dotfile-override", "tooling-config/unsafe/.npmrc"),
     ("tooling-dotfile-override", "tooling-config/unsafe/.yarnrc"),
     ("tooling-dotfile-override", "tooling-config/unsafe/.yarnrc.yml"),
@@ -903,6 +991,7 @@ CASES = [
     ("ruby-unsafe-deserialization", "ruby-unsafe-deserialization.rb"),
     ("php-unsafe-deserialization", "php-unsafe-deserialization.php"),
     ("java-unsafe-deserialization", "java-unsafe-deserialization.java"),
+    ("java-unsafe-deserialization", "java-unsafe-deserialization-safe.java"),
     ("csharp-unsafe-deserialization", "csharp-unsafe-deserialization.cs"),
     ("python-parse-missing-recursionerror", "python-parse-missing-recursionerror.py"),
     ("python-unbounded-lru-cache", "python-unbounded-lru-cache.py"),
@@ -1352,6 +1441,42 @@ def test_audited_security_rules_keep_safe_controls_in_each_fixture_language():
         if languages - safe.get(rule_id, set())
     }
     assert not missing, f"audited security rules lack safe controls by language: {missing}"
+
+
+def test_security_rules_have_safe_controls_for_every_fixture_language():
+    rules = {
+        rule["id"]: rule
+        for rule_file in RULES.glob("*.yaml")
+        for rule in yaml.safe_load(rule_file.read_text(encoding="utf-8")).get("rules", [])
+    }
+    broad_hint_exceptions = {
+        # A committed tfvars/state file is sensitive by file type, not by an
+        # unsafe syntax; image decode and home writes need context the rule
+        # intentionally cannot infer. Keep all three detailed-view hints.
+        "terraform-state-or-tfvars-file",
+        "unbounded-image-decode",
+        "python-global-home-write",
+    }
+    positive_languages = {}
+    safe_languages = {}
+    for rule_id, fixture_name in CASES:
+        if rules[rule_id].get("metadata", {}).get("category") != "security":
+            continue
+        source = (FIXTURES / fixture_name).read_text(encoding="utf-8")
+        languages = _fixture_languages(fixture_name)
+        if re.search(rf"ruleid(?:-next-line)?:\s*{re.escape(rule_id)}\b", source):
+            positive_languages.setdefault(rule_id, set()).update(languages)
+        if re.search(rf"\bok:\s*{re.escape(rule_id)}\b", source):
+            safe_languages.setdefault(rule_id, set()).update(languages)
+
+    assert all(rules[rule_id].get("metadata", {}).get("hint") is True for rule_id in broad_hint_exceptions)
+    missing = {
+        rule_id: sorted(languages - safe_languages.get(rule_id, set()))
+        for rule_id, languages in positive_languages.items()
+        if rule_id not in broad_hint_exceptions
+        and languages - safe_languages.get(rule_id, set())
+    }
+    assert not missing, f"security fixtures lack same-language safe controls: {missing}"
 
 
 def test_money_as_float_hint_has_positive_fixture_for_every_supported_language():

@@ -1,5 +1,5 @@
 {
   "scripts": {
-    "test": "node test.js"
+    "test": "node test.js" // ok: npm-install-time-script
   }
 }

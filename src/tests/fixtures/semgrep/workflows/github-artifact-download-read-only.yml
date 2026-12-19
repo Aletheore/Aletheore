@@ -7,4 +7,4 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: report
-      - run: cat artifact/report.txt
+      - run: cat artifact/report.txt # ok: github-artifact-download-and-execute

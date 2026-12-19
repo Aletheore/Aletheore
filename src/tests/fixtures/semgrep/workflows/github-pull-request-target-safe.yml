@@ -1,6 +1,6 @@
 name: Safe PR workflow
 on:
-  pull_request:
+  pull_request: # ok: github-pull-request-target-head-checkout
 jobs:
   test:
     steps:

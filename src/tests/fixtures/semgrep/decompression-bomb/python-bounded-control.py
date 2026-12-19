@@ -15,7 +15,7 @@ def unpack(archive, destination):
         total += entry.file_size
         if total > MAX_TOTAL_BYTES:
             raise ValueError("archive too large")
-        with archive.open(entry) as source, open(destination.joinpath(*member.parts), "wb") as target:
+        with archive.open(entry) as source, open(destination.joinpath(*member.parts), "wb") as target:  # ok: unbounded-archive-extraction
             remaining = MAX_ENTRY_BYTES
             while remaining:
                 chunk = source.read(min(64 * 1024, remaining))

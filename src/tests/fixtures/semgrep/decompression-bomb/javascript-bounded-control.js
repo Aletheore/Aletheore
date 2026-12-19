@@ -14,6 +14,6 @@ async function unpack(archive, entries, destination) {
     if (entry.uncompressedSize > MAX_ENTRY_BYTES) throw new Error("entry too large");
     total += entry.uncompressedSize;
     if (total > MAX_TOTAL_BYTES) throw new Error("archive too large");
-    await pipeline(archive.openReadStream(entry), fs.createWriteStream(safeDestination(entry.name, destination)));
+    await pipeline(archive.openReadStream(entry), fs.createWriteStream(safeDestination(entry.name, destination))); // ok: unbounded-archive-extraction
   }
 }

@@ -1,5 +1,5 @@
 name: Maintenance
-on: schedule
+on: schedule # ok: github-self-hosted-runner-on-pr
 jobs:
   cleanup:
     runs-on: self-hosted

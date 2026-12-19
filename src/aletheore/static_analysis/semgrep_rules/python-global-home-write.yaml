@@ -5,6 +5,7 @@ rules:
     metadata:
       category: security
       confidence: LOW
+      hint: true
       references:
         - https://docs.python.org/3/library/pathlib.html#pathlib.Path.home
       fix: "Review this write to a global agent or tool configuration directory. Tests and installers should use a sandboxed HOME or a repository-local path."

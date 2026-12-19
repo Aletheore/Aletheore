@@ -6,6 +6,7 @@ rules:
       cwe: "CWE-540"
       category: security
       confidence: LOW
+      hint: true
       fix: "Terraform state or variable files can contain secret values. Ensure this file is excluded from version control and remove any committed secrets."
       references:
         - "https://cwe.mitre.org/data/definitions/540.html"

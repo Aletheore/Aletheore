@@ -10,3 +10,4 @@ spec:
             limits:
               cpu: 500m
               memory: 256Mi
+              # ok: kubernetes-container-missing-resource-limits

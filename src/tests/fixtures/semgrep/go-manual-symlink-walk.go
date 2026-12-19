@@ -11,6 +11,6 @@ func walk(path string) {
 }
 
 func ordinaryWalk(root string) {
-	err := filepath.WalkDir(root, visit)
+	err := filepath.WalkDir(root, visit) // ok: go-manual-symlink-walk
 	_ = err
 }
