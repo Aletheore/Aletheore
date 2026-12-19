@@ -243,7 +243,7 @@ plan:
 | [HackTricks](https://github.com/HackTricks-wiki/hacktricks) | Security-review reference for additional vulnerability classes and defensive checks. | Research source only; convert validated defensive ideas into repository-local rules and fixtures. |
 | [`reconftw`](https://github.com/six2dez/reconftw) | Identify recon coverage ideas that can be expressed as safe local inventory or explicitly authorized checks. | No direct integration planned for broad active-recon orchestration; it exceeds the bounded code-analysis and web/API scanner scope. |
 | [awesome-security-hardening](https://github.com/decalage2/awesome-security-hardening) | Find platform hardening baselines that can become local configuration checks and safe controls. | Research source; prioritize checks with deterministic local file evidence. |
-| [prowler](https://github.com/prowler-cloud/prowler) | Local infrastructure-as-code policy analysis. | Implemented as optional local Prowler IaC SARIF integration. Cloud account posture scans are not implemented. |
+| [prowler](https://github.com/prowler-cloud/prowler) | Local infrastructure-as-code policy analysis and cloud posture results. | Existing optional IaC SARIF check remains. Added `aletheore cloud-report FILE --output REPORT.json` to import Prowler JSON-OCSF from an operator-run AWS/Azure/GCP/Kubernetes assessment. The importer keeps failed checks as hints, counts PASS/FAIL/MANUAL/MUTED by provider, and omits resource/account identifiers and provider-controlled messages. It never reads cloud credentials or calls provider APIs; Prowler execution and scope selection remain operator-controlled. |
 | [Infisical](https://github.com/Infisical/infisical) | Detect documented credential patterns and test secret redaction. | Implemented for the service-token form; no authentication or secret retrieval. |
 
 Nuclei ingestion is implemented in `nuclei_import.py`; CLI runs with an
@@ -262,6 +262,17 @@ must map to a supported scanner surface and deterministic validation. The
 existing bounded DAST engine remains the execution boundary for web/API
 checks; Nuclei must honor that boundary rather than introducing unrestricted
 target discovery.
+
+Prowler JSON-OCSF report import is available as `aletheore cloud-report
+prowler-output.ocsf.json --output cloud-posture.json`. The importer accepts the
+Prowler OCSF array format, enforces 64 MiB/50,000-record limits, fails closed on
+malformed records, and emits only normalized failed-check metadata. It drops
+account IDs, resource names/UIDs, regions, messages, descriptions, and
+remediation text; unknown providers remain labeled `unknown`. Eight focused
+import/CLI tests pass, including status handling, redaction, malformed reports,
+limits, and source-preserving output behavior. No cloud-account scan was run.
+This import complements rather than replaces the existing opt-in local Prowler
+IaC SARIF integration. See Prowler’s [JSON-OCSF report import guide](https://github.com/prowler-cloud/prowler/blob/master/docs/user-guide/tutorials/prowler-import-findings.mdx) and [CLI compliance/output guide](https://docs.prowler.com/user-guide/compliance/tutorials/compliance).
 
 XXE coverage now includes explicitly dangerous libxml2 entity/DTD flags in C
 and C++, and Foundation XMLParser external-entity resolution in Swift. Their
