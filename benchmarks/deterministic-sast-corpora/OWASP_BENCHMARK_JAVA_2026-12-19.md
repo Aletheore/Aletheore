@@ -133,9 +133,9 @@ coverage and model-quality follow-ups. The full-catalog run predates the Java
 servlet path-traversal additions below; compare its CWE-22 row with the focused
 profile rather than treating it as current coverage.
 
-## Current full catalog scan — PR #1942 head `7901095f`
+## Latest full catalog scan — PR #1942 head `7901095f`
 
-The 419-rule catalog at commit `7901095f` (before the SQL cookie-source follow-up) scanned the same 2,740 Java files
+The 419-rule catalog at commit `7901095f` (before the subsequent Java SQL source and sink expansions) scanned the same 2,740 Java files
 with Semgrep 1.177.0. Semgrep selected 75 applicable rules (39 Java-specific,
 36 multi-language), produced 2,179 findings, parsed approximately 100% of
 lines, and reported zero scan errors, ordinary rule timeouts, or taint fixpoint
@@ -179,14 +179,14 @@ inspected planted corpus, not held-out precision evidence or promotion proof.
 ## Focused Java taint profiles
 
 Fixture-backed Java source/sink profiles cover servlet and JDBC APIs. The SQL
-profile reflects rule revision `b406dc14`; the path profile reflects
+profile reflects rule revision `ba810cfe`; the path profile reflects
 `14e721d4`. Semgrep 1.177.0 scanned the same 2,740 Java files with each
 focused rule file; both profiles parsed approximately 100% of lines and
 reported zero scan errors and zero taint fixpoint timeouts.
 
 | Focused rule | Findings | Eligible labeled cases | TP | FP | FN | TN | Precision | Recall |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| SQL injection (CWE-89) | 263 | 504 | 165 | 98 | 107 | 134 | 62.7% | 60.7% |
+| SQL injection (CWE-89) | 364 | 504 | 227 | 137 | 45 | 95 | 62.4% | 83.5% |
 | Path traversal (CWE-22) | 93 | 268 | 49 | 44 | 84 | 91 | 52.7% | 36.8% |
 
 The focused SQL profile tests the cookie-source change made after the full
@@ -210,9 +210,9 @@ benchmark cases use a request value behind a compile-time constant branch; the
 bounded flow analysis does not prove that branch, contributing false positives.
 The precision remains hint-level and should not be generalized beyond this corpus.
 
-Rule-file SHA-256 values: SQL `fc05b44d94b6149e07d54fa7bc02a51cebd43c398232ce8b042bc3014431a09a`,
+Rule-file SHA-256 values: SQL `8f906a440184f80467e4016b7a3a7140d4fe73cf9842c155d7de5c53b2d67afa`,
 path `d99161f771b3f07916506a81094f7649e440d9c38617d25671a6ac0a91f2c52d`.
-Scan JSON SHA-256 values: SQL `557d0b19179d04a2b43f564dc766f1d8ba70cf14ce2fb6b244828d7e08e59181`,
+Scan JSON SHA-256 values: SQL `cb1196c3f3be0ddb32b3e2eeee386bbbe676211b0482c1c404ca1fb96b10659a`,
 path `31fea5ccf2ef5c43240699edbbb43c68958a1c6469554d723c230204de2f9e18`.
 These focused runs are development evidence on the already inspected planted
 corpus, are not held out, and do not promote the rules out of INFO hint status.
