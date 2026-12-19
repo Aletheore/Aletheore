@@ -209,3 +209,76 @@ def tests_for(fn: FunctionFacts, repo: Path, limit: int = 5) -> list:
             if t.target_file == fn.file and t.target_name == fn.qualified_name:
                 out.append(t)
     return out[:limit]
+
+
+_CARD_CACHE: dict[tuple[str, float], tuple[list, list]] = {}
+_VERB_IN_Q = re.compile(r"\b(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\b")
+
+
+def load_cards(repo: Path) -> tuple[list, list]:
+    from aletheore.code_graph.store import default_code_graph_path
+
+    from . import route_cards
+
+    db = default_code_graph_path(repo)
+    try:
+        key = (str(db), db.stat().st_mtime)
+    except OSError:
+        return [], []
+    if key not in _CARD_CACHE:
+        _CARD_CACHE.clear()
+        _CARD_CACHE[key] = route_cards.load_cards(repo)
+    return _CARD_CACHE[key]
+
+
+def _question_paths(question: str) -> list[str]:
+    return [p.strip("`'\"").rstrip("?.,;:)") for p in re.findall(r"(/[\w\-./:{}<>\[\]$]+)", question)]
+
+
+def rank_routes(question: str, repo: Path, k: int = 3, min_score: float = 2.0) -> list:
+    from .route_cards import path_matches
+
+    cards, _ = load_cards(repo)
+    if not cards:
+        return []
+    q_tokens, paths = set(tokens(question)), _question_paths(question)
+    verbs = set(_VERB_IN_Q.findall(question))
+    scored = []
+    for c in cards:
+        score = 2.0 * len(q_tokens & set(tokens(c.path))) + 3.0 * len(q_tokens & set(tokens(c.handler_name or ""))) + 0.7 * len(q_tokens & set(tokens(c.handler_file or "")))
+        if any(path_matches(c.path, p) for p in paths if len(p) > 1):
+            score += 10.0
+        if verbs and c.method in verbs:
+            score += 2.0
+        if c.handler_name and c.handler_name.split(".")[-1] in set(re.findall(r"[A-Za-z_]\w*", question)):
+            score += 8.0
+        if score >= min_score:
+            scored.append((score, c))
+    if verbs and any(c.method in verbs for _, c in scored):
+        scored = [(s, c) for s, c in scored if c.method in verbs]      # a verb the question names is a filter, not a hint
+    scored.sort(key=lambda t: (-t[0], -len(t[1].path), t[1].method))
+    out, seen = [], set()
+    for _, c in scored:                          # the same handler registered under two prefixes is one answer
+        key = (c.method, c.handler_file, c.handler_name) if c.handler_name else (c.method, c.path)
+        if key not in seen:
+            seen.add(key)
+            out.append(c)
+    return out[:k]
+
+
+def rank_services(question: str, repo: Path, k: int = 4, min_score: float = 2.0) -> list:
+    from .route_cards import path_matches
+
+    _, services = load_cards(repo)
+    q_tokens, paths = set(tokens(question)), _question_paths(question)
+    scored = []
+    for s in services:
+        score = 2.0 * len(q_tokens & set(tokens(s.path))) + 2.0 * len(q_tokens & set(tokens(s.client_function or ""))) + 0.7 * len(q_tokens & set(tokens(s.client_file)))
+        if s.route is not None:
+            score += 1.5 * len(q_tokens & set(tokens(s.route.handler_name or "")))
+        if any(path_matches(s.path, p) for p in paths if len(p) > 1):
+            score += 8.0
+        if score >= min_score:
+            scored.append((score, s))
+    scored.sort(key=lambda t: (-t[0], t[1].client_file, t[1].client_line))
+    return [s for _, s in scored[:k]]

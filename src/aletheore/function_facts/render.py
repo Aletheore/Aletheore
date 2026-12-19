@@ -95,6 +95,19 @@ def render_pack(question: str, repo, budget_tokens: int = 5000) -> str:
         return True
 
     wants_tables = bool(re.search(r"\b(tables?|migrations?|schema|columns?|foreign keys?|primary keys?|triggers?|constraints?|database)\b", question, re.I))
+    strong_route = kind in ("route", "cross") or bool(re.search(r"(?:^|\s)/[\w{:]", question))
+    if strong_route and kind != "navigation":
+        from . import route_cards
+
+        routes = retrieve.rank_routes(question, repo, k=3 if kind in ("route", "cross") else 2, min_score=2.0 if kind in ("route", "cross") else 8.0)
+        if routes:
+            block = "ROUTES (endpoint scan joined to handler facts):\n" + "\n".join(route_cards.render_route_card(c) for c in routes)
+            if add(block[: max(budget - used - 1, 0)]):
+                shown += 1
+        if kind == "cross":
+            services = retrieve.rank_services(question, repo, k=4)
+            if services:
+                add("CLIENT CALLS (frontend or service call sites and the route each reaches):\n" + "\n".join(route_cards.render_service_card(x) for x in services))
     if kind == "data" or wants_tables:
         card = schema_card(question, repo, min(2400, max(budget - used - 1, 0)))
         if card:
