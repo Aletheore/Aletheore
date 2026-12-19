@@ -289,3 +289,24 @@ calls `.github/workflows/hostile-repository-corpus.yml` on Ubuntu, where the
 test applies a 2 GiB address-space limit and 240-second CPU limit. The local
 pass proves bounded behavior for this generated corpus on macOS, not the Linux
 memory cap; the workflow remains the authoritative check for that bound.
+
+### Semgrep timeout follow-up
+
+Semgrep 1.177.0 can report taint fixpoint timeouts only in
+`time.fixpoint_timeouts`, without adding them to its normal `errors` array.
+The scanner now promotes those events into timeout omissions so they appear in
+`tools_skipped` and affected files are excluded from the per-file result cache.
+Semgrep runs with at most four workers to limit parallel fixpoint contention;
+the cap is reduced on hosts with fewer available CPUs.
+
+On the pinned 7,109-file Django checkout, the full 410-rule profile with
+Semgrep's default job count took 247 seconds, returned 682 findings, and
+reported two ordinary timeout errors plus eight fixpoint-timeout events (two
+were duplicates). Repeating with four workers took 239 seconds, returned the
+same 682 findings, and had no fixpoint timeouts; one partial-parse warning in
+a generated JavaScript template remained. On the pinned Vue checkout (703
+tracked files), the full catalog took 149 seconds, returned 308 findings, and
+had zero fixpoint timeouts; four partial-parse warnings remained. These are
+bounded performance observations, not precision measurements. Django and Gin
+high-traffic taint subsets also completed without timeouts; the full Gin
+catalog has not been profiled in this follow-up.

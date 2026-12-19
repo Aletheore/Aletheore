@@ -42,6 +42,12 @@ SEMGREP_PER_FILE_SECONDS = 0.05
 # large enough repo - flagged in the integration scope doc as worth a
 # second look, not silently accepted as fine just because it's bounded.
 SEMGREP_MAX_TIMEOUT_SECONDS = 1800
+# Semgrep's detected-core default caused wall-clock contention between taint
+# fixpoints on a 4,397-file Django checkout: 8 fixpoint timeout events (2
+# surfaced as errors) at the default job count versus none with four workers,
+# with the latter completing slightly sooner (239s vs 247s). Bound parallel
+# rule/file work so large repositories retain rule-level time for each job.
+SEMGREP_MAX_JOBS = 4
 # Semgrep applies this per rule/file pair. Keep its per-file rule timeout
 # explicit so a rule that cannot finish is reported as a partial result,
 # rather than silently losing coverage behind Semgrep's implicit default.
@@ -365,6 +371,7 @@ def _semgrep_command(binary: str, configs: list[str], targets: list[str], repo_p
         else:
             command += ["--config", config]
     command += [
+        "--jobs", str(min(SEMGREP_MAX_JOBS, os.cpu_count() or 1)),
         "--timeout", str(SEMGREP_RULE_TIMEOUT_SECONDS),
         "--timeout-threshold", str(SEMGREP_TIMEOUT_THRESHOLD),
         "--json", "--quiet",
@@ -377,6 +384,48 @@ def _semgrep_command(binary: str, configs: list[str], targets: list[str], repo_p
     for name in excluded_dir_names(repo_path):
         command.append(f"--exclude={name}")
     return command
+
+
+def _include_fixpoint_timeouts_as_errors(payload: dict) -> None:
+    """Promote Semgrep's profile-only taint timeouts into visible omissions.
+
+    Semgrep 1.177.0 records some taint fixpoint timeouts only under
+    ``time.fixpoint_timeouts`` and omits them from the normal ``errors`` list.
+    Those files are incomplete and must be reported and excluded from the
+    per-file result cache just like ordinary per-rule timeout errors.
+    """
+    errors = payload.get("errors")
+    if not isinstance(errors, list):
+        errors = []
+        payload["errors"] = errors
+    existing = {
+        (error.get("path"), error.get("rule_id"))
+        for error in errors
+        if isinstance(error, dict)
+    }
+    timing = payload.get("time")
+    fixpoint_timeouts = timing.get("fixpoint_timeouts", []) if isinstance(timing, dict) else []
+    if not isinstance(fixpoint_timeouts, list):
+        return
+
+    for timeout in fixpoint_timeouts:
+        if not isinstance(timeout, dict):
+            continue
+        message = str(timeout.get("message") or "Semgrep taint fixpoint timed out")
+        match = re.search(r"\[rules:\s*(\d+),\s*first:\s*([^\]]+)\]", message)
+        rule_count = int(match.group(1)) if match else 1
+        rule_id = match.group(2).strip() if match else "unknown rule"
+        location = timeout.get("location")
+        path = location.get("path") if isinstance(location, dict) else None
+        if (path, rule_id) in existing:
+            continue
+        detail = (
+            f"{rule_count} taint rules hit a fixpoint timeout (first: {rule_id})"
+            if rule_count > 1
+            else message
+        )
+        errors.append({"type": "Timeout", "rule_id": rule_id, "path": path, "message": detail})
+        existing.add((path, rule_id))
 
 
 def _run_semgrep_payload(binary: str, configs: list[str], targets: list[str], repo_path: Path, timeout: int) -> tuple[dict | None, str | None]:
@@ -405,6 +454,7 @@ def _run_semgrep_payload(binary: str, configs: list[str], targets: list[str], re
         return None, f"semgrep produced unparseable output: {(result.stderr or '')[:300]}"
     if not isinstance(payload, dict):
         return None, "semgrep produced a JSON payload with an unexpected shape"
+    _include_fixpoint_timeouts_as_errors(payload)
     return payload, None
 
 

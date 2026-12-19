@@ -40,7 +40,10 @@ def test_java_command_rule_is_loaded_and_normalized(tmp_path):
         "tool": "semgrep", "rule_id": rule_id, "severity": "major", "type": "vulnerability",
         "path": "Commands.java", "line": 7, "message": "Review variable command", "category": "security", "hint": True,
     }
-    assert "--config" in run.call_args.args[0]
+    command = run.call_args.args[0]
+    assert "--config" in command
+    jobs_index = command.index("--jobs")
+    assert command[jobs_index + 1] == str(min(4, os.cpu_count() or 1))
 
 
 def test_custom_rule_needs_fifty_reviewed_hits_at_eighty_percent_to_leave_hint_view(tmp_path):
@@ -180,6 +183,70 @@ def test_check_semgrep_preserves_rule_confidence_and_reports_partial_skips(tmp_p
     assert "slow-rule" in result["tools_skipped"][0]
     assert "pkg/query.py" in result["tools_skipped"][0]
     assert "PartialParsing" in result["tools_skipped"][1]
+
+
+def test_check_semgrep_reports_fixpoint_timeouts_and_marks_the_file_incomplete(tmp_path):
+    source = tmp_path / "pkg" / "view.py"
+    payload = {
+        "results": [],
+        "errors": [],
+        "time": {"fixpoint_timeouts": [{
+            "error_type": "Fixpoint timeout",
+            "severity": "warn",
+            "message": (
+                f"Fixpoint timeout while performing taint analysis at {source}:20:4 "
+                "[rules: 3, first: local.python-xss-taint]"
+            ),
+            "location": {"path": str(source)},
+        }]},
+    }
+    with patch("aletheore.static_analysis.semgrep_scanner.shutil.which", return_value="/usr/bin/semgrep"), \
+         patch("aletheore.static_analysis.semgrep_scanner.subprocess.run",
+               return_value=_mock_run(0, stdout=json.dumps(payload))):
+        result = check_semgrep(tmp_path)
+
+    assert result["checked"] is True
+    assert len(result["tools_skipped"]) == 1
+    assert "rule python-xss-taint timed out" in result["tools_skipped"][0]
+    assert "pkg/view.py" in result["tools_skipped"][0]
+    assert "3 taint rules hit a fixpoint timeout" in result["tools_skipped"][0]
+
+
+def test_fixpoint_timeout_file_is_not_written_to_local_semgrep_cache(tmp_path):
+    from aletheore.file_cache import _hash_one, open_cache
+    from aletheore.static_analysis.semgrep_scanner import (
+        _SEMGREP_CACHE_KIND,
+        _cache_custom_results,
+        _include_fixpoint_timeouts_as_errors,
+    )
+
+    repo = tmp_path / "repo"
+    (repo / ".aletheore").mkdir(parents=True)
+    source = repo / "view.py"
+    source.write_text("VALUE = 'untrusted'\n", encoding="utf-8")
+    digest = _hash_one(source)
+    payload = {
+        "results": [{"check_id": "local.python-xss-taint", "path": str(source)}],
+        "errors": [],
+        "paths": {"scanned": [str(source)]},
+        "time": {"fixpoint_timeouts": [{
+            "message": f"Fixpoint timeout at {source}:1:0 [rules: 1, first: local.python-xss-taint]",
+            "location": {"path": str(source)},
+        }]},
+    }
+    plan = {
+        "version": "test-version",
+        "jobs": [(source, "view.py")],
+        "hashes": {"view.py": digest},
+    }
+    _include_fixpoint_timeouts_as_errors(payload)
+    _cache_custom_results(repo, plan, payload, {"python-xss-taint"})
+
+    cache = open_cache(repo)
+    try:
+        assert cache.get_many(_SEMGREP_CACHE_KIND, "test-version", {"view.py": digest}) == {}
+    finally:
+        cache.close()
 
 
 def test_low_confidence_custom_rule_is_always_an_info_hint(tmp_path):
