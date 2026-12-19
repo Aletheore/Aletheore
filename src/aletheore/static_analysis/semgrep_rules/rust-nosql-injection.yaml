@@ -1,0 +1,48 @@
+rules:
+  - id: rust-nosql-injection
+    languages: [rust]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      cwe: "CWE-943"
+      references:
+        - https://cwe.mitre.org/data/definitions/943.html
+        - https://owasp.org/www-community/attacks/NoSQL_injection
+      fix: "Do not deserialize client-controlled objects as database filters; validate scalar fields and build BSON operators from server-owned structure."
+    message: Request-controlled BSON query structure reaches a document database operation; validate scalar fields and construct operators server-side.
+    pattern-sources:
+      - patterns:
+          - pattern: $FILTER
+          - pattern-inside: |
+              async fn $HANDLER(..., axum::Json($FILTER): axum::Json<bson::Document>, ...) {
+                ...
+              }
+      - patterns:
+          - pattern: $FILTER
+          - pattern-inside: |
+              async fn $HANDLER(..., actix_web::web::Json($FILTER): actix_web::web::Json<bson::Document>, ...) {
+                ...
+              }
+      - patterns:
+          - pattern: $PIPELINE
+          - pattern-inside: |
+              async fn $HANDLER(..., axum::Json($PIPELINE): axum::Json<Vec<bson::Document>>, ...) {
+                ...
+              }
+      - patterns:
+          - pattern: $PIPELINE
+          - pattern-inside: |
+              async fn $HANDLER(..., actix_web::web::Json($PIPELINE): actix_web::web::Json<Vec<bson::Document>>, ...) {
+                ...
+              }
+    pattern-sinks:
+      - pattern-either:
+          - pattern: $COLLECTION.find($QUERY)
+          - pattern: $COLLECTION.find_one($QUERY)
+          - pattern: $COLLECTION.update_one($QUERY, ...)
+          - pattern: $COLLECTION.delete_one($QUERY)
+          - pattern: $COLLECTION.find_one_and_update($QUERY, ...)
+          - pattern: $COLLECTION.find_one_and_delete($QUERY)
+          - pattern: $COLLECTION.aggregate($PIPELINE)
