@@ -5,6 +5,8 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Added: a static analysis rule for Kotlin `ObjectInputStream` reading a Ktor or Spring request body or upload (`kotlin-object-input-stream-untrusted`, [#1922](https://github.com/Aletheore/Aletheore/issues/1922)).
+
 ## 0.18.1 - 2026-12-18
 
 - Added: a static analysis rule for Go request data converted to `template.HTML`, `template.JS` or `template.HTMLAttr`, which turns off `html/template` escaping (`go-template-html-request`).
@@ -24,8 +26,8 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 - Fixed: `aletheore intent`
   - on a shallow clone (the GitHub Action's default checkout) no longer credits every symbol to the one boundary commit; coverage reports `shallow_history`;
   - finds ADRs in `doc/adr`, `docs/decisions` and `docs/architecture-decisions`;
-  - labels classes `class` (it said `classe`);
-  - no longer reads a colour like `#000000` in a commit message as issue 0;
+  - labels classes `class` (it said `classe`); <!-- cspell:ignore classe -->
+  - no longer reads a color like `#000000` in a commit message as issue 0;
   - scans the files changed in the last year first, 8 at a time, and prints a "Partial coverage" line when a time or size limit cut it short; `aletheore intent <file>` computes a file the stored scan missed. On Apache Camel (89k commits): 28 s instead of a 60 s time-out, 19,163 symbols linked instead of 1,943. (#1936)
 
 ## 0.18.0 - 2026-12-18
