@@ -5,6 +5,8 @@ import re
 COMMENT_MARKER = "<!-- aletheore-diff -->"
 
 FILE_OVERVIEW_TRUNCATION_CAP = 20
+STATIC_FINDING_COMMENT_CAP = 20
+STATIC_HINT_COMMENT_CAP = 100
 
 
 def _secret_suffix(finding: dict) -> str:
@@ -29,6 +31,60 @@ def _bullets(title: str, entries: dict, formatter) -> list[str]:
     lines = [f"**{title}**"]
     lines += [f"- 🆕 {formatter(item)}" for item in new]
     lines += [f"- ✅ resolved: {formatter(item)}" for item in resolved]
+    lines.append("")
+    return lines
+
+
+def _static_analysis_section(diff: dict) -> list[str]:
+    """Render new static findings with compact tier counts and folded hints."""
+    section = diff.get("static_analysis")
+    if not isinstance(section, dict):
+        return []
+    findings = [item for item in section.get("new", []) if isinstance(item, dict)]
+    resolved = [item for item in section.get("resolved", []) if isinstance(item, dict)]
+    if not findings and not resolved and not section.get("unexpected_tool_skips"):
+        return []
+
+    def finding_tier(finding: dict) -> str:
+        tier = str(finding.get("confidence", "")).upper()
+        if finding.get("hint") is True or tier == "LOW":
+            return "INFO"
+        if tier in {"HIGH", "MEDIUM"}:
+            return tier
+        severity = str(finding.get("severity", "")).lower()
+        return "HIGH" if severity in {"critical", "blocker"} else (
+            "MEDIUM" if severity == "major" else "INFO"
+        )
+
+    tiers = {tier: sum(finding_tier(item) == tier for item in findings)
+             for tier in ("HIGH", "MEDIUM", "INFO")}
+    confirmed = [item for item in findings if finding_tier(item) != "INFO"]
+    hints = [item for item in findings if finding_tier(item) == "INFO"]
+    lines = ["**Static analysis**", (
+        f"New findings: HIGH {tiers['HIGH']} · MEDIUM {tiers['MEDIUM']} · INFO {tiers['INFO']}"
+    )]
+    if resolved:
+        lines.append(f"- ✅ {len(resolved)} static-analysis finding(s) resolved")
+    for finding in confirmed[:STATIC_FINDING_COMMENT_CAP]:
+        location = f"{finding.get('path', '?')}:{finding.get('line', '?')}"
+        rule = finding.get("rule_id", finding.get("tool", "static analysis"))
+        lines.append(f"- **{str(finding.get('confidence', 'MEDIUM')).upper()}** `{location}` ({rule}): {finding.get('message', '')}")
+    if len(confirmed) > STATIC_FINDING_COMMENT_CAP:
+        lines.append(f"- {len(confirmed) - STATIC_FINDING_COMMENT_CAP} additional confirmed finding(s) omitted")
+    if hints:
+        lines.extend(["", f"<details><summary>{len(hints)} INFO hint(s) (collapsed)</summary>", ""])
+        for finding in hints[:STATIC_HINT_COMMENT_CAP]:
+            location = f"{finding.get('path', '?')}:{finding.get('line', '?')}"
+            rule = finding.get("rule_id", finding.get("tool", "static analysis"))
+            lines.append(f"- `{location}` ({rule}): {finding.get('message', '')}")
+        if len(hints) > STATIC_HINT_COMMENT_CAP:
+            lines.append(f"- {len(hints) - STATIC_HINT_COMMENT_CAP} additional hint(s) omitted")
+        lines.extend(["", "</details>"])
+    skips = section.get("unexpected_tool_skips", [])
+    for skip in skips[:20]:
+        lines.append(f"- ⚠️ Partial static-analysis coverage: {skip}")
+    if len(skips) > 20:
+        lines.append(f"- {len(skips) - 20} additional coverage warning(s) omitted")
     lines.append("")
     return lines
 
@@ -208,6 +264,7 @@ def format_diff_comment(diff: dict, file_overview: str = "", change_diagram: str
         diff.get("layer_violations", {}),
         lambda f: f"`{f.get('from')}` -> `{f.get('to')}`: {f.get('reason')}",
     )
+    body += _static_analysis_section(diff)
 
     route_impact = diff.get("removed_route_callers")
     if isinstance(route_impact, dict):

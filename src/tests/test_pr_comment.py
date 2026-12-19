@@ -89,6 +89,40 @@ def test_new_layer_violation_is_bulleted():
     assert "`ui` -> `db`: UI must not import DB directly" in body
 
 
+def test_static_analysis_shows_tier_counts_and_folds_hints():
+    diff = _empty_diff()
+    diff["static_analysis"] = {
+        "new": [
+            {"confidence": "HIGH", "path": "app.py", "line": 12,
+             "rule_id": "python.sql-injection", "message": "Request data reaches SQL execution."},
+            {"hint": True, "confidence": "LOW", "path": "tests/test_app.py", "line": 4,
+             "rule_id": "python.sql-hint", "message": "Possible dynamic SQL."},
+        ],
+        "resolved": [],
+        "unexpected_tool_skips": [],
+    }
+
+    body = format_diff_comment(diff)
+
+    assert "New findings: HIGH 1 · MEDIUM 0 · INFO 1" in body
+    assert "`app.py:12`" in body
+    assert '<details><summary>1 INFO hint(s) (collapsed)</summary>' in body
+    assert "`tests/test_app.py:4`" in body
+
+
+def test_static_analysis_warns_about_partial_scanner_coverage():
+    diff = _empty_diff()
+    diff["static_analysis"] = {
+        "new": [], "resolved": [],
+        "unexpected_tool_skips": ["rule sql-injection-python timed out on api.py"],
+    }
+
+    body = format_diff_comment(diff)
+
+    assert "Partial static-analysis coverage" in body
+    assert "sql-injection-python timed out" in body
+
+
 def test_removed_route_callers_are_visible_in_pr_comment():
     diff = _empty_diff()
     diff["removed_route_callers"] = {
