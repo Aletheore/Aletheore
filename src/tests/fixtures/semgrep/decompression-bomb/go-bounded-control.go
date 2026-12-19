@@ -13,3 +13,7 @@ func unpackGzip(gzipReader io.Reader, dst io.Writer) error {
 	_, err := io.CopyN(dst, gzipReader, maxEntryBytes) // ok: unbounded-archive-extraction
 	return err
 }
+
+func readZipEntryBounded(zipReader io.Reader) ([]byte, error) {
+	return io.ReadAll(io.LimitReader(zipReader, maxEntryBytes)) // ok: unbounded-archive-extraction
+}
