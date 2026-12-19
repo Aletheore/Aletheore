@@ -1122,6 +1122,12 @@ CASES = [
     ("java-xss-taint", "xss/java-safe.java"),
     ("csharp-xss-taint", "xss/csharp.cs"),
     ("csharp-xss-taint", "xss/csharp-safe.cs"),
+    ("kotlin-xss-taint", "xss/kotlin.kt"),
+    ("kotlin-xss-taint", "xss/kotlin-safe.kt"),
+    ("rust-xss-taint", "xss/rust.rs"),
+    ("rust-xss-taint", "xss/rust-safe.rs"),
+    ("swift-xss-taint", "xss/swift.swift"),
+    ("swift-xss-taint", "xss/swift-safe.swift"),
     ("javascript-xss-taint", "xss/javascript.js"),
     ("javascript-xss-taint", "xss/javascript-safe.js"),
     ("javascript-xss-taint", "xss/typescript.ts"),
@@ -1460,6 +1466,22 @@ def test_high_traffic_taint_classes_cover_every_supported_source_language():
     }
     assert not missing, f"high-traffic taint classes lack supported-language coverage: {missing}"
 
+    # These are the supported languages with modeled web request sources and
+    # raw HTML response sinks. C/C++ remain explicit gaps until a framework or
+    # CGI response context can distinguish HTML responses from ordinary stdout.
+    xss_languages = {
+        language
+        for rule_id, rule in rules.items()
+        if rule_id.endswith("-xss-taint") and rule.get("mode") == "taint"
+        for language in rule.get("languages", [])
+    }
+    web_output_languages = supported - {"c", "cpp"}
+    assert xss_languages == web_output_languages, (
+        f"XSS taint coverage differs from modeled web-output languages: "
+        f"missing={sorted(web_output_languages - xss_languages)}, "
+        f"unexpected={sorted(xss_languages - web_output_languages)}"
+    )
+
 
 def test_security_rules_have_machine_readable_cwe_metadata():
     # This broad review hint does not map cleanly to one CWE without claiming
@@ -1558,7 +1580,7 @@ def test_every_rule_has_severity_fix_guidance_and_bug_class_reference():
         for rule_file in RULES.glob("*.yaml")
         for rule in yaml.safe_load(rule_file.read_text(encoding="utf-8")).get("rules", [])
     ]
-    assert len(rules) == 413
+    assert len(rules) == 416
     for rule in rules:
         metadata = rule.get("metadata") or {}
         assert rule.get("severity") in {"ERROR", "WARNING", "INFO"}, rule.get("id")
