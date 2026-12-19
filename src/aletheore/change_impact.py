@@ -414,7 +414,7 @@ def affected_endpoints(evidence: dict, repo: Path, seeds: Sequence[Seed], walk: 
     walk's depth). An endpoint whose handler cannot be matched to a symbol (Rails `users#show`, a lambda, an unresolved
     row) is listed as `handler_mapped: false` when it sits in an affected file, never dropped, so the reach is not
     understated. `observed_traffic` is the ingested traces' view of the endpoint, or None."""
-    endpoints = ((evidence.get("repository") or {}).get("api_endpoints") or {}).get("endpoints") or []
+    endpoints = [e for e in (((evidence.get("repository") or {}).get("api_endpoints") or {}).get("endpoints") or []) if not e.get("is_test")]
     changed = {(s.file, s.qual) for s in seeds if s.qual is not None and s.kind in _CHANGED_KINDS}
     reached = [(c["file"], c["symbol"], c["depth"]) for c in walk.get("callers", [])]
     affected_files = {s.file for s in seeds} | {file for file, _q, _d in reached}
@@ -844,7 +844,7 @@ def change_impact(evidence: dict, repo: Path, *, targets: Sequence[str] = (), ch
     if walk["depth_capped"]:
         limits.append(f"callers exist beyond depth {depth}; raise --depth to follow them")
     impact_modules = _modules(evidence)
-    unmapped = sum(1 for e in ((evidence.get("repository") or {}).get("api_endpoints") or {}).get("endpoints") or []
+    unmapped = sum(1 for e in ((evidence.get("repository") or {}).get("api_endpoints") or {}).get("endpoints") or [] if not e.get("is_test")
                    if not _handler_mapped(e) and _rails_handler_target(e, impact_modules) is None)
     if unmapped:
         limits.append(f"{unmapped} endpoints in this repository have a handler that could not be mapped to a symbol, "

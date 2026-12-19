@@ -1650,7 +1650,7 @@ def _healthcheck(repo_path: str, base_url: str, as_json: bool = False) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
-    endpoints = evidence["repository"].get("api_endpoints", {}).get("endpoints", [])
+    endpoints = [e for e in evidence["repository"].get("api_endpoints", {}).get("endpoints", []) if not e.get("is_test")]
     try:
         result = run_healthcheck(endpoints, base_url)
     except ValueError as exc:

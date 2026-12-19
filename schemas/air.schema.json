@@ -384,6 +384,9 @@
                       "null"
                     ]
                   },
+                  "field_provenance": {
+                    "type": "object"
+                  },
                   "file": {
                     "type": "string"
                   },

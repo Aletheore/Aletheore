@@ -5,6 +5,8 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 
 ## Unreleased
 
+- Improved: endpoint records now omit empty metadata and carry per-field provenance that separates source declarations from name-based auth inferences. FastAPI router dependencies, Express app/router mounts, Rails callback filters and base-controller callbacks, Laravel route-group middleware, and Spring exception-advice statuses now flow to applicable routes. Default evidence, map, query, dashboard, CLI and MCP route lists exclude test routes. Coverage and evaluation limits are documented in [Endpoint scanner coverage](docs/ENDPOINT-SCANNER-COVERAGE.md).
+
 ## 0.18.1 - 2026-12-18
 
 - Added: a static analysis rule for Go request data converted to `template.HTML`, `template.JS` or `template.HTMLAttr`, which turns off `html/template` escaping (`go-template-html-request`).

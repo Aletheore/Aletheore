@@ -43,6 +43,26 @@ def test_controller_without_a_path_is_the_root(tmp_path):
     assert _routes(tmp_path, "Root.java", code) == [("GET", "/")]
 
 
+def test_method_security_overrides_controller_security(tmp_path):
+    code = """import io.micronaut.http.annotation.*;
+import io.micronaut.security.annotation.Secured;
+import io.micronaut.security.rules.SecurityRule;
+@Controller("/users")
+@Secured(SecurityRule.IS_AUTHENTICATED)
+public class UserController {
+    @Post("/")
+    @Secured(SecurityRule.IS_ANONYMOUS)
+    public String register() { return ""; }
+    @Get("/me")
+    public String current() { return ""; }
+}
+"""
+    (tmp_path / "UserController.java").write_text(code)
+    routes = {e["method"]: e for e in map_api_endpoints(tmp_path)["endpoints"] if e["framework"] == "micronaut"}
+    assert routes["POST"]["auth"]["required"] is False
+    assert routes["GET"]["auth"]["required"] is True
+
+
 def test_files_without_micronaut_are_ignored(tmp_path):
     code = '@Controller("/x")\npublic class A {\n    @Get("/y")\n    public String g() { return ""; }\n}\n'
     assert _routes(tmp_path, "A.java", code) == []

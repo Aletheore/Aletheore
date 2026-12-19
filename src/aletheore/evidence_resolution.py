@@ -122,7 +122,7 @@ def _normal_path(path: str | None) -> str:
 
 
 def resolve_endpoint(evidence: dict, method: str, path: str) -> dict:
-    endpoints = evidence.get("repository", {}).get("api_endpoints", {}).get("endpoints", [])
+    endpoints = [e for e in evidence.get("repository", {}).get("api_endpoints", {}).get("endpoints", []) if not e.get("is_test")]
     wanted_method = _normal_method(method)
     wanted_path = _normal_path(path)
     for index, endpoint in enumerate(endpoints):

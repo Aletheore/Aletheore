@@ -228,6 +228,8 @@ def build_map(evidence: dict, *, max_nodes: int = 20, include_tests: bool = Fals
             dead[node_of(entry["path"])] += 1
     endpoints: Counter = Counter()
     for endpoint in (repository.get("api_endpoints") or {}).get("endpoints") or []:
+        if endpoint.get("is_test"):
+            continue
         if endpoint.get("file") in modules:
             endpoints[node_of(endpoint["file"])] += 1
 
