@@ -23,7 +23,7 @@ from aletheore.scanner.detect import IGNORED_DIRS, _nested_git_roots, git_visibl
 MANIFEST_FILENAMES = frozenset(
     {
         "package.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock",
-        "requirements.txt", "pyproject.toml", "poetry.lock", "uv.lock", "Pipfile.lock",
+        "requirements.txt", "pyproject.toml", "poetry.lock", "uv.lock", "Pipfile", "Pipfile.lock",
         "go.mod",
         "Cargo.toml", "Cargo.lock",
         "pom.xml",
@@ -31,10 +31,10 @@ MANIFEST_FILENAMES = frozenset(
         "composer.json", "composer.lock",
         "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts",
         "gradle.lockfile",
-        "Package.resolved",
-        "pubspec.lock",
+        "Package.swift", "Package.resolved",
+        "pubspec.yaml", "pubspec.lock",
         "Directory.Packages.props", "packages.lock.json",
-        "mix.lock",
+        "mix.exs", "mix.lock", "Podfile",
     }
 )
 MANIFEST_SUFFIXES = (".csproj", ".gemspec")

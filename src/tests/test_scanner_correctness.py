@@ -296,6 +296,32 @@ def test_manifest_discovery_finds_nested_and_skips_dependency_dirs(tmp_path):
     assert found["truncated"] is False
 
 
+def test_manifest_discovery_includes_lockfile_ecosystem_project_manifests(tmp_path):
+    from aletheore.manifests import clear_manifest_cache
+
+    _write(
+        tmp_path,
+        {
+            "Package.swift": "let package = Package()\n",
+            "Pipfile": "[packages]\nrequests = '*'\n",
+            "pubspec.yaml": "name: sample\n",
+            "mix.exs": "defmodule Sample.MixProject do\nend\n",
+            "Podfile": "target 'App' do\nend\n",
+        },
+    )
+    clear_manifest_cache()
+
+    found = discover_manifests(tmp_path)
+
+    assert set(found["files"]["."]) == {
+        "Package.swift",
+        "Pipfile",
+        "pubspec.yaml",
+        "mix.exs",
+        "Podfile",
+    }
+
+
 def test_manifest_discovery_is_capped_with_a_flag(tmp_path):
     from aletheore import manifests
 
