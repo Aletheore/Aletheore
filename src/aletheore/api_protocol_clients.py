@@ -810,7 +810,7 @@ def map_graphql_clients(repo: Path, endpoints: dict, ignored_paths=None) -> dict
                     links.append({"call_file": rel, "call_line": line + line_offset,
                                   "operation": operation, "field": field,
                                   "contract_file": endpoint["file"], "contract_line": endpoint["line"],
-                                  "contract_handler": endpoint.get("handler"),
+                                  "contract_handler": endpoint.get("operationId") or endpoint.get("handler"),
                                   "evidence_type": "contract-candidate", "source": source_kind,
                                   "confidence": "matched" if len(targets) == 1 else "inferred",
                                   "ambiguous": len(targets) > 1,
