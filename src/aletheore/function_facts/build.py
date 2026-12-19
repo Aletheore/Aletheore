@@ -3,7 +3,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .engine import extract_file
+from dataclasses import replace
+
+from .datamodel import extract_types
+from .engine import extract_file, parse
 from .model import FileFacts
 from .spec import _REGISTRY, spec_for
 
@@ -36,7 +39,8 @@ def extract_repo(repo: Path, only: set[str] | None = None) -> list[FileFacts]:
             source = path.read_bytes()
             if _skip(source):
                 continue
-            out.append(extract_file(rel, source, spec))
+            root = parse(rel, source, spec)
+            out.append(replace(extract_file(rel, source, spec, root), types=tuple(extract_types(rel, source, spec, root))))
         except Exception:  # noqa: BLE001 - a file the grammar chokes on must not stop the scan
             continue
     return out

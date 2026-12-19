@@ -3,6 +3,9 @@
 A card says what it leaves out: capped lists end with a count, and calls that could not be resolved are named."""
 from __future__ import annotations
 
+import json
+import re
+
 from .model import FunctionFacts
 
 
@@ -83,6 +86,17 @@ def render_pack(question: str, repo, budget_tokens: int = 5000) -> str:
         used += len(block) + 1
         return True
 
+    wants_tables = bool(re.search(r"\b(tables?|migrations?|schema|columns?|foreign keys?|primary keys?|triggers?|constraints?|database)\b", question, re.I))
+    if kind == "data" or wants_tables:
+        card = schema_card(question, repo, min(2400, max(budget - used - 1, 0)))
+        if card:
+            add(card)
+    if kind != "navigation":
+        # a data question gets its best types whatever they score; any other question only the strong matches
+        for t in retrieve.rank_types(question, repo, k=4 if kind == "data" else 2, min_score=0.0 if kind == "data" else 4.0):
+            if not add(render_type(t, min(1800, max(budget - used - 1, 0)))):
+                break
+            shown += 1
     if kind == "navigation":
         for cand in found:
             if not add(_one_line(cand.function)):
@@ -115,3 +129,64 @@ def render_pack(question: str, repo, budget_tokens: int = 5000) -> str:
         lines.append(f"…({len(found) - shown} more matching functions not shown)")
     lines.append("Not checked: runtime values, dynamic dispatch, and any code the scan did not index.")
     return "\n".join(lines)
+
+
+def render_type(t, budget_chars: int = 1800) -> str:
+    head = f"{t.name}  ({t.file}:{t.start_line}-{t.end_line}, {t.kind}" + (f", extends {', '.join(t.bases)}" if t.bases else "") + ")"
+    lines = [head] + [f"  {a}" for a in t.annotations]
+    for f in t.fields:
+        bits = [f"{f.name}" + (f": {f.type_text}" if f.type_text else "")]
+        if f.default is not None:
+            bits.append(f"= {f.default}")
+        if f.constraints and not (len(f.constraints) == 1 and f.constraints[0] == f.default):
+            bits.append("[" + ", ".join(f.constraints) + "]")
+        lines.append("  " + " ".join(bits))
+    if t.truncated:
+        lines.append(f"  …({t.truncated} more fields not shown)")
+    if t.relations:
+        lines.append("  relations: " + "; ".join(t.relations))
+    text = "\n".join(lines)
+    return text if len(text) <= budget_chars else text[: budget_chars - 45].rsplit("\n", 1)[0] + "\n  …(card cut to fit the size budget)"
+
+
+def schema_card(question: str, repo, budget_chars: int = 2400) -> str | None:
+    """Database tables from the scan's schema evidence (migrations, schema files), or None when there are none."""
+    from aletheore.code_graph.store import CodeGraphUnavailable, SQLiteCodeGraphStore, default_code_graph_path
+
+    from . import retrieve
+
+    try:
+        store = SQLiteCodeGraphStore(default_code_graph_path(repo), read_only=True)
+    except CodeGraphUnavailable:
+        return None
+    try:
+        with store.snapshot():
+            schema = (store.facts_sections().get("repository.database") or {}).get("schema") or {}
+    except Exception:  # noqa: BLE001 - the card is an extra
+        return None
+    finally:
+        store.close()
+    tables = schema.get("tables") or []
+    if not tables:
+        return None
+    q = set(retrieve.tokens(question))
+    ranked = sorted(tables, key=lambda t: (-len(q & set(retrieve.tokens(t["name"] + " " + " ".join(c["name"] for c in t["columns"])))), t["name"]))
+    lines = [f"DATABASE TABLES (from {', '.join(schema.get('sources') or [])[:160] or 'migrations'})"]
+    for t in ranked:
+        cols = []
+        for c in t["columns"]:
+            bits = [f"{c['name']} {c['type']}"]
+            if c.get("primary_key"):
+                bits.append("PK")
+            if c.get("unique"):
+                bits.append("UNIQUE")
+            if c.get("nullable") is False and not c.get("primary_key"):
+                bits.append("NOT NULL")
+            if c.get("default") is not None:
+                bits.append(f"DEFAULT {c['default']}")
+            cols.append(" ".join(bits))
+        lines.append(f"  {t['name']} ({t.get('file')}:{t.get('line')}): " + ", ".join(cols) + ("; checks: " + "; ".join(map(str, t["checks"])) if t.get("checks") else ""))
+    for rel in (schema.get("relations") or [])[:20]:
+        lines.append("  relation: " + (json.dumps(rel, separators=(",", ":")) if not isinstance(rel, str) else rel))
+    text = "\n".join(lines)
+    return text if len(text) <= budget_chars else text[: budget_chars - 40].rsplit("\n", 1)[0] + "\n  …(tables cut to fit the size budget)"

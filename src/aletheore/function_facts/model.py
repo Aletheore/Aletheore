@@ -66,11 +66,35 @@ class FunctionFacts:
 
 
 @dataclass(frozen=True)
+class FieldFacts:
+    name: str
+    type_text: str = ""
+    constraints: tuple[str, ...] = ()     # annotations, attributes, struct tags, `Field(...)` and modifiers such as `static final`
+    default: str | None = None
+    line: int = 0
+
+
+@dataclass(frozen=True)
+class TypeFacts:
+    file: str
+    name: str
+    kind: str                              # class, interface, struct, enum, record, type
+    start_line: int
+    fields: tuple[FieldFacts, ...] = ()
+    bases: tuple[str, ...] = ()
+    relations: tuple[str, ...] = ()        # `author: User (ManyToOne)`: fields that point at another type
+    annotations: tuple[str, ...] = ()      # on the type itself: `@Entity`, `#[derive(...)]`, `@dataclass`
+    end_line: int = 0
+    truncated: int = 0                     # fields dropped by the per-type cap
+
+
+@dataclass(frozen=True)
 class FileFacts:
     file: str
     language: str
     functions: tuple[FunctionFacts, ...]
     partial: bool = False
+    types: tuple[TypeFacts, ...] = ()
 
 
 def file_to_dict(f: FileFacts) -> dict:
@@ -87,4 +111,12 @@ def file_from_dict(d: dict) -> FileFacts:
             returns=tuple(Ret(**r) for r in fd["returns"]), raises=tuple(Raise(**r) for r in fd["raises"]),
             fields=tuple(FieldAccess(**a) for a in fd["fields"]), flags=tuple(fd["flags"]), omitted=tuple((k, n) for k, n in fd.get("omitted", ())),
         ))
-    return FileFacts(d["file"], d["language"], tuple(fns), bool(d["partial"]))
+    types = tuple(
+        TypeFacts(
+            file=t["file"], name=t["name"], kind=t["kind"], start_line=t["start_line"],
+            fields=tuple(FieldFacts(name=f["name"], type_text=f["type_text"], constraints=tuple(f["constraints"]), default=f["default"], line=f["line"]) for f in t["fields"]),
+            bases=tuple(t["bases"]), relations=tuple(t["relations"]), annotations=tuple(t["annotations"]), end_line=t["end_line"], truncated=t["truncated"],
+        )
+        for t in d.get("types", ())
+    )
+    return FileFacts(d["file"], d["language"], tuple(fns), bool(d["partial"]), types)

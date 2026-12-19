@@ -5,12 +5,13 @@ from __future__ import annotations
 
 import hashlib
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from . import constants, resolve, store
 from .build import MAX_FILE_BYTES, _skip
-from .engine import extract_file
+from .datamodel import extract_types
+from .engine import extract_file, parse
 from .model import FileFacts
 from .spec import _REGISTRY, spec_for
 
@@ -62,13 +63,16 @@ def _refresh(repo: Path, graph) -> ScanStats:
             stats.reused += 1
             continue
         try:
-            files.append(extract_file(rel, source, spec))
+            root = parse(rel, source, spec)
+            facts = extract_file(rel, source, spec, root)
+            files.append(replace(facts, types=tuple(extract_types(rel, source, spec, root))))
             stats.parsed += 1
         except Exception:  # noqa: BLE001 - one file or language failing must not block the rest
             stats.failed += 1
             failed_langs.add(spec.name)
     files = resolve.attach_callees(files, graph)
-    files = constants.apply_to_facts(files, constants.build_constant_table(repo, files))
+    table = constants.build_constant_table(repo, files)
+    files = constants.attach_constant_cards(constants.apply_to_facts(files, table), table)
     store.save(repo, files, shas)
     stats.functions = sum(len(f.functions) for f in files)
     stats.failed_languages = tuple(sorted(failed_langs))

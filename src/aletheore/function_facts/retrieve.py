@@ -16,7 +16,7 @@ _RULES: tuple[tuple[str, re.Pattern], ...] = (
     ("cross", re.compile(r"\b(front[- ]?end|client (?:call|send|request)|web (?:app|client)|react app|calls? the backend|backend (?:handler|route)|which service|service endpoint|consumer|consumes)\b", re.I)),
     ("impact", re.compile(r"\b(who|what|which \w+) calls\b|\bcallers? of\b|\bwould break\b|\bwhat breaks\b|\bdepends? on\b|\bdepend on\b|\bis affected\b|\bimpact\b|\bused by\b|\bwho uses\b|\bblast radius\b", re.I)),
     ("route", re.compile(r"\b(endpoints?|routes?|http method|url|handler (?:for|serves)|serves? (?:get|post|put|patch|delete)|(?:get|post|put|patch|delete)\s+/\S*|authenticat\w+|middleware)\b", re.I)),
-    ("data", re.compile(r"\b(fields?|columns?|schema|tables?|model|entity|entities|json keys?|keys are in|response (?:shape|json|body)|stored|required in|database)\b", re.I)),
+    ("data", re.compile(r"\b(fields?|columns?|schema|tables?|model|entity|entities|json keys?|keys are in|response (?:shape|json|body)|stored|required in|database|settings?|configuration|config|environment variables?|defaults?|migrations?|constraints?)\b", re.I)),
     ("navigation", re.compile(r"\b(where (?:is|are|does|do)|which file|defined|located|find the (?:code|function|class)|locate|what file)\b", re.I)),
 )
 
@@ -159,3 +159,43 @@ def callers_of(fn: FunctionFacts, repo: Path) -> list[tuple[FunctionFacts, int]]
                 out.append((other, c.line))
                 break
     return sorted(out, key=lambda t: (t[0].file, t[0].start_line))
+
+
+_TYPE_CACHE: dict[tuple[str, float], list] = {}
+
+
+def load_types(repo: Path) -> list:
+    from aletheore.code_graph.store import default_code_graph_path
+
+    db = default_code_graph_path(repo)
+    try:
+        key = (str(db), db.stat().st_mtime)
+    except OSError:
+        return []
+    if key not in _TYPE_CACHE:
+        _TYPE_CACHE.clear()
+        _TYPE_CACHE[key] = [t for f in store.load(repo) for t in f.types]
+    return _TYPE_CACHE[key]
+
+
+def rank_types(question: str, repo: Path, k: int = 4, min_score: float = 0.0) -> list:
+    """Types (classes, structs, interfaces, enums) whose name, file or field names match the question."""
+    types = load_types(repo)
+    q_tokens = set(tokens(question))
+    words = set(re.findall(r"[A-Za-z_]\w*", question))
+    if not types or not (q_tokens or words):
+        return []
+    scored = []
+    for t in types:
+        fields = [(3.0, set(tokens(t.name))), (1.5, set(tokens(t.file))), (1.5, set(tokens(" ".join(f.name for f in t.fields)))),
+                  (1.0, set(tokens(" ".join(t.bases)))), (0.7, set(tokens(" ".join(f.type_text for f in t.fields)))),
+                  (0.5, set(tokens(" ".join((f.default or "") for f in t.fields))))]
+        score = sum(w * 1.0 for w, toks in fields for _ in q_tokens & toks)
+        if t.name.split(".")[-1] in words:
+            score += 6.0
+        if _is_test_path(t.file) and not re.search(r"\btests?\b|\bspec\b", question, re.I):
+            score *= 0.35
+        if score > 0:
+            scored.append((score, t))
+    scored.sort(key=lambda x: (-x[0], x[1].file, x[1].start_line))
+    return [t for score, t in scored[:k] if score >= min_score]

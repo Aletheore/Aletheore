@@ -220,8 +220,14 @@ def _inner_of_longer_field(node: Node, spec: LanguageSpec) -> bool:
     return parent is not None and parent.type in spec.field_nodes and _receiver(parent) == node and not _is_callee(parent, spec)
 
 
-def extract_file(path: str, source: bytes, spec: LanguageSpec) -> FileFacts:
-    root = _parser(spec.language_for(path)).parse(source).root_node
+def parse(path: str, source: bytes, spec: LanguageSpec) -> Node:
+    return _parser(spec.language_for(path)).parse(source).root_node
+
+
+def extract_file(path: str, source: bytes, spec: LanguageSpec, root: Node | None = None) -> FileFacts:
+    """Facts for every function in the file. Pass `root` (from `parse`) to share one parse with other extractors."""
+    if root is None:
+        root = parse(path, source, spec)
     done: list[_Collector] = []
     # (node, class names, collector)
     stack: list[tuple[Node, tuple[str, ...], _Collector | None]] = [(root, (), None)]

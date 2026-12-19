@@ -41,6 +41,7 @@ class ConstantTable:
     by_file: dict[str, dict[str, str]] = field(default_factory=dict)             # file -> bare name -> raw value
     by_class: dict[str, dict[str, tuple[str, str]]] = field(default_factory=dict)  # class -> name -> (file, raw)
     names: dict[str, list[tuple[str, str]]] = field(default_factory=dict)        # bare name -> [(file, raw)] across the repo
+    lines: dict[tuple[str, str], int] = field(default_factory=dict)              # (file, bare module-level name) -> 1-based line
 
 
 def build_constant_table(repo: Path, files: list[FileFacts]) -> ConstantTable:
@@ -69,13 +70,13 @@ def _scan(rel: str, text: str, table: ConstantTable) -> None:
     classes: list[tuple[int, str]] = []
     in_def: int | None = None
     pythonic = rel.endswith((".py", ".pyi", ".rb"))
-    for raw_line in text.splitlines():
+    for number, raw_line in enumerate(text.splitlines(), start=1):
         line = raw_line.rstrip()
         if not line.strip() or line.lstrip().startswith(("//", "#!", "*", "/*")):
             continue
         d = _DEFINE.match(line)
         if d:
-            _add(table, rel, None, d.group(1), d.group(2))
+            _add(table, rel, None, d.group(1), d.group(2), number)
             continue
         indent = len(line) - len(line.lstrip())
         if line.lstrip().startswith("#") and pythonic:
@@ -97,14 +98,16 @@ def _scan(rel: str, text: str, table: ConstantTable) -> None:
             continue
         pre = m.group("pre")
         if indent == 0:
-            _add(table, rel, None, m.group("name"), m.group("val"))
+            _add(table, rel, None, m.group("name"), m.group("val"), number)
         elif classes and (pythonic or _CONSTISH.search(pre)):
             _add(table, rel, classes[-1][1], m.group("name"), m.group("val"))
 
 
-def _add(table: ConstantTable, rel: str, cls: str | None, name: str, raw: str) -> None:
+def _add(table: ConstantTable, rel: str, cls: str | None, name: str, raw: str, line: int = 0) -> None:
     raw = raw.strip().rstrip(";").strip()
     if cls is None:
+        if name not in table.by_file.get(rel, {}):
+            table.lines[(rel, name)] = line
         table.by_file.setdefault(rel, {}).setdefault(name, raw)
     else:
         table.by_class.setdefault(cls, {}).setdefault(name, (rel, raw))
@@ -232,4 +235,21 @@ def apply_to_facts(files: list[FileFacts], table: ConstantTable) -> list[FileFac
                 raises=tuple(replace(r, status=code(r.status, fn.file), message=message(r.message, fn.file)) for r in fn.raises),
             ))
         out.append(replace(f, functions=tuple(fns)))
+    return out
+
+
+def attach_constant_cards(files: list[FileFacts], table: ConstantTable, min_constants: int = 2, cap: int = 40) -> list[FileFacts]:
+    """Add a `constants` type to each file that holds module-level literal constants (error strings, settings, limits), so
+    a question about them finds the values. Only literals count: `app = FastAPI()` is not a constant."""
+    from .model import FieldFacts, TypeFacts
+
+    out: list[FileFacts] = []
+    for f in files:
+        consts = [(n, lit, table.lines.get((f.file, n), 0)) for n, raw in table.by_file.get(f.file, {}).items() if (lit := _literal(raw)) is not None]
+        if len(consts) >= min_constants and not any(t.kind == "constants" for t in f.types):
+            consts.sort(key=lambda c: c[2])
+            fields = tuple(FieldFacts(n, "", (), repr(v) if not v.lstrip("-").isdigit() and v not in ("true", "false") else v, ln) for n, v, ln in consts[:cap])
+            card = TypeFacts(f.file, Path(f.file).name, "constants", consts[0][2], fields, end_line=consts[-1][2], truncated=max(0, len(consts) - cap))
+            f = replace(f, types=(*f.types, card))
+        out.append(f)
     return out

@@ -36,7 +36,7 @@ def test_second_scan_reuses_unchanged_file_facts(tmp_path: Path, monkeypatch):
     scan.refresh(repo, build_call_graph(repo))
     parsed: list[str] = []
     real = engine.extract_file
-    monkeypatch.setattr(scan, "extract_file", lambda path, src, spec: parsed.append(path) or real(path, src, spec))
+    monkeypatch.setattr(scan, "extract_file", lambda path, src, spec, root=None: parsed.append(path) or real(path, src, spec, root))
     (repo / "svc" / "a.py").write_text(FILES["svc/a.py"] + "\ndef extra():\n    return 1\n")
     stats = scan.refresh(repo, build_call_graph(repo))
     assert parsed == ["svc/a.py"] and (stats.parsed, stats.reused) == (1, 4)
@@ -47,10 +47,10 @@ def test_one_language_failure_does_not_block_others(tmp_path: Path, monkeypatch)
     repo = _repo(tmp_path)
     real = engine.extract_file
 
-    def flaky(path, src, spec):
+    def flaky(path, src, spec, root=None):
         if path.endswith(".go"):
             raise RuntimeError("grammar blew up")
-        return real(path, src, spec)
+        return real(path, src, spec, root)
 
     monkeypatch.setattr(scan, "extract_file", flaky)
     stats = scan.refresh(repo, build_call_graph(repo))
