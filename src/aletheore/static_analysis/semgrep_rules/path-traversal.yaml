@@ -438,6 +438,12 @@ rules:
               snprintf($PATH, ..., ..., $VALUE);
               ...
               fopen($PATH, ...);
+      - pattern-not-inside: |
+          argv[$INDEX][0] = '\0';
+          ...
+          snprintf($PATH, ..., ..., argv[$INDEX]);
+          ...
+          fopen($PATH, ...);
 
   - id: path-traversal-cpp-format-buffer-hint
     languages: [cpp]
@@ -500,6 +506,24 @@ rules:
               snprintf($PATH, ..., ..., $VALUE);
               ...
               fopen($PATH, ...);
+      - pattern-not-inside: |
+          argv[$INDEX][0] = '\0';
+          ...
+          snprintf($PATH, ..., ..., argv[$INDEX]);
+          ...
+          std::ifstream($PATH, ...);
+      - pattern-not-inside: |
+          argv[$INDEX][0] = '\0';
+          ...
+          snprintf($PATH, ..., ..., argv[$INDEX]);
+          ...
+          std::ofstream($PATH, ...);
+      - pattern-not-inside: |
+          argv[$INDEX][0] = '\0';
+          ...
+          snprintf($PATH, ..., ..., argv[$INDEX]);
+          ...
+          fopen($PATH, ...);
 
   - id: path-traversal-csharp-hint
     languages: [csharp]

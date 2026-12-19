@@ -14,6 +14,12 @@ char aliased_path[256];
 snprintf(aliased_path, sizeof(aliased_path), "/srv/data/%s", user_path);
 std::ifstream(aliased_path);
 
+char cleared_path[256];
+argv[1][0] = '\0';
+// ok: path-traversal-cpp-format-buffer-hint
+snprintf(cleared_path, sizeof(cleared_path), "/srv/data/%s", argv[1]);
+std::ifstream(cleared_path);
+
 char fixed_path[256];
 // ok: path-traversal-cpp-format-buffer-hint
 snprintf(fixed_path, sizeof(fixed_path), "/srv/data/report.txt");

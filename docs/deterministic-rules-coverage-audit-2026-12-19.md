@@ -854,6 +854,31 @@ The work was pushed in commits `fc12ab52` and `450371f0`. The 250-case CASTLE
 scan that surfaced the gap had already informed development and is not held-out
 precision evidence; one C input also produced a partial-parse warning.
 
+### CASTLE C path-profile follow-up
+
+A focused Semgrep 1.177.0 scan of the 250-file CASTLE C set initially produced
+five formatted-path hints. Three matched vulnerable-labeled cases
+(`CASTLE-22-1`, `-2`, and `-3`); the other two were `CASTLE-22-7` and `-10`.
+Case `-10` clears `argv[1][0]` before formatting it, so the new C/C++ rules
+now exclude that exact same-function zeroing flow. A positive/safe fixture
+checks that this cleared input stays quiet; the full deterministic fixture
+suite passed **13 tests**.
+
+Manual source review of the remaining safe-labeled `CASTLE-22-7` case found
+that its `realpath` validation compares only the canonical path prefix against
+`/var/www/html`, without requiring a path-separator boundary. An input such as
+`../html2/file` canonicalizes to `/var/www/html2/file` and passes that prefix
+comparison, so the finding remains. This is a disagreement with the dataset
+label, not evidence for suppressing the hint. The focused profile now scans
+250 files with four findings, zero Semgrep errors, and approximately 100%
+parsed lines. Data SHA-256 is
+`e58027908c8441f83fb752eb2c2bead02ecca31accacd192eb2e2576061d7a58`; rule
+SHA-256 is `cb031d4aa97ca7d60891661138d8f6cf89d200e23f4266ed1fc1fcb057c2d802`;
+scan JSON SHA-256 is
+`3835940a2d5e6d3d79a1bfc3c3f98d62624a45d80336a6111d334977f719899c`.
+This development corpus has informed rule changes and is not held-out precision
+evidence.
+
 ### Bounded chained lock-order helper summaries
 
 The lock-order scanner already instantiated direct local and unambiguous
