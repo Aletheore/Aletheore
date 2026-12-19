@@ -7981,7 +7981,7 @@ def map_http_clients_multi_repo(repo_paths, ignored_paths=None):
     from aletheore.endpoints import map_api_endpoints
 
     roots = [Path(repo_paths)] if isinstance(repo_paths, (str, Path)) else [Path(path) for path in repo_paths]
-    endpoints, calls, websocket_calls, repositories = [], [], [], []
+    endpoints, calls, websocket_calls, repositories, coverage = [], [], [], [], []
     used_labels = set()
     for root in roots:
         base = root.name or 'repository'
@@ -7993,17 +7993,34 @@ def map_http_clients_multi_repo(repo_paths, ignored_paths=None):
         client_result = map_http_clients(root, endpoint_result, ignored_paths)
         repositories.append({'name': label, 'endpoints': len(endpoint_result.get('endpoints', [])),
                              'calls': len(client_result.get('calls', []))})
+        coverage.append({
+            'repository': label,
+            'http': client_result.get('coverage'),
+            'routes_truncated': endpoint_result.get('truncated', False),
+            'unresolved_routes': sum(bool(endpoint.get('unresolved')) for endpoint in endpoint_result.get('endpoints', [])),
+            'unresolved_route_includes': len(endpoint_result.get('unresolved_includes') or []),
+        })
         endpoints.extend({**endpoint, 'repository': label} for endpoint in endpoint_result.get('endpoints', []))
         calls.extend({**call, 'repository': label} for call in client_result.get('calls', []))
         websocket_calls.extend({**call, 'repository': label} for call in client_result.get('websocket_calls', []))
     aggregate_endpoints = {'checked': True, 'endpoints': endpoints}
     calls.sort(key=lambda c: (c.get('repository', ''), c['file'], c['line'], c.get('column') or 0, c['method'], c['path']))
     websocket_calls.sort(key=lambda c: (c.get('repository', ''), c['file'], c['line'], c.get('column') or 0, c['path']))
+    http_links = match_http_calls(calls, aggregate_endpoints)
+    websocket_links = match_websocket_calls(websocket_calls, aggregate_endpoints)
+    cross_http, local_http = [], []
+    for link in http_links:
+        target = cross_http if link.get('call_repository') != link.get('endpoint_repository') else local_http
+        target.append(link)
+    cross_websocket, local_websocket = [], []
+    for link in websocket_links:
+        target = cross_websocket if link.get('call_repository') != link.get('endpoint_repository') else local_websocket
+        target.append(link)
     return {
-        'checked': True, 'repositories': repositories, 'routes_checked': True,
-        'calls': calls, 'matches': match_http_calls(calls, aggregate_endpoints),
+        'checked': True, 'repositories': repositories, 'coverage': coverage, 'routes_checked': True,
+        'calls': calls, 'matches': cross_http, 'local_matches': local_http,
         'websocket_calls': websocket_calls,
-        'websocket_matches': match_websocket_calls(websocket_calls, aggregate_endpoints),
+        'websocket_matches': cross_websocket, 'local_websocket_matches': local_websocket,
     }
 
 
