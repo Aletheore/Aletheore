@@ -311,6 +311,30 @@ def _relative_path(raw_path: str, repo_path: Path) -> str:
         return raw_path
 
 
+_TEST_DIRECTORY_NAMES = frozenset({"test", "tests", "__test__", "__tests__", "spec", "specs"})
+_TEST_FILE_PATTERNS = (
+    re.compile(r"(?:^|[._-])tests?(?:[._-]|$)", re.IGNORECASE),
+    re.compile(r"(?:^|[._-])specs?(?:[._-]|$)", re.IGNORECASE),
+)
+_CAMEL_TEST_SUFFIXES = re.compile(r"(?:Test|Tests|Spec|Specs)$")
+_CAMEL_TEST_PREFIXES = re.compile(r"^(?:Test|Spec)[A-Z_]")
+
+
+def _is_test_source(path: str) -> bool:
+    """Recognize conventional test paths without matching words like `contest`."""
+    normalized = path.replace("\\", "/")
+    parts = [part.lower() for part in normalized.split("/") if part]
+    if any(part in _TEST_DIRECTORY_NAMES for part in parts[:-1]):
+        return True
+    original_filename = normalized.split("/")[-1] if normalized else ""
+    stem = Path(original_filename).stem
+    return (
+        any(pattern.search(stem) for pattern in _TEST_FILE_PATTERNS)
+        or bool(_CAMEL_TEST_SUFFIXES.search(stem))
+        or bool(_CAMEL_TEST_PREFIXES.search(stem))
+    )
+
+
 def _normalize_cwe(value: object) -> list[str]:
     """Extract canonical CWE identifiers from Semgrep's scalar or list metadata."""
     values = value if isinstance(value, list) else [value]
@@ -567,12 +591,13 @@ def check_semgrep(repo_path: Path, timeout: int | None = None) -> dict:
         metadata = extra.get("metadata") or {}
         category = metadata.get("category", "")
         normalized_rule_id = _clean_rule_id(item.get("check_id", ""), custom_rule_ids)
+        relative_path = _relative_path(item.get("path", ""), repo_path)
         finding = {
             "tool": "semgrep",
             "rule_id": normalized_rule_id,
             "severity": _SEVERITY_MAP.get(severity, "minor"),
             "type": _CATEGORY_TYPE_MAP.get(category, "bug"),
-            "path": _relative_path(item.get("path", ""), repo_path),
+            "path": relative_path,
             "line": (item.get("start") or {}).get("line", 0),
             "message": (extra.get("message") or "").strip(),
         }
@@ -619,6 +644,12 @@ def check_semgrep(repo_path: Path, timeout: int | None = None) -> dict:
             finding["confidence"] = confidence.strip().upper()
         if (metadata.get("hint") is True or not precision_validated
                 or finding.get("confidence") == "LOW"):
+            finding["hint"] = True
+        if _is_test_source(relative_path):
+            # Test code is useful context, but a hit there does not establish
+            # that production callers can reach the same operation. Keep the
+            # evidence visible while collapsing it with other review hints.
+            finding["test_code"] = True
             finding["hint"] = True
         findings.append(finding)
 

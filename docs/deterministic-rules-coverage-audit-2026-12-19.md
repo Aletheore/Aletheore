@@ -352,3 +352,15 @@ request sink: tainted request values must reach `Client.Do`. C# `new Uri(...)`
 is likewise no longer a sink; actual `HttpClient` calls remain covered. The
 fixtures exercise each distinction, including request values stored in a Go
 request variable. Full deterministic Semgrep fixture/catalog suite: 10 passed.
+
+### Test-code hint down-ranking
+
+Semgrep findings in conventional `test`, `tests`, `__tests__`, `spec`, or
+`specs` directories, and filenames using delimited or CamelCase `test`/`spec`
+markers, are retained with `test_code: true` and `hint: true`; report surfaces
+therefore keep them visible in the collapsed hint section. A negative naming
+control prevents `contest_routes.py` from being classified as a test. Focused
+Semgrep scanner tests: 27 passed; AIR schema tests: 14 passed; Ruff clean.
+This is a conservative test-context signal, not proof that a production route
+can or cannot reach a finding. General route-to-sink call-graph reachability
+remains open because the existing graph is import-oriented.

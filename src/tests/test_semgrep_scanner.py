@@ -185,6 +185,38 @@ def test_check_semgrep_preserves_rule_confidence_and_reports_partial_skips(tmp_p
     assert "PartialParsing" in result["tools_skipped"][1]
 
 
+def test_findings_in_conventional_test_sources_are_retained_as_collapsed_hints(tmp_path):
+    from aletheore.static_analysis.semgrep_scanner import _is_test_source
+
+    assert _is_test_source("src/test/java/AccountTest.java")
+    assert _is_test_source("src/test/routes.test.ts")
+    assert not _is_test_source("src/contest_routes.py")
+    payload = {"results": [
+        {
+            "check_id": "registry.security.example-rule",
+            "path": str(tmp_path / "tests" / "test_routes.py"),
+            "start": {"line": 12},
+            "extra": {"severity": "ERROR", "message": "Dangerous API", "metadata": {"category": "security"}},
+        },
+        {
+            "check_id": "registry.security.example-rule",
+            "path": str(tmp_path / "src" / "contest_routes.py"),
+            "start": {"line": 12},
+            "extra": {"severity": "ERROR", "message": "Dangerous API", "metadata": {"category": "security"}},
+        },
+    ]}
+    with patch("aletheore.static_analysis.semgrep_scanner.shutil.which", return_value="/usr/bin/semgrep"), \
+         patch("aletheore.static_analysis.semgrep_scanner.subprocess.run",
+               return_value=_mock_run(1, stdout=json.dumps(payload))):
+        findings = check_semgrep(tmp_path)["findings"]
+
+    assert findings[0]["path"] == "tests/test_routes.py"
+    assert findings[0]["test_code"] is True
+    assert findings[0]["hint"] is True
+    assert "test_code" not in findings[1]
+    assert "hint" not in findings[1]
+
+
 def test_check_semgrep_reports_fixpoint_timeouts_and_marks_the_file_incomplete(tmp_path):
     source = tmp_path / "pkg" / "view.py"
     payload = {
