@@ -937,6 +937,51 @@ def _symbol(node, source):
     return None
 
 
+def _attach_missing_call_symbols(repo_path, calls, source_files):
+    """Recover enclosing symbols for adapters that only emit source coordinates."""
+    by_file = defaultdict(list)
+    for call in calls:
+        if not call.get('symbol'):
+            by_file[call.get('file', '')].append(call)
+    call_types = {'call', 'call_expression', 'invocation_expression', 'scoped_call_expression',
+                  'member_call_expression', 'method_invocation'}
+    paths = {path.relative_to(repo_path).as_posix(): path for path in source_files}
+    for rel, missing in by_file.items():
+        path = paths.get(rel)
+        language = _LANGUAGES.get(path.suffix.lower()) if path is not None else None
+        if language is None:
+            continue
+        try:
+            source = read_bytes_or_none(path)
+            if source is None or len(source) > _MAX_BYTES:
+                continue
+            root = Parser(language[1]).parse(source).root_node
+        except (OSError, ValueError, RecursionError):
+            continue
+        candidates = []
+        pending = [root]
+        while pending:
+            node = pending.pop()
+            pending.extend(reversed(node.named_children))
+            if node.type not in call_types:
+                continue
+            symbol = _symbol(node, source)
+            if symbol:
+                candidates.append((node.start_point.row + 1, node.start_point.column + 1, symbol))
+        by_line = defaultdict(list)
+        for line, column, symbol in candidates:
+            by_line[line].append((column, symbol))
+        for call in missing:
+            nearby = by_line.get(call.get('line'), [])
+            if not nearby:
+                continue
+            column = call.get('column') or 1
+            distance = min(abs(candidate_column - column) for candidate_column, _symbol_name in nearby)
+            best = {name for candidate_column, name in nearby if abs(candidate_column - column) == distance}
+            if distance <= 12 and len(best) == 1:
+                call['symbol'] = next(iter(best))
+
+
 def _literal(node, source):
     """Decode only plain literals; template interpolations become a segment marker."""
     if node is None:
@@ -7825,6 +7870,7 @@ def map_http_clients(repo_path: Path, endpoints: dict, ignored_paths=None):
                         unresolved.append({'file': rel, 'line': item.line, 'column': item.column, 'symbol': item.symbol, 'reason': reason})
             except Exception:  # noqa: BLE001 - a supplemental extractor cannot abort the scan
                 skipped.append({'path': rel, 'reason': 'additional client pattern analysis failed'})
+    _attach_missing_call_symbols(repo_path, calls, source_files)
     for call in calls:
         call['is_test'] = _is_test_source(call.get('file', ''))
     for call in websocket_calls:
