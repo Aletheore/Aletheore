@@ -1312,10 +1312,29 @@ def _endpoint_handler_metadata(node: Node | None, source: bytes, *, middleware: 
                 if type_node is not None:
                     request_types.append(source[type_node.start_byte:type_node.end_byte].decode(errors="replace").lstrip(": "))
         return_node = node.child_by_field_name("return_type")
+        if return_node is None and node.type == "method_declaration":
+            return_node = node.child_by_field_name("type")
+        if return_node is None and node.type == "function_declaration":
+            return_node = node.child_by_field_name("result")
         if return_node is None and node.type == "function_definition":
             return_node = node.child_by_field_name("return_type")
         if return_node is not None:
             response_type = source[return_node.start_byte:return_node.end_byte].decode(errors="replace").lstrip(": ")
+        if not request_types and parameters is not None:
+            parameter_text = source[parameters.start_byte:parameters.end_byte].decode(errors="replace")
+            for raw_parameter in parameter_text.strip("()").split(","):
+                value = re.sub(r"\[[^]]*\]\s*", "", raw_parameter).strip()
+                if not value or value in ("self", "cls"):
+                    continue
+                if ":" in value:
+                    inferred = value.split(":", 1)[1].split("=", 1)[0].strip()
+                elif "$" in value:
+                    inferred = value.split("$", 1)[0].strip()
+                else:
+                    parts = value.split()
+                    inferred = " ".join(parts[1:]) if len(parts) > 1 else ""
+                if inferred and inferred not in ("...", "*", "**"):
+                    request_types.append(inferred)
         if node.type == "function_definition":
             dependency_source = source[node.start_byte:node.end_byte].decode("utf-8", errors="replace")
             middleware.extend(re.findall(r"Depends\(\s*([A-Za-z_]\w*)", dependency_source))
@@ -1333,7 +1352,25 @@ def _endpoint_handler_metadata(node: Node | None, source: bytes, *, middleware: 
     auth_evidence = [name for name in middleware if re.search(r"auth|login|user|session|token|protect|guard", name, re.I)]
     if docstring:
         auth_evidence.extend(re.findall(r"(?im)^\s*@auth\s+(.+?)\s*$", docstring))
-    statuses = sorted({int(value) for value in re.findall(r"\.(?:status|code)\s*\(\s*(\d{3})", handler_source)})
+    statuses = {int(value) for value in re.findall(r"\.(?:status|code|json|writeheader)\s*\(\s*(\d{3})", handler_source, re.I)}
+    statuses.update(int(value) for value in re.findall(r"\.(?:json|JSON)\s*\([^)]*,\s*(\d{3})\s*\)", handler_source))
+    statuses.update(int(value) for value in re.findall(r"\bProducesResponseType\s*\([^)]*?(\d{3})\s*\)", handler_source))
+    statuses.update(int(value) for value in re.findall(r"\bstatus\s*:\s*(\d{3})\b", handler_source))
+    go_statuses = {"StatusOK": 200, "StatusCreated": 201, "StatusAccepted": 202, "StatusNoContent": 204,
+                   "StatusBadRequest": 400, "StatusUnauthorized": 401, "StatusForbidden": 403,
+                   "StatusNotFound": 404, "StatusConflict": 409, "StatusUnprocessableEntity": 422,
+                   "StatusInternalServerError": 500, "StatusNotImplemented": 501, "StatusServiceUnavailable": 503}
+    statuses.update(go_statuses[name] for name in re.findall(r"\bStatus([A-Z]\w*)\b", handler_source) if "Status" + name in go_statuses)
+    named_statuses = {"OK": 200, "CREATED": 201, "ACCEPTED": 202, "NO_CONTENT": 204, "BAD_REQUEST": 400,
+                      "UNAUTHORIZED": 401, "FORBIDDEN": 403, "NOT_FOUND": 404, "CONFLICT": 409,
+                      "UNPROCESSABLE_ENTITY": 422, "INTERNAL_SERVER_ERROR": 500, "NOT_IMPLEMENTED": 501,
+                      "SERVICE_UNAVAILABLE": 503}
+    statuses.update(named_statuses[name.upper()] for name in re.findall(r"(?:HttpStatusCode|StatusCode|HttpStatus|HTTPStatus)\.([A-Za-z_]+)", handler_source) if name.upper() in named_statuses)
+    ruby_statuses = {"ok": 200, "created": 201, "accepted": 202, "no_content": 204, "bad_request": 400,
+                     "unauthorized": 401, "forbidden": 403, "not_found": 404, "conflict": 409,
+                     "unprocessable_entity": 422, "internal_server_error": 500, "service_unavailable": 503}
+    statuses.update(ruby_statuses[name.lower()] for name in re.findall(r"\b(?:status\s*:\s*|head\s+):?(\w+)", handler_source) if name.lower() in ruby_statuses)
+    statuses = sorted(statuses)
     return {
         "handler_end_line": node.end_point[0] + 1 if node is not None else None,
         "docstring": docstring,
@@ -2201,8 +2238,11 @@ def _go_is_wrapped_by_methods_chain(call_node: Node, source: bytes) -> bool:
 
 
 def _go_handler_name(args_named: list[Node], source: bytes) -> str:
-    if len(args_named) > 1 and args_named[1].type == "identifier":
-        return source[args_named[1].start_byte : args_named[1].end_byte].decode(errors="replace")
+    # Framework routers accept middleware before the final handler. The
+    # handler is the last argument; selecting index 1 silently labeled the
+    # first middleware as the route target whenever one was present.
+    if len(args_named) > 1 and args_named[-1].type in ("identifier", "selector_expression"):
+        return source[args_named[-1].start_byte : args_named[-1].end_byte].decode(errors="replace")
     return "unknown"
 
 
@@ -2562,6 +2602,7 @@ def _extract_go_framework_routes(root: Node, source: bytes, rel_path: str, frame
             receiver = source[operand.start_byte : operand.end_byte].decode(errors="replace") if operand is not None and operand.type == "identifier" else None
             prefix = _resolve_group_prefix(group_prefixes, n, root, receiver) if receiver else ""
         full_path = f"{prefix.rstrip('/')}/{path.lstrip('/')}" if prefix else path
+        handler_name = _go_handler_name(named, source)
         for method in methods:
             entries.append(
                 {
@@ -2570,7 +2611,7 @@ def _extract_go_framework_routes(root: Node, source: bytes, rel_path: str, frame
                     "framework": framework,
                     "file": rel_path,
                     "line": n.start_point[0] + 1,
-                    "handler": _go_handler_name(named, source),
+                    "handler": handler_name,
                     "unresolved": False,
                     "note": None,
                 }
@@ -4485,14 +4526,16 @@ def _extract_ktor_routes(root: Node, source: bytes, rel_path: str) -> list[dict]
     # here carries (node, prefix_stack) pairs instead of bare nodes, and
     # reversed(node.children) before pushing preserves the same left-to-right
     # visiting order the original recursive calls produced.
-    stack: list[tuple[Node, list[str]]] = [(root, [])]
+    stack: list[tuple[Node, list[str], list[str]]] = [(root, [], [])]
     while stack:
-        node, prefix_stack = stack.pop()
+        node, prefix_stack, middleware_stack = stack.pop()
         shape = _ktor_call_shape(node, source)
         if shape is not None:
             name, path, lambda_node = shape
             lambda_literal = next((c for c in lambda_node.children if c.type == "lambda_literal"), None)
             if name in _KTOR_VERB_METHODS:
+                metadata_node = lambda_literal or lambda_node
+                route_metadata = _endpoint_handler_metadata(metadata_node, source, middleware=middleware_stack, route_node=node)
                 entries.append(
                     {
                         "method": name.upper(),
@@ -4501,17 +4544,18 @@ def _extract_ktor_routes(root: Node, source: bytes, rel_path: str) -> list[dict]
                         "file": rel_path,
                         "line": node.start_point[0] + 1,
                         "handler": "<lambda>",
+                        **route_metadata,
                         "unresolved": False,
                         "note": None,
                     }
                 )
                 if lambda_literal is not None:
-                    stack.append((lambda_literal, prefix_stack))
+                    stack.append((lambda_literal, prefix_stack, middleware_stack))
                 continue
             if name == "route":
                 new_stack = [*prefix_stack, path] if path else prefix_stack
                 if lambda_literal is not None:
-                    stack.append((lambda_literal, new_stack))
+                    stack.append((lambda_literal, new_stack, middleware_stack))
                 continue
             # Any other call-with-trailing-lambda (routing, authenticate,
             # install, intercept, static, ...) is real routing-adjacent
@@ -4522,9 +4566,12 @@ def _extract_ktor_routes(root: Node, source: bytes, rel_path: str) -> list[dict]
             # its own name as a path segment (wrong - authenticate isn't
             # part of the URL).
             if lambda_literal is not None:
-                stack.append((lambda_literal, prefix_stack))
+                next_middleware = middleware_stack
+                if name in {"authenticate", "authorize", "requireRole"}:
+                    next_middleware = [*middleware_stack, name + (f"({path})" if path else "")]
+                stack.append((lambda_literal, prefix_stack, next_middleware))
             continue
-        stack.extend((child, prefix_stack) for child in reversed(node.children))
+        stack.extend((child, prefix_stack, middleware_stack) for child in reversed(node.children))
 
     return entries
 
@@ -6777,6 +6824,263 @@ def _aspnet_convention_prefix_candidates(source_paths: list[Path]) -> set[str]:
     return prefixes
 
 
+def _enrich_additional_framework_metadata(endpoints: list[dict], repo_path: Path, source_paths: list[Path], parsers: dict[str, Parser]) -> None:
+    """Attach metadata for framework routes whose handlers are declared as ordinary language functions.
+
+    This pass intentionally records only evidence recoverable from the handler declaration and its nearby route
+    registration. Framework runtime policies (such as a globally installed middleware) remain unknown unless the
+    registration text names them.
+    """
+    relevant = {"gin", "echo", "chi", "rails", "laravel", "aspnet_attribute", "aspnet_minimal", "actix", "axum", "ktor", "vapor"}
+    requested = [entry for entry in endpoints if entry.get("framework") in relevant and entry.get("handler") not in (None, "", "unknown", "<lambda>", "closure", "block")]
+    if not requested:
+        return
+    by_rel: dict[str, list[dict]] = {}
+    for endpoint in requested:
+        by_rel.setdefault(endpoint.get("file", ""), []).append(endpoint)
+    source_map = {_rel(repo_path, path): path for path in source_paths}
+    declaration_kinds = {".go": ("go", {"function_declaration"}), ".rs": ("rs", {"function_item"}),
+                         ".rb": ("rb", {"method", "singleton_method"}), ".php": ("php", {"method_declaration", "function_definition"}),
+                         ".cs": ("cs", {"method_declaration"}), ".kt": ("kt", {"function_declaration"}),
+                         ".swift": ("swift", {"function_declaration"})}
+    declarations: dict[tuple[str, str], list[tuple[Node, bytes]]] = {}
+    roots: dict[str, tuple[bytes, Node]] = {}
+    for rel, items in by_rel.items():
+        path = source_map.get(rel)
+        if path is None or path.suffix.lower() not in declaration_kinds:
+            continue
+        parser_name, _kinds = declaration_kinds[path.suffix.lower()]
+        source = read_bytes_or_none(path)
+        if source is None:
+            continue
+        root = parsers[parser_name].parse(source).root_node
+        roots[rel] = (source, root)
+        for node in _walk_tree(root):
+            if node.type not in _kinds:
+                continue
+            name_node = node.child_by_field_name("name") or node.child_by_field_name("method")
+            if name_node is None:
+                name_node = next((child for child in node.children if child.type in ("identifier", "simple_identifier")), None)
+            if name_node is None:
+                continue
+            name = source[name_node.start_byte:name_node.end_byte].decode(errors="replace")
+            declarations.setdefault((rel, name), []).append((node, source))
+
+    for rel, items in by_rel.items():
+        route_source = read_bytes_or_none(source_map[rel]) if rel in source_map else None
+        for endpoint in items:
+            framework = endpoint.get("framework")
+            raw_handler = endpoint.get("handler", "")
+            handler = raw_handler.rsplit(".", 1)[-1]
+            expected_class = ""
+            if framework == "rails" and "#" in raw_handler:
+                expected_class, handler = raw_handler.rsplit("#", 1)
+            elif framework == "laravel" and "@" in raw_handler:
+                expected_class, handler = raw_handler.rsplit("@", 1)
+            if framework == "laravel" and not expected_class and rel in source_map:
+                route_bytes = read_bytes_or_none(source_map[rel]) or b""
+                route_lines = route_bytes.decode(errors="replace").splitlines()
+                route_line = max(1, int(endpoint.get("line") or 1))
+                route_context = "\n".join(route_lines[max(0, route_line - 2):min(len(route_lines), route_line + 2)])
+                class_match = re.search(r"([\\\w]+Controller)\s*::\s*class", route_context)
+                if class_match:
+                    expected_class = class_match.group(1)
+            candidates = declarations.get((rel, handler), [])
+            resolved_handler_source = None
+            if framework == "vapor" and raw_handler == "<inline handler>" and rel in roots:
+                swift_source, swift_root = roots[rel]
+                for call in _walk_tree(swift_root):
+                    if call.type != "call_expression" or call.start_point[0] + 1 != int(endpoint.get("line") or 0):
+                        continue
+                    closure = next((child for child in _walk_tree(call) if child.type == "lambda_literal"), None)
+                    if closure is not None:
+                        metadata = _endpoint_handler_metadata(closure, swift_source, route_node=call)
+                        endpoint.update({key: value for key, value in metadata.items() if value is not None})
+                        endpoint["status_codes"] = sorted(set(endpoint.get("status_codes", [])) | set(metadata.get("status_codes", [])))
+                        break
+            if framework in ("rails", "laravel") and expected_class:
+                class_base = expected_class.rsplit("/", 1)[-1].rsplit("\\", 1)[-1]
+                if framework == "laravel":
+                    class_base = class_base.removesuffix("::class")
+                file_candidates = []
+                for path in source_paths:
+                    if path.suffix.lower() != (".rb" if framework == "rails" else ".php"):
+                        continue
+                    stem = path.stem.lower().removesuffix("controller").rstrip("_")
+                    target = re.sub(r"controller$", "", class_base, flags=re.I).lower()
+                    if stem == target or path.stem.lower() == class_base.lower():
+                        file_candidates.append(path)
+                if len(file_candidates) == 1:
+                    target_rel = _rel(repo_path, file_candidates[0])
+                    source = read_bytes_or_none(file_candidates[0])
+                    if source is not None:
+                        resolved_handler_source = source
+                        parser_name, kinds = declaration_kinds[file_candidates[0].suffix.lower()]
+                        root = parsers[parser_name].parse(source).root_node
+                        methods = []
+                        for node in _walk_tree(root):
+                            if node.type not in kinds:
+                                continue
+                            name_node = node.child_by_field_name("name") or node.child_by_field_name("method")
+                            if name_node is None:
+                                name_node = next((child for child in node.children if child.type in ("identifier", "simple_identifier")), None)
+                            if name_node is not None and source[name_node.start_byte:name_node.end_byte].decode(errors="replace") == handler:
+                                methods.append((node, source))
+                        candidates = methods if len(methods) == 1 else []
+            if len(candidates) == 1:
+                node, handler_source = candidates[0]
+                resolved_handler_source = handler_source
+                route_middleware = []
+                if framework in ("gin", "echo", "chi") and rel in roots:
+                    go_source, go_root = roots[rel]
+                    route_methods = {"gin": _GIN_VERB_METHODS | {"Any", "Handle"}, "echo": set(_GO_FRAMEWORK_VERBS["echo"]), "chi": set(_GO_FRAMEWORK_VERBS["chi"])}[framework]
+                    group_middleware: dict[str, list[str]] = {}
+                    for middleware_call in _walk_tree(go_root):
+                        if middleware_call.type != "call_expression":
+                            continue
+                        middleware_func = middleware_call.child_by_field_name("function")
+                        middleware_args = middleware_call.child_by_field_name("arguments")
+                        if middleware_func is None or middleware_func.type != "selector_expression" or middleware_args is None:
+                            continue
+                        middleware_field = middleware_func.child_by_field_name("field")
+                        middleware_receiver = middleware_func.child_by_field_name("operand")
+                        if middleware_field is None or middleware_receiver is None or middleware_receiver.type != "identifier":
+                            continue
+                        if go_source[middleware_field.start_byte:middleware_field.end_byte] != b"Use":
+                            continue
+                        receiver_name = go_source[middleware_receiver.start_byte:middleware_receiver.end_byte].decode(errors="replace")
+                        group_middleware.setdefault(receiver_name, []).extend(go_source[item.start_byte:item.end_byte].decode(errors="replace") for item in middleware_args.named_children)
+                    for call in _walk_tree(go_root):
+                        if call.type != "call_expression" or call.start_point[0] + 1 != int(endpoint.get("line") or 0):
+                            continue
+                        function = call.child_by_field_name("function")
+                        arguments = call.child_by_field_name("arguments")
+                        field = function.child_by_field_name("field") if function is not None and function.type == "selector_expression" else None
+                        if field is None or arguments is None:
+                            continue
+                        field_name = go_source[field.start_byte:field.end_byte].decode(errors="replace")
+                        values = arguments.named_children
+                        if field_name not in route_methods or not values or _go_handler_name(values, go_source).rsplit(".", 1)[-1] != handler:
+                            continue
+                        receiver = function.child_by_field_name("operand")
+                        receiver_name = go_source[receiver.start_byte:receiver.end_byte].decode(errors="replace") if receiver is not None else ""
+                        route_middleware.extend(group_middleware.get(receiver_name, []))
+                        route_middleware.extend(match.group(1).strip() for match in re.finditer(r"\.With\(([^)]*)\)", receiver_name))
+                        if field_name == "Handle":
+                            values = values[1:]
+                        route_middleware.extend(go_source[item.start_byte:item.end_byte].decode(errors="replace") for item in values[1:-1])
+                        route_middleware = list(dict.fromkeys(route_middleware))
+                        break
+                metadata = _endpoint_handler_metadata(node, handler_source, middleware=route_middleware, route_node=node)
+                if framework == "aspnet_attribute":
+                    class_node = _aspnet_enclosing_class(node)
+                    attrs = [handler_source[item.start_byte:item.end_byte].decode(errors="replace") for item in _aspnet_attributes(node)]
+                    if class_node is not None:
+                        attrs = [handler_source[item.start_byte:item.end_byte].decode(errors="replace") for item in _aspnet_attributes(class_node)] + attrs
+                    auth = [value for value in attrs if re.search(r"\bAuthorize(?:Attribute)?\b", value) and not re.search(r"AllowAnonymous", value)]
+                    statuses = set()
+                    for value in attrs:
+                        value = re.sub(r"typeof\s*\([^)]*\)", "", value)
+                        statuses.update(int(code) for code in re.findall(r"(?:Status(?:Code)?|ProducesResponseType)\s*\([^)]*?(\d{3})\s*\)", value))
+                    metadata["middleware"] = list(dict.fromkeys(metadata.get("middleware", []) + attrs))
+                    metadata["auth"] = {"evidence": auth, "source": "ASP.NET authorization attribute"} if auth else None
+                    metadata["status_codes"] = sorted(statuses | set(metadata.get("status_codes", [])))
+                elif framework in ("actix", "axum"):
+                    before = handler_source[:node.start_byte].decode(errors="replace").rstrip()
+                    annotations = []
+                    while before.endswith("]"):
+                        opening = before.rfind("#[")
+                        if opening < 0 or before[opening + 2:].count("[") != before[opening + 2:].count("]") - 1:
+                            break
+                        annotation = before[opening:].splitlines()[0].strip()
+                        annotations.append(annotation)
+                        before = before[:opening].rstrip()
+                    annotations.reverse()
+                    policy = [value for value in annotations if re.search(r"auth|permission|role|guard|protect|security", value, re.I)]
+                    metadata["middleware"] = list(dict.fromkeys(metadata.get("middleware", []) + policy))
+                    if policy:
+                        metadata["auth"] = {"evidence": policy, "source": "Rust handler policy attribute"}
+                for key in ("handler_end_line", "docstring", "request_type", "response_type"):
+                    if metadata.get(key) is not None:
+                        endpoint[key] = metadata[key]
+                endpoint["status_codes"] = sorted(set(endpoint.get("status_codes", [])) | set(metadata.get("status_codes", [])))
+                endpoint["middleware"] = list(dict.fromkeys(endpoint.get("middleware", []) + metadata.get("middleware", [])))
+                if endpoint.get("auth") is None and metadata.get("auth"):
+                    endpoint["auth"] = metadata["auth"]
+                if framework == "rails" and resolved_handler_source is not None:
+                    controller_text = resolved_handler_source.decode(errors="replace")
+                    callbacks = re.findall(r"(?m)^\s*before_(?:action|filter)\s+([^\n#]+)", controller_text)
+                    callback_names = [value.strip() for value in callbacks]
+                    if callback_names:
+                        endpoint["middleware"] = list(dict.fromkeys(endpoint.get("middleware", []) + callback_names))
+                        auth = [value for value in callback_names if re.search(r"auth|login|user|session|token|protect", value, re.I)]
+                        if auth:
+                            endpoint["auth"] = {"evidence": auth, "source": "Rails controller callback"}
+                # Go and Ruby use line comments for handler documentation rather than /** ... */.
+                if endpoint.get("docstring") is None and node.start_point[0] > 0:
+                    lines = handler_source[:node.start_byte].decode(errors="replace").splitlines()
+                    comments = []
+                    for line in reversed(lines):
+                        stripped = line.strip()
+                        prefix = "//" if framework in ("gin", "echo", "chi") else "#" if framework == "rails" else ""
+                        if prefix and stripped.startswith(prefix):
+                            comments.append(stripped[len(prefix):].strip())
+                        elif stripped:
+                            break
+                    if comments:
+                        endpoint["docstring"] = "\n".join(reversed(comments))
+
+            if route_source is None:
+                continue
+            lines = route_source.decode(errors="replace").splitlines()
+            line = max(1, int(endpoint.get("line") or 1))
+            context = "\n".join(lines[max(0, line - 4):min(len(lines), line + 4)])
+            if framework == "laravel":
+                middleware = re.findall(r"(?:->|::)middleware\s*\(\s*['\"]([^'\"]+)['\"]", context)
+                middleware += re.findall(r"->middleware\s*\(\s*\[([^\]]+)\]", context)
+                middleware = [part.strip(" '\\\"") for value in middleware for part in value.split(",")]
+                if middleware:
+                    endpoint["middleware"] = list(dict.fromkeys(endpoint.get("middleware", []) + middleware))
+                    auth = [value for value in middleware if re.search(r"auth|login|user|token|guard", value, re.I)]
+                    if auth:
+                        endpoint["auth"] = {"evidence": auth, "source": "Laravel route middleware"}
+            elif framework == "aspnet_minimal":
+                middleware = re.findall(r"\.(RequireAuthorization|AddEndpointFilter(?:Factory)?)\s*(?:\([^)]*\))?", context)
+                if middleware:
+                    endpoint["middleware"] = list(dict.fromkeys(endpoint.get("middleware", []) + middleware))
+                    if any(name == "RequireAuthorization" for name in middleware):
+                        endpoint["auth"] = {"evidence": ["RequireAuthorization"], "source": "ASP.NET minimal route policy"}
+                status_names = {"Ok": 200, "Created": 201, "Accepted": 202, "NoContent": 204, "BadRequest": 400,
+                                "Unauthorized": 401, "Forbid": 403, "NotFound": 404, "Conflict": 409,
+                                "UnprocessableEntity": 422, "Problem": 500}
+                endpoint["status_codes"] = sorted(set(endpoint.get("status_codes", [])) | {status_names[name] for name in re.findall(r"Results\.([A-Za-z]+)", context) if name in status_names})
+            elif framework in ("actix", "axum", "vapor"):
+                if framework == "actix":
+                    wrappers = re.findall(r"\.(?:wrap|wrap_fn)\s*\(\s*([^,)]+)", context)
+                elif framework == "axum":
+                    wrappers = re.findall(r"\.(?:layer|route_layer)\s*\(\s*([^,)]+)", context)
+                    wrappers += re.findall(r"from_fn(?:_with_state)?\s*\(\s*([\w:]+)", context)
+                else:
+                    wrappers = re.findall(r"\.grouped\s*\(\s*([\w:]+)", context)
+                wrappers = [value.strip() for value in wrappers if value.strip()]
+                if wrappers:
+                    endpoint["middleware"] = list(dict.fromkeys(endpoint.get("middleware", []) + wrappers))
+                    auth = [value for value in wrappers if re.search(r"auth|login|user|session|token|guard|protect", value, re.I)]
+                    if auth:
+                        endpoint["auth"] = {"evidence": auth, "source": f"{framework} route middleware"}
+            elif framework == "rails":
+                middleware = re.findall(r"\b(authenticate|authenticated|constraints|devise_scope)\b(?:\s*\(?\s*([^\n{)]*))?", context)
+                values = [name + (" " + tail.strip() if tail.strip() else "") for name, tail in middleware]
+                if values:
+                    endpoint["middleware"] = list(dict.fromkeys(endpoint.get("middleware", []) + values))
+                    auth = [value for value in values if re.search(r"auth|devise", value, re.I)]
+                    if auth:
+                        existing = endpoint.get("auth") or {}
+                        evidence = list(dict.fromkeys(existing.get("evidence", []) + auth))
+                        source = "Rails route constraint and controller callback" if existing else "Rails route constraint"
+                        endpoint["auth"] = {"evidence": evidence, "source": source}
+
+
 def map_api_endpoints(
     repo_path: Path,
     *,
@@ -7526,6 +7830,8 @@ def map_api_endpoints(
             resolver = candidates[0]
             endpoint["handler"] = resolver["handler"]
             endpoint["resolver"] = {"file": resolver["file"], "line": resolver["line"], "handler": resolver["handler"]}
+
+    _enrich_additional_framework_metadata(endpoints, repo_path, source_paths, parsers)
 
     for endpoint in endpoints:
         endpoint["is_test"] = _looks_like_test_path(endpoint.get("file", ""))

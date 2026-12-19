@@ -1706,6 +1706,130 @@ def test_extract_laravel_legacy_string_handler():
     assert entries[0]["handler"] == "UserController@index"
 
 
+def test_laravel_route_metadata_links_controller_auth_type_and_status(tmp_path):
+    (tmp_path / "routes").mkdir()
+    (tmp_path / "app/Http/Controllers").mkdir(parents=True)
+    (tmp_path / "routes/web.php").write_text("<?php\nRoute::middleware('auth')->get('/users', 'UserController@index');\n")
+    (tmp_path / "app/Http/Controllers/UserController.php").write_text(
+        "<?php\nclass UserController {\n"
+        "    public function index(Request $request): JsonResponse { return response()->json([], 201); }\n"
+        "}\n"
+    )
+
+    endpoint = next(e for e in map_api_endpoints(tmp_path)["endpoints"] if e["framework"] == "laravel")
+
+    assert endpoint["middleware"] == ["auth"]
+    assert endpoint["auth"]["evidence"] == ["auth"]
+    assert endpoint["request_type"] == "Request"
+    assert endpoint["response_type"] == "JsonResponse"
+    assert endpoint["status_codes"] == [201]
+    assert endpoint["handler_end_line"] == 3
+
+
+def test_rails_route_metadata_links_controller_callbacks_and_status(tmp_path):
+    (tmp_path / "config").mkdir()
+    (tmp_path / "app/controllers").mkdir(parents=True)
+    (tmp_path / "config/routes.rb").write_text(
+        "Rails.application.routes.draw do\n"
+        "  authenticate :user do\n"
+        "    get '/secret', to: 'users#show'\n"
+        "  end\n"
+        "end\n"
+    )
+    (tmp_path / "app/controllers/users_controller.rb").write_text(
+        "class UsersController < ApplicationController\n"
+        "  before_action :authenticate_user!\n"
+        "  def show\n"
+        "    head :unauthorized\n"
+        "  end\n"
+        "end\n"
+    )
+
+    endpoint = next(e for e in map_api_endpoints(tmp_path)["endpoints"] if e["framework"] == "rails")
+
+    assert set(endpoint["auth"]["evidence"]) == {":authenticate_user!", "authenticate :user"}
+    assert "before_action :authenticate_user!" in endpoint["middleware"]
+    assert "authenticate :user" in endpoint["middleware"]
+    assert endpoint["status_codes"] == [401]
+    assert endpoint["handler_end_line"] == 5
+
+
+def test_aspnet_attribute_routes_capture_authorization_types_and_status(tmp_path):
+    (tmp_path / "UsersController.cs").write_text(
+        "[Authorize]\n[Route(\"api/[controller]\")]\n"
+        "public class UsersController {\n"
+        "    [HttpPost]\n    [ProducesResponseType(typeof(User), 201)]\n"
+        "    public ActionResult<User> Create([FromBody] User request) { return null; }\n"
+        "}\n"
+    )
+
+    entry = next(e for e in map_api_endpoints(tmp_path)["endpoints"] if e["framework"] == "aspnet_attribute")
+
+    assert entry["auth"]["evidence"] == ["[Authorize]"]
+    assert entry["request_type"] == "User"
+    assert entry["response_type"] == "ActionResult<User>"
+    assert entry["status_codes"] == [201]
+
+
+def test_actix_route_metadata_links_rust_handler_policy_type_and_status(tmp_path):
+    (tmp_path / "routes.rs").write_text(
+        "use actix_web::{get, web, HttpResponse, Responder, http::StatusCode};\n"
+        "#[get(\"/users\")]\n#[authorize]\n"
+        "async fn users(request: web::Json<User>) -> Result<impl Responder, StatusCode> {\n"
+        "    Err(StatusCode::UNAUTHORIZED)\n}\n"
+    )
+
+    endpoint = next(e for e in map_api_endpoints(tmp_path)["endpoints"] if e["framework"] == "actix")
+
+    assert endpoint["auth"]["evidence"] == ["#[authorize]"]
+    assert endpoint["request_type"]
+    assert "Result" in endpoint["response_type"]
+    assert endpoint["status_codes"] == [401]
+    assert endpoint["handler_end_line"] == 6
+
+
+def test_axum_route_metadata_reads_handler_result_and_auth_layer(tmp_path):
+    (tmp_path / "routes.rs").write_text(
+        "use axum::{Router, routing::get, middleware, http::StatusCode};\n"
+        "async fn show() -> StatusCode { StatusCode::NOT_FOUND }\n"
+        "fn routes() { let app = Router::new().route(\"/users\", get(show))"
+        ".route_layer(middleware::from_fn(require_auth)); }\n"
+    )
+
+    endpoint = next(e for e in map_api_endpoints(tmp_path)["endpoints"] if e["framework"] == "axum")
+
+    assert endpoint["handler_end_line"] == 2
+    assert endpoint["response_type"] == "StatusCode"
+    assert any("require_auth" in value for value in endpoint["middleware"])
+    assert endpoint["auth"]["evidence"]
+    assert endpoint["status_codes"] == [404]
+
+
+def test_vapor_route_metadata_reads_group_middleware_and_inline_status(tmp_path):
+    (tmp_path / "routes.swift").write_text(
+        'import Vapor\napp.grouped(AuthMiddleware()).get("users") { req in HTTPStatus.created }\n'
+    )
+
+    endpoint = next(e for e in map_api_endpoints(tmp_path)["endpoints"] if e["framework"] == "vapor")
+
+    assert endpoint["middleware"] == ["AuthMiddleware"]
+    assert endpoint["auth"]["evidence"] == ["AuthMiddleware"]
+    assert endpoint["status_codes"] == [201]
+    assert endpoint["handler_end_line"] == 2
+
+
+def test_aspnet_minimal_route_metadata_reads_authorization_and_result_status(tmp_path):
+    (tmp_path / "Program.cs").write_text(
+        'app.MapGet("/private", () => Results.Created("/private", item)).RequireAuthorization();\n'
+    )
+
+    endpoint = next(e for e in map_api_endpoints(tmp_path)["endpoints"] if e["framework"] == "aspnet_minimal")
+
+    assert endpoint["auth"]["evidence"] == ["RequireAuthorization"]
+    assert "RequireAuthorization" in endpoint["middleware"]
+    assert endpoint["status_codes"] == [201]
+
+
 def test_extract_laravel_route_resource_expands_to_its_standard_routes():
     root, source = parse_php("<?php\nRoute::resource('users', UserController::class);\n")
 
@@ -2008,6 +2132,13 @@ def test_extract_ktor_top_level_route_with_path():
             "file": "Routes.kt",
             "line": 1,
             "handler": "<lambda>",
+            "handler_end_line": 1,
+            "docstring": None,
+            "auth": None,
+            "middleware": [],
+            "request_type": None,
+            "response_type": None,
+            "status_codes": [],
             "unresolved": False,
             "note": None,
         }
@@ -2060,6 +2191,8 @@ def test_extract_ktor_pass_through_wrapper_does_not_become_a_path_segment():
     assert entries[0]["method"] == "DELETE"
     assert entries[0]["path"] == "/admin/purge"
     assert "authenticate" not in entries[0]["path"]
+    assert entries[0]["auth"]["evidence"] == ["authenticate"]
+    assert entries[0]["middleware"] == ["authenticate"]
 
 
 def test_extract_ktor_ignores_calls_with_no_trailing_lambda():
@@ -2461,6 +2594,43 @@ def test_gin_group_passed_to_a_registration_function_in_another_file_composes_th
     })
     assert {("GET", "/api/articles/feed"), ("POST", "/api/articles"), ("PUT", "/api/articles/:slug")} <= got
     assert ("GET", "/feed") not in got
+
+
+def test_gin_route_captures_handler_signature_status_and_auth_middleware(tmp_path):
+    (tmp_path / "routes.go").write_text(
+        'package main\nimport "github.com/gin-gonic/gin"\n'
+        'type Request struct{}\nfunc authMiddleware(c *gin.Context) {}\n'
+        'func show(c *gin.Context) { c.JSON(201, Request{}) }\n'
+        'func routes(r *gin.Engine) { r.Use(globalAuth); r.GET("/items", authMiddleware, show) }\n'
+    )
+
+    entries = [e for e in map_api_endpoints(tmp_path)["endpoints"] if e["framework"] == "gin"]
+
+    assert len(entries) == 1
+    entry = entries[0]
+    assert entry["handler"] == "show"
+    assert entry["middleware"] == ["globalAuth", "authMiddleware"]
+    assert entry["auth"]["evidence"] == ["globalAuth", "authMiddleware"]
+    assert entry["status_codes"] == [201]
+    assert entry["handler_end_line"] == 5
+
+
+@pytest.mark.parametrize(
+    ("framework", "source"),
+    [
+        ("echo", 'package main\nimport "github.com/labstack/echo/v4"\nfunc show(c echo.Context) error { return c.JSON(201, nil) }\nfunc routes(e *echo.Echo) { e.GET("/items", show) }\n'),
+        ("chi", 'package main\nimport "github.com/go-chi/chi/v5"\nfunc show(w http.ResponseWriter, r *http.Request) { w.WriteHeader(201) }\nfunc routes(r chi.Router) { r.Get("/items", show) }\n'),
+    ],
+)
+def test_echo_and_chi_metadata_links_handler_signature_and_status(tmp_path, framework, source):
+    (tmp_path / "routes.go").write_text(source)
+
+    endpoint = next(e for e in map_api_endpoints(tmp_path)["endpoints"] if e["framework"] == framework)
+
+    assert endpoint["handler"] == "show"
+    assert endpoint["handler_end_line"] is not None
+    assert endpoint["request_type"]
+    assert endpoint["status_codes"] == [201]
 
 
 def test_gin_registration_function_called_from_another_registration_function_composes_both(tmp_path):
