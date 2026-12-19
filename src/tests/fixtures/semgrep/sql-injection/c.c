@@ -14,6 +14,15 @@ char query[256];
 // ruleid-next-line: sql-injection-c-hint
 snprintf(query, sizeof(query), "SELECT * FROM accounts WHERE name = '%s'", name);
 sqlite3_exec(db, query, callback, 0, 0);
+const char *web_name = MHD_lookup_connection_value(connection, MHD_GET_ARGUMENT_KIND, "name");
+char web_query[256];
+// ruleid-next-line: sql-injection-c-hint
+snprintf(web_query, sizeof(web_query), "SELECT * FROM accounts WHERE name = '%s'", web_name);
+sqlite3_exec(db, web_query, callback, 0, 0);
+sqlite3_prepare_v2(db, "SELECT * FROM accounts WHERE name = ?", -1, &statement, 0);
+sqlite3_bind_text(statement, 1, web_name, -1, SQLITE_TRANSIENT);
+// ok: sql-injection-c-hint
+sqlite3_step(statement);
 int safe_id = atoi(argv[1]);
 snprintf(query, sizeof(query), "SELECT * FROM accounts WHERE id = %d", safe_id);
 // ok: sql-injection-c-hint

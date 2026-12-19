@@ -22,3 +22,11 @@ int safe_id = std::stoi(argv[1]);
 std::string safe_query = "SELECT * FROM accounts WHERE id = " + std::to_string(safe_id);
 // ok: sql-injection-cpp-hint
 PQexec(connection, safe_query.c_str());
+std::string web_name = req.url_params.get("name");
+std::string web_query = "SELECT * FROM accounts WHERE name = '" + web_name + "'";
+// ruleid-next-line: sql-injection-cpp-hint
+PQexec(connection, web_query.c_str());
+sqlite3_prepare_v2(db, "SELECT * FROM accounts WHERE name = ?", -1, &statement, nullptr);
+sqlite3_bind_text(statement, 1, req.url_params.get("name"), -1, SQLITE_TRANSIENT);
+// ok: sql-injection-cpp-hint
+sqlite3_step(statement);

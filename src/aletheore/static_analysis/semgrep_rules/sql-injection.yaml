@@ -745,6 +745,7 @@ rules:
       - pattern-either:
           - pattern: argv[$INDEX]
           - pattern: getenv(...)
+          - pattern: MHD_lookup_connection_value($CONNECTION, ..., ...)
     pattern-sinks:
       - pattern-either:
           - pattern: sqlite3_exec($DB, $SQL, ...)
@@ -778,6 +779,7 @@ rules:
       - pattern-either:
           - pattern: argv[$INDEX]
           - pattern: std::getenv(...)
+          - pattern: $REQ.url_params.get(...)
     pattern-sinks:
       - pattern-either:
           - pattern: sqlite3_exec($DB, $SQL, ...)
