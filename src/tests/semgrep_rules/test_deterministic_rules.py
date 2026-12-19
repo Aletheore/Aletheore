@@ -76,6 +76,7 @@ AUDITED_SECURITY_RULE_PATTERNS = (
     "vscode-folder-open-task",
     "shell-predictable-temp-file",
     "infrastructure-default-credential",
+    "ruby-constantize-request",
     "python-predictable-temp-file",
     "c-tls-verification-disabled",
     "agent-instruction-hidden-content",
@@ -90,6 +91,7 @@ AUDITED_SECURITY_RULE_PATTERNS = (
     "dockerfile-no-user",
     "dockerfile-remote-code",
     "container-host-access-enabled",
+    "ruby-constantize-request",
     "kubernetes-privilege-escalation-enabled",
     "kubernetes-container-missing-resource-limits",
     "kubernetes-container-missing-health-probe",
@@ -98,6 +100,7 @@ AUDITED_SECURITY_RULE_PATTERNS = (
     "weak-crypto-*",
 )
 CASES = [
+    ("ruby-constantize-request", "ruby-constantize-request.rb"),
     ("path-traversal-python-hint", "path-traversal/python.py"),
     ("path-traversal-javascript-hint", "path-traversal/javascript.js"),
     ("path-traversal-typescript-hint", "path-traversal/typescript.ts"),
@@ -1430,6 +1433,7 @@ STANDALONE_COMMENT_NEXT_LINE_RULES = {
     "php-include-user-input",
     "php-shell-exec-user-input",
     "php-sql-user-input",
+    "ruby-constantize-request",
     "php-unserialize-user-input",
     "ruby-marshal-load-untrusted",
     "ruby-shell-command-request",
@@ -1776,7 +1780,7 @@ def test_every_rule_has_severity_fix_guidance_and_bug_class_reference():
         for rule_file in RULES.glob("*.yaml")
         for rule in yaml.safe_load(rule_file.read_text(encoding="utf-8")).get("rules", [])
     ]
-    assert len(rules) == 449
+    assert len(rules) == 450
     for rule in rules:
         metadata = rule.get("metadata") or {}
         assert rule.get("severity") in {"ERROR", "WARNING", "INFO"}, rule.get("id")

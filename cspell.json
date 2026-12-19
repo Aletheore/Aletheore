@@ -1,7 +1,11 @@
 {
   "version": "0.2",
   "language": "en",
-  "ignoreRegExpList": ["pri_[0-9a-z]+", "pro_[0-9a-z]+", "ntfset_[0-9a-z]+"],
+  "ignoreRegExpList": [
+    "pri_[0-9a-z]+",
+    "pro_[0-9a-z]+",
+    "ntfset_[0-9a-z]+"
+  ],
   "ignorePaths": [
     ".git",
     "**/__pycache__/**",
@@ -9,7 +13,12 @@
     "docs/audits/**",
     "src/.aletheore/**"
   ],
-  "files": ["README.md", "*.md", ".github/**/*.md", "docs/**/*.md"],
+  "files": [
+    "README.md",
+    "*.md",
+    ".github/**/*.md",
+    "docs/**/*.md"
+  ],
   "words": [
     "Alamofire",
     "clikt",
@@ -434,6 +443,7 @@
     "shlex",
     "strcpy",
     "strconv",
-    "superglobals"
+    "superglobals",
+    "constantize"
   ]
 }
