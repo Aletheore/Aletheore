@@ -5,5 +5,5 @@ int free_then_read_other(void) {
     int *value = malloc(sizeof(int));
     if (value == NULL) return other;
     free(value);
-    return other;
+    return other; // ok: c-use-after-free-hint
 }
