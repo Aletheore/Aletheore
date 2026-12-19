@@ -36,7 +36,7 @@ and safe behavior.
 | [reconftw](https://github.com/six2dez/reconftw) | Authorized recon | Inform future in-scope asset discovery and program-scope ingestion. | Do not run against targets without explicit authorization; discovery never grants scan permission. |
 | [awesome-security-hardening](https://github.com/decalage2/awesome-security-hardening) | Configuration hardening | Map relevant CIS-style checks and hardening tools to deterministic configuration rules. | Pin the actual standard/tool versions and add positive and safe configuration fixtures. |
 | [Prowler](https://github.com/prowler-cloud/prowler) | Cloud posture | Evaluate an optional CSPM adapter for AWS, Azure, GCP, and Kubernetes findings. | Keep cloud credentials and account access opt-in; report provider coverage and skipped checks explicitly. |
-| [Infisical](https://github.com/Infisical/infisical) | Secret management | Expand secret formats and identify safe integration points for managed-secret metadata. | Do not fetch or expose secret values; use synthetic fixtures and preserve redaction. |
+| [Infisical](https://github.com/Infisical/infisical) | Secret management | Added a narrow detector for Infisical service-token syntax, with synthetic positive, malformed-token, boundary, and redaction controls. | Detection is local and format-based; it does not authenticate to Infisical or retrieve managed secret values. |
 
 ## Evaluation procedure
 

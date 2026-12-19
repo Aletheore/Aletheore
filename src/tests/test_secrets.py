@@ -70,6 +70,29 @@ def test_provider_token_detection_and_near_misses(
     assert all(value not in f["match_preview"] for f in findings)
 
 
+def test_infisical_service_token_detection_and_redaction(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    token = "st.123e4567-e89b-12d3-a456-426614174000.0123456789abcdef0123456789abcdef"
+    (repo / "config.txt").write_text(
+        f"INFISICAL_TOKEN={token}\n"
+        f"https://example.org/{token}\n"
+        f"{token[:-1]}\n"
+        f"{token}x\n"
+        "st.not-a-uuid.0123456789abcdef0123456789abcdef\n"
+        "st.123e4567-e89b-12d3-a456-426614174000.0123456789abcdef\n"
+    )
+
+    findings = find_secrets(repo)["findings"]
+
+    assert [(finding["line"], finding["pattern"]) for finding in findings] == [
+        (1, "infisical_service_token"),
+        (2, "infisical_service_token"),
+    ]
+    assert all(finding["match_preview"].startswith("sha256:") for finding in findings)
+    assert all(token not in finding["match_preview"] for finding in findings)
+
+
 def test_grafana_service_account_and_cloud_tokens(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()

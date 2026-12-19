@@ -200,6 +200,20 @@ SECRET_PATTERNS = [
         re.compile(r"(?<![A-Za-z0-9_-])PMAK-[A-Fa-f0-9]{24}-[A-Fa-f0-9]{34}(?![A-Za-z0-9_-])"),
         0,
     ),
+    # Infisical service tokens use `st.<id>.<secret>`; the server creates
+    # the secret as 16 random bytes encoded in hex. Keep the ID in canonical
+    # UUID form and require all 32 secret hex digits to avoid flagging prose
+    # or abbreviated examples. Source: Infisical/infisical service-token-service.
+    (
+        "infisical_service_token",
+        re.compile(
+            r"(?<![A-Za-z0-9_.-])st\."
+            r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
+            r"[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\.[0-9a-fA-F]{32}"
+            r"(?![A-Za-z0-9_.-])"
+        ),
+        0,
+    ),
     # Grafana service account (`glsa_` + 32 alphanumerics + `_` + 8 hex chars)
     # and Grafana Cloud (`glc_` + 32..400 base64 chars + optional `=` padding)
     # (gitleaks rules: grafana-service-account-token, grafana-cloud-api-token).
