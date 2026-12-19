@@ -65,6 +65,14 @@ a LOW-confidence syntax hint, not proof that external input reaches the regex
 or that the chosen expression causes catastrophic runtime. The full
 deterministic fixture/catalog suite passed (**13 tests**).
 
+### JavaScript regex construction inside loops
+
+The JavaScript/TypeScript performance hint now flags literal as well as dynamic
+`new RegExp(...)` expressions inside `for` loops. A literal constructor still
+creates a new RegExp object on each iteration. Added positive literals beside
+the existing dynamic-pattern cases; the precompiled object controls outside
+the loops remain quiet. The Python rule retains its dynamic-pattern guard.
+
 ### Framework source models added in the latest iteration
 
 The high-traffic taint rules already model Flask/Django request accessors,

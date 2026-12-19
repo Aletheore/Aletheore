@@ -1,6 +1,7 @@
 function compilePerItem(patterns) {
   for (const pattern of patterns) {
     new RegExp(pattern); // ruleid: javascript-regex-compile-in-loop
+    new RegExp("fixed"); // ruleid: javascript-regex-compile-in-loop
   }
 }
 
