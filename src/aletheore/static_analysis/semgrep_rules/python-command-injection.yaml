@@ -34,6 +34,8 @@ rules:
           - pattern: request.form[...]
           - pattern: sys.argv[...]
           - pattern: os.environ.get(...)
+          - pattern: os.environ[...]
+          - pattern: os.getenv(...)
     pattern-sinks:
       - pattern-either:
           - pattern: os.system($CMD)

@@ -1,4 +1,5 @@
 import os
+import subprocess
 name = input()
 os.system("echo " + name)  # ruleid: python-command-injection
 import shlex
@@ -20,3 +21,10 @@ async def shell_from_request(request):
     await asyncio.create_subprocess_shell(request.args["command"])
     # ok: python-command-injection
     await asyncio.create_subprocess_exec("echo", request.args["command"])
+
+environment_command = os.environ["COMMAND"]
+subprocess.run(environment_command, shell=True)  # ruleid: python-command-injection
+environment_arg = os.getenv("MESSAGE")
+os.system("echo " + environment_arg)  # ruleid: python-command-injection
+# ok: python-command-injection
+subprocess.run(["echo", os.environ["MESSAGE"]], shell=False)
