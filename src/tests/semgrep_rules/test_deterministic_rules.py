@@ -386,8 +386,8 @@ CASES = [
     ("sql-select-without-limit", "select-limit/csharp-control.cs"),
     ("sql-select-without-limit", "select-limit/swift-positive.swift"),
     ("sql-select-without-limit", "select-limit/swift-control.swift"),
-    ("sql-select-without-limit", "select-limit/sql-positive.sql"),
-    ("sql-select-without-limit", "select-limit/sql-control.sql"),
+    ("sql-select-without-limit-sql", "select-limit/sql-positive.sql"),
+    ("sql-select-without-limit-sql", "select-limit/sql-control.sql"),
     ("python-parse-inside-loop", "parse-inside-loop/python-positive.py"),
     ("python-parse-inside-loop", "parse-inside-loop/python-control.py"),
     ("javascript-parse-inside-loop", "parse-inside-loop/javascript-positive.js"),
@@ -1684,7 +1684,7 @@ def test_every_rule_has_severity_fix_guidance_and_bug_class_reference():
         for rule_file in RULES.glob("*.yaml")
         for rule in yaml.safe_load(rule_file.read_text(encoding="utf-8")).get("rules", [])
     ]
-    assert len(rules) == 423
+    assert len(rules) == 424
     for rule in rules:
         metadata = rule.get("metadata") or {}
         assert rule.get("severity") in {"ERROR", "WARNING", "INFO"}, rule.get("id")

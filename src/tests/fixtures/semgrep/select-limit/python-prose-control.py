@@ -5,3 +5,4 @@ class AutocompleteMixin:
     Renders the necessary data attributes for select2 and adds the static form
     media.
     """
+# ok: sql-select-without-limit
