@@ -12,6 +12,9 @@ rules:
       This HTTP request has no explicit deadline. Use an abort signal with a
       timeout (or a client configured with a finite default) so a stalled
       peer cannot hold the operation indefinitely.
-    pattern-either:
-      - pattern: fetch($URL)
-      - pattern: axios.$METHOD($URL)
+    patterns:
+      - pattern-either:
+          - pattern: fetch($URL)
+          - pattern: fetch($URL, ...)
+          - pattern: axios.$METHOD($URL)
+      - pattern-not: 'fetch($URL, {..., signal: AbortSignal.timeout(...), ...})'

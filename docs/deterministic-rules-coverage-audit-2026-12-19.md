@@ -710,3 +710,16 @@ explicit `ok` marker lines across 264 rules were counted. Rule-catalog hash:
 `0242623d3d5b6d98567dbe85ebd0352e6d11209b0f90b614c2180d2428ec6693`; focused
 scan JSON hash:
 `2814f0dd3fe43d28d4c8ecb2fd09ead5882815764f9262feff417ac272e097f3`.
+
+### HTTP request deadlines in JavaScript and TypeScript
+
+The R11 audit found that `javascript-http-no-timeout` matched `fetch(url)` but
+not `fetch(url, options)` calls. The rule now covers fetch options, excludes a
+direct `AbortSignal.timeout(...)` signal, and keeps arbitrary caller-provided
+signals as findings because their deadline is not established at the call
+site. Positive cases cover unbounded fetch with and without headers and a
+caller signal; a safe case covers a finite AbortSignal timeout. The complete
+deterministic Semgrep fixture/catalog suite, including all supported-language
+and safe-control checks, passed **13 tests** with Semgrep 1.177.0. This closes
+that fetch-options gap but does not model timeouts configured in shared
+clients or timers that abort a controller elsewhere.
