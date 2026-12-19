@@ -36,6 +36,25 @@ observations.
 
 ## Findings and follow-up
 
+### Framework source models added in the latest iteration
+
+The high-traffic taint rules already model Flask/Django request accessors,
+Express request objects, Rails `params`, and Spring MVC bound parameters for
+their covered languages. This iteration extends the Go models to Gin's
+`DefaultQuery`, `PostForm`, and `GetPostForm` APIs across SQL injection,
+command injection, SSRF, and path traversal. Spring MVC `@RequestParam` and
+`@PathVariable` parameters are now explicit SSRF sources as well as existing
+SQL/command/path sources. Positive and safe parameter-binding controls were
+added to the Go fixtures. The scanner does not yet prove route-to-sink
+reachability at function level; its current dead-module graph can only
+demote module-unreachable matches, so those results remain review hints.
+
+The taint rules remain hints until sanitization and precision are validated
+per framework. Parameterized SQL APIs are modeled as safe sinks/controls,
+while arbitrary user-defined validators are intentionally not trusted as
+sanitizers. Route reachability, explicit framework sanitizer models, and
+held-out precision measurement remain follow-up work.
+
 | Finding | Branch evidence | Remaining work |
 | --- | --- | --- |
 | CWE/reporting gaps | Added canonical CWE metadata for hidden agent-instruction content; reclassified the security-adjacent TODO detector as correctness. A catalog test now requires canonical CWE IDs for all concrete security rules. `python-global-home-write` is the only documented exception because it flags a broad review condition without establishing a specific CWE. | Keep tags evidence-based; add a taxonomy mapping only when a rule proves the mapped weakness. |
