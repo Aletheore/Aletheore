@@ -187,8 +187,13 @@ rules:
           - pattern: $R.URL.Query().Get(...)
           - pattern: $R.FormValue(...)
           - pattern: $R.PostFormValue(...)
+          # Gin binds attacker-controlled query, path, and form values through
+          # its Context API rather than net/http request accessors.
           - pattern: $CTX.Query(...)
+          - pattern: $CTX.DefaultQuery(...)
           - pattern: $CTX.Param(...)
+          - pattern: $CTX.PostForm(...)
+          - pattern: $CTX.GetPostForm(...)
     pattern-sinks:
       - pattern-either:
           - patterns:
@@ -255,6 +260,7 @@ rules:
           - pattern: $REQ.getParameter(...)
           - pattern: $REQ.getHeader(...)
           - pattern: $REQ.getQueryString()
+          - pattern: $REQ.getRequestURI()
       # Spring MVC binds attacker-controlled query and path values directly
       # into handler parameters rather than requiring a servlet accessor.
       - patterns:

@@ -10,6 +10,8 @@ outboundRequest, _ := http.NewRequestWithContext(ctx, "GET", r.FormValue("url"),
 // ruleid-next-line: ssrf-go-hint
 client.Do(outboundRequest)
 client.Get(c.Query("target")) // ruleid: ssrf-go-hint
+// ruleid-next-line: ssrf-go-hint
+client.Get(c.DefaultQuery("target", "https://fallback.example.test"))
 // ok: ssrf-go-hint
 http.NewRequestWithContext(ctx, "GET", "https://api.example.test/status", nil)
 client.Get("https://api.example.test/status") // ok: ssrf-go-hint

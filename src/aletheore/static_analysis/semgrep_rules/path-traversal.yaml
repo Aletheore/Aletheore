@@ -131,6 +131,9 @@ rules:
           - pattern: $REQ.FormValue(...)
           - pattern: $CTX.Query(...)
           - pattern: $CTX.Param(...)
+          - pattern: $CTX.DefaultQuery(...)
+          - pattern: $CTX.PostForm(...)
+          - pattern: $CTX.GetPostForm(...)
     pattern-sinks:
       - pattern-either:
           - pattern: os.Open($PATH)

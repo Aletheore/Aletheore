@@ -25,6 +25,11 @@ db.ExecContext(ctx, execContext)
 db.QueryContext(ctx, "SELECT * FROM accounts WHERE name = ?", r.URL.Query().Get("name"))
 // ok: sql-injection-go-hint
 db.ExecContext(ctx, "UPDATE accounts SET name = ?", c.Query("name"))
+dynamicGinQuery := "SELECT * FROM accounts WHERE name = '" + c.DefaultQuery("name", "") + "'"
+// ruleid-next-line: sql-injection-go-hint
+db.Query(dynamicGinQuery)
+// ok: sql-injection-go-hint
+db.Query("SELECT * FROM accounts WHERE name = ?", c.PostForm("name"))
 // ok: sql-injection-go-hint
 db.Prepare("SELECT * FROM accounts WHERE name = ?")
 queryRowContext := "SELECT * FROM accounts WHERE name = '" + r.PostFormValue("name") + "'"

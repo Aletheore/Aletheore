@@ -50,6 +50,11 @@ rules:
       - pattern-either:
           - pattern: $R.URL.Query().Get(...)
           - pattern: $R.FormValue(...)
+          - pattern: $CTX.Query(...)
+          - pattern: $CTX.DefaultQuery(...)
+          - pattern: $CTX.Param(...)
+          - pattern: $CTX.PostForm(...)
+          - pattern: $CTX.GetPostForm(...)
           - pattern: os.Args[$INDEX]
           - pattern: os.Getenv(...)
     pattern-sinks:

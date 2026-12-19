@@ -143,6 +143,9 @@ rules:
           - pattern: $REQ.FormValue(...)
           - pattern: $CTX.Query(...)
           - pattern: $CTX.Param(...)
+          - pattern: $CTX.DefaultQuery(...)
+          - pattern: $CTX.PostForm(...)
+          - pattern: $CTX.GetPostForm(...)
     pattern-sinks:
       - pattern-either:
           - pattern: http.Get($URL)
@@ -186,6 +189,20 @@ rules:
     message: Untrusted input may control an outbound URL; validate destinations and redirects against an allowlist.
     pattern-sources:
       - pattern: $REQ.getParameter(...)
+      # Spring MVC handler arguments are populated from attacker-controlled
+      # query and path values, so track the bound parameter itself.
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              $RET $FUNC(..., @RequestParam(...) $TYPE $PARAM, ...) {
+                ...
+              }
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              $RET $FUNC(..., @PathVariable(...) $TYPE $PARAM, ...) {
+                ...
+              }
       - patterns:
           - pattern: $PARAM
           - pattern-inside: |
