@@ -147,15 +147,21 @@ explicitly set to 10 seconds; its JSON timeout and partial-parse errors flow
 into `tools_skipped` with the affected rule and path, so downstream checks can
 report incomplete scans.
 
-The existing `file_cache.py` per-file hash cache is not wired into Semgrep; its
-current call sites are LOC, secret scanning, and error handling. The local
-cache is intentionally disabled for hosted scans of untrusted checkouts, so
-adding a trusted hosted cache needs a separate cache ownership/isolation
-design. The scanner's `graph.py` is primarily an import/module graph; current
-route reachability helpers are framework-specific, and there is no complete
-function call graph available to filter arbitrary SAST hits. Treat both
-per-file Semgrep caching and generic route-to-sink reachability as open work.
-Focused scanner, schema, and GitHub check-run tests cover these changes.
+Semgrep now uses the shared `file_cache.py` content-hash cache for local custom
+rules. The cache key covers the Semgrep version, scanner/cache dependencies,
+local rule YAML, repository ignore/config files, and each file's content hash.
+Unchanged custom-rule findings are reused while registry rules still scan the
+whole repository; changed files run only the local rules. Files with parse or
+rule errors are not cached, files that change during a scan are not stored,
+and a large cold cache miss falls back to a full scan. Hosted scans of
+untrusted checkouts remain cache-disabled. Focused cache tests cover cold
+seeding, unchanged reuse, changed-file invalidation, and hosted bypass. A real
+Semgrep run could not be repeated in this macOS environment because the
+installed binary aborts on `ca-certs: empty trust anchors`; mocked scanner
+tests and static lint pass. The scanner's `graph.py` is primarily an
+import/module graph; current route reachability helpers are framework-specific,
+and there is no complete function call graph available to filter arbitrary
+SAST hits. Generic route-to-sink reachability remains open work.
 
 The route-source model now has Gin-style `c.Query`/`c.Param` coverage for Go
 SQL injection, SSRF, and path traversal. Direct database/sql query patterns

@@ -3,7 +3,7 @@ import os
 import subprocess
 from unittest.mock import MagicMock, patch
 
-from aletheore.static_analysis.semgrep_scanner import _relative_path, check_semgrep
+from aletheore.static_analysis.semgrep_scanner import _CUSTOM_RULES_DIR, _relative_path, check_semgrep
 
 
 def _mock_run(returncode: int, stdout: str = "", stderr: str = "") -> MagicMock:
@@ -198,6 +198,132 @@ def test_low_confidence_custom_rule_is_always_an_info_hint(tmp_path):
 
     assert finding["confidence"] == "LOW"
     assert finding["hint"] is True
+
+
+def test_local_semgrep_cache_reuses_custom_findings_for_unchanged_files(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / ".aletheore").mkdir()
+    source = repo / "app.py"
+    source.write_text("def walk(node):\n    return walk(node.child)\n", encoding="utf-8")
+    rule_id = "python-unbounded-recursion"
+    finding = {
+        "check_id": f"src.aletheore.static_analysis.semgrep_rules.{rule_id}",
+        "path": str(source),
+        "start": {"line": 2},
+        "extra": {"severity": "WARNING", "message": "Unbounded recursion", "metadata": {
+            "category": "correctness", "confidence": "MEDIUM", "hint": True,
+        }},
+    }
+    full_scan = {"results": [finding], "errors": [], "paths": {"scanned": [str(source)]}}
+    registry_only = {"results": [], "errors": [], "paths": {"scanned": [str(source)]}}
+    mocked_runs = [
+        _mock_run(0, stdout="semgrep 1.177.0\n"),  # cache-key tool version
+        _mock_run(1, stdout=json.dumps(full_scan)),  # initial combined registry + local run
+        _mock_run(0, stdout="semgrep 1.177.0\n"),
+        _mock_run(0, stdout=json.dumps(registry_only)),  # unchanged: registry only
+    ]
+    with patch("aletheore.static_analysis.semgrep_scanner.shutil.which", return_value="/usr/bin/semgrep"), \
+         patch("aletheore.static_analysis.semgrep_scanner.subprocess.run", side_effect=mocked_runs) as run:
+        first = check_semgrep(repo)
+        second = check_semgrep(repo)
+
+    assert first["findings"][0]["rule_id"] == rule_id
+    assert second["findings"][0]["rule_id"] == rule_id
+    assert "--config=auto" in run.call_args_list[-1].args[0]
+    assert str(_CUSTOM_RULES_DIR) not in run.call_args_list[-1].args[0]
+    assert run.call_count == 4
+
+
+def test_local_semgrep_cache_rescans_changed_file_and_replaces_old_result(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / ".aletheore").mkdir()
+    source = repo / "app.py"
+    source.write_text("def walk(node):\n    return walk(node.child)\n", encoding="utf-8")
+    unchanged = repo / "other.py"
+    unchanged.write_text("VALUE = 1\n", encoding="utf-8")
+    rule_id = "python-unbounded-recursion"
+
+    def result(line):
+        return {
+            "results": [{
+                "check_id": f"local.{rule_id}", "path": str(source), "start": {"line": line},
+                "extra": {"severity": "WARNING", "message": "Unbounded recursion", "metadata": {
+                    "category": "correctness", "confidence": "MEDIUM", "hint": True,
+                }},
+            }],
+            "errors": [],
+            "paths": {"scanned": [str(source), str(unchanged)]},
+        }
+
+    mocked_runs = [
+        _mock_run(0, stdout="semgrep 1.177.0\n"),
+        _mock_run(1, stdout=json.dumps(result(2))),  # seed
+        _mock_run(0, stdout="semgrep 1.177.0\n"),
+        _mock_run(0, stdout=json.dumps({"results": [], "errors": [], "paths": {"scanned": [str(source), str(unchanged)]}})),
+        _mock_run(1, stdout=json.dumps(result(3))),  # changed file's local-only result
+    ]
+    with patch("aletheore.static_analysis.semgrep_scanner.shutil.which", return_value="/usr/bin/semgrep"), \
+         patch("aletheore.static_analysis.semgrep_scanner.subprocess.run", side_effect=mocked_runs) as run:
+        check_semgrep(repo)
+        source.write_text("def walk(node):\n    child = node.child\n    return walk(child)\n", encoding="utf-8")
+        changed = check_semgrep(repo)
+
+    assert [item["line"] for item in changed["findings"] if item["rule_id"] == rule_id] == [3]
+    local_command = run.call_args_list[-1].args[0]
+    assert str(_CUSTOM_RULES_DIR) in local_command
+    assert str(source) in local_command
+
+
+def test_semgrep_cache_is_disabled_for_hosted_untrusted_scans(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / ".aletheore").mkdir()
+    monkeypatch.setenv("ALETHEORE_DISABLE_LOCAL_SCAN_CACHE", "1")
+    payload = {"results": [], "errors": [], "paths": {"scanned": []}}
+    with patch("aletheore.static_analysis.semgrep_scanner.shutil.which", return_value="/usr/bin/semgrep"), \
+         patch("aletheore.static_analysis.semgrep_scanner.subprocess.run",
+               return_value=_mock_run(0, stdout=json.dumps(payload))) as run:
+        result = check_semgrep(repo)
+
+    assert result["checked"] is True
+    assert run.call_count == 1
+    command = run.call_args.args[0]
+    assert "--config=auto" in command
+    assert str(_CUSTOM_RULES_DIR) in command
+
+
+def test_semgrep_cache_rechecks_a_hit_changed_during_registry_scan(tmp_path):
+    from aletheore.file_cache import _hash_one
+    from aletheore.static_analysis.semgrep_scanner import _run_incremental_semgrep
+
+    source = tmp_path / "app.py"
+    source.write_text("VALUE = 1\n", encoding="utf-8")
+    old_digest = _hash_one(source)
+    stale = {"check_id": "local.python-unbounded-recursion", "path": "app.py"}
+    fresh = {"check_id": "local.python-unbounded-recursion", "path": str(source)}
+    calls = []
+
+    def run_payload(_binary, configs, targets, _repo_path, _timeout):
+        calls.append((configs, targets))
+        if configs == ["auto"]:
+            source.write_text("VALUE = 2\n", encoding="utf-8")
+            return {"results": [], "errors": [], "paths": {"scanned": []}}, None
+        return {"results": [fresh], "errors": [], "paths": {"scanned": [str(source)]}}, None
+
+    plan = {
+        "jobs": [(source, "app.py")],
+        "hashes": {"app.py": old_digest},
+        "hits": {"app.py": [stale]},
+        "missing": [],
+    }
+    with patch("aletheore.static_analysis.semgrep_scanner._run_semgrep_payload", side_effect=run_payload):
+        payload, error = _run_incremental_semgrep("/usr/bin/semgrep", tmp_path, 5, plan)
+
+    assert error is None
+    assert payload["results"] == [fresh]
+    assert calls[1][1] == [str(source)]
 
 
 def test_relative_path_normalizes_to_forward_slashes_even_on_windows(tmp_path, monkeypatch):

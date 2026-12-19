@@ -1,9 +1,13 @@
 import json
+import hashlib
 import logging
 import os
 import re
 import shutil
+import sqlite3
+import stat
 import subprocess
+import time
 from pathlib import Path
 
 import yaml
@@ -72,6 +76,212 @@ _CATEGORY_TYPE_MAP = {
 def _scaled_timeout(repo_path: Path) -> int:
     file_count = count_real_files(repo_path)
     return min(SEMGREP_MAX_TIMEOUT_SECONDS, int(SEMGREP_BASE_TIMEOUT_SECONDS + file_count * SEMGREP_PER_FILE_SECONDS))
+
+
+_SEMGREP_CACHE_KIND = "semgrep-custom-rules"
+_SEMGREP_CACHE_MAX_MISSING_FILES = 1000
+_SEMGREP_CACHE_MAX_TARGET_BYTES = 96_000
+
+
+def _cache_candidate_files(repo_path: Path) -> list[tuple[Path, str]]:
+    """List regular files that can be supplied to a targeted Semgrep run.
+
+    Unlike secrets.iter_all_files, this deliberately keeps large files in the
+    candidate set: they cannot be cached by file_cache.py's 2 MiB hash limit,
+    so they must be rescanned on every run rather than disappearing on a
+    cache hit. Semgrep still applies its own gitignore/semgrepignore selection
+    when these explicit paths are passed.
+    """
+    from aletheore.repo_config import is_ignored, load_repo_config
+
+    root = repo_path.resolve()
+    ignored_paths = load_repo_config(root)["ignored_paths"]
+    excluded = set(excluded_dir_names(root))
+    jobs: list[tuple[Path, str]] = []
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        directory = Path(dirpath)
+        try:
+            relative_dir = directory.relative_to(root).as_posix()
+        except ValueError:
+            dirnames[:] = []
+            continue
+        parent = "" if relative_dir == "." else relative_dir + "/"
+        dirnames[:] = [
+            name for name in dirnames
+            if name not in excluded and not is_ignored(parent + name, ignored_paths)
+        ]
+        for filename in filenames:
+            full_path = directory / filename
+            relative_path = (parent + filename).replace("\\", "/")
+            if is_ignored(relative_path, ignored_paths):
+                continue
+            try:
+                if not stat.S_ISREG(full_path.lstat().st_mode):
+                    continue
+            except OSError:
+                continue
+            jobs.append((full_path, relative_path))
+    return jobs
+
+
+def _semgrep_cache_version(binary: str, repo_path: Path) -> str | None:
+    """Hash all local inputs that can change custom-rule results or target selection."""
+    try:
+        version_result = subprocess.run(
+            command_argv(binary, "--version"), capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=5,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if version_result.returncode != 0 or not version_result.stdout.strip():
+        return None
+
+    hasher = hashlib.sha256()
+    hasher.update(version_result.stdout.strip().encode("utf-8"))
+    code_dependencies = [
+        Path(__file__),
+        Path(__file__).with_name("_exclusions.py"),
+        Path(__file__).parents[1] / "repo_config.py",
+        Path(__file__).parents[1] / "file_cache.py",
+        *_CUSTOM_RULES_DIR.glob("*.yaml"),
+    ]
+    for path in code_dependencies:
+        try:
+            hasher.update(path.name.encode("utf-8"))
+            hasher.update(path.read_bytes())
+        except OSError:
+            return None
+
+    # Semgrep target selection and the repository's own ignored-path policy
+    # can change without any source file changing. Include every relevant
+    # ignore/config file so cached findings cannot survive a config edit.
+    config_names = {".gitignore", ".semgrepignore", ".semgrep.yml", ".semgrep.yaml", "semgrep.yml", "semgrep.yaml"}
+    try:
+        for path in _cache_candidate_files(repo_path):
+            if Path(path[1]).name not in config_names and path[1] != ".aletheore.json":
+                continue
+            candidate = path[0]
+            if candidate.stat().st_size > 1024 * 1024:
+                return None
+            hasher.update(path[1].encode("utf-8"))
+            hasher.update(candidate.read_bytes())
+    except OSError:
+        return None
+    return hasher.hexdigest()
+
+
+def _prepare_semgrep_cache(repo_path: Path, binary: str) -> dict | None:
+    """Read per-file custom-rule hits from the trusted local file cache, if enabled."""
+    from aletheore.file_cache import content_hashes, open_cache
+
+    cache = open_cache(repo_path)
+    if cache is None:
+        return None
+    try:
+        version = _semgrep_cache_version(binary, repo_path)
+        if version is None:
+            return None
+        jobs = _cache_candidate_files(repo_path)
+        digests = content_hashes([path for path, _relative in jobs])
+        relative_hashes = {
+            relative: digests[path]
+            for path, relative in jobs
+            if digests.get(path) is not None
+        }
+        try:
+            hits = cache.get_many(_SEMGREP_CACHE_KIND, version, relative_hashes)
+        except (OSError, sqlite3.Error, ValueError):
+            hits = {}
+        # Reject malformed cache entries instead of allowing a stale or
+        # truncated payload to distort scanner output.
+        hits = {
+            relative: value for relative, value in hits.items()
+            if isinstance(value, list) and all(isinstance(item, dict) for item in value)
+        }
+        missing = [
+            (path, relative) for path, relative in jobs
+            if relative not in hits
+        ]
+        target_bytes = sum(len(os.fsencode(path)) + 1 for path, _relative in missing)
+        incremental = (
+            bool(hits)
+            and len(missing) <= _SEMGREP_CACHE_MAX_MISSING_FILES
+            and target_bytes <= _SEMGREP_CACHE_MAX_TARGET_BYTES
+            and len(missing) <= max(10, len(jobs) // 4)
+        )
+        return {
+            "version": version,
+            "jobs": jobs,
+            "hashes": relative_hashes,
+            "hits": hits,
+            "missing": missing,
+            "incremental": incremental,
+        }
+    finally:
+        cache.close()
+
+
+def _cache_custom_results(repo_path: Path, plan: dict, payload: dict, custom_rule_ids: set[str]) -> None:
+    """Persist only complete per-file custom-rule results whose bytes stayed stable."""
+    from aletheore.file_cache import _hash_one, open_cache
+
+    if not plan or not isinstance(payload.get("paths"), dict):
+        return
+    scanned = payload["paths"].get("scanned")
+    if not isinstance(scanned, list):
+        return
+    jobs_by_relative = {relative: path for path, relative in plan["jobs"]}
+    findings_by_path: dict[str, list[dict]] = {}
+    for item in payload.get("results", []):
+        if not isinstance(item, dict):
+            continue
+        short_id = str(item.get("check_id") or "").rsplit(".", 1)[-1]
+        if short_id not in custom_rule_ids:
+            continue
+        relative = _relative_path(str(item.get("path") or ""), repo_path)
+        # Store a relative path so a local checkout can move and reopen its cache.
+        normalized = dict(item)
+        normalized["path"] = relative
+        findings_by_path.setdefault(relative, []).append(normalized)
+
+    errors = payload.get("errors") or []
+    if any(
+        isinstance(error, dict) and not (isinstance(error.get("path"), str) and error.get("path"))
+        for error in errors
+    ):
+        return
+    incomplete_paths = {
+        _relative_path(str(error.get("path")), repo_path)
+        for error in errors
+        if isinstance(error, dict) and isinstance(error.get("path"), str) and error.get("path")
+    }
+    entries: dict[str, tuple[str, object]] = {}
+    for raw_path in scanned:
+        if not isinstance(raw_path, str):
+            continue
+        relative = _relative_path(raw_path, repo_path)
+        if relative in incomplete_paths:
+            continue
+        source = jobs_by_relative.get(relative)
+        digest = plan["hashes"].get(relative)
+        if source is None or digest is None or _hash_one(source) != digest:
+            continue
+        entries[relative] = (digest, findings_by_path.get(relative, []))
+
+    cache = open_cache(repo_path)
+    if cache is None:
+        return
+    try:
+        cache.put_many(
+            _SEMGREP_CACHE_KIND,
+            plan["version"],
+            entries,
+            keep={relative for _path, relative in plan["jobs"]},
+        )
+    except (OSError, sqlite3.Error):
+        pass
+    finally:
+        cache.close()
 
 
 def _relative_path(raw_path: str, repo_path: Path) -> str:
@@ -144,6 +354,108 @@ def _semgrep_disabled() -> bool:
     return os.environ.get(_DISABLE_ENV, "").strip().lower() not in _FALSE_VALUES
 
 
+def _semgrep_command(binary: str, configs: list[str], targets: list[str], repo_path: Path) -> list[str]:
+    command = [binary]
+    for config in configs:
+        if config == "auto":
+            command.append("--config=auto")
+        else:
+            command += ["--config", config]
+    command += [
+        "--timeout", str(SEMGREP_RULE_TIMEOUT_SECONDS),
+        "--timeout-threshold", str(SEMGREP_TIMEOUT_THRESHOLD),
+        "--json", "--quiet",
+    ]
+    # The registry's auto config rejects --metrics=off; local-only runs have
+    # no such constraint and should not emit usage metrics.
+    if "auto" not in configs:
+        command.append("--metrics=off")
+    command += targets
+    for name in excluded_dir_names(repo_path):
+        command.append(f"--exclude={name}")
+    return command
+
+
+def _run_semgrep_payload(binary: str, configs: list[str], targets: list[str], repo_path: Path, timeout: int) -> tuple[dict | None, str | None]:
+    command = _semgrep_command(binary, configs, targets, repo_path)
+    try:
+        result = subprocess.run(
+            command_argv(*command, cwd=repo_path),  # nosec B603 - absolute tool, validated argv; unsupported batch launchers rejected
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            cwd=repo_path,
+        )
+    except subprocess.TimeoutExpired:
+        return None, f"semgrep timed out after {timeout}s"
+    except OSError as exc:
+        return None, f"semgrep failed to run: {exc}"
+    if result.returncode not in (0, 1):
+        return None, f"semgrep exited {result.returncode}: {(result.stderr or result.stdout)[-500:]}"
+    if not result.stdout.strip():
+        return None, f"semgrep exited {result.returncode} without any output: {(result.stderr or '')[-500:]}"
+    try:
+        payload = json.loads(result.stdout)
+    except json.JSONDecodeError:
+        return None, f"semgrep produced unparseable output: {(result.stderr or '')[:300]}"
+    if not isinstance(payload, dict):
+        return None, "semgrep produced a JSON payload with an unexpected shape"
+    return payload, None
+
+
+def _run_incremental_semgrep(binary: str, repo_path: Path, timeout: int, plan: dict) -> tuple[dict | None, str | None]:
+    """Run registry rules repository-wide and local rules only on changed files."""
+    from aletheore.file_cache import _hash_one
+
+    deadline = time.monotonic() + timeout
+    registry_payload, error = _run_semgrep_payload(binary, ["auto"], [str(repo_path)], repo_path, timeout)
+    if error:
+        return None, error
+
+    # A file may be edited after the initial inventory/hash pass. Never report
+    # a custom finding from the old bytes in that case: move the hit back into
+    # this run's local-rule target set. The cache writer re-hashes again after
+    # the local run before persisting fresh output.
+    jobs_by_relative = {relative: path for path, relative in plan["jobs"]}
+    changed_hits = [
+        (jobs_by_relative[relative], relative)
+        for relative in plan["hits"]
+        if relative in jobs_by_relative
+        and _hash_one(jobs_by_relative[relative]) != plan["hashes"].get(relative)
+    ]
+    changed_hit_paths = {relative for _path, relative in changed_hits}
+    cached_results = [
+        item for relative in sorted(set(plan["hits"]) - changed_hit_paths)
+        for item in plan["hits"][relative]
+    ]
+    local_payload = {"results": [], "errors": [], "paths": {"scanned": []}}
+    local_targets = plan["missing"] + changed_hits
+    if local_targets:
+        remaining = max(1, int(deadline - time.monotonic()))
+        targets = [str(path) for path, _relative in local_targets]
+        local_payload, error = _run_semgrep_payload(
+            binary,
+            [str(_CUSTOM_RULES_DIR)],
+            targets,
+            repo_path,
+            remaining,
+        )
+        if error:
+            return None, error
+
+    payload = dict(registry_payload)
+    payload["results"] = list(registry_payload.get("results") or []) + cached_results + list(local_payload.get("results") or [])
+    payload["errors"] = list(registry_payload.get("errors") or []) + list(local_payload.get("errors") or [])
+    local_scanned = (local_payload.get("paths") or {}).get("scanned") or []
+    # The cache writer uses paths.scanned as proof that *custom* rules ran on
+    # those paths. Registry-only coverage is not enough: a registry-supported
+    # language/file may not have been included in the local custom-rule pass.
+    payload["paths"] = {"scanned": list(local_scanned)}
+    return payload, None
+
+
 def check_semgrep(repo_path: Path, timeout: int | None = None) -> dict:
     # An explicit, named reason instead of a scan that fails or runs for minutes: the hosted
     # scan worker sets this (see scan_worker/jobs.py), and so can anyone on a machine where
@@ -164,73 +476,28 @@ def check_semgrep(repo_path: Path, timeout: int | None = None) -> dict:
     if timeout is None:
         timeout = _scaled_timeout(repo_path)
 
-    cmd = [binary, "--config=auto"]
-    # Our own rules ship as package data. If the directory is not there (an install that
-    # did not package it, which every pip-installed copy was from 2026-09-21 until the
-    # package data was fixed), passing it makes semgrep exit 7 ("invalid configuration")
-    # and the WHOLE scan fails, registry rules included. Skip only the custom rules.
-    if any(_CUSTOM_RULES_DIR.glob("*.yaml")):
-        cmd += ["--config", str(_CUSTOM_RULES_DIR)]
-    else:
+    has_custom_rules = any(_CUSTOM_RULES_DIR.glob("*.yaml"))
+    if not has_custom_rules:
         logger.warning("semgrep custom rules not found at %s; running registry rules only", _CUSTOM_RULES_DIR)
-    cmd += [
-        "--timeout", str(SEMGREP_RULE_TIMEOUT_SECONDS),
-        "--timeout-threshold", str(SEMGREP_TIMEOUT_THRESHOLD),
-        "--json", "--quiet", str(repo_path),
-    ]
-    # Real bug found live wiring this up: passing --metrics=off alongside
-    # --config=auto is a hard Semgrep error ("Cannot create auto config
-    # when metrics are off"), exit code 2, empty stdout - json.loads("{}")
-    # on the empty fallback would have silently reported "checked: True,
-    # zero findings" for what was actually a total scan failure. Not
-    # passing --metrics=off at all, matching tonight's real, working,
-    # live-verified invocation exactly - Semgrep's `auto` registry access
-    # is designed around metrics being on, not a knob this wrapper can
-    # override.
-    for name in excluded_dir_names(repo_path):
-        cmd.append(f"--exclude={name}")
-
-    try:
-        result = subprocess.run(command_argv(*cmd, cwd=repo_path),  # nosec B603 - absolute tool, validated argv; unsupported batch launchers rejected
-                                 capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, cwd=repo_path)
-    except subprocess.TimeoutExpired:
-        return {"checked": False, "reason": f"semgrep timed out after {timeout}s", "findings": []}
-    except OSError as exc:
-        return {"checked": False, "reason": f"semgrep failed to run: {exc}", "findings": []}
-
-    # Semgrep's own exit codes: 0 = clean, 1 = findings present, >=2 = a
-    # real failure (bad config, parse error the JSON output never
-    # represents). Only 0/1 get treated as "ran successfully" - anything
-    # else must surface as checked:False rather than risk parsing
-    # leftover/partial stdout as if it were a complete, trustworthy result.
-    if result.returncode not in (0, 1):
-        return {
-            "checked": False,
-            "reason": f"semgrep exited {result.returncode}: {(result.stderr or result.stdout)[-500:]}",
-            "findings": [],
-        }
-
-    # With --json, Semgrep prints a JSON document on every real run (exit 0 or 1). Empty stdout
-    # means it never got that far: a crash on import exits 1 with a traceback on stderr, which
-    # the exit-code check above reads as "findings present". Treating that as {} reported a
-    # clean scan for a scanner that did not run.
-    if not result.stdout.strip():
-        return {
-            "checked": False,
-            "reason": f"semgrep exited {result.returncode} without any output: {(result.stderr or '')[-500:]}",
-            "findings": [],
-        }
-
-    try:
-        payload = json.loads(result.stdout)
-    except json.JSONDecodeError:
-        return {
-            "checked": False,
-            "reason": f"semgrep produced unparseable output: {(result.stderr or '')[:300]}",
-            "findings": [],
-        }
-
     custom_rule_ids = _custom_rule_ids()
+    cache_plan = _prepare_semgrep_cache(repo_path, binary) if has_custom_rules else None
+    if cache_plan and cache_plan["incremental"]:
+        payload, error = _run_incremental_semgrep(binary, repo_path, timeout, cache_plan)
+    else:
+        configs = ["auto", str(_CUSTOM_RULES_DIR)] if has_custom_rules else ["auto"]
+        payload, error = _run_semgrep_payload(binary, configs, [str(repo_path)], repo_path, timeout)
+    if error:
+        return {
+            "checked": False,
+            "reason": error,
+            "findings": [],
+        }
+    if payload is None:
+        return {"checked": False, "reason": "semgrep produced no result payload", "findings": []}
+
+    if cache_plan is not None and has_custom_rules:
+        _cache_custom_results(repo_path, cache_plan, payload, custom_rule_ids)
+
     findings = []
     for item in payload.get("results", []):
         # `or {}`, not a bare .get(key, {}) default: semgrep can emit an
