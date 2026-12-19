@@ -1209,6 +1209,10 @@ CASES = [
     ("swift-nosql-injection", "nosql/safe.swift"),
     ("python-ldap-injection", "ldap/unsafe.py"),
     ("python-ldap-injection", "ldap/safe.py"),
+    ("c-ldap-injection", "ldap/unsafe.c"),
+    ("c-ldap-injection", "ldap/safe.c"),
+    ("cpp-ldap-injection", "ldap/unsafe.cpp"),
+    ("cpp-ldap-injection", "ldap/safe.cpp"),
     ("java-jndi-injection", "jndi/unsafe.java"),
     ("java-jndi-injection", "jndi/safe.java"),
     ("java-jndi-injection", "jndi/unsafe.kt"),
@@ -1217,6 +1221,9 @@ CASES = [
     ("java-xpath-injection", "xpath/safe.java"),
     ("java-xpath-injection", "xpath/unsafe.kt"),
     ("java-xpath-injection", "xpath/safe.kt"),
+    ("python-xpath-injection", "xpath/unsafe.py"),
+    ("javascript-xpath-injection", "xpath/unsafe.js"),
+    ("javascript-xpath-injection", "xpath/unsafe.ts"),
     ("jvm-ldap-injection", "ldap/unsafe.java"),
     ("jvm-ldap-injection", "ldap/safe.java"),
     ("jvm-ldap-injection", "ldap/unsafe.kt"),
@@ -1784,7 +1791,7 @@ def test_every_rule_has_severity_fix_guidance_and_bug_class_reference():
         for rule_file in RULES.glob("*.yaml")
         for rule in yaml.safe_load(rule_file.read_text(encoding="utf-8")).get("rules", [])
     ]
-    assert len(rules) == 453
+    assert len(rules) == 457
     for rule in rules:
         metadata = rule.get("metadata") or {}
         assert rule.get("severity") in {"ERROR", "WARNING", "INFO"}, rule.get("id")

@@ -1,0 +1,28 @@
+rules:
+  - id: python-xpath-injection
+    languages: [python]
+    mode: taint
+    severity: WARNING
+    metadata:
+      category: security
+      confidence: MEDIUM
+      cwe: "CWE-643"
+      references:
+        - https://cwe.mitre.org/data/definitions/643.html
+        - https://owasp.org/www-community/attacks/XPATH_Injection
+      fix: "Keep the XPath expression fixed and pass request values using the XPath library's variable-binding arguments."
+    message: Request data reaches an XPath expression; bind values through XPath variables rather than constructing expression text.
+    pattern-sources:
+      - pattern-either:
+          - pattern: request.args.get(...)
+          - pattern: request.form.get(...)
+          - pattern: request.values.get(...)
+          - pattern: request.GET.get(...)
+          - pattern: request.POST.get(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $ROOT.xpath($EXPRESSION, ...)
+              - pattern: etree.XPath($EXPRESSION, ...)
+              - pattern: lxml.etree.XPath($EXPRESSION, ...)
+          - focus-metavariable: $EXPRESSION

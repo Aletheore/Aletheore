@@ -10,14 +10,14 @@ Measured from `src/aletheore/static_analysis/semgrep_rules/*.yaml`:
 
 | Measure | Current count |
 | --- | ---: |
-| Rules | 453 |
-| Security category | 251 |
-| Canonical CWE metadata | 397 |
-| Security rules with canonical CWE metadata | 250 of 251 (one documented broad-hint exception) |
+| Rules | 457 |
+| Security category | 255 |
+| Canonical CWE metadata | 401 |
+| Security rules with canonical CWE metadata | 254 of 255 (one documented broad-hint exception) |
 | Taint-mode rules | 134 |
 | Generic-language rules | 99 |
-| Confidence: HIGH / MEDIUM / LOW | 51 / 185 / 217 |
-| Severity: ERROR / WARNING / INFO | 16 / 201 / 236 |
+| Confidence: HIGH / MEDIUM / LOW | 51 / 189 / 217 |
+| Severity: ERROR / WARNING / INFO | 16 / 205 / 236 |
 
 The earlier PR counts (369 rules, 12 CWE-tagged, 84 taint rules) are stale for
 this branch. Most syntax-only rules remain hints; the scanner must not present
@@ -259,6 +259,13 @@ check disabled/no-external-entity configurations. Go is not assigned an XXE
 rule for `encoding/xml`, whose decoder does not retrieve external entities.
 This extension covers known risky parser configurations; it does not claim
 that all XML libraries in every language are modeled.
+
+Injection coverage now also models OpenLDAP search-filter parameters in C and
+C++, Python lxml XPath expressions, and browser XPath expressions built from
+URL data in JavaScript/TypeScript. Each new rule has positive and safe-control
+fixtures. These additions target the corresponding library APIs; they do not
+claim LDAP or XPath applicability in languages whose common supported APIs do
+not expose these same sinks.
 
 ### Additional scanner-quality goals
 
