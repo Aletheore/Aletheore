@@ -49,3 +49,21 @@ def test_case_level_score_counts_misses_and_limits_cwes_to_security_catalog(tmp_
     assert report["case_level_by_cwe"]["89"]["fn"] == 1
     assert report["finding_tp"] == 2
     assert report["finding_fp"] == 1
+    assert report["case_level_mismatches"] == [
+        {
+            "case": "BenchmarkTest2",
+            "cwe": 89,
+            "expected_vulnerable": True,
+            "detected": False,
+            "outcome": "FN",
+            "matched_rule_ids": [],
+        },
+        {
+            "case": "BenchmarkTest3",
+            "cwe": 89,
+            "expected_vulnerable": False,
+            "detected": True,
+            "outcome": "FP",
+            "matched_rule_ids": ["sql-rule"],
+        },
+    ]

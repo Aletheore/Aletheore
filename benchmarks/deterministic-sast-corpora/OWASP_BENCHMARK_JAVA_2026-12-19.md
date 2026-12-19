@@ -81,9 +81,11 @@ The benchmark revision, expected-results checksum, Semgrep version, and
 reproduction procedure above remain unchanged. The original recorded figures
 are finding/unique-pair agreement and do not include case-level recall. The
 scorer now also computes case-level TP/FP/FN/TN, precision, recall, specificity,
-and F1 for the CWEs declared by security rules in a supplied catalog. Rerun the
-historical JSON with the current catalog to produce those additional metrics;
-they are not inferred retroactively here.
+and F1 for the CWEs declared by security rules in a supplied catalog. It also
+emits sorted `case_level_mismatches` with case IDs, expected labels, detection
+state, and matching rule IDs so aggregate false positives and false negatives
+can be reviewed directly. Rerun the historical JSON with the current catalog
+to produce those additional metrics; they are not inferred retroactively here.
 
 ## Historical full catalog scan — rule catalog at `01335a6f`
 
@@ -290,6 +292,14 @@ regression control keeps untyped `MessageDigest.update` out of the SQL sink.
 The rule deliberately avoids a global SQL escaping sanitizer because safety
 depends on driver, dialect, encoding, and SQL value context; it models dynamic
 SQL text at sinks and excludes literal templates with separately bound values.
+The current case-level mismatch report identifies 137 SQL false-positive cases
+and 45 false-negative cases, all attributed to `sql-injection-java-hint` in this
+focused profile. Source review of safe cases `BenchmarkTest00104`,
+`BenchmarkTest00105`, `BenchmarkTest00114`, and `BenchmarkTest00191` confirms
+compile-time-constant branch conditions: the tainted assignment is present in
+an unreachable branch. The rule remains a non-blocking hint; no benchmark-ID
+or source-shape suppression was added because Semgrep does not prove general
+constant-expression branch reachability here.
 
 The path rule adds servlet header values (`getHeader`/`getHeaders`), imported
 and fully qualified cookie loop sources, parameter map/array and query-string

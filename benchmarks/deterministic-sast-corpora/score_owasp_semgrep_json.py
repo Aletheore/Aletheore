@@ -104,6 +104,7 @@ def score(results_path: Path, labels_path: Path, rules_dir: Path | None = None) 
 
     case_metrics = None
     case_by_cwe: dict[str, dict[str, object]] = {}
+    case_mismatches: list[dict[str, object]] = []
     supported_cwes: set[int] = set()
     if rules_dir is not None:
         supported_cwes = load_supported_cwes(rules_dir)
@@ -114,14 +115,28 @@ def score(results_path: Path, labels_path: Path, rules_dir: Path | None = None) 
         }
         case_counts: collections.Counter[str] = collections.Counter()
         counts_by_cwe: dict[int, collections.Counter[str]] = collections.defaultdict(collections.Counter)
+        rule_ids_by_case: dict[tuple[str, int], set[str]] = collections.defaultdict(set)
+        for rule_id, test_id in pairs:
+            cwe = pairs[(rule_id, test_id)][1]
+            rule_ids_by_case[(test_id, cwe)].add(rule_id)
         for case, vulnerable in eligible.items():
+            detected = case in detected_cases
             outcome = (
                 "TP" if vulnerable else "FP"
-            ) if case in detected_cases else (
+            ) if detected else (
                 "FN" if vulnerable else "TN"
             )
             case_counts[outcome] += 1
             counts_by_cwe[case[1]][outcome] += 1
+            if outcome in {"FP", "FN"}:
+                case_mismatches.append({
+                    "case": case[0],
+                    "cwe": case[1],
+                    "expected_vulnerable": vulnerable,
+                    "detected": detected,
+                    "outcome": outcome,
+                    "matched_rule_ids": sorted(rule_ids_by_case.get(case, set())),
+                })
         case_metrics = _classification_metrics(case_counts)
         case_metrics["eligible_cases"] = len(eligible)
         case_metrics["eligible_cwes"] = len({cwe for _test_id, cwe in eligible})
@@ -149,6 +164,7 @@ def score(results_path: Path, labels_path: Path, rules_dir: Path | None = None) 
         "unique_by_cwe": {cwe: dict(counts) for cwe, counts in sorted(by_cwe.items())},
         "case_level": case_metrics,
         "case_level_by_cwe": case_by_cwe,
+        "case_level_mismatches": sorted(case_mismatches, key=lambda item: (item["cwe"], item["case"])),
         "catalog_security_cwes": sorted(supported_cwes),
         "excluded_findings": dict(excluded),
     }
