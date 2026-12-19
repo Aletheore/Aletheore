@@ -187,6 +187,18 @@ rules:
     message: Untrusted input may control an outbound URL; validate destinations and redirects against an allowlist.
     pattern-sources:
       - pattern: $REQ.getParameter(...)
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              $RET $FUNC(..., @RequestParam(...) $TYPE $PARAM, ...) {
+                ...
+              }
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              $RET $FUNC(..., @PathVariable(...) $TYPE $PARAM, ...) {
+                ...
+              }
     pattern-sinks:
       - pattern-either:
           - pattern: new URL($URL)

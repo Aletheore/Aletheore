@@ -3,3 +3,10 @@ new ProcessBuilder("git", "status", request.getParameter("path")).start(); // ok
 new ProcessBuilder("bash", "-c", System.getenv("COMMAND")).start(); // ruleid: command-injection-java-taint-hint
 new ProcessBuilder("sh", "-c", System.getProperty("command")).start(); // ruleid: command-injection-java-taint-hint
 new ProcessBuilder("git", "status", System.getenv("PATH")).start(); // ok: command-injection-java-taint-hint
+
+class SpringCommandController {
+    public void run(@RequestParam("command") String command) throws Exception {
+        // ruleid-next-line: command-injection-java-taint-hint
+        new ProcessBuilder("sh", "-c", "echo " + command).start();
+    }
+}

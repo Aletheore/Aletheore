@@ -179,6 +179,18 @@ rules:
           - pattern: $REQ.getPathInfo()
           - pattern: $REQ.getRequestURI()
           - pattern: $REQ.getServletPath()
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              $RET $FUNC(..., @RequestParam(...) $TYPE $PARAM, ...) {
+                ...
+              }
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              $RET $FUNC(..., @PathVariable(...) $TYPE $PARAM, ...) {
+                ...
+              }
     pattern-sinks:
       - pattern-either:
           - pattern: new FileInputStream($PATH)

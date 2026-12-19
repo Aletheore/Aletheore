@@ -16,6 +16,18 @@ rules:
           - pattern: $REQ.getParameter(...)
           - pattern: System.getenv(...)
           - pattern: System.getProperty(...)
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              $RET $FUNC(..., @RequestParam(...) $TYPE $PARAM, ...) {
+                ...
+              }
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              $RET $FUNC(..., @PathVariable(...) $TYPE $PARAM, ...) {
+                ...
+              }
     pattern-sinks:
       - pattern-either:
           - pattern: new ProcessBuilder("sh", "-c", $CMD, ...)

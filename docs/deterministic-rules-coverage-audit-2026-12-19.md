@@ -336,3 +336,9 @@ both sources flow into dynamically assembled SQL, while a literal query with
 the input passed as a bind argument stays quiet. This exposed an overbroad
 `JdbcTemplate.query` sink, which now excludes literal SQL arguments. The full
 deterministic fixture/catalog suite passed (10 tests).
+
+Spring MVC annotated handler inputs are also modeled in Java command-injection,
+SSRF, and path-traversal rules. Fixtures verify `@RequestParam` values reaching
+shell execution and URL construction, and `@PathVariable` values reaching file
+access; existing positive controls for fixed executables and URLs remain quiet.
+The full deterministic Semgrep fixture/catalog suite passed (10 tests).
