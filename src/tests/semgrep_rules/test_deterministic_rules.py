@@ -497,6 +497,8 @@ CASES = [
     ("go-request-handler-outbound-call-no-timeout", "request-handler-sync/go-ast-control.go"),
     ("python-unbounded-recursion", "unbounded-recursion/python-depth-limited.py"),
     ("oauth-state-not-random", "oauth-state/oauth-state-positive.py"),
+    ("oauth-state-not-random", "oauth-state/oauth-state-keyword-positive.py"),
+    ("oauth-state-not-random", "oauth-state/oauth-state-query-positive.py"),
     ("oauth-state-not-random", "oauth-state/oauth-state-random-control.py"),
     ("oauth-state-not-random", "oauth-state/oauth-state-project-state-control.py"),
     ("java-runtime-exec-command-injection", "java-runtime-exec-command-injection.java"),

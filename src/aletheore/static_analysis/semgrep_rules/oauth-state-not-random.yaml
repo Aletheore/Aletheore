@@ -38,11 +38,24 @@ rules:
       # A name like `state` is common in state machines and ORM migration
       # code. Require the assigned value to be emitted as an OAuth state
       # parameter in the same function before calling it a security issue.
-      - pattern-inside: |
-          def $FUNC(...):
-            ...
-            return {..., "state": $STATE, ...}
-            ...
+      - pattern-either:
+          - pattern-inside: |
+              def $FUNC(...):
+                ...
+                return {..., "state": $STATE, ...}
+                ...
+          - pattern-inside: |
+              def $FUNC(...):
+                ...
+                $CLIENT.$METHOD(..., state=$STATE, ...)
+                ...
+          - pattern-inside: |
+              def $FUNC(...):
+                ...
+                $PARAMS = {..., "state": $STATE, ...}
+                ...
+                return $URL
+                ...
       # Name-matching a generic word like "state" is not enough by itself -
       # real false positive found live testing this rule against
       # Aletheore's own codebase: src/aletheore/cli.py's
