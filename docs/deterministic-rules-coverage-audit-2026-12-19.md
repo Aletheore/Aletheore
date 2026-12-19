@@ -286,8 +286,9 @@ end-to-end. The partial parses remain visible coverage gaps, and full-catalog
 runs should be repeated after changes to rule contents or Semgrep execution
 settings.
 
-Replayed the current PR head (`a232443a`, 423 rules in 245 YAML files) against
-the same three pinned snapshots using Semgrep 1.177.0, `--jobs 4`, and an
+Replayed the rule catalog from code head `a232443a` (unchanged on the
+docs-only PR head `3777f88d7`; 423 rules in 245 YAML files) against the same
+three pinned snapshots using Semgrep 1.177.0, `--jobs 4`, and an
 explicit 10-second per-rule timeout. The SHA-256 over sorted YAML filenames
 and file bytes is
 `a78d967f686d39fc0139ab9d357c3524df8ebe8ab1bc359be9951c630e73f1b0`.
@@ -304,6 +305,11 @@ This closes the timeout replay gap for these exact snapshots and settings,
 but not parser coverage, other repository shapes, or precision. The full
 scanner still reports every timeout and partial parse as an
 incomplete-coverage diagnostic.
+
+The current PR head's deterministic Semgrep fixture matrix passed all 13
+tests, including the supported-language coverage and safe-control guards
+(28.8s, Semgrep 1.177.0). Pytest emitted two warnings because the optional
+`pytest-timeout` plugin is not installed in this environment.
 
 The public development cohort pinned FastAPI, Koa, Echo, Apache Commons Text,
 and Grape at exact revisions (3,155 tracked files total). The full catalog
