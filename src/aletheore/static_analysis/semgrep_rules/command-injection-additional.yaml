@@ -12,7 +12,10 @@ rules:
       references: ["https://owasp.org/www-community/attacks/Command_Injection"]
     message: Request input may reach a shell command; use a fixed executable and validated argument list.
     pattern-sources:
-      - pattern: $REQ.getParameter(...)
+      - pattern-either:
+          - pattern: $REQ.getParameter(...)
+          - pattern: System.getenv(...)
+          - pattern: System.getProperty(...)
     pattern-sinks:
       - pattern-either:
           - pattern: new ProcessBuilder("sh", "-c", $CMD, ...)
@@ -86,6 +89,7 @@ rules:
           - pattern: $_GET[...]
           - pattern: $_POST[...]
           - pattern: $_REQUEST[...]
+          - pattern: $_ENV[...]
     pattern-sinks:
       - pattern-either:
           - pattern: system($CMD)
@@ -157,6 +161,8 @@ rules:
       - pattern-either:
           - pattern: Request.Query[$KEY]
           - pattern: Request.Form[$KEY]
+          - pattern: Environment.GetEnvironmentVariable(...)
+          - pattern: System.Environment.GetEnvironmentVariable(...)
     pattern-sinks:
       - pattern-either:
           - pattern: Process.Start($CMD)
