@@ -1,6 +1,7 @@
 """Real-Semgrep fixtures for deterministic Python correctness rules."""
 
 import json
+import fnmatch
 import os
 import re
 import shutil
@@ -15,6 +16,36 @@ from aletheore.scanner.graph import LANGUAGE_BY_EXTENSION
 ROOT = Path(__file__).resolve().parents[2]
 RULES = ROOT / "aletheore" / "static_analysis" / "semgrep_rules"
 FIXTURES = ROOT / "tests" / "fixtures" / "semgrep"
+AUDITED_SECURITY_RULE_PATTERNS = (
+    "path-traversal-*",
+    "*-archive-path-traversal",
+    "ssrf-*",
+    "header-log-injection-*",
+    "sql-injection-*",
+    "*-nosql-injection",
+    "*-ldap-injection",
+    "*-xpath-injection",
+    "*-jndi-injection",
+    "*xml*entity*enabled",
+    "*-xss-taint",
+    "raw-html-output",
+    "*command-injection*",
+    "regex-catastrophic-backtracking",
+    "*toctou-path-hint",
+    "c-buffer-overflow-taint",
+    "c-memory-unsafe-copy-taint",
+    "c-format-string-taint",
+    "c-unsafe-gets",
+    "c-use-after-free-hint",
+    "cpp-use-after-free-hint",
+    "cookie-flags-missing-hint",
+    "java-cookie-flags-unset-hint",
+    "csp-weak-policy",
+    "session-cookie-insecure-setting",
+    "x-frame-options-protection-disabled",
+    "java-saml-signature-validation-disabled",
+    "jwt-*",
+)
 CASES = [
     ("path-traversal-python-hint", "path-traversal/python.py"),
     ("path-traversal-javascript-hint", "path-traversal/javascript.js"),
@@ -1155,6 +1186,8 @@ def _fixture_languages(fixture_name):
         ".mts": {"typescript"}, ".cts": {"typescript"},
         ".json": {"json"}, ".yaml": {"yaml"}, ".yml": {"yaml"},
         ".tf": {"generic"},
+        ".sql": {"generic"}, ".html": {"generic"}, ".htm": {"generic"},
+        ".vue": {"generic"}, ".erb": {"generic"},
     }.get(path.suffix.lower(), set())
 
 
@@ -1188,6 +1221,28 @@ def test_every_declared_semgrep_language_has_a_positive_fixture():
     assert supported <= fixture_languages, (
         f"supported source languages have no positive Semgrep fixture: {sorted(supported - fixture_languages)}"
     )
+
+
+def test_audited_security_rules_keep_safe_controls_in_each_fixture_language():
+    required = {}
+    safe = {}
+    for rule_id, fixture_name in CASES:
+        if not any(fnmatch.fnmatchcase(rule_id, pattern) for pattern in AUDITED_SECURITY_RULE_PATTERNS):
+            continue
+        fixture = FIXTURES / fixture_name
+        languages = _fixture_languages(fixture_name)
+        source = fixture.read_text(encoding="utf-8")
+        if re.search(rf"ruleid(?:-next-line)?:\s*{re.escape(rule_id)}\b", source):
+            required.setdefault(rule_id, set()).update(languages)
+        if re.search(rf"\bok:\s*{re.escape(rule_id)}\b", source):
+            safe.setdefault(rule_id, set()).update(languages)
+
+    missing = {
+        rule_id: sorted(languages - safe.get(rule_id, set()))
+        for rule_id, languages in required.items()
+        if languages - safe.get(rule_id, set())
+    }
+    assert not missing, f"audited security rules lack safe controls by language: {missing}"
 
 
 def test_money_as_float_hint_has_positive_fixture_for_every_supported_language():
