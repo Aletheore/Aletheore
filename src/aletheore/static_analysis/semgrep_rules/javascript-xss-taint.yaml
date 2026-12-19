@@ -12,6 +12,14 @@ rules:
         - https://owasp.org/www-community/attacks/xss/
       fix: "Keep untrusted values in text nodes or use a context-aware HTML sanitizer before inserting markup."
     message: Untrusted request data reaches a browser HTML parsing sink; render as text or sanitize for the output context.
+    paths:
+      exclude:
+        - "**/__tests__/**"
+        - "**/tests/**"
+        - "**/test/**"
+        - "**/*_tests/**"
+        - "**/*.test.*"
+        - "**/*.spec.*"
     pattern-sources:
       - pattern-either:
           - pattern: $REQ.query.$FIELD

@@ -25,6 +25,12 @@ rules:
         - "**/*.rb"
         - "**/*.erb"
       exclude:
+        - "**/__tests__/**"
+        - "**/tests/**"
+        - "**/test/**"
+        - "**/*_tests/**"
+        - "**/*.test.*"
+        - "**/*.spec.*"
         # Python has a dedicated request-to-HTML taint rule below; keeping the
         # generic sink-name hint here creates many false positives for
         # Django's escape/format_html/mark_safe idioms.
