@@ -1325,7 +1325,9 @@ def load_openapi_endpoints(spec_path: Path, *, include_write_methods: bool = Fal
     if spec_path.stat().st_size > MAX_OPENAPI_BYTES:
         raise ValueError(f"OpenAPI spec exceeds the {MAX_OPENAPI_BYTES}-byte size limit")
     try:
-        document = yaml.safe_load(spec_path.read_text(encoding="utf-8"))
+        from aletheore import safe_yaml
+
+        document = safe_yaml.safe_load(spec_path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, yaml.YAMLError) as exc:
         raise ValueError(f"could not read OpenAPI spec: {exc}") from exc
     if not isinstance(document, dict):

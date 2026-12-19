@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 
 import yaml
+import pytest
 
 from aletheore.scanner.detect import (
     detect_ai_usage,
@@ -1118,6 +1119,26 @@ def test_kubernetes_detection_skips_yaml_that_cannot_be_a_manifest(tmp_path):
     (tmp_path / "binding.yaml").write_text("title: Some devicetree binding\nproperties:\n  compatible: {}\n")
     (tmp_path / "broken.yaml").write_text("this: [is not: valid yaml\n")
     assert detect_infrastructure(tmp_path)["kubernetes_manifests"] == ["deploy.yaml"]
+
+
+def test_kubernetes_detection_skips_yaml_alias_expansion_bomb(tmp_path):
+    from aletheore.scanner.detect import _detect_kubernetes_manifests
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    aliases = ["a0: &a0 [leaf]"]
+    for index in range(1, 24):
+        aliases.append(f"a{index}: &a{index} [*a{index - 1}, *a{index - 1}]")
+    (repo / "deployment.yaml").write_text(
+        "apiVersion: apps/v1\nkind: Deployment\n" + "\n".join(aliases),
+        encoding="utf-8",
+    )
+    (repo / "safe.yaml").write_text(
+        "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: safe\n",
+        encoding="utf-8",
+    )
+
+    assert _detect_kubernetes_manifests(repo) == ["safe.yaml"]
 
 
 def test_deeply_nested_package_json_is_ignored_without_recursion_error(tmp_path):

@@ -18,6 +18,7 @@ from aletheore.scanner.graph import LANGUAGE_BY_EXTENSION, _iter_source_files, _
 from aletheore.scope_filter import is_test_path
 from aletheore.static_analysis._exclusions import excluded_dir_names
 from aletheore.safe_io import read_text_or_none
+from aletheore import safe_yaml
 
 _MAX_SPEC_FILES = 1_000
 _MAX_DIRECTORIES = 20_000
@@ -462,7 +463,7 @@ def _yaml_budget(text: str) -> tuple[bool, str | None]:
     from yaml.nodes import MappingNode, SequenceNode
 
     try:
-        root = yaml.compose(text, Loader=yaml.SafeLoader)
+        root = safe_yaml.safe_compose(text, Loader=yaml.SafeLoader)
     except yaml.YAMLError as exc:
         return False, f"invalid YAML ({type(exc).__name__})"
     if root is None:
@@ -499,7 +500,7 @@ def _load_spec(path: Path, text: str) -> tuple[dict | None, str | None]:
         try:
             import yaml
 
-            payload = yaml.safe_load(text)
+            payload = safe_yaml.safe_load(text)
         except (yaml.YAMLError, RecursionError):
             return None, "YAML could not be safely loaded"
     if not isinstance(payload, dict) or not isinstance(payload.get("paths"), dict):

@@ -13,6 +13,7 @@ from pathlib import Path
 
 from aletheore.scanner.graph import LANGUAGE_BY_EXTENSION
 from aletheore.safe_io import read_text_or_none
+from aletheore import safe_yaml
 from aletheore.static_analysis._exclusions import excluded_dir_names
 
 _MAX_FILES = 2_000
@@ -165,7 +166,10 @@ def _parse_catalog(path: Path, text: str) -> set[str]:
         import yaml
         from yaml.nodes import MappingNode, SequenceNode
 
-        node = yaml.compose(text, Loader=yaml.SafeLoader)
+        try:
+            node = safe_yaml.safe_compose(text, Loader=yaml.SafeLoader)
+        except safe_yaml.YamlBudgetError as exc:
+            raise ValueError(str(exc)) from exc
         if node is None:
             return set()
         stack = [(node, 1)]
@@ -183,7 +187,7 @@ def _parse_catalog(path: Path, text: str) -> set[str]:
                 stack.extend((child, depth + 1) for pair in current.value for child in pair)
             elif isinstance(current, SequenceNode):
                 stack.extend((child, depth + 1) for child in current.value)
-        return _flatten_keys(yaml.safe_load(text))
+        return _flatten_keys(safe_yaml.safe_load(text))
     if suffix == ".properties":
         return {
             match.group(1).strip()

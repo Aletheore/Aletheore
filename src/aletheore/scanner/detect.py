@@ -10,6 +10,7 @@ from pathlib import Path
 
 import yaml
 
+from aletheore import safe_yaml
 from aletheore.safe_io import read_bytes_or_none, read_text_lenient
 from aletheore.repo_config import is_ignored
 
@@ -806,7 +807,7 @@ def _detect_docker_compose_services(repo_path: Path, pruned_tree=None) -> list[d
         if path.name not in COMPOSE_FILE_NAMES:
             continue
         try:
-            data = yaml.safe_load(read_text_lenient(path, max_bytes=MAX_CONFIG_FILE_BYTES))
+            data = safe_yaml.safe_load(read_text_lenient(path, max_bytes=MAX_CONFIG_FILE_BYTES))
         except RecursionError as exc:
             logger.warning("Skipped YAML file %s: nesting exceeded parser limit (%s)", path, type(exc).__name__)
             continue
@@ -841,7 +842,7 @@ def _detect_kubernetes_manifests(repo_path: Path, pruned_tree=None) -> list[str]
         if "apiVersion" not in text or "kind" not in text:
             continue
         try:
-            docs = list(yaml.load_all(text, Loader=_YAML_SAFE_LOADER))
+            docs = safe_yaml.safe_load_all(text, Loader=_YAML_SAFE_LOADER)
         except RecursionError as exc:
             logger.warning("Skipped YAML file %s: nesting exceeded parser limit (%s)", path, type(exc).__name__)
             continue

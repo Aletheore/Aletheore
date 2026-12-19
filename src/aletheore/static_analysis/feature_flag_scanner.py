@@ -11,6 +11,7 @@ import yaml
 from yaml.nodes import MappingNode, SequenceNode
 
 from aletheore.safe_io import read_text_or_none
+from aletheore import safe_yaml
 from aletheore.scanner.graph import LANGUAGE_BY_EXTENSION, _rel
 from aletheore.scope_filter import is_test_path
 from aletheore.static_analysis._exclusions import excluded_dir_names
@@ -38,7 +39,7 @@ _CONFIG_KEY = re.compile(r"['\"]?([A-Za-z][A-Za-z0-9_.-]{0,127})['\"]?\s*[:=]")
 
 def _yaml_within_budget(text: str) -> bool:
     try:
-        root = yaml.compose(text, Loader=yaml.SafeLoader)
+        root = safe_yaml.safe_compose(text, Loader=yaml.SafeLoader)
     except (yaml.YAMLError, RecursionError):
         return False
     if root is None:
@@ -104,7 +105,7 @@ def _config_definitions(path: Path, text: str) -> set[str]:
         if path.suffix.lower() in {".yaml", ".yml"} and not _yaml_within_budget(text):
             return set()
         try:
-            data = json.loads(text) if path.suffix.lower() == ".json" else yaml.safe_load(text)
+            data = json.loads(text) if path.suffix.lower() == ".json" else safe_yaml.safe_load(text)
         except (json.JSONDecodeError, yaml.YAMLError, RecursionError):
             return set()
         definitions: set[str] = set()

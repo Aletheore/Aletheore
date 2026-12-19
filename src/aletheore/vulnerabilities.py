@@ -9,7 +9,7 @@ import urllib.request
 from concurrent.futures import TimeoutError as FutureTimeoutError
 from pathlib import Path
 
-from aletheore import safe_xml as ElementTree
+from aletheore import safe_xml as ElementTree, safe_yaml
 
 import certifi
 import yaml
@@ -340,7 +340,7 @@ def _parse_pub_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     lockfile = repo_path / "pubspec.lock"
     if lockfile.is_file():
         try:
-            data = yaml.safe_load(_read_manifest_text(lockfile))
+            data = safe_yaml.safe_load(_read_manifest_text(lockfile))
         except (yaml.YAMLError, RecursionError):
             data = None
         pins = _DependencyPins()
@@ -358,7 +358,7 @@ def _parse_pub_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     if not manifest.is_file():
         return []
     try:
-        data = yaml.safe_load(_read_manifest_text(manifest))
+            data = safe_yaml.safe_load(_read_manifest_text(manifest))
     except (yaml.YAMLError, RecursionError):
         return []
     pins = []

@@ -18,7 +18,7 @@ import yaml
 from concurrent.futures import TimeoutError as FutureTimeoutError
 from functools import lru_cache
 from pathlib import Path
-from aletheore import safe_xml as ElementTree
+from aletheore import safe_xml as ElementTree, safe_yaml
 
 import certifi
 
@@ -142,7 +142,7 @@ def _dependency_lock_declarations(directory: Path, filenames: list[str]) -> list
 
     if "pubspec.yaml" in filenames:
         try:
-            data = yaml.safe_load(_read(directory / "pubspec.yaml") or "")
+            data = safe_yaml.safe_load(_read(directory / "pubspec.yaml") or "")
         except (OSError, ValueError, yaml.YAMLError, RecursionError):
             data = None
         if isinstance(data, dict) and any(
@@ -929,7 +929,7 @@ def _pipfile_locked_versions(path: Path) -> dict[str, set[str]]:
 
 def _yaml_locked_versions(path: Path, *, key: str) -> dict[str, set[str]]:
     try:
-        data = yaml.safe_load(_read(path) or "")
+        data = safe_yaml.safe_load(_read(path) or "")
     except (OSError, ValueError, yaml.YAMLError, RecursionError):
         return {}
     versions: dict[str, set[str]] = {}

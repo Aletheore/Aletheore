@@ -593,3 +593,23 @@ The focused XML, vulnerability, dependency lockfile, Android dead-code, and
 license suites passed together (**317 tests**). This closes those entity and
 oversized-file paths; it does not prove every XML consumer elsewhere in the
 product uses the bounded parser.
+
+### Bounded YAML parsing follow-up
+
+Added `safe_yaml` for repository-controlled YAML. It enforces a 2 MiB input
+limit, 100,000 parser-event limit, 256-level structural and alias-expanded
+depth, a 10,000-alias limit, and a 100,000-node expanded-structure budget; it
+rejects recursive aliases while retaining ordinary anchors and multi-document
+manifests. The shared loader now covers Kubernetes and Compose detection,
+dependency manifests/lockfiles, OpenAPI loading and contract checks, feature
+flag and translation catalogs, and bundled/submitted skill frontmatter. These limits
+bound parsing and alias graph expansion, not all later domain-specific work.
+
+Tests verify normal aliases/documents, byte/event/depth limits, recursive and
+exponentially expanding aliases, and integration behavior for hostile
+Kubernetes YAML. The bounded YAML parser plus related scanner suites passed
+(269 tests), and the DAST module passed with loopback access (84 tests), in a
+combined run of **353 passed**. After applying the helper to bundled skill
+metadata, `test_skill_hub.py` and the YAML unit tests passed (**130 tests**).
+The opt-in hostile-repository corpus passed on macOS (**2 tests in 70.40
+seconds**). Ruff passed on all changed production and test files.
