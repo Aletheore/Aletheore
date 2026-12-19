@@ -20,6 +20,23 @@ async function koaQuery(ctx: KoaContext, db: Db) {
   // ok: sql-injection-typescript-hint
   await db.query("SELECT * FROM users WHERE name = ?", ["fixed"]);
 }
+
+router.post('/users', (r, res) => {
+  const unsafe = `SELECT * FROM users WHERE name = '${r.query.name}'`;
+  // ruleid-next-line: sql-injection-typescript-hint
+  db.query(unsafe);
+});
+
+router.put('/users/:id', function (incoming, res) {
+  const unsafe = `SELECT * FROM users WHERE name = '${incoming.params.name}'`;
+  // ruleid-next-line: sql-injection-typescript-hint
+  db.execute(unsafe);
+});
+
+const parserState = { query: { name: 'parser state' } };
+const parserSql = `SELECT * FROM users WHERE name = '${parserState.query.name}'`;
+// ok: sql-injection-typescript-hint
+db.query(parserSql);
 const safeId = Number(req.query.id);
 const safeQuery = `SELECT * FROM accounts WHERE id = ${safeId}`;
 // ok: sql-injection-typescript-hint

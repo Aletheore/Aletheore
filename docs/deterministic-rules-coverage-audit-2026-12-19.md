@@ -764,8 +764,9 @@ Review of the Spring MVC SSRF source list found duplicated `@RequestParam` and
 missing. Replaced the duplicates with `@RequestHeader` and `@CookieValue`, and
 added paired positive flows into outbound URL opens. The framework guard now
 requires query/path parameters on all four Java high-traffic rules and checks
-header/cookie sources specifically for SSRF. The new marked-line cases and narrowed catalog guard passed in the complete
-deterministic fixture/catalog suite (13 tests). Two pytest configuration
+header/cookie sources specifically for SSRF. The new marked-line cases and
+narrowed catalog guard passed in the complete deterministic fixture/catalog
+suite (13 tests). Two pytest configuration
 warnings note that the optional pytest-timeout plugin is absent.
 
 ### Flask request source coverage across high-traffic taint rules
@@ -782,3 +783,38 @@ and JSON sources for SSRF/path. The full marked-line fixture/catalog suite
 passed (13 tests); two warnings note the absent optional pytest-timeout plugin.
 These fixtures verify taint propagation patterns, not deployment-level request
 validation.
+
+### Current 425-rule timeout replay and TypeScript source narrowing
+
+A full Semgrep 1.177.0 replay of the 425-rule catalog on the pinned Django,
+Gin, and Vue snapshots produced 629, 96, and 308 findings, respectively.
+Django (4,397 tracked files) and Gin (90) had no taint fixpoint timeouts or
+skipped rules; Django had one partial-parse error and Gin had none. Vue (703
+files) had four partial-parse errors and one fixpoint timeout in
+`mass-assignment-javascript-hint` on `compiler-sfc/src/compileScript.ts`.
+Semgrep's console summary omitted the timeout, but the JSON
+`time.fixpoint_timeouts` field exposed it.
+
+The mass-assignment source `$REQ.body` was matching every property named
+`body`, including compiler AST nodes, and caused the timeout. It now treats
+`req.body`, `request.body`, and `ctx.request.body` as explicit sources and
+recognizes arbitrary callback parameter names only inside registered HTTP
+route callbacks. A safe AST `body` property control remains quiet. The same
+Vue replay exposed two further taint fixpoints caused by unrestricted
+TypeScript `$REQ.query`/`params`/`body` sources in SQL injection and
+header/log injection. Those rules now use named request/context sources or
+route-scoped callback parameters; fixtures cover arrow/function callbacks
+with arbitrary names and ordinary AST properties as safe controls.
+
+After these changes, the complete deterministic fixture/catalog suite passed
+**13 tests** in 54.5 seconds using four Semgrep workers and the scanner's
+10-second per-rule timeout and three-timeout threshold. Ruff and
+`git diff --check` passed. A fresh full-catalog Vue replay scanned 703 files
+with 425 rules, returned 308 findings, zero fixpoint timeouts and zero skipped
+rules, and retained the same four TypeScript/JavaScript partial parses. The
+run took 199.0 seconds. JSON SHA-256:
+`4045ea17adc7efe693cdc86f24a22e58ff1046e3c353c10ce3461c76f34aa7d7`. Catalog
+SHA-256 (sorted YAML basename, NUL, file bytes, NUL):
+`84806355bb51a4be4f6689ab0d61deafb6b53e84afad88d7904afa045f1392e9`.
+This demonstrates zero taint fixpoints on this pinned Vue snapshot at this
+catalog revision; it does not establish timeout-free behavior on other repos.

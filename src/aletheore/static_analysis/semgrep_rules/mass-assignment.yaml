@@ -43,7 +43,33 @@ rules:
       references: ["https://owasp.org/www-community/vulnerabilities/Mass_Assignment_Cheat_Sheet", "https://cwe.mitre.org/data/definitions/915.html"]
     message: Request data may be bound wholesale to a model; allowlist writable fields.
     pattern-sources:
-      - pattern: $REQ.body
+      - pattern-either:
+          - pattern: req.body
+          - pattern: request.body
+          - pattern: ctx.request.body
+      # A differently named Express-style request variable is a source only
+      # when it is a parameter of a registered HTTP route callback. Treating
+      # every property named `body` as request input caused expensive taint
+      # fixpoints in TypeScript libraries whose AST objects also have `body`
+      # properties.
+      - patterns:
+          - pattern: $REQ.body
+          - pattern-inside: |
+              $APP.$METHOD(..., ($REQ, ...) => {
+                ...
+              })
+          - metavariable-regex:
+              metavariable: $METHOD
+              regex: (?i)^(get|post|put|patch|delete|all|use)$
+      - patterns:
+          - pattern: $REQ.body
+          - pattern-inside: |
+              $APP.$METHOD(..., function ($REQ, ...) {
+                ...
+              })
+          - metavariable-regex:
+              metavariable: $METHOD
+              regex: (?i)^(get|post|put|patch|delete|all|use)$
     pattern-sinks:
       - pattern-either:
           - pattern: Object.assign($MODEL, $REQ.body)
