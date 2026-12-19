@@ -421,6 +421,7 @@
     "libmongoc",
     "libxmljs",
     "mongoc",
+    "mysqli",
     "noent",
     "ofstream",
     "overbroad",
@@ -432,6 +433,7 @@
     "setopt",
     "shlex",
     "strcpy",
-    "strconv"
+    "strconv",
+    "superglobals"
   ]
 }

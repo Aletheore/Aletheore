@@ -26,8 +26,8 @@ Notable changes to Aletheore, by release. The working code lives in `src/` — s
 - Fixed: `aletheore intent`
   - on a shallow clone (the GitHub Action's default checkout) no longer credits every symbol to the one boundary commit; coverage reports `shallow_history`;
   - finds ADRs in `doc/adr`, `docs/decisions` and `docs/architecture-decisions`;
-  - labels classes `class` (it said `classe`);
-  - no longer reads a colour like `#000000` in a commit message as issue 0;
+  - uses `class` as the label for class symbols;
+  - no longer reads a CSS color such as `#000000` in a commit message as issue 0;
   - scans the files changed in the last year first, 8 at a time, and prints a "Partial coverage" line when a time or size limit cut it short; `aletheore intent <file>` computes a file the stored scan missed. On Apache Camel (89k commits): 28 s instead of a 60 s time-out, 19,163 symbols linked instead of 1,943. (#1936)
 
 ## 0.18.0 - 2026-12-18
