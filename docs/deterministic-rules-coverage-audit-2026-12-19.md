@@ -316,3 +316,14 @@ timeout; two-worker and repeated four-worker full scans both returned the same
 96 findings with no fixpoint timeout. This event did not reproduce, so the
 four-worker cap is retained for throughput and the newly visible omission
 reporting remains the safety net when an individual event occurs.
+
+### Swift SSRF sink precision
+
+The Swift SSRF rule no longer treats `URL(string: untrusted)` by itself as a
+network sink. It now follows tainted URLs into `URLSession` data-task and
+download operations, including values stored in local variables, and async
+`data(for:)` calls. Fixtures cover URL construction without a request, direct
+and stored tainted URLs reaching a request, and fixed URL controls. The full
+deterministic Semgrep fixture/catalog suite passed (10 tests). This verifies
+the modeled call shapes; it does not claim broad framework or URLRequest
+property-flow coverage.

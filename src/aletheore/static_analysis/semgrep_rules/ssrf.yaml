@@ -336,5 +336,13 @@ rules:
           - pattern: $REQ.queryParameters[$KEY]
     pattern-sinks:
       - pattern-either:
-          - pattern: 'URL(string: $URL)'
           - pattern: 'URLSession.shared.dataTask(with: URL(string: $URL)!, ...)'
+          - pattern: 'URLSession.shared.dataTask(with: $URL, ...)'
+          - pattern: 'URLSession.shared.download(from: URL(string: $URL)!, ...)'
+          - pattern: 'URLSession.shared.download(from: $URL, ...)'
+          - pattern: 'URLSession.shared.data(for: $REQUEST)'
+          - pattern: '$SESSION.dataTask(with: URL(string: $URL)!, ...)'
+          - pattern: '$SESSION.dataTask(with: $URL, ...)'
+          - pattern: '$SESSION.download(from: URL(string: $URL)!, ...)'
+          - pattern: '$SESSION.download(from: $URL, ...)'
+          - pattern: '$SESSION.data(for: $REQUEST)'
