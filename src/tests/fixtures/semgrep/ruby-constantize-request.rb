@@ -24,6 +24,11 @@ class WidgetsController
     MyNamespace.const_get(request.params["model"])
   end
 
+  def vulnerable_request_headers
+    # ruleid: ruby-constantize-request
+    request.headers["X-Model"].constantize
+  end
+
   def safe_allowlist_if
     type = params[:type]
     if ALLOWED_TYPES.include?(type)
@@ -38,6 +43,35 @@ class WidgetsController
 
     # ok: ruby-constantize-request
     Object.const_get(name)
+  end
+
+  def safe_allowlist_raise_guard
+    type = params[:type]
+    raise unless %w[Widget Gadget].include?(type)
+
+    # ok: ruby-constantize-request
+    type.constantize
+  end
+
+  def safe_allowlist_unless_return_block
+    type = params[:type]
+    unless ALLOWED_TYPES.include?(type)
+      return
+    end
+
+    # ok: ruby-constantize-request
+    type.constantize
+  end
+
+  def safe_allowlist_inline_and
+    type = params[:type]
+    # ok: ruby-constantize-request
+    ALLOWED_TYPES.include?(type) && type.constantize
+  end
+
+  def safe_request_host
+    # ok: ruby-constantize-request
+    request.host.constantize
   end
 
   def safe_map_lookup

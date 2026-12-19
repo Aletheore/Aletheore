@@ -10,17 +10,27 @@ rules:
         - https://guides.rubyonrails.org/security.html#unsafe-reflection
         - https://cwe.mitre.org/data/definitions/470.html
     message: >-
-      Request data from `params`, `request`, or `cookies` flows into
-      `constantize`, `safe_constantize`, or `const_get`, allowing callers to
-      choose an arbitrary class or constant to load. Map user input through an
-      explicit allow-list hash or check it against a constant allow-list before
-      resolving the class.
+      Request data from `params`, `cookies`, or `request` inputs
+      (`request.params`, `request.headers`, `request.cookies`, `request.body`)
+      flows into `constantize`, `safe_constantize`, or `const_get`, allowing
+      callers to choose an arbitrary class or constant to load. Map user input
+      through an explicit allow-list hash or check it against a constant
+      allow-list before resolving the class.
     mode: taint
     pattern-sources:
       - pattern-either:
           - pattern: params
-          - pattern: request
           - pattern: cookies
+          - pattern: request.params
+          - pattern: request.query_parameters
+          - pattern: request.request_parameters
+          - pattern: request.path_parameters
+          - pattern: request.headers
+          - pattern: request.cookies
+          - pattern: request.body
+          - pattern: request.raw_post
+          - pattern: request.GET
+          - pattern: request.POST
     pattern-sanitizers:
       - patterns:
           - pattern-either:
@@ -41,6 +51,40 @@ rules:
           - pattern-not-inside: |
               return unless $LIST.include?($NAME)
               ...
+          - pattern-not-inside: |
+              return $RET unless $LIST.include?($NAME)
+              ...
+          - pattern-not-inside: |
+              raise unless $LIST.include?($NAME)
+              ...
+          - pattern-not-inside: |
+              raise(...) unless $LIST.include?($NAME)
+              ...
+          - pattern-not-inside: |
+              unless $LIST.include?($NAME)
+                ...
+                return
+              end
+              ...
+          - pattern-not-inside: |
+              unless $LIST.include?($NAME)
+                ...
+                return $RET
+              end
+              ...
+          - pattern-not-inside: |
+              unless $LIST.include?($NAME)
+                ...
+                raise
+              end
+              ...
+          - pattern-not-inside: |
+              unless $LIST.include?($NAME)
+                ...
+                raise(...)
+              end
+              ...
+          - pattern-not-inside: $LIST.include?($NAME) && ...
           - focus-metavariable: $NAME
       - patterns:
           - pattern-either:
@@ -55,6 +99,40 @@ rules:
           - pattern-not-inside: |
               return unless $LIST.include?($NAME)
               ...
+          - pattern-not-inside: |
+              return $RET unless $LIST.include?($NAME)
+              ...
+          - pattern-not-inside: |
+              raise unless $LIST.include?($NAME)
+              ...
+          - pattern-not-inside: |
+              raise(...) unless $LIST.include?($NAME)
+              ...
+          - pattern-not-inside: |
+              unless $LIST.include?($NAME)
+                ...
+                return
+              end
+              ...
+          - pattern-not-inside: |
+              unless $LIST.include?($NAME)
+                ...
+                return $RET
+              end
+              ...
+          - pattern-not-inside: |
+              unless $LIST.include?($NAME)
+                ...
+                raise
+              end
+              ...
+          - pattern-not-inside: |
+              unless $LIST.include?($NAME)
+                ...
+                raise(...)
+              end
+              ...
+          - pattern-not-inside: $LIST.include?($NAME) && ...
           - focus-metavariable: $NAME
     paths:
       exclude:
