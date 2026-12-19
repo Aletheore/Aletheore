@@ -14,6 +14,7 @@ class Call:
     resolved_file: str | None = None
     resolved_name: str | None = None
     confidence: str = "unresolved"  # "resolved" | "inferred" | "unresolved" | "external"
+    col: int = 0                    # 0-based column of the callee name, to match call-edge rows
 
 
 @dataclass(frozen=True)

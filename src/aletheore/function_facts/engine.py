@@ -4,6 +4,7 @@ The walk is iterative (a deeply nested file cannot overflow the Python stack) an
 Functions nested inside a function get their own entry, and their calls are not counted for the outer one."""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
 from tree_sitter import Node, Parser
@@ -26,6 +27,7 @@ _CATCH_PREFIX = {"except_clause": "except", "except_group_clause": "except", "re
 _ARG_WRAPPERS = frozenset({"argument", "value_argument"})
 _STRINGS = frozenset({"string", "string_literal", "template_string", "interpreted_string_literal", "raw_string_literal", "encapsed_string", "line_string_literal"})
 
+_NAME_TAIL = re.compile(r"[A-Za-z_$][\w$]*$")
 _PARSERS: dict[int, Parser] = {}
 
 
@@ -286,7 +288,9 @@ def _visit(node: Node, spec: LanguageSpec, src: bytes, coll: _Collector) -> None
             args_text = text_of(args, src, 120)
             if args_text.startswith("(") and args_text.endswith(")"):
                 args_text = args_text[1:-1]
-            coll.calls.append(((end[0], end[1]), Call(end[0] + 1, callee_text, args_text)))
+            tail = _NAME_TAIL.search(callee_text)
+            col = end[1] - len(tail.group()) if tail else end[1]
+            coll.calls.append(((end[0], end[1]), Call(end[0] + 1, callee_text, args_text, col=col)))
     elif kind in spec.assign_nodes:
         left = spec.assign_left(node) if spec.assign_left is not None else node.child_by_field_name("left")
         target = _field_target(left, spec, src) if left is not None else None
