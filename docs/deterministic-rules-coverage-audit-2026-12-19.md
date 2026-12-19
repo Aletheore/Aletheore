@@ -78,10 +78,11 @@ and held-out precision measurement also remain follow-up work.
 `benchmarks/deterministic-sast-corpora/` records a pinned OWASP Java Benchmark
 run and one CWE-Bench Java vulnerable/fixed path-traversal pair. The historical
 409-rule OWASP snapshot reports 59.7% unique-pair agreement on 211
-CWE-comparable findings. A full 418-rule scan at `01335a6f` reports 61.7%
-case-level precision and 21.2% recall over 2,614 eligible labeled cases; it
-predates the latest Java path-traversal expansion. Focused profiles at head
-`14e721d4` reports 54.4% SQL-injection recall (62.4% precision) and 36.8%
+CWE-comparable findings. A full 418-rule scan at `01335a6f` reports 61.7% case-level precision and
+21.2% recall over 2,614 eligible labeled cases. The current 419-rule scan at
+`7901095f` reports 60.2% precision and 24.8% recall (331 TP, 219 FP, 1,001
+FN, 1,063 TN), with no scan errors or timeouts. Focused profiles at
+`14e721d4` report 54.4% SQL-injection recall (62.4% precision) and 36.8%
 path-traversal recall (52.7% precision). These scans use a planted corpus
 already inspected during development and do not satisfy the backlog's
 requirement for held-out/manual public-repository precision. A
