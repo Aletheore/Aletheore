@@ -416,6 +416,8 @@ have shared budgets; exhaustion is reported as a scanner skip, and a partial
 AST is never used to claim reachability. This is triage evidence only: it does
 not prove branch execution, dynamic dispatch, alias/wrapper resolution, or
 general interprocedural data flow, and it does not promote finding severity.
+Function ownership uses indexed line ranges and call targets use per-module
+name indexes, avoiding a full symbol-table scan for each call site.
 Validation covers an actual Express route → imported handler → imported SQL
 helper path, an unrelated helper that stays unannotated, and Java class-scope
 disambiguation. Static-analysis orchestrator and AIR schema tests: 42 passed;

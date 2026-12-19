@@ -1,5 +1,6 @@
 import hashlib
 import re
+from bisect import bisect_right
 from pathlib import Path
 
 from aletheore.network_audit import ContextPropagatingThreadPoolExecutor
@@ -329,11 +330,49 @@ def annotate_route_reachable_findings(
         return result
 
     functions_by_path: dict[str, list[dict]] = {}
+    functions_by_name: dict[str, dict[str, list[dict]]] = {}
     for path, module in modules_by_path.items():
         symbols = module.get("symbols", {})
         functions = symbols.get("functions", []) if isinstance(symbols, dict) else []
         if isinstance(functions, list):
             functions_by_path[path] = [symbol for symbol in functions if isinstance(symbol, dict)]
+            by_name: dict[str, list[dict]] = {}
+            for symbol in functions_by_path[path]:
+                name = symbol.get("name")
+                if isinstance(name, str):
+                    by_name.setdefault(name, []).append(symbol)
+            functions_by_name[path] = by_name
+
+    function_ranges_by_path: dict[str, tuple[list[int], list[int], list[dict]]] = {}
+    for path, functions in functions_by_path.items():
+        ranges = sorted(
+            [
+                (symbol["start_line"], symbol["end_line"], symbol)
+                for symbol in functions
+                if isinstance(symbol.get("start_line"), int)
+                and isinstance(symbol.get("end_line"), int)
+            ],
+            key=lambda item: (item[0], item[1]),
+        )
+        starts: list[int] = []
+        prefix_max_ends: list[int] = []
+        maximum_end = 0
+        for start_line, end_line, _symbol in ranges:
+            starts.append(start_line)
+            maximum_end = max(maximum_end, end_line)
+            prefix_max_ends.append(maximum_end)
+        function_ranges_by_path[path] = (starts, prefix_max_ends, [item[2] for item in ranges])
+
+    def functions_at_line(path: str, line: int) -> list[dict]:
+        starts, prefix_max_ends, symbols = function_ranges_by_path.get(path, ([], [], []))
+        index = bisect_right(starts, line) - 1
+        matches: list[dict] = []
+        while index >= 0 and prefix_max_ends[index] >= line:
+            symbol = symbols[index]
+            if symbol["end_line"] >= line:
+                matches.append(symbol)
+            index -= 1
+        return matches
 
     def function_key(path: str, symbol: dict) -> tuple[str, str, int, int]:
         return path, str(symbol.get("name") or ""), symbol.get("start_line", 0), symbol.get("end_line", 0)
@@ -402,12 +441,7 @@ def annotate_route_reachable_findings(
         if not isinstance(path, str) or not isinstance(line, int):
             continue
         path = path.replace("\\", "/")
-        containing = [
-            symbol for symbol in functions_by_path.get(path, [])
-            if isinstance(symbol.get("start_line"), int)
-            and isinstance(symbol.get("end_line"), int)
-            and symbol["start_line"] <= line <= symbol["end_line"]
-        ]
+        containing = functions_at_line(path, line)
         if not containing:
             continue
         smallest_span = min(symbol["end_line"] - symbol["start_line"] for symbol in containing)
@@ -463,12 +497,7 @@ def annotate_route_reachable_findings(
                             remaining_ast_nodes[0] -= 1
                             if node.type in _ROUTE_CALL_NODE_TYPES:
                                 line = node.start_point[0] + 1
-                                owners = [
-                                    symbol for symbol in functions_by_path.get(path, [])
-                                    if isinstance(symbol.get("start_line"), int)
-                                    and isinstance(symbol.get("end_line"), int)
-                                    and symbol["start_line"] <= line <= symbol["end_line"]
-                                ]
+                                owners = functions_at_line(path, line)
                                 if owners:
                                     owner_span = min(symbol["end_line"] - symbol["start_line"] for symbol in owners)
                                     owner = [symbol for symbol in owners if symbol["end_line"] - symbol["start_line"] == owner_span]
@@ -546,7 +575,6 @@ def annotate_route_reachable_findings(
 
     def call_targets(key: tuple[str, str, int, int]) -> set[tuple[str, str, int, int]]:
         path = key[0]
-        direct_functions = functions_by_path.get(path, [])
         targets: set[tuple[str, str, int, int]] = set()
         modules = modules_by_path.get(path, {})
         imports = modules.get("imports", []) if isinstance(modules, dict) else []
@@ -556,7 +584,7 @@ def annotate_route_reachable_findings(
         call_refs = call_names_for(key)
         for name, receiver_modes in call_refs.items():
             for self_call in receiver_modes:
-                local = [symbol for symbol in direct_functions if symbol.get("name") == name]
+                local = list(functions_by_name.get(path, {}).get(name, []))
                 if self_call:
                     local = [symbol for symbol in local if class_scope(function_key(path, symbol)) == source_scope and source_scope is not None]
                 elif source_scope is not None and language in _ROUTE_IMPLICIT_MEMBER_CALL_LANGUAGES:
@@ -571,8 +599,8 @@ def annotate_route_reachable_findings(
                 imported = [
                     (candidate_path, symbol)
                     for candidate_path in imported_paths
-                    for symbol in functions_by_path.get(candidate_path, [])
-                    if symbol.get("name") == name and class_scope(function_key(candidate_path, symbol)) is None
+                    for symbol in functions_by_name.get(candidate_path, {}).get(name, [])
+                    if class_scope(function_key(candidate_path, symbol)) is None
                 ]
                 if len(imported) == 1:
                     candidate_path, symbol = imported[0]
