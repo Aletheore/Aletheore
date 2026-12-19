@@ -88,6 +88,8 @@ rules:
           - pattern: Kernel.system($CMD)
           - pattern: Kernel.exec($CMD)
           - pattern: IO.popen($CMD)
+    pattern-sanitizers:
+      - pattern: Shellwords.escape(...)
 
   - id: command-injection-php-hint
     languages: [php]
@@ -114,6 +116,8 @@ rules:
           - pattern: shell_exec($CMD)
           - pattern: passthru($CMD)
           - pattern: popen($CMD, ...)
+    pattern-sanitizers:
+      - pattern: escapeshellarg(...)
 
   - id: command-injection-c-hint
     languages: [c]

@@ -488,3 +488,13 @@ Validation covers an actual Express route → imported handler → imported SQL
 helper path, an unrelated helper that stays unannotated, and Java class-scope
 disambiguation. Static-analysis orchestrator and AIR schema tests: 42 passed;
 Ruff and `git diff --check` clean.
+
+### Explicit shell argument sanitizers
+
+Ruby command-injection taint now recognizes `Shellwords.escape`; PHP recognizes
+`escapeshellarg`. These APIs quote one shell argument, so their sanitized value
+can be embedded in a command string. `escapeshellcmd` is deliberately excluded
+because it does not provide the same single-argument guarantee. New fixture
+controls confirm the quoted flows stay quiet while the existing unquoted
+request-to-shell flows still fire. The high-traffic language-coverage,
+safe-control, and full marked-line Semgrep fixture tests passed (3 tests).
