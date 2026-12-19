@@ -18,6 +18,12 @@ rules:
           - pattern: input(...)
           - pattern: request.args.get(...)
           - pattern: request.form.get(...)
+          - pattern: request.values.get(...)
+          - pattern: request.json[...]
+          - pattern: request.GET.get(...)
+          - pattern: request.POST.get(...)
+          - pattern: request.GET[...]
+          - pattern: request.POST[...]
           - pattern: $REQ.query_params.get(...)
           - pattern: $REQ.path_params.get(...)
           - pattern: $REQ.query_params[...]

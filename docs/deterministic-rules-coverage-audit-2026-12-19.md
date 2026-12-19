@@ -179,6 +179,13 @@ and SSRF/path controls use constant destinations and paths. This improves
 source coverage but does not establish full framework route reachability or
 turn these findings into confirmed production flows.
 
+Python command injection now also models Flask `request.values`/JSON and
+Django `request.GET`/`request.POST` request sources. New fixtures exercise both
+Django access forms while the existing `shlex.quote` control verifies that
+quoted input remains quiet. The complete deterministic fixture suite passed
+again (9 tests; two warnings are from the optional pytest timeout plugin being
+absent).
+
 The public development cohort pinned FastAPI, Koa, Echo, Apache Commons Text,
 and Grape at exact revisions (3,155 tracked files total). The full catalog
 scan at the then-current head emitted 1,188 findings with three partial-parse
