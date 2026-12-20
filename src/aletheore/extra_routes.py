@@ -700,7 +700,7 @@ def rust_verbs(text: str, rel: str) -> list[dict]:
                     mounts.append((u.group(1), u.start(), u.group(2)))
                     continue
                 body = _rust_guard_names(text, u.group(2))
-                if body and classify_body(u.group(2), body):
+                if body and (classify_body(u.group(2), body) or re.search(r"\.redirect\(\s*\"/?(?:login|signin|sign-in|auth)", body)):
                     guards.append((u.group(1), u.start(), u.group(2)))
             else:
                 body = text[u.end(): u.end() + 800]
