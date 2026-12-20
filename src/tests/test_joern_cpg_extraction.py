@@ -38,6 +38,10 @@ def test_javascript_cpg_extracts_cross_file_shell_flow_and_ignores_other_exec_me
         ("8", "IDENTIFIER", "command", "command", "shell.js", "2"),
         ("9", "IDENTIFIER", "command", "command", "shell.js", "3"),
         ("10", "IDENTIFIER", "value", "req.query.command", "app.js", "2"),
+        ("11", "CALL", "get", "axios.get(command)", "client.js", "2"),
+        ("12", "IDENTIFIER", "command", "command", "client.js", "2"),
+        ("13", "CALL", "get", "unrelated.get(command)", "client.js", "3"),
+        ("14", "IDENTIFIER", "command", "command", "client.js", "3"),
     ]
     _write_csv_pair(
         export,
@@ -47,8 +51,8 @@ def test_javascript_cpg_extracts_cross_file_shell_flow_and_ignores_other_exec_me
             (node_id, label, name, code, filename, line,
              "runCommand" if node_id == "4" else "",
              "1" if node_id == "5" else "",
-             "child_process.exec" if node_id == "6" else "db.exec" if node_id == "7" else "",
-             "1" if node_id in {"8", "9", "10"} else "")
+             "child_process.exec" if node_id == "6" else "db.exec" if node_id == "7" else "axios.get" if node_id == "11" else "unrelated.get" if node_id == "13" else "",
+             "1" if node_id in {"8", "9", "10", "12", "14"} else "")
             for node_id, label, name, code, filename, line in nodes if node_id not in {"1", "4"}
         ],
     )
@@ -62,22 +66,28 @@ def test_javascript_cpg_extracts_cross_file_shell_flow_and_ignores_other_exec_me
         ],
     )
     _write_csv_pair(export, "edges_AST", [":START_ID", ":END_ID"], [
-        ("1", "2"), ("1", "3"), ("4", "5"), ("4", "6"), ("4", "7"), ("6", "8"), ("7", "9"),
+        ("1", "2"), ("1", "3"), ("4", "5"), ("4", "6"), ("4", "7"), ("4", "11"), ("4", "13"), ("6", "8"), ("7", "9"),
     ])
     _write_csv_pair(export, "edges_ARGUMENT", [":START_ID", ":END_ID"], [
-        ("3", "10"), ("6", "8"), ("7", "9"),
+        ("3", "10"), ("6", "8"), ("7", "9"), ("11", "12"), ("13", "14"),
     ])
     _write_csv_pair(export, "edges_REACHING_DEF", [":START_ID", ":END_ID"], [
-        ("2", "10"), ("5", "8"), ("5", "9"),
+        ("2", "10"), ("5", "8"), ("5", "9"), ("5", "12"), ("5", "14"),
     ])
 
     paths = extract_javascript_request_sql_flows(export, repo)
 
-    assert len(paths) == 1
-    assert paths[0]["rule_id"] == "javascript-cross-file-command-injection"
-    assert paths[0]["cwe"] == "CWE-78"
-    assert paths[0]["source"]["file"] == "app.js"
-    assert paths[0]["sink"]["file"] == "shell.js"
+    assert {path["rule_id"] for path in paths} == {
+        "javascript-cross-file-command-injection", "javascript-cross-file-ssrf",
+    }
+    command_path, = [path for path in paths if path["rule_id"] == "javascript-cross-file-command-injection"]
+    ssrf_path, = [path for path in paths if path["rule_id"] == "javascript-cross-file-ssrf"]
+    assert command_path["cwe"] == "CWE-78"
+    assert command_path["source"]["file"] == "app.js"
+    assert command_path["sink"]["file"] == "shell.js"
+    assert ssrf_path["cwe"] == "CWE-918"
+    assert ssrf_path["source"]["file"] == "app.js"
+    assert ssrf_path["sink"]["file"] == "client.js"
 
 
 def test_csharp_cpg_extracts_request_to_process_start_arguments_across_files(tmp_path):

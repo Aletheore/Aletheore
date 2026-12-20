@@ -2120,18 +2120,19 @@ no findings in `joern_scanner.py`, and the Joern scanner unit module passed
 environment and a gosec no-output diagnostic; those are separate scan-coverage
 limitations and remain visible for follow-up.
 
-### JavaScript/TypeScript cross-file request-to-shell flow (2026-12-20)
+### JavaScript/TypeScript cross-file request-to-shell and SSRF flows (2026-12-20)
 
 The bounded Joern JavaScript/TypeScript CPG adapter now follows request query,
 parameter, body, header, and cookie values through a uniquely resolved local
-helper into Node's `child_process.exec`/`execSync` shell argument. It reports
-these as separate LOW-confidence CWE-78 candidates while retaining SQL query
-handling and refusing to label unrelated methods named `exec` as shell sinks.
-The fixture pairs a vulnerable request-to-shell flow with a separately bound
-SQL query and an unrelated `db.exec` call. An exported-CPG unit test validates
-the flow and the SQL/shell CWE mapping without requiring a local Joern install;
-the live Joern integration cases are skipped in this environment because
-`joern-parse` and `joern-export` are not installed.
+helper into Node's `child_process.exec`/`execSync` shell argument, and into
+recognized Axios, Fetch, and Node HTTP URL arguments. It reports shell and SSRF
+flows as separate LOW-confidence CWE-78 and CWE-918 candidates while retaining
+SQL query handling and refusing to label unrelated methods named `exec` or
+`get` as sinks. The exported-CPG fixture pairs request-to-shell and
+request-to-Axios flows with bound SQL and unrelated method controls. Joern
+extraction and scanner tests passed (**31 tests**); Ruff and `git diff --check`
+passed. Live Joern integration remains unverified locally because the Joern
+executables are not installed.
 
 ### Standalone Semgrep tests with shared taint models (2026-12-20)
 

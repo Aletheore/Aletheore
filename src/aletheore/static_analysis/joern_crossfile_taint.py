@@ -563,7 +563,7 @@ def extract_java_request_sql_flows(export_dir: Path, repo_path: Path) -> list[di
 
 
 def extract_javascript_request_sql_flows(export_dir: Path, repo_path: Path) -> list[dict]:
-    """Extract request-to-SQL and request-to-shell paths for JS/TS."""
+    """Extract request-to-SQL, shell, and HTTP-client paths for JS/TS."""
     return _extract_request_sql_flows(
         export_dir,
         repo_path,
@@ -572,7 +572,10 @@ def extract_javascript_request_sql_flows(export_dir: Path, repo_path: Path) -> l
             r"|ctx\s*\.\s*(?:query|params|cookies)"
             r"|ctx\s*\.\s*request\s*\.\s*(?:query|params|body|headers|cookies))\b"
         ),
-        sink_names={"query", "execute", "raw", "all", "run", "exec", "prepare", "execsync"},
+        sink_names={
+            "query", "execute", "raw", "all", "run", "exec", "prepare", "execsync",
+            "get", "post", "put", "patch", "delete", "request", "fetch", "axios",
+        },
         rule_id="javascript-cross-file-sql-injection",
         rule_name="Request input may reach dynamic SQL across files",
         sink_kinds={
@@ -584,6 +587,23 @@ def extract_javascript_request_sql_flows(export_dir: Path, repo_path: Path) -> l
             "prepare": ("sql", "javascript-cross-file-sql-injection", "Request input may reach dynamic SQL across files", "CWE-89"),
             "exec": ("command", "javascript-cross-file-command-injection", "Request input may reach a shell command across files", "CWE-78"),
             "execsync": ("command", "javascript-cross-file-command-injection", "Request input may reach a shell command across files", "CWE-78"),
+            **{
+                name: ("ssrf", "javascript-cross-file-ssrf", "Request input may reach an HTTP client URL across files", "CWE-918")
+                for name in ("get", "post", "put", "patch", "delete", "request", "fetch", "axios")
+            },
+        },
+        sink_full_name_patterns={
+            name: re.compile(pattern, re.IGNORECASE)
+            for name, pattern in {
+                "get": r"^(?:axios|axios\.default|axios\.AxiosInstance|(?:node:)?https?|node-fetch|fetch)(?:\.|$|:)",
+                "post": r"^(?:axios|axios\.default|axios\.AxiosInstance|(?:node:)?https?|node-fetch)(?:\.|$|:)",
+                "put": r"^(?:axios|axios\.default|axios\.AxiosInstance|(?:node:)?https?)(?:\.|$|:)",
+                "patch": r"^(?:axios|axios\.default|axios\.AxiosInstance)(?:\.|$|:)",
+                "delete": r"^(?:axios|axios\.default|axios\.AxiosInstance|(?:node:)?https?)(?:\.|$|:)",
+                "request": r"^(?:axios|axios\.default|axios\.AxiosInstance|(?:node:)?https?)(?:\.|$|:)",
+                "fetch": r"^(?:fetch|global\.fetch|window\.fetch|node-fetch|node_fetch)(?:$|:)",
+                "axios": r"^(?:axios|axios\.default)(?:$|:)",
+            }.items()
         },
     )
 
@@ -806,6 +826,7 @@ def _extract_request_sql_flows(
     sink_kinds: dict[str, tuple[str, str, str, str]] | None = None,
     sink_argument_indexes: dict[str, set[str]] | None = None,
     source_argument_indexes: dict[str, set[str]] | None = None,
+    sink_full_name_patterns: dict[str, re.Pattern[str]] | None = None,
 ) -> list[dict]:
     nodes: dict[str, dict] = {}
     edges: dict[str, list[tuple[str, str]]] = defaultdict(list)
@@ -936,6 +957,12 @@ def _extract_request_sql_flows(
                 selected_kind, selected_id, selected_name, selected_cwe = (
                     "sql", rule_id, rule_name, "CWE-89"
                 )
+            if selected_kind == "ssrf":
+                full_name_pattern = (sink_full_name_patterns or {}).get(call_name)
+                if full_name_pattern is None or not full_name_pattern.search(
+                    call.get("METHOD_FULL_NAME", "")
+                ):
+                    continue
             allowed_indexes = (sink_argument_indexes or {}).get(
                 call_name, sql_argument_indexes or {"1"}
             )
@@ -1026,6 +1053,8 @@ def _extract_request_sql_flows(
                 "message": (
                     "A request-derived value reaches a shell-execution argument through a resolved local helper."
                     if sink_kind == "command"
+                    else "A request-derived value reaches an HTTP client URL through a resolved local helper."
+                    if sink_kind == "ssrf"
                     else "A request-derived value reaches a SQL-like database call through a resolved local helper."
                 ),
                 "source": locations[0], "hops": locations[1:-1], "sink": locations[-1],
