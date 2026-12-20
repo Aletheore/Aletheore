@@ -2994,15 +2994,17 @@ this development-corpus change. The shared runtime registry was then aligned
 with all three line-input forms and direct registry plus graph regressions
 passed (**24 passed**); Ruff passed.
 
-### Aletheore-native JavaScript/TypeScript cross-file reflected XSS (2026-12-21)
+### Aletheore-native JavaScript/TypeScript cross-file reflected and DOM XSS (2026-12-21)
 
-The native JS/TS route graph now follows request-derived values across a
-resolved helper call into Express `res.send`, producing CWE-79 and the CLI
-`request-input-to-xss` flow category. HTML taint has its own sanitizer state:
-`DOMPurify.sanitize` suppresses an HTML response candidate without erasing
-taint for another sink class such as SQL. `res.json` stays quiet. Positive,
-sanitizer, JSON-response, cross-class sanitizer, and CLI dataflow tests passed
-with the complete graph-taint and graph-model suites (**198 passed**); Ruff
-and `git diff --check` passed. This covers Express-style server response
-helpers; client-side DOM flows and other framework response APIs still need
-separate source/sink models and validation.
+The native JS/TS graph follows request-derived values across resolved helper
+calls into Express `res.send`, and browser URL input into `innerHTML`,
+`outerHTML`, `dangerouslySetInnerHTML` property assignments, `document.write`,
+and `insertAdjacentHTML`. It emits CWE-79 and the CLI `request-input-to-xss`
+flow category, including browser flows in client-only projects without server
+routes. HTML taint has its own sanitizer state: `DOMPurify.sanitize`
+suppresses an HTML candidate without erasing taint for another sink class such
+as SQL; `res.json` stays quiet. Positive, sanitizer, JSON-response,
+cross-class sanitizer, and CLI dataflow tests passed with the complete
+graph-taint and graph-model suites (**207 passed**); Ruff and
+`git diff --check` passed. Framework-specific source/sink models beyond these
+Express and browser DOM patterns remain to be added and validated.

@@ -142,6 +142,10 @@ def _js_is_source(node, source: bytes) -> bool:
     return request_source_text("javascript", _text(source, node))
 
 
+def _js_is_browser_source(node, source: bytes) -> bool:
+    return request_source_text("javascript", _text(source, node), "browser")
+
+
 def _js_is_sanitized(node, source: bytes) -> bool:
     if node.type != "call_expression":
         return False
@@ -199,11 +203,35 @@ def _js_html_tainted_names_at(function: _Function, seeds: set[str], before_byte:
 
 
 def _js_xss_sink(function: _Function, call, tainted: set[str]) -> bool:
+    if call.type == "assignment_expression":
+        left = call.child_by_field_name("left")
+        body = call.child_by_field_name("right")
+        target = _text(function.source, left).casefold()
+        if left is None or body is None or not any(
+            target.endswith("." + property_name)
+            for property_name in ("innerhtml", "outerhtml", "dangerouslysetinnerhtml")
+        ):
+            return False
+        if target.endswith(".dangerouslysetinnerhtml"):
+            html_values = [
+                pair.child_by_field_name("value") for pair in _walk(body)
+                if pair.type == "pair" and _text(function.source, pair.child_by_field_name("key")).strip("'\" ").casefold() == "__html"
+            ]
+            body = next((value for value in html_values if value is not None), body)
+        return not _js_is_html_sanitized(body, function.source) and (
+            _js_is_source(body, function.source) or _contains_identifier(body, function.source, tainted)
+        )
     qualified = _text(function.source, call.child_by_field_name("function")).casefold()
-    if qualified not in {"res.send", "response.send"}:
+    name = qualified.rsplit(".", 1)[-1]
+    is_express_html = qualified in {"res.send", "response.send"}
+    is_dom_html = name in {"write", "writeln", "insertadjacenthtml"} and (
+        qualified.startswith("document.") or name == "insertadjacenthtml"
+    )
+    if not is_express_html and not is_dom_html:
         return False
     positional, keywords = _call_arguments(call, function.source)
-    body = positional[0] if positional else keywords.get("body")
+    body_index = 1 if name == "insertadjacenthtml" else 0
+    body = positional[body_index] if len(positional) > body_index else keywords.get("body")
     return body is not None and not _js_is_html_sanitized(body, function.source) and (
         _js_is_source(body, function.source) or _contains_identifier(body, function.source, tainted)
     )
@@ -331,7 +359,21 @@ def find_javascript_graph_sql_candidates(
     findings: list[dict] = []
     states_seen = set()
     seen = set()
-    for root in _route_functions(functions, endpoints):
+    roots = _route_functions(functions, endpoints)
+    root_keys = {root.key for root in roots}
+    for key, candidates_for_key in functions.items():
+        if key in root_keys or len(candidates_for_key) != 1:
+            continue
+        candidate = candidates_for_key[0]
+        body = candidate.node.child_by_field_name("body")
+        if body is not None and any(
+            _js_is_browser_source(node, candidate.source)
+            for node in _walk_js_scope(body)
+            if node.type in {"call_expression", "member_expression", "subscript_expression"}
+        ):
+            roots.append(candidate)
+            root_keys.add(key)
+    for root in roots:
         root_body = root.node.child_by_field_name("body")
         route_parameters = _route_parameter_names(root, endpoints)
         sources = [node for node in _walk_js_scope(root_body) if node.type in {"call_expression", "member_expression", "subscript_expression"} and _js_is_source(node, root.source)] if root_body is not None else []
@@ -349,14 +391,16 @@ def find_javascript_graph_sql_candidates(
             states_seen.add(state)
             cross_file = current.path != root.path or any(item["file"] != root.path for item in path)
             if cross_file:
-                for sink in current.calls:
+                sink_nodes = [*current.calls, *(item for item in current.assignments if item.type == "assignment_expression")]
+                for sink in sink_nodes:
+                    is_call = sink.type == "call_expression"
                     tainted = _js_tainted_names_at(current, set(seeds), sink.start_byte)
                     html_tainted = _js_html_tainted_names_at(current, set(html_seeds), sink.start_byte)
-                    sql_flow = _js_sql_sink(current, sink, tainted)
-                    ssrf_flow = _js_ssrf_sink(current, sink, tainted)
-                    command_flow = _js_command_injection_sink(current, sink, tainted)
+                    sql_flow = is_call and _js_sql_sink(current, sink, tainted)
+                    ssrf_flow = is_call and _js_ssrf_sink(current, sink, tainted)
+                    command_flow = is_call and _js_command_injection_sink(current, sink, tainted)
                     path_tainted = _js_path_tainted_names_at(current, set(seeds), sink.start_byte)
-                    path_flow = _js_path_traversal_sink(current, sink, path_tainted)
+                    path_flow = is_call and _js_path_traversal_sink(current, sink, path_tainted)
                     xss_flow = _js_xss_sink(current, sink, html_tainted)
                     if not sql_flow and not ssrf_flow and not command_flow and not path_flow and not xss_flow:
                         continue

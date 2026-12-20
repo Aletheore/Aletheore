@@ -18,6 +18,8 @@ from aletheore.static_analysis.graph_taint_models import (
         ("javascript", "express", "req.params.id"),
         ("typescript", "koa", "ctx.request.body"),
         ("javascript", "nextjs", "request.nextUrl.searchParams"),
+        ("javascript", "browser", "window.location.search"),
+        ("javascript", "browser", "document.referrer"),
         ("java", "spring", "@RequestParam String id"),
         ("java", "servlet", "request.getParameter(\"id\")"),
         ("csharp", "aspnet", "[FromQuery] string id"),

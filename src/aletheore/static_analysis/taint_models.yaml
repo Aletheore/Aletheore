@@ -1138,6 +1138,7 @@ runtime_models:
     koa: ['\bctx\s*\.\s*(?:query|params|request\s*\.\s*(?:query|body))\b']
     lambda: ['\b(?:event|evt)\s*\.\s*(?:queryStringParameters|pathParameters|body)\b']
     nextjs: ['\b(?:request|req)\s*\.\s*(?:nextUrl\s*\.\s*searchParams|url\s*\.\s*searchParams)\b']
+    browser: ['\b(?:window\s*\.\s*)?location\s*\.\s*(?:search|hash|href)\b', '\bdocument\s*\.\s*(?:URL|documentURI|referrer)\b']
     numeric-sanitizers: [Number, parseInt, parseFloat, BigInt]
     path-sanitizers: [basename]
     html-sanitizers: [DOMPurify.sanitize]

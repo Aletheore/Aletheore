@@ -536,6 +536,43 @@ def test_javascript_graph_taint_keeps_sanitized_html_and_json_responses_quiet(tm
     assert findings == []
 
 
+@pytest.mark.parametrize("sink", [
+    'document.write("<p>" + value + "</p>")',
+    'element.innerHTML = "<p>" + value + "</p>"',
+    'element.outerHTML = "<p>" + value + "</p>"',
+    'element.dangerouslySetInnerHTML = {__html: "<p>" + value + "</p>"}',
+    'element.insertAdjacentHTML("beforeend", "<p>" + value + "</p>")',
+])
+def test_javascript_graph_follows_browser_url_input_to_cross_file_dom_sinks(tmp_path, sink):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { render } = require("./db");\nfunction onLoad() { render(window.location.search); }\n',
+        f'function render(value) {{ const element = document.getElementById("out"); {sink}; }}\nmodule.exports = {{ render }};\n',
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(repo, build_call_graph(repo, ["javascript"]), [])
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "javascript-graph-cross-file-reflected-xss"
+    assert finding["cwe"] == ["CWE-79"]
+    assert finding["flow_source"] == {"file": "app.js", "line": 2}
+    assert finding["path"] == "db.js" and finding["line"] == 1
+
+
+def test_javascript_graph_keeps_sanitized_cross_file_dom_sink_quiet(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { render } = require("./db");\nfunction onLoad() { render(DOMPurify.sanitize(window.location.search)); }\n',
+        'function render(value) { const element = document.getElementById("out"); element.innerHTML = value; }\nmodule.exports = { render };\n',
+    )
+
+    findings, skipped = find_javascript_graph_sql_candidates(repo, build_call_graph(repo, ["javascript"]), [])
+
+    assert skipped == []
+    assert findings == []
+
+
 def test_javascript_html_sanitizer_does_not_hide_a_separate_sql_flow(tmp_path):
     repo = _js_repo(
         tmp_path, ".js",
@@ -788,6 +825,25 @@ def test_javascript_graph_xss_is_integrated_into_cli_dataflow_paths(tmp_path):
     finding, = evidence["findings"]
     assert finding["rule_id"] == "javascript-graph-cross-file-reflected-xss"
     assert finding["cwe"] == ["CWE-79"]
+    path, = evidence["dataflow_paths"]
+    assert path["category"] == "request-input-to-xss"
+
+
+def test_javascript_browser_graph_xss_is_integrated_without_server_routes(tmp_path):
+    repo = _js_repo(
+        tmp_path, ".js",
+        'const { render } = require("./db");\nfunction onLoad() { render(window.location.search); }\n',
+        'function render(value) { const element = document.getElementById("out"); element.innerHTML = value; }\nmodule.exports = { render };\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+
+    annotate_route_reachable_findings(
+        evidence, modules, [], repo, build_call_graph(repo, ["javascript"]),
+    )
+
+    finding, = evidence["findings"]
+    assert finding["rule_id"] == "javascript-graph-cross-file-reflected-xss"
     path, = evidence["dataflow_paths"]
     assert path["category"] == "request-input-to-xss"
 
