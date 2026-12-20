@@ -36,6 +36,9 @@ VULN_DETAIL_FETCH_WALL_CLOCK_TIMEOUT_SECONDS = 30
 # without letting real staleness accumulate for long.
 DEFAULT_VULNERABILITY_CACHE_PATH = user_home() / ".cache" / "aletheore" / "vulnerability-cache.json"
 _VULNERABILITY_CACHE_TTL_SECONDS = 24 * 60 * 60
+_UNSUPPORTED_OSV_ECOSYSTEMS = {
+    "CocoaPods": "OSV.dev does not provide a CocoaPods ecosystem; package versions were inventoried but not vulnerability-queried.",
+}
 
 # Use certifi's CA bundle explicitly rather than the system default SSL context.
 # On macOS, Python installed from python.org commonly has no default CA bundle
@@ -1438,12 +1441,54 @@ def _parse_mix_lock_pins(repo_path: Path) -> list[tuple[str, str, str]]:
     return pins
 
 
+_POD_LOCK_PIN_RE = re.compile(r"^([^\s(]+)\s+\(([^)]+)\)$")
+
+
+def _parse_podfile_lock_pins(repo_path: Path) -> list[tuple[str, str, str]]:
+    """Inventory resolved CocoaPods names and versions from ``Podfile.lock``.
+
+    OSV.dev has no CocoaPods ecosystem, so these pins are intentionally kept
+    distinct from SwiftURL packages and are not submitted to the OSV matcher.
+    Subspecs such as ``Firebase/Core`` collapse to the root pod, which is the
+    package identity used by CocoaPods advisories.
+    """
+    lock_file = repo_path / "Podfile.lock"
+    if not lock_file.exists():
+        return []
+    try:
+        data = yaml.safe_load(lock_file.read_text(encoding="utf-8", errors="ignore"))
+    except yaml.YAMLError:
+        return []
+    rows = data.get("PODS") if isinstance(data, dict) else None
+    if not isinstance(rows, list):
+        return []
+
+    pins: list[tuple[str, str, str]] = []
+    seen: set[tuple[str, str, str]] = set()
+    for row in rows:
+        # CocoaPods writes top-level rows either as a scalar or as a one-key
+        # mapping when the pod has nested dependencies.
+        entry = row if isinstance(row, str) else next(iter(row), None) if isinstance(row, dict) else None
+        if not isinstance(entry, str):
+            continue
+        match = _POD_LOCK_PIN_RE.fullmatch(entry.strip())
+        if match is None:
+            continue
+        name = match.group(1).split("/", 1)[0]
+        version = match.group(2).strip()
+        pin = (name, version, "CocoaPods")
+        if name and version and pin not in seen:
+            seen.add(pin)
+            pins.append(pin)
+    return pins
+
+
 def _pin_parsers():
     return (
         _parse_python_pins, _parse_npm_pins, _parse_go_pins, _parse_cargo_pins, _parse_maven_pins,
         _parse_gemfile_lock_pins, _parse_composer_pins, _parse_nuget_pins, _parse_gradle_pins,
         _parse_swift_package_resolved_pins, _parse_mix_lock_pins, _parse_pubspec_lock_pins,
-        _parse_vcpkg_pins, _parse_conan_pins,
+        _parse_vcpkg_pins, _parse_conan_pins, _parse_podfile_lock_pins,
     )
 
 
@@ -1597,13 +1642,37 @@ def check_vulnerabilities(
     if not pins:
         return {"checked": True, "reason": None, "findings": [], **_pin_info_fields(pin_info)}
 
+    coverage_gaps = []
+    for ecosystem, message in _UNSUPPORTED_OSV_ECOSYSTEMS.items():
+        ecosystem_pins = [pin for pin in pins if pin[2] == ecosystem]
+        if ecosystem_pins:
+            coverage_gaps.append({
+                "ecosystem": ecosystem,
+                "package_count": len(ecosystem_pins),
+                "manifests": sorted({
+                    directory
+                    for pin in ecosystem_pins
+                    for directory in manifests_by_pin.get(pin, ["."])
+                }),
+                "reason": message,
+            })
+    query_pins = [pin for pin in pins if pin[2] not in _UNSUPPORTED_OSV_ECOSYSTEMS]
+    if not query_pins:
+        return {
+            "checked": True,
+            "reason": None,
+            "findings": [],
+            "vulnerability_coverage_gaps": coverage_gaps,
+            **_pin_info_fields(pin_info),
+        }
+
     cache = _load_vulnerability_cache(cache_path)
     now = time.time()
 
-    results: list[dict | None] = [None] * len(pins)
+    results: list[dict | None] = [None] * len(query_pins)
     uncached_indices: list[int] = []
     uncached_pins: list[tuple[str, str, str]] = []
-    for index, (name, version, ecosystem) in enumerate(pins):
+    for index, (name, version, ecosystem) in enumerate(query_pins):
         key = _vulnerability_cache_key(ecosystem, name, version)
         cached = cache.get(key)
         if cached is not None and now - cached.get("cached_at", 0) < _VULNERABILITY_CACHE_TTL_SECONDS:
@@ -1620,6 +1689,7 @@ def check_vulnerabilities(
                 "checked": False,
                 "reason": f"OSV.dev unreachable or timed out: {exc}",
                 "findings": [],
+                "vulnerability_coverage_gaps": coverage_gaps,
             }
         for index, (name, version, ecosystem), result in zip(
             uncached_indices, uncached_pins, fresh_results
@@ -1633,11 +1703,17 @@ def check_vulnerabilities(
 
     vuln_entries: list[tuple[str, str, str, dict]] = [
         (name, version, ecosystem, vuln)
-        for (name, version, ecosystem), result in zip(pins, results)
+        for (name, version, ecosystem), result in zip(query_pins, results)
         for vuln in result.get("vulns", [])
     ]
     if not vuln_entries:
-        return {"checked": True, "reason": None, "findings": [], **_pin_info_fields(pin_info)}
+        return {
+            "checked": True,
+            "reason": None,
+            "findings": [],
+            **({"vulnerability_coverage_gaps": coverage_gaps} if coverage_gaps else {}),
+            **_pin_info_fields(pin_info),
+        }
 
     # Each advisory detail is an independent blocking HTTP call - a thread
     # pool overlaps their network wait instead of paying it serially, same
@@ -1672,7 +1748,13 @@ def check_vulnerabilities(
             }
         )
 
-    return {"checked": True, "reason": None, "findings": findings, **_pin_info_fields(pin_info)}
+    return {
+        "checked": True,
+        "reason": None,
+        "findings": findings,
+        **({"vulnerability_coverage_gaps": coverage_gaps} if coverage_gaps else {}),
+        **_pin_info_fields(pin_info),
+    }
 
 
 # CVSS v3.1 base-score metric weights (NVD/FIRST spec) - see

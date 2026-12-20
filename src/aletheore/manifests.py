@@ -32,6 +32,7 @@ MANIFEST_FILENAMES = frozenset(
         "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts",
         "gradle.lockfile",
         "Package.resolved",
+        "Podfile.lock",
         "pubspec.lock",
         "Directory.Packages.props", "packages.lock.json",
         "packages.config", "project.assets.json",
@@ -58,6 +59,7 @@ _ECOSYSTEM_BY_MANIFEST = {
     "go.mod": "Go", "Cargo.toml": "crates.io", "pom.xml": "Maven", "Gemfile": "RubyGems",
     "composer.json": "Packagist", "build.gradle": "Maven", "build.gradle.kts": "Maven",
     "pubspec.lock": "Pub", "packages.lock.json": "NuGet", "packages.config": "NuGet",
+    "Podfile.lock": "CocoaPods",
     "project.assets.json": "NuGet", "vcpkg.json": "vcpkg", "vcpkg-lock.json": "vcpkg",
     "conan.lock": "ConanCenter", "conanfile.py": "ConanCenter", "conanfile.txt": "ConanCenter",
 }

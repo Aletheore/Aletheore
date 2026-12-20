@@ -2135,6 +2135,54 @@ def test_parse_mix_lock_pins_malformed_returns_empty(tmp_path):
     assert _parse_mix_lock_pins(tmp_path) == []
 
 
+def test_parse_podfile_lock_pins_collapses_subspecs_and_deduplicates(tmp_path):
+    from aletheore.vulnerabilities import _parse_podfile_lock_pins
+
+    (tmp_path / "Podfile.lock").write_text(
+        "PODS:\n"
+        "  - Alamofire (5.9.1)\n"
+        "  - Firebase/Core (10.25.0):\n"
+        "    - FirebaseCore (= 10.25.0)\n"
+        "  - FirebaseCore (10.25.0)\n"
+        "DEPENDENCIES:\n"
+        "  - Alamofire (~> 5.9)\n"
+        "SPEC REPOS:\n"
+        "  trunk:\n"
+        "    - Alamofire\n",
+        encoding="utf-8",
+    )
+
+    assert _parse_podfile_lock_pins(tmp_path) == [
+        ("Alamofire", "5.9.1", "CocoaPods"),
+        ("Firebase", "10.25.0", "CocoaPods"),
+        ("FirebaseCore", "10.25.0", "CocoaPods"),
+    ]
+
+
+def test_podfile_lock_is_inventoried_but_explicitly_skipped_by_osv(tmp_path):
+    from aletheore.vulnerabilities import check_vulnerabilities
+
+    (tmp_path / "Podfile.lock").write_text(
+        "PODS:\n  - Alamofire (5.9.1)\nDEPENDENCIES:\n  - Alamofire\n",
+        encoding="utf-8",
+    )
+    with patch("aletheore.vulnerabilities._query_batch") as query:
+        result = check_vulnerabilities(tmp_path, cache_path=tmp_path / "cache.json")
+
+    query.assert_not_called()
+    assert result["checked"] is True
+    assert result["findings"] == []
+    assert result["vulnerability_coverage_gaps"] == [{
+        "ecosystem": "CocoaPods",
+        "package_count": 1,
+        "manifests": ["."],
+        "reason": (
+            "OSV.dev does not provide a CocoaPods ecosystem; package versions "
+            "were inventoried but not vulnerability-queried."
+        ),
+    }]
+
+
 def test_parse_mix_lock_pins_skips_private_registry_packages(tmp_path):
     from aletheore.vulnerabilities import _parse_mix_lock_pins
 

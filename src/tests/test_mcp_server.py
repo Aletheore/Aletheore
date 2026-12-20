@@ -5,14 +5,11 @@ import time
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-import json
-
 import pytest
 import toon
-from mcp.server.mcpserver.exceptions import ToolError
 
 from aletheore import skill_hub
-from aletheore.mcp_server import _compact_tool_schemas, build_server
+from aletheore.mcp_server import _compact_tool_schemas, _scan_summary, build_server
 from aletheore.search_index import IndexNotFoundError
 from aletheore.schema_map import skipped_schema
 from tests.air_fixtures import minimal_air_evidence
@@ -132,6 +129,14 @@ def make_repo_with_evidence(tmp_path: Path) -> Path:
     (aletheore_dir / "air.json").write_text(json.dumps(evidence))
     (repo / "a.py").write_text("def foo():\n    return 1\n")
     return repo
+
+
+def test_scan_summary_exposes_dependency_vulnerability_coverage_gaps():
+    evidence = minimal_air_evidence()
+    gap = {"ecosystem": "CocoaPods", "package_count": 2, "reason": "unsupported"}
+    evidence["security"]["dependency_vulnerabilities"]["vulnerability_coverage_gaps"] = [gap]
+
+    assert _scan_summary(evidence)["vulnerabilities"]["coverage_gaps"] == [gap]
 
 
 def test_read_evidence_caches_parsed_result_until_the_file_changes(tmp_path, monkeypatch):

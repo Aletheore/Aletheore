@@ -1836,6 +1836,9 @@ def _scan_summary(evidence: dict) -> dict:
         "vulnerabilities": {
             "checked": evidence["security"]["dependency_vulnerabilities"]["checked"],
             "finding_count": len(evidence["security"]["dependency_vulnerabilities"]["findings"]),
+            "coverage_gaps": evidence["security"]["dependency_vulnerabilities"].get(
+                "vulnerability_coverage_gaps", []
+            ),
         },
         "layer_violations": {
             "convention_detected": evidence["architecture"]["layer_violations"][

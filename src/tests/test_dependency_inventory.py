@@ -5,7 +5,7 @@ from unittest.mock import MagicMock, patch
 from aletheore.dependency_inventory import check_dependency_inventory
 from aletheore.licenses import _fetch_one_license
 from aletheore.query import find_dependencies
-from aletheore.vulnerabilities import _parse_npm_pins, _parse_pip_pins, _parse_python_pins, check_vulnerabilities
+from aletheore.vulnerabilities import _parse_npm_pins, _parse_python_pins, check_vulnerabilities
 
 
 def _write(repo: Path, relative: str, text: str) -> None:
@@ -56,6 +56,11 @@ def test_inventory_maps_every_supported_language_to_its_package_ecosystem(tmp_pa
             "state": {"version": "2.71.0"},
         }],
     }))
+    _write(
+        repo,
+        "ios/Podfile.lock",
+        "PODS:\n  - Alamofire (5.9.1)\nDEPENDENCIES:\n  - Alamofire\n",
+    )
 
     result = check_dependency_inventory(repo)
 
@@ -66,6 +71,7 @@ def test_inventory_maps_every_supported_language_to_its_package_ecosystem(tmp_pa
     } == {
         "PyPI", "npm", "Go", "crates.io", "Maven", "RubyGems", "Packagist",
         "vcpkg", "ConanCenter", "NuGet", "SwiftURL",
+        "CocoaPods",
     }
     assert next(c for c in result["components"] if c["name"] == "requests")["manifests"] == ["python"]
 
