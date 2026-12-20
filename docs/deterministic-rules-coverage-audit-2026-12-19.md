@@ -1520,7 +1520,7 @@ rule-specific noise reduction on the same repository, not a precision estimate.
 A shallow checkout of `pallets/flask` at
 `49943b5a94413a530761350f04e896f76e8d620e` was scanned statically with Semgrep
 OSS 1.177.0 and the 464-rule catalog (final catalog SHA-256
-`8a922379cf81d2e99f848cca65e048a598e0ebc6ea2ccd3c13e96c60cbaf314e`). The
+`8f040af4f251ac307f782bd6ccd88a17de9adaf20346e4a1ad18f4eb87ef1e04`). The
 initial scan covered 162 Git-tracked files, ran 141 applicable rules,
 produced 39 findings, parsed approximately 100% of lines, and had zero
 errors. Reviewing the source contexts found two Python URL/Git dependency
@@ -1544,10 +1544,14 @@ produced 36 findings across 162 files, with zero Semgrep errors, timeouts, or
 partial parses. The same run found two `sql-select-without-limit` hits on
 queries immediately followed by `.fetchone()`. The generic hint now suppresses
 queries followed by `.fetchone()` or `.first()`, and a safe Python fixture
-guards the behavior. The full catalog gate passed (**13 tests**), and the
-current full scan has 34 findings, zero errors, and zero such first-row query
-alerts. Current scan JSON SHA-256:
-`7f66fe2541f7d2f608f1278c4b93a8997ce55f5768fa09bef68cfd3e5d924a96`.
+guards the behavior. A further source review found Flask's `_split_blueprint_path`
+recursively removes one dotted-name segment per call. A bounded safe-control
+pattern for this strictly shrinking string walk keeps it quiet while retaining
+the unbounded recursion positives. The full catalog gate passed (**13 tests**),
+and the current full scan has 33 findings, zero errors, and zero such first-row
+query alerts. The safe recursion example is quiet; the unrelated
+`stream_with_context` recursion hint remains visible. Current scan JSON SHA-256:
+`5ee8006f1f9fd85b618517fe89010051ee0b90a12845a44471bd5e177f21c8d8`.
 The initial JSON SHA-256 was
 `1ba6890fd32f58ec225174bdfbd749d452d061ac156154d0f1229caeef5743de`.
 

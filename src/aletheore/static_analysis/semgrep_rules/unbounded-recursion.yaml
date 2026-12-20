@@ -40,6 +40,24 @@ rules:
       - pattern-not-inside: |
           def $FUNC(..., depth, ...):
             ...
+      # Splitting off a strictly shorter prefix on each recursive step has
+      # an input-derived base case when the delimiter is absent. Keep this
+      # common finite string walk quiet; arbitrary recursive arguments remain
+      # review hints.
+      - pattern-not-inside: |
+          def $FUNC(...):
+            ...
+            if "." in $VALUE:
+              ...
+              $FUNC($VALUE.rpartition(".")[0])
+              ...
+      - pattern-not-inside: |
+          def $FUNC(...):
+            ...
+            if "." in $VALUE:
+              ...
+              self.$FUNC($VALUE.rpartition(".")[0])
+              ...
   - id: javascript-unbounded-recursion
     languages: [javascript, typescript]
     severity: INFO

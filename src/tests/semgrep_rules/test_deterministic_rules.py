@@ -332,6 +332,7 @@ CASES = [
     ("thread-or-process-spawn-in-loop", "spawn-in-loop/swift-positive.swift"),
     ("thread-or-process-spawn-in-loop", "spawn-in-loop/swift-control.swift"),
     ("python-unbounded-recursion", "unbounded-recursion/python-positive.py"),
+    ("python-unbounded-recursion", "unbounded-recursion/python-shrinking-string-control.py"),
     ("go-goroutine-without-cancellation", "goroutine-leak/without-cancel.go"),
     ("go-goroutine-without-cancellation", "goroutine-leak/with-context-done.go"),
     ("go-waitgroup-add-after-go", "waitgroup/add-after-launch.go"),
