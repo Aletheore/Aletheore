@@ -2691,3 +2691,14 @@ native graph-taint, model, and orchestrator selection passed **133 tests**;
 Ruff and `git diff --check` passed. This detects configured URL candidates,
 not whether the handle is eventually performed or the destination is
 reachable, so results remain LOW-confidence hints.
+
+### Route-reachable native taint confidence promotion (2026-12-21)
+
+When a native Aletheore graph candidate has request-input-to-sink evidence and
+its sink is on a uniquely resolved route or route call path, it now promotes
+from LOW/INFO hint to MEDIUM and appears in the existing tier counts. Same-sink
+Semgrep findings retain the native graph source/hops in corroborating evidence,
+so that combined result can receive the same promotion. HIGH remains reserved
+for confirmed flows; route reachability does not remove the bounded-alias and
+sanitizer limitations. Unit, Python graph integration, and dataflow integration
+tests pass (**3 passed**).

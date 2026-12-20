@@ -220,6 +220,7 @@ def test_internal_graph_taint_is_integrated_into_route_annotation_and_dataflow(t
         "tool": "semgrep", "rule_id": "sql-injection-python", "severity": "major",
         "type": "vulnerability", "category": "security", "cwe": ["CWE-89"],
         "path": "db.py", "line": 2, "message": "SQL input reaches execute",
+        "confidence": "LOW", "hint": True,
     }
     evidence = {"findings": [semgrep], "dataflow_paths": [], "tools_skipped": []}
 
@@ -229,6 +230,9 @@ def test_internal_graph_taint_is_integrated_into_route_annotation_and_dataflow(t
     assert finding["rule_id"] == "sql-injection-python"
     assert finding["also_matched_by"] == ["python-graph-cross-file-sql-injection"]
     assert finding["corroborating_evidence"][0]["tool"] == "aletheore_graph"
+    assert finding["corroborating_evidence"][0]["request_input_flow"] is True
+    assert finding["confidence"] == "MEDIUM"
+    assert finding["hint"] is False
     assert finding["route_call_context"] is True
     path, = evidence["dataflow_paths"]
     assert path["source"] == finding["corroborating_evidence"][0]["flow_source"]
@@ -248,6 +252,8 @@ def test_internal_graph_ssrf_is_integrated_into_dataflow_paths(tmp_path):
 
     finding, = evidence["findings"]
     assert finding["rule_id"] == "python-graph-cross-file-ssrf"
+    assert finding["confidence"] == "MEDIUM"
+    assert finding["route_taint_candidate"] is True
     path, = evidence["dataflow_paths"]
     assert path["category"] == "request-input-to-ssrf"
     assert path["sink"] == {"file": "db.py", "line": 3}

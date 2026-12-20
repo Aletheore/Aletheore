@@ -278,6 +278,7 @@ def _deduplicate_graph_candidates(findings: list[dict]) -> list[dict]:
                 "rule_id": candidate.get("rule_id"),
                 "evidence_type": candidate.get("evidence_type"),
                 "confidence": candidate.get("confidence"),
+                **({"request_input_flow": True} if candidate.get("request_input_flow") is True else {}),
                 "flow_source": candidate.get("flow_source"),
                 "flow_hops": candidate.get("flow_hops", []),
             })
@@ -884,6 +885,36 @@ def annotate_route_reachable_findings(
                 finding["confidence_basis"] = (
                     "Joern request-to-sink CPG path is reachable from a uniquely mapped HTTP route; "
                     "sanitizer and framework coverage remain bounded"
+                )
+                promoted = True
+            corroborating = finding.get("corroborating_evidence")
+            native_graph_flow = (
+                finding.get("tool") == "aletheore_graph"
+                and finding.get("evidence_type") == "internal_graph_taint_candidate"
+                and finding.get("request_input_flow") is True
+            ) or (
+                isinstance(corroborating, list)
+                and any(
+                    isinstance(item, dict)
+                    and item.get("evidence_type") == "internal_graph_taint_candidate"
+                    and item.get("request_input_flow") is True
+                    and isinstance(item.get("flow_source"), dict)
+                    for item in corroborating
+                )
+            )
+            if (
+                native_graph_flow
+                and finding.get("category") == "security"
+                and bool(finding.get("cwe"))
+                and confidence == "LOW"
+                and finding.get("test_code") is not True
+                and finding.get("unreachable_module") is not True
+            ):
+                finding["confidence"] = "MEDIUM"
+                finding["hint"] = False
+                finding["route_taint_candidate"] = True
+                finding["confidence_basis"] = (
+                    "Aletheore's resolved cross-file request-to-sink path is reachable from a uniquely mapped HTTP route; alias and sanitizer coverage remain bounded"
                 )
                 promoted = True
             if (

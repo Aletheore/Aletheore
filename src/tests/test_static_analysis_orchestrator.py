@@ -262,6 +262,31 @@ def test_route_reachable_confirmed_request_flow_is_promoted_and_summary_refreshe
     assert result["tier_counts"] == {"HIGH": 0, "MEDIUM": 0, "INFO": 5}
 
 
+def test_route_reachable_native_graph_taint_promotes_to_medium(tmp_path):
+    result = {"findings": [{
+        "tool": "aletheore_graph", "path": "src/routes.py", "line": 5,
+        "rule_id": "python-graph-cross-file-ssrf", "confidence": "LOW", "hint": True,
+        "evidence_type": "internal_graph_taint_candidate", "request_input_flow": True,
+        "flow_source": {"file": "src/routes.py", "line": 3},
+        "flow_hops": [{"file": "src/routes.py", "line": 4, "callee": "fetch"}],
+        "category": "security", "cwe": ["CWE-918"],
+    }]}
+    modules = [{
+        "path": "src/routes.py", "imports": [],
+        "symbols": {"functions": [{"name": "handler", "start_line": 2, "end_line": 8}]},
+    }]
+    endpoints = [{"file": "src/routes.py", "handler": "handler", "method": "GET", "path": "/proxy", "unresolved": False}]
+
+    annotate_route_reachable_findings(result, modules, endpoints)
+
+    finding, = result["findings"]
+    assert finding["confidence"] == "MEDIUM"
+    assert finding["hint"] is False
+    assert finding["route_taint_candidate"] is True
+    assert finding["route_context_basis"] == "finding line is inside a uniquely mapped HTTP handler"
+    assert result["tier_counts"] == {"HIGH": 0, "MEDIUM": 1, "INFO": 0}
+
+
 def test_route_handler_context_uses_real_endpoint_and_import_graph(tmp_path):
     routes = tmp_path / "routes.js"
     routes.write_text(
