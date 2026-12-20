@@ -77,7 +77,7 @@ rules:
     paths:
       include: ["**/requirements*.txt", "**/constraints*.txt", "**/pyproject.toml"]
     pattern-regex: >-
-      (?im)(?:^\s*(?:-e\s+)?(?:git\+|hg\+|svn\+|bzr\+|https?://)[^\s]+|\b(?:git|file)\s*=\s*["'][^"']+|\b[A-Za-z0-9_.-]+\s*@\s*https?://[^\s,"']+)
+      (?im)(?:^\s*(?:-e\s+)?(?:git\+|hg\+|svn\+|bzr\+|https?://)[^\s]+|\b[A-Za-z0-9_.-]+\s*@\s*(?:git\+|hg\+|svn\+|bzr\+|https?://|file://)[^\s,"']+|(?s:^\[tool\.(?:poetry\.dependencies|uv\.sources)\]\s*(?:(?!^\s*\[).)*?\b(?:git|url)\s*=\s*["'][^"']+))
 
   - id: cargo-url-git-dependency
     languages: [generic]
