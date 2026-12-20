@@ -354,6 +354,14 @@ models:
               if (realpath($PATH, $RESOLVED) != NULL && strncmp($RESOLVED, $ROOT, strlen($ROOT)) == 0 && $RESOLVED[strlen($ROOT)] == '/') {
                 ...
               }
+  csharp.path_containment:
+    pattern-sanitizers:
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
+              if (Path.GetFullPath($VALUE).StartsWith(Path.GetFullPath($ROOT) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) {
+                ...
+              }
   c.command_line_environment:
     pattern-sources:
       - pattern-either:
