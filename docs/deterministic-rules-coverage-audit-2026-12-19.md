@@ -2557,3 +2557,15 @@ complete.
 - The Aletheore-native Python graph pass now seeds handler arguments explicitly declared with FastAPI `Query`, `Path`, `Header`, `Cookie`, `Body`, `Form`, or `File` models. It propagates those names over resolved call edges into cross-file SQL sinks and retains source and hop evidence.
 - A paired positive and negative integration test verifies a `Query(...)` parameter is followed to a cross-file SQL sink while an ordinary unmarked handler parameter stays quiet. The graph-taint, shared-model, Semgrep materializer, and orchestrator tests passed **112 tests**; Ruff and `git diff --check` passed.
 - This is explicit FastAPI declaration coverage. Plain typed parameters and inferred request-derived values are intentionally not treated as sources without framework metadata or a recognized declaration.
+
+### Deterministic scan comparison isolates live registry lookups (2026-12-21)
+
+The broad static-analysis/Joern/SCA/graph-taint/evidence selection completed with
+279 passed, 17 skipped, and one failure in the overlapped-versus-sequential
+evidence test. The differing field was the expected network audit: one run
+performed a live PyPI lifecycle lookup while the other did not. The test helper
+now stubs lifecycle registry status, keeping this orchestration comparison
+offline and deterministic without changing production scanner behavior. The
+reproduced determinism test, hosted opt-out test, and dependency lifecycle suite
+pass together (**8 passed**), as do Ruff and `git diff --check`. The broader
+selection has not yet been rerun after this test isolation change.

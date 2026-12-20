@@ -1760,7 +1760,13 @@ def _scan_with_overlap(repo, monkeypatch, enabled, **kwargs):
         monkeypatch.delenv("ALETHEORE_DISABLE_PARALLEL_PARSE", raising=False)
     else:
         monkeypatch.setenv("ALETHEORE_DISABLE_PARALLEL_PARSE", "1")
-    with patch("aletheore.evidence.check_dependency_vulnerabilities") as mock_check:
+    # This helper checks orchestration determinism, not live registry state.
+    # A PyPI lookup can otherwise make the network audit differ between the
+    # two runs even when their scan evidence is identical.
+    with (
+        patch("aletheore.evidence.check_dependency_vulnerabilities") as mock_check,
+        patch("aletheore.static_analysis.dependency_lifecycle_scanner._package_status", return_value=None),
+    ):
         mock_check.return_value = {"checked": True, "reason": None, "findings": []}
         return scan_repository(repo, check_licenses=False, **kwargs)
 
