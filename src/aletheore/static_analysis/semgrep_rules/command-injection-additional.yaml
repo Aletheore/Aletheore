@@ -235,15 +235,13 @@ rules:
     metadata:
       category: security
       confidence: MEDIUM
+      taint_source_models:
+        - swift.external_input
       hint: true
       cwe: "CWE-78"
       fix: "Avoid passing external input to `/bin/sh -c`; use a fixed executable and separate validated arguments."
       references: ["https://owasp.org/www-community/attacks/Command_Injection"]
     message: Command-line input may reach a shell process; use a fixed executable and separate arguments.
-    pattern-sources:
-      - pattern-either:
-          - pattern: CommandLine.arguments[$INDEX]
-          - pattern: ProcessInfo.processInfo.environment[$KEY]
     pattern-sinks:
       - pattern-either:
           - pattern: 'Process.launchedProcess(launchPath: "/bin/sh", arguments: ["-c", $CMD])'

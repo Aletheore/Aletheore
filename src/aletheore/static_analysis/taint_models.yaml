@@ -217,3 +217,15 @@ models:
           - pattern: $_GET[...]
           - pattern: $_POST[...]
           - pattern: $_REQUEST[...]
+  swift.external_input:
+    pattern-sources:
+      - pattern-either:
+          - pattern: CommandLine.arguments[$INDEX]
+          - pattern: ProcessInfo.processInfo.environment[$KEY]
+          - pattern: $REQ.queryParameters[$KEY]
+          - pattern: try $REQ.content.decode(String.self)
+      - patterns:
+          - pattern: $BODY.$FIELD
+          - pattern-inside: |
+              let $BODY = try $REQ.content.decode($TYPE.self)
+              ...

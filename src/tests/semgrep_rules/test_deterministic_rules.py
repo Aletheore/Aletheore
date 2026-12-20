@@ -1724,6 +1724,13 @@ def test_high_traffic_rules_keep_the_named_framework_request_sources(tmp_path):
             ],
             "sources": ["$_GET", "$_POST", "$_REQUEST"],
         },
+        "Swift/Vapor": {
+            "rules": [
+                "sql-injection-swift-hint", "command-injection-swift-hint",
+                "ssrf-swift-hint", "path-traversal-swift-hint",
+            ],
+            "sources": ["CommandLine.arguments", "queryParameters", "content.decode"],
+        },
         "Gin": {
             "rules": [
                 "sql-injection-go-hint", "command-injection-go-hint",

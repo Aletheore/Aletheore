@@ -949,20 +949,12 @@ rules:
       cwe: "CWE-89"
       category: security
       confidence: MEDIUM
+      taint_source_models:
+        - swift.external_input
       hint: true
       fix: "Use the database driver's bind parameter API; do not interpolate request or command-line values into SQL."
       references: ["https://owasp.org/www-community/attacks/SQL_Injection", "https://cwe.mitre.org/data/definitions/89.html"]
     message: Untrusted input may reach a SQL execution call; use parameter binding.
-    pattern-sources:
-      - pattern-either:
-          - pattern: CommandLine.arguments[$INDEX]
-          - pattern: $REQ.queryParameters[$KEY]
-          - pattern: try $REQ.content.decode(String.self)
-      - patterns:
-          - pattern: $BODY.$FIELD
-          - pattern-inside: |
-              let $BODY = try $REQ.content.decode($TYPE.self)
-              ...
     pattern-sinks:
       - pattern-either:
           - pattern: $DB.query($SQL)

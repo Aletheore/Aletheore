@@ -1649,7 +1649,10 @@ path traversal now share `ruby.rails_request_params` for `params[...]` and
 `request.params[...]`; command injection keeps its separate environment source.
 Eight PHP taint rules now share `php.web_request_fields` for indexed `$_GET`,
 `$_POST`, and `$_REQUEST` values, with a new framework guard checking that
-each rule retains those request sources.
+each rule retains those request sources. Four Swift SQL injection, command
+injection, SSRF, and path traversal rules share `swift.external_input` for
+command-line, process environment, Vapor query fields, raw body text, and
+decoded body fields; the guard checks all four rules retain the model sources.
 
 ### Cross-file taint and rule maturity status
 
