@@ -481,6 +481,8 @@
     "kwargs",
     "newc",
     "superglobal",
-    "tomllib"
+    "tomllib",
+    "ruamel",
+    "PyYAML"
   ]
 }

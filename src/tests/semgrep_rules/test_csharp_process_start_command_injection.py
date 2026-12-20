@@ -10,6 +10,11 @@ import subprocess
 import tempfile
 import unittest
 
+try:
+    from .rule_test_utils import materialize_rule
+except ImportError:
+    from rule_test_utils import materialize_rule
+
 RULE_ID = "csharp-process-start-command-injection"
 SRC = Path(__file__).resolve().parents[2]
 RULE = SRC / "aletheore" / "static_analysis" / "semgrep_rules" / f"{RULE_ID}.yaml"
@@ -24,6 +29,7 @@ class CSharpProcessStartCommandInjectionRuleTests(unittest.TestCase):
         cls.addClassCleanup(cls.temp.cleanup)
         root = Path(cls.temp.name)
         cls.scan_root = root
+        config = materialize_rule(RULE, root)
         cls.repo = root / "repo"
         # Include a directory containing "test" as a substring, the same way the
         # Java and Ruby rule tests do: exclusions must not hide application code
@@ -46,7 +52,7 @@ class CSharpProcessStartCommandInjectionRuleTests(unittest.TestCase):
             env["SSL_CERT_FILE"] = certifi.where()
         binary = str(Path(shutil.which("semgrep")).absolute())
         result = subprocess.run(
-            [binary, "scan", "--config", str(RULE), "--metrics=off",
+            [binary, "scan", "--config", str(config), "--metrics=off",
              "--disable-version-check", "--strict", "--json", str(cls.repo)],
             cwd=root, env=env, capture_output=True, text=True, timeout=90,
         )

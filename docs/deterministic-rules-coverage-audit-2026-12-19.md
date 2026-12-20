@@ -2055,3 +2055,15 @@ no findings in `joern_scanner.py`, and the Joern scanner unit module passed
 (19 tests). The self-scan had also reported Semgrep disabled by its CI
 environment and a gosec no-output diagnostic; those are separate scan-coverage
 limitations and remain visible for follow-up.
+
+### Standalone Semgrep tests with shared taint models (2026-12-20)
+
+Two dedicated real-engine checks failed because they passed model references
+directly to Semgrep, which only accepts the expanded `pattern-sources` and
+`pattern-sanitizers`. Added a small test helper that invokes the production
+taint-model compiler for one rule while loading it outside Aletheore's full
+package environment. Updated the Go reflected-XSS and C# process-start
+command-injection runners to scan the materialized rule. Both jobs' complete
+positive, safe-control, and parser-shape tests now pass locally (**7 tests**
+total, 4.80 seconds). The helper supports the isolated Semgrep environment's
+`ruamel.yaml` package as well as the application's PyYAML dependency.
