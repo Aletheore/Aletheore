@@ -2330,7 +2330,9 @@ only: a call edge does not establish that request data is passed to the sink,
 so it cannot alone promote a finding to a confirmed flow. The full-repo CLI
 scan path supplies the uncapped graph to this annotation step; results remain
 available through ordinary scan output and AIR. Focused static-analysis,
-Joern-adapter, and CLI tests passed (**81 tests**, 6.57 seconds).
+Joern-adapter, and CLI tests passed (**81 tests**, 6.57 seconds). The broader
+call-edge and graph suites across the supported language extractors also
+passed (**727 tests**, 98.79 seconds).
 An additional synthetic route fixture verifies the internal graph connects a
 typed-receiver call that the local AST resolver leaves unknown, while keeping
 the result at reachability context rather than confirmed taint.
