@@ -32,6 +32,8 @@ def test_high_traffic_security_rules_use_shared_source_sanitizer_models():
         "path-traversal-kotlin-hint": (
             "kotlin.web_request_fields", "java.path_containment",
         ),
+        "path-traversal-ruby-hint": ("ruby.rails_request_params", "ruby.path_containment"),
+        "path-traversal-php-hint": ("php.web_request_fields", "php.path_containment"),
         "csharp-process-start-command-injection": (
             "csharp.aspnet_request", "csharp.process_environment",
         ),

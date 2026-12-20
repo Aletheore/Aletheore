@@ -310,6 +310,22 @@ models:
               if (Paths.get($VALUE).toRealPath().startsWith(Paths.get($ROOT).toRealPath())) {
                 ...
               }
+  ruby.path_containment:
+    pattern-sanitizers:
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
+              if File.realpath($VALUE).start_with?(File.realpath($ROOT) + File::SEPARATOR)
+                ...
+              end
+  php.path_containment:
+    pattern-sanitizers:
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
+              if (str_starts_with(realpath($VALUE), realpath($ROOT) . DIRECTORY_SEPARATOR)) {
+                ...
+              }
   c.command_line_environment:
     pattern-sources:
       - pattern-either:
