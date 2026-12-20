@@ -1577,15 +1577,16 @@ existing dictionary key, deferred additions, and set removals while iterating
 over a snapshot. The first dictionary draft also matched value-only
 assignments, which Python permits without invalidating iteration; that broader
 pattern was removed after the fixture gate exposed the false positive. These
-rules cover dictionary `del`/`pop`/`popitem`/`clear` and set
+rules cover dictionary `del`/`pop`/`popitem`/`clear` while iterating directly
+or through `keys()`, `items()`, and `values()` views, plus set
 `remove`/`discard`/`pop`/`clear` forms from Q15. They do not claim to detect
-every mutation method or alias of a collection.
+every mutation method or collection alias.
 
 The deterministic rule fixture replay passed (**1 passed**) after narrowing.
 The full catalog test module passed (**13 tests**) after adding the set rule
 and updating the catalog count assertion from 465 to 466. Ruff and
 `git diff --check` passed. A second full-catalog fixture replay passed after
-adding `popitem()` and `clear()` cases.
+adding `popitem()` and `clear()` cases and direct dictionary view loops.
 
 ### Cross-file taint and rule maturity status
 

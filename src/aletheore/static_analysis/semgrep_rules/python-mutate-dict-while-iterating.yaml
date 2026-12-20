@@ -32,3 +32,41 @@ rules:
           - pattern-inside: |
               for $ITER in $MAPPING:
                 ...
+      - patterns:
+          - pattern: del $MAPPING[$KEY]
+          - pattern-inside: |
+              for $ITER in $MAPPING.keys():
+                ...
+      - patterns:
+          - pattern: $MAPPING.pop(...)
+          - pattern-inside: |
+              for $ITER in $MAPPING.keys():
+                ...
+      - patterns:
+          - pattern: $MAPPING.popitem()
+          - pattern-inside: |
+              for $ITER in $MAPPING.keys():
+                ...
+      - patterns:
+          - pattern: $MAPPING.clear()
+          - pattern-inside: |
+              for $ITER in $MAPPING.keys():
+                ...
+      - patterns:
+          - pattern-either:
+              - pattern: del $MAPPING[$KEY]
+              - pattern: $MAPPING.pop(...)
+              - pattern: $MAPPING.popitem()
+              - pattern: $MAPPING.clear()
+          - pattern-inside: |
+              for $ITER in $MAPPING.items():
+                ...
+      - patterns:
+          - pattern-either:
+              - pattern: del $MAPPING[$KEY]
+              - pattern: $MAPPING.pop(...)
+              - pattern: $MAPPING.popitem()
+              - pattern: $MAPPING.clear()
+          - pattern-inside: |
+              for $ITER in $MAPPING.values():
+                ...

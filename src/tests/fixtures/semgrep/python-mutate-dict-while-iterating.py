@@ -21,6 +21,21 @@ def clear_mapping(mapping):
         mapping.clear()  # ruleid: python-mutate-dict-while-iterating
 
 
+def delete_from_keys_view(mapping):
+    for key in mapping.keys():
+        del mapping[key]  # ruleid: python-mutate-dict-while-iterating
+
+
+def pop_from_items_view(mapping):
+    for key, value in mapping.items():
+        mapping.pop(key)  # ruleid: python-mutate-dict-while-iterating
+
+
+def clear_from_values_view(mapping):
+    for value in mapping.values():
+        mapping.clear()  # ruleid: python-mutate-dict-while-iterating
+
+
 def update_after_snapshot(mapping):
     additions = {}
     for key in list(mapping):
