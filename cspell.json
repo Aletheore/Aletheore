@@ -432,6 +432,8 @@
     "htmlspecialchars",
     "ifstream",
     "automounting",
+    "automount",
+    "unsanitized",
     "OCSF",
     "utext",
     "Thymeleaf",

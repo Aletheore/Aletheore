@@ -480,6 +480,7 @@ def test_enter_on_a_command_that_needs_nothing_runs_it_directly(monkeypatch, nam
         ("usages", ["parse_config"], ["usages", "parse_config"]),
         ("dependents", ["src/example.py"], ["dependents", "src/example.py"]),
         ("tests-for", ["src/example.py"], ["tests-for", "src/example.py"]),
+        ("cloud-report", ["posture.json"], ["cloud-report", "posture.json"]),
     ],
 )
 def test_commands_with_one_required_argument_ask_for_it_and_pass_it_on(monkeypatch, name, answers, expected):

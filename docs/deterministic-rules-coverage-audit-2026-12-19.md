@@ -1330,8 +1330,9 @@ Extended the C and C++ XML external-entity hints beyond `xmlReadMemory` and
 `xmlReadFile` to cover document parsers, parser-context read APIs, context
 option setters, and legacy process/thread-wide entity or external-DTD
 defaults. Unsafe API forms have positive markers, ordinary parses stay quiet, and
-`XML_PARSE_NO_XXE` prevents a finding when combined with DTD options. A real
-Semgrep 1.190.0 replay returned all 21 marked unsafe findings and none of the five
-safe controls, without parse or scan errors. The rule remains an
+`XML_PARSE_NO_XXE` prevents a finding when combined with `NOENT`, `DTDLOAD`,
+`DTDATTR`, or `DTDVALID` options. A real Semgrep 1.190.0 replay returned all
+21 marked unsafe findings and none of the nine safe controls, without parse or
+scan errors. The rule remains an
 API-configuration hint: it does not establish that the parsed bytes are
 attacker-controlled.

@@ -2849,6 +2849,7 @@ _COMMAND_PROMPTS = {
     "ingest-traces": ["OTLP trace file (JSON or protobuf) or directory (run `aletheore scan` first)"],
     "runtime-error": ["Repository path (run `aletheore scan` first); the stack trace comes from --file or stdin"],
     "impact": ["File, or FILE:SYMBOL, to trace (run `aletheore scan` first); none with --diff"],
+    "cloud-report": ["Redacted cloud posture report file (JSON)"],
 }
 _COMMAND_HELP = ("mcp", "council", "query-dataflow", "intent", "messaging", "service-graph")
 

@@ -7,6 +7,8 @@ void parse_untrusted(const char *xml, int length) {
     xmlReadMemory(xml, length, "input.xml", NULL, XML_PARSE_DTDATTR | XML_PARSE_NONET); // ruleid: c-xml-external-entities-enabled
     xmlReadMemory(xml, length, "input.xml", NULL, XML_PARSE_DTDVALID); // ruleid: c-xml-external-entities-enabled
     xmlReadMemory(xml, length, "input.xml", NULL, XML_PARSE_DTDATTR | XML_PARSE_NO_XXE); // ok: c-xml-external-entities-enabled
+    xmlReadMemory(xml, length, "input.xml", NULL, XML_PARSE_NOENT | XML_PARSE_NO_XXE); // ok: c-xml-external-entities-enabled
+    xmlReadFile("input.xml", NULL, XML_PARSE_DTDLOAD | XML_PARSE_NO_XXE); // ok: c-xml-external-entities-enabled
     xmlParserCtxtPtr ctxt = xmlNewParserCtxt();
     xmlCtxtReadMemory(ctxt, xml, length, "input.xml", NULL, XML_PARSE_NONET | XML_PARSE_NOENT); // ruleid: c-xml-external-entities-enabled
     xmlCtxtReadFile(ctxt, "input.xml", NULL, XML_PARSE_DTDLOAD); // ruleid: c-xml-external-entities-enabled
