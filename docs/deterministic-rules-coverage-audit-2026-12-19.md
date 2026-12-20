@@ -1623,10 +1623,13 @@ package data.
 The model compiler has deterministic output and rejects unknown model names.
 Targeted scanner/model and package-data tests passed (**49 tests**). The full
 deterministic Semgrep catalog passed (**13 tests**) after the initial migration;
-the focused complete fixture scan also passed after migrating the additional
-Python rule families. Framework-source and sanitizer assertions inspect
-compiled rules. Other languages and remaining Python rules still have
-independent models.
+the focused complete fixture scan passed after migrating more Python rule
+families. Model references now also cover Python mass assignment, assert-based
+input validation, and YAML alias-bomb sources, with a specific JSON/body model
+and stdin model. Fourteen of the 15 Python taint rules now use the registry;
+the remaining archive-path rule models archive entry names, not request data.
+Framework-source and sanitizer assertions inspect compiled rules. Other
+languages still have independent models.
 
 ### Cross-file taint and rule maturity status
 

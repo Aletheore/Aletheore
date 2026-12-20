@@ -79,8 +79,28 @@ models:
       - pattern-either:
           - pattern: request.json
           - pattern: request.get_json(...)
+          - pattern: request.get_data(...)
           - pattern: request.data
+          - pattern: request.body
+          - pattern: request.body()
           - pattern: $REQ.data
+          - pattern: $REQ.body
+          - pattern: $REQ.body()
+  python.model_body:
+    pattern-sources:
+      - pattern-either:
+          - pattern: request.json
+          - pattern: request.get_json(...)
+          - pattern: request.POST
+          - pattern: request.data
+          - pattern: request.body
+          - pattern: request.body()
+          - pattern: $REQ.data
+          - pattern: $REQ.body
+          - pattern: $REQ.body()
+  python.stdin_stream:
+    pattern-sources:
+      - pattern: sys.stdin.read(...)
   python.numeric_scalar:
     pattern-sanitizers:
       - pattern-either:

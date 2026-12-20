@@ -7,6 +7,13 @@ rules:
       cwe: "CWE-776"
       category: reliability
       confidence: LOW
+      taint_source_models:
+        - python.flask_request
+        - python.django_request
+        - python.fastapi_request
+        - python.json_body
+        - python.interactive_input
+        - python.stdin_stream
       hint: true
       references:
         - https://cwe.mitre.org/data/definitions/776.html
@@ -16,34 +23,6 @@ rules:
       Untrusted YAML reaches a loader that accepts aliases. Shared or
       recursive structures can expand during later traversal; reject aliases
       or enforce node and depth limits before walking the parsed value.
-    pattern-sources:
-      - pattern-either:
-          - pattern: input(...)
-          - pattern: sys.stdin.read(...)
-          - pattern: request.args[...]
-          - pattern: request.args.get(...)
-          - pattern: request.form[...]
-          - pattern: request.form.get(...)
-          - pattern: request.values[...]
-          - pattern: request.values.get(...)
-          - pattern: request.json
-          - pattern: request.get_json(...)
-          - pattern: request.get_data(...)
-          - pattern: request.data
-          - pattern: request.body
-          - pattern: request.body()
-          - pattern: request.query_params[...]
-          - pattern: request.query_params.get(...)
-          - pattern: request.path_params[...]
-          - pattern: request.path_params.get(...)
-          - pattern: request.GET[...]
-          - pattern: request.GET.get(...)
-          - pattern: request.POST[...]
-          - pattern: request.POST.get(...)
-          - pattern: $REQ.query_params[...]
-          - pattern: $REQ.query_params.get(...)
-          - pattern: $REQ.path_params[...]
-          - pattern: $REQ.path_params.get(...)
     pattern-sinks:
       - pattern-either:
           - pattern: yaml.load($DATA, ...)

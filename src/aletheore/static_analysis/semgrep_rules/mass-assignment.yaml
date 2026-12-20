@@ -7,15 +7,12 @@ rules:
       cwe: "CWE-915"
       category: security
       confidence: MEDIUM
+      taint_source_models:
+        - python.model_body
       hint: true
       fix: "Allowlist writable fields and bind only validated values instead of passing the full request object to a model."
       references: ["https://owasp.org/www-community/vulnerabilities/Mass_Assignment_Cheat_Sheet", "https://cwe.mitre.org/data/definitions/915.html"]
     message: Request data may be bound wholesale to a model; allowlist writable fields.
-    pattern-sources:
-      - pattern-either:
-          - pattern: request.json
-          - pattern: request.get_json(...)
-          - pattern: request.POST
     pattern-sinks:
       - pattern-either:
           - pattern: $MODEL(**$DATA)
