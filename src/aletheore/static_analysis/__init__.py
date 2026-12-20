@@ -279,6 +279,7 @@ def annotate_route_reachable_findings(
     modules: list[dict],
     endpoints: list[dict],
     repo_path: Path | None = None,
+    call_graph=None,
 ) -> None:
     """Attach route evidence only when a finding is inside a mapped handler.
 
@@ -581,9 +582,33 @@ def annotate_route_reachable_findings(
         class_scope_cache[key] = result
         return result
 
+    graph_targets: dict[tuple[str, str, int, int], set[tuple[str, str, int, int]]] = {}
+    if call_graph is not None:
+        # Reuse Aletheore's resolved cross-file call edges to bridge imports and
+        # language constructs the bounded local AST resolver cannot follow.
+        # The graph proves reachability only; it does not by itself prove that
+        # request data is passed through the call.
+        for edge in getattr(call_graph, "edges", ()):
+            caller_matches = functions_at_line(edge.caller_file, edge.line)
+            if not caller_matches:
+                continue
+            caller_name = str(edge.caller).split(".")[-1]
+            caller_matches = [item for item in caller_matches if item.get("name") == caller_name] or caller_matches
+            if len(caller_matches) != 1:
+                continue
+            callee_matches = functions_by_name.get(edge.callee_file, {}).get(str(edge.callee).split(".")[-1], [])
+            if edge.callee_line:
+                exact = [item for item in callee_matches if item.get("start_line") == edge.callee_line]
+                callee_matches = exact or [item for item in callee_matches if item.get("start_line", 0) <= edge.callee_line <= item.get("end_line", 0)]
+            if len(callee_matches) != 1:
+                continue
+            source_key = function_key(edge.caller_file, caller_matches[0])
+            target_key = function_key(edge.callee_file, callee_matches[0])
+            graph_targets.setdefault(source_key, set()).add(target_key)
+
     def call_targets(key: tuple[str, str, int, int]) -> set[tuple[str, str, int, int]]:
         path = key[0]
-        targets: set[tuple[str, str, int, int]] = set()
+        targets: set[tuple[str, str, int, int]] = set(graph_targets.get(key, ()))
         modules = modules_by_path.get(path, {})
         imports = modules.get("imports", []) if isinstance(modules, dict) else []
         imported_paths = [candidate for candidate in imports if isinstance(candidate, str) and candidate in modules_by_path]

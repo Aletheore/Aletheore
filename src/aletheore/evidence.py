@@ -1073,7 +1073,11 @@ def scan_repository(
     if check_static_analysis and static_analysis_data.get("checked"):
         if map_endpoints:
             annotate_route_reachable_findings(
-                static_analysis_data, modules, api_endpoints_data.get("endpoints", []), repo_path
+                static_analysis_data,
+                modules,
+                api_endpoints_data.get("endpoints", []),
+                repo_path,
+                call_graph=uncapped_graph,
             )
         downrank_findings_in_unreachable_modules(static_analysis_data, dead_code_data)
         refresh_finding_summary(static_analysis_data)

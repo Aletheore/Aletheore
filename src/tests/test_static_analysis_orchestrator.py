@@ -221,6 +221,9 @@ def test_route_handler_context_uses_real_endpoint_and_import_graph(tmp_path):
     )
     modules, _graph, _unparseable = build_module_graph(tmp_path)
     endpoints = map_api_endpoints(tmp_path)["endpoints"]
+    from aletheore.call_edges import build_call_graph
+
+    resolved_calls = build_call_graph(tmp_path, ["typescript"])
     result = {
         "findings": [
             {
@@ -233,7 +236,7 @@ def test_route_handler_context_uses_real_endpoint_and_import_graph(tmp_path):
     }
 
     assert any(endpoint.get("handler") == "search" for endpoint in endpoints)
-    annotate_route_reachable_findings(result, modules, endpoints, tmp_path)
+    annotate_route_reachable_findings(result, modules, endpoints, tmp_path, call_graph=resolved_calls)
 
     assert result["findings"][0]["route_call_context"] is True
     assert result["findings"][0]["routes"][0]["path"] == "/search"

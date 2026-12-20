@@ -2319,3 +2319,15 @@ the standard filesystem API. The Java adapter recognizes NIO file-read APIs,
 fixtures pair each language's framework sink with a same-named custom-method
 control. These are candidate CWE-22 flows; they do not prove path containment
 and remain subject to route and sanitizer evidence.
+
+### Internal call-graph route reachability (2026-12-20)
+
+Route-to-finding annotation now also consumes Aletheore's own resolved
+cross-file call graph, in addition to the bounded AST/import resolver. This
+lets resolved edges extend route context to functions that the local
+name-based resolver cannot connect. The evidence is explicitly reachability
+only: a call edge does not establish that request data is passed to the sink,
+so it cannot alone promote a finding to a confirmed flow. The full-repo CLI
+scan path supplies the uncapped graph to this annotation step; results remain
+available through ordinary scan output and AIR. Focused static-analysis,
+Joern-adapter, and CLI tests passed (**81 tests**, 6.57 seconds).
