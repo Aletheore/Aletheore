@@ -39,3 +39,11 @@ def drf_lookup(request):
     db.execute(query)
     # ok: sql-injection-python-hint
     db.execute("SELECT * FROM accounts WHERE name = ?", (request.data.get("name"),))
+
+def flask_json_lookup(request):
+    payload = request.get_json()
+    query = "SELECT * FROM accounts WHERE name = '" + payload["name"] + "'"
+    # ruleid-next-line: sql-injection-python-hint
+    db.execute(query)
+    # ok: sql-injection-python-hint
+    db.execute("SELECT * FROM accounts WHERE name = ?", (payload["name"],))

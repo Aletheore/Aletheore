@@ -1411,3 +1411,9 @@ including its fully qualified annotation. A request DTO field concatenated
 into SQL reaches JDBC `prepareStatement` as an unsafe finding; a literal
 placeholder query with `setString` remains quiet. The focused fixture and full
 deterministic catalog passed (13 tests).
+
+The Python Flask SQL fixture now checks JSON returned by `request.get_json()`
+through a decoded object field into dynamic SQL and a bound-query control. The
+real Semgrep JSON scan reported the unsafe path and no bound-query finding; the
+full deterministic catalog passed (13 tests). This closes a regression-fixture
+gap around reassigned JSON request data; it does not add a new source pattern.
