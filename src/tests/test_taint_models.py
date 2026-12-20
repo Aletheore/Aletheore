@@ -9,6 +9,19 @@ from aletheore.static_analysis.taint_models import materialize_semgrep_rules
 def test_high_traffic_security_rules_use_shared_source_sanitizer_models():
     root = Path(__file__).resolve().parents[1] / "aletheore" / "static_analysis"
     expected = {
+        "javascript-nosql-injection": ("javascript.nosql_request_document",),
+        "csharp-nosql-injection": ("csharp.aspnet_request",),
+        "c-nosql-injection": ("c.web_request_fields",),
+        "cpp-nosql-injection": ("cpp.web_request_fields",),
+        "go-nosql-injection": ("go.net_http_request_fields",),
+        "jvm-nosql-injection": ("java.servlet_request_fields",),
+        "php-nosql-injection": ("php.web_request_fields",),
+        "ruby-nosql-injection": ("ruby.rails_request_params",),
+        "rust-nosql-injection": ("rust.cli_and_query_input",),
+        "swift-nosql-injection": ("swift.external_input",),
+        "csharp-process-start-command-injection": (
+            "csharp.aspnet_request", "csharp.process_environment",
+        ),
         "sql-injection-c-hint": ("c.command_line_environment", "c.web_request_fields", "c.numeric_scalar"),
         "sql-injection-cpp-hint": ("cpp.command_line_environment", "cpp.web_request_fields", "cpp.numeric_scalar"),
         "path-traversal-c-hint": ("c.command_line_environment",),

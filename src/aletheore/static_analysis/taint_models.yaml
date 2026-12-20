@@ -263,6 +263,12 @@ models:
               - pattern: fread($BUFFER, ...)
           - focus-metavariable: $BUFFER
         by-side-effect: true
+  javascript.nosql_request_document:
+    source_context: request_input
+    pattern-sources:
+      - pattern-either:
+          - pattern: $REQ.body
+          - pattern: $REQ.query
   c.command_line_environment:
     pattern-sources:
       - pattern-either:
@@ -272,6 +278,7 @@ models:
     source_context: request_input
     pattern-sources:
       - pattern: MHD_lookup_connection_value($CONNECTION, ..., ...)
+      - pattern: mg_get_http_var(...)
   c.numeric_scalar:
     pattern-sanitizers:
       - pattern-either:
@@ -295,6 +302,8 @@ models:
     source_context: request_input
     pattern-sources:
       - pattern: $REQ.url_params.get(...)
+      - pattern: $REQ.body
+      - pattern: $REQ.url_params[$KEY]
   cpp.numeric_scalar:
     pattern-sanitizers:
       - pattern-either:
@@ -324,6 +333,8 @@ models:
           - pattern: $REQ.PostForm.Get(...)
           - pattern: $REQ.Form[$KEY]
           - pattern: $REQ.PostForm[$KEY]
+          - pattern: $REQ.Form
+          - pattern: $REQ.PostForm
           - pattern: $REQ.PathValue(...)
           - pattern: mux.Vars(...)
           - pattern: chi.URLParam(...)
@@ -580,6 +591,13 @@ models:
       - pattern-either:
           - pattern: Request.Query[$KEY]
           - pattern: Request.Form[$KEY]
+          - pattern: Request.Headers[$KEY]
+          - pattern: this.Request.Query[$KEY]
+          - pattern: this.Request.Form[$KEY]
+          - pattern: this.Request.Headers[$KEY]
+          - pattern: HttpContext.Request.Query[$KEY]
+          - pattern: HttpContext.Request.Form[$KEY]
+          - pattern: HttpContext.Request.Headers[$KEY]
           - pattern: $REQ.QueryString[$KEY]
           - pattern: $REQ.HttpContext.Request.Query[$KEY]
           - pattern: $REQ.HttpContext.Request.Form[$KEY]
@@ -603,6 +621,34 @@ models:
               $RET $HANDLER(..., [FromRoute] $TYPE $PARAM, ...) {
                 ...
               }
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              $RET $HANDLER(..., [FromForm] $TYPE $PARAM, ...) { ... }
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              $RET $HANDLER(..., [FromBody] $TYPE $PARAM, ...) { ... }
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              $RET $HANDLER(..., [FromHeader] $TYPE $PARAM, ...) { ... }
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              $RET $HANDLER(..., [FromQuery(...)] $TYPE $PARAM, ...) { ... }
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              $RET $HANDLER(..., [FromForm(...)] $TYPE $PARAM, ...) { ... }
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              $RET $HANDLER(..., [FromBody(...)] $TYPE $PARAM, ...) { ... }
+      - patterns:
+          - pattern: $PARAM
+          - pattern-inside: |
+              $RET $HANDLER(..., [FromHeader(...)] $TYPE $PARAM, ...) { ... }
       - patterns:
           - pattern: $PARAM
           - pattern-inside: |
@@ -652,6 +698,9 @@ models:
           - pattern: params[...]
           - pattern: params.fetch(...)
           - pattern: request.params[...]
+          - pattern: params
+          - pattern: request.parameters
+          - pattern: request.query_parameters
   ruby.process_environment:
     pattern-sources:
       - pattern: ENV[...]
@@ -675,6 +724,9 @@ models:
     source_context: request_input
     pattern-sources:
       - pattern-either:
+          - pattern: $_GET
+          - pattern: $_POST
+          - pattern: $_REQUEST
           - pattern: $_GET[...]
           - pattern: $_POST[...]
           - pattern: $_REQUEST[...]
@@ -723,6 +775,8 @@ models:
           - pattern: '$REQ.headers.first(name: $KEY)'
           - pattern: $REQ.queryParameters[$KEY]
           - pattern: try $REQ.content.decode(String.self)
+          - pattern: try await $REQ.content.decode(BSONDocument.self)
+          - pattern: try $REQ.content.decode(BSONDocument.self)
       - patterns:
           - pattern: $BODY.$FIELD
           - pattern-inside: |
@@ -776,6 +830,22 @@ models:
           - pattern: $VALUE
           - pattern-inside: |
               async fn $HANDLER(..., axum::Json($VALUE): axum::Json<$TYPE>, ...) { ... }
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
+              async fn $HANDLER(..., axum::Json($VALUE): axum::Json<bson::Document>, ...) { ... }
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
+              async fn $HANDLER(..., actix_web::web::Json($VALUE): actix_web::web::Json<bson::Document>, ...) { ... }
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
+              async fn $HANDLER(..., axum::Json($VALUE): axum::Json<Vec<bson::Document>>, ...) { ... }
+      - patterns:
+          - pattern: $VALUE
+          - pattern-inside: |
+              async fn $HANDLER(..., actix_web::web::Json($VALUE): actix_web::web::Json<Vec<bson::Document>>, ...) { ... }
       - patterns:
           - pattern: $VALUE
           - pattern-inside: |

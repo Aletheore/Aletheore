@@ -6,14 +6,12 @@ rules:
     metadata:
       category: security
       confidence: MEDIUM
+      taint_source_models: [c.web_request_fields]
       cwe: "CWE-943"
       references:
         - https://cwe.mitre.org/data/definitions/943.html
         - https://owasp.org/www-community/attacks/NoSQL_injection
       fix: "Do not parse client-controlled BSON documents as database filters; validate scalar fields and build the filter from fixed server-owned keys."
     message: Request-controlled BSON query structure reaches a MongoDB operation; validate scalar fields and construct the filter server-side.
-    pattern-sources:
-      - pattern: MHD_lookup_connection_value(...)
-      - pattern: mg_get_http_var(...)
     pattern-sinks:
       - pattern: mongoc_collection_find_with_opts($COLLECTION, $FILTER, ...)

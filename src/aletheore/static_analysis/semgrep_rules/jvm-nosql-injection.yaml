@@ -6,14 +6,13 @@ rules:
     metadata:
       category: security
       confidence: MEDIUM
+      taint_source_models: [java.servlet_request_fields]
       cwe: "CWE-943"
       references:
         - https://cwe.mitre.org/data/definitions/943.html
         - https://owasp.org/www-community/attacks/NoSQL_injection
       fix: "Do not parse request-controlled JSON into a database filter; build BSON filters with server-owned operators and validated scalar values."
     message: Request-controlled text is parsed as a document query and reaches a database operation; construct the filter server-side.
-    pattern-sources:
-      - pattern: Document.parse($REQUEST.getParameter(...))
     pattern-sinks:
       - pattern-either:
           - pattern: $COLLECTION.find($QUERY)
