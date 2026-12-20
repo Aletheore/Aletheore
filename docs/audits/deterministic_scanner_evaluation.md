@@ -13,9 +13,11 @@ Reviewdog, Open Code Review) are unchanged - still real research, not yet integr
 **Cross-file taint status (2026-12-20)**: The optional Joern scanner now has a
 narrow Python request-to-SQL cross-file path in addition to the existing Go
 queries. Python paths are derived from Joern's CPG export, linking reaching
-definitions with uniquely resolved call arguments. Findings remain LOW
-confidence hints pending held-out evaluation; only request query/form access
-and SQL text arguments to `execute`, `executemany` and `raw` are modeled.
+definitions with uniquely resolved call arguments. Shared-helper paths retain
+each distinct source location. Sources include request query/form access and
+Flask/FastAPI/Django handler parameters; sinks are SQL text arguments to
+`execute`, `executemany` and `raw`. Findings remain LOW confidence hints
+pending held-out evaluation.
 Other detected non-Go languages are still reported as skipped. Route
 reachability annotations elsewhere do not by themselves prove cross-file taint.
 
@@ -27,10 +29,11 @@ request-to-SQL fixture. The query runner has not been validated: `joern
 --script` failed during Scala script compilation for both a new query and the
 existing Go taint query (the interactive attempt also reported an unresolved
 `workspace` symbol). The CSV CPG export path avoids that runner. A real-engine
-fixture now proves one request-to-SQL flow across two Python files and keeps a
-parameterized SQL control quiet. This does not establish held-out precision,
-broad framework source coverage, or sanitizer completeness; benchmark those
-before promoting the hint tier or expanding the model.
+fixtures now prove request-to-SQL flows across two Python files for Flask,
+FastAPI and Django handler parameters, preserve multiple sources reaching one
+helper sink, and keep bound-parameter and reassigned-value controls quiet.
+This does not establish held-out precision or sanitizer completeness;
+benchmark those before promoting the hint tier or expanding the model.
 
 ## Context
 
