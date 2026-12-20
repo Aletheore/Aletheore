@@ -308,6 +308,41 @@ def test_joern_ruby_rails_params_reach_sql_but_not_bound_find_by_sql(tmp_path):
     assert "SELECT" in path["sink"]["message"]
 
 
+def test_joern_kotlin_ktor_request_reaches_cross_file_sql_but_not_bound_query(tmp_path):
+    repo = tmp_path / "kotlin-cross-file"
+    repo.mkdir()
+    (repo / "Controller.kt").write_text(
+        "class Controller {\n"
+        "  fun handle(call: io.ktor.server.application.ApplicationCall) {\n"
+        "    Database.run(call.request.queryParameters[\"name\"]!!)\n"
+        "    Database.fetch(call.request.queryParameters[\"id\"]!!)\n"
+        "  }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    (repo / "Database.kt").write_text(
+        "object Database {\n"
+        "  fun run(name: String) {\n"
+        "    jdbcTemplate.execute(\"SELECT * FROM users WHERE name = \" + name)\n"
+        "  }\n"
+        "  fun fetch(id: String) {\n"
+        "    jdbcTemplate.queryForObject(\"SELECT * FROM users WHERE id = ?\", String::class.java, id)\n"
+        "  }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+
+    result = check_joern(repo, timeout=120)
+
+    assert result["checked"], result["reason"]
+    assert result["analyzed_languages"] == ["Kotlin"]
+    assert len(result["dataflow_paths"]) == 1
+    path = result["dataflow_paths"][0]
+    assert path["source"]["file"] == "Controller.kt"
+    assert path["sink"]["file"] == "Database.kt"
+    assert "SELECT" in path["sink"]["message"]
+
+
 def test_joern_dispatches_each_supported_adapter_in_mixed_go_and_javascript_repo(tmp_path, monkeypatch):
     import aletheore.static_analysis.joern_scanner as joern_scanner
 

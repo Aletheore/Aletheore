@@ -54,7 +54,7 @@ def _store_dataflow_paths(repo_path: Path, paths: list[dict]) -> None:
         "coverage": {
             **data.get("coverage", {}),
             "joern_paths_imported": len(paths),
-            "joern_scope": "Go HTTP-to-command and Python/Java/JavaScript/TypeScript/Ruby request-to-SQL graph-reachable candidate flows",
+            "joern_scope": "Go HTTP-to-command and Python/Java/JavaScript/TypeScript/Kotlin/Ruby request-to-SQL graph-reachable candidate flows",
         },
     }
     temporary = target.with_suffix(".json.tmp")
@@ -76,12 +76,13 @@ def check_joern(repo_path: Path, timeout: int = DEFAULT_JOERN_TIMEOUT_SECONDS) -
         "Python": _check_joern_python,
         "Java": _check_joern_java,
         "JavaScript/TypeScript": _check_joern_javascript,
+        "Kotlin": _check_joern_kotlin,
         "Ruby": _check_joern_ruby,
     }
     results: list[tuple[str, dict]] = []
     if "Go" in present:
         results.append(("Go", _check_joern_go(repo_path, timeout)))
-    for language in ("Python", "Java", "JavaScript/TypeScript", "Ruby"):
+    for language in ("Python", "Java", "JavaScript/TypeScript", "Kotlin", "Ruby"):
         if language in present:
             results.append((language, adapters[language](repo_path, timeout)))
 
@@ -394,6 +395,20 @@ def _check_joern_ruby(repo_path: Path, timeout: int) -> dict:
         frontend="rubysrc",
         extractor=extract_ruby_request_sql_flows,
         tool_label="Ruby",
+    )
+
+
+def _check_joern_kotlin(repo_path: Path, timeout: int) -> dict:
+    """Run Kotlin CPG export and expose Ktor request-to-SQL hints."""
+    from aletheore.static_analysis.joern_crossfile_taint import extract_kotlin_request_sql_flows
+
+    return _check_joern_export(
+        repo_path,
+        timeout,
+        language="Kotlin",
+        frontend="kotlin",
+        extractor=extract_kotlin_request_sql_flows,
+        tool_label="Kotlin",
     )
 
 

@@ -543,6 +543,21 @@ def extract_ruby_request_sql_flows(export_dir: Path, repo_path: Path) -> list[di
     )
 
 
+def extract_kotlin_request_sql_flows(export_dir: Path, repo_path: Path) -> list[dict]:
+    """Extract Ktor request-property flows into SQL text across local calls."""
+    return _extract_request_sql_flows(
+        export_dir,
+        repo_path,
+        request_source=re.compile(
+            r"^\s*(?:call\s*\.\s*request\s*\.\s*(?:queryParameters|headers|cookies)"
+            r"|call\s*\.\s*(?:parameters|request\.receive))\b"
+        ),
+        sink_names={"query", "execute", "executeQuery", "executeUpdate", "raw", "prepareStatement", "update"},
+        rule_id="kotlin-cross-file-sql-injection",
+        rule_name="Ktor request input may reach dynamic SQL across files",
+    )
+
+
 def _extract_request_sql_flows(
     export_dir: Path,
     repo_path: Path,
@@ -689,6 +704,7 @@ def _extract_request_sql_flows(
     for start, end in flow_edges:
         reverse[end].append(start)
     output: list[dict] = []
+    seen_paths: dict[tuple[str, int | None, str, int | None], int] = {}
     for _sink_call, sink_argument in sinks:
         queue = deque([sink_argument])
         next_node: dict[str, str | None] = {sink_argument: None}
@@ -711,14 +727,26 @@ def _extract_request_sql_flows(
             locations = [item for item in locations if item is not None]
             if len(locations) < 2 or locations[0]["file"] == locations[-1]["file"]:
                 continue
-            output.append({
+            identity = (
+                locations[0]["file"], locations[0].get("line"),
+                locations[-1]["file"], locations[-1].get("line"),
+            )
+            candidate = {
                 "tool": "joern", "rule_id": rule_id,
                 "rule_name": rule_name,
                 "level": "warning",
                 "message": "A request-derived value reaches a SQL-like database call through a resolved local helper.",
                 "source": locations[0], "hops": locations[1:-1], "sink": locations[-1],
                 "confidence": "low", "evidence_type": "cross_file_candidate",
-            })
+            }
+            previous_index = seen_paths.get(identity)
+            if previous_index is not None:
+                previous = output[previous_index]
+                if len(candidate["source"]["message"]) > len(previous["source"]["message"]):
+                    output[previous_index] = candidate
+                continue
+            seen_paths[identity] = len(output)
+            output.append(candidate)
             if len(output) >= _MAX_FLOW_PATHS:
                 return output
     return output

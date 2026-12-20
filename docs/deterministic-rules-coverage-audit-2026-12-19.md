@@ -1933,6 +1933,19 @@ case quiet. Local method-name collisions remain unresolved; this is still
 LOW-confidence hint evidence, not held-out precision. The live Joern/scanner
 suite passed 30 tests in 89.20 seconds.
 
+### Kotlin Joern cross-file Ktor request-to-SQL flows (2026-12-20)
+
+The shared bounded CPG extractor now models Ktor `call.request.queryParameters`,
+request headers, cookies, and `call.parameters` shapes. It follows request
+values through a uniquely resolved local helper into common JDBC/Spring-style
+SQL text calls. A live two-file fixture detects concatenated query text and
+keeps a placeholder-based `queryForObject` call quiet. Multiple nested CPG
+source nodes for one line and sink are collapsed to one candidate, preserving
+the most specific source expression. These remain LOW-confidence hints; no
+held-out precision claim is made. The focused live Kotlin test passed.
+The complete Joern/scanner suite passed 31 tests in 166.24 seconds after the
+deduplication change.
+
 ### OWASP Java SQL precision after proof-based filtering (2026-12-20)
 
 A fresh Semgrep 1.190.0 single-rule replay on OWASP Benchmark commit
