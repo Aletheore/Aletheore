@@ -1,6 +1,6 @@
 import pytest
 
-from aletheore.static_analysis.graph_taint_models import is_numeric_sanitizer, request_source_text
+from aletheore.static_analysis.graph_taint_models import is_numeric_sanitizer, is_path_sanitizer, request_source_text
 
 
 @pytest.mark.parametrize(
@@ -46,3 +46,12 @@ def test_shared_framework_models_recognize_request_sources(language, framework, 
 )
 def test_shared_numeric_sanitizer_models_are_language_scoped(language, name, receiver, expected):
     assert is_numeric_sanitizer(language, name, receiver) is expected
+
+
+@pytest.mark.parametrize("name", ["safe_join", "secure_filename", "relative_to"])
+def test_shared_python_path_sanitizer_models(name):
+    assert is_path_sanitizer("python", name)
+
+
+def test_unknown_path_helper_is_not_a_sanitizer():
+    assert not is_path_sanitizer("python", "normalize")

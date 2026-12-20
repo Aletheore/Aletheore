@@ -18,7 +18,7 @@ from tree_sitter import Language, Node, Parser
 from aletheore.call_edges.model import CallGraph, CallEdge
 from aletheore.safe_io import read_bytes_or_none
 from aletheore.scanner.graph import _iter_source_files
-from aletheore.static_analysis.graph_taint_models import is_numeric_sanitizer, request_source_text
+from aletheore.static_analysis.graph_taint_models import is_numeric_sanitizer, is_path_sanitizer, request_source_text
 
 _MAX_PYTHON_FILES = 5_000
 _MAX_PYTHON_FILE_BYTES = 2 * 1024 * 1024
@@ -245,9 +245,9 @@ def _path_is_contained(node: Node, source: bytes) -> bool:
             continue
         name = _call_function_name(current, source).casefold()
         qualified = _text(source, current.child_by_field_name("function")).casefold()
-        if name in {"safe_join", "secure_filename"}:
+        if is_path_sanitizer("python", name) and name != "relative_to":
             return True
-        if name == "relative_to" and any(
+        if is_path_sanitizer("python", name) and name == "relative_to" and any(
             nested.type == "call"
             and _text(source, nested.child_by_field_name("function")).casefold().endswith(".resolve")
             for nested in _walk(current)

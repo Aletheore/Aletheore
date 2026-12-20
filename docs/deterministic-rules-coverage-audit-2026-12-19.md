@@ -2822,9 +2822,11 @@ The native Python route graph now follows request-derived values across a
 resolved file boundary into built-in `open` and common `pathlib` file
 operations. Findings carry CWE-22 plus source and call-hop evidence and map to
 the CLI `request-input-to-path-traversal` dataflow category. Cross-file
-`safe_join` and `secure_filename` assignments suppress the modeled flow.
-Positive, safe-control, and CLI integration tests passed as part of the
-graph-taint suite (**112 passed**); Ruff and `git diff --check` passed. This
-coverage is currently Python-only. General `commonpath` and guarded
+`safe_join` and `secure_filename` assignments suppress the modeled flow. The
+sanitizer names come from the shared runtime taint registry, which is also
+used alongside the Semgrep model materializer. Positive, safe-control, and
+CLI integration tests passed with the graph-taint and shared-model suites
+(**142 passed**); Ruff and `git diff --check` passed. This coverage is
+currently Python-only. General `commonpath` and guarded
 `relative_to` containment proofs, aliases, and complete path normalization are
 not yet modeled, so this candidate should remain a low-confidence hint.

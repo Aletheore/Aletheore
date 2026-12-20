@@ -46,7 +46,7 @@ def request_source_text(language: str, text: str, framework: str | None = None) 
         selected.append(models.get(framework.casefold().replace("-", "_"), []))
     else:
         selected.extend(patterns for name, patterns in models.items()
-                        if name not in {"common", "numeric-sanitizers", "sanitizer-receivers"})
+                        if name not in {"common", "numeric-sanitizers", "path-sanitizers", "sanitizer-receivers"})
     return any(re.search(pattern, text, re.IGNORECASE)
                for patterns in selected for pattern in patterns)
 
@@ -60,3 +60,9 @@ def is_numeric_sanitizer(language: str, name: str, receiver: str = "") -> bool:
     if receiver_models is None:
         return True
     return receiver.rsplit(".", 1)[-1] in receiver_models
+
+
+def is_path_sanitizer(language: str, name: str) -> bool:
+    """Check a path containment or canonicalization helper from the shared registry."""
+    models = _runtime_models().get(_language_key(language), {})
+    return name.casefold() in {item.casefold() for item in models.get("path-sanitizers", [])}
