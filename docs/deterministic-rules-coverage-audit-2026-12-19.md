@@ -2892,3 +2892,15 @@ the shared sanitizer registry. Positive, safe-control, and CLI integration
 tests passed with the graph and shared-model suites (**158 passed**); Ruff,
 YAML parsing, and `git diff --check` passed. Alias and custom containment
 tracking remain incomplete, so findings stay low-confidence candidates.
+
+### Aletheore-native Rust cross-file path candidate (2026-12-21)
+
+The native Rust route graph follows route parameters through resolved calls
+into common `std::fs` and `File` path-taking APIs for reads, writes, metadata,
+and deletion. Findings carry CWE-22 and map to CLI
+`request-input-to-path-traversal`. Assignments through `Path::file_name` use
+the shared sanitizer registry. Positive, safe-control, and CLI integration
+tests passed with the graph and shared-model suites (**161 passed**); Ruff,
+YAML parsing, and `git diff --check` passed. Complex `PathBuf` transformations,
+aliases, and custom containment wrappers remain outside this pass; findings
+stay low-confidence candidates.

@@ -1739,6 +1739,40 @@ def test_rust_graph_taint_follows_route_parameter_to_cross_file_ssrf(tmp_path):
     assert finding["path"] == "src/db.rs" and finding["line"] == 1
 
 
+def test_rust_graph_taint_follows_route_parameter_to_cross_file_file_read(tmp_path):
+    repo = _rust_repo(
+        tmp_path,
+        'pub fn handler(file_name: String) { db::read_file(file_name); }\n',
+        'pub fn read_file(name: String) { std::fs::read_to_string(name); }\n',
+    )
+
+    findings, skipped = find_rust_graph_sql_candidates(
+        repo, build_call_graph(repo, ["rust"]),
+        [{"file": "src/lib.rs", "handler": "handler", "path": "/files/{file_name}"}],
+    )
+
+    assert skipped == []
+    finding, = findings
+    assert finding["rule_id"] == "rust-graph-cross-file-path-traversal"
+    assert finding["cwe"] == ["CWE-22"]
+
+
+def test_rust_graph_taint_keeps_file_name_control_quiet(tmp_path):
+    repo = _rust_repo(
+        tmp_path,
+        'pub fn handler(file_name: String) { db::read_file(file_name); }\n',
+        'pub fn read_file(name: String) { let safe = std::path::Path::new(&name).file_name(); std::fs::read_to_string(safe.unwrap()); }\n',
+    )
+
+    findings, skipped = find_rust_graph_sql_candidates(
+        repo, build_call_graph(repo, ["rust"]),
+        [{"file": "src/lib.rs", "handler": "handler", "path": "/files/{file_name}"}],
+    )
+
+    assert findings == []
+    assert skipped == []
+
+
 def test_rust_graph_taint_keeps_fixed_outbound_url_quiet(tmp_path):
     repo = _rust_repo(
         tmp_path,
@@ -1855,6 +1889,22 @@ def test_rust_graph_taint_is_integrated_into_route_dataflow(tmp_path):
     finding, = evidence["findings"]
     assert finding["rule_id"] == "rust-graph-cross-file-sql-injection"
     assert evidence["dataflow_paths"][0]["category"] == "request-input-to-sql"
+
+
+def test_rust_native_path_flow_is_mapped_into_cli_dataflow(tmp_path):
+    repo = _rust_repo(
+        tmp_path,
+        'pub fn handler(file_name: String) { db::read_file(file_name); }\n',
+        'pub fn read_file(name: String) { std::fs::read_to_string(name); }\n',
+    )
+    modules, _graph, _warnings = build_module_graph(repo)
+    evidence = {"findings": [], "dataflow_paths": [], "tools_skipped": []}
+    endpoints = [{"file": "src/lib.rs", "handler": "handler", "path": "/files/{file_name}"}]
+
+    annotate_route_reachable_findings(evidence, modules, endpoints, repo, build_call_graph(repo, ["rust"]))
+
+    assert evidence["findings"][0]["rule_id"] == "rust-graph-cross-file-path-traversal"
+    assert evidence["dataflow_paths"][0]["category"] == "request-input-to-path-traversal"
 
 
 def _kotlin_repo(tmp_path: Path, handler: str, helper: str) -> Path:

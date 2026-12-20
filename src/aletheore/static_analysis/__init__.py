@@ -483,6 +483,7 @@ def annotate_route_reachable_findings(
                             "go-graph-cross-file-path-traversal",
                             "ruby-graph-cross-file-path-traversal",
                             "php-graph-cross-file-path-traversal",
+                            "rust-graph-cross-file-path-traversal",
                         }
                         else "request-input-to-sql"
                     ),

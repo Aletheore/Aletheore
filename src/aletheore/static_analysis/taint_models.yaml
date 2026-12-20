@@ -1166,6 +1166,7 @@ runtime_models:
     common: ['\b(?:request|req)\s*\.\s*(?:query_string|uri|path|method)\b', '\b(?:params|query_params|path_params)\s*\.']
     actix: ['\b(?:Query|Path|Form)\s*<', '\b(?:query|path|form)\s*:\s*(?:Query|Path|Form)\b']
     axum: ['\b(?:Query|Path|Form)\s*\(', '\b(?:query|path|form)\s*:\s*(?:Query|Path|Form)\b']
+    path-sanitizers: [file_name]
   kotlin:
     common: ['\b(?:call|request)\s*\.\s*(?:request\s*\.\s*)?(?:queryParameters|pathParameters|headers|receive)\b', '\bintent\s*\.\s*(?:getStringExtra|getIntExtra|getData)\s*\(']
     android: ['\bintent\s*\.\s*(?:getStringExtra|getIntExtra|getData)\s*\(']
