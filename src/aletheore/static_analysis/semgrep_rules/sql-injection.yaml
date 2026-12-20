@@ -921,6 +921,16 @@ rules:
       - pattern: $_GET[...]
       - pattern: $_POST[...]
       - pattern: $_REQUEST[...]
+      - patterns:
+          - pattern: $BODY->$FIELD
+          - pattern-inside: |
+              $BODY = json_decode(file_get_contents("php://input"), ...);
+              ...
+      - patterns:
+          - pattern: $BODY[$FIELD]
+          - pattern-inside: |
+              $BODY = json_decode(file_get_contents("php://input"), ...);
+              ...
     pattern-sinks:
       - pattern-either:
           - pattern: $DB->query($SQL)

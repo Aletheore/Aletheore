@@ -1417,3 +1417,9 @@ through a decoded object field into dynamic SQL and a bound-query control. The
 real Semgrep JSON scan reported the unsafe path and no bound-query finding; the
 full deterministic catalog passed (13 tests). This closes a regression-fixture
 gap around reassigned JSON request data; it does not add a new source pattern.
+
+PHP SQL taint now models object and associative-array fields read from a value
+assigned by `json_decode(file_get_contents("php://input"), ...)`. Both decoded
+forms reaching dynamic `query` calls are positive; a literal prepared query is
+quiet. The focused real-engine scan reported exactly the two unsafe flows with
+no errors, and the full deterministic catalog passed (13 tests).

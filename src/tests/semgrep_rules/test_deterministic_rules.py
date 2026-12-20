@@ -227,6 +227,7 @@ CASES = [
     ("header-log-injection-kotlin-hint", "kotlin-request-body-taint.kt"),
     ("sql-injection-ruby-hint", "sql-injection/ruby.rb"),
     ("sql-injection-php-hint", "sql-injection/php.php"),
+    ("sql-injection-php-hint", "sql-injection/php-json-body.php"),
     ("sql-injection-c-hint", "sql-injection/c.c"),
     ("sql-injection-cpp-hint", "sql-injection/cpp.cpp"),
     ("sql-injection-csharp-hint", "sql-injection/csharp.cs"),
