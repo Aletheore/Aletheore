@@ -3993,7 +3993,7 @@ def _actix_route_method(node: Node, source: bytes) -> tuple[str | None, str]:
     method = name.upper() if name in _ACTIX_METHODS else None
     handler = "unknown"
     for field, args in calls:
-        if field == "to" and args.named_children:
+        if field in ("to", "to_async", "to_async_local") and args.named_children:
             handler = _actix_text(args.named_children[0], source)
     return method, handler
 
@@ -8480,6 +8480,116 @@ def _enrich_go_wrapper_middleware(endpoints: list[dict], repo_path: Path, source
             endpoint["middleware"] = list(dict.fromkeys([*(endpoint.get("middleware") or []), *found]))
 
 
+def _rust_signature_types(text: str, handler: str) -> list[str] | None:
+    """Parameter types of `fn handler(...)` in a Rust source text; None when the function is absent or ambiguous."""
+    matches = list(re.finditer(r"\bfn\s+" + re.escape(handler) + r"\s*(?:<[^>]*>)?\s*\(", text))
+    if len(matches) != 1:
+        return None
+    end = _matching_paren(text, matches[0].end() - 1)
+    types = []
+    for parameter in _split_top_level(text[matches[0].end():end]):
+        _, _, annotation = parameter.partition(":")
+        if annotation.strip():
+            types.append(annotation.strip())
+    return types
+
+
+def _enrich_rust_auth_guards(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
+    """Request guards / extractors in a Rust handler's signature (Rocket `FromRequest`, Axum `FromRequestParts`, Actix `FromRequest`):
+    a parameter whose type implements the trait with a body that rejects unauthenticated requests makes the route require auth. An
+    `Option<Guard>` parameter is optional authentication and states nothing."""
+    from .auth_resolver import _OPTIONAL, _REJECTS
+    wanted = [e for e in endpoints if e.get("framework") in ("axum", "rocket", "actix") and (e.get("auth") or {}).get("required") is None
+              and e.get("handler") and e.get("handler") != "unknown"]
+    if not wanted:
+        return
+    rust_texts: dict[str, str] = {}
+    for path in source_paths:
+        if path.suffix == ".rs":
+            data = read_bytes_or_none(path)
+            if data:
+                rust_texts[_rel(repo_path, path)] = data.decode(errors="replace")
+    implementations: dict[str, list[str]] = {}
+    for text in rust_texts.values():
+        for match in re.finditer(r"impl\b[^{;]*?\bFromRequest(?:Parts)?\b[^{;]*?\bfor\s+([A-Za-z_]\w*)[^{]*\{", text):
+            body = _matching_brace_text(text, match.end() - 1)
+            implementations.setdefault(match.group(1), []).append(body)
+    verdicts: dict[str, bool] = {}
+    rejecting_functions: dict[str, bool] = {}
+    for endpoint in wanted:
+        handler = str(endpoint["handler"]).rsplit("::", 1)[-1]
+        module = str(endpoint["handler"]).rsplit("::", 2)[-2] if "::" in str(endpoint["handler"]) else None
+        candidates = [t for t in ([rust_texts.get(endpoint.get("file", ""), "")] or []) if t and _rust_signature_types(t, handler) is not None]
+        if not candidates and module:  # `users::register`: the function lives in users.rs or users/mod.rs
+            candidates = [t for rel, t in rust_texts.items() if re.search(r"(?:^|/)" + re.escape(module) + r"(?:/mod)?\.rs$", rel) and _rust_signature_types(t, handler) is not None]
+        if len(candidates) != 1:
+            continue
+        types = _rust_signature_types(candidates[0], handler) or []
+        body = _rust_function_body(candidates[0], handler)
+        called = [name for name in dict.fromkeys(re.findall(r"\b([a-z_]\w*)\s*\(", body)) if re.search(r"auth|require|ensure|verify|protect|login|token|claims", name)
+                  and not re.search(rf"\b{name}\s*\([^)]*\)\s*(?:\.ok\(\)|\.or_else|\.unwrap_or|\.is_ok|\.is_err)", body)]
+        # an authentication result that is converted, defaulted or recovered (`auth.ok()`, `.then(..)`, `.or_else(..)`) is optional authentication
+        for name in ([] if re.search(r"\.ok\(\)|\.then\(|\.or_else\(|unwrap_or|\.is_ok\(\)|\.is_err\(\)|\.unwrap_or_default", body) else called):
+            if name not in rejecting_functions:
+                bodies = [_rust_function_body(t, name) for t in rust_texts.values() if _rust_signature_types(t, name) is not None]
+                rejecting_functions[name] = len(bodies) == 1 and _rust_rejects(bodies[0], rust_texts)
+            if rejecting_functions[name]:
+                endpoint["auth"] = {"evidence": [f"{name}(..) rejects unauthenticated requests"], "source": "Rust handler calls an authentication function", "required": True}
+                break
+        if (endpoint.get("auth") or {}).get("required") is not None:
+            continue
+        for annotation in types:
+            if re.match(r"\s*Option\s*<", annotation):
+                continue
+            name = re.match(r"\s*(?:&\s*(?:'\w+\s*)?(?:mut\s+)?)?([A-Za-z_]\w*)\s*$", annotation.split("<")[0] if "<" in annotation and not annotation.strip().startswith(("Result", "Json")) else annotation)
+            if not name or name.group(1) not in implementations:
+                continue
+            guard = name.group(1)
+            if guard not in verdicts:
+                # the guard is a type about the caller (Auth, CurrentUser, Claims) whose `from_request` can fail with a 401/403
+                verdicts[guard] = bool(re.search(r"auth|user|token|session|claims|identity|principal|credential", guard, re.I)) and not _OPTIONAL.search(guard) and all(
+                    _REJECTS.search(body) or re.search(r"Outcome::(?:Failure|Error)|Error::Unauthorized|ErrorUnauthorized", body) for body in implementations[guard])
+            if verdicts[guard]:
+                endpoint["auth"] = {"evidence": [f"request guard {guard}"], "source": "Rust request guard that rejects unauthenticated requests", "required": True}
+                break
+
+
+def _rust_function_body(text: str, name: str) -> str:
+    match = re.search(r"\bfn\s+" + re.escape(name) + r"\s*(?:<[^>]*>)?\s*\(", text)
+    if not match:
+        return ""
+    close = _matching_paren(text, match.end() - 1)
+    brace = text.find("{", close)
+    return _matching_brace_text(text, brace) if brace != -1 else ""
+
+
+def _rust_rejects(body: str, rust_texts: dict[str, str], depth: int = 0) -> bool:
+    """A function body that answers a missing or bad credential with an Unauthorized/Forbidden error, directly or through one helper."""
+    from .auth_resolver import _REJECTS
+    if _REJECTS.search(body) and re.search(r"authorization|bearer|token|credential|jwt|session", body, re.I):
+        return True
+    if depth >= 2:
+        return False
+    for name in dict.fromkeys(re.findall(r"\b([a-z_]\w*)\s*\(", body)):
+        if re.search(r"auth|token|credential|bearer", name):
+            bodies = [_rust_function_body(t, name) for t in rust_texts.values() if _rust_signature_types(t, name) is not None]
+            if len(bodies) == 1 and bodies[0] and _rust_rejects(bodies[0], rust_texts, depth + 1):
+                return True
+    return False
+
+
+def _matching_brace_text(text: str, open_at: int) -> str:
+    depth = 0
+    for i in range(open_at, min(len(text), open_at + 6000)):
+        if text[i] == "{":
+            depth += 1
+        elif text[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return text[open_at:i + 1]
+    return text[open_at:open_at + 6000]
+
+
 def _enrich_spring_advice_statuses(endpoints: list[dict], repo_path: Path, source_paths: list[Path]) -> None:
     """Attach an advice status only when a route method declares that exact exception type."""
     advice: dict[str, set[int]] = {}
@@ -9291,6 +9401,7 @@ def map_api_endpoints(
     _enrich_jaxrs_security(endpoints, repo_path, source_paths)
     _enrich_go_route_middleware(endpoints, repo_path, source_paths, parsers["go"])
     _enrich_go_wrapper_middleware(endpoints, repo_path, source_paths, parsers["go"])
+    _enrich_rust_auth_guards(endpoints, repo_path, source_paths)
 
     named_candidates: list[str] = []
     for endpoint in endpoints:
